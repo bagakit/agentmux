@@ -43,7 +43,6 @@ function snapshotWithout(): RuntimeSnapshot {
   return {
     runtimeOwnershipWarnings: ['host-a could not be verified'],
     sessions: [],
-    timelines: {},
     recoveryCandidates: []
   }
 }
@@ -68,7 +67,7 @@ describe('sessionSnapshotPayload: the environment-notice merge, both directions'
       const result = sessionSnapshotPayload(snapshotWithout(), warning)
       expect(result.runtimeOwnershipWarnings).toEqual(['host-a could not be verified'])
       expect(result.sessions).toEqual([])
-      expect(result.timelines).toEqual({})
+      expect(result).not.toHaveProperty('timelines')
       expect(result.recoveryCandidates).toEqual([])
     }
   })

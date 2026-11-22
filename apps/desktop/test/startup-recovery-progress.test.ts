@@ -45,8 +45,11 @@ beforeEach(async ()=>{
  useAppStore.setState({loading:true,restoredWorkbench:{tabs,layouts},activeWorkspaceId:'workspace'})
  const state=useAppStore.getState()
  await spatial.commit({expectedRevision:0,graph:desktopSpatialGraph({...state,config,tabs,layouts,sessions:ids.map(session)},[])})
- snapshot={sessions:ids.map(session),recoveryCandidates:[],timelines:Object.fromEntries(ids.map(id=>[id,{agentSessionId:id,revision:1,items:[]}]))}
+ snapshot={sessions:ids.map(session),recoveryCandidates:[]}
  vi.spyOn(api.sessions,'snapshot').mockImplementation(async()=>snapshot)
+ vi.spyOn(api.sessions,'timelineObservations').mockImplementation(async sources => sources.map(source => ids.includes(source.agentSessionId)
+  ? {source,timeline:{agentSessionId:source.agentSessionId,revision:1,items:[]}}
+  : {source,issue:{code:'TIMELINE_OBSERVATION_FAILED',message:'Original history unavailable'}}))
  vi.spyOn(api.sessions,'recover').mockImplementation(async control=>{
   const id=control.kind==='agent'?control.agentSessionId:''
   const original=session(id)
@@ -89,7 +92,7 @@ it('an unrelated missing Timeline cannot silently cancel all original startup re
  await initialize()
  expect(vi.mocked(api.sessions.recover).mock.calls.map(([control])=>control.kind==='agent'?control.agentSessionId:null)).toEqual(ids)
  expect(useAppStore.getState().sessions.find((item):item is Extract<SessionSnapshot,{kind:'agent'}>=>item.kind==='agent'&&item.id==='unrelated')?.timelineObservation).toEqual({
-  run:unrelated.control.run,code:'TIMELINE_OBSERVATION_FAILED',message:'Runtime snapshot is missing the matching Timeline for Agent Session: unrelated'
+  run:unrelated.control.run,code:'TIMELINE_OBSERVATION_FAILED',message:'Original history unavailable'
  })
 })
 
@@ -114,9 +117,8 @@ it('retains only the exact ended Run recovery failure through snapshot and proce
 it('keeps a wrong Timeline scoped to its Session and retains its original readable history',async()=>{
  const original={agentSessionId:ids[0]!,revision:1,items:[]}
  useAppStore.setState({timelines:{[ids[0]!]:original}})
- snapshot={...snapshot,timelines:{...snapshot.timelines,[ids[0]!]:{...original,agentSessionId:'another-session'}}}
- const projected=reduceAgentMembershipSnapshot(useAppStore.getState(),snapshot)
- expect(projected.sessions.find((item):item is Extract<SessionSnapshot,{kind:'agent'}>=>item.kind==='agent'&&item.id===ids[0])?.timelineObservation?.code).toBe('TIMELINE_IDENTITY_MISMATCH')
+ vi.mocked(api.sessions.timelineObservations).mockImplementation(async sources => sources.map(source => ({source,
+  issue:{code:'TIMELINE_IDENTITY_MISMATCH',message:'History response belongs to another Session'}})))
  await initialize()
  expect(vi.mocked(api.sessions.recover).mock.calls.map(([control])=>control.kind==='agent'?control.agentSessionId:null)).toEqual(ids)
  expect(useAppStore.getState().timelines[ids[0]!]).toEqual(original)
@@ -124,7 +126,7 @@ it('keeps a wrong Timeline scoped to its Session and retains its original readab
 
 it('does not swallow an unexpected snapshot-processing failure during background startup',async()=>{
  const report=vi.spyOn(useAppStore.getState(),'reportError')
- const malformed={...snapshot,timelines:undefined} as unknown as RuntimeSnapshot
+ const malformed={...snapshot,sessions:undefined} as unknown as RuntimeSnapshot
  vi.mocked(api.sessions.snapshot).mockResolvedValue(malformed)
  await initialize()
  expect(report).toHaveBeenCalledWith(expect.any(Error),expect.objectContaining({kind:'indeterminate',summary:expect.stringContaining('Session snapshot failed')}))
@@ -132,7 +134,7 @@ it('does not swallow an unexpected snapshot-processing failure during background
 })
 
 it('review: disposed startup ignores its late History success even while original notice remains',async()=>{
- snapshot={sessions:[],recoveryCandidates:[],timelines:{}}
+ snapshot={sessions:[],recoveryCandidates:[]}
  const held=gate<Awaited<ReturnType<typeof api.sessions.historySources>>>()
  vi.mocked(api.sessions.historySources).mockReturnValue(held.promise as never)
  releases.push(()=>held.resolve({sources:[],warnings:[]} as never))

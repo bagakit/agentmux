@@ -19,9 +19,8 @@ import { providerCatalogReader } from './helpers/startup-observation-api-fixture
 
 const initial = useAppStore.getState()
 const ids = ['quiet-a', 'busy-b']
-const empty = (): RuntimeSnapshot => ({ sessions: [], recoveryCandidates: [], timelines: {} })
-const complete = (): RuntimeSnapshot => ({ ...empty(), sessions: ids.map(id => composerSession(id)),
-  timelines: Object.fromEntries(ids.map(id => [id, { agentSessionId: id, revision: 1, items: [] }])) })
+const empty = (): RuntimeSnapshot => ({ sessions: [], recoveryCandidates: [] })
+const complete = (): RuntimeSnapshot => ({ ...empty(), sessions: ids.map(id => composerSession(id)) })
 const status = (id: string, observedAt: number, state: 'working' | 'done' = 'working'): RuntimeEvent => ({
   type: 'core', hostId: 'local', event: { type: 'agent-status', agentSessionId: id, state,
     evidence: { source: 'native-hook', observedAt } }
@@ -93,12 +92,18 @@ afterEach(async () => {
   vi.useRealTimers(); input?.remove(); useAppStore.setState(initial, true); vi.restoreAllMocks()
   await rm(directory, { recursive: true, force: true })
 })
-function retained() {
+function retained({ reattached = false } = {}) {
   const state = useAppStore.getState()
   expect({ tabs: state.tabs, layouts: state.layouts, agentFocus: state.agentFocus, agentComposerDrafts: state.agentComposerDrafts }).toEqual(original)
   expect(input.value).toBe('Original input under observation')
   expect([input.selectionStart, input.selectionEnd, document.activeElement === input]).toEqual([3, 12, true])
-  expect(recover).not.toHaveBeenCalled(); expect(stop).not.toHaveBeenCalled(); expect(send).not.toHaveBeenCalled()
+  if (reattached) {
+    expect(recover.mock.calls.map(([control, , , options]) => [control, options])).toEqual(
+      ids.map(id => [composerSession(id).control, { trigger: 'startup' }]))
+  } else {
+    expect(recover).not.toHaveBeenCalled()
+  }
+  expect(stop).not.toHaveBeenCalled(); expect(send).not.toHaveBeenCalled()
 }
 function storm(start = 100) { for (let index = 0; index < 257; index++) listener(status(ids[1]!, start + index)) }
 async function boot(snapshot: RuntimeSnapshot = complete()) {
@@ -107,6 +112,36 @@ async function boot(snapshot: RuntimeSnapshot = complete()) {
   expect(useAppStore.getState().loading).toBe(false)
   retained()
 }
+
+it('publishes original membership before history and preserves an independent history failure', async () => {
+  recover.mockImplementation(async control => {
+    const original = ids.map(id => composerSession(id)).find(session => control.kind === 'agent' &&
+      session.id === control.agentSessionId && session.hostId === control.hostId && session.control.run.runId === control.run.runId)
+    if (original) return { kind: 'reattachable', session: original }
+    throw new Error('Unexpected startup recovery target')
+  })
+  const history = deferred<Awaited<ReturnType<typeof api.sessions.timelineObservations>>>()
+  releases.push(() => history.resolve([]))
+  const read = vi.spyOn(api.sessions, 'timelineObservations').mockReturnValue(history.promise)
+  vi.spyOn(api.sessions, 'snapshot').mockResolvedValue(complete())
+  dispose = await useAppStore.getState().initialize()
+  expect(useAppStore.getState().loading).toBe(false)
+  await vi.waitFor(() => expect(read).toHaveBeenCalledOnce())
+  expect(read).toHaveBeenCalledWith(ids.map(agentSessionId => ({ hostId: 'local', agentSessionId })))
+  expect(useAppStore.getState().sessions.map(({ id, processState }) => ({ id, processState }))).toEqual(
+    ids.map(id => ({ id, processState: 'running' })))
+  expect(useAppStore.getState().timelines).toEqual({})
+  retained({ reattached: true })
+
+  history.resolve([
+    { source: { hostId: 'local', agentSessionId: ids[0]! }, issue: { code: 'HISTORY_READ_FAILED', message: 'Original history unavailable' } },
+    { source: { hostId: 'local', agentSessionId: ids[1]! }, timeline: { agentSessionId: ids[1]!, revision: 3, items: [] } }
+  ])
+  await vi.waitFor(() => expect(useAppStore.getState().timelines[ids[1]!]?.revision).toBe(3))
+  expect(useAppStore.getState().sessions[0]).toMatchObject({ id: ids[0], processState: 'running',
+    timelineObservation: { code: 'HISTORY_READ_FAILED', run: composerSession(ids[0]!).control.run } })
+  retained({ reattached: true })
+})
 
 it('publishes the durable workface after one compensating read even when every completed startup read overflows', async () => {
   const secondRead = deferred<void>(), background = deferred<RuntimeSnapshot>()

@@ -26,10 +26,9 @@ import { providerCatalogReader, historySourcesReader } from './helpers/startup-o
 
 const initial = useAppStore.getState()
 const ids = ['original-a', 'original-b']
-const empty = (): RuntimeSnapshot => ({ sessions: [], recoveryCandidates: [], timelines: {} })
+const empty = (): RuntimeSnapshot => ({ sessions: [], recoveryCandidates: [] })
 const complete = (): Omit<RuntimeSnapshot, 'sessions'> & { sessions: ReturnType<typeof composerSession>[] } => ({
-  ...empty(), sessions: ids.map(id => composerSession(id)),
-  timelines: Object.fromEntries(ids.map(id => [id, { agentSessionId: id, revision: 1, items: [] }]))
+  ...empty(), sessions: ids.map(id => composerSession(id))
 })
 
 function observeOriginalStartupRecovery(outcome: 'reattachable' | 'pending' = 'reattachable') {
@@ -105,8 +104,7 @@ async function missingReferencesFixture(catalogue: AgentSessionHistoryDescriptor
     loading: true, activeWorkspaceId: 'workspace' })
   await saveOriginalWorkbench()
   setHistorySources(catalogue)
-  const unrelated = { ...empty(), sessions: [composerSession('healthy-neighbor')],
-    timelines: { 'healthy-neighbor': { agentSessionId: 'healthy-neighbor', revision: 1, items: [] } } }
+  const unrelated = { ...empty(), sessions: [composerSession('healthy-neighbor')] }
   let finish!: (snapshot: RuntimeSnapshot) => void
   const deferred = new Promise<RuntimeSnapshot>(resolve => { finish = resolve })
   releasePending = () => finish(unrelated)
@@ -449,7 +447,7 @@ it('startup observation keeps metadata failures visible without taking known hea
   const warning = { hostId: 'local', scope: 'observation' as const, step: 'Reading Provider catalog', code: 'PROVIDER_READ_FAILED',
     availability: 'unverified' as const, message: 'Original catalog lookup is unconfirmed', recovery: 'The directory will be read again' }
   await f.settle({ ...empty(), sessions: [complete().sessions[0]!], recoveryCandidates: [candidates()[1]!],
-    timelines: complete().timelines, runtimeEndpointWarnings: [warning] })
+    runtimeEndpointWarnings: [warning] })
   expect(useAppStore.getState().error).toBeNull()
   expect(useAppStore.getState().runtimeEndpointWarnings).toEqual([warning])
   expect(useAppStore.getState().sessions[0]?.status.state, 'A metadata read failure cannot disconnect a confirmed healthy Agent').toBe('running')
@@ -640,7 +638,9 @@ it.each(['empty', 'unavailable-host', 'rejected'] as const)('keeps unresolved %s
 
 it('confirms original Session membership while retaining each missing Timeline as a scoped observation', async () => {
   const f = await fixture()
-  await f.settle({ ...complete(), timelines: {} })
+  vi.spyOn(api.sessions, 'timelineObservations').mockImplementation(async sources => sources.map(source => ({ source,
+    issue: { code: 'TIMELINE_OBSERVATION_FAILED', message: 'Original history unavailable' } })))
+  await f.settle(complete())
   expect(useAppStore.getState().errorNoticeContext?.startupSessionSnapshot).toBeUndefined()
   expect(useAppStore.getState().sessions.map(session => session.kind === 'agent' ? [session.id, session.timelineObservation?.code] : null))
     .toEqual(ids.map(id => [id, 'TIMELINE_OBSERVATION_FAILED']))
@@ -688,8 +688,7 @@ it('startup observation keeps original input controls and Regions beside an unre
   useAppStore.setState({ sessions: original })
   const neighbor = composerSession('unrelated-healthy')
   await f.settle({ ...empty(), sessions: [neighbor, ...original.map(session => ({ ...session, hostId: 'foreign-host',
-    control: { ...session.control, hostId: 'foreign-host' } }))], timelines: { ...complete().timelines,
-    [neighbor.id]: { agentSessionId: neighbor.id, revision: 1, items: [] } } })
+    control: { ...session.control, hostId: 'foreign-host' } }))] })
   expect(useAppStore.getState().sessions.slice(0, 2).map(session => session.control),
     'A rejected saved fact is not a missing or retired original Session').toEqual(original.map(session => session.control))
   expect(useAppStore.getState().sessions[2]?.id).toBe(neighbor.id)
@@ -698,11 +697,15 @@ it('startup observation keeps original input controls and Regions beside an unre
 })
 it('startup observation excludes foreign same-ID native Timeline from the initial original workface', async () => {
   const foreign: RuntimeSnapshot = { ...complete(), sessions: complete().sessions.map(session => ({ ...session, hostId: 'foreign-host',
-    control: { ...session.control, hostId: 'foreign-host' } })), timelines: Object.fromEntries(ids.map(agentSessionId => [agentSessionId, {
-      agentSessionId, revision: 3, items: [{ id: 'foreign-native-fact', agentSessionId, kind: 'assistant_message', status: 'complete',
+    control: { ...session.control, hostId: 'foreign-host' } })) }
+  const read = vi.spyOn(api.sessions, 'timelineObservations').mockImplementation(async sources => sources.map(source => ({
+    source, timeline: { agentSessionId: source.agentSessionId, revision: 3,
+      items: [{ id: 'foreign-native-fact', agentSessionId: source.agentSessionId, kind: 'assistant_message', status: 'complete',
         source: 'native-hook', createdAt: 3, updatedAt: 3, title: 'Other Host reply', content: 'Foreign reply cannot settle original input' }]
-    }])) }
+    }
+  })))
   const f = await fixture(false, undefined, { foreignHost: true, initialSnapshot: foreign })
+  expect(read).not.toHaveBeenCalled()
   expect(ids.some(id => useAppStore.getState().timelines[id] !== undefined),
     'An unowned same-ID Timeline must never enter original startup conversation or delivery receipts').toBe(false)
   expect(useAppStore.getState().sessions.some(session => ids.includes(session.id))).toBe(false)

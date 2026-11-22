@@ -104,7 +104,7 @@ describe('Runtime snapshot saved Session names', () => {
     ])
     expect(snapshot.sessions).toEqual([])
     expect(snapshot.recoveryCandidates).toEqual([])
-    expect(snapshot.timelines).toEqual({})
+    expect(snapshot).not.toHaveProperty('timelines')
     expect(snapshot.sessionNameMetadataWarning).toBeUndefined()
     expect(snapshot.runtimeEndpointWarnings).toEqual([expect.objectContaining({ hostId: 'local', code: 'RUNTIME_UNAVAILABLE' })])
     expect(load).toHaveBeenCalledTimes(1)

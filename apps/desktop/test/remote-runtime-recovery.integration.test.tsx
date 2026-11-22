@@ -86,6 +86,7 @@ async function setup() {
   controller.commit(await controller.prepare(config))
   vi.spyOn(api.config, 'get').mockResolvedValue(config)
   const read = vi.spyOn(api.sessions, 'snapshot').mockImplementation(() => controller.snapshot(config))
+  vi.spyOn(api.sessions, 'timelineObservations').mockImplementation(sources => controller.sessionTimelineObservations(sources))
   // Open the actual startup write fence. Otherwise automatic dispatch would stop at saving the
   // workbench before reaching our target guard, and removing that guard would falsely stay green.
   subscriptions.push(await useAppStore.getState().initialize())
@@ -97,7 +98,7 @@ async function setup() {
   const terminalTab = createWorkbenchTab('original-terminal-tab', { regionId: 'original-terminal-region', kind: 'terminal', phase: 'attached', workspaceId: 'remote-space', sessionId: terminal.runId })
   const splitLayout = moveTabToNewGroup(createWorkspaceLayout('original-group', [tab.id, terminalTab.id]), terminalTab.id,
     'original-group', 'original-group', 'down', 'original-terminal-group')
-  useAppStore.setState({ config, loading: false, sessions: snapshot.sessions, timelines: snapshot.timelines,
+  useAppStore.setState({ config, loading: false, sessions: snapshot.sessions,
     tabs: { [tab.id]: tab, [terminalTab.id]: terminalTab }, layouts: { 'remote-space': { ...splitLayout, activeGroupId: 'original-group' } },
     activeWorkspaceId: 'remote-space', runtimeEndpointWarnings: snapshot.runtimeEndpointWarnings ?? [],
     agentComposerDrafts: { [projected.id]: 'Original remote unsent draft' }, agentSteerQueues: {}, pendingAgentLaunches: {} })

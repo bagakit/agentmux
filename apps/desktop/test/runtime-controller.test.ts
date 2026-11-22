@@ -27,14 +27,13 @@ import {
   semanticStatusStale
 } from '@agentmux/core/agent-status'
 import type { WebContents } from 'electron'
-import type { AppConfig, RuntimeEvent, SessionControl, SessionSnapshot, SshHostConfig } from '../src/shared/contracts.js'
+import type { AppConfig, RuntimeEvent, SessionControl, SshHostConfig } from '../src/shared/contracts.js'
 import { createRendererSessionEvents } from '../src/renderer/src/lib/session-events.js'
 import { MOTE_COORDINATION_ROLE, PMO_TEAMS_TOPIC_ID, SCRATCH_TOPIC_WIKI_PATH, SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
 import { ScratchTopics } from '../src/main/scratch-topics.js'
 import { composeAgentLaunchPrompt } from '@agentmux/core/agent-outbound-message'
 import { recordGoalCoordinationEvidence } from './helpers/goal-coordination-evidence'
-import { projectRuntimeEvent, reduceAgentMembershipSnapshot } from '../src/renderer/src/lib/session-state.js'
-import { sessionServiceNotices } from '../src/renderer/src/lib/session-service-notices.js'
+import { projectRuntimeEvent } from '../src/renderer/src/lib/session-state.js'
 import { createWorkbenchTab, initialWorkbenchRegionId } from '../src/renderer/src/lib/workbench-tabs.js'
 import { createWorkspaceLayout } from '@agentmux/layout'
 import { sessionSnapshotPayload } from '../src/main/session-snapshot-payload.js'
@@ -2329,7 +2328,7 @@ describe('RuntimeController configuration transaction', () => {
       executorId: 'review',
       label: 'review · Repository'
     })
-    expect(client.sessionTimeline).toHaveBeenCalledWith('agent-1')
+    expect(client.sessionTimeline).not.toHaveBeenCalled()
   })
 
   it('carries the exit reason through the snapshot — reload must not degrade it to a bare signal', async () => {
@@ -2902,7 +2901,6 @@ describe('RuntimeController configuration transaction', () => {
 
     await expect(controller.snapshot(localConfig)).resolves.toMatchObject({
       sessions: [],
-      timelines: {},
       recoveryCandidates: [{
         agentSessionId: stored.agentSessionId,
         hostId: stored.hostId,
@@ -2915,178 +2913,43 @@ describe('RuntimeController configuration transaction', () => {
     expect(client.sessionTimeline).not.toHaveBeenCalled()
   })
 
-  it('keeps same-Host membership, pages and exact Session notices when one Timeline read fails', async () => {
+  it('reads Runtime membership independently of history even while the original Session history is pending', async () => {
     const controller = await configuredController()
     const client = runtimeFixture.FakeClient.instances[0]!
-    const first = agentStatusFixture()
-    const subjects = ['agent-1', 'agent-2'].map((id, index) => ({
-      subjectId: `agent:local:${id}`, kind: 'agent' as const, hostId: 'local', workspacePath: _hygiene_fixturePath("repo"),
-      providerId: first.session.providerId, executorId: first.session.executorId,
-      agentSession: { ...first.session, agentSessionId: id, run: { runId: `run-${index + 1}` } },
-      run: { ...first.run, agentSessionId: id, runId: `run-${index + 1}`, state: 'running' as const }
-    }))
-    client.runtimeProjection.mockResolvedValue({ hostId: 'local', subjects })
-    const unreadable = new Set<string>()
-    let revision = 4
-    client.sessionTimeline.mockImplementation(async (id) => {
-      if (unreadable.has(id)) throw new AgentMuxError(`History source unavailable for ${id}`, 'HISTORY_READ_FAILED')
-      return { agentSessionId: id, revision, items: [{ id: `${id}-history`, agentSessionId: id,
-        kind: 'lifecycle' as const, status: 'complete' as const, source: 'user' as const,
-        createdAt: _reshape_fixtureEpoch(0, 0, 1), updatedAt: _reshape_fixtureEpoch(0, 0, 1), title: 'Retained work' }] }
+    const { session, run } = agentStatusFixture()
+    const original = { hostId: 'local', agentSessionId: session.agentSessionId }
+    client.runtimeProjection.mockResolvedValue({ hostId: 'local', subjects: [{
+      subjectId: 'agent:local:agent-1', kind: 'agent', hostId: 'local', workspacePath: session.workspacePath,
+      providerId: session.providerId, executorId: session.executorId, agentSession: session,
+      run: { ...run, state: 'running' }
+    }] })
+    const gate = deferred<{ agentSessionId: string; revision: number; items: never[] }>()
+    client.sessionTimeline.mockReturnValue(gate.promise)
+    const histories = controller.sessionTimelineObservations([original])
+    try {
+      const membership = structuredClone(sessionSnapshotPayload(await controller.snapshot(localConfig), undefined))
+      expect(membership.sessions).toEqual([expect.objectContaining({ id: session.agentSessionId, processState: 'running' })])
+      expect(membership).not.toHaveProperty('timelines')
+      expect(client.runtimeProjection).toHaveBeenCalledOnce()
+      expect(client.sessionTimeline).toHaveBeenCalledExactlyOnceWith(session.agentSessionId)
+    } finally { gate.resolve({ agentSessionId: session.agentSessionId, revision: 3, items: [] }) }
+    expect(await histories).toEqual([{ source: original, timeline: { agentSessionId: session.agentSessionId, revision: 3, items: [] } }])
+  })
+
+  it('delivers separate original histories, keeping a failed source from hiding another', async () => {
+    const controller = await configuredController()
+    const client = runtimeFixture.FakeClient.instances[0]!
+    const sources = ['unavailable', 'wrong-identity', 'available'].map(agentSessionId => ({ hostId: 'local', agentSessionId }))
+    client.sessionTimeline.mockImplementation(async agentSessionId => {
+      if (agentSessionId === 'unavailable') throw new AgentMuxError('Original history unavailable', 'HISTORY_READ_FAILED')
+      return { agentSessionId: agentSessionId === 'wrong-identity' ? 'another' : agentSessionId, revision: 4, items: [] }
     })
-    const initial = await controller.snapshot(localConfig)
-    const tabs = Object.fromEntries(initial.sessions.map(session => [session.id, createWorkbenchTab(session.id, {
-      kind: 'agent', phase: 'attached', workspaceId: 'workspace-1', sessionId: session.id,
-      regionId: initialWorkbenchRegionId(session.id)
-    })]))
-    const state = { sessions: initial.sessions, timelines: initial.timelines, pendingAgentLaunches: {}, tabs,
-      layouts: { 'workspace-1': createWorkspaceLayout('group-1', Object.keys(tabs)) }, viewModes: {} }
-    unreadable.add('agent-1'); revision = 7
-    const snapshot = structuredClone(sessionSnapshotPayload(await controller.snapshot(localConfig), undefined))
-    expect(snapshot.sessions.map(session => [session.id, session.processState, session.status.state])).toEqual([
-      ['agent-1', 'running', 'running'], ['agent-2', 'running', 'running']
+    expect(await controller.sessionTimelineObservations(sources)).toEqual([
+      { source: sources[0], issue: { code: 'HISTORY_READ_FAILED', message: 'Original history unavailable' } },
+      { source: sources[1], issue: { code: 'TIMELINE_IDENTITY_MISMATCH', message: 'Timeline snapshot belongs to another Session: another' } },
+      { source: sources[2], timeline: { agentSessionId: 'available', revision: 4, items: [] } }
     ])
-    expect(snapshot.runtimeEndpointWarnings).toEqual([])
-    expect(snapshot.timelines['agent-1']).toBeUndefined()
-    const next = reduceAgentMembershipSnapshot(state, snapshot)
-    expect(next.tabs).toBe(state.tabs)
-    expect(next.layouts).toBe(state.layouts)
-    expect(next.timelines['agent-1']).toBe(state.timelines['agent-1'])
-    expect(next.timelines['agent-2']?.revision).toBe(7)
-    const timelineNotices = (session: SessionSnapshot | undefined) => sessionServiceNotices(session).filter(notice => notice.id === 'timeline-observation')
-    expect(timelineNotices(next.sessions[0])).toEqual([expect.objectContaining({
-      id: 'timeline-observation', occurrence: JSON.stringify(['local', 'agent-1', 'run-1']),
-      cause: JSON.stringify(['HISTORY_READ_FAILED', 'History source unavailable for agent-1']),
-      notice: expect.objectContaining({ kind: 'indeterminate' })
-    })])
-    expect(timelineNotices(next.sessions[1])).toEqual([])
-
-    // A successful original read settles only its own failure, even while another fails.
-    unreadable.add('agent-2')
-    const bothFailed = reduceAgentMembershipSnapshot(next, await controller.snapshot(localConfig))
-    expect(bothFailed.sessions.flatMap(timelineNotices)).toHaveLength(2)
-    unreadable.delete('agent-1'); revision = 8
-    const recovered = reduceAgentMembershipSnapshot(bothFailed, await controller.snapshot(localConfig))
-    expect(timelineNotices(recovered.sessions[0])).toEqual([])
-    expect(timelineNotices(recovered.sessions[1])).toEqual([expect.objectContaining({
-      occurrence: JSON.stringify(['local', 'agent-2', 'run-2'])
-    })])
-    expect(recovered.timelines['agent-1']?.revision).toBe(8)
-    expect(recovered.timelines['agent-2']).toBe(next.timelines['agent-2'])
-    expect(recovered.tabs).toBe(state.tabs)
-  })
-
-  it('keeps observed membership when a failed Timeline removal recheck is also unavailable', async () => {
-    const controller = await configuredController(), client = runtimeFixture.FakeClient.instances[0]!
-    const { session, run } = agentStatusFixture()
-    client.runtimeProjection.mockResolvedValueOnce({ hostId: 'local', subjects: [{
-      subjectId: 'agent:local:agent-1', kind: 'agent', hostId: 'local', workspacePath: _hygiene_fixturePath("repo"),
-      providerId: session.providerId, executorId: session.executorId, agentSession: session, run
-    }] }).mockRejectedValueOnce(new Error('Membership recheck unavailable'))
-    client.sessionTimeline.mockRejectedValueOnce(new Error('History source unavailable'))
-    const snapshot = await controller.snapshot(localConfig)
-    expect(snapshot.sessions).toEqual([expect.objectContaining({ id: 'agent-1',
-      timelineObservation: { run: { runId: 'run-1' }, code: 'TIMELINE_OBSERVATION_FAILED', message: 'History source unavailable' } })])
-    expect(snapshot.timelines).toEqual({})
-    expect(snapshot.runtimeEndpointWarnings).toEqual([])
-  })
-
-  it('rejects another Session’s Timeline while preserving this exact observed Session', async () => {
-    const controller = await configuredController()
-    const client = runtimeFixture.FakeClient.instances[0]!
-    const status = agentStatusFixture()
-    client.runtimeProjection.mockResolvedValue({
-      hostId: 'local',
-      subjects: [{
-        subjectId: 'agent:local:agent-1',
-        kind: 'agent',
-        hostId: 'local',
-        workspacePath: _hygiene_fixturePath("repo"),
-        providerId: status.session.providerId,
-        executorId: status.session.executorId,
-        agentSession: status.session,
-        run: status.run
-      }]
-    })
-    client.sessionTimeline.mockResolvedValue({ agentSessionId: 'another-session', revision: 0, items: [] })
-
-    const snapshot = await controller.snapshot(localConfig)
-    expect(snapshot.sessions).toEqual([expect.objectContaining({ id: 'agent-1',
-      timelineObservation: { run: { runId: 'run-1' }, code: 'TIMELINE_IDENTITY_MISMATCH',
-        message: 'Runtime snapshot returned a Timeline for another Session: another-session' } })])
-    expect(snapshot.timelines).toEqual({})
-    expect(snapshot.runtimeEndpointWarnings).toEqual([])
-  })
-
-  it('reprojects membership when an Agent disappears before its Timeline can be read', async () => {
-    const controller = await configuredController()
-    const client = runtimeFixture.FakeClient.instances[0]!
-    const status = agentStatusFixture()
-    client.runtimeProjection
-      .mockResolvedValueOnce({
-        hostId: 'local',
-        subjects: [{
-          subjectId: 'agent:local:agent-1',
-          kind: 'agent',
-          hostId: 'local',
-          workspacePath: _hygiene_fixturePath("repo"),
-          providerId: status.session.providerId,
-          executorId: status.session.executorId,
-          agentSession: status.session,
-          run: status.run
-        }]
-      })
-      .mockResolvedValueOnce({ hostId: 'local', subjects: [] })
-    client.sessionTimeline.mockRejectedValueOnce(new Error('Agent Session no longer exists'))
-
-    await expect(controller.snapshot(localConfig)).resolves.toMatchObject({
-      sessions: [],
-      timelines: {},
-      recoveryCandidates: [],
-      runtimeEndpointWarnings: []
-    })
-    expect(client.runtimeProjection).toHaveBeenCalledTimes(2)
-    expect(client.sessionTimeline).toHaveBeenCalledOnce()
-  })
-
-  it('retains exact Timeline observations across membership changes within one snapshot', async () => {
-    const controller = await configuredController()
-    const client = runtimeFixture.FakeClient.instances[0]!
-    const { session, run } = agentStatusFixture()
-    const originalIds = Array.from({ length: 24 }, (_, index) => `retained-${index}`)
-    function subject(id: string, runId = `run-${id}`) {
-      return { subjectId: `agent:local:${id}`, kind: 'agent' as const, hostId: 'local', workspacePath: session.workspacePath,
-        providerId: session.providerId, executorId: session.executorId,
-        agentSession: { ...session, agentSessionId: id, run: { runId } },
-        run: { ...run, agentSessionId: id, runId, state: 'running' as const } }
-    }
-    const original = [...originalIds.map(id => subject(id)), subject('unavailable'), subject('removed')]
-    const latest = [subject(originalIds[0]!, 'replacement-run'), ...original.slice(1, -1), subject('joined')]
-    client.runtimeProjection.mockResolvedValueOnce({ hostId: 'local', subjects: original })
-      .mockResolvedValue({ hostId: 'local', subjects: latest })
-    let revision = 4
-    client.sessionTimeline.mockImplementation(async id => {
-      if (id === 'unavailable' || id === 'removed') throw new AgentMuxError(`History unavailable for ${id}`, 'HISTORY_READ_FAILED')
-      return { agentSessionId: id, revision, items: [] }
-    })
-
-    const snapshot = structuredClone(sessionSnapshotPayload(await controller.snapshot(localConfig), undefined))
-    expect(client.sessionTimeline.mock.calls.map(([id]) => id)).toEqual([...originalIds, 'unavailable', 'removed', 'joined'])
-    expect(snapshot.sessions.map(candidate => candidate.id)).toEqual([...originalIds, 'unavailable', 'joined'])
-    expect(snapshot.sessions[0]?.control.run.runId).toBe('replacement-run')
-    expect(snapshot.timelines['removed']).toBeUndefined()
-    const projected = reduceAgentMembershipSnapshot({ sessions: [], timelines: {}, pendingAgentLaunches: {}, tabs: {}, layouts: {}, viewModes: {} }, snapshot)
-    expect(projected.timelines[originalIds[0]!]?.revision).toBe(4)
-    expect(projected.timelines['joined']?.revision).toBe(4)
-    expect(projected.sessions.find(candidate => candidate.id === 'unavailable')).toMatchObject({
-      processState: 'running', timelineObservation: { code: 'HISTORY_READ_FAILED', run: { runId: 'run-unavailable' } }
-    })
-
-    client.sessionTimeline.mockClear()
-    revision = 5
-    const next = await controller.snapshot(localConfig)
-    expect(client.sessionTimeline).toHaveBeenCalledTimes(latest.length)
-    expect(next.timelines[originalIds[0]!]?.revision).toBe(5)
+    expect(client.runtimeProjection).not.toHaveBeenCalled()
   })
 
   it('serializes terminal Input with one retained owner and advancing byte boundaries', async () => {
@@ -4217,7 +4080,7 @@ describe('tool execution Desktop boundary', () => {
     }] })
     try {
       const snapshot = await controller.snapshot(localConfig)
-      const projected = mode === 'event' ? projectRuntimeEvent({ sessions: snapshot.sessions, timelines: snapshot.timelines,
+      const projected = mode === 'event' ? projectRuntimeEvent({ sessions: snapshot.sessions, timelines: {},
         pendingAgentLaunches: {}, tabs: {}, layouts: {}, viewModes: {} }, { hostId: 'local', event: { type: 'agent-session', session: stored } }).state.sessions[0]
         : mode === 'recovery' ? snapshot.recoveryCandidates[0] : snapshot.sessions[0]
       expect(projected?.toolExecution).toEqual(original)
@@ -4295,7 +4158,7 @@ describe('Desktop work placement', () => {
       f.client.eventListener?.({ type: 'agent-session', session: f.session })
       const frame = renderer.send.mock.calls.find(call => call[1].event.type === 'agent-session')?.[1]
       expect(frame?.event.session).toMatchObject({ hostId: row.agentHostId, workPlacement: placement, toolExecution: original })
-      const reduced = projectRuntimeEvent({ sessions: snapshot.sessions, timelines: snapshot.timelines,
+      const reduced = projectRuntimeEvent({ sessions: snapshot.sessions, timelines: {},
         pendingAgentLaunches: {}, tabs: {}, layouts: {}, viewModes: {} }, frame)
       expect(reduced.state.sessions[0]).toMatchObject({ workPlacement: placement, toolExecution: original })
       const sources = await f.controller.sessionHistorySources()
@@ -4331,7 +4194,7 @@ describe('Desktop work placement', () => {
     f.semanticIds.local = 'not-yet-mapped'
     try {
       const snapshot = await f.controller.snapshot(f.config)
-      let state = { sessions: snapshot.sessions, timelines: snapshot.timelines, pendingAgentLaunches: {}, tabs: {}, layouts: {}, viewModes: {} }
+      let state = { sessions: snapshot.sessions, timelines: {}, pendingAgentLaunches: {}, tabs: {}, layouts: {}, viewModes: {} }
       f.client.eventListener?.({ type: 'agent-session', session: f.session })
       state = projectRuntimeEvent(state, renderer.send.mock.calls.at(-1)![1]).state
       expect(state.sessions[0]).toMatchObject({ workPlacement: { agentHostId: 'peer', resourceHostId: null } })

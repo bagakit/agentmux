@@ -189,7 +189,8 @@ it('actual last Tab confirms default retirement while keepSession close preserve
   const snapshot = await controller.snapshot(config)
   expect(snapshot.sessions.map(item => item.id).sort()).toEqual([...agents.values()].map(item => item.agentSessionId).sort())
   const tabs = Object.fromEntries([...agents].map(([name, agent]) => [name, createWorkbenchTab(name, { kind: 'agent', regionId: `${name}-region`, phase: 'attached', workspaceId: name === 'closed' ? 'beta' : 'alpha', sessionId: agent.agentSessionId })]))
-  useAppStore.setState({ config, sessions: snapshot.sessions, timelines: snapshot.timelines, agentFocus: EMPTY_AGENT_FOCUS, tabs,
+  vi.spyOn(api.sessions, 'timeline').mockImplementation(control => controller.sessionTimeline(control))
+  useAppStore.setState({ config, sessions: snapshot.sessions, timelines: {}, agentFocus: EMPTY_AGENT_FOCUS, tabs,
     layouts: { alpha: createWorkspaceLayout('alpha-group', ['keep', 'unfocused']), beta: createWorkspaceLayout('beta-group', ['closed']) }, loading: false, mainSurface: 'workbench', activeWorkspaceId: 'beta',
     dirtyDocuments: {}, closingWorkbenchViews: {}, closeTabRequest: null, error: null, prewarmTerminal: vi.fn(), agentComposerDrafts: { [reference('keep').agentSessionId]: 'Original unsent draft' } })
   useAppStore.getState().focusExecutionSession(reference('closed').agentSessionId)

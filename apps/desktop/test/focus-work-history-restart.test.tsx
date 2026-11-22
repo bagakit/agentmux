@@ -96,11 +96,12 @@ function delayed(h: Harness) {
 
 it('cold FileStore/Main snapshot restores the original work interval through the visible production Context, without an explicit read', async () => {
   const h = await durable(), snapshot = await freshSnapshot(h)
-  expect(snapshot.sessions).toEqual([]); expect(snapshot.timelines).toEqual({})
+  expect(snapshot.sessions).toEqual([]); expect(snapshot).not.toHaveProperty('timelines')
   const candidate = snapshot.recoveryCandidates.find(item => item.agentSessionId === SID)!
   expect(candidate).toBeDefined()
   const pending = recoveryCandidateSession(candidate, { kind: 'pending', detail: 'Original unavailable Run and durable Session retained.' })
-  useAppStore.setState({ sessions: [pending], timelines: snapshot.timelines, recoveryCandidates: snapshot.recoveryCandidates })
+  useAppStore.setState({ sessions: [pending], timelines: {}, recoveryCandidates: snapshot.recoveryCandidates })
+  const beforeTimelineKeys = Object.keys(useAppStore.getState().timelines)
   const queue = [{ operationId: 'unsent-original', runId: RUN, text: 'Original queued intent', status: 'queued' as const }]
   const flush = vi.fn().mockResolvedValue(undefined)
   useAppStore.setState({ agentSteerQueues: { [SID]: queue }, flushAgentSteerQueue: flush })
@@ -111,7 +112,7 @@ it('cold FileStore/Main snapshot restores the original work interval through the
   expect(useAppStore.getState().agentSteerQueues[SID]).toBe(queue); expect(flush).not.toHaveBeenCalled()
   expect(h.onSelect).not.toHaveBeenCalled(); expect(useAppStore.getState().agentComposerDrafts[SID]).toBe('Original unsent draft')
   evidence.cold = { restoredIntervals: projectAgentWorkHistory(h.raw.items).segments, ids: h.raw.items.map(item => item.id),
-    beforeTimelineKeys: Object.keys(snapshot.timelines), recoveryCandidateSID: candidate.agentSessionId, bands: h.intervals(),
+    beforeTimelineKeys, recoveryCandidateSID: candidate.agentSessionId, bands: h.intervals(),
     observationBeforeQueue: queue, observationAfterQueue: useAppStore.getState().agentSteerQueues[SID], observationSendCalls: flush.mock.calls.length }
   evidence.visualScene = { now: NOW, timeline: h.raw, session: pending, config: useAppStore.getState().config,
     agentComposerDrafts: useAppStore.getState().agentComposerDrafts, originalIntervals: h.intervals(),
