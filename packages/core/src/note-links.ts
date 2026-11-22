@@ -100,7 +100,10 @@ export function parseNotebookResolveResult(value: unknown, params: NotebookResol
     if (query.status !== 'valid' || p.text !== params.text || notebookFingerprint(p.query) !== notebookFingerprint(query.query) || !Array.isArray(p.blocks)) fail('The Note lookup belongs to another query.', code)
     if (candidates.some(c => normalizeNoteLinkName(c.title) !== query.query.page)) fail('Another page query was returned.', code)
     const observation = p.observation === null ? null : parseNoteContentObservation(p.observation, false)
-    if (observation && !candidates.some(c => c.noteId === observation.noteId && notebookFingerprint(c.resource) === notebookFingerprint(observation.resource))) fail('The lookup read another original Note.', code)
+    if (observation) {
+      const registered = observation.status === 'read' ? observation.relocatedFrom ?? observation.resource : observation.resource
+      if (!candidates.some(c => c.noteId === observation.noteId && notebookFingerprint(c.resource) === notebookFingerprint(registered))) fail('The lookup read another original Note.', code)
+    }
     if (observation && params.select && observation.noteId !== params.select.noteId) fail('The lookup read another selected Note.', code)
     const ids = new Set<string>()
     for (const value of p.blocks) { const b = record(value, ['blockId', 'text', 'type'], code); text(b.blockId, code); text(b.type, code); if (typeof b.text !== 'string' || ids.has(b.blockId as string) || observation?.status !== 'read' || !observation.blockIds.includes(b.blockId as string)) fail('The lookup contains an unconfirmed original block.', code); ids.add(b.blockId as string) }

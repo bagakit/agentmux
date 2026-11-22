@@ -15,6 +15,8 @@ import { resolve as resolvePath } from 'node:path'
 
 const physicalScopeKey = (resource: { hostId: string; workspacePath: string }) => JSON.stringify([resource.hostId, resource.workspacePath])
 const physicalFileKey = (resource: NotebookPage['resource']) => JSON.stringify([resource.hostId, resolvePath(resource.workspacePath, resource.path)])
+type NoteRead = { observation: NoteContentObservation; document?: NoteFileDocument }
+type ReadOptions = { maxBytes?: number; signal?: AbortSignal }
 
 /** Exact durable resources, including closed pages, through the original Files owner. */
 export class NotebookObservationOwner implements NotebookObservationPort {
@@ -34,7 +36,7 @@ export class NotebookObservationOwner implements NotebookObservationPort {
     this.cachedDocuments.set(key, document)
     return document
   }
-  private observeDocument(noteId: string, { resource, document: raw }: NoteCorpusSource): { observation: NoteContentObservation; document?: NoteFileDocument } {
+  private observeDocument(noteId: string, { resource, document: raw }: NoteCorpusSource): NoteRead {
     const base = { noteId, resource: structuredClone(resource) }
     const document = this.canonicalDocument(resource, raw), parsed = parseNoteFile(document)
     if (parsed.status === 'invalid') return { observation: { ...base, status: 'invalid', revision: document.revision, message: parsed.message } }
@@ -43,7 +45,7 @@ export class NotebookObservationOwner implements NotebookObservationPort {
     if (!source) return { observation: { ...base, status: 'unknown', message: 'This file belongs to Note recovery storage. Read the exact file or its retained operation to inspect it.' } }
     return { document, observation: { ...base, ...(parsed.note.kind ? { kind: parsed.note.kind } : {}), status: 'read', revision: document.revision, content: document.content, actualNoteId: parsed.note.noteId, unanchoredBlockCount: parsed.unanchoredBlockCount, blockIds: [...source.blocks.keys()], ...(source.blockForwardings.length ? { blockForwardings: [...source.blockForwardings] } : {}) } }
   }
-  private async read(page: Pick<NotebookPage, 'noteId' | 'resource'>, options?: { maxBytes?: number; signal?: AbortSignal }): Promise<{ observation: NoteContentObservation; document?: NoteFileDocument }> {
+  private async readExact(page: Pick<NotebookPage, 'noteId' | 'resource'>, options?: ReadOptions): Promise<NoteRead> {
     const base = { noteId: page.noteId, resource: structuredClone(page.resource) }, original = page.resource
     const workspace = this.ports.workspace(original.workspaceId)
     const unknown = (message: string) => ({ observation: { ...base, status: 'unknown' as const, message } })
@@ -60,31 +62,59 @@ export class NotebookObservationOwner implements NotebookObservationPort {
       return this.observeDocument(page.noteId, { resource: original, document: result.document })
     } catch (error) { options?.signal?.throwIfAborted(); return unknown(error instanceof Error ? error.message : String(error)) }
   }
-  private async findRelocated(state: NotebookState, missing: Extract<NoteContentObservation, { status: 'missing' | 'unknown' | 'invalid' | 'identity-mismatch' }>, options?: { maxBytes?: number; signal?: AbortSignal }): Promise<NoteContentObservation> {
-    const { noteId, resource: from } = missing
-    const unknown = (message: string): NoteContentObservation => ({ noteId, resource: from, status: 'unknown', message })
-    const { result, documents } = await readNoteCorpusFiles(this.ports, { workspaceId: from.workspaceId, path: '.' }, options)
-    if (result.scope.resource?.hostId !== from.hostId || result.scope.resource.workspacePath !== from.workspacePath ||
-        result.coverage.limited || result.coverage.issues.some(issue => issue.kind !== 'symlink'))
-      return unknown('The original Note path is missing and the bounded Workspace read is incomplete. Scan the original workspace to inspect its coverage.')
-    const matches = []
+  private async relocationScope(workspaceId: string, options?: ReadOptions) {
+    const { result, documents } = await readNoteCorpusFiles(this.ports, { workspaceId, path: '.' }, options)
+    const byPath = new Map<string, string>()
+    const byId = new Map<string, NoteCorpusSource[]>()
+    let issue = result.coverage.limited || result.coverage.issues.some(item => item.kind !== 'symlink')
+      ? 'The original Note path is missing and the bounded Workspace read is incomplete. Scan the original workspace to inspect its coverage.' : null
     for (const candidate of documents) {
       options?.signal?.throwIfAborted()
       const identity = readNoteMarkdownHeader(candidate.document.content).noteId
-      if (!identity) return unknown('A Note identity in the original Workspace could not be confirmed. Inspect its saved Markdown before taking a new path.')
-      if (identity === noteId) matches.push(candidate)
-      else if (candidate.resource.path === from.path) return unknown('The registered file path now holds another Note. Check both original resources before updating the location.')
+      if (!identity) {
+        issue ??= 'A Note identity in the original Workspace could not be confirmed. Inspect its saved Markdown before taking a new path.'
+        continue
+      }
+      byPath.set(candidate.resource.path, identity)
+      const candidates = byId.get(identity) ?? []
+      candidates.push(candidate)
+      byId.set(identity, candidates)
     }
-    if (!matches.length) return missing
-    if (matches.length !== 1) return unknown('The original path is missing and several files carry the same Note ID. Resolve the duplicate files before selecting a location.')
-    const match = matches[0]!
-    if (Object.values(state.pages).some(page => page.noteId !== noteId && physicalFileKey(page.resource) === physicalFileKey(match.resource)))
-      return unknown('The observed Note file is already registered under another Note identity. Check the original catalog entry before using it.')
-    if (options?.maxBytes !== undefined && new TextEncoder().encode(match.document.content).byteLength > options.maxBytes)
-      return unknown('The relocated Note exceeds the requested content byte limit. Increase the limit to read its original bytes.')
-    const { observation } = this.observeDocument(noteId, match)
-    if (observation.status !== 'read') return unknown(observation.message)
-    return match.resource.path === from.path ? observation : { ...observation, relocatedFrom: from }
+    return { resource: result.scope.resource, byId, byPath, issue }
+  }
+  /** Keep a single observation of each missing file's scope for the current operation. */
+  private registeredReader(state: NotebookState, options?: ReadOptions) {
+    const scopes = new Map<string, ReturnType<NotebookObservationOwner['relocationScope']>>()
+    return async (page: Pick<NotebookPage, 'noteId' | 'resource'>): Promise<NoteRead> => {
+      const exact = await this.readExact(page, options)
+      if (exact.observation.status !== 'missing') return exact
+      const { noteId, resource: from } = page
+      const unknown = (message: string): NoteRead => ({ observation: { noteId, resource: from, status: 'unknown', message } })
+      const key = JSON.stringify([from.hostId, from.workspaceId, from.workspacePath])
+      let pending = scopes.get(key)
+      if (!pending) {
+        pending = this.relocationScope(from.workspaceId, options)
+        scopes.set(key, pending)
+      }
+      const { resource, byId, byPath, issue } = await pending
+      if (resource?.hostId !== from.hostId || resource.workspacePath !== from.workspacePath)
+        return unknown('The original Host or Workspace changed before finding the Note. Retry the same resource.')
+      if (issue) return unknown(issue)
+      const occupying = byPath.get(from.path)
+      if (occupying && occupying !== noteId)
+        return unknown('The registered file path now holds another Note. Check both original resources before updating the location.')
+      const matches = byId.get(noteId) ?? []
+      if (!matches.length) return exact
+      if (matches.length !== 1) return unknown('The original path is missing and several files carry the same Note ID. Resolve the duplicate files before selecting a location.')
+      const match = matches[0]!
+      if (Object.values(state.pages).some(other => other.noteId !== noteId && physicalFileKey(other.resource) === physicalFileKey(match.resource)))
+        return unknown('The observed Note file is already registered under another Note identity. Check the original catalog entry before using it.')
+      if (options?.maxBytes !== undefined && new TextEncoder().encode(match.document.content).byteLength > options.maxBytes)
+        return unknown('The relocated Note exceeds the requested content byte limit. Increase the limit to read its original bytes.')
+      const observed = this.observeDocument(noteId, match)
+      if (observed.observation.status !== 'read') return unknown(observed.observation.message)
+      return match.resource.path === from.path ? observed : { ...observed, observation: { ...observed.observation, relocatedFrom: from } }
+    }
   }
   async content(state: NotebookState, noteId: string, options?: { maxBytes?: number; signal?: AbortSignal }): Promise<NoteContentObservation> {
     let page: Pick<NotebookPage, 'noteId' | 'resource'> | undefined = state.pages[noteId]
@@ -96,8 +126,7 @@ export class NotebookObservationOwner implements NotebookObservationPort {
       if (this.incompleteSharedScopes.size > 0 || originals[0]!.fileIdentity !== 'confirmed') return { noteId, resource: originals[0]!.resource, status: 'unknown', message: 'The original file scan was incomplete. Refresh that scope to confirm this shared identity; ordinary Files reads remain available.' }
       page = { noteId, resource: originals[0]!.resource }
     }
-    const original = (await this.read(page, options)).observation
-    const observation = state.pages[noteId] && original.status === 'missing' ? await this.findRelocated(state, original, options) : original
+    const { observation } = await (state.pages[noteId] ? this.registeredReader(state, options)(page) : this.readExact(page, options))
     if (observation.status !== 'read') return observation
     if (!state.pages[noteId] && observation.kind !== 'shared-block') return { noteId, resource: observation.resource, status: 'unknown', revision: observation.revision, message: 'This original file no longer declares shared content. Its bytes are retained; inspect the header before using this include.' }
     const query = { noteId, resource: observation.resource, revision: observation.revision, blockIds: observation.blockIds }
@@ -113,19 +142,21 @@ export class NotebookObservationOwner implements NotebookObservationPort {
   }
   async resolve(state: NotebookState, params: NotebookResolveParams, options?: { signal?: AbortSignal }): Promise<NotebookResolveResult> {
     const input = parseNotebookResolveParams(params)
-    return parseNotebookResolveResult(await this.resolveUsing(state, input, page => this.read(page, { ...options, ...(input.mode === 'resolve' && input.maxBytes !== undefined ? { maxBytes: input.maxBytes } : {}) })), input)
+    const read = this.registeredReader(state, { ...options, ...(input.mode === 'resolve' && input.maxBytes !== undefined ? { maxBytes: input.maxBytes } : {}) })
+    return parseNotebookResolveResult(await this.resolveUsing(state, input, read), input)
   }
   /** One write batch memoizes only its actual candidates; no graph scan or persistent relation cache. */
   async resolvePending(state: NotebookState, pending: readonly PendingNoteWikiLink[], source?: { resource: NotebookPage['resource']; document: NoteFileDocument }): Promise<ReadonlyMap<string, NoteLinkTarget>> {
-    const reads = new Map<string, ReturnType<NotebookObservationOwner['read']>>()
+    const reads = new Map<string, Promise<NoteRead>>()
+    const readRegistered = this.registeredReader(state)
     const read = (page: NotebookPage) => {
       const key = notebookFingerprint(page.resource)
       let promise = reads.get(key)
       if (!promise) {
         if (source && notebookFingerprint(source.resource) === key) {
-          const parsed = parseNoteFile(source.document), knowledge = noteKnowledge([{ location: { workspaceId: page.resource.workspaceId, path: page.resource.path }, document: source.document }])
-          promise = parsed.status === 'valid' && parsed.note.noteId === page.noteId ? Promise.resolve({ document: source.document, observation: { status: 'read' as const, noteId: page.noteId, resource: page.resource, revision: source.document.revision, content: source.document.content, actualNoteId: page.noteId, unanchoredBlockCount: parsed.unanchoredBlockCount, blockIds: [...knowledge.sources[0]!.blocks.keys()], ...(knowledge.sources[0]!.blockForwardings.length ? { blockForwardings: [...knowledge.sources[0]!.blockForwardings] } : {}) } }) : this.read(page)
-        } else promise = this.read(page)
+          const observed = this.observeDocument(page.noteId, source)
+          promise = observed.observation.status === 'read' ? Promise.resolve(observed) : readRegistered(page)
+        } else promise = readRegistered(page)
         reads.set(key, promise)
       }
       return promise
@@ -137,7 +168,7 @@ export class NotebookObservationOwner implements NotebookObservationPort {
     }
     return targets
   }
-  private async resolveUsing(state: NotebookState, params: NotebookResolveParams, read: (page: NotebookPage) => ReturnType<NotebookObservationOwner['read']>): Promise<NotebookResolveResult> {
+  private async resolveUsing(state: NotebookState, params: NotebookResolveParams, read: (page: NotebookPage) => Promise<NoteRead>): Promise<NotebookResolveResult> {
     const pages = Object.values(state.pages), candidate = (page: NotebookPage) => ({ noteId: page.noteId, notebookId: page.notebookId, title: page.title, resource: structuredClone(page.resource) })
     if (params.mode === 'search') {
       const query = normalizeNoteLinkName(params.query).toLowerCase(), all = pages.filter(page => normalizeNoteLinkName(page.title).toLowerCase().includes(query))
@@ -153,7 +184,7 @@ export class NotebookObservationOwner implements NotebookObservationPort {
     if (!selected) return unavailable(matching.length > 1 ? 'ambiguous' : matching.length === 0 ? 'missing' : 'unknown', 'page', matching.length > 1 ? 'Several original pages have this title. Choose an exact Note ID; no first match was selected.' : 'This page query or selected identity is not confirmed in this catalog. Its original text is retained.')
     const { observation, document } = await read(selected), { content: _content, ...metadata } = observation as NoteContentObservation & { content?: string }
     if (observation.status !== 'read' || !document) return { ...base, blocks: [], observation: metadata, result: { status: observation.status === 'missing' ? 'missing' : 'unknown', stage: 'original', message: 'message' in observation ? observation.message : 'The original file is not confirmed.' } }
-    const knowledge = noteKnowledge([{ location: { workspaceId: selected.resource.workspaceId, path: selected.resource.path }, document }])
+    const knowledge = noteKnowledge([{ location: { workspaceId: observation.resource.workspaceId, path: observation.resource.path }, document }])
     const source = knowledge.sources[0]!
     const blocks = [...source.blocks.values()].map(block => ({ blockId: block.blockId, text: block.text, type: block.content.type! }))
     const resultBase = { ...base, blocks, observation: metadata }
@@ -169,17 +200,23 @@ export class NotebookObservationOwner implements NotebookObservationPort {
     if (params.notebookId && !state.notebooks[params.notebookId]) throw new AgentMuxError('The requested original Note or Notebook is absent from this durable catalog. Refresh its directory.', 'NOTEBOOK_INPUT_INVALID')
     const selected = new Set(Object.values(state.pages).filter(p => params.noteId ? p.noteId === params.noteId : params.notebookId ? p.notebookId === params.notebookId : true).map(p => p.noteId))
     const observations: NotebookGraph['observations'] = [], documents: { location: { workspaceId: string; path: string }; document: NoteFileDocument }[] = []
-    const observedReads = new Map<string, Awaited<ReturnType<NotebookObservationOwner['read']>>>()
+    const observedReads = new Map<string, NoteRead>()
     const resources = new Map<string, NotebookPage['resource']>()
+    const readRegistered = this.registeredReader(state, { ...options, ...(params.maxBytes === undefined ? {} : { maxBytes: params.maxBytes }) })
     // Per-file reads/revisions are not a cross-file atomic content snapshot.
     for (const page of Object.values(state.pages)) {
       options?.signal?.throwIfAborted()
-      const read = await this.read(page, { ...options, ...(params.maxBytes === undefined ? {} : { maxBytes: params.maxBytes }) })
+      const read = await readRegistered(page)
       observedReads.set(page.noteId, read)
       const { observation, document } = read
       const { content: _body, ...metadata } = observation as NoteContentObservation & { content?: string }
       observations.push(metadata)
-      if (document) { const location = { workspaceId: page.resource.workspaceId, path: page.resource.path }; documents.push({ location, document }); resources.set(JSON.stringify([location.workspaceId, location.path]), page.resource) }
+      if (document) {
+        const { resource } = observation
+        const location = { workspaceId: resource.workspaceId, path: resource.path }
+        documents.push({ location, document })
+        resources.set(JSON.stringify([location.workspaceId, location.path]), resource)
+      }
     }
     // A graph request discovers shared files only in Workspaces whose observed originals
     // actually include a file. The same bounded scan supplies bytes and duplicate evidence.

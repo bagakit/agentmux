@@ -71,7 +71,7 @@ const sameNoteWorkspace = (a: NoteResource, b: NoteResource): boolean =>
   a.hostId === b.hostId && a.workspaceId === b.workspaceId && a.workspacePath === b.workspacePath
 
 /** Validate a content receipt against the exact catalog used for the read. */
-export function noteContentInCatalogScope(state: NotebookState, observation: NoteContentObservation): boolean {
+export function noteContentInCatalogScope(state: NotebookState, observation: NoteContentMetadata): boolean {
   const page = state.pages[observation.noteId]
   if (observation.status === 'read' && observation.relocatedFrom) {
     const target = noteProvenanceResourceKey(observation.resource)
@@ -141,8 +141,8 @@ function validateNoteContentObservation(value: unknown, includeContent: boolean)
   if (p.relocatedFrom !== undefined) {
     const from = resource(p.relocatedFrom)
     const header = typeof p.content === 'string' ? readNoteMarkdownHeader(p.content) : null
-    if (!includeContent || p.status !== 'read' || typeof p.content !== 'string' || from.path === observedResource.path || !sameNoteWorkspace(from, observedResource) ||
-        header?.status !== 'valid' || header.noteId !== p.noteId) bad('The relocated content must confirm the same original Note and Workspace.')
+    if (p.status !== 'read' || from.path === observedResource.path || !sameNoteWorkspace(from, observedResource) ||
+        includeContent && (header?.status !== 'valid' || header.noteId !== p.noteId)) bad('The relocated content must confirm the same original Note and Workspace.')
   }
   if (p.status === 'read') {
     if (p.unanchoredBlockCount !== undefined) count(p.unanchoredBlockCount)

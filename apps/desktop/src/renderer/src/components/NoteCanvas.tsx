@@ -422,7 +422,7 @@ function NoteCanvasSurface({ scope, active = true, onOpen, onOpenFile, onTalk, s
   const dirtyFlags = useAppStore(useShallow(state => {
     const flags: Record<string, boolean> = {}
     for (const item of projection.notes) {
-      const resource = item.page?.resource ?? (item.observation?.status === 'read' ? item.observation.resource : undefined)
+      const resource = item.observation?.status === 'read' ? item.observation.resource : item.page?.resource
       if (!resource) continue
       const key = documentKey(resource.workspaceId, resource.path)
       if (!state.dirtyDocuments[key]) continue
@@ -436,7 +436,7 @@ function NoteCanvasSurface({ scope, active = true, onOpen, onOpenFile, onTalk, s
     if (!active) return docs
     for (const item of projection.notes) {
       if (!visibleNoteSet.has(item.id)) continue
-      const resource = item.page?.resource ?? (item.observation?.status === 'read' ? item.observation.resource : undefined)
+      const resource = item.observation?.status === 'read' ? item.observation.resource : item.page?.resource
       if (!resource) continue
       const key = documentKey(resource.workspaceId, resource.path)
       if (state.dirtyDocuments[key]) docs[item.id] = state.documents[key]
@@ -468,7 +468,8 @@ function NoteCanvasSurface({ scope, active = true, onOpen, onOpenFile, onTalk, s
     navigation.current?.abort()
     if (!active) return
     const page = snapshot?.catalog.pages[noteId]
-    if (page && (!expectedResource || (['hostId', 'workspaceId', 'workspacePath', 'path'] as const).every(field => page.resource[field] === expectedResource[field]))) {
+    const actual = snapshot?.graph.observations.find(item => item.noteId === noteId && item.status === 'read' && item.relocatedFrom)?.resource
+    if (page && (!expectedResource || [page.resource, actual].some(resource => resource && (['hostId', 'workspaceId', 'workspacePath', 'path'] as const).every(field => resource[field] === expectedResource[field])))) {
       if (blockId !== undefined) onOpen(page, blockId)
       else onOpen(page)
       return
@@ -530,7 +531,7 @@ function NoteCanvasSurface({ scope, active = true, onOpen, onOpenFile, onTalk, s
         result.set(item.id, { bodyStatus: null, blocks: [], desiredPortBlockIds: new Set() })
         continue
       }
-      const resource = item.page?.resource ?? (item.observation?.status === 'read' ? item.observation.resource : undefined)
+      const resource = item.observation?.status === 'read' ? item.observation.resource : item.page?.resource
       const dirty = Object.hasOwn(dirtyFlags, item.id)
       const mapped = Boolean(dirtyFlags[item.id])
       const draftDocument = dirtyDocs[item.id]

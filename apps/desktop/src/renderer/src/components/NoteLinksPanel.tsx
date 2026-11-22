@@ -146,7 +146,9 @@ function NoteLinksPanelSurface({ noteId, active = true, selectedBlockId, onOpen,
   const openFile: OpenFile = (file, blockId, signal) => openOriginal(cancel => onOpenFile?.(file, blockId, cancel), signal)
   const navigate: Navigate = (id, resource, blockId) => {
     const page = snapshot?.catalog.pages[id]
-    if (page && sameNoteResource(page.resource, resource)) void openOriginal(signal => onOpen(page, blockId, signal)).catch(() => {})
+    const observed = snapshot?.graph.observations.find(item => item.noteId === id && item.status === 'read' && item.relocatedFrom && page && sameNoteResource(item.relocatedFrom, page.resource))
+    if (page && (sameNoteResource(page.resource, resource) || observed && sameNoteResource(observed.resource, resource)))
+      void openOriginal(signal => onOpen(page, blockId, signal)).catch(() => {})
     else if (onOpenFile) void openFile({ ...resource, noteId: id }, blockId).catch(() => {})
     else setNavigationIssue('Opening this original file is unavailable here. Its exact identity is kept; return to the original file surface.')
   }

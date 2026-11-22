@@ -1,4 +1,4 @@
-import { AgentMuxError, parseNotebookGraph, type NotebookGraph, type NotebookGraphParams, type NoteContentObservation } from '@agentmux/core/notebook-observation'
+import { AgentMuxError, noteContentInCatalogScope, parseNotebookGraph, type NotebookGraph, type NotebookGraphParams, type NoteContentObservation } from '@agentmux/core/notebook-observation'
 import { parseNotebookState, type NotebookState } from '@agentmux/core/notebook-catalog'
 import type { NotebookResolveParams, NotebookResolveResult } from '@agentmux/core/note-links'
 
@@ -27,13 +27,14 @@ export function parseNotebookGraphSnapshot(value: unknown, params: NotebookGraph
     if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).some(key => !['catalog', 'graph'].includes(key))) protocol('The original Note graph snapshot is invalid.')
     const input = value as NotebookGraphSnapshot, catalog = parseNotebookState(input.catalog), graph = parseNotebookGraph(input.graph, params)
     if (graph.catalogRevision !== catalog.revision) protocol('The Note graph and its directory do not belong to the same snapshot.')
+    const registered = new Map(graph.observations.filter(item => catalog.pages[item.noteId] && noteContentInCatalogScope(catalog, item)).map(item => [item.noteId, item]))
     for (const page of Object.values(catalog.pages)) {
-      if (!graph.observations.some(item => item.noteId === page.noteId && sameResource(item.resource, page.resource))) protocol('The graph omitted an original catalog resource.')
+      if (!registered.has(page.noteId)) protocol('The graph omitted an original catalog resource.')
     }
     const sharedIds = new Set(graph.observations.filter(item => item.kind === 'shared-block' && item.status === 'read').map(item => item.noteId))
     for (const observation of graph.observations) {
-      const page = catalog.pages[observation.noteId]
-      if (page && sameResource(page.resource, observation.resource)) { continue }
+      if (registered.get(observation.noteId) === observation) continue
+      if (observation.status === 'read' && observation.relocatedFrom) protocol('The relocation does not confirm an original catalog resource.')
       const duplicate = sharedIds.has(observation.noteId) && graph.duplicateNoteIds.includes(observation.noteId)
       if (observation.status !== 'read' || observation.kind !== 'shared-block' && !duplicate || observation.kind === 'shared-block' && observation.fileIdentity === undefined) protocol('The Note graph contains an unrelated original resource.')
     }
@@ -48,5 +49,5 @@ export function noteContentMatchesGraph(snapshot: NotebookGraphSnapshot, content
   if (content.status !== 'read') return false
   const observed = snapshot.graph.observations.find(item => item.noteId === content.noteId && sameResource(item.resource, content.resource))
   return Boolean(!snapshot.graph.duplicateNoteIds.includes(content.noteId) && observed?.status === 'read' && content.actualNoteId === content.noteId &&
-    sameResource(observed.resource, content.resource) && observed.revision === content.revision && observed.kind === content.kind)
+    noteContentInCatalogScope(snapshot.catalog, content) && observed.revision === content.revision && observed.kind === content.kind)
 }
