@@ -1,11 +1,15 @@
 // @vitest-environment happy-dom
-import { act } from 'react'
+import { act, useState } from 'react'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { iconShapes } from '@agentmux/client-ui/icons'
 import type { AgentPromotionReceipt } from '@agentmux/core/agent-promotion'
+import type { AgentMuxSpatialGraph } from '@agentmux/core/spatial-graph'
 import { AUTHORED_ICON_DEFINITIONS } from '../../../packages/client-ui/src/theme/icon-authored'
 import { composerConfig, composerDOM, composerSession } from './helpers/composer-dom-fixture'
 import { useAppStore } from '../src/renderer/src/store'
+import * as store from '../src/renderer/src/store'
+import { FocusContextMenu } from '../src/renderer/src/components/FocusContextMenu'
+import { agentContextForSession } from '../src/renderer/src/lib/focus-context'
 import { api } from '../src/renderer/src/lib/api'
 import { applyConfigEdit } from '../src/shared/config-edit'
 import { PromotionSettingsPane } from '../src/renderer/src/components/settings/PromotionSettingsPane'
@@ -57,6 +61,66 @@ it('the actual Agent menu hands Promotion to the exact original Region and share
     runId: original.control.run.runId, actionId: 'mote-promotion' })
   expect(old).not.toHaveBeenCalled(); expect(document.querySelector('[role="dialog"]')).toBeNull()
   expect(dom.draft(original.id)).toBe('Keep the original draft')
+})
+it.each(['mote', 'incoming', 'foreign', 'project', 'unknown'] as const)('the shared Agent menus qualify Promotion using original %s facts', async facts => {
+  const org = { reference: { runtimeId: 'runtime', spaceId: 'mote' }, kind: 'mote' as const, organizationId: 'topic', title: 'Research Mote' }
+  const coordinator = { ...original, creation: { createOperationId: 'incoming-operation', takeover: {
+    source: { hostId: 'local', runtimeId: 'runtime', agentSessionId: 'another-agent', run: null, organization: null },
+    destination: { owner: { runtimeId: 'runtime' }, address: { ...reference, spaceId: 'mote', zoneId: 'zone', workspaceId: 'scratch' }, organization: org },
+    nature: null,
+  } } }
+  const session = facts === 'incoming' ? coordinator : original
+  const showPromotion = facts !== 'mote' && facts !== 'incoming'
+  useAppStore.setState({ sessions: [session] })
+  const graph: AgentMuxSpatialGraph | null = facts === 'incoming' || facts === 'unknown' ? null : {
+    spaces: [{ spaceId: 'mote', kind: 'mote', topicId: 'topic', name: 'Research Mote', hostId: 'local', directoryPath: original.workspacePath, projectId: null }],
+    zones: [
+      { zoneId: 'zone', workspaceId: 'scratch', kind: 'home', hostId: 'local', directoryPath: original.workspacePath, branch: null },
+      { zoneId: 'project-zone', workspaceId: 'workspace', kind: 'directory', hostId: 'local', directoryPath: original.workspacePath, branch: null },
+    ],
+    bindings: [{ spaceId: 'mote', zoneId: 'zone' }],
+    tabs: [{ tabId: 'saved-tab', workspaceId: facts === 'project' ? 'workspace' : 'scratch',
+      zoneId: facts === 'project' ? 'project-zone' : 'zone', name: null, regionIds: ['saved-region'] }],
+    regions: [{ tabId: 'saved-tab', regionId: 'saved-region', kind: 'agent', agentSessionId: original.control.agentSessionId,
+      runId: original.control.run.runId, execution: { hostId: facts === 'foreign' ? 'other-host' : 'local', cwd: original.workspacePath } }],
+    layouts: {}, tabLayouts: {}, resources: {},
+  }
+  const spatial = vi.spyOn(store, 'currentCoreSpatialGraph').mockReturnValue(graph)
+  const takeOver = vi.fn()
+  const menuItems = () => [...document.querySelectorAll('[role="menuitem"]')].map(item => item.textContent?.trim())
+  try {
+    await dom.render(<WorkbenchPresentationContext.Provider value={{ active: true, retainedRegionId: null, reference }}>
+      <AgentRegionHeader name="Original work" executorLabel="Codex" sessionId={session.id} sessionKind="agent" regionId={reference.regionId}
+        executionHost={{ id: 'local', label: 'This Mac', cwd: original.workspacePath, configured: true }} readOnly={false}
+        onTakeOver={takeOver} onHistory={() => {}} />
+    </WorkbenchPresentationContext.Provider>)
+    await act(async () => {
+      const trigger = document.querySelector<HTMLButtonElement>('[aria-label^="More actions for"]')!
+      trigger.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerType: 'mouse' }))
+      trigger.click()
+    })
+    expect(Boolean(document.querySelector('[data-agent-promotion]'))).toBe(showPromotion)
+    expect(menuItems()).toEqual(expect.arrayContaining(['Take over', 'Conversation history']))
+    expect(dom.draft(original.id)).toBe('Keep the original draft')
+
+    const focus = agentContextForSession(session, undefined, 'Original work', composerConfig.workspaces[0], null)
+    function FocusFixture() {
+      const [open, setOpen] = useState(false)
+      return <FocusContextMenu open={open} context={focus} onOpenChange={setOpen} onRename={() => {}} onRestoreFocus={() => {}}>
+        <button data-original-focus-agent>Original Focus Agent</button>
+      </FocusContextMenu>
+    }
+    await dom.render(<FocusFixture />)
+    await act(async () => {
+      const trigger = document.querySelector<HTMLButtonElement>('[data-original-focus-agent]')!
+      trigger.focus()
+      trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'F10', shiftKey: true, bubbles: true, cancelable: true }))
+    })
+    await vi.waitFor(() => expect(menuItems()).toContain('Conversation history'))
+    expect(Boolean(document.querySelector('[data-agent-promotion]'))).toBe(showPromotion)
+    expect(menuItems()).toContain('Take over')
+    expect(useAppStore.getState().sessions).toEqual([session])
+  } finally { spatial.mockRestore() }
 })
 it('the Topic menu uses the same Promotion symbol while retaining its original Topic owner', async () => {
   const promote = vi.fn()

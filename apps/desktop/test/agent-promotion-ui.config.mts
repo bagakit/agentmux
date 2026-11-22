@@ -8,6 +8,7 @@ const mutations = {
   'settings-save': ['components/settings/PromotionSettingsPane.tsx', 'promotion: { ...current.promotion, enabled }', 'promotion: { ...current.promotion, enabled: true }'],
   'header-menu': ['components/AgentRegionHeader.tsx', 'onPromote={promotion.open ? () => { handoffFocus.current = true; promotion.open?.(moreTrigger.current ?? undefined) } : undefined}', 'onPromote={undefined}'],
   'shared-owner': ['lib/use-agent-promotion.tsx', "actionId: 'mote-promotion'", "actionId: 'take-over'"],
+  'mote-membership': ['lib/use-agent-promotion.tsx', 'Boolean(session && !belongsToMote(session))', 'Boolean(session)'],
   'retained-recovery': ['components/AgentPromotionRecovery.tsx',
     "!receipt ? 'Could not read earlier Promotion'\n      : issue ? 'Earlier Promotion continuation unconfirmed' : 'Earlier Promotion partially complete'",
     "'Earlier Promotion result'"],
