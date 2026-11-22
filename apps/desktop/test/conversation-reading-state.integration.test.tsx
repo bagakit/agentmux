@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { fixturePath } from '../scripts/lib/fixture-values.mjs'
+import { fixtureEpoch } from '../../../test/fixture-values.mjs'
 import { act, useEffect } from 'react'
 import type { Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest'
@@ -25,6 +26,7 @@ import { ConversationAnnotationOwner } from './helpers/conversation-annotation-o
 import { nativeHistoryFixture, jsonl } from '../../../packages/core/test/fixtures/native-history-session'
 import { desktopConversationReadBridge } from './helpers/conversation-read-bridge'
 import * as markdown from '../../../packages/client-ui/src/lib/agent-markdown'
+import { ConversationBodyWork } from '../../../packages/client-ui/src/lib/conversation-body-work'
 
 const observation = vi.hoisted(() => ({ enabled: false, refresh: vi.fn<() => Promise<void>>() }))
 vi.mock('../src/renderer/src/components/TerminalView', () => ({
@@ -237,14 +239,14 @@ async function fixture(items: AgentSessionHistoryItem[], control = controlA) {
   }
 }
 function holdNextRead(
-  predicate: (input: Parameters<typeof api.conversation.readAgentConversation>[0]) => boolean = () => true,
+  predicate: (...args: Parameters<typeof api.conversation.readAgentConversation>) => boolean = () => true,
 ) {
   const original = vi.mocked(api.conversation.readAgentConversation).getMockImplementation()!
   let entered = false,
     returned = false,
     release!: () => void
   vi.mocked(api.conversation.readAgentConversation).mockImplementation(async (...args) => {
-    const hold = !entered && predicate(args[0])
+    const hold = !entered && predicate(...args)
     if (hold) entered = true
     const page = await original(...args)
     if (hold) {
@@ -662,6 +664,130 @@ describe('Conversation reading state through current Core and presentation owner
     })
     expect(feed.scrollTop).toBe(100)
     expect(original.getBoundingClientRect().top - feed.getBoundingClientRect().top).toBe(20)
+  })
+  it.each(['navigation only', 'an exact pending source card', 'a cancelled navigation'] as const)('an Activity wheel gives automatic Earlier busy feedback with %s', async shape => {
+    const f = await nativeHistoryFixture('claude', jsonl(Array.from({ length: 250 }, (_, index) => ({
+      type: 'assistant', uuid: `original-${index}`, sessionId: 'native-main',
+      timestamp: new Date(fixtureEpoch(index)).toISOString(),
+      message: { role: 'assistant', content: [{ type: 'text', text: `Message body for original-${index}` }] },
+    }))), { agentSessionId: controlA.agentSessionId })
+    closes.push(f.close)
+    const sourceGeometry = shape === 'an exact pending source card'
+    await f.store.readCapturedHistory(controlA.agentSessionId)
+    if (sourceGeometry) await f.store.applyTimelineMutation({ type: 'append', agentSessionId: controlA.agentSessionId, item: {
+      id: 'original-pending-submission', agentSessionId: controlA.agentSessionId, kind: 'user_message', source: 'user', status: 'complete',
+      title: 'Exact pending submission', content: 'Original submission that still needs its native record', authorHuman: true,
+      createdAt: fixtureEpoch(248, 1), updatedAt: fixtureEpoch(248, 1), conversation: { sameEvent: { hostId: controlA.hostId, agentSessionId: controlA.agentSessionId,
+        source: { kind: 'native', providerId: 'claude', nativeSessionId: 'native-main', recordId: 'unread-exact-native-record' } } }
+    } })
+    await desktopConversationReadBridge(f, closes)
+    const render = (visible = true, readingKey = f.session.run.runId) => act(async () => root.render(
+      <ActivityView {...activityReadingProps({ control: { ...controlA, run: f.session.run }, workspaceRoot: f.root, visible, readingKey })} />))
+    await render()
+    await earlierReady()
+    const view = geometry(), { feed } = view, original = turn('original-249')
+    const submission = '[data-message-id$="original-pending-submission"]'
+    const pendingCard = () => host.querySelector(`${submission} [aria-label="正在读取对应来源"]`)
+    if (sourceGeometry) expect(host.querySelector(submission)).not.toBeNull()
+    const attempts = new Set<AbortSignal>()
+    let beforeContinuation: { scroll: number; offset: number; sourceBusy: boolean } | undefined
+    const held = holdNextRead((input, options) => {
+      if (!input.cursor || !options?.signal) return false
+      attempts.add(options.signal)
+      if (attempts.size !== 2) return false
+      beforeContinuation = { scroll: feed.scrollTop, offset: original.getBoundingClientRect().top, sourceBusy: Boolean(pendingCard()) }
+      return true
+    })
+    const prepend = () => turnLoaded('original-0') ? 200 : turnLoaded('original-50') ? 100 : 0
+    const displacement = () => prepend() + (pendingCard() ? 24 : 0)
+    Object.defineProperty(feed, 'scrollHeight', { configurable: true, get: () => 3000 + displacement() })
+    feed.querySelector<HTMLElement>('[data-conversation-reading-tail]')!.getBoundingClientRect = () =>
+      new DOMRect(0, 3000 + displacement() - feed.scrollTop, 500, 0)
+    original.getBoundingClientRect = () => new DOMRect(0, 20 + displacement() - feed.scrollTop, 500, 40)
+    await view.scroll(1500)
+    await view.scroll(1000)
+    feed.scrollTop = 0
+    const copy = original.querySelector<HTMLButtonElement>('[title="Copy message"]')!
+    await act(async () => copy.focus())
+    const text = original.querySelector('.log-turn__body p')!.firstChild!, range = document.createRange()
+    range.setStart(text, 0); range.setEnd(text, 7)
+    getSelection()!.addRange(range)
+    const restores: Array<{ requests: number; prepended: number }> = []
+    const restore = ConversationBodyWork.prototype.restore
+    vi.spyOn(ConversationBodyWork.prototype, 'restore').mockImplementation(function (this: ConversationBodyWork, ...args) {
+      if (host.querySelector('.activity-feed__reading-action[aria-busy="true"]'))
+        restores.push({ requests: attempts.size, prepended: prepend() })
+      return restore.apply(this, args)
+    })
+
+    await act(async () => original.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: -100 })))
+    await wait(() => {
+      expect(held.entered()).toBe(true)
+      expect(sample().loading).toBe(true)
+      expect(nativeIds()).toHaveLength(200)
+    })
+    const earlier = host.querySelector<HTMLButtonElement>('.activity-feed__reading-action[aria-busy="true"]')!
+    expect(earlier.textContent).toContain('Loading earlier')
+    expect(earlier.disabled).toBe(true)
+    expect(document.activeElement).toBe(copy)
+    expect(getSelection()!.getRangeAt(0)).toBe(range)
+    const position = beforeContinuation!
+    expect(position.sourceBusy).toBe(false)
+    expect(original.getBoundingClientRect().top).toBe(position.offset)
+    if (sourceGeometry) {
+      expect(pendingCard(), 'The exact source card keeps its original reading activity').not.toBeNull()
+      expect(restores).toContainEqual({ requests: 2, prepended: 100 })
+      expect(feed.scrollTop).toBe(position.scroll + 24)
+    } else {
+      expect(restores, 'Starting the second read with its accepted frame still visible is navigation feedback')
+        .not.toContainEqual({ requests: 2, prepended: 100 })
+      expect(feed.scrollTop).toBe(position.scroll)
+    }
+
+    if (shape === 'a cancelled navigation') {
+      const superseded = [...attempts].at(-1)!
+      await render(false)
+      await wait(() => expect(superseded.aborted).toBe(true))
+      expect(host.querySelector('.activity-feed__reading-action[aria-busy="true"]')).toBeNull()
+      await render(true, 'next-original-reading-generation')
+      await earlierReady()
+      const nextAttempts = new Set<AbortSignal>()
+      const next = holdNextRead((input, options) => {
+        if (!input.cursor || !options?.signal) return false
+        nextAttempts.add(options.signal)
+        return nextAttempts.size === 2
+      })
+      getSelection()!.removeAllRanges()
+      feed.scrollTop = 0
+      await act(async () => feed.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: -100 })))
+      await wait(() => {
+        expect(next.entered()).toBe(true)
+        expect(nativeIds()).toHaveLength(200)
+      })
+      await act(async () => held.release())
+      await wait(() => expect(held.returned()).toBe(true))
+      expect(sample().loading).toBe(true)
+      expect(host.querySelector('.activity-feed__reading-action[aria-busy="true"]')).not.toBeNull()
+      await act(async () => next.release())
+      await wait(() => {
+        expect(sample().loading).toBe(false)
+        expect(nativeIds()).toHaveLength(250)
+      })
+      return
+    }
+
+    await act(async () => held.release())
+    await wait(() => {
+      expect(nativeIds()).toHaveLength(250)
+      expect(sample()).toMatchObject({ loading: false, inFlight: false })
+      expect(pendingCard()).toBeNull()
+    })
+    expect(feed.scrollTop).toBe(position.scroll + 100)
+    expect(original.getBoundingClientRect().top).toBe(position.offset)
+    expect(turn('original-249')).toBe(original)
+    expect(document.activeElement).toBe(copy)
+    expect(getSelection()!.getRangeAt(0)).toBe(range)
+    expect(getSelection()!.toString()).toBe('Message')
   })
   it('Activity latest displays the original body while input projection waits', async () => {
     const content = 'Original native answer while saved inputs are recovering'

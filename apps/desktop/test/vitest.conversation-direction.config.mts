@@ -7,12 +7,15 @@ import base from './vitest.conversation-unified-consumers.config.mts'
 const mutation = process.env.AGENTMUX_CONVERSATION_DIRECTION_MUTATION
 const navigation = '/renderer/src/lib/session-conversation-window.ts'
 const reader = '/client-ui/src/lib/use-conversation-view.ts'
+const activity = '/renderer/src/components/ActivityView.tsx'
 const regression = {
   'global-error': [navigation, 'reading?.enabled && !view.held && window?.navigation', 'reading?.enabled && !view.held && !view.error && window?.navigation'],
   'block-prior-reading': [navigation, 'reading?.enabled && !view.held && window?.navigation', 'reading?.enabled && !view.held && !bindingChanged && window?.navigation'],
   'retry-stalled-direction': [navigation, '(stalled?.id !== window.id || stalled?.revision !== window.revision)', 'true'],
   'settle-foreign-read': [reader, 'return current.inFlight === initiated ? settle() : null', 'return settle()'],
-  'wait-for-input-projection': [navigation, "{ inputProjection: 'committed' as const }", '{}']
+  'wait-for-input-projection': [navigation, "{ inputProjection: 'committed' as const }", '{}'],
+  'publish-navigation-progress': [reader, 'let releaseProgress = readOptions.progress?.(sourceRead)', 'let releaseProgress: (() => void) | undefined'],
+  'isolate-source-progress': [activity, 'if (sourceRead && submissionReadSources.has(conversationReadSourceKey(sourceRead))) return', 'void sourceRead']
 } as const
 if (mutation) assert.ok(Object.hasOwn(regression, mutation), 'Known conversation direction regression')
 export default defineConfig({ ...base,
@@ -20,7 +23,7 @@ export default defineConfig({ ...base,
     name: 'global-conversation-error-regression', enforce: 'pre' as const,
     transform(source: string, id: string) {
       const file = id.split('?')[0]!
-      if (!file.endsWith(navigation) && !file.endsWith(reader)) return
+      if (!file.endsWith(navigation) && !file.endsWith(reader) && !file.endsWith(activity)) return
       let loaded = source
       if (mutation) {
         const [owner, current, previous] = regression[mutation as keyof typeof regression]
