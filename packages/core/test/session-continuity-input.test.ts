@@ -28,10 +28,15 @@ async function fixture(options: { deferManagedInput?: boolean; managedDelivery?:
   h.client.providers.replace(provider)
   const status = inner.kernel.status.bind(inner.kernel), input = inner.kernel.input
   let ready = options.ready !== false, handshakeBytes = 0, loseInputAck = options.loseInputAck === true
-  inner.kernel.status = vi.fn(async (id: string) => ({ ...await status(id),
+  inner.kernel.status = vi.fn(async (id: string) => ({ ...(id === 'recovered-run' && prepared ? recoveredRun() : await status(id)),
     acceptedInputBytes: (await status(id)).acceptedInputBytes + handshakeBytes,
     state: id === 'run-recipient' ? { type: 'exited', code: 0, signal: null } : { type: 'running' } }))
-  inner.kernel.start = vi.fn(async () => ({ ...h.run('recovered-run'), acceptedInputBytes: 0 }))
+  inner.kernel.creationRuntimeIdentity = () => ({ runtimeId: 'fixture-runtime', instanceId: 'fixture-runtime', protocolVersion: 1, buildIdentity: 'fixture' })
+  let prepared: { program: string; args: string[]; cwd: string; operationKey: string } | undefined
+  const recoveredRun = () => ({ ...h.run('recovered-run'), ...prepared, lifecycleOperationId: prepared?.operationKey ?? null, acceptedInputBytes: 0 })
+  inner.kernel.list = vi.fn(async () => prepared ? [recoveredRun()] : [])
+  inner.kernel.start = vi.fn(async (spec: NonNullable<typeof prepared>) => { prepared = spec; return recoveredRun() })
+  inner.kernel.startPrepared = (spec: NonNullable<typeof prepared>, operationKey: string) => inner.kernel.start({ ...spec, operationKey })
   inner.kernel.input = vi.fn(async (id: string, operation: any) => {
     const result = await input(id, { ...operation, expectedByte: operation.expectedByte - handshakeBytes })
     if (loseInputAck) { loseInputAck = false; throw new Error('Original input ACK lost after applying its exact bytes') }
@@ -39,7 +44,7 @@ async function fixture(options: { deferManagedInput?: boolean; managedDelivery?:
       run: { ...result.run, acceptedInputBytes: result.run.acceptedInputBytes + handshakeBytes } }
   })
   inner.hookServer.isRunning = () => true
-  inner.hookServer.createBinding = () => ({ bindingId: 'binding'.padEnd(43, 'D'),
+  inner.hookServer.createBinding = (_session: string, _provider: string, bindingId: string) => ({ bindingId,
     endpoint: { url: 'http://127.0.0.1:0', token: 'endpoint'.padEnd(43, 'C') }, bindRun: async () => {}, close: async () => {} })
   const managedDispatch = options.deferManagedInput ? vi.spyOn(inner, 'deliverPostLaunchPrompt').mockResolvedValue(false) : undefined
   inner.probePreparedAgent = async () => ({ providerId, executable: providerId, installed: true, capabilities: provider.catalog.capabilities })
@@ -74,7 +79,7 @@ async function fixture(options: { deferManagedInput?: boolean; managedDelivery?:
     policy: { reminderMode: options.reminder === false ? 'off' as const : 'default-plus-custom' as const, reminderAppend: 'Retain the original constraints.',
       continuationEnabled: options.continuation !== false, continuationPrompt: 'Continue the original task exactly.' } }
   const result = await h.client.ensureAgentContinuity(original)
-  expect(result.kind).toBe('resumed')
+  expect(result.kind, 'reason' in result ? result.reason + ': ' + (await h.store.readMetadata('recipient'))?.continuity?.error : undefined).toBe('resumed')
   const operation = () => h.client.agentSession('recipient').continuityOperations!['original-continuity']!
   // Explicitly retained pre-marker packet: this is stored history, not a new
   // automatic recovery policy generating editable reminder/continuation content.
@@ -280,6 +285,65 @@ describe('retained historical continuity combined input consumer', () => {
       expect((await h.client.inspectAgentPromptSubmission({ kind: 'prompt', agentSessionId: 'recipient', expectedRun: { runId: 'recovered-run' }, submissionId: 'new-user-original-input' }))?.admission?.acknowledged).toBe(true)
     } finally { await h.close() }
   })
+
+  it.each(['working', 'ambiguous', 'main-activity'] as const)
+    ('writes no continuation when %s changes in the last store decision before terminal input', async change => {
+      const h = await fixture({ ready: false })
+      try {
+        await expect.poll(() => h.delivery().reason).toContain('native input evidence is unconfirmed')
+        const run = h.delivery().key.expectedRun
+        await h.inner.registry.update('recipient', run, (current: AgentMuxStoredAgentSession) => {
+          const operation = current.continuityOperations!['original-continuity']!
+          return { ...current, continuityOperations: { ...current.continuityOperations,
+            [operation.operationId]: { ...operation, interruption: { state: 'interrupted', support: 'provider',
+              source: 'native-protocol', previousRun: operation.previousRun, nativeTarget: operation.nativeTarget!,
+              observedAt: operation.observedAt, reason: 'native-turn-interrupted', nativeTurnId: 'original-turn' } } } }
+        })
+        const coordinator = h.inner.promptSubmission
+        const applyInput = coordinator.applyInput.bind(coordinator)
+        let checkingWrite = false, inserted = false, storeRefusal: string | undefined
+        vi.spyOn(coordinator, 'applyInput').mockImplementation(async (...args) => {
+          checkingWrite = true
+          try { return await applyInput(...args) }
+          finally { checkingWrite = false }
+        })
+        const newNativeFact = (current: AgentMuxStoredAgentSession): AgentMuxStoredAgentSession => {
+          const observedAt = Math.max(current.updatedAt + 1, Date.now())
+          if (change === 'ambiguous') {
+            const handle = current.nativeHandle
+            if (handle?.kind !== 'provider') throw new Error('Expected the original Provider target')
+            return { ...current, updatedAt: observedAt, nativeSourceObservation: { state: 'ambiguous', run, observedAt,
+              reason: 'frontend-selection-unconfirmed', candidates: [handle, { ...handle, sessionId: 'other-native' }] } }
+          }
+          if (change === 'main-activity') return { ...current, updatedAt: observedAt,
+            semanticStatus: { state: 'done', source: 'native-transcript', observedAt, nativeTurnId: 'original-turn', evidenceRevision: 1 },
+            recoveryActivity: { state: 'active', mainState: 'active', sequence: 2, observedAt, evidenceRevision: 2, run,
+              hookReceiptId: 'new-hook', nativeTurnId: 'different-turn', sourceId: 'original-source', nativeSessionId: 'native-original' } }
+          return { ...current, updatedAt: observedAt,
+            semanticStatus: { state: 'working', source: 'native-hook', observedAt, nativeTurnId: 'different-turn' } }
+        }
+        const update = coordinator.deps.updateExactAgentSession.bind(coordinator.deps)
+        vi.spyOn(coordinator.deps, 'updateExactAgentSession').mockImplementation(async (id, expectedRun, changeSession, ...options) => {
+          if (!checkingWrite || inserted) return await update(id, expectedRun, changeSession, ...options)
+          return await update(id, expectedRun, (current: AgentMuxStoredAgentSession) => {
+            inserted = true
+            // The final Store callback receives a newer fact that async authority reads did not see.
+            try { return changeSession(newNativeFact(current)) }
+            catch (error) {
+              if (error instanceof AgentMuxError) storeRefusal = error.code
+              throw error
+            }
+          }, ...options)
+        })
+        h.setReady(true)
+        await h.wake()
+        await expect.poll(() => inserted).toBe(true)
+        await expect.poll(() => h.delivery().phase).not.toBe('dispatching')
+        expect(storeRefusal, h.delivery().reason).toBe(change === 'ambiguous' ? 'CONTINUITY_INPUT_UNCONFIRMED' : 'CONTINUITY_INPUT_SUPERSEDED')
+        expect(h.input).not.toHaveBeenCalled()
+        expect(h.client.agentSession('recipient').run).toEqual(run)
+      } finally { await h.close() }
+    })
 
   it('never resends an unknown original input after a lost ACK, rejoin or newer healthy observation', async () => {
     const h = await fixture({ ready: false })

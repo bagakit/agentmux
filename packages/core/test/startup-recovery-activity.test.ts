@@ -3,7 +3,9 @@ import { fixtureEpoch } from './helpers/fixture-values.js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { agentContinuityAdmission } from '../src/agent-session-recovery/continuity-policy.js'
 import { DEFAULT_AGENT_CONTINUITY_POLICY } from '../src/agent-session-recovery/continuity-contract.js'
-import { invalidateAgentIdleEvidence } from '../src/agent-semantic-state.js'
+import { nativeInputSourceId } from '../src/native-input-correlation.js'
+import { normalizeStoredAgentSession } from '../src/agent-session-store.js'
+import { invalidateAgentIdleEvidence, nativeTurnCutAtInputClaim, transitionAgentSemanticStatus } from '../src/agent-semantic-state.js'
 import type { AgentMuxStoredAgentSession, AgentRecoveryActivity } from '../src/types.js'
 import { rpcOwnerFixture } from './helpers/public-rpc-owner.js'
 import { hostedTestClient } from './helpers/hosted-runtime-port.js'
@@ -24,6 +26,14 @@ function session(age = 1000): AgentMuxStoredAgentSession {
     semanticStatus: { state: 'done', source: 'native-transcript', observedAt: now - age, nativeTurnId: 'original-turn' },
     nativeTurnEnds: { run: { runId: 'original-run' }, providerId: 'codex', nativeHandle,
       turns: { 'original-turn': { recordId: 'original-end', nativeObservedAt: now - age, observedAt: now } } } }
+}
+
+function interruptedSession(age?: number): AgentMuxStoredAgentSession {
+  const original = session(age)
+  original.semanticStatus!.state = 'running'
+  original.semanticStatus!.observedAt = now
+  original.nativeTurnEnds!.turns['original-turn']!.endReason = 'interrupted'
+  return original
 }
 
 function admission(original: AgentMuxStoredAgentSession, at = now) {
@@ -128,7 +138,85 @@ describe('original native activity age for startup recovery', () => {
   })
 })
 
-async function recoveryFixture(options: { age?: number; consumed?: boolean; unknown?: boolean; onlyNativeActivity?: 'active' | 'idle' } = {}) {
+describe('exact native interruption for startup recovery', () => {
+  it('qualifies recent interruption under the existing active recovery policy', () => {
+    const original = interruptedSession()
+    expect(admission(original)).toMatchObject({ kind: 'resume', reason: 'recent-activity' })
+    const timing = { session: original, trigger: 'startup' as const, admittedAt: now, now }
+    expect(agentContinuityAdmission({ ...timing, policy: { ...policy, activeRecovery: 'manual' } })).toEqual({
+      kind: 'pending', reason: 'active-manual' })
+    expect(agentContinuityAdmission({ ...timing, policy: { ...policy, activeRecoveryDelayMs: 1 } })).toEqual({
+      kind: 'pending', reason: 'active-delay', nextActionAt: now + 1 })
+  })
+
+  it.each(['run', 'provider', 'locator', 'turn', 'source', 'completed', 'absent', 'missing-time', 'future-time', 'old-time'] as const)
+    ('does not qualify an unconfirmed or expired interruption (%s)', change => {
+      const original = interruptedSession(change === 'old-time' ? policy.confirmedIdleWindowMs + 1 : undefined)
+      const ends = original.nativeTurnEnds!
+      if (change === 'run') ends.run = { runId: 'foreign-run' }
+      if (change === 'provider') ends.providerId = 'foreign-provider'
+      if (change === 'locator' && ends.nativeHandle.kind === 'provider') ends.nativeHandle = {
+        ...ends.nativeHandle, transcriptPath: ends.nativeHandle.transcriptPath + '.different' }
+      if (change === 'turn') original.semanticStatus!.nativeTurnId = 'other-turn'
+      if (change === 'source') original.nativeSourceObservation = { state: 'changed', run: original.run, observedAt: now, reason: 'source-changed' }
+      if (change === 'completed') ends.turns['original-turn']!.endReason = 'completed'
+      if (change === 'absent') delete original.nativeTurnEnds
+      if (change === 'missing-time') delete ends.turns['original-turn']!.nativeObservedAt
+      if (change === 'future-time') ends.turns['original-turn']!.nativeObservedAt = now + 1
+      expect(admission(original).kind).toBe('pending')
+    })
+
+  it.each(['exact', 'equal-time', 'foreign-run', 'foreign-source', 'other-turn', 'queued'] as const)
+    ('uses only an exact native admission as turn attribution (%s)', kind => {
+      const original = interruptedSession()
+      const plan = { kind: 'native-rpc' as const, protocolId: 'fixture', actorId: 'original-actor',
+        sourceId: nativeInputSourceId({ providerId: 'codex', nativeSessionId: kind === 'foreign-source' ? 'foreign' : 'original-native' }),
+        threadId: 'original-native', operation: 'start-or-steer' as const }
+      const exact = kind === 'exact' || kind === 'equal-time'
+      original.promptCompletionAdmission = {
+        submissionId: 'original-input', operationId: 'original-input', transport: 'native', acknowledged: true,
+        ...(kind === 'equal-time' ? { nativeTurnCut: { claimedAt: now - 1000, previousTurnId: 'earlier-turn' } } : {}),
+        native: { plan, outcome: 'admitted', ...(kind === 'queued' ? { queuedSubmissionId: 'queue-id' }
+          : { turnId: kind === 'other-turn' ? 'other-turn' : 'original-turn' }) },
+        intent: { run: kind === 'foreign-run' ? { runId: 'other-run' } : original.run,
+          ownerInstanceId: 'original-owner', prompt: 'Original prompt', plan }
+      }
+      expect(admission(original).kind).toBe(exact ? 'resume' : 'pending')
+    })
+
+  it.each(['observed', 'late'] as const)('a newer input seals off the original interruption even when it arrives %s', order => {
+    const original = interruptedSession()
+    const retainedEnd = original.nativeTurnEnds!
+    const interruptedStatus = original.semanticStatus!
+    if (order === 'late') {
+      original.semanticStatus = { ...interruptedStatus, state: 'working' }
+      delete original.nativeTurnEnds
+    }
+    original.promptCompletionAdmission = { submissionId: 'next-input', operationId: 'next-input', startByte: 0, endByte: 4,
+      nativeTurnCut: nativeTurnCutAtInputClaim(original, now) }
+    const consumed = normalizeStoredAgentSession(original)
+    consumed.semanticStatus = transitionAgentSemanticStatus(consumed.semanticStatus, {
+      ...interruptedStatus, source: 'native-hook', observedAt: now + 1 }, 2)
+    consumed.nativeTurnEnds = retainedEnd
+    consumed.semanticStatus = transitionAgentSemanticStatus(consumed.semanticStatus, {
+      ...interruptedStatus, observedAt: now + 2 }, 3)
+    expect(admission(consumed, now + 2).kind).toBe('pending')
+
+    retainedEnd.turns['original-turn']!.nativeObservedAt = now + 1
+    expect(admission(consumed, now + 2).kind).toBe('pending')
+
+    retainedEnd.turns['unattributed-turn'] = { ...retainedEnd.turns['original-turn']!, nativeObservedAt: now - 1 }
+    consumed.semanticStatus = { ...interruptedStatus, nativeTurnId: 'unattributed-turn' }
+    expect(admission(consumed, now + 2).kind).toBe('pending')
+
+    retainedEnd.turns['new-turn'] = { ...retainedEnd.turns['original-turn']!, nativeObservedAt: now + 3 }
+    consumed.semanticStatus = { ...interruptedStatus, nativeTurnId: 'new-turn' }
+    expect(admission(consumed, now + 4)).toMatchObject({ kind: 'resume', reason: 'recent-activity' })
+  })
+})
+
+async function recoveryFixture(options: { age?: number; consumed?: boolean; unknown?: boolean;
+  onlyNativeActivity?: 'active' | 'idle'; interrupted?: boolean } = {}) {
   const h = await rpcOwnerFixture(['original'], undefined, root => ({
     nativeHandle: { kind: 'provider', providerId: 'codex', sessionId: 'original-native', transcriptPath: join(root, 'original.jsonl') } }))
   cleanups.push(h.close)
@@ -148,10 +236,11 @@ async function recoveryFixture(options: { age?: number; consumed?: boolean; unkn
   core.hookServer.createBinding = (_session: string, _provider: string, bindingId: string) => ({ bindingId, endpoint: {
     url: 'http://127.0.0.1:0', token: 'token'.padEnd(43, 'T') }, bindRun: async () => {}, close: async () => {} })
   await core.registry.update('original', oldRun, (value: AgentMuxStoredAgentSession) => {
-    const at = Date.now(), original = session(options.age ?? 1000)
-    original.semanticStatus!.observedAt = at - (options.age ?? 1000)
+    const at = Date.now(), age = options.age ?? 1000
+    const original = options.interrupted ? interruptedSession(age) : session(age)
+    original.semanticStatus!.observedAt = options.interrupted ? at : at - age
     original.nativeTurnEnds = { ...original.nativeTurnEnds!, run: oldRun, nativeHandle: value.nativeHandle!, turns: {
-      'original-turn': { recordId: 'original-end', nativeObservedAt: at - (options.age ?? 1000), observedAt: at } } }
+      'original-turn': { ...original.nativeTurnEnds!.turns['original-turn']!, nativeObservedAt: at - age, observedAt: at } } }
     const next: AgentMuxStoredAgentSession = { ...value, updatedAt: at, semanticStatus: original.semanticStatus!, nativeTurnEnds: original.nativeTurnEnds }
     if (options.onlyNativeActivity) {
       delete next.semanticStatus
@@ -166,8 +255,9 @@ async function recoveryFixture(options: { age?: number; consumed?: boolean; unkn
     operationId: 'startup-original', trigger: 'startup', policy: { reminderMode: 'off' as const, recheckMaxAttempts: 0 } } }
 }
 
-it.each([undefined, 'active', 'idle'] as const)('Hosted SDK resumes the same conversation from exact retained activity (%s)', async onlyNativeActivity => {
-  const h = await recoveryFixture(onlyNativeActivity ? { onlyNativeActivity } : {})
+it.each(['done', 'active', 'idle', 'interrupted'] as const)('Hosted SDK resumes the same conversation from exact retained activity (%s)', async state => {
+  const h = await recoveryFixture({ interrupted: state === 'interrupted',
+    ...(state === 'active' || state === 'idle' ? { onlyNativeActivity: state } : {}) })
   const result = await h.hosted.sdk.ensureAgentContinuity(h.request)
   expect(result.kind, 'reason' in result ? result.reason + ': ' + (await h.store.readMetadata('original'))?.continuity?.error : undefined).toBe('resumed')
   expect(result).toMatchObject({ kind: 'resumed', previousRun: h.oldRun,

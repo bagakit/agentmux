@@ -7,7 +7,14 @@ const root = resolve(import.meta.dirname, '../../..')
 const activity = 'packages/core/src/agent-session-recovery/continuity-activity.ts'
 const policy = 'packages/core/src/agent-session-recovery/continuity-policy.ts'
 const attempt = 'packages/core/src/agent-session-recovery/continuity-attempt.ts'
+const prompt = 'packages/core/src/prompt-submission.ts'
 const mutations: Record<string, Array<[string, string, string]>> = {
+  'skip-final-continuation-fence': [[prompt, 'control.recoveryInput?.assertSession(stored)', 'void stored']],
+  'ignore-interrupted-turn': [[policy, "activity.state === 'working' || activity.state === 'interrupted'", "activity.state === 'working'"]],
+  'renew-interrupted-turn': [[activity, "const at = interruption.nativeObservedAt", "const at = status.observedAt"]],
+  'ignore-consumed-interruption': [[activity,
+    'if (!admission || status.nativeTurnId !== cut?.previousTurnId && (afterClaim || providerAdmittedTurn))',
+    'if (true)']],
   'skip-native-end': [[activity, 'endAt ?? status.stateEnteredAt ?? sameActivityAt', 'status.stateEnteredAt ?? sameActivityAt']],
   'observer-time': [[activity, 'agentNativeTurnEnd(session, status.nativeTurnId)?.nativeObservedAt', 'agentNativeTurnEnd(session, status.nativeTurnId)?.observedAt']],
   'ignore-native-scope': [[activity, 'agentNativeTurnEnd(session, status.nativeTurnId)?.nativeObservedAt', 'session.nativeTurnEnds?.turns[status.nativeTurnId!]?.nativeObservedAt']],
@@ -28,7 +35,7 @@ const mutations: Record<string, Array<[string, string, string]>> = {
 export default defineConfig({ root, cacheDir: resolve(root, '.local/cache/startup-recovery-activity'), plugins: [{
   name: 'startup-recovery-activity-proof', enforce: 'pre', transform(code, id) {
     const path = relative(root, id.split('?')[0]!)
-    if (![activity, policy, attempt].includes(path)) return
+    if (![activity, policy, attempt, prompt].includes(path)) return
     const original = code, mutation = process.env.AMX_STARTUP_ACTIVITY_MUTATION
     if (mutation) {
       const edits = mutations[mutation]
