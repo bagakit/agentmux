@@ -1,11 +1,20 @@
-import { afterEach, expect, it } from 'vitest'
+import { rename } from 'node:fs/promises'
+import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import { afterEach, expect, it, vi } from 'vitest'
 import { AgentMuxClient } from '../src/client.js'
 import { AgentMuxMemoryAgentSessionStore } from '../src/agent-session-store.js'
 import { nativeHistoryFixture, jsonl } from './fixtures/native-history-session.js'
 import { consumeConversationWindowPage, projectConversationWindow, type ConversationTimelineReadInput, type ConversationWindowAssembly, type AgentConversationReadPage, type ConversationWindowSnapshot } from '../src/conversation.js'
+import { AgentMuxControlServer } from '../src/public-rpc-server.js'
+import { connectAgentMuxRpc } from '../src/public-rpc-client.js'
+import { readCapturedHistoryOpening } from '../src/captured-history.js'
 
 const closes: Array<() => Promise<unknown>> = []
-afterEach(async () => { for (const close of closes.splice(0).reverse()) await close() })
+afterEach(async () => {
+  for (const close of closes.splice(0).reverse()) await close()
+  vi.restoreAllMocks()
+})
 async function complete(read: (input: ConversationTimelineReadInput) => Promise<AgentConversationReadPage>, input: ConversationTimelineReadInput) {
   let pending: ConversationWindowAssembly | undefined, cursor = input.cursor
   for (let i = 0; i < 200; i++) {
@@ -38,3 +47,115 @@ it('an older page keeps the live version of a captured record the window already
   // Reading back down keeps the accepted version too.
   if (older.window.navigation.newer) expect(items(await read(older.window.navigation.newer)).get('captured-40')).toMatchObject({ content: 'Task finished' })
 }, 60000)
+
+async function publicCapturedOpening() {
+  const f = await nativeHistoryFixture('claude', jsonl([{ type: 'user', uuid: 'original-native', sessionId: 'native-main', message: { role: 'user', content: 'Original native body' } }]))
+  closes.push(f.close)
+  const server = new AgentMuxControlServer({ socketPath: join(f.root, 'control.sock'), coreClients: () => [{ hostId: 'local', client: f.client }] })
+  await server.start(); closes.push(() => server.stop())
+  const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: server.path } }); closes.push(() => rpc.dispose())
+  const ref = { hostId: 'local', agentSessionId: f.session.agentSessionId }, input = { ...ref, inputProjection: 'committed' as const, limit: 100 }
+  const write = (id: string, at: number, content = id) => f.store.applyTimelineMutation({ type: 'upsert', agentSessionId: ref.agentSessionId,
+    item: { id, agentSessionId: ref.agentSessionId, kind: 'assistant_message', source: 'native-hook', status: 'complete', title: id, content, createdAt: at, updatedAt: at } })
+  const inspect = (cursor?: string) => complete(value => rpc.call('agent.conversation.inspect', value), { ...input, ...(cursor ? { cursor } : {}) })
+  const items = (snapshot: ConversationWindowSnapshot) => snapshot.units.flatMap(unit => unit.records.map(record => record.original.item))
+  return { ...f, rpc, ref, input, write, inspect, items }
+}
+
+it('opens one captured SQLite snapshot whose originals precede a late append and retirement during the native read', async () => {
+  const f = await publicCapturedOpening()
+  await f.write('first-captured', 1)
+  const { stream } = await f.write('updated-later', 2, 'Original captured version')
+  const opening = vi.spyOn(f.store, readCapturedHistoryOpening)
+  const captured = vi.spyOn(f.store, 'readCapturedHistory')
+  const owner = f.store as unknown as { prepareCapturedHistory(): Promise<unknown>; withCapturedRead(): Promise<unknown> }
+  const preparation = vi.spyOn(owner, 'prepareCapturedHistory'), transaction = vi.spyOn(owner, 'withCapturedRead')
+  const provider = f.client.providers.get('claude'), readNative = provider.readSessionHistoryPage!.bind(provider)
+  let writePreparations = 0
+  const native = vi.spyOn(provider, 'readSessionHistoryPage').mockImplementationOnce(async input => {
+    const beforeWrites = preparation.mock.calls.length
+    await f.write('late-captured', 3)
+    await f.write('updated-later', 4, 'Later captured version')
+    writePreparations = preparation.mock.calls.length - beforeWrites
+    return await readNative(input)
+  })
+
+  const first = await f.inspect(), cut = { kind: 'captured', epoch: stream.epoch, sequence: stream.sequence }
+  expect(transaction).toHaveBeenCalledTimes(1)
+  expect(preparation.mock.calls.length - writePreparations).toBe(1)
+  expect(opening).toHaveBeenCalledExactlyOnceWith(f.ref.agentSessionId, 100)
+  expect(captured).not.toHaveBeenCalled()
+  expect(native).toHaveBeenCalledTimes(1)
+  expect(f.items(first).map(item => item.id)).toEqual(expect.arrayContaining(['original-native', 'first-captured', 'updated-later']))
+  expect(f.items(first).find(item => item.id === 'updated-later')).toMatchObject({ content: 'Original captured version' })
+  expect(f.items(first).map(item => item.id)).not.toContain('late-captured')
+  expect(first.window.checkpoint.frontier.cuts).toContainEqual(cut)
+
+  // The Store really retired the old body after the snapshot, so a later physical read cannot substitute for it.
+  const oldCut = await f.store.readCapturedHistory(f.ref.agentSessionId, { epoch: stream.epoch, throughSequence: stream.sequence })
+  expect(oldCut.records).toContainEqual(expect.objectContaining({ item: null, recordId: 'updated-later' }))
+  const live = await complete(value => f.rpc.call('agent.conversation.changes', { ...value, view: first.window.view!, checkpoint: first.window.checkpoint }), f.input)
+  expect(live.window.id).toBe(first.window.id)
+  expect(live.window.checkpoint.frontier.cuts).toContainEqual({ ...cut, sequence: stream.sequence + 2 })
+  expect(f.items(live).map(item => item.id)).toContain('late-captured')
+  expect(f.items(live).filter(item => item.id === 'updated-later')).toMatchObject([{ content: 'Later captured version' }])
+  expect(opening).toHaveBeenCalledTimes(1)
+  expect(f.controls.map(control => control.mock.calls.length)).toEqual([0, 0, 0, 0, 0, 0])
+})
+
+it('preserves captured provenance and a signed retry when a row after the latest captured original fails decoding', async () => {
+  const f = await publicCapturedOpening(), damaged = 'earlier-captured', latest = 'latest-captured'
+  await f.write(damaged, 1)
+  const { stream } = await f.write(latest, 2)
+  const db = new DatabaseSync(f.store.path)
+  try {
+    const read = db.prepare('SELECT item_json FROM captured_record_versions WHERE session_id=? AND record_id=?')
+    const update = db.prepare('UPDATE captured_record_versions SET item_json=? WHERE session_id=? AND record_id=?')
+    const retained = String(read.get(f.ref.agentSessionId, damaged)!.item_json)
+    expect(update.run('{', f.ref.agentSessionId, damaged).changes).toBe(1)
+    const opening = vi.spyOn(f.store, readCapturedHistoryOpening)
+    const first = await f.inspect()
+    expect(opening).toHaveBeenCalledExactlyOnceWith(f.ref.agentSessionId, 100)
+    expect(f.items(first).map(item => item.id)).toEqual(['original-native'])
+    const source = { kind: 'captured', epoch: stream.epoch }, cut = { ...source, sequence: stream.sequence }
+    expect(first.scope.sources).toContainEqual(source)
+    expect(first.window.checkpoint.frontier.cuts).toContainEqual(cut)
+    const failure = first.coverage.find(coverage => coverage.source.kind === 'captured')
+    expect(failure).toMatchObject({ source, current: 'unavailable', gaps: [{ code: 'AGENT_SESSION_STORE_UNAVAILABLE', continuation: expect.any(String) }] })
+
+    expect(update.run(retained, f.ref.agentSessionId, damaged).changes).toBe(1)
+    const retry = await f.inspect(failure!.gaps[0]!.continuation!)
+    expect(f.items(retry).map(item => item.id)).toEqual(expect.arrayContaining([damaged, latest]))
+    expect(retry.window.checkpoint.frontier.cuts).toContainEqual(cut)
+    expect(opening).toHaveBeenCalledTimes(1)
+
+    // If the latest row cannot be read, this request has no captured opening proof.
+    expect(update.run('{', f.ref.agentSessionId, latest).changes).toBe(1)
+    const unknown = await f.inspect()
+    expect(unknown.scope.sources.find(value => value.kind === 'captured')).toEqual({ kind: 'captured' })
+    expect(unknown.window.checkpoint.frontier.cuts.find(value => value.kind === 'captured')).toBeUndefined()
+    expect(f.items(unknown).map(item => item.id)).toEqual(['original-native'])
+    expect(f.controls.map(control => control.mock.calls.length)).toEqual([0, 0, 0, 0, 0, 0])
+  } finally { db.close() }
+})
+
+it('opens the same captured cut when the first native page fails and keeps frozen checkpoint on its original read path', async () => {
+  const f = await publicCapturedOpening(), { stream } = await f.write('original-captured', 1)
+  const opening = vi.spyOn(f.store, readCapturedHistoryOpening), captured = vi.spyOn(f.store, 'readCapturedHistory')
+  await rename(f.path, f.path + '.retained')
+  try {
+    const first = await f.inspect()
+    expect(f.items(first).map(item => item.id)).toEqual(['original-captured'])
+    expect(first.coverage.find(coverage => coverage.source.kind === 'native')).toMatchObject({ current: 'unavailable', gaps: [{ continuation: expect.any(String) }] })
+    const cut = { kind: 'captured', epoch: stream.epoch, sequence: stream.sequence }
+    expect(first.window.checkpoint.frontier.cuts).toContainEqual(cut)
+    expect(opening).toHaveBeenCalledExactlyOnceWith(f.ref.agentSessionId, 100)
+    expect(captured).not.toHaveBeenCalled()
+
+    const frozen = await f.rpc.call('agent.conversation.checkpoint', f.ref)
+    expect(frozen.checkpoint.frontier.cuts).toContainEqual(expect.objectContaining(cut))
+    expect(captured).toHaveBeenCalledExactlyOnceWith(f.ref.agentSessionId, { limit: 1 })
+    expect(opening).toHaveBeenCalledTimes(1)
+  } finally { await rename(f.path + '.retained', f.path) }
+  expect(f.controls.map(control => control.mock.calls.length)).toEqual([0, 0, 0, 0, 0, 0])
+})

@@ -3,6 +3,9 @@ import { createHash } from 'node:crypto'
 import { appendFileSync } from 'node:fs'
 import { defineConfig } from 'vitest/config'
 const changes: Record<string, [string, string]> = {
+  'repeat-fresh-captured-read': ['await discover(ref, port, input.limit ?? 30)', 'await discover(ref, port)'],
+  'discard-captured-opening-with-bad-row': ['const probe = opening ?? { page: await port.captured({ limit: 1 }) }',
+    "if (opening && 'error' in opening) throw opening.error; const probe = opening ?? { page: await port.captured({ limit: 1 }) }"],
   'lose-absent-page-source': ['return { older: older.length ? Math.min(...older) : null, newer: newer.length ? Math.max(...newer) : null }', `
     const combined = present.map(page => ({ count: (page.native?.count ?? 0) + (page.captured?.count ?? 0),
       earlier: page.native?.earlier || page.captured?.earlier, newer: page.native?.newer || page.captured?.newer }))
