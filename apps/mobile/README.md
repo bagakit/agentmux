@@ -47,6 +47,8 @@ open apps/mobile/ios/App/App.xcodeproj
 
 真实 MobileApp 的操作与采图入口是 [capture-ui.mjs](scripts/fixtures/mobile-product-redesign/capture-ui.mjs)，参数和受控边界见[场景说明](scripts/fixtures/mobile-product-redesign/scenario.md)。完整截图须经[独立看图评审](../../docs/guides/agent-visual-e2e-review.md)；构建与采图成功不等于视觉或真机验收通过。
 
+在手机上输入时，设备工作面按改动的草稿写入正文。正文及其 Mote 来源一起提交。再次打开或导出备份时，以设备已确认的提交为准。写入中断时保留下来的原始文字可从该设备记录的冲突副本找回，不会自动发送。
+
 工作面导出保存设备导航、所选会话与工作面引用、本机草稿及保留的操作记录。重新打开时先还原这些引用，再核实 Host 与原 Session / Run。文件导入、前后台切换、键盘输入和系统信任需要在实际设备上验收。
 
 公开接口的准确合同见 [Core hosted 入口](../../packages/core/src/hosted.ts)、[公共 HTTP 入口](../../packages/core/src/public-rpc-http.ts) 和 [共享 Client UI](../../packages/client-ui/README.md)；手机端不维护另一份 dispatcher 或 Runtime。
