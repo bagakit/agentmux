@@ -49,6 +49,8 @@ Goal 的委派沿 Core 原通信 dispatch 和实际独立 AgentSession，保存�
 
 交接凭原 Goal 下的准确报告回收。报告携带原派工 MID 时，由已保存的原信确认其归属。本机报告复用 [Core 的原信回复](a2a-collaboration.md#跨-runtime-原消息与回报)，Goal 持有原派工、验收标准、报告及回收事实。跨 Runtime 的签名 Outbox 回执表达工作方已保存的原报告，原 Goal 另行回收。改派后，当前 Supervisor 可回收原回复。原 Supervisor 已退休时，执行者仍可将签名回复保存到原 Core 通信记录，以原派工的作者和 Run 作为回复目标，不唤醒或替换原 Run。已有其他回收人时，当前 Supervisor 核对该回执并明确接手，保留原回收人。报告提交、回收和独立评审的回执各自保留原身份。
 
+新报告的原信正文先给结论、所需动作及原 Ticket 或委派的读取入口。逐标准结果和证据由 Goal 沿原回复的结构化 `application` 核验，机器字段留在结构化读取和报告详情。已保存的报告保留冻结正文、结构化数据、签名和回执。按原操作回读、恢复或重试时继续使用已保存的原字节。
+
 已授权的 Goal Loop 可以等待可执行 Ticket 或结果验收。同一 Goal 因追加有效工作再次可推进时，仅在原授权、原 Scope 和执行身份仍成立时恢复等待中的原 Loop。人的暂停和确认了的终局须按原控制动作处理。
 
 当前 Supervisor 管理其 Goal 中的执行者。它可给短期执行者安排下一项已就绪的工作，也可显式关闭原委派所绑定 Session 的准确当前 Run。原 Host 核对当前 Supervisor、原委派及执行 owner，Core 核对所指 Run。原委派消息、Ticket、交付与回收的身份，及已知的其他职责、草稿和在途输入随结果返回，供 Supervisor 决定和跟进。关闭使用原 Stop，保留原报告、工作面输入及恢复身份。Supervisor 可沿同一 Goal 和原操作读取 Stop 回执，未知仍按未知返回。
@@ -65,7 +67,9 @@ Core 在准确 Run 的 Stop 预约时核对原输入 journal，Goal owner 在同
 
 已有 Core 委派可由原任务 owner 显式关联到同一 Goal，先核对原消息主体、Host、Run、operation、thread 和冻结正文；关联不重发、不改原文，也不追认资料已被采用。旧的 Goal 显式有限开始仍沿原业务 dispatch 与 Core prompt 回执观察，不伪造 A2A 来源或 worker 报告。当前推进须同时核实该开始的准确输入与原 Run；Goal 级结果与该 worker 的关联缺席时保持未知。新开始由原业务 owner 捕获当时的标准和结果基线，旧记录缺失的基线不从当前目标或提示正文补造。原输入未知、退出待接续、已有 Goal 结果待核验分别可读，并可打开原 Agent 或原结果。
 
-原执行 Run 的权威退出／中断或原报告待回收可触发一次给准确 Supervisor 的 AgentMux 提示，沿现有有源输入机制并保冻结操作与原目标；不新增周期 Loop。忙、草稿或观察未知保留准备与服务窗，提交回执未知后仅对账原输入，不自动重投。原 Core 已有明确结构化报告而 Goal 尚未记到时，责任 owner 可核对真实作者、原 source／reply、版本和逐标准证据后恢复报告再显式回收，不冒充 worker 再发消息。
+待回收的报告已可沿 A2A 自动通知抵达同一 Supervisor 时，原信引用承担这次提醒，Goal 督导和计划推进保留该结果的读取与回收入口。无报告的原执行 Run 权威退出／中断、改派后的当前 Supervisor 仍需回收，以及没有可用自动通知通路的待回收报告，继续沿现有 Goal 有源输入机制提醒准确负责人。忙、草稿或观察未知保留原状态与服务窗，已尝试的未知结果只对账原输入。原 Core 已有明确结构化报告而 Goal 尚未记到时，责任 owner 核对真实作者、原 source／reply、版本和逐标准证据后恢复报告，再显式回收。
+
+报告已由准确原收件人回收时，Goal 沿该持久回执向原 Core 结算同一 MID 的[自动提醒](a2a-collaboration.md#a2a-引用通知与主动取信)。业务回收已经确认而结算未知时，沿同一回收操作补核通知结果。另一收件人的动作、独立评审与人的验收各沿自己的原依据推进。
 
 独立评审首次通过后，同一 CLI 回执用 amux 引用准确的 Goal、Ticket、尝试及原执行者 Host、Runtime、Session 和 Run。独立 Reviewer 从原 Goal 查当前 Supervisor，转交原评审回执并保有复核职责。Supervisor 沿执行者收尾合同继续派工或明确调用 `goal closeout`，沿原操作检查退出结果。通用 Stop 沿自身的显式授权。只读检查和收到提示本身不停止 Agent。
 
@@ -151,7 +155,7 @@ New Goal 与已有 Goal 的讨论关系只定义于[显式新建与专属讨论]
 
 持续执行以原 Host 在线、Supervisor Agent 可用和准确输入条件为前提；关闭当前面板或换设备不改变原执行身份。设备或连接不可达时显示最后已确认的事实与未知状态，不宣称云端全天候保证。应用或连接恢复后保原目标、同一 loop、待核操作与讨论，不追补一串过期 tick。
 
-Supervisor 经 Core 确认续接同一原生会话后，仍有效的原 Loop 可在同一 Session 的当前 Run 开始新轮次。首投和已认领轮次保留各自的准确 Run 与原回执。后续 Run 的续接证据暂不可确认时等待并就近说明；明确暂停、不同 Supervisor 或变更后的 Goal 授权沿原控制入口处理。通用身份与投递边界见[Automation 目标与单次投递](conversation-input.md#automation-目标与单次投递)。
+Loop 的授权绑定已确认的 Goal 范围与原 Supervisor Session。Run 更换不暂停安排。Supervisor 经 Core 确认续接同一原生会话后，仍有效的原 Loop 在同一 Session 的当前 Run 开始新轮次。续接证据暂不可确认时跳过本轮，保留下次检查并就近说明。首投和已认领轮次保留各自的准确 Run 与原回执。Host 恢复或重新读到原 Goal 时，按同一授权规则重新核对因来源变化暂停的 Loop。原范围、工作轮次和 Supervisor 仍有效，且首投已确认、没有待核投递时，原 Loop 自动恢复并沿用下一检查时间。明确暂停、不同 Supervisor 或失效的 Goal 授权沿原控制入口处理。通用身份与投递边界见[Automation 目标与单次投递](conversation-input.md#automation-目标与单次投递)。
 
 首条持续输入和后续各轮都以 Supervisor 身份给出指引。每轮先核对原 Goal 的当前 Ticket、项目和已确认范围，处理可推进的工作或报告明确的等待。输入遇前一轮未结束时，使用 Core 的确切证据区分等待就绪、已投递和效果未知。原调度在授权仍有效且已证实未投递时恢复安全等待，沿用同一操作。重复同一开始操作只读取已保存的状态或回执，保留手动暂停和草稿触发的暂停。效果未知时，只核对原回执。
 
