@@ -1,6 +1,62 @@
 import { expect, it, vi } from 'vitest'
 import { RecoveryQueue } from '../src/index.js'
 
+it('keeps the new entry when a removed candidate is offered again during its old check', async () => {
+  vi.useFakeTimers()
+  let finish!: (result: 'finished') => void
+  const first = new Promise<'finished'>(resolve => { finish = resolve })
+  const check = vi.fn((candidate) => check.mock.calls.length === 1 ? first : Promise.resolve('finished' as const))
+  const queue = new RecoveryQueue({
+    concurrency: 2, dispatchIntervalMs: 10, quietIntervalMs: 100, progressIntervalMs: 10
+  }, check, (_candidate, error) => { throw error })
+  try {
+    const candidate = { key: 'session', operation: 'original', dependency: 'runtime', notBefore: Date.now() }
+    queue.offer(candidate)
+    await vi.advanceTimersByTimeAsync(1)
+    const selected = check.mock.calls[0]![0]
+    queue.remove(candidate.key)
+    queue.offer(candidate)
+    const replacement = queue.pending(candidate.key)!
+    expect(replacement).not.toBe(selected)
+    expect(queue.current(selected)).toBe(false)
+    candidate.dependency = 'mutated by caller'
+    finish('finished')
+    await vi.advanceTimersByTimeAsync(1)
+    expect(queue.pending(candidate.key)).toBe(replacement)
+    expect(replacement.dependency).toBe('runtime')
+    await vi.advanceTimersByTimeAsync(100)
+    expect(check).toHaveBeenLastCalledWith(replacement)
+  } finally {
+    queue.close()
+    vi.useRealTimers()
+  }
+})
+
+it('preserves a vacated dependency cooldown without slowing another dependency', async () => {
+  vi.useFakeTimers()
+  const check = vi.fn(async () => 'finished' as const)
+  const queue = new RecoveryQueue({
+    concurrency: 2, dispatchIntervalMs: 10, quietIntervalMs: 100, progressIntervalMs: 10
+  }, check, (_candidate, error) => { throw error })
+  try {
+    queue.tryAcquire('a')!('stalled')
+    await vi.advanceTimersByTimeAsync(10)
+    expect(queue.tryAcquire('a')).toBeUndefined()
+    queue.tryAcquire('b')!('progress')
+    queue.offer({ key: 'session', operation: 'original', dependency: 'a', notBefore: Date.now() })
+    await vi.advanceTimersByTimeAsync(89)
+    expect(check).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(check).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(100)
+    expect(vi.getTimerCount()).toBe(0)
+    expect(queue.tryAcquire('a')).toBeTypeOf('function')
+  } finally {
+    queue.close()
+    vi.useRealTimers()
+  }
+})
+
 it('does not let a later due time postpone another recovery in the same dependency', async () => {
   vi.useFakeTimers()
   const check = vi.fn(async () => 'finished' as const)
