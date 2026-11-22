@@ -42,10 +42,14 @@ export async function conversationReaderCli(socketRoot: string) {
     throw error
   }
   const entry = join(directory, 'dist/agentmux.js')
+  const start = (args: readonly string[]) => spawn(process.execPath, [entry, ...args], {
+    env: objectCliEnvironment(socketRoot), stdio: ['pipe', 'pipe', 'pipe']
+  })
   return {
     close: () => rm(directory, { recursive: true, force: true }),
+    start,
     run: (args: readonly string[], stdin = '') => new Promise<CliResult>((resolve, reject) => {
-      const child = spawn(process.execPath, [entry, ...args], { env: objectCliEnvironment(socketRoot), stdio: ['pipe', 'pipe', 'pipe'] })
+      const child = start(args)
       let stdout = '', stderr = ''
       const timer = setTimeout(() => { child.kill('SIGKILL'); reject(Error('Private original CLI observation exceeded the test deadline')) }, 15000)
       child.stdout.setEncoding('utf8'); child.stderr.setEncoding('utf8')

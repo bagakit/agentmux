@@ -1,14 +1,12 @@
 import { settledConversationOpening } from './helpers/settled-conversation-opening.js'
-import { spawn } from 'node:child_process'
 import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { afterEach, expect, it, vi } from 'vitest'
 import { consumeConversationWindowPage, parseConversationChangesPage, parseConversationCheckpointPage,
   parseConversationReadPage, parseConversationWatchOpening, type AgentConversationReadPage, type ConversationWatchOpening } from '../src/conversation-changes.js'
 import { AgentMuxControlServer } from '../src/public-rpc-server.js'
 import { connectAgentMuxRpc } from '../src/public-rpc-client.js'
 import { transientHistoryFixture } from './helpers/transient-history-fixture.js'
-import { objectCliEnvironment, runCompiledObjectCli } from './helpers/object-cli-rpc.js'
+import { conversationReaderCli } from './helpers/conversation-reader-cli.js'
 
 afterEach(() => { vi.restoreAllMocks() })
 
@@ -40,13 +38,6 @@ async function fixture() {
   await server.start()
   const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: server.path } })
   const ref = { hostId: 'local', agentSessionId: native.retained.agentSessionId }
-  const cli = async (args: string[], stdin = ''): Promise<unknown> => {
-    const output = await runCompiledObjectCli(['--endpoint', 'unix:' + server.path, ...args], objectCliEnvironment(native.root), stdin)
-    expect(output.code, output.stdout + output.stderr).toBe(0)
-    const envelope = JSON.parse(output.stdout)
-    expect(envelope.ok).toBe(true)
-    return envelope.result
-  }
   const unchangedIdentity = async () => {
     expect(native.client.agentSession(ref.agentSessionId).run).toEqual(native.retained.run)
     expect(native.client.agentSession(ref.agentSessionId).nativeHandle).toEqual(native.retained.nativeHandle)
@@ -54,15 +45,13 @@ async function fixture() {
     expect(native.controls).toHaveLength(6)
     for (const index of [0, 2, 3, 4]) expect(native.controls[index]).not.toHaveBeenCalled()
   }
-  return { ...native, server, rpc, ref, cli, unchangedIdentity,
+  return { ...native, server, rpc, ref, unchangedIdentity,
     close: async () => { try { await rpc.dispose() } finally { try { await server.stop() } finally { await native.close() } } } }
 }
 
-function cliWatch(f: Awaited<ReturnType<typeof fixture>>, view?: string) {
-  const executable = process.env.AGENTMUX_TEST_OBJECT_CLI ?? fileURLToPath(new URL('../bin/amux', import.meta.url))
-  const child = spawn(process.execPath, [executable, '--endpoint', 'unix:' + f.server.path,
-    'agent', 'conversation', 'watch', '--host', f.ref.hostId, '--session', f.ref.agentSessionId,
-    ...(view ? ['--view', view] : [])], { env: objectCliEnvironment(f.root), stdio: ['pipe', 'pipe', 'pipe'] })
+function cliWatch(cli: Awaited<ReturnType<typeof conversationReaderCli>>, f: Awaited<ReturnType<typeof fixture>>, view?: string) {
+  const child = cli.start(['--endpoint', 'unix:' + f.server.path, 'agent', 'conversation', 'watch', '--host', f.ref.hostId,
+    '--session', f.ref.agentSessionId, ...(view ? ['--view', view] : [])])
   let stdout = '', stderr = ''
   child.stdout.setEncoding('utf8'); child.stderr.setEncoding('utf8')
   child.stdout.on('data', value => { stdout += value }); child.stderr.on('data', value => { stderr += value })
@@ -132,14 +121,23 @@ it('original Unix RPC keeps transient inspect checkpoint changes and fixed-view 
 it('compiled CLI current watch owns the transient witness through independent RPC windows and honest fixed-view coverage', async () => {
   const f = await fixture()
   let currentWatch: ReturnType<typeof cliWatch> | undefined, fixedWatch: ReturnType<typeof cliWatch> | undefined
+  let compiled: Awaited<ReturnType<typeof conversationReaderCli>> | undefined
   try {
+    const cli = compiled = await conversationReaderCli(f.root)
+    const callCli = async (args: string[], stdin = ''): Promise<unknown> => {
+      const output = await cli.run(['--endpoint', 'unix:' + f.server.path, ...args], stdin)
+      expect(output.code, output.stdout + output.stderr).toBe(0)
+      const envelope = JSON.parse(output.stdout)
+      expect(envelope.ok).toBe(true)
+      return envelope.result
+    }
     const inspectArgs = ['agent', 'conversation', 'inspect', '--host', f.ref.hostId, '--session', f.ref.agentSessionId]
     const inspect = () => settledConversationOpening(async input => parseConversationReadPage(
-      await f.cli([...inspectArgs, ...(input.cursor ? ['--cursor', input.cursor] : [])]), input), f.ref)
+      await callCli([...inspectArgs, ...(input.cursor ? ['--cursor', input.cursor] : [])]), input), f.ref)
     const saved = await inspect()
     expect(originalIds(saved)).toEqual(['old'])
     expect(f.discover).not.toHaveBeenCalled(); expect(f.kernel.status).not.toHaveBeenCalled()
-    currentWatch = cliWatch(f)
+    currentWatch = cliWatch(cli, f)
     const opening = await currentWatch.opening()
     expect(opening.scope.sources).toContainEqual({ kind: 'native', ...f.source })
     const current = await inspect()
@@ -149,7 +147,7 @@ it('compiled CLI current watch owns the transient witness through independent RP
     expect(current.scope).toEqual(opening.scope); expect(rpcCurrent.scope).toEqual(opening.scope)
     expect(current.window.view).not.toBe(rpcCurrent.window.view)
     expect(current.window.checkpoint.frontier).toEqual(rpcCurrent.window.checkpoint.frontier)
-    fixedWatch = cliWatch(f, saved.window.view!)
+    fixedWatch = cliWatch(cli, f, saved.window.view!)
     expectSavedScope(await fixedWatch.opening(), saved)
     await fixedWatch.close(); fixedWatch = undefined
     await vi.waitFor(() => expect(f.released).toHaveBeenCalledOnce())
@@ -158,14 +156,14 @@ it('compiled CLI current watch owns the transient witness through independent RP
       frame.params?.method === 'agent.conversation.watch' ? [frame.params.event] : [])).toContainEqual({ type: 'snapshot', data: {
       ...f.ref, sourceHostId: 'local', source: { kind: 'native', ...f.source }, kind: 'invalidated' } }))
     const changesInput = { ...f.ref, view: current.window.view!, checkpoint: current.window.checkpoint }
-    const changes = parseConversationChangesPage(await f.cli(['agent', 'conversation', 'changes', '--input', '-'], JSON.stringify(changesInput)), changesInput)
+    const changes = parseConversationChangesPage(await callCli(['agent', 'conversation', 'changes', '--input', '-'], JSON.stringify(changesInput)), changesInput)
     const rpcChanges = await f.rpc.call('agent.conversation.changes', {
       ...f.ref, view: rpcCurrent.window.view!, checkpoint: rpcCurrent.window.checkpoint })
     expect(originalIds(changes)).toEqual(['later', 'original']); expect(originalIds(rpcChanges)).toEqual(['later', 'original'])
     expect(originalContent(changes)).toEqual(originalContent(rpcChanges))
     expect(changes.scope).toEqual(opening.scope)
     expect(changes.window.checkpoint.frontier).toEqual(rpcChanges.window.checkpoint.frontier)
-    const checkpoint = parseConversationCheckpointPage(await f.cli([
+    const checkpoint = parseConversationCheckpointPage(await callCli([
       'agent', 'conversation', 'checkpoint', '--host', f.ref.hostId, '--session', f.ref.agentSessionId]), f.ref)
     expect(checkpoint.scope).toEqual(opening.scope)
     // These independently produced frontier vectors retain exact per-source
@@ -196,6 +194,6 @@ it('compiled CLI current watch owns the transient witness through independent RP
     await f.unchangedIdentity()
   } finally {
     try { await fixedWatch?.close() }
-    finally { try { await currentWatch?.close() } finally { await f.close() } }
+    finally { try { await currentWatch?.close() } finally { try { await compiled?.close() } finally { await f.close() } } }
   }
 })
