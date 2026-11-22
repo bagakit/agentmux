@@ -3,6 +3,7 @@ import { mintObjectId } from '@agentmux/core/object-id'
 import { useCallback, useEffect, useId, useReducer, useRef, useState } from 'react'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { TextInput } from '@agentmux/client-ui/input'
+import { useContentCopyAction } from '@agentmux/client-ui/use-content-copy-action'
 import { useMarkdownCopyText } from '@agentmux/client-ui/platform'
 import type { KnowledgeTopic, TopicCategory } from '@agentmux/core/control'
 import type { AgentMuxHostedClient } from '@agentmux/core/hosted'
@@ -28,7 +29,7 @@ type Screen = 'menu' | { key: string; requested?: Intent }
 type Retention = 'saved' | 'unavailable' | 'conflict' | 'unscoped'
 type LocalDraft = {
   key: string; draft: Draft | null; committed: MobileTopicOrganizationDraft | null
-  tail: Promise<Retention>; unbacked: boolean; storageIssue: string; copyIssue: string
+  tail: Promise<Retention>; unbacked: boolean; storageIssue: string
 }
 const draftKey = (scope: MobileKnowledgeDraftScope | null) => scope ? organizationDraftScopeKey(scope) : ''
 
@@ -78,7 +79,7 @@ export function MobileTopicOrganization({ rpc, client, categories, category, top
   function localFor(key: string, recovered?: { draft: MobileTopicOrganizationDraft; issue: string | null }): LocalDraft {
     const existing = slots.current.get(key)
     if (existing) return existing
-    const slot: LocalDraft = { key, draft: null, committed: null, tail: Promise.resolve('saved'), unbacked: false, storageIssue: '', copyIssue: '' }
+    const slot: LocalDraft = { key, draft: null, committed: null, tail: Promise.resolve('saved'), unbacked: false, storageIssue: '' }
     let original = recovered
     if (!original && key && owner.recordIdentity() === recordId) {
       const snapshot = owner.snapshot()
@@ -149,7 +150,6 @@ export function MobileTopicOrganization({ rpc, client, categories, category, top
   function start(intent: Intent) {
     const slot = localFor(draftKey(intent.scope)), { action } = intent, prior = slot.draft
     if (prior) void retain(slot, null, prior)
-    slot.copyIssue = ''
     setDraft(slot, { ...intent, newId: mintObjectId(), title: initialTitle(action), destination: null,
       pending: null, phase: 'editing', checking: false, checked: false, issue: '',
       revision: action.kind === 'category-rename' ? action.category.revision : null,
@@ -307,7 +307,10 @@ export function MobileTopicOrganization({ rpc, client, categories, category, top
   const savedSlots = open ? [] : [...slots.current.values()].filter(slot => slot.draft)
   const primary = savedSlots.find(slot => slot.key === scopeKey) ?? (savedSlots.length === 1 ? savedSlots[0] : undefined)
   const requested = screen === 'menu' ? undefined : screen.requested
-  const storageIssue = selected?.storageIssue, copyIssue = selected?.copyIssue
+  const storageIssue = selected?.storageIssue
+  const draftCopy = useContentCopyAction(draft, copyText)
+  const copyIssue = draftCopy.state === 'copied' ? '已复制本页管理内容。'
+    : draftCopy.state === 'failed' ? '复制未确认，本页的原管理内容保留。' : ''
   const original = draft?.action
   const target = original ? targetName(original) : null
   const busy = draft?.phase === 'saving', unknown = draft?.phase === 'unknown', settled = draft?.phase === 'settled'
@@ -351,11 +354,7 @@ export function MobileTopicOrganization({ rpc, client, categories, category, top
       {storageIssue && <MobileNotice kind="feedback" identity={[storageIssue]} className="mobile-topics-issue" role="status">{storageIssue}</MobileNotice>}
       {storageIssue && !busy && <button type="button" onClick={() => { void retain(selected, draft, draft) }}>重试设备保存</button>}
       {copyText && (storageIssue || draft.issue) && <button type="button" onClick={() => {
-        const feedback = (message: string) => { selected.copyIssue = message; publish() }
-        const failed = () => feedback('复制未确认，本页的原管理内容保留。')
-        void copyText(JSON.stringify(retainedData(draft), null, 2), failed).then(copied => {
-          if (copied) feedback('已复制本页管理内容。')
-        }).catch(failed)
+        void draftCopy.copy(JSON.stringify(retainedData(draft), null, 2))
       }}>复制管理内容</button>}
       {copyIssue && <MobileNotice identity={[draft.newId, copyIssue]} role="status">{copyIssue}</MobileNotice>}
       {unknown && <button type="button" disabled={draft.checking} onClick={() => { void inspect(selected) }}>{draft.checking ? '检查中…' : '检查操作结果'}</button>}

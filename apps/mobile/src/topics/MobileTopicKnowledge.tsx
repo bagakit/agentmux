@@ -13,6 +13,7 @@ import { knowledgePosition, sameKnowledgeTarget, type KnowledgeTarget, type Topi
 import { MobileWorkfaceFrame, MobileWorkfacePane } from '../layout/MobileWorkfaceFrame'
 import { workfacePanes } from '../layout/workface-presentation'
 import { useKnowledgeDraft, type KnowledgeSourceChoice, type MobileKnowledgeEditTarget } from './useKnowledgeDraft'
+import { useContentCopyAction } from '@agentmux/client-ui/use-content-copy-action'
 import { readTopicsSource, type TopicsRpc } from './topics-source'
 import './knowledge-actions.css'
 
@@ -352,15 +353,18 @@ export function MobileTopicKnowledgeEditor({ rpc: _rpc, target, sourceChoice, on
     ...(target.expectedResource ? { expectedResource: target.expectedResource } : {}),
     ...(target.scope !== undefined ? { scope: target.scope } : {}) }, client, connected, onSaved)
   useImperativeHandle(controlRef, () => ({ retainedDraft: editor.retainedDraft, canReplace: editor.canReplace }))
-  const copyText = useMarkdownCopyText(), [copyIssue, setCopyIssue] = useState('')
+  const copyText = useMarkdownCopyText(), [localCopyIssue, setLocalCopyIssue] = useState('')
   const { draft, draftKey, saving, adopting, checked } = editor
+  const draftCopy = useContentCopyAction(draft, copyText)
+  const copyIssue = localCopyIssue || (draftCopy.state === 'copied' ? '已复制正文和原请求。'
+    : draftCopy.state === 'failed' ? `草稿和原请求没有复制${draftCopy.error === undefined ? '。' : '：' + errorText(draftCopy.error)}` : '')
   useEffect(() => { if (draftKey) onDraftKeyChange?.(draftKey) }, [draftKey, onDraftKeyChange])
   const blocked = draft.attempts.find(value => value.attemptId === draft.blockedAttemptId)
   const recovering = blocked && !saving
   const canCheckRecovery = draft.expectedResource && (recovering || adopting || draft.baselinePending)
   const copyDraftButton = copyText && <button type="button" onClick={() => {
-    const fail = (error: unknown) => setCopyIssue(`草稿和原请求没有复制：${errorText(error)}`)
-    void copyText(JSON.stringify(draft, null, 2), fail).then(copied => { if (copied) setCopyIssue('已复制正文和原请求。') }).catch(fail)
+    setLocalCopyIssue('')
+    void draftCopy.copy(JSON.stringify(draft, null, 2))
   }}>复制知识草稿和原请求</button>
   const inspectButton = <button type="button" onClick={() => { void editor.inspect() }}>检查保存结果</button>
   const notice = editor.notice && <MobileNotice kind="feedback" identity={[draft.entryId,editor.notice]} className="mobile-topics-issue" role="status">{editor.notice}</MobileNotice>
@@ -418,8 +422,8 @@ export function MobileTopicKnowledgeEditor({ rpc: _rpc, target, sourceChoice, on
       {editor.localCopies.map((copy, index) => <details key={index}><summary>本页先前正文 · {index + 1}</summary>
         <pre>{JSON.stringify(copy, null, 2)}</pre>
         {copyText && <button type="button" onClick={() => {
-          const fail = (error: unknown) => setCopyIssue(`副本没有复制：${errorText(error)}`)
-          setCopyIssue('')
+          const fail = (error: unknown) => setLocalCopyIssue(`副本没有复制：${errorText(error)}`)
+          setLocalCopyIssue('')
           void copyText(JSON.stringify(copy, null, 2), fail).then(copied => { if (copied) editor.confirmCopy(copy) }).catch(fail)
         }}>复制本页副本</button>}
       </details>)}
