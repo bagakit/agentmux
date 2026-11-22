@@ -508,6 +508,18 @@ type SurfaceContentProps = {
   onBrowserRegionClose?: ((target?: WorkbenchViewTarget) => void) | undefined
 }
 
+function WorkbenchLauncher({ tabId, regionId, tabGroupId, visible }: {
+  tabId: string; regionId: string; tabGroupId: string; visible: boolean
+}) {
+  const presented = useRef(false)
+  useLayoutEffect(() => {
+    if (visible) presented.current = true
+  }, [visible])
+  // Restored placement and saved inputs belong to the existing owners. The editor starts on first display.
+  if (!visible && !presented.current) return null
+  return <NewTabSurface tabId={tabId} regionId={regionId} tabGroupId={tabGroupId} visible={visible} />
+}
+
 function SurfaceContent({ surface, ...props }: SurfaceContentProps) {
   const monacoReleased = useMonacoSurfaceReleased(surface.regionId)
   const browserReleased = useBrowserSurfaceReleased(surface.regionId)
@@ -654,7 +666,7 @@ const SurfaceContentBody = memo(function SurfaceContentBody({
       restore: 'Choose an existing discussion or the original Group in Space before starting work here.'
     } }} />
     return (
-      <NewTabSurface
+      <WorkbenchLauncher
         tabGroupId={groupId}
         tabId={tabId}
         regionId={surface.regionId}
