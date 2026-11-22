@@ -81,3 +81,5 @@ Desktop 收到原 Core 结果才改变恢复呈现。Main 到 preload 传递可�
 Desktop 启动和历史事件处理共用输入对账入口。只有待核对捕获证据的原输入才访问 Session 和已读的历史记录，并按准确 Session 与操作键匹配。受控输入继续由各自的原回执结算。
 
 Desktop 按原 Host 和 Session 读取展示历史。Renderer 收到成员快照即可呈现工作面。标签按原执行 Host 单独读取，失败时保留上次读到的名称。配置队列在写入时重新核对当前连接的 Runtime，保存失败会在对应 Host 的服务窗显示，连接和输入继续可用。旧 Run 的历史请求不改变成员或运行控制。[成员与标签读取](../../apps/desktop/src/main/runtime-controller.ts) · [绑定保存入口](../../apps/desktop/src/main/ipc.ts)
+
+Renderer 的[成员历史读取](../../apps/desktop/src/renderer/src/lib/session-membership-history.ts)根据本次成员变化选择历史来源，各 Host 的结果分别发布。事件缓冲只为丢失的历史增量保留 Host 和持久 Session 身份。[历史缺口](../../apps/desktop/src/renderer/src/lib/session-timeline-gaps.ts)在成员投影发布后匹配当前展示。历史版本只在来源相符或没有换源证据时比较，读取错误归发起观察时的 Run。用户可见的加载顺序归[冷启动按需恢复](../design/behavior/session-recovery.md#冷启动按需恢复p0-末位)。
