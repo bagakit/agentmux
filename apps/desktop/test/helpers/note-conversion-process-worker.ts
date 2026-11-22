@@ -77,11 +77,11 @@ if (mode === 'write') {
   await useAppStore.getState().initialize()
   await applyNotesStorageSnapshot(await storage.inspect())
 }
-const state = useAppStore.getState(), document = state.documents[documentKey('__notes__', 'original.note.md')]
-const body = readFileSync(join(notesRoot, 'original.note.md'), 'utf8'), parsed = readNoteDocument(body)
+const state = useAppStore.getState(), document = state.documents[documentKey('__notes__', 'original.recall.md')]
+const body = readFileSync(join(notesRoot, 'original.recall.md'), 'utf8'), parsed = readNoteDocument(body)
 if (!document || parsed.status !== 'valid') throw new Error('The original converted document did not restore: ' + JSON.stringify({ mode, documents: state.documents, tabs: state.tabs, issues: state.documentIssues, parsed }))
-const attribution = await notebooks.readProvenance({ noteId: 'same-note', resource: { ...resource, path: 'original.note.md' }, revision: revision(body), blockIds: ['same-block'] })
+const attribution = await notebooks.readProvenance({ noteId: 'same-note', resource: { ...resource, path: 'original.recall.md' }, revision: revision(body), blockIds: ['same-block'] })
 console.log(JSON.stringify({ pid: process.pid, writes, tab: state.tabs['original-tab'], graph: (await spatial.read())!.graph,
-  documents: { content: document.content, revision: document.revision, noteConversion: document.noteConversion }, dirty: state.dirtyDocuments[documentKey('__notes__', 'original.note.md')],
+  documents: { content: document.content, revision: document.revision, noteConversion: document.noteConversion }, dirty: state.dirtyDocuments[documentKey('__notes__', 'original.recall.md')],
   selected: state.noteBlockSelections, canvas: state.noteCanvasLayouts, catalog: await notebooks.read(), body, attribution }))
 process.exit(0)

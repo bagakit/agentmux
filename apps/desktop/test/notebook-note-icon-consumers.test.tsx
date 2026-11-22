@@ -12,9 +12,9 @@ import { fixtureEpoch as _historyFixtureEpoch } from '../../../test/fixture-valu
 
 const dom = composerDOM(), book: Notebook = { notebookId: DEFAULT_NOTEBOOK_ID, name: 'Original notes', createdAt: _historyFixtureEpoch(0, 0, 1) }
 const parent: NotebookPage = { noteId: 'original-note', notebookId: book.notebookId, title: 'Original selected note', parentNoteId: null,
-  resource: { hostId: 'local', workspaceId: composerConfig.workspaces[0]!.id, workspacePath: composerConfig.workspaces[0]!.path, path: 'original.note.md' }, sources: [], topics: [], createdAt: _historyFixtureEpoch(0, 0, 1), updatedAt: _historyFixtureEpoch(0, 0, 2) }
+  resource: { hostId: 'local', workspaceId: composerConfig.workspaces[0]!.id, workspacePath: composerConfig.workspaces[0]!.path, path: 'original.recall.md' }, sources: [], topics: [], createdAt: _historyFixtureEpoch(0, 0, 1), updatedAt: _historyFixtureEpoch(0, 0, 2) }
 const child: NotebookPage = { ...parent, noteId: 'original-child', title: 'Original child note', parentNoteId: parent.noteId,
-  resource: { ...parent.resource, path: 'child.note.md' } }
+  resource: { ...parent.resource, path: 'child.recall.md' } }
 const pages = [parent, child], notePath = 'M3 12L12 3L21 12L12 21Z', filePath = 'M4 4H20V20H4Z'
 const open = vi.fn(), createChild = vi.fn(), create = vi.fn(), query = vi.fn(), archive = vi.fn(), select = vi.fn()
 let release: () => void

@@ -78,7 +78,7 @@ describe('actual Launcher utility surfaces', () => {
     await act(async () => button.click())
     expect(write).toHaveBeenCalledOnce()
     const [workspaceId, saved] = write.mock.calls[0]!
-    expect(workspaceId).toBe('workspace'); expect(saved.path).toMatch(/^note-.*\.note\.md$/); expect(saved.expectedRevision).toBeNull()
+    expect(workspaceId).toBe('workspace'); expect(saved.path).toMatch(/^note-.*\.recall\.md$/); expect(saved.expectedRevision).toBeNull()
     expect(readNoteDocument(saved.content)).toMatchObject({ status: 'valid', note: { schema: 'agentmux.note.v1', content: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: '## Keep this note' }, { type: 'hardBreak' }, { type: 'text', text: 'Complete second line' }] }] } } })
     expect(open).toHaveBeenCalledOnce(); expect(open.mock.calls[0]!.slice(0, 4)).toEqual([saved.path, 'group', undefined, 'workspace']); expect(open.mock.calls[0]![5]).toMatchObject({ displayWorkspaceId: 'workspace', resource: { hostId: 'local', path: _hygiene_fixturePath("repo") } }); expect(useLauncherState.getState().drafts['region:region']!.note).toBe('')
   })

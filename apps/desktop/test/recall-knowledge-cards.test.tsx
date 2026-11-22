@@ -42,7 +42,7 @@ const workface = { zoneId: 'original-note-zone', workspaceId: workspace.id }
 const spaceId = directoryIdentity(workspace.hostId, workspace.path)
 const actor = { kind: 'user', id: 'reader' } as const
 const date = new Date(new Date(0).getUTCFullYear(), 0, 7, 2)
-const path = 'original.note.md'
+const path = 'original.recall.md'
 const resource = (path: string): NoteResource => ({ path, hostId: workspace.hostId, workspaceId: workspace.id, workspacePath: workspace.path })
 const card: RecallCard = { id: 'reading-point', title: 'Where we decided [why]', routeHostId: 'reader-route',
   reference: { hostId: 'native-source', agentSessionId: 'original-agent', source: { kind: 'native', providerId: 'provider', nativeSessionId: 'source', recordId: 'original-record' } } }
@@ -365,7 +365,7 @@ it('keeps Note-looking message syntax literal and preserves already saved title-
   ] })
   const original = serializeNoteDocument(note)
   files.set(path, original)
-  const exactText = '## Keep this exact\n\n[[not a Note link]]\n\n^foreign-anchor\n\n::note-include{target="note:foreign" path="foreign.note.md"}'
+  const exactText = '## Keep this exact\n\n[[not a Note link]]\n\n^foreign-anchor\n\n::note-include{target="note:foreign" path="foreign.recall.md"}'
   const conversation = originalConversation([{ kind: 'text', text: exactText }])
   vi.spyOn(api.conversation, 'readAgentConversation').mockImplementation(conversation.client.readAgentConversation)
   vi.spyOn(api.conversation, 'releaseConversationView').mockImplementation(conversation.client.releaseConversationView)
@@ -390,7 +390,7 @@ it('opens a reference in a saved card body using the original Note citation scop
   note.content.content!.push(recallCardNoteBlock(card, 'reading-anchor', [{ type: 'blockReference', attrs: { blockId: 'quoted-evidence', referenceId: 'quoted-evidence-link', mode: 'reference', target } }]))
   const content = serializeNoteDocument(note)
   const original = { path, content, revision: revision(content) }
-  const supportingPath = 'supporting.note.md'
+  const supportingPath = 'supporting.recall.md'
   const supporting = serializeNoteDocument(newNoteDocument('Keep the original evidence.', target.noteId, target.blockId, 'Evidence'))
   const knowledge = noteKnowledge([
     { location: { workspaceId: workspace.id, path }, document: original },
@@ -715,7 +715,7 @@ it('keeps overlapping requests for two destinations distinct', async () => {
 
 it('writes an explicitly selected nested Note using the original Zone-relative address', async () => {
   const nested = { ...workface, zoneId: 'journal-zone' }
-  const nestedPath = 'journal/decisions.note.md'
+  const nestedPath = 'journal/decisions.recall.md'
   workbench.useAppStore.setState(state => ({ spaceZoneBindings: { ...state.spaceZoneBindings, [nested.zoneId]: {
     spaceId, workspaceId: workspace.id, directoryPath: workspace.path + '/journal', relations: { [spaceId]: false }
   } } }))
@@ -725,7 +725,7 @@ it('writes an explicitly selected nested Note using the original Zone-relative a
 
   const saved = await saveRecallCard(card, catalog.pages.decisions!, date)
   expect(saved.page.resource.path).toBe(nestedPath)
-  expect(api.files.readPublic).toHaveBeenCalledWith(expect.objectContaining({ zoneId: nested.zoneId, path: 'decisions.note.md' }))
+  expect(api.files.readPublic).toHaveBeenCalledWith(expect.objectContaining({ zoneId: nested.zoneId, path: 'decisions.recall.md' }))
   const nestedNote = readNoteDocument(files.get(nestedPath)!)
   expect(nestedNote.status === 'valid' && recallCardBlocks(nestedNote.note.content)).toEqual([{ blockId: saved.blockId, card }])
   expect(files.get(path)).toBe(body)
@@ -734,7 +734,7 @@ it('writes an explicitly selected nested Note using the original Zone-relative a
 
 it('continues the same Daily after the original file and catalog entry move', async () => {
   const first = await saveRecallCard(card, null, date)
-  const from = first.page.resource, to = resource('journal/renamed.note.md')
+  const from = first.page.resource, to = resource('journal/renamed.recall.md')
   files.set(to.path, files.get(from.path)!)
   files.delete(from.path)
   await api.notebooks.apply({ expectedRevision: catalog.revision, operationId: 'move-daily',
@@ -817,7 +817,7 @@ it('checks the same captured card at the confirmed migrated path without another
 
 it('holds an ambiguous journal day while each original Note remains available for explicit capture', async () => {
   const first = registerTestDaily(0, 'One journal original.')
-  const secondId = 'another-journal', secondPath = 'another-journal.note.md'
+  const secondId = 'another-journal', secondPath = 'another-journal.recall.md'
   const second = newRecallDailyNote(first.day, secondId, 'another-intro')
   files.set(secondPath, serializeNoteDocument(second))
   await api.notebooks.apply({ expectedRevision: catalog.revision, operationId: 'register-competing-journal',
@@ -832,7 +832,7 @@ it('holds an ambiguous journal day while each original Note remains available fo
 
 it('continues an existing date-ID Daily without rekeying its saved file or withholding it after rename', async () => {
   const { day } = recallDailyAddress(date)
-  const noteId = 'daily-' + day, relocated = 'journal/original-day.note.md', title = 'A renamed older journal'
+  const noteId = 'daily-' + day, relocated = 'journal/original-day.recall.md', title = 'A renamed older journal'
   files.set(relocated, serializeNoteDocument(newNoteDocument('Original journal', noteId, 'original-intro', title)))
   await api.notebooks.apply({ expectedRevision: catalog.revision, operationId: 'register-legacy-journal',
     change: { kind: 'register', noteId, title, resource: resource(relocated), workface } })
@@ -865,7 +865,7 @@ it('permits choosing another destination after a confirmed revision conflict', a
 })
 
 it('renders a full hand-written card from a closed Note when another Note references it', async () => {
-  const supportingPath = 'supporting.note.md', destinationId = 'supporting-note'
+  const supportingPath = 'supporting.recall.md', destinationId = 'supporting-note'
   const target = { noteId: destinationId, blockId: 'evidence-card' }
   const supporting = [
     '---', 'schema: agentmux.note.md.v1', 'note-id: "' + destinationId + '"', 'title: "Evidence"', '---',
@@ -913,7 +913,7 @@ it('keeps identical Reading Point labels or IDs distinct across original convers
 
 it('keeps the Reading Point connected to its original card in a confirmed shared file', async () => {
   const note = { ...newNoteDocument('Original reading.', 'shared-evidence', 'intro'), kind: 'shared-block' as const }
-  const sharedPath = 'shared-evidence.note.md'
+  const sharedPath = 'shared-evidence.recall.md'
   note.content.content!.push(recallCardNoteBlock(card, 'shared-card', [{ type: 'paragraph', content: [{ type: 'text', text: 'Card content moved with its identity.' }] }]))
   const content = serializeNoteDocument(note)
   const observation = { noteId: note.noteId, actualNoteId: note.noteId, status: 'read' as const, kind: 'shared-block' as const,
@@ -962,7 +962,7 @@ it('copies exact Note and saved card URLs from their Recall controls', async () 
 })
 
 it('opens the copied Recall link through Desktop and reveals the exact saved block after a file move', async () => {
-  const renamedPath = 'moved.note.md'
+  const renamedPath = 'moved.recall.md'
   const note = newNoteDocument('Ordinary note text.', 'selected-note', 'intro', 'Reading Note')
   note.content.content!.push({ type: 'noteCard', attrs: { blockId: 'my-card' }, content: [
     { type: 'paragraph', content: [{ type: 'text', text: 'This exact card.' }] }

@@ -74,7 +74,7 @@ async function save(input: WorkspaceFileWriteInput, actor = user as typeof user 
 async function snapshot() {
   const state = (await cli(['notebook', 'ls'])).result.state
   const originals: Record<string, unknown> = {}
-  for (const [noteId, path] of [['source-note', 'source.note.md'], ['child-note', 'child.note.md'], ['shared-note', 'shared.note.md']]) {
+  for (const [noteId, path] of [['source-note', 'source.recall.md'], ['child-note', 'child.recall.md'], ['shared-note', 'shared.recall.md']]) {
     const read = await fileRead(path!)
     const history = (await cli(['file', 'history', ...target(path!), '--note', noteId!])).result.result
     assert.equal(history.status, 'read'); assert(history.entries.length > 0)
@@ -86,7 +86,7 @@ async function snapshot() {
     }
     originals[noteId!] = { read, history: entries, operations: await Promise.all(history.entries.map((entry: { eventId: string }) => metadata.readHistoryOperation(entry.eventId))) }
   }
-  const inspect = (await cli(['file', 'share', 'inspect', '--input', '-'], JSON.stringify({ mode: 'shared', shared: { zoneId: 'library-zone', path: 'shared.note.md', expectedResource: { hostId: 'local', workspaceId: workspace.id, workspacePath: library } } }))).result
+  const inspect = (await cli(['file', 'share', 'inspect', '--input', '-'], JSON.stringify({ mode: 'shared', shared: { zoneId: 'library-zone', path: 'shared.recall.md', expectedResource: { hostId: 'local', workspaceId: workspace.id, workspacePath: library } } }))).result
   const originalCatalogOperation = (await cli(['notebook', 'inspect', '--operation-id', 'register-child'])).result
   const child = (await cli(['notebook', 'inspect', '--note', 'child-note', '--content'])).result.content
   assert.equal(child.status, 'read')
@@ -103,12 +103,12 @@ try {
     const source = newNoteDocument('Knowledge from the original researcher', 'source-note', 'source-block', 'Original source')
     source.content.content!.push({ type: 'paragraph', attrs: { blockId: 'source-tail' }, content: [{ type: 'text', text: 'Tail before unknown' }] })
     const child = newNoteDocument('Destination before restart', 'child-note', 'child-block', 'Child page')
-    for (const [path, note] of [['source.note.md', source], ['child.note.md', child]] as const) assert.equal((await save({ path, content: serializeNoteDocument(note), expectedRevision: null })).status, 'written')
-    const sourceSaved = await fileRead('source.note.md')
-    const corrected = await save({ path: 'source.note.md', content: sourceSaved.result.document.content.replace('Knowledge from the original researcher', 'Knowledge refined by the original researcher'), expectedRevision: sourceSaved.result.document.revision, baseContent: sourceSaved.result.document.content, operationId: 'researcher-edit' }, agent)
+    for (const [path, note] of [['source.recall.md', source], ['child.recall.md', child]] as const) assert.equal((await save({ path, content: serializeNoteDocument(note), expectedRevision: null })).status, 'written')
+    const sourceSaved = await fileRead('source.recall.md')
+    const corrected = await save({ path: 'source.recall.md', content: sourceSaved.result.document.content.replace('Knowledge from the original researcher', 'Knowledge refined by the original researcher'), expectedRevision: sourceSaved.result.document.revision, baseContent: sourceSaved.result.document.content, operationId: 'researcher-edit' }, agent)
     assert.equal(corrected.status, 'written')
     await catalogWrite('create-book', { kind: 'create', notebookId: 'original-book', name: 'Recovered knowledge' })
-    for (const [noteId, path, title, parentNoteId] of [['source-note', 'source.note.md', 'Original source', null], ['child-note', 'child.note.md', 'Child page', 'source-note']] as const) {
+    for (const [noteId, path, title, parentNoteId] of [['source-note', 'source.recall.md', 'Original source', null], ['child-note', 'child.recall.md', 'Child page', 'source-note']] as const) {
       await catalogWrite('register-' + (noteId === 'child-note' ? 'child' : 'source'), { kind: 'register', notebookId: 'original-book', noteId, title, parentNoteId, resource: { hostId: 'local', workspaceId: workspace.id, workspacePath: library, path } })
     }
     await catalogWrite('follow-child', { kind: 'follow', noteId: 'child-note' })
@@ -116,15 +116,15 @@ try {
       const read = await fileRead(path), content = read.result.document.content
       return { zoneId: 'library-zone', path, expectedResource: read.resource, content, baseContent: content, expectedRevision: read.result.document.revision, operationId }
     }
-    const sourceRequest = await request('source.note.md', 'source-before-share'), destination = await request('child.note.md', 'destination-share')
+    const sourceRequest = await request('source.recall.md', 'source-before-share'), destination = await request('child.recall.md', 'destination-share')
     const parsed = readNoteDocument(destination.content); assert.equal(parsed.status, 'valid')
     if (parsed.status !== 'valid') throw Error('Original destination must parse')
-    parsed.note.content.content!.push({ type: 'noteInclude', attrs: { blockId: 'include-block', referenceId: 'original-reference', noteId: 'shared-note', path: 'shared.note.md' } })
-    const sharing: FileShareParams = { operationId: 'original-share', destination: { ...destination, content: serializeNoteDocument(parsed.note) }, promotions: [{ operationId: 'promote-original', source: sourceRequest, sourceNoteId: 'source-note', sourceBlockId: 'source-block', referenceId: 'original-reference', shared: { zoneId: 'library-zone', path: 'shared.note.md', expectedResource: resource('shared.note.md'), noteId: 'shared-note', title: 'Shared knowledge' } }] }
+    parsed.note.content.content!.push({ type: 'noteInclude', attrs: { blockId: 'include-block', referenceId: 'original-reference', noteId: 'shared-note', path: 'shared.recall.md' } })
+    const sharing: FileShareParams = { operationId: 'original-share', destination: { ...destination, content: serializeNoteDocument(parsed.note) }, promotions: [{ operationId: 'promote-original', source: sourceRequest, sourceNoteId: 'source-note', sourceBlockId: 'source-block', referenceId: 'original-reference', shared: { zoneId: 'library-zone', path: 'shared.recall.md', expectedResource: resource('shared.recall.md'), noteId: 'shared-note', title: 'Shared knowledge' } }] }
     assert.equal((await cli(['file', 'share', '--input', '-'], JSON.stringify(sharing))).result.status, 'committed')
-    const beforeUnknown = await fileRead('source.note.md'), content = beforeUnknown.result.document.content
+    const beforeUnknown = await fileRead('source.recall.md'), content = beforeUnknown.result.document.content
     loseReceipt = true
-    writerUnknown = await save({ path: 'source.note.md', expectedRevision: beforeUnknown.result.document.revision, baseContent: content, content: content.replace('Tail before unknown', 'Tail written with missing receipt'), operationId: 'unknown-original' }, agent)
+    writerUnknown = await save({ path: 'source.recall.md', expectedRevision: beforeUnknown.result.document.revision, baseContent: content, content: content.replace('Tail before unknown', 'Tail written with missing receipt'), operationId: 'unknown-original' }, agent)
     loseReceipt = false
     assert.equal((writerUnknown as { status: string }).status, 'unknown')
   }
@@ -133,22 +133,22 @@ try {
   if (mode === 'reader') {
     // The reader obtains original operation bytes from the library, never an oracle file.
     const unknown = await metadata.readHistoryOperation('unknown-original'); assert(unknown && unknown.operation === 'edit' && unknown.beforeContent !== null)
-    const before = await readFile(join(library, 'source.note.md'), 'utf8')
-    const repeated = await save({ path: 'source.note.md', expectedRevision: unknown.baseRevision, baseContent: unknown.beforeContent!, content: unknown.content, operationId: unknown.eventId }, agent)
-    assert.equal(repeated.status, 'unknown'); assert.equal(await readFile(join(library, 'source.note.md'), 'utf8'), before)
-    const original = await fileRead('child.note.md'), content = original.result.document.content
+    const before = await readFile(join(library, 'source.recall.md'), 'utf8')
+    const repeated = await save({ path: 'source.recall.md', expectedRevision: unknown.baseRevision, baseContent: unknown.beforeContent!, content: unknown.content, operationId: unknown.eventId }, agent)
+    assert.equal(repeated.status, 'unknown'); assert.equal(await readFile(join(library, 'source.recall.md'), 'utf8'), before)
+    const original = await fileRead('child.recall.md'), content = original.result.document.content
     const changedContent = content.replace('Destination before restart', 'Destination edited after restart')
-    const edited = (await cli(['file', 'write', ...target('child.note.md'), '--expected-revision', original.result.document.revision], changedContent)).result
+    const edited = (await cli(['file', 'write', ...target('child.recall.md'), '--expected-revision', original.result.document.revision], changedContent)).result
     assert.equal(edited.result.status, 'written'); assert.equal(edited.result.noteHistory.status, 'committed')
-    const editedRead = await fileRead('child.note.md')
+    const editedRead = await fileRead('child.recall.md')
     assert.equal(editedRead.result.document.content, changedContent); assert.equal(editedRead.result.document.revision, edited.result.revision)
-    const stale = (await cli(['file', 'write', ...target('child.note.md'), '--expected-revision', original.result.document.revision], content, 1)).result
+    const stale = (await cli(['file', 'write', ...target('child.recall.md'), '--expected-revision', original.result.document.revision], content, 1)).result
     assert.equal(stale.result.status, 'conflict')
-    const wrong = await cli(['file', 'write', '--zone', 'library-zone', '--path', 'child.note.md', '--resource', JSON.stringify({ ...resource('child.note.md'), workspaceId: 'foreign-workspace' }), '--expected-revision', edited.result.revision], content, 1)
+    const wrong = await cli(['file', 'write', '--zone', 'library-zone', '--path', 'child.recall.md', '--resource', JSON.stringify({ ...resource('child.recall.md'), workspaceId: 'foreign-workspace' }), '--expected-revision', edited.result.revision], content, 1)
     assert.equal(wrong.error.code, 'FILE_RESOURCE_MISMATCH')
-    const denied = await cli(['file', 'write', ...target('child.note.md'), '--expected-revision', edited.result.revision], content, 1, { AGENTMUX_AGENT_SESSION_ID: 'unissued-agent', AGENTMUX_AGENT_CAPABILITY: 'never-issued' })
+    const denied = await cli(['file', 'write', ...target('child.recall.md'), '--expected-revision', edited.result.revision], content, 1, { AGENTMUX_AGENT_SESSION_ID: 'unissued-agent', AGENTMUX_AGENT_CAPABILITY: 'never-issued' })
     assert.equal(denied.error.code, 'UNKNOWN_AGENT_SESSION')
-    assert.equal(await readFile(join(library, 'child.note.md'), 'utf8'), changedContent)
+    assert.equal(await readFile(join(library, 'child.recall.md'), 'utf8'), changedContent)
     const root = JSON.parse(await readFile(metadata.path, 'utf8'))
     const metadataOriginal = (Object.values(root.originals) as Array<{ noteId: string; metadata: string }>).find(value => value.noteId === 'source-note')
     assert(metadataOriginal)
@@ -156,15 +156,15 @@ try {
     let missing: unknown
     await rename(metadataPath, retained)
     try {
-      const history = (await cli(['file', 'history', ...target('source.note.md'), '--note', 'source-note'], '', 1)).result
+      const history = (await cli(['file', 'history', ...target('source.recall.md'), '--note', 'source-note'], '', 1)).result
       assert.equal(history.result.status, 'unknown'); assert.equal(history.result.code, 'FILE_HISTORY_UNCONFIRMED')
-      const readable = await fileRead('source.note.md')
+      const readable = await fileRead('source.recall.md')
       assert.equal(readable.result.document.content, before); assert.equal(readable.result.document.noteProvenance.status, 'unconfirmed')
       const catalog = (await cli(['notebook', 'ls'])).result.state
       assert.deepEqual(catalog, restored.state)
       missing = { history, readable, catalog }
     } finally { await rename(retained, metadataPath) }
-    continued = { repeated, edited, editedRead, stale, wrong, denied, missing, history: (await cli(['file', 'history', ...target('child.note.md'), '--note', 'child-note'])).result }
+    continued = { repeated, edited, editedRead, stale, wrong, denied, missing, history: (await cli(['file', 'history', ...target('child.recall.md'), '--note', 'child-note'])).result }
   }
   console.log(JSON.stringify({ mode, pid: process.pid, environmentRoot, library, freshLocator: true, catalogPath: metadata.path, restored, writerUnknown, continued, commands }))
 } finally { await server.stop(); await files.dispose() }

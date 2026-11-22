@@ -59,7 +59,7 @@ it('rejects changed target mappings, false byte hashes and Note bodies before pu
   expect((await f.client.call('file.import', { ...params, revision: 'sha256:' + 'a'.repeat(64) })).result).toMatchObject({ status: 'error', code: 'FILE_IMPORT_CONTENT_MISMATCH' })
   expect(await readFile(join(f.root, params.path)).catch(error => error.code)).toBe('ENOENT')
   await expect(f.client.call('file.import', { ...params, expectedRevision: 'sha256:' + 'a'.repeat(64) } as any)).rejects.toMatchObject({ code: 'INVALID_CONTROL_REQUEST' })
-  const note = await f.target('original.note.md', Uint8Array.from([0, 1, 2]))
+  const note = await f.target('original.recall.md', Uint8Array.from([0, 1, 2]))
   await expect(f.client.call('file.import', note)).rejects.toMatchObject({ code: 'INVALID_CONTROL_REQUEST' })
   const nested = join(f.root, 'nested'); await mkdir(nested); f.zone.directoryPath = nested
   await expect(f.client.call('file.import', params)).rejects.toMatchObject({ code: 'FILE_RESOURCE_MISMATCH' })

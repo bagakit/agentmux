@@ -21,7 +21,7 @@ vi.mock('react-resizable-panels', async () => {
 // Only unrelated native terminal/file paint is isolated. Note preview is the real Tiptap editor.
 vi.mock('../src/renderer/src/components/TerminalView', () => ({ TerminalView: () => <textarea defaultValue="Original terminal input" /> }))
 vi.mock('../src/renderer/src/components/EditorPane', () => ({ EditorPane: (props: { surface: { path: string }; preview?: import('react').ReactNode }) =>
-  props.surface.path.endsWith('.note.md') && props.preview ? props.preview : <textarea data-original-file defaultValue="Original file input" /> }))
+  props.surface.path.endsWith('.recall.md') && props.preview ? props.preview : <textarea data-original-file defaultValue="Original file input" /> }))
 
 import { App } from '../src/renderer/src/App'
 import { DesktopClientUiProvider } from '../src/renderer/src/components/DesktopClientUiProvider'
@@ -35,7 +35,7 @@ import { spatialCatalog } from '../src/renderer/src/lib/space-agent-control'
 const dom = composerDOM()
 const workspace = composerConfig.workspaces[0]!, session = composerSession()
 const notes = { ...workspace, id: NOTES_WORKSPACE_ID, path: fixturePath('ui-recall-mode-notes'), name: 'Notes' }
-const bookId = 'mode-research', noteId = 'mode-original-note', path = 'original.note.md'
+const bookId = 'mode-research', noteId = 'mode-original-note', path = 'original.recall.md'
 const originalDocument = { path, revision: 'mode-original-revision', content: serializeNoteDocument({ schema: NOTE_SCHEMA, noteId,
   content: { type: 'doc', content: [{ type: 'paragraph', attrs: { blockId: 'original-finding' }, content: [{ type: 'text', text: 'Original saved finding' }] }] } }) }
 const originalKey = documentKey(workspace.id, 'draft.md'), noteKey = documentKey(notes.id, path)

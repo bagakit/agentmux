@@ -26,7 +26,7 @@ export const originalStorage = store.persist.getOptions().storage
 export const groupId = 'note-retention-group', workspaceId = 'note-retention-workspace'
 export const unrelatedTabId = 'unrelated-clean-tab', survivingTabId = 'surviving-tab'
 export const sources = Object.fromEntries(['original', 'other', 'shared'].map(name => {
-  const noteId = 'retention-' + name, blockId = name + '-block', path = name + '.note.md'
+  const noteId = 'retention-' + name, blockId = name + '-block', path = name + '.recall.md'
   const note = (text: string) => ({ ...newNoteDocument(text, noteId, blockId), ...(name === 'shared' ? { kind: 'shared-block' as const } : {}) })
   return [name, { noteId, blockId, path, saved: serializeNoteDocument(note('Saved ' + name + ' body.')),
     draft: serializeNoteDocument(note('Unsaved ' + name + ' text, kept with its exact original identity.')) }]

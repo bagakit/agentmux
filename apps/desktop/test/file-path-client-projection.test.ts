@@ -763,7 +763,7 @@ it.runIf(business)('unknown write checks the captured old Source even after sele
 }, 60000)
 
 it.runIf(business)('two real Notes owners with the same Note ID keep their creators and history separate while Source edit, restore and undo use their own owner', async () => {
-  const f = await fixture(), path = 'same.note.md', noteId = 'same-note', blockId = 'same-block'
+  const f = await fixture(), path = 'same.recall.md', noteId = 'same-note', blockId = 'same-block'
   const original = serializeNoteDocument(newNoteDocument('Original Source Note body', noteId, blockId, 'Original Note'))
   await writeFile(join(f.source.project, path), original)
   const main = new AgentMuxNotebookStore(join(f.root, 'original-main-notes', 'notebooks.root.json'))
@@ -849,8 +849,8 @@ it.runIf(business)('two real Notes owners with the same Note ID keep their creat
 }, 60000)
 
 it.runIf(business)('Source text saves keep older sharing requests and cleanup separate; new promotions and late-bound Main retries never dispatch', async () => {
-  const f = await fixture(), path = 'references.note.md', note = newNoteDocument('Original ordinary text', 'reference-note', 'reference-block', 'References')
-  note.content.content!.push({ type: 'noteInclude', attrs: { noteId: 'saved-shared-note', path: 'saved-shared.note.md', referenceId: 'saved-reference' } })
+  const f = await fixture(), path = 'references.recall.md', note = newNoteDocument('Original ordinary text', 'reference-note', 'reference-block', 'References')
+  note.content.content!.push({ type: 'noteInclude', attrs: { noteId: 'saved-shared-note', path: 'saved-shared.recall.md', referenceId: 'saved-reference' } })
   const original = serializeNoteDocument(note)
   await writeFile(join(f.source.project, path), original); await connectFolder(f)
   await f.store.getState().openFile(path, 'file-group', undefined, f.workspace.id)
@@ -880,7 +880,7 @@ it.runIf(business)('Source text saves keep older sharing requests and cleanup se
   expect(await readFile(join(f.source.project, path), 'utf8')).toContain('Another ordinary Source save')
   expect(f.store.getState().documents[key]?.noteEditing?.shareUndo?.params).toEqual(params)
   const { stageNoteShare, pendingNoteShares } = await import('../src/renderer/src/lib/note-share-staging.js')
-  const include = stageNoteShare(key, { version: 1, source: { hostId: f.workspace.hostId, workspaceId: f.workspace.id, workspacePath: f.workspace.path, path: 'original-legacy-source.note.md', noteId: 'reference-note' },
+  const include = stageNoteShare(key, { version: 1, source: { hostId: f.workspace.hostId, workspaceId: f.workspace.id, workspacePath: f.workspace.path, path: 'original-legacy-source.recall.md', noteId: 'reference-note' },
     read: binding.query, block: { path: [0], fingerprint: 'frozen-copy', blockId: 'reference-block' } })
   const staged = newNoteDocument('Staged draft kept', 'reference-note', 'reference-block', 'References')
   staged.content.content!.push({ type: 'noteInclude', attrs: include })
@@ -912,19 +912,19 @@ it.runIf(business)('GUI Source Note creation waits on the original Notes lease w
   const held = new Promise<void>(resolve => { entered = resolve }), gate = new Promise<void>(resolve => { release = resolve })
   const blocker = notes.runWithWriteLease(async () => { entered(); await gate }); await held
   cleanup.push(() => { release(); return blocker })
-  const creating = f.store.getState().createPath({ path: 'late.note.md', kind: 'file' }, f.workspace.id)
+  const creating = f.store.getState().createPath({ path: 'late.recall.md', kind: 'file' }, f.workspace.id)
   await f.store.getState().createPath({ path: 'ordinary-independent.txt', kind: 'file' }, f.workspace.id)
   expect(await readFile(join(f.source.project, 'ordinary-independent.txt'), 'utf8')).toBe('')
-  await expect(readFile(join(f.source.project, 'late.note.md'))).rejects.toMatchObject({ code: 'ENOENT' })
+  await expect(readFile(join(f.source.project, 'late.recall.md'))).rejects.toMatchObject({ code: 'ENOENT' })
   release(); await blocker; expect(await creating).toBe(f.workspace.id)
-  expect(await readFile(join(f.source.project, 'late.note.md'), 'utf8')).toBe('')
+  expect(await readFile(join(f.source.project, 'late.recall.md'), 'utf8')).toBe('')
 }, 60000)
 
 it.runIf(business)('GUI directory move and Note deletion borrow the same original Source Notes lease', async () => {
   const f = await fixture(); await connectFolder(f)
   const note = serializeNoteDocument(newNoteDocument('Original Note body', 'lease-note', 'lease-block', 'Lease Note'))
-  await mkdir(join(f.source.project, 'original')); await writeFile(join(f.source.project, 'original', 'inside.note.md'), note)
-  await writeFile(join(f.source.project, 'deleted.note.md'), note.replace('lease-note', 'deleted-lease-note'))
+  await mkdir(join(f.source.project, 'original')); await writeFile(join(f.source.project, 'original', 'inside.recall.md'), note)
+  await writeFile(join(f.source.project, 'deleted.recall.md'), note.replace('lease-note', 'deleted-lease-note'))
   const notes = new AgentMuxNotebookStore(undefined, new AgentMuxNotesStorage(join(f.source.state, 'notes-location.json')))
   let release!: () => void, entered!: () => void
   const held = new Promise<void>(resolve => { entered = resolve }), gate = new Promise<void>(resolve => { release = resolve })
@@ -938,10 +938,10 @@ it.runIf(business)('GUI directory move and Note deletion borrow the same origina
   })
   const moving = f.store.getState().renamePath('original', 'moved', f.workspace.id)
   await observed
-  expect(await readFile(join(f.source.project, 'original', 'inside.note.md'), 'utf8')).toBe(note)
-  await expect(readFile(join(f.source.project, 'moved', 'inside.note.md'))).rejects.toMatchObject({ code: 'ENOENT' })
+  expect(await readFile(join(f.source.project, 'original', 'inside.recall.md'), 'utf8')).toBe(note)
+  await expect(readFile(join(f.source.project, 'moved', 'inside.recall.md'))).rejects.toMatchObject({ code: 'ENOENT' })
   release(); await blocker; await moving
-  expect(await readFile(join(f.source.project, 'moved', 'inside.note.md'), 'utf8')).toBe(note)
+  expect(await readFile(join(f.source.project, 'moved', 'inside.recall.md'), 'utf8')).toBe(note)
   // Freeze a separate lease interval for the delete producer, after the prior operation settles.
   let releaseDelete!: () => void, enteredDelete!: () => void, dispatchedDelete!: () => void
   const deleteGate = new Promise<void>(resolve => { releaseDelete = resolve }), deleteHeld = new Promise<void>(resolve => { enteredDelete = resolve })
@@ -949,10 +949,10 @@ it.runIf(business)('GUI directory move and Note deletion borrow the same origina
   cleanup.push(() => { releaseDelete(); return deletingLease })
   const deleteDispatched = new Promise<void>(resolve => { dispatchedDelete = resolve })
   vi.mocked(f.api.sourceFiles.call).mockImplementation(async (target, method, params, signal) => { if (method === 'file.delete') dispatchedDelete(); return await call(target, method, params, signal) })
-  const deleting = f.store.getState().deletePath('deleted.note.md', f.workspace.id); await deleteDispatched
-  expect(await readFile(join(f.source.project, 'deleted.note.md'), 'utf8')).toContain('Original Note body')
+  const deleting = f.store.getState().deletePath('deleted.recall.md', f.workspace.id); await deleteDispatched
+  expect(await readFile(join(f.source.project, 'deleted.recall.md'), 'utf8')).toContain('Original Note body')
   releaseDelete(); await deletingLease; await deleting
-  await expect(readFile(join(f.source.project, 'deleted.note.md'))).rejects.toMatchObject({ code: 'ENOENT' })
+  await expect(readFile(join(f.source.project, 'deleted.recall.md'))).rejects.toMatchObject({ code: 'ENOENT' })
 }, 60000)
 
 it.runIf(business)('Source file creation returns its captured display Workspace across a late active Workspace switch', async () => {
@@ -1105,7 +1105,7 @@ it.runIf(business)('a bound Source read failure never replaces its body or later
 }, 60000)
 
 it.runIf(business)('Source reference copying cannot serialize a Main capability, including existing includes before the source View closes', async () => {
-  const f = await fixture(), path = 'copy-source.note.md', noteId = 'copy-source-note'
+  const f = await fixture(), path = 'copy-source.recall.md', noteId = 'copy-source-note'
   await writeFile(join(f.source.project, path), serializeNoteDocument(newNoteDocument('Original Source copy body', noteId, 'source-copy-block', 'Copy Source')))
   await connectFolder(f); await f.store.getState().openFile(path, 'file-group', undefined, f.workspace.id)
   const key = f.workspace.id + '\0' + path, source = { hostId: f.workspace.hostId, workspaceId: f.workspace.id, workspacePath: f.workspace.path, path, noteId }
@@ -1123,13 +1123,13 @@ it.runIf(business)('Source reference copying cannot serialize a Main capability,
   let context: any
   const node = document.createElement('div'), root = createRoot(node); document.body.append(node)
   cleanup.push(async () => { await act(async () => root.unmount()); node.remove() })
-  await act(async () => root.render(createElement(NoteSharedFileEditing, { target: source, include: { noteId: 'original-shared', path: 'original-shared.note.md', referenceId: 'original-include' },
+  await act(async () => root.render(createElement(NoteSharedFileEditing, { target: source, include: { noteId: 'original-shared', path: 'original-shared.recall.md', referenceId: 'original-include' },
     occurrence: 'source-copy-occurrence', active: true, knowledge: noteKnowledge([]), hasIncludes: false, onOpen: () => {}, children:
       createElement(NoteSharedContext.Consumer, null, value => { context = value; return null }) })))
   await expect(context.copyBlock({ view: { dom: node }, getText: () => 'Original Source copy body' }, 0)).rejects.toThrow('shared reference is not confirmed')
   // The details copy path can point at an embedded legacy Main file; its host occurrence remains Source-bound.
-  expect(() => writeNoteShareClipboard(document, { version: 1, source: { ...source, path: 'embedded-main.note.md' },
-    block: { path: [], fingerprint: '' }, include: { noteId: 'original-shared', path: 'embedded-main.note.md', referenceId: 'original-include' } }, 'Original text', source)).toThrow('shared reference is not confirmed')
+  expect(() => writeNoteShareClipboard(document, { version: 1, source: { ...source, path: 'embedded-main.recall.md' },
+    block: { path: [], fingerprint: '' }, include: { noteId: 'original-shared', path: 'embedded-main.recall.md', referenceId: 'original-include' } }, 'Original text', source)).toThrow('shared reference is not confirmed')
   expect(command).not.toHaveBeenCalled()
   f.store.setState(state => ({ documents: Object.fromEntries(Object.entries(state.documents).filter(([id]) => id !== key)), tabs: {}, layouts: { [f.workspace.id]: createWorkspaceLayout('file-group', []) } }))
   const plain = new DataTransfer(); plain.setData('text/plain', 'Ordinary text remains usable')
@@ -1138,18 +1138,18 @@ it.runIf(business)('Source reference copying cannot serialize a Main capability,
   const mainRoot = join(f.root, 'legacy-paste-target'); await mkdir(mainRoot)
   const main = { id: 'legacy-paste', hostId: 'local', path: mainRoot, name: 'Original Main target', kind: 'folder' as const }
   const body = serializeNoteDocument(newNoteDocument('Original Main target body', 'main-paste-note', 'main-paste-block', 'Main target'))
-  await writeFile(join(mainRoot, 'target.note.md'), body)
+  await writeFile(join(mainRoot, 'target.recall.md'), body)
   const writer = new NoteFileWriter(new OrdinaryWorkspaceFiles(), undefined, new AgentMuxNotebookStore(join(f.root, 'legacy-paste-notes', 'notebooks.root.json')))
-  const read = await writer.read(main, 'target.note.md'); if (read.status !== 'read') throw Error('Actual original Main body unavailable')
-  f.store.setState(state => ({ config: { ...state.config!, workspaces: [...state.config!.workspaces, main] }, documents: { ...state.documents, [main.id + '\0target.note.md']: read.document } }))
-  await act(async () => root.render(createElement(NoteSharedFileEditing, { target: { hostId: main.hostId, workspaceId: main.id, workspacePath: main.path, path: 'target.note.md', noteId: 'main-paste-note' },
+  const read = await writer.read(main, 'target.recall.md'); if (read.status !== 'read') throw Error('Actual original Main body unavailable')
+  f.store.setState(state => ({ config: { ...state.config!, workspaces: [...state.config!.workspaces, main] }, documents: { ...state.documents, [main.id + '\0target.recall.md']: read.document } }))
+  await act(async () => root.render(createElement(NoteSharedFileEditing, { target: { hostId: main.hostId, workspaceId: main.id, workspacePath: main.path, path: 'target.recall.md', noteId: 'main-paste-note' },
     occurrence: 'legacy-paste-occurrence', active: true, knowledge: noteKnowledge([]), hasIncludes: false, onOpen: () => {}, children:
       createElement(NoteSharedContext.Consumer, null, value => { context = value; return null }) })))
   const sharing = vi.spyOn(f.api.files, 'sharePublic')
   expect(context.paste({ view: { dom: node } }, new ClipboardEvent('paste', { clipboardData: plain }))).toBe(false)
   const { pendingNoteShares } = await import('../src/renderer/src/lib/note-share-staging.js')
-  expect(pendingNoteShares(main.id + '\0target.note.md').size).toBe(0)
-  expect(sharing).not.toHaveBeenCalled(); expect(await readFile(join(mainRoot, 'target.note.md'), 'utf8')).toBe(body)
+  expect(pendingNoteShares(main.id + '\0target.recall.md').size).toBe(0)
+  expect(sharing).not.toHaveBeenCalled(); expect(await readFile(join(mainRoot, 'target.recall.md'), 'utf8')).toBe(body)
   expect(command).not.toHaveBeenCalled()
 }, 60000)
 
@@ -1335,7 +1335,7 @@ it.runIf(business)('a full Source read opened before a real deletion cannot clea
 
 it.runIf(business)('a dirty Source baseline refresh adopts only physical identity while preserving its original Note metadata and unconfirmed receipt', async () => {
   const f = await fixture(); await connectFolder(f)
-  const path = 'baseline.note.md', noteId = 'baseline-note', blockId = 'baseline-block', original = serializeNoteDocument(newNoteDocument('Original saved body', noteId, blockId, 'Baseline'))
+  const path = 'baseline.recall.md', noteId = 'baseline-note', blockId = 'baseline-block', original = serializeNoteDocument(newNoteDocument('Original saved body', noteId, blockId, 'Baseline'))
   await writeFile(join(f.source.project, path), original)
   const locator = f.store.getState().sourceFilesInputs.selections[f.workspace.id]!.locator!, resource = { hostId: locator.resource.hostId, workspaceId: locator.resource.workspaceId, workspacePath: locator.resource.workspacePath, path }
   const notes = new AgentMuxNotebookStore(undefined, new AgentMuxNotesStorage(join(f.source.state, 'notes-location.json'))), actor = { kind: 'user' as const, id: 'original-author' }

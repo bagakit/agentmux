@@ -26,8 +26,8 @@ async function fixture() {
   const workspace:WorkspaceRecord={id:'notes',hostId:'local',path:root,name:'Notes',kind:'folder'}, files=new WorkspaceFiles(()=>({kind:'local'} as ExecutionHost)),store=new AgentMuxNotebookStore(join(root,'notebooks.json'),undefined,{title:{inspect:id=>titleWriter.inspect(id),write:intent=>titleWriter.write(workspace,intent),current:(id,resource)=>titleWriter.current(workspace,id,resource)}})
   const titleWriter=new NoteTitleFileWriter(files,store)
   for(const id of ['target','source']) {
-    await writeFile(join(root,id+'.note.md'),body(id,id==='source'?[{type:'blockReference',attrs:{blockId:'ref-block',referenceId:'ref-one',mode:'reference',target:{noteId:'target',blockId:'target-block'}}}]:[]))
-    await store.apply({expectedRevision:(await store.read()).revision,operationId:'register-'+id,change:{kind:'register',noteId:id,title:'Original '+id,resource:{hostId:'local',workspaceId:workspace.id,workspacePath:root,path:id+'.note.md'}}},{kind:'user',id:'test-user'})
+    await writeFile(join(root,id+'.recall.md'),body(id,id==='source'?[{type:'blockReference',attrs:{blockId:'ref-block',referenceId:'ref-one',mode:'reference',target:{noteId:'target',blockId:'target-block'}}}]:[]))
+    await store.apply({expectedRevision:(await store.read()).revision,operationId:'register-'+id,change:{kind:'register',noteId:id,title:'Original '+id,resource:{hostId:'local',workspaceId:workspace.id,workspacePath:root,path:id+'.recall.md'}}},{kind:'user',id:'test-user'})
   }
   const services=createNotebookObservationServices(store,{files,workspace:()=>workspace})
   return {root,workspace,files,store,services}
@@ -74,14 +74,14 @@ describe('Note graph original owner through Renderer, preload and scoped Main ob
   })
   it('keeps later, missing, mismatched and unavailable saved bodies out of an earlier card snapshot',async()=>{
     const f=await fixture(),desktop=gui(f.services.requests),snapshot=await desktop.api.graph({})
-    await writeFile(join(f.root,'target.note.md'),body('target',[{type:'paragraph',attrs:{blockId:'later-block'},content:[{type:'text',text:'Later saved body'}]}]))
+    await writeFile(join(f.root,'target.recall.md'),body('target',[{type:'paragraph',attrs:{blockId:'later-block'},content:[{type:'text',text:'Later saved body'}]}]))
     const later=await desktop.api.content('target');expect(later.status).toBe('read');expect(noteContentMatchesGraph(snapshot,later)).toBe(false)
     if(later.status!=='read')throw new Error('Expected original saved bytes')
-    expect(noteContentMatchesGraph(snapshot,{...later,revision:snapshot.graph.observations[0]!.status==='read'?snapshot.graph.observations[0]!.revision:'unexpected',resource:{...later.resource,path:'another.note.md'}})).toBe(false)
-    await writeFile(join(f.root,'target.note.md'),body('another-identity'));const mismatch=await desktop.api.content('target');expect(mismatch.status).toBe('identity-mismatch');expect(noteContentMatchesGraph(snapshot,mismatch)).toBe(false)
-    await rm(join(f.root,'target.note.md'));expect((await desktop.api.content('target')).status).toBe('missing')
-    await mkdir(join(f.root,'target.note.md'));expect((await desktop.api.content('target')).status).toBe('unknown')
-    expect((await f.store.read()).pages.target!.resource.path).toBe('target.note.md')
+    expect(noteContentMatchesGraph(snapshot,{...later,revision:snapshot.graph.observations[0]!.status==='read'?snapshot.graph.observations[0]!.revision:'unexpected',resource:{...later.resource,path:'another.recall.md'}})).toBe(false)
+    await writeFile(join(f.root,'target.recall.md'),body('another-identity'));const mismatch=await desktop.api.content('target');expect(mismatch.status).toBe('identity-mismatch');expect(noteContentMatchesGraph(snapshot,mismatch)).toBe(false)
+    await rm(join(f.root,'target.recall.md'));expect((await desktop.api.content('target')).status).toBe('missing')
+    await mkdir(join(f.root,'target.recall.md'));expect((await desktop.api.content('target')).status).toBe('unknown')
+    expect((await f.store.read()).pages.target!.resource.path).toBe('target.recall.md')
   })
   it('cancels the exact sender/request before another original file is read and restores the Renderer abort reason',async()=>{
     const f=await fixture(),entered=deferred<AbortSignal>(), reason=new Error('Canvas hidden'),reads:string[]=[]
@@ -95,8 +95,8 @@ describe('Note graph original owner through Renderer, preload and scoped Main ob
     try {
       services.requests.cancel(new Sender(),wire.requestId);services.requests.cancel(desktop.sender,'wrong-request');expect(signal.aborted).toBe(false)
       controller.abort(reason);expect(signal.aborted).toBe(true);await expect(pending).rejects.toBe(reason)
-      expect(desktop.calls.at(-1)!.channel).toBe('notebook:cancelObservation');expect(desktop.calls.at(-1)!.args).toEqual([wire.requestId]);expect(reads).toEqual(['target.note.md','source.note.md'])
-      expect(readNoteDocument(await readFile(join(f.root,'source.note.md'),'utf8'))).toMatchObject({status:'valid',note:{content:{content:expect.arrayContaining([expect.objectContaining({attrs:expect.objectContaining({referenceId:'ref-one'})})])}}});expect((await f.store.read()).pages.source).toBeDefined();expect(desktop.sender.listenerCount('destroyed')).toBe(0)
+      expect(desktop.calls.at(-1)!.channel).toBe('notebook:cancelObservation');expect(desktop.calls.at(-1)!.args).toEqual([wire.requestId]);expect(reads).toEqual(['target.recall.md','source.recall.md'])
+      expect(readNoteDocument(await readFile(join(f.root,'source.recall.md'),'utf8'))).toMatchObject({status:'valid',note:{content:{content:expect.arrayContaining([expect.objectContaining({attrs:expect.objectContaining({referenceId:'ref-one'})})])}}});expect((await f.store.read()).pages.source).toBeDefined();expect(desktop.sender.listenerCount('destroyed')).toBe(0)
     }finally{services.requests.dispose();await pending.catch(()=>{})}
     expect((await desktop.api.content('target')).status).toBe('read')
   })
@@ -127,7 +127,7 @@ describe('Note graph original owner through Renderer, preload and scoped Main ob
     const base:NotebookObservationPreloadApi={resolve:vi.fn(),graph:async()=>({...good,graph:{...good.graph,catalogRevision:good.graph.catalogRevision+1}}),content:async()=>({...content,noteId:'different'}),cancelObservation:async()=>{}}
     await expect(createRendererNotebookObservation(base).graph({})).rejects.toMatchObject({code:'CONTROL_PROTOCOL_ERROR'})
     await expect(createRendererNotebookObservation(base).content('target')).rejects.toMatchObject({code:'CONTROL_PROTOCOL_ERROR'})
-    f.services.owner.content=async()=>({...content,resource:{...content.resource,path:'another.note.md'}})
+    f.services.owner.content=async()=>({...content,resource:{...content.resource,path:'another.recall.md'}})
     await expect(gui(f.services.requests).api.content('target')).rejects.toMatchObject({code:'CONTROL_PROTOCOL_ERROR'})
     const controller=new AbortController();controller.abort(new Error('Already hidden'));const graph=vi.fn(base.graph);await expect(createRendererNotebookObservation({...base,graph}).graph({},{signal:controller.signal})).rejects.toThrow('Already hidden');expect(graph).not.toHaveBeenCalled()
   })

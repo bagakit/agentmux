@@ -324,7 +324,7 @@ it('delayed Launcher read cannot replace or dispatch an original Note request fr
   f.store.setState({ tabs: { [tab.id]: tab }, layouts: { 'original-workspace': createWorkspaceLayout('cold-note-group', [tab.id]) } })
   const id = warmLauncherId({ tabGroupId: 'cold-note-group', regionId: 'cold-note-region' })
   const original: any = { intentId: 'original-note-intent', createdAt: 1, noteId: 'original-note-id', blockIds: ['original-block'],
-    draft: 'Original retained Note', path: 'original.note.md', status: 'unknown', revealed: false,
+    draft: 'Original retained Note', path: 'original.recall.md', status: 'unknown', revealed: false,
     target: { workspaceId: 'original-workspace', hostId: 'local', workspacePath: f.root, directoryPath: f.root,
       relativeDirectory: '', zoneId: null, sourceSpaceId: null, displayWorkspaceId: 'original-workspace', groupId: 'cold-note-group' } }
   await f.seed({ [id]: { browser: '', note: 'Newer visible input', noteCreation: original } })

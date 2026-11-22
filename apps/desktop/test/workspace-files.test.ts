@@ -160,7 +160,7 @@ describe.runIf(process.platform === 'darwin')('WorkspaceFiles exact original fil
     const fixture = await localFixture(`exact-${label}`), files = new WorkspaceFiles(() => fixture.host)
     // Larger than the old metadata publication helper's 4096-byte bound.
     const content = 'A real shared Markdown paragraph.\n'.repeat(2400)
-    const input = { path: 'shared.note.md', content, expectedRevision: null }
+    const input = { path: 'shared.recall.md', content, expectedRevision: null }
     const receipt = await files.write(fixture.workspace, input)
     expect(receipt.status).toBe('written')
     if (receipt.status !== 'written' || !receipt.fileWitness) throw Error('A real native creation witness is required')
@@ -212,7 +212,7 @@ describe.runIf(process.platform === 'darwin')('WorkspaceFiles exact original fil
     const files = new WorkspaceFiles(() => f.host, { afterLocalDeleteClaim: async () => { await writeFile(f.path, 'New public object') } })
     expect(await files.deleteExact(f.workspace, f.request)).toEqual({ status: 'deleted' })
     expect(await readFile(f.path, 'utf8')).toBe('New public object')
-    expect(await readdir(f.root)).toEqual(['shared.note.md'])
+    expect(await readdir(f.root)).toEqual(['shared.recall.md'])
   })
 
   it('retains and reports the changed original claim when safe restoration is occupied', async () => {
@@ -246,17 +246,17 @@ describe.runIf(process.platform === 'darwin')('WorkspaceFiles exact original fil
     const f = await created(`parent-${stage}`), originalParent = join(f.root, 'blocks'), movedParent = join(f.root, 'moved')
     await mkdir(originalParent)
     // Create in the original parent so its witness belongs to that exact file.
-    const result = await f.files.write(f.workspace, { path: 'blocks/shared.note.md', content: f.content, expectedRevision: null })
+    const result = await f.files.write(f.workspace, { path: 'blocks/shared.recall.md', content: f.content, expectedRevision: null })
     if (result.status !== 'written' || !result.fileWitness) throw Error('The original nested file needs its native witness')
     const swap = async () => {
       await rename(originalParent, movedParent); await mkdir(originalParent)
-      await writeFile(join(originalParent, 'shared.note.md'), 'New original-path resource')
+      await writeFile(join(originalParent, 'shared.recall.md'), 'New original-path resource')
     }
     const files = new WorkspaceFiles(() => f.host, stage === 'before' ? { beforeLocalDeleteClaim: swap } : { afterLocalDeleteClaim: swap })
-    const receipt = await files.deleteExact(f.workspace, { ...f.request, path: 'blocks/shared.note.md', expectedRevision: result.revision, witness: result.fileWitness })
+    const receipt = await files.deleteExact(f.workspace, { ...f.request, path: 'blocks/shared.recall.md', expectedRevision: result.revision, witness: result.fileWitness })
     expect(receipt.status).toBe(stage === 'before' ? 'conflict' : 'unknown')
-    expect(await readFile(join(originalParent, 'shared.note.md'), 'utf8')).toBe('New original-path resource')
-    if (stage === 'before') expect(await readFile(join(movedParent, 'shared.note.md'), 'utf8')).toBe(f.content)
+    expect(await readFile(join(originalParent, 'shared.recall.md'), 'utf8')).toBe('New original-path resource')
+    if (stage === 'before') expect(await readFile(join(movedParent, 'shared.recall.md'), 'utf8')).toBe(f.content)
     else {
       if (receipt.status !== 'unknown' || !receipt.retainedPath) throw Error('The moved claim must have an accurate inspection location')
       expect(receipt.retainedPath).toMatch(/^moved\/\.agentmux-reclaim-/)

@@ -206,7 +206,7 @@ beforeAll(async () => {
         await refreshNotebookLibrary();
         const pageBefore = (await notebooks.read()).pages[receipt.noteId];
         beforeMoveMetadata = {page:pageBefore,history:await originalHistory(pageBefore)};
-        try { await state.renamePath(receipt.path,'Moved research.note.md','resource'); }
+        try { await state.renamePath(receipt.path,'Moved research.recall.md','resource'); }
         catch(cause) { if (mode !== 'write-moved-lost' || cause.message !== 'Relocation receipt lost') throw cause; }
         const active = useAppStore.getState().recallZoneSelection.active;
         await state.closeTab('resource','original-group',active.tabId);
@@ -340,9 +340,9 @@ it.skipIf(process.platform !== 'darwin').each([false,true])('preserves the same 
   expect(second.warning).toBeNull()
   expect(second.library).toEqual(first.library)
   const page = second.library.pages[first.note.noteId]
-  expect(page.resource.path).toBe('Moved research.note.md'); expect(page.sources[0].url).toBe('https://example.test/research')
+  expect(page.resource.path).toBe('Moved research.recall.md'); expect(page.sources[0].url).toBe('https://example.test/research')
   expect(second.library.trail.filter((event:any)=>event.action==='relocated')).toHaveLength(1)
-  expect(second.library.trail.at(-1).before.resource.path).not.toBe('Moved research.note.md')
+  expect(second.library.trail.at(-1).before.resource.path).not.toBe('Moved research.recall.md')
   // Source owns the original move. A cold read cannot reconstruct its lost fsync ACK.
   expect(first.recoveries).toEqual([]); expect(second.recoveries).toEqual([])
   expect(first.sourceEvidence.moves).toHaveLength(1)
@@ -364,9 +364,9 @@ it.skipIf(process.platform !== 'darwin').each([false,true])('preserves the same 
   expect(first.sourceEvidence.history.status).toBe('read'); expect(second.sourceEvidence.history).toEqual(first.sourceEvidence.history)
   const beforeHistory = first.sourceEvidence.before.history
   expect(second.sourceEvidence.history.entries).toEqual(beforeHistory.entries.map((entry:any) => ({...entry,
-    resource:{...entry.resource,path:'Moved research.note.md'},
-    ...(entry.provenance ? {provenance:{...entry.provenance,resource:{...entry.provenance.resource,path:'Moved research.note.md'}}} : {})})))
-  expect(page.resource).toEqual({...first.sourceEvidence.before.page.resource,path:'Moved research.note.md'})
+    resource:{...entry.resource,path:'Moved research.recall.md'},
+    ...(entry.provenance ? {provenance:{...entry.provenance,resource:{...entry.provenance.resource,path:'Moved research.recall.md'}}} : {})})))
+  expect(page.resource).toEqual({...first.sourceEvidence.before.page.resource,path:'Moved research.recall.md'})
   expect(second.sourceEvidence.sourceIdentity.runtimeId).toBe(first.sourceEvidence.sourceIdentity.runtimeId)
   expect(second.sourceEvidence.sourceIdentity.ownerInstanceId).not.toBe(first.sourceEvidence.sourceIdentity.ownerInstanceId)
 })

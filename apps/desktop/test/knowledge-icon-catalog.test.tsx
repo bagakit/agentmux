@@ -50,7 +50,7 @@ it('actual SurfaceSwitch consumes the original navigation plugins with new stati
 })
 it('the actual Recall return-to-note button keeps its original selection while consuming the new single-page identity and user override', async () => {
   const catalog = emptyNotebookState(), workspace = composerConfig.workspaces[0]!, original = { noteId: 'original-selected-note', title: 'Original selected note', notebookId: DEFAULT_NOTEBOOK_ID, parentNoteId: null,
-    resource: { hostId: workspace.hostId, workspaceId: workspace.id, workspacePath: workspace.path, path: 'original.note.md' }, sources: [], topics: [], createdAt: _historyFixtureEpoch(0, 0, 1), updatedAt: _historyFixtureEpoch(0, 0, 2) }
+    resource: { hostId: workspace.hostId, workspaceId: workspace.id, workspacePath: workspace.path, path: 'original.recall.md' }, sources: [], topics: [], createdAt: _historyFixtureEpoch(0, 0, 1), updatedAt: _historyFixtureEpoch(0, 0, 2) }
   catalog.pages[original.noteId] = original; useNotebookLibrary.setState({ state: catalog, issue: null })
   useAppStore.setState({ recallNotebookId: DEFAULT_NOTEBOOK_ID, recallNoteId: original.noteId, recallSidebarCollapsed: false, mainSurface: 'recall' })
   const reference = { displayWorkspaceId: workspace.id, groupId: 'original-group', tabId: 'original-tab', regionId: 'original-note-region' }, selection = { zoneId: 'original-zone', selection: [reference], active: reference }

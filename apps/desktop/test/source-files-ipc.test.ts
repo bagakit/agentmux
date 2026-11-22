@@ -49,7 +49,7 @@ async function fixture() {
 }
 
 it('checks an exact Note deletion through original Files before its first reply arrives', async () => {
-  const f = await fixture(), path = 'original-note.note.md'
+  const f = await fixture(), path = 'original-note.recall.md'
   await writeFile(join(f.source.project, path), serializeNoteDocument(newNoteDocument('Original body', 'note-original', 'original-block', 'Original')))
   const query = { ...f.query, path }
   const read = await f.api.call(f.target, 'file.read', query)

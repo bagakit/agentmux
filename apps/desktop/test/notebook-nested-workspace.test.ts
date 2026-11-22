@@ -14,7 +14,7 @@ import { objectCliEnvironment, runCompiledObjectCli } from '../../../packages/co
 
 const cleanups: Array<() => Promise<unknown>> = []
 afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup() })
-const include = (noteId: string, workspaceId: string, occurrence: string) => ({ type: 'noteInclude', attrs: { noteId, workspaceId, path: noteId + '.note.md', referenceId: occurrence, blockId: occurrence + '-block' } })
+const include = (noteId: string, workspaceId: string, occurrence: string) => ({ type: 'noteInclude', attrs: { noteId, workspaceId, path: noteId + '.recall.md', referenceId: occurrence, blockId: occurrence + '-block' } })
 async function fixture() {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'amx-nested-scope-')))
   cleanups.push(() => rm(root, { recursive: true, force: true }))
@@ -39,30 +39,30 @@ async function fixture() {
   b.content.content!.push(include('c', 'project', 'b-to-c'))
   const c: NoteDocument = { ...newNoteDocument('Nested project original.', 'c', 'c-body', 'Nested shared'), kind: 'shared-block' }
   for (const [workspaceId, note] of [['notes', a], ['notes', b], ['project', c]] as const) {
-    expect(await writer.write(workspaces.get(workspaceId)!, { path: note.noteId + '.note.md', expectedRevision: null, content: serializeNoteDocument(note) })).toMatchObject({ status: 'written' })
+    expect(await writer.write(workspaces.get(workspaceId)!, { path: note.noteId + '.recall.md', expectedRevision: null, content: serializeNoteDocument(note) })).toMatchObject({ status: 'written' })
   }
   const resource = (workspaceId: string, path: string) => ({ hostId: 'local', workspaceId, workspacePath: workspaces.get(workspaceId)!.path, path })
-  await store.apply({ operationId: 'register-a', expectedRevision: (await store.read()).revision, change: { kind: 'register', noteId: 'a', title: 'Root', resource: resource('notes', 'a.note.md') } }, { kind: 'user', id: 'fixture' })
+  await store.apply({ operationId: 'register-a', expectedRevision: (await store.read()).revision, change: { kind: 'register', noteId: 'a', title: 'Root', resource: resource('notes', 'a.recall.md') } }, { kind: 'user', id: 'fixture' })
   const state = await store.read(), service = new AgentMuxRpcService({ coreClients: () => [], notebookStore: store, notebookObservation: owner })
   return { root, workspaces, files, store, ports, owner, writer, reads, directories, resource, state, service, a, b, c,
-    async source(workspaceId: string, note: NoteDocument, path = note.noteId + '.note.md') { await writeFile(join(workspaces.get(workspaceId)!.path, path), serializeNoteDocument(note)) } }
+    async source(workspaceId: string, note: NoteDocument, path = note.noteId + '.recall.md') { await writeFile(join(workspaces.get(workspaceId)!.path, path), serializeNoteDocument(note)) } }
 }
 
 it('discovers nested cross-Workspace originals through the public graph and exact original content without a direct root-to-child link', async () => {
-  const f = await fixture(), before = await readFile(join(f.workspaces.get('project')!.path, 'c.note.md'), 'utf8')
+  const f = await fixture(), before = await readFile(join(f.workspaces.get('project')!.path, 'c.recall.md'), 'utf8')
   const graph = await f.service.call('notebook.graph', {})
   expect(graph.completeness).toBe('complete')
   expect(graph.references.map(item => [item.source.noteId, item.target.kind !== 'unbound' && item.target.noteId, item.resolution])).toEqual([['a', 'b', 'resolved'], ['b', 'c', 'resolved']])
-  expect(graph.observations.find(item => item.noteId === 'c')).toMatchObject({ kind: 'shared-block', fileIdentity: 'confirmed', resource: f.resource('project', 'c.note.md') })
+  expect(graph.observations.find(item => item.noteId === 'c')).toMatchObject({ kind: 'shared-block', fileIdentity: 'confirmed', resource: f.resource('project', 'c.recall.md') })
   expect(parseNotebookGraphSnapshot({ catalog: f.state, graph }, {}).graph).toEqual(graph)
   const content = (await f.service.call('notebook.inspect', { noteId: 'c', content: true })).content!
-  expect(content).toMatchObject({ status: 'read', actualNoteId: 'c', resource: f.resource('project', 'c.note.md'), content: before })
+  expect(content).toMatchObject({ status: 'read', actualNoteId: 'c', resource: f.resource('project', 'c.recall.md'), content: before })
   expect(noteContentMatchesGraph({ catalog: f.state, graph }, content)).toBe(true)
   expect(f.directories).toEqual([{ workspaceId: 'notes', path: '.' }, { workspaceId: 'project', path: '.' }])
-  expect(f.reads.filter(item => item.path === 'a.note.md')).toHaveLength(1)
+  expect(f.reads.filter(item => item.path === 'a.recall.md')).toHaveLength(1)
   expect(f.reads.filter(item => item.workspaceId === 'unused')).toEqual([])
   expect(await f.store.read()).toEqual(f.state)
-  expect(await readFile(join(f.workspaces.get('project')!.path, 'c.note.md'), 'utf8')).toBe(before)
+  expect(await readFile(join(f.workspaces.get('project')!.path, 'c.recall.md'), 'utf8')).toBe(before)
 })
 
 it('deduplicates the same physical Workspace scope and a nested cycle without inventing duplicate file identities', async () => {
@@ -77,42 +77,42 @@ it('deduplicates the same physical Workspace scope and a nested cycle without in
   expect(graph.observations).toHaveLength(4)
   expect(graph.references).toHaveLength(4); expect(graph.references.every(item => item.resolution === 'resolved')).toBe(true)
   expect(f.directories).toEqual([{ workspaceId: 'notes', path: '.' }, { workspaceId: 'project', path: '.' }])
-  expect(f.reads.filter(item => item.path === 'c.note.md')).toHaveLength(1)
+  expect(f.reads.filter(item => item.path === 'c.recall.md')).toHaveLength(1)
   expect(parseNotebookGraph(graph, {})).toEqual(graph)
 })
 
 it('retains a nested duplicated identity as ambiguous and never chooses a path hint or last file', async () => {
-  const f = await fixture(); await f.source('project', f.c, 'duplicate.note.md')
+  const f = await fixture(); await f.source('project', f.c, 'duplicate.recall.md')
   const graph = await f.owner.graph(f.state, {})
   expect(graph.completeness).toBe('partial'); expect(graph.duplicateNoteIds).toEqual(['c'])
   expect(graph.references.find(item => item.source.noteId === 'b')).toMatchObject({ resolution: 'ambiguous' })
   expect(await f.owner.content(f.state, 'c')).toMatchObject({ status: 'unknown' })
-  expect(await f.owner.content(f.state, 'b')).toMatchObject({ status: 'read', resource: f.resource('notes', 'b.note.md') })
+  expect(await f.owner.content(f.state, 'b')).toMatchObject({ status: 'read', resource: f.resource('notes', 'b.recall.md') })
 })
 
 it('reuses a catalog original addressed through another exact Workspace mapping of the same physical file', async () => {
   const f = await fixture(), notes = f.workspaces.get('notes')!
   f.workspaces.set('notes-alias', { ...notes, id: 'notes-alias' })
-  await f.store.apply({ operationId: 'register-aliased-b', expectedRevision: f.state.revision, change: { kind: 'register', noteId: 'b', title: 'First shared', resource: f.resource('notes-alias', 'b.note.md') } }, { kind: 'user', id: 'fixture' })
+  await f.store.apply({ operationId: 'register-aliased-b', expectedRevision: f.state.revision, change: { kind: 'register', noteId: 'b', title: 'First shared', resource: f.resource('notes-alias', 'b.recall.md') } }, { kind: 'user', id: 'fixture' })
   const state = await f.store.read(), graph = await f.owner.graph(state, {})
   expect(graph.completeness).toBe('complete'); expect(graph.duplicateNoteIds).toEqual([])
   expect(graph.observations).toHaveLength(3)
-  expect(graph.observations.find(item => item.noteId === 'b')).toMatchObject({ fileIdentity: 'confirmed', resource: f.resource('notes-alias', 'b.note.md') })
+  expect(graph.observations.find(item => item.noteId === 'b')).toMatchObject({ fileIdentity: 'confirmed', resource: f.resource('notes-alias', 'b.recall.md') })
   expect(graph.references.every(item => item.resolution === 'resolved')).toBe(true)
-  expect(f.reads.filter(item => item.path === 'b.note.md')).toEqual([expect.objectContaining({ workspaceId: 'notes-alias' })])
+  expect(f.reads.filter(item => item.path === 'b.recall.md')).toEqual([expect.objectContaining({ workspaceId: 'notes-alias' })])
   expect(f.directories).toEqual([{ workspaceId: 'notes', path: '.' }, { workspaceId: 'project', path: '.' }])
-  expect(await f.owner.content(state, 'b')).toMatchObject({ status: 'read', resource: f.resource('notes-alias', 'b.note.md') })
+  expect(await f.owner.content(state, 'b')).toMatchObject({ status: 'read', resource: f.resource('notes-alias', 'b.recall.md') })
 })
 
 it('keeps a nested file unique when configured parent and child Workspaces overlap', async () => {
   const f = await fixture(), oldProject = f.workspaces.get('project')!, path = join(f.workspaces.get('notes')!.path, 'nested')
   await mkdir(path); f.workspaces.set('project', { ...oldProject, path })
-  await f.source('project', f.c); await rm(join(oldProject.path, 'c.note.md'))
+  await f.source('project', f.c); await rm(join(oldProject.path, 'c.recall.md'))
   const graph = await f.owner.graph(f.state, {})
   expect(graph.completeness).toBe('complete'); expect(graph.duplicateNoteIds).toEqual([])
   expect(graph.observations.filter(item => item.noteId === 'c')).toHaveLength(1)
   expect(graph.references.every(item => item.resolution === 'resolved')).toBe(true)
-  expect(await f.owner.content(f.state, 'c')).toMatchObject({ status: 'read', resource: f.resource('notes', 'nested/c.note.md') })
+  expect(await f.owner.content(f.state, 'c')).toMatchObject({ status: 'read', resource: f.resource('notes', 'nested/c.recall.md') })
 })
 
 it.each(['missing', 'inaccessible'] as const)('keeps the nested %s Workspace unknown while retaining readable originals', async failure => {
@@ -134,12 +134,12 @@ it('carries the original per-file byte cap into newly discovered Workspaces with
   const f = await fixture()
   f.c.content.content![0]!.content = [{ type: 'text', text: 'Original large nested content. '.repeat(400) }]
   await f.source('project', f.c)
-  const before = await readFile(join(f.workspaces.get('project')!.path, 'c.note.md'), 'utf8'), graph = await f.owner.graph(f.state, { maxBytes: 1024 })
+  const before = await readFile(join(f.workspaces.get('project')!.path, 'c.recall.md'), 'utf8'), graph = await f.owner.graph(f.state, { maxBytes: 1024 })
   expect(graph.completeness).toBe('partial')
   expect(graph.references.find(item => item.source.noteId === 'b')).toMatchObject({ resolution: 'unknown' })
-  expect(f.reads.find(item => item.workspaceId === 'project' && item.path === 'c.note.md')).toMatchObject({ maxBytes: 1024 })
-  expect((await f.files.read(f.workspaces.get('project')!, 'c.note.md')).status).toBe('read')
-  expect(await readFile(join(f.workspaces.get('project')!.path, 'c.note.md'), 'utf8')).toBe(before)
+  expect(f.reads.find(item => item.workspaceId === 'project' && item.path === 'c.recall.md')).toMatchObject({ maxBytes: 1024 })
+  expect((await f.files.read(f.workspaces.get('project')!, 'c.recall.md')).status).toBe('read')
+  expect(await readFile(join(f.workspaces.get('project')!.path, 'c.recall.md'), 'utf8')).toBe(before)
 })
 
 it('cancels a newly discovered original directory promptly and rejects its late result without replacing confirmed resources', async () => {
@@ -155,7 +155,7 @@ it('cancels a newly discovered original directory promptly and rejects its late 
   await started; controller.abort(new DOMException('Cancel this nested original observation', 'AbortError'))
   await expect(pending).rejects.toMatchObject({ name: 'AbortError' })
   release(); await gate
-  expect(await f.owner.content(f.state, 'c')).toMatchObject({ status: 'read', resource: f.resource('project', 'c.note.md') })
+  expect(await f.owner.content(f.state, 'c')).toMatchObject({ status: 'read', resource: f.resource('project', 'c.recall.md') })
   expect(f.reads.filter(item => item.workspaceId === 'unused')).toEqual([])
   expect(await f.store.read()).toEqual(f.state)
 })
@@ -177,10 +177,10 @@ it('serves the nested original through executable graph, inspect/content and sca
   const run = (args: string[]) => runCompiledObjectCli(args, environment)
   const graph = await run(['notebook', 'graph', '--all'])
   expect(graph.code, graph.stderr).toBe(0)
-  expect(JSON.parse(graph.stdout).result.observations.find((item: { noteId: string }) => item.noteId === 'c')).toMatchObject({ fileIdentity: 'confirmed', resource: f.resource('project', 'c.note.md') })
+  expect(JSON.parse(graph.stdout).result.observations.find((item: { noteId: string }) => item.noteId === 'c')).toMatchObject({ fileIdentity: 'confirmed', resource: f.resource('project', 'c.recall.md') })
   const inspected = await run(['notebook', 'inspect', '--note', 'c', '--content'])
   expect(inspected.code, inspected.stderr).toBe(0)
-  expect(JSON.parse(inspected.stdout).result.content).toMatchObject({ status: 'read', actualNoteId: 'c', resource: f.resource('project', 'c.note.md') })
+  expect(JSON.parse(inspected.stdout).result.content).toMatchObject({ status: 'read', actualNoteId: 'c', resource: f.resource('project', 'c.recall.md') })
   const selected = await run(['notebook', 'graph', '--note', 'c'])
   expect(selected.code, selected.stderr).toBe(0)
   expect(JSON.parse(selected.stdout).result.references).toEqual([expect.objectContaining({ source: { noteId: 'b', blockId: 'b-to-c-block' }, resolution: 'resolved' })])
@@ -189,7 +189,7 @@ it('serves the nested original through executable graph, inspect/content and sca
   expect(JSON.parse(scanned.stdout).result.search.hits).toHaveLength(1)
   const limited = await run(['notebook', 'inspect', '--note', 'c', '--content', '--max-bytes', '1'])
   expect(limited.code, limited.stderr).toBe(0)
-  expect(JSON.parse(limited.stdout).result.content).toMatchObject({ status: 'unknown', resource: f.resource('project', 'c.note.md') })
+  expect(JSON.parse(limited.stdout).result.content).toMatchObject({ status: 'unknown', resource: f.resource('project', 'c.recall.md') })
   const missing = await run(['notebook', 'inspect', '--note', 'missing-nested-original', '--content'])
   expect(missing.code).not.toBe(0); expect(missing.stdout + missing.stderr).toContain('NOTEBOOK_INPUT_INVALID')
   expect(await f.store.read()).toEqual(f.state)

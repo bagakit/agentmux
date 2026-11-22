@@ -65,7 +65,7 @@ it('finds saved Recall cards when the list opens, shares its lookup and cancels 
   const catalog = applyNotebookChange(emptyNotebookState(), {
     expectedRevision: 0, operationId: 'register-research',
     change: { kind: 'register', noteId, title: 'Research note', resource: {
-      hostId: scope.hostId, workspaceId: 'original-workspace', workspacePath: directory, path: 'research.note.md'
+      hostId: scope.hostId, workspaceId: 'original-workspace', workspacePath: directory, path: 'research.recall.md'
     } }
   }, actor, _historyFixtureEpoch(0))
   const snapshot: Awaited<ReturnType<typeof api.notebooks.graph>> = {

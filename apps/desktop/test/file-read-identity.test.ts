@@ -84,7 +84,7 @@ it('fresh package Node imports in either original Files order preserve the stric
  const resource={hostId:'local',workspaceId:f.workspace.id,workspacePath:f.root,zoneId:'z',zonePath:f.root,path:'one/value.txt'}
  expect(()=>parseFileWriteResult({resource,result:{status:'written',revision:document.revision,readIdentity:document.readIdentity}},{zoneId:'z',path:'one/value.txt',expectedResource:resource,content:document.content,expectedRevision:document.revision})).toThrow()
  for(const identity of [{...document.readIdentity,ancestorWitnesses:[]},{...document.readIdentity,extra:true}])expect(()=>parseFileReadResult({resource,result:{status:'read',document:{...document,readIdentity:identity}}},{zoneId:'z',path:'one/value.txt',expectedResource:resource})).toThrow()
- const created=await f.files.write(f.workspace,{path:'new.note.md',content:'Original note witness',expectedRevision:null});if(created.status!=='written'||!created.fileWitness)throw Error('Original exclusive five-field witness missing')
+ const created=await f.files.write(f.workspace,{path:'new.recall.md',content:'Original note witness',expectedRevision:null});if(created.status!=='written'||!created.fileWitness)throw Error('Original exclusive five-field witness missing')
  expect(Object.keys(created.fileWitness).sort()).toEqual(['ctimeNs','device','inode','mtimeNs','size'])
  const reread=body(await f.files.read(f.workspace,'one/value.txt'));expect(reread.revision).toBe(document.revision);expect(reread.readIdentity?.entry.inode).not.toBe(document.readIdentity?.entry.inode)
 })

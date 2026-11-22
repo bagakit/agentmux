@@ -10,7 +10,7 @@ describe('shared file capabilities and mature data grammars', () => {
     expect(workspaceFileFormat('knowledge.recall.md').defaultMode).toBe('preview')
     expect(workspaceFileFormat('notes.MDOWN').sourcePreview).toBe('markdown')
     expect(workspaceFileFormat('Windows\\notes.MD').extension).toBe('md')
-    for (const path of ['data.json', 'data.jsonc', 'data.csv', 'data.tsv', 'README.md', 'drawing.svg', 'knowledge.note.md']) {
+    for (const path of ['data.json', 'data.jsonc', 'data.csv', 'data.tsv', 'README.md', 'drawing.svg', 'knowledge.recall.md']) {
       expect(fileSupportsInlinePreview(path)).toBe(true)
       expect(workspaceFileFormat(path).sourceEditable).toBe(true)
     }

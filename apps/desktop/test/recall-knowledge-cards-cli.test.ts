@@ -29,7 +29,7 @@ it('derives saved Recall occurrences from original files through the shipping No
     const note = newNoteDocument('', 'recall-entry', 'capture-block')
     const link = { type: 'link', attrs: { href: recallCardHref(card) } }
     note.content.content![0]!.content = [{ type: 'text', text: card.title, marks: [link] }]
-    const path = 'entry.note.md'
+    const path = 'entry.recall.md'
     await writeFile(join(root, path), serializeNoteDocument(note))
     await store.apply({ operationId: 'register-entry', expectedRevision: (await store.read()).revision,
       change: { kind: 'register', noteId: note.noteId, title: 'Recall entry', resource: { hostId: workspace.hostId, workspaceId: workspace.id, workspacePath: root, path } } },
@@ -120,8 +120,8 @@ it('finds and connects hand-written cards from new file revisions through the or
   const reference = manualNote('report', 'Report',
     ':::card{#discussion}\n\nRead [[Experiment #^result]].\n\n:::')
   try {
-    await writeFile(join(root, 'experiment.note.md'), evidence)
-    await writeFile(join(root, 'report.note.md'), reference)
+    await writeFile(join(root, 'experiment.recall.md'), evidence)
+    await writeFile(join(root, 'report.recall.md'), reference)
     await server.start()
     const env = objectCliEnvironment(root, { AGENTMUX_RPC_ENDPOINT: 'unix:' + server.path })
     const cli = async (args: string[]) => {
@@ -142,7 +142,7 @@ it('finds and connects hand-written cards from new file revisions through the or
 
     for (const [noteId, title] of [['experiment', 'Experiment'], ['report', 'Report']] as const) {
       await store.apply({ operationId: 'register-' + noteId, expectedRevision: (await store.read()).revision,
-        change: { kind: 'register', noteId, title, resource: { hostId: workspace.hostId, workspaceId: workspace.id, workspacePath: root, path: noteId + '.note.md' } } },
+        change: { kind: 'register', noteId, title, resource: { hostId: workspace.hostId, workspaceId: workspace.id, workspacePath: root, path: noteId + '.recall.md' } } },
       { kind: 'user', id: 'reader' })
     }
     expect((await cli(['graph', '--note', 'report'])).references).toEqual([expect.objectContaining(connection)])
@@ -151,12 +151,12 @@ it('finds and connects hand-written cards from new file revisions through the or
       .toEqual({ status: 'resolved', target: { noteId: 'experiment', blockId: 'result' } })
 
     const changed = evidence.replace('Fresh evidence here.', 'Updated finding after editing in Source.')
-    await writeFile(join(root, 'experiment.note.md'), changed)
+    await writeFile(join(root, 'experiment.recall.md'), changed)
     const after = await scan('Updated finding')
     expect(after.search.hits).toEqual([expect.objectContaining({ noteId: 'experiment', blockId: 'result', excerpt: 'Updated finding after editing in Source.' })])
     expect(after.search.hits[0]!.revision).not.toBe(before.search.hits[0]!.revision)
     expect((await cli(['graph', '--note', 'experiment'])).references).toEqual([expect.objectContaining(connection)])
-    expect(await readFile(join(root, 'experiment.note.md'), 'utf8')).toBe(changed)
+    expect(await readFile(join(root, 'experiment.recall.md'), 'utf8')).toBe(changed)
   } finally { await server.stop(); await rm(root, { recursive: true, force: true }) }
 })
 
@@ -241,7 +241,7 @@ it('rejects an unscoped Recall request before the SDK connects or a relay forwar
 it('reads only the original Daily library through CLI and confirms a complete adopted copy from another device', async () => {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'amx-recall-owners-')))
   const original = join(root, 'original'), independent = join(root, 'independent'), replica = join(root, 'replica')
-  const noteId = 'daily-same-day', blockId = 'finding', path = 'Daily.note.md'
+  const noteId = 'daily-same-day', blockId = 'finding', path = 'Daily.recall.md'
   const servers: AgentMuxControlServer[] = []
   const workspace = (directory: string) => ({ id: 'notes', hostId: 'local', path: directory, name: 'Notes', kind: 'folder' as const })
   async function create(directory: string, body: string) {

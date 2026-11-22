@@ -30,16 +30,16 @@ import type { AgentMuxSpatialGraph } from '../../../packages/core/src/spatial-gr
 vi.mock('electron', () => ({ app: { getPath: () => _hygiene_fixturePath("tmp/notes-storage-control-fixture") } }))
 const roots: string[] = [], servers: AgentMuxControlServer[] = []
 afterEach(async () => { for (const server of servers.splice(0)) await server.stop(); for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true }) })
-const change = { noteId: 'original', from: { hostId: 'local', workspaceId: '__scratch__', workspacePath: _hygiene_fixturePath("old"), path: 'one.note.md' }, to: { hostId: 'local', workspaceId: '__notes__', workspacePath: _hygiene_fixturePath("notes"), path: 'one.note.md' } }
+const change = { noteId: 'original', from: { hostId: 'local', workspaceId: '__scratch__', workspacePath: _hygiene_fixturePath("old"), path: 'one.recall.md' }, to: { hostId: 'local', workspaceId: '__notes__', workspacePath: _hygiene_fixturePath("notes"), path: 'one.recall.md' } }
 describe('Notes storage original production consumers', () => {
   it('reconciles only file resources while retaining Tab, Region, Zone, layout, draft and execution facts', () => {
-    const key = '__scratch__\0one.note.md', layout = { retained: 'same-layout' }
-    const state = { tabs: { originalTab: { id: 'originalTab', workspaceId: '__scratch__', space: { spaceId: 'source', zoneId: 'originalZone' }, titleRegionId: 'originalRegion', layout, regions: { originalRegion: { regionId: 'originalRegion', kind: 'file', workspaceId: '__scratch__', path: 'one.note.md' }, agent: { regionId: 'agent', kind: 'agent', workspaceId: '__scratch__', sessionId: 'healthy' } } } }, documents: { [key]: { content: 'UNSAVED DRAFT', path: 'one.note.md', workspaceId: '__scratch__' } }, dirtyDocuments: { [key]: true }, documentGenerations: { [key]: 9 }, documentObservationGenerations: {}, documentIssues: {}, savingDocuments: {}, layouts: { original: layout }, lastActiveFileByWorkspace: {}, fileExplorerStates: {} } as unknown as FileWorkbenchState
-    const result = reconcileNotesStorageResources(state, [change]), nextKey = '__notes__\0one.note.md'
+    const key = '__scratch__\0one.recall.md', layout = { retained: 'same-layout' }
+    const state = { tabs: { originalTab: { id: 'originalTab', workspaceId: '__scratch__', space: { spaceId: 'source', zoneId: 'originalZone' }, titleRegionId: 'originalRegion', layout, regions: { originalRegion: { regionId: 'originalRegion', kind: 'file', workspaceId: '__scratch__', path: 'one.recall.md' }, agent: { regionId: 'agent', kind: 'agent', workspaceId: '__scratch__', sessionId: 'healthy' } } } }, documents: { [key]: { content: 'UNSAVED DRAFT', path: 'one.recall.md', workspaceId: '__scratch__' } }, dirtyDocuments: { [key]: true }, documentGenerations: { [key]: 9 }, documentObservationGenerations: {}, documentIssues: {}, savingDocuments: {}, layouts: { original: layout }, lastActiveFileByWorkspace: {}, fileExplorerStates: {} } as unknown as FileWorkbenchState
+    const result = reconcileNotesStorageResources(state, [change]), nextKey = '__notes__\0one.recall.md'
     expect(Object.keys(result.tabs)).toEqual(['originalTab']); expect(result.tabs.originalTab?.regions.originalRegion).toMatchObject({ regionId: 'originalRegion', workspaceId: '__notes__' })
     expect(result.tabs.originalTab?.regions.agent).toEqual(state.tabs.originalTab?.regions.agent); expect(result.tabs.originalTab?.space).toEqual(state.tabs.originalTab?.space)
     expect(result.layouts).toBe(state.layouts); expect(result.documents[nextKey]?.content).toBe('UNSAVED DRAFT'); expect(result.dirtyDocuments[nextKey]).toBe(true); expect(result.documentGenerations[nextKey]).toBe(9)
-    const graph = { zones: [], regions: [{ kind: 'file', regionId: 'originalRegion', tabId: 'originalTab', execution: null }, { kind: 'agent', regionId: 'agent', execution: { cwd: _hygiene_fixturePath("old"), hostId: 'local' } }], resources: { 'region:originalRegion': { workspaceId: '__scratch__', path: 'one.note.md' }, 'region:agent': { sessionId: 'healthy', cwd: _hygiene_fixturePath("old") } } } as unknown as AgentMuxSpatialGraph
+    const graph = { zones: [], regions: [{ kind: 'file', regionId: 'originalRegion', tabId: 'originalTab', execution: null }, { kind: 'agent', regionId: 'agent', execution: { cwd: _hygiene_fixturePath("old"), hostId: 'local' } }], resources: { 'region:originalRegion': { workspaceId: '__scratch__', path: 'one.recall.md' }, 'region:agent': { sessionId: 'healthy', cwd: _hygiene_fixturePath("old") } } } as unknown as AgentMuxSpatialGraph
     const nextGraph = reconcileNotesSpatialResources(graph, [change]); expect(nextGraph.regions).toBe(graph.regions); expect(nextGraph.resources['region:agent']).toBe(graph.resources['region:agent']); expect(nextGraph.resources['region:originalRegion']).toMatchObject({ workspaceId: '__notes__' })
   })
   it('rebinds the dedicated Notes Zone birth resource and creates a new page under the current root without moving execution cwd', () => {
@@ -55,8 +55,8 @@ describe('Notes storage original production consumers', () => {
     expect(mapped.regions).toBe(graph.regions); expect(mapped.resources['zone:' + zoneId]).toMatchObject({ directoryPath: _hygiene_fixturePath("notes") })
   })
   it('keeps both conflicting dirty drafts while still admitting the canonical relocated file surface', () => {
-    const oldKey = '__scratch__\0one.note.md', newKey = '__notes__\0one.note.md'
-    const tab = createWorkbenchTab('retained-file', { regionId: 'file', kind: 'file', workspaceId: '__scratch__', path: 'one.note.md' })
+    const oldKey = '__scratch__\0one.recall.md', newKey = '__notes__\0one.recall.md'
+    const tab = createWorkbenchTab('retained-file', { regionId: 'file', kind: 'file', workspaceId: '__scratch__', path: 'one.recall.md' })
     const state = { tabs: { [tab.id]: tab }, documents: { [oldKey]: { content: 'OLD UNSAVED' }, [newKey]: { content: 'NEW UNSAVED' } }, dirtyDocuments: { [oldKey]: true, [newKey]: true }, documentGenerations: {}, documentObservationGenerations: {}, documentIssues: {}, savingDocuments: {} } as any
     const mapped = reconcileNotesStorageResources(state, [change])
     expect(mapped.tabs[tab.id].regions.file.workspaceId).toBe('__notes__'); expect(mapped.documents[oldKey]).toBeUndefined(); expect(mapped.documents[newKey].content).toBe('NEW UNSAVED')
@@ -64,17 +64,17 @@ describe('Notes storage original production consumers', () => {
     expect(mapped.retainedDocumentDrafts[newKey]).toMatchObject([{ content: 'OLD UNSAVED' }])
   })
   it('does not reacquire a Note file watcher after its original consumer closes during reobservation', async () => {
-    const tab = createWorkbenchTab('closing-file', { regionId: 'file', kind: 'file', workspaceId: '__notes__', path: 'one.note.md' })
+    const tab = createWorkbenchTab('closing-file', { regionId: 'file', kind: 'file', workspaceId: '__notes__', path: 'one.recall.md' })
     let current = { tabs: { [tab.id]: tab } } as any, release!: () => void
     const unobserve = vi.spyOn(api.files, 'unobserve').mockImplementation(() => new Promise<void>(resolve => { release = resolve }))
     const observe = vi.spyOn(api.files, 'observe').mockResolvedValue({ status: 'unavailable' } as any)
     const pending = reobserveNotesStorageResources(current, [change], () => current)
     current = { tabs: {} }; release(); await pending
-    expect(unobserve).toHaveBeenCalledWith('__scratch__', 'one.note.md'); expect(observe).not.toHaveBeenCalled()
+    expect(unobserve).toHaveBeenCalledWith('__scratch__', 'one.recall.md'); expect(observe).not.toHaveBeenCalled()
     unobserve.mockRestore(); observe.mockRestore()
   })
   it('retains the original creating intent and new input when its directory moves', () => {
-    const receipt = { intentId: 'same-intent', noteId: 'original', blockIds: ['same-block'], path: 'one.note.md', draft: 'UNSAVED', target: { workspaceId: '__scratch__', workspacePath: _hygiene_fixturePath("old"), directoryPath: _hygiene_fixturePath("old"), hostId: 'local', zoneId: 'same-zone', groupId: 'same-group' } } as any
+    const receipt = { intentId: 'same-intent', noteId: 'original', blockIds: ['same-block'], path: 'one.recall.md', draft: 'UNSAVED', target: { workspaceId: '__scratch__', workspacePath: _hygiene_fixturePath("old"), directoryPath: _hygiene_fixturePath("old"), hostId: 'local', zoneId: 'same-zone', groupId: 'same-group' } } as any
     expect(reconcileNotesCreationReceipt(receipt, [change], _hygiene_fixturePath("notes"))).toMatchObject({ intentId: 'same-intent', blockIds: ['same-block'], draft: 'UNSAVED', target: { workspaceId: '__notes__', workspacePath: _hygiene_fixturePath("notes"), directoryPath: _hygiene_fixturePath("notes"), zoneId: 'same-zone' } })
   })
   it('keeps original bytes and references until the Main durable resource acknowledgement succeeds', async () => {
@@ -83,7 +83,7 @@ describe('Notes storage original production consumers', () => {
     let owner!: NotesStorageOwner
     const storage = new AgentMuxNotesStorage(join(root, 'state', 'notes-location.json'), original, { beforeSourceCleanup: async () => { await owner.confirmResources(await storage.inspect()) } })
     const store = new AgentMuxNotebookStore(undefined, storage), bytes = serializeNoteDocument({ schema: 'agentmux.note.v1', noteId: 'original', content: { type: 'doc', content: [{ type: 'paragraph', attrs: { blockId: 'same-block' }, content: [{ type: 'text', text: 'Last good source' }] }] } })
-    await writeFile(join(original, 'one.note.md'), bytes)
+    await writeFile(join(original, 'one.recall.md'), bytes)
     await store.apply({ operationId: 'register', expectedRevision: 0, change: { kind: 'register', noteId: 'original', title: 'Original', resource: { ...change.to, workspacePath: original } } }, { kind: 'user', id: 'fixture' })
     let config = { ...structuredClone(DEFAULT_CONFIG), hosts: [], executors: {}, workspaces: [{ id: '__notes__', hostId: 'local', path: original, kind: 'folder' }] } as unknown as AppConfig
     const configOwner = new ConfigOwner({ read: () => config, save: async value => value, publish: value => { config = value } })
@@ -93,7 +93,7 @@ describe('Notes storage original production consumers', () => {
     vi.spyOn(spatial, 'commit').mockRejectedValueOnce(new Error('Original host reference acknowledgement failed'))
     const operation = { operationId: 'original-host-ack', expectedDirectory: original, directory: target }
     await expect(owner.change(operation)).rejects.toThrow('acknowledgement failed')
-    expect(await readFile(join(original, 'one.note.md'), 'utf8')).toBe(bytes); expect(await readFile(join(original, NOTEBOOK_ROOT_NAME), 'utf8')).toContain('original')
+    expect(await readFile(join(original, 'one.recall.md'), 'utf8')).toBe(bytes); expect(await readFile(join(original, NOTEBOOK_ROOT_NAME), 'utf8')).toContain('original')
     expect(config.workspaces[0]?.path).toBe(original); expect((await spatial.readForLayout())!.graph.zones[0]?.directoryPath).toBe(original)
     const pending = await new AgentMuxRpcService({ notebookStore: store }).call('notebook.inspect', { noteId: 'original' })
     expect(pending.storageOperation).toMatchObject({ operationId: operation.operationId, phase: 'committed' })
@@ -101,12 +101,12 @@ describe('Notes storage original production consumers', () => {
     expect((await store.read()).pages.original?.resource.workspacePath).toBe(target)
     await owner.change(operation)
     expect(config.workspaces[0]?.path).toBe(target); expect((await spatial.readForLayout())!.graph.zones[0]?.directoryPath).toBe(target)
-    await expect(readFile(join(original, 'one.note.md'))).rejects.toMatchObject({ code: 'ENOENT' })
+    await expect(readFile(join(original, 'one.recall.md'))).rejects.toMatchObject({ code: 'ENOENT' })
   })
   it('changes the real directory through shipping CLI and the same Settings owner, then inspects the original operation', async () => {
     const root = await mkdtemp(join(tmpdir(), 'notes-settings-')); roots.push(root); const original = join(root, 'notes'), target = join(root, 'new notes'); await mkdir(original)
     const storage = new AgentMuxNotesStorage(join(root, 'state', 'notes-location.json'), original), store = new AgentMuxNotebookStore(undefined, storage)
-    await writeFile(join(original, 'one.note.md'), serializeNoteDocument({ schema: 'agentmux.note.v1', noteId: 'original', content: { type: 'doc', content: [{ type: 'paragraph', attrs: { blockId: 'same-block' }, content: [{ type: 'text', text: 'Last good source' }] }] } }))
+    await writeFile(join(original, 'one.recall.md'), serializeNoteDocument({ schema: 'agentmux.note.v1', noteId: 'original', content: { type: 'doc', content: [{ type: 'paragraph', attrs: { blockId: 'same-block' }, content: [{ type: 'text', text: 'Last good source' }] }] } }))
     await store.apply({ expectedRevision: 0, operationId: 'register', change: { kind: 'register', noteId: 'original', title: 'Saved', resource: { ...change.to, workspacePath: original } } }, { kind: 'user', id: 'test' })
     let config = { ...structuredClone(DEFAULT_CONFIG), hosts: [], executors: {}, workspaces: [{ id: '__notes__', name: 'Recall', hostId: 'local', kind: 'folder', path: original }] } as unknown as AppConfig
     const configOwner = new ConfigOwner({ read: () => config, save: async value => value, publish: value => { config = value } }), snapshots: unknown[] = []
@@ -123,11 +123,11 @@ describe('Notes storage original production consumers', () => {
     expect(listed.result.entries).toContainEqual(expect.objectContaining({ key: 'notes.directory', value: original }))
     const saved = JSON.parse((await exec(process.execPath, [out, 'settings', 'set', 'notes.directory', target], { env, timeout: 5000 })).stdout)
     expect(saved.result.entry.value).toBe(target); expect(config.workspaces[0]?.path).toBe(target); expect(snapshots).toHaveLength(1)
-    expect(readNoteDocument(await readFile(join(target, 'one.note.md'), 'utf8'))).toMatchObject({ status: 'valid', note: { noteId: 'original' } })
+    expect(readNoteDocument(await readFile(join(target, 'one.recall.md'), 'utf8'))).toMatchObject({ status: 'valid', note: { noteId: 'original' } })
     const staleSave = vi.fn(async () => 'WRITTEN')
-    await expect(owner.write({ id: '__notes__', hostId: 'local', path: original, kind: 'folder' } as any, { path: 'one.note.md', content: 'MUST NOT WRITE', expectedRevision: 'pinned' }, staleSave)).rejects.toMatchObject({ code: 'NOTE_RESOURCE_CHANGED' })
+    await expect(owner.write({ id: '__notes__', hostId: 'local', path: original, kind: 'folder' } as any, { path: 'one.recall.md', content: 'MUST NOT WRITE', expectedRevision: 'pinned' }, staleSave)).rejects.toMatchObject({ code: 'NOTE_RESOURCE_CHANGED' })
     expect(staleSave).not.toHaveBeenCalled()
-    await owner.write(config.workspaces[0]!, { path: 'one.note.md', content: 'retained draft', expectedRevision: 'current' }, staleSave)
+    await owner.write(config.workspaces[0]!, { path: 'one.recall.md', content: 'retained draft', expectedRevision: 'current' }, staleSave)
     expect(staleSave).toHaveBeenCalledWith(config.workspaces[0])
     const restoredGraph = (await spatial.readForLayout())!.graph
     expect(restoredGraph.zones[0]).toMatchObject({ zoneId, directoryPath: target }); expect(restoredGraph.tabs).toEqual(originalGraph.tabs)

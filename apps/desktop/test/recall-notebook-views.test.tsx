@@ -34,7 +34,7 @@ vi.mock('react-resizable-panels', async () => {
 })
 // Native calls are instrumented; the real App, Store, Workbench, Region portal and BrowserPane run.
 vi.mock('../src/renderer/src/components/TerminalView', () => ({ TerminalView: (props: { session: { id: string }; visible?: boolean }) => <div data-terminal-probe={props.session.id} data-visible={props.visible}><textarea defaultValue="Original terminal input" /></div> }))
-vi.mock('../src/renderer/src/components/EditorPane', () => ({ EditorPane: (props: { surface: { path: string }; preview?: import('react').ReactNode }) => props.surface.path.endsWith('.note.md') && props.preview ? props.preview : <textarea data-file-probe defaultValue="Original file input" /> }))
+vi.mock('../src/renderer/src/components/EditorPane', () => ({ EditorPane: (props: { surface: { path: string }; preview?: import('react').ReactNode }) => props.surface.path.endsWith('.recall.md') && props.preview ? props.preview : <textarea data-file-probe defaultValue="Original file input" /> }))
 const observation = vi.hoisted(() => ({
   catalogUnavailable: false,
   recall: [] as Parameters<typeof import('../src/renderer/src/components/GlobalRecallSurface').GlobalRecallSurface>[0][],
@@ -363,7 +363,7 @@ it('distinguishes original saved hierarchy and exact block references while keep
   expect(dom.container.querySelector('.note-canvas-inspector')?.textContent).toContain('source-block')
   expect(dom.container.querySelector('.note-canvas-inspector')?.textContent).toContain('confirmed-target')
   const graphCalls = vi.mocked(api.notebooks.graph).mock.calls.length
-  await act(async () => useAppStore.setState({ documents: { ...useAppStore.getState().documents, foreign: { path: 'duplicate.note.md', content: serializeNoteDocument(child as Parameters<typeof serializeNoteDocument>[0]), revision: 'foreign-draft' } } }))
+  await act(async () => useAppStore.setState({ documents: { ...useAppStore.getState().documents, foreign: { path: 'duplicate.recall.md', content: serializeNoteDocument(child as Parameters<typeof serializeNoteDocument>[0]), revision: 'foreign-draft' } } }))
   expect(api.notebooks.graph).toHaveBeenCalledTimes(graphCalls)
   expect(useAppStore.getState().documents[documentKey(NOTES_WORKSPACE_ID, pages[parentId]!.resource.path)]).toBe(draft)
   await dom.click('[aria-label="Close relationship details"]')

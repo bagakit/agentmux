@@ -20,7 +20,7 @@ it('mints missing block and wiki occurrence IDs through the actual public file c
     const port = new FileReadOwner({ workspace: () => workspace, catalog: async () => ({ zones: [{ zoneId: 'original-zone', workspaceId: workspace.id, kind: 'directory', hostId: 'local', directoryPath: directory }], bindings: [] }) as never,
       files: { read: writer.read.bind(writer), listFiles: files.listFiles.bind(files), write: writer.write.bind(writer) } })
     const service = new AgentMuxRpcService({ files: port })
-    const params = { zoneId: 'original-zone', path: 'original.note.md', expectedResource: { hostId: 'local', workspaceId: workspace.id, workspacePath: directory } }
+    const params = { zoneId: 'original-zone', path: 'original.recall.md', expectedResource: { hostId: 'local', workspaceId: workspace.id, workspacePath: directory } }
     const absent = await service.call('file.read', params)
     const legacyId = '11111111-1111-4111-8111-111111111111'
     const note = newNoteDocument('Original body', legacyId, legacyId)

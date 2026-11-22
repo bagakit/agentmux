@@ -16,7 +16,7 @@ const source: NoteDocument = { schema: NOTE_SCHEMA, noteId: 'source-note', conte
 const related: NoteDocument = { schema: NOTE_SCHEMA, noteId: 'related-note', content: { type: 'doc', content: [
   { type: 'blockReference', attrs: { blockId: 'related-block', referenceId: 'reference-one', target: { noteId: source.noteId, blockId: 'source-block' }, mode: 'embed' } }
 ] } }
-const file = (note: NoteDocument, path = `${note.noteId}.note.md`): FileDocument => ({ path, content: serializeNoteDocument(note), revision: 'original-revision' })
+const file = (note: NoteDocument, path = `${note.noteId}.recall.md`): FileDocument => ({ path, content: serializeNoteDocument(note), revision: 'original-revision' })
 const input = (document: FileDocument, workspaceId = 'original-resource') => ({ location: { workspaceId, path: document.path }, document })
 let host: HTMLDivElement, root: Root
 beforeEach(() => { vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true); host = document.createElement('div'); document.body.append(host); root = createRoot(host) })
@@ -140,7 +140,7 @@ describe('actual rich Note identity and controlled content', () => {
     expect(readNoteDocument(changes.mock.lastCall![0]).status).toBe('valid')
   })
   it('never mounts an allocator for malformed source, and preserves its raw body', async () => {
-    const document = { path: 'bad.note.md', content: '---\nschema: agentmux.note.md.v1\nnote-id: bad\n---\n\nKeep this raw\n\n<!--amux-ref:orphan-->\n', revision: 'raw' }
+    const document = { path: 'bad.recall.md', content: '---\nschema: agentmux.note.md.v1\nnote-id: bad\n---\n\nKeep this raw\n\n<!--amux-ref:orphan-->\n', revision: 'raw' }
     const change = vi.fn()
     await render(<NoteFileView document={document} knowledge={noteKnowledge([input(document)])} onChange={change} onSave={() => {}} onOpen={() => {}} />)
     expect(host.querySelector('[contenteditable="true"]')).toBeNull()
@@ -171,7 +171,7 @@ describe('actual rich Note identity and controlled content', () => {
     expect(issue.mock.lastCall).toEqual([null])
   })
   it('preserves an unsupported mark field in the raw source without mounting a lossy rich editor', async () => {
-    const document = { path: 'unknown-mark.note.md', revision: 'original-revision', content: '---\nschema: agentmux.note.md.v1\nnote-id: unknown-mark\n---\n\n<strong extra="Keep this field">Preserve this source</strong> ^preserved-block\n' }
+    const document = { path: 'unknown-mark.recall.md', revision: 'original-revision', content: '---\nschema: agentmux.note.md.v1\nnote-id: unknown-mark\n---\n\n<strong extra="Keep this field">Preserve this source</strong> ^preserved-block\n' }
     const changes = vi.fn(), raw = document.content
     await render(<NoteFileView document={document} knowledge={noteKnowledge([input(document)])} onChange={changes} onSave={() => {}} onOpen={() => {}} />)
     expect(host.querySelector('[contenteditable="true"]')).toBeNull()
@@ -213,7 +213,7 @@ describe('actual rich Note identity and controlled content', () => {
     const knowledge = noteKnowledge([input(file(source)), input(file(draft))])
     await render(<NoteBlockEditor note={draft} knowledge={knowledge} onChange={changes} onOpen={() => {}} onSave={() => {}} onIssue={() => {}} />)
     await act(async () => host.querySelector<HTMLButtonElement>('[aria-expanded="false"]')!.click())
-    const target = host.querySelector<HTMLButtonElement>('[aria-label="Reference original-resource · source-note.note.md · source-block"]')
+    const target = host.querySelector<HTMLButtonElement>('[aria-label="Reference original-resource · source-note.recall.md · source-block"]')
     expect(target).not.toBeNull()
     await act(async () => target!.click())
     const read = readNoteDocument(changes.mock.lastCall![0])
@@ -251,7 +251,7 @@ describe('derived exact references and actual two Note presentation', () => {
     expect(noteBacklinks(knowledge, { noteId: 'other-note', blockId: 'source-block' })).toEqual([])
     expect(resolveNoteBlock(knowledge, { noteId: 'unread', blockId: 'unread' }).status).toBe('unknown')
     expect(resolveNoteBlock(knowledge, { noteId: 'source-note', blockId: 'deleted' }).status).toBe('missing')
-    const duplicate = noteKnowledge([input(first), input(file(source, 'copied.note.md'), 'other-resource')])
+    const duplicate = noteKnowledge([input(first), input(file(source, 'copied.recall.md'), 'other-resource')])
     expect(duplicate.sources).toHaveLength(2)
     expect(resolveNoteBlock(duplicate, { noteId: 'source-note', blockId: 'source-block' }).status).toBe('ambiguous')
   })
@@ -271,7 +271,7 @@ describe('derived exact references and actual two Note presentation', () => {
     const link = host.querySelector<HTMLButtonElement>('.note-reference__source button')!
     await act(async () => link.click())
     expect(open).toHaveBeenCalledTimes(1)
-    expect(open.mock.lastCall![0].location).toEqual({ workspaceId: 'original-resource', path: 'source-note.note.md' })
+    expect(open.mock.lastCall![0].location).toEqual({ workspaceId: 'original-resource', path: 'source-note.recall.md' })
     expect(open.mock.lastCall![1]).toBe('source-block')
     expect(host.textContent).toContain('Partial scope')
   })

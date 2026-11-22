@@ -33,7 +33,7 @@ async function fixture() {
   const files = new WorkspaceFiles(() => ({ id: 'local', kind: 'local' }) as never)
   disposals.push(() => files.dispose())
   const metadata = new AgentMuxNotebookStore(join(root, 'notebooks.sqlite')), writer = new NoteFileWriter(files, undefined, metadata)
-  const path = 'original.note.md', noteId = 'original-note'
+  const path = 'original.recall.md', noteId = 'original-note'
   const body = (text: string) => serializeNoteDocument(newNoteDocument(text, noteId, 'original-block'))
   await writeFile(join(target.path, path), 'Default project body must remain unchanged')
   const created = await writer.write(source, { path, content: body('Original checkout body'), expectedRevision: null })

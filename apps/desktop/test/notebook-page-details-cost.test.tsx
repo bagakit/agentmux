@@ -27,7 +27,7 @@ function change(change: NotebookChange) {
 }
 function register(noteId: string, notebookId = 'quick-notes', parentNoteId: string | null = null) {
   change({ kind: 'register', noteId, notebookId, parentNoteId, title: `Page ${noteId}`, resource: {
-    hostId: workspace.hostId, workspaceId: workspace.id, workspacePath: workspace.path, path: `${noteId}.note.md`
+    hostId: workspace.hostId, workspaceId: workspace.id, workspacePath: workspace.path, path: `${noteId}.recall.md`
   } })
 }
 function Page({ active = true }: { active?: boolean }) {
