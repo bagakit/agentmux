@@ -11,7 +11,7 @@ const variants = {
   'hosted-paste-context': ['hosted-runtime-service.ts', 'rawAgentInput ? [invocation.args[0], rawContext]', "rawAgentInput ? [invocation.args[0], invocation.method === 'pasteAgent' ? undefined : rawContext]"],
   'hosted-terminal-context': ['hosted-runtime-service.ts', 'rawTerminalInput ? [invocation.args[0], invocation.args[1], invocation.args[2], rawContext]', 'rawTerminalInput ? [invocation.args[0], invocation.args[1], invocation.args[2]]'],
   'hosted-context-forgery': ['hosted-runtime-service.ts', '(controlledInput || rawAgentInput) && invocation.args.length !== 1 || rawTerminalInput && (invocation.args.length < 2 || invocation.args.length > 3)', 'controlledInput && invocation.args.length !== 1'],
-  'raw-final-authority': ['client.ts', "await diagnostic.measure('input-authority', () => this.assertRawInputCurrent(call))\n      beforeDispatch()", '/* Original final authority omitted. */\n      beforeDispatch()'],
+  'raw-final-authority': ['client.ts', "await diagnostic.measure('input-authority', () => this.assertRawInputCurrent(call))\n      assertAgentBinding?.()", '/* Original final authority omitted. */\n      assertAgentBinding?.()'],
   'raw-preemption-authority': ['client.ts', 'this.assertRawInputCurrent(call).then(preempt)', 'Promise.resolve().then(preempt)'],
   'raw-author-order': ['client.ts', 'if (preparation) void preparation.catch(() => {})', 'if (preparation) await preparation'],
   'raw-author-observation': ['client.ts', 'await observePromptInput(call.signal, async () => { await call.author!() })', 'await call.author()'],

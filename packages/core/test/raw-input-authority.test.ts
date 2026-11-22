@@ -61,6 +61,7 @@ async function fixture() {
   h.inner.kernel.input = writes
   h.rawInput.mockImplementation((id, data) => writes(id, { data }))
   const original = h.client.agentSession('recipient'), run = original.run
+  const terminal = { runId: 'private-raw-terminal' }
   const owner = hostedTestOwner(h.client), fence = { runtimeId: owner.runtimeId, ownerInstanceId: owner.ownerInstanceId }
   const hosted = new AgentMuxHostedRuntimeService(h.client, h.store.path, () => owner)
   cleanups.push(() => hosted.dispose())
@@ -71,7 +72,7 @@ async function fixture() {
   const context: AgentMuxRpcCallContext = { principal: { kind: 'device', id: authority.hostId + ':' + device.deviceId },
     assertCurrent: () => authority.assertCurrentKey({ deviceId: device.deviceId, createdAt: device.createdAt }, publicKey) }
   const args = (kind: 'writeAgent' | 'pasteAgent' | 'writeTerminal', body = 'remote'): AgentMuxHostedInvocation => kind === 'writeTerminal'
-    ? { method: kind, args: [run, { ownerInstanceId: 'fixture-runtime', operationId: 'terminal-' + body, expectedByte: h.run(run.runId).acceptedInputBytes!, data: body }] }
+    ? { method: kind, args: [terminal, { ownerInstanceId: 'fixture-runtime', operationId: 'terminal-' + body, expectedByte: h.run(terminal.runId).acceptedInputBytes!, data: body }] }
     : kind === 'pasteAgent' ? { method: kind, args: [{ agentSessionId: original.agentSessionId, expectedRun: run, text: body, terminalData: body }] }
     : { method: kind, args: [{ agentSessionId: original.agentSessionId, expectedRun: run, data: body, source: 'user' }] }
   const invoke = async (input: AgentMuxHostedInvocation, callContext: AgentMuxRpcCallContext = context) => decodeHostedValue((await service.call('runtime.invoke', {
@@ -84,7 +85,7 @@ async function fixture() {
     try { await expect.poll(async () => (await h.client.inspectAgentInput({ key: receipt.key }))?.status).toBe('terminal-confirmed') }
     catch { expect((await h.client.inspectAgentInput({ key: receipt.key }))?.status).toBe('terminal-confirmed') }
   }
-  return { ...h, currentRun: h.run, native, writes, original, run, owner, fence, hosted, service, authority, device, context, args, invoke, write, bytes, typed, settled }
+  return { ...h, currentRun: h.run, native, writes, original, run, terminal, owner, fence, hosted, service, authority, device, context, args, invoke, write, bytes, typed, settled }
 }
 
 it.each(['writeAgent', 'pasteAgent', 'writeTerminal'] as const)('the actual public owner rejects revoked %s while local input stays usable', async kind => {
@@ -391,7 +392,7 @@ it.each((['writeAgent', 'pasteAgent', 'writeTerminal'] as const).flatMap(kind =>
   const result = await pending
   const expected = kind === 'pasteAgent' ? pasted('remote') : 'remote', endByte = Buffer.byteLength(expected)
   expect(h.bytes()).toEqual([expected])
-  if (receipt === 'ack') expect(result).toMatchObject({ error: null, value: { runId: h.run.runId, appliedByteRange: { startByte: 0, endByte }, acceptedThroughByte: endByte } })
+  if (receipt === 'ack') expect(result).toMatchObject({ error: null, value: { runId: (kind === 'writeTerminal' ? h.terminal : h.run).runId, appliedByteRange: { startByte: 0, endByte }, acceptedThroughByte: endByte } })
   else expect(result.error).toMatchObject({ code: 'CTXMUX_CONNECTION_LOST' })
   h.writes.mockImplementation(h.native)
   await h.write('healthy-local')
@@ -428,8 +429,8 @@ it('the actual Hosted SDK and Mobile controller preserve unknown bytes and send 
   await expect.poll(() => control.facts().phase).toBe('idle')
   expect(h.bytes()).toEqual(['uncertain', 'suffix'])
   // The third wire position remains optional diagnostic metadata, not authority.
-  await client.writeTerminal(h.run, { ownerInstanceId: 'fixture-runtime', operationId: 'terminal-with-observation',
-    expectedByte: h.currentRun(h.original.run.runId).acceptedInputBytes!, data: 'terminal' }, { observerId: 'original-observer', source: 'user', sequence: 1 })
+  await client.writeTerminal(h.terminal, { ownerInstanceId: 'fixture-runtime', operationId: 'terminal-with-observation',
+    expectedByte: h.currentRun(h.terminal.runId).acceptedInputBytes!, data: 'terminal' }, { observerId: 'original-observer', source: 'user', sequence: 1 })
   expect(h.bytes()).toEqual(['uncertain', 'suffix', 'terminal'])
   expect(h.inner.kernel.stop).not.toHaveBeenCalled()
 })
