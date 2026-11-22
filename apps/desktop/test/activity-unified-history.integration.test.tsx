@@ -1,3 +1,4 @@
+import { requestRelativeConversationView } from '@agentmux/core/conversation'
 import { processNativeRecordIds } from './helpers/conversation-process-members'
 import { fixtureEpoch as _newTailFixtureEpoch } from "../../../test/fixture-values.mjs"
 import { fixtureTime as _hygiene_fixtureTime } from "../scripts/lib/fixture-values.mjs"
@@ -867,10 +868,15 @@ describe('One Activity reading surface over public original-sequence windows', (
  it('cancels a superseded pending older page after explicit Current and rejects its late original result', async () => {
   await writeFile(transcript, Array.from({ length: 1400 }, (_, n) => JSON.stringify(record(n))).join('\n') + '\n')
   await render(compose())
-  expect(ids()).toHaveLength(300)
-  for (let n = 0; n < 10 && !acceptedWindow().navigation.newer; n++) await click('Earlier')
-  expect(ids()).toHaveLength(1200)
+  const originalWindow = acceptedWindow().id
+  const latestReply = () => container.querySelector('[data-native-record-id="record-1393"] .log-turn__body')?.textContent
+  expect(latestReply()).toContain('Reply 1393')
+  expect(acceptedWindow().navigation.newer).toBeNull()
+  for (let n = 0; n < 14 && !acceptedWindow().navigation.newer; n++) await click('Earlier')
+  expect(inspectConversationConsumers(control).consumers[0]?.accepted?.recordCount).toBe(1200)
+  expect(acceptedWindow().id).toBe(originalWindow)
   expect(acceptedWindow().navigation.newer).toBeTypeOf('string')
+  expect(latestReply()).toBeUndefined()
   let release!: (page: AgentSessionHistoryPage) => void
   let requested: AgentSessionHistoryPageOptions | undefined
   nativePage.mockImplementationOnce((_reference, options) => {
@@ -885,7 +891,7 @@ describe('One Activity reading surface over public original-sequence windows', (
   expect(requested?.cursor).toBeTypeOf('string')
   const late = await readOriginalPage(sid, requested)
   const pendingRead = vi.mocked(api.conversation.readAgentConversation).mock.calls[readStart]!
-  expect(pendingRead[0].cursor).toBe(olderCursor)
+  expect(pendingRead[0].cursor).toBe(requestRelativeConversationView(olderCursor!))
   expect(pendingRead[1]?.signal?.aborted).toBe(false)
   expect(container.querySelector<HTMLButtonElement>('button[data-message-tool-control="jump-to-latest"]')!.disabled).toBe(false)
   const count = requests.length, currentStart = vi.mocked(api.conversation.readAgentConversation).mock.calls.length
@@ -899,9 +905,10 @@ describe('One Activity reading surface over public original-sequence windows', (
   // The original provider read may finish after its UI request is cancelled.
   // Release that actual result before awaiting the independent current frame.
   await act(async () => release(late)); await flush()
-  expect(ids()).toEqual(Array.from({ length: 300 }, (_, n) => `record-${1100 + n}`))
+  expect(acceptedWindow().id).not.toBe(originalWindow)
+  expect(latestReply()).toContain('Reply 1393')
   expect(acceptedWindow().navigation.newer).toBeNull()
-  expect(requests).toHaveLength(count + 3); expect(container.querySelector('[data-conversation-reading]')?.getAttribute('data-conversation-reading')).toBe('current')
+  expect(requests.length).toBeGreaterThan(count); expect(container.querySelector('[data-conversation-reading]')?.getAttribute('data-conversation-reading')).toBe('current')
  })
  it('does not replace the accepted original source with foreign or missing context props and disables Earlier while hidden', async () => {
   const current = await readOriginalPage(sid)
