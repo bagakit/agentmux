@@ -188,7 +188,9 @@ it('an active current witness cannot redirect an accepted view, signed replay, e
     expect(observer.scope.sources.filter(source => source.kind === 'native')).toEqual([{ kind: 'native', ...f.source }])
     for (const selection of [{ view: saved.window.view! }, { cursor: saved.window.replay }, { record: oldRecord },
       { nativeSource: { providerId: 'claude', nativeSessionId: 'retained-old' } }]) {
-      const original = await f.client.readAgentConversation({ ...ref, ...selection })
+      const original = selection.nativeSource
+        ? await settledConversationOpening(input => f.client.readAgentConversation(input), { ...ref, ...selection })
+        : await f.client.readAgentConversation({ ...ref, ...selection })
       expect(original.scope).toEqual(saved.scope)
       expect(originals(complete(original))).toEqual(['old'])
     }

@@ -27,7 +27,12 @@ async function frame(f: Fixture, previous?: ConversationWindowSnapshot) {
     const page = previous ? await f.rpc.call('agent.conversation.changes', { ...f.ref, view: previous.window.view!, checkpoint: previous.window.checkpoint, ...(cursor ? { cursor } : {}), maxBytes: 64 * 1024 })
       : await f.rpc.call('agent.conversation.inspect', { ...f.ref, ...(cursor ? { cursor } : {}), maxBytes: 64 * 1024 })
     const consumed = consumeConversationWindowPage(page, assembly)
-    if (consumed.kind === 'complete') return consumed.snapshot
+    if (consumed.kind === 'complete') {
+      const late = !previous && consumed.snapshot.coverage.flatMap(source => source.gaps).find(gap => gap.code === 'AGENT_CONVERSATION_SOURCE_OPENING')
+      if (!late || !late.continuation) return consumed.snapshot
+      cursor = late.continuation; assembly = undefined
+      continue
+    }
     assembly = consumed.pending; expect(page.nextCursor).toBeTruthy(); cursor = page.nextCursor!
   }
   throw Error('The exact original frame must complete')

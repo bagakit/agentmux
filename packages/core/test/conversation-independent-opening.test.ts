@@ -19,9 +19,10 @@ function bodies(page: AgentConversationReadPage | ConversationWindowSnapshot) {
 }
 
 it.each([
-  { held: 'native', empty: false }, { held: 'captured', empty: false },
-  { held: 'native', empty: true }, { held: 'captured', empty: true }
-] as const)('opens a verified frame over Unix while $held waits (ready source empty=$empty)', async ({ held, empty }) => {
+  { held: 'native', empty: false, selected: false }, { held: 'captured', empty: false, selected: false },
+  { held: 'native', empty: true, selected: false }, { held: 'captured', empty: true, selected: false },
+  { held: 'captured', empty: false, selected: true }
+] as const)('opens a verified frame over Unix while $held waits (ready source empty=$empty, selected native=$selected)', async ({ held, empty, selected }) => {
   const f = await nativeHistoryFixture('claude', empty && held === 'captured' ? '' : jsonl([{ type: 'user', uuid: 'native-original', sessionId: 'native-main',
     message: { role: 'user', content: 'Native original' } }]))
   const ref = { hostId: 'local', agentSessionId: f.session.agentSessionId }
@@ -42,13 +43,18 @@ it.each([
       ? vi.spyOn(provider, 'readSessionHistoryPage').mockImplementationOnce(wait(nativePage))
       : vi.spyOn(f.store, readCapturedHistoryOpening).mockImplementationOnce(wait(capturedPage))
     let first: AgentConversationReadPage | undefined, release: string | undefined, watch: { dispose(): Promise<void> } | undefined
-    const opening = rpc.call('agent.conversation.inspect', ref).then(page => { first = page; release = page.window.view! })
+    const source = { providerId: 'claude', nativeSessionId: 'native-main' }
+    const opening = rpc.call('agent.conversation.inspect', { ...ref, ...(selected ? { nativeSource: source } : {}) }).then(page => { first = page; release = page.window.view! })
     try {
       await entered.promise
       const ready = held === 'native' ? 'captured' : 'native'
       await vi.waitFor(() => expect(first && bodies(first)).toEqual(empty ? [] : [ready === 'native' ? 'Native original' : 'Captured original']), { timeout: 1500 })
       const original = first!
       expect(original.window.checkpoint.frontier.cuts.map(cut => cut.kind)).toEqual([ready])
+      if (selected) {
+        expect(original.scope.sources).toContainEqual({ kind: 'native', ...source })
+        expect(original.window.checkpoint.frontier.cuts).toEqual([{ kind: 'native', checkpoint: expect.objectContaining({ source }) }])
+      }
       const pending = original.coverage.find(source => source.source.kind === held)
       expect(pending).toMatchObject({ current: 'partial', gaps: [{ code: 'AGENT_CONVERSATION_SOURCE_OPENING', continuation: expect.any(String) }] })
       if (empty) {
