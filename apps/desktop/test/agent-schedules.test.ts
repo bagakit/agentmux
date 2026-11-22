@@ -92,7 +92,7 @@ describe('original schedule owner', () => {
     const agents = new Map<string, { kind: 'agent'; agentSessionId: string; run: { runId: string }; workspacePath: string }>()
     const receipts = new Map<string, unknown>()
     const retired = new Set<string>()
-    let uncertain = false, launches = 0
+    let uncertain = false, resourceOffline = false, launches = 0
     const launch = vi.fn(async (_work, _operationId, executor: string) => {
       const agentSessionId = executor + '-' + (++launches)
       agents.set(agentSessionId, { kind: 'agent', agentSessionId, run: { runId: 'run-' + launches }, workspacePath: target.workspacePath })
@@ -116,7 +116,10 @@ describe('original schedule owner', () => {
     } as unknown as Client
     const install = (manager: typeof h.manager) => manager.setMoteScheduleThreads(createMoteScheduleThreads({
       path: join(h.dir, 'threads.sqlite'), client: () => client, launch,
-      resource: async () => ({ path: target.workspacePath, executors: () => ['first', 'second'] })
+      resource: async () => {
+        if (resourceOffline) throw new Error('Mote resource temporarily unreadable')
+        return { path: target.workspacePath, executors: () => ['first', 'second'] }
+      }
     }))
     install(h.manager)
     const definition = (await h.manager.call('schedule.catalog', {})).definitions[0]!.reference
@@ -127,7 +130,7 @@ describe('original schedule owner', () => {
     expect((await h.manager.call('schedule.list', { mote }, person)).schedules).toEqual([schedule])
     expect((await h.manager.call('schedule.list', { scope: { hostId: target.hostId, workspacePath: target.workspacePath } }, person)).schedules).toEqual([])
     await h.manager.stop()
-    const next = h.reopen(); install(next)
+    let next = h.reopen(); install(next)
     const advance = async (at: number) => {
       h.set({ now: at })
       await next.check(at)
@@ -136,14 +139,24 @@ describe('original schedule owner', () => {
     await next.start()
     const first = await advance(schedule.nextCheckAt)
     expect(first.lastMotePublication).toMatchObject({ agentSessionId: 'first-1', runId: 'run-1' })
-    const second = await advance(first.nextCheckAt)
+    resourceOffline = true
+    const unprepared = await advance(first.nextCheckAt)
+    expect(unprepared.pendingCompletion).toBeDefined()
+    await next.stop()
+    next = h.reopen(); install(next); await next.start()
+    resourceOffline = false
+    const latest = first.nextCheckAt + 4 * 60_000
+    const second = await advance(latest)
+    expect(second.lastMotePublication?.occurrenceAt).toBe(latest)
     expect(second.lastMotePublication).toMatchObject({ conversationId: first.lastMotePublication!.conversationId, agentSessionId: 'first-1' })
     uncertain = true
     const held = await advance(second.nextCheckAt)
     expect(held).toMatchObject({ lastOutcome: 'unknown', nextCheckAt: second.nextCheckAt })
     expect(launch).toHaveBeenCalledTimes(1)
     retired.add('first-1')
-    const third = await advance(second.nextCheckAt + 15_000)
+    const third = await advance(second.nextCheckAt + 2 * 60_000)
+    expect(third.lastMotePublication?.occurrenceAt).toBe(second.nextCheckAt)
+    uncertain = false
     expect(third.lastMotePublication).toMatchObject({ conversationId: first.lastMotePublication!.conversationId, agentSessionId: 'second-2', runId: 'run-2' })
     const query = { scheduleId: schedule.loopId, from: schedule.nextCheckAt, to: third.nextCheckAt, limit: 2 }
     const history = await next.call('schedule.history', query, person)
@@ -164,6 +177,13 @@ describe('original schedule owner', () => {
     const fourth = await inspect()
     await advance(fourth.nextCheckAt)
     expect((await inspect()).lastMotePublication!.conversationId).not.toBe(fourth.lastMotePublication!.conversationId)
+    const latestReuse = next.inspectLoop(schedule.loopId)!
+    await rm(join(h.dir, 'threads.sqlite'))
+    expect((await next.call('schedule.history', query, person)).coverage).toBe('unconfirmed')
+    const missingGeneration = await advance(latestReuse.nextCheckAt)
+    expect(missingGeneration.lastMotePublication).toEqual(latestReuse.lastMotePublication)
+    expect(missingGeneration.lastDecision).toContain('saved Thread generation is unavailable')
+    expect((await inspect()).lastOccurrenceAt).toBe(latestReuse.nextCheckAt)
   })
 
   it('checks subscription authority for new Thread actions and reconciles an accepted claim read-only', async () => {

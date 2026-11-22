@@ -102,7 +102,7 @@ if (moteThreadTask) subscriptionMutations.push({
   to: '...{},', filter: 'persists the exact authenticated calendar author', name: 'schedule-loses-personal-calendar'
 })
 if (moteThreadTask) subscriptionMutations.push({
-  file: 'apps/host/src/mote-schedule-threads.ts', from: "work.thread === 'reuse' ? null : occurrenceAt", to: 'occurrenceAt',
+  file: 'apps/host/src/mote-schedule-threads.ts', from: "work.thread === 'reuse' ? null : at", to: 'at',
   filter: 'recovers their original Thread', name: 'mote-dedicated-thread-identity'
 })
 if (moteThreadTask) subscriptionMutations.push(
@@ -110,8 +110,8 @@ if (moteThreadTask) subscriptionMutations.push(
     to: 'const limit = query.bucketStarts ? 255 : scheduleHistoryPageSize(query)', filter: 'pages original Thread history', name: 'thread-history-wrong-page-budget' },
   { file: 'apps/host/src/continuous-progress-loop-manager.ts', from: 'Boolean(loop.subscription), loop.workspacePath, authorizeNewInput)',
     to: 'Boolean(loop.subscription), loop.workspacePath)', filter: 'source is withdrawn after a pending occurrence', name: 'withdrawn-source-still-sends' },
-  { file: 'apps/host/src/mote-schedule-threads.ts', from: 'return !claimAt(scheduleId, at) && !thread(originalThreadId(work, scheduleId, at))',
-    to: 'return false', filter: 'Thread preparation never began', name: 'old-unqueued-occurrences-are-not-folded' }
+  { file: 'apps/host/src/mote-schedule-threads.ts', from: 'generation.preparedOccurrenceAt !== undefined && generation.preparedOccurrenceAt !== at',
+    to: 'false', filter: 'recovers their original Thread', name: 'old-unqueued-occurrences-are-not-folded' }
 )
 if (officialTask) subscriptionMutations.push({
   file: 'packages/core/src/agent-plugin.ts', from: 'const [official] = officialScheduleCatalog.map(parseSchedulePluginContribution)',
@@ -132,7 +132,7 @@ if (resourcesTask) subscriptionMutations.push({
   filter: 'uses complete Goal coverage', name: 'official-goal-progress-coverage'
 })
 if (resourcesTask) subscriptionMutations.push({
-  file: 'apps/host/src/schedule-plugins.ts', from: "registerCatalog(registry, await readFile(path, 'utf8'))",
+  file: 'apps/host/src/schedule-plugins.ts', from: "registerCatalog(registry, previous)",
   to: "registerCatalog(registry, '[]')", filter: 'retains a confirmed HTTPS Schedule catalog', name: 'schedule-resource-last-confirmed-copy'
 })
 for (const mutation of privateOnly ? [] : subscriptionTask ? subscriptionMutations : timerTask ? mutations.filter(mutation => mutation.name.startsWith('relative-') || mutation.name.startsWith('minute-')) : mutations) {
@@ -151,14 +151,14 @@ const callerPairs = [
   ['saveAgentFuturePromptIntent(', 'packages/core/src/client.ts', 'apps/host/src/goal-runtime.ts'],
   ['decideFutureProgress(', 'packages/core/src/continuous-progress.ts', 'apps/host/src/continuous-progress-loop-manager.ts'],
   ['createSchedule(', 'packages/core/src/continuous-progress-scheduler.ts', 'apps/host/src/continuous-progress-loop-manager.ts'],
-  ['deliverContinuousProgress(', 'apps/host/src/continuous-progress-delivery.ts', 'apps/host/src/goals.ts'],
+  ['deliverContinuousProgress(', 'apps/host/src/continuous-progress-delivery.ts', 'apps/host/src/automation-owner.ts'],
   ['validateScheduleRpcResult', 'packages/core/src/public-rpc-schedules.ts', 'packages/core/src/rpc-native-codec.ts'],
   ['schedules: progress', 'apps/host/src/continuous-progress-loop-manager.ts', 'apps/host/src/goals.ts'],
   ['authorizeFutureIntent(', 'apps/host/src/goal-runtime.ts', 'apps/host/src/goals.ts']
 ]
 if (subscriptionTask) callerPairs.push(
   ['registry.register(', 'packages/core/src/agent-plugin.ts', 'apps/host/src/schedule-plugins.ts'],
-  ['readSchedulePlugins(root)', 'apps/host/src/schedule-plugins.ts', 'apps/host/src/goals.ts'])
+  ['readSchedulePlugins(root)', 'apps/host/src/schedule-plugins.ts', 'apps/host/src/automation-owner.ts'])
 const callers = []
 for (const [symbol, definition, caller] of callerPairs) { const source = await readFile(join(root, caller), 'utf8'); assert(source.includes(symbol), 'Actual external production caller: ' + symbol); assert.notEqual(definition, caller); callers.push({ symbol, definition, caller, sha256: sha(source) }) }
 const managerSource=await readFile(join(root,'apps/host/src/continuous-progress-loop-manager.ts'),'utf8'), controlSource=await readFile(join(root,'apps/desktop/src/renderer/src/components/ContinuousProgressControl.tsx'),'utf8')
