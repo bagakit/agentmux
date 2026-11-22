@@ -79,21 +79,28 @@ it('mobile reading navigation retries its failed cursor and returns to its accep
   const options = props(f)
   function Surface() {
     const [status, setStatus] = useState<MobileConversationStatus | null>(null)
-    return <><MobileConversationSurface {...options} onStatusChange={setStatus} />
-      {status && <MobileConversationStatusDetails status={status} onConnection={() => {}} />}</>
+    const [diagnosing, setDiagnosing] = useState(false)
+    return <><MobileConversationSurface {...options} visible={!diagnosing} onStatusChange={setStatus} />
+      <button type="button" onClick={() => setDiagnosing(true)}>打开读取诊断</button>
+      {diagnosing && status && <MobileConversationStatusDetails status={status} onConnection={() => {}} returnToConversation={() => setDiagnosing(false)} />}</>
   }
   const view = await mount(<Surface />)
   await paste(view.element, '保留我的草稿')
   const originalEditor = editor(view.element)
   await click(button(view.element, '更早消息'))
-  await wait(() => expect(view.element.textContent).toContain('Original reading cursor failed'))
+  await wait(() => expect(failed).toBe(true))
   const failedCursor = read.mock.calls.at(-1)![0].cursor
   expect(failedCursor).toBeTruthy()
-  expect(button(view.element, '读取当前记录')).toBeDefined()
   read.mockClear()
-  await click(button(view.element, '重试原读取'))
+  await click(button(view.element, '打开读取诊断'))
+  await wait(() => expect(view.element.textContent).toContain('Original reading cursor failed'))
+  expect(button(view.element, '返回并读取当前记录')).toBeDefined()
+  expect(read).not.toHaveBeenCalled()
+  await click(button(view.element, '返回并重试原读取'))
   await wait(() => expect(read.mock.calls[0]?.[0].cursor).toBe(failedCursor))
   await wait(() => expect(button(view.element, '较新消息')).toBeDefined())
+  expect(read).toHaveBeenCalledTimes(1)
+  expect(view.element.querySelector('.mobile-session-diagnostic')).toBeNull()
   read.mockClear()
   const originalObserve = f.client.observeConversation.bind(f.client)
   vi.spyOn(f.client, 'observeConversation').mockImplementation(async (...args) => {

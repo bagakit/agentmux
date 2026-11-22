@@ -92,7 +92,7 @@ it('scopes missing selected-session metadata to that conversation while retainin
   expect(diagnostic.closest('[hidden]'), 'the original diagnosis is visible in the real action sheet').toBeNull()
   expect(diagnostic.textContent).toContain('Original Session metadata unavailable')
   expect(diagnostic.textContent).toContain('session-original')
-  expect(button(diagnostic, '重新读取对话')).toBeDefined()
+  expect(button(diagnostic, '返回并重新读取对话')).toBeDefined()
   await click(button(document.body, '关闭面板'))
   for (const home of ['Focus', 'Mote', 'Space']) {
     await openPrimary(view.element, home)
@@ -109,9 +109,10 @@ it('scopes missing selected-session metadata to that conversation while retainin
   expect(retainedDiagnostic.textContent).toContain('session-original')
   missing = false
   const reads = vi.mocked(f.client.readAgentSession).mock.calls.length
-  await click(button(retainedDiagnostic, '重新读取对话'))
+  await click(button(retainedDiagnostic, '返回并重新读取对话'))
   await vi.waitFor(() => expect(vi.mocked(f.client.readAgentSession).mock.calls.length).toBeGreaterThan(reads))
-  await vi.waitFor(() => expect(document.body.querySelector('.mobile-session-diagnostic')?.textContent).not.toContain('Original Session metadata unavailable'))
+  expect(document.body.querySelector('.mobile-session-diagnostic')).toBeNull()
+  await vi.waitFor(() => expect(button(view.element, '当前对话操作').getAttribute('aria-description')).not.toBe('对话信息待确认'))
   expect(editor(view.element)).toBe(originalEditor)
   expect(getDeviceWorkface().snapshot().record.conversation).toEqual(originalDraft)
   expect(getDeviceWorkface().snapshot().record.selectedSessionId).toBe('session-original')

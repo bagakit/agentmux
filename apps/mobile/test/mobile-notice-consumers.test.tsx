@@ -61,7 +61,7 @@ it('retains original connection diagnostics through the fixed action and App men
   await click(button(view.element, '当前对话操作'))
   const diagnostic = document.body.querySelector('.mobile-session-diagnostic')!
   expect(diagnostic.textContent).toContain(connection.message)
-  expect(button(diagnostic as HTMLElement, '重新读取对话')).toBeDefined()
+  expect(button(diagnostic as HTMLElement, '返回并重新读取对话')).toBeDefined()
   expect(button(diagnostic as HTMLElement, '查看连接')).toBeDefined()
   await click(button(document.body, '关闭面板'))
   await openAppMenu(view.element)
