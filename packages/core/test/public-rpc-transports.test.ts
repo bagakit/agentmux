@@ -2,9 +2,11 @@ import { fixtureEpoch as _tailFixtureEpoch } from "../../../test/fixture-values.
 import { fixturePath } from './helpers/fixture-values.js'
 import { mkdtemp, rm, mkdir, writeFile, readFile } from 'node:fs/promises'
 import { stat } from 'node:fs/promises'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
 import { setTimeout as delay } from 'node:timers/promises'
 import { join } from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { createConnection, createServer } from 'node:net'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AgentMuxControlServer, agentMuxRpcHttpOptions } from '../src/public-rpc-server.js'
@@ -20,6 +22,7 @@ import type { AgentMuxControlRequest } from '../src/control.js'
 import { focusFacts } from './fixtures/desktop-focus-facts.js'
 import { parseRpcNativeResult } from '../src/rpc-native-codec.js'
 import { parseAgentMuxControlRequest } from '../src/control-codec.js'
+import { objectCliEnvironment } from './helpers/object-cli-rpc.js'
 
 const connectAgentMuxRpc: typeof SourceConnect = process.env.AGENTMUX_TEST_RPC_CLIENT_ENTRY
   ? (await import(/* @vite-ignore */ pathToFileURL(process.env.AGENTMUX_TEST_RPC_CLIENT_ENTRY).href)).connectAgentMuxRpc : SourceConnect
@@ -42,6 +45,30 @@ async function raw(path: string, request: unknown): Promise<any> {
   })
 }
 describe('one public JSON-RPC service over bounded transports', () => {
+  it.skipIf(process.platform !== 'darwin')('reports Unix socket permission denial through the compiled CLI', async () => {
+    const snapshot = vi.fn(async () => ({ topics: [] }))
+    const h = await endpoint({ snapshot })
+    const cli = process.env.AGENTMUX_TEST_OBJECT_CLI || fileURLToPath(new URL('../bin/amux', import.meta.url))
+    const sandbox = '(version 1)(allow default)(deny network-outbound)'
+    for (const [args, operation] of [[['whoami'], 'whoami'], [['app', 'snapshot'], 'app.snapshot']] as const) {
+      const failure = await promisify(execFile)('/usr/bin/sandbox-exec',
+        ['-p', sandbox, process.execPath, cli, '--endpoint', `unix:${h.path}`, ...args],
+        { env: objectCliEnvironment(h.root) }).then(() => null, error => error as { code: number; stderr: string })
+      expect(failure?.code).toBe(1)
+      expect(JSON.parse(failure!.stderr)).toMatchObject({ ok: false, operation, error: {
+        code: 'CONTROL_CONNECTION_FAILED', message: 'Access to the local AgentMux control socket was denied.',
+        detail: expect.stringMatching(/^connect: (EPERM|EACCES)$/u),
+        controlFailure: { disposition: 'not_applied', confirmedInputBytes: null }
+      } })
+      expect(failure!.stderr).not.toContain(h.path)
+    }
+    expect(snapshot).not.toHaveBeenCalled()
+    const healthy = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: h.path } })
+    try {
+      expect((await healthy.call('app.snapshot', { include: ['topics'] })).topics).toEqual([])
+      expect(snapshot).toHaveBeenCalledOnce()
+    } finally { await healthy.dispose() }
+  }, 15_000)
   it('preserves finite fractional filesystem Wiki timestamps through the actual snapshot boundary', async () => {
     const topic = { id: 'topic', topicId: 'topic', workspaceId: 'scratch', hostId: 'local', path: fixturePath("scratch/topic"), spaceId: 'space',
       kind: 'topic' as const, directoryPath: 'topic', topicPath: 'topic/Topic.md', title: 'Topic', summary: '', collaborators: [],
