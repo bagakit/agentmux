@@ -32,6 +32,8 @@ const defaultConversationToolLabels: ConversationToolLabels = {
 export type ClientUiPlatform = ClientUiOverlayHost & {
   /** Client-owned reading preference; never an input or Runtime capability. */
   conversationDetailLevel?: import('./lib/conversation-detail-level.js').ConversationDetailLevel
+  /** Current client profile used by the conversation’s self display. */
+  conversationSelfName?: string
   conversationShowSendReceipts?: boolean
   conversationConfirmedSendReceipt?: import('./lib/conversation-send-receipts.js').ConversationConfirmedSendReceipt
   /** Host-owned wording for shared conversation copy and payload controls. */
@@ -86,6 +88,11 @@ export const PersonalLinkTitleContext = createContext<PersonalLinkTitleReader | 
 export const usePersonalLinkTitleReader = () => useContext(PersonalLinkTitleContext)
 
 const PlatformContext = createContext<ClientUiPlatform | null>(null)
+
+export function useConversationSelfLabel(): string {
+  const platform = useContext(PlatformContext)
+  return platform?.conversationSelfName ?? platform?.conversationToolLabels?.self ?? 'You'
+}
 
 export function useConversationToolLabels(): ConversationToolLabels {
   return useContext(PlatformContext)?.conversationToolLabels ?? defaultConversationToolLabels

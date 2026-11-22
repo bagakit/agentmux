@@ -52,11 +52,15 @@ function describeReading(reading: ReturnType<typeof projectCoreReading>) {
     const invocationKey = conversationInvocationReadingKey(record)
     const collaboration = record.original.kind === 'native' && record.original.item.collaboration?.kind === 'message'
       ? record.original.item.collaboration : undefined
+    const sources = record.original.kind === 'deferred' ? undefined : presentSources(record)
+    // The native anchor can borrow the public name of its sole accepted human submission.
+    const submission = sources?.submissions?.length === 1 ? sources.submissions[0]!.original : undefined
+    const authorProfile = record.input?.authorProfile ?? (submission?.kind === 'captured' && submission.item.authorHuman ? submission.item.authorProfile : undefined)
     const speaker = collaboration ? { role: 'unknown' as const,
       id: JSON.stringify(['native-collaboration', collaboration.source.providerId, collaboration.source.nativeSessionId, collaboration.sender ?? null]), nativeCollaboration: collaboration }
       : record.author?.kind === 'system' ? { role: 'system' as const, id: record.author.providerId ?? 'agentmux' }
-      : record.author ? speakerOfUserMessage({ author: record.author }) : undefined
-    return { ...record, ...(invocationKey ? { invocationKey } : {}), ...(record.original.kind === 'deferred' ? {} : { sources: presentSources(record) }), coverage: reading.timeline.coverage, ...(speaker ? { speaker } : {}) }
+      : record.author ? speakerOfUserMessage({ author: record.author, ...(authorProfile ? { authorProfile } : {}) }) : undefined
+    return { ...record, ...(invocationKey ? { invocationKey } : {}), ...(sources ? { sources } : {}), coverage: reading.timeline.coverage, ...(speaker ? { speaker } : {}) }
   }
   return { timeline: reading.timeline, records: reading.records.map(describe), originalRecords: reading.originalRecords.map(describe), inputs: reading.inputs }
 }

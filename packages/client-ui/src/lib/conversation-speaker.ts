@@ -33,6 +33,8 @@ export type ConversationSpeaker = {
   role: SpeakerRole
   /** 这个说话人的稳定标识。agent 为其 agentSessionId，unknown 为 UNKNOWN_SPEAKER_ID。 */
   id: string
+  /** Public name supplied by this original human input. */
+  humanName?: string
   external?: Extract<AgentSessionUserMessage['author'], { kind: 'external' }>
   /** Original Provider reading facts, never an AgentMux Session identity or input grant. */
   nativeCollaboration?: Extract<AgentSessionHistoryCollaboration, { kind: 'message' }>
@@ -54,6 +56,11 @@ export const AGENTMUX_SYSTEM_SPEAKER_ID = 'agentmux'
 /** User-requested display default; recorded authorship remains unchanged. */
 export function speakerForDisplay(speaker: ConversationSpeaker): ConversationSpeaker {
   return speaker.role === 'unknown' && !speaker.nativeCollaboration ? { role: 'human', id: HUMAN_SPEAKER_ID } : speaker
+}
+
+/** A saved public author name belongs to the original input, even when viewed on another client. */
+export function conversationHumanName(speaker: ConversationSpeaker, selfLabel = 'You'): string {
+  return speaker.humanName ?? selfLabel
 }
 
 /** Current metadata, never a snapshot of the sender at delivery time. */
@@ -91,6 +98,7 @@ export const ConversationSpeakerScope = createContext<{ sessionId: string; descr
  * 不用收件人当前资料代填发件人。
  */
 export function createSpeakerResolver(options?: {
+  selfLabel?: string
   lookupExternal?: (author: NonNullable<ConversationSpeaker['external']>) => { observation?: ChannelActorProfileObservation; conversation?: ChannelConversationProfileObservation; issue?: string; conversationIssue?: string } | undefined
   lookupAgent?: (agentSessionId: string) => {
     label?: string
@@ -104,7 +112,7 @@ export function createSpeakerResolver(options?: {
     if (recordedSpeaker.nativeCollaboration) return { name: recordedSpeaker.nativeCollaboration.sender ?? 'Native sender not recorded',
       providerId: recordedSpeaker.nativeCollaboration.source.providerId }
     const speaker = speakerForDisplay(recordedSpeaker)
-    if (speaker.role === 'human') return { name: 'You' }
+    if (speaker.role === 'human') return { name: conversationHumanName(speaker, options?.selfLabel) }
     if (speaker.role === 'external') {
       const read = speaker.external ? options?.lookupExternal?.(speaker.external) : undefined
       const observation = read?.observation
@@ -148,10 +156,10 @@ export function speakerOfExternalAuthor(author: Extract<AgentSessionUserMessage[
   return { role: 'external', id: JSON.stringify([author.actor.application.domain, author.actor.application.appId, author.actor.idType, author.actor.userId, ...(author.actor.application.issuer === undefined ? [] : [author.actor.application.issuer])]), external: author }
 }
 
-export function speakerOfUserMessage(message: Pick<AgentSessionUserMessage, 'author'>): ConversationSpeaker {
+export function speakerOfUserMessage(message: Pick<AgentSessionUserMessage, 'author' | 'authorProfile'>): ConversationSpeaker {
   if (message.author.kind === 'external') return speakerOfExternalAuthor(message.author)
   if (message.author.kind === 'human') {
-    return { role: 'human', id: HUMAN_SPEAKER_ID }
+    return { role: 'human', id: HUMAN_SPEAKER_ID, ...(message.authorProfile?.name ? { humanName: message.authorProfile.name } : {}) }
   }
   if (message.author.kind === 'agent') {
     return { role: 'agent', id: message.author.agentSessionId }

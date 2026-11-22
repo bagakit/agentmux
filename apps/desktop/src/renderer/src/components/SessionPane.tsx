@@ -35,6 +35,7 @@ import { currentContinuitySupervision } from '../lib/continuity-supervision'
 import { workspaceRootForPath } from '../lib/workbench-tabs'
 import { createSessionProjectFileContextSelector } from '../lib/session-project-file-context'
 import { api } from '../lib/api'
+import { useConversationSelfLabel } from '@agentmux/client-ui/platform'
 import { createSpeakerResolver } from '@agentmux/client-ui/conversation-speaker'
 import { createConversationSpeakerFactsSelector, currentConversationSenderDetails, currentConversationSpeakerMetadata } from '../lib/conversation-sender-details'
 import type { LinkClickModifiers } from '@agentmux/client-ui/components/AgentMarkdown'
@@ -213,10 +214,11 @@ function createPaneSpeakerDetailsReader(id: string) {
 }
 
 function createPaneSpeakerResolver(currentSession: NonNullable<Parameters<typeof createSpeakerResolver>[0]>['currentSession'],
-  moteOwner: MoteConversationOwner | null, isMoteDialogue: boolean, mainSources: ReadonlySet<string>, speakerIds: readonly string[]) {
+  moteOwner: MoteConversationOwner | null, isMoteDialogue: boolean, mainSources: ReadonlySet<string>, speakerIds: readonly string[], selfLabel: string) {
   const knownSpeakers = new Set(speakerIds)
   const metadata = new Map<string, NonNullable<ReturnType<typeof currentConversationSpeakerMetadata>>>()
   const original = createSpeakerResolver({
+    selfLabel,
     lookupAgent: (id) => {
       const state = useAppStore.getState()
       const sender = metadata.get(id) ?? currentConversationSpeakerMetadata(id, {
@@ -615,10 +617,11 @@ export function SessionPane({
   const speakerFactsSelector = useMemo(() => createConversationSpeakerFactsSelector(speakerIds), [speakerIds])
   const selectSpeakerFacts = useShallow(speakerFactsSelector)
   const speakerFacts = useObservedAppStore('sessionPane', observationVisible, speakerScope, state => observationVisible ? selectSpeakerFacts(state) : null)
+  const selfLabel = useConversationSelfLabel()
   const describeSpeaker = useMemo(() => createPaneSpeakerResolver(session?.kind === 'agent'
     ? { id: session.id, ...(session.label === undefined ? {} : { label: session.label }), providerId: session.providerId } : undefined,
-  moteOwner, Boolean(moteDialogue?.target), mainSources, speakerIds),
-  [session?.id, session?.label, session?.kind, session?.kind === 'agent' ? session.providerId : undefined, speakerFacts, speakerIds, observationVisible, moteOwner, moteDialogue?.target, mainSources]
+  moteOwner, Boolean(moteDialogue?.target), mainSources, speakerIds, selfLabel),
+  [session?.id, session?.label, session?.kind, session?.kind === 'agent' ? session.providerId : undefined, speakerFacts, speakerIds, selfLabel, observationVisible, moteOwner, moteDialogue?.target, mainSources]
   )
   const refreshSession = useAppStore.getState().refreshSession
   const recoverSession = useAppStore.getState().recoverSession

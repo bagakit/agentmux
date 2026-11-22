@@ -26,6 +26,7 @@ import { AgentAvatar } from './AgentAvatar'
 import { ConversationSpeakerAvatar } from './ConversationSpeakerAvatar'
 import { ConversationMessageAvatar } from './ConversationMessageAvatar'
 import { useChannelActorProfiles, channelProfileKey } from '../lib/use-channel-actor-profiles'
+import { useConversationSelfLabel } from '@agentmux/client-ui/platform'
 import { createSpeakerResolver } from '@agentmux/client-ui/conversation-speaker'
 import { currentConversationSenderDetails, currentConversationSpeakerMetadata, type FocusDescribeSpeaker } from '../lib/conversation-sender-details'
 import { agentDisplayName } from '../lib/workbench-tabs'
@@ -111,9 +112,10 @@ function useFocusSpeakerResolver(messages: readonly ConversationRecord[], visibl
     }
   }, [ids, originalSource])
   const facts = useAppStore(useShallow(selectFacts))
+  const selfLabel = useConversationSelfLabel()
   return useMemo(() => {
     const metadataById = ids.length ? focusSpeakerMetadata(ids) : new Map<string, ReturnType<typeof currentConversationSpeakerMetadata>>()
-    const original = createSpeakerResolver({ lookupExternal: author => profiles.get(channelProfileKey(author)), lookupAgent: id => {
+    const original = createSpeakerResolver({ selfLabel, lookupExternal: author => profiles.get(channelProfileKey(author)), lookupAgent: id => {
       const metadata = metadataById.get(id)
       return metadata ? { ...metadata, readDetails: () => {
         const current = useAppStore.getState()
@@ -128,7 +130,7 @@ function useFocusSpeakerResolver(messages: readonly ConversationRecord[], visibl
       return mote ? { ...described, mote, avatar: <ConversationMessageAvatar speaker={speaker} name={described.name} mote={mote}
         providerId={described.providerId} project={described.project} /> } : described
     }
-  }, [ids, facts, profiles])
+  }, [ids, facts, profiles, selfLabel])
 }
 
 type LatestInputs = { messages: readonly ConversationRecord[]; loading: boolean; error: Error | null; observationError: Error | null; windowFrozen: boolean; windowIncomplete: boolean; refresh(): Promise<void> }

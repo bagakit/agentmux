@@ -61,7 +61,7 @@ export function ConversationInputDetails({ messageId, source, publicContent, exe
         <dt>设备 ID</dt><dd><code>{origin!.device?.deviceId ?? '未记录'}</code></dd>
         <dt>来源 Host</dt><dd><code>{origin!.device?.hostId ?? '未记录'}</code></dd>
         <dt>当前执行 Host</dt><dd><code>{executionHostId ?? '未知'}</code></dd>
-        <dt>Recorded author</dt><dd>{speaker?.role === 'unknown' ? recordedIdentity ? 'Not recorded' : sourceDeclaration ? 'Not recorded · source declared in message' : 'Not recorded · shown as You' : speaker?.role ?? 'Not recorded'}</dd>
+        <dt>Recorded author</dt><dd>{speaker?.role === 'unknown' ? recordedIdentity ? 'Not recorded' : sourceDeclaration ? 'Not recorded · source declared in message' : `Not recorded · shown as ${platform.conversationSelfName ?? 'You'}` : speaker?.role ?? 'Not recorded'}</dd>
         {publicContent === undefined ? null : <><dt>User content boundary</dt><dd>{publicContent === 'confirmed' ? 'Recorded separately from generated context' : 'Unconfirmed · original text retained'}</dd>
           <dt>Sharing</dt><dd>Requires the original audience and sharing authorization</dd></>}
       </dl> : null}

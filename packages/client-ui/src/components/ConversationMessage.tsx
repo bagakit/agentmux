@@ -9,8 +9,8 @@ import { SemanticIcon } from '../theme/icons.js'
 import { useLayoutEffect, useMemo, useRef, type ReactNode } from 'react'
 import { formatClock, formatOffset } from '../lib/conversation-time.js'
 import { useContentCopyAction, ContentCopyIntentContext } from '../lib/use-content-copy-action.js'
-import { useClientUiPlatform, useConversationToolLabels, useMarkdownCopyText, useMessageLayout } from '../platform.js'
-import { externalSpeakerLabel, conversationAgentReference, speakerForDisplay, type ConversationSpeaker, type DescribeSpeaker } from '../lib/conversation-speaker.js'
+import { useClientUiPlatform, useConversationSelfLabel, useMarkdownCopyText, useMessageLayout } from '../platform.js'
+import { conversationHumanName, externalSpeakerLabel, conversationAgentReference, speakerForDisplay, type ConversationSpeaker, type DescribeSpeaker } from '../lib/conversation-speaker.js'
 import { describeConversationInputSource } from '../lib/conversation-input-source.js'
 import { ConversationInputDetails } from './ConversationInputDetails.js'
 import type { LinkClickModifiers, OpenWorkspaceFile } from './AgentMarkdown.js'
@@ -216,7 +216,7 @@ export function ConversationMessage({
   const compact = Boolean(compactLayout)
   const nativeCollaboration = explicitNativeCollaboration ?? recordedSpeaker?.nativeCollaboration
   const platform = useClientUiPlatform()
-  const selfLabel = useConversationToolLabels().self ?? 'You'
+  const selfLabel = useConversationSelfLabel()
   const messageLayout = useMessageLayout()
   const renderClock = timeFormatter ?? formatClock
   const isStringContent = typeof content === 'string'
@@ -297,7 +297,8 @@ export function ConversationMessage({
   const displayName = automaticOrigin ? '自动触发' : recordedSpeaker?.role === 'unknown'
     ? recordedIdentity ? conversationEvent?.role === 'observation' ? '作者未记录' : 'Author unknown' : selfLabel
     : speaker?.role === 'external' ? described?.name ?? externalSpeakerLabel(speaker)
-    : described?.name ?? name ?? (speaker?.role === 'human' ? selfLabel : isPeerAgent ? speaker.id : isSystemContext ? 'AgentMux' : speaker ? 'Assistant' : 'Activity')
+    : speaker?.role === 'human' ? conversationHumanName(speaker, selfLabel)
+    : described?.name ?? name ?? (isPeerAgent ? speaker.id : isSystemContext ? 'AgentMux' : speaker ? 'Assistant' : 'Activity')
   const canAnnotate = onSelectAnnotation !== undefined && messageId.length > 0
   const bodyRef = useRef<HTMLDivElement>(null)
   const platformCopy = useMarkdownCopyText()

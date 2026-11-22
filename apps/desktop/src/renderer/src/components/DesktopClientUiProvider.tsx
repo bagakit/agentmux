@@ -108,14 +108,16 @@ const desktopPlatform: ClientUiPlatform = {
 /** Electron IO, the Desktop identity surface and its workface focus policy stay in this client. */
 export function DesktopClientUiProvider({ children, document: presentationDocument }: { children: ReactNode; document?: Document }) {
   const detailLevel = useAppStore(state => state.config?.appearance.conversationDetailLevel)
+  const selfName = useAppStore(state => state.config?.profile?.displayName?.trim())
   const showSendReceipts = useAppStore(state => state.config?.appearance.conversationShowSendReceipts)
   const confirmedSendReceipt = useAppStore(state => state.config?.appearance.conversationConfirmedSendReceipt)
   const contextDocument = useWorkbenchDocument()
   const ownerDocument = presentationDocument ?? contextDocument
   const platform = useMemo<ClientUiPlatform>(() => ({ ...desktopPlatform, ownerDocument, conversationDetailLevel: resolveConversationDetailLevel(detailLevel),
+    ...(selfName ? { conversationSelfName: selfName } : {}),
     conversationShowSendReceipts: resolveConversationShowSendReceipts(showSendReceipts),
     conversationConfirmedSendReceipt: resolveConversationConfirmedSendReceipt(confirmedSendReceipt),
     overlayContainer: () => resolveOverlayContainer(undefined, ownerDocument)
-  }), [ownerDocument, detailLevel, showSendReceipts, confirmedSendReceipt])
+  }), [ownerDocument, detailLevel, selfName, showSendReceipts, confirmedSendReceipt])
   return <CapsuleQuestionEditorsContext.Provider value={capsuleQuestionEditors}><ClientUiProvider platform={platform}>{children}</ClientUiProvider></CapsuleQuestionEditorsContext.Provider>
 }
