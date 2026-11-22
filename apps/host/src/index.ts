@@ -56,15 +56,15 @@ startup = startAgentMuxHost({ prepareExecutionEnvironment, store: agentMuxHostSt
   ...(outboundRelayConfigurationPath === undefined ? {} : { outboundRelayConfigurationPath }),
   ...(relayGatewayConfigurationPath === undefined ? {} : { relayGateway: { configurationPath: relayGatewayConfigurationPath } }),
   hostConfiguration: hostId => configured.configuration(hostId),
-  ...(configurationPath === undefined ? {} : { configurationPath }),
-  ...(connectionDirectory === undefined && moteConfigurationPath === undefined ? {} : { connections: { directory: connectionDirectory, clients: hostId => configured.clients(hostId), clientsReady: () => configured.ready(), subscribeClients: listener => configured.subscribeClients(listener),
+  ...(configurationPath === undefined ? {} : { configurationPath, executionHosts: configured }),
+  ...(connectionDirectory === undefined && moteConfigurationPath === undefined ? {} : { connections: { directory: connectionDirectory,
     ...(moteConfigurationPath === undefined ? {} : { moteConfigurationPath }) } }) }).catch(async error => {
       try { await configured.close() } catch (cleanup) { throw new AggregateError([error, cleanup], 'Host startup and configured consumer cleanup failed.') }
       throw error
     })
 host = await startup
-// Remote readers belong to the opted-in connector owner, after local service is available.
-if (connectionDirectory !== undefined || moteConfigurationPath !== undefined) configured.start()
+// Start remote observations after the local service is available.
+if (configurationPath !== undefined) configured.start()
 // RPC owns the process lifetime. Parent/consumer exits have no relationship to a Run lifetime.
 const { owner } = await host.hosted.call('runtime.owner.identity', {})
 process.stdout.write(JSON.stringify({ protocol: 'jsonrpc-2.0', pid: process.pid, owner,

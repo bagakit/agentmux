@@ -66,7 +66,12 @@ export type AgentMuxHostOptions = {
   providers?: readonly AgentProvider[]
   socketPath?: string
   desktopSocketPath?: string
-  connections?: HostConnectionOptions
+  connections?: Omit<HostConnectionOptions, 'clients'>
+  executionHosts?: {
+    clients: NonNullable<HostConnectionOptions['clients']>
+    ready?(): Promise<void>
+    subscribeClients?(listener: () => void): () => void
+  }
   /** Reference to the original client configuration, never a Host configuration copy. */
   configurationPath?: string
   /** The saved Host record behind each served route, read by Host observations. */
@@ -87,7 +92,9 @@ export async function startAgentMuxHost(options: AgentMuxHostOptions) {
   const path = options.socketPath ?? defaultAgentMuxControlSocketPath()
   const desktopPath = options.desktopSocketPath ?? `${path}.desktop`
   let moteMain: ReturnType<typeof createHostMoteMainReader> | undefined
-  const connectionOwner = options.connections ? createHostConnectionOwner({ ...options.connections, moteMain: () => moteMain }) : undefined
+  const executionHosts = options.executionHosts
+  const connectionOwner = options.connections ? createHostConnectionOwner({ ...options.connections,
+    ...(executionHosts ? { clients: executionHosts.clients } : {}), moteMain: () => moteMain }) : undefined
   const fileUploads = options.fileUploads ?? new FileUploadOwner()
   let runtime: Awaited<ReturnType<typeof startHeadlessAgentMux>> | undefined
   const deviceAccess = createAgentMuxDeviceAccess(options.store)
@@ -179,8 +186,8 @@ export async function startAgentMuxHost(options: AgentMuxHostOptions) {
   }
   if (configurationPath) {
     automation = createHostAutomation({ configurationPath, runtime: originalRuntime,
-      ...(options.connections?.clients ? { clients: options.connections.clients } : {}),
-      ...(options.connections?.subscribeClients ? { subscribeClients: options.connections.subscribeClients } : {}) })
+      ...(executionHosts ? { clients: executionHosts.clients } : {}),
+      ...(executionHosts?.subscribeClients ? { subscribeClients: executionHosts.subscribeClients } : {}) })
     goals = createHostGoals({ configurationPath, spatial: spatialState, runtime: originalRuntime,
     desktopCloseoutOccupation: async (agentSessionId, closeoutRunId, context, closeout) => {
       const desktop = await desktopClient(closeout ? { transport: 'unix' } : context)
@@ -190,14 +197,14 @@ export async function startAgentMuxHost(options: AgentMuxHostOptions) {
           result.occupation.operationId === closeout?.operationId ? result.occupation.state : 'unknown'
       } finally { await desktop.dispose() }
     },
-    ...(options.connections?.clients ? { clients: options.connections.clients } : {}),
-    ...(options.connections?.subscribeClients ? { subscribeClients: options.connections.subscribeClients } : {}),
+    ...(executionHosts ? { clients: executionHosts.clients } : {}),
+    ...(executionHosts?.subscribeClients ? { subscribeClients: executionHosts.subscribeClients } : {}),
     ...(content?.files ? { files: input => content.files!.read(input) } : {}),
     projects: async () => projectWorkspaces((await readPresentationConfiguration(configurationPath)).workspaces.filter(workspace => workspace.id !== SCRATCH_WORKSPACE_ID))
       .map(project => ({ projectId: project.id, name: project.name })),
     coreCall: async (hostId, method, params, context) => {
       if (hostId === 'local') return await originalRuntime().server.callRpc(method, params, context)
-      const matches = options.connections?.clients?.().filter(value => value.hostId === hostId) ?? []
+      const matches = executionHosts?.clients().filter(value => value.hostId === hostId) ?? []
       const client = matches.length === 1 ? matches[0]!.client : undefined
       if (!client || !('forwardRpc' in client) || !client.forwardRpc) throw new AgentMuxError('The exact original Goal message Host is unavailable or ambiguous. Original messages and Agents are retained.', 'CONTROL_UNAVAILABLE')
       return await client.forwardRpc(method, params, context)
@@ -212,13 +219,13 @@ export async function startAgentMuxHost(options: AgentMuxHostOptions) {
     },
     clientForHost: hostId => {
       if (hostId === 'local') return originalRuntime().client
-      const matches = options.connections?.clients?.().filter(value => value.hostId === hostId) ?? []
+      const matches = executionHosts?.clients().filter(value => value.hostId === hostId) ?? []
       if (matches.length !== 1) throw new AgentMuxError('The exact original message Host is unavailable or ambiguous. Its source is retained.', 'CONTROL_UNAVAILABLE')
       return matches[0]!.client
     }
   }) : undefined
-  if (configurationPath && content?.files && moteMain && automation) motePresence = createHostMotePresence({ configurationPath, spatial: spatialState, files: content.files, main: moteMain, roles: moteMain.roles, schedules: automation.progress, ...(options.connections?.subscribeClients ? { subscribeClients: options.connections.subscribeClients } : {}),
-    clients: () => [...(runtime ? [{ hostId: 'local', client: runtime.client }] : []), ...(options.connections?.clients?.() ?? [])] })
+  if (configurationPath && content?.files && moteMain && automation) motePresence = createHostMotePresence({ configurationPath, spatial: spatialState, files: content.files, main: moteMain, roles: moteMain.roles, schedules: automation.progress, ...(executionHosts?.subscribeClients ? { subscribeClients: executionHosts.subscribeClients } : {}),
+    clients: () => [...(runtime ? [{ hostId: 'local', client: runtime.client }] : []), ...(executionHosts?.clients() ?? [])] })
   const moteQuickPreferences = content?.files && moteMain ? new HostMoteQuickPreferences({ files: content.files, main: moteMain,
     ...(moteDialogue ? { recordMainSource: moteDialogue.recordMainSource, prepareMainSource:moteDialogue.prepareMainSource } : {}),
     catalog: async () => { const state = await spatialState.read(); return state ? spatialCatalog(state.graph) : null },
@@ -321,8 +328,8 @@ export async function startAgentMuxHost(options: AgentMuxHostOptions) {
     ...content,
     ...(automation ? { progress: { call: automation.progress.callProgress.bind(automation.progress) }, schedules: automation.progress, automaticInput: automation.automaticInput } : {}),
     ...(goals ? { goalControl: goals.execute, goalInputEpoch: goals.inputEpoch, goalParticipation: goals.participation, goalApproval: goals.approval, nameHistory: goals.nameHistory, goalChanges: goals.goalChanges, goalDelegations: goals.goalDelegations } : {}),
-    snapshot: createHostSnapshotObservation(configurationPath, () => [...(runtime ? [{ hostId: 'local', client: runtime.client }] : []), ...(options.connections?.clients?.() ?? [])],workspaceResources),
-    spatialPresentation: createHostSpatialPresentation({ ...(configurationPath ? { configurationPath } : {}), clients: () => [...(runtime ? [{ hostId: 'local', client: runtime.client }] : []), ...(options.connections?.clients?.() ?? [])] }),
+    snapshot: createHostSnapshotObservation(configurationPath, () => [...(runtime ? [{ hostId: 'local', client: runtime.client }] : []), ...(executionHosts?.clients() ?? [])],workspaceResources),
+    spatialPresentation: createHostSpatialPresentation({ ...(configurationPath ? { configurationPath } : {}), clients: () => [...(runtime ? [{ hostId: 'local', client: runtime.client }] : []), ...(executionHosts?.clients() ?? [])] }),
     mobileAssets,
     fileUploads,
     ...(agentLearning ? { agentLearning } : {}),
@@ -468,16 +475,16 @@ export async function startAgentMuxHost(options: AgentMuxHostOptions) {
       ...(configurationPath ? { executorConfigurations: (id?: string) => readConfiguredExecutors(configurationPath, id) } : {}),
       ...(configurationPath ? { ownedWorkspaceRoots: workspacePath => moteOwnedWorkspaceRoots(configurationPath, workspacePath) } : {}),
       ...(configurationPath && content?.files ? { moteInputResolver: createHostMoteInputSource({configurationPath,spatial:spatialState,files:content.files}) } : {}),
-      ...(options.connections?.clients ? { coreClients: async (hostId?: string, read?: { signal?: AbortSignal | undefined }) => {
+      ...(executionHosts ? { coreClients: async (hostId?: string, read?: { signal?: AbortSignal | undefined }) => {
         if (hostId !== undefined && hostId !== 'local') {
-          await observeRead(Promise.resolve().then(() => options.connections!.clientsReady?.()), read?.signal)
+          await observeRead(Promise.resolve().then(() => executionHosts.ready?.()), read?.signal)
           read?.signal?.throwIfAborted()
         }
-        return options.connections!.clients!(hostId)
+        return executionHosts.clients(hostId)
       } } : {}),
       routeEdge: async edgeId => {
-        await options.connections?.clientsReady?.()
-        return configuredRouteEdge(hostId => options.connections?.clients?.(hostId) ?? [], edgeId)
+        await executionHosts?.ready?.()
+        return configuredRouteEdge(hostId => executionHosts?.clients(hostId) ?? [], edgeId)
       },
       routeEdges: () => configuredRouteEdges(configurationPath),
       ...(options.providers ? { providers: options.providers } : {}), service,
@@ -491,7 +498,9 @@ export async function startAgentMuxHost(options: AgentMuxHostOptions) {
     moteDirect?.start()
     void outbound.start(runtime.server)
     void tailcat.start()
-    await connectionOwner?.start(runtime)
+    void connectionOwner?.start(runtime).catch(error => process.emitWarning(
+      `Starting the connector owner is unconfirmed: ${error instanceof Error ? error.message : String(error)}.`,
+      { code: 'CONNECTION_START_UNCONFIRMED' }))
     await motePresence?.start()
     if (automation) void automation.progress.start().catch(error => process.emitWarning(`Starting original Automation is unconfirmed: ${error instanceof Error ? error.message : String(error)}. Saved arrangements and manual Agent input remain available.`, { code: 'AUTOMATION_UNCONFIRMED' }))
     if (goals) void goals.start().catch(error => process.emitWarning(`Starting original Goal automation is unconfirmed: ${error instanceof Error ? error.message : String(error)}. Goal records and manual Agent input remain available.`, { code: 'GOAL_AUTOMATION_UNCONFIRMED' }))
