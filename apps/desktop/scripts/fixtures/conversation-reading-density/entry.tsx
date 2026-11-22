@@ -16,8 +16,11 @@ const data = await (await fetch('./reading.json')).json()
 const copies: string[] = [], controls: string[] = [], reads: string[] = []
 const watchers = new Set<(observation: ConversationObservation) => void>()
 let updated = false
+const loadingFixture = new URLSearchParams(location.search).has('loading')
+let finishRead = () => {}
+const holdRead = loadingFixture ? new Promise<void>(resolve => { finishRead = resolve }) : undefined
 const reader = {
-  readAgentConversation: async () => { reads.push('readAgentConversation'); return updated ? data.changes : data.frame },
+  readAgentConversation: async () => { reads.push('readAgentConversation'); if (holdRead) await holdRead; return updated ? data.changes : data.frame },
   readConversationChanges: async () => { reads.push('readConversationChanges'); return updated ? data.changes : data.frame },
   observeConversation: async (_input: unknown, listener: (observation: ConversationObservation) => void) => {
     const closed = new AbortController(); watchers.add(listener)
@@ -34,8 +37,9 @@ const client = { ...reader, agentSession: () => data.session, agentSessions: () 
 const mobilePlatform = { ...createBrowserPlatform(), copyText: async (text: string) => { copies.push(text); return true } }
 function Scene() {
   const [mode, setMode] = useState('desktop'), [revision, setRevision] = useState(0)
+  const [visible, setVisible] = useState(true)
   const [draft, setDraft] = useState(data.expected.draft)
-  Object.assign(window, { readingDensityPreview: { copies, controls, reads, data, mode: setMode,
+  Object.assign(window, { readingDensityPreview: { copies, controls, reads, data, mode: setMode, visible: setVisible, finishRead,
     appearance: (appAppearance: 'dark' | 'light') => updateThemeSelection({ appAppearance }),
     unrelated: () => setRevision(value => value + 1),
     append: () => { updated = true; for (const listener of watchers) listener({ ...data.frame.scope, hostId: 'local', agentSessionId: data.expected.sessionId,
@@ -46,7 +50,7 @@ function Scene() {
     <div className="reading-density-preview__reading">
       {mode === 'mobile' ? <MobileConversationSurface client={client} agentSessionId={data.expected.sessionId} displayName="Conversation review"
         connection={{ state: 'connected', message: 'Private original reading sample' }} platform={mobilePlatform} />
-        : <DensityDesktop data={data} reader={reader} platform={mobilePlatform} />}
+        : <DensityDesktop data={data} {...(loadingFixture ? { visible } : {})} />}
     </div>
     {mode === 'desktop' ? <footer><textarea aria-label="Reply draft" value={draft} onChange={event => setDraft(event.target.value)} /></footer> : null}
   </main>

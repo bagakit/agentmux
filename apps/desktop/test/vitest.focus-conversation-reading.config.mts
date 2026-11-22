@@ -15,8 +15,8 @@ export default defineConfig({ ...base, cacheDir: '.cache/focus-conversation-read
       const replacements: Record<string, [string, string][]> = {
         'failure-without-full-surface': [fullSurface],
         // The full failure surface never draws the light, so the decoration branch is reachable only without it.
-        'decorate-source-failure': [fullSurface, ['{!emptyReadFailed ? <div className="full-page-loading__light activity-feed__reading-light"', '{true ? <div className="full-page-loading__light activity-feed__reading-light"']],
-        'ignore-hidden-reading-motion': [["style={{ animationPlayState: documentVisible ? undefined : 'paused' }}", 'style={{ animationPlayState: undefined }}']],
+        'decorate-source-failure': [fullSurface, ['{!emptyReadFailed ? <ConversationLoadingFlow', '{true ? <ConversationLoadingFlow']],
+        'ignore-hidden-reading-motion': [["<ConversationLoadingFlow visible={readingActive}", "<ConversationLoadingFlow visible={true}"]],
         'hide-retained-reading-feedback': [['pending={readPending && !earlierReadPending}', 'pending={false}']]
       }
       const changes = replacements[mutation]

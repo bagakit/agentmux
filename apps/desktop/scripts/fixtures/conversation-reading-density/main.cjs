@@ -2,6 +2,8 @@ const assert = require('node:assert/strict')
 const fs = require('node:fs/promises'), path = require('node:path')
 const { app, BrowserWindow } = require('electron')
 const [url, temporary, evidence] = process.argv.slice(2)
+const loading = new URL(url).searchParams.has('loading')
+if (loading) app.commandLine.appendSwitch('force-device-scale-factor', '2')
 app.setPath('userData', path.join(temporary, 'user-data')); app.setPath('sessionData', path.join(temporary, 'session-data'))
 const result = { passed: false, frames: [], operations: [], errors: [] }
 app.whenReady().then(async () => {
@@ -14,7 +16,13 @@ app.whenReady().then(async () => {
     while (!await read(predicate)) { assert.ok(Date.now() < deadline, 'Expected UI state: ' + predicate); await new Promise(done => setTimeout(done, 20)) }
     await settle()
   }
-  const frame = async name => { await settle(); await fs.writeFile(path.join(evidence, name), (await window.webContents.capturePage()).toPNG()); result.frames.push({ file: name }) }
+  const frame = async name => {
+    await settle()
+    const image = await window.webContents.capturePage()
+    await fs.writeFile(path.join(evidence, name), image.toPNG())
+    result.frames.push({ file: name })
+    return image.toBitmap()
+  }
   const keyboardActivate = async selector => {
     await read(`(() => { const button = document.querySelector(${JSON.stringify(selector)}); if (!button) throw Error('Missing keyboard target'); button.scrollIntoView({block:'center'}); button.focus() })()`)
     window.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Enter' }); window.webContents.sendInputEvent({ type: 'char', keyCode: '\r' }); window.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Enter' })
@@ -40,6 +48,12 @@ app.whenReady().then(async () => {
   window.webContents.on('console-message', event => { if (event.level === 'error') result.errors.push(event.message) })
   try {
     await window.loadURL(url); await read(() => document.fonts.ready)
+    if (loading) {
+      result.operations.push(await require('./loading-flow.cjs')({ window, read, until, frame, temporary }))
+      assert.deepEqual(result.errors, [])
+      result.passed = true
+      return
+    }
     await until(() => document.querySelector('[data-native-record-id="final-reply"] .log-turn__body'))
     await until(() => document.querySelector('[data-native-record-id="progress-two"] [data-message-continuation="true"]'))
     assert.equal(await read(() => document.querySelector('[data-captured-reply-observation] .conversation-reply-observation__preview').textContent), '已完成对话记录检查。')
