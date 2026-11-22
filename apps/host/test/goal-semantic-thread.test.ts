@@ -4,6 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { crossHostOwner, type CrossHostCleanup } from './helpers/goal-cross-host-fixture.js'
 import { sessionSemanticResumeSourceRuns, type AgentMuxAgentSession } from '@agentmux/core'
 import { nativeInputCorrelationKey } from '../../../packages/core/src/native-input-correlation.js'
+import { messagePacketDigest } from '../../../packages/core/src/agent-message-federation.js'
 
 // The private listener is independent of shared dist writes during concurrent builds.
 vi.mock('node:child_process', async original => {
@@ -186,6 +187,8 @@ it('the same-Core CLI saves an original-source reply and resumes its thread with
   const worker = await resume(a, 'worker'), owner = await resume(a)
   const replay = await a.call('worker', word)
   expect(replay).toMatchObject({ sequence: first.sequence, receiptId: first.receiptId, envelope: first.envelope })
+  const alternateOperation = await a.call('worker', word.map(value => value === 'response-operation' ? 'reconcile-response' : value))
+  expect(alternateOperation).toMatchObject({ sequence: first.sequence, receiptId: first.receiptId, envelope: first.envelope })
   const later = await a.call('worker', ['agent', 'send', '--reply-source', 'source', '--text', 'Follow-up evidence', '--operation-id', 'later-operation', '--message-id', 'later'])
   expect(later.envelope).toMatchObject({ senderRunId: worker.run.runId, recipientRunId: owner.run.runId, threadId: 'original-thread' })
   const view = await a.call('same-session', ['message', 'dispatch', 'read', '--source-message', 'source'])
@@ -224,6 +227,27 @@ it('the local Goal owner validates both original Core recovery chains before a r
   const collected = await a.call('same-session', ['goal', 'collect', '--input', '-'], collection)
   expect(collected.delegations[0].collection.replyMessageId).toBe('reply')
   expect(a.native.stop).not.toHaveBeenCalled()
+})
+
+it('the same-Core CLI replies directly to a signed local Inbox-only original', async () => {
+  const a = await semanticOwner('signed-local-source-reply', ['same-session', 'worker'])
+  const sent = await a.call('same-session', ['agent', 'send', '--to-session', 'worker', '--text', 'Original task',
+    '--operation-id', 'task-operation', '--message-id', 'task'])
+  const client = a.client(), authority = await client.agentMessageAuthority()
+  const payload = { envelope: { ...sent.envelope, messageId: 'original', operationId: 'inbox-only-operation',
+    senderRuntimeId: authority.runtimeId, recipientRuntimeId: authority.runtimeId },
+    execution: 'default' as const, sourceChannel: 'api' as const }
+  const signer = Reflect.get(client, 'requireCreationAuthority').call(client)
+  const provenance = await signer.attestMessage({ agentSessionId: 'same-session', runId: 'run-same-session' },
+    { runtimeId: authority.runtimeId, agentSessionId: 'worker', runId: 'run-worker' }, messagePacketDigest(payload), authority.fingerprint)
+  await Reflect.get(client, 'messageQueue').append({ ...payload.envelope, execution: payload.execution, sourceChannel: payload.sourceChannel },
+    { deliveryMode: 'reference', inboxOnly: true, provenance })
+  const reply = await a.call('worker', ['agent', 'send', '--reply-source', 'original', '--text', 'Original response',
+    '--operation-id', 'reply-operation', '--message-id', 'reply'])
+  expect(reply).not.toHaveProperty('transport')
+  expect(reply.envelope).toMatchObject({ recipientSessionId: 'same-session', recipientRunId: 'run-same-session',
+    replyTo: 'original', threadId: sent.envelope.threadId })
+  expect((await a.call('same-session', ['message', 'read', '--message-id', 'reply'])).message.envelope).toEqual(reply.envelope)
 })
 
 it('retains a signed reply addressed to history without notifying an unrelated new context, and keeps the exact original receipt', async () => {

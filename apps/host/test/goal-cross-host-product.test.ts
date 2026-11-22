@@ -71,6 +71,8 @@ it('requires message-purpose pins and pulls the original signed reply over the s
     application: { schema: 'agentmux.test-report.v1', data: { evidence: ['checks/original.log:1'] } } }
   const reply = await b.call('same-session', ['agent', 'send', '--input', '-'], response)
   expect(reply).toMatchObject({ messageId: response.messageId, transport: { state: 'outbox', targetRuntimeId: a.identity.runtimeId } })
+  const replay = await b.call('same-session', ['agent', 'send', '--input', '-'], { ...response, operationId: 'reconcile-original-report' })
+  expect(replay).toMatchObject({ sequence: reply.sequence, receiptId: reply.receiptId, envelope: reply.envelope, provenance: reply.provenance })
   expect((await a.call('same-session', ['message', 'read', '--host', 'local', '--message-id', response.messageId])).message).toBeNull()
   const synced = await a.call('same-session', ['message', 'dispatch', 'sync', '--source-message', request.messageId, '--host', 'worker-b'])
   expect(synced).toMatchObject({ source: { envelope: { messageId: request.messageId } }, replies: [{ envelope: { messageId: response.messageId } }] })
