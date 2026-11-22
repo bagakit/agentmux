@@ -811,7 +811,8 @@ it.each([false, true])('an acknowledged startup notice cannot swallow a later or
 it('restores names before Runtime facts using original execution Host even after display moved', async () => {
   const metadata: AgentSessionNameMetadata[] = ids.map((agentSessionId,index) => ({agentSessionId,hostId:'local',providerId:'codex',executorId:'codex',workspacePath:_hygiene_fixturePath("repo"),label:index ? 'Retired · Project' : 'Codex · Project',state:index ? 'retired' : 'active'}))
   metadata.push({...metadata[0]!,hostId:'foreign-host',label:'Wrong Host'})
-  const f = await fixture(false,undefined,{movedDisplay:true,initialSnapshot:{...empty(),sessionNameMetadata:metadata}})
+  vi.spyOn(api.sessions, 'nameMetadata').mockResolvedValue({ sessionNameMetadata: metadata })
+  const f = await fixture(false,undefined,{movedDisplay:true,initialSnapshot:empty()})
   let commits = 0
   function OriginalNames() {
     const tab = useAppStore(state => state.tabs['tab-original-a'])!
@@ -830,6 +831,6 @@ it('restores names before Runtime facts using original execution Host even after
   const before = commits
   await act(async () => useAppStore.setState({sessions:[composerSession('unrelated')]}))
   expect(commits).toBe(before)
-  await f.settle({...complete(),sessionNameMetadata:metadata,sessions:[{...composerSession(ids[0]),label:'Canonical · Project'}]})
+  await f.settle({...complete(),sessions:[{...composerSession(ids[0]),label:'Canonical · Project'}]})
   expect(element.querySelector('[data-original-names]')?.textContent).toBe('Canonical · Project / Canonical · Project')
 })

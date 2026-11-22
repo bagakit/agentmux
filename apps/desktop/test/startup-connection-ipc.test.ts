@@ -19,19 +19,30 @@ const bridge = await vi.hoisted(async () => {
 vi.mock('electron', () => ({ nativeTheme: { shouldUseDarkColors: true, on: vi.fn(), off: vi.fn(), removeListener: vi.fn() },
   contextBridge: { exposeInMainWorld: (_name: string, api: AgentMuxPreloadApi) => { bridge.api = api } },
   ipcRenderer: { invoke: bridge.invoke, on: vi.fn(), off: vi.fn(), send: vi.fn() }, webFrame: { getZoomFactor: () => 1 },
-  app: { getPath: () => bridge.directory, getAppPath: () => process.cwd() + '/apps/desktop', isPackaged: false, once: vi.fn() },
+  app: { getPath: () => bridge.directory, getAppPath: () => process.cwd() + '/apps/desktop', isPackaged: false, once: vi.fn(), on: vi.fn(), off: vi.fn(), removeListener: vi.fn() },
   ipcMain: { handle: (channel: string, handler: Function) => bridge.handlers.set(channel, handler), removeHandler: (channel: string) => bridge.handlers.delete(channel), on: vi.fn(), removeListener: vi.fn() },
-  clipboard: {}, dialog: {}, nativeImage: {}, shell: {}, globalShortcut: { register: () => true, unregister: vi.fn() }
+  clipboard: {}, dialog: {}, nativeImage: {}, shell: {}, safeStorage: { isAsyncEncryptionAvailable: async () => false }, globalShortcut: { register: () => true, unregister: vi.fn() }
 }))
 vi.mock('@agentmux/core', async original => ({ ...await original<typeof import('@agentmux/core')>(), AgentMuxControlServer: class { async start() {} async stop() {} } }))
-vi.mock('@agentmux/demand', () => ({ openDemandStore: () => ({}) }))
-vi.mock('../src/main/browser-profile-manager', () => ({ BrowserProfileManager: class { async initialize() {} async dispose() {} } }))
+vi.mock('@agentmux/demand', () => ({ openDemandStore: () => ({ subscribe: () => () => {} }) }))
+vi.mock('../src/preload/theme-bootstrap', () => ({ projectInitialTheme: () => () => {} }))
+vi.mock('../src/main/browser-profile-manager', () => ({ BrowserProfileManager: class {
+  storage = { setConfirmationHandler() {} }
+  cookieFiles = { setFileOwner() {}, setConfirmationHandler() {} }
+  extensions = { setConfirmationHandler() {} }
+  onChange() { return () => {} }
+  onEnvironmentApplicationChange() { return () => {} }
+  async cleanupApprovedTrash() {}
+  async initialize() {}
+  async dispose() {}
+} }))
 vi.mock('../../../packages/browser/src/browser-operation-journal.ts', () => ({ BROWSER_OPERATION_JOURNAL_FILE: 'private-startup-journal.json', BrowserOperationFileStore: class {}, BrowserOperationJournal: class { async ready() {} } }))
 vi.mock('../../../packages/browser/src/browser-ref-ledger-store.ts', () => ({ BrowserRefLedgerStore: class {} }))
-vi.mock('../src/main/browser-view-manager', () => ({ BrowserViewManager: class { dispose() {} async release() {} setPresentationWindowOwner() {} } }))
+vi.mock('../src/main/browser-view-manager', () => ({ BrowserViewManager: class { dispose() {} async release() {} async flushProfileActivity() {} setPresentationWindowOwner() {} } }))
 vi.mock('../src/main/native-overlay-windows', () => ({ NativeOverlayWindows: class { dispose() {} resourceProcessIds() { return [] } } }))
 vi.mock('../src/main/agent-notifier', () => ({ createAgentNotifier: () => ({ dispose() {} }) }))
 import { AgentMuxMemoryAgentSessionStore, AgentProviderRegistry, type AgentMuxClient, type AgentMuxClientEvent } from '@agentmux/core'
+import { ConfigOwner } from '../src/main/config-owner'
 import { RuntimeController } from '../src/main/runtime-controller'
 import { registerIpc } from '../src/main/ipc'
 import { DEFAULT_CONFIG } from '../src/main/config-store'
@@ -62,7 +73,7 @@ it('actual preload reads the cached Main connection cut before Renderer startup 
     dispose = await registerIpc({ workbenchUserState: testWorkbenchUserState(), appDocumentSources: testAppDocumentSources(sender), initialConfig: config, window: { setBackgroundColor: vi.fn(), webContents: sender, isDestroyed: () => false } as unknown as BrowserWindow,
       runtime: controller, applicationAccess: {} as never, workbenchWindows: { setNativeOwner: () => () => {} } as never,
       configStore: { get: async () => config, validate: (value: typeof config) => value, save: async (value: typeof config) => value } as never,
-      scratchTopics: { setNameAudit: vi.fn() } as never, workspaceFiles: { listFiles: async () => [], dispose: async () => {} } as never })
+      scratchTopics: { setNameAudit: vi.fn() } as never, workspaceFiles: { listFiles: async () => [], readDirectory: async () => [], dispose: async () => {} } as never })
     // Settle the unrelated bootstrap writer before the private fixture is removed.
     await bridge.handlers.get('notesStorage:inspect')!({ senderFrame: Reflect.get(sender as object, 'mainFrame'), sender })
     bridge.invoke.mockImplementation(async (channel: string, ...args: unknown[]) => {
@@ -75,5 +86,15 @@ it('actual preload reads the cached Main connection cut before Renderer startup 
     publish({ type: 'connection-state', state: 'restored', observationOrigin: origin, evidence: { source: 'run-process', observedAt: 3 } })
     await expect(bridge.api!.sessions.endpointWarnings()).resolves.toEqual([])
     expect(snapshot).not.toHaveBeenCalled(); expect(client.connect).not.toHaveBeenCalled(); expect(client.writeAgent).not.toHaveBeenCalled()
+    snapshot.mockResolvedValue({ sessions: [], recoveryCandidates: [] })
+    const write = Promise.withResolvers<typeof config>()
+    const queued = vi.spyOn(ConfigOwner.prototype, 'update').mockReturnValueOnce(write.promise)
+    try {
+      let membership: import('../src/shared/contracts').RuntimeSnapshot | undefined
+      const reading = bridge.api!.sessions.snapshot().then(value => { membership = value })
+      await vi.waitFor(() => expect(queued).toHaveBeenCalledTimes(1))
+      await vi.waitFor(() => expect(membership?.sessions).toEqual([]))
+      await reading
+    } finally { write.resolve(config); queued.mockRestore() }
   } finally { if (dispose) await dispose(); else await controller.dispose() }
 })

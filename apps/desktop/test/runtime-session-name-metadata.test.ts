@@ -42,7 +42,8 @@ function storedSession(agentSessionId: string, hostId = 'local'): AgentMuxStored
 
 function runtimeClient(unavailable = true) {
   return {
-    connect: vi.fn(async () => { if (unavailable) throw new AgentMuxError('Runtime is still starting', 'RUNTIME_UNAVAILABLE') }),
+    connectRuntime: vi.fn(async () => { if (unavailable) throw new AgentMuxError('Runtime is still starting', 'RUNTIME_UNAVAILABLE') }),
+    connect: vi.fn(async () => {}),
     onEvent: vi.fn(() => () => {}),
     dispose: vi.fn(async () => {}),
     runtimeProjection: vi.fn(async (): Promise<AgentMuxRuntimeProjection> => ({ hostId: 'local', subjects: [] })),
@@ -88,7 +89,9 @@ describe('Runtime snapshot saved Session names', () => {
     }, null, 2)
     await writeFile(path, document, { mode: 0o600 })
     const store = new AgentMuxFileAgentSessionStore(path)
-    const load = vi.spyOn(store, 'load')
+    await store.loadMetadata()
+    const database = await readFile(path)
+    const load = vi.spyOn(store, 'loadMetadata')
     const retiredRead = vi.spyOn(store, 'loadRetiredAgentSessions')
     const correlations = vi.spyOn(store, 'loadReopenCorrelations')
     const timeline = vi.spyOn(store, 'loadTimeline')
@@ -96,7 +99,7 @@ describe('Runtime snapshot saved Session names', () => {
     const client = runtimeClient()
     const controller = await controllerWith(store, client)
 
-    const snapshot = await controller.snapshot(config)
+    const snapshot = { ...await controller.snapshot(config), ...await controller.readSessionNames(config) }
     expect(snapshot.sessionNameMetadata).toEqual([
       { agentSessionId: 'active', hostId: 'local', providerId: 'custom-provider', executorId: 'review', workspacePath: _hygiene_fixturePath("work/repo"), label: 'Review · Saved project', state: 'active' },
       { agentSessionId: 'stale-binding', hostId: 'local', providerId: 'custom-provider', executorId: 'review', workspacePath: _hygiene_fixturePath("work/repo"), label: 'Review · Saved project', state: 'active' },
@@ -114,12 +117,11 @@ describe('Runtime snapshot saved Session names', () => {
     for (const write of writes) expect(write).not.toHaveBeenCalled()
     for (const operation of [client.startAgent, client.resumeAgent, client.reopenAgent, client.writeAgent, client.startTerminal,
       client.providers.get, client.sessionTimeline, client.runtimeProjection]) expect(operation).not.toHaveBeenCalled()
-    expect(await readFile(path, 'utf8')).toBe(document)
+    expect(await readFile(path)).toEqual(database)
 
-    // A later full snapshot sees the original source again; no separate label cache is authoritative.
-    await writeFile(path, document.replaceAll(_hygiene_fixturePath("work/repo"), _hygiene_fixturePath("work/renamed")), { mode: 0o600 })
-    const refreshed = await controller.snapshot(config)
-    expect(refreshed.sessionNameMetadata?.[0]?.label).toBe('Review · renamed')
+    const renamed = { ...config, workspaces: config.workspaces.map(workspace => ({ ...workspace, name: 'Renamed project' })) }
+    const refreshed = await controller.readSessionNames(renamed)
+    expect(refreshed.sessionNameMetadata?.[0]?.label).toBe('Review · Renamed project')
     expect(load).toHaveBeenCalledTimes(2)
   })
 
@@ -127,23 +129,40 @@ describe('Runtime snapshot saved Session names', () => {
     const store = new AgentMuxMemoryAgentSessionStore()
     await store.compareAndSwap(null, storedSession('local-record'))
     await store.compareAndSwap(null, storedSession('other-record', 'another-local'))
-    const load = vi.spyOn(store, 'load')
+    const load = vi.spyOn(store, 'loadMetadata')
     const multiHostConfig: AppConfig = { ...config, hosts: [...config.hosts, { id: 'ssh-host', kind: 'ssh', label: 'Remote', hostname: 'unused.invalid' }] }
     const controller = await controllerWith(store, runtimeClient(), multiHostConfig)
-    expect((await controller.snapshot(multiHostConfig)).sessionNameMetadata?.map(entry => [entry.hostId, entry.agentSessionId]))
+    expect((await controller.readSessionNames(multiHostConfig)).sessionNameMetadata?.map(entry => [entry.hostId, entry.agentSessionId]))
       .toEqual([['local', 'local-record']])
     expect(load).toHaveBeenCalledTimes(1)
 
     load.mockClear()
     const sshOnly: AppConfig = { ...config, hosts: [{ id: 'local', kind: 'ssh', label: 'Same string, remote source', hostname: 'unused.invalid' }] }
     const sshController = await controllerWith(store, runtimeClient(), sshOnly)
-    expect((await sshController.snapshot(sshOnly)).sessionNameMetadata).toBeUndefined()
+    expect((await sshController.readSessionNames(sshOnly)).sessionNameMetadata).toEqual([])
     expect(load).not.toHaveBeenCalled()
+  })
+
+  it('publishes Runtime membership while the independent saved-name catalogue is pending', async () => {
+    const store = new AgentMuxMemoryAgentSessionStore()
+    const blocked = Promise.withResolvers<AgentMuxStoredAgentSession[]>()
+    vi.spyOn(store, 'loadMetadata').mockReturnValue(blocked.promise)
+    const client = runtimeClient(false)
+    const controller = await controllerWith(store, client)
+    const names = controller.readSessionNames(config)
+    let membership: Awaited<ReturnType<typeof controller.snapshot>> | undefined
+    const reading = controller.snapshot(config).then(value => { membership = value })
+    try {
+      await vi.waitFor(() => expect(membership?.sessions).toEqual([]))
+      expect(client.runtimeProjection).toHaveBeenCalled()
+      expect(membership).not.toHaveProperty('sessionNameMetadata')
+    } finally { blocked.resolve([]); await reading }
+    expect(await names).toEqual({ sessionNameMetadata: [] })
   })
 
   it('keeps healthy Runtime facts and abilities when the independent name read fails', async () => {
     const store = new AgentMuxMemoryAgentSessionStore()
-    const read = vi.spyOn(store, 'load').mockRejectedValue(new AgentMuxError('Saved names cannot be read', 'NAME_STORE_READ_FAILED'))
+    const read = vi.spyOn(store, 'loadMetadata').mockRejectedValue(new AgentMuxError('Saved names cannot be read', 'NAME_STORE_READ_FAILED'))
     const client = runtimeClient(false)
     client.runtimeProjection.mockResolvedValue({ hostId: 'local', subjects: [{
       subjectId: 'healthy-terminal', hostId: 'local', kind: 'terminal', workspacePath: _hygiene_fixturePath("work/repo"),
@@ -151,7 +170,7 @@ describe('Runtime snapshot saved Session names', () => {
         workspacePath: _hygiene_fixturePath("work/repo"), pid: 123, state: 'running', cols: 80, rows: 24, observedAt: 1, latestOutputBytes: 20, acceptedInputBytes: 3, nativeService: null }
     }] })
     const controller = await controllerWith(store, client)
-    const snapshot = await controller.snapshot(config)
+    const snapshot = { ...await controller.snapshot(config), ...await controller.readSessionNames(config) }
     expect(snapshot.sessions).toEqual([expect.objectContaining({ kind: 'terminal', processState: 'running', control: expect.objectContaining({ runId: 'healthy-terminal' }) })])
     expect(snapshot.runtimeEndpointWarnings).toEqual([])
     expect(snapshot.runtimeOwnershipWarnings).toBeUndefined()
@@ -161,7 +180,7 @@ describe('Runtime snapshot saved Session names', () => {
       recovery: expect.stringContaining('Existing Agents remain available')
     })
     read.mockResolvedValue([])
-    const refreshed = await controller.snapshot(config)
+    const refreshed = { ...await controller.snapshot(config), ...await controller.readSessionNames(config) }
     expect(refreshed.sessionNameMetadataWarning).toBeUndefined()
     expect(refreshed.sessions).toHaveLength(1)
   })
