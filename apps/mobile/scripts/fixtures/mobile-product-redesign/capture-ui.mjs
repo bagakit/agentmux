@@ -151,6 +151,10 @@ try {
       { before: '.mobile-app .mobile-mote-context .mobile-mote-source-status__subject, .mobile-app .mobile-mote-context .mobile-mote-source-status__chevron { display: none; }', after: '.mobile-app .mobile-mote-context .mobile-mote-source-status__chevron { display: none; }' }
     ] },
     'actions-always-visible': { file: 'apps/mobile/src/conversation/chrome.css', before: '.mobile-app .mobile-conversation .log-turn:not([data-actions-revealed],', after: '.mobile-app .mobile-conversation .log-turn[data-mutation-never]:not([data-actions-revealed],' },
+    'receipt-reused-as-error': { file: 'apps/mobile/src/conversation/use-mobile-prompt-controller.ts', edits: [
+      { before: "import { expandSemanticReferences }", after: "import { presentMessageDeliveryFailure } from '@agentmux/client-ui/message-delivery-presentation'\nimport { expandSemanticReferences }" },
+      { before: "    original.message = ''", after: '    const summary = presentMessageDeliveryFailure({ error: null, inputReceipt: receipt, inputStopReceipt: input.stopReceipt })\n    original.message = `${summary.state} ${summary.action}`' }
+    ] },
     'human-bubble-icons': { file: 'apps/mobile/src/conversation/chrome.css', edits: [
       { before: '.mobile-app .mobile-conversation .log-turn:not([data-actions-revealed],', after: ".mobile-app .mobile-conversation .log-turn:not([data-speaker-role='human'], [data-actions-revealed]," },
       { before: "[data-speaker-role='external']):not([data-actions-revealed],", after: "[data-speaker-role='external'])[data-mutation-never]:not([data-actions-revealed]," }
@@ -382,7 +386,7 @@ if (receipt.process?.exitConfirmed === true && (['conversation-controls', 'topic
     ['exact-first-read', 'topic-reload'].includes(receipt.captureSubset) && receipt.restartProcess?.exitConfirmed === true)) {
   await fs.rm(path.join(directory, 'userData'), { recursive: true, force: true })
   receipt.profileCleanup = { removed: true, reason: 'Private OS process exit confirmed; original raw evidence retained.' }
-  if (receipt.captureSubset === 'conversation-controls') {
+  if (['conversation-controls', 'pending-delivery'].includes(receipt.captureSubset)) {
     await fs.rm(path.join(directory, 'original-project'), { recursive: true, force: true })
   }
   await fs.writeFile(path.join(directory, 'receipt.json'), JSON.stringify(receipt, null, 2) + '\n')
