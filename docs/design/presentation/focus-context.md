@@ -17,6 +17,8 @@
 
 ## Focus 执行台与底部视频编辑器式音轨
 
+Focus 尚未显示已选 Agent 的终端时，先显示 Agent 名称和当前运行状态。原会话可读时直接给出打开动作；原 Tab 位置失效时可刷新位置，资源 Workspace 缺失时说明要重连哪个设备。多处可选时直接列出位置，诊断详情按需展开。
+
 本节约束 Focus List 视图的呈现；Map 视图见[Focus Map 的呈现](collaboration-map.md)。完整使用流程的质量标准与竞品比较边界归交互 SSOT[《Focus 执行上下文、项目泳道与底部时间音轨》](../behavior/focus-context.md#focus-执行上下文项目泳道与底部时间音轨)；本节的密度、可读性与控件命中须在该流程的宽窄窗口和鼠标、键盘操作中成立。
 
 Focus 首屏只显示交互 SSOT 同节确认的 Agent 集合；普通 Terminal 不占泳道、筛选、空列或预览行，不使用 Terminal 图标充当 Agent 身份。手动启动且已核的 Agent 使用现有 Provider 身份图形、原上下文名与克制状态；缺少任务信号仍读中性状态，不伪装成 Working／Results。识别未确认的说明留在原 Terminal 的就地服务提示，不添加全局名册、常驻探测条或阻断浮层；原右侧 Terminal 和历史密度保持。识别、控制权和保留边界只定义在交互 SSOT 的 Terminal Agent 资格段。
