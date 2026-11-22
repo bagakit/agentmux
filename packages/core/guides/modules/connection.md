@@ -10,6 +10,20 @@ when: "Act through a bound platform identity, call its native API, or inspect an
 The connection owner holds configured adapters, bindings, grants, ingress and delivery
 receipts. Managed Agents authenticate with their original Session capability, never as a user.
 
+## Reply in a connected conversation
+
+When the original input offers an explicit private reply, use
+`amux connection reply --source MID --operation-id ID --text TEXT`.
+Keep the same MID and operation ID for `amux connection reply inspect`.
+The Host derives the original audience. An operation can be saved while
+its delivery is still pending or unconfirmed.
+
+In a shared conversation, ordinary replies follow its existing publication route.
+In a Mote group, answer a direct @ and use the original MID to read group context.
+For an unmentioned request carrying a conditional reply instruction, use its exact AMUX result to stay quiet.
+
+[Channel instant reply](../shared/channel/instant-reply.md "amux:include")
+
 ## Use your bound platform identity
 
 For an authorized action in a connected group, use this Session’s bound identity unless the
@@ -60,12 +74,6 @@ A third-party CLI can represent this identity only through an explicit integrati
 same bound-identity owner. Arbitrary CLI credential inheritance is not provided. Use the native
 request entry for supported operations; report an exact format or permission gap when needed,
 while keeping other authorized work available. Never copy Host credentials into a CLI profile.
-
-## Reply in a connected conversation
-
-Each new message from a connected chat carries the guidance for its original audience, frozen with that input. In a Mote group, a direct @ requires a reply. Use the exact `message read` invocation in that input to retrieve original group context. If an unmentioned message carries a conditional reply instruction, use its exact AMUX result to stay quiet. The publication owner accounts for that result locally. Ordinary reply text follows the original group delivery route.
-
-[Channel instant reply](../shared/channel/instant-reply.md "amux:include")
 
 ## Inspect the original connection
 
@@ -307,21 +315,14 @@ explicitly resolve that sharing before retrying the same ingress. Never detach, 
 a replacement automatically. This is the original owner's scope, not a global export inventory;
 independently authorized exports owned elsewhere keep their own authorization. New input privacy
 qualification does not revoke a previously saved legitimate reply or its original receipts.
-A Main input carries a trusted original ingressId and explicit reply instructions. To reply, use
-space mote chat reply --input - with {operationId,ingressId,body}. Only that original recipient
-Session, including its confirmed native semantic recovery, can send this reply, after Core confirms
-that this exact input was delivered. A saved claim with no original delivery receipt is insufficient.
-The Host derives
-the original application, person and conversation from its own claim; text cannot change them.
-The saved reply operation and each external fragment have separate receipts. Keep operationId
-after an unknown result and read space mote chat inspect --input - with {operationId}; inspection
-does not send again. Repeating the exact reply returns that original operation, and changed content
-cannot reuse it. This reply operation publishes only the supplied body and creates no ordinary Main publication. A reply grants no settings or approval authority.
-When Main executes on another semantic Host, include the original AMUX MID as sourceMessageId in
-reply and operation inspect. The execution Core verifies its saved message and uses the configured
-original Connector Runtime. The original Connector verifies the exact recipient, original ingress
-and Core delivery receipt. If the route is unconfirmed, retain the same MID and reply operation ID.
-An explicit call at the original hosting endpoint uses the same reply and receipt without sourceMessageId.
+
+Main receives the original MID and the explicit reply command described above. Only the
+original recipient Session or its confirmed semantic recovery can send, after Core confirms
+delivery of that input. The execution Core uses the same MID to find the original Connector
+when Main runs on another Host. Repeating an identical intent with the same operation ID
+returns its existing receipt. The earlier Mote reply and inspect commands remain available
+for frozen input guidance and saved operations.
+
 A person or device controls chat policy and per-person total allowances. A chat Agent may read only
 its own retained lane with space mote chat history; copy the original target from its first context.
 The person, the device and the Mote's own Agents read what its chat application received, across
