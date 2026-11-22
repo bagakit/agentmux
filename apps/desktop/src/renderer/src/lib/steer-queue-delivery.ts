@@ -37,7 +37,7 @@ type QueuedInput = {
   goalDispatch?: { goalId: string; operationId: string }; goalPmo?: { creationOperationId?: string }
 }
 
-function needsCapturedDelivery(entry: QueuedInput): boolean {
+export function needsCapturedDelivery(entry: QueuedInput): boolean {
   return !entry.archived && entry.directInputBinding === undefined && entry.resumeInputIntent === undefined &&
     entry.goalDispatch === undefined && entry.goalPmo?.creationOperationId === undefined
 }
