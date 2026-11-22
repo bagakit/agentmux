@@ -878,6 +878,7 @@ describe('plan graph navigation and list progress', () => {
     expect(who.textContent).toContain('Tools · tool-host')
     expect(who.textContent).not.toContain('Another Agent')
     expect(who.getAttribute('title')).toContain('/project/work')
+    await act(async () => graph()!.querySelector<HTMLButtonElement>('.goal-plan__assignment-toggle')!.click())
     const assignment = graph()!.querySelector('[aria-label="Task assignments"] button')!
     expect(assignment.textContent).toContain('Exact execution lead')
     expect(assignment.textContent).not.toContain('Tools')

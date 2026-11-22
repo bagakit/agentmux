@@ -124,7 +124,7 @@ it('shows the original plan frontier on the board and keeps independent Tickets 
   expect(row.textContent).toContain(ready)
   await act(async () => row.click())
   expect(dom.container.querySelector('[data-goal-detail-stage]')?.textContent).toBe(ready)
-  await act(async () => button('View plan').click())
+  await act(async () => button('View ready Tickets').click())
   await vi.waitFor(() => expect(document.activeElement?.getAttribute('data-goal-reading-section')).toBe('plan'))
 
   const attempt = await f.dispatch(1), current = await f.read()
@@ -139,6 +139,30 @@ it('shows the original plan frontier on the board and keeps independent Tickets 
   await act(async () => applyGoalDelegationResult({ ...current, observations: [observation] }))
   expect(dom.container.querySelector('[data-goal-detail-stage]')?.textContent).toContain('Supervisor to follow up')
   expect(button('View 3 ready Tickets')).toBeDefined()
+})
+
+it('mounts assignments only while open and keeps the selected Ticket reachable after closing', async () => {
+  const nodes = [node('api'), node('consumer', ['api']), ...Array.from({ length: 10 }, (_, index) => node(`parallel-${index}`))]
+  const f = await fixture(nodes)
+  const toggle = button('Assignments')
+  const index = document.getElementById(toggle.getAttribute('aria-controls')!)!
+  const graph = dom.container.querySelector('[aria-label="Execution graph"]')!
+  expect(graph.querySelectorAll('[data-goal-plan-node]')).toHaveLength(nodes.length)
+  expect(index.querySelectorAll('button'), 'Closed assignments must have no mounted rows').toHaveLength(0)
+  await act(async () => toggle.click())
+  expect(index.querySelectorAll('button')).toHaveLength(nodes.length)
+  const consumer = [...index.querySelectorAll('button')].find(entry => entry.textContent?.includes('Build its consumer'))!
+  await act(async () => consumer.click())
+  expect(dom.container.querySelector('.goal-plan__reading h3')?.textContent).toBe('Build its consumer')
+
+  await act(async () => { toggle.focus(); toggle.click() })
+  expect(index.querySelectorAll('button')).toHaveLength(0)
+  expect(graph.querySelectorAll('[data-goal-plan-node]')).toHaveLength(nodes.length)
+  expect(document.activeElement).toBe(toggle)
+  expect(dom.container.querySelector('.goal-plan__reading h3')?.textContent).toBe('Build its consumer')
+  await act(async () => button('Back to node').click())
+  expect(document.activeElement).toBe(graph.querySelector(`[data-goal-plan-node="${f.consumerId}"] .goal-plan-node__head`))
+  expect(f.delivery.mock.calls.filter(([method]) => method === 'goal.plan.review')).toHaveLength(0)
 })
 
 it('a person requests changes then passes the new exact delivery through the original owner, unlocking only its dependent node', async () => {
@@ -177,8 +201,21 @@ it('a person requests changes then passes the new exact delivery through the ori
   expect(reviews.every(call => call[3].actor.kind === 'user')).toBe(true)
   expect(bridge.invoke.mock.calls.some(([channel, method]) => channel === 'demands:delegation' && method === 'goal.plan.review')).toBe(true)
   expect(f.runtime.agentCreation).not.toHaveBeenCalled()
-  expect(dom.container.querySelector('.goal-delivery__history')?.textContent).toContain('Changes requested')
   expect(document.activeElement).toBe(dom.container.querySelector('.goal-delivery__receipt'))
+  const previousAttempts = dom.container.querySelector<HTMLDetailsElement>('.goal-delivery__history')!
+  const summary = previousAttempts.querySelector('summary')!
+  expect(previousAttempts.open).toBe(false)
+  expect(summary.textContent).toBe('Previous attempts · 1')
+  expect(previousAttempts.querySelector('article'), 'Closed history must have no mounted attempts').toBeNull()
+  await act(async () => summary.click())
+  await vi.waitFor(() => expect(previousAttempts.querySelector('article')?.getAttribute('data-goal-delivery-history')).toBe('delegation-1'))
+  expect(previousAttempts.textContent).toContain('Changes requested')
+  expect(previousAttempts.querySelector('[data-goal-delivery-report="report-1"]')?.textContent).toContain('Delivery 1')
+  expect(previousAttempts.querySelector('[data-goal-plan-thread="source-1"]')).not.toBeNull()
+  await act(async () => { summary.focus(); summary.click() })
+  await vi.waitFor(() => expect(previousAttempts.querySelector('article')).toBeNull())
+  expect(document.activeElement).toBe(summary)
+  expect(dom.container.querySelector('[data-goal-delivery-report="report-2"]')).not.toBeNull()
 
   const confirmed = await f.store.confirmAlignment(goalId, 1)
   await act(async () => {
