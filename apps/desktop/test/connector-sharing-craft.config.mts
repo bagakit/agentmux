@@ -5,7 +5,7 @@ import base from './connector-details-modern.config.mts'
 
 const owner = base.plugins![0] as Plugin
 const mutant = process.env.CONNECTOR_SHARING_MUTANT
-if (mutant && mutant !== 'discard-selected-scope') throw Error('Unknown Sharing counterexample')
+if (mutant && !['discard-selected-scope', 'receipt-label'].includes(mutant)) throw Error('Unknown Sharing counterexample')
 
 export default defineConfig({ ...base, cacheDir: resolve(base.root!, '.cache/connector-sharing-craft'), plugins: [{
   name: 'connector-sharing-original-consumer', enforce: 'pre', resolveId: owner.resolveId,
@@ -13,14 +13,20 @@ export default defineConfig({ ...base, cacheDir: resolve(base.root!, '.cache/con
     const path = relative(base.root!, id.split('?')[0]!)
     if (!/^(?:apps\/(?:host|desktop)|packages\/(?:core|connectors|client-ui))\/src\/.+\.[cm]?[jt]sx?$/u.test(path)) return
     let loaded = original
-    if (mutant && path === 'apps/desktop/src/renderer/src/components/AgentConnectorDialog.tsx') {
+    if (mutant === 'discard-selected-scope' && path === 'apps/desktop/src/renderer/src/components/AgentConnectorDialog.tsx') {
       const anchor = 'scope: { input: completeOriginal ? binding!.scope.input : scope,'
       if (original.split(anchor).length !== 2) throw Error('Sharing counterexample anchor changed')
       loaded = original.replace(anchor, "scope: { input: completeOriginal ? binding!.scope.input : 'mentions-and-replies',")
+    }
+    if (mutant === 'receipt-label' && path === 'apps/desktop/src/renderer/src/components/MoteChatActivity.tsx') {
+      const anchor = "return removing ? 'Removed from the group' : 'Published to the group'"
+      if (original.split(anchor).length !== 2) throw Error('Publication label counterexample anchor changed')
+      loaded = original.replace(anchor, "return 'Published to the group'")
     }
     if (!process.env.CONNECTOR_SHARING_LOADED) return loaded === original ? undefined : loaded
     const sha = (value: string) => createHash('sha256').update(value).digest('hex')
     const marker = { path, originalSHA256: sha(original), loadedSHA256: sha(loaded), mutation: loaded === original ? null : mutant }
     return { code: "import { appendFileSync as __sharingLoaded } from 'node:fs'; __sharingLoaded(" + JSON.stringify(process.env.CONNECTOR_SHARING_LOADED) + ', ' + JSON.stringify(JSON.stringify(marker) + '\n') + ');\n' + loaded, map: null }
   }
-}], test: { ...base.test, include: ['apps/desktop/test/connector-sharing-craft.test.tsx', 'apps/desktop/test/connector-details-modern.test.tsx'], testNamePattern: /Sharing choices|Sharing audiences|opens View group details|keeps configured paused/, passWithNoTests: false, fileParallelism: false } })
+}], test: { ...base.test, include: ['apps/desktop/test/connector-sharing-craft.test.tsx', 'apps/desktop/test/connector-details-modern.test.tsx',
+  'apps/desktop/test/launch-input-consumers.test.tsx'], testNamePattern: /Sharing choices|Sharing audiences|opens View group details|keeps configured paused|shows group publication and removal/, passWithNoTests: false, fileParallelism: false } })

@@ -124,6 +124,29 @@ it('preserves launch delivery and unknown native adoption in group status consum
   expect(report.incoming.value!.rows[0]!.nativeAdoption).toBe('unknown')
 })
 
+it('shows group publication and removal receipts separately from incoming requests', async () => {
+  const target: MoteChatTarget = { spaceId: 'mote', zoneId: 'zone', expectedResource: { hostId: 'local', workspaceId: 'workspace', workspacePath: fixturePath('repo') } }
+  const intake = moteChatDiagnosisKey(target, 'original-group-intake')
+  const report = parseMoteChatDiagnosis({ targetKey: moteChatDiagnosisKey(target), limit: 5, configuration: null,
+    readiness: { state: 'ready', code: null }, service: null, adapterService: null, connection: null,
+    incoming: { rows: [{ key: intake, state: 'claimed', code: null, codeRecorded: false, preparation: 'ready',
+      input: { status: null, observation: 'unavailable', controlState: null, receiptObservation: null,
+        waiting: null, waitObservation: null, preparationReason: null, failureCode: null, runtime: null } }], more: false }, issues: [], publications: [{
+      generationKey: moteChatDiagnosisKey(target, 'group-generation'), preparedProviderId: null, intakeKeys: [intake], reading: 'observed',
+      observation: null, sourceObservation: null, effectObservation: null, coverage: null, more: false,
+      effects: [
+        { kind: 'conversation', effect: 'upsert', state: 'confirmed', receipt: { state: 'confirmed', reason: null }, resourceUpload: null },
+        { kind: 'conversation', effect: 'withdraw', state: 'confirmed', receipt: { state: 'confirmed', reason: null }, resourceUpload: null },
+        { kind: 'conversation', effect: 'withdraw', state: 'unknown', receipt: { state: 'unknown', reason: 'effect-unconfirmed' }, resourceUpload: null }
+      ]
+    }] })
+  vi.spyOn(api.moteChat, 'call').mockResolvedValue(report)
+  await dom.render(<MoteChatActivity target={target} hostingTarget={{ hostId: 'local', runtimeId: 'original-runtime' }} active revision={1} conversationKind="group" />)
+  await vi.waitFor(() => expect(dom.container.querySelector('[aria-label="Group publication activity"]')).not.toBeNull())
+  expect([...dom.container.querySelectorAll('[aria-label="Group publication activity"] li')].map(li => li.textContent))
+    .toEqual(['Published to the group', 'Removed from the group', 'Removal unconfirmed'])
+})
+
 it('names a private-chat input waiting for its Agent to start, not a recovery or an unknown environment', async () => {
   const target: MoteChatTarget = { spaceId: 'mote', zoneId: 'zone', expectedResource: { hostId: 'local', workspaceId: 'workspace', workspacePath: fixturePath('repo') } }
   const report = parseMoteChatDiagnosis({ targetKey: moteChatDiagnosisKey(target), limit: 5, configuration: null,

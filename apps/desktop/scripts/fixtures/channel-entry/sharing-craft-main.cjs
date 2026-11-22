@@ -23,7 +23,9 @@ app.whenReady().then(async () => {
       await read('window.channelEntryProof.setTheme(' + JSON.stringify(theme) + ');window.channelEntryProof.setScenario(' + JSON.stringify(scenario) + ')')
       await click('#sharing-fixture-open')
       await until('document.querySelector(".agent-connector-dialog .connector-group-details")')
-      await until('document.querySelector(".connector-traffic-summary")?.textContent.includes(' + JSON.stringify(scenario === 'healthy' ? 'No recent requests' : 'Source reading unconfirmed') + ')')
+      await until(scenario === 'healthy'
+        ? 'document.querySelector(".connector-traffic-summary")?.textContent.includes("No recent requests")'
+        : 'document.querySelector(".agent-connector-dialog")?.textContent.includes("Reply sync needs checking")')
       win.setContentSize(width, 980); await until('innerWidth===' + width); await settle()
     }
     async function capture(name, reference = false) {
