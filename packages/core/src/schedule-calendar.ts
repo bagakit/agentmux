@@ -5,42 +5,54 @@ import { parseAgentScheduleCalendar, type AgentScheduleCalendar } from './agent-
 
 /** The sole civil-time calculator. Luxon handles IANA offsets; round-trip guards its gap normalization. */
 function occurrence(rule: AgentScheduleCalendar, date: DateTime): number | null {
+  if (!date.isValid) return null
   const [hour, minute] = rule.time.split(':').map(Number)
   const civil = DateTime.fromObject({ year: date.year, month: date.month, day: date.day, hour, minute }, { zone: rule.timezone })
   if (!civil.isValid || civil.year !== date.year || civil.month !== date.month || civil.day !== date.day || civil.hour !== hour || civil.minute !== minute) return null
   const offsets = civil.getPossibleOffsets().sort((a, b) => a.toMillis() - b.toMillis())
   return (rule.policies.fold === 'earlier' ? offsets[0]! : offsets.at(-1)!).toMillis()
 }
-function relevantDate(rule: AgentScheduleCalendar, base: DateTime): DateTime | null {
-  if (rule.kind === 'weekly' && base.weekday !== rule.weekday) return null
-  if (rule.kind === 'monthly' && base.day !== Math.min(rule.day!, base.daysInMonth!)) return null
-  if (rule.kind === 'yearly' && (base.month !== rule.month || base.day !== Math.min(rule.day!, base.daysInMonth!))) return null
-  return base
+const periods = {
+  daily: ['day', 'days'], weekly: ['week', 'weeks'], monthly: ['month', 'months'], yearly: ['year', 'years']
+} as const
+
+function localDate(at: number, zone: string) {
+  const wall = DateTime.fromMillis(at, { zone })
+  return wall.isValid ? DateTime.utc(wall.year, wall.month, wall.day) : wall
 }
+
+/** Iterate civil dates without normalizing away a date that the target zone skipped. */
+function* civilDates(rule: AgentScheduleCalendar & { kind: Exclude<AgentScheduleCalendar['kind'], 'once'> }, start: DateTime, direction: 1 | -1) {
+  const [unit, step] = periods[rule.kind]
+  for (let period = start.startOf(unit); period.isValid; period = period.plus({ [step]: direction })) {
+    if (rule.kind === 'weekly') yield period.plus({ days: rule.weekday! - 1 })
+    else if (rule.kind === 'monthly' || rule.kind === 'yearly') {
+      const month = rule.kind === 'yearly' ? period.set({ month: rule.month! }) : period
+      yield month.set({ day: Math.min(rule.day!, month.daysInMonth!) })
+    } else yield period
+  }
+}
+
 /** At most one latest overdue occurrence is handled; successful sends advance from current civil time. */
 export function nextCalendarOccurrence(input: AgentScheduleCalendar, after: number): number | null {
   const rule = parseAgentScheduleCalendar(input)
   if (rule.kind === 'once') {
-    const date = DateTime.fromISO(rule.date!, { zone: rule.timezone })
-    const due = occurrence(rule, date)
+    const due = occurrence(rule, DateTime.fromISO(rule.date!, { zone: 'UTC' }))
     return due !== null && due > after ? due : null
   }
-  const start = DateTime.fromMillis(after, { zone: rule.timezone }).startOf('day')
-  for (let days = 0; days <= 740; days++) {
-    const date = relevantDate(rule, start.plus({ days }))
-    if (!date) continue
+  for (const date of civilDates({ ...rule, kind: rule.kind }, localDate(after, rule.timezone), 1)) {
     const due = occurrence(rule, date)
     if (due !== null && due > after) return due
   }
-  throw new Error('No valid calendar occurrence within the bounded two-year horizon.')
+  return null
 }
+
 export function latestCalendarOccurrence(input: AgentScheduleCalendar, due: number, now: number): number {
   const rule = parseAgentScheduleCalendar(input)
   if (rule.kind === 'once' || due > now) return due
-  const start = DateTime.fromMillis(now, { zone: rule.timezone }).startOf('day')
-  for (let days = 0; days <= 740; days++) {
-    const date = relevantDate(rule, start.minus({ days }))
-    if (!date) continue
+  const earliest = localDate(due, rule.timezone).toMillis()
+  for (const date of civilDates({ ...rule, kind: rule.kind }, localDate(now, rule.timezone), -1)) {
+    if (date.toMillis() < earliest) break
     const value = occurrence(rule, date)
     if (value !== null && value <= now) return Math.max(due, value)
   }

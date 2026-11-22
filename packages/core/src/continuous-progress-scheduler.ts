@@ -136,6 +136,7 @@ export class ContinuousProgressScheduler {
   private readonly clock: AutomationClock
   private moteLoops = new Map<string, Map<string, number>>()
   private loops = new Map<string, ContinuousProgressLoop>()
+  private readonly scheduledLoops = new Set<string>()
   private readonly directoryLoops = new Map<string, Map<string, number>>()
   private readonly sourceLoops = new Map<string, Map<string, number>>()
   private readonly targetLoops = new Map<string, Map<string, number>>()
@@ -153,6 +154,7 @@ export class ContinuousProgressScheduler {
     this.directoryLoops.clear()
     this.targetLoops.clear()
     this.sourceLoops.clear()
+    this.scheduledLoops.clear()
     this.nextOrdinal = 0
     for (const loop of this.loops.values()) this.indexLoop(loop, this.nextOrdinal++)
   }
@@ -214,6 +216,8 @@ export class ContinuousProgressScheduler {
   }
 
   private indexLoop(loop: ContinuousProgressLoop, ordinal: number): void {
+    if (loop.status === 'stopped') this.scheduledLoops.delete(loop.loopId)
+    else this.scheduledLoops.add(loop.loopId)
     const key = this.targetKey(loop), entries = this.targetLoops.get(key) ?? new Map<string, number>()
     entries.set(loop.loopId, ordinal)
     this.targetLoops.set(key, entries)
@@ -307,7 +311,7 @@ export class ContinuousProgressScheduler {
   due(now = this.now(), onlyLoopId?: string, eligible?: (loopId: string) => boolean,
       inspectPaused?: (loop: Readonly<ContinuousProgressLoop>) => boolean): ContinuousProgressLoop[] {
     const exact = onlyLoopId === undefined ? undefined : this.loops.get(onlyLoopId)
-    const selected = onlyLoopId === undefined ? this.loops.values() : exact ? [exact] : []
+    const selected = onlyLoopId === undefined ? Array.from(this.scheduledLoops, id => this.loops.get(id)!) : exact ? [exact] : []
     return this.clock.due(selected, now, loop => eligible?.(loop.loopId) ?? true, inspectPaused)
       .map(loop => structuredClone(loop))
   }
