@@ -41,7 +41,7 @@ const sourceFiles = [new URL(import.meta.url).pathname, bootstrap, path.join(des
   ...(initialWaitSurface ? [path.join(desktop, 'scripts/verify-initial-continuity-supervision-surface.mjs')] : []),
   ...(supervisionSurface ? [path.join(desktop, 'scripts/verify-session-continuity-supervision-surface.mjs')] : []),
   ...(supervision && !supervisionSurface ? [path.join(desktop, 'scripts/verify-session-continuity-supervision-product.mjs')] : []),
-  path.join(desktop, 'test/helpers/local-runtime-connector.ts'), path.join(desktop, 'test/helpers/client-ui-render.tsx'),
+  path.join(desktop, 'test/helpers/client-ui-render.tsx'),
   path.join(root, 'packages/client-ui/package.json'),
   path.join(desktop, 'scripts/fixtures/terminal-wheel/xterm-instrumented.ts'), ...await files(fixture), ...await files(path.join(desktop, 'scripts/fixtures/managed-session-recovery')), ...(managed ? [path.join(desktop, 'scripts/verify-managed-session-recovery.mjs')] : []),
   ...(frontendStartup ? [path.join(desktop, 'scripts/verify-frontend-startup-recovery-product.mjs')] : []),

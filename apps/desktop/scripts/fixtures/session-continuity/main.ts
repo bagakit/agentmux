@@ -2,8 +2,9 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { app, BrowserWindow, ipcMain } from 'electron'
-import { AgentMuxClient, AgentMuxFileAgentSessionStore, AgentMuxSpatialStateStore, AgentMuxHostExecutorOwner, AgentProviderRegistry } from '@agentmux/core'
-import { localRuntimeConnector } from '../../../test/helpers/local-runtime-connector'
+import { AgentMuxFileAgentSessionStore, AgentMuxSpatialStateStore, AgentMuxHostExecutorOwner, AgentProviderRegistry,
+  startHeadlessAgentMux, type AgentMuxHeadlessRuntime } from '@agentmux/core'
+import { connectDesktopAgentMuxHost } from '../../../src/main/desktop-host'
 import { RuntimeController } from '../../../src/main/runtime-controller'
 import { verifyManagedSessionRecovery } from '../managed-session-recovery/scenario'
 import { verifyFrontendStartupRecovery } from '../managed-session-recovery/frontend-startup'
@@ -48,21 +49,15 @@ const store = new AgentMuxFileAgentSessionStore(path.join(privateRoot, 'agent-se
 const spatial = new AgentMuxSpatialStateStore(path.join(privateRoot, 'spatial.json'))
 const executorOwner = supervision ? new AgentMuxHostExecutorOwner({ path: path.join(privateRoot, 'executors.json'),
   runtimeId: 'continuity-proof-owner', catalog: () => new AgentProviderRegistry().catalog() }) : undefined
-const connector: typeof localRuntimeConnector = async (host, sessions) => {
-  if (host.kind === 'local' && executorOwner) {
-    const client = new AgentMuxClient({ store: sessions, hostExecutorOwner: executorOwner })
-    await client.connect(); return client
-  }
-  return await localRuntimeConnector(host, sessions)
-}
-const runtime = new RuntimeController(store, connector)
+const runtime = new RuntimeController(store, connectDesktopAgentMuxHost)
+let owner: AgentMuxHeadlessRuntime | undefined
 const beganAt = Date.now()
 const result: Record<string, any> = { passed: false, phase, pid: process.pid, calls: [], progress: [] }
 const step = (label: string) => { const value = { label, elapsedMs: Date.now() - beganAt }; result.progress.push(value); process.stderr.write(JSON.stringify({ phase, ...value }) + '\n') }
 const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 let win: BrowserWindow, releaseSpatial: (() => void) | undefined
 let ids: Record<string, any>, sessions: any[] = []
-const client = () => (runtime as any).hosts.get('local').client
+const client = () => owner!.client
 const wait = async (label: string, read: () => any, budget = 20000) => {
   const end = Date.now() + budget
   do { const value = await read(); if (value) return value; await delay(40) } while (Date.now() < end)
@@ -111,6 +106,8 @@ app.whenReady().then(async () => {
   try {
     if (executorOwner && phase === 'seed') for (const [executorId, value] of Object.entries(config.executors))
       await executorOwner.configure({ executorId, config: value })
+    owner = await startHeadlessAgentMux({ store, stateDirectory: path.join(privateRoot, 'semantic'),
+      ...(executorOwner ? { hostExecutorOwner: executorOwner } : {}) })
     runtime.commit(await runtime.prepare(config as any)); step('runtime-prepared')
     if (phase === 'seed') {
       ids = {}
@@ -179,8 +176,11 @@ app.whenReady().then(async () => {
         resumed?.kind === 'resumed' && resumed.previousRun.runId === ids.working.run.runId &&
         resumed.newRun.runId === session.control.run.runId
     }, 30000)
+    result.initial = await wait('original Session projections after the workface is visible', async () => {
+      const current = await state()
+      return Object.values(ids).every(id => current.sessions.some((session: any) => session.id === id.sessionId)) ? current : null
+    })
     step('workface-ready')
-    result.initial = await state()
     result.runs = await client().listRuns()
     for (const name of ['healthy', 'working', 'idle']) {
       const current = result.initial.sessions.find((one: any) => one.id === ids[name].sessionId)
@@ -307,14 +307,17 @@ app.whenReady().then(async () => {
     result.failure = { name: error.name, message: error.message, stack: error.stack }
     if (managed) result.nativeFixtureEvents = await fs.readFile(path.join(privateRoot, 'managed-native.jsonl'), 'utf8').catch(() => '')
     if (win && !win.isDestroyed()) result.observationAtFailure = await state().catch(() => null)
-    result.runFailureEvidence = await Promise.all((await client().listRuns().catch(() => [])).map(async (run: any) => {
+    result.runFailureEvidence = await Promise.all((await owner?.client.listRuns().catch(() => []) ?? []).map(async run => {
       const replay = await client().readRunReplay({ runId: run.runId }).catch(() => null)
       return { runId: run.runId, pid: run.pid, state: run.state, output: replay ? Buffer.concat(replay.replay.map((chunk: any) => Buffer.from(chunk.dataBytes))).toString('utf8').slice(-12000) : null }
     }))
   } finally {
     releaseSpatial?.()
     step('before-runtime-dispose')
-    await runtime.dispose().catch(error => { result.cleanupFailure = String(error); result.passed = false })
+    const cleanupFailures = []
+    try { await runtime.dispose() } catch (error) { cleanupFailures.push(String(error)) }
+    try { await owner?.stop() } catch (error) { cleanupFailures.push(String(error)) }
+    if (cleanupFailures.length) { result.cleanupFailure = cleanupFailures; result.passed = false }
     step('runtime-disposed')
     await fs.writeFile(path.join(evidence, phase + '.json'), JSON.stringify(result, null, 2))
     step('before-window-destroy')
