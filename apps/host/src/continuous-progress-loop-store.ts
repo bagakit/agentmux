@@ -5,7 +5,7 @@ import { pathToFileURL } from 'node:url'
 import { mkdtemp, open, readFile, readdir, rm, stat } from 'node:fs/promises'
 import { DatabaseSync } from 'node:sqlite'
 import { isDeepStrictEqual } from 'node:util'
-import { AgentMuxError, continuousProgressRequestDigest, durableWriteFile, isAgentSchedule, parseGoalContinuationLoop, parseScheduleRecord, parseScheduleResultRecord, validateContinuousProgressPause } from '@agentmux/core'
+import { AgentMuxError, continuousProgressRequestDigest, durableWriteFile, isAgentSchedule, mintObjectId, parseGoalContinuationLoop, parseScheduleRecord, parseScheduleResultRecord, validateContinuousProgressPause } from '@agentmux/core'
 import type { ContinuousProgressLoop, ScheduleOccurrenceReference, ScheduleResultRecord } from '@agentmux/core'
 
 import { validateContinuousProgressTaskSource } from './continuous-progress-task-source.js'
@@ -14,7 +14,8 @@ import { validateContinuousProgressTaskSource } from './continuous-progress-task
 // Host reading the same authoritative path cannot resume from an obsolete JSON copy.
 const FILE = 'continuous-progress-loops.json'
 const sqliteHeader = Buffer.from('SQLite format 3\0')
-const schema = 'CREATE TABLE arrangements (position INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, body TEXT NOT NULL)'
+const schema = `CREATE TABLE arrangement_owner (slot INTEGER PRIMARY KEY CHECK(slot=1), id TEXT NOT NULL);
+  CREATE TABLE arrangements (position INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, body TEXT NOT NULL)`
 const upsert = 'INSERT INTO arrangements (id, body) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET body=excluded.body'
 type SavedLoop = { id: string; body: string }
 
@@ -51,6 +52,13 @@ function writeLoops(db: DatabaseSync, records: readonly SavedLoop[]) {
   for (const { id, body } of records) put.run(id, body)
 }
 
+function verifyIdentity(db: DatabaseSync, expected: string | null): string {
+  const row = db.prepare('SELECT id FROM arrangement_owner WHERE slot=1').get()
+  if (typeof row?.id !== 'string' || !row.id || expected !== null && row.id !== expected)
+    throw new Error('The arrangement store no longer matches its original identity. Keep its recovery materials.')
+  return row.id
+}
+
 function saveLoop(loop: ContinuousProgressLoop): SavedLoop {
   return { id: loop.loopId, body: JSON.stringify(loop) }
 }
@@ -71,7 +79,24 @@ export class ContinuousProgressLoopStore {
   static forUserData(userDataPath: string): ContinuousProgressLoopStore {
     return new ContinuousProgressLoopStore(join(userDataPath, FILE))
   }
-  private ready = false
+  private identity: string | undefined
+
+  private get identityPath(): string { return this.path + '.identity' }
+
+  private async readIdentity(): Promise<string | null> {
+    try {
+      const identity = (await readFile(this.identityPath, 'utf8')).trim()
+      if (!identity) throw new Error('The arrangement store identity is unconfirmed. Keep its recovery materials.')
+      return identity
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
+      throw error
+    }
+  }
+
+  private confirmIdentity(identity: string): Promise<void> {
+    return durableWriteFile(this.identityPath, identity + '\n', { requireDirectorySync: true })
+  }
 
   private async readOriginal(): Promise<'sqlite' | Buffer | null> {
     let file: Awaited<ReturnType<typeof open>>
@@ -92,10 +117,15 @@ export class ContinuousProgressLoopStore {
   }
 
   async load(): Promise<ContinuousProgressLoop[]> {
+    const identity = await this.readIdentity()
     const original = await this.readOriginal()
-    if (original !== 'sqlite') return original ? originalLoops(original) : []
+    if (original !== 'sqlite') {
+      if (identity !== null) throw new Error('The original arrangement database is missing or was replaced. Its recovery materials are retained.')
+      return original ? originalLoops(original) : []
+    }
     const db = new DatabaseSync(this.path, { readOnly: true })
     try {
+      verifyIdentity(db, identity)
       return db.prepare('SELECT id, body FROM arrangements ORDER BY position').all().map(row => {
         const loop = parseLoop(JSON.parse(String(row.body)))
         if (loop.loopId !== row.id) throw new Error('A saved arrangement does not match its original identity.')
@@ -116,28 +146,34 @@ export class ContinuousProgressLoopStore {
   flush(): Promise<void> { return this.writes }
 
   private async commit(changes: readonly SavedLoop[]): Promise<void> {
-    if (!this.ready) {
+    const known = this.identity ?? await this.readIdentity()
+    if (known === null) {
       const original = await this.readOriginal()
       if (original !== 'sqlite') {
-        await this.install(original, changes)
-        this.ready = true
+        this.identity = await this.install(original, changes)
         return
       }
-      // The first open can follow an interrupted file replacement. Confirm
-      // its directory before returning the next write receipt.
-      const directory = await open(dirname(this.path), 'r')
-      try { await directory.sync() } finally { await directory.close() }
-      this.ready = true
     }
     const exact = pathToFileURL(this.path)
     exact.searchParams.set('mode', 'rw')
     const db = new DatabaseSync(exact.href)
-    try { transaction(db, () => writeLoops(db, changes)) }
-    finally { db.close() }
+    try {
+      const identity = verifyIdentity(db, known)
+      // A complete database can be visible after an interrupted rename. The
+      // owner receipt confirms the directory before it enables another write.
+      if (known === null) await this.confirmIdentity(identity)
+      else if (this.identity === undefined) {
+        const directory = await open(dirname(this.path), 'r')
+        try { await directory.sync() } finally { await directory.close() }
+      }
+      this.identity = identity
+      transaction(db, () => writeLoops(db, changes))
+    } finally { db.close() }
   }
 
-  private async install(raw: Buffer | null, changes: readonly SavedLoop[]): Promise<void> {
+  private async install(raw: Buffer | null, changes: readonly SavedLoop[]): Promise<string> {
     const originals = raw ? originalLoops(raw) : []
+    const identity = mintObjectId()
     const sourceDigest = raw ? createHash('sha256').update(raw).digest('hex') : null
     if (raw) await durableWriteFile(this.path + '.original-' + sourceDigest, raw, { requireDirectorySync: true })
     const candidateRoot = await mkdtemp(join(dirname(this.path), '.arrangements-'))
@@ -147,6 +183,7 @@ export class ContinuousProgressLoopStore {
       try {
         transaction(db, () => {
           db.exec(schema)
+          db.prepare('INSERT INTO arrangement_owner VALUES (1, ?)').run(identity)
           writeLoops(db, originals.map(saveLoop))
           writeLoops(db, changes)
         })
@@ -154,6 +191,8 @@ export class ContinuousProgressLoopStore {
       if (raw && !(await readFile(this.path)).equals(raw))
         throw new Error('The original arrangement file changed during import. Its records are retained.')
       await durableWriteFile(this.path, await readFile(candidate), { requireDirectorySync: true })
+      await this.confirmIdentity(identity)
+      return identity
     } finally { await rm(candidateRoot, { recursive: true, force: true }) }
   }
 
