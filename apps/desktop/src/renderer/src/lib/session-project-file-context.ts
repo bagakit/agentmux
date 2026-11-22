@@ -61,10 +61,20 @@ export function createSessionProjectFileContextSelector(sessionId: string, origi
   let originalSpace: FileOpenPlacement['space'] | undefined
   let topicDirectory: { root: string; prefix: string } | undefined
   let relatedInputs: readonly unknown[] | undefined
+  let goalAssociation: { resources: AgentMuxSpatialGraph['resources']; hostId: string; agentSessionId: string; ids: readonly string[] } | undefined
   function goalIdsFor(session: SessionSnapshot | undefined, graph: AgentMuxSpatialGraph | null) {
-    const ids = session?.kind === 'agent' ? goalDiscussionGoalsForRecipient(graph, {
+    if (!graph || session?.kind !== 'agent') {
+      goalAssociation = undefined
+      return NO_GOALS
+    }
+    const { hostId, agentSessionId } = session.control
+    if (goalAssociation?.resources === graph.resources && goalAssociation.hostId === hostId &&
+      goalAssociation.agentSessionId === agentSessionId) return goalAssociation.ids
+    // The occurrence is fixed by this selector and the spatial owner replaces its resource table.
+    const ids = goalDiscussionGoalsForRecipient(graph, {
       ...(origin.tabId ? { tabId: origin.tabId } : {}), ...(origin.regionId ? { regionId: origin.regionId } : {}),
-      hostId: session.control.hostId, agentSessionId: session.control.agentSessionId }) : NO_GOALS
+      hostId, agentSessionId })
+    goalAssociation = { resources: graph.resources, hostId, agentSessionId, ids }
     seenGoal ||= ids.length > 0
     return ids
   }
@@ -209,7 +219,7 @@ export function createSessionProjectFileContextSelector(sessionId: string, origi
   return Object.assign(select, {
     observeAssociation(state: Facts): void {
       const session = sessionPresentationById(state.sessions).get(sessionId)
-      if (session?.kind === 'agent') goalIdsFor(session, readGraph())
+      goalIdsFor(session, session?.kind === 'agent' ? readGraph() : null)
       // Event-driven consumers keep the last semantic result, not the old topology inputs.
       relatedInputs = undefined
       metadataInputs = undefined
