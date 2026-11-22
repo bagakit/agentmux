@@ -42,7 +42,7 @@ const mutants: Record<string, [string, string, string]> = {
     "if (false) return bad('Native adoption contradicts the complete accepted window or its retained counterevidence.')"
   ],
   "receipt-correlation": [
-    "packages/client-ui/src/lib/input-receipt-projection.ts",
+    "packages/core/src/input-receipt-projection.ts",
     "native.threadId, native.expectedTurnId, native.clientCorrelation, input?.kind, input?.operation, input?.protocolId, input?.sourceId,\n      input?.actorId, input?.threadId, input?.expectedTurnId, input?.clientCorrelation]",
     "native.threadId, native.expectedTurnId, input?.kind, input?.operation, input?.protocolId, input?.sourceId,\n      input?.actorId, input?.threadId, input?.expectedTurnId]"
   ],
@@ -79,7 +79,7 @@ export default defineConfig({ root, resolve: { alias: conversationSourceAliases 
     },
     transform(code, id) {
       const path = relative(root, id.split('?')[0]!)
-      if ((!/^packages\/(core|conversation)\/src\//u.test(path) && path !== 'packages/client-ui/src/lib/input-receipt-projection.ts') || !path.endsWith('.ts')) return
+      if (!/^packages\/(core|conversation)\/src\//u.test(path) || !path.endsWith('.ts')) return
       const original = code, mutation = process.env.AGENTMUX_NATIVE_ADOPTION_MUTATION
       const change = mutation ? mutants[mutation] : undefined
       if (mutation && !change) throw new Error('Unknown native input source mutation')
