@@ -71,6 +71,8 @@ Core 在准确 Run 的 Stop 预约时核对原输入 journal，Goal owner 在同
 
 报告已由准确原收件人回收时，Goal 沿该持久回执向原 Core 结算同一 MID 的[自动提醒](a2a-collaboration.md#a2a-引用通知与主动取信)。业务回收已经确认而结算未知时，沿同一回收操作补核通知结果。另一收件人的动作、独立评审与人的验收各沿自己的原依据推进。
 
+首次上报与再次读取原上报返回同一持久事实，回收亦然。本次操作只等待准确原委派及其回执所需的事实；整个 Goal 的委派、有限执行与巡查实时观察沿原查询入口按需读取。
+
 独立评审首次通过后，同一 CLI 回执用 amux 引用准确的 Goal、Ticket、尝试及原执行者 Host、Runtime、Session 和 Run。独立 Reviewer 从原 Goal 查当前 Supervisor，转交原评审回执并保有复核职责。Supervisor 沿执行者收尾合同继续派工或明确调用 `goal closeout`，沿原操作检查退出结果。通用 Stop 沿自身的显式授权。只读检查和收到提示本身不停止 Agent。
 
 ## 执行责任、停滞告警与 PMO 巡查
