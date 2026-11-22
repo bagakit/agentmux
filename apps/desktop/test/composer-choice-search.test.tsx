@@ -196,7 +196,7 @@ it('Launcher command selection returns to its original editor and inserted caret
   vi.spyOn(useAppStore.getState(), 'releaseWarmTerminal').mockResolvedValue(undefined)
   vi.spyOn(useAppStore.getState(), 'detectExecutors').mockResolvedValue(undefined)
   useAppStore.setState({ tabs: { launcher: createWorkbenchTab('launcher', { regionId: 'region', kind: 'launcher', workspaceId: 'workspace' }) }, activeWorkspaceId: 'workspace', agentComposerDrafts: { region: 'Launch draft' } })
-  useAppStore.setState({ providerCatalog: [createCodexProvider(defineAgentProvider).catalog] })
+  useAppStore.setState({ providerCatalogsByHost: { local: [createCodexProvider(defineAgentProvider).catalog] } })
   await dom.render(<NewTabSurface tabGroupId="group" tabId="launcher" regionId="region" />)
   await act(async () => [...dom.container.querySelectorAll<HTMLButtonElement>('.agent-pick')].find(button => button.textContent?.includes('Codex'))!.click())
   const originalEditor = dom.container.querySelector<HTMLElement & { editor: Editor }>('.tiptap')!.editor
