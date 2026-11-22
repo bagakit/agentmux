@@ -166,6 +166,22 @@ it('connects the real FileSurfaceView to canonical update/save and the original 
   expect(vi.mocked(api.files.write).mock.lastCall).toEqual(['workspace', { path: sourceRegion.path, content: raw, expectedRevision: 'source-revision' }])
   expect(useAppStore.getState().dirtyDocuments[sourceKey]).toBe(false)
 }, 45_000)
+
+it('opens the original Source at the invalid block anchor and retains the current draft', async () => {
+  await mount()
+  const draft = serializeNoteDocument(source) + '\n^stray\n'
+  await act(async () => useAppStore.setState(state => ({
+    documents: { ...state.documents, [sourceKey]: { ...state.documents[sourceKey]!, content: draft } },
+    dirtyDocuments: { ...state.dirtyDocuments, [sourceKey]: true },
+  })))
+  const line = draft.slice(0, draft.indexOf('^stray')).split('\n').length
+  expect(dom.container.textContent).toContain('already has anchor')
+  await click('Edit Source at line ' + line)
+  await vi.waitFor(() => expect(dom.container.querySelector('textarea')?.value).toBe(draft))
+  expect(useAppStore.getState().documentRevealTargets[sourceKey]).toEqual({ line, column: 1, regionId: sourceRegion.regionId })
+  expect(useAppStore.getState().dirtyDocuments[sourceKey]).toBe(true)
+  expect(api.files.write).not.toHaveBeenCalled()
+}, 45_000)
 it('uses the original conflict actions and preserves the rich draft rather than saving on a conflicting shortcut', async () => {
   await mount(); await act(async () => editor().commands.insertContentAt(1, 'Unsaved '))
   const raw = useAppStore.getState().documents[sourceKey]!.content
