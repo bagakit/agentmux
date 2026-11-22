@@ -79,7 +79,7 @@ it('an occupied unconfirmed-Main draft keeps its own text and exposes exact task
   await act(async () => { details.open = true; details.dispatchEvent(new Event('toggle')) })
   expect(details.textContent).toContain('Original consultation')
   expect(details.querySelector('[data-focus-task-read-commands]')!.textContent).toContain('original-context')
-  expect(details.querySelector('[data-focus-task-read-commands]')!.textContent).toContain('focus read --input -')
+  expect(details.querySelector('[data-focus-task-read-commands]')!.textContent).toContain('focus read --ref -')
   expect(useAppStore.getState().agentSteerQueues['main-ui']).toBeUndefined()
 })
 

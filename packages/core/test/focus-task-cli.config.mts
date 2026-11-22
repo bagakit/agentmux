@@ -7,6 +7,8 @@ import { resolve, relative } from 'node:path'
 const root = resolve(import.meta.dirname, '../../..')
 const variants = {
   'drop-wire-reference': ['packages/core/src/agent-outbound-message.ts', 'if (focus) segments.push(focus.reference)', 'if (focus) segments.push(amuxEnvelope(focus.reference))'],
+  'skip-ref-pages': ['packages/core/src/focus-reference-cli.ts', 'cursor = page.nextCursor', 'cursor = null'],
+  'claim-ref-complete': ['packages/core/src/focus-reference-cli.ts', "complete: complete && status === 'observed' && !interruption", "complete: true"],
   'truncate-cohort': ['packages/core/src/focus-task-guidance.ts', 'offset < task.selection.references.length', 'offset < Math.min(task.selection.references.length, FOCUS_READ_MAX_REFERENCES)'],
   'broaden-empty': ['packages/core/src/focus-task-guidance.ts', "return [parseFocusParams('focus.read', task)]", "return [parseFocusParams('focus.read', { ...task, selection: { kind: 'all' } })]"],
   'unsafe-shell': ['packages/core/src/focus-task-guidance.ts', 'shellQuote(JSON.stringify(parsed))', 'JSON.stringify(parsed)'],
@@ -14,7 +16,7 @@ const variants = {
 } as const
 const selected = process.env.AGENTMUX_FOCUS_TASK_MUTANT as keyof typeof variants | undefined
 if (selected && !variants[selected]) throw Error('Unknown Focus task source inverse')
-const owners = new Set(['packages/core/src/focus-task-guidance.ts', 'packages/core/src/focus-control.ts', 'packages/core/src/agentmux-cli-commands.ts',
+const owners = new Set(['packages/core/src/focus-reference-cli.ts', 'packages/core/src/focus-task-guidance.ts', 'packages/core/src/focus-control.ts', 'packages/core/src/agentmux-cli-commands.ts',
   'packages/core/src/agentmux-cli-help.ts', 'packages/core/src/agentmux-cli-module-skills.ts', 'packages/core/src/generated/agentmux-guides.ts', 'packages/core/src/generated/agentmux-guides-index.ts'])
 const sha = (value: string) => createHash('sha256').update(value).digest('hex')
 const applied = new Set<string>()

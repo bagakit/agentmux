@@ -4,11 +4,11 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { afterAll, beforeAll, expect, it } from 'vitest'
 import { parseFocusTaskReference, parseFocusParams, type AgentMuxFocusTaskReference } from '../src/focus-control.js'
-import { focusTaskReadInputs, focusReadCommand, focusTaskHandoffNote } from '../src/focus-task-guidance.js'
+import { focusTaskReadInputs, focusReadCommand, focusTaskHandoffNote, parseFocusHandoffNote, focusReferenceReadCommand } from '../src/focus-task-guidance.js'
 import { agentMuxModuleSkill, agentMuxCliModuleCatalog } from '../src/agentmux-cli-module-skills.js'
 import { composeAgentLaunchPrompt, composeAgentPrompt } from '../src/agent-outbound-message.js'
 import { parseAgentMuxMessagePrefix } from '../src/agent-message-render.js'
-import { ObjectCliProbe } from './helpers/object-cli-rpc.js'
+import { ObjectCliProbe, type CliProbeRequest } from './helpers/object-cli-rpc.js'
 
 const scope = { kind: 'project' as const, hostId: 'original-host', projectSpaceId: 'original-project' }
 const member = (contextId: string) => ({ hostId: scope.hostId, contextId })
@@ -16,7 +16,9 @@ const task: AgentMuxFocusTaskReference = { scope, selection: { kind: 'members', 
 const page = { schemaVersion: 1, source: { clientId: 'original-client', rendererId: 'original-renderer', documentGeneration: 1 },
   readAt: 1, status: 'observed', items: [], nextCursor: null,
   coverage: { complete: true, total: 0, selected: 0, returned: 0, sourceStatuses: [] }, issues: [] }
+let reply: ((request: CliProbeRequest) => unknown) | undefined
 const probe = new ObjectCliProbe(request => {
+  if (reply) return reply(request)
   if (request.method === 'focus.ls') return { ...page, items: [{ scope, name: 'Original project', identityStatus: 'confirmed', memberCount: 1 }],
     coverage: { ...page.coverage, total: 1, selected: 1, returned: 1 } }
   if (request.method === 'focus.read') return { ...page, scope: request.params.scope, selection: request.params.selection, status: 'unconfirmed',
@@ -73,7 +75,7 @@ it('delivers the complete selection once alongside the untouched task in both Co
   const input = { scope, selection: { kind: 'members' as const, references: Array.from({ length: 257 }, (_, i) => member('reference-' + i)) } }
   const note = focusTaskHandoffNote(input)
   const body = '整理这组工作。\n  <amux>例子</amux>'
-  const focusPrefix = '<amux:ref kind="focus-selection" read-via="focus read --help">'
+  const focusPrefix = '<amux:ref kind="focus-selection" read-via="focus read --ref -">'
   expect(note.startsWith(focusPrefix)).toBe(true)
   expect(note).toContain(scope.projectSpaceId)
   expect(note).toContain('original-host/reference-0、original-host/reference-1')
@@ -98,7 +100,7 @@ it('discovers the registered Focus module through actual CLI directory, local sk
   const directory = await run(['--skill']), skill = await run(['focus', '--skill']), help = await run(['focus', 'read', '--help'])
   for (const output of [directory, skill, help]) expect(output.code, output.stderr).toBe(0)
   expect(directory.stdout).toContain('amux focus --skill'); expect(skill.stdout.trim()).toBe(agentMuxModuleSkill('focus')!.trim())
-  expect(skill.stdout).toContain('256 exact references'); expect(skill.stdout).toContain('amux focus read --input FILE|-')
+  expect(skill.stdout).toContain('amux focus read --ref -'); expect(skill.stdout).toContain('amux agent context --host HOST --session SID')
   expect(help.stdout).toContain('scope'); expect(help.stdout).toContain('members'); expect(help.stdout).toContain('Module guide (local, read-only): amux focus --skill')
   expect(agentMuxCliModuleCatalog().find(entry => entry.root === 'focus')?.summary).toBe('Read current Focus groups and exact selected members')
   expect(probe.requests).toHaveLength(before)
@@ -133,4 +135,96 @@ it('returns original unconfirmed read coverage and issues without inventing a he
   expect(result.code, result.stderr).toBe(0)
   expect(JSON.parse(result.stdout).result).toMatchObject({ status: 'unconfirmed', ...task, items: [],
     coverage: { complete: true, returned: 0 }, issues: [{ code: 'MEMBER_UNCONFIRMED' }] })
+})
+
+it('reads precisely one reference, including frozen declarations and literal category or separator IDs', async () => {
+  const category = { kind: 'collection' as const, hostId: 'remote：（x）', categorySpaceIds: ['未确认'] }
+  const selected = { kind: 'members' as const, references: [member("same/%、\n'&lt;"), { hostId: 'other', contextId: 'same' }] }
+  for (const group of [scope, category, { ...category, categorySpaceIds: [] }]) {
+    for (const selection of [selected, { kind: 'all' as const }, { kind: 'members' as const, references: [] }]) {
+      const input = { scope: group, selection }
+      expect(parseFocusHandoffNote(focusTaskHandoffNote(input))).toEqual(parseFocusTaskReference(input))
+    }
+  }
+  const original = focusTaskHandoffNote({ scope, selection: selected })
+  const legacy = original.replace('read --ref -', 'read --help')
+  const path = join(root, 'frozen reference.txt')
+  await writeFile(path, legacy.replaceAll('\n', '\r\n') + '\r\n')
+  const before = probe.requests.length
+  for (const result of [await run(['focus', 'read', '--ref', path]), await run([focusReferenceReadCommand({ scope, selection: selected })], '', true)]) {
+    expect(result.code, result.stderr).toBe(0)
+    expect(JSON.parse(result.stdout).result.selection).toEqual(parseFocusTaskReference({ scope, selection: selected }).selection)
+  }
+  const after = probe.requests.length
+  expect(after - before).toBe(2)
+  const ambiguous = focusTaskHandoffNote({ scope: { ...category, categorySpaceIds: [] }, selection: selected }).replace('read --ref -', 'read --help')
+  for (const invalid of [ambiguous, original.replace('focus-selection', 'agent-context'), original + '\n\nsecond task', original.replace('%2F', '%xx')]) {
+    const result = await run(['focus', 'read', '--ref', '-'], invalid)
+    expect(result.code).toBe(1)
+  }
+  expect((await run(['focus', 'read', '--input', '-', '--ref', '-'], original)).code).toBe(1)
+  expect(probe.requests).toHaveLength(after)
+})
+
+function observedPage(request: CliProbeRequest) {
+  const input = parseFocusParams('focus.read', request.params)
+  const references = input.selection.kind === 'members' ? input.selection.references : [member('all-1'), member('all-2')]
+  const offset = Number(input.cursor ?? 0)
+  const slice = references.slice(offset, offset + input.limit!)
+  const next = offset + slice.length
+  const nextCursor = next < references.length ? String(next) : null
+  return { ...page, scope: input.scope, selection: input.selection, nextCursor,
+    coverage: { ...page.coverage, total: 260, selected: references.length, returned: slice.length, complete: nextCursor === null },
+    items: slice.map(reference => ({ reference, availability: 'observed', name: reference.contextId, kind: 'agent', state: null,
+      agent: { hostId: reference.hostId, agentSessionId: 'session-' + reference.contextId, run: { runId: 'original-run' } },
+      locations: { status: 'unconfirmed', occurrences: [] }, excerpt: null })) }
+}
+
+it('follows each batch cursor and returns the entire selected cohort with canonical Agent identities', async () => {
+  reply = observedPage
+  try {
+    for (const selection of [{ kind: 'members' as const, references: Array.from({ length: 260 }, (_, i) => member(String(i))) },
+      { kind: 'members' as const, references: [] }, { kind: 'all' as const }]) {
+      const before = probe.requests.length
+      const result = await run(['focus', 'read', '--ref', '-'], focusTaskHandoffNote({ scope, selection }))
+      expect(result.code, result.stderr).toBe(0)
+      const observation = JSON.parse(result.stdout).result
+      const size = selection.kind === 'all' ? 2 : selection.references.length
+      expect(observation.coverage).toMatchObject({ complete: true, selected: size, returned: size, pages: size === 260 ? 4 : 1 })
+      expect(observation.items).toHaveLength(size)
+      if (size) expect(observation.items[0].agent.agentSessionId).toBe('session-' + observation.items[0].reference.contextId)
+      const reads = probe.requests.slice(before).map(r => parseFocusParams('focus.read', r.params))
+      if (size === 260) expect(reads.map(r => r.cursor)).toEqual([undefined, '100', '200', undefined])
+      expect(reads[0]!.selection.kind).toBe(selection.kind)
+    }
+    const group = await run(['focus', 'read', '--group', '-'], JSON.stringify(scope))
+    expect(group.code, group.stderr).toBe(0)
+    expect(JSON.parse(group.stdout).result).toMatchObject({ scope, selection: { kind: 'all' }, coverage: { complete: true, returned: 2 } })
+  } finally { reply = undefined }
+})
+
+it('retains earlier evidence and reports incomplete coverage on missing sources, changed membership, source rollover or interrupted reads', async () => {
+  const input = focusTaskHandoffNote({ scope, selection: { kind: 'members', references: Array.from({ length: 101 }, (_, i) => member(String(i))) } })
+  for (const failure of ['unconfirmed', 'changed', 'source', 'transport', 'duplicate']) {
+    reply = request => {
+      const value = observedPage(request)
+      if (!request.params.cursor && failure === 'unconfirmed') return { ...value, status: 'unconfirmed',
+        coverage: { ...value.coverage, sourceStatuses: [{ source: 'mounted', status: 'unavailable' }] } }
+      if (!request.params.cursor || failure === 'unconfirmed') return value
+      if (failure === 'changed') return { ...value, status: 'changed', items: [], coverage: { ...value.coverage, returned: 0, complete: false },
+        issues: [{ code: 'FOCUS_CONTINUATION_CHANGED', message: 'Membership changed.' }] }
+      if (failure === 'source') return { ...value, source: { ...value.source, documentGeneration: 2 } }
+      if (failure === 'duplicate') return observedPage({ ...request, params: { ...request.params, cursor: '0' } })
+      throw Object.assign(Error('Read interrupted'), { code: 'CONTROL_TIMEOUT' })
+    }
+    try {
+      const result = await run(['focus', 'read', '--ref', '-'], input)
+      expect(result.code).toBe(['unconfirmed', 'changed'].includes(failure) ? 0 : 1)
+      const observation = JSON.parse(result.stdout).result
+      expect(observation.coverage.complete).toBe(false)
+      expect(observation.items.length).toBe(failure === 'unconfirmed' ? 101 : 100)
+      if (failure === 'unconfirmed') expect(observation.coverage.sourceStatuses).toContainEqual({ source: 'mounted', status: 'unavailable' })
+      else expect(observation.issues.length).toBeGreaterThan(0)
+    } finally { reply = undefined }
+  }
 })

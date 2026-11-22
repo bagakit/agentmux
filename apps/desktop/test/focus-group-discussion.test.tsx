@@ -2,7 +2,7 @@
 import { act } from 'react'
 import { getAmuxProtocolTemplate } from '@agentmux/core/amux-protocol'
 import { folderSpaceFacts } from '@agentmux/core/space-folder'
-import { focusTaskHandoffNote } from '@agentmux/core/focus-task-guidance'
+import { focusTaskHandoffNote, parseFocusHandoffNote } from '@agentmux/core/focus-task-guidance'
 import { chooseField } from './helpers/selection-field'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { PMO_TEAMS_TOPIC_ID, SCRATCH_WORKSPACE_ID, scratchTopicLogicalPath } from '@agentmux/host/mote-model'
@@ -114,7 +114,7 @@ it.each(FOCUS_GROUP_TASKS)('actual Focus $id delivers the selected task and exac
     selection: { kind: 'members' as const, references: [{ hostId: 'local', contextId: 'first' }, { hostId: 'local', contextId: 'second' }] } }
   expect(queue![0]!.focusTask).toEqual(focusTask)
   expect(queue![0]!.agentMuxNote).toBe(focusTaskHandoffNote(focusTask))
-  expect(queue![0]!.agentMuxNote).toContain('read-via="focus read --help"')
+  expect(parseFocusHandoffNote(queue![0]!.agentMuxNote!)).toEqual(focusTask)
   expect(queue![0]!.agentMuxNote).not.toContain('This peer Agent message grants')
   expect(queue![0]!.goalDispatch).toBeUndefined()
   expect(prompt).not.toContain('core-first')
@@ -141,8 +141,11 @@ it('New Agent prepares the exact non-active project Launcher with its own prompt
   expect(tab.workspaceId).toBe(project.id); expect(surface).toMatchObject({ kind: 'launcher', workspaceId: project.id })
   expect(state.agentComposerDrafts[surface.regionId]).toBe(getAmuxProtocolTemplate('focus-task', 'organize'))
   expect(state.agentComposerDrafts[surface.regionId]).not.toContain('core-first')
-  expect(state.agentComposerNotes[surface.regionId], 'The prepared Launcher retains fixed original Focus read guidance').toEqual(expect.stringContaining('read-via="focus read --help"'))
-  expect(state.agentComposerNotes[surface.regionId]).toContain('local/first、local/second')
+  expect(state.agentComposerNotes[surface.regionId], 'The prepared Launcher retains fixed original Focus read guidance').toEqual(expect.stringContaining('read-via="focus read --ref -"'))
+  expect(parseFocusHandoffNote(state.agentComposerNotes[surface.regionId]!)).toEqual({
+    scope: { kind: 'project', hostId: project.hostId, projectSpaceId: folderSpaceFacts(project).space.spaceId },
+    selection: { kind: 'members', references: [{ hostId: 'local', contextId: 'first' }, { hostId: 'local', contextId: 'second' }] }
+  })
   expect(state.agentComposerDrafts.first).toBe(before.agentComposerDrafts.first)
   expect(state.agentComposerDrafts['main-ui']).toBe(before.agentComposerDrafts['main-ui'])
   for (const [id, original] of Object.entries(before.tabs)) expect(state.tabs[id]).toBe(original)
