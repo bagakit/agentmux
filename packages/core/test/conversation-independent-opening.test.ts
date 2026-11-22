@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { expect, it, vi } from 'vitest'
 import type { AgentProvider } from '../src/agent-provider.js'
 import { readCapturedHistoryOpening } from '../src/captured-history.js'
-import { consumeConversationWindowPage, type AgentConversationReadPage, type ConversationWindowSnapshot, type ConversationWindowAssembly } from '../src/conversation-changes.js'
+import { consumeConversationWindowPage, requestRelativeConversationView, type AgentConversationReadPage, type ConversationWindowSnapshot, type ConversationWindowAssembly } from '../src/conversation-changes.js'
 import { connectAgentMuxRpc } from '../src/public-rpc-client.js'
 import { AgentMuxControlServer } from '../src/public-rpc-server.js'
 import { fixtureEpoch } from '../../../test/fixture-values.mjs'
@@ -174,4 +174,58 @@ it('admits both original pages in one frame when both are already available', as
     expect(page.window.checkpoint.frontier.cuts.map(cut => cut.kind).sort()).toEqual(['captured', 'native'])
     expect(page.coverage.flatMap(source => source.gaps).some(gap => gap.code === 'AGENT_CONVERSATION_SOURCE_OPENING')).toBe(false)
   } finally { state.dispose(); await f.close() }
+})
+
+it('reuses the accepted native body when an independently opened captured stream confirms its first epoch', async () => {
+  const nativeText = 'Original native evidence 中🙂. '.repeat(1_600)
+  const f = await nativeHistoryFixture('claude', jsonl([{ type: 'user', uuid: 'native-original', sessionId: 'native-main',
+    message: { role: 'user', content: nativeText } }]))
+  const ref = { hostId: 'local', agentSessionId: f.session.agentSessionId }
+  const server = new AgentMuxControlServer({ socketPath: join(f.root, 'control.sock'), coreClients: () => [{ hostId: 'local', client: f.client }] })
+  const resume = holdSourceOpening()
+  const original = f.store[readCapturedHistoryOpening].bind(f.store)
+  vi.spyOn(f.store, readCapturedHistoryOpening).mockImplementationOnce(async (...args) => {
+    await resume.promise
+    return await original(...args)
+  })
+  try {
+    await server.start()
+    const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: server.path } })
+    try {
+      const first = await rpc.call('agent.conversation.inspect', { ...ref, maxBytes: 1024 * 1024 })
+      const opened = consumeConversationWindowPage(first)
+      if (opened.kind !== 'complete') throw Error('Expected the original readable window.')
+      const base = opened.snapshot
+      expect(bodies(base)).toEqual([nativeText])
+      expect(base.scope.sources).toContainEqual({ kind: 'captured' })
+      expect(base.window.checkpoint.frontier.cuts.map(cut => cut.kind)).toEqual(['native'])
+      const events = vi.fn()
+      const watch = await rpc.subscribe('agent.conversation.watch', { ...ref, view: base.window.view! }, {
+        onInitial() {}, onEvent: events
+      })
+      try {
+        resume.resolve()
+        await vi.waitFor(() => expect(events).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({
+          kind: 'invalidated', source: expect.objectContaining({ kind: 'captured' }) }) })))
+        const receipt = await rpc.call('agent.conversation.changes', { ...ref, maxBytes: 16 * 1024,
+          view: requestRelativeConversationView(base.window.view!), checkpoint: base.window.checkpoint })
+        expect(receipt.items).toEqual([{ kind: 'base', from: 0, count: 1 }])
+        expect(receipt.window.id).toBe(base.window.id)
+        expect(() => consumeConversationWindowPage(receipt, undefined, structuredClone(base))).toThrow()
+        const foreignCut = structuredClone(receipt)
+        foreignCut.window.checkpoint.frontier.cuts.find(cut => cut.kind === 'native')!.checkpoint.cursor = 'another-original-cut'
+        expect(() => consumeConversationWindowPage(foreignCut, undefined, base)).toThrow()
+        const merged = consumeConversationWindowPage(receipt, undefined, base)
+        if (merged.kind !== 'complete') throw Error('The retained body must take one small receipt.')
+        expect(merged.snapshot.units[0]).toBe(base.units[0])
+        expect(merged.snapshot.window.checkpoint.frontier.cuts).toEqual(expect.arrayContaining(base.window.checkpoint.frontier.cuts))
+        const captured = merged.snapshot.window.checkpoint.frontier.cuts.find(cut => cut.kind === 'captured')!
+        expect(captured.epoch).toEqual(expect.any(String))
+        expect(merged.snapshot.scope.sources).toContainEqual({ kind: 'captured', epoch: captured.epoch })
+        const complete = await rpc.call('agent.conversation.inspect', { ...ref, view: merged.snapshot.window.view!, maxBytes: 1024 * 1024 })
+        expect(bodies(complete)).toEqual([nativeText])
+        await rpc.call('agent.conversation.release', { ...ref, view: merged.snapshot.window.view! })
+      } finally { await watch.dispose() }
+    } finally { await rpc.dispose() }
+  } finally { resume.resolve(); await server.stop(); await f.close() }
 })

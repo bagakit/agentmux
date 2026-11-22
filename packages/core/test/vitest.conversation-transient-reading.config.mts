@@ -11,6 +11,8 @@ const mutations: Record<string, { owner: string; from: string; to: string }> = {
     from: 'const first = await Promise.race(watched)', to: 'const first = (await Promise.all(watched))[0]!' },
   'omit-late-opening-wakeup': { owner: 'packages/core/src/conversation-reader.ts',
     from: 'for (const notify of pending.listeners) notify()', to: 'pending.listeners.clear()' },
+  'repeat-accepted-opening-bodies': { owner: 'packages/core/src/conversation-reader.ts',
+    from: "(same(frontier.scope, state.scope) || mode === 'changes' && late)", to: 'same(frontier.scope, state.scope)' },
   'retain-prior-intent-on-earlier-adoption': { owner: 'packages/client-ui/src/lib/use-conversation-view.ts',
     from: 'current.attempt.background = false\n      current.intent++', to: 'current.attempt.background = false' },
   'omit-active-transient-binding': { owner: 'packages/core/src/client.ts',

@@ -8,9 +8,10 @@ import { connectAgentMuxRpc } from '../src/public-rpc-client.js'
 import { AgentMuxHostedRuntimeService } from '../src/hosted-runtime-service.js'
 import { connectHostedAgentMux } from '../src/hosted-client.js'
 import { CONVERSATION_MAX_WINDOW_RECORDS, consumeConversationWindowPage, requestRelativeConversationView,
-  type ConversationWindowAssembly, type ConversationWindowSnapshot } from '../src/conversation.js'
+  type ConversationTimelineReadInput, type ConversationWindowAssembly, type ConversationWindowSnapshot } from '../src/conversation.js'
 import type { AgentTimelineItem } from '../src/types.js'
 import { conversationReaderCli } from './helpers/conversation-reader-cli.js'
+import { settledConversationOpening } from './helpers/settled-conversation-opening.js'
 const closes: Array<() => unknown | Promise<unknown>> = []
 const samples: unknown[] = []
 type Probe = { nativeBytes: number; navigationCalls: number; locatorRecords: number; revisionCalls: number; wireMeasurements: number; bodyMeasurements: number; assemblyMeasurements: number }
@@ -35,11 +36,13 @@ async function fixture(total: number, unrelated: number, sourcePages = 8) {
   for (let index = 0; index < unrelated; index++) await f.store.compareAndSwap(null, { ...f.session, agentSessionId: 'unrelated-session-' + index,
     run: { runId: 'unrelated-run-' + index }, nativeHandle: { ...f.session.nativeHandle!, sessionId: 'unrelated-native-' + index } as typeof f.session.nativeHandle })
   const { rpc, ref } = await localReader(f)
+  const read = (input: ConversationTimelineReadInput) => rpc.call('agent.conversation.inspect', input)
+  const options = { ...ref, limit: 100, maxBytes: 4 * 1024 * 1024 }
   let snapshot: ConversationWindowSnapshot | undefined, cursor: string | undefined
   for (let sourcePage = 0; sourcePage < sourcePages; sourcePage++) {
     let assembly: ConversationWindowAssembly | undefined
     for (let fragment = 0; fragment < 200; fragment++) {
-      const page = await rpc.call('agent.conversation.inspect', { ...ref, limit: 100, maxBytes: 4 * 1024 * 1024, ...(cursor ? { cursor } : {}) })
+      const page = cursor ? await read({ ...options, cursor }) : await settledConversationOpening(read, options)
       const result = consumeConversationWindowPage(page, assembly)
       if (result.kind === 'complete') { snapshot = result.snapshot; break }
       assembly = result.pending; expect(page.nextCursor).toBeTruthy(); cursor = page.nextCursor!
@@ -61,7 +64,9 @@ it('opens the same latest page in bounded work and replays it without rereading 
     const { rpc, ref } = await localReader(f), input = { ...ref, limit: pageSize, maxBytes: 256 * 1024 }
     const cold = probe(); Reflect.set(globalThis, '__amuxConversationCost', cold)
     const coldStart = performance.now()
-    const page = await rpc.call('agent.conversation.inspect', input)
+    const first = await rpc.call('agent.conversation.inspect', input)
+    const page = first.window.itemCount ? first : await settledConversationOpening(request => request.cursor
+      ? rpc.call('agent.conversation.inspect', request) : Promise.resolve(first), input)
     const coldMs = performance.now() - coldStart
     expect(page.window.complete).toBe(true)
     expect(page.items.map(entry => entry.kind === 'item' && entry.item.records[0]?.original.item.id)).toEqual(latest.map(item => item.uuid).reverse())
