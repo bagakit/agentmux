@@ -473,6 +473,31 @@ describe('mounted mobile consumer of the original hosted Session and shared UI',
     expect(view.element.textContent).toContain('已存的记录尚未覆盖')
   })
 
+  it.each(['success', 'failure'] as const)('keeps a delayed conversation clipboard %s with the copied draft', async result => {
+    const unreadable = '{unreadable-original-drafts'
+    localStorage.setItem(STORAGE, unreadable)
+    const f = fixture(), first = deferred<void>()
+    const writeText = vi.fn(async (_text: string) => {}).mockImplementationOnce(() => first.promise)
+    const view = await mount(<MobileConversationSurface {...props(f)} platform={createBrowserPlatform({ clipboard: { writeText } })} />)
+    const originalEditor = editor(view.element)
+    await paste(view.element, '原草稿 A')
+    await click(button(view.element, '复制当前草稿'))
+    expect(writeText).toHaveBeenNthCalledWith(1, '原草稿 A')
+    await paste(view.element, '现在编辑 B')
+    const currentDraft = originalEditor.textContent
+    expect(currentDraft).toContain('现在编辑 B')
+    await act(async () => { if (result === 'success') first.resolve(); else first.reject(new Error('原剪贴板写入失败')) })
+    expect(view.element.textContent).not.toContain('已复制当前草稿。')
+    expect(view.element.textContent).not.toContain('草稿未复制')
+    await click(button(view.element, '复制当前草稿'))
+    expect(writeText).toHaveBeenNthCalledWith(2, currentDraft)
+    expect(view.element.textContent).toContain('已复制当前草稿。')
+    expect(view.element.textContent).toContain('已存的记录尚未覆盖')
+    expect(editor(view.element)).toBe(originalEditor)
+    expect(localStorage.getItem(STORAGE)).toBe(unreadable)
+    expect(f.submit).not.toHaveBeenCalled()
+  })
+
   it('preserves previously durable bytes on a failed write, reports the gap, and retries only saving', async () => {
     const f = fixture(), view = await mount(<MobileConversationSurface {...props(f)} />)
     await paste(view.element, '先前保存的草稿')

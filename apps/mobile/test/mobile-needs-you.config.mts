@@ -18,6 +18,8 @@ const variants: Record<string, { file: string; before: string; after: string }> 
   'stale-record-owner': { file: 'apps/mobile/src/conversation/local-drafts-owner.tsx', before: 'const local = useMemo(createLocalDrafts, [replacementRevision])', after: 'const local = useMemo(createLocalDrafts, [])' },
   'adopt-external-record': { file: 'apps/mobile/src/conversation/local-drafts-owner.tsx', before: 'useSyncExternalStore(subscribe, device.recordReplacementRevision)', after: 'useSyncExternalStore(subscribe, () => device.recordIdentity())' },
   'forget-unstored-drafts': { file: 'apps/mobile/src/recovery/device-workface.ts', before: 'const drafts = [...this.recordReplacementListeners.values()].flatMap(read => read?.() ?? [])', after: 'const drafts: UnstoredConversationDraft[] = []' },
+  'unscoped-conversation-draft-copy': { file: 'apps/mobile/src/conversation/MobileConversationSurface.tsx', before: 'void draftCopy.copy(draft)',
+    after: "void platform.copyText(draft, error => setCopyNotice(`草稿未复制：${errorMessage(error)}`)).then(copied => { if (copied) setCopyNotice('已复制当前草稿。') })" },
   'omit-mote-source': { file: 'apps/mobile/src/navigation/MobileNeedsYouAnswer.tsx', before: '...(moteSource ? { moteSource } : {})', after: '...{}' },
   'duplicate-directory-reader': { file: 'apps/mobile/src/MobileApp.tsx', before: 'connected && workspaceVisible, directoryVisible)', after: "connected && workspaceVisible, directoryVisible && home === 'focus')" },
   'silent-attention-failure': { file: 'apps/mobile/src/navigation/use-mobile-attention-catalog.ts', before: 'if (!disposed) publish(client, undefined, error instanceof Error ? error.message : String(error))', after: 'void error' },
