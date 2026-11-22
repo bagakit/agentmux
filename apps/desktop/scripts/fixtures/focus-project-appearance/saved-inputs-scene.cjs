@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict')
 
-module.exports = async function captureInputHistory({ win, read, click, frame, until, settle, result }) {
+module.exports = async function captureInputHistory({ win, read, click, key, frame, until, settle, result }) {
   const root = '.focus-input-history'
   const card = root + ' .focus-input-history__card'
   const searchInput = root + ' [aria-label="Search input history"]'
@@ -173,15 +173,23 @@ module.exports = async function captureInputHistory({ win, read, click, frame, u
   await read('window.appearanceProof.isolateSingleRecord()')
   await openHistory()
   await until('complete fixture with one submitted message', async () => (await matchingPhrase()).join() === 'confirmed')
-  await button('Block matching messages')
+  const focusedBlock = () => read(`document.activeElement?.getAttribute('aria-label') === 'Block matching messages'`)
+  for (let step = 0; step < 30 && !await focusedBlock(); step++) await key('Tab')
+  assert.equal(await focusedBlock(), true, 'A keyboard reader can reach the original phrase')
+  await key('Enter')
   await until('complete history with all records hidden', () => read(`!document.querySelector('${card}') &&
     document.querySelector('${root} .focus-input-history__empty')?.textContent.includes('All loaded messages are hidden.')`))
-  assert.equal(await hidden(1), true)
-  await button('Blocked phrases')
+  assert.equal(await read(`document.querySelector('${root} .focus-input-history__scope [role="status"]').textContent`), '0 shown · 1 loaded · 1 hidden')
+  assert.equal(await read(`document.activeElement === document.querySelector('${root} .focus-input-history__manage')`), true)
+  await key('Enter')
+  await key('Tab')
+  assert.equal(await read(`document.activeElement === document.querySelector('${unblock}')`), true)
   await reachable(unblock)
-  await frame('light-all-hidden-narrow.png', 'All matching records hidden while the exact rule and restore action remain available', 'local')
-  await click(unblock)
+  await frame('light-all-hidden-narrow.png', 'All matching records hidden with keyboard focus on the exact restore action', 'local')
+  await key('Enter')
   await until('only original message restored from the empty state', async () => (await matchingPhrase()).join() === 'confirmed')
   result.allHiddenRestored = true
-  await button('Close input history')
+  result.keyboardPhraseRestore = true
+  await key('Escape')
+  await until('keyboard returns from restored history', () => read(`!document.querySelector('${root}')`))
 }
