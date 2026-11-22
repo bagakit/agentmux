@@ -113,18 +113,29 @@ async function click(selector: string) {
   for (const type of ['mousePressed', 'mouseReleased']) await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent',
     { type, ...point, button: 'left', buttons: type === 'mousePressed' ? 1 : 0, clickCount: 1 })
 }
-const choices = panel + ' [aria-label="Choose a project location"]'
+const locationField = panel + ' button[aria-label="New tab location"]'
+const options = '[role="listbox"][aria-label="New tab location"] [role="option"]'
 async function chooseGroup(name: string, saveChooser = false, group = 2) {
   await click(heading(name))
   if (name !== 'Beta') return
-  await until('!!' + query(choices + ' button:nth-of-type(2)'))
-  const buttons = await evalJs('[...document.querySelectorAll(' + JSON.stringify(choices + ' button') + ')].map(item => item.textContent)')
-  assert.equal(buttons.length, 2)
-  assert.match(buttons[0], /Group 1/)
-  assert.match(buttons[1], /Group 2/)
-  assert.equal(await evalJs('!!' + query(editor)), false)
-  if (saveChooser) await capture('focus-project-launcher-multiple-targets.png', 980, 'light')
-  await click(choices + ' button:nth-of-type(' + group + ')')
+  await until('!!' + query(locationField))
+  if (saveChooser) {
+    assert.match(await evalJs(query(locationField) + '.textContent'), /Launcher Beta · Top/)
+    await until('!!' + query(editor))
+  }
+  await click(locationField)
+  await until('!!' + query(options))
+  const targetLabels = await evalJs('[...document.querySelectorAll(' + JSON.stringify(options) + ')].map(item => item.textContent)')
+  assert.equal(targetLabels.length, 2, 'Same-directory Zones must not repeat the project’s display groups')
+  assert.match(targetLabels[0], /Launcher Beta · Top/)
+  assert.match(targetLabels[1], /Launcher Beta · Bottom/)
+  if (saveChooser) {
+    assert.equal(await evalJs('!!' + query(editor)), true, 'The single select shares the Launcher with its prompt')
+    await capture('focus-project-launcher-locations-wide-dark.png', 1440, 'dark')
+    await capture('focus-project-launcher-locations-narrow-light.png', 980, 'light')
+  }
+  await click(options + ':nth-of-type(' + group + ')')
+  await until(query(locationField) + '.textContent.includes(' + JSON.stringify(group === 1 ? 'Top' : 'Bottom') + ')')
 }
 async function open(name: string, saveChooser = false, group = 2) {
   await chooseGroup(name, saveChooser, group)
@@ -169,7 +180,7 @@ async function interruptLaunch(selector: string, expectedCount: number) {
 app.whenReady().then(async () => {
   try {
     runtime.commit(await runtime.prepare(config))
-    if (phase === 'seed' || phase === 'mutation') {
+    if (phase === 'seed' || phase === 'mutation' || phase === 'duplicate-location') {
       for (const workspace of config.workspaces) originals.push(await runtime.launchAgent({
         executorId: 'codex', hostId: workspace.hostId, workspacePath: workspace.path
       }, config))
@@ -188,7 +199,11 @@ app.whenReady().then(async () => {
     const before = await facts()
     assert.equal(before.mainSurface, 'agents')
     assert.ok(before.tabs['alpha-tab'] && before.tabs['beta-tab'])
-    if (phase === 'seed' || phase === 'mutation') {
+    assert.ok(((await spatial.read())?.graph.zones.filter(zone => zone.workspaceId === 'beta').length ?? 0) >= 3,
+      'The private Core retains the registered project Zone and its two same-directory contexts')
+    if (phase === 'duplicate-location') {
+      await open('Beta')
+    } else if (phase === 'seed' || phase === 'mutation') {
       await open('Alpha')
       const opened = await facts()
       assert.equal(Object.keys(opened.tabs).length, Object.keys(before.tabs).length, 'Opening the virtual Launcher must add zero Tabs')
@@ -297,6 +312,7 @@ app.whenReady().then(async () => {
         assert.equal(restored.drafts[pending.launcher.regionId], pending.prompt)
         assert.equal(restored.tabs[pending.launcher.tabId].regions[pending.launcher.regionId].sessionId, pending.agentSessionId)
         await chooseGroup('Beta', false, group)
+        await click(panel + ' button[aria-label="Open saved launch"]')
         await wait(async () => (await facts()).selected?.tabId === pending.launcher.tabId, 'original pending workface is reopened')
         assert.equal((await facts()).selected.groupId, groupId)
       }

@@ -45,7 +45,7 @@ api.ui.writeWorkbenchState = async value => {
 api.ui.importWorkbenchState = value => request('user-import', value)
 api.ui.requestStorageFlush = () => request('flush')
 
-if (setup.phase === 'seed' || setup.phase === 'mutation') {
+if (setup.phase === 'seed' || setup.phase === 'mutation' || setup.phase === 'duplicate-location') {
   const makeTab = (workspace, session) => createWorkbenchTab(workspace.id + '-tab', {
     regionId: workspace.id + '-region', kind: 'agent', phase: 'attached', workspaceId: workspace.id, sessionId: session.id
   })
@@ -62,9 +62,17 @@ if (setup.phase === 'seed' || setup.phase === 'mutation') {
   const layouts = { alpha: createWorkspaceLayout('alpha-group', [left.id]), beta: betaLayout }
   const snapshot = await api.sessions.snapshot()
   const originalSpatial = await api.spatial.read()
+  const graph = desktopSpatialGraph({ ...useAppStore.getState(), config: setup.config, sessions: snapshot.sessions, tabs, layouts }, [])
+  const betaZone = graph.zones.find(zone => zone.workspaceId === beta.id)
+  if (!betaZone) throw new Error('The registered Beta Zone is required for the location regression')
+  const betaBindings = graph.bindings.filter(binding => binding.zoneId === betaZone.zoneId)
+  for (const zoneId of ['beta-separate-context', 'beta-retained-context']) {
+    graph.zones.push({ ...betaZone, zoneId })
+    graph.bindings.push(...betaBindings.map(binding => ({ ...binding, zoneId })))
+  }
   await api.spatial.commit({
     expectedRevision: originalSpatial?.revision ?? 0,
-    graph: desktopSpatialGraph({ ...useAppStore.getState(), config: setup.config, sessions: snapshot.sessions, tabs, layouts }, [])
+    graph
   })
   const { name, version } = useAppStore.persist.getOptions()
   localStorage.setItem(name, JSON.stringify({ version, state: {

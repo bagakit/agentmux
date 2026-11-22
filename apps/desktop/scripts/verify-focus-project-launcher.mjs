@@ -27,6 +27,7 @@ const hostAliases = Object.entries(hostPackage.exports).map(([key, value]) => ({
   find: '@agentmux/host' + key.slice(1), replacement: join(host, value.import.replace('./dist/', 'src/').replace(/\.js$/u, '.ts'))
 })).sort((left, right) => right.find.length - left.find.length)
 const product = join(desktop, 'src/renderer/src/components/FocusProjectLauncher.tsx')
+const placement = join(desktop, 'src/renderer/src/lib/focus-project-launcher.ts')
 const desktopApi = join(desktop, 'src/renderer/src/lib/api.ts')
 const hash = value => createHash('sha256').update(value).digest('hex')
 const receipt = { schema: 'agentmux.focus-project-launcher.v1', passed: false, phases: [],
@@ -52,7 +53,9 @@ try {
     } }],
     build: { ssr: join(fixture, 'main.ts'), target: 'node22', outDir: join(temporary, 'main'), emptyOutDir: true,
       rollupOptions: { external: ['electron'], output: { format: 'es', entryFileNames: 'main.mjs' } } } })
-  for (const variant of scenario === 'both' ? ['baseline', 'mutation'] : [scenario]) {
+  const variants = scenario === 'both' ? ['baseline', 'mutation', 'duplicate-location']
+    : scenario === 'mutation' ? ['mutation', 'duplicate-location'] : ['baseline']
+  for (const variant of variants) {
     stage = 'build-' + variant
     const variantRoot = join(temporary, variant)
     for (const workspace of ['alpha', 'beta']) {
@@ -71,10 +74,18 @@ try {
         assert.equal(source.split(anchor).length, 2)
         return { code: source.replace(anchor, 'export const api = mockApi'), map: null }
       } }, ...(variant === 'baseline' ? [] : [{
-        name: 'materialize-project-launcher-on-open', enforce: 'pre',
+        name: 'mutate-focus-project-launcher', enforce: 'pre',
         transform(source, id) {
+          if (variant === 'duplicate-location') {
+            if (id !== placement) return
+            const anchor = 'if (ordinary || topic) result.set(key, target)'
+            assert.equal(source.split(anchor).length, 2)
+            const code = source.replace(anchor, 'if (ordinary || topic || !project.collection) result.set(key, target)')
+            receipt.loadedLocationMutation = { original: hash(source), changed: hash(code) }
+            return { code, map: null }
+          }
           if (id !== product) return
-          const anchor = '    update({ ...owner, target, issue: undefined })'
+          const anchor = '    update({ ...owner, target, issue: undefined, retained: undefined })'
           assert.equal(source.split(anchor).length, 2)
           const code = source.replace(anchor,
             '    useAppStore.getState().openLauncher({ workspaceId: target.workspaceId, displayWorkspaceId: target.displayWorkspaceId, tabGroupId: target.groupId, zoneId: target.zoneId })\n' + anchor)
@@ -96,6 +107,7 @@ try {
     await new Promise((accept, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', accept) })
     const page = `http://127.0.0.1:${server.address().port}/index.html`
     if (variant === 'mutation') assert.ok(receipt.loadedMutation, 'The actual production component must load the mutation')
+    if (variant === 'duplicate-location') assert.ok(receipt.loadedLocationMutation, 'The actual destination resolver must load the mutation')
     const env = { ...Object.fromEntries(Object.entries(process.env).filter(([name]) =>
       name !== 'ELECTRON_RUN_AS_NODE' && !name.startsWith('AGENTMUX_'))),
       AGENTMUX_RUNTIME_DIRECTORY: join(variantRoot, 'runtime'),
@@ -103,7 +115,7 @@ try {
       AGENTMUX_AGENT_SESSION_STORE: join(variantRoot, 'agent-sessions.json'), AGENTMUX_HOST_CONFIGURATION_PATH: join(variantRoot, 'config.json'),
       AGENTMUX_MOTE_CONFIGURATION_PATH: join(variantRoot, 'config.json'), AGENTMUX_CONNECTOR_DIRECTORY: join(variantRoot, 'connectors'),
       AGENTMUX_MESSAGE_QUEUE_PATH: join(variantRoot, 'messages.ndjson'), CODEX_HOME: join(variantRoot, 'codex') }
-    for (const phase of variant === 'mutation' ? ['mutation'] : ['seed', 'restore', 'pending']) {
+    for (const phase of variant === 'baseline' ? ['seed', 'restore', 'pending'] : [variant]) {
       stage = phase
       const lines = [], phaseRoot = join(variantRoot, 'phase-' + phase)
       await mkdir(phaseRoot)
@@ -123,6 +135,10 @@ try {
         assert.equal(exit.exitCode, 1)
         assert.match(actual.failure?.message ?? '', /Opening the virtual Launcher must add zero Tabs/)
         receipt.mutationRejected = true
+      } else if (phase === 'duplicate-location') {
+        assert.equal(exit.exitCode, 1)
+        assert.match(actual.failure?.message ?? '', /Same-directory Zones must not repeat/)
+        receipt.locationMutationRejected = true
       } else if (phase === 'restore') {
         assert.equal(actual.passed, true, actual.failure?.message)
         assert.equal(exit.exitSignal, 'SIGKILL', 'The original Desktop must exit before the pending receipt')
@@ -131,7 +147,7 @@ try {
     await new Promise((accept, reject) => server.close(error => error ? reject(error) : accept()))
     server = undefined
   }
-  const pids = receipt.phases.filter(phase => phase.phase !== 'mutation').map(phase => phase.actual.pid)
+  const pids = receipt.phases.filter(phase => phase.actual.passed).map(phase => phase.actual.pid)
   assert.equal(new Set(pids).size, pids.length, 'Restart uses distinct Electron processes')
   receipt.passed = true
 } catch (error) {
