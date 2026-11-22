@@ -206,7 +206,7 @@ Host 与路由选择、授权、Session 创建及接回原绑定由原 Core 协�
 
 Session 的工作、等待、权限请求、未知等状态沿[Core 语义与 Provider 事实](agent-capabilities-and-messaging.md)，不能从进程 running、终端文案、输出速率或最新活动时间猜出。离线、尚未测试和不支持必须可辨；没有当前读数时不补零，也不借用本机 CPU、内存或卷容量代替远端。
 
-原 Runtime 资源采样、逻辑核口径、stale / pending / unavailable、共享采样及最后消费者释放沿[资源观察合同](settings-and-observation.md#status-bar-cpumemory-资源面板)。节点发布的整机 CPU、系统内存、磁盘卷与原 Core 进程的 CPU、RSS／heap、uptime 均由该服务实测并保留测量对象、单位、时刻与实例身份，不借用接收端读数。CPU 基于同源累计值的实际区间，首点不伪造百分比，重启后不跨代相减；保留终端输出 payload 不能冒充进程内存。
+原 Runtime 资源采样、逻辑核口径、stale / pending / unavailable、共享采样及最后消费者释放沿[资源观察合同](settings-and-observation.md#资源观察诊断与释放)。节点发布的整机 CPU、系统内存、磁盘卷与原 Core 进程的 CPU、RSS／heap、uptime 均由该服务实测并保留测量对象、单位、时刻与实例身份，不借用接收端读数。CPU 基于同源累计值的实际区间，首点不伪造百分比，重启后不跨代相减；保留终端输出 payload 不能冒充进程内存。
 
 Service status 的首层面向当前准确 Host 的服务观察，区分服务进程与整机公开资源。本服务的 Core CPU／RSS／heap／uptime 只消费原 serving Core 的结构化测量；Native Run、Attachment 与 retained output 沿原 Runtime 口径，运行 Run 数不冒称 Agent 数，输出 payload 不冒充磁盘 I/O。已获原 owner 读取资格的 Desktop 可沿准确 Host／Runtime 的既有私有 owner 入口读取；这不修改 Node 的 Share，也不把普通发布访问者提升为 owner。公开资源被 withheld 时明确未共享；旧 Core 或来源缺失只使该读数未知，原 Session 与其它成功来源仍可用。
 

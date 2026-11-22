@@ -1,6 +1,6 @@
 # 性能技术剖面
 
-本文说明当前性能证据由谁产生、怎样接到产品和公共入口，以及每层能回答什么。行为约束归[资源面板](../design/behavior/settings-and-observation.md#status-bar-cpumemory-资源面板)，诊断引用与安全投影归 [Diagnostic Evidence](../design/diagnostic-evidence.md)；操作方法归 [Core system 指南](../../packages/core/guides/modules/system.md)，准确参数由该版本 CLI help 持有。
+本文说明当前性能证据由谁产生、怎样接到产品和公共入口，以及每层能回答什么。行为约束归[资源面板](../design/behavior/settings-and-observation.md#资源观察诊断与释放)，诊断引用与安全投影归 [Diagnostic Evidence](../design/diagnostic-evidence.md)；操作方法归 [Core system 指南](../../packages/core/guides/modules/system.md)，准确参数由该版本 CLI help 持有。
 
 ## 从进程到调用者
 
