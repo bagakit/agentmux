@@ -9,6 +9,8 @@ const out = resolve(index < 0 ? (".tmp/browser-task-branch-mutations-" + (global
 mkdirSync(out, { recursive: true })
 const only = process.argv.indexOf('--only')
 const branchTests = [
+  ['branch-discard-partial-match', 'uses positive evidence only from the original document'],
+  ['branch-accept-stale-match', 'uses positive evidence only from the original document'],
   ['branch-empty-observation', 'empty returned nodes cannot manufacture'],
   ['branch-selected-save-navigation', 'rechecks navigation after the chosen action'],
   ['branch-unknown-chooses-false', 'unknown/incomplete/empty observation'],
@@ -58,7 +60,7 @@ function run(name, pattern, mutation) {
   process.stdout.write(`${name}: ${mutation ? 'Assertion RED' : 'restored GREEN'}\n`)
 }
 const candidates = scope >= 0 && process.argv[scope + 1] === 'branch' ? branchTests : tests
-const selected = only < 0 ? candidates : tests.filter(([key]) => process.argv[only + 1].split(',').includes(key))
+const selected = only < 0 ? candidates : candidates.filter(([key]) => process.argv[only + 1].split(',').includes(key))
 assert.ok(selected.length > 0, 'Selected Source mutations must be nonempty')
 for (const [key, pattern] of selected) { run(key, pattern, key); run(`${key}-restored`, pattern) }
 writeFileSync(resolve(out, 'receipt.json'), JSON.stringify({ schema: 'agentmux.browser-task-source-mutations.v1', scope: scope >= 0 ? 'bounded-task-branch-guards' : 'public-task-control-and-branch',

@@ -9,6 +9,8 @@ const coreAliases = Object.entries(manifest.exports).map(([key, value]) => ({ fi
   replacement: fileURLToPath(new URL('packages/core/' + (value as { types: string }).types.replace('./dist/', 'src/').replace('.d.ts', '.ts'), rootUrl)) })).sort((left, right) => right.find.length - left.find.length)
 if (!coreAliases.length) throw new Error('Core Source aliases must be nonempty')
 const mutations = {
+  'branch-discard-partial-match': ['apps/desktop/src/main/browser-task-branch.ts', 'if (found) {', 'if (found && !observed.truncated && !snapshotResult.missingFrames.length) {'],
+  'branch-accept-stale-match': ['apps/desktop/src/main/browser-task-branch.ts', 'snapshotResult.navigationId !== page.navigationId || ', ''],
   'budget-late-page-send': ['apps/desktop/src/main/browser-view-manager.ts', "      if (taskPage?.cursor.deadlineMillis !== undefined && performance.now() >= taskPage.cursor.deadlineMillis) throw new Error('Task execution budget reached before page dispatch.')", '      // Mutation: send after original deadline.'],
   'budget-deadline': ['apps/desktop/src/main/browser-task-assets.ts', '        execution.deadlineMillis = callStartedAt + BROWSER_TASK_MAX_EXECUTED_MILLIS - (run.executedMillis ?? 0)', '        // Mutation: omit cumulative deadline.'],
   'budget-remaining-timeout': ['apps/desktop/src/main/browser-view-manager.ts', '        ...(remainingMillis === undefined ? {} : { timeoutMs: Math.min(30_000, remainingMillis) }),', '        // Mutation: grant default script timeout.'],
@@ -38,9 +40,7 @@ const mutations = {
 } as const
 export default {
   root,
-  resolve: { alias: [
-    { find: /^@agentmux\/client-ui\/components\/(.+)$/, replacement: fileURLToPath(new URL('packages/client-ui/src/components/$1.tsx', rootUrl)) },
-    { find: /^@agentmux\/client-ui\/(.+)$/, replacement: fileURLToPath(new URL('packages/client-ui/src/lib/$1.ts', rootUrl)) },
+  resolve: { conditions: ['browser', 'import', 'default'], alias: [
     { find: '@agentmux/layout', replacement: fileURLToPath(new URL('packages/layout/src/index.ts', rootUrl)) }, ...coreAliases] },
   define: { __AGENTMUX_WEB_PREVIEW__: 'true' },
   plugins: [{ name: 'browser-task-owning-source', enforce: 'pre' as const, transform(source: string, id: string) {

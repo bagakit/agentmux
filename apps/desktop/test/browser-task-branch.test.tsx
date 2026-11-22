@@ -35,6 +35,7 @@ async function fixture(source = steps()) {
   const asset = await assets.saveVersion(edited.id, edited.revision)
   let control: 'human' | 'agent' = 'agent', navigationId: string | null = 'actual-nav', pageUrl = url
   let observation: unknown = observed, missingFrames: string[] = [], nodes = [{ ref: '@e1', role: 'button', name: 'Condition target' }, { ref: '@e2', role: 'button', name: 'True action' }]
+  let snapshotNavigationId: string | undefined
   let boundAssets = assets
   const actions: unknown[][] = [], issued: BrowserTaskStepExecution[] = []
   let after: ((report: BrowserScriptRunReport, execution: BrowserTaskStepExecution) => Promise<BrowserScriptRunReport> | BrowserScriptRunReport) | undefined
@@ -44,7 +45,7 @@ async function fixture(source = steps()) {
     expect(await boundAssets.bindOperation(execution, operationId)).toBe(true)
     const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor
     const result = await new AsyncFunction('pageInfo', 'snapshot', 'click', 'gotoUrl', 'fillInput', script)(
-      async () => ({ url: pageUrl, navigationId }), async () => ({ observation, missingFrames, nodes }),
+      async () => ({ url: pageUrl, navigationId }), async () => ({ navigationId: snapshotNavigationId ?? navigationId, observation, missingFrames, nodes }),
       async (...args: unknown[]) => { actions.push(['click', ...args]) },
       async (...args: unknown[]) => { actions.push(['gotoUrl', ...args]) },
       async (...args: unknown[]) => { actions.push(['fillInput', ...args]) })
@@ -55,6 +56,7 @@ async function fixture(source = steps()) {
   const input = { browserId, assetId: asset.id, version: 1, parameters: {} }
   return { store, assets, asset, host, input, issued, actions, runScript, setUrl: (value: string) => { pageUrl = value }, setNavigation: (value: string | null) => { navigationId = value },
     setObservation: (value: unknown, missing: string[] = []) => { observation = value; missingFrames = missing }, setNodes: (value: typeof nodes) => { nodes = value; if (observation === observed) observation = { ...observed, fullObserved: nodes.length, scoped: nodes.length, matched: nodes.length, returned: nodes.length } },
+    setSnapshotNavigation: (id: string) => { snapshotNavigationId = id },
     bindTo: (value: BrowserTaskAssets) => { boundAssets = value }, returnControl: () => { control = 'agent' }, after: (value: NonNullable<typeof after>) => { after = value } }
 }
 
@@ -74,6 +76,17 @@ describe('actual original task runner consumes bounded explicit condition paths'
     const run = await runBrowserTaskAsset(f.assets, f.input, f.host)
     expect(run.branchDecisions?.map(fact => fact.result)).toEqual([present ? 'true' : 'false'])
     expect(f.actions).toEqual(present ? [['click', '@e2']] : [['gotoUrl', otherUrl]])
+  })
+  it.each(['truncated', 'missing-frame', 'stale-document'])('uses positive evidence only from the original document: %s', async kind => {
+    const path = steps('element-present')
+    path[1] = { id: 'true-action', kind: 'navigate', url, reviewed: true, nextStepId: null }
+    const f = await fixture(path)
+    if (kind === 'truncated') f.setObservation({ ...observed, truncated: true, fullObserved: 1300 })
+    if (kind === 'missing-frame') f.setObservation({ ...observed, omittedFrames: ['child'] }, ['child'])
+    if (kind === 'stale-document') f.setSnapshotNavigation('previous-document')
+    const run = await runBrowserTaskAsset(f.assets, f.input, f.host)
+    expect(run.branchDecisions?.map(fact => fact.result)).toEqual([kind === 'stale-document' ? 'unknown' : 'true'])
+    expect(f.actions).toEqual(kind === 'stale-document' ? [] : [['gotoUrl', url]])
   })
   it('unknown/incomplete/empty observation never selects false or sends either action; explicit return only re-observes', async () => {
     const f = await fixture(steps('element-present'))
