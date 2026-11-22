@@ -407,9 +407,13 @@ export function GoalExecutionTimeline({ demand, nodes, selected, onSelect, onOpe
       {eventDetail}
     </section>
   }
-  const ticks = !hasTimes ? [] : span < 60_000 ? [start] : span < 240_000 ? [start, end]
+  const rawTicks = !hasTimes ? [] : span < 60_000 ? [start] : span < 120_000 ? [start, end]
+    : span < 180_000 ? [start, start + span / 2, end]
     : [start, start + span / 3, start + span * 2 / 3, end]
   const tickFormat = hasTimes && new Date(start).toDateString() === new Date(end).toDateString() ? clock : format
+  const ticks = rawTicks.filter((at, index, list) =>
+    index === 0 || index === list.length - 1 || tickFormat.format(at) !== tickFormat.format(list[index - 1]!)
+  )
   const offset = (at: number) => (at - start) / Math.max(1, end - start) * 100
   return <section ref={timeline} tabIndex={-1} className="goal-execution-time" aria-label="Execution timeline" data-goal-execution-time>
     <header className="goal-execution-time__header">
@@ -426,8 +430,11 @@ export function GoalExecutionTimeline({ demand, nodes, selected, onSelect, onOpe
     {demand.approvalObservationIssue ? <p className="goals-service" role="status">{demand.approvalObservationIssue}</p> : null}
     <div className="goal-execution-time__scroll"><div className="goal-execution-time__rows" data-timed={hasTimes || undefined}>
       <div className="goal-execution-time__row goal-execution-time__axis"><span>Task and attempt</span>
-        <div>{hasTimes ? ticks.map(at => <time key={at} dateTime={new Date(at).toISOString()} title={format.format(at)}>{tickFormat.format(at)}</time>)
-          : <span className="goal-execution-time__unrecorded">No schedule or execution times</span>}</div></div>
+        <div className="goal-execution-time__ticks">{hasTimes ? ticks.map((at, index) => {
+          const edge = index === 0 ? 'start' : index === ticks.length - 1 ? 'end' : undefined
+          return <time key={at} dateTime={new Date(at).toISOString()} title={format.format(at)}
+            data-goal-tick-edge={edge} style={edge ? undefined : { left: `${offset(at)}%` }}>{tickFormat.format(at)}</time>
+        }) : <span className="goal-execution-time__unrecorded">No schedule or execution times</span>}</div></div>
       {rows.map(row => {
         const { target, active: activity } = row
         const active = target && selected?.nodeId === target.nodeId && selected.attemptId === target.attemptId && selected.wholeGoal === target.wholeGoal

@@ -1,5 +1,5 @@
 /* The location stays in the workbench toolbar while the document scrolls beneath it. */
-.goals-detail .goals-detail__toolbar { justify-content: space-between; gap: var(--sp-3); }
+.goals-detail .goals-detail__toolbar { z-index: 10; justify-content: space-between; gap: var(--sp-3); }
 .goal-outline__trail, .goal-outline__tools { display: flex; align-items: center; min-width: 0; }
 .goal-outline__trail { gap: var(--sp-2); font-size: var(--fs-body); line-height: 1.4; }
 .goal-outline__trail i { flex: none; color: var(--text-3); font-style: normal; opacity: .6; }

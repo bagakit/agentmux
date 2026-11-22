@@ -96,7 +96,8 @@
 .goal-plan-node__title { min-width: 0; font-size: var(--fs-prose); line-height: 1.4; overflow-wrap: anywhere; }
 .goal-plan-node__state, .goal-plan-node__who { padding-inline-start: calc(18px + var(--sp-3)); font-size: var(--fs-meta); line-height: 1.4; }
 .goal-plan-node__who { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1); min-width: 0; color: var(--text-3); overflow-wrap: anywhere; }
-.goal-plan-node__name { min-width: 0; color: var(--text-2); }
+.goal-plan-node__who > svg { flex: none; }
+.goal-plan-node__name { flex: 1 1 8ch; min-width: 0; color: var(--text-2); }
 .goal-plan-node__role { color: var(--text-3); }
 .goal-plan-node__who--open { font-style: normal; }
 .goal-plan-node__who--open[data-claim-open] { color: var(--green-text); }
@@ -363,6 +364,9 @@
   text-underline-offset: 2px;
 }
 .goal-execution-time__scroll {
+  position: relative;
+  z-index: 0;
+  isolation: isolate;
   overflow: auto;
   max-height: 296px;
   border: 1px solid var(--line-soft);
@@ -431,12 +435,20 @@ button.goal-execution-time__task { border-radius: var(--radius-sm); min-height: 
 .goal-execution-time__row .goal-execution-time__activity-focus { display: none; }
 .goal-execution-time__task:focus-visible .goal-execution-time__activity-focus { display: block; color: var(--text-2); }
 .goal-execution-time__axis > div {
+  position: relative;
   display: flex;
   justify-content: space-between;
   align-items: center;
   gap: var(--sp-2);
+  min-height: 1.4em;
   color: var(--text-2);
   font-variant-numeric: tabular-nums;
+}
+.goal-execution-time__ticks > time:not([data-goal-tick-edge]) {
+  position: absolute;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  white-space: nowrap;
 }
 .goal-execution-time__track {
   position: relative;
@@ -492,7 +504,7 @@ button.goal-execution-time__task { border-radius: var(--radius-sm); min-height: 
   inset-block-start: calc(26px * var(--goal-event-lane));
   display: grid;
   place-items: center;
-  width: 24px;
+  width: 26px;
   height: 26px;
   transform: translateX(-50%);
   border-radius: 50%;
