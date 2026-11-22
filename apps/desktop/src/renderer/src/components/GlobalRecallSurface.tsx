@@ -72,6 +72,7 @@ export const GlobalRecallSurface = memo(function GlobalRecallSurface({ windowAct
   const activeNotebook = notebookId ? library?.notebooks[notebookId] : undefined
   const notebooks = useMemo(() => Object.values(library?.notebooks ?? {}), [library]), pages = useMemo(() => Object.values(library?.pages ?? {}), [library])
   const notebookPages = useMemo(() => pages.filter(page => page.notebookId === notebookId), [pages, notebookId])
+  const pageOpen = useRef(0)
   const [view, setView] = useState<'note' | 'directory' | 'daily'>('note')
   const [directoryView, setDirectoryView] = useState<NotebookDirectoryView>('tree')
   const directoryOpen = view === 'directory'
@@ -88,7 +89,7 @@ export const GlobalRecallSurface = memo(function GlobalRecallSurface({ windowAct
     const selectedReference = useAppStore.getState().recallZoneSelection?.active
     const request = ++talkIntent.current
     talkPending.current = { noteId: page.noteId, notebookId: page.notebookId, request }; setTalkOpening(page.noteId)
-    setView('note'); intent.current += 1
+    setView('note'); intent.current += 1; pageOpen.current += 1
     useAppStore.getState().setRecallNotebook(page.notebookId, page.noteId); setError(null)
     const authorize = () => active.current && request === talkIntent.current &&
       useAppStore.getState().recallNoteId === page.noteId &&
@@ -144,10 +145,10 @@ export const GlobalRecallSurface = memo(function GlobalRecallSurface({ windowAct
   }, [minWidth, maxWidth, sidebarCollapsed])
   const { containerRef, isResizing, onResizeStart, onResizeReset } = useSidebarResize<HTMLElement>({ isOpen: !sidebarCollapsed, resizable: visible && !sidebarCollapsed, defaultWidth: SURVEY_SIDEBAR_DEFAULT_WIDTH, width: sidebarWidth, setWidth: setSidebarWidth, deltaSign: 1, minWidth, maxWidth, onDraftWidthChange: draftWidth })
   function chooseNotebook(id: string | null) {
-    intent.current += 1; const state = useAppStore.getState(); state.setRecallNotebook(id); state.setRecallZoneSelection(null); setView('directory'); setError(null)
+    intent.current += 1; pageOpen.current += 1; const state = useAppStore.getState(); state.setRecallNotebook(id); state.setRecallZoneSelection(null); setView('directory'); setError(null)
   }
-  function openGraph() { setDirectoryView('graph'); setView('directory') }
-  function openDaily() { intent.current += 1; setView('daily'); setError(null) }
+  function openGraph() { pageOpen.current += 1; setDirectoryView('graph'); setView('directory') }
+  function openDaily() { intent.current += 1; pageOpen.current += 1; setView('daily'); setError(null) }
   const openAttachmentFromNotebook = useCallback(async (notebook: Notebook | undefined, resource: Parameters<NoteFileLinkOpener>[0], href: string) => {
     if (href.startsWith('amux://recall/')) return openDesktopNoteLink(resource, href)
     const url = parseHttpLinkUrl(href)
@@ -168,8 +169,11 @@ export const GlobalRecallSurface = memo(function GlobalRecallSurface({ windowAct
   const openDailyAttachment = useCallback<NoteFileLinkOpener>((resource, href) => openAttachmentFromNotebook(dailyNotebook, resource, href), [dailyNotebook, openAttachmentFromNotebook])
   const showPage = useCallback(async (page: NotebookPage, blockId?: string) => {
     setView('note')
-    const request = ++intent.current
-    const current = () => active.current && intent.current === request && useAppStore.getState().recallNoteId === page.noteId
+    intent.current += 1
+    // Selecting this Note changes the rendered projection. Only a new navigation
+    // request supersedes the page read that made that selection.
+    const request = ++pageOpen.current
+    const current = () => active.current && pageOpen.current === request && useAppStore.getState().recallNoteId === page.noteId
     useAppStore.getState().setRecallNotebook(page.notebookId, page.noteId); setError(null)
     try {
       const original = resolveNotebookPageWorkface(page)
@@ -297,9 +301,9 @@ export const GlobalRecallSurface = memo(function GlobalRecallSurface({ windowAct
       <aside className="survey-tabs" aria-label="Recall items" hidden={sidebarCollapsed} inert={sidebarCollapsed}>
         <NotebookSelector active={visible && !sidebarCollapsed} triggerRef={notebookTrigger} notebooks={notebooks} selectedId={notebookId} onSelect={chooseNotebook} pending={opening} onCreate={() => setCreateOpen(true)} />
         {dailyPages.length > 0 ? <button type="button" className="recall-daily-tab recall-directory-home" aria-current={dailyOpen ? 'page' : undefined} onClick={openDaily}><DailyIcon size={15} /> Daily</button> : null}
-        <div className="survey-page-list" data-notebook-view={Boolean(activeNotebook)}><NotebookNavigation notebooks={notebooks} pages={pages} selectedId={notebookId} selectedNoteId={browsing ? null : noteId} onSelect={() => { setDirectoryView('tree'); setView('directory') }} onOpenGraph={openGraph} graphActive={directoryOpen && directoryView === 'graph'} onOpen={page => void showPage(page)} onTalk={beginTalk} query={query} onQuery={setQuery} onCreateChild={page => { setQuery(''); void createPage(page.noteId) }} onCreate={() => void createPage()} pending={opening} actions={actions} archived={archived} onArchivedChange={value => { setArchived(value); setQuery('') }} /></div>
+        <div className="survey-page-list" data-notebook-view={Boolean(activeNotebook)}><NotebookNavigation notebooks={notebooks} pages={pages} selectedId={notebookId} selectedNoteId={browsing ? null : noteId} onSelect={() => { pageOpen.current += 1; setDirectoryView('tree'); setView('directory') }} onOpenGraph={openGraph} graphActive={directoryOpen && directoryView === 'graph'} onOpen={page => void showPage(page)} onTalk={beginTalk} query={query} onQuery={setQuery} onCreateChild={page => { setQuery(''); void createPage(page.noteId) }} onCreate={() => void createPage()} pending={opening} actions={actions} archived={archived} onArchivedChange={value => { setArchived(value); setQuery('') }} /></div>
       </aside>
-      {sidebarCollapsed && activeNotebook ? <div className="survey-item-actions">{dailyPages.length > 0 ? <button type="button" className="survey-icon-button recall-daily-tab" aria-label="Daily" title="Daily" aria-current={dailyOpen ? 'page' : undefined} onClick={openDaily}><DailyIcon size={15} /></button> : null}<button className="survey-icon-button" aria-label="Show notebook directory" onClick={() => { setDirectoryView('tree'); setView('directory') }}><NotebookIcon size={14} /></button><button type="button" className="survey-icon-button recall-collapsed-graph" aria-label="Notebook graph" title="Notebook graph" aria-pressed={directoryOpen && directoryView === 'graph'} onClick={openGraph}><RelationshipsIcon size={15} /></button>{actions}<button className="survey-icon-button" aria-label="New page" disabled={opening} onClick={() => void createPage()}><ThemeActionCreateNoteIcon size={14} /></button></div> : null}
+      {sidebarCollapsed && activeNotebook ? <div className="survey-item-actions">{dailyPages.length > 0 ? <button type="button" className="survey-icon-button recall-daily-tab" aria-label="Daily" title="Daily" aria-current={dailyOpen ? 'page' : undefined} onClick={openDaily}><DailyIcon size={15} /></button> : null}<button className="survey-icon-button" aria-label="Show notebook directory" onClick={() => { pageOpen.current += 1; setDirectoryView('tree'); setView('directory') }}><NotebookIcon size={14} /></button><button type="button" className="survey-icon-button recall-collapsed-graph" aria-label="Notebook graph" title="Notebook graph" aria-pressed={directoryOpen && directoryView === 'graph'} onClick={openGraph}><RelationshipsIcon size={15} /></button>{actions}<button className="survey-icon-button" aria-label="New page" disabled={opening} onClick={() => void createPage()}><ThemeActionCreateNoteIcon size={14} /></button></div> : null}
       <SidebarResizeHandle ref={resizeHandle} className="survey-width-handle" aria-controls={sidebarId}
         aria-label="Resize Recall items" title="Drag to resize Recall items · Double-click or Enter to reset"
         hidden={sidebarCollapsed || navigationStacked} minWidth={minWidth} maxWidth={maxWidth} width={effectiveWidth} resizing={isResizing}
