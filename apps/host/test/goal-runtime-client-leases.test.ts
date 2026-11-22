@@ -1,6 +1,7 @@
 import { seedStoredDemand } from '../../../test/fixtures/stored-demand.mjs'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { AgentMuxAgentSession, AgentMuxAgentRuntimeStatus, AgentMuxClientEvent, AgentMuxClientEventListener } from '@agentmux/core'
+import { goalTickets } from '../../../packages/demand/test/helpers/goal-tickets.js'
 import { createGoalReportInbox } from '../src/goal-report-inbox.js'
 import { createGoalRuntime, type GoalExecutionClient } from '../src/goal-runtime.js'
 
@@ -108,10 +109,10 @@ it('rejects a late creation inspection after the exact Host lease changes withou
 
 it('a planning requester with the same Session ID on another Host neither impersonates nor blocks the retained Supervisor', async () => {
   const { mkdtemp, rm } = await import('node:fs/promises'), { tmpdir } = await import('node:os'), { join } = await import('node:path')
-  const { openDemandStore } = await import('@agentmux/demand'), { GoalPatrolOwner } = await import('../src/goal-patrol-owner.js')
+  const { GoalPatrolOwner } = await import('../src/goal-patrol-owner.js')
   const directory = await mkdtemp(join(tmpdir(), 'goal-planning-address-'))
   const f = fixture(); f.change([{ hostId: 'remote', client: f.firstRemote.client }])
-  const demands = openDemandStore({ root: directory })
+  const { store: demands } = goalTickets(directory)
   const read = vi.fn(async () => { throw Error('Planning must not synchronize unrelated execution history') })
   const owner = new GoalPatrolOwner(demands, f.runtime, read, () => {})
   try {
@@ -120,7 +121,7 @@ it('a planning requester with the same Session ID on another Host neither impers
     await demands.revisePlan('goal', { operationId: 'original-remote-plan', expectedRevision: 0, alignmentRevision: 1,
       nodes: [{ id: 'deliver', title: 'Deliver', outcome: 'Original outcome', criterionIds: ['result'], dependsOn: [], check: 'check original', executor: null }] },
     { kind: 'agent', id: 'shared-session-id', hostId: 'remote' })
-    await owner.request('goal', 'local-namesake-request', {}, { actor: { kind: 'agent', id: 'shared-session-id' }, hostId: 'local', runId: 'local-run' }, 'plan')
+    await owner.request('goal', 'local-namesake-request', {}, { actor: { kind: 'agent', id: 'shared-session-id' }, hostId: 'local', runId: 'local-run' }, { purpose: 'plan' })
     const request = (await demands.get('goal'))!.patrols![0]!
     expect(request.attempts[0]!.target).toMatchObject({ hostId: 'remote', agentSessionId: 'shared-session-id', runId: 'remote-original-run' })
     expect(JSON.parse(request.context).requester).toMatchObject({ hostId: 'local', runId: 'local-run' })
