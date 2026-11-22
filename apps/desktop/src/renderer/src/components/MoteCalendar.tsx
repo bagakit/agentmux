@@ -76,7 +76,7 @@ export function MoteCalendar({ scope, reference, active, openRequest, onSelectDi
   const [selectedHour, setSelectedHour] = useState(() => DateTime.fromMillis(now, { zone: timezone }).hour)
   const [detailsOpen, setDetailsOpen] = useState(false)
   const detailsInvoker = useRef<HTMLElement | null>(null)
-  const periodReader = useRef<HTMLElement>(null)
+  const periodReader = useRef<HTMLDivElement>(null)
   const periodTitle = useRef<HTMLHeadingElement>(null)
   const [searchOpen, setSearchOpen] = useState(false)
   const [search, setSearch] = useState('')
@@ -527,29 +527,33 @@ export function MoteCalendar({ scope, reference, active, openRequest, onSelectDi
         </div></div> : null}
         <footer className="mote-calendar__legend"><span>{timezone}</span><span>{timed ? 'Events by hour' : 'Events by day'}</span>{history.partial ? <span role="status">Recorded events partially available <button type="button" onClick={history.retry}>Retry calendar</button></span> : history.busy ? <span role="status">Reading recorded events…</span> : null}</footer>
       </div>
-      {detailsInvoker.current ? <section ref={periodReader} className="mote-calendar__day" hidden={!detailsOpen} inert={!detailsOpen}
+      {detailsInvoker.current ? <section className="mote-calendar__day" hidden={!detailsOpen} inert={!detailsOpen}
         aria-label={detailsOpen ? 'Selected day arrangements' : undefined} onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); closePeriod() } }}>
         <header className="mote-calendar__period-heading">
           <div className="mote-calendar__period-title">
-            <h4 ref={periodTitle} tabIndex={-1}>{selectedDate.toFormat('cccc, LLLL d')}</h4>
+            <h4 ref={periodTitle} tabIndex={-1}>
+              <span>{selectedDate.toFormat('cccc')}</span>{' '}{selectedDate.toFormat('LLLL d')}
+            </h4>
             {timed || selectedCount > 0 ? <div className="mote-calendar__period-meta">
               {timed ? <span>{hourLabel(selectedHour)}{eventWindow ? '–' + DateTime.fromMillis(eventWindow.to, { zone: timezone }).toFormat('HH:mm') : ''}</span> : null}
               {selectedCount ? <p className="mote-calendar__plan-total"><strong>{formatCount.format(selectedCount)}</strong> planned</p> : null}
             </div> : null}
           </div>
-          {!timed ? <Button type="button" className="mote-calendar__open-day" onClick={() => changeMode('day')}>Open day</Button> : null}
+          {!timed ? <button type="button" className="mote-calendar__reader-action" onClick={() => changeMode('day')}>Open day</button> : null}
           <button className="mote-calendar__period-close" type="button" aria-label="Close period details" onClick={closePeriod}><Close size={16} aria-hidden /></button>
         </header>
-        <section className="mote-calendar__window-info" aria-label={timed ? 'Selected hour' : 'Selected date'}
-          key={selected + ':' + (timed ? selectedHour : 'day')}>
-          {source.observed && eventWindow ? <MoteCalendarEvents heartbeatSourceId={heartbeatSourceId}
-            key={JSON.stringify([query, eventWindow.from, eventWindow.to])} window={eventWindow}
-            schedules={byId} items={selectedEvents} timezone={timezone} now={now}
-            active={active && detailsOpen && Boolean(target)} onOpenRule={revealArrangement} onOpenDiscussion={openDiscussion} />
-            : <p className="mote-calendar__period-empty">{source.observed ? 'This hour does not exist in the calendar timezone.' : 'Arrangements are unconfirmed.'}</p>}
-          {selectedCount && timed && selectedSlot ? <MoteCalendarTimes heartbeatSourceId={heartbeatSourceId} items={selectedPlans}
-            schedules={byId} timezone={timezone} now={now} repeatedHour={selectedSlot.window.to - selectedSlot.window.from > 3_600_000} onOpen={revealArrangement} /> : null}
-        </section>
+        <div className="mote-calendar__period-scroll" ref={periodReader}>
+          <section className="mote-calendar__window-info" aria-label={timed ? 'Selected hour' : 'Selected date'}
+            key={selected + ':' + (timed ? selectedHour : 'day')}>
+            {source.observed && eventWindow ? <MoteCalendarEvents heartbeatSourceId={heartbeatSourceId}
+              key={JSON.stringify([query, eventWindow.from, eventWindow.to])} window={eventWindow}
+              schedules={byId} items={selectedEvents} timezone={timezone} now={now}
+              active={active && detailsOpen && Boolean(target)} onOpenRule={revealArrangement} onOpenDiscussion={openDiscussion} />
+              : <p className="mote-calendar__period-empty">{source.observed ? 'This hour does not exist in the calendar timezone.' : 'Arrangements are unconfirmed.'}</p>}
+            {selectedCount && timed && selectedSlot ? <MoteCalendarTimes heartbeatSourceId={heartbeatSourceId} items={selectedPlans}
+              schedules={byId} timezone={timezone} now={now} repeatedHour={selectedSlot.window.to - selectedSlot.window.from > 3_600_000} onOpen={revealArrangement} /> : null}
+          </section>
+        </div>
       </section> : null}
     </div>}
     </div></div></div>

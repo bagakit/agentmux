@@ -123,25 +123,31 @@
 .mote-calendar__day {
   --calendar-period-offset: translateX(12px);
   --calendar-period-inset: var(--sp-6);
-  display: block; min-width: 0; min-height: 0; overflow: auto; overscroll-behavior: contain;
+  display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden;
   background: var(--surface-2);
 }
 .mote-calendar__day[hidden] { display: none; pointer-events: none; opacity: 0; transform: var(--calendar-period-offset); }
 .mote-calendar__period-heading {
-  position: sticky; inset-block-start: 0; z-index: 1;
-  display: flex; align-items: flex-start; gap: var(--sp-1);
+  flex: none; display: flex; align-items: center; gap: var(--sp-1);
   padding: var(--sp-5) var(--calendar-period-inset); background: var(--surface-2); border-bottom: 1px solid var(--line-soft);
 }
-.mote-calendar__period-title { flex: 1; min-width: 0; align-self: center; }
-.mote-calendar__period-title h4 { margin: 0; color: var(--text); font-size: 16px; font-weight: 630; line-height: 1.22; overflow-wrap: anywhere; }
+.mote-calendar__period-title { flex: 1; min-width: 0; }
+.mote-calendar__period-title h4 { margin: 0; color: var(--text); font-size: 22px; font-weight: 610; line-height: 1.2; }
+.mote-calendar__period-title h4 > span { display: block; margin-block-end: var(--sp-1); color: var(--text-2); font-size: var(--fs-meta); font-weight: 550; }
 .mote-calendar__period-meta {
   display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--sp-1) var(--sp-3);
-  margin-top: var(--sp-1); color: var(--text-2); font-size: var(--fs-meta); font-variant-numeric: tabular-nums;
+  margin-block-start: var(--sp-2); color: var(--text-2); font-size: var(--fs-meta); font-variant-numeric: tabular-nums;
 }
-.mote-calendar__open-day { flex: none; white-space: nowrap; }
-.mote-calendar__period-close, .mote-calendar__legend button { border: 0; background: transparent; color: var(--text-2); cursor: pointer; font: inherit; }
+.mote-calendar__reader-action, .mote-calendar__period-close, .mote-calendar__legend button {
+  border: 0; background: transparent; color: var(--text-2); cursor: pointer; font: inherit;
+}
+.mote-calendar__reader-action {
+  display: inline-flex; align-items: center; gap: var(--sp-2); flex: none; min-height: 30px;
+  padding: 0 var(--sp-2); border-radius: var(--radius-sm); font-size: var(--fs-meta); font-weight: 550; white-space: nowrap;
+}
 .mote-calendar__period-close { flex: none; display: grid; place-items: center; width: 30px; height: 30px; border-radius: var(--radius-sm); }
-.mote-calendar__period-close:hover { color: var(--text); background: var(--surface-3); }
+.mote-calendar__day :is(.mote-calendar__reader-action:enabled, .mote-calendar__period-close):hover { color: var(--text); background: var(--surface-3); }
+.mote-calendar__reader-action:disabled { color: var(--text-3); cursor: default; }
 .mote-calendar__legend button { text-decoration: underline; }
 .schedule-arrangement[data-calendar-summary] .schedule-arrangement__overview { gap: var(--sp-1); }
 .schedule-arrangement__heading { display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(0, max-content); align-items: center; gap: var(--sp-2); }
@@ -156,61 +162,72 @@
 .schedule-arrangement__times dt { color: var(--text-3); font-size: var(--fs-micro); }
 .schedule-arrangement__times dd { margin: 0; font-size: var(--fs-body); font-variant-numeric: tabular-nums; font-weight: 600; }
 .schedule-arrangement__times > div + div dd { color: var(--mote-rule-ink); }
-.mote-calendar__window-info { display: grid; gap: var(--sp-5); min-width: 0; padding: var(--calendar-period-inset); }
+.mote-calendar__period-scroll { min-height: 0; overflow: auto; overscroll-behavior: contain; }
+.mote-calendar__window-info {
+  display: grid; gap: var(--sp-5); min-width: 0; padding: var(--sp-5) var(--calendar-period-inset) var(--calendar-period-inset);
+}
 .mote-calendar__plan-total { display: flex; gap: var(--sp-1); margin: 0; }
 .mote-calendar__plan-total strong { color: var(--text); font-weight: 620; }
 .mote-calendar__events { display: grid; gap: var(--sp-5); min-width: 0; }
 .mote-calendar__focus { display: grid; }
 .mote-calendar__highlight {
-  --event-ink: var(--green-2);
-  display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; gap: var(--sp-1) var(--sp-3);
-  width: 100%; min-width: 0; padding: var(--sp-5); border: 1px solid var(--line);
-  border-radius: var(--radius); background: color-mix(in srgb, var(--event-ink) 8%, var(--surface-2));
+  --event-ink: var(--text-2);
+  --event-surface: var(--surface-3);
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--sp-1) var(--sp-3);
+  width: 100%; min-width: 0; padding: var(--sp-4); border: 1px solid var(--line-soft);
+  border-radius: var(--radius); background: var(--event-surface);
   color: var(--text); font: inherit; text-align: start; cursor: pointer;
 }
-.mote-calendar__highlight[data-attention] { --event-ink: var(--amber-text); }
-.mote-calendar__highlight:hover, .mote-calendar__highlight[aria-expanded="true"] { background: color-mix(in srgb, var(--event-ink) 14%, var(--surface-2)); }
-.mote-calendar__highlight-heading { display: flex; gap: var(--sp-2); align-items: center; grid-column: 1 / -1; color: var(--event-ink); font-size: var(--fs-meta); font-weight: 630; }
-.mote-calendar__highlight-heading time { margin-inline-start: auto; color: var(--text-2); font-weight: 500; }
-.mote-calendar__highlight > strong {
-  grid-column: 1; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
-  color: var(--text); font-size: var(--fs-title); font-weight: 630; line-height: 1.4; overflow-wrap: anywhere;
+.mote-calendar__highlight[data-attention] {
+  --event-ink: var(--amber-text);
+  --event-surface: color-mix(in srgb, var(--amber) 8%, var(--surface-2));
 }
+.mote-calendar__highlight:is(:hover, [aria-expanded="true"]) { border-color: var(--line); }
+.mote-calendar__highlight-heading { display: flex; gap: var(--sp-2); align-items: center; grid-column: 1 / -1; color: var(--event-ink); font-size: var(--fs-meta); font-weight: 580; }
+.mote-calendar__highlight-heading time { margin-inline-start: auto; color: var(--text-2); font-weight: 500; }
+.mote-calendar__highlight > strong { grid-column: 1; margin-block-start: var(--sp-1); font-size: var(--fs-title); font-weight: 610; line-height: 1.4; }
+.mote-calendar__highlight > strong, .mote-calendar__event-copy > * { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mote-calendar__highlight > small { grid-column: 1; }
 .mote-calendar__highlight > .mote-calendar__event-arrow { grid-column: 2; grid-row: 2 / span 2; }
-.mote-calendar__timeline h5 { margin: 0 0 var(--sp-2); color: var(--text-2); font-size: var(--fs-body); font-weight: 630; }
+.mote-calendar__timeline-heading {
+  display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); padding-inline-start: var(--sp-2); min-height: 30px;
+}
+.mote-calendar__timeline h5 { margin: 0; color: var(--text-2); font-size: var(--fs-meta); font-weight: 600; }
 .mote-calendar__timeline ol, .mote-calendar__time-page ol { list-style: none; margin: 0; padding: 0; }
 .mote-calendar__timeline li { min-width: 0; }
 .mote-calendar__timeline > ol > li + li { border-top: 1px solid var(--line-soft); }
-.mote-calendar__earlier { margin-block-end: var(--sp-2); }
 .mote-calendar__event {
-  display: grid; grid-template-columns: 44px 15px minmax(0,1fr) 13px; width: 100%; align-items: center;
-  gap: var(--sp-3); min-height: 44px; padding: var(--sp-3) var(--sp-2); border: 0; border-radius: var(--radius-sm);
+  display: grid; grid-template-columns: 42px 14px minmax(0, 1fr) 14px; width: 100%; align-items: center;
+  gap: var(--sp-2); min-height: 48px; padding: var(--sp-2); border: 0; border-radius: var(--radius-sm);
   color: var(--text); background: transparent; font: inherit; font-size: var(--fs-body); text-align: start; cursor: pointer;
 }
 .mote-calendar__event:is(:hover, [aria-expanded="true"]) { background: var(--surface-3); }
-.mote-calendar__day :is(.mote-calendar__event, .mote-calendar__highlight, .mote-calendar__period-close, h4):focus-visible { outline: 2px solid var(--focus-line); outline-offset: -2px; }
+.mote-calendar__day :is(.mote-calendar__event, .mote-calendar__highlight, .mote-calendar__reader-action, .mote-calendar__period-close, h4):focus-visible {
+  outline: 2px solid var(--focus-line); outline-offset: -2px;
+}
 .mote-calendar__day time { color: var(--text-2); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .mote-calendar__event time { font-size: var(--fs-meta); }
 .mote-calendar__event > .semantic-icon, .mote-calendar__event-arrow { color: var(--text-3); }
 .mote-calendar__event[data-attention] > .semantic-icon:first-of-type { color: var(--amber-text); }
-.mote-calendar__event-copy { display: grid; gap: 2px; min-width: 0; }
-.mote-calendar__event-copy strong { color: var(--text); font-weight: 560; line-height: 1.36; overflow-wrap: anywhere; }
+.mote-calendar__event-copy { display: grid; min-width: 0; line-height: 1.35; }
+.mote-calendar__event-copy strong { color: var(--text); font-weight: 560; }
 .mote-calendar__event small, .mote-calendar__highlight small, .mote-calendar__recap small { color: var(--text-2); font-size: var(--fs-meta); }
 .mote-calendar__event[data-attention] small { color: var(--amber-text); }
 .mote-calendar__events [data-event-result="completed"] .mote-calendar__event small { color: var(--green-2); }
-.mote-calendar__event-range { display: block; color: var(--text-3); font-size: var(--fs-micro); }
-.mote-calendar__event-range time:last-child { display: inline-block; }
+.mote-calendar__event-range { display: grid; line-height: 1.35; }
+.mote-calendar__event-range time:last-child { color: var(--text-3); }
+.mote-calendar__event-range time:last-child::before { content: '–'; margin-inline-end: 2px; }
 .mote-calendar__event-group ol { padding-inline-start: var(--sp-2); background: color-mix(in srgb, var(--surface-3) 45%, var(--surface-2)); border-radius: var(--radius-sm); }
 .mote-calendar__events [aria-expanded="true"] > .mote-calendar__event-arrow { rotate: 180deg; }
 .mote-calendar__recap {
-  display: grid; gap: var(--sp-2); margin-block: var(--sp-1) var(--sp-2); padding: var(--sp-3);
-  background: var(--surface-1); border: 1px solid var(--line-soft); border-radius: var(--radius-sm); font-size: var(--fs-meta);
+  display: grid; gap: var(--sp-3); min-width: 0; margin-block: var(--sp-2); padding: var(--sp-4);
+  background: var(--surface-1); border: 1px solid var(--line-soft); border-radius: var(--radius-sm);
 }
 .mote-calendar__reveal[hidden] { display: none; opacity: 0; transform: translateY(-4px); }
-.mote-calendar__recap > div { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--sp-1); }
-.mote-calendar__recap p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
-.mote-calendar__recap button { justify-self: start; }
+.mote-calendar__recap-heading { display: grid; gap: var(--sp-1); line-height: 1.35; }
+.mote-calendar__recap-heading strong { font-size: var(--fs-meta); font-weight: 600; }
+.mote-calendar__original-input { margin: 0; color: var(--text-2); font-size: var(--fs-body); line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+.mote-calendar__recap > .mote-calendar__reader-action { justify-self: start; margin-inline-start: calc(-1 * var(--sp-2)); }
 .mote-calendar__period-empty { margin: 0; color: var(--text-2); font-size: var(--fs-meta); }
 @media (prefers-reduced-motion: no-preference) {
   .mote-calendar__day {
@@ -267,6 +284,8 @@
   }
 }
 @container mote-calendar (max-width: 650px) {
+  .mote-calendar__day { max-height: calc(100% - 36px); }
+  .mote-calendar__period-heading { padding-block: var(--sp-4); }
   .mote-calendar__create-label { display: none; }
   .mote-calendar__toolbar { display: grid; grid-template-columns: auto minmax(0,1fr) auto; }
   .mote-calendar__navigation { grid-column: 1 / -1; justify-content: space-between; }
@@ -293,5 +312,5 @@
   .mote-calendar__toolbar button, .mote-calendar__toolbar > .surface-mode-switch button { min-height: 44px; min-inline-size: 44px; }
   .mote-calendar__navigation > button, .mote-calendar__create { min-width: 44px; }
   .mote-calendar__slot { display: none; }
-  .mote-calendar__period-close, .mote-calendar__open-day { min-height: 44px; min-inline-size: 44px; }
+  .mote-calendar__period-close, .mote-calendar__reader-action { min-height: 44px; min-inline-size: 44px; }
 }

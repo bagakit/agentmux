@@ -31,6 +31,12 @@ const History = semanticIconComponent('object.history')
 const Forward = semanticIconComponent('navigation.forward')
 const Down = semanticIconComponent('navigation.down')
 
+function eventHeadline(label: string) {
+  const firstClause = label.split(/[，。！？；]|[.!?;](?=\s|$)/u, 1)[0]?.trim() || label
+  const preview = firstClause.match(/^.{1,72}/u)?.[0]
+  return preview && preview.length < firstClause.length ? preview.trimEnd() + '…' : firstClause
+}
+
 function eventDetails(event: CalendarEvent, heartbeatSourceId: string, now: number) {
   const { at, saved: { record } } = event
   const receipt = 'receipt' in event ? event.receipt : undefined
@@ -44,8 +50,9 @@ function eventDetails(event: CalendarEvent, heartbeatSourceId: string, now: numb
     : planned?.repeat && planned.repeat.count > 1 ? formatCount.format(planned.repeat.count) + ' planned'
     : state && state !== 'Active' ? state : 'Planned'
   const heartbeat = isMoteHeartbeatSchedule(record, heartbeatSourceId)
-  const label = !heartbeat && receipt && !receipt.recap ? 'Scheduled input'
+  const title = !heartbeat && receipt && !receipt.recap ? 'Scheduled input'
     : scheduleCalendarLabel(receipt?.recap ? { ...record, prompt: receipt.recap.text } : record, heartbeat)
+  const label = heartbeat || record.subscription ? title : eventHeadline(title)
   return { at, record, receipt, planned, result, nativeStatus, status, heartbeat, label, publication,
     key: JSON.stringify([record.loopId, at, publication?.operationId ?? (receipt ? receiptKey(receipt) : 'plan')]),
     attention: receipt ? needsAttention({ nativeState: receipt.nativeResult.state, delivery: receipt.delivery })
@@ -66,7 +73,7 @@ function HeartbeatEventGroup({ first, last, count, timezone, children }: {
   const [expanded, setExpanded] = useState(false)
   return <li className="mote-calendar__event-group">
     <button type="button" className="mote-calendar__event" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
-      <span className="mote-calendar__event-range"><EventTime at={first.at} timezone={timezone} />–<EventTime at={last.at} timezone={timezone} /></span>
+      <span className="mote-calendar__event-range"><EventTime at={first.at} timezone={timezone} /><EventTime at={last.at} timezone={timezone} /></span>
       <Heartbeat size={14} aria-hidden />
       <span className="mote-calendar__event-copy"><strong>{first.label}</strong><small>{first.status} · {formatCount.format(count)} events</small></span>
       <Down className="mote-calendar__event-arrow" size={12} aria-hidden />
@@ -209,9 +216,13 @@ export function MoteCalendarEvents({ heartbeatSourceId, window, schedules, items
       {record.subscription ? <ScheduleResultPanel open={disclosure.open} timezone={timezone}
         agent={receipt.agentSessionId ?? schedules.get(record.loopId)?.discussion ?? record.agentSessionId} reference={{ scheduleId: record.loopId,
         occurrenceAt: receipt.occurrenceAt, inputOperationId: receipt.operationId }} /> : null}
-      <div><strong>{record.subscription ? 'Original input' : 'Recap'}</strong><small>{deliveryLabel(receipt.delivery)}{nativeStatus ? ' · ' + nativeStatus : ''}</small></div>
-      <p>{receipt.recap ? receipt.recap.text + (receipt.recap.truncated ? '…' : '') : 'Original input text is unavailable.'}</p>
-      <Button type="button" onClick={() => onOpenDiscussion(record, receipt.agentSessionId)}>{receipt.threadId ? 'Open original Thread' : 'Open original discussion'}</Button>
+      <div className="mote-calendar__recap-heading">
+        <strong>Original input</strong><small>{deliveryLabel(receipt.delivery)}{nativeStatus ? ' · ' + nativeStatus : ''}</small>
+      </div>
+      <p className="mote-calendar__original-input">{receipt.recap ? receipt.recap.text + (receipt.recap.truncated ? '…' : '') : 'Original input text is unavailable.'}</p>
+      <button type="button" className="mote-calendar__reader-action" onClick={() => onOpenDiscussion(record, receipt.agentSessionId)}>
+        {receipt.threadId ? 'Open original Thread' : 'Open original discussion'}<Forward size={12} aria-hidden />
+      </button>
     </div>
   }
   function eventRow(event: EventDetails) {
@@ -246,8 +257,10 @@ export function MoteCalendarEvents({ heartbeatSourceId, window, schedules, items
       Some events could not be checked.
     </Notice> : null}
     {groups.length || more ? <section className="mote-calendar__timeline">
-      <h5>Events</h5>
-      {more ? <Button className="mote-calendar__earlier" disabled={!active || busy} onClick={() => setRequest({ action: 'more' })}>Earlier events</Button> : null}
+      <header className="mote-calendar__timeline-heading">
+        <h5>Events</h5>
+        {more ? <button type="button" className="mote-calendar__reader-action" disabled={!active || busy} onClick={() => setRequest({ action: 'more' })}>Earlier events</button> : null}
+      </header>
       <ol aria-label="Calendar events">{groups.map(group => {
         const first = group[0]!
         if (group.length === 1) return eventRow(first)
