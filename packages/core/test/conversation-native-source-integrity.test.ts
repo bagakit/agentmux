@@ -1,6 +1,9 @@
 import { appendFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { AgentMuxControlServer } from '../src/public-rpc-server.js'
+import { connectAgentMuxRpc } from '../src/public-rpc-client.js'
 import { afterEach, expect, it, vi } from 'vitest'
-import { consumeConversationWindowPage } from '../src/conversation-changes.js'
+import { consumeConversationWindowPage, CONVERSATION_MAX_READ_BYTES, type ConversationWindowAssembly } from '../src/conversation-changes.js'
 import type { ConversationObservation } from '../src/conversation-changes.js'
 import { AgentMuxError } from '../src/errors.js'
 import { jsonl, nativeHistoryFixture } from './fixtures/native-history-session.js'
@@ -271,4 +274,52 @@ it('uncertain current native qualification preserves the independent captured pa
     expect(f.client.agentSession(ref.agentSessionId).nativeHandle).toEqual(f.retained.nativeHandle)
     expect(await f.store.loadMetadata()).toEqual(metadata)
   } finally { observer?.dispose(); await f.close() }
+})
+
+
+it.each(['claude', 'pi'] as const)('keeps a full byte-limited %s native page adjacent to the original older records over Unix', async provider => {
+  const body = 'z'.repeat(50_000)
+  const ids = Array.from({ length: 90 }, (_, index) => 'row-' + index)
+  const f = await nativeHistoryFixture(provider, cwd => jsonl([
+    ...(provider === 'pi' ? [{ type: 'session', version: 3, id: 'native-main', cwd }] : []),
+    ...ids.map((id, index) => provider === 'pi'
+      ? { type: 'message', id, parentId: ids[index - 1] ?? null, message: { role: 'user', content: body } }
+      : { type: 'user', uuid: id, sessionId: 'native-main', message: { role: 'user', content: body } })
+  ]))
+  const server = new AgentMuxControlServer({ socketPath: join(f.root, 'control.sock'), coreClients: () => [{ hostId: 'local', client: f.client }] })
+  try {
+    await server.start()
+    const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: server.path } })
+    const ref = { hostId: 'local', agentSessionId: f.session.agentSessionId }
+    let token: string | undefined
+    try {
+      const read = async (cursor?: string) => {
+        let pending: ConversationWindowAssembly | undefined
+        for (;;) {
+          const page = await rpc.call('agent.conversation.inspect', { ...ref, limit: 100, maxBytes: CONVERSATION_MAX_READ_BYTES, ...(cursor ? { cursor } : {}) })
+          token = page.window.view ?? page.window.replay
+          const admitted = consumeConversationWindowPage(page, pending)
+          if (admitted.kind === 'complete') return admitted.snapshot
+          pending = admitted.pending
+          cursor = page.nextCursor!
+        }
+      }
+      const first = await read()
+      expect(originals(first)[0]).toBe(ids.at(-1))
+      expect(first.window.navigation.older).toBeTruthy()
+      // The file can grow while reading older pages. This navigation keeps its original cut.
+      const later = provider === 'pi' ? { type: 'message', id: 'later', parentId: ids.at(-1), message: { role: 'user', content: 'later' } }
+        : { type: 'user', uuid: 'later', sessionId: 'native-main', message: { role: 'user', content: 'later' } }
+      await appendFile(f.path, jsonl([later]))
+      const all = await read(first.window.navigation.older!)
+      expect(originals(all)).toEqual([...ids].reverse())
+      expect(all.window.navigation.older).toBeNull()
+      expect(all.window.checkpoint).toEqual(first.window.checkpoint)
+      expect(all.units.every(unit => unit.records[0]?.original.kind === 'native' &&
+        unit.records[0].original.item.contentParts[0]?.kind === 'text' && unit.records[0].original.item.contentParts[0].text === body)).toBe(true)
+    } finally {
+      if (token) await rpc.call('agent.conversation.release', { ...ref, view: token })
+      await rpc.dispose()
+    }
+  } finally { await server.stop(); await f.close() }
 })
