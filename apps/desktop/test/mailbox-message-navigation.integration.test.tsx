@@ -499,14 +499,30 @@ it('an accepted complete native target remains locatable when only captured chan
   const consumers = inspectConversationConsumers({ hostId: 'local', agentSessionId: 'agent-1' }).consumers
   expect(consumers).toHaveLength(1)
   const acceptedId = consumers[0]!.accepted!.id
-  const opening = originalReads.find(receipt => receipt.page?.window.id === acceptedId && receipt.page.window.complete)!.page!
-  const opened = consumeConversationWindowPage(opening)
-  if (opened.kind !== 'complete') throw Error('The original accepted Activity frame is incomplete')
   const changes: Awaited<ReturnType<typeof api.conversation.readConversationChanges>>[] = []
   const readChanges = vi.mocked(api.conversation.readConversationChanges).getMockImplementation()!
   vi.mocked(api.conversation.readConversationChanges).mockImplementation(async (...args) => {
     const page = await readChanges(...args); changes.push(page); return page
   })
+  // Opening history is partial. A real native invalidation and a later
+  // typed Provider cut establish the native target's complete changes coverage.
+  // The next captured-only invalidation is allowed to reuse that exact receipt.
+  const native = originalReading!, nextCut = { agentSessionId: 'agent-1', source: page().source, cursor: 'confirmed-native-cut' }
+  native.nativeChanges.mockImplementation(async (_id, options) => ({
+    hostId: 'local', agentSessionId: 'agent-1', source: page().source, checkpoint: nextCut, more: false,
+    items: options.checkpoint?.cursor === nextCut.cursor ? [] : [{ id: 'confirmed-native-peer', kind: 'assistant-message',
+      contentParts: [{ kind: 'text', text: 'A subsequent native source record' }] }]
+  }))
+  await vi.waitFor(() => expect(vi.mocked(native.client.observeSessionHistory)).toHaveBeenCalled(), { timeout: 8000 })
+  await act(async () => {
+    for (const [id, listener] of vi.mocked(native.client.observeSessionHistory).mock.calls) {
+      listener({ agentSessionId: id, source: page().source, kind: 'invalidated' })
+    }
+  })
+  await vi.waitFor(() => expect(changes.some(change => change.window.id === acceptedId && change.window.complete &&
+    change.coverage.some(entry => entry.source.kind === 'native' && entry.current === 'complete-through-cut') &&
+    change.window.checkpoint.frontier.cuts.some(cut => cut.kind === 'native' && cut.checkpoint.cursor === nextCut.cursor))).toBe(true),
+    { timeout: 8000 })
   const capturedOwner = originalReading!.store.readCapturedHistory.bind(originalReading!.store)
   const failure = 'The original captured delta is temporarily unavailable'
   let unavailableReads = 0
@@ -533,13 +549,17 @@ it('an accepted complete native target remains locatable when only captured chan
       expect(accepted).toBeDefined()
       expect(accepted!.coverage.filter(coverage => coverage.source.kind === 'native' && coverage.source.providerId === source.providerId &&
         coverage.source.nativeSessionId === source.nativeSessionId)).toMatchObject([{ current: 'complete-through-cut' }])
-      const result = consumeConversationWindowPage(accepted!, undefined, opened.snapshot)
-      if (result.kind !== 'complete') throw Error('The accepted changes frame is incomplete')
-      expect(result.snapshot.units.flatMap(unit => unit.records.map(record => record.reference)))
-        .toContainEqual({ hostId: 'local', agentSessionId: 'agent-1', source })
       expect(dom.container.querySelector(`.activity-feed [data-message-source-key='${key}']`)).toBe(target)
       expect(dom.container.querySelector('.activity-feed')!.textContent).toContain(failure)
     }, { timeout: 8000 })
+    // Relative frames can preserve originals by referencing their accepted base.
+    const replay = await originalRpc!.call('agent.conversation.inspect', { hostId: 'local', agentSessionId: 'agent-1',
+      view: accepted!.window.view!, ...(accepted!.processDetails ? { processDetails: accepted!.processDetails } : {}), limit: 100 })
+    expect(replay.window).toMatchObject({ id: acceptedId, revision: accepted!.window.revision, complete: true })
+    const result = consumeConversationWindowPage(replay)
+    if (result.kind !== 'complete') throw Error('The accepted changes frame is incomplete')
+    expect(result.snapshot.units.flatMap(unit => unit.records.map(record => record.reference)))
+      .toContainEqual({ hostId: 'local', agentSessionId: 'agent-1', source })
     const run = originalControl().run
     await act(async () => useAppStore.getState().setViewMode('agent-1', 'terminal', { focus: false }))
     await open('user'); await nativeActionReady()
