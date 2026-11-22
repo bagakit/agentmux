@@ -234,16 +234,6 @@
 /* Card width follows its lane even when the window itself is wide. */
 .focus-context-group__cards > [data-focus-card-key] { container: focus-task-card / inline-size; }
 @container focus-task-card (max-width: 260px) {
-  [data-focus-scan-card] .focus-context__identity { align-items: flex-start; }
-  [data-focus-scan-card] .focus-context__identity strong,
-  [data-focus-card-body='pending'] [data-focus-scan-card] .focus-context__copy > strong {
-    display: -webkit-box;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
-    white-space: normal;
-    overflow-wrap: anywhere;
-    line-height: 1.35;
-  }
   [data-focus-scan-card][data-bucket='attention'] .focus-context__detail {
     block-size: auto;
     -webkit-line-clamp: max(2, var(--focus-reply-lines, 2));
