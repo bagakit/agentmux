@@ -165,6 +165,7 @@ Browser 的协作者选择、创建 Agent、网页输入控制和程序执行分
 
 ### Browser 场景消息与框选沟通
 
+- Browser Tools 的元素批注可加入所选 Agent 的原 Composer 草稿。资格沿 Composer 的编辑条件，原对话无法续接时仍可编辑已有草稿。只加入当前页面的批注，多个可编辑目标时由用户明确选择。加入草稿不触发投递或恢复，之后的发送沿原 Composer 与 Core 的资格和回执。
 - 当前 Browser 提供快捷向操作者发消息的非模态浮窗。正文由用户编写并明确发送，作者保持用户；平台附带 Browser 场景，不包装成操作者给自己发的 A2A，不借 `agent send` 或终端注入改写作者。输入与实际投递沿[场景化用户输入](conversation-input.md#场景化用户输入)，准确格式与捕获来源边界由[amux 协议](../../specs/amux-protocol.md#场景捕获来源与原输入)持有；协议确认不代签浮窗、框选或安装交付。
 - 新草稿按准确 Browser 当前可信 Agent 关联中的 Host／AgentSession，结合该 Session 的实际 `AgentSessionControl`，确认并固定接收者；没有当前或历史 operation 不影响已确认关联的沟通。operation 的 operator、历史步骤、显示名称与 Provider 图标只作场景上下文，不授予投递身份，也不把旧操作者当作当前接收者。关联或实际 SessionControl 未确认时，明确本次接收目标未知及原关联／Session 的查验恢复动作，保留草稿、原页面、健康 Agent 与既有输入能力，不猜另一 Host、Agent 或 Run。
 - 旧草稿保留打开时确认的原接收 Host／AgentSession、Run 条件、消息身份与来源 Browser；页面 URL、导航、operation 和步骤带明确的捕获时刻。Agent 继续执行、Run 或关联改变、导航及历史步骤变化都不覆盖草稿、不暗改原目标／Run、不自动重发；捕获来源与后来发送时的已观察状态分别表达，缺失事实保持未知。本人显式建立新意见或处理原未准入输入，继续沿[场景化用户输入](conversation-input.md#场景化用户输入)及原队列的目标、条件与回执合同，不另造 Browser 投递通路。
