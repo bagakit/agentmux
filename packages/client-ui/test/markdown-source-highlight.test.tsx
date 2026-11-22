@@ -16,6 +16,33 @@ function highlighted(source: string) {
 }
 
 describe('Markdown source highlight ranges', () => {
+  it('skips grammar work for ordinary drafts with prose punctuation', () => {
+    const parse = vi.spyOn(grammar, 'parseMarkdownSource')
+    expect(highlighted('恢复原来的草稿。下一行还有要补充的内容！')).toEqual([])
+    expect(highlighted('Resume the original draft. Follow up tomorrow (if needed).\nA plain-text note: done.')).toEqual([])
+    expect(parse).not.toHaveBeenCalled()
+  })
+
+  it('keeps less obvious CommonMark and GFM source spellings in the grammar', () => {
+    const parse = vi.spyOn(grammar, 'parseMarkdownSource')
+    const cases = [
+      ['Header\n====', 'heading', 'Header\n===='],
+      ['Second\r---', 'heading', 'Second\r---'],
+      ['\uFEFF    original code', 'code', '    original code'],
+      ['Earlier\r\n\r\n  \tline of code', 'code', '  \tline of code'],
+      ['7. Item', 'list-marker', '7.'],
+      ['3) Item', 'list-marker', '3)'],
+      ['See WWW.example.test.', 'link', 'WWW.example.test'],
+      ['Mail first.last@example.test, please.', 'link', 'first.last@example.test'],
+      ['Read https://example.test.', 'link', 'https://example.test'],
+      ['<ftp://example.test>', 'link', '<ftp://example.test>']
+    ] as const
+    for (const [source, kind, token] of cases) {
+      expect(highlighted(source)).toEqual([[kind, token]])
+    }
+    expect(parse.mock.calls).toEqual(cases.map(([source]) => [source]))
+  })
+
   it('uses exact UTF-16 source offsets through BOM, CRLF, indentation and Unicode', () => {
     const source = '\uFEFF## 标题 😀\r\n\r\n  007. [x] **强调**\r\n\r\n  > [链](./x.md)\r\n\r\n```ts\r\nconst exact = "<tag>"\r\n```\r\n'
     expect(highlighted(source)).toEqual([

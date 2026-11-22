@@ -4,6 +4,7 @@ import { Editor } from '@tiptap/core'
 import { afterEach, expect, it, vi } from 'vitest'
 import { InlineComposer, documentDraft } from '../src/components/InlineComposer.js'
 import { encodeSemanticReference } from '../src/lib/composer-semantic-reference.js'
+import * as grammar from '../src/lib/markdown-source.js'
 import { getMarkdownSourceHighlights } from '../src/lib/markdown-source-highlight.js'
 import { ClientUiProvider, type ClientUiPlatform } from '../src/platform.js'
 
@@ -42,6 +43,32 @@ async function mount(original: string) {
     .map(element => [element.dataset.markdownToken, element.textContent])
   return { field, editor: field.editor, changed, selected, keyDown, tokens }
 }
+
+it('skips the Markdown grammar for an original prose draft, including after undoing markup', async () => {
+  const parse = vi.spyOn(grammar, 'parseMarkdownSource')
+  const original = '恢复原草稿。 Keep the rest (as written).'
+  const { field, editor, changed, tokens } = await mount(original)
+  expect(documentDraft(editor.getJSON())).toBe(original)
+  expect(tokens()).toEqual([])
+  expect(parse).not.toHaveBeenCalled()
+
+  const marked = original + ' **待办**'
+  await act(async () => {
+    editor.commands.setTextSelection(original.length + 1)
+    editor.commands.insertContent(' **待办**')
+  })
+  expect(changed).toHaveBeenLastCalledWith(marked)
+  expect(tokens()).toEqual([['emphasis', '**待办**']])
+  expect(parse).toHaveBeenCalledWith(marked)
+
+  parse.mockClear()
+  await act(async () => editor.commands.undo())
+  expect(field.editor).toBe(editor)
+  expect(changed).toHaveBeenLastCalledWith(original)
+  expect(documentDraft(editor.getJSON())).toBe(original)
+  expect(tokens()).toEqual([])
+  expect(parse).not.toHaveBeenCalled()
+})
 
 it('colors the original draft across paragraphs and encoded reference atoms', async () => {
   const reference = encodeSemanticReference({ token: '', kind: 'file', label: 'original file', reference: 'src/original.ts' })
