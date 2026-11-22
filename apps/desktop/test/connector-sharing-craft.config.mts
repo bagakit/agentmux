@@ -5,7 +5,7 @@ import base from './connector-details-modern.config.mts'
 
 const owner = base.plugins![0] as Plugin
 const mutant = process.env.CONNECTOR_SHARING_MUTANT
-if (mutant && !['discard-selected-scope', 'receipt-label'].includes(mutant)) throw Error('Unknown Sharing counterexample')
+if (mutant && !['discard-selected-scope', 'receipt-label', 'discard-publication-fence'].includes(mutant)) throw Error('Unknown Sharing counterexample')
 
 export default defineConfig({ ...base, cacheDir: resolve(base.root!, '.cache/connector-sharing-craft'), plugins: [{
   name: 'connector-sharing-original-consumer', enforce: 'pre', resolveId: owner.resolveId,
@@ -22,6 +22,11 @@ export default defineConfig({ ...base, cacheDir: resolve(base.root!, '.cache/con
       const anchor = "return removing ? 'Removed from the group' : 'Published to the group'"
       if (original.split(anchor).length !== 2) throw Error('Publication label counterexample anchor changed')
       loaded = original.replace(anchor, "return 'Published to the group'")
+    }
+    if (mutant === 'discard-publication-fence' && path === 'packages/connectors/src/room-binding.ts') {
+      const anchor = "if (input.retainPublication && !continuous) refuse('ROOM_BINDING_TARGET_CHANGED')"
+      if (original.split(anchor).length !== 2) throw Error('Original publication counterexample anchor changed')
+      loaded = original.replace(anchor, 'void input.retainPublication')
     }
     if (!process.env.CONNECTOR_SHARING_LOADED) return loaded === original ? undefined : loaded
     const sha = (value: string) => createHash('sha256').update(value).digest('hex')

@@ -1,6 +1,8 @@
 // @vitest-environment happy-dom
 import { act } from 'react'
 import { expect, it, vi } from 'vitest'
+import { writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
 vi.mock('react-resizable-panels', async () => { const { createRequire } = await import('node:module'); return createRequire(import.meta.url)('../node_modules/react-resizable-panels/dist/react-resizable-panels.browser.development.cjs.js') })
 vi.mock('../src/renderer/src/components/TerminalView', () => ({ TerminalView: () => <div>Controlled terminal rendering</div> }))
 vi.mock('electron', () => ({ app: {}, nativeImage: {} }))
@@ -27,18 +29,18 @@ async function bind(id = 'sharing-original', group = 'oc_sharing', connectionId 
 }
 async function open() { await f.mount(); await wait(() => expect(document.querySelector('[data-channel-entry="feishu"]')).not.toBeNull()); await openConnectedGroup('oc_sharing', 'original-region', 'feishu'); await wait(() => expect(dialog()?.querySelector('.connector-group-details')).not.toBeNull()); await section('sharing') }
 
-it('Sharing choices retain a local draft across tabs and save the chosen scope to the original owner only after confirmation', async () => {
+it('Sharing choices retain a local draft and save only the input filter on the original publication', async () => {
   const saved = await bind()
   await open()
   const before = writes().length
   const radios = [...scope().querySelectorAll<HTMLInputElement>('input[type="radio"]')]
-  expect(radios.map(input => input.closest('label')?.textContent)).toEqual([expect.stringContaining('Only @mentions'), expect.stringContaining('Every message')])
+  expect(scope().querySelector('legend')?.textContent).toBe('Which group messages reach the Agent?')
+  expect(radios.map(input => input.closest('label')?.textContent)).toEqual([expect.stringContaining('@mentions and replies'), expect.stringContaining('Every message')])
   expect(scope().dataset.value).toBe(saved.scope.input)
   await act(async () => radios[1]!.click())
   expect(scope().dataset.value).toBe('all-messages')
-  expect(button('Save sharing').disabled).toBe(true)
-  const consent = dialog().querySelector<HTMLInputElement>('[data-connection-section="sharing"] input[type="checkbox"]')!
-  expect(consent.checked).toBe(false)
+  expect(button('Save sharing').disabled).toBe(false)
+  expect(dialog().querySelector('[data-connection-section="sharing"] input[type="checkbox"]')).toBeNull()
   await section('members'); await section('sharing')
   expect(scope().querySelector<HTMLInputElement>('input[value="all-messages"]')?.checked).toBe(true)
   const boundaries = dialog().querySelector<HTMLElement>('[aria-label="Context and sharing boundaries"]')!
@@ -47,17 +49,24 @@ it('Sharing choices retain a local draft across tabs and save the chosen scope t
   await act(async () => disclosure.querySelector('summary')!.click())
   expect(disclosure.open).toBe(true)
   expect(writes()).toHaveLength(before)
-  await act(async () => consent.click())
-  expect(button('Save sharing').disabled).toBe(false)
   await f.button('Save sharing')
-  await wait(() => expect(writes().slice(before)).toHaveLength(1))
+  await wait(() => expect(writes().slice(before), dialog().querySelector('.agent-connector-dialog__body')?.textContent).toHaveLength(1))
   const write = writes().at(-1)!
   expect(write.method).toBe('connection.binding.relink')
-  expect(write.input).toMatchObject({ bindingId: saved.bindingId, expectedRevision: saved.revision, connectionId: saved.connectionId, expectedConnectionRevision: 1, executionHostId: saved.executionHostId, agentSessionId: saved.agentSessionId, externalConversationId: saved.externalConversationId, scope: { input: 'all-messages', publication: saved.scope.publication } })
+  expect(write.input).toMatchObject({ bindingId: saved.bindingId, expectedRevision: saved.revision, connectionId: saved.connectionId, expectedConnectionRevision: 1, executionHostId: saved.executionHostId, agentSessionId: saved.agentSessionId, externalConversationId: saved.externalConversationId, scope: { input: 'all-messages', publication: saved.scope.publication }, retainPublication: true })
   expect(vi.mocked(api.connections.call).mock.calls.find(call => call[0] === write.method && (call[1] as { operationId?: string }).operationId === (write.input as { operationId: string }).operationId)?.[2]).toEqual(f.hostingTarget)
   await wait(() => expect(scope().dataset.value).toBe('all-messages'))
   const observed = await f.forward('connection.binding.inspect', { bindingId: saved.bindingId }, f.hostingTarget)
   expect(observed.current?.scope.input).toBe('all-messages')
+  expect(observed.current?.publicationBoundary).toEqual({ revision: saved.revision })
+  const anotherAudience = { ...f.original.input, operationId: 'relink-preserve-other-audience',
+    bindingId: saved.bindingId, expectedRevision: observed.current!.revision, connectionId: saved.connectionId, expectedConnectionRevision: 1,
+    externalConversationId: 'oc_new_audience', retainPublication: true } as const
+  const inputPath = join(f.original.root, 'relink-preserve-other-audience.json')
+  await writeFile(inputPath, JSON.stringify(anotherAudience))
+  const attemptedWidening = await f.cli(['binding', 'relink', '--input', inputPath])
+  expect(attemptedWidening).toMatchObject({ state: 'refused', code: 'ROOM_BINDING_TARGET_CHANGED' })
+  expect((await f.forward('connection.binding.inspect', { bindingId: saved.bindingId }, f.hostingTarget)).current).toEqual(observed.current)
 }, 120_000)
 
 it('Sharing audiences keep all original groups visible and reading or cancelling disconnect never writes', async () => {
