@@ -1,19 +1,20 @@
 import { McpServer } from '@modelcontextprotocol/server'
 import * as z from 'zod/v4'
 import { AgentMuxError, type AgentMuxRpcEndpoint, type AgentMuxRpcCredentials, type AgentMuxRpcParams, type AgentMuxRpcStreamInitial, type AgentMuxRpcStreamEvent } from '@agentmux/core'
-import { connectBrowserSdk, BROWSER_RPC_CALL_METHODS, type BrowserSdk } from '@agentmux/core/browser-sdk'
+import { connectBrowserSdk, BROWSER_RPC_CALL_METHODS, BROWSER_RPC_METHODS, type BrowserSdk } from '@agentmux/core/browser-sdk'
 
 const identity = z.string().min(1).max(128)
 function content(result: Record<string, unknown>, isError = false) {
   return { content: [{ type: 'text' as const, text: JSON.stringify(result) }], structuredContent: result, ...(isError ? { isError: true } : {}) }
 }
-function failure(error: unknown) {
+function errorFacts(error: unknown) {
   const e = error instanceof Error ? error : new Error('The original Browser request could not be confirmed.')
-  return content({ error: { code: 'code' in e && typeof e.code === 'string' ? e.code : 'BROWSER_ADAPTER_UNAVAILABLE', message: e.message,
+  return { code: 'code' in e && typeof e.code === 'string' ? e.code : 'BROWSER_ADAPTER_UNAVAILABLE', message: e.message,
     ...(e instanceof AgentMuxError ? { ...(e.detail === undefined ? {} : { detail: e.detail }), ...(e.controlFailure ? { controlFailure: e.controlFailure } : {}),
       ...('details' in e && e.details !== undefined ? { details: e.details } : {}), ...('candidates' in e && e.candidates !== undefined ? { candidates: e.candidates } : {}), ...(e.logId ? { logId: e.logId } : {}),
-      ...(e.creationFailure ? { creationFailure: e.creationFailure } : {}), ...(e.storageFailure ? { storageFailure: e.storageFailure } : {}) } : {}) } }, true)
+      ...(e.creationFailure ? { creationFailure: e.creationFailure } : {}), ...(e.storageFailure ? { storageFailure: e.storageFailure } : {}) } : {}) }
 }
+function failure(error: unknown) { return content({ error: errorFacts(error) }, true) }
 
 /** One tool invocation observes an original stream, retaining its initial Gap and exact event sequences. */
 async function followWindow(sdk: BrowserSdk, input: { operationId: string; afterSequence?: number; durationMs: number; maxEvents: number }, signal: AbortSignal) {
@@ -67,11 +68,15 @@ export async function createBrowserMcpServer(options: { endpoint: AgentMuxRpcEnd
   server.server.onclose = () => { void sdk.dispose() }
   server.registerTool('browser_discover', { description: 'Read this configured endpoint’s Browser method availability and exact targets; no page is selected automatically.', inputSchema: z.object({}).strict() },
     async (_args, ctx) => {
-      try {
-        const discovery = await sdk.discover(ctx.mcpReq.signal)
-        const targets = await sdk.call('browser.targets', {}, { signal: ctx.mcpReq.signal })
-        return content({ ...discovery, targets })
-      } catch (error) { return failure(error) }
+      const signal = ctx.mcpReq.signal
+      const [catalog, targets] = await Promise.allSettled([sdk.discover(signal), sdk.call('browser.targets', {}, { signal })])
+      const discovery = catalog.status === 'fulfilled' ? catalog.value : {
+        availability: 'unknown', methods: BROWSER_RPC_METHODS, methodError: errorFacts(catalog.reason)
+      }
+      if (targets.status === 'fulfilled') return content({ ...discovery, targets: targets.value })
+      const targetError = errorFacts(targets.reason)
+      if (catalog.status === 'rejected') return content({ ...discovery, targetError, error: errorFacts(catalog.reason) }, true)
+      return content({ ...discovery, targetError })
     })
   server.registerTool('browser_call', { description: 'Invoke an original Browser RPC method with its original params. Supply exact Browser/operation IDs. Caller identity and human approvals cannot be supplied here. Stop uses browser.stop with the original operationId; cancelling this tool does not assert page cancellation.',
     inputSchema: z.object({ method: z.enum(BROWSER_RPC_CALL_METHODS), params: z.record(z.string(), z.unknown()) }).strict() },
