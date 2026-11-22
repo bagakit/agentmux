@@ -99,6 +99,29 @@ it('retains independent originals on relation cycles and never infers associatio
   expect(summary).toHaveLength(3); expect(new Set(summary.map(value => value.id)).size).toBe(3)
 })
 
+it('preserves exact source identities without temporary source collections', () => {
+  const oldNative = { id: 'overlapping', kind: 'assistant-message' as const, contentParts: [{ kind: 'text' as const, text: 'Earlier native' }] }
+  const lastNative = { ...oldNative, contentParts: [{ kind: 'text' as const, text: 'Latest native' }] }
+  const oldCaptured = captured('overlapping'), lastCaptured = captured('overlapping', { content: 'Latest captured' })
+  const otherCaptured = captured('independent')
+  const native = page([oldNative, { ...oldNative, id: 'native-neighbor' }, lastNative])
+  const timeline = snapshot([oldCaptured, otherCaptured, lastCaptured, captured('foreign', { agentSessionId: 'foreign-session' })])
+  const copies = [vi.spyOn(native.items, 'map'), vi.spyOn(timeline.items, 'flatMap'), vi.spyOn(timeline.stream!.positions, 'map')]
+  try {
+    const { records } = projectConversationEventFacts({ agentSessionId: sid, historyPage: native, timeline })
+    const byKind = (kind: 'native' | 'captured') => records.filter(record => record.original.kind === kind)
+    const nativeRecords = byKind('native'), capturedRecords = byKind('captured')
+    expect(nativeRecords.map(record => record.original.item)).toEqual([lastNative, native.items[1]])
+    expect(capturedRecords.map(record => record.original.item)).toEqual([lastCaptured, otherCaptured])
+    expect(nativeRecords[0]?.original.item).toBe(lastNative)
+    expect(capturedRecords[0]?.original.item).toBe(lastCaptured)
+    expect(capturedRecords[0]?.revision).toBe(timeline.stream!.positions[2]?.revision)
+    expect(copies.map(spy => spy.mock.calls.length), 'source adapter must not build temporary source collections').toEqual([0, 0, 0])
+  } finally {
+    for (const spy of copies) spy.mockRestore()
+  }
+})
+
 it('does no event hashing for nonempty captured summaries at both input sizes and retains required native record hashing', () => {
   for (const count of [14, 112]) {
     const timeline = snapshot(Array.from({ length: 40 }, (_, index) => captured(`reply-${index}`)))

@@ -9,6 +9,7 @@ const changes: Record<string, [string, string, string]> = {
   'restore-summary-hashes': ['packages/conversation/src/conversation-stream.ts', 'return projectConversationGraph(input, event => event)', 'return projectConversationStream(input)'],
   'drop-graph-association': ['packages/conversation/src/conversation-stream.ts', 'const target = provenance?.sameEvent ?? adopted.targets.get(record.id)', 'const target = undefined'],
   'repeat-event-membership': ['packages/core/src/conversation.ts', 'const record = conversationEventPrimary(members, event.anchorId)', 'event.recordIds.map(id => records.get(id)!)\n    const record = conversationEventPrimary(members, event.anchorId)'],
+  'stage-source-records': ['packages/core/src/conversation-timeline.ts', 'const capturedPositions = new Map<string, NonNullable<typeof stream>[\'positions\'][number]>()\n  for (const position of stream?.positions ?? []) capturedPositions.set(position.id, position)', 'const capturedPositions = new Map(stream?.positions.map(position => [position.id, position]) ?? [])'],
   'change-full-version-policy': ['packages/conversation/src/conversation-stream.ts', 'conversationRevision({ policy: 1, versions: group.map(record => [record.id, record.revision]), event })', 'conversationRevision({ policy: 2, versions: group.map(record => [record.id, record.revision]), event })']
 }
 
