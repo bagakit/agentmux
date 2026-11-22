@@ -3,6 +3,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it, vi } from 'vitest'
+import { AgentMuxError } from '@agentmux/core'
 import { DESKTOP_SESSION_ATTRIBUTE, desktopActionSelector } from '../src/shared/desktop-actions.js'
 
 /**
@@ -150,14 +151,17 @@ type FailurePoint = 'none' | 'terminal-write' | 'cold-observation-failed' | 'loa
   'editor-owner-missing-next-cycle' | 'release-observation-failed' | 'model-retained-after-close' |
   'stop-receipt-missing' | 'stop-receipt-wrong-run' | 'stop-projection-retained' | 'new-tab-unavailable' |
   'browser-replacement-run' | 'unreported-webgl' | 'duplicate-webgl' | 'webgl-with-no-view' |
-  'base-addon-leak' | 'released-tab-retains-base-addon' | 'browser-retains-webgl'
+  'base-addon-leak' | 'released-tab-retains-base-addon' | 'browser-retains-webgl' |
+  'run-observation-unknown' | 'run-observation-wrong-id'
 
-function createWorld(options: { plan: readonly number[]; failAt: FailurePoint; rejectStopIds?: readonly string[]; webgl?: boolean }) {
+function createWorld(options: { plan: readonly number[]; failAt: FailurePoint; rejectStopIds?: readonly string[]; webgl?: boolean; firstRunAbsent?: boolean }) {
   const owners: Record<string, number> = { ...READY_LAUNCHER_OWNERS }
   const visibleWebgl = options.webgl ? 1 : 0
   let webglAddons = visibleWebgl
   const launcher: Record<WorkspaceKey, string | null> = { a: null, b: null, c: null }
-  const running = new Map<string, Record<string, unknown>>()
+  const running = new Map<string, { kind: 'terminal'; workspacePath: string; run: {
+    runId: string; state: 'running'; latestOutputBytes: number
+  } }>()
   const terminalTabs = new Map<string, { workspace: WorkspaceKey; tabId: string }>()
   const monaco: Record<WorkspaceKey, boolean> = { a: false, b: false, c: false }
   const stoppedRunIds: string[] = []
@@ -169,6 +173,21 @@ function createWorld(options: { plan: readonly number[]; failAt: FailurePoint; r
   let metricsCalls = 0
   let sessionCounter = 0
   let stopCount = 0
+  const projectionRead = vi.fn(async () => ({ subjects: [...running.values()] }))
+  const runRead = vi.fn(async ({ runId }: { kind: 'terminal-run'; runId: string }) => {
+    const subject = running.get(runId)
+    if (!subject || (options.firstRunAbsent && runRead.mock.calls.length === 1)) {
+      throw new AgentMuxError('The fixture has no such Run yet.', 'CTXMUX_run_not_found')
+    }
+    if (options.failAt === 'run-observation-wrong-id') {
+      return { ...subject, run: { ...subject.run, runId: 'different-run' } }
+    }
+    if (options.failAt === 'run-observation-unknown') {
+      throw new AgentMuxError('Original Run status is unconfirmed.', 'RUNTIME_UNAVAILABLE')
+    }
+    return subject
+  })
+  const core = { hostId: 'local', client: { runtimeProjection: projectionRead, runtimeSubject: runRead } }
 
   const adjust = (delta: Record<string, number>, sign: 1 | -1) => {
     for (const [name, value] of Object.entries(delta)) owners[name] = (owners[name] ?? 0) + sign * value
@@ -180,18 +199,9 @@ function createWorld(options: { plan: readonly number[]; failAt: FailurePoint; r
     const workspace = WORKSPACES[key]
     launcher[key] = id
     running.set(id, {
-      id,
       kind: 'terminal',
-      providerId: null,
-      processState: 'running',
-      hostId: workspace.hostId,
       workspacePath: workspace.path,
-      label: id,
-      createdAt: 0,
-      updatedAt: 0,
-      status: { state: 'idle', source: 'process', observedAt: 0 },
-      latestOutputBytes: 0,
-      control: { kind: 'terminal', hostId: workspace.hostId, runId: id, run: { runId: id } }
+      run: { runId: id, state: 'running', latestOutputBytes: 0 }
     })
     return id
   }
@@ -236,12 +246,8 @@ function createWorld(options: { plan: readonly number[]; failAt: FailurePoint; r
       newTabWorkspaces.push(key)
       webglAddons = visibleWebgl
       if (browserWarmSession && !owners.browserWebContents) {
-        launcher[key] = browserWarmSession
-        if (options.failAt === 'browser-replacement-run') {
-          const original = running.get(browserWarmSession)!
-          running.set(browserWarmSession, { ...original,
-            control: { kind: 'terminal', hostId: WORKSPACES[key].hostId, runId: 'different-run', run: { runId: 'different-run' } } })
-        }
+        if (options.failAt === 'browser-replacement-run') spawnLauncher(key)
+        else launcher[key] = browserWarmSession
         browserWarmSession = null
         adjust(TERMINAL_VIEW_BUNDLE, 1)
         return
@@ -368,17 +374,20 @@ function createWorld(options: { plan: readonly number[]; failAt: FailurePoint; r
     sampleCount: () => Math.floor(metricsCalls / METRICS_CALLS_PER_SAMPLE),
     stoppedRunIds,
     newTabWorkspaces,
+    projectionRead,
+    runRead,
     window: { webContents: { executeJavaScript } },
     runtime: {
       resourceOwnerCounts: () => ({
         sessionAttachmentOwners: owners.sessionAttachmentOwners,
         sessionAttachmentLeases: owners.sessionAttachmentLeases
       }),
-      snapshot: async () => ({ sessions: [...running.values()], timelines: {}, recoveryCandidates: [] }),
+      rpcClients: (hostId?: string) => hostId === undefined || hostId === core.hostId ? [core] : [],
+      snapshot: async () => { throw new Error('Resource probe unexpectedly read the full workspace snapshot.') },
       write: async (control: { runId: string }) => {
         if (options.failAt === 'terminal-write') throw new Error(FAILURE_MESSAGE)
-        const session = running.get(control.runId)
-        if (session) session.latestOutputBytes = 300_000
+        const terminal = running.get(control.runId)
+        if (terminal) terminal.run.latestOutputBytes = 300_000
       },
       stopSession: async (control: { runId: string }) => {
         // A stop the fixture is told to reject models a runtime whose teardown fails. The probe's
@@ -427,6 +436,8 @@ type Drive = {
   stoppedRunIds: readonly string[]
   newTabWorkspaces: readonly WorkspaceKey[]
   sampleCount: number
+  projectionReads: number
+  runReads: ReadonlyArray<{ kind: 'terminal-run'; runId: string }>
 }
 
 async function driveProbe(options: {
@@ -434,6 +445,7 @@ async function driveProbe(options: {
   failAt?: FailurePoint
   rejectStopIds?: readonly string[]
   webgl?: boolean
+  firstRunAbsent?: boolean
 }): Promise<Drive> {
   const directory = await mkdtemp(join(tmpdir(), 'agentmux-resource-probe-behavior-'))
   temporaryRoots.push(directory)
@@ -447,7 +459,8 @@ async function driveProbe(options: {
     plan: options.plan,
     failAt: options.failAt ?? 'none',
     rejectStopIds: options.rejectStopIds,
-    webgl: options.webgl
+    webgl: options.webgl,
+    firstRunAbsent: options.firstRunAbsent
   })
   hoisted.holder.world = world
   world.seed()
@@ -504,7 +517,9 @@ async function driveProbe(options: {
     report,
     stoppedRunIds: world.stoppedRunIds,
     newTabWorkspaces: world.newTabWorkspaces,
-    sampleCount: world.sampleCount()
+    sampleCount: world.sampleCount(),
+    projectionReads: world.projectionRead.mock.calls.length,
+    runReads: world.runRead.mock.calls.map(([target]) => target)
   }
 }
 
@@ -512,6 +527,31 @@ async function driveProbe(options: {
 const ASCENDING_PLAN = Array.from({ length: EXPECTED_SAMPLE_COUNT }, (_, index) => 400_000 + index * 10_000)
 
 describe('desktop resource probe behaviour', () => {
+  it('retries the absent original Run and reads membership once per sample', async () => {
+    const drive = await driveProbe({ plan: ASCENDING_PLAN, firstRunAbsent: true })
+    expect(drive.error).toBeNull()
+    expect(drive.resolved).toBe(true)
+    expect(drive.runReads.slice(0, 2)).toEqual([
+      { kind: 'terminal-run', runId: 'session-1' },
+      { kind: 'terminal-run', runId: 'session-1' }
+    ])
+    expect(drive.projectionReads).toBe(EXPECTED_SAMPLE_COUNT)
+    expect(drive.report?.phases.idle.attribution.coreCtxmux).toMatchObject({ sessionCount: 1, runCount: 1, runningRunCount: 1 })
+    expect(drive.report?.phases.multipleHiddenWorkspacesTabs.attribution.coreCtxmux)
+      .toMatchObject({ sessionCount: 4, runCount: 4, runningRunCount: 4 })
+  })
+
+  it.each([
+    ['run-observation-wrong-id', 'did not observe original Terminal Run'],
+    ['run-observation-unknown', 'Original Run status is unconfirmed']
+  ] as const)('reports %s without sampling a different or unobserved Run', async (failAt, error) => {
+    const drive = await driveProbe({ plan: ASCENDING_PLAN, failAt })
+    expect(drive.resolved).toBe(false)
+    expect(drive.report?.error).toContain(error)
+    expect(drive.projectionReads).toBe(0)
+    expect(drive.runReads).toEqual([{ kind: 'terminal-run', runId: 'session-1' }])
+  })
+
   it.each([false, true])('records cold Monaco and verifies each File occurrence with WebGL %s', async webgl => {
     const drive = await driveProbe({ plan: ASCENDING_PLAN, webgl })
     expect(drive.error).toBeNull()
