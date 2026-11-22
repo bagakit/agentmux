@@ -73,7 +73,8 @@ const reasonLabels: Record<string, string> = {
   'active-delay': 'The saved policy schedules a later recovery check.',
   'not-active': 'There is no qualifying recent activity.',
   'resume-disabled': 'The saved policy leaves recovery after exit on demand.',
-  'operation-unconfirmed': 'The result of the original operation is unknown.',
+  'operation-unconfirmed': 'The original Start result is unknown.',
+  'original-operation-unconfirmed': 'The original Start result is unknown.',
   'frontend-reconnected': 'The frontend reconnected to the original Run.'
 }
 
@@ -94,7 +95,10 @@ export function recoveryState(trace: RecoveryTrace, observedAt: number): Recover
       : 'The original Session is retained. No further automatic attempt is scheduled.', startUnknown ? 'unknown' : 'quiet', startUnknown ? 5 : 2)
   }
   if (startUnknown) {
-    return state('Result unconfirmed', next ?? 'Core checks the original Start receipt before another Start can qualify.', 'unknown', 5)
+    const follows = receipt?.phase === 'paused'
+      ? 'Automatic checks are paused. Open the original Session to inspect the unresolved Start.'
+      : next ?? 'Core checks the original Start receipt before another Start can qualify.'
+    return state('Result unconfirmed', follows, 'unknown', 5)
   }
   const queues = new Map<string, QueueEvent>()
   for (const event of trace.events) if (event.kind === 'queue') queues.set(`${event.lane}:${event.dependency}`, event)
