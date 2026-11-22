@@ -995,6 +995,8 @@ export type AgentProviderSessionHistoryContext = {
   agentSessionId?: string
   /** Exact retained native writer has ended. A content phase alone cannot supply this fact. */
   nativeWriterEnded?: true
+  /** Recheck that writer after capturing bytes, before making the fact durable. */
+  confirmNativeWriterEnded?(): Promise<boolean>
   /** Existing private Session credential for domain-separated content signatures; never a public locator. */
   contentSigningSecret?: string
   /** Private durable Core custody root. Never accepted from a public caller. */

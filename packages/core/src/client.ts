@@ -4616,7 +4616,7 @@ export class AgentMuxClient {
     return this.readSessionHistoryPage(agentSessionId, options)
   }
 
-  private nativeWriterEvidence(binding: NativeHistoryBinding, metadata: AgentMuxStoredAgentSession | null): { nativeWriterEnded?: true } {
+  private nativeWriterEvidence(binding: NativeHistoryBinding, metadata: AgentMuxStoredAgentSession | null): Pick<import('./types.js').AgentProviderSessionHistoryContext, 'nativeWriterEnded' | 'confirmNativeWriterEnded'> {
     if (!metadata || !sameNativeHandle(binding.handle, metadata.nativeHandle)) return {}
     const result = metadata.continuity?.supervision, frontend = this.terminalFrontendWatches.get(metadata.agentSessionId)?.frontend
     const ended = frontend?.run.runId === metadata.run.runId && frontend.backendState === 'exited' ||
@@ -4626,7 +4626,11 @@ export class AgentMuxClient {
     const terminalExited = !metadata.nativeActor?.frontendControl &&
       (this.endedRuns.get(metadata.run.runId)?.exitReason !== undefined ||
         activity?.run.runId === metadata.run.runId && 'boundary' in activity && activity.boundary === 'exited')
-    return ended || terminalExited ? { nativeWriterEnded: true } : {}
+    if (!ended && !terminalExited) return {}
+    return { nativeWriterEnded: true, confirmNativeWriterEnded: async () => {
+      const current = await this.store.readMetadata(metadata.agentSessionId).catch(() => null)
+      return !!current && sameRun(current.run, metadata.run) && sameNativeHandle(binding.handle, current.nativeHandle)
+    } }
   }
 
   private async readSessionHistoryPage(agentSessionId: string, options: AgentSessionHistoryPageOptions,

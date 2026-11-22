@@ -4,7 +4,7 @@ import type { AgentSessionHistoryQuestionAnswer, AgentSessionHistoryQuestionRequ
 import type { NativeHistoryItem, NativeHistoryPart, NativeHistoryReaderContext, NativeHistoryTarget,
   NativeHistoryText, NativeJsonlHistoryReader, NativeJsonlHistoryServices } from '../jsonl-history-services.js'
 
-type HistoryContext = NativeHistoryTarget & { workspacePath: string; limit: number; nativeWriterEnded?: true }
+type HistoryContext = NativeHistoryTarget & { workspacePath: string; limit: number }
 type Diagnosis = { code: string; message: string }
 type SavedQuestionFields = {
   questionRequest?: AgentSessionHistoryQuestionRequest
@@ -19,7 +19,7 @@ type MaterializedItem = NativeHistoryItem<never> & SavedQuestionFields
 type SavedHistoryReader<Text> = NativeJsonlHistoryReader<Text, MaterializedItem> & {
   sourceSizeBytes: number
   readAt(offset: number): Promise<{ value: Record<string, unknown>; start: number; end: number } | null>
-  atOriginalEnd(): Promise<boolean>
+  atClosedWriterEnd(): Promise<boolean>
   historyChangesCursor(): Promise<string>
   historyReplayCursor(): Promise<string>
 }
@@ -69,7 +69,7 @@ export function createCodexSavedHistory<Text extends { length: number }, Context
       return boundary && (payload.thread_id === undefined || payload.thread_id === context.source.nativeSessionId) &&
         (payload.session_id === undefined || payload.session_id === context.source.nativeSessionId) ? 'final' : 'ordinary'
     }
-    return context.nativeWriterEnded && await reader.atOriginalEnd() ? 'final' : 'waiting'
+    return await reader.atClosedWriterEnd() ? 'final' : 'waiting'
   }
 
   function metrics(record: Record<string, unknown>, payload: Record<string, unknown>, nativeSessionId: string): object {

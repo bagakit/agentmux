@@ -204,7 +204,7 @@ export class NativeJsonlHistoryReader {
             if (newline >= 0) { end = start + newline + 1; break }; end = start
           }
           return { start: changes.tail ? end : 0, end }
-        })
+        }, context.confirmNativeWriterEnded)
         await originalFile.close()
         lease = await store.open(receipt.reference)
         physicalPath = lease.path; originalFile = lease.file
@@ -519,9 +519,11 @@ export class NativeJsonlHistoryReader {
     } finally { this.forwardPosition = original; this.lastForwardStart = originalLastStart }
   }
 
-  /** A bounded read or retained image can end before the original writer's last record. */
-  async atOriginalEnd(): Promise<boolean> {
-    return !this.snapshotLease && (await this.file.stat()).size === (this.discardedTailSize ?? this.cut)
+  /** An immutable reader uses only the writer state sealed with its captured extent. */
+  async atClosedWriterEnd(): Promise<boolean> {
+    const snapshot = this.snapshotLease?.manifest
+    if (snapshot) return snapshot.writerEnded === true && this.cut === snapshot.end
+    return this.context.nativeWriterEnded === true && (await this.file.stat()).size === (this.discardedTailSize ?? this.cut)
   }
 
   /** Inspect the original record immediately before the validated changes cut.

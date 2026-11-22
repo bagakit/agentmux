@@ -13,7 +13,8 @@ import { cloneNativeFile, nativeDataGeneration } from './native-file-clone.js'
 type Stamp = { dev: string; ino: string; birth: string; size: string; mtime: string; ctime: string }
 export type NativeSnapshotContext = { directory: string; secret: string; agentSessionId: string; source: AgentSessionHistorySource; sourcePath: string }
 export type NativeSnapshotManifest = { version: 1; id: string; source: Pick<NativeSnapshotContext, 'agentSessionId' | 'source'>; locator: string;
-  origin: Stamp; dataGeneration?: number; file: Stamp; createdAt: number; purpose: 'scope' | 'range'; start: number; end: number; released?: true; retained?: true }
+  origin: Stamp; dataGeneration?: number; file: Stamp; createdAt: number; purpose: 'scope' | 'range'; start: number; end: number;
+  writerEnded?: true; released?: true; retained?: true }
 export type NativeSnapshotReceipt = { reference: string; release: string }
 export type NativeSnapshotLease = { manifest: NativeSnapshotManifest; path: string; file: FileHandle; close(): Promise<void> }
 const native = createRequire(import.meta.url)('fs-native-extensions') as { tryLock(fd: number, options?: { shared?: boolean }): boolean }
@@ -57,7 +58,8 @@ export class NativeSourceSnapshots {
     catch { throw fail('The retained snapshot manifest is unavailable; its original reference is retained.') }
     const m = value.value
     if (!m || m.version !== 1 || m.id !== id || !same(m.source, this.subject) || value.signature !== this.signature('manifest', m) ||
-      !validStamp(m.file) || !validStamp(m.origin) || !Number.isSafeInteger(m.createdAt) || !['scope', 'range'].includes(m.purpose) || !Number.isSafeInteger(m.start) || !Number.isSafeInteger(m.end) || m.start < 0 || m.end < m.start || m.end > Number(m.file.size))
+      !validStamp(m.file) || !validStamp(m.origin) || m.writerEnded !== undefined && m.writerEnded !== true ||
+      !Number.isSafeInteger(m.createdAt) || !['scope', 'range'].includes(m.purpose) || !Number.isSafeInteger(m.start) || !Number.isSafeInteger(m.end) || m.start < 0 || m.end < m.start || m.end > Number(m.file.size))
       throw fail('The original snapshot manifest could not be verified.')
     return m
   }
@@ -78,7 +80,7 @@ export class NativeSourceSnapshots {
   /** Capture and seal are one custody operation. The caller derives its accepted cut
    * from this immutable file, never from the live source after capture. */
   async capture(source: FileHandle, purpose: NativeSnapshotManifest['purpose'], signal: AbortSignal,
-    bounds: (snapshot: FileHandle, size: number) => Promise<{ start: number; end: number }>): Promise<NativeSnapshotReceipt> {
+    bounds: (snapshot: FileHandle, size: number) => Promise<{ start: number; end: number }>, confirmWriterEnded?: () => Promise<boolean>): Promise<NativeSnapshotReceipt> {
     signal.throwIfAborted()
     await this.collectAbandoned()
     const id = mintObjectId(), directory = this.path(id)
@@ -97,9 +99,11 @@ export class NativeSourceSnapshots {
         if (!state.isFile() || state.size > BigInt(Number.MAX_SAFE_INTEGER) || observation.dataGeneration !== undefined && state.size !== observation.origin.size) throw fail('The native clone extent differs from its qualified source.')
         const range = await bounds(file, Number(state.size))
         if (!Number.isSafeInteger(range.start) || !Number.isSafeInteger(range.end) || range.start < 0 || range.end < range.start || range.end > Number(state.size)) throw fail('The immutable native range is invalid.')
-        signal.throwIfAborted()
         await file.sync()
-        try { await this.save({ version: 1, id, source: this.subject, locator: this.context.sourcePath, origin: { ...stamp(observation.origin), size: String(state.size) }, ...(observation.dataGeneration === undefined ? {} : { dataGeneration: observation.dataGeneration }), file: stamp(state), createdAt: Date.now(), purpose, ...range }) } catch (error) {
+        const writerEnded = await confirmWriterEnded?.()
+        signal.throwIfAborted()
+        try { await this.save({ version: 1, id, source: this.subject, locator: this.context.sourcePath, origin: { ...stamp(observation.origin), size: String(state.size) }, ...(observation.dataGeneration === undefined ? {} : { dataGeneration: observation.dataGeneration }), file: stamp(state), createdAt: Date.now(), purpose, ...range,
+          ...(writerEnded ? { writerEnded: true } : {}) }) } catch (error) {
           // A rename with an unconfirmed directory ACK may have committed. Retain
           // this original candidate for inspection rather than inventing absence.
           if (error instanceof DurableWriteError && error.phase === 'after-replace') committed = true
