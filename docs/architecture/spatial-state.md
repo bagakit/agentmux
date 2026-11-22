@@ -47,6 +47,8 @@ Survey 显式组成多个 Tab 时，先完成已有编辑的 checkpoint，再由
 
 DOM 内容的寿命由窗口内 [`WorkbenchRegionOwners`](../../apps/desktop/src/renderer/src/components/WorkbenchRegionOwners.tsx) 按原 Region ID 持有。Tab 的几何与槽位仍由原 Workbench 呈现，Region 的 React 内容和原展示、文档、Mote 对话上下文随槽位移动，避免换 Workspace 或提升为新 Tab 时重建未提交输入。该 owner 只保存 React 内容与局部订阅，结构仍读原 Core 投影；单个 Region 内容更新不复制全部内容记录，也不订阅无关 Session。
 
+[WorkbenchLauncher](../../apps/desktop/src/renderer/src/components/WorkspaceWorkbench.tsx) 在首次实际展示时才建立已保存 Launcher 的输入界面。恢复位置和草稿由原 owner 独立完成。一旦展示，切换工作面继续使用同一编辑器。Launcher 的输入与预热行为见[Launcher 工作面](../design/behavior/workface-launcher.md)。
+
 Topic 创建和新讨论 Tab 使用 [`originalTopicAddress`](../../apps/desktop/src/shared/space-addresses.ts) 写入原内容身份，Category 地址只用于导航。还原时，同一 Core Zone 资源中已确认的内容身份优先于客户端 Tab 描述，分类移动不改写它。带首句的创建先提交原 Launcher 工作面，再由 Host 注册该 Topic，避免客户端自己的待保存布局与注册争用同一图的 revision；失败仍保留原 Launcher 和草稿。
 
 ### 创建即确认位置与后台保存的停滞
