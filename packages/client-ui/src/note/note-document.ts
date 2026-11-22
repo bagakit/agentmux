@@ -13,14 +13,14 @@ export type NoteInclude = { referenceId: string; noteId: string; path: string; w
 export type NoteDocument = { schema: typeof NOTE_SCHEMA; noteId: string; title?: string; journalDay?: string; content: JSONContent } & NoteSharedMetadata
 export type NoteDocumentRead = { status: 'valid'; note: NoteDocument; unanchoredBlockCount: number } | { status: 'invalid'; raw: string; message: string; sourceRange?: NoteSourceRange }
 export { inspectNoteCardSource, noteBlocksFromMessageMarkdown, serializeNoteDocument } from './note-markdown.js'
-import { parseNoteMarkdown } from './note-markdown.js'
+import { parseNoteMarkdown, type NoteCardSource } from './note-markdown.js'
 import { NoteSourceError, validateNoteDocument, type NoteSourceRange } from './note-document-validation.js'
 
 /** Read original Markdown without repairing IDs or resolving a name to a target. */
-export function readNoteDocument(raw: string, options?: { locateSource: boolean }): NoteDocumentRead {
+export function readNoteDocument(raw: string, options?: { locateSource?: boolean; onCardSource?(source: NoteCardSource): void }): NoteDocumentRead {
   try {
     const locations = options?.locateSource ? new WeakMap<object, NoteSourceRange>() : undefined
-    const note = parseNoteMarkdown(raw, locations)
+    const note = parseNoteMarkdown(raw, locations, options?.onCardSource)
     return { status: 'valid', note, unanchoredBlockCount: validateNoteDocument(note, true, locations) }
   } catch (error) {
     return { status: 'invalid', raw, message: error instanceof Error ? error.message : String(error),

@@ -1,5 +1,5 @@
 import type { editor, IRange } from 'monaco-editor'
-import { inspectNoteCardSource, noteCardAddresses, readNoteDocument } from '@agentmux/client-ui/note/note-document'
+import { noteCardAddresses, readNoteDocument, type inspectNoteCardSource } from '@agentmux/client-ui/note/note-document'
 import '../styles/recall-source-markers.css'
 
 const markerOwner = 'agentmux.recall-card'
@@ -24,9 +24,11 @@ export function attachRecallSourceMarkers(editor: editor.IStandaloneCodeEditor, 
     if (model.isDisposed()) return
     const source = model.getValue()
     const base = original()
-    const read = readNoteDocument(source, { locateSource: true })
-    const { bodyOffset, cards, issues } = inspectNoteCardSource(source)
-    const markers = issues.map(issue => ({ ...range(issue.start, issue.end), message: issue.message }))
+    let cardSource: ReturnType<typeof inspectNoteCardSource> = { bodyOffset: 0, cards: [], issues: [] }
+    const read = readNoteDocument(source, { locateSource: true, onCardSource: original => { cardSource = original } })
+    const { bodyOffset, cards, issues } = cardSource
+    const markers = issues.filter(issue => read.status !== 'invalid' || issue.start !== read.sourceRange?.start || issue.end !== read.sourceRange?.end)
+      .map(issue => ({ ...range(issue.start, issue.end), message: issue.message }))
     if (base !== baseline) {
       baseline = base
       saved = base?.includes(':::card{#') ? noteCardAddresses(base) : null
@@ -58,7 +60,7 @@ export function attachRecallSourceMarkers(editor: editor.IStandaloneCodeEditor, 
     }))
     if (read.status === 'invalid' && (read.sourceRange || !issues.length)) {
       diagnostics.push({ ...range(read.sourceRange?.start ?? 0, read.sourceRange?.end ?? Math.min(source.length, 1)),
-        message: read.message, severity: monaco.MarkerSeverity.Error, source: 'Recall Markdown' })
+        message: read.sourceRange ? read.message : `Document-wide issue. ${read.message}`, severity: monaco.MarkerSeverity.Error, source: 'Recall Markdown' })
     }
     monaco.editor.setModelMarkers(model, markerOwner, diagnostics)
   }

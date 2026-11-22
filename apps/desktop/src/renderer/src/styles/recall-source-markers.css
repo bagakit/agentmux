@@ -1,7 +1,8 @@
 .recall-source-editor { container-type: inline-size; }
 
 .recall-source-editor .monaco-hover-content {
-  max-inline-size: min(54ch, 80cqi);
+  /* Monaco sets a viewport-wide inline maximum before measuring its hover. */
+  max-width: min(54ch, 80cqi) !important;
   overflow-wrap: anywhere;
 }
 

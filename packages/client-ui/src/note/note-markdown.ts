@@ -230,7 +230,7 @@ function rawFenceContent(node: Md, body: string): JSONContent {
   return { type: 'noteRawBlock', attrs: { source, format: node.meta, blockId: null } }
 }
 
-function sourceRange(node: Md, bodyOffset: number): NoteSourceRange | undefined {
+function sourceRange(node: Pick<Md, 'position'>, bodyOffset: number): NoteSourceRange | undefined {
   const start = node.position?.start.offset, end = node.position?.end.offset
   return start === undefined || end === undefined ? undefined : { start: bodyOffset + start, end: bodyOffset + end }
 }
@@ -321,58 +321,60 @@ function blocks(nodes: readonly Md[], body: string, item = false, recover = true
       }
     }
   }
-  if (listType !== null || listStart !== undefined || headingLevel !== undefined || codeLanguage !== undefined) return fail('A field annotation is orphaned.')
+  if (listType !== null || listStart !== undefined || headingLevel !== undefined || codeLanguage !== undefined) {
+    const marker = nodes.at(-1)!
+    throw new NoteSourceError('This field annotation has no following block.', sourceRange(marker, bodyOffset))
+  }
   return result
 }
 
-function noteBodyBlocks(source: string, bodyOffset: number, locations?: WeakMap<object, NoteSourceRange>): JSONContent[] {
+function noteCardSource(body: string, bodyOffset: number) {
+  const cards: { id: string; opening: NoteSourceRange; closing: NoteSourceRange }[] = []
+  if (!body.includes(':::card')) return { bodyOffset, cards, issues: [] }
+  const tree = markdownReadingGrammar.parse(body)
+  const { groups, issues } = markdownCardGroups(body, tree.children, true)
+  for (const { id, start, end } of groups) cards.push({
+    id, opening: sourceRange(tree.children[start]!, bodyOffset)!, closing: sourceRange(tree.children[end]!, bodyOffset)!
+  })
+  return { bodyOffset, cards, issues: issues.map(issue => ({ ...issue, start: bodyOffset + issue.start, end: bodyOffset + issue.end })) }
+}
+export type NoteCardSource = ReturnType<typeof noteCardSource>
+
+function noteBodyBlocks(source: string, bodyOffset: number, locations?: WeakMap<object, NoteSourceRange>, onCards?: (source: NoteCardSource) => void): JSONContent[] {
   const parse = (body: string, offset: number) => blocks((parser.parse(body) as unknown as Md).children ?? [], body, false, true, bodyOffset + offset, locations)
-  if (!source.includes(':::card{#')) return parse(source, 0)
-  const tree = markdownReadingGrammar.parse(source)
+  const cardSource = noteCardSource(source, bodyOffset)
+  onCards?.(cardSource)
+  const { cards, issues } = cardSource, issue = issues[0]
+  if (issue) throw new NoteSourceError(issue.message, { start: issue.start, end: issue.end })
+  if (!cards.length) return parse(source, 0)
   const result: JSONContent[] = []
   let from = 0
-  const { groups, duplicateIds } = markdownCardGroups(source, tree.children)
-  if (duplicateIds.length) return fail('A Recall card identity is duplicated.')
-  for (const { id, start, end } of groups) {
-    const opening = tree.children[start]!.position!
-    const closing = tree.children[end]!.position!
-    result.push(...parse(source.slice(from, opening.start.offset), from))
-    const content = parse(source.slice(opening.end.offset, closing.start.offset), opening.end.offset!)
+  for (const { id, opening, closing } of cards) {
+    const openingEnd = opening.end - bodyOffset
+    result.push(...parse(source.slice(from, opening.start - bodyOffset), from))
+    const content = parse(source.slice(openingEnd, closing.start - bodyOffset), openingEnd)
     const card = { type: 'noteCard', attrs: { blockId: id }, content: content.length ? content : [{ type: 'paragraph' }] }
-    locations?.set(card, { start: bodyOffset + opening.start.offset!, end: bodyOffset + opening.end.offset! })
+    locations?.set(card, opening)
     result.push(card)
-    from = closing.end.offset!
+    from = closing.end - bodyOffset
   }
   result.push(...parse(source.slice(from), from))
   return result
 }
 
-/** The original parser supplies both accepted pairs and source offsets for editor feedback. */
-export function inspectNoteCardSource(raw: string) {
+/** Card boundaries and diagnostics, independently useful for inspecting original Source. */
+export function inspectNoteCardSource(raw: string): NoteCardSource {
   const header = readNoteMarkdownHeader(raw)
-  const bodyOffset = header.status === 'valid' ? header.bodyOffset : Number(raw.startsWith('\uFEFF'))
-  const cards: { id: string; opening: { start: number; end: number }; closing: { start: number; end: number } }[] = []
-  if (!raw.includes(':::')) return { bodyOffset, cards, issues: [] }
-  const body = raw.slice(bodyOffset)
-  const tree = markdownReadingGrammar.parse(body)
-  const { groups, issues } = markdownCardGroups(body, tree.children, true)
-  const range = (index: number) => {
-    const position = tree.children[index]!.position!
-    return { start: bodyOffset + position.start.offset!, end: bodyOffset + position.end.offset! }
-  }
-  for (const { id, start, end } of groups) cards.push({ id, opening: range(start), closing: range(end) })
-  return { bodyOffset, cards, issues: issues.map(issue => ({ ...issue, start: bodyOffset + issue.start, end: bodyOffset + issue.end })) }
+  const offset = header.status === 'valid' ? header.bodyOffset : Number(raw.startsWith('\uFEFF'))
+  return noteCardSource(raw.slice(offset), offset)
 }
 
-export function parseNoteMarkdown(raw: string, locations?: WeakMap<object, NoteSourceRange>): NoteDocument {
+export function parseNoteMarkdown(raw: string, locations?: WeakMap<object, NoteSourceRange>, onCards?: (source: NoteCardSource) => void): NoteDocument {
   const header = readNoteMarkdownHeader(raw)
-  if (header.status !== 'valid') {
-    const newline = raw.search(/[\r\n]/u)
-    throw new NoteSourceError(header.message, header.sourceRange ?? { start: 0, end: newline < 0 ? raw.length : newline })
-  }
+  if (header.status !== 'valid') throw new NoteSourceError(header.message, header.sourceRange)
   return { schema: NOTE_SCHEMA, noteId: header.noteId, ...(header.title === undefined ? {} : { title: header.title }),
     ...(header.journalDay === undefined ? {} : { journalDay: header.journalDay }),
-    ...(header.kind ? { kind: header.kind } : {}), ...(header.origin ? { origin: header.origin } : {}), content: { type: 'doc', content: noteBodyBlocks(header.body, header.bodyOffset, locations) } }
+    ...(header.kind ? { kind: header.kind } : {}), ...(header.origin ? { origin: header.origin } : {}), content: { type: 'doc', content: noteBodyBlocks(header.body, header.bodyOffset, locations, onCards) } }
 }
 
 const messageMarkdownTypes = new Set([
