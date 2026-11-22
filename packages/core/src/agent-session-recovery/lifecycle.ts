@@ -188,7 +188,13 @@ export class AgentSessionRunLifecycle {
     if (canonical) result.session = this.ports.events.projectSession(canonical)
     if (reservation.restart.startNotApplied) return { ...result, phase: 'starting', canRetry: true, detail: 'The original Run stopped. Its replacement Start was confirmed not applied; explicitly retry this same operation and frozen plan.' }
     if (reservation.preparedSession) {
-      const run = await this.inspectPreparedResume(reservation)
+      let run: CtxmuxAdapterRun | null
+      try { run = await this.inspectPreparedResume(reservation) }
+      catch (error) {
+        const detail = error instanceof Error ? error.message : String(error)
+        return { ...result, phase: 'unconfirmed', canRetry: false, detail,
+          ...(error instanceof AgentMuxError ? { failure: { code: error.code, message: detail, observedAt: result.observedAt } } : {}) }
+      }
       const frozen = reservation.preparedSession.continuity?.restartLaunch
       if (run?.lifecycleOperationId === operation && run.workspacePath === reservation.preparedSession.workspacePath && frozen &&
         frozen.program === run.program && frozen.argsDigest === createHash('sha256').update(JSON.stringify(run.args)).digest('base64url')) {
