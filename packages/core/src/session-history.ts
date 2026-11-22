@@ -240,7 +240,7 @@ export function normalizeSessionHistoryPage(
     page.changesCursor !== undefined && (typeof page.changesCursor !== 'string' || !page.changesCursor || page.changesCursor.length > 16_384) ||
     page.replayCursor !== undefined && (typeof page.replayCursor !== 'string' || !page.replayCursor || page.replayCursor.length > 16_384)) return invalid()
   // Invalid optional size metadata must not prevent an otherwise valid history page from being read.
-  const { sourceSizeBytes: _sourceSizeBytes, ...pageBody } = page
+  const { sourceSizeBytes: _sourceSizeBytes, revisionedIds: _revisionedIds, ...pageBody } = page
   const originalBody = { ...pageBody, items: page.items }, originalPage = sessionHistoryWithoutMetrics(withoutConversationProvenance(originalBody))
   if (new TextEncoder().encode(JSON.stringify(originalPage)).byteLength > SESSION_HISTORY_MAX_PAGE_BYTES) {
     throw new AgentMuxError('Native history page exceeds its byte budget.', 'AGENT_SESSION_HISTORY_TOO_LARGE')

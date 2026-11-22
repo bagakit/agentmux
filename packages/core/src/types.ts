@@ -1071,6 +1071,8 @@ export type AgentSessionQuestionReplyReceipt = {
 }
 
 export type AgentProviderSessionHistoryPage = Omit<AgentSessionHistoryPage, 'agentSessionId'> & {
+  /** Original stable record IDs whose later physical occurrences revise the same native item. */
+  revisionedIds?: readonly string[]
   /** Provider-issued witnesses for original records whose supplemental fields can arrive later. */
   supplementalRecords?: Readonly<Record<string, string>>
 }

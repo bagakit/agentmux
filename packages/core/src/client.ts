@@ -4678,7 +4678,7 @@ export class AgentMuxClient {
 
   private async readSessionHistoryPage(agentSessionId: string, options: AgentSessionHistoryPageOptions,
     originalSource?: AgentSessionHistorySource, trackSupplementalRecords?: true,
-    conversationRead?: ConversationNativeRead): Promise<AgentSessionHistoryPage & Pick<AgentProviderSessionHistoryPage, 'supplementalRecords'>> {
+    conversationRead?: ConversationNativeRead): Promise<AgentSessionHistoryPage & Pick<AgentProviderSessionHistoryPage, 'supplementalRecords' | 'revisionedIds'>> {
     if (this.providerReadsDisposed) {
       throw new AgentMuxError('History reading client was disposed.', 'AGENT_SESSION_HISTORY_CANCELLED')
     }
@@ -4732,7 +4732,10 @@ export class AgentMuxClient {
       // whole cut may settle a queued input; no extra history scan is started.
       if (nativeInputCoverage && options.cursor === undefined && normalized.nextCursor === null && normalized.changesCursor)
         await this.observeQueuedPromptResults(agentSessionId, source, items, controller.signal, () => binding.assertCurrent())
-      return { agentSessionId, sourceHostId: binding.sourceHostId, ...normalizeSessionHistoryPage(source, { ...normalized, items }, limit) }
+      const accepted = normalizeSessionHistoryPage(source, { ...normalized, items }, limit)
+      const revisioned = trackSupplementalRecords && Array.isArray(page.revisionedIds) ? new Set(page.revisionedIds) : undefined
+      return { agentSessionId, sourceHostId: binding.sourceHostId, ...accepted,
+        ...(revisioned ? { revisionedIds: accepted.items.filter(item => revisioned.has(item.id)).map(item => item.id) } : {}) }
     } finally {
       options.signal?.removeEventListener('abort', cancelled)
       lifetime.close()

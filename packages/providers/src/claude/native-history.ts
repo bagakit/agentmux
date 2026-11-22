@@ -219,18 +219,30 @@ export function createClaudeNativeHistory<Text extends { length: number }, Conte
   async function readClaudeSessionHistoryPage(context: Context) {
     const reader = await NativeJsonlHistoryReader.open(context)
     try {
-      const items: Item[] = []
-      while (items.length < context.limit) {
+      const items: Item[] = [], revisions = new Map<string, Item>()
+      let count = 0
+      while (count < context.limit) {
         const entry = await reader.readPrevious()
         if (!entry) break
         const item = await readMainRecord(reader, context, entry.value, entry.start)
         if (!item) continue
+        const revisioned = (entry.value.type === 'assistant' || entry.value.type === 'user') && entry.value.uuid === item.id
+        count++
+        // Reverse traversal saw the newest body first. An earlier occurrence
+        // supplies its position without consuming another message or byte budget.
+        if (revisioned && revisions.has(item.id)) {
+          const latest = revisions.get(item.id)!
+          items.splice(items.indexOf(latest), 1)
+          items.push(latest)
+          continue
+        }
         const original = await reader.materializeItem(item)
         if (!reader.acceptHistoryItem(original)) break
         items.push(original)
+        if (revisioned) revisions.set(item.id, original)
       }
       const nextCursor = await reader.nextCursor()
-      return { source: context.source, items: items.reverse(), nextCursor,
+      return { source: context.source, items: items.reverse(), nextCursor, revisionedIds: [...revisions.keys()],
         changesCursor: await reader.historyChangesCursor(), replayCursor: await reader.historyReplayCursor(), sourceSizeBytes: reader.sourceSizeBytes }
     } finally { await reader.close() }
   }
