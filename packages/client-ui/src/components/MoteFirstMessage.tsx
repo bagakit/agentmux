@@ -1,3 +1,4 @@
+import { agentPromptSubmissionOutcome, type MoteMainSetupResult } from '@agentmux/core/mote-dialogue'
 import { ConversationMessage } from './ConversationMessage.js'
 import { HUMAN_SPEAKER_ID } from '../lib/conversation-speaker.js'
 import '../styles/mote-first-message.css'
@@ -5,6 +6,19 @@ import '../styles/mote-first-message.css'
 /** What the original start receipt says about this first message, from the owner's own records only. */
 /** `held` is a draft kept on this device until the main conversation is read; nothing has been sent yet. */
 export type MoteFirstMessageStage = 'held' | 'sending' | 'delivered' | 'unconfirmed'
+
+/** Use the original setup receipt and pending submission to describe this first message. */
+export function moteFirstMessageStage(
+  result: Partial<Pick<MoteMainSetupResult, 'record' | 'deferredInput'>> | null,
+  busy: boolean,
+  operationId: string
+): MoteFirstMessageStage {
+  const query = result?.record?.moteMain?.deferredInput
+  if (!result) return busy ? 'sending' : 'unconfirmed'
+  if (query?.operationId !== operationId) return 'unconfirmed'
+  const outcome = agentPromptSubmissionOutcome(result.deferredInput?.record ?? null)
+  return outcome === 'admitted' || outcome === 'terminal-confirmed' ? 'delivered' : 'unconfirmed'
+}
 
 /**
  * The first message of a Main that is still being created, drawn where the conversation will draw it:

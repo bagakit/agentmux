@@ -15,7 +15,7 @@ import { MobileMoteMainActions, type MobileMoteMainStartState, type MobileMoteSt
 import type { MobileMoteDialogue } from '../conversation/MobileMoteConversation'
 import { useMobileWebUpdateSafetyOwner } from '../mobile-web/update-safety'
 import { BrandIcon } from '@agentmux/client-ui/components/BrandIcon'
-import { MoteFirstMessage, type MoteFirstMessageStage } from '@agentmux/client-ui/components/MoteFirstMessage'
+import { MoteFirstMessage, moteFirstMessageStage } from '@agentmux/client-ui/components/MoteFirstMessage'
 import type { AppIconId } from '@agentmux/client-ui/app-icon-catalog'
 
 type AutomaticQuery = import('../conversation/mote-main-input').MobileMoteRolloverQuery
@@ -27,15 +27,6 @@ function AutomaticStart({ state, query, begin }: { state: MobileMoteMainStartSta
     }
   }, [query, state.ready, state.busy, begin])
   return null
-}
-
-/** The first message's stage from the original setup receipt alone; no result yet is still sending. */
-export function mobileMoteFirstMessageStage(result: MoteMainSetupResult | null, busy: boolean, operationId: string): MoteFirstMessageStage {
-  const query = result?.record?.moteMain?.deferredInput
-  if (!result) return busy ? 'sending' : 'unconfirmed'
-  if (query?.operationId !== operationId) return 'unconfirmed'
-  const outcome = agentPromptSubmissionOutcome(result.deferredInput?.record ?? null)
-  return outcome === 'admitted' || outcome === 'terminal-confirmed' ? 'delivered' : 'unconfirmed'
 }
 
 /** Welcome is a view over the existing Device draft and Core setup intent, never a new input queue. */
@@ -129,7 +120,7 @@ export function MobileMoteConversationStart({ client, target, identity, platform
         const query = retained?.input.moteMain?.deferredInput
         const pending = sent?.key === key ? sent : query ? { ...query, raw: query.prompt, key } : null
         return pending ? <MoteFirstMessage messageId={'mote-first:' + pending.operationId} prompt={pending.prompt} name={identity.mote?.name ?? identity.name}
-        showPrompt={draft !== pending.raw} stage={mobileMoteFirstMessageStage(state.result, state.busy || starting, pending.operationId)}
+        showPrompt={draft !== pending.raw} stage={moteFirstMessageStage(state.result, state.busy || starting, pending.operationId)}
         action={state.pending.length ? { label: '核对', disabled: Boolean(state.checking), onClick: () => state.inspect(retained?.input.operationId ?? state.pending[0]!) } : { label: '核对', disabled: Boolean(state.checking), onClick: () => { state.refresh(); dialogue.refresh() } }} /> : undefined
       })()}
       composer={<MobileComposerSource sourceKey={mobileWelcomeComposerSource(mode)}

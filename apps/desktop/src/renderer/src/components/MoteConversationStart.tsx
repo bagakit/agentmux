@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { ComposerSource } from '@agentmux/client-ui/components/ComposerHost'
 import { MoteConversationStart as StartScene, MoteConversationHistory, moteConversationHistoryRows, type MoteConversationHistorySource as Source } from '@agentmux/client-ui/components/MoteConversationStart'
-import { MoteFirstMessage, type MoteFirstMessageStage } from '@agentmux/client-ui/components/MoteFirstMessage'
+import { MoteFirstMessage, moteFirstMessageStage } from '@agentmux/client-ui/components/MoteFirstMessage'
 import { useShallow } from 'zustand/react/shallow'
 import { agentPromptSubmissionOutcome } from '@agentmux/core/mote-dialogue'
 import { mintObjectId } from '@agentmux/core/object-id'
@@ -20,15 +20,6 @@ import { sessionPresentationById } from '../lib/session-presentation'
 import { moteEntryDraftKey, type MoteHeldEntryInput } from '../lib/mote-entry-hold'
 import type { MoteMainDeferredInput } from '@agentmux/core/mote-dialogue'
 
-
-/** The first message's stage from the original setup receipt alone; no result yet is still sending. */
-function desktopFirstMessageStage(result: MoteMainActionResult | null, busy: boolean, operationId: string): MoteFirstMessageStage {
-  const query = result?.record?.moteMain?.deferredInput
-  if (!result) return busy ? 'sending' : 'unconfirmed'
-  if (query?.operationId !== operationId) return 'unconfirmed'
-  const outcome = agentPromptSubmissionOutcome(result.deferredInput?.record ?? null)
-  return outcome === 'admitted' || outcome === 'terminal-confirmed' ? 'delivered' : 'unconfirmed'
-}
 
 /** The welcome uses the existing durable Launcher draft and original Main setup admission. */
 export function MoteConversationStart({ scope, active, mode, onConfigure, onOpenMain, onOpenCreated, onOpenPeriod, automatic, held, onHeldSettled }: {
@@ -152,7 +143,7 @@ export function MoteConversationStart({ scope, active, mode, onConfigure, onOpen
       pending={(() => {
         const pending = sent?.key === key ? sent : state.retainedInput ? { ...state.retainedInput, key } : null
         return pending ? <MoteFirstMessage messageId={'mote-first:' + pending.operationId} prompt={pending.prompt} name={scope.topic.title}
-        showPrompt={draft !== pending.prompt} stage={desktopFirstMessageStage(state.result, state.busy, pending.operationId)}
+        showPrompt={draft !== pending.prompt} stage={moteFirstMessageStage(state.result, state.busy, pending.operationId)}
         action={{ label: '核对', disabled: Boolean(state.checking), onClick: () => {
           // Check the creation request itself, never the first message's own id; with none known yet, reread.
           const request = state.retainedInput?.creationOperationId ?? state.pending[0] ?? state.result?.operationId ?? state.reading?.operationId
