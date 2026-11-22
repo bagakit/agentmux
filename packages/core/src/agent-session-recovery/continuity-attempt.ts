@@ -1,9 +1,10 @@
 import { resumeResolutionRequest, resumeResolutionDigest } from '../agent-prepared-resume.js'
+import type { RecoveryCheck } from '@agentmux/resurge'
 import { sameAutomaticInputSource } from '../automatic-input-source.js'
 import type { AgentSessionRunLifecycle } from './lifecycle.js'
 import type { AgentSessionRecoveryReconciler } from './reconciliation.js'
 import { parseTerminalFrontendObservation } from '../agent-terminal-frontend.js'
-import { isAutomaticStartupBackend, startupBackgroundReceipt, startupStartDependency, type AgentSessionContinuitySupervisor, type StartupRecoveryObservation, type StartupStartPermit } from './supervisor.js'
+import { isAutomaticStartupBackend, recoveryAttemptId, startupBackgroundReceipt, startupStartDependency, startupStartFeedback, type AgentSessionContinuitySupervisor, type StartupRecoveryObservation } from './supervisor.js'
 import { inspectAgentSessionInterruption } from './interruption.js'
 import { prepareContinuityLaunchInput } from './input.js'
 import { isDeepStrictEqual } from 'node:util'
@@ -32,7 +33,6 @@ type AgentContinuityAttemptContext = {
   reconciler: AgentSessionRecoveryReconciler
   signal: AbortSignal
   startupObservation?: StartupRecoveryObservation
-  startPermit?: StartupStartPermit
 }
 
 function rolledBackResumeFailure(session: AgentMuxStoredAgentSession | undefined, operationId: string): AgentMuxError | null {
@@ -56,6 +56,7 @@ export async function performAgentContinuity(
   const { ports, supervisor, lifecycle, reconciler, signal } = context
   let startupObservation = context.startupObservation
   let retainedIdleBasis: ReturnType<typeof startupIdlePredecessor>
+  let resumedIdleAt: number | undefined
   const status = (runId: string) => input.trigger === 'startup'
     ? ports.runtime.kernel.status(runId, supervisor.startupStatusSignal())
     : ports.runtime.kernel.status(runId)
@@ -400,7 +401,8 @@ export async function performAgentContinuity(
       receipt.newRun = { ...result.run }
     }
     if (result.kind === 'pending' && result.nextActionAt !== undefined) receipt.nextActionAt = result.nextActionAt
-    else if (result.kind === 'pending' && result.reason === 'start-capacity') delete receipt.nextActionAt
+    else if (result.kind === 'pending' && (result.reason === 'start-capacity' ||
+        startupObservation?.deferStart && isInitialContinuityObservationReason(result.reason))) delete receipt.nextActionAt
     if (result.kind === 'pending' && current && !receipt.intentOperationId && !receipt.supervision && !['manual', 'input'].includes(receipt.trigger)) {
       if (current.nativeHandle?.kind === 'provider' && current.nativeHandle.providerId === current.providerId) receipt.nativeTarget = structuredClone(current.nativeHandle)
       receipt.supervision = { phase: result.nextActionAt === undefined ? 'paused' : 'observing', activeAttemptOperationId: receipt.operationId,
@@ -586,7 +588,9 @@ export async function performAgentContinuity(
     }
     if (unconfirmed) return waitForOriginalStart(evidence)
   }
-  if (current && originalStart && (exactPreparedStart || !originalStart.frontendReconnect && !originalStart.initializationRecovery)) {
+  if (current && originalStart && (exactPreparedStart || originalStart.kind === 'starting' ||
+      !originalStart.frontendReconnect && !originalStart.initializationRecovery &&
+      (originalStart.evidence.kind === 'run-ended' || originalStart.evidence.kind === 'run-missing'))) {
     const evidence = originalStart.evidence
     const originalEvidence = 'observedAt' in evidence && evidence.kind !== 'user-retired' ? evidence
       : { kind: 'run-unknown' as const, observedAt: now, message: 'The original Start is awaiting its receipt.' }
@@ -601,7 +605,10 @@ export async function performAgentContinuity(
         reason: 'session-run-changed', evidence: { kind: 'agent-session-store' } })
       if (!(error instanceof AgentMuxError && error.code === 'CTXMUX_run_not_found')) {
         const evidence = { kind: 'run-unknown' as const, observedAt: now, message: error instanceof Error ? error.message : String(error) }
-        if (originalStart) return await reconcileOriginalStart(originalStart, evidence) ?? waitForOriginalStart(evidence)
+        if (originalStart) {
+          const retained = originalStart.evidence.kind === 'run-running' ? originalStart.evidence : evidence
+          return await reconcileOriginalStart(originalStart, retained) ?? waitForOriginalStart(retained)
+        }
         if (prior) receipt.rechecks++
         const next = receipt.rechecks < policy.recheckMaxAttempts ? now + policy.recheckIntervalMs : undefined
         return pending('runtime-unverified', evidence, next)
@@ -650,8 +657,9 @@ export async function performAgentContinuity(
           if (observed?.sourceId === basis.predecessor.sourceId && observed.id === basis.predecessor.evidenceId &&
               observed.state === 'ended' && observed.endReason === 'completed' && observed.observedAt !== undefined) {
             retainedIdleBasis = basis
+            resumedIdleAt = observed.observedAt
             admission = agentContinuityAdmission({ session: current, trigger: receipt.trigger, policy,
-              admittedAt: receipt.admittedAt, now: Date.now(), resumedIdleAt: observed.observedAt })
+              admittedAt: receipt.admittedAt, now: Date.now(), resumedIdleAt })
           }
         } catch (error) { recordFailure(error) }
         signal.throwIfAborted()
@@ -879,12 +887,9 @@ export async function performAgentContinuity(
   }
   const dependency = current && input.trigger === 'startup' && !input.input && !input.messageInputRef && isAutomaticStartupBackend(receipt)
     ? startupStartDependency(current) : undefined
-  const needsPermit = dependency !== undefined &&
-    (context.startPermit?.dependency !== dependency || context.startPermit.operationId !== receipt.operationId)
-  const release = needsPermit && !startupObservation ? supervisor.tryStartupStart(dependency) : undefined
-  if (needsPermit && !release) return pending('start-capacity', evidence)
-  let outcome: import('@agentmux/resurge').RecoveryCheck = 'waiting'
-  try {
+  const start = async (): Promise<AgentMuxAgentContinuityResult> => {
+    signal.throwIfAborted()
+    ports.connection.assertConnectionEpoch(epoch)
     receipt.kind = 'starting'; receipt.reason = admission?.kind === 'resume' ? admission.reason : 'explicit-request'; receipt.evidence = evidence
     // An explicit re-entry may continue its own unfinished manual request after
     // that request's backend ended. A paused observation is not cancellation or
@@ -900,7 +905,20 @@ export async function performAgentContinuity(
     await assertPolicyLifecycle()
     current = await ports.sessions.updateExactAgentSession(input.agentSessionId, input.expectedRun, value => {
       assertStartupObservation(value)
-      if (dependency !== undefined) assertStartupStartState(value)
+      if (dependency !== undefined) {
+        assertStartupStartState(value)
+        if (startupObservation?.deferStart) {
+          const currentAdmission = receipt.intentOperationId ? undefined : agentContinuityAdmission({ session: value, policy, trigger: receipt.trigger,
+              admittedAt: receipt.admittedAt, now: Date.now(),
+              ...(receipt.timingOverride === undefined ? {} : { timingOverride: receipt.timingOverride }),
+              ...(resumedIdleAt === undefined ? {} : { resumedIdleAt }) })
+          if (startupStartDependency(value) !== dependency || currentAdmission &&
+              (currentAdmission.kind !== 'resume' || currentAdmission.reason !== admission?.reason)) {
+            throw new AgentMuxError('The original queued startup must renew its recovery eligibility.', 'AGENT_CONTINUITY_SUPERSEDED', undefined,
+              { disposition: 'not_applied', confirmedInputBytes: null })
+          }
+        }
+      }
       if (standing) assertStanding(value.futurePromptIntents?.[standing.intentId], value)
       assertPolicyDecision(value)
       if (completedRuntimeIntent) {
@@ -924,8 +942,16 @@ export async function performAgentContinuity(
         'The original recovery input was already frozen with another body or source.', 'AGENT_PROMPT_OPERATION_CONFLICT')
       const messageInput = originalMessage(value)
       const original = { ...structuredClone(receipt), ...(messageInput ? { messageInput } : {}) }
-      return { ...retainExecutor(value), continuity: original,
-        continuityOperations: { ...value.continuityOperations, [receipt.operationId]: original } }
+      const continuityOperations = { ...value.continuityOperations, [receipt.operationId]: original }
+      // A staged child names the next ordinal; an already charged child names
+      // the current ordinal. The Store fence above requires the exact active root.
+      if (dependency !== undefined && receipt.intentOperationId && observedRoot &&
+          receipt.operationId === recoveryAttemptId(receipt.agentSessionId, receipt.intentOperationId, observedRoot.attemptCount + 1)) {
+        const root = continuityOperations[receipt.intentOperationId]!
+        continuityOperations[root.operationId] = { ...root, supervision: { ...observedRoot, reason: 'attempt-admitted',
+          attemptCount: observedRoot.attemptCount + 1, observedAt: Date.now() } }
+      }
+      return { ...retainExecutor(value), continuity: original, continuityOperations }
     }, standing?.intentId)
     startupObservation = undefined
     retainedIdleBasis = undefined
@@ -942,7 +968,6 @@ export async function performAgentContinuity(
       // Re-read the accepted attempt so record cannot overwrite its separately observed evidence.
       const completed = current.continuityOperations?.[receipt.operationId]
       if (completed) receipt = structuredClone(completed)
-      if (!receipt.error) outcome = 'progress'
       return record({ kind: 'resumed', session: ports.events.projectSession(current), previousRun: { ...input.expectedRun }, run: { ...session.run },
         evidence: { kind: 'provider-native', providerId: decision.nativeHandle.providerId,
           nativeSessionId: decision.nativeHandle.sessionId, previousRun: decision.evidence } }, receipt.reason)
@@ -969,12 +994,26 @@ export async function performAgentContinuity(
         error.creationFailure.disposition === 'not_applied'
       if (receipt.launchInput?.state === 'prepared') receipt.launchInput.state = notApplied ? 'not-applied' : 'unknown'
       if (notApplied) {
-        outcome = 'stalled'
         delete receipt.nextActionAt
         return record({ kind: 'unavailable', agentSessionId: input.agentSessionId, previousRun: receipt.previousRun,
           reason: 'start-not-applied', evidence })
       }
       return pending('operation-unconfirmed', evidence, policy.recheckMaxAttempts > 0 ? now + policy.recheckIntervalMs : undefined)
     }
-  } finally { release?.(outcome) }
+  }
+  if (dependency !== undefined && startupObservation?.deferStart) {
+    if (startupObservation.receipt.reason !== 'start-capacity') return pending('start-capacity', evidence)
+    startupObservation.deferStart(start)
+    return { kind: 'pending', agentSessionId: receipt.agentSessionId, previousRun: receipt.previousRun,
+      reason: 'start-capacity', evidence, continuity: structuredClone(startupObservation.receipt) }
+  }
+  if (dependency === undefined) return await start()
+  const release = startupObservation ? undefined : supervisor.tryStartupStart(dependency)
+  if (!release) return pending('start-capacity', evidence)
+  let outcome: RecoveryCheck = 'finished'
+  try {
+    const result = await start()
+    outcome = startupStartFeedback(result)
+    return result
+  } finally { release(outcome) }
 }
