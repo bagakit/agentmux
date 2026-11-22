@@ -16,15 +16,27 @@ const sid = 'range-managed-session', native = 'range-native-session'
 const start = new Date(_hygiene_fixtureYear - 1, 0, 1, 23, 30).getTime()
 let container: HTMLDivElement, root: Root, home: string, client: AgentMuxClient, page: AgentSessionHistoryPage
 let bandRect: DOMRect, controls: ReturnType<typeof vi.spyOn>[]
+let rulerWidth: number
+let resizeReceivers: Array<{ receive: ResizeObserverCallback; target?: Element; active: boolean }>
 const feedRect = () => new DOMRect(10, 20, 332, 400)
-const trackRect = () => new DOMRect(10, 50, 332, 14)
+const trackRect = () => new DOMRect(10, 50, rulerWidth, 14)
 const records = () => conversationRulerRecords(sid, page, [])
 const scale = () => createRulerScale(records().map(record => record.recordedAt), 332)
 const select = vi.fn(), outsideEscape = vi.fn()
 
 beforeEach(async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
-  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  rulerWidth = 332
+  resizeReceivers = []
+  vi.stubGlobal('ResizeObserver', class {
+    readonly observation: (typeof resizeReceivers)[number]
+    constructor(receive: ResizeObserverCallback) {
+      this.observation = { receive, active: true }
+      resizeReceivers.push(this.observation)
+    }
+    observe(target: Element) { this.observation.target = target }
+    disconnect() { this.observation.active = false }
+  })
   vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
     if (this.classList.contains('activity-ruler__band')) return bandRect
     if (this.classList.contains('activity-ruler__track')) return trackRect()
@@ -56,15 +68,23 @@ afterEach(async () => {
   await client.dispose(); await rm(home, { recursive: true }); vi.restoreAllMocks(); vi.unstubAllGlobals()
 })
 async function render(node: ReactNode) { await act(async () => root.render(node)) }
-async function view(from = 1, to = 3, selectedIndex: number | null = null, extra: Partial<Parameters<typeof Ruler>[0]> = {}) {
+async function view(from = 1, to = 3, selectedIndex: number | null = null, extra: Partial<Parameters<typeof Ruler>[0]> = {}, layout = true) {
   const current = scale()
   await render(<div className="activity-feed" onKeyDown={event => { if (event.key === 'Escape') outsideEscape() }}>
     <Ruler items={records()} scale={current} band={rulerBand(current, { from, to })} selectedIndex={selectedIndex} onSelect={select} {...extra} />
     <p id="original-body">Original selectable reply</p><textarea aria-label="Draft" defaultValue="Original draft" />
   </div>)
+  if (layout) await deliverResize(rulerWidth)
 }
 const track = () => container.querySelector<HTMLDivElement>('.activity-ruler__track')!
 const popup = () => container.querySelector<HTMLElement>('.activity-ruler__readout')
+async function deliverResize(width: number, observation = resizeReceivers.findLast(item => item.active && item.target === track())) {
+  rulerWidth = width
+  if (!observation) return
+  const target = observation.target!
+  const size = { inlineSize: width, blockSize: 14 }
+  await act(async () => observation.receive([{ target, borderBoxSize: [size], contentRect: new DOMRect(0, 0, width - 4, 14) } as ResizeObserverEntry], {} as ResizeObserver))
+}
 async function move(x: number, y = 57) { await act(async () => track().dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: x, clientY: y }))) }
 async function key(key: string) { const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }); await act(async () => track().dispatchEvent(event)); return event }
 
@@ -79,6 +99,53 @@ it('uses actual public endpoint facts and loaded ordinal count without fabricati
     expect(result).toEqual({ axis: 'ordinal', from: 2, to: 3, total: 4, count: 2 })
     expect(result).not.toHaveProperty('elapsed')
   }
+})
+it('keeps the cold ruler focusable and uses each real layout receipt without a synchronous geometry read', async () => {
+  rulerWidth = 200
+  const axes: NonNullable<Parameters<typeof Ruler>[0]['axes']> = ({ width }) =>
+    <ConversationAxis items={records()} belongs={() => true} label="Participants" size={16} width={width}
+      describe={() => ({ name: 'Execution Agent' })} selectedIndex={0} onSelect={select} />
+  const bounds = vi.mocked(Element.prototype.getBoundingClientRect)
+  bounds.mockClear()
+  await view(1, 3, 0, { axes }, false)
+  const ruler = track(), participantRow = container.querySelector('.activity-ruler__participants')
+  expect(bounds.mock.contexts).not.toContain(ruler)
+  expect(ruler.getAttribute('role')).toBe('slider')
+  expect(ruler.querySelector<HTMLElement>('.activity-ruler__tick')?.style.left).toBe('0%')
+  expect(participantRow).not.toBeNull()
+  expect(participantRow!.querySelector('button')).toBeNull()
+  await act(async () => ruler.focus())
+  await key('End')
+  expect(select).toHaveBeenLastCalledWith(4)
+  await act(async () => ruler.dispatchEvent(new MouseEvent('click', { clientX: 205, bubbles: true })))
+  expect(select).toHaveBeenLastCalledWith(4)
+
+  bounds.mockClear()
+  await deliverResize(200)
+  expect(ruler.querySelector<HTMLElement>('.conversation-ruler__density')?.style.width).toBe('5%')
+  expect(participantRow!.querySelector('button')).not.toBeNull()
+  await deliverResize(100)
+  expect(ruler.querySelector<HTMLElement>('.conversation-ruler__density')?.style.width).toBe('10%')
+  expect(bounds.mock.contexts).not.toContain(ruler)
+  expect(container.querySelector('.activity-ruler__participants')).toBe(participantRow)
+  expect(document.activeElement).toBe(ruler)
+
+  const participant = participantRow!.querySelector<HTMLButtonElement>('button')!
+  await act(async () => participant.focus())
+  const old = resizeReceivers.findLast(item => item.active && item.target === ruler)!
+  await view(1, 3, 0, { axes, visible: false }, false)
+  await deliverResize(200, old)
+  await view(1, 3, 0, { axes, visible: true }, false)
+  expect(participantRow!.querySelector('button')).toBe(participant)
+  expect(document.activeElement).toBe(participant)
+  expect(ruler.querySelector<HTMLElement>('.conversation-ruler__density')?.style.width).toBe('10%')
+  await deliverResize(0)
+  expect(participantRow!.querySelector('button')).toBe(participant)
+  rulerWidth = 0
+  select.mockClear()
+  await act(async () => ruler.dispatchEvent(new MouseEvent('click', { clientX: 11, bubbles: true })))
+  expect(select).not.toHaveBeenCalled()
+  expect(track()).toBe(ruler)
 })
 it('hits the rendered three-pixel right endpoint and keeps outside hover a moment', async () => {
   await view(4, 4); bandRect = new DOMRect(339, 50, 3, 14)

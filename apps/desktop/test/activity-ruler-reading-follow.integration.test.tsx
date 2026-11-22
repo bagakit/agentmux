@@ -51,7 +51,10 @@ class MeasuringObserver {
  observe(element: Element) { this.targets.add(element) }
  unobserve(element: Element) { this.targets.delete(element) }
  disconnect() { this.targets.clear() }
- measure(element: Element) { this.callback([{ target: element }] as ResizeObserverEntry[], this as unknown as ResizeObserver) }
+ measure(element: Element, width = 332) {
+  const size = { inlineSize: width, blockSize: 14 }
+  this.callback([{ target: element, borderBoxSize: [size], contentRect: new DOMRect(0, 0, width, 14) }] as ResizeObserverEntry[], this as unknown as ResizeObserver)
+ }
 }
 function record(n: number) {
  const user = n % 6 === 0
@@ -74,6 +77,11 @@ async function render(node: ReactNode, expected = page, sourceChanged = false) {
   expect(consumer?.error).toBeNull(); expect(consumer?.sourceError).toBeNull(); expect(consumer?.observationError).toBeNull()
   expect(consumer?.dirty).toBe(false)
  }, { timeout: 3000 })
+ const track = container.querySelector('.activity-ruler__track')
+ if (track) {
+  const measure = MeasuringObserver.instances.findLast(observer => observer.targets.has(track))
+  if (measure) await act(async () => measure.measure(track))
+ }
  acceptedReadCount = readCount()
 }
 function view(p = page) {
