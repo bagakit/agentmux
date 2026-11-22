@@ -29,9 +29,9 @@ Provider 解释原生初始化、会话创建／恢复及前台连接协议，�
 
 每次动作绑定 Session、expected Run、原 operation、原生目标和准确前台代次。副作用前保留目标与意图；未知回复、观察取消、Core owner 退出不改变原业务身份。Provider 的初始化状态区分权威未创建、准确已确认对象和未知；原生创建尚在途时加入原请求和晚回执，不把请求 ID 当作原生未提供的幂等承诺。
 
-Supervisor 通过已经保存的当前启动回执，将原候选键和受阻依赖交给独立的 [Resurge](../../packages/resurge/README.md)（`@agentmux/resurge`）。Resurge 持有单定时器、依赖轮转和观察速率，完成反馈仅改变同组节奏。Runtime 预检在 Session 串行区外执行，准确状态读取通过 ctxmux SDK 自己的可取消连接。进入原恢复事务后，在首次回执写入或 Start 准入时用原 Store 核对该回执与原生绑定。公共观察继续消费同一回执；Resurge 与 Cadence 无依赖。
+Supervisor 从已持久化的启动回执取得候选键和受阻依赖，交给独立的 [Resurge](../../packages/resurge/README.md)（`@agentmux/resurge`）。每个队列共用一个定时器，在依赖组间轮转，完成反馈只改变同组节奏。首次 Start 准入前，初始观察若因 Runtime 状态未知而暂停，Supervisor 会在 Session 串行区外通过 ctxmux SDK 的可取消连接重新读取原 Run。进入恢复事务后，Core 仍在原 Store 核对回执与原生绑定。公共观察消费同一回执。Resurge 与 Cadence 无依赖。
 
-自动冷启动先在观察预算内核对原候选资格，再进入独立的 Start 预算。少量已经完成资格核对的候选可以在内存中等待名额，其余仍由原 continuity 回执重建。等待期间释放 Session 串行区；开始执行时重新进入该串行区，并由原 Store 原子核对操作和目标。监督重试在增加原 attempt 计数前取得名额。Start 的进展只表达原本机执行路径取得进展，原生上下文和输入继续由各自的回执确认。已有准备回执的未知 Start 独立于旧 Run 读状态沿原操作对账。
+后台资格核对使用观察预算。通过核对后，候选才进入独立的 Start 准入队列。少量已就绪候选在内存中等待，其余仍由原 continuity 回执重建。等待名额期间释放 Session 串行区。选中后重新进入串行区，由原 Store 原子核对原操作、目标和当前资格。监督重试领取名额后才增加原 attempt 计数。Start 进展只反映本机执行路径，原生上下文和输入由各自的回执确认。Start 回执未知且已有原准备回执时，即使旧 Run 状态暂时不可读，Core 仍沿原操作对账。
 
 恢复输入观察器复用 Core Registry 已提交的状态与回执引用，内容变化仍由原输入 owner 核对。最后一项原操作离开观察队列时释放比较状态，持久记录仍由原 Store 读取。
 
