@@ -8,8 +8,10 @@ const root = resolve(import.meta.dirname, '../../..')
 const task = process.argv.find(value => value.startsWith('--task='))?.slice(7)
 const common = 'apps/desktop/test/agent-operation-feedback.test.tsx'
 const sourceCloseTest = 'apps/desktop/test/workbench-close-cli.test.ts'
+const sourceCloseConfig = process.env.AGENTMUX_WORKBENCH_CLOSE_TEST_CONFIG ?? 'apps/desktop/test/vitest.workbench-close.config.mts'
 const cases = {
   'focus-lifecycle': [
+    ['modal-waits-for-stop', 'apps/desktop/test/session-stop-dialog-operation.test.tsx', 'a pending Stop leaves'],
     ['modal-waits-for-restart', 'apps/desktop/test/session-stop-dialog-operation.test.tsx', 'a pending Restart releases'],
     ['repeat-restart-on-inspect', 'apps/desktop/test/session-stop-dialog-operation.test.tsx', 'a pending Restart releases']
   ],
@@ -39,7 +41,7 @@ async function check(name, files, mutant, testNamePattern) {
   await writeFile(loaded, '')
   const sourceClose = files.includes(sourceCloseTest)
   const args = ['--config.verify-deps-before-run=false', 'exec', 'vitest', 'run', '--config',
-    sourceClose ? 'apps/desktop/test/vitest.workbench-close.config.mts' : config, ...files,
+    sourceClose ? sourceCloseConfig : config, ...files,
     ...(sourceClose ? ['--testTimeout=90000'] : []),
     ...(testNamePattern ? ['--testNamePattern', testNamePattern] : [])]
   const result = await new Promise((done, reject) => {
@@ -55,6 +57,7 @@ async function check(name, files, mutant, testNamePattern) {
     assert.notEqual(result.code, 0, `${mutant} must fail its same consumer assertion`)
     assert.ok(result.log.includes(`MUTATION_APPLIED=${mutant}`), 'Actual production mutation loaded')
     assert.ok(result.log.includes(testNamePattern) && /Tests\s+\d+ failed/.test(result.log), 'A nonempty consumer test failed, not a missing suite or transform error')
+    if (task === 'focus-lifecycle') assert.match(result.log, /AssertionError:/u, 'The real interaction assertion rejected the mutation')
     const inputs = (await readFile(loaded, 'utf8')).trim().split('\n').filter(Boolean).map(line => JSON.parse(line))
     assert.ok(inputs.length > 0 && inputs.every(input => input.source !== input.loaded))
     runs.push({ name, outcome: 'RED', command: ['pnpm', ...args], inputs })
@@ -71,9 +74,11 @@ for (const [mutant, file, test] of cases) await check(mutant, [file], mutant, te
 await check('restored-green', files)
 if (task === 'focus-lifecycle') {
   const journey = 'actual Source focus-menu'
-  await check('source-close-green', [sourceCloseTest], undefined, journey)
+  const sourceCases = 'actual Source (focus-menu|lost-ack|Focus can cancel|Focus batch|Focus last original|tab-x|Focus refuses to apply)'
+  await check('source-close-green', [sourceCloseTest], undefined, sourceCases)
   await check('modal-waits-for-source-close', [sourceCloseTest], 'modal-waits-for-source-close', journey)
-  await check('source-close-restored-green', [sourceCloseTest], undefined, journey)
+  await check('repeat-source-close-on-inspect', [sourceCloseTest], 'repeat-source-close-on-inspect', 'actual Source lost-ack')
+  await check('source-close-restored-green', [sourceCloseTest], undefined, sourceCases)
 }
 if (task === 'T-004') {
   const candidateDirectory = resolve(root, process.argv.find(value => value.startsWith('--native-evidence='))?.slice('--native-evidence='.length) ?? '.local/agent-card-operations/product')

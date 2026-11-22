@@ -11,7 +11,7 @@ const require=createRequire(import.meta.url), {build}=await import('vite'), ts=r
 const fixture=join(desktop,'scripts/fixtures/dialog-surface-craft'), recovery=process.argv.includes('--recovery'), candidateOnly=process.argv.includes('--candidate-only'), restartOnly=process.argv.includes('--restart-only')
 const privateRoot=await mkdtemp(_hygiene_fixturePath("tmp/amx-dialog-craft-")), evidence=join(repository,'.tmp/dialog-surface-craft',("attempt-" + (globalThis.crypto.randomUUID()) + "" + (recovery?'-recovery':'') + ""))
 const hash=value=>createHash('sha256').update(value).digest('hex')
-const files=['components/ConfirmationDialog.tsx','components/SessionRestart.tsx','components/WorkspaceWorkbench.tsx','components/GoalDetail.tsx','components/QuickSwitcher.tsx','components/SpaceIconPicker.tsx','styles/overlays.css','styles/source-control.css','styles/session-region-host.css','styles/space-object-appearance.css']
+const files=['components/ConfirmationDialog.tsx','components/AgentOperationConfirmation.tsx','components/SessionRestart.tsx','components/WorkspaceWorkbench.tsx','components/GoalDetail.tsx','components/QuickSwitcher.tsx','components/SpaceIconPicker.tsx','styles/overlays.css','styles/source-control.css','styles/session-region-host.css','styles/space-object-appearance.css']
 const result={schema:'agentmux.dialog-surface-craft.v1',passed:false,recovery,candidateOnly,userRunTouched:false,
   boundary:'Actual isolated production Renderer, original Workbench/Store/confirmation and navigation callers. Controlled preview API and gallery facts; no real CLI, installed App, user Run, TCC or durable restart claim.',
   aestheticReview:'Root self-review only; independent image review pending under user no-messaging instruction',mutations:[],callers:[]}
@@ -85,10 +85,11 @@ export class Terminal extends xterm.Terminal { constructor(...args){super(...arg
   return {directory,outcome,rendered,identity}
 }
 async function callers(){
-  for(const caller of ['components/SessionRestart.tsx','components/WorkspaceWorkbench.tsx','components/WorkspaceSidebar.tsx','components/BranchesPanel.tsx','components/FileExplorer.tsx','components/settings/HostSettingsPane.tsx','components/GoalDetail.tsx']){
+  for(const caller of ['components/AgentOperationConfirmation.tsx','components/SessionRestart.tsx','components/WorkspaceWorkbench.tsx','components/WorkspaceSidebar.tsx','components/BranchesPanel.tsx','components/FileExplorer.tsx','components/settings/HostSettingsPane.tsx','components/GoalDetail.tsx']){
     const file=join(sourceRoot,caller),text=await readFile(file,'utf8'),source=ts.createSourceFile(file,text,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX),hits=[]
-    function visit(node){if((ts.isJsxOpeningElement(node)||ts.isJsxSelfClosingElement(node))&&node.tagName.getText(source)==='ConfirmationDialog')hits.push(node.getText(source));ts.forEachChild(node,visit)}
-    visit(source);assert.ok(hits.length>0,'Non-definition actual confirmation caller: '+caller);result.callers.push({symbol:'ConfirmationDialog',caller,hits,sha256:hash(text)})
+    const symbol=caller==='components/SessionRestart.tsx'?'AgentOperationConfirmation':'ConfirmationDialog'
+    function visit(node){if((ts.isJsxOpeningElement(node)||ts.isJsxSelfClosingElement(node))&&node.tagName.getText(source)===symbol)hits.push(node.getText(source));ts.forEachChild(node,visit)}
+    visit(source);assert.ok(hits.length>0,'Non-definition actual confirmation caller: '+caller);result.callers.push({symbol,caller,hits,sha256:hash(text)})
   }
 }
 

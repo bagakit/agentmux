@@ -102,7 +102,7 @@ try {
     loader: { '.png': 'file', '.jpg': 'file', '.avif': 'file', '.gif': 'file', '.svg': 'file', '.woff2': 'file', '.woff': 'file', '.ttf': 'file' } })
   receipt.metafile = built.metafile
   receipt.inputs = Object.fromEntries([...inputs].map(([path, sha]) => [relative(root, path), sha]))
-  for (const suffix of ['SurfaceToolDock.tsx', 'WorkspaceAgentRow.tsx', 'WorkspaceAgentSelection.tsx', 'FocusContextRow.tsx', 'FocusContextMenu.tsx', 'workspace-agent-order.ts', 'store.ts', 'ConfirmationDialog.tsx', 'GlobalFocusSurface.tsx', 'SessionRestart.tsx', 'agent-operation-feedback.ts']) {
+  for (const suffix of ['SurfaceToolDock.tsx', 'WorkspaceAgentRow.tsx', 'WorkspaceAgentSelection.tsx', 'FocusContextRow.tsx', 'FocusContextMenu.tsx', 'workspace-agent-order.ts', 'store.ts', 'ConfirmationDialog.tsx', 'AgentOperationConfirmation.tsx', 'GlobalFocusSurface.tsx', 'SessionRestart.tsx', 'agent-operation-feedback.ts']) {
     assert.ok([...inputs.keys()].some(path => path.endsWith('/' + suffix)), 'Actual nonempty production module: ' + suffix)
   }
   const html = join(out, 'index.html')

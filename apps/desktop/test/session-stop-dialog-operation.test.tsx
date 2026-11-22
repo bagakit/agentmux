@@ -127,7 +127,8 @@ it('a pending Stop leaves the original card readable with 停止中 and does not
     release = () => resolve(control.kind === 'agent' ? sessionStopReceipt(control, operationId!) : undefined)
   }))
   await open()
-  await act(async () => { button('Stop Agent')!.click() })
+  const confirm = button('Stop Agent')!
+  await act(async () => { confirm.click(); confirm.click() })
   try {
     expect(dialog()).toBeNull()
     expect(container.querySelector('.agent-operation-feedback[data-phase="pending"]')?.textContent).toContain('停止中')
@@ -202,7 +203,8 @@ it('a pending Restart releases Focus and checks the retained original before exp
     }))
   const otherWork = container.querySelector<HTMLInputElement>('input[aria-label="Other Focus work"]')!
   await open('Restart Session…')
-  await act(async () => button('Restart Session')!.click())
+  const confirm = button('Restart Session')!
+  await act(async () => { confirm.click(); confirm.click() })
   const operationId = restart.mock.calls[0]![1]
   try {
     expect(dialog()).toBeNull()

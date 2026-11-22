@@ -15,10 +15,11 @@ export default defineConfig({
     let code = snapshots[path] ?? original
     const effective = code, mutant = process.env.AGENTMUX_FOCUS_DIALOG_MUTANT
     if (owners.includes(path) && mutant === (path.endsWith('/SessionStop.tsx') ? 'stop-eager' : 'restart-eager')) {
-      const anchor = 'dialog: request !== null ? <ConfirmationDialog'
+      const anchor = 'dialog: request !== null ? <AgentOperationConfirmation'
       assert.equal(code.split(anchor).length - 1, 1, 'Unique loaded request presentation gate')
       assert.equal(code.split(' /> : null').length - 1, 1, 'Unique loaded request dialog end')
-      code = code.replace(anchor, 'dialog: <ConfirmationDialog').replace(' /> : null', ' />')
+      // Mount the actual shared confirmation on the formerly dormant arm while preserving its real request fields.
+      code = code.replace(' /> : null', " /> : <AgentOperationConfirmation title='Dormant confirmation' description='' confirmLabel='Confirm' step={{ kind: 'confirm', decide: () => null }} release={() => undefined} />")
       process.stderr.write(`MUTATION_APPLIED=${mutant}\n`)
     }
     if (path === 'apps/desktop/src/renderer/src/components/ConfirmationDialog.tsx') {

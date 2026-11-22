@@ -384,6 +384,14 @@ it.runIf(business)('actual Source Focus can cancel a pending location read witho
   await sourceViewCloseJourney('focus-location-cancel')
 })
 
+it.runIf(business).each(['confirmed', 'unknown'] as const)('actual Source Focus batch waits for its %s original receipt', async result => {
+  await sourceViewCloseJourney(result === 'confirmed' ? 'focus-batch' : 'focus-batch-lost')
+})
+
+it.runIf(business)('actual Source Focus batch advances after dismissing an independently confirmed original close', async () => {
+  await sourceViewCloseJourney('focus-batch-reconciled')
+})
+
 it.runIf(business)('actual Source Focus last original position disappears after confirmed view-only close', async () => {
   await sourceViewCloseJourney('focus-last-visible')
 })
@@ -400,8 +408,15 @@ async function sourceViewCloseJourney(entry: string) {
   const f = await fixture({ originalSource: true })
   const inputs = entry === 'focus-cancel' || entry === 'focus-location-failure' ? (['createAgent', 'resumeAgent', 'restartAgent', 'reopenAgent', 'writeAgent', 'pasteAgent', 'submitAgentPrompt'] as const).map(method => vi.spyOn(f.host.client, method)) : []
   if (entry === 'focus-cancel') vi.spyOn(f.host.client, 'runtimeSubject').mockRejectedValue(Error('The original Native observation is unavailable.'))
+  const batch = entry.startsWith('focus-batch')
   const originalTab = entry === 'region-x' ? 'target-tab' : 'healthy-tab', originalRegion = entry === 'region-x' ? 'file-region' : 'healthy-region'
-  if (entry !== 'region-x') f.store.setState(state => ({ layouts: { ...state.layouts, otherDisplay: createWorkspaceLayout('other-group', ['healthy-tab']) } }))
+  if (batch) {
+    const { createWorkbenchTab } = await import('../src/renderer/src/lib/workbench-tabs.js')
+    const second = createWorkbenchTab('another-agent-tab', { kind: 'agent', regionId: 'another-agent-region', workspaceId: 'W',
+      phase: 'attached', sessionId: f.agent.agentSessionId })
+    f.store.setState(state => ({ tabs: { ...state.tabs, [second.id]: second },
+      layouts: { W: createWorkspaceLayout('G', ['target-tab', 'healthy-tab', second.id]) } }))
+  } else if (entry !== 'region-x') f.store.setState(state => ({ layouts: { ...state.layouts, otherDisplay: createWorkspaceLayout('other-group', ['healthy-tab']) } }))
   const { prepareRendererUpdate } = await import('../src/renderer/src/store.js'); await prepareRendererUpdate('quit')
   const { bridge, destination } = await originalCloseBridge(f)
   const originalLocation = (await f.rpc.call('space.inspect', { target: { regionId: originalRegion } })).catalog.locations.find(location => location.displayWorkspaceId === 'W')!
@@ -411,7 +426,7 @@ async function sourceViewCloseJourney(entry: string) {
   const { api } = await import('../src/renderer/src/lib/api.js')
   const { WorkspaceWorkbench } = await import('../src/renderer/src/components/WorkspaceWorkbench.js')
   const { GlobalFocusSurface } = await import('../src/renderer/src/components/GlobalFocusSurface.js')
-  const { WorkbenchCloseRequests } = await import('../src/renderer/src/hooks/useWorkbenchTabsClose.js')
+  const { WorkbenchCloseRequests, useWorkbenchTabsClose } = await import('../src/renderer/src/hooks/useWorkbenchTabsClose.js')
   const { mainFocusPresentation } = await import('../src/renderer/src/lib/focus-tab-projection.js')
   const { workbenchSelectionCatalog } = await import('../src/renderer/src/lib/desktop-focus-navigation.js')
   const { originalSourceWorkspaceId, originalSourceTabProjectionId, originalSourceRegionProjectionId } = await import('../src/renderer/src/lib/original-space-navigation.js')
@@ -423,12 +438,22 @@ async function sourceViewCloseJourney(entry: string) {
   let holdApply: Promise<void> | undefined
   let releaseLocation: () => void = () => {}
   const holdLocation = entry === 'focus-location-cancel' ? new Promise<void>(done => { releaseLocation = done }) : undefined
+  let reconcileFirstClose = entry === 'focus-batch-reconciled'
   const calls = vi.spyOn(api.spaceMounts, 'call').mockImplementation(async (method, input, signal) => {
     if (entry === 'focus-location-failure' && method === 'closeLocations') throw Error('The original display position observation is unavailable.')
     if (method === 'closeLocations') await holdLocation
     if (method === 'close' && (input as { method: string }).method === 'space.close.apply') await holdApply
     const result = await bridge.api.call(method, input, signal)
-    if (entry === 'lost-ack' && method === 'close' && (input as { method: string }).method === 'space.close.apply') throw Error('Original close acknowledgement unavailable. The original operation is retained; check its original status.')
+    if (reconcileFirstClose && method === 'close' && (input as { method: string }).method === 'space.close.prepare') {
+      reconcileFirstClose = false
+      const record = (result as { operation: Core.SpaceCloseReceipt }).operation
+      // A distinct authorized caller completes the first original operation before this renderer can read its reply.
+      const { operation } = await bridge.api.call('close', { ...destination, method: 'space.close.apply',
+        request: { operationId: record.operationId, expectedPlanDigest: record.planDigest, decisions: core.spaceCloseDecisions(record.plan) } })
+      expect(operation).toMatchObject({ outcome: 'applied', diskDurability: 'confirmed' })
+      throw Error('First original close reply lost')
+    }
+    if ((entry === 'lost-ack' || entry === 'focus-batch-lost') && method === 'close' && (input as { method: string }).method === 'space.close.apply') throw Error('Original close acknowledgement unavailable. The original operation is retained; check its original status.')
     return result
   })
   vi.spyOn(api.spaceMounts, 'watch').mockImplementation(bridge.api.watch)
@@ -447,11 +472,23 @@ async function sourceViewCloseJourney(entry: string) {
   const workspaceId = originalSourceWorkspaceId(target), tabId = originalSourceTabProjectionId(target, originalTab)
   observer.setState({ activeWorkspaceId: workspaceId })
   if (entry === 'tab-x' || entry === 'region-x') observer.getState().openOriginalSpaceLocation({ target, occurrence: { tabId: originalTab, regionId: originalRegion, displayWorkspaceId: 'W', groupId: 'G' } })
+  const secondTabId = originalSourceTabProjectionId(target, 'another-agent-tab')
+  function BatchClose() {
+    const close = useWorkbenchTabsClose()
+    return createElement(Fragment, null,
+      createElement('button', { 'data-close-batch': '', 'data-close-active': close.active,
+        onClick() {
+          const group = observer.getState().layouts[workspaceId]?.groups.find(item => item.tabOrder.includes(tabId) && item.tabOrder.includes(secondTabId))
+          if (!group) throw Error('Both original Source Tabs must share one confirmed group')
+          void close.request({ workspaceId, group, tabIds: [tabId, secondTabId], subject: 'Close two original Agent views' })
+        } }, 'Close two original Agent views'), close.dialog)
+  }
   function Consumer() {
     const state = observer(), select = (reference: any) => state.selectMainRegion(reference, state.workbenchSpaceSelection)
     const presentation = mainFocusPresentation(state.workbenchSpaceSelection, state.tabs, workbenchSelectionCatalog(state), select)
     return createElement(Fragment, null,
       createElement(WorkbenchCloseRequests),
+      batch ? createElement(BatchClose) : null,
       createElement(GlobalFocusSurface, { workspaceOpen: false, onSelectContext: () => {}, onSelectLocation: select, presentation, viewTargets: {} }),
       createElement(WorkspaceWorkbench, { workspaceId, visible: state.mainSurface === 'workbench', viewTargets: {} }))
   }
@@ -460,6 +497,52 @@ async function sourceViewCloseJourney(entry: string) {
   cleanup.push(async () => { await act(async () => root.unmount()); node.remove() })
   await act(async () => root.render(createElement(Consumer)))
   const held = observer.getState()
+  if (batch) {
+    const request = node.querySelector<HTMLButtonElement>('[data-close-batch]')!
+    const locations = () => calls.mock.calls.filter(([method]) => method === 'closeLocations')
+    const apply = () => calls.mock.calls.filter(([method, input]) => method === 'close' && (input as { method: string }).method === 'space.close.apply')
+    const confirm = () => document.querySelector<HTMLButtonElement>('[data-confirm-label="Close"]:not([disabled])')
+    await act(async () => request.click())
+    if (entry === 'focus-batch-reconciled') {
+      const check = () => document.querySelector<HTMLButtonElement>('[data-confirm-label="Check original status"]:not([disabled])')
+      await vi.waitFor(() => expect(check()).not.toBeNull())
+      expect(locations()).toHaveLength(1)
+      await act(async () => check()!.click())
+      await vi.waitFor(() => expect(document.querySelector('.confirmation-dialog')?.textContent).toContain('Original view closed'))
+      await act(async () => document.querySelector<HTMLButtonElement>('.confirmation-dialog__cancel')!.click())
+      await vi.waitFor(() => expect(confirm()).not.toBeNull())
+      expect(locations()).toHaveLength(2)
+      await act(async () => document.querySelector<HTMLButtonElement>('.confirmation-dialog__cancel')!.click())
+      await vi.waitFor(() => expect(request.dataset.closeActive).toBe('false'))
+      expect(apply()).toHaveLength(0)
+      expect(f.store.getState().layouts.W!.groups[0]!.tabOrder).toContain('another-agent-tab')
+      return
+    }
+    await vi.waitFor(() => expect(confirm()).not.toBeNull())
+    holdApply = new Promise<void>(done => { releaseApply = done })
+    try {
+      const button = confirm()!
+      await act(async () => { button.click(); button.click() })
+      await vi.waitFor(() => expect(apply()).toHaveLength(1))
+      expect(document.querySelector('.confirmation-dialog')).toBeNull()
+      expect(locations()).toHaveLength(1)
+      expect(request.dataset.closeActive).toBe('true')
+    } finally { await act(async () => releaseApply()); holdApply = undefined }
+    if (entry === 'focus-batch-lost') {
+      await vi.waitFor(() => expect(request.dataset.closeActive).toBe('false'))
+      expect(locations()).toHaveLength(1)
+      expect(document.querySelector('[data-kind="source-close"][data-phase="unconfirmed"]')).not.toBeNull()
+    } else {
+      await vi.waitFor(() => expect(confirm()).not.toBeNull())
+      expect(locations().map(([, input]) => (input as { member: { tabId: string } }).member.tabId)).toEqual(['healthy-tab', 'another-agent-tab'])
+      await act(async () => document.querySelector<HTMLButtonElement>('.confirmation-dialog__cancel')!.click())
+      await vi.waitFor(() => expect(request.dataset.closeActive).toBe('false'))
+    }
+    expect(apply()).toHaveLength(1)
+    expect(f.store.getState().layouts.W!.groups[0]!.tabOrder).toContain('another-agent-tab')
+    expect((await f.native.client.status(f.other.runId)).state.type).toBe('running')
+    return
+  }
   if (entry === 'region-x') {
     const regionId = originalSourceRegionProjectionId(target, originalRegion)
     let region: HTMLElement | undefined
@@ -568,6 +651,7 @@ async function sourceViewCloseJourney(entry: string) {
       return await execute(request)
     } })
   }
+  const locationReview = document.querySelector('.confirmation-dialog')
   await act(async () => document.querySelector<HTMLElement>('[data-confirm-label="Review close"]')!.click())
   if (entry === 'focus-unprojected-changed') {
     await vi.waitFor(() => expect(document.querySelector('.confirmation-dialog')?.textContent).toContain('Original position changed'))
@@ -589,6 +673,7 @@ async function sourceViewCloseJourney(entry: string) {
     return
   }
   await vi.waitFor(() => expect(document.querySelector('[data-confirm-label="Close"]:not([disabled])')).not.toBeNull())
+  if (focusClose) expect(document.querySelector('.confirmation-dialog')).toBe(locationReview)
   expect(document.querySelector('.confirmation-dialog')?.textContent).toContain('Original position: otherDisplay · other-group')
   if (entry === 'focus-cancel') {
     const index = calls.mock.calls.findIndex(([method, input]) => method === 'close' && (input as { method: string }).method === 'space.close.prepare')
@@ -616,7 +701,8 @@ async function sourceViewCloseJourney(entry: string) {
   const closeDialog = () => document.querySelector('.confirmation-dialog')
   if (focusClose) holdApply = new Promise<void>(done => { releaseApply = done })
   try {
-    await act(async () => document.querySelector<HTMLElement>('[data-confirm-label="Close"]:not([disabled])')!.click())
+    const confirm = document.querySelector<HTMLElement>('[data-confirm-label="Close"]:not([disabled])')!
+    await act(async () => { confirm.click(); if (focusClose) confirm.click() })
     if (focusClose) {
       await vi.waitFor(() => expect(closeDialog()).toBeNull())
       await vi.waitFor(() => expect(feedback('pending')?.textContent).toContain('关闭中'))
