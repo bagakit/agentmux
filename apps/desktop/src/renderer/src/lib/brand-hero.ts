@@ -1,9 +1,10 @@
 import { APP_ICON_CATALOG, ORIGIN_REALM, isAppIconId, resolveAppIcon, type AppIconId } from '@agentmux/client-ui/app-icon-catalog'
 import originLaunch from '@agentmux/client-ui/brand/heroes/origin-launch.avif'
 import originBanner from '@agentmux/client-ui/brand/heroes/origin-banner.avif'
+import originDerived from '@agentmux/client-ui/brand/heroes/origin-derived.avif'
 
-/** Launch is the full-bleed app start; banner backs the Launcher and the Settings Overview. */
-export type BrandHeroSurface = 'launch' | 'banner'
+/** Launch is the app start; the Launcher and derived workfaces use companion panoramas. */
+export type BrandHeroSurface = 'launch' | 'banner' | 'derived'
 type BrandHero = Record<BrandHeroSurface, string>
 
 /**
@@ -13,7 +14,7 @@ type BrandHero = Record<BrandHeroSurface, string>
  */
 export type BrandHeroTable = Partial<Record<AppIconId, BrandHero>> & Record<typeof ORIGIN_REALM, BrandHero>
 const BRAND_HEROES: BrandHeroTable = {
-  classic: { launch: originLaunch, banner: originBanner }
+  classic: { launch: originLaunch, banner: originBanner, derived: originDerived }
 }
 
 export type ResolvedBrandHero = {

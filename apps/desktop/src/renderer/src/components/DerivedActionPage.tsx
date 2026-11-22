@@ -3,6 +3,9 @@ import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { IconButton } from '@agentmux/client-ui/components/IconButton'
 import { AgentAvatar } from './AgentAvatar'
 
+import { resolveBrandHero } from '../lib/brand-hero'
+import { useAppStore } from '../store'
+
 const ForwardIcon = semanticIconComponent('navigation.forward')
 const CancelIcon = semanticIconComponent('action.cancel')
 
@@ -32,8 +35,13 @@ export function DerivedActionOrigin({ label, executorId, providerId, destination
   </div>
 }
 
+function DerivedBanner() {
+  const realm = useAppStore(state => state.config ? state.config.appearance?.appIcon : null)
+  return <img className="session-takeover__banner" src={resolveBrandHero('derived', realm).art} alt="" />
+}
+
 /** Derived actions share a local workface. Each workflow owns its form, submissions and receipts. */
-export function DerivedActionPage({ surfaceRef, active, closing = false, className = '', origin, heading, artwork, closeLabel, onClose, children, ...section }: ComponentPropsWithoutRef<'section'> & {
+export function DerivedActionPage({ surfaceRef, active, closing = false, className = '', origin, heading, artwork = <DerivedBanner />, closeLabel, onClose, children, ...section }: ComponentPropsWithoutRef<'section'> & {
   surfaceRef: Ref<HTMLElement>; active: boolean; closing?: boolean; origin?: ReactNode; heading: ReactNode; artwork?: ReactNode
   closeLabel: string; onClose(): void
 }) {

@@ -79,6 +79,16 @@
       "surface": "banner"
     },
     {
+      "id": "hero.origin.derived",
+      "kind": "hero",
+      "file": "heroes/origin-derived.avif",
+      "title": "原境龙 · 派生工作面",
+      "realm": "classic",
+      "origin": "generated",
+      "followsAppIcon": true,
+      "surface": "derived"
+    },
+    {
       "id": "illustration.goals.demand-dialogue",
       "kind": "illustration",
       "file": "illustrations/goals/demand-dialogue.png",
@@ -128,6 +138,24 @@
       "kind": "illustration",
       "file": "illustrations/goals/goals-companions-header.png",
       "title": "Goals 页头伙伴（显示尺寸派生图）",
+      "realm": "commons",
+      "origin": "generated",
+      "followsAppIcon": false
+    },
+    {
+      "id": "illustration.concept.mesh-relay",
+      "kind": "illustration",
+      "file": "illustrations/concepts/mesh-relay.jpg",
+      "title": "通过中继连接设备",
+      "realm": "commons",
+      "origin": "generated",
+      "followsAppIcon": false
+    },
+    {
+      "id": "illustration.concept.remote-project-agent",
+      "kind": "illustration",
+      "file": "illustrations/concepts/remote-project-agent.jpg",
+      "title": "远程项目与 Agent 的运行位置",
       "realm": "commons",
       "origin": "generated",
       "followsAppIcon": false

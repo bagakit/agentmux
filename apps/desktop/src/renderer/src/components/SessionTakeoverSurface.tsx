@@ -7,7 +7,6 @@ import { isLocalTakeoverResource, type AgentMuxSpaceMutationReport } from '@agen
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import { Button } from '@agentmux/client-ui/components/Button'
 import promotionArt from '@agentmux/client-ui/brand/illustrations/concepts/agent-promotion-jade.jpg'
-import { resolveBrandHero } from '../lib/brand-hero'
 import { hostExecutorInventoryMatches, executorsForHost } from '../lib/executors'
 import { focusTakeoverResult, inspectTakeover, inspectTakeoverClub, takeoverPromotionRefusal, prepareTakeoverClub, retainsTakeoverRequest, takeoverOperationSubject, takeOverSession, type TakeoverSource } from '../lib/session-takeover'
 import type { AgentOperationFeedback } from '../lib/agent-operation'
@@ -496,9 +495,8 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
     aria-label={source.derived ? `${source.derived.label}: choose an Executor` : promotion ? 'Agent Promotion' : 'Take over this work'}
     data-derived-action={source.derived?.id} data-promotion-review={promotionReview || undefined} data-promotion-complete={completion ? '' : undefined}
     aria-busy={busy || creatingClub} origin={source.derived ? origin : null} closeLabel={leaveWorkface ? 'Back to original work' : 'Cancel takeover'} onClose={() => close()}
-    artwork={promotion && !promotionReview ? <img className="session-takeover__promotion-art" src={promotionArt} alt="" /> : null}
+    artwork={promotion ? !promotionReview && <img className="session-takeover__promotion-art" src={promotionArt} alt="" /> : undefined}
     heading={<>
-          {ordinary ? <img className="session-takeover__banner" src={resolveBrandHero('banner', config?.appearance?.appIcon, config !== null).art} alt="" /> : null}
           {promotion ? <span className="session-takeover__promotion-label"><ThemePromotionIcon size={15} aria-hidden="true" />Agent Promotion</span> : null}
           {completion ? <div className="session-takeover__promotion-result">
             <span className="session-takeover__promotion-seal" aria-hidden="true"><MoteIcon size={22} /></span>

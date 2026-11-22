@@ -61,9 +61,17 @@
   background: var(--surface-0);
 }
 .session-takeover--handoff .session-takeover__content { width: min(720px, 100%); }
+.session-takeover__heading:has(> .session-takeover__banner) { position: relative; isolation: isolate; }
+.session-takeover:not(.session-takeover--handoff) .session-takeover__heading:has(> .session-takeover__banner) {
+  min-block-size: 92px;
+  align-items: center;
+  padding-block: var(--sp-4);
+}
+.session-takeover:not(.session-takeover--handoff) .session-takeover__heading:has(> .session-takeover__banner) .session-takeover__heading-copy {
+  max-inline-size: 68%;
+  overflow-wrap: anywhere;
+}
 .session-takeover--handoff .session-takeover__heading {
-  position: relative;
-  isolation: isolate;
   align-items: center;
   min-block-size: clamp(112px, 23cqi, 172px);
   padding-block: var(--sp-6);

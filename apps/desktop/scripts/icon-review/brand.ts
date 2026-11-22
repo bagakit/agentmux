@@ -13,7 +13,7 @@ import { resolveBrandHero, type BrandHeroSurface } from '../../src/renderer/src/
 type ManifestEntry = (typeof manifest.entries)[number]
 
 /** Brand files resolve through the bundler from their one source, never a copied path. */
-const brandFiles = import.meta.glob('../../../../packages/client-ui/brand/**/*.{png,avif,svg}', { eager: true, query: '?url', import: 'default' }) as Record<string, string>
+const brandFiles = import.meta.glob('../../../../packages/client-ui/brand/**/*.{png,jpg,avif,svg}', { eager: true, query: '?url', import: 'default' }) as Record<string, string>
 const seriesFiles = import.meta.glob('../../resources/avatar-series/{mote-silhouettes,lowpoly}/*.png', { eager: true, query: '?url', import: 'default' }) as Record<string, string>
 export function brandFileUrl(file: string): string | undefined {
   return brandFiles['../../../../packages/client-ui/brand/' + file]
@@ -36,7 +36,7 @@ export function brandRealms(): BrandRealm[] {
       return { realm: id, art: resolved.art, artRealm: resolved.artRealm, colophon: resolved.colophon, borrowed: resolved.artRealm !== id }
     }
     return { id, label: APP_ICON_CATALOG[id].label, realm: APP_ICON_CATALOG[id].realm, material: APP_ICON_CATALOG[id].material,
-      icon: appIconUrl(id), isDefault: id === DEFAULT_APP_ICON, isOrigin: id === ORIGIN_REALM, heroes: { launch: hero('launch'), banner: hero('banner') } }
+      icon: appIconUrl(id), isDefault: id === DEFAULT_APP_ICON, isOrigin: id === ORIGIN_REALM, heroes: { launch: hero('launch'), banner: hero('banner'), derived: hero('derived') } }
   })
 }
 

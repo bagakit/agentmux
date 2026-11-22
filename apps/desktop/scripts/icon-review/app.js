@@ -187,7 +187,7 @@ function renderBrand() {
       ${focus?`<article class="brand-realm" data-realm="${focus.id}" role="tabpanel">
         <div class="brand-realm__portrait"><img src="${escape(focus.icon)}" alt="${escape(focus.label)} App 图标" width="128" height="128"><div class="brand-realm__sizes" aria-label="实际尺寸">${[16,32,64].map(size=>`<span><img src="${escape(focus.icon)}" alt="" width="${size}" height="${size}"><small>${size}</small></span>`).join('')}</div>
           <div class="brand-realm__caption"><h3>${escape(focus.label)}</h3><p>${escape(focus.material)}</p>${focus.isOrigin?'<p class="brand-realm__note">所有境的祖先，唯一画齐大图的境。</p>':''}</div></div>
-        <div class="brand-realm__heroes">${lineage(focus)}<div><h4>启动</h4>${heroCard(focus,'launch','launch',true)}</div><div class="brand-realm__banner"><div><h4>Launcher 背景</h4>${heroCard(focus,'banner','launcher',false)}</div><div><h4>Settings 概览</h4>${heroCard(focus,'banner','overview',true)}</div></div></div>
+        <div class="brand-realm__heroes">${lineage(focus)}<div><h4>启动</h4>${heroCard(focus,'launch','launch',true)}</div><div class="brand-realm__banner"><div><h4>Launcher 背景</h4>${heroCard(focus,'banner','launcher',false)}</div><div><h4>Derived 派生页</h4>${heroCard(focus,'derived','derived',false)}</div><div><h4>Settings 概览</h4>${heroCard(focus,'banner','overview',true)}</div></div></div>
       </article>`:''}
     </section>
     <section class="brand-commons" aria-label="工坊插画"><header><h3>工坊 · 所有境共用</h3><p>所有境的 Agent 与 Mote 在这里相遇工作。插画不随所选的境切换，也不加题款。</p></header>
