@@ -5,18 +5,24 @@ import { appendFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 
 const root = resolve(import.meta.dirname, '../../..'), mutation = process.env.AGENTMUX_AUXILIARY_MUTATION
+const floatingStartup = 'void initializeMoteFloatingPreferences().catch(() => { /* The floating owner retains the view and reports the read issue. */ })'
 const mutations = {
   'disconnect-native': ['apps/desktop/src/renderer/src/lib/workbench-user-storage.ts', 'const receipt = await root.setItem(WORKBENCH_USER_STATE_KEY, encoded)', 'return'],
   'omit-action-ack': ['apps/desktop/src/renderer/src/lib/launcher-state.ts', "await desktopUserFragments.checkpoint('launcher')", 'await Promise.resolve()'],
   'omit-avatar-ack': ['apps/desktop/src/renderer/src/lib/mote-avatar-save-draft.ts', "await desktopUserFragments.checkpoint('moteAvatarSaveDrafts')", 'await Promise.resolve()'],
   'omit-patrol-ack': ['apps/desktop/src/renderer/src/lib/global-goal-patrol-state.ts', "await desktopUserFragments.checkpoint('globalGoalPatrolOperation')", 'await Promise.resolve()'],
-  'wait-for-patrol': ['apps/desktop/src/renderer/src/store.ts', "await initializeMoteFloatingPreferences().catch(error => get().reportWorkbenchSaveFailure(error, 'local-storage'))",
+  'wait-for-patrol': ['apps/desktop/src/renderer/src/store.ts', floatingStartup,
     "await import('./lib/desktop-user-state').then(owner => owner.desktopUserFragments.load('globalGoalPatrolOperation', () => {}))"],
-  'wait-for-avatar': ['apps/desktop/src/renderer/src/store.ts', "await initializeMoteFloatingPreferences().catch(error => get().reportWorkbenchSaveFailure(error, 'local-storage'))",
+  'wait-for-avatar': ['apps/desktop/src/renderer/src/store.ts', floatingStartup,
     "await import('./lib/desktop-user-state').then(owner => owner.desktopUserFragments.load('moteAvatarSaveDrafts', () => {}))"],
-  'wait-for-bookmarks': ['apps/desktop/src/renderer/src/store.ts', "await initializeMoteFloatingPreferences().catch(error => get().reportWorkbenchSaveFailure(error, 'local-storage'))",
+  'wait-for-bookmarks': ['apps/desktop/src/renderer/src/store.ts', floatingStartup,
     'await agentBookmarks.retry()'],
   'wait-for-launcher': ['apps/desktop/src/renderer/src/store.ts', 'void initializeLauncherState().catch', 'await initializeLauncherState().catch'],
+  'wait-for-mote-floating': ['apps/desktop/src/renderer/src/store.ts', floatingStartup, floatingStartup.replace('void ', 'await ')],
+  'open-unread-mote': ['apps/desktop/src/renderer/src/lib/pmo-teams-topic-floating.ts', 'if (!moteFloatingPreferencesReady() && !options?.targetTopicId', 'if (false && !moteFloatingPreferencesReady() && !options?.targetTopicId'],
+  'restore-obsolete-mote-open': ['apps/desktop/src/renderer/src/lib/pmo-teams-topic-floating.ts', "if (persist && savedOpen && (Object.hasOwn(next, 'open')", "if (false && persist && savedOpen && (Object.hasOwn(next, 'open')"],
+  'replace-mote-view-on-restore': ['apps/desktop/src/renderer/src/lib/pmo-teams-topic-floating.ts', 'of unreadPreferences.splice(0))', 'of unreadPreferences.splice(0, 0))'],
+  'focus-restored-mote-over-input': ['apps/desktop/src/renderer/src/lib/pmo-teams-topic-floating.ts', 'if (requestedFocus !== undefined && active !== requestedFocus) return', 'if (false) return'],
   'launch-with-unread-input': ['apps/desktop/src/renderer/src/components/NewTabSurface.tsx', 'busy: !launchInputReady || busyKind', 'busy: busyKind'],
   'wait-for-independent-executor': ['apps/desktop/src/renderer/src/components/NewTabSurface.tsx', 'const launchInputReady = originalInputReady || Boolean(', 'const launchInputReady = originalInputReady || false && Boolean('],
   'submit-to-unread-mote': ['apps/desktop/src/renderer/src/components/MoteTaskAction.tsx', "recipient.kind === 'new-agent' || inputReady", 'true'],

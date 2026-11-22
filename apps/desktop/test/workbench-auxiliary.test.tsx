@@ -21,7 +21,7 @@ async function host() {
   return { root, path, user, saved: async () => JSON.parse((await user.read())!) }
 }
 async function fixture(importOld = false,
-  heldRead?: { name: 'globalGoalPatrolOperation' | 'moteAvatarSaveDrafts' | 'agentBookmarks' | 'launcher'; enter: () => void; release: Promise<void>; afterRelease?: () => void },
+  heldRead?: { name: 'globalGoalPatrolOperation' | 'moteAvatarSaveDrafts' | 'agentBookmarks' | 'launcher' | 'moteFloating'; enter: () => void; release: Promise<void>; afterRelease?: () => void },
   values = auxiliaryUserValues()) {
   const f = await host()
   const { api } = await import('../src/renderer/src/lib/api')
@@ -111,6 +111,7 @@ it('actual root and all five consumers import exact original bytes into the same
     await vi.waitFor(() => expect(f.patrol.globalGoalPatrolSnapshot()?.operationId).toBe('original-patrol-operation'))
     await vi.waitFor(() => expect(f.bookmarks.agentBookmarks.get().bookmarks[0]?.excerpt).toBe('Original protected excerpt'))
     await vi.waitFor(() => expect(f.launcher.useLauncherState.persist.hasHydrated()).toBe(true))
+    await vi.waitFor(() => expect(f.floating.moteFloatingPreferencesReady()).toBe(true))
   })
   expect(await f.avatar.readMoteAvatarSaveDraft(f.values.avatar.target)).toEqual(f.values.avatar)
   expect((await f.saved()).desktopFragments).toEqual(f.values.fragments)
@@ -435,6 +436,90 @@ it('Launcher input does not hold the workbench and is confirmed by its own launc
     await f.launcher.checkpointLauncherState()
     expect(JSON.parse((await f.saved()).desktopFragments.launcher).state.drafts['original-launcher']).toMatchObject({
       prompt: 'New input while the original read is pending', note: 'Original unsaved Note' })
+  } finally { release.resolve(); await startup.catch(() => undefined) }
+})
+
+it('Mote floating preferences do not hold startup or replace a later exact presentation', async () => {
+  const entered = barrier(), release = barrier(), values = auxiliaryUserValues()
+  const original = { ...JSON.parse(values.fragments.moteFloating), open: true }
+  values.fragments.moteFloating = JSON.stringify(original)
+  const startup = fixture(false, { name: 'moteFloating', enter: entered.resolve, release: release.promise }, values)
+  try {
+    const { useAppStore: store } = await import('../src/renderer/src/store')
+    await entered.promise
+    await vi.waitFor(() => expect(store.getState().loading, 'Mote preferences must not block original workbench startup').toBe(false), { timeout: 3000 })
+    const f = await startup, owner = f.floating
+    expect(f.store.getState().activeWorkspaceId).toBe('original-workspace')
+    expect(f.store.getState().sessions.find(item => item.id === 'original-agent')?.control.run.runId).toBe('original-run')
+    const { PmoTeamsTopicEntry } = await import('../src/renderer/src/components/PmoTeamsTopicEntry')
+    const { createWorkbenchTab } = await import('../src/renderer/src/lib/workbench-tabs')
+    const { createWorkspaceLayout } = await import('@agentmux/layout')
+    const target = { displayWorkspaceId: 'original-workspace', groupId: 'original-group', tabId: 'exact-tab', regionId: 'exact-region' }
+    f.store.setState(state => ({ tabs: { ...state.tabs, [target.tabId]: createWorkbenchTab(target.tabId, {
+      regionId: target.regionId, workspaceId: target.displayWorkspaceId, kind: 'agent', sessionId: 'original-agent'
+    }) }, layouts: { ...state.layouts, [target.displayWorkspaceId]: createWorkspaceLayout(target.groupId, [target.tabId]) } }))
+    const root = await render(h('section', null, h('input', { defaultValue: 'Original input in use' }), h(PmoTeamsTopicEntry)))
+    const brand = root.querySelector<HTMLButtonElement>('[data-pmo-teams-topic-launcher] button')!, input = root.querySelector('input')!
+    expect(owner.readPmoTeamsTopicFloatingState()).toMatchObject({ open: false, focusChatTopicId: null })
+    expect(owner.readPmoTeamsTopicFloatingState()?.preferenceIssue).toBeUndefined()
+    expect(brand.dataset.moteTargetTopic).toBeUndefined()
+    await act(async () => brand.click())
+    expect(owner.readPmoTeamsTopicFloatingState()?.open, 'opening the remembered Mote must await its original target').toBe(false)
+
+    let entry = -1
+    await act(async () => {
+      entry = owner.requestAgentConversationFloatingOpen('original-agent', 'local', 'Initial message', target)
+      owner.setAgentConversationFloatingMessage('original-agent', 'New message on the original view', entry)
+    })
+    expect(owner.readPmoTeamsTopicFloatingState()).toMatchObject({ open: true, reference: target, conversationEntry: entry })
+    await act(async () => {
+      owner.requestPmoTeamsTopicFloatingClose({ restoreFocus: false })
+      input.focus()
+    })
+    expect((await f.saved()).desktopFragments.moteFloating).toBe(values.fragments.moteFloating)
+    await act(async () => { release.resolve(); await owner.initializeMoteFloatingPreferences(); await Promise.resolve() })
+    expect(owner.readPmoTeamsTopicFloatingState(), 'late preferences must preserve the later exact close and its view').toMatchObject({
+      open: false, reference: target, agentTarget: { hostId: 'local', agentSessionId: 'original-agent' }, conversationEntry: entry,
+      entryMessage: 'New message on the original view', railMode: original.railMode, size: original.size, focusChatTopicId: original.focusChatTopicId
+    })
+    expect(document.activeElement).toBe(input)
+    expect(input.value).toBe('Original input in use')
+    await f.prepareRendererUpdate('quit')
+    expect(JSON.parse((await f.saved()).desktopFragments.moteFloating)).toMatchObject({
+      open: false, reference: target, railMode: original.railMode, size: original.size, focusChatTopicId: original.focusChatTopicId
+    })
+    expect(JSON.parse((await f.saved()).desktopFragments.launcher).state.drafts['original-launcher']?.prompt).toBe('Original unsent prompt')
+  } finally { release.resolve(); await startup.catch(() => undefined) }
+})
+
+it('Mote floating preferences retry from the actual entry and open the exact remembered topic', async () => {
+  const entered = barrier(), release = barrier()
+  let reads = 0
+  const startup = fixture(false, { name: 'moteFloating', enter: entered.resolve, release: release.promise,
+    afterRelease: () => { if (++reads === 1) throw new Error('Original Mote preferences unavailable') } })
+  try {
+    await entered.promise
+    const f = await startup, owner = f.floating
+    const { PmoTeamsTopicEntry } = await import('../src/renderer/src/components/PmoTeamsTopicEntry')
+    const root = await render(h('section', null, h(PmoTeamsTopicEntry), h('input', { defaultValue: 'Other active draft' }),
+      h('div', { 'data-pmo-teams-topic-floating': '', tabIndex: -1 })))
+    const brand = root.querySelector<HTMLButtonElement>('[data-pmo-teams-topic-launcher] button')!
+    const editor = root.querySelector<HTMLInputElement>('input')!
+    await act(async () => { brand.click(); release.resolve() })
+    await vi.waitFor(() => expect(brand.getAttribute('aria-label')).toBe('Retry Mote preferences'))
+    expect(owner.readPmoTeamsTopicFloatingState()?.open).toBe(false)
+    expect((await f.saved()).desktopFragments.moteFloating).toBe(f.values.fragments.moteFloating)
+    await act(async () => {
+      brand.focus()
+      brand.click()
+      editor.focus()
+      await owner.initializeMoteFloatingPreferences()
+      await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
+    })
+    expect(reads).toBe(2)
+    expect(owner.readPmoTeamsTopicFloatingState()).toMatchObject({ open: true, targetTopicId: 'original-topic', size: { width: 680, height: 460 } })
+    expect(owner.readPmoTeamsTopicFloatingState()?.preferenceIssue).toBeUndefined()
+    expect(document.activeElement, 'the restored Mote must preserve the later keyboard focus').toBe(editor)
   } finally { release.resolve(); await startup.catch(() => undefined) }
 })
 
