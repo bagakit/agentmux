@@ -111,6 +111,7 @@ it('closes the recorded conversation back to its exact search result and keeps t
  items = [{ ...message('tool-input', command), kind: 'tool_call', title: 'Shell' }]
  await act(async () => useAppStore.setState({ sessions: [] }))
  await query(reference.agentSessionId)
+ await act(async () => container.querySelector<HTMLButtonElement>('[data-focus-search-segment="history"]')!.click())
  const results = container.querySelector<HTMLElement>('[aria-label="Search results"]')!
  const trigger = results.querySelector<HTMLButtonElement>('.focus-search-result__read')!
  await act(async () => trigger.click()); await settle()
