@@ -308,6 +308,26 @@ it('actual Store moves input and draft in one small native transaction beside a 
   expect(f.api.sessions.stop).not.toHaveBeenCalled()
 })
 
+it('restores a cancelled unsent message from its saved original without sending it', async () => {
+  const entries: AgentSteerQueueEntry[] = ['first', 'selected', 'last'].map(operationId => ({
+    operationId, text: operationId + ' original message', status: 'deferred', promptCondition: null,
+    runId: 'original-run', awaitingExplicitSend: true
+  }))
+  const selected = entries[1]!
+  const f = await fixture('Independent draft', false, undefined, entries)
+  const sid = f.session.id
+  const submit = vi.spyOn(f.api.sessions, 'submitPrompt')
+  await f.store.getState().archiveAgentSteer(sid, selected.operationId, selected.text, 'cancel')
+  const reopened = new WorkbenchUserStateStore(f.user.path)
+  const readQueue = async (): Promise<AgentSteerQueueEntry[]> => JSON.parse((await reopened.read())!).state.agentSteerQueues[sid]
+  const cancelled = await readQueue()
+  expect(cancelled.filter(entry => !entry.archived).map(entry => entry.operationId)).toEqual(['first', 'last'])
+  expect(cancelled.find(entry => entry.operationId === selected.operationId)).toMatchObject({ ...selected, archived: true })
+  await f.store.getState().archiveAgentSteer(sid, selected.operationId, selected.text, false)
+  expect(await readQueue()).toEqual(entries)
+  expect(submit).not.toHaveBeenCalled()
+})
+
 it('actual Store retires a newly confirmed cold row and app.inspect reads only its durable confirmation', async () => {
   const input = confirmedLocalInput('confirmed-before-archive', 'Exactly retained original input')
   const f = await fixture('Independent draft', false, undefined, [input])
