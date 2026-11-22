@@ -78,6 +78,7 @@ AgentMux 的 Automation 依赖 [`@agentmux/cadence`](../../packages/cadence/READ
 
 - **Core** 的 `ContinuousProgressScheduler` 调用 Cadence 评估安排时序。`schedule-calendar` 使用 Cadence 的固定间隔计算，并持有 AgentMux 的日历和时区规则。单次输入的准确 Run、续接证据和回执归 Core。 [调度适配](../../packages/core/src/continuous-progress-scheduler.ts) · [日历适配](../../packages/core/src/schedule-calendar.ts) · [输入事务](../../packages/core/src/prompt-submission.ts)
 - **Host** 的 `createHostAutomation` 装配原持久安排与 Core 输入端口。`ContinuousProgressLoopManager` 从 AgentMux 目标映射 Cadence 的争用范围。Goal 核对原 Supervisor 和授权，Mote 分别接入 Thread 调度与驻留心跳。 [Host 装配](../../apps/host/src/automation-owner.ts) · [安排管理](../../apps/host/src/continuous-progress-loop-manager.ts) · [Goal 接入](../../apps/host/src/goal-loop-execution.ts) · [Mote Thread](../../apps/host/src/mote-schedule-threads.ts) · [Mote 驻留](../../apps/host/src/mote-presence.ts)
+- **Desktop 日历讨论标签**复用 Renderer 的 Session 展示索引。索引记录呈现身份与位置，标签与原 Host、Provider、执行目录均读当前快照。发布者确认身份和位置未变的活动更新复用索引。成员变更后，索引由新快照按需建立。 [Renderer Session 展示索引](../../apps/desktop/src/renderer/src/lib/session-presentation.ts)
 
 用户可依赖的目标和投递语义见[Automation 目标与单次投递](../design/behavior/conversation-input.md#automation-目标与单次投递)。实际消费验证从 [Host 调度与恢复](../../apps/host/test/vitest.automation-targets.config.mts) 进入。
 
