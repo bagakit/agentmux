@@ -12,7 +12,9 @@ import { DesktopLinkTitleProvider, managePersonalLinkPreview } from '../src/rend
 import { api } from '../src/renderer/src/lib/api'
 
 const url = 'https://team.feishu.cn/wiki/OriginalNode'
-const draft = 'See ' + url + ' for details.'
+const documentUrl = 'https://team.feishu.cn/docx/OriginalDocument'
+const unsupported = 'https://team.feishu.cn.example.org/wiki/OriginalNode'
+const draft = `See ${url} and ${unsupported} for details.`
 const original = { authorizationId: 'fixture-original', domain: 'open.feishu.cn', expiresAt: Date.now() + 60000 }
 const platform = { bindComposerFocus: () => () => {}, copyText: async () => true, overlayContainer: () => null } as unknown as ClientUiPlatform
 let root: Root | undefined, host: HTMLDivElement | undefined
@@ -25,9 +27,17 @@ it('projects the same on-demand title in the production setting, conversation ca
   let delayed: ((value: { state: 'title'; authorizationId: string; url: string; title: string }) => void) | undefined
   let delayRead = false
   const calls = vi.spyOn(api.connections, 'call').mockImplementation((async (method: string, input: LinkPreviewInput) => {
-    if (method === 'connection.ls') return { connections: [{ revision: 1, config: {
-      connectionId: 'local-app', adapterId: 'feishu', enabled: true, application: { domain: 'open.feishu.cn', appId: 'cli_fixture' }, label: 'Local app'
-    } }] }
+    if (method === 'connection.ls') {
+      const application = { domain: 'open.feishu.cn', appId: 'cli_fixture' }
+      const config = { connectionId: 'local-app', adapterId: 'feishu', enabled: true, application, label: 'Local app' }
+      return { connections: [
+        config,
+        { ...config, connectionId: 'disabled-app', enabled: false },
+        { ...config, connectionId: 'another-adapter', adapterId: 'another' },
+        { ...config, connectionId: 'custom-issuer', application: { ...application, issuer: 'https://example.org' } },
+        { ...config, connectionId: 'other-domain', application: { ...application, domain: 'example.org' } }
+      ].map(config => ({ config, revision: 1 })) }
+    }
     expect(method).toBe('connection.link-preview')
     if (input.action === 'read') {
       if (delayRead) return await new Promise(resolve => { delayed = resolve })
@@ -39,33 +49,43 @@ it('projects the same on-demand title in the production setting, conversation ca
   const open = vi.fn(), change = vi.fn()
   host = document.createElement('div'); document.body.append(host); root = createRoot(host)
   const render = async (node: ReactNode) => act(async () => root!.render(<DesktopLinkTitleProvider><ClientUiProvider platform={platform}>{node}</ClientUiProvider></DesktopLinkTitleProvider>))
-  await render(<><LarkDocumentTitleSettings active /><AgentMarkdown content={url} openHttpLink={open} />
+  await render(<><LarkDocumentTitleSettings active />
+    <div id="wiki"><AgentMarkdown content={url} openHttpLink={open} /></div>
+    <div id="document"><AgentMarkdown content={documentUrl} openHttpLink={open} /></div>
+    <div id="unsupported"><AgentMarkdown content={unsupported} openHttpLink={open} /></div>
     <ComposerCompletionEditor aria-label="Draft" placeholder="Message" value={draft} disabled={false} onValueChange={change} onKeyDown={() => {}} /></>)
   const button = (label: string) => [...host!.querySelectorAll<HTMLButtonElement>('button')].find(item => item.textContent === label)
-  const link = () => host!.querySelector<HTMLElement>('[role="textbox"] [data-composer-link]')!
+  const link = (url: string) => [...host!.querySelectorAll<HTMLElement>('[role="textbox"] [data-composer-link]')].find(item => item.textContent === url)!
+  const cardPreview = (container: string) => [...host!.querySelectorAll<HTMLButtonElement>(`#${container} button`)].find(item => item.textContent === 'Preview title')
   const readCalls = () => calls.mock.calls.filter(([, input]) => 'action' in input && input.action === 'read')
-  const altClick = () => act(async () => { link().dispatchEvent(new MouseEvent('click', { altKey: true, bubbles: true, cancelable: true })) })
+  const altClick = (url: string) => act(async () => { link(url).dispatchEvent(new MouseEvent('click', { altKey: true, bubbles: true, cancelable: true })) })
   expect(button('Turn on previews')).toBeDefined()
   expect(button('Preview title')).toBeUndefined()
-  await altClick()
+  await altClick(url)
+  await act(async () => { button('Turn on previews')!.click() })
+  expect([...host.querySelectorAll<HTMLOptionElement>('[aria-label="Preview application"] option')].map(option => option.value)).toEqual(['', 'local-app'])
   expect(readCalls()).toHaveLength(0)
   enabled = true
   await act(async () => { await managePersonalLinkPreview({ action: 'status' }) })
   expect(host.textContent).toContain('Example reader')
   expect(readCalls()).toHaveLength(0)
-  await act(async () => { button('Preview title')!.click() })
+  expect(cardPreview('document')).toBeDefined()
+  expect(cardPreview('unsupported')).toBeUndefined()
+  await altClick(unsupported)
+  expect(readCalls()).toHaveLength(0)
+  await act(async () => { cardPreview('wiki')!.click() })
   expect(host.querySelector('.md-link-card__title')?.textContent).toBe('Authorized title')
-  await altClick()
+  await altClick(url)
   expect(host.querySelector('.composer-link-title')?.textContent).toContain('Authorized title')
   expect(readCalls().map(([, input]) => input)).toEqual([
     { action: 'read', authorizationId: original.authorizationId, url },
     { action: 'read', authorizationId: original.authorizationId, url }
   ])
-  expect(link().textContent).toBe(url)
+  expect(link(url).textContent).toBe(url)
   expect(change).not.toHaveBeenCalled()
   await act(async () => { host!.querySelector<HTMLButtonElement>('.md-link-card__open')!.click() })
   expect(open).toHaveBeenCalledExactlyOnceWith(url, expect.any(Object))
-  const editor = (link().closest('[role="textbox"]') as HTMLElement & { editor: Editor }).editor
+  const editor = (link(url).closest('[role="textbox"]') as HTMLElement & { editor: Editor }).editor
   await act(async () => { editor.commands.setTextSelection(10) })
   delayRead = true
   await act(async () => { editor.view.dom.dispatchEvent(new KeyboardEvent('keydown', { altKey: true, code: 'KeyP', key: 'p', bubbles: true, cancelable: true })) })

@@ -13,6 +13,11 @@ export default defineConfig({
     name: 'link-title-preview-candidate',
     enforce: 'pre',
     transform(source, id) {
+      if (process.env.AGENTMUX_LINK_TITLE_MUTATION === 'offer-unsupported-link' && id.endsWith('/src/document-link-preview.ts')) {
+        const before = 'return adapters.some(adapter => adapter.target(url, domain) !== null)'
+        assert.equal(source.split(before).length, 2, 'Exact browser matcher loads')
+        return source.replace(before, 'return true')
+      }
       if (process.env.AGENTMUX_LINK_TITLE_MUTATION !== 'keep-disabled-result' || !id.endsWith('/src/link-preview.ts')) return
       const before = "if (this.current(user) !== entry) return unavailable('authorization-changed')"
       assert.equal(source.split(before).length, 2, 'Exact original revocation check loads')
