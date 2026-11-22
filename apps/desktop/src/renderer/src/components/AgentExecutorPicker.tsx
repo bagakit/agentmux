@@ -76,7 +76,7 @@ export function AgentExecutorPicker(props: ExecutorPickerProps) {
   const otherTypes = available.filter(item => item.source === 'provider-default' && item.detection?.state !== 'ready' && item.id !== selected)
   const visible = available.filter(item => !otherTypes.includes(item) || showDefaults)
   return <div className="agent-catalog-wrapper">
-    <div ref={catalogRef} className="agent-catalog" aria-label="Agent executors"
+    <div ref={catalogRef} className="agent-catalog" aria-label="Executors"
       data-overflow-before={scroll.before} data-overflow-after={scroll.after}>
     <div className="agent-picks" data-source-catalog={executors.some(item => item.source !== undefined) || undefined}>
       <LiquidSelectionSurface selected={selected} active={active} targetAttribute="data-executor-id" />
@@ -87,7 +87,7 @@ export function AgentExecutorPicker(props: ExecutorPickerProps) {
         onClick={() => onSelect(executor.id)}>
         <span inert aria-hidden="true"><AgentAvatar executorId={executor.id} label={executor.label} providerId={executor.providerId} size={16} /></span>
         <strong>{executor.label}</strong>
-        {executor.id === preferred ? <span className="agent-pick__default" role="img" aria-label="Default Agent for this action" title="Default Agent for this action" /> : null}
+        {executor.id === preferred ? <span className="agent-pick__default" role="img" aria-label="Default Executor for this action" title="Default Executor for this action" /> : null}
         {executor.detection?.state !== 'ready' ? <span className="agent-pick__unconfirmed" data-state={executor.detection?.state ?? 'idle'} aria-label={executorDetectionLabel(executor.detection)}>
           {executor.detection?.state === 'checking' ? <ThemeStatusLoadingIcon size={10} animation={active ? 'spin' : undefined} />
             : executor.detection?.state === 'error' ? <ThemeStatusWarningIcon size={10} /> : <ThemeStatusUnknownIcon size={10} />}
@@ -96,15 +96,15 @@ export function AgentExecutorPicker(props: ExecutorPickerProps) {
       </button>)}
       {otherTypes.length ? <button type="button" className="launcher-other-agents" aria-expanded={showDefaults}
         onClick={() => setShowDefaults(value => !value)}>
-        {showDefaults ? 'Hide other Agent types' : `Other Agent types · ${otherTypes.length}`}<ThemeNavigationDownIcon size={12} />
+        {showDefaults ? 'Hide other Executors' : `Other Executors · ${otherTypes.length}`}<ThemeNavigationDownIcon size={12} />
       </button> : null}
-      {!visible.length && otherTypes.length ? <div className="agent-catalog__empty">No configured Agent selected. Choose an Agent type above; its availability has not been confirmed.</div> : null}
+      {!visible.length && otherTypes.length ? <div className="agent-catalog__empty">Choose an Executor above. Availability is unconfirmed.</div> : null}
       {unavailable.length ? <button type="button" className="launcher-other-agents" aria-expanded={showUnavailable}
         onClick={() => setShowUnavailable(value => !value)}>
         {showUnavailable ? 'Hide unavailable' : `Unavailable · ${unavailable.length}`}<ThemeNavigationDownIcon size={12} />
       </button> : null}
-      {!executors.length ? <div className="agent-catalog__empty">No Agent is configured.
-        {settings || props.onConfigure ? <Button type="button" onClick={() => props.onConfigure ? props.onConfigure() : settings?.open('agents')}>Configure an Agent</Button> : ' Add one in Settings to launch here.'}
+      {!executors.length ? <div className="agent-catalog__empty">No Executor is configured.
+        {settings || props.onConfigure ? <Button type="button" onClick={() => props.onConfigure ? props.onConfigure() : settings?.open('agents')}>Configure an Executor</Button> : ' Add one in Settings to launch here.'}
       </div> : !available.length ? <div className="agent-catalog__empty">Configured executables are unavailable on this host. Check their configuration and unavailable details, then refresh.</div> : null}
     </div>
     {showUnavailable ? <div className="launcher-unavailable-agents">{unavailable.map(executor => <span key={executor.id} title={executor.detection?.detail}>

@@ -794,7 +794,8 @@ export function SessionPane({
   const promotionCoversPrimary = promotionCovers(mailboxOrigin)
   const takeoverAt = (origin: OpenHttpLinkOrigin, active: boolean, displayId: string | null = null) => <>{learningSelection?.key === takeoverKey && learningSelection.displayId === displayId &&
     JSON.stringify(learningSelection.origin) === JSON.stringify(origin) && takeoverOriginal?.hostId ? <SessionLearningSurface key={takeoverKey} active={active && learningSelection.open}
-      source={{ hostId: takeoverOriginal.hostId, agentSessionId: sessionId }} label={agentInputIdentity ?? userName ?? tabName ?? session?.label ?? sessionId}
+      source={{ hostId: takeoverOriginal.hostId, agentSessionId: session?.kind === 'agent' ? session.control.agentSessionId : sessionId }} label={agentInputIdentity ?? userName ?? tabName ?? session?.label ?? sessionId}
+      sourceExecutorId={takeoverOriginal.executorId} sourceProviderId={session?.kind === 'agent' ? session.providerId : undefined}
       returnTrigger={learningSelection.trigger} onClose={() => setLearningSelection(value => value ? { ...value, open: false } : null)} /> : null}{takeoverSelection?.key === takeoverKey && takeoverSelection.displayId === displayId &&
     JSON.stringify(takeoverSelection.origin) === JSON.stringify(origin) ? <SessionTakeoverSurface key={takeoverKey} active={active}
     returnTrigger={takeoverSelection.trigger} onClose={() => setTakeoverSelection(null)} source={{

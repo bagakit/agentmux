@@ -66,6 +66,7 @@ export function useAgentPromotion(session: AgentSession | null | undefined,
         origin: { sessionId: current.id }, destinationKind: 'club' } })
     } catch (cause) { useAppStore.getState().reportError(cause) }
   }
-  return { open: session ? open : undefined, available: () => Boolean(session && !belongsToMote(session)), feedback: null,
-    dialog: selection ? <SessionTakeoverSurface source={selection.source} returnTrigger={selection.trigger} active onClose={() => setSelection(null)} /> : null }
+  const dismiss = () => setSelection(null)
+  return { open: session ? open : undefined, dismiss, available: () => Boolean(session && !belongsToMote(session)), feedback: null,
+    dialog: selection ? <SessionTakeoverSurface source={selection.source} returnTrigger={selection.trigger} active onClose={dismiss} /> : null }
 }

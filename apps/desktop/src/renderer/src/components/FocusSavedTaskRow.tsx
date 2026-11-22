@@ -161,7 +161,7 @@ export function FocusSavedHistory({ catalogue, visible, children }: {
           {readable ? <Button data-focus-saved-conversation type="button" onClick={() => setPreview({ ...preview, conversation: true })}>Open conversation</Button> : null}
         </div>
       </AgentSessionActionSurface> : null}
-    {visible && takeover ? <FocusWorkspaceStage><SessionTakeoverSurface active source={takeover.source}
+    {visible && takeover ? <FocusWorkspaceStage trigger={takeover.trigger} onNavigateAway={() => setTakeover(null)}><SessionTakeoverSurface active source={takeover.source}
       returnTrigger={takeover.trigger} onClose={() => setTakeover(null)} /></FocusWorkspaceStage> : null}
   </SavedHistoryContext.Provider>
 }

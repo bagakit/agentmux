@@ -116,6 +116,7 @@ function LocalFocusContextMenu({ open, context, children, onOpenChange, onRename
     }
     if (openInRegion(derived ? derived.id : 'take-over')) return
     actionOwnsFocus.current = true
+    useAppStore.getState().focusExecutionSession(context.id, undefined, { navigate: false })
     setTakeover({ kind: 'session', hostId: current.control.hostId, agentSessionId: current.control.agentSessionId, presentationSessionId: current.id,
       expectedRun: { ...current.control.run }, cwd: current.workspacePath, label: context.name, executorId: current.executorId,
       ...(context.access?.identity.runtimeId ? { expectedRuntimeId: context.access.identity.runtimeId } : {}),
@@ -124,7 +125,10 @@ function LocalFocusContextMenu({ open, context, children, onOpenChange, onRename
   }
   function openReading(mode: 'history' | 'learn') {
     if (!context.control) return
-    if (mode === 'learn' && openInRegion('pass-on-experience')) return
+    if (mode === 'learn') {
+      if (openInRegion('pass-on-experience')) return
+      useAppStore.getState().focusExecutionSession(context.id, undefined, { navigate: false })
+    }
     actionOwnsFocus.current = true
     setReading({ mode, source: { hostId: context.control.hostId, agentSessionId: context.control.agentSessionId }, label: context.name })
   }
@@ -203,9 +207,9 @@ function LocalFocusContextMenu({ open, context, children, onOpenChange, onRename
         </WorkbenchMenuSubmit.Provider></WorkbenchMenuScope.Provider>
       </ContextMenu.Content>
     </DocumentOverlayPortal> : null}
-  </ContextMenu.Root>{promotion.feedback}{active ? <>{promotion.dialog ? <FocusWorkspaceStage>{promotion.dialog}</FocusWorkspaceStage> : null}{restart.dialog}{stop.dialog}{connector.dialog}{reading?.mode === 'history' ? <AgentSessionReadingSurface source={reading.source} label={reading.label} returnTrigger={origin.current} onClose={() => setReading(null)} /> : null}
-    {reading?.mode === 'learn' ? <FocusWorkspaceStage><SessionLearningSurface source={reading.source} label={reading.label} active returnTrigger={origin.current as HTMLButtonElement | null} onClose={() => setReading(null)} /></FocusWorkspaceStage> : null}
-    {takeover ? <FocusWorkspaceStage><SessionTakeoverSurface source={takeover} active returnTrigger={origin.current as HTMLButtonElement | null} onClose={() => setTakeover(null)} /></FocusWorkspaceStage> : null}</> : null}</>
+  </ContextMenu.Root>{promotion.feedback}{active ? <>{promotion.dialog ? <FocusWorkspaceStage trigger={origin.current} onNavigateAway={promotion.dismiss}>{promotion.dialog}</FocusWorkspaceStage> : null}{restart.dialog}{stop.dialog}{connector.dialog}{reading?.mode === 'history' ? <AgentSessionReadingSurface source={reading.source} label={reading.label} returnTrigger={origin.current} onClose={() => setReading(null)} /> : null}
+    {reading?.mode === 'learn' ? <FocusWorkspaceStage trigger={origin.current} onNavigateAway={() => setReading(null)}><SessionLearningSurface source={reading.source} label={reading.label} sourceExecutorId={context.executorId} sourceProviderId={context.providerId ?? undefined} active returnTrigger={origin.current as HTMLButtonElement | null} onClose={() => setReading(null)} /></FocusWorkspaceStage> : null}
+    {takeover ? <FocusWorkspaceStage trigger={origin.current} onNavigateAway={() => setTakeover(null)}><SessionTakeoverSurface source={takeover} active returnTrigger={origin.current as HTMLButtonElement | null} onClose={() => setTakeover(null)} /></FocusWorkspaceStage> : null}</> : null}</>
 }
 
 

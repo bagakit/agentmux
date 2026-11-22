@@ -1,20 +1,23 @@
 import { Notice } from '@agentmux/client-ui/components/Notice'
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps } from 'react'
 import { mintObjectId } from '@agentmux/core/object-id'
 import type { AgentLearningOperation, AgentLearningSource, AgentLearningTarget } from '@agentmux/core/agent-learning'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { api } from '../lib/api'
+import { agentSessionPresentationIndex } from '../lib/session-presentation'
 import { executorsForHost } from '../lib/executors'
 import { retainAgentLearningReviewDraft, useAppStore } from '../store'
 import { learningReviewKey, type AgentLearningReviewDraft } from '../lib/agent-learning-review-draft'
 import { homeZoneId } from '../../../shared/space-addresses'
 import { desktopBindingsFromSpatial } from '../lib/desktop-spatial-state'
+import { DerivedActionOrigin, DerivedActionPage } from './DerivedActionPage'
 import { AgentExecutorPicker } from './AgentExecutorPicker'
 import { SelectionField } from './SelectionField'
 
 /** This workface reads the Host's operation; it never decides approval from Agent prose. */
-export function SessionLearningSurface({ source, label, active, onClose, returnTrigger }: {
+export function SessionLearningSurface({ source, label, sourceExecutorId, sourceProviderId, active, onClose, returnTrigger }: {
+  sourceExecutorId?: string | undefined; sourceProviderId?: ComponentProps<typeof DerivedActionOrigin>['providerId']
   source: AgentLearningSource; label: string; active: boolean; onClose(): void; returnTrigger?: HTMLButtonElement | null
 }) {
   const config = useAppStore(state => state.config)
@@ -125,7 +128,20 @@ export function SessionLearningSurface({ source, label, active, onClose, returnT
   }, [active])
   const selectedTarget = targets.find(item => item.value === targetKey)?.target
   const approvedTarget = operation?.approved ? targets.find(item => JSON.stringify(item.target) === JSON.stringify(operation.approved!.target)) : null
-  function viewAgent(agentSessionId: string) { navigating.current = true; useAppStore.getState().revealFocusAgent({ hostId: source.hostId, agentSessionId }); onClose() }
+  function viewAgent(agentSessionId: string) {
+    const state = useAppStore.getState()
+    const matches = (agentSessionPresentationIndex(state.sessions).get(agentSessionId) ?? []).filter(
+      session => session.control.hostId === source.hostId && session.control.agentSessionId === agentSessionId)
+    navigating.current = true
+    if (matches.length === 1) {
+      const presentationId = matches[0]!.id
+      if (!state.selectSession(presentationId, undefined, { keepSurface: state.mainSurface === 'agents' }) && useAppStore.getState().sessionLocationRequest?.sessionId !== presentationId) {
+        navigating.current = false
+        return
+      }
+    } else state.revealFocusAgent({ hostId: source.hostId, agentSessionId })
+    onClose()
+  }
   async function continueOriginal(step: 'extraction' | 'learning') {
     if (!operation) return
     const originalDraft = draftRef.current
@@ -159,18 +175,17 @@ export function SessionLearningSurface({ source, label, active, onClose, returnT
   const issueNotice = issue ? <Notice className="session-takeover__issue" role="status" tone="unknown" heading="Original result needs attention"><p>{issue.message}</p>
     <p>The original work and request are kept.</p><div className="session-learning__actions"><Button type="button" disabled={busy} onClick={() => void refresh()}>Inspect original request</Button>
       {issue.action === 'confirm' ? <Button type="button" disabled={busy || dirty || !executorId || !selectedTarget} onClick={() => void confirm()}>Retry exact confirmation</Button> : null}</div></Notice> : null
-  return <section ref={surface} className="session-takeover session-learning" aria-label="Review Agent experience" hidden={!active} inert={!active} aria-busy={busy}
-    onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); onClose() } }}>
-    <div className="session-takeover__content">
-      <header className="session-takeover__heading"><div><h2>Pass on what worked.</h2><p>Extract experience, review it, then choose who learns.</p></div>
-        <button type="button" className="icon-button" aria-label="Close experience review" onClick={onClose}>×</button></header>
-      <p className="session-learning__source"><strong>{label}</strong><span>Original work · {source.hostId}</span></p>
+  return <DerivedActionPage surfaceRef={surface} className="session-learning" active={active} aria-label="Review Agent experience" aria-busy={busy}
+    data-derived-action="pass-on-experience" closeLabel="Close experience review" onClose={onClose}
+    origin={<DerivedActionOrigin label={label} executorId={sourceExecutorId} providerId={sourceProviderId} destination={<span>{approvedTarget?.label ?? (operation?.candidate ? 'Learning destination' : 'Extraction Agent')}</span>} />}
+    heading={<><h2>Pass on experience</h2><p>{operation?.approved ? 'Review the confirmed handoff.' : operation?.candidate ? 'Review the proposal and choose who learns from it.'
+      : operation ? 'Follow the extraction and check for a proposal.' : 'Choose an Executor to start a new Agent that reads this work.'}</p></>}>
+    <div className="session-takeover__body">
       {issue?.action === 'read' ? issueNotice : null}
       {!operation ? <>
         {operations.length > 1 ? <SelectionField label="Original extraction" value="" onValueChange={id => { const row = operations.find(item => item.operationId === id); if (row) accept(row) }} options={[
           { value: '', label: 'Choose an existing extraction' }, ...operations.map(row => ({ value: row.operationId, label: row.operationId, description: row.candidate ? 'Candidate ready for review' : 'Extraction in progress' }))]} /> : null}
-        <AgentExecutorPicker presentation="field" label="Extraction Agent" unsetLabel="Choose an Agent" executors={executors} selected={executorId} onSelect={id => { setExecutorId(id); keep({ executorId: id }) }} disabled={busy || pendingId.current !== null} />
-        <p>The extraction Agent reads the original work and proposes reusable experience. This step does not send anything to a Mote or Topic.</p>
+        <AgentExecutorPicker presentation="field" label="Extraction Executor" unsetLabel="Choose an Executor" executors={executors} selected={executorId} onSelect={id => { setExecutorId(id); keep({ executorId: id }) }} disabled={busy || pendingId.current !== null} />
         <Button type="button" disabled={busy || !executorId} onClick={() => void extract()}>{pendingId.current ? 'Continue original extraction' : 'Extract experience'}</Button>
         {pendingId.current ? <p>The original request is retained. Check it or explicitly continue this same request; no new identity will be created.</p> : null}
       </> : <>
@@ -181,7 +196,7 @@ export function SessionLearningSurface({ source, label, active, onClose, returnT
         </div> : <div className="session-learning__status" role="status"><strong>{operation.candidate ? 'Experience ready to review' : operation.proposer.state === 'created' ? 'Extraction task created' : 'Extraction delivery is unconfirmed'}</strong>
           <div className="session-learning__actions"><Button type="button" onClick={() => viewAgent(operation.proposer.agentSessionId)}>View extraction Agent</Button>
             {['prepared', 'unknown', 'not-applied'].includes(operation.proposer.state) ? <Button type="button" disabled={busy} onClick={() => void continueOriginal('extraction')}>Continue original extraction</Button> : null}</div></div>}
-        {!operation.candidate ? <p>The candidate is not ready. Read the original extraction again to check its proposal.</p> : <>
+        {operation.candidate ? <>
           {!operation.approved || dirty ? <label className="session-learning__draft">{operation.approved ? 'Later edit retained · outside the confirmed candidate' : `Candidate · revision ${operation.revision}`}<textarea aria-label="Experience candidate" value={draft} readOnly={!!operation.approved} onChange={event => { const content = event.target.value; setDraft(content); keep({ draft: { expectedRevision: view.current.draft?.expectedRevision ?? operation.revision, content } }) }} spellCheck={false} /></label> : null}
           {operation.approved ? <details className="session-learning__candidate"><summary>Read the exact confirmed candidate · revision {operation.approved.candidateRevision}</summary><pre className="session-learning__confirmed">{operation.candidate.content}</pre>
             <Button type="button" onClick={() => viewAgent(operation.proposer.agentSessionId)}>View extraction Agent</Button></details> : null}
@@ -192,15 +207,15 @@ export function SessionLearningSurface({ source, label, active, onClose, returnT
             <div className="session-learning__field"><span aria-hidden="true">Learning destination</span>
               <SelectionField label="Learning destination" value={targetKey} onValueChange={key => { setTargetKey(key); keep({ target: targets.find(item => item.value === key)?.target ?? null }) }} disabled={busy} options={[{ value: '', label: 'Choose a Mote or Topic' }, ...targets]} />
               {selectedTarget ? <p className="session-learning__destination">{targets.find(item => item.value === targetKey)!.description}</p> : null}</div>
-            <div className="session-learning__field"><span aria-hidden="true">Learning Agent</span>
-              <AgentExecutorPicker presentation="field" label="Learning Agent" unsetLabel="Choose an Agent" executors={executors} selected={executorId} onSelect={id => { setExecutorId(id); keep({ executorId: id }) }} disabled={busy} /></div>
+            <div className="session-learning__field"><span aria-hidden="true">Learning Executor</span>
+              <AgentExecutorPicker presentation="field" label="Learning Executor" unsetLabel="Choose an Executor" executors={executors} selected={executorId} onSelect={id => { setExecutorId(id); keep({ executorId: id }) }} disabled={busy} /></div>
             <div className="session-learning__confirmation"><Button type="button" aria-label={issue?.action === 'confirm' ? 'Result needs attention · Inspect original result' : 'Confirm & send for learning'} disabled={busy || issue?.action !== 'confirm' && (dirty || !executorId || !selectedTarget)} onClick={() => {
               if (issue?.action === 'confirm') surface.current?.querySelector<HTMLElement>('.session-learning__confirmation .session-takeover__issue')?.scrollIntoView({ block: 'nearest' })
               else void confirm()
             }}>{issue?.action === 'confirm' ? 'Result needs attention · Inspect original result' : 'Confirm & send for learning'}</Button>
               {issue?.action === 'confirm' ? issueNotice : null}</div>
           </> : null}
-        </>}
+        </> : null}
         {[...operation.issues, ...operation.unavailable].map((item, index) => <p className="session-learning__issue" key={index}>{item.step}: {item.message}</p>)}
         <details className="session-learning__details"><summary>Original operation details</summary>
           <dl><dt>Source</dt><dd>{source.hostId} · {source.agentSessionId}</dd>
@@ -213,5 +228,5 @@ export function SessionLearningSurface({ source, label, active, onClose, returnT
       </>}
       <footer className="session-takeover__footer"><span>{busy ? 'Reading the original operation…' : 'Your original Agent and work stay here.'}</span><Button type="button" disabled={busy} onClick={() => void refresh()}>Check original</Button></footer>
     </div>
-  </section>
+  </DerivedActionPage>
 }
