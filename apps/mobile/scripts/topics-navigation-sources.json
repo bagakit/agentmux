@@ -1,6 +1,7 @@
 {
   "production": [
     "apps/mobile/src/topics/topics-navigation.ts",
+    "apps/mobile/src/topics/topics-source.ts",
     "apps/mobile/src/topics/use-topics-navigation.ts",
     "apps/mobile/src/topics/MobileTopicsSurface.tsx",
     "apps/mobile/src/topics/MobileTopicKnowledge.tsx",
