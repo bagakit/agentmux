@@ -24,6 +24,7 @@ import { parseHttpLinkUrl } from '../lib/link-url.js'
 const ComposerImageReader = createContext<ReadPastedImage | undefined>(undefined)
 const ComposerDraftEditable = createContext<boolean | undefined>(undefined)
 const ComposerReferenceActivation = createContext<((reference: ComposerSemanticReference) => void) | undefined>(undefined)
+const COMPOSER_LINK_CLICK_SLOP = 4
 
 function useDraftNodeRemoval({ node, editor, getPos }: Pick<NodeViewProps, 'node' | 'editor' | 'getPos'>) {
   const editable = useContext(ComposerDraftEditable) ?? editor.isEditable
@@ -313,6 +314,7 @@ function PresentedInlineComposer(props: InlineComposerProps) {
   latestPreview.current = linkPreview.read
   const canPreview = useRef(Boolean(props.previewLinks && titleReader))
   canPreview.current = Boolean(props.previewLinks && titleReader)
+  const pressedLink = useRef<{ link: Element; href: string; x: number; y: number } | null>(null)
   const extensions = useMemo(() => composerExtensions(
     (reference) => latest.current.onActivateReference?.(reference),
     () => latest.current.keywords ?? [],
@@ -347,16 +349,28 @@ function PresentedInlineComposer(props: InlineComposerProps) {
       return event.defaultPrevented
     },
     handleDOMEvents: {
+      mousedown: (view: Editor['view'], event: MouseEvent) => {
+        pressedLink.current = null
+        if (event.button !== 0 || event.shiftKey || !(event.metaKey || event.ctrlKey || event.altKey)) return false
+        const link = (event.target as Element | null)?.closest?.('[data-composer-link]')
+        const href = link?.getAttribute('data-composer-link')
+        if (link && href && view.dom.contains(link)) pressedLink.current = { link, href, x: event.clientX, y: event.clientY }
+        return false
+      },
+      dragstart: () => { pressedLink.current = null; return false },
       click: (view: Editor['view'], event: MouseEvent) => {
+        const press = pressedLink.current
+        pressedLink.current = null
         const { active, onActivateLink } = latest.current
-        // Plain clicks, selection gestures and composition stay with the native editor.
         const inspectTitle = event.altKey && !event.metaKey && !event.ctrlKey && latest.current.previewLinks
         const openLink = !event.altKey && Boolean(event.metaKey || event.ctrlKey) && onActivateLink
-        if ((!inspectTitle && !openLink) || active === false || event.button !== 0 || event.shiftKey ||
-          view.composing || composition.current || !view.state.selection.empty) return false
+        // Chromium can create a text selection during a stationary Command click.
+        if (!press || (!inspectTitle && !openLink) || active === false || event.button !== 0 || event.shiftKey ||
+          view.composing || composition.current || Math.abs(event.clientX - press.x) > COMPOSER_LINK_CLICK_SLOP ||
+          Math.abs(event.clientY - press.y) > COMPOSER_LINK_CLICK_SLOP) return false
         const link = (event.target as Element | null)?.closest?.('[data-composer-link]')
-        if (!link || !view.dom.contains(link)) return false
-        const url = parseHttpLinkUrl(link.getAttribute('data-composer-link')!)
+        if (link !== press.link || !view.dom.contains(link) || link.getAttribute('data-composer-link') !== press.href) return false
+        const url = parseHttpLinkUrl(press.href)
         if (!url || !(inspectTitle ? latestPreview.current(url) : openLink && openLink(url, event))) return false
         event.preventDefault()
         return true
