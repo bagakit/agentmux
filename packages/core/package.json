@@ -22,6 +22,10 @@
       "types": "./dist/image-text.d.ts",
       "import": "./dist/image-text.js"
     },
+    "./input-receipt-projection": {
+      "types": "./dist/input-receipt-projection.d.ts",
+      "import": "./dist/input-receipt-projection.js"
+    },
     "./agent-input-submit": {
       "types": "./dist/agent-input-submit.d.ts",
       "import": "./dist/agent-input-submit.js"
