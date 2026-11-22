@@ -26,13 +26,14 @@ const observed = registerHooks({ resolve(specifier, context, next) {
   return loaded
 } })
 const { AgentMuxClient, AgentMuxFileAgentSessionStore } = await import(pathToFileURL(join(root, 'packages/core/dist/index.js')).href)
-const { consumeConversationWindowPage } = await import(pathToFileURL(join(root, 'packages/core/dist/conversation.js')).href)
+const { consumeConversationWindowPage, requestRelativeConversationView } = await import(pathToFileURL(join(root, 'packages/core/dist/conversation.js')).href)
 assert.ok(coreBuildInputs['packages/core/dist/index.js'] && coreBuildInputs['packages/core/dist/conversation.js'], 'The exact candidate Core entry points were actually loaded')
 assert.ok(process.argv[2], 'An explicitly owned private sample directory is required')
+const roundtrip = process.argv.includes('--roundtrip')
 const directory = resolve(process.argv[2]), nativePath = join(directory, 'native.jsonl')
 await mkdir(directory, { recursive: true })
 const jsonl = rows => rows.map(row => JSON.stringify(row)).join('\n') + '\n'
-await writeFile(nativePath, jsonl(originalRows(directory)))
+await writeFile(nativePath, jsonl(originalRows(directory, roundtrip)))
 const store = new AgentMuxFileAgentSessionStore(join(directory, 'sessions.sqlite'))
 const session = { kind: 'agent', agentSessionId: sessionId, providerId: source.providerId, executorId: source.providerId, hostId: 'local', workspacePath: directory,
   run: { runId: 'private-unstarted-run' }, retiredRuns: [], hookBindingId: 'private-reading', hookToken: 'private-reading',
@@ -42,9 +43,21 @@ await store.compareAndSwap(null, session)
 for (const item of snapshots) await store.applyTimelineMutation({ type: 'append', agentSessionId: sessionId, item })
 const client = new AgentMuxClient({ store })
 try {
-  const ref = { hostId: 'local', agentSessionId: sessionId, limit: 100, maxBytes: 4 * 1024 * 1024 }
+  const ref = { hostId: 'local', agentSessionId: sessionId, limit: roundtrip ? 16 : 100, maxBytes: 4 * 1024 * 1024 }
   const before = await readFile(nativePath), frame = await settledConversationOpening(input => client.readAgentConversation(input), ref)
-  const assembled = consumeConversationWindowPage(frame)
+  const continuations = {}
+  async function assemble(first, base) {
+    let part = first, result = consumeConversationWindowPage(part, undefined, base)
+    while (result.kind === 'pending') {
+      const cursor = part.nextCursor
+      assert.ok(cursor && !continuations[cursor], 'Original bounded page must advance its cursor')
+      part = await client.readAgentConversation({ ...ref, cursor, limit: 100 })
+      continuations[cursor] = part
+      result = consumeConversationWindowPage(part, result.pending, base)
+    }
+    return result
+  }
+  const assembled = await assemble(frame)
   assert.equal(assembled.kind, 'complete', 'One complete bounded public Core frame')
   assert.ok(assembled.snapshot.units.length > 0)
   const originals = assembled.snapshot.units.flatMap(unit => unit.records)
@@ -53,12 +66,34 @@ try {
   assert.equal(report.turnId, 'original-review-turn')
   assert.ok(originals.some(record => record.original.item.id === 'reply-observation'))
   assert.deepEqual(await readFile(nativePath), before, 'Public reading preserves original bytes')
-  await appendFile(nativePath, jsonl([appendedRow]))
-  const changes = await client.readConversationChanges({ ...ref, checkpoint: frame.window.checkpoint, view: frame.window.view })
-  const changed = consumeConversationWindowPage(changes)
-  assert.equal(changed.kind, 'complete')
-  assert.ok(changed.snapshot.units.some(unit => unit.records.some(record => record.original.item.id === 'later-progress')))
-  assert.deepEqual(await store.readMetadata(sessionId), session, 'No Session or Run mutation during reads')
-  await writeFile(join(directory, 'reading.json'), JSON.stringify({ frame, changes, coreBuildInputs, session, expected: { reply, draft, sessionId },
-    boundary: 'Nonempty original Codex/FileStore/Core public reader frames and durable changes; saved private transcript and Hook observations only. No model, live Run, installed App, recovery or delivery claim.' }) + '\n')
+  if (roundtrip) {
+    const changesByView = {}
+    async function recordChanges(snapshot) {
+      const view = requestRelativeConversationView(snapshot.window.view)
+      const result = await client.readConversationChanges({ ...ref, view, checkpoint: snapshot.window.checkpoint })
+      changesByView[view] = result
+      return (await assemble(result, snapshot)).snapshot
+    }
+    const current = await recordChanges(assembled.snapshot)
+    const cursor = current.window.navigation.older
+    assert.ok(cursor)
+    const older = await client.readAgentConversation({ ...ref, cursor: requestRelativeConversationView(cursor), limit: 100 })
+    const accepted = await assemble(older, current)
+    assert.equal(accepted.kind, 'complete')
+    assert.equal(older.window.id, frame.window.id)
+    assert.equal(accepted.snapshot.window.navigation.newer, null)
+    assert.ok(accepted.snapshot.units.flatMap(unit => unit.records).some(record => record.original.item.id === 'earlier-0'))
+    assert.ok(!originals.some(record => record.original.item.id === 'earlier-0'))
+    await recordChanges(accepted.snapshot)
+    await writeFile(join(directory, 'reading.json'), JSON.stringify({ frame, older, continuations, changesByView, earlierCursor: requestRelativeConversationView(cursor), coreBuildInputs, session, expected: { reply, draft, sessionId } }))
+  } else {
+    await appendFile(nativePath, jsonl([appendedRow]))
+    const changes = await client.readConversationChanges({ ...ref, checkpoint: frame.window.checkpoint, view: frame.window.view })
+    const changed = consumeConversationWindowPage(changes)
+    assert.equal(changed.kind, 'complete')
+    assert.ok(changed.snapshot.units.some(unit => unit.records.some(record => record.original.item.id === 'later-progress')))
+    assert.deepEqual(await store.readMetadata(sessionId), session, 'No Session or Run mutation during reads')
+    await writeFile(join(directory, 'reading.json'), JSON.stringify({ frame, changes, coreBuildInputs, session, expected: { reply, draft, sessionId },
+      boundary: 'Nonempty original Codex/FileStore/Core public reader frames and durable changes; saved private transcript and Hook observations only. No model, live Run, installed App, recovery or delivery claim.' }) + '\n')
+  }
 } finally { await client.dispose(); observed.deregister() }

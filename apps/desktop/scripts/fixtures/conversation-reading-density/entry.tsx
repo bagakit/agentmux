@@ -1,6 +1,7 @@
 import { createRoot } from 'react-dom/client'
 import { useState } from 'react'
 import { DensityDesktop } from './desktop'
+import { useAppStore } from '../../../src/renderer/src/store'
 import { api } from '../../../src/renderer/src/lib/api'
 import { MobileConversationSurface } from '../../../../mobile/src/conversation/MobileConversationSurface'
 import { createBrowserPlatform } from '../../../../mobile/src/platform/browser'
@@ -9,19 +10,44 @@ import type { AgentMuxHostedClient } from '@agentmux/core/hosted'
 import type { ConversationObservation } from '@agentmux/core/conversation'
 import '../../../src/renderer/src/styles/index.css'
 import '../../../../mobile/src/conversation/conversation.css'
+import '../../../../mobile/src/conversation/chrome.css'
 import './preview.css'
 
 mountThemeRuntime(window, { appAppearance: 'dark' })
 const data = await (await fetch('./reading.json')).json()
+const config = await api.config.get()
+const profileName = '林夕'
+function setProfileName(displayName: string) {
+  useAppStore.setState({ config: { ...config, profile: { about: '', avatar: '', shareWithAgents: false, ...config.profile, displayName } } })
+}
+setProfileName(profileName)
 const copies: string[] = [], controls: string[] = [], reads: string[] = []
 const watchers = new Set<(observation: ConversationObservation) => void>()
 let updated = false
 const loadingFixture = new URLSearchParams(location.search).has('loading')
 let finishRead = () => {}
+const roundtrip = new URLSearchParams(location.search).has('roundtrip')
+let releaseEarlier = () => {}
+const earlierGate = roundtrip ? new Promise<void>(resolve => { releaseEarlier = resolve }) : undefined
 const holdRead = loadingFixture ? new Promise<void>(resolve => { finishRead = resolve }) : undefined
 const reader = {
-  readAgentConversation: async () => { reads.push('readAgentConversation'); if (holdRead) await holdRead; return updated ? data.changes : data.frame },
-  readConversationChanges: async () => { reads.push('readConversationChanges'); return updated ? data.changes : data.frame },
+  readAgentConversation: async (input: { cursor?: string }) => {
+    if (roundtrip && input.cursor) {
+      if (data.continuations[input.cursor]) { reads.push('continuation'); return data.continuations[input.cursor] }
+      if (input.cursor !== data.earlierCursor) throw Error('Unexpected direction cursor')
+      reads.push('earlier')
+      await earlierGate
+      return data.older
+    }
+    reads.push('readAgentConversation')
+    if (holdRead) await holdRead
+    return updated ? data.changes : data.frame
+  },
+  readConversationChanges: async (input: { view?: string }) => {
+    reads.push('readConversationChanges')
+    if (roundtrip && input.view) return data.changesByView[input.view]
+    return updated ? data.changes : data.frame
+  },
   observeConversation: async (_input: unknown, listener: (observation: ConversationObservation) => void) => {
     const closed = new AbortController(); watchers.add(listener)
     return { sourceHostId: data.frame.sourceHostId, scope: data.frame.scope, closed: closed.signal,
@@ -39,7 +65,10 @@ function Scene() {
   const [mode, setMode] = useState('desktop'), [revision, setRevision] = useState(0)
   const [visible, setVisible] = useState(true)
   const [draft, setDraft] = useState(data.expected.draft)
-  Object.assign(window, { readingDensityPreview: { copies, controls, reads, data, mode: setMode, visible: setVisible, finishRead,
+  Object.assign(window, { readingDensityPreview: { copies, controls, reads, data, mode: async (next: string) => {
+      if (next === 'mobile') await import('../../../../mobile/src/mobile.css')
+      setMode(next)
+    }, visible: setVisible, finishRead, releaseEarlier, profileName, setProfileName,
     appearance: (appAppearance: 'dark' | 'light') => updateThemeSelection({ appAppearance }),
     unrelated: () => setRevision(value => value + 1),
     append: () => { updated = true; for (const listener of watchers) listener({ ...data.frame.scope, hostId: 'local', agentSessionId: data.expected.sessionId,
@@ -47,7 +76,7 @@ function Scene() {
   } })
   return <main className="reading-density-preview" data-scene={mode} data-revision={revision}>
     <header><strong>Conversation</strong><span>原记录与来源贡献</span></header>
-    <div className="reading-density-preview__reading">
+    <div className={mode === 'mobile' ? 'reading-density-preview__reading mobile-app' : 'reading-density-preview__reading'}>
       {mode === 'mobile' ? <MobileConversationSurface client={client} agentSessionId={data.expected.sessionId} displayName="Conversation review"
         connection={{ state: 'connected', message: 'Private original reading sample' }} platform={mobilePlatform} />
         : <DensityDesktop data={data} {...(loadingFixture ? { visible } : {})} />}

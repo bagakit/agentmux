@@ -11,9 +11,13 @@ const message = (id, seconds, phase, text) => ({ timestamp: fixtureIso(seconds *
   id, type: 'message', role: 'assistant', phase, content: [{ type: 'output_text', text }], internal_chat_message_metadata_passthrough: { turn_id: 'original-review-turn' }
 } })
 const activity = (id, seconds, text) => ({ timestamp: fixtureIso(seconds * 1000), type: 'response_item', payload: { id, type: 'reasoning', summary: [{ type: 'summary_text', text }] } })
-export function originalRows(cwd) {
+export function originalRows(cwd, withEarlier = false) {
   return [
     { type: 'session_meta', payload: { id: source.nativeSessionId, cwd } },
+    ...(withEarlier ? Array.from({ length: 30 }, (_, index) => ({
+      ...message('earlier-' + index, 0, 'final_answer', '阅读记录 ' + (index + 1) + '。保留上一轮的上下文和已经打开的消息。'),
+      timestamp: new Date(fixtureEpoch(0, 1, index)).toISOString()
+    })) : []),
     { type: 'turn_context', payload: { turn_id: 'original-review-turn' } },
     message('progress-one', 1, 'commentary', '已确认重复来自原生回答与独立观察，正在核对原记录边界。'),
     activity('before-observation', 2, '核对原记录身份与来源。'),
@@ -32,6 +36,8 @@ export const snapshots = [{ id: 'reply-observation', agentSessionId: sessionId, 
   title: 'Recorded reply', status: 'complete', content: reply, createdAt: at(3), updatedAt: at(3) }, {
   id: 'adopted-send', agentSessionId: sessionId, kind: 'user_message', source: 'user', status: 'complete',
   title: 'Original input', content: acceptedInput, authorHuman: true, publicContent: 'confirmed', createdAt: at(8), updatedAt: at(9),
+  inputOrigin: { queueId: 'original-review-queue', incarnation: 'original-review-incarnation', sequence: 1 },
+  inputSubmission: { status: 'admitted', observation: 'closed' },
   inputRef: { kind: 'prompt', agentSessionId: sessionId, expectedRun: { runId: 'private-unstarted-run' }, submissionId: 'adopted-send' },
   conversation: { sameEvent: { hostId: 'local', agentSessionId: sessionId, source: nativeInput } }
 }]

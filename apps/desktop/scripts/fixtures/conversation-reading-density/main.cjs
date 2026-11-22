@@ -2,6 +2,7 @@ const assert = require('node:assert/strict')
 const fs = require('node:fs/promises'), path = require('node:path')
 const { app, BrowserWindow } = require('electron')
 const [url, temporary, evidence] = process.argv.slice(2)
+const roundtrip = new URL(url).searchParams.has('roundtrip')
 const loading = new URL(url).searchParams.has('loading')
 if (loading) app.commandLine.appendSwitch('force-device-scale-factor', '2')
 app.setPath('userData', path.join(temporary, 'user-data')); app.setPath('sessionData', path.join(temporary, 'session-data'))
@@ -33,21 +34,36 @@ app.whenReady().then(async () => {
     assert.equal(await read(() => { const previews = [...document.querySelectorAll('.conversation-reply-observation__toggle')]; return previews.length > 0 && previews.every(node => node.scrollWidth <= node.clientWidth + 1) }), true, 'Nonempty previews fit their own available width')
   }
   const captureReceipt = async name => {
-    await until(() => document.querySelector('[data-native-record-id="adopted-input"] [data-linked-native-body] > details > summary'))
+    await until(() => document.querySelector('[data-native-record-id="adopted-input"] [data-receipt-tail]'))
     await read(() => document.querySelector('[data-native-record-id="adopted-input"]').scrollIntoView({ block: 'center' }))
     assert.equal(await read(() => {
-      const row = document.querySelector('[data-native-record-id="adopted-input"] [data-linked-native-body] > details > summary')
-      const time = row.querySelector('time'), action = row.querySelector('.message-disclosure__action')
-      const center = node => { const box = node.getBoundingClientRect(); return box.top + box.height / 2 }
-      return row.textContent.includes('原生记录已对应') && !row.querySelector('.message-disclosure__preview') && time.offsetWidth > 0
-        && action.textContent === '展开原文' && Number.parseFloat(getComputedStyle(action).fontSize) > 0
-        && Math.abs(center(time) - center(action)) <= 1 && row.scrollWidth <= row.clientWidth + 1
-    }), true, 'The confirmed receipt and its recorded time share one row without duplicate text')
+      const card = document.querySelector('[data-native-record-id="adopted-input"]')
+      const toggle = card.querySelector('[data-linked-native-body] details > summary')
+      const rect = toggle.getBoundingClientRect()
+      return !toggle.parentElement.open && rect.width > 0 && rect.width <= 44 && rect.height > 0 &&
+        card.querySelector('.log-turn__body').textContent.includes('继续核对原记录')
+    }), true, 'Collapsed receipt occupies a compact target alongside a readable original')
+    if (await read(() => Boolean(document.querySelector('.mobile-app')))) {
+      assert.equal(await read(() => {
+        const card = document.querySelector('[data-native-record-id="adopted-input"] .log-turn[data-message-layout="stacked"]')
+        const body = card.querySelector(':scope > .log-turn__body').getBoundingClientRect()
+        const clock = card.querySelector(':scope > .log-turn__head .log-turn__time').getBoundingClientRect()
+        const toggle = card.querySelector('[data-receipt-tail] summary').getBoundingClientRect()
+        const center = rect => rect.y + rect.height / 2
+        return body.width >= card.clientWidth * 0.8 && Math.abs(center(clock) - center(toggle)) <= 2
+      }), true, 'Touch receipt shares the clock row and preserves the width of the words')
+    }
     await frame(name)
   }
   window.webContents.on('console-message', event => { if (event.level === 'error') result.errors.push(event.message) })
   try {
     await window.loadURL(url); await read(() => document.fonts.ready)
+    if (roundtrip) {
+      result.operations.push(await require('./roundtrip.cjs')({ window, read, until, frame }))
+      assert.deepEqual(result.errors, [])
+      result.passed = true
+      return
+    }
     if (loading) {
       result.operations.push(await require('./loading-flow.cjs')({ window, read, until, frame, temporary }))
       assert.deepEqual(result.errors, [])
@@ -66,6 +82,20 @@ app.whenReady().then(async () => {
     await read(() => window.readingDensityPreview.appearance('light')); await settle(); await hasNoOverflow(); await frame('desktop-narrow-light.png')
     window.setContentSize(1000, 960); await settle(); await frame('desktop-wide-light.png')
     await captureReceipt('desktop-linked-receipt.png')
+    const signedBy = () => document.querySelector('[data-native-record-id="adopted-input"] .log-turn__sender')?.textContent
+    assert.equal(await read(signedBy), await read(() => window.readingDensityPreview.profileName))
+    window.setContentSize(332, 610); await settle()
+    await read(() => window.readingDensityPreview.appearance('dark'))
+    await captureReceipt('desktop-linked-receipt-narrow.png')
+    const disclosure = '[data-native-record-id="adopted-input"] [data-linked-native-body] details > summary'
+    await keyboardActivate(disclosure)
+    await until(() => document.querySelector('[data-native-record-id="adopted-input"] [data-linked-native-body] details[open] .log-turn__body'))
+    await frame('desktop-linked-receipt-expanded.png')
+    await keyboardActivate(disclosure)
+    await read(() => window.readingDensityPreview.setProfileName(''))
+    await until(() => document.querySelector('[data-native-record-id="adopted-input"] .log-turn__sender')?.textContent === 'You')
+    await read(() => window.readingDensityPreview.setProfileName(window.readingDensityPreview.profileName))
+    window.setContentSize(1000, 960); await settle()
     result.operations.push({ scene: 'desktop', actualActivityView: true, compactOriginalObservation: true, continuedExactIdentity: true, width: [1000, 332], themes: ['dark', 'light'] })
 
     await read(() => window.readingDensityPreview.appearance('dark'))
@@ -121,8 +151,11 @@ app.whenReady().then(async () => {
     await frame('desktop-collaboration.png')
     result.operations.push({ scene: 'collaboration', recordedNativeScope: true, recordedSenderRecipient: true, originalMessageId: true, directOriginalBody: true, keyboardDetails: true })
 
+    window.webContents.debugger.attach()
+    await window.webContents.debugger.sendCommand('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 })
     await read(() => window.readingDensityPreview.mode('mobile')); window.setContentSize(390, 960)
     await until(() => document.querySelector('.mobile-conversation [data-native-record-id="final-reply"] .log-turn__body'))
+    assert.equal(await read(() => matchMedia('(hover: none)').matches), true, 'Mobile receipt fits with actual touch affordances')
     await read(() => document.querySelector('[data-native-record-id="progress-one"]').scrollIntoView({ block: 'start' })); await settle()
     await hasNoOverflow(); await frame('mobile-dark.png')
     await keyboardActivate('[data-captured-reply-observation] button[aria-expanded]')
