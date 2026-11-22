@@ -1853,6 +1853,7 @@ export type AgentMuxDesktopApi = {
   sourceFiles: import('./source-files-client.js').SourceFilesApi
   spaceMounts: import('./space-mount.js').SpaceMountPort
   hosts: {
+    recoveryActivity(hostId: string, window: 'launch' | 'hour'): Promise<{ since: number; activity: AgentMuxRpcResult<'agent.recovery.activity'> }>
     configureTailcat(input: AgentMuxRpcParams<'settings.hosts.tailcat.configure'>): Promise<AgentMuxRpcResult<'settings.hosts.tailcat.configure'>>
     prepareTailcatKey(input: AgentMuxRpcParams<'settings.hosts.tailcat-key'>): Promise<AgentMuxRpcResult<'settings.hosts.tailcat-key'>>
     home(host: HostConfig, context?: { signal?: AbortSignal }): Promise<AgentMuxRpcResult<'settings.hosts.home'>>

@@ -229,6 +229,7 @@ const api: AgentMuxPreloadApi = {
     try { return await pending } finally { release?.() }
   } },
   hosts: {
+    recoveryActivity: (hostId, window) => ipcRenderer.invoke('hosts:recoveryActivity', hostId, window),
     configureTailcat: async input => unwrapSessionInputOperationResult(await ipcRenderer.invoke('hosts:configureTailcat', input)),
     prepareTailcatKey: async input => unwrapSessionInputOperationResult(await ipcRenderer.invoke('hosts:prepareTailcatKey', input)),
     agentResources: async (host, kind, expectedRuntimeId, context) => {

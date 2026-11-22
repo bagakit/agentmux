@@ -2,7 +2,31 @@ import { normalizeAgentContinuityPolicy } from '@agentmux/core/agent-session-rec
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { saveContinuitySettings } from '../save-continuity-settings'
 import { ContinuitySettingsPane } from '../ContinuitySettingsPane'
-import type { SettingsModule } from '../settings-catalog'
+import { useEffect, useId, useState } from 'react'
+import { useAppStore } from '../../../store'
+import { RecoveryActivityPane } from '../RecoveryActivityPane'
+import type { SettingsModule, SettingsPaneProps } from '../settings-catalog'
+
+function ContinuityPane({ config, active, onClose, navigationRequest }: SettingsPaneProps) {
+  const id = useId()
+  const [view, setView] = useState<'policy' | 'activity'>(() => navigationRequest?.field && navigationRequest.field !== 'recoveryActivity' ? 'policy' : 'activity')
+  useEffect(() => {
+    if (navigationRequest?.field) setView(navigationRequest.field === 'recoveryActivity' ? 'activity' : 'policy')
+  }, [navigationRequest])
+  return <>
+    <div className="recovery-view-switch" role="group" aria-label="Session recovery views">
+      <button type="button" aria-pressed={view === 'activity'} aria-controls={`${id}-activity`} onClick={() => setView('activity')}>Recovery activity</button>
+      <button type="button" aria-pressed={view === 'policy'} aria-controls={`${id}-policy`} onClick={() => setView('policy')}>Policy</button>
+    </div>
+    <div id={`${id}-activity`} data-settings-field="recoveryActivity" hidden={view !== 'activity'} inert={view !== 'activity'}>
+      <RecoveryActivityPane hosts={config.hosts} active={active && view === 'activity'}
+        onOpen={(hostId, agentSessionId) => { useAppStore.getState().revealFocusAgent({ hostId, agentSessionId }); onClose() }} />
+    </div>
+    <div id={`${id}-policy`} hidden={view !== 'policy'} inert={view !== 'policy'}>
+      <ContinuitySettingsPane preferences={config.continuity} onSave={saveContinuitySettings} />
+    </div>
+  </>
+}
 
 const SessionRecoveryIcon = semanticIconComponent('object.session-recovery')
 export const continuitySettingsModule = {
@@ -10,6 +34,7 @@ export const continuitySettingsModule = {
   description: 'Reconnect sessions and restore conversations with native recovery.',
   keywords: 'execution session continuity recovery resume restart idle wait recheck 会话 执行 连续性 恢复 重启 retry backoff budget 重试 退避',
   searchTargets: [
+    { id: 'recoveryActivity', title: 'Recovery activity', keywords: 'queue progress dependency wait start receipt 观测 恢复进度' },
     { id: 'activeRecovery', title: 'Automatic native recovery', keywords: 'automatic on demand resume' },
     { id: 'activeRecoveryDelayMs', title: 'Recovery wait', keywords: 'interruption delay seconds' },
     { id: 'confirmedIdleWindowMs', title: 'Automatic recovery window', keywords: 'active idle duration seconds' },
@@ -21,5 +46,5 @@ export const continuitySettingsModule = {
     { id: 'retryMaxAttempts', title: 'Additional retries', keywords: 'failed recovery budget attempts zero context only' },
   ],
   savedSummary: config => { const saved = normalizeAgentContinuityPolicy(config.continuity); return `${saved.activeRecovery === 'automatic' ? 'Automatic' : 'On demand'} · ${saved.retryMaxAttempts} retries` },
-  Pane({ config }) { return <ContinuitySettingsPane preferences={config.continuity} onSave={saveContinuitySettings} /> }
+  Pane: ContinuityPane
 } as const satisfies SettingsModule

@@ -1981,6 +1981,11 @@ export async function registerIpc(args: {
     }
     return await args.runtime.providerCatalog(options)
   })
+  handleWithEvent('hosts:recoveryActivity', async (_event, hostId: string, window: 'launch' | 'hour') => {
+    if (window !== 'launch' && window !== 'hour') throw new AgentMuxError('Unknown recovery activity window.', 'INVALID_CONTROL_REQUEST')
+    const since = window === 'launch' ? Math.floor(performance.timeOrigin) : Date.now() - 60 * 60 * 1000
+    return { since, activity: await callUserRpc('agent.recovery.activity', { hostId, since }) }
+  })
   handleWithEvent('providers:forHost', (_event, hostId: string) => callUserRpc('agent.provider.ls', { hostId }))
   handleWithEvent('providers:listHookScopes', (_event, input: import('@agentmux/core').AgentMuxRpcParams<'settings.providers.hooks-list'>) =>
     sessionInputOperationResult(() => callUserRpc('settings.providers.hooks-list', input)))
