@@ -5,7 +5,7 @@ import { afterAll, expect, it, vi } from 'vitest'
 import { AgentMuxClient, AgentMuxFileAgentSessionStore, projectAgentWorkHistory, type AgentTimelineItem, type AgentTimelineSnapshot } from '@agentmux/core'
 import { join } from 'node:path'
 import { mkdir, writeFile } from 'node:fs/promises'
-import { fixture, NOW, HOUR, BODY } from './fixtures/focus-history-public'
+import { fixture, NOW, HOUR } from './fixtures/focus-history-public'
 import { localRuntimeConnector } from './helpers/local-runtime-connector'
 import { RuntimeController } from '../src/main/runtime-controller'
 import { RecentFocusTimeline } from '../src/renderer/src/components/RecentFocusTimeline'
@@ -18,7 +18,7 @@ import type { SessionSnapshot } from '../src/shared/contracts'
 
 vi.hoisted(() => { vi.stubGlobal('__AGENTMUX_WEB_PREVIEW__', false) })
 
-const SID = 'archived-0', RUN = `not-controlled-${SID}`
+const SID = 'archived-0', RUN = `not-controlled-${SID}`, NATIVE_INPUT_BODY = 'Original native input'
 const evidence: Record<string, unknown> = {}
 afterAll(async () => {
   const directory = process.env.FOCUS_RESTART_EVIDENCE_DIR
@@ -41,7 +41,7 @@ function session(id = SID, hostId = 'private-host', runId = `not-controlled-${id
 
 type Harness = Awaited<ReturnType<typeof fixture>>
 async function durable(count = 1, native = false, currentSessionId: string | null = null) {
-  const h = await fixture(native ? [{ id: 'kept-native', body: 'Original native input', at: NOW - HOUR }] : [], count, { native, retire: false })
+  const h = await fixture(native ? [{ id: 'kept-native', body: NATIVE_INPUT_BODY, at: NOW - HOUR }] : [], count, { native, retire: false })
   // Project artwork is outside this reading contract. The fixture's Main config deliberately has
   // no workspace catalog; avoid its unrelated unknown-workspace error replacing the read notice.
   vi.spyOn(api.workspaces, 'appearance').mockResolvedValue({ kind: 'directory', icon: null })
@@ -362,15 +362,16 @@ it('the original Conversation reader Refresh source action can retry a failed mi
 
 it('read-only recovery preserves the pinned original Reader DOM, Range, scroll, draft and a later user focus', async () => {
   const h = await durable(1, true)
+  await h.openConversationRead()
   useAppStore.setState({ timelines: { [SID]: h.raw } })
-  await h.render(); await h.click('View conversation records')
-  await h.wait(() => expect(document.querySelector('[aria-label="Conversation records Context"] option[value="'+SID+'"]')).not.toBeNull())
-  await act(async () => {
-    const select = document.querySelector<HTMLSelectElement>('[aria-label="Conversation records Context"]')!
-    select.value = SID; select.dispatchEvent(new Event('change', { bubbles: true }))
-  })
-  await h.wait(() => expect(h.inputs().some(node => node.textContent?.includes(BODY))).toBe(true))
-  await act(async () => h.inputs().find(node => node.textContent?.includes(BODY))!.click())
+  await h.render(); await h.selectSource(SID)
+  const originalInput = () => document.querySelector<HTMLButtonElement>('[data-record-source="native"][data-record-raw-id="kept-native"]')
+  await h.wait(() => expect(originalInput()?.textContent ?? '').toContain(NATIVE_INPUT_BODY))
+  const reads = vi.mocked(api.conversation.readAgentConversation), changes = vi.mocked(api.conversation.readConversationChanges)
+  // The live Reader closes its initial read/watch gap before the test measures unrelated work.
+  await h.wait(() => expect(changes.mock.settledResults[0]?.type).toBe('fulfilled'))
+  const readingCounts = () => [...h.counts(), reads.mock.calls.length, changes.mock.calls.length]
+  await act(async () => originalInput()!.click())
   await h.wait(() => expect(document.querySelector('.recent-focus__message-body')).not.toBeNull())
   const body = document.querySelector<HTMLElement>('.recent-focus__message-body')!
   const text = document.createTreeWalker(body, NodeFilter.SHOW_TEXT).nextNode()!, range = document.createRange()
@@ -378,6 +379,7 @@ it('read-only recovery preserves the pinned original Reader DOM, Range, scroll, 
   const selection = window.getSelection()!; selection.removeAllRanges(); selection.addRange(range)
   const selected = selection.toString(); expect(selected.length).toBeGreaterThan(0)
   const beforeText = body.textContent!, beforeDraft = useAppStore.getState().agentComposerDrafts[SID]!
+  expect(beforeText).toContain(NATIVE_INPUT_BODY)
   body.scrollTop = 23
   const later = document.createElement('button'); later.textContent = 'Later user control'; h.element.append(later); later.focus()
   const pending = delayed(h), read = useAppStore.getState().resyncTimeline(SID, { observationOnly: true })
@@ -387,18 +389,18 @@ it('read-only recovery preserves the pinned original Reader DOM, Range, scroll, 
   expect(selection.getRangeAt(0)).toBe(range); expect(selection.toString()).toBe(selected)
   expect(body.scrollTop).toBe(23); expect(body.textContent).toBe(beforeText)
   expect(useAppStore.getState().agentComposerDrafts[SID]).toBe(beforeDraft); expect(document.activeElement).toBe(later)
-  const before = h.counts()
+  const before = readingCounts()
   await act(async () => h.bands()[0]!.dispatchEvent(new MouseEvent('mouseover', { bubbles: true })))
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 220)) })
-  expect(h.counts()).toEqual(before)
-  const hoverReads = h.counts()
+  expect(readingCounts()).toEqual(before)
+  const hoverReads = readingCounts()
   await h.render(false)
-  const hiddenReads = h.counts()
+  const hiddenReads = readingCounts()
   await act(async () => useAppStore.setState(state => ({ timelines: { ...state.timelines, unrelated: { agentSessionId: 'unrelated', revision: 1, items: [] } } })))
-  expect(h.counts()).toEqual(hiddenReads)
+  expect(readingCounts()).toEqual(hiddenReads)
   expect(document.querySelector('.recent-focus__message-body')).toBe(body); expect(selection.getRangeAt(0)).toBe(range)
   expect(body.scrollTop).toBe(23); expect(document.activeElement).toBe(later)
-  evidence.hidden = { beforeReads: hiddenReads, afterReads: h.counts(), calls: {} }
+  evidence.hidden = { beforeReads: hiddenReads, afterReads: readingCounts(), calls: {} }
   evidence.reading = { sameNode: true, sameTextNode: true, sameRange: true, beforeScroll: 23, scroll: body.scrollTop,
     beforeText, text: body.textContent, beforeDraft, draft: useAppStore.getState().agentComposerDrafts[SID], laterFocusPreserved: true,
     hover: { beforeReads: before, afterReads: hoverReads, calls: {} } }

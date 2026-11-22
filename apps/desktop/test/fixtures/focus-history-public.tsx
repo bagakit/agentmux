@@ -8,6 +8,7 @@ import { localRuntimeConnector } from '../helpers/local-runtime-connector.js'
 // The real desktop bridge must exist before the shared client root imports
 // platform clipboard callers. This fixture is also consumed with preview=false.
 import '../../src/preload/index'
+import { desktopConversationReadBridge } from '../helpers/conversation-read-bridge'
 import { EventEmitter } from 'node:events'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -108,7 +109,12 @@ export async function fixture(records: Input[] = [{ id: 'one', body: BODY, at: N
     const handler = bridge.handlers.get(channel); expect(handler).toBeTypeOf('function')
     return handler!({ senderFrame: Reflect.get(sender as object, 'mainFrame'), sender } as unknown as IpcMainInvokeEvent, ...args)
   })
-  cleanups.push(async () => { await dispose(); await client.dispose(); await rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 25 }) })
+  const conversationCleanups: Array<() => unknown | Promise<unknown>> = []
+  const openConversationRead = () => desktopConversationReadBridge({ root: directory, client }, conversationCleanups, () => [{ hostId: 'private-host', client }])
+  cleanups.push(async () => {
+    for (const close of conversationCleanups.reverse()) await close()
+    await dispose(); await client.dispose(); await rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 25 })
+  })
   expect(bridge.api).not.toBeNull()
   const sources = await bridge.api!.sessions.historySources()
   expect(sources.map(source => [source.agentSessionId, source.state])).toEqual(Array.from({ length: count }, (_, i) => [`archived-${i}`, options.retire === false ? 'active' : 'retired']))
@@ -132,5 +138,5 @@ export async function fixture(records: Input[] = [{ id: 'one', body: BODY, at: N
   const markers = () => Array.from(element.querySelectorAll<HTMLButtonElement>('[data-message-id]'))
   const counts = () => [calls.catalogue.mock.calls.length, calls.page.mock.calls.length, calls.timeline.mock.calls.length, calls.projector.mock.calls.length]
   const noRuntime = () => { expect(connect.mock.calls).toEqual([]); expect(controls).toHaveLength(6); for (const control of controls) expect(control.mock.calls).toEqual([]); expect(onSelect.mock.calls).toEqual([]); expect(useAppStore.getState().sessions).toEqual([]) }
-  return { element, root, render, wait, click, selectSource, button, inputs, markers, counts, calls, client, store, directory, onSelect, noRuntime, realPage: bridge.api!.sessions.historyPage.bind(bridge.api!.sessions), reference: { hostId: 'private-host', agentSessionId: 'archived-0' } satisfies SessionHistoryReference }
+  return { element, root, render, wait, click, selectSource, button, inputs, markers, counts, calls, client, store, directory, onSelect, noRuntime, openConversationRead, realPage: bridge.api!.sessions.historyPage.bind(bridge.api!.sessions), reference: { hostId: 'private-host', agentSessionId: 'archived-0' } satisfies SessionHistoryReference }
 }
