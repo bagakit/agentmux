@@ -21,7 +21,7 @@ async function host() {
   return { root, path, user, saved: async () => JSON.parse((await user.read())!) }
 }
 async function fixture(importOld = false,
-  heldRead?: { name: 'globalGoalPatrolOperation' | 'moteAvatarSaveDrafts' | 'agentBookmarks'; enter: () => void; release: Promise<void> },
+  heldRead?: { name: 'globalGoalPatrolOperation' | 'moteAvatarSaveDrafts' | 'agentBookmarks' | 'launcher'; enter: () => void; release: Promise<void>; afterRelease?: () => void },
   values = auxiliaryUserValues()) {
   const f = await host()
   const { api } = await import('../src/renderer/src/lib/api')
@@ -30,7 +30,7 @@ async function fixture(importOld = false,
   if (heldRead) {
     const load = desktopUserFragments.load
     const gated: typeof load = async (name, validate) => {
-      if (name === heldRead.name) { heldRead.enter(); await heldRead.release }
+      if (name === heldRead.name) { heldRead.enter(); await heldRead.release; heldRead.afterRelease?.() }
       return load(name, validate)
     }
     vi.spyOn(desktopUserFragments, 'load').mockImplementation(gated)
@@ -110,6 +110,7 @@ it('actual root and all five consumers import exact original bytes into the same
   await act(async () => {
     await vi.waitFor(() => expect(f.patrol.globalGoalPatrolSnapshot()?.operationId).toBe('original-patrol-operation'))
     await vi.waitFor(() => expect(f.bookmarks.agentBookmarks.get().bookmarks[0]?.excerpt).toBe('Original protected excerpt'))
+    await vi.waitFor(() => expect(f.launcher.useLauncherState.persist.hasHydrated()).toBe(true))
   })
   expect(await f.avatar.readMoteAvatarSaveDraft(f.values.avatar.target)).toEqual(f.values.avatar)
   expect((await f.saved()).desktopFragments).toEqual(f.values.fragments)
@@ -364,6 +365,77 @@ it('a repaired original native fragment can be reread in place without replacing
   expect(draft.prompt).toBe('Current input after failed original read'); expect(draft.note).toBe('Original unsaved Note')
   expect(saved.state).toEqual({ original: true, agentSteerQueues: {} })
   expect(saved.desktopFragments.moteAvatarSaveDrafts).toEqual(values.fragments.moteAvatarSaveDrafts)
+})
+
+it('Launcher input does not hold the workbench and is confirmed by its own launch action', async () => {
+  const entered = barrier(), release = barrier()
+  const values = auxiliaryUserValues(), originalLauncher = JSON.parse(values.fragments.launcher)
+  originalLauncher.state.sections['original-workspace'].terminal = 'hidden'
+  values.fragments.launcher = JSON.stringify(originalLauncher)
+  let failFirstRead = true
+  const startup = fixture(false, { name: 'launcher', enter: entered.resolve, release: release.promise,
+    afterRelease: () => { if (failFirstRead) { failFirstRead = false; throw new Error('Original Launcher read unavailable') } } }, values)
+  try {
+    const { useAppStore: store } = await import('../src/renderer/src/store')
+    await entered.promise
+    await vi.waitFor(() => expect(store.getState().loading, 'launcher must not block original workbench startup').toBe(false), { timeout: 3000 })
+    const f = await startup
+    expect(f.store.getState().activeWorkspaceId).toBe('original-workspace')
+    expect(f.store.getState().sessions.find(item => item.id === 'original-agent')?.control.run.runId).toBe('original-run')
+    const { NewTabSurface } = await import('../src/renderer/src/components/NewTabSurface')
+    const { MoteTaskAction } = await import('../src/renderer/src/components/MoteTaskAction')
+    const { createWorkbenchTab } = await import('../src/renderer/src/lib/workbench-tabs')
+    const { composerConfig } = await import('./helpers/composer-dom-fixture')
+    const group = 'original-launcher-group', tab = 'original-launcher-tab', region = 'original-launcher-region'
+    const executor = Object.values(composerConfig.executors)[0]!, launch = vi.fn().mockResolvedValue(undefined), prewarm = vi.fn()
+    const owner = f.launcher.useLauncherState
+    const launchTab = createWorkbenchTab(tab, { regionId: region, kind: 'launcher', workspaceId: 'original-workspace' })
+    f.store.setState({ config: { ...f.config, executors: { 'provisional-executor': { ...executor, label: 'Other Agent' }, 'original-executor': executor } },
+      tabs: { ...f.store.getState().tabs, [tab]: launchTab },
+      agentComposerDrafts: { ...f.store.getState().agentComposerDrafts, [region]: 'Original region input' },
+      workbenchNavigationInputPolicy: null, workbenchSpaceSelection: null,
+      detectExecutors: vi.fn().mockResolvedValue(undefined), prewarmTerminal: prewarm, launchAgent: launch })
+    const surface = await render(h(NewTabSurface, { tabGroupId: group, tabId: tab, regionId: region }))
+    const createTask = vi.fn(async () => 'Treat the actual saved Mote as the recipient')
+    const help = await render(h(MoteTaskAction, { scopeKey: 'original-tool', preview: 'Original task', createTask }))
+    const launchButton = () => surface.querySelector<HTMLButtonElement>('.launcher-launch-button')!
+    const helpButton = () => help.querySelector<HTMLButtonElement>('.launcher-mote__create')!
+    expect(launchButton().disabled, 'launch must wait for the original Launcher input').toBe(true)
+    expect(helpButton().disabled, 'Mote handoff must wait for the original recipient').toBe(true)
+    expect(prewarm, 'automatic terminal warming must wait for the original section preference').not.toHaveBeenCalled()
+    await act(async () => f.store.setState(state => ({ tabs: { ...state.tabs, [tab]: createWorkbenchTab(tab,
+      { regionId: region, kind: 'launcher', workspaceId: 'original-workspace', executorId: 'provisional-executor' }) } })))
+    expect(launchButton().disabled, 'an explicitly selected Region executor stays available').toBe(false)
+    await act(async () => launchButton().click())
+    expect(launch).toHaveBeenCalledExactlyOnceWith('provisional-executor', 'Original region input', group, { tabId: tab, regionId: region },
+      {}, { agentName: undefined, tabName: undefined }, undefined, undefined, undefined, undefined)
+    launch.mockClear()
+    await act(async () => f.store.setState(state => ({ tabs: { ...state.tabs, [tab]: launchTab } })))
+    await act(async () => {
+      launchButton().click(); helpButton().click()
+      owner.getState().setDraft('original-launcher', 'prompt', 'New input while the original read is pending')
+      release.resolve()
+    })
+    expect(launch).not.toHaveBeenCalled()
+    expect(createTask).not.toHaveBeenCalled()
+    await vi.waitFor(() => expect(surface.textContent).toContain('Retry saved input'))
+    const retry = [...surface.querySelectorAll('button')].find(button => button.textContent?.trim() === 'Retry saved input')!
+    await act(async () => {
+      retry.click()
+      await vi.waitFor(() => expect(owner.persist.hasHydrated()).toBe(true))
+    })
+    expect(owner.getState().drafts['original-launcher']).toMatchObject({ prompt: 'New input while the original read is pending', note: 'Original unsaved Note' })
+    expect(owner.getState().persistenceIssue).toBeNull()
+    expect(prewarm).not.toHaveBeenCalled()
+    await vi.waitFor(() => expect(launchButton().disabled).toBe(false))
+    expect(helpButton().disabled).toBe(false)
+    await act(async () => launchButton().click())
+    expect(launch).toHaveBeenCalledExactlyOnceWith('original-executor', 'Original region input', group, { tabId: tab, regionId: region },
+      {}, { agentName: undefined, tabName: undefined }, undefined, undefined, undefined, undefined)
+    await f.launcher.checkpointLauncherState()
+    expect(JSON.parse((await f.saved()).desktopFragments.launcher).state.drafts['original-launcher']).toMatchObject({
+      prompt: 'New input while the original read is pending', note: 'Original unsaved Note' })
+  } finally { release.resolve(); await startup.catch(() => undefined) }
 })
 
 it('quit cannot silently discard current auxiliary input while the original root hydration remains unknown', async () => {
