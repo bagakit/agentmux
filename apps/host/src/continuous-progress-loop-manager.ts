@@ -217,7 +217,7 @@ export class ContinuousProgressLoopManager {
       return settled
     })
     // Persist the actual recovery transition once, without rewriting unrelated arrangements.
-    try { await this.store.save(recovered) }
+    try { if (recovered.length) await this.store.save(recovered) }
     catch (error) {
       process.emitWarning('Arrangement recovery is unconfirmed for ' + recovered.map(loop => loop.loopId).join(', ') +
         '. Original input is retained. ' + String(error), { code: 'AUTOMATION_UNCONFIRMED' })
