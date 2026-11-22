@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import type { BrowserWindow, IpcMainInvokeEvent } from 'electron'
 import {
   AgentMuxError, isAgentMuxRpcMethod, isAgentMuxRpcStream, routedAgentMuxRpc, type AgentMuxRpcClient, type AgentMuxRpcMethod,
-  type AgentMuxRpcParams, type AgentMuxRpcStreamParams, type AgentMuxRuntimeFence,
+  type AgentMuxRpcParams, type AgentMuxRpcResult, type AgentMuxRpcStreamParams, type AgentMuxRuntimeFence,
 } from '@agentmux/core'
 import type { HostRouteWorkfaceAccess } from '@agentmux/core/host-route'
 import { callOriginalDesktopHost, subscribeOriginalDesktopHost, type DesktopRuntimeClient } from './desktop-host.js'
@@ -33,13 +33,25 @@ function originalRpc(client: DesktopRuntimeClient, fence?: () => AgentMuxRuntime
   }
 }
 
-/** Resolve the saved direct hop without borrowing its separately paired device identity. */
-export async function remoteRelayHostView(client: DesktopRuntimeClient, isCurrent: () => boolean, edgeId: string, expectedRuntimeId: string, signal?: AbortSignal) {
+/** Share source discovery only for one opening. Each hop still reaches its own receiver. */
+export function remoteRelayHostViews(client: DesktopRuntimeClient, isCurrent: () => boolean, signal?: AbortSignal) {
   const raw = originalRpc(client)
   const options = signal ? { signal } : {}
-  const { owner: source } = await raw.call('runtime.owner.identity', {}, options)
-  let sourceFence: AgentMuxRuntimeFence = { runtimeId: source.runtimeId, ownerInstanceId: source.ownerInstanceId }
-  const { actor, routes } = await raw.call('route.choices', {}, { runtimeFence: sourceFence, ...options })
+  const discovery = raw.call('runtime.owner.identity', {}, options).then(async ({ owner }) => {
+    const fence = { runtimeId: owner.runtimeId, ownerInstanceId: owner.ownerInstanceId }
+    const { actor, routes } = await raw.call('route.choices', {}, { runtimeFence: fence, ...options })
+    return { fence, actor, routes }
+  })
+  return async (edgeId: string, expectedRuntimeId: string) => {
+    const { fence, actor, routes } = await discovery
+    return await remoteRelayHostView(raw, client, isCurrent, edgeId, expectedRuntimeId, fence, actor, routes, signal)
+  }
+}
+
+async function remoteRelayHostView(raw: RemoteWorkfaceRpc, client: DesktopRuntimeClient, isCurrent: () => boolean,
+  edgeId: string, expectedRuntimeId: string, source: AgentMuxRuntimeFence,
+  actor: AgentMuxRpcResult<'route.choices'>['actor'], routes: AgentMuxRpcResult<'route.choices'>['routes'], signal?: AbortSignal) {
+  let sourceFence = source
   const matches = routes.filter(({ agentTarget: { runtimeId, adoptedRoute } }) => runtimeId === expectedRuntimeId &&
     adoptedRoute.source.runtimeId === source.runtimeId && adoptedRoute.hops.length === 1 &&
     adoptedRoute.hops[0]?.kind === 'relay' && adoptedRoute.hops[0].edgeId === edgeId)
@@ -69,7 +81,7 @@ export async function remoteRelayHostView(client: DesktopRuntimeClient, isCurren
     },
     subscribe: (method, params, handlers) => routed.subscribe(method, params, handlers),
   }
-  const { owner } = await routed.call('runtime.owner.identity', { expectedRuntimeId }, options)
+  const { owner } = await routed.call('runtime.owner.identity', { expectedRuntimeId }, signal ? { signal } : {})
   const key = createHash('sha256').update(JSON.stringify([id, actor, adoptedRoute])).digest('hex')
   return remoteHostWorkface(rpc, isCurrent, owner, expectedRuntimeId, { key, readAccess })
 }

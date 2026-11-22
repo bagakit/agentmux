@@ -12,8 +12,9 @@ import type { RuntimeController } from './runtime-controller.js'
 import { meshDeviceMapId, readMeshDeviceLink, readPinnedMeshDeviceLink,
   type RemoteViewCandidate, type RemoteViewConnectionFailure, type RemoteViewOpeningReceipt, type RemoteViewOpeningResult, type RemoteViewSelection } from '../shared/mesh-device-link.js'
 
-type RemoteViewRuntime = Pick<RuntimeController, 'openRemoteHostView' | 'openRemoteRelayView'>
-type HostedWindow = Awaited<ReturnType<RuntimeController['openRemoteRelayView']>> & { activeTransport?(): 'ssh' | 'tailcat' | null }
+type RemoteViewRuntime = Pick<RuntimeController, 'openRemoteHostView' | 'openRemoteRelayViews'>
+type OpenRelayView = ReturnType<RemoteViewRuntime['openRemoteRelayViews']>
+type HostedWindow = Awaited<ReturnType<OpenRelayView>> & { activeTransport?(): 'ssh' | 'tailcat' | null }
 type HostedCarrier = Exclude<RemoteViewCandidate, { deviceLinks: string[] }>
 type DeviceConnected = (link: string) => void
 type DeviceOpening = { expectedRuntimeId?: string; links: string[] }
@@ -176,10 +177,10 @@ function deviceLinks(input: unknown[]) {
 function hostWindowId(runtimeId: string, hostId: string) { return 'host:' + JSON.stringify([runtimeId, hostId]) }
 
 async function openHostedCarrier(runtime: RemoteViewRuntime, target: HostedCarrier, expectedRuntimeId: string | undefined,
-  directory: string, signal: AbortSignal, candidate: number, selection?: CarrierSelection): Promise<RemoteViewSelection> {
+  directory: string, signal: AbortSignal, candidate: number, selection?: CarrierSelection, openRelay?: OpenRelayView): Promise<RemoteViewSelection> {
   const host: HostedWindow = 'hostId' in target
     ? await runtime.openRemoteHostView(target.hostId, expectedRuntimeId, signal)
-    : await runtime.openRemoteRelayView(target.relayEdgeId, expectedRuntimeId!, signal)
+    : await (openRelay ?? runtime.openRemoteRelayViews(signal))(target.relayEdgeId, expectedRuntimeId!)
   const signed = host.signed
   const id = signed ? 'route:' + signed.key : hostWindowId(host.runtimeId, 'hostId' in target ? target.hostId : '')
   const partition = signed ? 'persist:amux-remote-route-' + signed.key : 'persist:amux-remote-host-' + encodeURIComponent(host.runtimeId)
@@ -259,6 +260,7 @@ function openAcrossCarriers(runtime: RemoteViewRuntime, expectedRuntimeId: strin
       beforeFresh: () => headStart,
       claim() { signal.throwIfAborted(); settled.abort() },
     }
+    let openRelay: OpenRelayView | undefined
     const opened = targets.map(async (target, candidate): Promise<RemoteViewSelection> => {
       let phase: ConnectionFailure<number>['phase'] = 'transport'
       try {
@@ -292,8 +294,9 @@ function openAcrossCarriers(runtime: RemoteViewRuntime, expectedRuntimeId: strin
           })
           return await Promise.race([fresh, reused.then(receipt => receipt ?? fresh)])
         }
+        const relay = 'relayEdgeId' in target ? (openRelay ??= runtime.openRemoteRelayViews(signal)) : undefined
         return await openHostedCarrier(runtime, target, expectedRuntimeId, directory, signal, candidate,
-          { ...selection, beforeFresh: () => { phase = 'initial-state'; return headStart } })
+          { ...selection, beforeFresh: () => { phase = 'initial-state'; return headStart } }, relay)
       } catch (cause) {
         if (!settled.signal.aborted) {
           const code = cause instanceof Error && 'code' in cause ? cause.code : undefined
