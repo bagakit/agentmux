@@ -19,6 +19,24 @@ function quantile(samples, p) {
   return ordered[Math.ceil(p * ordered.length) - 1] ?? null
 }
 
+function readingPhaseCosts({ frames, frameEnds, longTaskEntries }, phases) {
+  if (!frameEnds) return undefined
+  assert.equal(frameEnds.length, frames.length)
+  assert.ok(frameEnds.every((end, index) => Number.isFinite(end) && frames[index] > 0 &&
+    (index === 0 || Math.abs(end - frames[index] - frameEnds[index - 1]) < 0.05)), 'Frame deltas must share one Renderer timeline')
+  const overlap = (start, end, low, high) => Math.max(0, Math.min(end, high) - Math.max(start, low))
+  return Object.fromEntries(Object.entries(phases).map(([name, [start, end]]) => {
+    assert.ok(Number.isFinite(start) && Number.isFinite(end) && start <= end, `Invalid reading phase: ${name}`)
+    const intervals = frames.map((duration, index) => overlap(frameEnds[index] - duration, frameEnds[index], start, end))
+      .filter(duration => duration > 0)
+    const blockingMs = longTaskEntries.reduce((total, task) =>
+      total + overlap(task.startTime + 50, task.startTime + task.duration, start, end), 0)
+    assert.ok(Number.isFinite(blockingMs))
+    return [name, { elapsedMs: end - start, frames: intervals.length,
+      frameP95: quantile(intervals, 0.95), frameP99: quantile(intervals, 0.99), blockingMs }]
+  }))
+}
+
 function fixtureInputs(receipt) {
   const inputs = receipt.inputs ?? {}
   const paths = new Set([...requiredFixtureInputs, ...Object.keys(inputs).filter(file => file.startsWith(fixtureDirectory))])
@@ -112,9 +130,16 @@ function trial(receipt, scene) {
   }
   assert.ok(Object.values(costs).every(value => Number.isFinite(value) && value >= 0))
   assert.ok(Number.isFinite(olderReservePx) && olderReservePx >= 0)
+  const phaseCosts = readingPhaseCosts(actual.readingMetrics, {
+    activityToLatest: [readingStartedAt, latest.at],
+    latestReplyToDom: [latestReply, latest.at],
+    appendToDom: [live.at - costs.liveDomMs, live.at],
+    wheelToEarlier: [wheelAt, older.at],
+    earlierReplyToDom: [olderReply, older.at],
+  })
   return { candidate: receipt.candidate, startedAt: receipt.startedAt, completedAt: receipt.completedAt,
     electron, pid: actual.pid,
-    costs, olderReservePx, longTasks, records: [latest.recordId, live.recordId, older.recordId] }
+    costs, ...(phaseCosts ? { phaseCosts } : {}), olderReservePx, longTasks, records: [latest.recordId, live.recordId, older.recordId] }
 }
 
 function distributions(pairs) {

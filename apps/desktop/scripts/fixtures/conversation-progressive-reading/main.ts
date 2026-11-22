@@ -385,7 +385,6 @@ app.whenReady().then(async () => {
       assert.deepEqual(result.initialState, JSON.parse(await fs.readFile(path.join(privateRoot, 'expected.json'), 'utf8')), 'Original durable workface and unsent draft survive a separate Electron process')
       assert.equal(calls.filter(call => call.operation === 'seed').length, 0, 'Restart never reseeds the original workface')
     }
-    await sample('first-readable'); await shot('current')
     if (proofMode === 'continuity') {
       const latest = await ready('readingProof.latestWitness()')
       const cut = await ready(`(() => { const owner=readingProof.consumer(); return owner?.watch.bound && !owner.inFlight && readingProof.nativeCut() })()`)
@@ -393,7 +392,6 @@ app.whenReady().then(async () => {
       const written = await append([appended])
       const live = await ready(`readingProof.nativeReadingWitness(${JSON.stringify(appended.payload.id)},true)`)
       assert.notEqual(live.cut, cut, 'A real native append must advance the accepted cut')
-      await shot('ordinary-append')
       const earlier = await read(`(() => {
         const feed=document.querySelector('.activity-feed'), bounds=feed.getBoundingClientRect();
         return {point:{x:bounds.x+bounds.width/2,y:bounds.y+bounds.height/2}, top:feed.scrollTop,
@@ -406,7 +404,6 @@ app.whenReady().then(async () => {
       const older = await ready(`readingProof.earlierWitness(${JSON.stringify(earlier.original)})`)
       assert.equal(older.windowId, live.windowId, 'Earlier uses the accepted original view')
       assert.ok(older.revision > live.revision && older.at >= wheel.at)
-      await shot('earlier')
       result.reads = await read('readingProof.reads')
       result.readingMetrics = await read('readingProof.snapshotMetrics()')
       result.taskMetrics = await taskMetrics()
@@ -415,6 +412,7 @@ app.whenReady().then(async () => {
       result.passed = true
       return
     }
+    await sample('first-readable'); await shot('current')
     if (terminalNeighbor) {
       assert.ok(privateTerminal)
       result.nativeTerminal = await exerciseTerminalNeighbor({ win, read, ready, until, click, shot, taskMetrics, calls: terminalCalls,

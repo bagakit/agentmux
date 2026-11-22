@@ -86,6 +86,10 @@ api.spatial.commit = input => request('spatial-commit', input)
 api.spatial.onChange = listener => boundary.onSpatial(listener)
 const events: unknown[] = []
 const mark = (type: string, detail?: unknown) => {
+  if (setup.continuity) {
+    events.push({ type, at: performance.now(), detail })
+    return
+  }
   const feed = document.querySelector<HTMLElement>('.activity-feed')
   const selected = (window as any).readingSelectedBody as HTMLElement | undefined
   events.push({ type, at: performance.now(), detail, top: feed?.scrollTop, height: feed?.scrollHeight,
@@ -197,6 +201,7 @@ const heavyIds = new Set([...sceneRows(setup.scene), appendRow(setup.scene, `des
 const mountedBodies = new WeakSet<Element>(), mountsBySource = new Map<string, number>()
 const metrics = { frames: [] as number[], added: 0, removed: 0,
   heavyMounts: [] as { at: number; source: string; ordinal: number }[], firstReadable: null as unknown }
+const frameEnds: number[] = []
 function observeBodies(root: Element) {
   const bodies = [...(root.matches('.conversation-progressive-body') ? [root] : []), ...root.querySelectorAll('.conversation-progressive-body')]
   for (const body of bodies) {
@@ -212,9 +217,12 @@ function observeBodies(root: Element) {
 }
 let previousFrame: number | undefined
 const frame = (now: number) => {
-  if (previousFrame !== undefined) metrics.frames.push(now - previousFrame)
+  if (previousFrame !== undefined) {
+    metrics.frames.push(now - previousFrame)
+    if (setup.continuity) frameEnds.push(now)
+  }
   previousFrame = now
-  if (!metrics.firstReadable) {
+  if (!setup.continuity && !metrics.firstReadable) {
     const viewport = document.querySelector('.activity-feed'), bounds = viewport?.getBoundingClientRect()
     const readable = [...viewport?.querySelectorAll('.log-turn__body:not(.conversation-progressive-body__placeholder)') ?? []]
       .some(body => { const r = body.getBoundingClientRect(); return bounds && r.height > 0 && r.bottom > bounds.top && r.top < bounds.bottom })
@@ -231,6 +239,10 @@ const frame = (now: number) => {
 requestAnimationFrame(frame)
 const snapshotTasks = observeReadingTasks()
 new MutationObserver(changes => {
+  if (setup.continuity) {
+    if (changes.some(change => change.target instanceof Element && change.target.closest('.activity-feed'))) mark('dom-commit')
+    return
+  }
   for (const change of changes) {
     metrics.added += change.addedNodes.length; metrics.removed += change.removedNodes.length
     if (change.type === 'attributes' && change.target instanceof Element) observeBodies(change.target)
@@ -298,7 +310,7 @@ function prepareDirection(direction: 'older' | 'newer', focusRecord: boolean) {
 ;(window as any).readingProof = {
   ids, reads, metrics, errors, events, mark,
   snapshotMetrics() {
-    return { ...structuredClone(metrics), ...snapshotTasks() }
+    return { ...structuredClone(metrics), ...(setup.continuity ? { frameEnds: [...frameEnds] } : {}), ...snapshotTasks() }
   },
   inFlightCalls() { return [...pendingCalls] },
   consumer: readingConsumer,
