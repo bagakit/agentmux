@@ -100,6 +100,22 @@ const NO_PRESENTATIONS: readonly WorkbenchViewTarget[] = []
 const COMPOSER_PROCESS_DOCK = <ConversationProcessDockSlot />
 const PaneAgentComposer = memo(AgentSessionComposer)
 
+// The primary editor stays under the same process provider and input slot as
+// Core confirms the original Session. The connecting slot has no layout box.
+function PrimarySessionSurface({ surfaceRef, mode, composer, children }: {
+  surfaceRef: RefObject<HTMLElement | null>
+  mode: 'unconfirmed' | 'connecting' | 'terminal' | 'activity'
+  composer?: ReactNode
+  children: ReactNode
+}) {
+  const inputMode = mode === 'terminal' || mode === 'activity' ? mode : undefined
+  return <ConversationProcessSurface><section ref={surfaceRef} className="agent-surface" data-agent-surface-mode={mode}>
+    {children}
+    {composer ? <div className={inputMode ? 'agent-input-stack' : 'agent-input-stack--connecting'} data-input-surface={inputMode}
+      aria-label={inputMode === 'terminal' ? 'Agent input channel' : undefined}>{composer}</div> : null}
+  </section></ConversationProcessSurface>
+}
+
 // Stable callbacks must not share the render context that owns a full Session.
 const readPastedImage = (path: string) => api.ui.readPastedImage(path)
 
@@ -1041,18 +1057,21 @@ export function SessionPane({
         visible={false} {...(tabName ? { tabName } : {})} /> } : {})} />) : null}
     {primary}
   </>
+  const connectingComposer = () => <PaneAgentComposer {...composerExecutionProps}
+    pendingDeliveryObscured={promotionCoversPrimary} resourceWorkspaceId={fileContext.workspaceId} pendingLayout={pendingLayout}
+    reading={mailboxReading} key={sessionId} sessionId={sessionId} visible={visible} disabled {...(tabName ? { tabName } : {})} />
   if (!session && acceptedLaunch && retainedHistory?.state !== 'deleted') {
     const acceptedSurface = <FullPageLoadingSurface scope="region" phase="parked"
         eyebrow="Original Session" title="Session created"
         detail="Creation is confirmed. Current process and input availability are not yet confirmed."
         actions={unobservedActions} supplement={launchNotice}
         details={{ summary: 'Original reference', content: <dl><dt>Session ID</dt><dd>{acceptedLaunch.agentSessionId}</dd></dl> }} />
-    return retainPresentations(target => cloneElement(acceptedSurface, { actions: unobservedActionsAt(presentationOrigin(target), workbenchSessionStageHostId(target, linkOrigin.regionId!)) }), <section ref={surfaceRef} className="agent-surface" data-agent-surface-mode="unconfirmed">
-      {sessionHeader()}
-      {takeoverSurface}
-      <div className="agent-body">{acceptedSurface}</div>
-      {!readOnly ? <PaneAgentComposer {...composerExecutionProps} pendingDeliveryObscured={promotionCoversPrimary} resourceWorkspaceId={fileContext.workspaceId} pendingLayout={pendingLayout} reading={mailboxReading} key={sessionId} sessionId={sessionId} visible={visible} disabled {...(tabName ? { tabName } : {})} /> : null}
-    </section>)
+    return retainPresentations(target => cloneElement(acceptedSurface, { actions: unobservedActionsAt(presentationOrigin(target), workbenchSessionStageHostId(target, linkOrigin.regionId!)) }),
+      <PrimarySessionSurface surfaceRef={surfaceRef} mode="unconfirmed" composer={!readOnly ? connectingComposer() : null}>
+        {sessionHeader()}
+        {takeoverSurface}
+        <div className="agent-body">{acceptedSurface}</div>
+      </PrimarySessionSurface>)
   }
 
   if (!session && retainedHistory?.state === 'deleted') {
@@ -1143,7 +1162,7 @@ export function SessionPane({
           visible={visible}
         />
     return retainPresentations(target => cloneElement(connectingSurface, { visible: false, actions: unobservedActionsAt(presentationOrigin(target), workbenchSessionStageHostId(target, linkOrigin.regionId!)) }),
-      <section ref={surfaceRef} className="agent-surface" data-agent-surface-mode="connecting">
+      <PrimarySessionSurface surfaceRef={surfaceRef} mode="connecting" composer={!readOnly && surfaceKind === 'agent' ? connectingComposer() : null}>
           {sessionHeader()}
           {takeoverSurface}
           {mailboxOrigin.tabId && mailboxOrigin.regionId ? <SourceCoordinatorRequests active={visible} coordinatorControls={!pendingLaunch} origin={{ tabId: mailboxOrigin.tabId, regionId: mailboxOrigin.regionId }} /> : null}
@@ -1154,8 +1173,7 @@ export function SessionPane({
             restore: 'Check again to read the same Session identity; no Agent will be started.' }
         }} actions={<Button type="button" disabled={historyCatalogue.loading}
           onClick={historyCatalogue.refresh}><ThemeActionRefreshIcon size={12} /> Check again</Button>} /> : null}
-        {!readOnly && surfaceKind === 'agent' ? <PaneAgentComposer {...composerExecutionProps} pendingDeliveryObscured={promotionCoversPrimary} resourceWorkspaceId={fileContext.workspaceId} pendingLayout={pendingLayout} reading={mailboxReading} key={sessionId} sessionId={sessionId} visible={visible} disabled {...(tabName ? { tabName } : {})} /> : null}
-      </section>
+      </PrimarySessionSurface>
     )
   }
 
@@ -1393,10 +1411,13 @@ export function SessionPane({
         pendingDeliveryObscured={promotionCovers(presentationOrigin(target), workbenchSessionStageHostId(target, linkOrigin.regionId!))}
         visible={target.visible !== false && viewMode !== 'terminal' && canReadConversation} {...(tabName ? { tabName } : {})} /> } : {})}
     />) : null}
-    <ConversationProcessSurface><section
-      ref={surfaceRef}
-      className="agent-surface"
-      data-agent-surface-mode={session.kind === 'agent' ? viewMode : 'terminal'}
+    <PrimarySessionSurface surfaceRef={surfaceRef} mode={session.kind === 'agent' ? viewMode : 'terminal'}
+      composer={hasAgentComposer && session.kind === 'agent'
+        ? <PaneAgentComposer {...composerExecutionProps} pendingDeliveryObscured={promotionCoversPrimary} aboveInput={COMPOSER_PROCESS_DOCK}
+          resourceWorkspaceId={fileContext.workspaceId} pendingLayout={pendingLayout} reading={mailboxReading}
+          mailboxOrigin={mailboxOrigin} onRevealMessage={revealMailboxMessage} onOpenTerminal={openTerminal}
+          key={sessionId} sessionId={session.id} resultReview={composerReview} visible={visible} {...(tabName ? { tabName } : {})} />
+        : null}
     >
       {sessionHeader({
         onHistory: session.kind === 'agent' && !historyOpen && !inlineHistory ? () => openHistory() : undefined,
@@ -1501,16 +1522,7 @@ export function SessionPane({
         origin={mailboxOrigin}
         active={visible && hasAgentComposer && (historyOpen || inlineHistory || viewMode === 'activity')}
         {...(hasAgentComposer ? { onAnnotate: annotateMessage } : {})} />
-      {hasAgentComposer && session.kind === 'agent' ? (
-        <div
-          className="agent-input-stack"
-          data-input-surface={session.kind === 'agent' && viewMode === 'terminal' ? 'terminal' : 'activity'}
-          aria-label={viewMode === 'terminal' ? 'Agent input channel' : undefined}
-        >
-          <PaneAgentComposer {...composerExecutionProps} pendingDeliveryObscured={promotionCoversPrimary} aboveInput={COMPOSER_PROCESS_DOCK} resourceWorkspaceId={fileContext.workspaceId} pendingLayout={pendingLayout} reading={mailboxReading} mailboxOrigin={mailboxOrigin} onRevealMessage={revealMailboxMessage} onOpenTerminal={openTerminal} key={sessionId} sessionId={session.id} resultReview={composerReview} visible={visible} {...(tabName ? { tabName } : {})} />
-        </div>
-      ) : null}
-    </section></ConversationProcessSurface>
+    </PrimarySessionSurface>
     </>
   )
 }

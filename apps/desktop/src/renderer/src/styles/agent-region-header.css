@@ -1,7 +1,9 @@
 /* A local corner identity, not a full Header row; the original Workbench X retains its owner. */
 .agent-surface[data-agent-header-placement] { position: relative; display: flex; flex-direction: column; }
 .agent-surface[data-agent-header-placement] > .agent-body { flex: 1 1 0; }
-.agent-surface[data-agent-header-placement] > :not(.agent-body) { flex-shrink: 0; }
+.agent-input-stack--connecting { display: contents; }
+.agent-surface[data-agent-header-placement] > :not(.agent-body),
+.agent-surface[data-agent-header-placement] > .agent-input-stack--connecting > * { flex-shrink: 0; }
 .agent-surface[data-agent-header-placement] > .agent-launch-notice { flex: 0 1 auto; max-height: 35%; overflow-y: auto; }
 .agent-region-header-home { position: absolute; top: var(--region-focus-ring-width); right: var(--region-focus-ring-width); z-index: 41; width: max-content; max-width: calc(100% - 2 * var(--region-focus-ring-width)); pointer-events: none; }
 .agent-region-header-home > .agent-region-header-host { pointer-events: none; }
