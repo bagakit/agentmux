@@ -94,10 +94,10 @@ export function SearchChoiceDialog({ open: controlled, onOpenChange, label, sear
       if (event.target === input.current && event.key === 'Enter') { event.preventDefault(); return }
       if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
       const target = event.target as HTMLElement
-      const choices = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('button[data-choice]:not(:disabled)')]
-      if (event.key === 'Enter' && choices.includes(target as HTMLButtonElement)) {
+      const choices = () => [...event.currentTarget.querySelectorAll<HTMLButtonElement>('button[data-choice]:not(:disabled)')]
+      if (event.key === 'Enter' && choices().includes(target as HTMLButtonElement)) {
         event.preventDefault(); (target as HTMLButtonElement).click()
-      } else if (focusChoice(event.nativeEvent, choices)) event.preventDefault()
+      } else if (focusChoice(event.nativeEvent, choices, input.current)) event.preventDefault()
     }
   }}>
     <div className="search-choice__search">

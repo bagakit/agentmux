@@ -109,12 +109,12 @@ export function SelectionField({ id, label, value, options, onValueChange, disab
         if (event.target === search.current && event.key === 'Enter') { event.preventDefault(); return }
         if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
         const current = event.target as HTMLButtonElement
-        const entries = available()
-        if ((event.key === 'Enter' || event.key === ' ') && entries.includes(current)) {
+        if ((event.key === 'Enter' || event.key === ' ') && event.target !== search.current && available().includes(current)) {
           event.preventDefault(); current.click(); return
         }
-        if (focusChoice(event.nativeEvent, entries)) { event.preventDefault(); return }
+        if (focusChoice(event.nativeEvent, available, search.current)) { event.preventDefault(); return }
         if (canSearch || event.key.length !== 1 || event.key === ' ') return
+        const entries = available()
         const letter = event.key.toLocaleLowerCase(), now = event.timeStamp
         const prefix = now - typing.current.at > 650 || typing.current.text === letter ? letter : typing.current.text + letter
         typing.current = { text: prefix, at: now }
