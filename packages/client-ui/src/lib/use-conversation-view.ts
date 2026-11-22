@@ -61,10 +61,16 @@ function diagnosticErrorReason(error: unknown): ReadingDiagnosticReason {
   } catch { /* A diagnostic explanation cannot replace the original error. */ }
   return 'unknown'
 }
-/** An accepted empty opening may still have another source's first page outstanding. */
+/** Exact continuation of the other source when the accepted opening has no body. */
+function firstContentCursor(snapshot: ConversationWindowSnapshot | null | undefined) {
+  if (!snapshot || snapshot.units.length) return
+  for (const source of snapshot.coverage) {
+    const cursor = source.current === 'partial' && source.gaps.find(gap => gap.code === 'AGENT_CONVERSATION_SOURCE_OPENING')?.continuation
+    if (cursor) return cursor
+  }
+}
 export function conversationAwaitingFirstContent(snapshot: ConversationWindowSnapshot | null | undefined): boolean {
-  return !!snapshot && !snapshot.units.length && snapshot.coverage.some(source => source.current === 'partial' &&
-    source.gaps.some(gap => gap.code === 'AGENT_CONVERSATION_SOURCE_OPENING' && gap.continuation))
+  return Boolean(firstContentCursor(snapshot))
 }
 
 function sourceReadError(snapshot: ConversationWindowSnapshot): Error | null {
@@ -477,6 +483,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
       const prior = current.snapshot
       const priorHistorical = current.historical, priorPending = current.pending, priorRetained = retained.current
       const { latestOfAcceptedSource, liveSource, ...wireSelection } = selection
+      const openingCursor = kind === 'changes' && !liveSource ? firstContentCursor(prior) : undefined
       const originalScope = latestOfAcceptedSource ? committed.current.snapshot?.scope : prior?.scope
       const originalNative = originalScope?.sources.find(source => source.kind === 'native')
       // This consumer assembles a complete bounded frame before committing it.
@@ -485,10 +492,11 @@ export function useConversationView(client: ConversationViewClient | null, refer
       const request: ConversationTimelineReadInput = { ...ref, ...(!selection.record && !selection.anchor && !(kind === 'resume' && prior?.window.anchor) ? { processDetails: 'deferred' as const } : {}), limit, maxBytes: CONVERSATION_MAX_READ_BYTES,
         ...((kind === 'latest' || kind === 'reopen') && inputProjection && !selection.record && !selection.anchor ? { inputProjection } : {}),
         ...wireSelection, ...((kind === 'reopen' || latestOfAcceptedSource) && originalNative?.kind === 'native' ? { nativeSource: { providerId: originalNative.providerId, nativeSessionId: originalNative.nativeSessionId } } : {}),
+        ...(openingCursor ? { cursor: openingCursor } : {}),
         ...(kind === 'resume' && prior?.window.view ? { view: prior.window.view } : {}),
         ...(kind === 'older' && prior?.window.navigation.older ? { cursor: requestRelativeConversationView(prior.window.navigation.older) } : {}),
         ...(kind === 'newer' && prior?.window.navigation.newer ? { cursor: requestRelativeConversationView(prior.window.navigation.newer) } : {}) }
-      const change: ConversationChangesInput | null = kind === 'changes' && prior ? {
+      const change: ConversationChangesInput | null = kind === 'changes' && prior && !openingCursor ? {
         ...(liveSource ? { source: liveSource } : {}),
         ...ref, ...(prior.processDetails ? { processDetails: prior.processDetails } : {}), checkpoint: prior.window.checkpoint, view: requestRelativeConversationView(prior.window.view!), limit, maxBytes: CONVERSATION_MAX_READ_BYTES
       } : null
@@ -572,7 +580,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
           const direction = kind === 'older' || kind === 'newer' ? kind : undefined
           const recoverBase = (error: unknown) => {
             const code = (error as { code?: string } | null)?.code
-            if (recovery || !replayView || !(direction || change) || !isCurrent() ||
+            if (recovery || !replayView || !(direction || change || openingCursor) || !isCurrent() ||
               code !== 'AGENT_CONVERSATION_VIEW_EXPIRED' && code !== 'AGENT_CONVERSATION_BASE_MISMATCH') throw error
             // A lost receipt can leave Core ahead of the displayed cut. Ask the
             // same view for its complete frame before spending another cursor.
@@ -650,7 +658,8 @@ export function useConversationView(client: ConversationViewClient | null, refer
           // that gap would remove records the reader already had.
           if (sourceError && prior && (kind === 'reopen' || kind === 'latest') && wouldLoseReadRecords(prior, complete)) throw sourceError
           const cancellableRecord = Boolean(selection.record && readOptions.signal)
-          const publishBeforeWatch = kind === 'latest' && (!prior || latestOfAcceptedSource || Boolean(supplement)) && !selection.record && !request.anchor && !continuation
+          const publishBeforeWatch = kind === 'latest' && (!prior || latestOfAcceptedSource || Boolean(supplement)) && !selection.record && !request.anchor && !continuation ||
+            Boolean(openingCursor && firstViewWatch?.viewId !== complete.window.id)
           try { if (!continuation && !publishBeforeWatch && firstViewWatch?.viewId !== complete.window.id) prepared = await bind(complete, isCurrent, recoverObservation || kind === 'resume', attempt.id, requestSignal, cancellableRecord) }
           catch (error) { if (isCurrent()) {
             note({ phase: 'watch-unavailable', reason: diagnosticErrorReason(error), ...conversationDiagnosticFrame(complete) }); flush('failure')
@@ -789,6 +798,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
           setState(value => ({ ...value, loading: false, operation: null, sourceRead: null }))
           if (resumeAfterYield) void read('resume')
           else if (reopenExpired) void read('reopen', {}, false, { background: true })
+          else if (!prior && kind === 'latest' && current.snapshot === complete && firstContentCursor(complete)) void read('changes')
           else if (current.dirty) schedule()
         }
       })()
