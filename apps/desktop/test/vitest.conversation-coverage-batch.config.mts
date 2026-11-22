@@ -32,7 +32,7 @@ export default defineConfig({ ...base, cacheDir: '.cache/conversation-coverage-b
       'block-full-window': ['!view.hasMore) return false', '!view.hasMore || remainingReadLimit(view.snapshot) <= 0) return false'],
       'native-only-demand': ["const edge = direction < 0 ? 'earlier' : 'newer'", "if (anchorRef.current?.kind === 'segment') return; const edge = direction < 0 ? 'earlier' : 'newer'"],
       'ignore-opposite-demand': ['if (demand.current?.direction === direction) return', 'if (demand.current) return'],
-      'retain-hidden-demand': [' || !input.active || input.stopped', ' || input.stopped']
+      'retain-hidden-demand': [' || !input.active || demand.current &&', ' || demand.current &&']
     }
     if (mutation && !edits[mutation]) throw new Error('Unknown coverage batch mutation')
     let code = source

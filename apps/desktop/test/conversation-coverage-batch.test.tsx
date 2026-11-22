@@ -427,49 +427,56 @@ it('opposite intent and hiding cancel the remaining read-ahead pages without rep
   expect(f.calls).toHaveLength(5)
 })
 
-it('flat folded layout spends a finite demand and needs fresh reading before traversing another window', async () => {
-  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
-  const host = document.createElement('div'); document.body.append(host)
+async function readAheadProbe(pages: number) {
+  const f = await fixture({ total: pages + 1, pageSize: 1 })
+  const frames: ConversationWindowSnapshot[] = []
+  for (let page = 0; page <= pages; page++) {
+    const previous = frames.at(-1), cursor = previous?.window.navigation.older
+    if (previous) expect(cursor).toBeTruthy()
+    const packet = await api.conversation.readAgentConversation({ ...f.reference, limit: 100, maxBytes: 4 * 1024 * 1024, ...(cursor ? { cursor } : {}) })
+    const result = consumeConversationWindowPage(packet)
+    if (result.kind !== 'complete') throw Error('Expected a complete original one-record page')
+    if (previous) {
+      expect(result.snapshot.window.id).toBe(previous.window.id)
+      expect(result.snapshot.window.revision).toBeGreaterThan(previous.window.revision)
+    }
+    frames.push(result.snapshot)
+  }
+  const host = document.createElement('div'); f.host.append(host)
   const root = createClientUiRoot(host)
-  closes.push(async () => { await act(async () => root.unmount()); host.remove() })
-  const read = vi.fn(() => true)
-  let demand!: ReturnType<typeof useConversationReadAhead>
-  function Probe({ frame }: { frame: object }) {
-    demand = useConversationReadAhead({ identity: 'original-folded-source', active: true, stopped: false, loading: false,
-      frame, nearEdge: () => true, read })
+  closes.push(async () => { await act(async () => root.unmount()) })
+  let requested = 0, demand!: ReturnType<typeof useConversationReadAhead>
+  const read = vi.fn(async () => frames[++requested] ?? null)
+  function Probe({ frame, active }: { frame: ConversationWindowSnapshot; active: boolean }) {
+    demand = useConversationReadAhead({ identity: f.reference.agentSessionId, active, loading: false,
+      frame, canRead: () => true, nearEdge: () => true, read })
     return null
   }
-  const repaint = () => act(async () => root.render(<Probe frame={{}} />))
-  await repaint(); expect(read).not.toHaveBeenCalled()
-  await act(async () => demand.request('earlier'))
-  for (let n = 0; n < 30; n++) await repaint()
-  expect(read).toHaveBeenCalledTimes(12)
-  await act(async () => demand.request('earlier'))
-  expect(read).toHaveBeenCalledTimes(13)
+  const repaint = (page: number, active = true) => act(async () => root.render(<Probe frame={frames[page]!} active={active} />))
+  await repaint(0)
+  return { read, repaint, request: () => act(async () => demand.request('earlier')) }
+}
+
+it('flat folded layout spends a finite demand and needs fresh reading before traversing another window', async () => {
+  const probe = await readAheadProbe(14)
+  expect(probe.read).not.toHaveBeenCalled()
+  await probe.request()
+  for (let n = 0; n < 30; n++) await probe.repaint(Math.min(n + 1, 12))
+  expect(probe.read).toHaveBeenCalledTimes(12)
+  await probe.request()
+  expect(probe.read).toHaveBeenCalledTimes(13)
 })
 
 it('a retained hook discards hidden demand before a new frame arrives and does not resume it on visibility alone', async () => {
-  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
-  const host = document.createElement('div'); document.body.append(host)
-  const root = createClientUiRoot(host)
-  closes.push(async () => { await act(async () => root.unmount()); host.remove() })
-  const read = vi.fn(() => true)
-  let demand!: ReturnType<typeof useConversationReadAhead>
-  function Probe({ frame, active }: { frame: object; active: boolean }) {
-    demand = useConversationReadAhead({ identity: 'retained-original', active, stopped: false, loading: false,
-      frame, nearEdge: () => true, read })
-    return null
-  }
-  const frame = {}
-  await act(async () => root.render(<Probe frame={frame} active />))
-  await act(async () => demand.request('earlier'))
-  expect(read).toHaveBeenCalledTimes(1)
-  await act(async () => root.render(<Probe frame={frame} active={false} />))
-  await act(async () => root.render(<Probe frame={{}} active={false} />))
-  await act(async () => root.render(<Probe frame={{}} active />))
-  expect(read).toHaveBeenCalledTimes(1)
-  await act(async () => demand.request('earlier'))
-  expect(read).toHaveBeenCalledTimes(2)
+  const probe = await readAheadProbe(2)
+  await probe.request()
+  expect(probe.read).toHaveBeenCalledTimes(1)
+  await probe.repaint(0, false)
+  await probe.repaint(1, false)
+  await probe.repaint(1)
+  expect(probe.read).toHaveBeenCalledTimes(1)
+  await probe.request()
+  expect(probe.read).toHaveBeenCalledTimes(2)
 })
 
 async function seedRetained(f: Awaited<ReturnType<typeof fixture>>, captured: number) {
