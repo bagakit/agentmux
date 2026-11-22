@@ -57,7 +57,7 @@ import type { ConversationRevealRequest, RevealConversationItem } from '../lib/m
 import { registerConversationConsumer, conversationFrameObservation, conversationRenderedObservation, conversationInspectionError } from '../lib/conversation-consumer-observation'
 import { conversationDiagnosticFrame } from '@agentmux/client-ui/conversation-reading-diagnostics'
 import { workbenchDocumentIdentity } from '../lib/workbench-window-registry'
-import { useConversationReadAhead } from '../lib/use-conversation-read-ahead'
+import { useConversationReadAhead } from '@agentmux/client-ui/use-conversation-read-ahead'
 import type { ConversationConsumerQuery } from '@agentmux/core/control'
 import type { ConversationConsumerSample } from '../../../shared/conversation-consumer-observation'
 import { channelProfileKey, useChannelActorProfiles } from '../lib/use-channel-actor-profiles'

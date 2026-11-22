@@ -840,6 +840,11 @@
       "browser": "./src/lib/use-agent-input-mailbox.ts",
       "import": "./dist/lib/use-agent-input-mailbox.js"
     },
+    "./use-conversation-read-ahead": {
+      "types": "./src/lib/use-conversation-read-ahead.ts",
+      "browser": "./src/lib/use-conversation-read-ahead.ts",
+      "import": "./dist/lib/use-conversation-read-ahead.js"
+    },
     "./use-conversation-reading-position": {
       "types": "./src/lib/use-conversation-reading-position.ts",
       "browser": "./src/lib/use-conversation-reading-position.ts",

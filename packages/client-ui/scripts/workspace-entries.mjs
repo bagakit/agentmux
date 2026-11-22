@@ -154,6 +154,7 @@ export const workspaceSources = {
     'use-content-copy-action',
     'use-agent-input-history',
     'use-agent-input-mailbox',
+    'use-conversation-read-ahead',
     'use-conversation-reading-position',
     'use-conversation-record-layout',
     'use-conversation-view',

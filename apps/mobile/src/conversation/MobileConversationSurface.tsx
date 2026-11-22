@@ -29,6 +29,7 @@ import { errorMessage } from './delivery'
 import type { PromptAttempt, ResponseAttempt } from './local-drafts'
 import { useMobileLocalDrafts } from './local-drafts-owner'
 import type { MobileConnection } from './use-hosted-conversation'
+import { useMobileReadingGesture } from './use-mobile-reading-gesture'
 import { useMobileConversationReading } from './use-mobile-conversation-reading'
 import { MobileMessageTools, MobilePosturePicker } from './MobileMessageTools'
 import { MobileSkillsPicker } from './MobileSkillsPicker'
@@ -133,6 +134,9 @@ export function MobileConversationSurface({ client, agentSessionId, draftScope, 
   const feed = useRef<HTMLDivElement>(null)
   const { reading, readers, follow, presentation, presentationIntent, readingKey } = useMobileConversationReading(
     client, agentSessionId, moteTarget, visible && connection.state === 'connected', feed)
+  const gesture = useMobileReadingGesture(reading, readingKey, visible && connection.state === 'connected' &&
+    reading.pageOwner?.client === client && reading.pageOwner?.agentSessionId === agentSessionId, feed,
+    () => { follow.current.following = false })
   const [jump, setJump] = useState(false)
   const updateJump = useCallback(() => setJump(shouldShowJumpToLatest(follow.current)), [follow])
   useLayoutEffect(updateJump, [updateJump])
@@ -569,14 +573,15 @@ export function MobileConversationSurface({ client, agentSessionId, draftScope, 
         })}
       </details>}
       <div className="mobile-conversation__reader">
-      <div ref={feed} className="mobile-conversation__reading" onClick={event => revealMessageActions(event.currentTarget, event.target)} onFocusCapture={event => retainFocusedMessageActions(event.currentTarget, event.target)} onScroll={event => {
+      <div ref={feed} className="mobile-conversation__reading" onTouchStart={gesture.onTouchStart} onTouchMove={gesture.onTouchMove}
+        onWheel={gesture.onWheel} onClick={event => revealMessageActions(event.currentTarget, event.target)} onFocusCapture={event => retainFocusedMessageActions(event.currentTarget, event.target)} onScroll={event => {
         const node = event.currentTarget
         const programmatic = consumeProgrammaticReadingScroll(node)
         follow.current = programmatic === 'restore' ? { ...follow.current, lastScrollTop: node.scrollTop } : onScroll(follow.current, { scrollTop: node.scrollTop, scrollHeight: node.scrollHeight, clientHeight: node.clientHeight })
         updateJump()
       }}>
-        {(reading.page?.nextCursor || reading.capturedHasMore) && <button className="mobile-reading-action" disabled={reading.reading} onClick={() => { follow.current.following = false; void reading.older() }}>更早消息</button>}
-        {reading.hasNewer && <button className="mobile-reading-action" disabled={reading.reading} onClick={() => { void reading.newer() }}>较新消息</button>}
+        {(reading.page?.nextCursor || reading.capturedHasMore) && <button className="mobile-reading-action" disabled={reading.reading} onClick={() => { gesture.cancel(); follow.current.following = false; void reading.older() }}>更早消息</button>}
+        {reading.hasNewer && <button className="mobile-reading-action" disabled={reading.reading} onClick={() => { gesture.cancel(); void reading.newer() }}>较新消息</button>}
         {inShellSlot(statusTarget, conversationStatus.metadata.state === 'retired' ? <span className="mobile-conversation-history-state">历史对话</span> : workingObservedAt !== undefined ? <span className="mobile-active-state" role="status" data-activity-current={currentActivity}
           title={`最后观察：${new Date(workingObservedAt).toLocaleString()}`}><SemanticIcon name="status.presence-working" size={5} />{currentActivity ? '正在执行' : '最近观察：执行中'}</span> : null)}
         {inShellSlot(noticeTarget, !moteDirectAgent && moteTarget ? <MobileMoteSourceNotice roleIssue={moteMainIssue} readingIssue={moteDialogue?.issue} configurationIssue={moteConfigurationIssue}
@@ -616,7 +621,7 @@ export function MobileConversationSurface({ client, agentSessionId, draftScope, 
         {toolbarTarget ? createPortal(conversationTools, toolbarTarget) : null}
       </div>
       {(jump || reading.newerAvailable || reading.olderWindow) && <button className="mobile-reading-action mobile-reading-latest" onClick={() => {
-        follow.current = initFollowState(); presentationIntent.current++; setJump(false)
+        gesture.cancel(); follow.current = initFollowState(); presentationIntent.current++; setJump(false)
         if (reading.olderWindow || reading.newerAvailable) void reading.returnToLatest()
         else if (feed.current) feed.current.scrollTop = feed.current.scrollHeight
       }}>回到最新</button>}
