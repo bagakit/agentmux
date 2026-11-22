@@ -61,11 +61,21 @@ export async function discordTransport(nativeFetch: typeof fetch = fetch, tls?: 
     else if (path === '/guilds/500/channels') result = [{ id: '300', type: 0, name: channelName }, { id: '301', type: 0, name: 'Another channel' }]
     else if (path === '/channels/300/invites' && request.method === 'POST') result = { code: 'original-invite', created_at: new Date().toISOString(), max_age: 604800 }
     else if (path === '/users/' + discordUserId) result = { id: discordUserId, username: 'original-user', global_name: 'Original person', avatar: 'native_avatar' }
-    else if (path === '/channels/' + discordRoomId) result = { id: discordRoomId, type: 0, guild_id: '500', name: channelName }
+    else if (path === '/guilds/500') result = { id: '500', owner_id: '499' }
+    else if (path === '/guilds/500/roles') result = [{ id: '500', permissions: '1024' }, { id: '510', permissions: '0' }]
+    else if (path === '/guilds/500/members/400' || path === '/guilds/500/members/401') result = { user: { id: path.split('/').at(-1) }, roles: ['510'] }
+    else if (path === '/channels/' + discordRoomId) result = { id: discordRoomId, type: 0, guild_id: '500', name: channelName,
+      permission_overwrites: [{ id: '401', type: 1, allow: '0', deny: '1024' }] }
     else if (path === `/channels/${discordRoomId}/messages` && request.method === 'GET') result = [...history.values()].filter(message => !url.searchParams.has('before') || BigInt(String(message.id)) < BigInt(url.searchParams.get('before')!)).sort((a, b) => BigInt(String(a.id)) > BigInt(String(b.id)) ? -1 : 1).slice(0, Number(url.searchParams.get('limit') ?? 50))
     else if (path === `/channels/${discordRoomId}/messages` && request.method === 'POST') {
       const parsed = JSON.parse(body), id = String(++nextMessage)
-      result = { ...parsed, components: nativeComponents(parsed.components), id, channel_id: discordRoomId, author: { id: discordBotId, bot: true }, attachments: [] }
+      const parent = parsed.message_reference && history.get(parsed.message_reference.message_id)
+      if (parsed.message_reference && !parent && parsed.message_reference.fail_if_not_exists) {
+        response.writeHead(404, { 'content-type': 'application/json' }); response.end(JSON.stringify({ code: 10008 })); return
+      }
+      const mentions = (parsed.allowed_mentions?.users ?? []).filter((user: string) => JSON.stringify(parsed.components).includes(`<@${user}>`)).map((id: string) => ({ id }))
+      result = { ...parsed, components: nativeComponents(parsed.components), id, channel_id: discordRoomId, author: { id: discordBotId, bot: true }, attachments: [],
+        ...(parent ? { type: 19, referenced_message: parent } : {}), mentions }
       messages.set(id, result as Record<string, unknown>); if (!suppressNextEcho) emit('MESSAGE_CREATE', result); suppressNextEcho = false
       if (dropNextResponse) { dropNextResponse = false; request.socket.destroy(); return }
     } else if (/^\/channels\/300\/messages\/[0-9]+\/reactions\/[^/]+\/@me$/u.test(path) && ['PUT', 'DELETE'].includes(request.method!)) {

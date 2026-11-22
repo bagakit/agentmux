@@ -19,12 +19,13 @@ import { feishuPublicationHttp, type FeishuHttpCall, type FeishuHttpResponse } f
 import { feishuReactions } from './fixtures/feishu-reactions.js'
 import { feishuConfig } from './fixtures/feishu.js'
 import type { RoomBinding, ConnectionIngressMessage } from '@agentmux/core/connections'
+import { hostedTestOwner } from '../../core/test/helpers/hosted-runtime-port.js'
 
 const cleanup: Array<() => unknown | Promise<unknown>> = []
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); vi.restoreAllMocks(); vi.unstubAllEnvs() })
 const source = { providerId: 'codex', nativeSessionId: 'original-native-thread' }, turn = 'original-native-turn'
 const jsonl = (rows: unknown[]) => rows.map(row => JSON.stringify(row)).join('\n') + '\n'
-async function fixture(options: { providerId?: 'codex' | 'claude'; narrow?: boolean; missingCapturedCut?: boolean; beforeBind?: unknown[]; beforeBindCapture?: boolean; nativeAcknowledgement?: () => Promise<void>; response?: (call: FeishuHttpCall) => FeishuHttpResponse | undefined } = {}) {
+async function fixture(options: { providerId?: 'codex' | 'claude'; narrow?: boolean; missingCapturedCut?: boolean; beforeBind?: unknown[]; beforeBindCapture?: boolean; nativeAcknowledgement?: () => Promise<void>; replyRouting?: true; response?: (call: FeishuHttpCall) => FeishuHttpResponse | undefined } = {}) {
   const source = { providerId: options.providerId ?? 'codex', nativeSessionId: 'original-native-thread' }
   const f = await rpcOwnerFixture(['original-agent'], core, root => ({ providerId: source.providerId, executorId: source.providerId, nativeHandle: { kind: 'provider', providerId: source.providerId, sessionId: source.nativeSessionId, transcriptPath: join(root, 'native.jsonl') } })); cleanup.push(f.close)
   const transcript = join(f.root, 'native.jsonl'), ref = { hostId: 'local', agentSessionId: 'original-agent' }
@@ -64,7 +65,14 @@ async function fixture(options: { providerId?: 'codex' | 'claude'; narrow?: bool
   const http = await feishuPublicationHttp(call => options.response?.(call) ?? remote.handle(call)); cleanup.push(http.close)
   const wire = signedRoomAdapter('feishu'), verify = wire.adapter.ingress!.verify
   const feishu = new FeishuAdapter({ http: http.http })
-  const adapter = { ...wire.adapter, api: feishu.api, publication: feishu.publication, ingress: { ...wire.adapter.ingress!, verify: async (...args: Parameters<typeof verify>) => ({ ...await verify(...args), conversationKind: 'group' as const }) } }
+  const namedMember = 'ou_group_member', runtime = hostedTestOwner(f.client)
+  const adapter = { ...wire.adapter, api: feishu.api, publication: feishu.publication,
+    ...(options.replyRouting ? { roomDiscovery: { ...feishu.roomDiscovery!, members: async () => ({ observation: { state: 'ready' as const }, members: [{ idType: 'open_id', userId: namedMember, name: null }], next: null }) } } : {}),
+    ingress: { ...wire.adapter.ingress!, verify: async (...args: Parameters<typeof verify>) => {
+      const original = await verify(...args)
+      http.seedParent(original.messageId, original.externalConversationId)
+      return { ...original, conversationKind: 'group' as const, actor: options.replyRouting ? { ...original.actor, idType: 'open_id' } : original.actor }
+    } } }
   let missingCapturedCut = options.missingCapturedCut
   const checkpoint = async (input: Parameters<typeof f.client.conversationCheckpoint>[0]) => {
     const page = await f.client.conversationCheckpoint(input)
@@ -74,7 +82,9 @@ async function fixture(options: { providerId?: 'codex' | 'claude'; narrow?: bool
     return { ...page, scope, coverage: page.coverage.filter(value => value.source.kind === 'native'), checkpoint: { ...page.checkpoint, frontier: { ...page.checkpoint.frontier, scope, cuts: page.checkpoint.frontier.cuts.filter(cut => cut.kind === 'native') } } }
   }
   let activatePublication = !options.narrow
-  const openServices = () => createConnectionServices({ directory: join(f.root, 'connections'), adapters: [adapter], bindings: { spatial, checkpoint }, ingress: { core: host => host === 'local' ? f.client : undefined }, ...(activatePublication ? { publication: createPublicationConversationPort(f.coreClients) } : {}) })
+  const openServices = () => createConnectionServices({ directory: join(f.root, 'connections'), adapters: [adapter], bindings: { spatial, checkpoint },
+    ingress: { core: host => host === 'local' ? f.client : undefined, ...(options.replyRouting ? { authoritySource: () => ({ executionRuntimeId: runtime.runtimeId, hostingRuntimeId: runtime.runtimeId }) } : {}) },
+    ...(activatePublication ? { publication: createPublicationConversationPort(f.coreClients) } : {}) })
   let services = await openServices(); cleanup.push(() => services.close())
   const secret = await services.secrets.store({ operationId: 'original-secret', secret: 'fixture-signing-key' })
   await services.connections.configure({ operationId: 'original-configure', expectedRevision: null, connection: { ...feishuConfig, credentialRef: secret.credentialRef } })
@@ -92,14 +102,14 @@ async function fixture(options: { providerId?: 'codex' | 'claude'; narrow?: bool
     services.database!.prepare('UPDATE room_binding_operation SET result_json=? WHERE operation_id=?').run(JSON.stringify({ ...linked, binding }), bindInput.operationId)
     await services.close(); activatePublication = true; services = await openServices()
   }
-  const member = { application: feishuConfig.application, idType: 'email', userId: 'original@example.test' }
+  const member = { application: feishuConfig.application, idType: options.replyRouting ? 'open_id' : 'email', userId: options.replyRouting ? 'ou_original_requester' : 'original@example.test' }
   const grant = { operationId: 'original-grant', bindingId: binding.bindingId, expectedBindingRevision: 1, grantId: 'original-member', expectedRevision: null, actor: member, state: 'active' as const, capabilities: ['input' as const] }
   await services.bindings!.grant(grant, context)
   await expect.poll(() => wire.endpoint).toBeDefined()
   const operations = () => services.publication!.store.list(binding, 100).filter(value => value.queryFeedback && value.effect === 'upsert')
   const stages = () => operations().map(value => value.queryFeedback!.stage)
   const restore = () => { f.inner.connected = true; f.inner.kernel.isConnected = () => true; Reflect.get(f.client, 'publisher').publish({ type: 'connection-state', state: 'restored', evidence: { source: 'run-process', observedAt: Date.now() } }) }
-  return { ...f, transcript, ref, capturedBefore, get services() { return services }, wire, http, sends, reactions, remote, get binding() { return binding }, member, stages, operations, restore,
+  return { ...f, transcript, ref, capturedBefore, get services() { return services }, wire, http, sends, reactions, remote, get binding() { return binding }, member, namedMember, runtime, stages, operations, restore,
     async relink() { missingCapturedCut = false; const linked = await services.bindings!.relink({ ...bindInput, operationId: 'explicit-fresh-relink', expectedRevision: binding.revision }, context); expect(linked.state).toBe('applied'); if (linked.state === 'applied') binding = linked.binding; services.publication!.refresh(); return linked },
     async hook(receiptId: string, sequence: number, turnId: string) {
       const accept = Reflect.get(f.client, 'acceptHookEvent') as (envelope: core.NativeHookEnvelope, signal: AbortSignal) => Promise<void>
@@ -155,8 +165,9 @@ it('default group confirms waiting and delivery through the real Provider while 
 it('configured feedback freezes the original policy and clears only after its qualified final reply is delivered', async () => {
   let acknowledge!: () => void
   const hold = new Promise<void>(resolve => { acknowledge = resolve })
-  const f = await fixture({ nativeAcknowledgement: () => hold }); cleanup.push(acknowledge)
-  const control = new AgentMuxControlServer({ socketPath: join(f.root, 'reaction-settings.sock'), coreClients: f.coreClients, connections: f.services.connections })
+  const f = await fixture({ nativeAcknowledgement: () => hold, replyRouting: true }); cleanup.push(acknowledge)
+  const service = new core.AgentMuxHostedRuntimeService(f.client, f.store.path, () => f.runtime); cleanup.push(() => service.dispose())
+  const control = new AgentMuxControlServer({ socketPath: join(f.root, 'reaction-settings.sock'), coreClients: f.coreClients, connections: f.services.connections, hostedRuntime: () => service })
   await control.start(); cleanup.push(() => control.stop())
   const cli = (args: string[], input = '') => runSourceObjectCli(['--endpoint', 'unix:' + control.path, ...args], objectCliEnvironment(f.root), input, 20000,
     new URL('../../core/test/fixtures/a2a-resumed-inbox/source-loader.mjs', import.meta.url))
@@ -194,10 +205,59 @@ it('configured feedback freezes the original policy and clears only after its qu
   expect(f.remote.calls.filter(call => call.method === 'DELETE')).toEqual([])
   await append('Final response to the original input.', 'final_answer', turn)
   await expect.poll(() => f.reactions, { timeout: 10000 }).toEqual([unrelated])
+  const posts = () => f.http.messageCalls().filter(call => call.method === 'POST' && call.body.includes('Final response to the original input.'))
+  expect(posts()).toHaveLength(1)
+  expect(posts()[0]!.path).toBe('/open-apis/im/v1/messages/' + query.externalMessageId + '/reply')
+  expect(posts()[0]!.body).not.toContain('<at id=')
+  const late = await runCompiledObjectCli(['--endpoint', 'unix:' + control.path, 'connection', 'reply', '--source', query.input!.messageId,
+    '--operation-id', 'late-group-mention', '--mention-back'], objectCliEnvironment(f.root, {
+    AGENTMUX_AGENT_SESSION_ID: f.credentials.agentSessionId, AGENTMUX_AGENT_CAPABILITY: f.credentials.capability, NODE_NO_WARNINGS: '1'
+  }))
+  expect(late.code, late.stderr + late.stdout).toBe(0)
+  expect(JSON.parse(late.stdout)).toMatchObject({ result: { publication: 'not-attached', deliveryOperationIds: [] } })
+  expect(posts()).toHaveLength(1)
   await f.reopen()
   expect(f.remote.created).toHaveLength(1)
   expect(f.remote.calls.filter(call => call.method === 'DELETE')).toHaveLength(1)
 }, 30000)
+
+it('attaches an explicitly selected mention to the one native final publication through the compiled CLI', async () => {
+  const f = await fixture({ replyRouting: true })
+  const service = new core.AgentMuxHostedRuntimeService(f.client, f.store.path, () => f.runtime); cleanup.push(() => service.dispose())
+  const server = new AgentMuxControlServer({ socketPath: join(f.root, 'group-reply.sock'), coreClients: f.coreClients,
+    connections: f.services.connections, hostedRuntime: () => service })
+  await server.start(); cleanup.push(() => server.stop())
+  const record = await f.send(), mid = record.input!.messageId
+  const command = async (args: string[]) => {
+    const result = await runCompiledObjectCli(['--endpoint', 'unix:' + server.path, 'connection', 'reply', ...args],
+      objectCliEnvironment(f.root, { AGENTMUX_AGENT_SESSION_ID: f.credentials.agentSessionId, AGENTMUX_AGENT_CAPABILITY: f.credentials.capability, NODE_NO_WARNINGS: '1' }))
+    return JSON.parse(result.code === 0 ? result.stdout : result.stderr)
+  }
+  const exact = ['--source', mid, '--operation-id', 'original-group-mention']
+  expect(await command([...exact, '--text', 'Second body', '--mention-back'])).toMatchObject({ ok: false, error: { code: 'CONNECTION_REPLY_SHARED_BODY' } })
+  expect(await command([...exact, '--mention', 'ou_unrelated'])).toMatchObject({ ok: false, error: { code: 'CONNECTION_REPLY_MENTION_OUTSIDE_AUDIENCE' } })
+  expect(await command([...exact, '--mention', f.namedMember])).toMatchObject({ ok: true, result: { publication: 'awaiting-final', deliveryOperationIds: [] } })
+  await expect.poll(() => f.sends.length).toBe(1)
+  await f.native('valid')
+  const answer = async (id: string, nativeTurn: string, text: string) => {
+    await appendFile(f.transcript, jsonl([{ type: 'response_item', payload: { type: 'message', role: 'assistant', id, phase: 'final_answer', turn_id: nativeTurn, content: [{ type: 'output_text', text }] } }]))
+    await f.complete(nativeTurn)
+    await expect.poll(() => f.services.publication!.store.list(f.binding, 100).find(row => row.payload.kind === 'speech' && row.payload.text === text)?.state).toBe('confirmed')
+  }
+  await answer('unrelated-answer', 'other-turn', 'An unrelated answer')
+  expect(await command(['inspect', ...exact])).toMatchObject({ ok: true, result: { publication: 'awaiting-final' } })
+  await answer('exact-answer', turn, 'Final answer for the original request')
+  expect(await command(['inspect', ...exact])).toMatchObject({ ok: true, result: { publication: 'attached', deliveries: [{ receipt: {
+    state: 'confirmed', mapping: { address: { replyToMessageId: record.externalMessageId, mentionUserId: f.namedMember } }
+  } }] } })
+  const effects = f.http.messageCalls().filter(call => call.method === 'POST' && call.body.includes('Final answer for the original request'))
+  expect(effects).toHaveLength(1)
+  expect(effects[0]!.path).toBe('/open-apis/im/v1/messages/' + record.externalMessageId + '/reply')
+  expect(effects[0]!.body).toContain('<at id=' + f.namedMember + '></at>')
+  expect(effects[0]!.body).not.toContain('<at id=' + f.member.userId + '></at>')
+  expect(await command([...exact, '--mention', f.namedMember])).toMatchObject({ ok: true, result: { publication: 'attached' } })
+  expect(f.http.messageCalls().filter(call => call.method === 'POST' && call.body.includes('Final answer for the original request'))).toHaveLength(1)
+}, 30_000)
 
 it('managed receipt readers consume original upsert and withdrawal through SDK and compiled CLI without bot administration', async () => {
   let confirmNative!: () => void

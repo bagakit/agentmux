@@ -33,7 +33,7 @@ async function nativeProof(name: string, value: unknown) {
   await mkdir(directory, { recursive: true }); await writeFile(join(directory, name + '.json'), JSON.stringify(value, null, 2))
 }
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); vi.restoreAllMocks(); vi.unstubAllEnvs() })
-async function fixture(providerId = 'claude', currentSource = false, queryReactions?: ConnectionQueryReactions, options: { proxy?: boolean; rejectGateway?: number } = {}) {
+async function fixture(providerId = 'claude', currentSource = false, queryReactions?: ConnectionQueryReactions, options: { proxy?: boolean; rejectGateway?: number; nativeInput?: true } = {}) {
   const tls = options.proxy ? await loopbackCertificate() : undefined
   const wire = await discordTransport(fetch, tls); cleanup.push(wire.close)
   if (tls) {
@@ -67,6 +67,7 @@ async function fixture(providerId = 'claude', currentSource = false, queryReacti
     native.observeSessionStatus = async () => ({ dispose() {} })
     f.inner.kernel.status = vi.fn(async (id: string) => ({ ...f.run(id), pid: 123 }))
   }
+  if (providerId === 'claude' && !options.nativeInput) await readyTerminalConversation(f, 'original-agent')
   const spatial = new core.AgentMuxSpatialStateStore(join(f.root, 'spatial.json'))
   await spatial.commit({ expectedRevision: 0, graph: {
     spaces: [{ spaceId: 'space', kind: 'topic', name: 'Team', hostId: 'local', directoryPath: f.root, projectId: 'project' }],
@@ -109,7 +110,6 @@ it('uses the Hosting Host route for both native REST and original Gateway resume
   await until(async () => expect((await inspect())?.receiver?.state).toBe('ready'))
   expect(gatewayTunnels()).toBeGreaterThan(first)
   expect(f.wire.sessions.at(-1)?.op).toBe(6)
-  await readyTerminalConversation(f, 'original-agent')
   const message = f.wire.message()
   await until(async () => expect((await f.services.ingress!.list({ connectionId: discordConfig.connectionId })).ingresses)
     .toContainEqual(expect.objectContaining({ externalMessageId: message.id, state: 'claimed' })))
@@ -158,7 +158,6 @@ it('reports proxy selection, network failure and native application rejection in
 
 it('default Desktop registration carries authenticated Gateway input through Core and public replies through native REST', async () => {
   const f = await fixture()
-  await readyTerminalConversation(f, 'original-agent')
   const message = f.wire.message()
   await until(() => expect(f.inner.kernel.input).toHaveBeenCalledOnce())
   const input = (await f.services.ingress!.list({ connectionId: discordConfig.connectionId })).ingresses.find(item => item.externalMessageId === message.id)!
@@ -183,9 +182,32 @@ it('default Desktop registration carries authenticated Gateway input through Cor
   expect(f.inner.kernel.stop).not.toHaveBeenCalled()
 })
 
+it('native Discord speech binds the exact parent and one allowed mention through the registered adapter', async () => {
+  const f = await fixture()
+  const parent = f.wire.historyMessage('701', 'Original incoming request')
+  const adapter = createBuiltinConnectionAdapters().find(entry => entry.adapterId === 'discord')!
+  cleanup.push(() => adapter.close?.())
+  const publication = adapter.publication!, address = { replyToMessageId: parent.id, mentionUserId: '400' }
+  expect(publication.replyAddress?.acceptsMention('400')).toBe(true)
+  const scope = { config: discordConfig, externalConversationId: discordRoomId }
+  expect(await adapter.roomDiscovery!.member!({ ...scope, userId: '400' }, 'fixture-bot-token')).toBe(true)
+  expect(await adapter.roomDiscovery!.member!({ ...scope, userId: '401' }, 'fixture-bot-token')).toBe(false)
+  const target = { connectionId: f.binding.connectionId, application: f.binding.application, externalConversationId: discordRoomId }
+  const prepared = publication.prepare({ operationId: 'exact-native-address', projectionId: 'original-reply', sourceRevision: 'exact',
+    bindingId: f.binding.bindingId, bindingRevision: f.binding.revision, target,
+    reference: { hostId: 'local', agentSessionId: 'original-agent', source: { kind: 'ingress', ingressId: 'original' } },
+    payload: { kind: 'speech', phase: 'final', text: 'The original answer. <@401> @everyone' },
+    effect: 'upsert', fragment: { ordinal: 0, count: 1 }, state: 'pending', address })
+  const receipt = await publication.dispatch(prepared, target, 'fixture-bot-token', new AbortController().signal)
+  expect(receipt).toMatchObject({ state: 'confirmed', mapping: { address } })
+  const request = JSON.parse(f.wire.calls.find(call => call.method === 'POST' && call.body.includes('The original answer'))!.body)
+  expect(request.message_reference).toEqual({ channel_id: discordRoomId, type: 0, message_id: parent.id, fail_if_not_exists: true })
+  expect(request.allowed_mentions).toEqual({ users: ['400'], replied_user: false })
+  expect([...f.wire.messages.values()].find(message => message.id === (receipt.state === 'confirmed' && receipt.mapping.messageId))?.mentions).toEqual([{ id: '400' }])
+}, 15_000)
+
 it('native Discord reply addressing only qualifies an actual reply in the original channel', async () => {
   const f = await fixture()
-  await readyTerminalConversation(f, 'original-agent')
   const parent = f.wire.historyMessage('698', 'Original bot message', { author: { id: '200', bot: true } })
   const scoped = { message_id: parent.id, channel_id: discordRoomId }
   f.wire.message('710', 'Explicit native reply', { mentions: [], type: 19, message_reference: scoped })
@@ -219,7 +241,7 @@ it('default Discord processing feedback keeps native own-reactions on the origin
 })
 
 it('custom Discord waiting marker is retired when the exact input is delivered with no delivered marker', async () => {
-  const f = await fixture('claude', true, { waiting: '👍', delivered: null })
+  const f = await fixture('claude', true, { waiting: '👍', delivered: null }, { nativeInput: true })
   const session = (await f.store.readMetadata('original-agent'))!
   const actor = { protocolId: 'fixture-native-protocol', actorId: 'original-actor', lifecycleOperationId: 'original-lifecycle', token: 'a'.repeat(64), launch: { command: 'claude', args: [] } }
   await f.store.compareAndSwapMetadata(session, { ...session, nativeActor: actor, nativeBinding: { source: 'native-hook', run: session.run, observedAt: session.updatedAt } })

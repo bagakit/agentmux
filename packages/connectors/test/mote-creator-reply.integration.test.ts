@@ -42,15 +42,21 @@ it('discovers the exact reply capability in trusted input and sends through the 
   const selector = ['--source', mid, '--operation-id', input.operationId]
   const empty = await connectionReplyCli(f, f.endpoint.path, ['inspect', ...selector])
   expect(empty, JSON.stringify(empty)).toMatchObject({ ok: false, error: { code: 'CONTROL_PERMISSION_DENIED' } })
-  const reply = await connectionReplyCli(f, f.endpoint.path, [...selector, '--text', input.body])
+  expect(await connectionReplyCli(f, f.endpoint.path, [...selector, '--text', input.body, '--mention', 'ou_other_person']))
+    .toMatchObject({ ok: false, error: { code: 'CONNECTION_REPLY_MENTION_OUTSIDE_AUDIENCE' } })
+  const reply = await connectionReplyCli(f, f.endpoint.path, [...selector, '--text', input.body, '--mention-back'])
   expect(reply, JSON.stringify(reply)).toMatchObject({ ok: true, result: { sourceMessageId: mid, operationId: input.operationId } })
   expect(reply.result).not.toHaveProperty('body')
   await vi.waitFor(() => expect(speechEffects()).toHaveLength(1))
-  expect(speechEffects()[0]!.body).toContain(source.externalConversationId)
+  expect(speechEffects()[0]!.path).toBe('/open-apis/im/v1/messages/' + encodeURIComponent(source.externalMessageId) + '/reply')
+  expect(JSON.parse(speechEffects()[0]!.body)).not.toHaveProperty('receive_id')
   expect(speechEffects()[0]!.body).toContain(input.body)
+  expect(speechEffects()[0]!.body).toContain('<at id=' + source.actor.userId + '></at>')
   expect(speechEffects()[0]!.body).not.toContain('Internal Main work')
   await vi.waitFor(async () => expect(await connectionReplyCli(f, f.endpoint.path, ['inspect', ...selector]))
-    .toMatchObject({ ok: true, result: { sourceMessageId: mid, deliveries: [{ state: 'confirmed' }] } }))
+    .toMatchObject({ ok: true, result: { sourceMessageId: mid, deliveries: [{ state: 'confirmed',
+      address: { replyToMessageId: source.externalMessageId, mentionUserId: source.actor.userId },
+      receipt: { state: 'confirmed', mapping: { address: { replyToMessageId: source.externalMessageId, mentionUserId: source.actor.userId } } } }] } }))
   let inspection: Awaited<ReturnType<typeof f.cli>>
   await vi.waitFor(async () => { inspection = await f.cli('inspect', { operationId: input.operationId }, credentials); expect(inspection.deliveries).toMatchObject([{ state: 'confirmed' }]) })
   expect(inspection!.configuration).toBeNull()
@@ -58,11 +64,33 @@ it('discovers the exact reply capability in trusted input and sends through the 
   expect(inspection!.operation.deliveryOperationIds).toEqual(reply.result.deliveries.map((delivery: { operationId: string }) => delivery.operationId))
   expect(inspection!.deliveries[0].reference.source).toEqual({ kind: 'mote-chat-reply', operationId: input.operationId, ingressId: source.ingressId })
   await f.restart()
-  expect((await f.cli('reply', input, credentials)).operation).toEqual(inspection!.operation)
+  expect((await connectionReplyCli(f, f.endpoint.path, [...selector, '--text', input.body, '--mention-back'])).result.deliveryOperationIds)
+    .toEqual(inspection!.operation.deliveryOperationIds)
   const changed = await f.cliRaw('reply', { ...input, body: 'Changed intent cannot reuse the operation' }, credentials)
   expect(changed.code).not.toBe(0); expect(changed.stdout + changed.stderr).toContain('MOTE_CHAT_OPERATION_CONFLICT')
   expect(speechEffects()).toHaveLength(1)
   expect(f.inner.kernel.input).toHaveBeenCalledOnce()
+})
+
+it('retains confirmed Feishu body delivery when the native address details are missing or different', async () => {
+  let room: string | undefined
+  const f = await journey(4, 60_000, 'headless', false, 'grok', call => call.path.endsWith('/reply') && room ? {
+    status: 200, body: { code: 0, data: { message_id: 'observed-body', chat_id: room, msg_type: 'interactive',
+      parent_id: 'different-parent', mentions: [{ id_type: 'open_id', id: 'ou_different_actor' }] } }
+  } : undefined, 'bound')
+  expect(await f.wire.post(f.message('missing-address-proof'))).toBe(202)
+  const source = await f.claimed('missing-address-proof')
+  room = source.externalConversationId
+  await delivered(f, source.ingressId)
+  const exact = ['--source', source.input!.messageId, '--operation-id', 'body-only-proof']
+  expect(await connectionReplyCli(f, f.endpoint.path, [...exact, '--text', 'Original body', '--mention', f.creator.userId])).toMatchObject({ ok: true })
+  await vi.waitFor(async () => {
+    const read = await connectionReplyCli(f, f.endpoint.path, ['inspect', ...exact])
+    expect(read).toMatchObject({ ok: true, result: { deliveries: [{ address: { replyToMessageId: source.externalMessageId, mentionUserId: f.creator.userId },
+      receipt: { state: 'confirmed', mapping: { messageId: 'observed-body' } } }] } })
+    expect(read.result.deliveries[0].receipt.mapping).not.toHaveProperty('address')
+  })
+  expect(f.feishu!.messageCalls().filter(call => call.path.endsWith('/reply'))).toHaveLength(1)
 })
 
 it('uses the execution CLI to reply and read the same operation at the original Connector', async () => {

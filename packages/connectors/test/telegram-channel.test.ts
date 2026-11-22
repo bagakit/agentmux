@@ -40,6 +40,7 @@ async function fixture(backlog?: string | string[]) {
   const transcript = join(f.root, 'native.jsonl')
   await writeFile(transcript, JSON.stringify({ sessionId: 'original-native', uuid: 'header', type: 'system', subtype: 'init', cwd: f.root }) + '\n')
   f.client.providers.get('claude').planPromptInput = text => ({ kind: 'single-phase', data: text + '\r' })
+  await readyTerminalConversation(f, 'original-agent')
   const spatial = new core.AgentMuxSpatialStateStore(join(f.root, 'spatial.json'))
   await spatial.commit({ expectedRevision: 0, graph: {
     spaces: [{ spaceId: 'space', kind: 'topic', name: 'Telegram team', hostId: 'local', directoryPath: f.root, projectId: 'project' }],
@@ -87,9 +88,29 @@ async function fixture(backlog?: string | string[]) {
 }
 const speech = (uuid: string, text: string) => JSON.stringify({ sessionId: 'original-native', uuid, type: 'assistant', message: { role: 'assistant', stop_reason: 'end_turn', content: [{ type: 'text', text }] } }) + '\n'
 
+it('native Telegram speech quotes the exact request and confirms its native user mention', async () => {
+  const f = await fixture()
+  f.wire.message('Original request', { messageId: 901 })
+  const adapter = createBuiltinConnectionAdapters().find(entry => entry.adapterId === 'telegram')!
+  cleanup.push(() => adapter.close?.())
+  const publication = adapter.publication!, address = { replyToMessageId: '-300:901', mentionUserId: '400' }
+  const target = { connectionId: f.binding.connectionId, application: f.binding.application, externalConversationId: '-300' }
+  expect(publication.replyAddress?.acceptsMention('400')).toBe(true)
+  const scope = { config: telegramConfig, externalConversationId: target.externalConversationId }
+  expect(await adapter.roomDiscovery!.member!({ ...scope, userId: '400' }, telegramCredential)).toBe(true)
+  expect(await adapter.roomDiscovery!.member!({ ...scope, userId: '401' }, telegramCredential)).toBe(false)
+  const prepared = publication.prepare({ operationId: 'exact-native-telegram-reply', projectionId: 'native-reply', sourceRevision: 'exact',
+    bindingId: f.binding.bindingId, bindingRevision: f.binding.revision, target,
+    reference: { hostId: 'local', agentSessionId: 'original-agent', source: { kind: 'ingress', ingressId: 'original' } }, payload: { kind: 'speech', phase: 'final', text: 'Native reply.' },
+    effect: 'upsert', fragment: { ordinal: 0, count: 1 }, state: 'pending', address })
+  expect(await publication.dispatch(prepared, target, telegramCredential, new AbortController().signal)).toMatchObject({ state: 'confirmed', mapping: { address } })
+  expect(f.wire.calls.find(call => call.method === 'sendMessage' && call.body.text.includes('Native reply.'))?.body).toMatchObject({
+    reply_parameters: { message_id: 901, allow_sending_without_reply: false }, entities: [{ type: 'text_link', url: 'tg://user?id=400' }]
+  })
+}, 15_000)
+
 it('default Telegram registration carries native mentions through durable ingress and Core and sends public replies to the exact native chat', async () => {
   const f = await fixture()
-  await readyTerminalConversation(f, 'original-agent')
   const update = f.wire.message()
   await until(() => expect(f.inner.kernel.input).toHaveBeenCalledOnce())
   const ingress = (await f.services.ingress!.list({ connectionId: telegramConfig.connectionId })).ingresses[0]!

@@ -6,6 +6,7 @@ import { relative, resolve } from 'node:path'
 const root = native.root!
 const mutations = {
   'delivery-checkmark': { path: 'packages/connectors/src/adapters/feishu/reaction.ts', before: "dispatched: 'Get'", after: "dispatched: 'CheckMark'" },
+  'omit-original-reply-address': { path: 'packages/connectors/src/publication-store.ts', before: 'const finalAddress = replyAddress && originalReply ?', after: 'const finalAddress = false && replyAddress && originalReply ?' },
   'duplicate-wait': { path: 'packages/connectors/src/publication-query-input.ts', before: "  const delivered = receipt.status", after: "  if (receipt.status === 'waiting') queueQueryFeedback(store, binding, query, 'queued' as any)\n  const delivered = receipt.status" },
   'shared-mapping-retirement': { path: 'packages/connectors/src/publication-query-feedback.ts', before: 'isDeepStrictEqual(value.operation.mapping, operation.mapping)', after: 'false' },
   'skip-retirement': { path: 'packages/connectors/src/publication-query-feedback.ts', before: "if (rank >= confirmed || operation.state !== 'confirmed' || !operation.mapping?.reactionId) continue", after: 'continue /* Loaded business mutation: retain every historical marker. */' },

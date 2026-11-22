@@ -36,6 +36,7 @@ export async function telegramTransport() {
       return
     }
     if (method === 'getChat') return reply(response, 200, { ok: true, result: { id: Number(body.chat_id), type: 'supergroup', title: 'Original Telegram group' } })
+    if (method === 'getChatMember') return reply(response, 200, { ok: true, result: { user: { id: body.user_id, is_bot: false }, status: body.chat_id === '-300' && body.user_id === 400 ? 'member' : 'left' } })
     if (method === 'getManagedBotToken' || method === 'replaceManagedBotToken') return reply(response, 200, { ok: true, result: '987:synthetic-managed-bot-credential' })
     if (method === 'createChatInviteLink') return reply(response, 200, { ok: true, result: { invite_link: 'https://t.me/+original-invite', expire_date: body.expire_date } })
     const chatId = String(body.chat_id), originalKey = chatId + ':' + body.message_id
@@ -47,7 +48,11 @@ export async function telegramTransport() {
       if (typeof body.text !== 'string' || !body.text.length || body.text.length > 4096) return reply(response, 400, { ok: false, error_code: 400 })
       const original = messages.get(originalKey)
       if (method === 'editMessageText' && !original) return reply(response, 400, { ok: false, error_code: 400 })
+      const parent = body.reply_parameters && updates.find(update => update.message?.chat.id === Number(chatId) && update.message.message_id === body.reply_parameters.message_id)?.message
+      if (body.reply_parameters && !parent && !body.reply_parameters.allow_sending_without_reply) return reply(response, 400, { ok: false, error_code: 400 })
+      const mention = /^tg:\/\/user\?id=([0-9]+)$/u.exec(body.entities?.[0]?.url)?.[1]
       const result: TelegramMessage = { ...(original ?? {}), message_id: original?.message_id ?? ++messageId, chat: { id: Number(chatId), type: 'supergroup' }, from: bot(nativeBotId), date: Math.floor(Date.now() / 1000), text: body.text,
+        ...(parent ? { reply_to_message: parent } : {}), ...(mention ? { entities: [{ type: 'text_mention', offset: 0, length: 1, user: { id: Number(mention), is_bot: false } }] } : {}),
         ...(body.message_thread_id === undefined ? {} : { message_thread_id: body.message_thread_id }) }
       messages.set(chatId + ':' + result.message_id, result)
       if (loseSend && method === 'sendMessage') { loseSend = false; request.socket.destroy(); return }

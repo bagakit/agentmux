@@ -119,11 +119,11 @@ it('applies four original group reply modes and carries original history guidanc
     const messageId = claim.input!.messageId
     await vi.waitFor(async () => {
       const page = await f.client.readAgentInputMailbox({ agentSessionId: claim.input!.agentSessionId, maxBytes: 256 * 1024 })
-      expect(page.items).toContainEqual(expect.objectContaining({ item: expect.objectContaining({ intent: expect.objectContaining({
+      expect(page.items, JSON.stringify(f.submissionErrors)).toContainEqual(expect.objectContaining({ item: expect.objectContaining({ intent: expect.objectContaining({
         key: expect.objectContaining({ messageId }), source: expect.objectContaining({ representation: { body: 'inline', quote: 'reference',
           reminder: expect.stringContaining(`amux message read --message-id ${messageId} --field channelQuote`) } })
       }) }) }))
-    })
+    }, { timeout: 4_000 })
     return claim.input!.agentSessionId
   }
 

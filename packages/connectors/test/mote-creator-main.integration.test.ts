@@ -99,19 +99,22 @@ it('clears the original private Main reaction only when every fragment of its ex
   const hold = Promise.withResolvers<void>(), last = Promise.withResolvers<void>()
   let bodySends = 0
   vi.spyOn(adapter, 'dispatch').mockImplementation(async (...args) => {
-    if (args[0].request.method === 'POST' && args[0].request.path === '/open-apis/im/v1/messages' && ++bodySends === 2) {
+    if (args[0].request.method === 'POST' && args[0].address?.replyToMessageId === record.externalMessageId && ++bodySends === 2) {
       last.resolve()
       await hold.promise
     }
     return await dispatch(...args)
   })
   const reply = await f.cli('reply', { operationId: 'explicit-main-fragment-cleanup', ingressId: record.ingressId,
-    body: Array.from({ length: 300 }, (_, i) => 'Reply paragraph ' + i + ' ' + 'a'.repeat(120)).join('\n\n') }, f.credentials(0))
+    body: Array.from({ length: 300 }, (_, i) => 'Reply paragraph ' + i + ' ' + 'a'.repeat(120)).join('\n\n'), mention: { kind: 'requester' } }, f.credentials(0))
   try {
     expect(reply.operation.deliveryOperationIds.length).toBeGreaterThan(1)
     await Promise.race([last.promise, new Promise((_, reject) => setTimeout(() => reject(Error('Expected a second native reply fragment')), 6000))])
     const original = await f.sdk.call('connection.delivery.inspect', { operationId: reply.operation.deliveryOperationIds[0] })
     expect(original.delivery?.state).toBe('confirmed')
+    expect(original.delivery?.address?.mentionUserId).toBe(record.actor.userId)
+    expect((await f.sdk.call('connection.delivery.inspect', { operationId: reply.operation.deliveryOperationIds[1] })).delivery?.address)
+      .toEqual({ replyToMessageId: record.externalMessageId })
     expect(remote.active.map(reaction => reaction.reaction_type.emoji_type)).toEqual(['Get'])
   } finally { hold.resolve() }
   await vi.waitFor(() => expect(remote.active).toEqual([]), { timeout: 6000 })

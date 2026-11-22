@@ -215,8 +215,9 @@ export async function moteChatJourneyFixture(strangerMessageLimit = 1, conversat
     ? createHostMoteChatAgents({ resources: createMoteChatResources({ topics, catalog: async () => spatialCatalog(graph), configuration: target => readMoteResourceConfiguration(configurationPath, target) }), clients })
     : (await import('../../../../apps/desktop/src/main/mote-chat-agents.js')).createMoteChatAgents({ config: () => config, catalog: async () => spatialCatalog(graph), topics, clients })
   const wire = signedRoomAdapter(nativeProvider !== 'claude' && publicationMode === 'feishu' ? 'feishu' : 'signed-room'), application = native?.application ?? { domain: nativeProvider !== 'claude' && publicationMode === 'feishu' ? 'open.feishu.cn' : 'signed.example', appId: nativeProvider !== 'claude' && publicationMode === 'feishu' ? feishuConfig.application.appId : 'original-mote-app' }
-  const creator = { application, idType: 'email', userId: 'creator@example.test' }, guest = { ...creator, userId: 'guest@example.test' }
-  const lanePerson = { ...creator, userId: 'lane-member@example.test' }
+  const creator = { application, idType: feishu ? 'open_id' : 'email', userId: feishu ? 'ou_original_creator' : 'creator@example.test' }
+  const guest = { ...creator, userId: feishu ? 'ou_original_guest' : 'guest@example.test' }
+  const lanePerson = { ...creator, userId: feishu ? 'ou_original_lane_member' : 'lane-member@example.test' }
   const roomCounts = new Map<string, { users: number; bots: number }>()
   const verify = wire.adapter.ingress!.verify
   const adapter: ConnectionAdapter = native?.adapter ?? { ...wire.adapter, ...(feishu ? { publication: new FeishuAdapter({ http: feishu.http }).publication, ...(mainMode ? { api: new FeishuAdapter({ http: feishu.http }).api } : {}) } : {}),
@@ -234,7 +235,8 @@ export async function moteChatJourneyFixture(strangerMessageLimit = 1, conversat
     ingress: { ...wire.adapter.ingress!, verify: async (...args) => {
       const verified = await verify(...args), native = JSON.parse(args[1]) as DirectMessage
       if (!['direct', 'group'].includes(native.nativeKind) || verified.kind === 'action') throw new Error('Missing signed native conversation kind')
-      return { ...verified, conversationKind: native.nativeKind }
+      feishu?.seedParent(verified.messageId, verified.externalConversationId)
+      return { ...verified, conversationKind: native.nativeKind, ...(feishu ? { actor: { ...verified.actor, idType: 'open_id' } } : {}) }
     } },
     profile: { get: async () => ({ connectionId: 'original-bot', connectionRevision: 1, application, language: null, state: 'observed', profile: null,
       metadata: null, creator: { idType: creator.idType, userId: creator.userId }, botId: null, onlineVersionId: null, reviewingVersionId: null, version: null }) } }

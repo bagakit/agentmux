@@ -36,7 +36,8 @@ export async function feishuPublicationHttp(override?: (call: FeishuHttpCall) =>
       else if (call.path.endsWith('/bot/v3/info')) result = { status: 200, body: { code: 0, bot: { open_id: botOpenId } } }
       else if (call.path.endsWith('/callback/ws/endpoint')) result = { status: 200, body: { code: 0, data: { URL: 'wss://msg-frontier.feishu.cn/ws/v2?device_id=original&service_id=1', ClientConfig: { PingInterval: 30, ReconnectCount: 0, ReconnectInterval: 1, ReconnectNonce: 0 } } } }
       else {
-        const id = decodeURIComponent(call.path.split('/').at(-1)!), original = records.get(id)
+        const route = call.path.split('/'), reply = call.method === 'POST' && route.at(-1) === 'reply'
+        const id = decodeURIComponent(route.at(reply ? -2 : -1)!), original = records.get(id)
         if (call.method === 'GET') result = original ? { status: 200, body: { code: 0, data: { items: [call.query.card_msg_content_type === 'user_card_content' ? original : receivedMessage(original)] } } } : { status: 404, body: { code: 230050 } }
         else if (call.method === 'DELETE') {
           if (original) { records.set(id, { ...original, deleted: true, body: undefined }); result = { status: 200, body: { code: 0, data: {} } } }
@@ -48,9 +49,14 @@ export async function feishuPublicationHttp(override?: (call: FeishuHttpCall) =>
           if (call.method === 'POST') {
             const known = uuids.get(body.uuid)
             if (known) result = { status: 200, body: { code: 0, data: receivedMessage(records.get(known)!) } }
+            else if (reply && !original) result = { status: 404, body: { code: 230050 } }
             else {
               const messageId = 'platform-message-' + ++next
-              const message = { message_id: messageId, chat_id: body.receive_id, thread_id: 'original-platform-thread', msg_type: body.msg_type, deleted: false,
+              const mentions = interactive ? feishuCardElements(content).flatMap(element => {
+                const user = /^<at id=(ou_[\w-]+)><\/at>$/u.exec(element.content)?.[1]
+                return user ? [{ id: user, id_type: 'open_id' }] : []
+              }) : []
+              const message = { message_id: messageId, chat_id: reply ? original?.chat_id : body.receive_id, ...(reply ? { parent_id: id } : {}), mentions, thread_id: 'original-platform-thread', msg_type: body.msg_type, deleted: false,
                 sender: { sender_type: 'app', id_type: 'app_id', id: feishuConfig.application.appId }, body: { content: JSON.stringify(native) } }
               records.set(messageId, message); uuids.set(body.uuid, messageId); result = { status: 200, body: { code: 0, data: receivedMessage(message) } }
             }
@@ -79,6 +85,6 @@ export async function feishuPublicationHttp(override?: (call: FeishuHttpCall) =>
     const forwarded = { ...input, url: `http://127.0.0.1:${port}${original.pathname}${original.search}`, proxy: false, adapter: 'http' }
     return request<T, R, D>(forwarded)
   }
-  return { http, calls, origins, records, messageCalls: () => calls.filter(call => call.path.startsWith('/open-apis/im/v1/messages')),
+  return { http, calls, origins, records, seedParent(messageId: string, room: string) { if (!records.has(messageId)) records.set(messageId, { message_id: messageId, chat_id: room }) }, messageCalls: () => calls.filter(call => call.path.startsWith('/open-apis/im/v1/messages')),
     async close() { server.closeAllConnections(); await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve())) } }
 }
