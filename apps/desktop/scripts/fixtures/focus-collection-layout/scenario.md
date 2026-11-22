@@ -1,7 +1,7 @@
 # Focus Collection and Topic presentation
 
-Behavior: [Focus contexts](../../../../../../docs/design/behavior/focus-context.md).
-Presentation: [Focus contexts](../../../../../../docs/design/presentation/focus-context.md).
+Behavior: [Focus contexts](../../../../../docs/design/behavior/focus-context.md).
+Presentation: [Focus contexts](../../../../../docs/design/presentation/focus-context.md).
 
 Run `node apps/desktop/scripts/capture-focus-collection-layout.mjs --evidence <private-directory>` from the repository root. The scene compiles the original GlobalFocusSurface, Store, cards, Collection projection, Settings Pane and shared live example. It loads the original stylesheet and menu dependencies. The receipt binds the loaded source, drivers, compiled output and complete screenshots.
 
