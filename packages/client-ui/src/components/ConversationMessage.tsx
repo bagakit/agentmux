@@ -474,10 +474,9 @@ export function ConversationMessage({
         preview={collaborationPreview} hasResources={collaborationHasResources} emptyText={!collaborationPreview && parts.every(part => part.kind === 'text')} />
         : isSystemContext ? <SystemRecordCard {...card} identity={readingIdentity} title={recordTitle || '系统记录'} summary={detailsOnlyMetadata ? undefined : systemSummary} hasContent={hasContent} />
         : processContent ? <ConversationProcessCard {...card} />
-        : <ConversationSpeechCard {...card} sender={<>
+        : <ConversationSpeechCard {...card} senderIdentity={detailsOnlyMetadata ? null : senderIdentity} sender={
           <span className="log-turn__who">{recordedUnknown ? displayName : agentReference ? senderName : isDeclaredSender ? prefix.packet?.name ?? prefix.sourceLabel : displayName}</span>
-          {!detailsOnlyMetadata ? senderIdentity : null}
-        </>} />}
+        } />}
       {messageTiming}
       {inlineA2AProtocol ? <div ref={protocolPanelHost} className="conversation-a2a-panel-slot" /> : null}
       {a2aNotificationId ? <ConversationNotificationDetails key={JSON.stringify([recordSourceKey, a2aNotificationId])} notificationId={a2aNotificationId} protocol={firstText}

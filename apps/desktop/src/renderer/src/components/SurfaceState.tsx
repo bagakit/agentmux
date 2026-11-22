@@ -19,9 +19,10 @@ export type SurfaceStateProps = Omit<HTMLAttributes<HTMLDivElement>, 'title' | '
 /** Presentation only. Callers own facts, live announcements, targets and actions. */
 export function SurfaceState({ layout = 'surface', identity, eyebrow, title, description,
   activity, body, actions, details, className, ...element }: SurfaceStateProps) {
+  const hasIdentity = identity != null
   return <div {...element} className={`surface-state surface-state--${layout}${className ? ` ${className}` : ''}`}>
-    <div className="surface-state__content">
-      {identity != null ? <div className="surface-state__identity">{identity}</div> : null}
+    <div className="surface-state__content" data-identity-column={hasIdentity || undefined}>
+      {hasIdentity ? <div className="surface-state__identity">{identity}</div> : null}
       {activity != null ? <div className="surface-state__activity">{activity}</div> : null}
       {eyebrow != null || title != null || description != null ? <div className="surface-state__heading">
         {eyebrow != null ? <div className="surface-state__eyebrow">{eyebrow}</div> : null}

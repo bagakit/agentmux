@@ -15,7 +15,7 @@
 .mobile-conversation .log-turn__sender-id code { align-self: center; }
 .mobile-conversation .log-turn__identity, .mobile-conversation .log-turn__identity > .log-turn__time { align-self: center; }
 @container conversation-reading (max-width: 440px) {
-.mobile-conversation .log-turn__head:has(> .log-turn__identity .log-turn__sender-id) .log-turn__who { align-self: center; padding-block-start: 0; }
+.mobile-conversation .log-turn > .log-turn__head[data-sender-identity] .log-turn__who { align-self: center; padding-block-start: 0; }
 }
 @media (max-width: 480px) {
 .mobile-conversation .agent-interaction__actions { flex-wrap: wrap; }

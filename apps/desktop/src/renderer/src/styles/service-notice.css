@@ -1,6 +1,6 @@
 /* Persistent facts stay discoverable; only a deliberate action opens the bounded reading surface. */
 .agent-launch-notice:empty { display: none; }
-.agent-surface:has(> .agent-region-header-home > .agent-region-header-host) > .agent-launch-notice { padding-top: var(--sp-5); }
+.agent-surface[data-agent-surface-mode][data-agent-header-placement="local"] > .agent-launch-notice { padding-top: var(--sp-5); }
 .service-disclosure-home { min-width: 0; max-width: 30ch; }
 .service-disclosure-home:empty { display: none; }
 .service-disclosure { display: flex; align-items: center; gap: var(--sp-1); min-width: 0; min-height: 26px; padding-inline: var(--sp-2); color: var(--text-3); font-size: var(--fs-meta); -webkit-app-region: no-drag; }

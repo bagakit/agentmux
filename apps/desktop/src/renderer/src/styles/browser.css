@@ -112,8 +112,8 @@
 .browser-find__field:focus-within { border-color: var(--focus-line); color: var(--green); }
 .browser-find__field > svg { flex: none; }
 .browser-find__field input { min-width: 0; flex: 1; border: 0; padding: 0; outline: 0; color: var(--text-2); background: transparent; font: var(--fs-meta) var(--font-sans); }
-.browser-find__field:has(> input:disabled), .browser-find__field input:disabled { cursor: not-allowed; }
-.browser-find__field:has(> input:disabled) > * { opacity: .6; }
+.browser-find__field[data-agent-controlled], .browser-find__field input:disabled { cursor: not-allowed; }
+.browser-find__field[data-agent-controlled] > * { opacity: .6; }
 /* One width for every find answer, so the input never moves while a person types. */
 .browser-find__count { flex: none; box-sizing: content-box; width: 9ch; padding-inline: var(--sp-2); overflow: hidden; color: var(--text-3); font-size: var(--fs-meta); font-variant-numeric: tabular-nums; text-align: center; white-space: nowrap; text-overflow: ellipsis; }
 .browser-find__count--note { color: var(--amber-text); }

@@ -30,6 +30,6 @@
 .surface-state--inline .surface-state__title { font-size: var(--fs-body); letter-spacing: normal; line-height: 1.35; }
 .surface-state--inline .surface-state__description { margin-top: var(--sp-1); max-width: none; font-size: var(--fs-meta); line-height: 1.45; }
 .surface-state--inline .surface-state__description > span + span { margin-top: var(--sp-1); }
-.surface-state--inline > .surface-state__content:not(:has(> .surface-state__identity)) { grid-template-columns: minmax(0, 1fr); }
-.surface-state--inline > .surface-state__content:not(:has(> .surface-state__identity)) > * { grid-column: 1; }
+.surface-state--inline > .surface-state__content:not([data-identity-column]) { grid-template-columns: minmax(0, 1fr); }
+.surface-state--inline > .surface-state__content:not([data-identity-column]) > * { grid-column: 1; }
 @media (prefers-reduced-motion: reduce) { .surface-state__details > summary > svg { transition: none; } }

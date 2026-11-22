@@ -1,4 +1,4 @@
-import { useEffect, useId, useState, type ReactNode } from 'react'
+import { useEffect, useId, useState, type ReactElement, type ReactNode } from 'react'
 import type { AgentSessionHistoryCollaboration } from '@agentmux/core'
 import { SemanticIcon } from '../theme/icons.js'
 
@@ -14,10 +14,12 @@ type MessageCardSlots = {
 type MessageCardBody = { renderBody(contentId?: string): ReactNode }
 
 /** Card chrome does not own record identity, body readers, copying or source details. */
-function MessageCardFrame({ avatar, heading, badges, time, actions, feedback, details, metadata, children }: MessageCardSlots & { heading: ReactNode; children: ReactNode }) {
+function MessageCardFrame({ avatar, heading, badges, time, actions, feedback, details, metadata, children, hasSenderIdentity }: MessageCardSlots & {
+  heading: ReactNode; children: ReactNode; hasSenderIdentity?: boolean
+}) {
   return <>
     <span className="log-turn__node" aria-hidden="true">{avatar}</span>
-    <div className="log-turn__head">
+    <div className="log-turn__head" data-sender-identity={hasSenderIdentity || undefined}>
       <div className="log-turn__identity"><div className="log-turn__title">{heading}{badges}</div>{time}</div>
       {actions}{details}{feedback}
     </div>
@@ -25,8 +27,11 @@ function MessageCardFrame({ avatar, heading, badges, time, actions, feedback, de
   </>
 }
 
-export function ConversationSpeechCard({ sender, renderBody, ...slots }: MessageCardSlots & MessageCardBody & { sender: ReactNode }) {
-  return <MessageCardFrame {...slots} heading={<span className="log-turn__sender">{sender}</span>}>{renderBody()}</MessageCardFrame>
+export function ConversationSpeechCard({ sender, senderIdentity, renderBody, ...slots }: MessageCardSlots & MessageCardBody & {
+  sender: ReactNode; senderIdentity: ReactElement | null
+}) {
+  return <MessageCardFrame {...slots} hasSenderIdentity={senderIdentity !== null}
+    heading={<span className="log-turn__sender">{sender}{senderIdentity}</span>}>{renderBody()}</MessageCardFrame>
 }
 
 /** The owning process step supplies the heading; body actions and provenance keep their original owners. */

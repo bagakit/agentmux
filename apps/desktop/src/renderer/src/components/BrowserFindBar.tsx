@@ -94,7 +94,7 @@ export function BrowserFindBar({ browserId, navigationId, loading, agentControll
 
   return (
     <div className="browser-find" role="search" aria-label="Find in page" onKeyDown={onRowKeyDown}>
-      <label className="browser-find__field">
+      <label className="browser-find__field" data-agent-controlled={agentControlled || undefined}>
         <ThemeActionSearchIcon size={12} aria-hidden="true" />
         <input ref={input} type="text" aria-label="Find in page" placeholder="Find in page" spellCheck={false} autoComplete="off"
           maxLength={BROWSER_FIND_MAX_LENGTH} value={query} disabled={agentControlled}

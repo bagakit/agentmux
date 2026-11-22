@@ -1,8 +1,8 @@
 /* A local corner identity, not a full Header row; the original Workbench X retains its owner. */
-.agent-surface:has(> .agent-region-header-home) { position: relative; display: flex; flex-direction: column; }
-.agent-surface:has(> .agent-region-header-home) > .agent-body { flex: 1 1 0; }
-.agent-surface:has(> .agent-region-header-home) > :not(.agent-body) { flex-shrink: 0; }
-.agent-surface:has(> .agent-region-header-home) > .agent-launch-notice { flex: 0 1 auto; max-height: 35%; overflow-y: auto; }
+.agent-surface[data-agent-header-placement] { position: relative; display: flex; flex-direction: column; }
+.agent-surface[data-agent-header-placement] > .agent-body { flex: 1 1 0; }
+.agent-surface[data-agent-header-placement] > :not(.agent-body) { flex-shrink: 0; }
+.agent-surface[data-agent-header-placement] > .agent-launch-notice { flex: 0 1 auto; max-height: 35%; overflow-y: auto; }
 .agent-region-header-home { position: absolute; top: var(--region-focus-ring-width); right: var(--region-focus-ring-width); z-index: 41; width: max-content; max-width: calc(100% - 2 * var(--region-focus-ring-width)); pointer-events: none; }
 .agent-region-header-home > .agent-region-header-host { pointer-events: none; }
 .agent-region-header-host { min-width: 0; max-width: 100%; }
@@ -18,11 +18,11 @@
 .agent-region-header-home .session-result-review__trigger { align-items: flex-start; }
 .agent-region-header-home .session-record-details-trigger { pointer-events: auto; align-items: flex-start; margin: 0; }
 /* A reading inset clears the padded local paint; moving controls to Focus releases it. */
-.agent-surface:has(> .agent-region-header-home > .agent-region-header-host) { --agent-region-reading-inset: calc(var(--sp-6) + var(--sp-2)); }
-.agent-surface:has(> .agent-region-header-home > .agent-region-header-host) .terminal-view__xterm { --agent-region-reading-inset: calc(var(--sp-6) + var(--region-focus-ring-width)); margin-top: var(--agent-region-reading-inset); height: calc(100% - var(--agent-region-reading-inset)); }
-.agent-surface:has(> .agent-region-header-home > .agent-region-header-host) > .agent-launch-notice > .service-window,
-.agent-surface:has(> .agent-region-header-home > .agent-region-header-host) > .service-window { padding-top: var(--agent-region-reading-inset); }
-.agent-surface:has(> .agent-region-header-home > .agent-region-header-host) > .agent-body[data-observation-surface='workflow'] { box-sizing: border-box; padding-top: var(--agent-region-reading-inset); }
+.agent-surface[data-agent-surface-mode][data-agent-header-placement="local"] { --agent-region-reading-inset: calc(var(--sp-6) + var(--sp-2)); }
+.agent-surface[data-agent-surface-mode][data-agent-header-placement="local"] .terminal-view__xterm { --agent-region-reading-inset: calc(var(--sp-6) + var(--region-focus-ring-width)); margin-top: var(--agent-region-reading-inset); height: calc(100% - var(--agent-region-reading-inset)); }
+.agent-surface[data-agent-surface-mode][data-agent-header-placement="local"] > .agent-launch-notice > .service-window,
+.agent-surface[data-agent-surface-mode][data-agent-header-placement="local"] > .service-window { padding-top: var(--agent-region-reading-inset); }
+.agent-surface[data-agent-surface-mode][data-agent-header-placement="local"] > .agent-body[data-observation-surface='workflow'] { box-sizing: border-box; padding-top: var(--agent-region-reading-inset); }
 .agent-region-header__name { flex: 0 1 auto; min-width: 0; max-width: 40ch; overflow: hidden; color: var(--text-2); font-size: var(--fs-meta); font-weight: 400; text-align: right; text-overflow: ellipsis; white-space: nowrap; }
 .agent-region-header__execution { display: inline-flex; align-items: center; gap: var(--sp-1); flex: none; min-width: 0; max-width: 18ch; color: var(--text-3); font-size: var(--fs-meta); line-height: 14px; white-space: nowrap; }
 .agent-region-header__execution > svg { flex: none; }

@@ -361,7 +361,7 @@
    displayed Mote surface, so opening the floating workface never changes its
    background neighbour. Original controls and native content stay mounted. */
 [data-mote-workface-presentation="conversation"] .agent-surface[data-agent-surface-mode="activity"] > .agent-region-header-home { display: none; }
-[data-mote-workface-presentation="conversation"] .agent-surface[data-agent-surface-mode="activity"]:has(> .agent-region-header-home) { --agent-region-reading-inset: 0px; }
+[data-mote-workface-presentation="conversation"] .agent-surface[data-agent-header-placement][data-agent-surface-mode="activity"] { --agent-region-reading-inset: 0px; }
 
 .mote-ideas__browser[data-empty="true"] { grid-template-columns: minmax(0, 1fr); }
 .mote-ideas__browser[data-empty="true"] > .mote-ideas__library { max-width: 540px; }

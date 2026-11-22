@@ -23,6 +23,7 @@ import { DocumentOverlayPortal } from './WindowOverlayHost'
 import { HostBadge } from './HostBadge'
 import type { RegionExecutionHost } from '../lib/region-execution-host'
 import { useAgentNativeSourceControls, nativeSourceLabel, type AgentNativeSourceReference } from './AgentNativeSourceControls'
+import { moveReadingHost } from '../lib/move-reading-host'
 
 const ThemeActionMoreIcon = semanticIconComponent('action.more')
 
@@ -88,11 +89,23 @@ export function AgentRegionHeader({ name, executorLabel, sessionId, sessionKind,
   })
   const targetId = readOnly ? null : portalTargetId
   useLayoutEffect(() => {
-    if (!host) return
+    const local = home.current
+    if (!host || !local) return
+    const document = local.ownerDocument
+    // The direct home owns this occurrence's inset even when the host moves.
+    const surface = local.parentElement
     const attach = () => {
       const target = targetId ? document.getElementById(targetId) : null
-      const destination = target ?? home.current
-      if (destination && host.parentElement !== destination) destination.append(host)
+      const destination = target ?? local
+      if (host.parentElement !== destination) {
+        if (host.isConnected && destination.isConnected && host.ownerDocument === destination.ownerDocument) {
+          moveReadingHost(host, destination)
+        } else destination.append(host)
+      }
+      if (surface?.classList.contains('agent-surface')) {
+        const placement = host.parentElement === local ? 'local' : 'external'
+        if (surface.dataset.agentHeaderPlacement !== placement) surface.dataset.agentHeaderPlacement = placement
+      }
       return targetId === null || target !== null
     }
     // Missing destinations keep the original local Header readable and operable.
@@ -101,7 +114,13 @@ export function AgentRegionHeader({ name, executorLabel, sessionId, sessionKind,
     observer.observe(document.body, { childList: true, subtree: true })
     return () => observer.disconnect()
   }, [host, targetId])
-  useLayoutEffect(() => host ? host.remove.bind(host) : undefined, [host])
+  useLayoutEffect(() => {
+    const surface = home.current?.parentElement
+    return () => {
+      host?.remove()
+      surface?.removeAttribute('data-agent-header-placement')
+    }
+  }, [host])
   const content = (Menu: typeof ContextMenu | typeof DropdownMenu, contextual?: RegionContextContribution | null) => <AgentMenuContent
     name={name} executorLabel={executorLabel} sessionId={nativeSession?.control.agentSessionId ?? sessionId}
     sessionKind={sessionKind} executionHost={executionHost} readOnly={readOnly}
