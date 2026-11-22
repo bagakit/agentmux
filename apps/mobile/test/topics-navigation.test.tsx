@@ -1,4 +1,6 @@
 import './mobile-lan-crypto.setup'
+import { writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -180,6 +182,7 @@ async function actualKnowledge(f: Awaited<ReturnType<typeof fixture>>, wide: boo
   identify?: AgentMuxHostedClient['runtimeOwnerIdentity']
   clipboard?: Pick<Clipboard, 'writeText'>
   originalKnowledge?: MobileKnowledgeReference
+  allTopics?: boolean
 }) {
   vi.stubGlobal('matchMedia', () => ({ matches: wide, addEventListener() {}, removeEventListener() {} }))
   const sdk = conversationFixture()
@@ -187,7 +190,7 @@ async function actualKnowledge(f: Awaited<ReturnType<typeof fixture>>, wide: boo
   sdk.client.forwardRpc = (async (method, input) => method === 'goal.ls' ? { goals: [], unavailable: [] } : f.rpc(method, input)) as typeof f.rpc
   await getDeviceWorkface().updatePresentation({ selectedSessionId: 'session-original', hostUrl: f.scope.origin, panel: 'conversation' }, {
     primary: 'topics', showSession: false, showGoalWork: false, identity: null, profile: null,
-    topics: { context: { categoryId: f.category.categoryId, topicId: f.topic.topicId, mode: 'knowledge' }, sources: [],
+    topics: { context: { categoryId: options?.allTopics ? null : f.category.categoryId, topicId: options?.allTopics ? null : f.topic.topicId, mode: 'knowledge' }, sources: [],
       ...(options?.originalKnowledge ? { knowledge: options.originalKnowledge } : {}) },
   })
   const element = document.createElement('div')
@@ -534,4 +537,50 @@ it('retains the exact accepted current draft reference when a source origin has 
     presentation: { primary: 'topics', showSession: false, showGoalWork: false, identity: null, profile: null, topics: route } } }))
   expect(projectTopicsRoute(createTopicsNavigation(parsed.presentation!.topics))).toEqual({ ...route, knowledge: { ...knowledge, sourceScope: f.scope } })
   expect(f.call.mock.calls.filter(([method]) => method === 'topic.knowledge.write')).toHaveLength(0)
+})
+
+it('retains the submitted query on failure, clears global results and opens a file-only hit through its original Files owner', async () => {
+  const f = await fixture()
+  await f.enableDocumentDiscovery()
+  const file = join(f.topic.directoryPath, 'refs', 'design-provenance.md')
+  await writeFile(file, 'Private document with needle-B.')
+  const view = await actualKnowledge(f, false, { allTopics: true })
+  const list = () => view.querySelector<HTMLElement>('.mobile-knowledge-directory')!
+  await wait(() => expect(list()).not.toBeNull())
+  async function search(query: string) {
+    await fill(list().querySelector('input')!, query)
+    await click(list(), '搜索')
+  }
+  await search('Original second knowledge')
+  await wait(() => expect(list().textContent).toContain(f.entry.title))
+  const original = f.call.getMockImplementation()!
+  f.call.mockImplementation(async (method, input) => {
+    if (method === 'topic.knowledge.search' && input.query === 'unavailable-B') throw new Error('query B unavailable')
+    if (method === 'topic.knowledge.search' && input.query === 'partial') return { entries: [], documents: [], unavailable: [
+      { code: 'TOPIC_KNOWLEDGE_PARTIAL', message: '原目录未查全', recovery: '请缩小范围' }
+    ] }
+    return original(method, input)
+  })
+  await search('unavailable-B')
+  await wait(() => expect(list().textContent).toContain('query B unavailable'))
+  expect(list().textContent).toContain('上次已确认的搜索结果 · Original second knowledge')
+  expect(list().textContent).toContain(f.entry.title)
+  await search('')
+  await wait(() => expect(list().textContent).toContain('输入关键词'))
+  expect(list().textContent).not.toContain(f.entry.title)
+  await search('partial')
+  await wait(() => expect(list().textContent).toContain('请缩小范围'))
+  expect(list().textContent).not.toContain('没有匹配')
+  await search('needle-B')
+  await wait(() => expect(list().textContent).toContain('design-provenance.md'))
+  expect(list().textContent).not.toContain('没有匹配')
+  await click(list(), 'design-provenance.md')
+  await wait(() => expect(view.querySelector('.mobile-topic-source-reader article')?.textContent).toContain('Private document with needle-B.'))
+  const frame = getDeviceWorkface().snapshot().record.presentation?.topics?.sources.at(-1)
+  expect(frame?.source).toMatchObject({ kind: 'file', hostId: f.topic.hostId, path: file })
+  expect(frame?.content).toMatchObject({ kind: 'file', trail: [{ target: {
+    zoneId: f.topic.zoneId, path: 'refs/design-provenance.md', expectedResource: { workspaceId: f.topic.workspaceId }
+  } }] })
+  await act(async () => view.querySelector<HTMLButtonElement>('[aria-label="返回知识"]')!.click())
+  await wait(() => expect(list().textContent).toContain('design-provenance.md'))
 })
