@@ -896,7 +896,8 @@ async function read(input: ConversationTimelineReadInput | ConversationChangesIn
       port.signal?.throwIfAborted()
       return parseConversationChangesPageForWindow(receipt, { ...input, ...target, checkpoint } as ConversationChangesInput)
     }
-    const requestKey = hash(JSON.stringify([state.recover, mode, state.viewRevision ?? view.revision, state.checkpoint, state.position, state.anchor, state.pageIndex, state.direction, preserveCurrent, state.processDetails, state.ranges]))
+    const requestKey = hash(JSON.stringify([mode, state.viewRevision ?? view.revision, state.checkpoint, state.through, state.recover,
+      state.position, state.anchor, state.pageIndex, state.direction, preserveCurrent, state.processDetails, state.ranges]))
     if (!state.snapshotId) {
       const repeated = [...view.snapshots].find(([, snapshot]) => snapshot.requestKey === requestKey)
       if (repeated) { state.snapshotId = repeated[0]; state.batch = { index: 0, offset: 0 } }
