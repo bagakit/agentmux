@@ -1,3 +1,7 @@
+import { activityEvidenceSupersedes } from '../agent-semantic-state.js'
+import { exactRecoveryActivity } from './continuity-activity.js'
+import { agentTurnEndBoundary } from '../agent-session-identity.js'
+import { isAgentActivityStatusSource } from '../agent-status-freshness.js'
 import { hasSelectedNativeTarget } from '../agent-native-source.js'
 import { mintObjectId } from '../object-id.js'
 import { createHash } from 'node:crypto'
@@ -68,7 +72,7 @@ export function createContinuityInputDelivery(operation: AgentMuxContinuityOpera
   if (!inputs?.reminder.trim() && !inputs?.continuation.trim()) return
   const previousInput = operation.previousInput ?? { scope: 'typed-prompt' as const, outcome: 'unknown' as const }
   const reminder = operation.launchInput?.input.agentMuxNote ?? recoveryReminder(operation)
-  const systemContext = composeAgentResumePrompt(inputs.continuation, reminder).systemContext
+  const systemContext = composeAgentPrompt(inputs.continuation, reminder).systemContext
   const part = (text: string) => ({ selected: Boolean(text.trim()), status: text.trim() ? 'waiting' as const : 'not-selected' as const, text, digest: digest(text) })
   return {
     ...optionalInputEpoch(operation.inputEpoch),
@@ -104,10 +108,28 @@ type Dependencies = {
 }
 
 function observedInputFacts(session: AgentMuxStoredAgentSession) {
-  const { run, nativeHandle, semanticStatus, nativeSourceObservation, promptCompletionAdmission,
-    terminalPromptSubmission, terminalHandshake, pendingInteraction } = session
-  return { run, nativeHandle, semanticStatus, nativeSourceObservation, promptCompletionAdmission,
-    terminalPromptSubmission, terminalHandshake, pendingInteraction }
+  const { run, nativeHandle, semanticStatus, recoveryActivity, nativeSourceObservation, promptCompletionAdmission,
+    terminalPromptReadiness, terminalPromptSubmission, terminalHandshake, pendingInteraction } = session
+  return { run, nativeHandle, semanticStatus, recoveryActivity, nativeSourceObservation, promptCompletionAdmission,
+    terminalPromptReadiness, terminalPromptSubmission, terminalHandshake, pendingInteraction }
+}
+
+type RecoveryIdle = NonNullable<AgentInputCallContext['recoveryInput']>['initialIdle']
+
+function assertOriginalTurn(previous: string | undefined, current: string | undefined): void {
+  if (previous !== undefined && current !== undefined && current !== previous) {
+    throw new AgentMuxError('The current native turn differs from the interrupted turn. The original recovery input is retained.', 'CONTINUITY_INPUT_SUPERSEDED')
+  }
+}
+
+function assertRecoveryTurn(session: AgentMuxStoredAgentSession, originalTurnId: string | undefined, initialIdle: boolean): void {
+  const status = session.semanticStatus && isAgentActivityStatusSource(session.semanticStatus.source) ? session.semanticStatus : undefined
+  const activity = exactRecoveryActivity(session)
+  const main = activity && (!status || activityEvidenceSupersedes(activity, status)) ? activity : undefined
+  assertOriginalTurn(originalTurnId, main?.nativeTurnId ?? status?.nativeTurnId)
+  const working = main ? (main.mainState ?? main.state) === 'active' :
+    status?.state === 'working' && (!initialIdle || status.nativeTurnId !== undefined) && !agentTurnEndBoundary(session)
+  if (working) throw new AgentMuxError('The current native turn is working. The original recovery input is retained.', 'CONTINUITY_INPUT_UNCONFIRMED')
 }
 
 /** The original Session owns both the plan and its receipt. This observer never retries Input. */
@@ -277,9 +299,9 @@ export class AgentSessionContinuityInputs {
     return true
   }
 
-  private async qualify(id: string, operationId: string, delivery: AgentMuxContinuityInputDelivery, claimed = false): Promise<void> {
-    this.controller.signal.throwIfAborted()
-    const session = this.deps.read(id), operation = session.continuityOperations?.[operationId]
+  private assertCurrent(session: AgentMuxStoredAgentSession, operationId: string, delivery: AgentMuxContinuityInputDelivery,
+    claimed: boolean, initialIdle: boolean) {
+    const operation = session.continuityOperations?.[operationId]
     if (!operation?.newRun || !operation.nativeTarget || operation.kind !== 'resumed' || !operation.interruptedWorking || operation.trigger === 'input' ||
       !isDeepStrictEqual(operation.recoveryDelivery?.key, delivery.key) || operation.recoveryDelivery?.phase === 'superseded' || session.run.runId !== delivery.key.expectedRun.runId ||
       !matchesProviderNativeSessionTarget(operation.nativeTarget, session.nativeHandle)) throw new AgentMuxError('The original recovery input target changed. Its text and key are kept.', 'CONTINUITY_INPUT_SUPERSEDED')
@@ -290,35 +312,56 @@ export class AgentSessionContinuityInputs {
       (observed.kind !== 'provider' || observed.providerId !== operation.nativeTarget.providerId || observed.sessionId !== operation.nativeTarget.sessionId))) {
       throw new AgentMuxError('The confirmed current native conversation differs from the original recovery target. The original text and key are retained.', 'CONTINUITY_INPUT_SUPERSEDED')
     }
+    if (!hasSelectedNativeTarget(session) && source?.run.runId === session.run.runId &&
+        source.state === 'ambiguous' && (source.candidates?.length ?? 0) > 1) {
+      throw new AgentMuxError('The current native conversation is ambiguous. The original recovery input is retained.', 'CONTINUITY_INPUT_UNCONFIRMED')
+    }
+    const originalTurnId = (operation.resumedInterruption ?? operation.interruption)?.nativeTurnId
+    // A bare SessionStart may precede an exact Provider idle proof. A confirmed different turn cannot.
+    assertRecoveryTurn(session, originalTurnId, initialIdle)
     const phase = operation.recoveryDelivery?.phase
     if (claimed ? !['dispatching', 'unknown'].includes(phase ?? '') || operation.recoveryDelivery?.dispatchOwner !== this.owner : phase !== 'waiting') {
       throw new AgentMuxError('The original recovery input is already owned. Only its exact receipt may be observed.', 'CONTINUITY_INPUT_ALREADY_DISPATCHED')
     }
+    if (session.promptCompletionAdmission && (!claimed || session.promptCompletionAdmission.submissionId !== delivery.key.submissionId)) {
+      throw new AgentMuxError('A newer input has priority over automatic recovery input.', 'CONTINUITY_INPUT_SUPERSEDED')
+    }
+    return { originalTurnId, nativeTarget: operation.nativeTarget }
+  }
+
+  private async qualify(id: string, operationId: string, delivery: AgentMuxContinuityInputDelivery,
+    claimed = false, preparedIdle?: RecoveryIdle): Promise<RecoveryIdle> {
+    this.controller.signal.throwIfAborted()
+    const session = this.deps.read(id)
+    const { originalTurnId, nativeTarget } = this.assertCurrent(session, operationId, delivery, claimed, true)
     const run = await this.deps.status(session)
     if (run.state.type !== 'running') throw new AgentMuxError('The recovered Run is not confirmed running. Keep the original recovery input.', 'CONTINUITY_INPUT_UNCONFIRMED')
-    const ownClaim = claimed && session.promptCompletionAdmission?.submissionId === delivery.key.submissionId
-    if (!ownClaim) {
-      if (session.promptCompletionAdmission !== undefined) throw new AgentMuxError('A newer input has priority over automatic recovery input.', 'CONTINUITY_INPUT_SUPERSEDED')
+    let initialIdle = preparedIdle
+    if (session.promptCompletionAdmission === undefined) {
       const inputByte = this.inputByte(session, delivery)
       if (inputByte === undefined || run.acceptedInputBytes === null) throw new AgentMuxError('The original input boundary is unknown.', 'CONTINUITY_INPUT_UNCONFIRMED')
       if (run.acceptedInputBytes !== inputByte) throw new AgentMuxError('The original input boundary changed; its source is unconfirmed.', 'CONTINUITY_INPUT_UNCONFIRMED')
       const provider = this.deps.providers.get(session.providerId)
       const context = { args: run.args, workspacePath: session.workspacePath, signal: this.controller.signal,
-        ...(run.pid === null ? {} : { processId: run.pid }), nativeHandle: operation.nativeTarget,
+        ...(run.pid === null ? {} : { processId: run.pid }), nativeHandle: nativeTarget,
         ...(session.nativePromptPredecessor ? { nativePromptPredecessor: session.nativePromptPredecessor } : {}) }
       // These optional Provider proofs narrow its own transport. Their absence does not revoke
       // the public default first-prompt contract: the original input owner still owns admission,
       // the Provider plan, any rendering degradation and the actual terminal/native ACK.
       const evidence = provider.readPromptExecutionEvidence
         ? await observePromptInput(this.controller.signal, () => provider.readPromptExecutionEvidence!(context)) : undefined
+      assertOriginalTurn(originalTurnId, evidence?.nativeTurnId)
       if (provider.readPromptExecutionEvidence && (!evidence || evidence.state === 'working') ||
         provider.verifyPromptExecutionTransport && !await observePromptInput(this.controller.signal,
           () => provider.verifyPromptExecutionTransport!({ ...context, ...(evidence ? { nativeSourceId: evidence.sourceId } : {}) }))) {
         throw new AgentMuxError('The Provider native input evidence is unconfirmed. The original input is retained.', 'CONTINUITY_INPUT_UNCONFIRMED')
       }
+      initialIdle = evidence?.state === 'idle' ? { sourceId: evidence.sourceId, id: evidence.id } : undefined
       const current = await this.deps.status(this.deps.read(id))
       if (current.pid !== run.pid || current.acceptedInputBytes !== inputByte || current.state.type !== 'running') throw new AgentMuxError('Native input changed during recovery observation.', 'CONTINUITY_INPUT_UNCONFIRMED')
     }
+    this.assertCurrent(this.deps.read(id), operationId, delivery, claimed, initialIdle !== undefined)
+    return initialIdle
   }
 
   private async advance(id: string, operationId: string): Promise<void> {
@@ -327,16 +370,22 @@ export class AgentSessionContinuityInputs {
     if (await this.receipt(id, operationId, delivery)) return
     // No receipt is not proof of non-application after a possibly executing call.
     if (delivery.phase !== 'waiting') {
-      await this.phase(id, operationId, 'unknown', 'original-input-delivery-unconfirmed'); return
+      if (delivery.phase === 'dispatching') await this.phase(id, operationId, 'unknown', 'original-input-delivery-unconfirmed')
+      return
     }
     try {
-      await this.qualify(id, operationId, delivery)
+      const initialIdle = await this.qualify(id, operationId, delivery)
       await this.phase(id, operationId, 'dispatching', 'original-input-dispatching')
       await this.deps.submit({ agentSessionId: id, expectedRun: delivery.key.expectedRun, afterSubmissionId: null,
         ...optionalInputEpoch(delivery.inputEpoch),
         operationId: delivery.key.submissionId, prompt: delivery.continuation.text, signal: this.controller.signal,
         ...(recoverySystemContext(delivery) === undefined ? {} : { agentMuxNote: recoverySystemContext(delivery)! }) }, {
-        requestSignal: this.controller.signal, nativeIdleOnly: true, assertCurrent: () => this.qualify(id, operationId, delivery, true)
+        requestSignal: this.controller.signal,
+        recoveryInput: {
+          ...(initialIdle ? { initialIdle } : {}),
+          assertSession: current => { this.assertCurrent(current, operationId, delivery, true, initialIdle !== undefined) }
+        },
+        assertCurrent: async () => { await this.qualify(id, operationId, delivery, true, initialIdle) }
       })
       if (!await this.receipt(id, operationId, delivery)) await this.phase(id, operationId, 'unknown', 'original-input-receipt-unconfirmed')
     } catch (error) {

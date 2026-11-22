@@ -26,6 +26,11 @@ export type AgentInputCallContext = Readonly<{
   onMessageReceipt?(receipt: import('./agent-global-message-queue.js').AgentMuxMessageReceipt): void
   /** Automatic producers may forbid steering; this restriction grants no input authority. */
   nativeIdleOnly?: true
+  /** Recheck the original continuation in the input owner's final exact Session decision. */
+  recoveryInput?: {
+    initialIdle?: { sourceId: string; id: string }
+    assertSession(session: import('./types.js').AgentMuxStoredAgentSession): void
+  }
   /** An explicitly prioritized background message, ordered before unclaimed background inputs only. */
   backgroundPriority?: true
 }>

@@ -17,12 +17,17 @@ export function startupIdlePredecessor(session: AgentMuxStoredAgentSession) {
   return { predecessor, nativeHandle }
 }
 
+export function exactRecoveryActivity(session: AgentMuxStoredAgentSession) {
+  const { nativeHandle, recoveryActivity } = session
+  return recoveryActivity && sameRun(recoveryActivity.run, session.run) && nativeHandle?.kind === 'provider' &&
+    nativeHandle.providerId === session.providerId && recoveryActivity.nativeSessionId === nativeHandle.sessionId ? recoveryActivity : undefined
+}
+
 /** Resolve automatic recovery from the ended Run's accepted main activity and its original clock. */
 export function agentContinuityActivity(session: AgentMuxStoredAgentSession): { state: AgentStatus['state'] | 'interrupted'; at: number | undefined } | undefined {
-  const { semanticStatus, nativeHandle, recoveryActivity } = session
+  const { semanticStatus, nativeHandle } = session
   const status = semanticStatus && isAgentActivityStatusSource(semanticStatus.source) ? semanticStatus : undefined
-  const activity = recoveryActivity && sameRun(recoveryActivity.run, session.run) && nativeHandle?.kind === 'provider' &&
-    nativeHandle.providerId === session.providerId && recoveryActivity.nativeSessionId === nativeHandle.sessionId ? recoveryActivity : undefined
+  const activity = exactRecoveryActivity(session)
   const sameTurn = activity?.nativeTurnId === status?.nativeTurnId
   const idleConsumed = (sameTurn && status?.idleEvidenceConsumed) ||
     activity?.promptSubmissionId !== session.promptCompletionAdmission?.submissionId

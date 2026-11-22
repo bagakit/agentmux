@@ -262,6 +262,7 @@ export type AgentPromptInputControl = {
   restoredFrom?: string
   /** An automatic producer may narrow native dispatch without granting admission. */
   nativeIdleOnly?: true
+  recoveryInput?: import('./agent-input-wait.js').AgentInputCallContext['recoveryInput']
 }
 
 /**
@@ -620,6 +621,7 @@ export class AgentPromptSubmissionCoordinator {
     }
     const claimSession: PromptSubmissionDeps['updateExactAgentSession'] = async (id, expectedRun, update) => {
       if (control?.authorizeDispatch && !inputDispatch) assertAdmission(await refreshSession(id, expectedRun))
+      if (recoveryIdle) await assertNativeIdle()
       await observeInput(diagnostic, 'input-authority', async () => { await control?.authority?.assertCurrent() })
       if (signal?.aborted) throw agentMuxCancellationError('Prompt delivery was cancelled before admission.', 'AGENT_PROMPT_CANCELLED', signal.reason)
       nativeClaimAttempted = true
@@ -634,7 +636,10 @@ export class AgentPromptSubmissionCoordinator {
       let createsClaim = false
       const claim = () => this.deps.updateExactAgentSession(id, expectedRun, stored => {
         let next: AgentMuxStoredAgentSession
-        try { next = update(stored) }
+        try {
+          control?.recoveryInput?.assertSession(stored)
+          next = update(stored)
+        }
         catch (error) {
           if (expectedFutureIntent && !carrier && !rejoiningFrozenPlan && !newClaim && stored.promptCompletionAdmission?.submissionId !== submissionId &&
               stored.terminalPromptSubmission?.submissionId !== submissionId) throw promptPreparationFailure(error)
@@ -735,14 +740,19 @@ export class AgentPromptSubmissionCoordinator {
       if (unanswered && !interactionQueue) throw new AgentMuxError(
         'Answer the pending Agent interaction before submitting another prompt.', 'AGENT_INTERACTION_PENDING')
     }
+    const recoveryIdle = control?.recoveryInput?.initialIdle
     const beforeInput = control && (async (): Promise<void> => {
       try {
-        if (!inputAttempted) await assertRestoredInitialIdle()
+        if (!inputAttempted) {
+          await assertRestoredInitialIdle()
+          if (recoveryIdle) await assertNativeIdle()
+        }
         await control.authority?.assertCurrent()
         // Keep the author binding and exact recipient under the existing CAS.
         // No later metadata/read await separates this decision from Runtime input.
         await this.deps.updateExactAgentSession(session.agentSessionId, session.run, stored => {
           assertInteraction(stored)
+          control.recoveryInput?.assertSession(stored)
           if (!inputAttempted) assertRestoredClaimCurrent(stored)
           const admission = stored.promptCompletionAdmission
           if (admission?.transport === 'native' || admission?.transport === 'launch' || admission?.submissionId !== submissionId ||
@@ -828,7 +838,7 @@ export class AgentPromptSubmissionCoordinator {
       provider.managedStructured?.protocolId === plan.protocolId && provider.managedStructured.supportsSteering) ? plan : undefined
     const managed = managedPlan && provider.managedStructured?.protocolId === managedPlan.protocolId ? provider.managedStructured : undefined
     const defaultSemanticInput = (managedPlan || sessionConversation || execution === 'default' && admissionIntent?.kind === 'exact-condition') && !rejoiningFrozenPlan
-    const nativeIdleOnly = Boolean(control?.idleOnly || control?.nativeIdleOnly || expectedCompletionId !== undefined || expectedFutureIntent !== undefined || restoredFrom !== undefined)
+    const nativeIdleOnly = Boolean(control?.idleOnly || control?.nativeIdleOnly || control?.recoveryInput || expectedCompletionId !== undefined || expectedFutureIntent !== undefined || restoredFrom !== undefined)
     const nativeInputAvailable = managedPlan ? !nativeIdleOnly && managed?.prepareInput !== undefined
       : provider.prepareNativeInput !== undefined && (!nativeIdleOnly || provider.catalog.capabilities.nativeConversationInput?.idleQueue !== false)
     // An original Core initialization input already names its Provider-confirmed
@@ -857,7 +867,7 @@ export class AgentPromptSubmissionCoordinator {
     const nativeOriginal = carrier?.kind === 'native' || admissionIntent?.kind === 'native-conversation' || defaultSemanticInput
       ? await refreshSession(session.agentSessionId, session.run) : undefined
     const assertNativeIdle = async (): Promise<void> => {
-      const expected = control?.idleOnly?.nativeEvidence
+      const expected = control?.idleOnly?.nativeEvidence ?? recoveryIdle
       if (!expected) return
       const current = await refreshSession(session.agentSessionId, session.run)
       assertInteraction(current)
@@ -869,7 +879,8 @@ export class AgentPromptSubmissionCoordinator {
           current.retiredRuns.at(-1)?.runId === current.nativePromptPredecessor.previousRun.runId
           ? { nativePromptPredecessor: current.nativePromptPredecessor } : {}) }
       const evidence = await provider.readPromptExecutionEvidence?.(context)
-      if (current.semanticStatus?.state === 'working' || evidence?.state !== 'idle' ||
+      if (current.semanticStatus?.state === 'working' && (!recoveryIdle || current.semanticStatus.nativeTurnId !== undefined) ||
+          evidence?.state !== 'idle' ||
           evidence.sourceId !== expected.sourceId || evidence.id !== expected.id) throw new AgentMuxError(
         'The original Provider initial idle opportunity changed or is unconfirmed. The Inbox and manual input remain available.', 'AGENT_TURN_END_UNCONFIRMED')
     }
@@ -998,8 +1009,10 @@ export class AgentPromptSubmissionCoordinator {
             'The original input fence changed before automatic admission. Ordinary input remains available.', 'AGENT_COMPLETION_CHANGED')
           // Provider/Runtime reads can yield to an accepted recovery cancellation.
           await observeInput(diagnostic, 'input-authority', async () => { await control?.authority?.assertCurrent() })
-          if (futureInitialIdle) await this.deps.updateExactAgentSession(session.agentSessionId, session.run, stored => {
-            assertInteraction(stored); assertRestoredClaimCurrent(stored)
+          if (futureInitialIdle || control?.recoveryInput) await this.deps.updateExactAgentSession(session.agentSessionId, session.run, stored => {
+            assertInteraction(stored)
+            assertRestoredClaimCurrent(stored)
+            control?.recoveryInput?.assertSession(stored)
             if (!isDeepStrictEqual(stored.promptCompletionAdmission, record.admission)) throw new AgentMuxError('The original native input claim changed.', 'STALE_AGENT_SESSION')
             return stored
           }, expectedFutureIntent?.intentId, control?.authority?.binding)
@@ -1044,7 +1057,8 @@ export class AgentPromptSubmissionCoordinator {
       const completed = completionId !== undefined && (current.promptCompletionAdmission?.completionId !== completionId || expectedFutureIntent !== undefined)
       const ended = agentTurnEndBoundary(current) !== undefined
       const uncertain = !completed && !ended &&
-        (hasPreviousPrompt || current.semanticStatus?.state === 'working')
+        (hasPreviousPrompt || current.semanticStatus?.state === 'working' &&
+          (!recoveryIdle || current.semanticStatus.nativeTurnId !== undefined))
       if (uncertain && ((!allowUncertainTurn && !currentTerminal) || expectedCompletionId !== undefined)) {
         const beforeClaim = !rejoiningFrozenPlan && !newClaim && !inputAttempted && !inputDispatch && !control?.authorizeDispatch &&
           current.promptCompletionAdmission?.submissionId !== submissionId && current.terminalPromptSubmission?.submissionId !== submissionId

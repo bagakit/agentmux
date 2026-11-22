@@ -534,7 +534,7 @@ type InputWaitAdmission = Pick<InputWaitingContext, 'authorAgentSessionId' | 'au
   retainedAuthority?: Awaited<ReturnType<NonNullable<AgentInputCallContext['retainAcceptedInputAuthority']>>>
 }
 
-type WaitingPromptControls = Pick<AgentPromptInputControl, 'authorizeDispatch' | 'nativeIdleOnly' | 'handoff' | 'assertTerminalStartup'> & {
+type WaitingPromptControls = Pick<AgentPromptInputControl, 'authorizeDispatch' | 'nativeIdleOnly' | 'recoveryInput' | 'handoff' | 'assertTerminalStartup'> & {
   sourceKey?: AgentPromptInputKey
   deliveryKey?: AgentPromptInputKey
   frozen?: NonNullable<AgentMuxStoredAgentSession['promptCompletionAdmission']>['intent']
@@ -7871,7 +7871,7 @@ export class AgentMuxClient {
     if (input.admissionIntent !== undefined) {
       // Controlled waiting does not retain this private idle-only restriction.
       // Refuse this invocation before saving rather than silently sending ordinary input.
-      if (context?.nativeIdleOnly) throw new AgentMuxError('Controlled input cannot drop its original idle-only restriction.', 'INVALID_AGENT_PROMPT')
+      if (context?.nativeIdleOnly || context?.recoveryInput) throw new AgentMuxError('Controlled input cannot drop its original idle-only restriction.', 'INVALID_AGENT_PROMPT')
       if (context?.backgroundPriority && (input.authorHuman !== false || input.admissionIntent.kind !== 'session-conversation')) throw new AgentMuxError(
         'Priority is available only for explicit background conversation input.', 'INVALID_AGENT_PROMPT')
       this.validateControlledPrompt(input)
@@ -7940,7 +7940,8 @@ export class AgentMuxClient {
       'The original controlled input has another admission intent. An exact caller condition cannot replace it.', 'AGENT_PROMPT_OPERATION_CONFLICT')
     await this.submitPromptInternal(input, undefined, undefined, () => {
       if ('authorAgentSessionId' in input) throw new AgentMuxError('Agent authors must use submitAgentMessage.', 'MESSAGE_ENVELOPE_REQUIRED')
-    }, inputImages === undefined && authorProfile === undefined ? authority : { ...authority, ...(inputImages === undefined ? {} : { inputImages }), ...(authorProfile === undefined ? {} : { authorProfile }), assertCurrent: authority?.assertCurrent ?? (async () => {}) }, 'prompt', context?.nativeIdleOnly ? { nativeIdleOnly: true } : undefined)
+    }, inputImages === undefined && authorProfile === undefined ? authority : { ...authority, ...(inputImages === undefined ? {} : { inputImages }), ...(authorProfile === undefined ? {} : { authorProfile }), assertCurrent: authority?.assertCurrent ?? (async () => {}) }, 'prompt', context?.recoveryInput ? { recoveryInput: context.recoveryInput }
+      : context?.nativeIdleOnly ? { nativeIdleOnly: true } : undefined)
   }
 
   async readAgentInputResource(value: AgentInputResourceRead, caller?: { agentSessionId: string; capability: string }): Promise<AgentInputResourceResult> {
