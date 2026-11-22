@@ -127,7 +127,7 @@ describe('Message Tools three-state interaction', () => {
 
   it('has one reachable layout control even when Agent input is unavailable', () => {
     const markup = renderToStaticMarkup(createElement(AgentComposerTools, {
-      disabled: true, commands: [], loadSkills: async () => [],
+      disabled: true, commands: [], skillDirectory: null, loadSkills: async () => [],
       onChooseSkill: vi.fn(), onCommand: vi.fn(), runAction: async (action: () => void | Promise<void>) => { await action() }
     }))
     expect(markup.match(/composer-tool--mode/g)).toHaveLength(1)
@@ -188,7 +188,7 @@ it('cycles the real Composer without replacing its editor or draft, with a disti
     await act(async () => root.render(createElement(AgentComposer, {
       value: 'Keep [review](agentmux-skill:%40%2Fskills%2Freview%2FSKILL.md)',
       disabled: false, placeholder: 'Message', onChange,
-      tools: createElement(AgentComposerTools, { disabled: false, commands: [], loadSkills: async () => [],
+      tools: createElement(AgentComposerTools, { disabled: false, commands: [], skillDirectory: null, loadSkills: async () => [],
         onChooseSkill: vi.fn(), onCommand: vi.fn(), runAction: async (action: () => void | Promise<void>) => { await action() } })
     })))
     const editor = container.querySelector('.tiptap')
@@ -233,7 +233,7 @@ it('uses the Region width to shed tool text while retaining labelled icon contro
   expect(css).toContain('container-type: inline-size; container-name: composer')
   const markup = renderToStaticMarkup(createElement(AgentComposerTools, {
     disabled: false, layoutControl: false, commands: [{ text: '/status', description: 'Status' }],
-    loadSkills: async () => [], onChooseSkill: vi.fn(), onCommand: vi.fn(), onCapture: async () => {}, runAction: async (action: () => void | Promise<void>) => { await action() }
+    skillDirectory: null, loadSkills: async () => [], onChooseSkill: vi.fn(), onCommand: vi.fn(), onCapture: async () => {}, runAction: async (action: () => void | Promise<void>) => { await action() }
   }))
   expect(markup).toContain('aria-label="Capture a screen region"')
   expect(markup).toContain('aria-label="Choose a skill"')

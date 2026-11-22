@@ -29,7 +29,7 @@ import { AgentComposerTools } from '../src/renderer/src/components/AgentComposer
 const BASE = {
   disabled: false,
   commands: [],
-  loadSkills: async () => [],
+  skillDirectory: null, loadSkills: async () => [],
   onChooseSkill: vi.fn(),
   onCommand: vi.fn(),
   runAction: async (action: () => void | Promise<void>) => { await action() }

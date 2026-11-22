@@ -127,7 +127,7 @@ it.each([['one-line', 'collapsed'], ['two-line', 'current']] as const)(
 
 it('keeps launcher tools available without a layout toggle', async () => {
   await dom.render(<AgentComposerTools layoutControl={false} disabled={false} commands={[]}
-    loadSkills={async () => []} onChooseSkill={() => {}} onCommand={() => {}} runAction={async action => { await action() }} />)
+    skillDirectory={null} loadSkills={async () => []} onChooseSkill={() => {}} onCommand={() => {}} runAction={async action => { await action() }} />)
   expect(phase()).toBe('current')
   expect(dom.container.querySelector('.composer-tool--mode')).toBeNull()
   expect(dom.container.querySelector('[aria-label="Choose a skill"]')).not.toBeNull()

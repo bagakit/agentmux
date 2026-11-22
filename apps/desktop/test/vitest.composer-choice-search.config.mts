@@ -10,17 +10,20 @@ const repository = resolve(import.meta.dirname, '../../..')
 const tools = 'apps/desktop/src/renderer/src/components/AgentComposerTools.tsx'
 const choice = 'packages/client-ui/src/widgets/search-choice/index.tsx'
 const choiceFocus = 'packages/client-ui/src/lib/choice-focus.ts'
+const candidates = 'apps/desktop/src/renderer/src/lib/use-composer-candidates.tsx'
 const quote = String.fromCharCode(96)
 const mutations = {
-  filter: [tools, 'skills.filter(skill => ' + quote + '\u0024{skill.name} \u0024{skill.description} \u0024{skill.source}' + quote + '.toLocaleLowerCase().includes(query))', 'skills'],
+  filter: [tools, 'skills.filter(skill => ' + quote + '\u0024{skill.name} \u0024{skill.description} \u0024{skill.source} \u0024{skill.version ?? \'\'}' + quote + '.toLocaleLowerCase().includes(query))', 'skills'],
   command: [tools, 'commands.filter(command => ' + quote + '\u0024{command.text} \u0024{command.label ?? \'\'} \u0024{command.description}' + quote + '.toLocaleLowerCase().includes(query))', 'commands'],
   insertion: [tools, 'onChooseSkill(skill)', 'undefined'],
   ime: [choice, 'if (isImeOwnedKeyboardEvent(event)) { event.stopPropagation(); return }', 'if (false) { event.stopPropagation(); return }'],
   eager: [choiceFocus, "if (!vertical && (target === textInput || (key !== 'Home' && key !== 'End'))) return false\n  const choices = readChoices()",
     "const choices = readChoices()\n  if (!vertical && (target === textInput || (key !== 'Home' && key !== 'End'))) return false"],
   reopen: [choice, "if (!open) setQuery('')", "if (false) setQuery('')"],
-  stale: [tools, 'if (request === discovery.current) setSkills(next)', 'setSkills(next)'],
-  rejection: [tools, 'if (request !== discovery.current) return', 'if (false) return'],
+  stale: [candidates, 'if (!isCurrent()) return []\n      setSkills({ scope, value', 'setSkills({ scope, value'],
+  rejection: [candidates, 'if (!isCurrent()) return []\n      setSkills(previous', 'setSkills(previous'],
+  duplicate: [tools, 'if (hasKnownSkills) void loadSkills().catch(() => {})', 'if (hasKnownSkills) void runAction(discoverSkills)'],
+  retained: [tools, 'const skills = skillDirectory?.value ?? []', 'const skills = skillDirectory?.loading || skillDirectory?.error ? [] : skillDirectory?.value ?? []'],
   session: ['apps/desktop/src/renderer/src/components/AgentSessionComposer.tsx', '<AgentComposer key={sessionId}', '<AgentComposer key="shared"'],
   hover: ['packages/client-ui/src/components/HoverDropdownMenu.tsx', 'if (!event.defaultPrevented) menu.hover.current = false\n      }}\n      onPointerDownOutside', 'if (false) menu.hover.current = false\n      }}\n      onPointerDownOutside'],
   trigger: [choice, 'if (open && preview.current) { event.preventDefault(); enterSearch() }', 'if (open && preview.current) event.preventDefault()'],

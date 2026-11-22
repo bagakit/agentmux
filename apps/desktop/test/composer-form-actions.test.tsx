@@ -20,7 +20,7 @@ describe('Composer 静息即一行（诉求 1）', () => {
     const markup = renderToStaticMarkup(createElement(AgentComposerTools, {
       disabled: false,
       commands: [{ text: '/status', description: 'Session status' }],
-      loadSkills: async () => [],
+      skillDirectory: null, loadSkills: async () => [],
       onChooseSkill: vi.fn(),
       onCommand: vi.fn(),
       runAction: async (action: () => void | Promise<void>) => { await action() }

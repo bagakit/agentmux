@@ -174,7 +174,7 @@ it('the actual Tools runs hooks while initially inactive, shows on the first tru
  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true)
  const host=document.body.appendChild(document.createElement('div')),root=createClientUiRoot(host)
  const change=vi.fn(),load=vi.fn(async()=>[{name:'original',description:'Original skill',path:'/private/original/SKILL.md',source:'project' as const}])
- const props={disabled:false,commands:[{text:'/status',description:'Read original status'}],loadSkills:load,
+ const props={disabled:false,commands:[{text:'/status',description:'Read original status'}],skillDirectory: null, loadSkills:load,
   onChooseSkill:vi.fn(),onCommand:vi.fn(),runAction:async(action:()=>void|Promise<void>)=>{await action()},
   viewMode:'terminal' as const,onViewModeChange:change}
  try{

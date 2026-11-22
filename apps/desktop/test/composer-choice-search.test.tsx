@@ -188,7 +188,7 @@ it('Launcher command selection returns to its original editor and inserted caret
 
 it('still-open menu cannot insert once its original surface becomes disabled', async () => {
   const onCommand = vi.fn()
-  const props = { commands: [{ text: '/status', description: 'Status' }], loadSkills: async () => [], onChooseSkill: vi.fn(), onCommand, runAction: async (action: () => void | Promise<void>) => { await action() }, layoutControl: false }
+  const props = { commands: [{ text: '/status', description: 'Status' }], skillDirectory: null, loadSkills: async () => [], onChooseSkill: vi.fn(), onCommand, runAction: async (action: () => void | Promise<void>) => { await action() }, layoutControl: false }
   await dom.render(<AgentComposerTools {...props} disabled={false} />); await open('command')
   await dom.render(<AgentComposerTools {...props} disabled />)
   await act(async () => items()[0]!.click())
