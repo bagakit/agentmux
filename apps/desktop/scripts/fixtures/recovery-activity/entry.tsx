@@ -4,11 +4,11 @@ import { DesktopClientUiProvider } from '../../../src/renderer/src/components/De
 import { SettingsPanel } from '../../../src/renderer/src/components/SettingsPanel'
 import { api } from '../../../src/renderer/src/lib/api'
 import { useAppStore } from '../../../src/renderer/src/store'
-import { recoveryNames, recoveryObservations } from './observations'
+import { recoveryNames, recoveryObservations, reviewedRecoveryObservations } from './observations'
 import '../../../src/renderer/src/styles/index.css'
 
 const scenario = new URLSearchParams(location.search).get('scenario')
-const activity = recoveryObservations()
+const activity = scenario === 'outcomes' ? reviewedRecoveryObservations() : recoveryObservations()
 mountThemeRuntime(window, { appAppearance: scenario === 'light' ? 'light' : 'dark' })
 api.hosts.recoveryActivity = async () => {
   if (scenario === 'unavailable') throw Error('Controlled Host outage')

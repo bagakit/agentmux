@@ -47,3 +47,15 @@ export function recoveryObservations(observedAt = Date.now()): RecoveryActivityS
   queue(108, 'conversation-runtime', 'start', 'released', 'runtime', 2, 0)
   return { hostId: 'local', startedAt: coveredFrom, coveredFrom, observedAt, truncated: false, queues, events }
 }
+
+
+export function reviewedRecoveryObservations(): RecoveryActivitySnapshot {
+  const activity = recoveryObservations()
+  return { ...activity, events: activity.events.map(event => {
+    if (event.kind !== 'receipt') return event
+    if (event.status === 'reattachable') return { ...event, phase: 'settled', supervisionReason: 'frontend-backend-ended', process: 'exited' }
+    if (event.status === 'resumed') return { ...event, phase: 'observing', supervisionReason: 'runtime-unverified',
+      contextConfirmed: false, hasError: true, nextActionAt: activity.observedAt + 20_000 }
+    return { ...event, action: 'frontend', phase: 'cancelled', supervisionReason: 'explicit-control' }
+  }) }
+}

@@ -12,7 +12,7 @@ const evidence = resolve(root, process.argv[2] ?? '.local/recovery-activity-revi
 const temporaryRoot = await mkdtemp(join(tmpdir(), 'amux-recovery-review-'))
 const env = { ...process.env }
 delete env.ELECTRON_RUN_AS_NODE
-const frames = ['recovery-activity.png', 'original-operation.png', 'narrow-activity.png', 'narrow-operation.png', 'host-unavailable.png']
+const frames = ['recovery-activity.png', 'original-operation.png', 'narrow-activity.png', 'narrow-operation.png', 'host-unavailable.png', 'observed-outcomes.png']
 const sources = {}
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex')
 try {

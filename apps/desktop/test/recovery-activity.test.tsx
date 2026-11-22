@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act } from 'react'
 import { beforeEach, expect, it, vi } from 'vitest'
-import { recoveryObservations } from '../scripts/fixtures/recovery-activity/observations'
+import { recoveryObservations, reviewedRecoveryObservations } from '../scripts/fixtures/recovery-activity/observations'
 import { SettingsPanel } from '../src/renderer/src/components/SettingsPanel'
 import { api } from '../src/renderer/src/lib/api'
 import { useAppStore } from '../src/renderer/src/store'
@@ -69,15 +69,8 @@ it('shows explicit unavailability when the original Host has never responded', a
 
 
 it('keeps an ended Run, a pending verification and an unconfirmed frontend distinct', async () => {
-  const activity = recoveryObservations()
-  const events = activity.events.map(event => {
-    if (event.kind !== 'receipt') return event
-    if (event.status === 'reattachable') return { ...event, phase: 'settled' as const, supervisionReason: 'frontend-backend-ended', process: 'exited' as const }
-    if (event.status === 'resumed') return { ...event, phase: 'observing' as const, supervisionReason: 'runtime-unverified',
-      contextConfirmed: false, hasError: true, nextActionAt: activity.observedAt + 20_000 }
-    return { ...event, action: 'frontend' as const, phase: 'cancelled' as const, supervisionReason: 'explicit-control' }
-  })
-  vi.spyOn(api.hosts, 'recoveryActivity').mockResolvedValue({ activity: { ...activity, events }, since: activity.coveredFrom })
+  const activity = reviewedRecoveryObservations()
+  vi.spyOn(api.hosts, 'recoveryActivity').mockResolvedValue({ activity, since: activity.coveredFrom })
   await mount()
   const results = pane().querySelector('[aria-label="Observed recovery outcomes"]')
   expect(results?.textContent).toContain('0 original Runs available')

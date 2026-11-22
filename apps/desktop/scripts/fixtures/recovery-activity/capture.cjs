@@ -54,6 +54,11 @@ app.whenReady().then(async () => {
     await load('unavailable')
     await waitFor('document.body.textContent.includes("original Host could not report recovery activity")')
     await capture('host-unavailable')
+    window.setContentSize(1260, 980)
+    await load('outcomes')
+    await waitFor('document.body.textContent.includes("Run verification pending")')
+    await evaluate('document.querySelector(".recovery-operations").scrollIntoView({block:"end"})')
+    await capture('observed-outcomes')
     app.exit(0)
   } catch (error) {
     console.error(error)
