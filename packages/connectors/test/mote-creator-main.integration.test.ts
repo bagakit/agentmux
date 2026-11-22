@@ -362,8 +362,7 @@ it('keeps a remote Main input healthy while retaining an explicit unconfirmed re
   }, { timeout: 4000 })
   expect(f.inner.kernel.input).toHaveBeenCalledOnce()
   const wire = vi.mocked(f.inner.kernel.input).mock.calls[0]![1].data
-  expect(wire).toContain(record.ingressId); expect(wire).toContain('space mote chat reply')
-  expect(wire).toContain(JSON.stringify({ sourceMessageId: record.input!.messageId }).slice(1, -1))
+  expect(wire).toContain('amux connection reply --source ' + record.input!.messageId)
   const source = await f.main!.readCurrentMoteMain(f.target)
   expect(source.current).toMatchObject({ hostId: 'original-execution', sessionId: main.agentSessionId })
   expect((await f.client.runtimeSubject({ kind: 'terminal-run', runId: main.run.runId })).run.state).toBe('running')

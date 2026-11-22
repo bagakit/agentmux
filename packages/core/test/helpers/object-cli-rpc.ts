@@ -103,6 +103,8 @@ export function objectCliSeedFixtures(input: string): Record<string, string[]> {
     'terminal.output': ['--host', 'local', '--runtime', 'runtime-original', '--run', 'RUN'],
     'connection.receiver.recover': ['--input', '-', '--runtime', 'runtime-original'], 'connection.receiver.inspect': ['--operation-id', 'receiver-original', '--runtime', 'runtime-original'],
     'connection.api.identities': ['--session', 'SID'], 'connection.api.request': ['--input', '-'], 'connection.api.inspect': ['--operation-id', 'OP'],
+    'connection.reply': ['--source', 'MID', '--operation-id', 'OP', '--text', 'The original answer'],
+    'connection.reply.inspect': ['--source', 'MID', '--operation-id', 'OP'],
     'app.mobile.assets.inspect': ['--input', '-'], 'app.mobile.assets.activate': ['--input', '-'],
     'agent.learning.prepare': ['--input', '-'], 'agent.learning.ls': ['--input', '-'], 'agent.learning.inspect': ['--input', '-'],
     'agent.learning.propose': ['--input', '-'], 'agent.learning.revise': ['--input', '-'], 'agent.learning.continue': ['--input', '-'],

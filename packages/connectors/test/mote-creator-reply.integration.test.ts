@@ -5,6 +5,13 @@ import { objectCliEnvironment, runCompiledObjectCli } from '../../core/test/help
 
 const fixture = (protocol: 'feishu' | 'signed-room' = 'feishu') => journey(4, 60_000, 'headless', false, 'grok', undefined, 'bound', protocol)
 
+async function connectionReplyCli(f: Awaited<ReturnType<typeof fixture>>, path: string, args: string[]) {
+  const { agentSessionId, capability } = f.credentials(0)
+  const result = await runCompiledObjectCli(['--endpoint', 'unix:' + path, 'connection', 'reply', ...args],
+    objectCliEnvironment(f.root, { AGENTMUX_AGENT_SESSION_ID: agentSessionId, AGENTMUX_AGENT_CAPABILITY: capability, NODE_NO_WARNINGS: '1' }))
+  return JSON.parse(result.code === 0 ? result.stdout : result.stderr)
+}
+
 async function delivered(f: Awaited<ReturnType<typeof fixture>>, ingressId: string) {
   const transitions: unknown[] = []
   await vi.waitFor(async () => {
@@ -19,32 +26,39 @@ it('discovers the exact reply capability in trusted input and sends through the 
   const f = await fixture()
   expect(await f.wire.post(f.message('original-question'))).toBe(202)
   const source = await f.claimed('original-question'), credentials = f.credentials(0)
+  const mid = source.input!.messageId
   await vi.waitFor(() => expect(f.inner.kernel.input).toHaveBeenCalledOnce())
   const wire = vi.mocked(f.inner.kernel.input).mock.calls[0]![1].data
-  expect(wire).toContain('space mote chat reply')
-  expect(wire).toContain(source.ingressId)
+  expect(wire).toContain('amux connection reply --source ' + mid)
   expect(wire).not.toContain('For reactions,')
   await f.reply('original-main', 'private-internal-result', 'Internal Main work stays private')
   await f.services.publication!.refresh()
-  expect(f.feishu!.messageCalls()).toEqual([])
+  const speechEffects = () => f.feishu!.messageCalls().filter(call => !/\/reactions(?:\/|$)/u.test(call.path))
+  expect(speechEffects()).toEqual([])
   const input = { operationId: 'original-exact-reply', ingressId: source.ingressId, body: 'Answer only this original person' }
-  const reply = await f.cli('reply', input, credentials)
-  expect(reply.operation).toMatchObject({ action: 'reply', ingressId: source.ingressId })
-  await vi.waitFor(() => expect(f.feishu!.messageCalls()).toHaveLength(1))
-  expect(f.feishu!.messageCalls()[0]!.body).toContain(source.externalConversationId)
-  expect(f.feishu!.messageCalls()[0]!.body).toContain(input.body)
-  expect(f.feishu!.messageCalls()[0]!.body).not.toContain('Internal Main work')
+  const selector = ['--source', mid, '--operation-id', input.operationId]
+  const empty = await connectionReplyCli(f, f.endpoint.path, ['inspect', ...selector])
+  expect(empty, JSON.stringify(empty)).toMatchObject({ ok: false, error: { code: 'CONTROL_PERMISSION_DENIED' } })
+  const reply = await connectionReplyCli(f, f.endpoint.path, [...selector, '--text', input.body])
+  expect(reply, JSON.stringify(reply)).toMatchObject({ ok: true, result: { sourceMessageId: mid, operationId: input.operationId } })
+  expect(reply.result).not.toHaveProperty('body')
+  await vi.waitFor(() => expect(speechEffects()).toHaveLength(1))
+  expect(speechEffects()[0]!.body).toContain(source.externalConversationId)
+  expect(speechEffects()[0]!.body).toContain(input.body)
+  expect(speechEffects()[0]!.body).not.toContain('Internal Main work')
+  await vi.waitFor(async () => expect(await connectionReplyCli(f, f.endpoint.path, ['inspect', ...selector]))
+    .toMatchObject({ ok: true, result: { sourceMessageId: mid, deliveries: [{ state: 'confirmed' }] } }))
   let inspection: Awaited<ReturnType<typeof f.cli>>
   await vi.waitFor(async () => { inspection = await f.cli('inspect', { operationId: input.operationId }, credentials); expect(inspection.deliveries).toMatchObject([{ state: 'confirmed' }]) })
   expect(inspection!.configuration).toBeNull()
   expect(inspection!.operation).not.toHaveProperty('configuration')
-  expect(inspection!.operation.deliveryOperationIds).toEqual(reply.operation.deliveryOperationIds)
+  expect(inspection!.operation.deliveryOperationIds).toEqual(reply.result.deliveries.map((delivery: { operationId: string }) => delivery.operationId))
   expect(inspection!.deliveries[0].reference.source).toEqual({ kind: 'mote-chat-reply', operationId: input.operationId, ingressId: source.ingressId })
   await f.restart()
-  expect((await f.cli('reply', input, credentials)).operation).toEqual(reply.operation)
+  expect((await f.cli('reply', input, credentials)).operation).toEqual(inspection!.operation)
   const changed = await f.cliRaw('reply', { ...input, body: 'Changed intent cannot reuse the operation' }, credentials)
   expect(changed.code).not.toBe(0); expect(changed.stdout + changed.stderr).toContain('MOTE_CHAT_OPERATION_CONFLICT')
-  expect(f.feishu!.messageCalls()).toHaveLength(1)
+  expect(speechEffects()).toHaveLength(1)
   expect(f.inner.kernel.input).toHaveBeenCalledOnce()
 })
 
@@ -63,7 +77,7 @@ it('uses the execution CLI to reply and read the same operation at the original 
       objectCliEnvironment(f.root, { AGENTMUX_AGENT_SESSION_ID: credentials.agentSessionId, AGENTMUX_AGENT_CAPABILITY: credentials.capability, NODE_NO_WARNINGS: '1' }), JSON.stringify(input))
     return JSON.parse(result.code === 0 ? result.stdout : result.stderr)
   }
-  const input = { operationId: 'original-routed-reply', ingressId: original.ingressId, body: 'Replies use the original conversation', sourceMessageId: original.input!.messageId }
+  const input = { operationId: '工单/原答复-1', ingressId: original.ingressId, body: 'Replies use the original conversation', sourceMessageId: original.input!.messageId }
   expect(await cli('reply', { ...input, ingressId: other.ingressId })).toMatchObject({ ok: false, error: { code: 'CONTROL_PERMISSION_DENIED' } })
   expect(f.wire.effects).toHaveLength(0)
   const saved = await cli('reply', input)
@@ -75,6 +89,11 @@ it('uses the execution CLI to reply and read the same operation at the original 
   f.setExecutionReplyRoute(true)
   expect(await cli('inspect', selector)).toMatchObject({ ok: true, result: { operation: saved.result.operation } })
   expect(await cli('reply', input)).toMatchObject({ ok: true, result: { operation: saved.result.operation } })
+  const replyFlags = ['--source', selector.sourceMessageId, '--operation-id', selector.operationId]
+  expect(await connectionReplyCli(f, f.executionEndpoint!.path, [...replyFlags, '--text', input.body]))
+    .toMatchObject({ ok: true, result: { ...selector, deliveries: [{ state: 'confirmed' }] } })
+  expect(await connectionReplyCli(f, f.executionEndpoint!.path, ['inspect', '--source', other.input!.messageId, '--operation-id', selector.operationId]))
+    .toMatchObject({ ok: false, error: { code: 'CONTROL_PERMISSION_DENIED' } })
   expect(f.wire.effects).toHaveLength(1)
   expect(f.start).toHaveBeenCalledOnce()
 }, 40_000)
@@ -94,6 +113,15 @@ it('uses a second wire protocol and preserves every long reply fragment without 
     await f.reply('original-main', 'unrelated-private-result', 'Do not include this unrelated private text')
     await f.services.publication!.refresh()
     expect(f.wire.effects.map(effect => effect.text).join('')).toBe(body)
+    const ids = reply.operation.deliveryOperationIds, outbox = f.services.publication!.store
+    const read = outbox.inspect.bind(outbox)
+    const missing = vi.spyOn(outbox, 'inspect').mockImplementation(id => id === ids[0] ? null : read(id))
+    try {
+      const observed = await sdk.call('connection.reply.inspect', { sourceMessageId: source.input!.messageId, operationId: reply.operation.operationId })
+      expect(observed.deliveryOperationIds).toEqual(ids)
+      expect(observed.deliveries.map(delivery => delivery.operationId)).toEqual(ids.slice(1))
+      expect(f.wire.effects).toHaveLength(ids.length)
+    } finally { missing.mockRestore() }
   } finally { await sdk.dispose() }
 })
 
