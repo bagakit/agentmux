@@ -325,8 +325,8 @@ it('presents terminal byte confirmation as information, without Native admission
   await render(<MessageDeliveryFailure compact error="Old reader ended" inputReceipt={inputReceipt} onRetry={retry} copyText={async () => true} />)
   const surface = container.querySelector('section')!
   expect(surface.dataset.kind).toBe('terminal-confirmed')
-  expect(surface.textContent).toContain('终端输入已确认')
-  expect(surface.textContent).toContain('Agent 是否接收尚未确认')
+  expect(surface.textContent).toContain('已写入终端')
+  expect(surface.textContent).toContain('Agent 是否接收、何时处理仍待确认')
   expect(surface.textContent).not.toContain('任务已完成')
   expect(surface.querySelector('[role="alert"]')).toBeNull()
   expect([...surface.querySelectorAll('button')].some(button => button.textContent?.includes('重试'))).toBe(false)

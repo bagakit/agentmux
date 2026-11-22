@@ -591,6 +591,20 @@ it('keeps the captured Core control usable when a synchronous subscriber removes
 })
 
 
+it('labels terminal dispatch on both queue surfaces without promising native immediate acceptance', async () => {
+  const session = composerSession()
+  session.capabilities.promptExecution = { immediate: 'terminal-submit' }
+  const pending = entry(originalOp, { promptCondition: null, execution: 'immediate' })
+  useAppStore.setState({ sessions: [session], agentSteerQueues: { [sid]: [pending] } })
+  const submit = vi.spyOn(api.sessions, 'submitPrompt').mockResolvedValue()
+  await dom.render(<AgentSessionComposer sessionId={sid} />)
+  expect(action(card(), '将这条待发消息发送至终端').title).toBe('立即提交到原终端，由 Agent 决定何时接收')
+  await showMailbox()
+  const send = action(row(), 'Send queued message to terminal')
+  expect(send.title).toBe('立即提交到原终端，由 Agent 决定何时接收')
+  expect(submit).not.toHaveBeenCalled()
+})
+
 it('keeps current-terminal manual input on the original Core key and rejoins from the mounted Outbox details', async () => {
  const session = composerSession()
  session.capabilities.promptExecution = {immediate: 'terminal-submit'}
@@ -668,11 +682,11 @@ it('uses the current manual terminal without a Native catalog gate and settles i
   await act(async () => useAppStore.getState().setAgentComposerDraft(sid, 'Independent neighbor draft'))
   expect(action(dom.container, 'Send').disabled).toBe(false)
   await showRecordedInputs(op)
-  expect(row(op).textContent).toContain('终端输入已确认')
+  expect(row(op).textContent).toContain('已写入终端')
   await click(row(op).querySelector<HTMLButtonElement>('.composer-mailbox__row')!)
-  expect(row(op).textContent).toContain('Native 是否采用尚未确认')
-  expect(row(op).textContent).toContain('不是任务完成')
-  expect(row(op).querySelectorAll('.composer-pending__retry')).toHaveLength(1)
+  await expand(row(op).querySelector<HTMLDetailsElement>('.message-delivery-disclosure')!)
+  expect(row(op).textContent).toContain('Agent 是否接收、何时处理仍待确认')
+  expect(row(op).querySelector('.composer-pending__retry')).toBeNull()
   expect(row(op).querySelector('.composer-mailbox__record-note')).toBeNull()
   expect([...row(op).querySelectorAll('button')].some(button => button.getAttribute('aria-label') === 'Send queued message immediately')).toBe(false)
   await act(async () => reply.resolve())
