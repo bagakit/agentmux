@@ -7,7 +7,7 @@ import { useAppStore } from '../src/renderer/src/store.js'
 import { api } from '../src/renderer/src/lib/api.js'
 import { composerDOM, composerSession } from './helpers/composer-dom-fixture.js'
 import { interactionOperationHook, OPERATION_SESSION_ID as AGENT_SESSION_ID, OPERATION_RUN_ID as RUN_ID } from '../../../packages/core/test/fixtures/interaction-operation-hook.js'
-import type { AgentMuxInteractionOperationIntent } from '@agentmux/core'
+import type { AgentMuxInteractionOperationIntent, AgentMuxQuestionRequest } from '@agentmux/core'
 
 vi.mock('electron', () => ({ app: {}, nativeImage: {} }))
 
@@ -81,4 +81,69 @@ it('an unknown callback keeps the original question and reports its receipt with
   await act(async () => h.button.click())
   expect(dispatch).toHaveBeenCalledOnce()
   expect(h.inner.kernel.input).not.toHaveBeenCalled()
+})
+
+it('keeps native question edits with their request when a replacement reuses its IDs', async () => {
+  const session = composerSession(AGENT_SESSION_ID)
+  const original: AgentMuxQuestionRequest = {
+    kind: 'question', id: 'native-request', agentSessionId: session.id,
+    evidence: { source: 'native-rpc', observedAt: session.updatedAt, run: session.control.run },
+    questions: [
+      { id: 'description', prompt: 'Describe the original task', options: [], acceptsText: true },
+      { id: 'choice', prompt: 'Choose the original destination', options: [{ id: 'primary', label: 'Primary' }] }
+    ]
+  }
+  const observe = async (request: typeof original, unavailable?: string) => {
+    await act(async () => useAppStore.setState({ sessions: [{ ...session, pendingInteraction: request,
+      ...(unavailable ? { interactionResponseUnavailableReason: unavailable } : {}) }] }))
+  }
+  await observe(original)
+  let finishResponse!: () => void
+  const respond = vi.spyOn(api.sessions, 'respondInteraction').mockImplementation((control, response, intent) =>
+    new Promise(resolve => { finishResponse = () => resolve({ ...intent, response, agentSessionId: control.agentSessionId,
+      run: control.run, delivery: 'bytes-accepted', nativeAdoption: 'unknown' }) }))
+  await dom.render(<AttentionRequestPanel sessionId={session.id} onClose={() => {}} />)
+  const field = () => dom.container.querySelector<HTMLTextAreaElement>('.agent-interaction textarea')!
+  const choice = () => dom.container.querySelector<HTMLButtonElement>('.agent-question__field button')!
+  const submit = () => dom.container.querySelector<HTMLButtonElement>('.agent-interaction button[type="submit"]')!
+  const input = field()
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, 'Original private draft')
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await act(async () => choice().click())
+  await observe(structuredClone(original))
+  expect(field()).toBe(input)
+  expect(field().value).toBe('Original private draft')
+  expect(choice().getAttribute('aria-pressed')).toBe('true')
+  await observe(original, 'Original response channel under inspection')
+  expect(field()).toBeNull()
+  await observe(original)
+  expect(field().value).toBe('Original private draft')
+  expect(choice().getAttribute('aria-pressed')).toBe('true')
+
+  const previousField = field()
+  const replacement: typeof original = { ...original, questions: [
+    { ...original.questions[0]!, prompt: 'Describe the replacement task', textInitialValue: 'Replacement default' },
+    { ...original.questions[1]!, prompt: 'Choose the replacement destination' }
+  ] }
+  await observe(replacement)
+  expect(field().value).toBe('Replacement default')
+  expect(field()).not.toBe(previousField)
+  expect(choice().getAttribute('aria-pressed')).toBe('false')
+  expect(submit().disabled).toBe(true)
+  expect(respond).not.toHaveBeenCalled()
+  await act(async () => choice().click())
+  await act(async () => submit().click())
+  expect(respond).toHaveBeenCalledExactlyOnceWith(session.control, { kind: 'question', requestId: replacement.id,
+    outcome: 'answered', answers: [{ questionId: 'description', text: 'Replacement default' }, { questionId: 'choice', optionId: 'primary' }] },
+    { operationId: expect.any(String), expectedRequest: replacement })
+  await observe(structuredClone(replacement))
+  expect(choice().disabled).toBe(true)
+  await observe(original)
+  expect(choice().disabled).toBe(false)
+  expect(field().value).toBe('')
+  await act(async () => finishResponse())
+  expect(choice().disabled).toBe(false)
+  expect(respond).toHaveBeenCalledTimes(1)
 })
