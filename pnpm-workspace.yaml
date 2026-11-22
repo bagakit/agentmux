@@ -24,6 +24,7 @@ minimumReleaseAgeExclude:
   - '@larksuiteoapi/node-sdk@1.76.0'
 
 patchedDependencies:
+  '@ctxmux/sdk@0.0.0': patches/@ctxmux__sdk.patch
   '@radix-ui/react-menu@2.1.20': patches/@radix-ui__react-menu@2.1.20.patch
   '@radix-ui/react-roving-focus@1.1.15': patches/@radix-ui__react-roving-focus@1.1.15.patch
   monaco-editor@0.56.0: patches/monaco-editor@0.56.0.patch

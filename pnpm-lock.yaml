@@ -8,6 +8,7 @@ overrides:
   '@ctxmux/sdk@0.0.0': file:packages/core/vendor/ctxmux/darwin-arm64/ctxmux-sdk-0.0.0.tgz
 
 patchedDependencies:
+  '@ctxmux/sdk@0.0.0': b4ff1a311dd670845d682176bb753d1da21794fb243993bd326564185e70263d
   '@larksuiteoapi/node-sdk@1.76.0': cfd5047ae249ab02400b3e0e081cde147e74f361fac2ffba4807488a47d1ae30
   '@radix-ui/react-dismissable-layer@1.1.19': b6b5973b3794636833fb8f6d26b5e3e549fa8a118f64279508dbe91c1c3bbb0b
   '@radix-ui/react-focus-scope@1.1.16': e0267ec927a56db8a9d1340ad85cd3d87f24611bd244067deb5e2bedd8254cab
@@ -802,7 +803,7 @@ importers:
         version: 1.10.1
       '@ctxmux/sdk':
         specifier: file:vendor/ctxmux/darwin-arm64/ctxmux-sdk-0.0.0.tgz
-        version: file:packages/core/vendor/ctxmux/darwin-arm64/ctxmux-sdk-0.0.0.tgz
+        version: file:packages/core/vendor/ctxmux/darwin-arm64/ctxmux-sdk-0.0.0.tgz(patch_hash=b4ff1a311dd670845d682176bb753d1da21794fb243993bd326564185e70263d)
       '@types/luxon':
         specifier: 3.7.6
         version: 3.7.6
@@ -5810,7 +5811,7 @@ snapshots:
 
   '@chevrotain/utils@13.2.0': {}
 
-  '@ctxmux/sdk@file:packages/core/vendor/ctxmux/darwin-arm64/ctxmux-sdk-0.0.0.tgz': {}
+  '@ctxmux/sdk@file:packages/core/vendor/ctxmux/darwin-arm64/ctxmux-sdk-0.0.0.tgz(patch_hash=b4ff1a311dd670845d682176bb753d1da21794fb243993bd326564185e70263d)': {}
 
   '@dimforge/rapier3d-compat@0.12.0': {}
 

@@ -1,0 +1,37 @@
+diff --git a/dist/client.js b/dist/client.js
+--- a/dist/client.js
++++ b/dist/client.js
+@@ -233,8 +233,8 @@
+         }
+         return { runs: response.runs, nextCursor: response.next_cursor };
+     }
+-    async status(id) {
+-        const response = await this.#request({ type: "status", id });
++    async status(id, options = {}) {
++        const response = await this.#request({ type: "status", id }, options.signal);
+         if (response.type !== "status") {
+             throw unexpected("status response", response.type);
+         }
+@@ -609,8 +609,8 @@
+             throw new CtxmuxCommandError(error instanceof CtxmuxInvalidFrameError ? "internal" : "io", asError(error).message, "unknown");
+         }
+     }
+-    async #request(request) {
+-        const { wire } = await this.#connectForDispatch();
++    async #request(request, signal) {
++        const { wire } = await this.#connectForDispatch(signal);
+         try {
+             await wire.send({ type: "request", request });
+             const frame = serverFrame(await wire.receive());
+diff --git a/dist/client.d.ts b/dist/client.d.ts
+--- a/dist/client.d.ts
++++ b/dist/client.d.ts
+@@ -133,7 +133,7 @@
+      * for this when a caller wants to bound memory, show progress, or stop early.
+      */
+     listPage(after?: RunId | null, limit?: number | null): Promise<RunPage>;
+-    status(id: RunId): Promise<RunInfo>;
++    status(id: RunId, options?: { readonly signal?: AbortSignal }): Promise<RunInfo>;
+     /** Read one retained key; absence never authorizes repeating creation. */
+     observeCreation(operationKey: CreateOperationKey, options?: {
+         readonly signal?: AbortSignal;

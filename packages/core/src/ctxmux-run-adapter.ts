@@ -1251,9 +1251,10 @@ export class CtxmuxRunAdapter {
     }
   }
 
-  async status(runId: string): Promise<CtxmuxAdapterRun> {
+  async status(runId: string, signal?: AbortSignal): Promise<CtxmuxAdapterRun> {
     try {
-      return this.projectRun(await this.requireClient().status(runId))
+      const client = this.requireClient()
+      return this.projectRun(signal ? await client.status(runId, { signal }) : await client.status(runId))
     } catch (error) {
       const translated = translateCtxmuxError(error)
       if (translated.code === 'CTXMUX_run_not_found' && this.attachments.get(runId)?.attachment === null) {
