@@ -10,6 +10,7 @@ import type { OpenHttpLinkOrigin } from './open-destination'
 import { checkpointAgentOperations, checkpointSpatialWorkbench, currentCoreSpatialGraph, currentDisplayNameRevision, useAppStore } from '../store'
 import { spatialCatalog } from './space-agent-control'
 import { api } from './api'
+import { uniqueSessionPresentation } from './session-presentation'
 import { retainedTakeoverRuntime } from './session-takeover-cancellation'
 import { requireAgentNewTabDestination, type AgentNewTabDestination } from './agent-new-tab-destination'
 import { beginAgentOperation, retainTakeoverRequest, updateAgentOperation, settleAgentCreation, type AgentOperationFeedback } from './agent-operation-feedback'
@@ -66,9 +67,9 @@ export function takeoverOperationSubject(source: TakeoverSource) {
 /** The display Workspace never establishes the execution source. Conflicts stay unknown. */
 export function takeoverExecution(agentSessionId: string, histories: readonly AgentSessionHistoryDescriptor[]) {
   const state = useAppStore.getState()
-  const active = state.sessions.filter(item => item.id === agentSessionId)
-  if (active.length) return active.length === 1 && active[0]?.kind === 'agent'
-    ? { hostId: active[0].control.hostId, cwd: active[0].workspacePath, executorId: active[0].executorId } : null
+  const active = uniqueSessionPresentation(state.sessions, agentSessionId)
+  if (active !== undefined) return active?.kind === 'agent'
+    ? { hostId: active.control.hostId, cwd: active.workspacePath, executorId: active.executorId } : null
   const request = state.pendingAgentLaunches[agentSessionId]?.request
   if (request) return { hostId: request.hostId, cwd: request.workspacePath, executorId: request.executorId }
   const facts = [

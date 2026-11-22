@@ -13,7 +13,7 @@ import type { SessionViewMode } from './session-state'
 type AgentSessionSnapshot = Extract<SessionSnapshot, { kind: 'agent' }>
 type AgentPresentationPositions = ReadonlyMap<string, readonly number[]>
 const agentPresentationPositions = new WeakMap<readonly SessionSnapshot[], AgentPresentationPositions>()
-type SessionPresentationIndex = { byId: ReadonlyMap<string, SessionSnapshot>; takeovers: readonly AgentSessionSnapshot[] }
+type SessionPresentationIndex = { byId: ReadonlyMap<string, SessionSnapshot>; duplicates: ReadonlySet<string>; takeovers: readonly AgentSessionSnapshot[] }
 const sessionIndexes = new WeakMap<readonly SessionSnapshot[], SessionPresentationIndex>()
 type SessionPaths = {
   paths: ReadonlyMap<string, ReadonlyMap<string, readonly SessionSnapshot[]>>
@@ -27,11 +27,14 @@ function sessionPresentations(sessions: readonly SessionSnapshot[]): SessionPres
   let index = sessionIndexes.get(sessions)
   if (!index) {
     const byId = new Map<string, SessionSnapshot>(), takeovers: AgentSessionSnapshot[] = []
+    const duplicates = new Set<string>()
     for (const session of sessions) {
-      byId.set(session.id, session)
+      const id = session.id
+      if (byId.has(id)) duplicates.add(id)
+      byId.set(id, session)
       if (session.kind === 'agent' && session.creation?.takeover) takeovers.push(session)
     }
-    index = { byId, takeovers }
+    index = { byId, duplicates, takeovers }
     sessionIndexes.set(sessions, index)
   }
   return index
@@ -40,6 +43,12 @@ function sessionPresentations(sessions: readonly SessionSnapshot[]): SessionPres
 /** Shared lookup over the immutable Store projection; references remain owned by the Store. */
 export function sessionPresentationById(sessions: readonly SessionSnapshot[]): ReadonlyMap<string, SessionSnapshot> {
   return sessionPresentations(sessions).byId
+}
+
+/** Null marks a conflicting presentation. Undefined leaves the saved/history route available. */
+export function uniqueSessionPresentation(sessions: readonly SessionSnapshot[], id: string): SessionSnapshot | null | undefined {
+  const { byId, duplicates } = sessionPresentations(sessions)
+  return duplicates.has(id) ? null : byId.get(id)
 }
 
 /** A captured item can advance the recency clock independently of every control fact. */
