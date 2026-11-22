@@ -245,6 +245,16 @@ export async function performAgentContinuity(
     input = { ...input, operationId: current.continuity.operationId }
   }
   const prior = current?.continuityOperations?.[input.operationId]
+  const observedPointer = current?.continuity?.operationId
+  const observedRoot = prior?.intentOperationId === undefined ? undefined : current?.continuityOperations?.[prior.intentOperationId]?.supervision
+  const assertStartupStartState = (value: AgentMuxStoredAgentSession) => {
+    const saved = value.continuityOperations?.[input.operationId]
+    const root = prior?.intentOperationId === undefined ? undefined : value.continuityOperations?.[prior.intentOperationId]?.supervision
+    if (value.continuity?.operationId !== observedPointer || !isDeepStrictEqual(saved, prior) || !isDeepStrictEqual(root, observedRoot)) {
+      throw new AgentMuxError('The original startup operation changed before this recovery could be queued or started. Inspect the retained operation.',
+        'AGENT_CONTINUITY_SUPERSEDED', undefined, { disposition: 'not_applied', confirmedInputBytes: null })
+    }
+  }
   const originalExecutorRoot = prior?.intentOperationId ?? input.operationId
   if (current && !current.creation?.executorRevision && ['commandOverride', 'args', 'env'].some(key => input[key as 'commandOverride' | 'args' | 'env'] !== undefined)) {
     const originalExecutor = readContinuityExecutor(current.continuityExecutors, originalExecutorRoot)
@@ -415,6 +425,7 @@ export async function performAgentContinuity(
       try {
         current = await ports.sessions.updateExactAgentSession(current.agentSessionId, current.run, value => {
           assertStartupObservation(value)
+          if (result.kind === 'pending' && result.reason === 'start-capacity') assertStartupStartState(value)
           assertPolicyDecision(value)
           absenceChanged = false
           reusedObservation = undefined
@@ -872,6 +883,7 @@ export async function performAgentContinuity(
     await assertPolicyLifecycle()
     current = await ports.sessions.updateExactAgentSession(input.agentSessionId, input.expectedRun, value => {
       assertStartupObservation(value)
+      if (dependency !== undefined) assertStartupStartState(value)
       if (standing) assertStanding(value.futurePromptIntents?.[standing.intentId], value)
       assertPolicyDecision(value)
       if (completedRuntimeIntent) {
