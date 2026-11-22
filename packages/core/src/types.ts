@@ -1942,6 +1942,9 @@ export type AgentMuxHostedSessionObservation = {
 }
 
 export type AgentMuxClientEvent = (
+  /** Recovery stages on a confirmed Runtime connection, independent from its lifecycle transition. */
+  | { type: 'connection-observation'; state: 'restored'; observationOrigin: Extract<AgentMuxObservationOrigin, { kind: 'runtime-connection' }>;
+      diagnostic?: { code: string; message: string }; evidence: AgentMuxEvidence }
   | { type: 'session-observation-state'; observation: AgentMuxHostedSessionObservation; evidence: AgentMuxEvidence }
   /** Original journal change; live=false is initial/recovered catch-up, never a fresh user alert. */
   | { type: 'agent-message-changed'; messageId: string; sequence: number; messageSequence: number; live: boolean;

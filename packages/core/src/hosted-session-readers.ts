@@ -31,7 +31,7 @@ export class HostedSessionReaders<R> {
   }
   recipients(event: AgentMuxClientEvent): Set<R> {
     const found = new Set(this.full)
-    if (event.type === 'connection-state' || event.type === 'control-endpoint-state') {
+    if (event.type === 'connection-state' || event.type === 'connection-observation' || event.type === 'control-endpoint-state') {
       for (const reader of this.connections) found.add(reader)
       return found
     }

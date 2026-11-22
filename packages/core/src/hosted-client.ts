@@ -567,8 +567,11 @@ export async function connectHostedAgentMux<P extends AgentMuxHostedSessionProje
                     evidence: { source: 'agentmux', observedAt: Date.now() } })
                   return
                 }
-                if (received.event.type === 'connection-state') {
-                  try { parseHostedNativeConnection(received.event) }
+                if (received.event.type === 'connection-state' || received.event.type === 'connection-observation') {
+                  try {
+                    if (received.event.type === 'connection-observation' && received.event.state !== 'restored') throw new AgentMuxError('Invalid Runtime recovery progress.', 'CONTROL_PROTOCOL_ERROR')
+                    parseHostedNativeConnection({ ...received.event, type: 'connection-state' })
+                  }
                   catch (error) {
                     // A damaged observation cannot revoke a confirmed Native or its reader.
                     emit({ type: 'agent-error', code: 'CONTROL_PROTOCOL_ERROR', message: error instanceof Error ? error.message : String(error),
@@ -580,7 +583,7 @@ export async function connectHostedAgentMux<P extends AgentMuxHostedSessionProje
                   acceptOwner({ ...controlOwner!, ctxmux: null })
                   bootstrap!.owner = structuredClone(controlOwner!)
                 }
-                if (received.event.type === 'connection-state' && received.event.state === 'restored') {
+                if (received.event.type === 'connection-observation' || received.event.type === 'connection-state' && received.event.state === 'restored') {
                   const restored = parseHostedRuntimeOwnerIdentity(received.owner)
                   if (restored.runtimeId !== expected.runtimeId || restored.ownerInstanceId !== expected.ownerInstanceId) throw new AgentMuxError('Runtime restored facts belong to another semantic owner.', 'RUNTIME_OWNER_CHANGED')
                   // Native may restart while this semantic Host and event lease stay

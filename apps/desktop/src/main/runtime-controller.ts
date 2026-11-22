@@ -3647,7 +3647,7 @@ export class RuntimeController {
       else this.observationWarnings.delete(key)
       endpointObservation = { step, warning }
     }
-    if (event.type === 'connection-state') {
+    if (event.type === 'connection-state' || event.type === 'connection-observation') {
       const candidate = event.observationOrigin
       const origin = candidate?.kind === 'runtime-connection' && (candidate.boundary === 'consumer-core' || candidate.boundary === 'core-ctxmux')
         ? candidate : undefined

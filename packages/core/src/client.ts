@@ -1378,6 +1378,7 @@ export class AgentMuxClient {
   private connecting: Promise<void> | null = null
   private connectRequest: Promise<void> | null = null
   private connectionEpoch = 0
+  private restoredEpoch: number | undefined
   /** Only pre-dispatch preparation observations end with this Core connection. */
   private inputPreparationLifetime = new AbortController()
   private connected = false
@@ -1387,9 +1388,7 @@ export class AgentMuxClient {
     (target, kind, signal) => this.retrySessionObservation(target, kind, signal),
     target => {
       if (!this.currentSessionObservation(target) || this.connectionNeedsObservation || this.sessionObservationsUnconfirmed()) return
-      this.publisher.publish({ type: 'connection-state', state: 'restored',
-        observationOrigin: { kind: 'runtime-connection', boundary: 'core-ctxmux' },
-        evidence: { source: 'agentmux', observedAt: Date.now() } })
+      this.publishRuntimeObservation({ source: 'agentmux', observedAt: Date.now() })
     })
   /**
    * 跨成功幸存的抖动账（见 ctxmux-reconnect-budget.ts）。刻意**不复用** `connectionEpoch`：
@@ -1850,7 +1849,6 @@ export class AgentMuxClient {
         evidence:{source:'agentmux',observedAt:Date.now()}})})
     this.messageNotificationsUnsubscribe = this.publisher.onStatusEvent(event => {
       if (event.type === 'agent-session') { this.messageNotifications.changed(event.session.agentSessionId); this.moteInputs.changed(event.session.agentSessionId) }
-      else if (event.type === 'connection-state' && event.state === 'restored') { void this.messageNotifications.restore(); void this.moteInputs.restore() }
     })
   }
 
@@ -1860,6 +1858,13 @@ export class AgentMuxClient {
     this.connectRequest = request
     try { await request }
     finally { if (this.connectRequest === request) this.connectRequest = null }
+  }
+
+  private publishRuntimeObservation(evidence: AgentMuxEvidence, diagnostic?: { code: string; message: string }): void {
+    const transition = this.restoredEpoch !== this.connectionEpoch
+    if (transition) this.restoredEpoch = this.connectionEpoch
+    this.publisher.publish({ type: transition ? 'connection-state' : 'connection-observation', state: 'restored',
+      observationOrigin: { kind: 'runtime-connection', boundary: 'core-ctxmux' }, evidence, ...(diagnostic ? { diagnostic } : {}) })
   }
 
   private async connectRequested(): Promise<void> {
@@ -1881,9 +1886,7 @@ export class AgentMuxClient {
       await this.connectOnce(epoch)
       this.assertConnectionEpoch(epoch)
       if (recovering) await this.finishReconnect(epoch, generation)
-      else if (observationNeeded && !this.connectionNeedsObservation && !this.sessionObservationsUnconfirmed()) this.publisher.publish({ type: 'connection-state', state: 'restored',
-        observationOrigin: { kind: 'runtime-connection', boundary: 'core-ctxmux' },
-        evidence: { source: 'run-process', observedAt: Date.now() } })
+      else if (observationNeeded && !this.connectionNeedsObservation && !this.sessionObservationsUnconfirmed()) this.publishRuntimeObservation({ source: 'run-process', observedAt: Date.now() })
     } catch (error) {
       if (recovering && epoch === this.connectionEpoch && generation === this.reconnectGeneration) this.scheduleSlowReconnect(epoch, !endpoint?.only, endpoint)
       throw error
@@ -1926,8 +1929,7 @@ export class AgentMuxClient {
             // Join the original attempt without cancelling its fast/slow recovery lane.
             await this.connectOnce(epoch)
             if (recovery && this.reconnectController === recovery) await this.finishReconnect(epoch, generation)
-            else if (!recovery && epoch === this.connectionEpoch && !this.connectionNeedsObservation && !this.sessionObservationsUnconfirmed()) this.publisher.publish({ type: 'connection-state', state: 'restored',
-              observationOrigin: { kind: 'runtime-connection', boundary: 'core-ctxmux' }, evidence: { source: 'run-process', observedAt: Date.now() } })
+            else if (!recovery && epoch === this.connectionEpoch && !this.connectionNeedsObservation && !this.sessionObservationsUnconfirmed()) this.publishRuntimeObservation({ source: 'run-process', observedAt: Date.now() })
           } catch { /* The original attempt/lane retains its scoped failure and next observation. */ }
         })
       })
@@ -1961,7 +1963,7 @@ export class AgentMuxClient {
       this.connected = true
       this.connectionNeedsObservation = true
       // Availability comes from the transport. Completion of recovery is still observed separately.
-      this.publisher.publish({ type: 'connection-state', state: 'restored',
+      this.publisher.publish({ type: 'connection-observation', state: 'restored',
       observationOrigin: { kind: 'runtime-connection', boundary: 'core-ctxmux' },
         diagnostic: { code: 'CTXMUX_CONNECTION_OBSERVATION_PENDING',
           message: 'The original Runtime connection is available. Session recovery observation remains unconfirmed; original terminal input and output remain available. Retry Session observation on this endpoint.' },
@@ -1989,7 +1991,7 @@ export class AgentMuxClient {
     let phase = 'Runtime connection'
     const observing = (step: string): void => {
       phase = step
-      this.publisher.publish({ type: 'connection-state', state: 'restored',
+      this.publisher.publish({ type: 'connection-observation', state: 'restored',
         observationOrigin: { kind: 'runtime-connection', boundary: 'core-ctxmux' },
         diagnostic: { code: 'CTXMUX_CONNECTION_OBSERVATION_PENDING',
           message: `${step} is not yet confirmed. The original Native transport and exact-Run capabilities remain available; durable metadata is readable.` },
@@ -2097,13 +2099,9 @@ export class AgentMuxClient {
           this.queueNativeIdentityCapture(session)
         }
       }
-      if (this.sessionObservationsUnconfirmed()) {
-        this.publisher.publish({ type: 'connection-state', state: 'restored',
-          observationOrigin: { kind: 'runtime-connection', boundary: 'core-ctxmux' },
-          diagnostic: { code: 'CTXMUX_CONNECTION_OBSERVATION_UNCONFIRMED',
-            message: 'The Runtime is available. Some exact Session observations remain unconfirmed; original Run capabilities remain available. Inspect the affected Session or retry observation on this endpoint.' },
-          evidence: { source: 'agentmux', observedAt: Date.now() } })
-      }
+      if (this.sessionObservationsUnconfirmed()) this.publishRuntimeObservation({ source: 'agentmux', observedAt: Date.now() },
+        { code: 'CTXMUX_CONNECTION_OBSERVATION_UNCONFIRMED',
+          message: 'The Runtime is available. Some exact Session observations remain unconfirmed; original Run capabilities remain available. Inspect the affected Session or retry observation on this endpoint.' })
     } catch (error) {
       if (epoch !== this.connectionEpoch) throw error
       if (this.kernel.isConnected()) {
@@ -2112,7 +2110,7 @@ export class AgentMuxClient {
         this.publisher.publish({ type: 'agent-error', code: 'CTXMUX_CONNECTION_OBSERVATION_FAILED',
           message: `${phase} failed: ${error instanceof Error ? error.message : String(error)}. The confirmed Runtime connection and original capabilities were retained; observation will retry.`,
           evidence: { source: 'agentmux', observedAt: Date.now() } })
-        this.publisher.publish({ type: 'connection-state', state: 'restored',
+        this.publisher.publish({ type: 'connection-observation', state: 'restored',
           observationOrigin: { kind: 'runtime-connection', boundary: 'core-ctxmux' },
           diagnostic: { code: 'CTXMUX_CONNECTION_OBSERVATION_FAILED',
             message: `${phase} failed: ${error instanceof Error ? error.message : String(error)}. Original terminal capabilities remain available; retry Session observation on this endpoint.` },
@@ -2282,9 +2280,7 @@ export class AgentMuxClient {
     if (this.connectionNeedsObservation) { this.scheduleSlowReconnect(epoch, false); return }
     this.cancelReconnect()
     if (this.sessionObservationsUnconfirmed()) return
-    this.publisher.publish({ type: 'connection-state', state: 'restored',
-      observationOrigin: { kind: 'runtime-connection', boundary: 'core-ctxmux' },
-      evidence: { source: 'run-process', observedAt: restoredAt } })
+    this.publishRuntimeObservation({ source: 'run-process', observedAt: restoredAt })
   }
 
   /** One transport attempt per interval after the fast window, without repeating whole fast windows or UI notices. */

@@ -149,7 +149,9 @@ export class AgentMuxHostedRuntimeService {
     private readonly externalInputAuthority?: AgentExternalInputAuthorityPort,
     private readonly inputContextCaptureReader?: import('./agent-input-context-capture.js').AgentInputContextCaptureReader) {
     this.unsubscribe = client.onEvent(event => {
-      if (event.type === 'connection-state' && event.observationOrigin?.boundary === 'core-ctxmux') this.connection = structuredClone(event)
+      if ((event.type === 'connection-state' || event.type === 'connection-observation') && event.observationOrigin?.boundary === 'core-ctxmux') {
+        this.connection = { ...structuredClone(event), type: 'connection-state' }
+      }
       this.publish(event)
     }, { observeMessages: false })
   }
@@ -212,13 +214,13 @@ export class AgentMuxHostedRuntimeService {
     for (const reader of recipients) {
       // The initial snapshot takes the current connection cut synchronously with begin().
       // Replaying an earlier retrying/lost afterward could revoke a now-confirmed Native.
-      if ('opening' in reader && reader.opening && event.type === 'connection-state') continue
+      if ('opening' in reader && reader.opening && (event.type === 'connection-state' || event.type === 'connection-observation')) continue
       try {
         const projection = event.type === 'agent-session' ? reader.sessions : 'full'
         let chunks = projections.get(projection)
         if (!chunks) {
           chunks = hostedTransfer({ kind: 'event', event: projectHostedSessionEvent(event, projection),
-            ...(event.type === 'connection-state' && event.state === 'restored' ? { owner: this.owner() } : {}) }, mintObjectId())
+            ...((event.type === 'connection-observation' || event.type === 'connection-state' && event.state === 'restored') ? { owner: this.owner() } : {}) }, mintObjectId())
           projections.set(projection, chunks)
         }
         reader.enqueue(chunks, event.type === 'agent-session' || event.type === 'run-removed' || event.type === 'attachment-state' ? event : undefined)
