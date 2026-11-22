@@ -6,15 +6,12 @@ import base from './vitest.mailbox-original-reveal.config.mts'
 import { candidateModule } from '../scripts/candidate-package-resolve.mjs'
 
 const root = resolve(import.meta.dirname, '../../..')
-const pane = 'apps/desktop/src/renderer/src/components/SessionPane.tsx'
 const activity = 'apps/desktop/src/renderer/src/components/ActivityView.tsx'
 const selected = process.env.AGENTMUX_READING_BOUNDARY_MUTATION ?? ''
 const originals = selected === 'original-production-source'
 const mutations: Record<string, { owner: string; edits: readonly (readonly [string, string])[] }> = {
-  'pollute-summary-record': { owner: pane, edits: [
-    ['{ enabled: activityDemand }', '{ enabled: activityDemand || Boolean(revealRequest) }'],
-    ['    nativeContextItems\n  } = useSessionUserMessages(', '    nativeContextItems, conversation: inputSummary\n  } = useSessionUserMessages('],
-    ['  const revealConversationItem = useCallback(', '  useEffect(() => {\n    if (revealRequest) void inputSummary.selectRecord(revealRequest.record, { signal: revealRequest.signal })\n  }, [revealRequest, inputSummary.selectRecord])\n  const revealConversationItem = useCallback(']
+  'ignore-current-answers-while-held': { owner: activity, edits: [
+    ['(readingWindow.historical || readingWindow.held) && !suppliedAnswerContext', 'readingWindow.historical && !suppliedAnswerContext']
   ] },
   'aggregate-error-blocks-healthy-target': { owner: activity, edits: [
     ['if (reading.error && !acceptedTargetAvailable(reading))', 'if (reading.error)']
@@ -31,7 +28,7 @@ const baseline = originals ? JSON.parse(readFileSync(resolve(root, process.env.A
 if (originals && (!Array.isArray(baseline.owners) || baseline.owners.length !== 6 ||
     !Array.isArray(baseline.historicalDependencies) || baseline.historicalDependencies.length !== 2)) throw new Error('Missing exact original production owner/dependency set')
 const cases = [
-  'old-record navigation and Current keep the original summary receiving later inputs and answer context',
+  ...[true, false].map(hasQuestion => `old-record navigation and Current preserve the selected body with a native question request=${hasQuestion}`),
   'an Inputs record read from the original older Provider pages locates its exact record beyond the Pane recent window through local',
   'an accepted complete native target remains locatable when only captured changes are unavailable',
   ...[false, true].map(detail => `real Inputs native action (detail=${detail}) selects complete provider/session/record namespace with stable projection and handoff`)

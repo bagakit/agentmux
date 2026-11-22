@@ -409,7 +409,7 @@ it('a completed selection-held Activity record frame is discarded after a later 
 })
 
 
-it('old-record navigation and Current keep the original summary receiving later inputs and answer context', async () => {
+it.each([true, false])('old-record navigation and Current preserve the selected body with a native question request=%s', async hasQuestion => {
   const source = original!, run = source.session.run
   const diagnostics = vi.spyOn(readingDiagnostics, 'publishReadingDiagnostic')
   const provider = source.client.providers.get('claude')
@@ -421,7 +421,7 @@ it('old-record navigation and Current keep the original summary receiving later 
   const prompt = 'Keep receiving the original inputs?', answer = 'Keep the original summary current'
   const revisedQuestion = prompt + ' This is a newer native version.'
   const wire = '<send_user_message_question_reply>\n' + JSON.stringify([{ questionItemId: questionId, question: prompt, answer }]) + '\n</send_user_message_question_reply>'
-  const decorate = (item: AgentSessionHistoryItem): AgentSessionHistoryItem => item.id === questionRecordId
+  const decorate = (item: AgentSessionHistoryItem): AgentSessionHistoryItem => hasQuestion && item.id === questionRecordId
     ? { ...item, questionRequest: { delivery: 'async', questions: [{ id: questionId, prompt, options: [], acceptsText: true }] } }
     : item.id === answerRecordId ? { ...item, questionAnswers: [{ questionId, prompt, answer }] } : item
   const pageOwner = provider.readSessionHistoryPage, changesOwner = provider.readConversationChanges
@@ -450,8 +450,7 @@ it('old-record navigation and Current keep the original summary receiving later 
   const scopeRecords = () => diagnostics.mock.calls.map(([record]) => record).filter(record => record.scope.hostId === routeHost &&
     record.scope.agentSessionId === reference.agentSessionId && record.scope.runId === run.runId && record.scope.consumerKind === 'input-summary')
   const { panel, row } = await originalInputs()
-  // Only the original Composer/Mailbox summary exists before this exact reveal;
-  // the never-opened Pane starts its own distinct consumer when navigation begins.
+  // The open Mailbox has an input summary before Activity opens.
   const existingConsumers = new Set(scopeRecords().map(record => record.scope.consumerId))
   expect(existingConsumers.size).toBeGreaterThan(0)
   const action = row.closest('.composer-mailbox__record')!.querySelector<HTMLButtonElement>('.composer-mailbox__reveal')!
@@ -464,69 +463,56 @@ it('old-record navigation and Current keep the original summary receiving later 
     expect(document.activeElement).toBe(located)
     expect(panel.dataset.state).toBe('closed')
   }, { timeout: 8000 })
-  let summaryConsumerId: string | undefined
-  await vi.waitFor(() => {
-    const introduced = scopeRecords().filter(record => !existingConsumers.has(record.scope.consumerId))
-    const active = [...new Set(introduced.map(record => record.scope.consumerId))].filter(id =>
-      !introduced.some(record => record.scope.consumerId === id && record.events.some(event => event.phase === 'consumer-ended')))
-    expect(active, 'This reveal must create exactly one live original Pane summary consumer').toHaveLength(1)
-    summaryConsumerId = active[0]
-  }, { timeout: 8000 })
-  expect(summaryConsumerId).toBeTypeOf('string')
-  expect(summaryConsumerId).not.toBe('')
-  const current = dom.container.querySelector<HTMLButtonElement>('[data-conversation-current-entry] button')!
-  // Explicit pre-focus/keyboard activation; pointerdown intentionally preserves focus.
+  // happy-dom has no layout engine. Supply the measured scroll viewport and
+  // leave the tail through the real feed before asking to return to it.
+  const feed = dom.container.querySelector<HTMLElement>('.activity-feed')!
+  Object.defineProperties(feed, { clientHeight: { configurable: true, value: 300 }, scrollHeight: { configurable: true, value: 900 } })
+  feed.querySelector<HTMLElement>('[data-conversation-reading-tail]')!.getBoundingClientRect = () => new DOMRect(0, 900 - feed.scrollTop, 600, 0)
+  await act(async () => { feed.scrollTop = 600; feed.dispatchEvent(new Event('scroll')) })
+  await act(async () => {
+    feed.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: -200 }))
+    feed.scrollTop = 400; feed.dispatchEvent(new Event('scroll'))
+  })
+  const current = dom.container.querySelector<HTMLButtonElement>('[data-message-tool-control="jump-to-latest"]')!
   expect(current).not.toBeNull(); await act(async () => { current.focus(); current.click() })
-  const summaryEvents = () => scopeRecords().filter(record => record.scope.consumerId === summaryConsumerId).flatMap(record => record.events)
-  const summaryEnded = () => summaryEvents().some(event => event.phase === 'consumer-ended')
-  const assertSummaryAlive = () => expect(summaryEnded(), 'The fixed original Pane summary consumer must remain live').toBe(false)
-  const summaryFrame = () => {
-    assertSummaryAlive()
-    const accepted = summaryEvents().filter(event => event.phase === 'admission-accepted').at(-1)
-    const page = [...frames.flatMap(receipt => receipt.page ? [receipt.page] : []), ...changes].find(page =>
-      page.window.id === accepted?.windowId && page.window.revision === accepted?.windowRevision && page.window.complete)
-    return { accepted, page }
-  }
-  // First prove that Current actually reached the exact target DOM and that
-  // this summary has settled its own accepted frame; do not wait for it to be correct.
+  // The Activity owns its current frame. Opening history must not create an
+  // unconditional second input-summary Reader for the same workface.
+  expect(scopeRecords().filter(record => !existingConsumers.has(record.scope.consumerId))).toHaveLength(0)
   await vi.waitFor(() => {
-    if (summaryEnded()) return
-    const rows = [...dom.container.querySelectorAll<HTMLElement>(`[data-native-record-id='${questionRecordId}'] .log-turn__body`)]
-    expect(rows).toHaveLength(1); expect(rows[0]!.textContent).toContain(prompt)
-    expect(rows[0]!.closest('[hidden], [inert]')).toBeNull()
-    const { accepted, page } = summaryFrame()
-    expect(page).toBeDefined()
-    expect(summaryEvents().some(event => event.phase === 'read-ended' && event.attemptId === accepted?.attemptId)).toBe(true)
-  }, { timeout: 8000 })
-  assertSummaryAlive()
-  const preparedSummary = summaryFrame()
-  lateReplyProof = { phase: 'summary-current-intent', summaryAccepted: preparedSummary.accepted,
-    summaryPage: preparedSummary.page, targetActivity: activityConsumer(),
-    previousConsumerIds: [...existingConsumers], summaryConsumerId, diagnosticScopes: scopeRecords().map(record => ({ scope: record.scope, events: record.events })) }
-  const page = preparedSummary.page!
-  expect(page!.window.anchor, 'Exact navigation must not freeze the input summary').toBeUndefined()
-  const originalQuestion = page.items.flatMap(entry => entry.kind === 'item' ? entry.item.records : [])
+    const row = dom.container.querySelector(`[data-native-record-id='${questionRecordId}'] .log-turn__body`)
+    expect(row?.textContent).toContain(prompt); expect(row?.closest('[hidden], [inert]')).toBeNull()
+  })
+  const accepted = activityConsumer().accepted!
+  const page = [...frames.flatMap(receipt => receipt.page ? [receipt.page] : []), ...changes].find(page =>
+    page.window.id === accepted.id && page.window.revision === accepted.revision && page.window.complete)!
+  expect(page.window.anchor).toBeUndefined()
+  // A relative receipt may borrow the unchanged question from its base frame.
+  // Read this exact accepted revision through its opaque Core view.
+  const full = await rpc!.call('agent.conversation.inspect', { ...reference, view: page.window.view!, ...(page.processDetails ? { processDetails: page.processDetails } : {}), limit: 100 })
+  expect(full.window).toMatchObject({ id: accepted.id, revision: accepted.revision, complete: true })
+  const originalQuestion = full.items.flatMap(entry => entry.kind === 'item' ? entry.item.records : [])
     .find(record => record.original.kind === 'native' && record.original.item.id === questionRecordId)
   expect(originalQuestion?.reference).toEqual({ ...reference, source: { kind: 'native', providerId: 'claude', nativeSessionId, recordId: questionRecordId } })
   expect(originalQuestion?.revision).toBeTruthy()
   const questionRevision = originalQuestion!.revision
   let card: HTMLElement | null = null, body: HTMLElement | null = null
   await vi.waitFor(() => {
-    if (summaryEnded()) return
     card = dom.container.querySelector('[aria-label="Native asynchronous question"]')
     body = dom.container.querySelector(`[data-native-record-id='${questionRecordId}'] .log-turn__body`)
-    expect(card).not.toBeNull(); expect(card!.dataset.questionState).toBe('unknown'); expect(body).not.toBeNull()
+    if (hasQuestion) expect(card?.dataset.questionState).toBe('unknown')
+    else expect(card).toBeNull()
+    expect(body).not.toBeNull()
     expect(body!.textContent).toContain(prompt)
   }, { timeout: 8000 })
-  assertSummaryAlive()
-  const originalCard = card!, originalBody = body!, node = originalBody.querySelector('.md-paragraph')?.firstChild
+  const originalCard = card as HTMLElement | null, originalBody = body!, node = originalBody.querySelector('.md-paragraph')?.firstChild
   expect(node).toBeDefined()
   const selection = document.getSelection()!, range = document.createRange()
   range.setStart(node!, 0); range.setEnd(node!, 4)
   await act(async () => { selection.removeAllRanges(); selection.addRange(range); document.dispatchEvent(new Event('selectionchange')) })
+  const scroll = feed.scrollTop
+  const freshReads = () => frames.filter(({ input }) => !input.view && !input.cursor && !input.record)
+  const starts = freshReads().length
   try {
-    assertSummaryAlive()
-    const eventsBeforeAnswer = Math.max(...summaryEvents().map(event => event.sequence))
     // A plain neighbor append does not replace a selected version. The real
     // Provider UUID update explicitly changes this original question's body in
     // the same native append as the later answer; no presentation state is forced.
@@ -535,15 +521,8 @@ it('old-record navigation and Current keep the original summary receiving later 
       { sessionId: nativeSessionId, uuid: answerRecordId, type: 'user', message: { role: 'user', content: wire } }
     ]))
     originalNative = await readFile(source.path)
-    // Wait for the real native invalidation and its actual reader outcome. Both
-    // normal changes and the old historical deferral are terminal observations;
-    // lack of a summary update is asserted below, never qualified as a timeout.
+    // The original Provider supplied both versions while the selected frame stayed in place.
     await vi.waitFor(() => {
-      if (summaryEnded()) return
-      const later = summaryEvents().filter(event => event.sequence > eventsBeforeAnswer)
-      expect(later.some(event => event.phase === 'invalidation-received')).toBe(true)
-      expect(later.some(event => event.phase === 'read-ended' && event.operation === 'changes' ||
-        event.phase === 'read-deferred' && event.reason === 'historical')).toBe(true)
       const received = changes.flatMap(page => page.items.flatMap(entry => entry.kind === 'item' ? entry.item.records : []))
         .find(record => record.original.kind === 'native' && record.original.item.id === answerRecordId)
       expect(received?.reference).toEqual({ ...reference, source: { kind: 'native', providerId: 'claude', nativeSessionId, recordId: answerRecordId } })
@@ -559,27 +538,16 @@ it('old-record navigation and Current keep the original summary receiving later 
       expect(originalBody.textContent).toContain(prompt); expect(originalBody.textContent).not.toContain(revisedQuestion)
       expect(selection.getRangeAt(0)).toBe(range); expect(selection.toString()).toBe('Keep')
     }, { timeout: 8000 })
-    const accepted = summaryEvents().filter(event => event.phase === 'admission-accepted').at(-1)
-    const page = [...frames.flatMap(receipt => receipt.page ? [receipt.page] : []), ...changes].find(page => page.window.id === accepted?.windowId && page.window.revision === accepted?.windowRevision && page.window.complete)
-    assertSummaryAlive()
-    lateReplyProof = { phase: 'summary-after-current', summaryAccepted: accepted, summaryPage: page,
-      summaryEvents: summaryEvents().filter(event => event.sequence > eventsBeforeAnswer), originalChanges: changes, targetActivity: activityConsumer(),
-      previousConsumerIds: [...existingConsumers], summaryConsumerId, diagnosticScopes: scopeRecords().map(record => ({ scope: record.scope, events: record.events })) }
-    expect(page, 'The original summary must have an accepted frame').toBeDefined()
-    const originals = page!.items.flatMap(entry => entry.kind === 'item' ? entry.item.records : [])
-    const received = originals.find(record => record.original.kind === 'native' && record.original.item.id === answerRecordId)
-    expect(received?.reference, 'The original summary must accept the later input after Current').toEqual({ ...reference,
-      source: { kind: 'native', providerId: 'claude', nativeSessionId, recordId: answerRecordId } })
-    expect(received?.original.kind === 'native' && received.original.item.questionAnswers).toEqual([{ questionId, prompt, answer }])
-    await vi.waitFor(() => {
-      if (summaryEnded()) return
-      expect(originalCard.dataset.questionState, 'The original summary supplies later answer context to the retained Activity').toBe('answered')
-      expect(originalCard.querySelector('.agent-question__answer')?.textContent).toBe(answer)
+    lateReplyProof = { phase: 'current-answer-context', targetActivity: activityConsumer(), changes }
+    if (hasQuestion) await vi.waitFor(() => {
+      expect(originalCard?.dataset.questionState, 'The question on the retained Activity shows its confirmed answer').toBe('answered')
+      expect(originalCard?.querySelector('.agent-question__answer')?.textContent).toBe(answer)
     }, { timeout: 8000 })
-    assertSummaryAlive()
+    expect(freshReads()).toHaveLength(starts + Number(hasQuestion))
     expect(dom.container.querySelector('[aria-label="Native asynchronous question"]')).toBe(originalCard)
     expect(dom.container.querySelector(`[data-native-record-id='${questionRecordId}'] .log-turn__body`)).toBe(originalBody)
     expect(selection.anchorNode).toBe(node); expect(selection.focusNode).toBe(node); expect(selection.toString()).toBe('Keep')
+    expect(feed.scrollTop).toBe(scroll)
     expect(useAppStore.getState().viewModes['agent-1']).toBe('activity'); expect(dom.draft()).toBe('Keep my draft')
     expect(frames.filter(receipt => receipt.input.record && !receipt.input.cursor)).toHaveLength(1)
     expect(terminal.mounts).toBe(1); expect(terminal.disposals).toBe(0)
