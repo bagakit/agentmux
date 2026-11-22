@@ -25,7 +25,9 @@ Test what transfers
 Compare the finding with the closest guidance you actually read. Which trigger, action or exception does this case add? If another explanation fits, name the observation that would distinguish it. Bound the claim to the conditions observed. When existing guidance already covers the case, explain the match and finish. If existing guidance was unavailable, leave novelty open.
 
 Write for the reviewer
-In the user's language, tell the case in a few sentences. For a supported lesson, show when to act, the action and how to check the result next time. Put the source and any read limit next to the claim. Offer a follow-up only when it advances a real decision: propose exact wording and its intended home, or a specific comparison and what it would settle. The user decides whether to adopt it.
+Use the user's language from your first update. Open the saved draft and your reply with what someone did and what they saw. Explain what a colleague should check next time and why. Keep other findings in the draft unless they change that decision. Put evidence and its limits beside the claim.
+
+After saving, tell the person where to find the draft and what still needs their review. Use words they would see in the app. Give a receipt or ID when it helps locate the draft or diagnose a failure. If asked what a term means, explain what it refers to in this case and what happened to their work. When a next question is useful, propose exact wording and its intended home for review, or name a comparison whose result could change the advice.
 
 Original operation and source: {{original}}
 
@@ -39,7 +41,7 @@ Decide what the approved lesson changes in this target
 Read the closest existing entry. Compare its trigger, action and verification with the frozen candidate. If it already covers the lesson, identify the matching passage and report that no edit is needed. If a supported condition or exception is missing, make the smallest edit at the point where the next reader would use it. Create an entry only when the target has no suitable one. Keep the evidence limits of the approved case.
 
 Verify the outcome
-For each change, read back the exact resource and saved version, and tell the user what future decision the edit changes. If the save outcome is uncertain, inspect the original resource before retrying. If nothing changed, report what you compared.
+For each change, read back the exact resource and saved version, and tell the user what the next reader can now do differently. Name the entry they can open. If the save outcome is uncertain, inspect the original resource before retrying. If nothing changed, report what you compared.
 
 Original operation: {{operation}}
 Frozen target and candidate: {{binding}}

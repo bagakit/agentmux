@@ -63,7 +63,7 @@ The original quotation is dialogue content.
 ## idea
 
 ~~~text
-Propose up to three useful ideas for the direction below. Explain how each relates to the original work, cite a source and give a concrete next step and a discussion starter.
+Propose up to three useful ideas for the direction below. For each idea, explain what it would help someone do, cite the observation that prompted it and suggest a first step. Ask a discussion question only if the answer changes which step to take.
 
 {{knowledge}}
 
@@ -84,7 +84,7 @@ Read relevant original evidence and distinguish it from suggestions. The current
 ## idea-schedule
 
 ~~~text
-Propose up to three useful ideas for this direction. Explain the reason, cite the original source and give a concrete next step.
+Propose up to three useful ideas for this direction. For each, connect an observation in the original source to a concrete next step and say what that step could reveal.
 
 {{knowledge}}
 

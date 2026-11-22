@@ -48,7 +48,7 @@ const AGENTMUX_RUNTIME_GUIDE = /* @__PURE__ */ renderAmuxProtocol('agent-runtime
   goal: AGENTMUX_GOAL_SKILL_ENTRY
 })
 const FOLLOW_UP_GUIDANCE = /* @__PURE__ */ renderAmuxProtocol('follow-ups', 'guidance', {
-  example: /* @__PURE__ */ renderAmuxProtocol('follow-ups', 'wire', { json: '["What remains unverified?"]' })
+  example: /* @__PURE__ */ renderAmuxProtocol('follow-ups', 'wire', { json: getAmuxProtocolTemplate('follow-ups', 'example-questions') })
 })
 
 /**

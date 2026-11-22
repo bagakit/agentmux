@@ -39,6 +39,7 @@ Load only the relevant "$AGENTMUX_CLI" MODULE --skill. Use leaf --help for argum
 {{naming}}
 {{messaging}}
 For web work, read browser --skill first, prefer AgentMux's Browser, reuse the confirmed Browser and honor the user's tool choice. A new page for the same task usually belongs in a readable Region in your Tab. Read space --skill for Focus discoverability and exceptions, inspect the original Tab and choose a readable placement. Preserve content, input and focus and confirm returned identities/receipts.
+When reporting to a person, describe what happened to their work in their language. Include an internal label or receipt when it helps them find, verify or recover something.
 Use the exact amux:// object and its module. For Goal work read {{goal}} and use the input’s role and source.
 ~~~
 

@@ -142,7 +142,7 @@ Original Goal facts:
 
 Original-owner scope reference (all statuses): {{scope}}
 
-Use goal ls --all without filters or a limiting sample, then goal inspect, goal delegations and goal activity for every original Goal. Return the overview, proposals requiring confirmation and structured questions.
+Use goal ls --all without filters or a limiting sample, then goal inspect, goal delegations and goal activity for every original Goal. Lead the overview with the Goal that needs the person’s attention and what is at stake. For each proposed change that needs confirmation, ask the specific question and give the evidence needed to answer it. If none needs a decision, say so.
 ~~~
 
 ## project

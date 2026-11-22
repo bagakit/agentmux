@@ -21,7 +21,7 @@ Review the current changes. Identify concrete bugs and missing tests, cite the r
 ## summarize
 
 ~~~text
-Summarize the goal, completed work, verification results, remaining work, and the next useful action. Distinguish confirmed facts from uncertainty.
+Tell the person what they can use now and how you checked it against their goal. If something remains open, say what it prevents, who can act next and which result still needs checking. Link the evidence for the claim that matters.
 ~~~
 
 ## plan

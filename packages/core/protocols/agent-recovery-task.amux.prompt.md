@@ -23,7 +23,7 @@ Use this conversation history through the selected point to continue the authori
 ## analyze
 
 ~~~text
-Analyze the referenced original work. Report progress, blockers and suggested next steps, then end this analysis.
+Explain what the original Agent actually delivered and how the person can check it. If work stopped, identify the unfinished step and what would let it continue. Finish after reporting your findings.
 ~~~
 
 ## original
@@ -31,9 +31,9 @@ Analyze the referenced original work. Report progress, blockers and suggested ne
 ~~~text
 Original Agent Session reference: {{source}}
 
-Read this original Host, Session and history source via amux agent history --help. Follow nextCursor at the same owner. Preserve provenance, unavailable sources and gaps. For a large fragment, use its documented continuation.
+Use amux agent history with --host from hostId, --session from agentSessionId and --source from historySource above. See amux agent history --help for paging. Follow nextCursor at the same owner. Preserve provenance, unavailable sources and gaps. For a large fragment, use its documented continuation.
 
-Report completed work, remaining work, blockers and suggested next steps. The task ends at the analysis.
+Tie each material finding to the person's original request and a source they can revisit. If an outcome is unknown, say what evidence is missing. This task ends with the analysis.
 
 Observed recovery diagnostic: {{diagnostic}}
 ~~~
