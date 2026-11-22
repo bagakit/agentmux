@@ -45,7 +45,7 @@ it('opens on the Brand view, shows every realm through the product resolver and 
     document.querySelector<HTMLElement>(`[data-brand-realm="${id}"]`)!.click()
     const panel = document.querySelector<HTMLElement>('.brand-realm')!
     expect(panel.dataset.realm).toBe(id)
-    for (const [place, surface, colophon] of [['launch', 'launch', true], ['launcher', 'banner', false], ['overview', 'banner', true]] as const) {
+    for (const [place, surface, colophon] of [['launch', 'launch', true], ['launcher', 'banner', false], ['derived', 'derived', false], ['overview', 'banner', true]] as const) {
       const hero = resolveBrandHero(surface, id), figure = panel.querySelector(`.brand-hero--${place}`)!
       expect(figure.getAttribute('data-surface')).toBe(surface)
       expect(figure.getAttribute('data-realm')).toBe(id)

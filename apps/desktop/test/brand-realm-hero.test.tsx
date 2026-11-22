@@ -14,10 +14,10 @@ afterEach(() => { api.ui.initialTheme = originalInitialTheme })
 
 describe('brand realm hero resolution', () => {
   it('names the realm of the art actually shown, for every saved choice and every surface', () => {
-    for (const surface of ['launch', 'banner'] as const) {
+    for (const surface of ['launch', 'banner', 'derived'] as const) {
       const origin = resolveBrandHero(surface, ORIGIN_REALM)
       expect(origin.artRealm).toBe(ORIGIN_REALM)
-      expect(origin.art).toMatch(/origin-(launch|banner).*\.avif/)
+      expect(origin.art).toMatch(/origin-(launch|banner|derived).*\.avif/)
       for (const id of APP_ICON_IDS) {
         const hero = resolveBrandHero(surface, id)
         // Today only Origin is painted, so every realm shows its ancestor's art; the colophon
@@ -39,7 +39,7 @@ describe('brand realm hero resolution', () => {
 
   it('a realm with its own painting shows it; the others keep borrowing from Origin', () => {
     // A second painted realm makes every branch observable before its real art exists.
-    const heroes = { classic: { launch: 'origin-launch', banner: 'origin-banner' }, qingzhuan: { launch: 'woodcut-launch', banner: 'woodcut-banner' } }
+    const heroes = { classic: { launch: 'origin-launch', banner: 'origin-banner', derived: 'origin-derived' }, qingzhuan: { launch: 'woodcut-launch', banner: 'woodcut-banner', derived: 'woodcut-derived' } }
     expect(resolveBrandHeroFrom(heroes, 'banner', 'qingzhuan')).toEqual({ realm: 'qingzhuan', art: 'woodcut-banner', artRealm: 'qingzhuan', colophon: APP_ICON_CATALOG.qingzhuan.realm })
     expect(resolveBrandHeroFrom(heroes, 'launch', undefined)).toMatchObject({ art: 'woodcut-launch', artRealm: DEFAULT_APP_ICON })
     expect(resolveBrandHeroFrom(heroes, 'banner', 'huihuan')).toEqual({ realm: 'huihuan', art: 'origin-banner', artRealm: ORIGIN_REALM, colophon: APP_ICON_CATALOG[ORIGIN_REALM].realm })

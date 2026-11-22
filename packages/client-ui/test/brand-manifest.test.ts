@@ -31,7 +31,7 @@ describe('brand manifest', () => {
     for (const entry of manifest.entries) expect(realms.has(entry.realm), entry.id).toBe(true)
     for (const id of APP_ICON_IDS) expect(manifest.entries.some(entry => entry.kind === 'app-icon' && entry.realm === id), id).toBe(true)
     // Origin is the one realm every hero surface can always fall back to.
-    for (const surface of ['launch', 'banner']) {
+    for (const surface of ['launch', 'banner', 'derived']) {
       expect(manifest.entries.some(entry => entry.kind === 'hero' && entry.realm === ORIGIN_REALM && entry.surface === surface), surface).toBe(true)
     }
     // Commons art belongs to every realm and never switches with the App icon.

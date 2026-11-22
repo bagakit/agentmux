@@ -4,7 +4,7 @@ import { appendFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { relative, resolve } from 'node:path'
 const mutations = {
-  'handoff-launcher-art': ['components/SessionTakeoverSurface.tsx', "src={resolveBrandHero('banner',", "src={resolveBrandHero('launch',"],
+  'handoff-launcher-art': ['components/DerivedActionPage.tsx', "resolveBrandHero('derived', realm)", "resolveBrandHero('banner', realm)"],
   'ignore-saved-result': ['lib/session-takeover.ts', "const historyReceipt = source.kind === 'saved'", "const historyReceipt = false && source.kind === 'saved'"],
   'resume-default-missing': ['components/SessionTakeoverSurface.tsx', 'return exact.length === 1 ? exact[0]!.destination : undefined', 'return undefined'],
   'cartesian-destinations': ['components/SessionTakeoverSurface.tsx', 'agentNewTabDestinations(catalog, facts.layouts, undefined, placement)', 'agentNewTabDestinations(catalog, facts.layouts)'],
@@ -29,7 +29,7 @@ const mutations = {
   'promotion-exact-mote-scans-library': ['topic-knowledge.ts', 'const exactMoteId = moteView ? p.topicId as string | undefined : undefined', 'const exactMoteId = undefined as string | undefined'],
   'promotion-archive-leaks': ['mote-directory.ts', "&& topic.moteArchive?.state !== 'archived'", ''],
   'promotion-archive-admitted': ['promotion-policy.ts', "archive.state === 'archived' && !await admitted()", 'false'],
-  'promotion-art-dropped': ['components/SessionTakeoverSurface.tsx', '{promotion && !promotionReview ? <img className="session-takeover__promotion-art" src={promotionArt} alt="" /> : null}', '{null}'],
+  'promotion-art-dropped': ['components/SessionTakeoverSurface.tsx', '{promotion ? !promotionReview && <img className="session-takeover__promotion-art" src={promotionArt} alt="" /> : undefined}', '{null}'],
   'promotion-target-called-club': ['components/SessionTakeoverSurface.tsx', "'Continue in a Mote.'", "'Continue in a Club.'"],
   'promotion-celebration-without-receipt': ['components/SessionTakeoverSurface.tsx', "report.agent.initialPrompt === 'confirmed'", "report.agent.initialPrompt !== 'confirmed'"],
   'promotion-thread-outcome-hidden': ['components/SessionTakeoverSurface.tsx', 'Choose an Executor to start the Thread’s new Agent.', 'Choose an Executor.'],

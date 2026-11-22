@@ -341,7 +341,7 @@ it('the actual shared picker sends typed Takeover through SDK/Core/Host, with th
   const page = document.querySelector('[aria-label="Take over this work"]')!
   expect(page.querySelector('h2')?.textContent).toBe('Take over this work')
   expect(page.querySelector('.session-takeover__origin')?.textContent).toContain(source.label)
-  expect(page.querySelector('img.session-takeover__banner')?.getAttribute('src')).toBe(resolveBrandHero('banner', undefined).art)
+  expect(page.querySelector('img.session-takeover__banner')?.getAttribute('src')).toBe(resolveBrandHero('derived', undefined).art)
   expect(api.spatial.openAgent).not.toHaveBeenCalled()
   await chooseDestination(f.b.spaceId)
   await act(async () => document.querySelector<HTMLButtonElement>('button.agent-pick[data-executor-id="codex"]')!.click())
