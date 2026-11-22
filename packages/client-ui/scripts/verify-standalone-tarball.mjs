@@ -161,13 +161,14 @@ try {
     'scripts/verify-standalone-tarball.mjs', ...standalonePatternDocs, ...(await allFiles(join(import.meta.dirname, 'standalone'))).map(file => 'scripts/standalone/' + file)
   ]
   report.sourceHashes = Object.fromEntries(await Promise.all(inputs.map(async file => [file, digest(await readFile(join(pkg, file)))])))
-  const { overlay, provenance } = await stagePortableArchive(staged)
+  const { overlay, provenance, patchedInputs } = await stagePortableArchive(staged)
   const originalPaths = await allFiles(staged)
   const normal = await pack(staged, 'normal')
   await inspect(normal, originalPaths)
   assert.deepEqual(normal.paths, originalPaths, 'Stage and npm archive contain different files')
   report.archive = { sha256: normal.sha256, integrity: normal.integrity, paths: normal.paths, overlay,
-    bundled: provenance.bundled.map(value => value.id), patches: provenance.patches }
+    bundled: provenance.bundled.map(value => value.id), patches: provenance.patches, patchedInputs }
+  await copyFile(normal.file, join(evidence, 'private-client-ui.tgz'))
   report.installed = await installHost(normal)
   await verifyInstalled(normal)
   report.node = JSON.parse(verify(command(process.execPath, ['node.mjs'], host), 'Load all Node entries from the installed archive'))
@@ -240,6 +241,7 @@ try {
     const wrongScrollStage = join(scratch, 'scroll-stage')
     const scroll = await stagePortableArchive(wrongScrollStage, { mutateScroll: true })
     const wrongScroll = await pack(wrongScrollStage, 'wrong-scroll')
+    await copyFile(wrongScroll.file, join(evidence, 'wrong-scroll-client-ui.tgz'))
     await installVariant(wrongScroll)
     await verifyInstalled(wrongScroll)
     verify(buildHost('wrong-scroll', evidence), 'Build a host consuming the isolated archived scroll-lock fault')
@@ -254,8 +256,10 @@ try {
     report.restored = true
   }
   await writeJSON(join(evidence, 'browser-inputs.json'), report.browserInputs)
-  await copyFile(normal.file, join(evidence, 'private-client-ui.tgz'))
   report.passed = true
+} catch (error) {
+  report.failure = error instanceof Error ? error.message : String(error)
+  throw error
 } finally {
   await rm(scratch, { recursive: true })
   await assert.rejects(stat(scratch), { code: 'ENOENT' })
