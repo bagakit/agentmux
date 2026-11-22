@@ -16,6 +16,7 @@ app.whenReady().then(async () => {
   try {
     session.defaultSession.webRequest.onBeforeRequest((request, callback) => callback({ cancel: !['file:', 'data:', 'blob:', 'devtools:'].includes(new URL(request.url).protocol) }))
     const win = new BrowserWindow({ width: 1440, height: 900, show: false, useContentSize: true,
+      titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
       webPreferences: { sandbox: true, contextIsolation: true, backgroundThrottling: false } })
     win.webContents.on('console-message', (_event, info) => { if (info.level === 'error') result.errors.push(info.message) })
     await win.loadFile(html, { query: { workspacePath: join(evidence, 'workspace'), scenario: subscriptionProof ? 'calendar-subscriptions' : assignmentProof ? 'calendar-assignments' : 'calendar-density' } })
@@ -34,11 +35,11 @@ app.whenReady().then(async () => {
       throw new Error('Missing original renderer state: ' + label)
     }
     const settleMotion = () => read('Promise.allSettled(document.getAnimations().filter(a => a.effect?.getTiming().iterations !== Infinity).map(a => a.finished))')
-    const click = async expression => {
+    const click = async (expression, verticalFraction = 0.5) => {
       await waitFor(`(${expression})?.getBoundingClientRect().width>0`, 'visible action '+expression)
       await read(`(${expression}).scrollIntoView({block:'nearest',inline:'nearest'})`)
       const hitPoint = `(()=>{const el=${expression};if(!el)return null;const rect=el.getBoundingClientRect(),
-        x=Math.round(rect.x+rect.width/2),y=Math.round(rect.y+rect.height/2),hit=document.elementFromPoint(x,y);
+        x=Math.round(rect.x+rect.width/2),y=Math.round(rect.y+rect.height*${verticalFraction}),hit=document.elementFromPoint(x,y);
         return hit===el||el.contains(hit)?{x,y}:null})()`
       await waitFor(hitPoint,'unobstructed action '+expression)
       const point = await read(hitPoint)
@@ -116,8 +117,41 @@ app.whenReady().then(async () => {
       const subscriptions = control('.mote-calendar__subscribe-tools button', 'Subscriptions')
       const choose = locator('[aria-label="Subscribe to DreamingRSI"]')
       const picker = locator('.schedule-subscription-dialog')
+      const toolbar = '.mote-calendar__toolbar'
+      const verifyToolbar = () => read(`(() => {
+        const toolbar = document.querySelector(${JSON.stringify(toolbar)})
+        return {
+          appRegion: getComputedStyle(toolbar).getPropertyValue('app-region'),
+          blocked: [...toolbar.querySelectorAll('button:enabled')].flatMap(button => {
+            const { x, y, width, height } = button.getBoundingClientRect()
+            return [0.15, 0.5, 0.85].filter(fraction => !button.contains(
+              document.elementFromPoint(x + width / 2, y + height * fraction)
+            )).map(fraction => ({ button: button.getAttribute('aria-label') || button.textContent.trim(), fraction }))
+          })
+        }
+      })()`)
+      const assertToolbar = async () => {
+        const measured = await verifyToolbar()
+        assert.equal(measured.appRegion, 'no-drag', 'Calendar controls own their native input region')
+        assert.deepEqual(measured.blocked, [], 'Every toolbar button is reachable from top to bottom')
+      }
+      await assertToolbar()
+      const dragRegion = await win.webContents.insertCSS(`${toolbar} { -webkit-app-region: drag !important; }`)
+      try { await assert.rejects(assertToolbar, /native input region/) }
+      finally { await win.webContents.removeInsertedCSS(dragRegion) }
+      await assertToolbar()
+      const upperObstruction = await win.webContents.insertCSS(`
+        ${toolbar} { position: relative; }
+        ${toolbar}::after { position: absolute; content: ''; inset: 0 0 50%; z-index: 2; }
+      `)
+      try { await assert.rejects(assertToolbar, /reachable from top to bottom/) }
+      finally { await win.webContents.removeInsertedCSS(upperObstruction) }
+      await assertToolbar()
+      await settleMotion()
+      await capture('subscriptions-toolbar')
+      result.mutations.push({ selector: toolbar, rejected: ['native drag region', 'upper-half obstruction'], restored: true })
       const slowMotion = await win.webContents.insertCSS('.schedule-subscription-dialog[data-state="open"] { animation-duration: 1400ms !important; }')
-      await click(subscribe)
+      await click(subscribe, 0.15)
       await waitFor(`!!${choose}`, 'the original subscription catalog')
       const opening = await read(`(async () => {
         const panel = ${picker}
@@ -169,6 +203,24 @@ app.whenReady().then(async () => {
       await capture('subscriptions-catalog-scenarios')
       await read(communityImage + '.dispatchEvent(new Event("error"))')
       await waitFor('!!' + locator('[data-schedule-thumbnail="community"][data-kind="calendar"] .schedule-thumbnail__marks'), 'unavailable community artwork leaves a usable calendar preview')
+      const search = locator('input[aria-label="Search schedules"]')
+      const all = control(categories, 'All')
+      await click(search)
+      win.webContents.insertText('DreamingRSI')
+      await waitFor(`!!${choose} && (${all}).getAttribute('aria-pressed') === 'true'`, 'search from Scenarios finds DreamingRSI across the catalog')
+      await settleMotion()
+      await capture('subscriptions-dreaming-search')
+      win.setContentSize(420, 680)
+      await capture('subscriptions-dreaming-search-narrow')
+      win.setContentSize(1440, 900)
+      await click(control(categories, 'Scenarios'))
+      await waitFor(`!${choose} && ${picker}.textContent.includes('No matching schedules.')`, 'an explicit category can narrow global search')
+      await read(`(() => {
+        const input = ${search}
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, '')
+        input.dispatchEvent(new Event('input', { bubbles: true }))
+      })()`)
+      await waitFor(`${search}.value === '' && !!${scenario}`, 'clearing search leaves the explicit category selected')
       await click(control(categories, 'General'))
       await waitFor('!!' + choose + ' && !' + audit + ' && !' + scenario, 'general schedules only')
       await click(control(categories, 'All'))
@@ -205,7 +257,8 @@ app.whenReady().then(async () => {
       await capture('subscriptions-catalog-narrow')
       key('Escape')
       await waitFor(`!${picker} && document.activeElement === ${subscribe}`, 'original Calendar focus')
-      await click(subscribe)
+      await assertToolbar()
+      await click(subscribe, 0.15)
       await waitFor(`!!${choose}`, 'reopened catalog')
       await click(choose)
       const view = locator('[aria-label="View DreamingRSI subscription"]')
@@ -268,7 +321,7 @@ app.whenReady().then(async () => {
       await read(`${resultPanel}.scrollIntoView({block:'nearest'})`)
       await capture('subscriptions-method-candidate-wide')
       win.setContentSize(420, 680)
-      await click(subscriptions)
+      await click(subscriptions, 0.85)
       await read(`${resultPanel}.scrollIntoView({block:'start'})`)
       await capture('subscriptions-method-candidate-narrow')
       win.setContentSize(1440, 900)
