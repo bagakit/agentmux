@@ -245,7 +245,7 @@ Core 语义窗口、已呈现布局与视口是三个不同的范围。取得完
 
 共同的 [`useConversationRecordLayout`](../../packages/client-ui/src/lib/use-conversation-record-layout.ts) 是每个阅读位置唯一的呈现准入 owner：同时比较版本、canonical 代表项、角色、过程父节点与纯视图锚点，沿实际的 `ownerDocument` 保护 Range、焦点与阅读偏移。`beforeCommit` 调用同一端口，直接传入 records 的共同消费者也经过这个边界。
 
-- 只有存在非折叠选区，或焦点位于本阅读位置内时，事务才遍历带 `data-conversation-layout-key` 的节点检查交集；无法判断交集时按选区处理。版本、父节点与挂载 key 都未变的节点直接跳过。滚动锚点的保护独立执行，不因为没有选区而略过。
+- 呈现准入只检查与本阅读位置相交的非折叠选区及面内焦点。无法判断选区交集时保留保护。版本、父节点与挂载 key 都未变的节点直接跳过，滚动锚点独立判断。详情档位复用同一个选区边界，只从可能隐藏的记录里保留原选区、焦点或显式定位。单条正文内划词和面内焦点沿 DOM 祖先回到原记录，跨记录的选区才检查共同祖先下的候选。已接受记录和档位未变时复用分档结果。
 - records、originals、coverage 与布局保持同一个已接受版本；保护解除后由 Reader 核对当前意图再提交。候选帧与提交准入用的选区判定只在这一个事务中（`useConversationReadingSelection`），Desktop 的段落与 Sequence 不各自保留。共享的 `ConversationMessageDisclosure` 与 `CapturedConversationMessage` 目前仍在自身正文含选区时各自监听 `selectionchange`，只用来让含选区的披露保持展开，不参与提交准入；这与[同一阅读位置只有一份阅读保护](../design/behavior/conversation-mode.md#history-使用共同对话阅读面)的约束仍有差距，是实现缺口，不是第二个准入 owner。
 - 普通滚动与选区通知复用既有的序列和 placement，不重复计算全窗记录。独立的输入与权限回执由各自 owner 更新，保护不会冻结这些操作事实，也不授予旧卡片当前资格。
 
