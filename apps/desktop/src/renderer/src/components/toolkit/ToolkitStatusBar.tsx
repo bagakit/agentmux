@@ -71,10 +71,14 @@ export const ToolkitStatusBar = memo(function ToolkitStatusBar() {
   const [visibleCount, setVisibleCount] = useState(0)
   const [visibleMetrics, setVisibleMetrics] = useState<readonly string[]>([])
   const overflow = useMemo(() => enabled.slice(visibleCount), [enabled, visibleCount])
+  const showPerformanceMetrics = performance.enabled && performanceMetrics.length > 0
+  const showDeviceMetrics = mobileConnection.enabled && mobileConnection.showActiveDevices === true
+  const measureStrip = enabled.length > 0 || showPerformanceMetrics || showDeviceMetrics || agentObservation
   useLayoutEffect(() => {
     const node = host.current, metrics = measure.current
-    const footer = node?.closest<HTMLElement>('.window-status-bar')
-    if (!node || !metrics || !footer) return
+    if (!node || !metrics) return
+    const footer = node.closest<HTMLElement>('.window-status-bar')
+    if (!footer) return
     const update = () => {
       let available = footer.clientWidth
       let child: HTMLElement = node
@@ -122,20 +126,20 @@ export const ToolkitStatusBar = memo(function ToolkitStatusBar() {
     return () => observer.disconnect()
   }, [enabled, performance.enabled, performance.statusBar, performanceMetrics, mobileConnection.enabled, mobileConnection.statusBar, mobileConnection.showActiveDevices, agentObservation])
   return <div ref={host} className="toolkit-statusbar">
-    <PerformancePanel {...selection} showMetrics={visibleMetrics.includes('performance') && performanceMetrics.length > 0} />
-    <MobileConnectionToolkit {...selection} showMetrics={visibleMetrics.includes(MOBILE_CONNECTION_TOOL_ID) && mobileConnection.showActiveDevices === true} />
+    <PerformancePanel {...selection} showMetrics={showPerformanceMetrics && visibleMetrics.includes('performance')} />
+    <MobileConnectionToolkit {...selection} showMetrics={showDeviceMetrics && visibleMetrics.includes(MOBILE_CONNECTION_TOOL_ID)} />
     {agentObservation ? <AgentObservationToolkit {...selection} showMetrics={visibleMetrics.includes(AGENT_OBSERVATION_TOOL_ID)} /> : null}
     {enabled.slice(0,visibleCount).map(tool => <UserTool key={tool.id} definition={tool} selection={selection} showMetrics={Boolean(canShowMetric(tool) && visibleMetrics.includes(tool.id))} />)}
     {visibleCount < enabled.length ? <Overflow tools={overflow} selection={selection} /> : null}
-    <div ref={measure} className="toolkit-statusbar__measure" aria-hidden="true" inert>
+    {measureStrip ? <div ref={measure} className="toolkit-statusbar__measure" aria-hidden="true" inert>
       {performance.enabled ? <span className="performance-trigger" data-measure-tool><ThemeObjectPerformanceIcon size={14} />{performance.statusBar === 'label' ? <span>Performance</span> : null}</span> : null}
       {mobileConnection.enabled ? <span className="performance-trigger" data-measure-tool><ThemeObjectPhoneIcon size={14} />{mobileConnection.statusBar === 'label' ? <span>Phone connection</span> : null}</span> : null}
       {agentObservation ? <span className="performance-trigger" data-measure-tool><ThemeObjectAgentIcon size={14} /></span> : null}
       {enabled.map(tool => <span className="performance-trigger" data-measure-tool key={tool.id}><ToolkitIcon icon={tool.icon} size={14} />{tool.statusBar === 'label' ? <span>{tool.name}</span> : null}</span>)}
-      {performance.enabled && performanceMetrics.length ? <span data-measure-metrics="performance"><ToolkitStatusMetrics metrics={performanceMetrics} /></span> : null}
-      {mobileConnection.enabled && mobileConnection.showActiveDevices ? <span data-measure-metrics={MOBILE_CONNECTION_TOOL_ID}><ToolkitStatusMetrics metrics={[{ id: 'devices', label: '', value: null }]} /></span> : null}
+      {showPerformanceMetrics ? <span data-measure-metrics="performance"><ToolkitStatusMetrics metrics={performanceMetrics} /></span> : null}
+      {showDeviceMetrics ? <span data-measure-metrics={MOBILE_CONNECTION_TOOL_ID}><ToolkitStatusMetrics metrics={[{ id: 'devices', label: '', value: null }]} /></span> : null}
       {agentObservation ? <span data-measure-metrics={AGENT_OBSERVATION_TOOL_ID}><ToolkitStatusMetrics metrics={[{ id: 'throughput', label: '', value: null }]} /></span> : null}
       {enabled.filter(canShowMetric).map(tool => <span data-measure-metrics={tool.id} key={tool.id}><ToolkitStatusMetrics metrics={CUSTOM_METRIC_PLACEHOLDER} /></span>)}
-    </div>
+    </div> : null}
   </div>
 })
