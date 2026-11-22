@@ -160,7 +160,7 @@ export function projectScheduleOccurrences(records: readonly Readonly<Continuous
   for (const record of records) {
     if (!isAgentSchedule(record)) continue
     const edits = record.occurrenceOverrides?.entries ?? []
-    const moved = edits.find(change => change.at === record.nextCheckAt)
+    const moved = edits.find(change => change.at === record.nextCheckAt && change.originalAt !== change.at)
     add(record, record.nextCheckAt, 'next-due', undefined, moved?.originalAt)
     for (const edit of edits) if (edit.at === null) add(record, edit.originalAt, 'skipped')
     // This is the plan's timestamp of the last Host-accepted input, not its actual
@@ -170,7 +170,7 @@ export function projectScheduleOccurrences(records: readonly Readonly<Continuous
     const after = Math.max(now, record.nextCheckAt + 1, window.from)
     const originalSlots = new Set(edits.flatMap(edit => edit.at === null ? [edit.originalAt] : [edit.originalAt, edit.at]))
     for (const edit of edits) if (edit.at !== null && edit.at >= after)
-      add(record, edit.at, 'projected', undefined, edit.originalAt)
+      add(record, edit.at, 'projected', undefined, edit.originalAt === edit.at ? undefined : edit.originalAt)
     if (record.everyMs !== undefined) {
       const everyMs = record.everyMs
       let first = regularScheduleAt(record, Math.max(after, (record.lastOccurrenceAt ?? -Infinity) + 1), 1)

@@ -200,14 +200,27 @@ export class ContinuousProgressLoopManager {
   private async startOnce(): Promise<void> {
     await this.store.claimWriter()
     let loops: ContinuousProgressLoop[]
-    try {
-      // Scheduled work revisits its exact publication key. Native claims need their existing reconciliation path.
-      loops = (await this.store.load()).map(loop => (loop.pendingCompletion && loop.status === 'active' && !loop.moteWork ||
-        !isAgentSchedule(loop) && loop.lastMutation?.action !== 'update' && loop.lastMutation?.phase === 'prepared')
-        ? { ...loop, status: loop.status === 'stopped' ? loop.status : 'paused', pause: this.pauseFacts(loop, 'input-unconfirmed'), lastOutcome: 'unknown' } : loop)
-    } catch (error) {
+    try { loops = await this.store.load() }
+    catch (error) {
       await this.store.releaseWriter()
       throw error
+    }
+    const recovered: ContinuousProgressLoop[] = []
+    loops = loops.map(loop => {
+      // Scheduled work revisits its exact publication key. Native claims need their existing reconciliation path.
+      if (!(loop.pendingCompletion && loop.status === 'active' && !loop.moteWork ||
+          !isAgentSchedule(loop) && loop.lastMutation?.action !== 'update' && loop.lastMutation?.phase === 'prepared')) return loop
+      const settled: ContinuousProgressLoop = { ...loop, status: loop.status === 'stopped' ? loop.status : 'paused',
+        pause: this.pauseFacts(loop, 'input-unconfirmed'), lastOutcome: 'unknown' }
+      if (isDeepStrictEqual(loop, settled)) return loop
+      recovered.push(settled)
+      return settled
+    })
+    // Persist the actual recovery transition once, without rewriting unrelated arrangements.
+    try { await this.store.save(recovered) }
+    catch (error) {
+      process.emitWarning('Arrangement recovery is unconfirmed for ' + recovered.map(loop => loop.loopId).join(', ') +
+        '. Original input is retained. ' + String(error), { code: 'AUTOMATION_UNCONFIRMED' })
     }
     this.scheduler.restore(loops)
     this.goalLoops.clear()
@@ -1156,6 +1169,8 @@ export class ContinuousProgressLoopManager {
         throw new AgentMuxError('This operation ID already identifies another occurrence change.', 'SCHEDULE_OCCURRENCE_OPERATION_CONFLICT')
       return await this.confirmScheduleSnapshot(scheduleId)
     }
+    if ([...this.pendingOccurrenceEdits.values()].some(value => value.operationId === operationId && value.scheduleId !== scheduleId))
+      throw new AgentMuxError('This operation ID already identifies another occurrence change.', 'SCHEDULE_OCCURRENCE_OPERATION_CONFLICT')
     const pending = this.pendingOccurrenceEdits.get(scheduleId)
     if (pending) {
       if (scheduleMatchesOccurrenceEdit(pending, edit)) return await this.confirmScheduleSnapshot(scheduleId)
@@ -1173,7 +1188,7 @@ export class ContinuousProgressLoopManager {
     if ((!existing && !isRegularScheduleOccurrence(loop, originalAt)) || effective <= now ||
         (loop.pendingCompletion && effective === loop.nextCheckAt))
       throw new AgentMuxError('Choose a future occurrence which has not entered preparation.', 'SCHEDULE_OCCURRENCE_UNAVAILABLE')
-    if (change.kind === 'restore' && !existing)
+    if (change.kind === 'restore' && (!existing || existing.at === originalAt))
       throw new AgentMuxError('This occurrence already follows its original rule.', 'SCHEDULE_OCCURRENCE_UNAVAILABLE')
     if (change.kind === 'move' && (change.at <= now || isRegularScheduleOccurrence(loop, change.at) ||
         entries.some(value => value.at === change.at && value.originalAt !== originalAt)))
@@ -1183,6 +1198,7 @@ export class ContinuousProgressLoopManager {
 
     const retained = entries.filter(value => value.originalAt !== originalAt)
     if (change.kind !== 'restore') retained.push({ originalAt, at: change.kind === 'move' ? change.at : null })
+    else if (!isRegularScheduleOccurrence(loop, originalAt)) retained.push({ originalAt, at: originalAt })
     const edited: ContinuousProgressLoop = {
       ...loop, revision: expectedRevision + 1,
       occurrenceOverrides: {
