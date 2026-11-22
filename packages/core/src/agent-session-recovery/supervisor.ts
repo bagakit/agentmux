@@ -97,7 +97,28 @@ function startupQualificationDependency(session: AgentMuxStoredAgentSession, roo
   const reason = active?.reason
   return reason && isInitialContinuityObservationReason(reason)
     ? startupObservationDependency(session, reason)
-    : 'start:' + startupStartDependency(session)
+    : startupPreparationDependency(session)
+}
+
+function startupPreparationDependency(session: AgentMuxStoredAgentSession): string {
+  return 'start:' + startupStartDependency(session)
+}
+
+function isStartupBackendRetry(root: AgentMuxContinuityOperation): boolean {
+  return root.supervision?.phase === 'retry-wait' && !root.supervision.cancellation &&
+    (root.supervision.reason === 'runtime-start-refused' || root.supervision.reason === 'confirmed-nonzero-exit') &&
+    isAutomaticStartupBackend(root)
+}
+
+type StartupRetryBindingChange = 'host-changed' | 'original-target-changed' | 'current-run-changed'
+
+function startupRetryBindingChange(session: AgentMuxStoredAgentSession, root: AgentMuxContinuityOperation): StartupRetryBindingChange | undefined {
+  if (!isStartupBackendRetry(root)) return
+  if (session.hostId !== 'local') return 'host-changed'
+  const active = session.continuityOperations?.[root.supervision!.activeAttemptOperationId]
+  if (!active || !root.nativeTarget || !matchesProviderNativeSessionTarget(root.nativeTarget, session.nativeHandle) ||
+      !matchesProviderNativeSessionTarget(root.nativeTarget, active.nativeTarget)) return 'original-target-changed'
+  if (!sameRun(active.newRun ?? active.previousRun, session.run)) return 'current-run-changed'
 }
 
 function startupStartOperation(session: AgentMuxStoredAgentSession, operationId?: string): AgentMuxContinuityOperation | undefined {
@@ -115,8 +136,7 @@ function startupStartOperation(session: AgentMuxStoredAgentSession, operationId?
   // An admitted child can be persisted before its first Start. This reason is
   // recorded only on the pre-dispatch side of the original Start boundary.
   if (pointed?.operationId === active.operationId && startupPreflightPending(root, active)) return root
-  if (supervision.phase === 'retry-wait' &&
-      ['runtime-start-refused', 'confirmed-nonzero-exit'].includes(supervision.reason)) return root
+  if (isStartupBackendRetry(root)) return root
 }
 
 function startupPreflightPending(root: AgentMuxContinuityOperation, active: AgentMuxContinuityOperation | undefined): active is AgentMuxContinuityOperation {
@@ -328,13 +348,22 @@ export class AgentSessionContinuitySupervisor {
 
   private async sampleStartup(candidate: RecoveryCandidate): Promise<RecoveryCheck> {
     const { key: id, operation } = candidate
-    if (this.tails.has(id)) return 'waiting'
+    if (this.tails.has(id)) return 'deferred'
     try {
       const session = await this.observation(() => this.deps.readStartup(id))
       if (!session || !this.startupObservations.current(candidate)) return 'finished'
       const start = startupStartOperation(session, operation)
       if (start && candidate.dependency === startupQualificationDependency(session, start)) {
         return await this.qualifyStartupStart(candidate, session, start)
+      }
+      const retry = session.continuityOperations?.[operation]
+      if (!start && retry?.agentSessionId === id && startupRetryBindingChange(session, retry)) {
+        if (this.tails.has(id)) return 'deferred'
+        try { return await this.serialize(id, () => this.advance(id, operation, candidate)) ?? 'finished' }
+        catch (error) {
+          if (error instanceof AgentMuxError && ['AGENT_CONTINUITY_SUPERSEDED', 'STALE_AGENT_SESSION'].includes(error.code)) return 'deferred'
+          throw error
+        }
       }
       const root = pausedStartupObservation(session)
       if (root?.operationId !== operation || candidate.dependency !== startupObservationDependency(session, root.reason)) return 'finished'
@@ -346,7 +375,8 @@ export class AgentSessionContinuitySupervisor {
           if (!(error instanceof AgentMuxError && ['CTXMUX_run_not_found', 'AGENT_SESSION_RUN_MISMATCH'].includes(error.code))) return 'waiting'
         }
       }
-      if (!this.startupObservations.current(candidate) || this.tails.has(id)) return 'waiting'
+      if (!this.startupObservations.current(candidate)) return 'finished'
+      if (this.tails.has(id)) return 'deferred'
       const result = await this.serialize(id, () => this.deps.perform(operationInput(root), undefined, undefined, undefined,
         { receipt: root, nativeHandle: session.nativeHandle }))
       if (result.kind === 'resumed' && !result.continuity?.error ||
@@ -376,23 +406,28 @@ export class AgentSessionContinuitySupervisor {
 
   private async qualifyStartupStart(candidate: RecoveryCandidate, session: AgentMuxStoredAgentSession, root: AgentMuxContinuityOperation): Promise<RecoveryCheck> {
     const id = candidate.key
-    if (this.tails.has(id) || !this.canPrepareStartupStart(candidate)) return 'waiting'
+    if (this.tails.has(id)) return 'deferred'
     const active = root.supervision && session.continuityOperations?.[root.supervision.activeAttemptOperationId]
     if (!startupPreflightPending(root, active)) {
       await this.serialize(id, () => this.advance(id, root.operationId))
-      return 'finished'
+      const next = this.startupObservations.pending(id)
+      return next?.operation === root.operationId && next.dependency === startupPreparationDependency(session)
+        ? 'progress' : 'finished'
     }
-    let prepared = false
+    if (!this.canPrepareStartupStart(candidate)) return 'deferred'
+    let preparation: 'deferred' | 'progress' | undefined
     const result = await this.serialize(id, () => this.deps.perform(operationInput(active), active.intentOperationId, undefined, undefined, {
       receipt: active, nativeHandle: session.nativeHandle,
       deferStart: start => {
-        if (!this.startupObservations.current(candidate) || !this.canPrepareStartupStart(candidate)) return
-        prepared = true
+        if (!this.startupObservations.current(candidate)) return
+        if (!this.canPrepareStartupStart(candidate)) { preparation = 'deferred'; return }
+        preparation = 'progress'
         this.readyStartupStarts.set(id, { source: candidate, start })
         this.startupStarts.offer({ key: id, operation: root.operationId, dependency: startupStartDependency(session), notBefore: Date.now() })
       }
     }))
-    if (prepared || result.kind === 'reattachable') return 'progress'
+    if (preparation) return preparation
+    if (result.kind === 'reattachable') return 'progress'
     if (result.kind === 'pending' && result.reason === 'start-capacity' && active.reason !== 'start-capacity') return 'progress'
     return result.continuity?.operationId === active.operationId && startupPreflightPending(root, result.continuity) ? 'waiting' : 'finished'
   }
@@ -499,10 +534,19 @@ export class AgentSessionContinuitySupervisor {
   }
 
   private async save(session: AgentMuxStoredAgentSession, root: AgentMuxContinuityOperation, supervision: AgentMuxContinuitySupervision,
-    extra?: AgentMuxContinuityOperation, observation?: { rechecks: number; nextActionAt?: number }): Promise<AgentMuxStoredAgentSession> {
+    extra?: AgentMuxContinuityOperation, options?: {
+      observation?: { rechecks: number; nextActionAt?: number }
+      bindingChange?: StartupRetryBindingChange
+    }): Promise<AgentMuxStoredAgentSession> {
     return await this.deps.update(session, current => {
       const original = current.continuityOperations?.[root.operationId]
+      // The update owner refreshes a stale projection from the Store before
+      // retrying. Its cached binding may never have seen this change.
+      if (options?.bindingChange && (!original || startupRetryBindingChange(current, original) !== options.bindingChange)) {
+        throw new AgentMuxError('The original recovery binding changed during observation.', 'STALE_AGENT_SESSION')
+      }
       if (!original?.supervision || !isDeepStrictEqual(original.supervision, root.supervision)) throw new AgentMuxError('The original recovery intent changed during observation.', 'AGENT_CONTINUITY_SUPERSEDED')
+      const observation = options?.observation
       const updated = { ...original, supervision, ...(observation ?? {}) }
       if (observation && observation.nextActionAt === undefined) delete updated.nextActionAt
       return { ...current, continuityOperations: { ...current.continuityOperations, [root.operationId]: updated, ...(extra ? { [extra.operationId]: extra } : {}) },
@@ -510,9 +554,15 @@ export class AgentSessionContinuitySupervisor {
     })
   }
 
-  private async advance(id: string, rootId: string): Promise<void> {
-    const session = await this.deps.read(id), root = session?.continuityOperations?.[rootId], supervision = root?.supervision
-    if (this.disposed) return
+  private async advance(id: string, rootId: string, bindingCandidate?: RecoveryCandidate): Promise<void | 'deferred'> {
+    const session = bindingCandidate ? await this.observation(() => this.deps.readStartup(id)) : await this.deps.read(id)
+    const root = session?.continuityOperations?.[rootId], supervision = root?.supervision
+    if (this.disposed || bindingCandidate && !this.startupObservations.current(bindingCandidate)) return
+    const bindingChange = session && root && startupRetryBindingChange(session, root)
+    if (bindingCandidate && !bindingChange) {
+      if (!session || !root || !isStartupBackendRetry(root)) return
+      return 'deferred'
+    }
     if (!session || !root || !supervision) { this.release(id); return }
     if (terminal(supervision.phase)) {
       const reobservation = JSON.stringify([id, rootId])
@@ -520,7 +570,7 @@ export class AgentSessionContinuitySupervisor {
         // A regular Session publication cannot revoke an exact wake waiting on
         // this SID owner. Consume it only after the observing state is durable.
         await this.save(session, root, { ...supervision, phase: 'observing', observedAt: Date.now() }, undefined,
-          { rechecks: 0, ...(supervision.attemptCount === 0 ? { nextActionAt: Date.now() } : {}) })
+          { observation: { rechecks: 0, ...(supervision.attemptCount === 0 ? { nextActionAt: Date.now() } : {}) } })
         this.reobservations.delete(reobservation)
         return await this.advance(id, rootId)
       }
@@ -535,8 +585,21 @@ export class AgentSessionContinuitySupervisor {
     }
     const settle = async (phase: AgentMuxContinuitySupervision['phase'], reason: string, process?: AgentMuxContinuitySupervision['process']) => {
       const next = { ...supervision, phase, reason, ...(process ? { process } : {}), observedAt: Date.now() }; delete next.nextAttemptAt
-      await this.save(session, root, next)
+      await this.save(session, root, next, undefined, bindingChange ? { bindingChange } : undefined)
       if (terminal(phase)) { this.clearTimer(id, rootId); this.roots.get(id)?.delete(rootId); if (!this.roots.get(id)?.size) this.release(id) }
+    }
+    if (bindingChange === 'host-changed') {
+      this.release(id)
+      this.deps.failed(id, new AgentMuxError('The original recovery Host changed; its metadata and Run are retained.', 'AGENT_CONTINUITY_SUPERSEDED'),
+        active?.newRun ?? active?.previousRun ?? root.previousRun)
+      return
+    }
+    if (bindingChange) {
+      try { return await settle('paused', bindingChange) }
+      catch (error) {
+        if (!bindingCandidate && !this.disposed) this.enqueueStartupStart(session, root)
+        throw error
+      }
     }
     if (session.hostId !== 'local') { this.release(id); throw new AgentMuxError('The original recovery Host changed; its metadata and Run are retained.', 'AGENT_CONTINUITY_SUPERSEDED') }
     if (active && supervision.attemptCount === 0) {
@@ -561,7 +624,7 @@ export class AgentSessionContinuitySupervisor {
         reason, observedAt: now, ...(process ? { process } : {}),
         observationError: { code: error instanceof AgentMuxError ? error.code : 'AGENT_CONTINUITY_OBSERVATION_UNCONFIRMED',
           message: error instanceof Error ? error.message : String(error), observedAt: now } }, undefined,
-        { rechecks, ...(nextActionAt === undefined ? {} : { nextActionAt }) })
+        { observation: { rechecks, ...(nextActionAt === undefined ? {} : { nextActionAt }) } })
       if (nextActionAt !== undefined) this.at(id, rootId, nextActionAt, () => this.wake(id))
     }
     // A failed lifecycle read cannot clear a Stop or consume the scheduled retry.
@@ -612,7 +675,7 @@ export class AgentSessionContinuitySupervisor {
         attemptCount: staged ? supervision.attemptCount : attemptCount, observedAt: Date.now() }
       delete next.nextAttemptAt
       delete next.observationError
-      const saved = await this.save(session, root, next, attempt, { rechecks: 0 })
+      const saved = await this.save(session, root, next, attempt, { observation: { rechecks: 0 } })
       if (this.disposed) return
       if (staged) this.observe(saved)
       else await this.deps.perform(operationInput(attempt), rootId)
@@ -668,7 +731,7 @@ export class AgentSessionContinuitySupervisor {
           interruptedWorking: false, recoveryInputs: { reminder: '', continuation: '' } }
         const next = { ...supervision, phase: 'observing' as const, reason: 'frontend-attempt-admitted', activeAttemptOperationId: operationId, attemptCount, observedAt: Date.now() }
         delete next.nextAttemptAt
-        await this.save(session, root, next, attempt, { rechecks: 0 })
+        await this.save(session, root, next, attempt, { observation: { rechecks: 0 } })
         if (!this.disposed) await this.deps.perform(operationInput(attempt), rootId)
         return
       }
@@ -693,7 +756,7 @@ export class AgentSessionContinuitySupervisor {
       const context = supervision.contextEvidence
       if (context && sameRun(context.run, session.run) && matchesProviderNativeSessionTarget(root.nativeTarget, context.nativeTarget) && matchesProviderNativeSessionTarget(context.nativeTarget, session.nativeHandle)) return await settle('settled', 'context-observed', process)
       if (supervision.phase !== 'observing' || supervision.process?.state !== 'running' || !sameRun(supervision.process.run, session.run)) {
-        await this.save(session, root, { ...supervision, phase: 'observing', reason: 'context-unconfirmed', process, observedAt: Date.now() }, undefined, { rechecks: root.rechecks })
+        await this.save(session, root, { ...supervision, phase: 'observing', reason: 'context-unconfirmed', process, observedAt: Date.now() }, undefined, { observation: { rechecks: root.rechecks } })
       }
       return
     }
