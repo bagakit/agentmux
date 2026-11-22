@@ -38,9 +38,8 @@ import { RuntimeController } from './runtime-controller.js'
 import { configuredDesktopAgentMuxHost, waitForDesktopHostConnection } from './desktop-host.js'
 import { ScratchTopics } from './scratch-topics.js'
 import { SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
-import { runDesktopResourceProbe, type ResourceProbeTerminalReader } from './resource-probe.js'
+import type { ResourceProbeTerminalReader } from './resource-probe.js'
 import { reportStartupFailureAndExit, startupFailureExitIo } from './startup-failure-exit.js'
-import { runDesktopFileEditingProbe, WorkspaceFileEditingProbeControl } from './file-editing-probe.js'
 import { WorkspaceFiles } from './workspace-files.js'
 import { registerWindowResizeEvents } from './window-resize-events.js'
 import { registerRendererCrashRecovery } from './renderer-crash-recovery.js'
@@ -58,7 +57,6 @@ import { WebUrlIngress, receiveDesktopUrl, receiveDesktopUrlArguments } from './
 import { topFrameOrigin, type TopFrameNavigationEvent } from './top-frame-navigation.js'
 import { WorkbenchDocumentSources } from './workbench-document-sources.js'
 import { windowSecurityWebPreferences } from './window-security.js'
-import { installRecoverySeedBeforeLoad, summarizeRecoverySessionStore, summarizeRecoveryStorage } from './recovery-probe.js'
 
 const startupAttemptId = mintObjectId()
 const packagedUserDataPath = join(app.getPath('appData'), 'dev.agentmux.desktop')
@@ -267,12 +265,13 @@ function startPrimaryInstance(): void {
     // Redirects use the same source boundary; Workbench child creation keeps its own owner.
     window.webContents.on('will-navigate', guardTopFrameNavigation)
     window.webContents.on('will-redirect', guardTopFrameNavigation)
-    const fileEditingProbeControl = new WorkspaceFileEditingProbeControl()
+    const fileEditingProbe = process.env.AGENTMUX_DESKTOP_FILE_EDITING_REPORT ? await import('./file-editing-probe.js') : undefined
+    const fileEditingProbeControl = fileEditingProbe && new fileEditingProbe.WorkspaceFileEditingProbeControl()
     const workspaceFiles = new WorkspaceFiles(
       (id) => runtime.executionHost(id),
       {
         primaryMoteWorkspace: async () => (await configStore.get()).workspaces.find(workspace => workspace.id === SCRATCH_WORKSPACE_ID),
-        ...(process.env.AGENTMUX_DESKTOP_FILE_EDITING_REPORT
+        ...(fileEditingProbeControl
         ? {
             beforeWrite: async (input) => await fileEditingProbeControl.beforeWrite(input),
             localWriteFault: () => fileEditingProbeControl.consumeFault(),
@@ -375,7 +374,7 @@ function startPrimaryInstance(): void {
           ? process.env.AGENTMUX_DESKTOP_RECOVERY_SEED
           : undefined
         const releaseSeed = recoverySeed
-          ? await installRecoverySeedBeforeLoad(window.webContents, packagedRendererPath, recoverySeed)
+          ? await (await import('./recovery-probe.js')).installRecoverySeedBeforeLoad(window.webContents, packagedRendererPath, recoverySeed)
           : undefined
         try { await loadPackagedRenderer(packagedRendererPath) }
         finally { await releaseSeed?.() }
@@ -388,6 +387,7 @@ function startPrimaryInstance(): void {
     }
     const rendererLoadedAtMs = Date.now()
     if (process.env.AGENTMUX_DESKTOP_RECOVERY_REPORT) {
+      const { summarizeRecoveryStorage, summarizeRecoverySessionStore } = await import('./recovery-probe.js')
       // The explicit private seed entered before the first application script. This report only reads
       // the real hydrated workbench; normal persistence and ordinary exit remain active.
       await window.webContents.executeJavaScript(`new Promise((resolve, reject) => {
@@ -466,8 +466,8 @@ function startPrimaryInstance(): void {
         return
       }
     }
-    const fileEditingConfig = await configStore.get()
-    if (process.env.AGENTMUX_DESKTOP_FILE_EDITING_REPORT) {
+    if (fileEditingProbe && fileEditingProbeControl) {
+      const fileEditingConfig = await configStore.get()
       const startupDom = await window.webContents.executeJavaScript(`(() => ({
         url: location.href,
         ready: document.readyState,
@@ -488,7 +488,7 @@ function startPrimaryInstance(): void {
             'in apps/desktop/scripts/file-editing-fixture.mjs.'
         )
       }
-      if (await runDesktopFileEditingProbe({
+      if (await fileEditingProbe.runDesktopFileEditingProbe({
         window,
         workspaceId: primaryWorkspace.id,
         workspacePath: primaryWorkspace.path,
@@ -500,28 +500,31 @@ function startPrimaryInstance(): void {
         return
       }
     }
-    // The light probe starts with an already usable launcher. The representative probe activates after restoration.
-    if (process.env.AGENTMUX_DESKTOP_RESOURCE_REPORT && !process.env.AGENTMUX_DESKTOP_RESOURCE_WORKFACE && !window.isFocused()) {
-      if (process.platform === 'darwin') app.focus({ steal: true })
-      window.focus()
-      window.webContents.focus()
-    }
-    try {
-      if (await runDesktopResourceProbe({
-        window,
-        runtime,
-        configStore,
-        ...(resourceProbeTerminalReader ? { inspectTerminal: resourceProbeTerminalReader } : {}),
-        startup: {
-          spawnedAtMs: Number(process.env.AGENTMUX_DESKTOP_SPAWNED_AT_MS),
-          appReadyAtMs,
-          windowCreationStartedAtMs,
-          rendererLoadedAtMs
-        }
-      })) app.quit()
-    } catch (error) {
-      console.error('Desktop resource probe failed:', error)
-      app.quit()
+    if (process.env.AGENTMUX_DESKTOP_RESOURCE_REPORT) {
+      // The light probe starts with an already usable launcher. The representative probe activates after restoration.
+      if (!process.env.AGENTMUX_DESKTOP_RESOURCE_WORKFACE && !window.isFocused()) {
+        if (process.platform === 'darwin') app.focus({ steal: true })
+        window.focus()
+        window.webContents.focus()
+      }
+      try {
+        const { runDesktopResourceProbe } = await import('./resource-probe.js')
+        if (await runDesktopResourceProbe({
+          window,
+          runtime,
+          configStore,
+          ...(resourceProbeTerminalReader ? { inspectTerminal: resourceProbeTerminalReader } : {}),
+          startup: {
+            spawnedAtMs: Number(process.env.AGENTMUX_DESKTOP_SPAWNED_AT_MS),
+            appReadyAtMs,
+            windowCreationStartedAtMs,
+            rendererLoadedAtMs
+          }
+        })) app.quit()
+      } catch (error) {
+        console.error('Desktop resource probe failed:', error)
+        app.quit()
+      }
     }
   }
 
