@@ -19,6 +19,7 @@ import { AgentContextUsage } from './AgentContextUsage'
 import { AgentComposerTools } from './AgentComposerTools'
 import type { ComposerShortcut, SessionSnapshot } from '../../../shared/contracts'
 import type { AgentCatalogEntry } from '@agentmux/core'
+import { agentInputDeliveryKey } from '@agentmux/core/agent-input-receipt'
 import type { SpaceMountMemberTarget } from '../../../shared/space-mount'
 import { workspaceOwnsSessionPath } from '@agentmux/host/mote-model'
 import { sessionResourceContext } from '../lib/session-resource-context'
@@ -568,6 +569,8 @@ export function AgentSessionComposer({
       recoveryNotSent,
       unconfirmed: entry.resumeInputReceipt ? !['launch-carried', 'terminal-confirmed', 'not-applied'].includes(entry.resumeInputReceipt.state) : entry.inputReceipt ? entry.inputReceipt.persistence === 'observed' || entry.inputReceipt.status === 'unknown'
         : !recoveryNotSent && (Boolean(entry.inputIntakeStarted) || entry.promptCondition !== null && !entry.preparationInputNotApplied && (entry.status === 'deferred' || entry.status === 'failed')),
+      originalDeliveryRunChanged: runId !== undefined && entry.inputReceipt?.status === 'unknown' && entry.inputReceipt.control.state === 'dispatch-authorized' &&
+        agentInputDeliveryKey(entry.inputReceipt.control).expectedRun.runId !== runId,
       ...(storageWait ? { storageWait } : {}),
       ...(entry.awaitingExplicitSend ? { awaitingExplicitSend: true as const } : {}),
       wakesItself: runId !== undefined && steerEntryWakesItself(entry, runId),

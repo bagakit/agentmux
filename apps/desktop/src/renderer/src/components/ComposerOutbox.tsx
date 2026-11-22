@@ -49,6 +49,7 @@ export type ComposerQueuedMessage = {
   preparing?: boolean
   sending?: boolean
   unconfirmed?: boolean
+  originalDeliveryRunChanged?: boolean
   recoveryNotSent?: boolean
   errorCode?: string
   error?: string
@@ -168,14 +169,15 @@ function CopyQueuedMessage({ entry, onCopy }: { entry: ComposerQueuedMessage; on
 
 export function queuedInputFailure(entry: ComposerQueuedMessage) {
   const waiting = entry.inputReceipt?.control.waiting
-  return waiting?.phase === 'native-environment' ? waiting.observation?.failure : waiting?.failure
+  return (waiting?.phase === 'native-environment' ? waiting.observation?.failure : waiting?.failure) ?? entry.inputReceipt?.admissionFailure
 }
 
 export function queuedMessageDiagnostic(entry: ComposerQueuedMessage): MessageDeliveryDiagnostic | undefined {
   if (!entry.inputReceipt && !entry.error && !entry.errorCode && !entry.logId && !entry.unconfirmed) return undefined
   const original = queuedInputFailure(entry)
-  return { error: original ?? entry.error ?? '投递没有确认完成。', errorCode: original?.code ?? entry.errorCode,
+  return { error: original ?? entry.error, errorCode: original?.code ?? entry.errorCode,
     logId: original?.logId ?? entry.logId, inputUnconfirmed: entry.unconfirmed, inputReceipt: entry.inputReceipt,
+    originalDeliveryRunChanged: entry.originalDeliveryRunChanged,
     inputStopReceipt: entry.inputStopReceipt, preparationReason: entry.preparationWait?.reason }
 }
 

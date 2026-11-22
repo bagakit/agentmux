@@ -1,13 +1,14 @@
 import { ActionFeedback } from '@agentmux/client-ui/components/ActionFeedback'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { autoUpdate, computePosition, offset, shift, size } from '@floating-ui/dom'
-import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject, type ReactNode } from 'react'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject, type ReactNode } from 'react'
 import { isImeOwnedKeyboardEvent } from '@agentmux/client-ui/ime-keyboard-event'
 import { isOriginalInputWaitStopped, presentMessageDeliveryFailure } from '@agentmux/client-ui/message-delivery-presentation'
 import { queuedMessageState, queuedMessageDiagnostic, queuedInputContinuationLabel, QueuedDeliveryFailure, type ComposerQueuedMessage, type ArchiveQueuedMessage, type MoveQueuedMessageToDraft } from './ComposerOutbox'
 import { ComposerQueuedMessageEditor, type EditQueuedMessage } from './ComposerQueuedMessageEditor'
 import { WindowOverlayPortal } from './WindowOverlayHost'
 import type { PendingDeliveryLayout } from '../lib/pending-delivery-layout'
+import { messageDeliveryDiagnostics } from '../lib/message-delivery-diagnostics'
 
 const ThemeStatusLoadingIcon = semanticIconComponent('status.loading')
 const ThemeStatusUnknownIcon = semanticIconComponent('status.unknown')
@@ -20,7 +21,7 @@ const ThemeActionRefreshIcon = semanticIconComponent('action.refresh')
 const ThemeStatusCopiedIcon = semanticIconComponent('status.copied')
 const ThemeActionCopyIcon = semanticIconComponent('action.copy')
 const ThemeStatusConfirmedIcon = semanticIconComponent('action.confirm')
-const ThemeDisclosureIcon = semanticIconComponent('navigation.disclosure')
+const ThemeMailIcon = semanticIconComponent('object.mail')
 
 
 /** Original queue facts, viewed by operation identity; this surface owns no delivery state. */
@@ -59,6 +60,8 @@ export function ComposerPendingDelivery({ queued, pendingInteraction, composerRe
   const active = queued.find(entry => entry.preparing || entry.sending)
   const selected = queued.find(entry => entry.id === (editingId ?? detailsId ?? hoveredId ?? selectedId)) ?? active ?? queued.find(entry => entry.deliverable) ?? queued[0]
   const currentIndex = selected ? queued.indexOf(selected) : -1
+  const selectedLogId = selected ? queuedMessageDiagnostic(selected)?.logId : undefined
+  const selectedLog = useMemo(() => selectedLogId ? messageDeliveryDiagnostics.get(selectedLogId) : undefined, [selectedLogId])
   // Queue facts keep rendering; native resize owns geometry after membership/order settles.
   const orderedOperationIds = JSON.stringify(queued.map(entry => entry.id))
 
@@ -277,8 +280,11 @@ export function ComposerPendingDelivery({ queued, pendingInteraction, composerRe
             const editing = entry.id === editingId && Boolean(onEdit)
             const storageWaiting = entry.storageWait === 'waiting'
             const diagnostic = queuedMessageDiagnostic(entry)
-            const outcome = diagnostic && entry.inputReceipt && !entry.archived ? presentMessageDeliveryFailure({ ...diagnostic, error: null }) : undefined
+            const presentation = diagnostic && !entry.archived ? presentMessageDeliveryFailure({ ...diagnostic,
+              ...(entry.id === selected?.id && selectedLog ? { log: selectedLog } : {}) }) : undefined
+            const outcome = entry.inputReceipt ? presentation : undefined
             const label = outcome?.title ?? state.label
+            const description = presentation?.state ?? state.detail
             const hasDetails = Boolean(diagnostic) || Boolean(entry.preparationWait || entry.storageWait || entry.recoveryNotSent || entry.status === 'failed' || !entry.deliverable || pendingInteraction)
             const detailsOpen = !editing && hasDetails && detailsId === entry.id
             const canStop = !isOriginalInputWaitStopped(entry.inputReceipt, entry.inputStopReceipt) &&
@@ -292,9 +298,10 @@ export function ComposerPendingDelivery({ queued, pendingInteraction, composerRe
             const statusIcon = <Icon size={12} animation={state.busy ? 'spin' : 'none'} aria-hidden="true" />
             const status = hasDetails && !editing ? <button type="button" className="composer-pending__state composer-pending__disclosure"
                 ref={detailsOpen ? disclosureRef : undefined} aria-expanded={detailsOpen} aria-controls={detailsOpen ? disclosureId : undefined}
-                aria-label={label + '，投递详情'} data-attention={unknown || Icon === ThemeStatusWarningIcon || undefined}
+                aria-label={label + '，投递详情'} aria-description={description} title={detailsOpen ? undefined : label + '\n' + description}
+                data-attention={unknown || Icon === ThemeStatusWarningIcon || undefined}
                 onClick={() => { select(entry.id); setDetailsId(detailsOpen ? null : entry.id) }}>
-                {statusIcon}<span className="composer-pending__reason">{label}</span><ThemeDisclosureIcon className="composer-pending__caret" size={11} aria-hidden="true" />
+                {statusIcon}
               </button>
               : <span className="composer-pending__state" aria-label={label} title={state.detail}>{statusIcon}<span className="composer-pending__sr-only">{label}</span></span>
             const archive = !editing && entry.id === selected?.id ? <button type="button" className="composer-tool composer-pending__archive"
@@ -322,7 +329,7 @@ export function ComposerPendingDelivery({ queued, pendingInteraction, composerRe
                 {!hasDetails || editing ? copyOriginal : null}
               </>}
               <button type="button" className="composer-tool composer-pending__more" aria-label="全文 · 在 Outbox 查看这条待发消息" title="在 Mail 查看全文、状态和原操作" disabled={Boolean(editingId)} onClick={() => onMore(entry.id)}>
-                <span aria-hidden="true">{index + 1}/{queued.length}</span><span>全文</span>
+                <span aria-hidden="true">{index + 1}/{queued.length}</span><ThemeMailIcon size={13} aria-hidden="true" />
               </button>
             </div>
             return <li key={entry.id} className="composer-pending__card" data-operation-id={entry.id}

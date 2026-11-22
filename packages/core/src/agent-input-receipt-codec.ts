@@ -7,6 +7,7 @@ import { agentInputDeliveryKey, agentInputSubmissionStatus, validateAgentInputDe
 import { agentPromptInputId, validateAgentPromptInputKey } from './agent-prompt-condition.js'
 import { parsePromptSubmissionRecord } from './prompt-submission-record.js'
 import { rpcRecord } from './rpc-data.js'
+export { agentInputDeliveryKey } from './agent-input-wait.js'
 function wireFail(): never { throw new AgentMuxError('Original input receipt is invalid.', 'CONTROL_PROTOCOL_ERROR') }
 const wireRecord = (value: unknown, fields: string[]) => rpcRecord(value, fields, 'CONTROL_PROTOCOL_ERROR')
 function wireString(value: unknown): void { if (typeof value !== 'string' || !value || /[\0\r\n]/.test(value)) wireFail() }
