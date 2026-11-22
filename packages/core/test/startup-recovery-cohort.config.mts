@@ -17,6 +17,7 @@ export default { ...base, plugins: [{
       return code.replace(guard, '    if (standing)')
     }
     const edits = {
+      'drop-start-capacity-fence': ['/agent-session-recovery/continuity-attempt.ts', "if (result.kind === 'pending' && result.reason === 'start-capacity') assertStartupStartState(value)", "if (false) assertStartupStartState(value)"],
       'drop-start-capacity': ['/agent-session-recovery/continuity-attempt.ts', "if (needsPermit && !release) return pending('start-capacity', evidence)", "if (false) return pending('start-capacity', evidence)"],
       'drop-observation': ['/agent-session-recovery/supervisor.ts', 'if (startup) this.startupObservations.offer(', 'if (false) this.startupObservations.offer('],
       'merge-observation-groups': ['/agent-session-recovery/supervisor.ts', "if (reason === 'lifecycle-unverified') return JSON.stringify(['store', session.hostId])", "if (reason === 'lifecycle-unverified') return JSON.stringify(['runtime', session.hostId])"],

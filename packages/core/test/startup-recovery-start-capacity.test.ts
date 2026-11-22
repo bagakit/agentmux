@@ -1,5 +1,7 @@
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
+import { normalizeAgentContinuityPolicy, type AgentMuxContinuityOperation } from '../src/agent-session-recovery/continuity-contract.js'
+import { AgentMuxFileAgentSessionStore } from '../src/agent-session-store.js'
 import { AgentMuxError } from '../src/errors.js'
 import type { CtxmuxAdapterRun } from '../src/ctxmux-run-adapter.js'
 import type { AgentMuxStoredAgentSession } from '../src/types.js'
@@ -87,7 +89,7 @@ async function capacityFixture(ids: string[], beforeStart: (id: string) => Promi
     return first
   }
   const startedIds = () => starts.map(start => start.id)
-  return { fixture, hosted, request, holdFirst, oldRun, starts, startedIds, observations }
+  return { core, fixture, hosted, request, holdFirst, oldRun, starts, startedIds, observations }
 }
 
 it('paces same-dependency automatic Starts, preserving original operations and independent manual and healthy paths', async () => {
@@ -170,4 +172,61 @@ it('observes the original dispatched Start when its acknowledgement is unknown',
     kind: 'resume', operationId: operation, expectedRun: oldRun('unknown'),
     preparedSession: { continuity: { operationId: original.operationId } }
   })
+})
+
+it('preserves a competing owner’s Start result when an older preflight reaches capacity waiting', async () => {
+  const held = Promise.withResolvers<void>(), heldProbe = Promise.withResolvers<void>()
+  const { core, fixture, hosted, request, holdFirst, oldRun, startedIds } = await capacityFixture(
+    ['first', 'competing'],
+    async id => { if (id === 'first') await held.promise }
+  )
+  const first = holdFirst(held.resolve)
+  await Promise.race([
+    first.then(result => { throw new Error('The first Start returned before reaching the held Runtime: ' + JSON.stringify(result)) }),
+    vi.waitFor(() => expect(startedIds()).toEqual(['first']), { timeout: 5000 })
+  ])
+  const actualProbe = core.probePreparedAgent.bind(core)
+  const probe = vi.spyOn(core, 'probePreparedAgent').mockImplementationOnce(async () => {
+    await heldProbe.promise
+    return await actualProbe()
+  })
+  const original = request('competing')
+  const older = hosted.sdk.ensureAgentContinuity(original)
+  void older.catch(() => {})
+  cleanup.push(async () => { heldProbe.resolve(); await older.catch(() => {}) })
+  await vi.waitFor(() => expect(probe).toHaveBeenCalledTimes(1))
+
+  const otherStore = new AgentMuxFileAgentSessionStore(fixture.store.path)
+  const previous = (await otherStore.readMetadata(original.agentSessionId))!
+  expect(previous.continuityOperations?.[original.operationId]).toBeUndefined()
+  const at = Math.max(previous.updatedAt + 1, Date.now())
+  const terminal: AgentMuxContinuityOperation = {
+    operationId: original.operationId,
+    agentSessionId: original.agentSessionId,
+    trigger: original.trigger,
+    policy: normalizeAgentContinuityPolicy(original.policy),
+    previousRun: original.expectedRun,
+    nativeTarget: previous.nativeHandle!,
+    admittedAt: at,
+    observedAt: at,
+    rechecks: 0,
+    kind: 'unavailable',
+    reason: 'start-not-applied',
+    evidence: { kind: 'run-ended', state: 'interrupted', observedAt: at },
+    supervision: { phase: 'paused', reason: 'start-not-applied', activeAttemptOperationId: original.operationId,
+      attemptCount: 1, attemptLimit: 1, observedAt: at }
+  }
+  await otherStore.compareAndSwap(previous, { ...previous, updatedAt: at, continuity: terminal,
+    continuityOperations: { ...previous.continuityOperations, [original.operationId]: terminal } })
+
+  heldProbe.resolve()
+  await older.catch(() => {})
+  const retained = await otherStore.readMetadata(original.agentSessionId)
+  expect(retained?.continuity).toEqual(terminal)
+  expect(retained?.continuityOperations?.[original.operationId]).toEqual(terminal)
+  expect(retained?.run).toEqual(oldRun('competing'))
+  await expect(older).rejects.toMatchObject({ code: 'AGENT_CONTINUITY_SUPERSEDED' })
+  held.resolve()
+  await expect(first).resolves.toMatchObject({ kind: 'resumed' })
+  expect(startedIds()).toEqual(['first'])
 })

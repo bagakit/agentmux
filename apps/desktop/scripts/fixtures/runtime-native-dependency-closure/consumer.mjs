@@ -49,6 +49,8 @@ if (kind === 'react') {
   const native = Object.keys(require.cache).filter(path => path.endsWith('.node') && path.includes('koffi'))
   assert.ok(native.length > 0, 'The actual copied Koffi Node-API binary must load')
   for (const path of native) await inside(path)
+  const recovery = await import(pathToFileURL(await inside(join(root, 'dist/agent-session-recovery/supervisor.js'))).href)
+  assert.equal(typeof recovery.AgentSessionContinuitySupervisor, 'function', 'The portable Core must load its recovery scheduler')
   const directory = await import(pathToFileURL(join(root, 'dist/directory-write.js')).href)
   const clone = await import(pathToFileURL(join(root, 'dist/native-file-clone.js')).href)
   await mkdir(work, { recursive: true })
@@ -67,7 +69,7 @@ if (kind === 'react') {
     assert.equal(await readFile(join(destination, 'source.jsonl'), 'utf8'), '{"original":true}\n')
     process.stdout.write(JSON.stringify({ kind, platform: process.platform, arch: process.arch,
       independent: true, koffi: resolved, native: await Promise.all(native.map(async path => ({ path, sha256: await hash(path) }))),
-      coreModules: Object.fromEntries(await Promise.all(['directory-write', 'native-file-clone', 'errors'].map(async name =>
+      coreModules: Object.fromEntries(await Promise.all(['directory-write', 'native-file-clone', 'errors', 'agent-session-recovery/supervisor'].map(async name =>
         [name, await hash(join(root, 'dist', name + '.js'))]))),
       directoryWriteAcknowledged: true, originalFdCloneAcknowledged: true }) + '\n')
   } finally { await source?.close(); await parent.handle.close() }
