@@ -55,8 +55,8 @@ module.exports = async function captureInputHistory({ win, read, click, key, fra
   const originalContext = await read('window.appearanceProof.knownInputContext()')
   const firstHeader = await read(`(()=>{const row=document.querySelector('${card}');return {
     agent:row.querySelector('.focus-input-history__agent strong')?.textContent,
-    provider:row.querySelector('.focus-input-history__agent span')?.textContent,
-    mote:row.querySelector('.focus-input-history__mote span')?.textContent,
+    provider:row.querySelector('.focus-input-history__agent strong + span')?.textContent,
+    mote:row.querySelector('.focus-input-history__mote span[dir=auto]')?.textContent,
     recordedAt:row.querySelector('time[datetime]')?.dateTime
   }})()`)
   assert.deepEqual(firstHeader, { agent: originalContext.agentName, provider: 'Codex', mote: originalContext.moteName, recordedAt: originalContext.recordedAt })
@@ -109,7 +109,7 @@ module.exports = async function captureInputHistory({ win, read, click, key, fra
   await search('Compare the final layout')
   const narrowIdentity = await read(`(()=>{const row=document.querySelector('${card}');return {
     name:row?.querySelector('.focus-input-history__agent strong')?.textContent,
-    mote:row?.querySelector('.focus-input-history__mote span')?.textContent,
+    mote:row?.querySelector('.focus-input-history__mote span[dir=auto]')?.textContent,
     clips:row ? row.scrollWidth > row.clientWidth : null
   }})()`)
   assert.deepEqual(narrowIdentity, { name: originalContext.agentName, mote: originalContext.moteName, clips: false })
