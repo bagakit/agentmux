@@ -6,7 +6,9 @@ import { mintObjectId } from '@agentmux/core/object-id'
 import type { TakeoverSource } from './session-takeover'
 import type { AgentMuxAgentStopReceipt } from '@agentmux/core'
 
-import { agentOperationKey, canDismissTakeoverCardFeedback, isRetainedTakeoverRecord, withoutCancellationFeedback, type AgentOperationFeedback } from './agent-operation'
+import { agentOperationKey, agentOperationsForSubject, canDismissTakeoverCardFeedback, isRetainedTakeoverRecord, withoutCancellationFeedback, type AgentOperationFeedback } from './agent-operation'
+import { agentMenuSession, type retainAgentMenuTarget } from './agent-menu-target'
+import { originalSessionRestart } from './session-original-recovery'
 export { agentOperationKey, restoredAgentOperations } from './agent-operation'
 export type { AgentOperationFeedback, AgentOperationKind, AgentOperationPhase, AgentOperationReferences, AgentOperationSubject } from './agent-operation'
 
@@ -107,7 +109,7 @@ type RestartOperation = Extract<AgentOperationFeedback, { kind: 'restart' }>
 const restartFlights = new Map<string, Promise<void>>()
 
 /** A confirmed restart outlives its confirmation and rereads only its exact original operation. */
-export function restartSessionInBackground(operation: RestartOperation, mode: 'submit' | 'inspect' | 'continue'): Promise<void> {
+function restartSessionInBackground(operation: RestartOperation, mode: 'submit' | 'inspect' | 'continue'): Promise<void> {
   const key = agentOperationKey(operation)
   const flight = restartFlights.get(key)
   if (flight) return flight
@@ -132,6 +134,42 @@ export function restartSessionInBackground(operation: RestartOperation, mode: 's
   return request
 }
 
+export function inspectRetainedRestart(session: NonNullable<ReturnType<typeof agentMenuSession>>): boolean {
+  const state = useAppStore.getState()
+  const control = session.control
+  const operations = agentOperationsForSubject(state.agentOperations, control)
+  const held = operations.find(operation => operation.kind === 'restart' && operation.control.run.runId === control.run.runId &&
+    (operation.phase === 'pending' || operation.phase === 'unconfirmed'))
+  if (held?.kind === 'restart') {
+    if (!held.canContinue) void restartSessionInBackground(held, 'inspect')
+    return true
+  }
+  try {
+    const original = originalSessionRestart(session)
+    if (!original || operations.some(operation => operation.kind === 'restart' &&
+      operation.operationId === original.operationId && (operation.phase === 'failed' || operation.phase === 'succeeded'))) return false
+    void restartSessionInBackground({ kind: 'restart', operationId: original.operationId,
+      control: { ...control, run: original.previousRun }, subject: { hostId: control.hostId, agentSessionId: control.agentSessionId },
+      phase: 'unconfirmed', startedAt: Date.now() }, 'inspect')
+  } catch (error) {
+    state.reportError(error, { kind: 'indeterminate', subject: control })
+  }
+  return true
+}
+
+export function submitSessionRestart(target: ReturnType<typeof retainAgentMenuTarget>, operationId: string) {
+  // Claim the existing exact request if another presentation submitted while this one was open.
+  const session = agentMenuSession(useAppStore.getState().sessions, target)
+  if (session && inspectRetainedRestart(session)) return
+  const control = target.control
+  return restartSessionInBackground({ kind: 'restart', operationId, control,
+    subject: { hostId: control.hostId, agentSessionId: control.agentSessionId }, phase: 'pending', startedAt: Date.now() }, 'submit')
+}
+
+export function continueSessionRestart(operation: RestartOperation) {
+  return restartSessionInBackground(operation, 'continue')
+}
+
 /** Check reads the exact original owner; it never sends Stop or creates an Agent. */
 export async function inspectAgentOperation(operation: AgentOperationFeedback) {
   const key = agentOperationKey(operation), started = useAppStore.getState().agentOperations[key]
@@ -140,8 +178,8 @@ export async function inspectAgentOperation(operation: AgentOperationFeedback) {
   try {
     if (operation.kind === 'restart') return await restartSessionInBackground(operation, 'inspect')
     if (operation.kind === 'source-close') {
-      const { closeSourceWorkbenchInBackground } = await import('./source-workbench-close-background')
-      await closeSourceWorkbenchInBackground(operation, 'inspect')
+      const { inspectSourceWorkbenchClose } = await import('./source-workbench-close-background')
+      await inspectSourceWorkbenchClose(operation)
       return
     }
     if (operation.kind === 'stop') {

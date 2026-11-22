@@ -5,7 +5,7 @@ import { useVisibleWork } from '@agentmux/client-ui/use-visible-work'
 import { autoUpdate, computePosition, flip, offset, shift, size } from '@floating-ui/dom'
 import { useAppStore } from '../store'
 import { useWorkbenchPresentationActive } from '../lib/workbench-presentation'
-import { agentOperationKey, dismissAgentOperation, dismissTakeoverCardFeedback, inspectAgentOperation, restartSessionInBackground, type AgentOperationFeedback as Operation, type AgentOperationSubject } from '../lib/agent-operation-feedback'
+import { agentOperationKey, continueSessionRestart, dismissAgentOperation, dismissTakeoverCardFeedback, inspectAgentOperation, type AgentOperationFeedback as Operation, type AgentOperationSubject } from '../lib/agent-operation-feedback'
 import { stopSessionInBackground } from '../lib/session-stop-background'
 import { canDismissTakeoverCardFeedback, isDurableTakeoverCancellation, isRetainedTakeoverRecord } from '../lib/agent-operation'
 import { useAgentOperations } from '../lib/use-agent-operations'
@@ -207,10 +207,10 @@ function OperationFeedbackItem({ operation, compact, active, visible, onCardDism
         void stopSessionInBackground({ control: operation.control, operationId: operation.operationId }, { continueOriginal: true })
       }}><StopIcon size={12} />继续同次停止</Button> : null}
       {operation.kind === 'restart' && operation.canContinue ? <Button disabled={checking} onClick={() => {
-        void restartSessionInBackground(operation, 'continue')
+        void continueSessionRestart(operation)
       }}><RestartIcon size={12} />继续同次重启</Button> : null}
       {operation.kind === 'source-close' && operation.canContinue ? <Button disabled={checking} onClick={() => {
-        void import('../lib/source-workbench-close-background').then(({ closeSourceWorkbenchInBackground }) => closeSourceWorkbenchInBackground(operation, 'continue'))
+        void import('../lib/source-workbench-close-background').then(({ continueSourceWorkbenchClose }) => continueSourceWorkbenchClose(operation))
       }}>继续同次关闭</Button> : null}
       {takeover && !cancellation && hasRequest && ['partial', 'unconfirmed', 'failed'].includes(operation.phase) ? <Button className="agent-operation-feedback__quiet" disabled={checking || continuing || preparingCancel} aria-busy={continuing} onClick={() => {
         setContinuing(true)
