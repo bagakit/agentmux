@@ -25,7 +25,7 @@ export async function capturePerformancePanel({ root, evidence, captureScope = '
   const {build,loadConfigFromFile}=await import(pathToFileURL(require.resolve('vite')).href)
   const viteRequire=createRequire(require.resolve('vite')),esbuild=browserSourceBuild(viteRequire('esbuild')).build
   const {runProbeProcess,listProbeProcesses}=await import(pathToFileURL(path.join(desktop,'scripts/probe-process.mjs')).href)
-  const configFile=path.join(desktop,'scripts/fixtures/settings-overview/vitest.config.mts')
+  const configFile=path.join(desktop,'scripts/lib/vitest-desktop-source.mts')
   const {config}=await loadConfigFromFile({command:'build',mode:'production'},configFile,root)
   const privateRoot=await fs.mkdtemp(path.join(os.tmpdir(),'amx-performance-ui-'))
   await fs.mkdir(evidence,{recursive:true})

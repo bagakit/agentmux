@@ -3,7 +3,7 @@ import { appendFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { relative, resolve } from 'node:path'
 import { defineConfig } from 'vitest/config'
-import original from '../settings-overview/vitest.config.mts'
+import original from '../../lib/vitest-desktop-source.mts'
 const root = resolve(import.meta.dirname, '../../../../..')
 const pane = resolve(root, 'apps/desktop/src/renderer/src/components/BrowserPane.tsx')
 const mutations = {

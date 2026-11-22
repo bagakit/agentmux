@@ -22,7 +22,7 @@ const before = Object.fromEntries(await Promise.all(sourcePaths.map(async path =
 await mkdir(evidenceBase, { recursive: true })
 const evidence = await mkdtemp(resolve(evidenceBase, 'run-'))
 const proofPaths = [config, fixture, 'apps/desktop/scripts/verify-settings-host-liveness.mjs',
-  'apps/desktop/scripts/fixtures/settings-overview/vitest.config.mts',
+  'apps/desktop/scripts/lib/vitest-desktop-source.mts',
   'apps/desktop/test/helpers/composer-dom-fixture.tsx', 'vitest.setup.ts']
 const proofInputs = Object.fromEntries(await Promise.all(proofPaths.map(async path => {
   const bytes = await readFile(resolve(root, path)), snapshot = resolve(evidence, 'proof', path)

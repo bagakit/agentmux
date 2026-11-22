@@ -1,5 +1,5 @@
 import { defineConfig } from 'vitest/config'
-import overviewConfig from '../settings-overview/vitest.config.mts'
+import overviewConfig from '../../lib/vitest-desktop-source.mts'
 import { resolve } from 'node:path'
 
 // Main source owner plus the real compiled CLI; no UI mock or duplicate theme parser.

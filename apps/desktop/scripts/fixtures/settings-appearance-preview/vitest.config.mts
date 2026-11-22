@@ -1,5 +1,5 @@
 import { defineConfig } from 'vitest/config'
-import overviewConfig from '../settings-overview/vitest.config.mts'
+import overviewConfig from '../../lib/vitest-desktop-source.mts'
 
 // The existing radio/draft contracts consume actual Source aliases, never shared dist.
 export default defineConfig({

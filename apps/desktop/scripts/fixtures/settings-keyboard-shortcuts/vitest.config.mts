@@ -1,5 +1,5 @@
 import { defineConfig } from 'vitest/config'
-import overviewConfig from '../settings-overview/vitest.config.mts'
+import overviewConfig from '../../lib/vitest-desktop-source.mts'
 
 export default defineConfig({ ...overviewConfig, test: { ...overviewConfig.test, include: [
   'apps/desktop/test/settings-keyboard-shortcuts.test.tsx',

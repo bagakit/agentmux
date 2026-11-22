@@ -1,6 +1,6 @@
 import { defineConfig } from 'vitest/config'
 import { resolve } from 'node:path'
-import settings from '../settings-overview/vitest.config.mts'
+import settings from '../../lib/vitest-desktop-source.mts'
 
 export default defineConfig({
   ...settings,

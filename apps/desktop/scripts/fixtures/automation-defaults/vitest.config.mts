@@ -1,7 +1,7 @@
 import { defineConfig } from 'vitest/config'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import base from '../settings-overview/vitest.config.mts'
+import base from '../../lib/vitest-desktop-source.mts'
 
 const root = resolve(import.meta.dirname, '../../../../..')
 const clientExports = JSON.parse(readFileSync(resolve(root, 'packages/client-ui/package.json'), 'utf8')).exports

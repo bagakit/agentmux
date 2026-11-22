@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { appendFileSync, readFileSync } from 'node:fs'
 import { relative, resolve } from 'node:path'
 import { defineConfig } from 'vitest/config'
-import source from '../settings-overview/vitest.config.mts'
+import source from '../../lib/vitest-desktop-source.mts'
 
 const root = resolve(import.meta.dirname, '../../../../..')
 const client = 'packages/client-ui'

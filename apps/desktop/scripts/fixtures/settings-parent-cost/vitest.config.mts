@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, relative, resolve } from 'node:path'
 import { defineConfig } from 'vitest/config'
-import original from '../settings-overview/vitest.config.mts'
+import original from '../../lib/vitest-desktop-source.mts'
 
 const root = resolve(import.meta.dirname, '../../../../..')
 const evidence = resolve(process.env.AGENTMUX_SETTINGS_PARENT_EVIDENCE ?? resolve(root, ".bagakit/design/settings-followups-fixture/parent-cost-evidence/direct"))

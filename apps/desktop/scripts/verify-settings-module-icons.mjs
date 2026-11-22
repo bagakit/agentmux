@@ -30,7 +30,7 @@ try {
   if (error.code !== 'ENOENT') console.log('Settings module proof inputs changed; verifying the current candidate.')
 }
 const { build, loadConfigFromFile } = await import(pathToFileURL(require.resolve('vite')))
-const { config } = await loadConfigFromFile({ command: 'build', mode: 'production' }, path.join(desktop, 'scripts/fixtures/settings-overview/vitest.config.mts'), root)
+const { config } = await loadConfigFromFile({ command: 'build', mode: 'production' }, path.join(desktop, 'scripts/lib/vitest-desktop-source.mts'), root)
 const aliases = []
 for (const relative of ['packages/client-ui', 'apps/host', 'packages/identity', 'packages/capsule']) {
   const directory = path.join(root, relative), manifest = JSON.parse(await fs.readFile(path.join(directory, 'package.json'), 'utf8'))
@@ -51,7 +51,7 @@ const mutations = {
   'menu-binding': ['components/SettingsPanel.tsx', '<Icon size={15} aria-hidden="true" />', '', 'Menu module icon: profile']
 }
 const inputs = new Map(), relevant = file => file.startsWith('packages/client-ui/src/theme/') || file.includes('/components/settings/') || file.includes('/scripts/fixtures/settings-module-icons/') || file.endsWith('/verify-settings-module-icons.mjs') || file.endsWith('/SettingsPanel.tsx') || /styles\/(settings-[^/]+|surfaces)\.css$/.test(file)
-for (const file of ['package.json', 'pnpm-lock.yaml', 'apps/desktop/package.json', 'packages/client-ui/package.json', 'packages/identity/package.json', 'packages/capsule/package.json', 'packages/core/package.json', 'apps/host/package.json', 'apps/desktop/scripts/probe-process.mjs', 'apps/desktop/scripts/fixtures/settings-overview/vitest.config.mts', 'apps/desktop/scripts/verify-settings-module-icons.mjs', ...['main.cjs', 'entry.tsx', 'index.html', 'scenario.md'].map(file => 'apps/desktop/scripts/fixtures/settings-module-icons/' + file)]) inputs.set(file, hash(await fs.readFile(path.join(root, file))))
+for (const file of ['package.json', 'pnpm-lock.yaml', 'apps/desktop/package.json', 'packages/client-ui/package.json', 'packages/identity/package.json', 'packages/capsule/package.json', 'packages/core/package.json', 'apps/host/package.json', 'apps/desktop/scripts/probe-process.mjs', 'apps/desktop/scripts/lib/vitest-desktop-source.mts', 'apps/desktop/scripts/verify-settings-module-icons.mjs', ...['main.cjs', 'entry.tsx', 'index.html', 'scenario.md'].map(file => 'apps/desktop/scripts/fixtures/settings-module-icons/' + file)]) inputs.set(file, hash(await fs.readFile(path.join(root, file))))
 const receipt = { passed: false, source: {}, runs: [], runtime, aestheticReview: 'not-performed', boundary: 'Actual SettingsPanel, module contributions, original Profile draft and shared theme preview in private Chromium with controlled preview configuration/API ports. Not live Runtime, installed app or theme-editor save qualification.' }
 try {
   for (const variant of ['baseline', ...Object.keys(mutations)]) {

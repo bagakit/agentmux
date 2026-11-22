@@ -15,7 +15,7 @@ const proofPaths = [config, 'apps/desktop/scripts/verify-settings-prompts-source
   'apps/desktop/scripts/fixtures/settings-liquid-motion/vitest.config.mts',
   'apps/desktop/scripts/fixtures/settings-liquid-motion/product-dom.tsx',
   'apps/desktop/scripts/fixtures/settings-prompts/vitest.config.mts',
-  'apps/desktop/scripts/fixtures/settings-overview/vitest.config.mts',
+  'apps/desktop/scripts/lib/vitest-desktop-source.mts',
   'apps/desktop/test/helpers/config-owner-fixture.ts',
   'apps/desktop/test/helpers/composer-dom-fixture.tsx', 'vitest.setup.ts',
   ...['liquid', 'library', 'save', 'source-mutations'].map(name => `apps/desktop/test/settings-prompts-${name}.test.tsx`)]

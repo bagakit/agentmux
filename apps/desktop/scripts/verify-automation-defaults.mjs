@@ -11,6 +11,7 @@ const output = path.resolve(root, at >= 0 ? args[at + 1] : `.tmp/automation-defa
 await fs.mkdir(output, { recursive: true })
 const sha = value => createHash('sha256').update(value).digest('hex')
 const files = {
+  sourceConfig: 'apps/desktop/scripts/lib/vitest-desktop-source.mts',
   preferences: 'apps/desktop/src/shared/automation-preferences.ts', contracts: 'apps/desktop/src/shared/contracts.ts',
   schema: 'apps/desktop/src/main/config-store.ts', authored: 'apps/desktop/src/shared/config-edit.ts',
   scalar: 'apps/desktop/src/main/settings/modules/automation.ts', catalog: 'apps/desktop/src/main/settings/setting-catalog.ts',

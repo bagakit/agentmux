@@ -20,7 +20,7 @@ const fixture = 'apps/desktop/test/settings-parent-cost.test.tsx'
 const appPath = 'apps/desktop/src/renderer/src/App.tsx'
 const panelPath = 'apps/desktop/src/renderer/src/components/SettingsPanel.tsx'
 const proofPaths = [config, fixture, 'apps/desktop/scripts/fixtures/settings-parent-cost/observations.ts',
-  'apps/desktop/scripts/verify-settings-parent-cost.mjs', 'apps/desktop/scripts/fixtures/settings-overview/vitest.config.mts',
+  'apps/desktop/scripts/verify-settings-parent-cost.mjs', 'apps/desktop/scripts/lib/vitest-desktop-source.mts',
   'apps/desktop/test/settings-search.test.ts', 'apps/desktop/test/helpers/composer-dom-fixture.tsx',
   'apps/desktop/test/helpers/config-owner-fixture.ts', 'vitest.setup.ts']
 const adjacentTests = ['settings-search.test.ts', 'settings-draft-conflict.test.tsx', 'settings-keyboard-shortcuts.test.tsx',

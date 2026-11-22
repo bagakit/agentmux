@@ -77,7 +77,7 @@ for (const relative of [
   'apps/desktop/test/helpers/settings-schema-keys.ts',
   'apps/desktop/src/shared/contracts.ts', 'packages/core/src/settings-cli.ts',
   'apps/desktop/scripts/fixtures/settings-modules/vitest.config.mts',
-  'apps/desktop/scripts/fixtures/settings-overview/vitest.config.mts',
+  'apps/desktop/scripts/fixtures/settings-overview/vitest.config.mts', 'apps/desktop/scripts/lib/vitest-desktop-source.mts',
   'apps/desktop/scripts/verify-settings-modules.mjs', 'vitest.setup.ts'
 ]) await bind(relative)
 for (const name of ['modules', 'overview', 'structure', 'workbench', 'draft-conflict', 'search', 'modules-control', 'control', 'preferences-control']) {

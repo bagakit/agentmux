@@ -28,7 +28,7 @@ const proofPaths = [fileURLToPath(import.meta.url), config, test, 'apps/desktop/
   'apps/desktop/scripts/fixtures/performance-panel/capture.mjs', 'apps/desktop/scripts/fixtures/performance-panel/entry.tsx',
   'apps/desktop/scripts/fixtures/performance-panel/main.cjs', 'apps/desktop/scripts/fixtures/performance-panel/preload.cjs',
   'apps/desktop/scripts/fixtures/performance-panel/owner-entry.ts',
-  'apps/desktop/scripts/fixtures/performance-panel/index.html', 'apps/desktop/scripts/fixtures/settings-overview/vitest.config.mts',
+  'apps/desktop/scripts/fixtures/performance-panel/index.html', 'apps/desktop/scripts/lib/vitest-desktop-source.mts',
   'apps/desktop/scripts/probe-process.mjs', 'apps/desktop/test/helpers/composer-dom-fixture.tsx', 'vitest.setup.ts']
 const snapshot = async (paths, folder) => Object.fromEntries(await Promise.all(paths.map(async path => {
   const bytes = await readFile(resolve(root, path)), key = path.startsWith(root + '/') ? path.slice(root.length + 1) : path

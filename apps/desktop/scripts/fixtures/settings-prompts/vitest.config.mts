@@ -1,5 +1,5 @@
 import { defineConfig } from 'vitest/config'
-import overviewConfig from '../settings-overview/vitest.config.mts'
+import overviewConfig from '../../lib/vitest-desktop-source.mts'
 
 // Exact UI slice; inherit real Core source aliases and normal Git setup without rebuilding shared dist.
 export default defineConfig({

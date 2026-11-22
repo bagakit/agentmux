@@ -14,7 +14,7 @@ const require = createRequire(path.join(desktop, 'package.json'))
 const { build, loadConfigFromFile } = await import(pathToFileURL(require.resolve('vite')))
 assert.equal(spawnSync(process.execPath, ['--check', path.join(fixture, 'main.cjs')]).status, 0, 'Probe syntax preflight')
 const postcss = createRequire(require.resolve('vite'))('postcss')
-const { config } = await loadConfigFromFile({ command: 'build', mode: 'production' }, path.join(desktop, 'scripts/fixtures/settings-overview/vitest.config.mts'), root)
+const { config } = await loadConfigFromFile({ command: 'build', mode: 'production' }, path.join(desktop, 'scripts/lib/vitest-desktop-source.mts'), root)
 // Keep source consumers inside an isolated checkout; shared node_modules supplies dependencies only.
 const sourceAliases = []
 for (const relative of ['packages/client-ui', 'apps/host']) {

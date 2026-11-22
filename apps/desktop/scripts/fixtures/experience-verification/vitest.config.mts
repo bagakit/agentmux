@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url'
 import type { Task } from '@vitest/runner'
 import type { Reporter } from 'vitest/reporters'
 import { defineConfig } from 'vitest/config'
-import sourceConfig from '../settings-overview/vitest.config.mts'
+import sourceConfig from '../../lib/vitest-desktop-source.mts'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../../../../..')
 const test = process.env.AGENTMUX_EXPERIENCE_TEST!

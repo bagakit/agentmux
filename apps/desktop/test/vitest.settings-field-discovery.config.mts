@@ -2,7 +2,7 @@ import { defineConfig } from 'vitest/config'
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import sourceConfig from '../scripts/fixtures/settings-overview/vitest.config.mts'
+import sourceConfig from '../scripts/lib/vitest-desktop-source.mts'
 
 const clientRoot = resolve(import.meta.dirname, '../../../packages/client-ui')
 const clientExports = JSON.parse(readFileSync(resolve(clientRoot, 'package.json'), 'utf8')).exports

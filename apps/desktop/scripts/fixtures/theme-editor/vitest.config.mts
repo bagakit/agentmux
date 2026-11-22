@@ -1,6 +1,6 @@
 import { defineConfig } from 'vitest/config'
 import { resolve } from 'node:path'
-import settings from '../settings-overview/vitest.config.mts'
+import settings from '../../lib/vitest-desktop-source.mts'
 // Only native export filename randomness is fixed. Main writer and filesystem calls stay real.
 const nativeExportUuid = '\0test-native-theme-export-uuid'
 export default defineConfig({
