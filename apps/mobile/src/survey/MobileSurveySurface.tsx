@@ -1,8 +1,9 @@
+import { mobilePresentationIndex } from '../navigation/mobile-agent-status'
 import { mobileMemberSelection } from '../navigation/mobile-member-target'
 import { SemanticIcon } from '@agentmux/client-ui/icons'
 import { MobileHeaderMenu } from '../navigation/MobileHeaderMenu'
 import { isNoteMarkdownPath } from '@agentmux/client-ui/note/note-format'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useMemo, useCallback, useEffect, useRef, useState } from 'react'
 import type { AgentMuxSpaceCatalog } from '@agentmux/core/control'
 import type { AgentMuxHostedClient } from '@agentmux/core/hosted'
 import type { OpenHttpLink } from '@agentmux/client-ui/components/AgentMarkdown'
@@ -85,6 +86,7 @@ export function MobileSurveyCatalog({ client = null, connected = true, visible =
   const relations = catalog?.bindings.filter(binding => binding.zoneId === context.zoneId) ?? []
   const topics = catalog?.spaces.filter(space => space.kind === 'topic' && relations.some(binding => binding.spaceId === space.spaceId)) ?? []
   const relationsUnknown = relations.some(binding => !catalog?.spaces.some(space => space.spaceId === binding.spaceId) || catalog.spaces.find(space => space.spaceId === binding.spaceId)?.issue)
+  const presentations = useMemo(() => mobilePresentationIndex(catalog?.agentPresentation, catalog?.regions), [catalog])
   const openContent = (tab: AgentMuxSpaceCatalog['tabs'][number], region: Region) => {
     const key = targetKey(tab.zoneId, region)
     const zones = catalog?.zones.filter(zone => zone.zoneId === tab.zoneId) ?? []
@@ -104,7 +106,7 @@ export function MobileSurveyCatalog({ client = null, connected = true, visible =
   const selectionChanged = Boolean(selected && (!current || targetKey(context.zoneId, current) !== selected.key || !tabs.some(tab => tab.tabId === selected.tabId && tab.regionIds.includes(selected.region.regionId))
     || selected.zone && (!currentZone || currentZone.hostId !== selected.zone.hostId || currentZone.workspaceId !== selected.zone.workspaceId || currentZone.directoryPath !== selected.zone.directoryPath)))
   const openAgent = (region: Region, address?: AgentMuxSpaceCatalog['locations'][number]) => {
-    const row = catalog?.agentPresentation?.find(value => value.agentSessionId === region.agentSessionId)
+    const row = presentations.get(region.agentSessionId, region.execution?.hostId ?? null)
     const member = catalog && region.agentSessionId ? mobileMemberSelection(client, catalog, region.agentSessionId, address) : undefined
     if (region.agentSessionId) openSession(region.agentSessionId, { ...(member ? { member } : {}), name: row?.name ?? '名称未确认', project: row?.project ?? item?.name ?? '项目未确认', ...(address ? { context: address } : {}) })
   }
@@ -135,7 +137,7 @@ export function MobileSurveyCatalog({ client = null, connected = true, visible =
         <section aria-label="Tab 与 Region">{tabs.map(tab => <article className="mobile-survey-tab" key={tab.tabId}><h2>{tab.name || 'Tab 名称未确认'}</h2>{tab.issue && <MobileNotice identity={[tab.tabId,tab.issue]}>{tab.issue}</MobileNotice>}
           <ul>{tab.regionIds.map(regionId => {
             const regions = catalog?.regions.filter(value => value.tabId === tab.tabId && value.regionId === regionId) ?? [], region = regions.length === 1 ? regions[0] : undefined
-            const row = catalog?.agentPresentation?.find(value => value.agentSessionId === region?.agentSessionId)
+            const row = presentations.get(region?.agentSessionId, region?.execution?.hostId ?? null)
             const addresses = catalog?.locations.filter(value => value.tabId === tab.tabId && value.regionId === regionId) ?? []
             return <li key={regionId} className={region?.agentSessionId ? 'mobile-agent-row' : undefined}>
               {region?.kind === 'agent' && region.agentSessionId ? <MobileAgentRow agentSessionId={region.agentSessionId} identity={{ name: row?.name ?? '名称未确认', project: row?.project ?? item?.name ?? '项目未确认', ...(addresses.length === 1 ? { context: addresses[0] } : {}) }} className="mobile-menu-row" onOpen={() => openAgent(region, addresses.length === 1 ? addresses[0] : undefined)}><span><strong>{row?.name ?? '名称未确认'}</strong><small>{row?.recap?.text ?? row?.detail ?? '继续这个 Agent'}</small></span></MobileAgentRow>

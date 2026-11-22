@@ -10,7 +10,7 @@ import type { MobileAgentPresentation } from './mobile-agent-status'
  * Display labels are never read, and nothing here grants input, permission or recovery.
  */
 export type MobileNeedsYouReason = 'waiting' | 'error'
-export type MobileNeedsYouItem = { agentSessionId: string; reason: MobileNeedsYouReason }
+export type MobileNeedsYouItem = { hostId?: string; agentSessionId: string; reason: MobileNeedsYouReason }
 
 export function mobileNeedsYouReason(row: MobileAgentPresentation | undefined): MobileNeedsYouReason | null {
   if (!row) return null
@@ -25,15 +25,16 @@ export function mobileNeedsYou(rows: readonly MobileAgentPresentation[] | undefi
   const rank: Record<MobileNeedsYouReason, number> = { waiting: 0, error: 1 }
   const seen = new Set<string>(), items: MobileNeedsYouItem[] = []
   for (const row of rows ?? []) {
-    if (seen.has(row.agentSessionId)) continue
-    seen.add(row.agentSessionId)
+    const key = JSON.stringify([row.hostId ?? null, row.agentSessionId])
+    if (seen.has(key)) continue
+    seen.add(key)
     const reason = mobileNeedsYouReason(row)
-    if (reason) items.push({ agentSessionId: row.agentSessionId, reason })
+    if (reason) items.push({ ...(row.hostId ? { hostId: row.hostId } : {}), agentSessionId: row.agentSessionId, reason })
   }
   return items.map((item, index) => ({ item, index })).sort((a, b) => rank[a.item.reason] - rank[b.item.reason] || a.index - b.index).map(value => value.item)
 }
 
 /** Other objects waiting for the person, excluding the conversation currently in front of them. */
-export function mobileNeedsYouElsewhere(items: readonly MobileNeedsYouItem[], currentSessionId: string | null): number {
-  return items.filter(item => item.agentSessionId !== currentSessionId).length
+export function mobileNeedsYouElsewhere(items: readonly MobileNeedsYouItem[], currentSessionId: string | null, currentHostId?: string): number {
+  return items.filter(item => item.agentSessionId !== currentSessionId || !!item.hostId && item.hostId !== currentHostId).length
 }

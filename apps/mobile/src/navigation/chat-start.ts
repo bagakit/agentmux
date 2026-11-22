@@ -1,3 +1,4 @@
+import { mobilePresentationIndex } from './mobile-agent-status'
 import type { AgentMuxSpaceCatalog } from '@agentmux/core/control'
 import { isPrimaryMoteSpace } from '@agentmux/core/mote-preferences'
 import type { MobileObjectIdentity } from './MobileIdentity'
@@ -38,7 +39,7 @@ export function mobileChatStart(catalog: AgentMuxSpaceCatalog, recentMoteSpaceId
         place.groupId === main.groupId && place.tabId === main.tabId && place.regionId === main.regionId &&
         catalog.regions.some(region => region.regionId === place.regionId && region.tabId === place.tabId &&
           region.kind === 'agent' && region.agentSessionId === main.sessionId && region.execution?.hostId === main.hostId)) : []
-    const row = catalog.agentPresentation?.find(value => value.agentSessionId === main.sessionId)
+    const row = mobilePresentationIndex(catalog.agentPresentation, catalog.regions).get(main.sessionId, main.hostId)
     return { sessionId: main.sessionId, identity: { ...identity, name: row?.name ?? owner.name,
       ...(matches.length === 1 ? { context: matches[0] } : {}),
       mote: { ...identity.mote!, conversationName: row?.name } }, issue: null }

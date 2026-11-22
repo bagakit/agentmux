@@ -111,7 +111,7 @@ export function createAgentMuxSearchObservationOwner<C extends AgentMuxSearchRea
       const sessionsById = new Map<string, typeof sessions>()
       for (const session of sessions) { const rows = sessionsById.get(session.agentSessionId) ?? []; rows.push(session); sessionsById.set(session.agentSessionId, rows) }
       for (const presentation of facts.catalog.agentPresentation ?? []) {
-        const candidates = sessionsById.get(presentation.agentSessionId) ?? []
+        const candidates = (sessionsById.get(presentation.agentSessionId) ?? []).filter(session => presentation.hostId === undefined || session.hostId === presentation.hostId)
         if (candidates.length === 1) candidates[0]!.text = [presentation.name, ...candidates[0]!.text, presentation.project, presentation.detail, presentation.group, presentation.state, presentation.providerId, presentation.recap?.text ?? '']
         else if (candidates.length > 1) issues.push({ source: 'agent-presentation', code: 'SEARCH_PRESENTATION_SCOPE_UNCONFIRMED', message: 'An original presentation has several Session Host candidates; its name was not assigned to a guessed Host.', recovery: 'Inspect the original Host/Session presentation scope.' })
       }

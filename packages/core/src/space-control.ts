@@ -106,6 +106,8 @@ export type AgentMuxSpaceAppearance = {
   issue?: string
 }
 export type AgentMuxAgentPresentation = {
+  /** Execution Host observed for this Session, independent of its display project. */
+  hostId?: string | null
   agentSessionId: string; name: string; project: string; detail: string
   group: string; state: string; providerId: string
   recap: { text: string; source: string } | null

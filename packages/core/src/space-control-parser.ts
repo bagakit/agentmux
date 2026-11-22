@@ -496,7 +496,7 @@ function catalog(value: unknown, code: Code): AgentMuxSpaceCatalog {
       ...(Object.hasOwn(item, 'issue') ? { issue: string(item.issue, 'Appearance issue', code) } : {}) }
   }, 'Appearance', code), item => item.spaceId, 'Appearance', code) : undefined
   const agentPresentation = Object.hasOwn(source, 'agentPresentation') ? unique(list(source.agentPresentation, value => {
-    const item = fields(value, ['agentSessionId', 'name', 'project', 'detail', 'group', 'state', 'providerId', 'recap', 'avatar', 'stateMark', 'stateLabel', 'presenceUnknown', 'lastActivityAt', 'projectGroup'], code)
+    const item = fields(value, ['hostId', 'agentSessionId', 'name', 'project', 'detail', 'group', 'state', 'providerId', 'recap', 'avatar', 'stateMark', 'stateLabel', 'presenceUnknown', 'lastActivityAt', 'projectGroup'], code)
     const recap = item.recap === null ? null : fields(item.recap, ['text', 'source'], code)
     const avatar = Object.hasOwn(item, 'avatar') ? fields(item.avatar, ['tint', 'badge'], code) : undefined
     const grouping = Object.hasOwn(item, 'projectGroup') ? fields(item.projectGroup, ['key', 'projectId', 'hostId', 'name', 'spaceId'], code) : undefined
@@ -504,7 +504,8 @@ function catalog(value: unknown, code: Code): AgentMuxSpaceCatalog {
     if (Object.hasOwn(item, 'presenceUnknown') && typeof item.presenceUnknown !== 'boolean') fail('Agent presence presentation is invalid.', code)
     if (Object.hasOwn(item, 'lastActivityAt') && item.lastActivityAt !== null && (typeof item.lastActivityAt !== 'number' || !Number.isFinite(item.lastActivityAt) || item.lastActivityAt <= 0)) fail('Agent task activity time is invalid.', code)
 
-    return { agentSessionId: spaceControlId(item.agentSessionId, 'Agent presentation', code),
+    return { ...(Object.hasOwn(item, 'hostId') ? { hostId: item.hostId === null ? null : spaceControlId(item.hostId, 'Execution Host', code) } : {}),
+      agentSessionId: spaceControlId(item.agentSessionId, 'Agent presentation', code),
       name: string(item.name, 'Agent name', code), project: string(item.project, 'Project name', code),
       detail: string(item.detail, 'Activity detail', code), group: string(item.group, 'Presentation group', code),
       state: string(item.state, 'Presentation state', code), providerId: string(item.providerId, 'Provider', code),
@@ -516,7 +517,7 @@ function catalog(value: unknown, code: Code): AgentMuxSpaceCatalog {
       ...(grouping ? { projectGroup: { key: spaceControlId(grouping.key, 'Project group key', code, true), projectId: spaceControlId(grouping.projectId, 'Project identity', code, true), hostId: spaceControlId(grouping.hostId, 'Project Host', code), name: string(grouping.name, 'Project group name', code), spaceId: grouping.spaceId === null ? null : spaceControlId(grouping.spaceId, 'Project Space', code, true) } } : {}),
 
       ...(avatar ? { avatar: { ...(Object.hasOwn(avatar, 'tint') ? { tint: string(avatar.tint, 'Avatar tint', code) } : {}), ...(Object.hasOwn(avatar, 'badge') ? { badge: string(avatar.badge, 'Avatar badge', code) } : {}) } } : {}) }
-  }, 'Agent presentation', code), item => item.agentSessionId, 'Agent presentation', code) : undefined
+  }, 'Agent presentation', code), item => JSON.stringify([item.hostId ?? null, item.agentSessionId]), 'Agent presentation', code) : undefined
   const survey = Object.hasOwn(source, 'survey') ? (() => {
     const raw = fields(source.survey, ['items', 'pages', 'selection', 'issue', 'organization', 'profileView', 'pinnedReferences'], code)
     const selection = parseSurveySelection(raw.selection, code)

@@ -1,3 +1,4 @@
+import { mobilePresentationIndex } from './mobile-agent-status'
 import { mobileMemberSelection } from './mobile-member-target'
 import { createPortal } from 'react-dom'
 import { IconButton } from '@agentmux/client-ui/components/IconButton'
@@ -50,7 +51,7 @@ export type MobileSpatialNavigationProps = { home: MobileHome; client: AgentMuxH
   needsYou?: readonly MobileNeedsYouItem[]; onPresentation?(client: AgentMuxHostedClient | null, rows: readonly MobileAgentPresentation[] | undefined, issue?: string | null): void }
 type Region = Catalog['regions'][number]
 /** A discovered SID is navigable even before the SDK has hydrated its metadata. */
-type SessionReference = Pick<AgentMuxAgentSession, 'agentSessionId'> & Partial<Pick<AgentMuxAgentSession, 'providerId'>>
+type SessionReference = Pick<AgentMuxAgentSession, 'agentSessionId'> & Partial<Pick<AgentMuxAgentSession, 'providerId' | 'hostId'>>
 type ContentTarget = { key: string; spaceId: string; spaceName: string; tabName: string; tabId: string; zoneId: string | null; region: Region; zone?: Catalog['zones'][number] }
 const EMPTY_CONTEXT: MobileSpatialContext = { spaceId: null, tabId: null, regionId: null }
 const contentKey = (spaceId: string, zoneId: string | null, region: Region) => JSON.stringify([spaceId, zoneId, region.tabId, region.regionId, region.kind, region.browserId ?? null, region.file ?? null])
@@ -210,10 +211,10 @@ export const MobileSpatialNavigation = memo(function MobileSpatialNavigation({ h
     return value
   }, [client, sessions, needsMetadataDirectory, metadataRevision, metadataScope, revision])
   const sessionById = useMemo(() => new Map(metadata.sessions.map(session => [session.agentSessionId, session])), [metadata.sessions])
-  const focusRowById = useMemo(() => new Map((focusRows ?? []).map(row => [row.agentSessionId, row])), [focusRows])
+  const focusRowById = useMemo(() => mobilePresentationIndex(focusRows, catalog?.regions), [focusRows, catalog])
   const spaces = catalog?.spaces ?? []
   const directory = useMemo(() => {
-    const rows = new Map<string, NonNullable<Catalog['agentPresentation']>[number]>()
+    const rows = mobilePresentationIndex(catalog?.agentPresentation, catalog?.regions)
     const owners = new Map<string, Catalog['spaces'][number]>()
     const motes = new Map<string, NonNullable<Catalog['motePresentation']>[number]>()
     const appearances = new Map<string, NonNullable<Catalog['appearance']>[number]>()
@@ -224,7 +225,6 @@ export const MobileSpatialNavigation = memo(function MobileSpatialNavigation({ h
     const regionsByTab = new Map<string, Region[]>()
     const locationIndex = mobileAgentLocations(catalog)
     const occurrences = new Map<string, AgentMuxSpaceAddress[]>()
-    for (const row of catalog?.agentPresentation ?? []) if (!rows.has(row.agentSessionId)) rows.set(row.agentSessionId, row)
     for (const owner of catalog?.spaces ?? []) if (!owners.has(owner.spaceId)) owners.set(owner.spaceId, owner)
     for (const mote of catalog?.motePresentation ?? []) if (!motes.has(mote.spaceId)) motes.set(mote.spaceId, mote)
     for (const appearance of catalog?.appearance ?? []) if (!appearances.has(appearance.spaceId)) appearances.set(appearance.spaceId, appearance)
@@ -251,11 +251,12 @@ export const MobileSpatialNavigation = memo(function MobileSpatialNavigation({ h
     })
     return { rows, owners, motes, appearances, zonesByOwner, tabsByOwner, tabsById, regionsByTab, locationIndex, occurrences, issues }
   }, [catalog])
-  const reference = (id: string, focus = false): SessionReference => {
-    const known = sessionById.get(id), row = directory.rows.get(id)
+  const reference = (id: string, focus = false, hostId?: string | null): SessionReference => {
+    const candidate = sessionById.get(id), row = directory.rows.get(id, hostId)
+    const known = !hostId || candidate?.hostId === hostId ? candidate : undefined
     if (sessions !== undefined && known) return known
-    if (row?.providerId) return { agentSessionId: id, providerId: row.providerId }
-    if (!focus && home !== 'focus') {
+    if (row?.providerId) return { agentSessionId: id, providerId: row.providerId, ...(row.hostId ? { hostId: row.hostId } : {}) }
+    if (!hostId && !focus && home !== 'focus') {
       const previous = memberReferences.get(id)
       if (previous) return previous
       if (contentVisible && client) {
@@ -269,7 +270,7 @@ export const MobileSpatialNavigation = memo(function MobileSpatialNavigation({ h
       }
     }
     if (known) return known
-    return { agentSessionId: id }
+    return { agentSessionId: id, ...(hostId ? { hostId } : {}) }
   }
   const matchingSpaces = spaces.filter(item => item.spaceId === spaceId)
   const space = matchingSpaces.length === 1 ? matchingSpaces[0] : undefined
@@ -279,30 +280,30 @@ export const MobileSpatialNavigation = memo(function MobileSpatialNavigation({ h
     return hostId ? directory.locationIndex.byAgent.get(agentLocationKey(hostId, id)) ??
       (groups.some(group => group.hostId === null) ? undefined : { hostId, agentSessionId: id, addresses: [], summary: { state: 'confirmed' as const, count: 0 } }) : groups.length === 1 ? groups[0] : undefined
   }
-  const locations = (id: string) => locationGroup(id, sessionById.get(id)?.hostId ?? directory.rows.get(id)?.projectGroup?.hostId)?.addresses ?? []
+  const locations = (id: string, hostId?: string) => locationGroup(id, hostId ?? sessionById.get(id)?.hostId ?? directory.rows.get(id)?.hostId)?.addresses ?? []
   const moteIdentity = (owner: Catalog['spaces'][number]): NonNullable<MobileObjectIdentity['mote']> => {
     const facts = directory.motes.get(owner.spaceId)
     const main = facts?.quickMode.status === 'saved' ? facts.quickMode.defaults.conversation : undefined
     return { spaceId: owner.spaceId, name: owner.name, facts,
-      conversationName: main ? directory.rows.get(main.sessionId)?.name : undefined,
+      conversationName: main ? directory.rows.get(main.sessionId, main.hostId)?.name : undefined,
       appearance: directory.appearances.get(owner.spaceId) }
   }
   const spaceIdentity = (owner: Catalog['spaces'][number]): MobileObjectIdentity => ({ name: owner.name, project: owner.name,
     ...(owner.kind === 'mote' ? { mote: moteIdentity(owner) } : {}) })
-  const identity = (session: SessionReference, occurrence?: AgentMuxSpaceAddress | null, row = directory.rows.get(session.agentSessionId), choice?: MobileAgentLocationChoice): MobileObjectIdentity => {
-    const candidates = locations(session.agentSessionId)
+  const identity = (session: SessionReference, occurrence?: AgentMuxSpaceAddress | null, row = directory.rows.get(session.agentSessionId, session.hostId), choice?: MobileAgentLocationChoice): MobileObjectIdentity => {
+    const candidates = locations(session.agentSessionId, row?.hostId ?? session.hostId)
     const context = choice?.place ?? (occurrence === null ? undefined : occurrence ?? (candidates.length === 1 ? candidates[0] : undefined))
     const owner = context?.spaceId ? directory.owners.get(context.spaceId) : undefined
     const member = choice ? choice.member : catalog ? mobileMemberSelection(client, catalog, session.agentSessionId, context,
-      sessionById.get(session.agentSessionId)?.hostId ?? row?.projectGroup?.hostId ?? undefined) : undefined
+      row?.hostId ?? session.hostId ?? undefined) : undefined
     return { name: row?.name ?? '名称未确认', project: row?.project ?? owner?.name ?? '项目未确认',
       ...(context ? { context } : {}), ...(member ? { member } : {}), ...(owner?.kind === 'mote' ? { mote: moteIdentity(owner) } : {}) }
   }
   const sessionRow = (session: SessionReference, key = session.agentSessionId, context?: AgentMuxSpaceAddress | null, tabName?: string | null, places?: AgentMuxSpaceAddress[], hostId?: string | null, focus = false) => {
-    const row = (focus ? focusRowById : directory.rows).get(session.agentSessionId), object = identity(session, context, row)
+    const row = (focus ? focusRowById : directory.rows).get(session.agentSessionId, hostId ?? session.hostId), object = identity(session, context, row)
     const execution = directory.locationIndex.bySession.get(session.agentSessionId)
-    const executionHost = execution?.length === 1 ? execution[0]!.hostId : execution ? null : sessionById.get(session.agentSessionId)?.hostId
-    const group = locationGroup(session.agentSessionId, hostId ?? sessionById.get(session.agentSessionId)?.hostId ?? executionHost)
+    const executionHost = hostId ?? row?.hostId ?? session.hostId ?? (execution?.length === 1 ? execution[0]!.hostId : null)
+    const group = locationGroup(session.agentSessionId, executionHost)
     const isCurrent = focus && focusSelected?.agentSessionId === session.agentSessionId && focusSelected.hostId === executionHost
     const providerId = row?.providerId || session.providerId
     const currentScope = () => { const current = directorySource.current; return directoryMounted.current && current.client === client && current.connected && current.home === home && current.spaceId === spaceId }
@@ -324,7 +325,7 @@ export const MobileSpatialNavigation = memo(function MobileSpatialNavigation({ h
       const key = row.projectGroup?.key ?? 'unconfirmed-projects'
       let entry = groups.get(key)
       if (!entry) { entry = { project: row.projectGroup, values: [] }; groups.set(key, entry) }
-      entry.values.push(sessionById.get(row.agentSessionId) ?? { agentSessionId: row.agentSessionId, providerId: row.providerId })
+      entry.values.push({ agentSessionId: row.agentSessionId, providerId: row.providerId, ...(row.hostId ? { hostId: row.hostId } : {}) })
     }
     return groups
   }, [focusReady, focusRows, sessionById])
@@ -358,7 +359,7 @@ export const MobileSpatialNavigation = memo(function MobileSpatialNavigation({ h
         if (!main) { configure(); return }
         const places = facts?.conversation ? directory.occurrences.get(JSON.stringify([owner.spaceId, main.tabId, main.regionId]))?.filter(place =>
           place.displayWorkspaceId === main.displayWorkspaceId && place.groupId === main.groupId && place.tabId === main.tabId && place.regionId === main.regionId) ?? [] : []
-        const session = reference(main.sessionId)
+        const session = reference(main.sessionId, false, main.hostId)
         const object = { ...identity(session, places.length === 1 ? places[0] : null), project: owner.name, mote: moteIdentity(owner) }
         if (openMainAgent) openMainAgent(main.sessionId, object, main.hostId)
         else openSession(main.sessionId, object)
@@ -374,7 +375,7 @@ export const MobileSpatialNavigation = memo(function MobileSpatialNavigation({ h
       for (const tab of ownerTabs) for (const region of directory.regionsByTab.get(tab.tabId) ?? []) {
         if (region.kind !== 'agent' || !tab.regionIds.includes(region.regionId)) continue
         if (!region.agentSessionId) { unconfirmedAgent = true; continue }
-        const id = region.agentSessionId, key = agentLocationKey(region.execution?.hostId ?? null, id), member = members.get(key) ?? { session: reference(id), hostId: region.execution?.hostId ?? null, places: [] }
+        const id = region.agentSessionId, key = agentLocationKey(region.execution?.hostId ?? null, id), member = members.get(key) ?? { session: reference(id, false, region.execution?.hostId), hostId: region.execution?.hostId ?? null, places: [] }
         member.places.push(...directory.occurrences.get(JSON.stringify([owner.spaceId, region.tabId, region.regionId])) ?? [])
         members.set(key, member)
       }
@@ -398,7 +399,7 @@ export const MobileSpatialNavigation = memo(function MobileSpatialNavigation({ h
           const matches = catalog?.regions.filter(region => region.tabId === tab.tabId && region.regionId === id) ?? []
           return matches.length === 1 ? matches[0] : undefined
         }).filter(region => region !== undefined).map(region => {
-          const session = region.agentSessionId ? reference(region.agentSessionId) : undefined
+          const session = region.agentSessionId ? reference(region.agentSessionId, false, region.execution?.hostId) : undefined
           const occurrences = catalog?.locations.filter(value => value.spaceId === owner.spaceId && value.tabId === tab.tabId && value.regionId === region.regionId) ?? []
           const currentContent = home === 'space' && !selectionChanged && context.spaceId === owner.spaceId && context.tabId === tab.tabId && context.regionId === region.regionId && selectedKey === contentKey(owner.spaceId, tab.zoneId, region)
           return session ? sessionRow(session, JSON.stringify([region.execution?.hostId, tab.tabId, region.regionId]), occurrences.length === 1 ? occurrences[0] : null, tab.regionIds.length === 1 ? tab.name : undefined, occurrences, region.execution?.hostId)
@@ -411,10 +412,10 @@ export const MobileSpatialNavigation = memo(function MobileSpatialNavigation({ h
     </>
   }
   const filteredSessions = (values: SessionReference[]) => values.filter(session => {
-    const object = identity(session, undefined, focusRowById.get(session.agentSessionId))
+    const object = identity(session, undefined, focusRowById.get(session.agentSessionId, session.hostId))
     return matching(object.name + ' ' + object.project + ' ' + session.providerId)
   })
-  const availableSessions = !focusConfirmed ? filteredSessions(metadata.sessions.filter(session => !focusRowById.has(session.agentSessionId))) : []
+  const availableSessions = !focusConfirmed ? filteredSessions(metadata.sessions.filter(session => !focusRowById.get(session.agentSessionId, session.hostId))) : []
   const focusIssues = [...(issue ? [{ source: '空间目录', message: issue }] : !focusConfirmed ? [{ source: 'Focus', message: connected ? '原 Focus 呈现资料尚未返回。' : '连接暂不可用。' }] : []), ...(metadata.issue ? [{ source: '会话目录', message: metadata.issue }] : []), ...directory.issues]
   const focusView = focusVisited.current ? <MobileNoticeScope owner={client} identity={['focus']}><section className="mobile-spatial-panel mobile-focus-facet">
     <div className="mobile-section-heading mobile-page-header"><MobileHeaderMenu /><div><h1>Focus</h1>
@@ -429,8 +430,8 @@ export const MobileSpatialNavigation = memo(function MobileSpatialNavigation({ h
       {needsYou.length > 0 && !focusQuery.trim() && <section className="mobile-needs-you" aria-label={`需要你 · ${needsYou.length}`}>
         <header><span>需要你</span><span className="mobile-tab-badge" aria-hidden="true">{needsYou.length}</span></header>
         <ul>{needsYou.map(item => {
-          const session = reference(item.agentSessionId, true), object = identity(session), row = directory.rows.get(item.agentSessionId)
-          return <li key={item.agentSessionId} className="mobile-needs-you-card" data-reason={item.reason}><button type="button" className="mobile-needs-you-ticket" data-reason={item.reason}
+          const session = reference(item.agentSessionId, true, item.hostId), object = identity(session), row = directory.rows.get(item.agentSessionId, item.hostId)
+          return <li key={agentLocationKey(item.hostId ?? null, item.agentSessionId)} className="mobile-needs-you-card" data-reason={item.reason}><button type="button" className="mobile-needs-you-ticket" data-reason={item.reason}
             aria-label={`${object.name} · ${item.reason === 'error' ? '出错' : '需要你'} · 打开对话`} onClick={() => (openFocusSession ?? openSession)(item.agentSessionId, object)}>
             <span className="mobile-row-avatar"><AgentAvatarFace providerId={row?.providerId || session.providerId} appearance={row?.avatar} size={20} /><span className="mobile-row-status"><FocusStateMark kind={item.reason === 'error' ? 'error' : 'attention'} /></span></span>
             <span><strong>{object.name}</strong><small>{item.reason === 'error' ? '出错 · 需要处理' : row?.projectGroup?.name ?? object.project}</small></span>
@@ -442,11 +443,11 @@ export const MobileSpatialNavigation = memo(function MobileSpatialNavigation({ h
       <div className="mobile-focus-projects">{[...projectRows].map(([key, { project, values }]) => {
         const matchingValues = filteredSessions(values)
         if (!matchingValues.length) return null
-        return <section className="mobile-focus-project" key={key} data-project-key={key} data-project-confirmed={Boolean(project)}><h2 className="mobile-spatial-subheading">{project?.spaceId && <MobileIdentity appearanceRevision={revision} objectSpaceId={project.spaceId} appearance={directory.appearances.get(project.spaceId)} identity={{ name: project.name, project: project.name, ...(directory.owners.get(project.spaceId)?.kind === 'mote' ? { mote: moteIdentity(directory.owners.get(project.spaceId)!) } : {}) }} client={client} connected={connected} visible={focusActive} size={20} />}<strong>{project?.name ?? '其他'}</strong>{project?.hostId && project.hostId !== 'local' && <small>{project.hostId}</small>}<span>{matchingValues.length}</span></h2><ul className="mobile-session-list">{matchingValues.map(session => sessionRow(session, session.agentSessionId, undefined, undefined, undefined, undefined, true))}</ul></section>
+        return <section className="mobile-focus-project" key={key} data-project-key={key} data-project-confirmed={Boolean(project)}><h2 className="mobile-spatial-subheading">{project?.spaceId && <MobileIdentity appearanceRevision={revision} objectSpaceId={project.spaceId} appearance={directory.appearances.get(project.spaceId)} identity={{ name: project.name, project: project.name, ...(directory.owners.get(project.spaceId)?.kind === 'mote' ? { mote: moteIdentity(directory.owners.get(project.spaceId)!) } : {}) }} client={client} connected={connected} visible={focusActive} size={20} />}<strong>{project?.name ?? '其他'}</strong>{project?.hostId && project.hostId !== 'local' && <small>{project.hostId}</small>}<span>{matchingValues.length}</span></h2><ul className="mobile-session-list">{matchingValues.map(session => sessionRow(session, agentLocationKey(session.hostId ?? null, session.agentSessionId), undefined, undefined, undefined, session.hostId, true))}</ul></section>
       })}</div>
       {focusConfirmed && !rows.length && <p className="mobile-spatial-empty">暂无会话</p>}
       {!focusConfirmed && metadata.pending && !metadata.sessions.length && <p className="mobile-spatial-empty" role="status">正在读取已有会话…</p>}
-      {availableSessions.length > 0 && <section className="mobile-focus-available" aria-label="已有会话"><h2 className="mobile-spatial-subheading">已有会话<span>项目与排序待确认</span></h2><ul className="mobile-session-list">{availableSessions.map(session => sessionRow(session, session.agentSessionId, undefined, undefined, undefined, undefined, true))}</ul></section>}
+      {availableSessions.length > 0 && <section className="mobile-focus-available" aria-label="已有会话"><h2 className="mobile-spatial-subheading">已有会话<span>项目与排序待确认</span></h2><ul className="mobile-session-list">{availableSessions.map(session => sessionRow(session, agentLocationKey(session.hostId ?? null, session.agentSessionId), undefined, undefined, undefined, session.hostId, true))}</ul></section>}
 
   </section></MobileNoticeScope> : null
   const directoryView = contentVisited.current && <MobileNoticeScope owner={client} identity={[home,spaceId,context.tabId,context.regionId]}><MobileWorkfaceFrame className="mobile-spatial-panel" presentation={panes} data-wide-space={wideSpace || undefined} hidden={home === 'focus'}>

@@ -591,7 +591,7 @@ function MobileAppContent({ client, connection, platform: basePlatform, native =
   const focusSelected = useMemo(() => selected ? { hostId: selected.hostId, agentSessionId: selected.agentSessionId } : null, [selected?.hostId, selected?.agentSessionId])
   const attention = useMobileAttentionCatalog(client, connected && workspaceVisible, directoryVisible || focusVisible || !exposed)
   const needsYou = attention.items
-  const needsYouElsewhere = mobileNeedsYouElsewhere(needsYou, current.session ? workface.selectedSessionId : null)
+  const needsYouElsewhere = mobileNeedsYouElsewhere(needsYou, current.session ? workface.selectedSessionId : null, selected?.hostId)
   const threadsVisible = current.threads
   const conversationVisible = workspaceVisible && current.conversation
   const moteTitle = objectIdentity?.mote?.name ?? 'Mote 名称未确认'

@@ -1,3 +1,4 @@
+import { mobilePresentationIndex } from './mobile-agent-status'
 import { mobileMemberSelection } from './mobile-member-target'
 import { MobileNoticeScope } from '../notices/MobileNotice'
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -25,6 +26,7 @@ export function MobileZoneWorkface({ client, zoneId, name, visible, openSession,
   const mounted = useRef(false)
   useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
   const catalog = accepted?.catalog ?? null
+  const presentations = useMemo(() => mobilePresentationIndex(catalog?.agentPresentation, catalog?.regions), [catalog])
   const locationIndex = useMemo(() => mobileAgentLocations(catalog), [catalog])
   const currentAccepted = accepted?.client === client && accepted.key === key
   const isCurrent = () => mounted.current && current.current.visible && accepted === current.current.accepted && accepted?.client === current.current.client && accepted.key === current.current.key
@@ -56,7 +58,7 @@ export function MobileZoneWorkface({ client, zoneId, name, visible, openSession,
         if (accepted!.expectedAgent !== undefined && (accepted!.expectedAgent === null ? region.kind !== 'launcher' || region.agentSessionId !== null
           : region.kind !== 'agent' || region.agentSessionId !== accepted!.expectedAgent.agentSessionId || region.execution?.hostId !== accepted!.expectedAgent.hostId))
           return <p key={region.regionId} className="mobile-spatial-notice">这个讨论还没确认对应的 Mac 与对话，收件人不变。</p>
-        const agent = catalog.agentPresentation?.find(value => value.agentSessionId === region.agentSessionId)
+        const agent = presentations.get(region.agentSessionId, region.execution?.hostId ?? null)
         const occurrences = catalog.locations.filter(place => place.tabId === tab.tabId && place.regionId === region.regionId)
         const identity = (occurrence?: typeof occurrences[number], choice?: MobileAgentLocationChoice): MobileObjectIdentity => {
           const context = choice?.place ?? occurrence

@@ -1,3 +1,4 @@
+import { mobilePresentationIndex } from '../navigation/mobile-agent-status'
 import { MobileNotice } from '../notices/MobileNotice'
 import { useEffect, useRef, useState } from 'react'
 import type { AgentMuxHostedClient } from '@agentmux/core/hosted'
@@ -36,10 +37,11 @@ export function MobileGoalSessions({ client, sessionIds, visible, openSession, g
         const result = await client.forwardRpc!('space.ls', { target: {}, presentation: true })
         if (live) {
           if (goal && JSON.stringify(before) !== JSON.stringify(mobileGoalDraftSource(client, getDeviceWorkface()))) throw new Error('读取期间 Mac 连接已变化。')
-          const related = result.catalog.agentPresentation?.filter(row => references.includes(row.agentSessionId)) ?? []
+          const bySession = mobilePresentationIndex(result.catalog.agentPresentation, result.catalog.regions)
+          const related = references.flatMap(id => { const row = bySession.get(id); return row ? [row] : [] })
           const retainPrevious = !goal || !!rowsScope.current && !!factScope && sameMobileGoalDraftScope(rowsScope.current, factScope)
           rowsScope.current = before?.scope ?? null
-          setRows(previous => references.flatMap(id => { const row = related.find(value => value.agentSessionId === id) ?? (retainPrevious ? previous.find(value => value.agentSessionId === id) : undefined); return row ? [row] : [] }))
+          setRows(previous => references.flatMap(id => { const row = related.find(value => value.agentSessionId === id) ?? (retainPrevious && result.catalog.agentPresentation === undefined ? previous.find(value => value.agentSessionId === id) : undefined); return row ? [row] : [] }))
           setIssue(related.length < references.length ? '部分关联 Agent 的名称和状态还没确认，仍可打开会话。' : '')
         }
       } catch (error) { if (live) setIssue(`读取关联 Agent 失败：${error instanceof Error ? error.message : String(error)}。仍可打开会话或刷新。`) }

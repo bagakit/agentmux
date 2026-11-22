@@ -32,11 +32,6 @@ export function readAgentPresentation(state: State, locations?: { catalog: Agent
   layouts: Readonly<Record<string, WorkspaceLayout>>; executionFor: Parameters<ReturnType<typeof createFocusContextIdentitySelector>>[5]; known: boolean;
   originalGraph?: Parameters<ReturnType<typeof createFocusContextIdentitySelector>>[7] }): NonNullable<AgentMuxSpaceCatalog['agentPresentation']> {
   const sessions = new Map(state.sessions.map(value => [focusContextIdentityKey(value.hostId, value.id), value]))
-  const originalHosts = new Map<string, Set<string>>()
-  for (const session of state.sessions) if (session.control.kind === 'agent') {
-    const hosts = originalHosts.get(session.control.agentSessionId) ?? new Set<string>()
-    hosts.add(session.control.hostId); originalHosts.set(session.control.agentSessionId, hosts)
-  }
   const projection = originalFocus(state)
   const identities = locations ? originalLocations(locations.catalog, workbenchNavigationTabs(state.tabs ?? {}), projection.laneContexts,
     state.config, locations.layouts, locations.executionFor, locations.known, locations.originalGraph) : new Map()
@@ -48,15 +43,12 @@ export function readAgentPresentation(state: State, locations?: { catalog: Agent
     const lane = groups.size === 1 ? memberships[0] : undefined
     const objectLane = lane?.objectKind === 'mote' || lane?.objectKind === 'topic'
     const original = sessions.get(focusContextIdentityKey(row.hostId, row.id))
-    // The existing public presentation DTO has a SID-only subject. It cannot
-    // select a Host's project when that SID appears at several original Hosts.
-    const uniqueSubject = original?.control.kind !== 'agent' || originalHosts.get(original.control.agentSessionId)?.size === 1
-    const projectGroup = uniqueSubject && lane && !lane.locationUnconfirmed && lane.projectId && (objectLane || lane.projectSpaceId) ? { key: objectLane ? lane.id : focusProjectKey(lane.hostId, lane.projectId), projectId: lane.projectId,
+    const projectGroup = lane && !lane.locationUnconfirmed && lane.projectId && (objectLane || lane.projectSpaceId) ? { key: objectLane ? lane.id : focusProjectKey(lane.hostId, lane.projectId), projectId: lane.projectId,
       hostId: lane.hostId, name: objectLane ? lane.labels.at(-1)! : lane.labels[0]!,
       spaceId: objectLane ? lane.objectIconKey ?? null : lane.projectSpaceId ?? null } : undefined
     const executorId = original?.kind === 'agent' ? original.executorId : undefined
     const avatar = executorId ? state.config?.executors[executorId]?.avatar ?? state.config?.appearance.agentAvatars?.[executorId] : undefined
-    return { agentSessionId: original?.control.kind === 'agent' ? original.control.agentSessionId : row.id, name: row.name, project: row.workspace ? row.workspaceName : 'Project unconfirmed',
+    return { hostId: original?.control.kind === 'agent' ? original.control.hostId : row.hostId, agentSessionId: original?.control.kind === 'agent' ? original.control.agentSessionId : row.id, name: row.name, project: row.workspace ? row.workspaceName : 'Project unconfirmed',
       detail: row.detail, group: row.bucket, state: row.state, providerId: row.providerId ?? '',
       stateMark: focusStateMarkKind(row), stateLabel: row.stateLabel, presenceUnknown: row.runUnobserved === true, lastActivityAt: row.lastActivityAt ?? null, ...(projectGroup ? { projectGroup } : {}),
       recap: row.recap ? { text: row.recap.text, source: row.recap.source } : null, ...(avatar ? { avatar } : {}) }

@@ -1,6 +1,31 @@
 import type { AgentMuxSpaceCatalog } from '@agentmux/core/control'
 
 export type MobileAgentPresentation = NonNullable<AgentMuxSpaceCatalog['agentPresentation']>[number]
+/** Bare legacy rows are usable only when the original spatial directory has one possible subject. */
+export function mobilePresentationIndex(rows: readonly MobileAgentPresentation[] | undefined, regions: AgentMuxSpaceCatalog['regions'] = []) {
+  const subjects = new Map<string, Set<string | null>>()
+  for (const region of regions) if (region.agentSessionId) {
+    const hosts = subjects.get(region.agentSessionId) ?? new Set()
+    hosts.add(region.execution?.hostId ?? null); subjects.set(region.agentSessionId, hosts)
+  }
+  const byHost = new Map<string, MobileAgentPresentation>(), unique = new Map<string, MobileAgentPresentation | null>()
+  for (const row of rows ?? []) {
+    const id = row.agentSessionId
+    if (row.hostId !== undefined) byHost.set(JSON.stringify([row.hostId, id]), row)
+    unique.set(id, unique.has(id) ? null : row)
+  }
+  return {
+    get(id: string | null | undefined, hostId?: string | null) {
+      if (!id) return undefined
+      const row = unique.get(id), hosts = subjects.get(id)
+      if (hostId === undefined) return hosts && hosts.size > 1 ? undefined : row ?? undefined
+      const exact = byHost.get(JSON.stringify([hostId, id]))
+      if (exact) return exact
+      return row && row.hostId === undefined && (!hosts?.size || hosts.size === 1 && hosts.has(hostId)) ? row : undefined
+    }
+  }
+}
+
 /** Display density only. This never qualifies input, recovery, or Runtime health. */
 export function ordinaryUnknownAgentStatus(presentation: MobileAgentPresentation | undefined, hasRequest = false): boolean {
   if (hasRequest || presentation?.group === 'attention' || presentation?.stateMark === 'attention' || presentation?.stateMark === 'error' ||

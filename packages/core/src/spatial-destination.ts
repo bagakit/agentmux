@@ -45,7 +45,7 @@ export function selectSpatialCatalog(catalog: AgentMuxSpaceCatalog, target: Agen
   const selectedSpaceIds = new Set(selectedBindings.map(binding => binding.spaceId))
   return {
     ...(catalog.motePresentation ? { motePresentation: catalog.motePresentation.filter(value => target.spaceId ? value.spaceId === target.spaceId : selectedSpaceIds.has(value.spaceId)) } : {}),
-    ...(catalog.agentPresentation ? { agentPresentation: catalog.agentPresentation.filter(value => catalog.regions.some(region => region.agentSessionId === value.agentSessionId && selectedIds.has(region.tabId))) } : {}),
+    ...(catalog.agentPresentation ? { agentPresentation: catalog.agentPresentation.filter(value => catalog.regions.some(region => region.agentSessionId === value.agentSessionId && (value.hostId === undefined || (region.execution?.hostId ?? null) === value.hostId) && selectedIds.has(region.tabId))) } : {}),
     ...(catalog.appearance ? { appearance: catalog.appearance.filter(value => target.spaceId ? value.spaceId === target.spaceId : selectedSpaceIds.has(value.spaceId)) } : {}),
     spaces: catalog.spaces.filter(space => target.spaceId ? space.spaceId === target.spaceId : selectedSpaceIds.has(space.spaceId)),
     zones: catalog.zones.filter(zone => selectedZoneIds.has(zone.zoneId)),

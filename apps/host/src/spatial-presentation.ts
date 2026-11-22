@@ -63,12 +63,25 @@ export function createHostSpatialPresentation(options: { configurationPath?: str
       objectReads.set(key, read)
       return read
     }
-    const bySession = new Map<string, typeof catalog.regions>()
-    for (const region of catalog.regions) if (region.agentSessionId) {
-      const previous = bySession.get(region.agentSessionId) ?? []; previous.push(region); bySession.set(region.agentSessionId, previous)
+    const bySession = new Map<string, { hostId: string | null; agentSessionId: string; regions: typeof catalog.regions }>()
+    const namedHosts = new Map<string, Set<string | null>>()
+    if (Object.keys(names).length) for (const region of graph.regions) {
+      const id = region.agentSessionId
+      if (!id || !names[nameTargetKey({ kind: 'agent-session', id })]) continue
+      const hosts = namedHosts.get(id) ?? new Set()
+      hosts.add(region.execution?.hostId ?? null)
+      namedHosts.set(id, hosts)
     }
+    const placed = (hostId: string | null, agentSessionId: string) => {
+      const key = JSON.stringify([hostId, agentSessionId]), original = bySession.get(key)
+      if (original) return original
+      const subject = { hostId, agentSessionId, regions: [] as typeof catalog.regions }
+      bySession.set(key, subject)
+      namedHosts.get(agentSessionId)?.add(hostId)
+      return subject
+    }
+    for (const region of catalog.regions) if (region.agentSessionId) placed(region.execution?.hostId ?? null, region.agentSessionId).regions.push(region)
     const clients = options.clients()
-    const unplaced = new Map<string, AgentMuxAgentSession>()
     // The complete Focus directory includes original unplaced local Sessions.
     // A scoped Space/Tab read never discovers or reads these unrelated histories.
     if (Object.keys(target).length === 0) {
@@ -76,16 +89,12 @@ export function createHostSpatialPresentation(options: { configurationPath?: str
       if (local.length === 1) try {
         const inventory = await local[0]!.client.readAgentSessions()
         context.signal?.throwIfAborted()
-        for (const session of inventory) if (session.hostId === 'local' && !bySession.has(session.agentSessionId)) {
-          bySession.set(session.agentSessionId, []); unplaced.set(session.agentSessionId, session)
-        }
+        for (const session of inventory) if (session.hostId === 'local') placed('local', session.agentSessionId)
       } catch (error) { configurationIssue = [configurationIssue, message(error)].filter(Boolean).join('\n') }
     }
-    const agentPresentation = await Promise.all([...bySession].map(async ([agentSessionId, regions]) => {
+    const agentPresentation = await Promise.all([...bySession.values()].map(async ({ hostId, agentSessionId, regions }) => {
       context.signal?.throwIfAborted()
-      const owners = new Set(regions.flatMap(region => region.execution ? [region.execution.hostId] : []))
-      const hostId = owners.size === 1 ? [...owners][0]! : unplaced.get(agentSessionId)?.hostId
-      const routes = hostId === undefined ? [] : clients.filter(route => route.hostId === hostId)
+      const routes = hostId === null ? [] : clients.filter(route => route.hostId === hostId)
       const client = routes.length === 1 ? routes[0]!.client : undefined
       let session: AgentMuxAgentSession | null = null, issue: string | undefined
       try {
@@ -146,11 +155,11 @@ export function createHostSpatialPresentation(options: { configurationPath?: str
       const lastActivityAt = hostId ? projectAgentTimelineTimes({ hostId, agentSessionId }, timeline, original?.semanticStatus).lastActivityAt : null
       const executor = original ? configuration.executors[original.executorId] : undefined
       const avatar = executor?.avatar ?? (original ? configuration.appearance.agentAvatars?.[original.executorId] : undefined)
-      const label = names[nameTargetKey({ kind: 'agent-session', id: agentSessionId })]?.value
+      const label = (namedHosts.get(agentSessionId)?.size ?? 0) <= 1 ? names[nameTargetKey({ kind: 'agent-session', id: agentSessionId })]?.value : undefined
       const retainedNames = [...new Set(regions.flatMap(region => tabs.get(region.tabId)?.name ? [tabs.get(region.tabId)!.name!] : []))]
       const fallback = original ? configuredAgentFallbackLabel(configuration, { ...original, hostId: hostId! }, projectGroup?.name)
         : retainedNames.length === 1 ? retainedNames[0]! : '会话信息未确认'
-      return { agentSessionId, name: resolveAgentName({ userName: label, firstPrompt: firstPromptFromTimeline(timeline), fallback }).name,
+      return { hostId, agentSessionId, name: resolveAgentName({ userName: label, firstPrompt: firstPromptFromTimeline(timeline), fallback }).name,
         project, detail: issue ?? statusFact.detail ?? recap?.text ?? presentation.stateLabel, group: presentation.bucket,
         state: presentation.state, providerId: original?.providerId ?? '', recap: recap ? { text: recap.text, source: recap.source } : null,
         stateLabel: presentation.stateLabel, presenceUnknown: !exact, lastActivityAt,

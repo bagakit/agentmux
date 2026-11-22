@@ -7,7 +7,7 @@ const INTERVAL_MS = 15_000
 const EMPTY_ITEMS: readonly MobileNeedsYouItem[] = []
 type Observation = { client: AgentMuxHostedClient | null; items: readonly MobileNeedsYouItem[]; confirmed: boolean; issue: string | null }
 const sameItems = (left: readonly MobileNeedsYouItem[], right: readonly MobileNeedsYouItem[]) => left.length === right.length &&
-  left.every((item, index) => item.agentSessionId === right[index]!.agentSessionId && item.reason === right[index]!.reason)
+  left.every((item, index) => item.agentSessionId === right[index]!.agentSessionId && item.hostId === right[index]!.hostId && item.reason === right[index]!.reason)
 
 /**
  * Only the shell's typed needs-you membership is retained here; directory rows stay with their owner.

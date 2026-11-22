@@ -1,3 +1,4 @@
+import { mobilePresentationIndex } from './mobile-agent-status'
 import type { AgentMuxAgentSession, AgentMuxInteractionRequest } from '@agentmux/core'
 import type { AgentMuxHostedClient } from '@agentmux/core/hosted'
 import type { AgentMuxSpaceCatalog, AgentMuxSpaceAddress, AgentMuxMoteConversationReference } from '@agentmux/core/control'
@@ -37,8 +38,7 @@ export function mobileMoteTeam(catalog: AgentMuxSpaceCatalog, spaceId: string, c
       place.tabId === tab.tabId && place.regionId === region.regionId))
     records.set(key, member)
   }
-  const occurrences = new Map<string, number>()
-  for (const record of records.values()) occurrences.set(record.sessionId, (occurrences.get(record.sessionId) ?? 0) + 1)
+  const presentations = mobilePresentationIndex(catalog.agentPresentation, catalog.regions)
   const facts = catalog.motePresentation?.filter(value => value.spaceId === spaceId)
   const fact = facts?.length === 1 ? facts[0] : undefined
   const saved = fact?.quickMode.status === 'saved' ? fact.quickMode.defaults.conversation : undefined
@@ -56,9 +56,8 @@ export function mobileMoteTeam(catalog: AgentMuxSpaceCatalog, spaceId: string, c
       let observed: AgentMuxAgentSession | undefined
       try { observed = client?.agentSession(sessionId) } catch { /* A missing observation does not replace the original Host/Region reference. */ }
       const session = hostId && observed?.agentSessionId === sessionId && observed.hostId === hostId ? observed : undefined
-      const rows = catalog.agentPresentation?.filter(row => row.agentSessionId === sessionId)
-      // These name rows have no Host field. A shared bare SID cannot lend a name across Hosts or unknown Regions.
-      const presentation = session && occurrences.get(sessionId) === 1 && rows?.length === 1 ? rows[0] : undefined
+      const row = presentations.get(sessionId, hostId)
+      const presentation = hostId && (row?.hostId || session) ? row : undefined
       const issue = !hostId ? '这个成员的执行端尚未确认；已有讨论和工作面引用保留，可刷新团队核对。'
         : observed && !session ? '当前连接与这个成员不匹配；已有引用保留，请接回对应的工作环境。'
           : !session ? '这个成员的对话还没确认，可以刷新团队后重试。' : undefined
