@@ -161,7 +161,6 @@ import { isToolkitRequest, isBrowserProfileControlRequest } from '@agentmux/core
 import { restoredSurveyExplorationNames } from './lib/survey-exploration-name'
 import { useLauncherState, initializeLauncherState, checkpointLauncherState, launcherUnreadEditsPending } from './lib/launcher-state'
 import { initializeAgentBookmarks, agentBookmarks } from './lib/agent-bookmarks'
-import { initializeMoteAvatarDrafts } from './lib/mote-avatar-save-draft'
 import { desktopUserDocument } from './lib/desktop-user-state'
 import { browserProfileTextDrafts } from './lib/browser-profile-text-drafts'
 import { noteBlockSelectionKey, restoreNoteBlockSelections, type NoteBlockPresentation } from './lib/note-block-selection'
@@ -7684,7 +7683,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       // stay in the existing boot buffer instead of being missed.
       const persistWarning = await ensurePersistHydrated()
       const auxiliary = await Promise.allSettled([initializeLauncherState(), initializeAgentBookmarks(),
-        initializeMoteFloatingPreferences(), initializeMoteAvatarDrafts()])
+        initializeMoteFloatingPreferences()])
       for (const result of auxiliary) if (result.status === 'rejected') get().reportWorkbenchSaveFailure(result.reason, 'local-storage')
       // Capture the original handoff before Core layout/name observations can
       // replace these caches. A name document may already own other targets;

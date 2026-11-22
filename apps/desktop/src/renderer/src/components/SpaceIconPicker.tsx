@@ -97,7 +97,8 @@ export function SpaceIconPicker({ target, onClose, returnFocus }: {
     setDraft(saved); setAutomaticPending(false)
     setSeriesSeed(series); setSeriesDraft(null); setSeriesPreparing(false)
     setAvatarBaseline(null); setAvatarReadIssue(null); setSeriesImage(null); setSeriesImageConfirmed(false); setSeriesSeedReady(!target?.avatarTarget); setAvatarReading(false)
-    const unresolved = target?.avatarTarget ? retainedSeriesRequest(target) : null
+    const unresolved = target?.avatarTarget ? unresolvedSeriesSaves.current.get(targetIdentity) : undefined
+    setSeriesStorageIssue(null)
     setSeriesAttempt(unresolved ? { request: unresolved, state: 'unknown', issue: 'The original save is still unconfirmed.' } : null)
     if (unresolved) { setSeriesSeed(unresolved); setSeriesImage(unresolved.pngDataUrl) }
     setMode(unresolved || target?.avatarTarget && series ? 'series' : target?.avatarTarget && isMoteFace(saved) ? 'face' : 'alternative')
@@ -113,17 +114,6 @@ export function SpaceIconPicker({ target, onClose, returnFocus }: {
     if (choice === null || isSpaceIconChoice(choice)) { setDraft(choice); setAlternativeDraft(choice) }
   }, [objectAvatar.baseline, targetIdentity])
 
-  function retainedSeriesRequest(original: SpaceIconTarget): MoteAvatarSave | null {
-    if (!original.avatarTarget) return null
-    const identity = pickerIdentity(original)
-    try {
-      const stored = readMoteAvatarSaveDraft(original.avatarTarget)
-      if (stored) unresolvedSeriesSaves.current.set(identity, freezeSeriesSave(stored))
-      setSeriesStorageIssue(null)
-    } catch (cause) { setSeriesStorageIssue(presentError(cause)) }
-    return unresolvedSeriesSaves.current.get(identity) ?? null
-  }
-
   async function retireSeriesRequest(request: MoteAvatarSave, original: SpaceIconTarget): Promise<string | null> {
     try {
       await retireMoteAvatarSaveDraft(request)
@@ -136,10 +126,27 @@ export function SpaceIconPicker({ target, onClose, returnFocus }: {
   async function readAvatarBaseline(original: SpaceIconTarget, review = false): Promise<void> {
     if (!original.avatarTarget) return
     const session = editor.current, request = {}; avatarReadRequest.current = request
-    const identity = pickerIdentity(original), submitted = retainedSeriesRequest(original)
+    const identity = pickerIdentity(original)
     const current = () => editor.current === session && avatarReadRequest.current === request && pickerIdentity(currentTarget.current) === identity
     setAvatarReading(true)
     try {
+      try {
+        const stored = await readMoteAvatarSaveDraft(original.avatarTarget)
+        if (!current()) return
+        if (stored) unresolvedSeriesSaves.current.set(identity, freezeSeriesSave(stored))
+        setSeriesStorageIssue(null)
+      } catch (cause) {
+        if (!current()) return
+        setSeriesStorageIssue(presentError(cause))
+      }
+      const submitted = unresolvedSeriesSaves.current.get(identity)
+      if (submitted) {
+        setSeriesAttempt(previous => previous?.request.operationId === submitted.operationId ? previous
+          : { request: submitted, state: 'unknown', issue: 'The original save is still unconfirmed.' })
+        if (!avatarSeeded.current && !localIntent.current) {
+          setMode('series'); setSeriesSeed(submitted); setSeriesImage(submitted.pngDataUrl)
+        }
+      }
       const value = await api.moteAvatars.read({ target: structuredClone(original.avatarTarget), ...(submitted ? { operationId: submitted.operationId } : {}) })
       if (!current()) return
       setAvatarBaseline(value); setAvatarReadIssue(value.issues.length ? value.issues.join('\n') : null)

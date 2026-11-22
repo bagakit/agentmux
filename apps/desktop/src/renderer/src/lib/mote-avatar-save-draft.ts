@@ -9,12 +9,19 @@ export function moteAvatarSaveDraftKey(target: MoteAvatarTarget): string {
   return 'agentmux.mote-avatar-save-draft.v1:' + JSON.stringify([exact.workspaceId, exact.topicId, exact.objectKey])
 }
 
-export function readMoteAvatarSaveDraft(target: MoteAvatarTarget): MoteAvatarSave | null {
-  const bytes = desktopUserFragments.read('moteAvatarSaveDrafts')[moteAvatarSaveDraftKey(target)]
+function readLoadedDraft(target: MoteAvatarTarget): MoteAvatarSave | null {
+  const key = moteAvatarSaveDraftKey(target)
+  const bytes = desktopUserFragments.read('moteAvatarSaveDrafts')[key]
   if (bytes === undefined) return null
+  if (typeof bytes !== 'string') throw new Error('The kept save request is unreadable. Its original bytes are retained.')
   const request = parseMoteAvatarSave(JSON.parse(bytes))
-  if (moteAvatarSaveDraftKey(request.target) !== moteAvatarSaveDraftKey(target)) throw new Error('The kept save request belongs to another Mote. Its original bytes are retained.')
+  if (moteAvatarSaveDraftKey(request.target) !== key) throw new Error('The kept save request belongs to another Mote. Its original bytes are retained.')
   return request
+}
+
+export async function readMoteAvatarSaveDraft(target: MoteAvatarTarget): Promise<MoteAvatarSave | null> {
+  await loadDraftDocument()
+  return readLoadedDraft(target)
 }
 
 export async function moteAvatarSaveRequestHash(request: MoteAvatarSave, actor?: AvatarActor): Promise<string> {
@@ -34,9 +41,9 @@ async function withDraftLock(target: MoteAvatarTarget, work: () => Promise<void>
 
 export async function keepMoteAvatarSaveDraft(request: MoteAvatarSave): Promise<void> {
   parseMoteAvatarSave(request)
-  await initializeMoteAvatarDrafts()
+  await loadDraftDocument()
   await withDraftLock(request.target, async () => {
-    const existing = readMoteAvatarSaveDraft(request.target)
+    const existing = readLoadedDraft(request.target)
     if (existing && avatarSeriesCanonical(existing) !== avatarSeriesCanonical(request)) throw new Error('Another original save request is kept for this Mote. Inspect it before saving again.')
     if (!existing) desktopUserFragments.write('moteAvatarSaveDrafts', { ...desktopUserFragments.read('moteAvatarSaveDrafts'),
       [moteAvatarSaveDraftKey(request.target)]: JSON.stringify(request) })
@@ -46,11 +53,11 @@ export async function keepMoteAvatarSaveDraft(request: MoteAvatarSave): Promise<
 
 /** Only called after a native refusal or acknowledged original publication. */
 export async function retireMoteAvatarSaveDraft(request: MoteAvatarSave): Promise<void> {
-  await initializeMoteAvatarDrafts()
+  await loadDraftDocument()
   await withDraftLock(request.target, async () => {
     const key = moteAvatarSaveDraftKey(request.target), previous = desktopUserFragments.read('moteAvatarSaveDrafts'), bytes = previous[key]
     if (bytes === undefined) return
-    const existing = readMoteAvatarSaveDraft(request.target)
+    const existing = readLoadedDraft(request.target)
     if (existing?.operationId !== request.operationId || avatarSeriesCanonical(existing) !== avatarSeriesCanonical(request)) throw new Error('Another original save request is kept. Its bytes are retained.')
     try {
       const next = { ...previous }; delete next[key]
@@ -64,12 +71,9 @@ export async function retireMoteAvatarSaveDraft(request: MoteAvatarSave): Promis
   })
 }
 
-export async function initializeMoteAvatarDrafts(): Promise<void> {
+async function loadDraftDocument(): Promise<void> {
+  // The document keeps all original bytes. Only the caller's slot is decoded.
   await desktopUserFragments.load('moteAvatarSaveDrafts', entries => {
     if (!entries || typeof entries !== 'object' || Array.isArray(entries)) throw new Error('Original avatar requests are unreadable.')
-    for (const [key, raw] of Object.entries(entries)) {
-      const request = parseMoteAvatarSave(JSON.parse(raw))
-      if (moteAvatarSaveDraftKey(request.target) !== key) throw new Error('An original avatar request belongs to another target. Its bytes are retained.')
-    }
   })
 }
