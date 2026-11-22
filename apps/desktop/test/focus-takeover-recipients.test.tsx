@@ -158,7 +158,7 @@ it('shows two observed presentations of the same Runtime and Session as one rece
   expect(group?.textContent).toContain('继续了这份工作')
 })
 
-it('keeps another original record checkable alongside confirmed and waiting recipients', async () => {
+it('keeps a retained original record separate from the Focus recipient feedback', async () => {
   await showAgents([recipient('continued', 'confirmed'), recipient('waiting', 'unconfirmed')])
   const operation: AgentOperationFeedback = {
     kind: 'takeover', operationId: 'different-original-request', startedAt: now, phase: 'unconfirmed',
@@ -169,14 +169,7 @@ it('keeps another original record checkable alongside confirmed and waiting reci
   }
   await act(async () => useAppStore.setState({ agentOperations: { [agentOperationKey(operation)]: operation } }))
   expect(recipientList()?.textContent).toContain('1 位已继续 · 1 位待确认')
-  const record = card().querySelector<HTMLButtonElement>('[aria-label="查看原接手记录"]')
-  expect(record).toBeTruthy()
-  await act(async () => record!.click())
-  const details = document.querySelector<HTMLElement>('.agent-operation-feedback__popover')
-  expect(details?.textContent).toContain('原接手记录')
-  expect(details?.textContent).toContain('只能检查结果')
-  expect(details?.querySelector('[aria-label="检查结果"]')).toBeTruthy()
-  expect(details?.textContent).not.toContain('取消接手')
+  expect(card().querySelector('.agent-operation-feedback')).toBeNull()
   expect(useAppStore.getState().agentOperations[agentOperationKey(operation)]).toBe(operation)
 })
 
