@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { test } from 'node:test'
+import { test } from 'vitest'
 import { readingObservationCosts } from './verify-conversation-continuity-costs.mjs'
 import { POST_EARLIER_OBSERVATION_MS } from './fixtures/conversation-progressive-reading/task-observation.mjs'
 
