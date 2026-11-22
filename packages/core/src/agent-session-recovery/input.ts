@@ -103,14 +103,20 @@ type Dependencies = {
   failed(id: string, error: unknown): void
 }
 
+function observedInputFacts(session: AgentMuxStoredAgentSession) {
+  const { run, nativeHandle, semanticStatus, nativeSourceObservation, promptCompletionAdmission,
+    terminalPromptSubmission, terminalHandshake, pendingInteraction } = session
+  return { run, nativeHandle, semanticStatus, nativeSourceObservation, promptCompletionAdmission,
+    terminalPromptSubmission, terminalHandshake, pendingInteraction }
+}
+
 /** The original Session owns both the plan and its receipt. This observer never retries Input. */
 export class AgentSessionContinuityInputs {
   private readonly controller = new AbortController()
   private readonly owner = mintObjectId()
   private readonly saves = new Set<Promise<void>>()
-  private readonly operations = new Map<string, Set<string>>()
+  private readonly tracked = new Map<string, { operations: Set<string>; observed?: ReturnType<typeof observedInputFacts> }>()
   private readonly tails = new Map<string, { pending: Promise<void>; again: boolean }>()
-  private readonly facts = new Map<string, string>()
   constructor(private readonly deps: Dependencies) {}
 
   restore(sessions: readonly AgentMuxStoredAgentSession[]): void {
@@ -120,19 +126,32 @@ export class AgentSessionContinuityInputs {
   track(session: AgentMuxStoredAgentSession): void {
     for (const operation of Object.values(session.continuityOperations ?? {})) {
       if (!operation.recoveryDelivery || terminal(operation.recoveryDelivery.phase)) continue
-      const operations = this.operations.get(session.agentSessionId) ?? new Set<string>()
-      operations.add(operation.operationId); this.operations.set(session.agentSessionId, operations)
+      let tracked = this.tracked.get(session.agentSessionId)
+      if (!tracked) {
+        tracked = { operations: new Set() }
+        this.tracked.set(session.agentSessionId, tracked)
+      }
+      tracked.operations.add(operation.operationId)
     }
     this.wake(session.agentSessionId)
   }
 
   /** Low-frequency, related Session facts only. Ordinary output and our own receipt saves do not wake it. */
   observe(session: AgentMuxStoredAgentSession): void {
-    if (!this.operations.has(session.agentSessionId)) return
-    const facts = JSON.stringify([session.run, session.nativeHandle, session.semanticStatus, session.nativeSourceObservation,
-      session.promptCompletionAdmission, session.terminalPromptSubmission, session.terminalHandshake, session.pendingInteraction])
-    if (facts === this.facts.get(session.agentSessionId)) return
-    this.facts.set(session.agentSessionId, facts); this.wake(session.agentSessionId)
+    const tracked = this.tracked.get(session.agentSessionId)
+    if (!tracked) return
+    const previous = tracked.observed
+    // The registry replaces committed records. Borrow those facts without serializing the frozen body.
+    const observed = observedInputFacts(session)
+    tracked.observed = observed
+    if (!isDeepStrictEqual(previous, observed)) this.wake(session.agentSessionId)
+  }
+
+  private untrack(id: string, operationId: string): void {
+    const tracked = this.tracked.get(id)
+    if (!tracked) return
+    tracked.operations.delete(operationId)
+    if (!tracked.operations.size) this.tracked.delete(id)
   }
 
   /** Explicit new terminal input supersedes only not-yet-dispatched automatic work. */
@@ -142,7 +161,7 @@ export class AgentSessionContinuityInputs {
         op.resumedInputBoundary && !op.resumedInputBoundary.superseded && !op.recoveryDelivery) {
       await this.deps.updateOperation?.(id, op.operationId, value => { if (value.resumedInputBoundary) value.resumedInputBoundary.superseded = true })
     }
-    for (const operationId of this.operations.get(id) ?? []) {
+    for (const operationId of this.tracked.get(id)?.operations ?? []) {
       const operation = this.deps.read(id).continuityOperations?.[operationId]
       const delivery = operation?.recoveryDelivery
       if (delivery?.phase === 'waiting' && delivery.key.expectedRun.runId === runId) {
@@ -164,7 +183,7 @@ export class AgentSessionContinuityInputs {
         if (range.startByte === end) boundary.protocolInput = { operationId: protocolOperationId, ...range }
       })
     }
-    for (const operationId of this.operations.get(id) ?? []) {
+    for (const operationId of this.tracked.get(id)?.operations ?? []) {
       const operation = this.deps.read(id).continuityOperations?.[operationId]
       const delivery = operation?.recoveryDelivery
       if (!delivery || delivery.phase !== 'waiting' || delivery.key.expectedRun.runId !== runId ||
@@ -183,7 +202,7 @@ export class AgentSessionContinuityInputs {
   }
 
   async dispose(): Promise<void> {
-    this.controller.abort(); this.operations.clear(); this.facts.clear()
+    this.controller.abort(); this.tracked.clear()
     // Only already-issued local persistence is joined. Native observations and turns are cancelled, never awaited.
     await Promise.allSettled([...this.saves])
   }
@@ -196,14 +215,14 @@ export class AgentSessionContinuityInputs {
   }
 
   private wake(id: string): void {
-    if (this.controller.signal.aborted || !this.operations.has(id)) return
+    if (this.controller.signal.aborted || !this.tracked.has(id)) return
     const active = this.tails.get(id)
     if (active) { active.again = true; return }
     const work = { pending: Promise.resolve(), again: false }
     work.pending = Promise.resolve().then(async () => {
       do {
         work.again = false
-        for (const operationId of this.operations.get(id) ?? []) {
+        for (const operationId of this.tracked.get(id)?.operations ?? []) {
           if (this.controller.signal.aborted) return
           try { await this.advance(id, operationId) }
           catch (error) { if (!this.controller.signal.aborted) this.deps.failed(id, error) }
@@ -233,10 +252,7 @@ export class AgentSessionContinuityInputs {
       }
     })
     if (changed && ['waiting', 'unknown', 'not-applied'].includes(phase)) this.deps.failed(id, new AgentMuxError(reason, 'CONTINUITY_INPUT_UNCONFIRMED'))
-    if (terminal(phase)) {
-      this.operations.get(id)?.delete(operationId)
-      if (!this.operations.get(id)?.size) this.operations.delete(id)
-    }
+    if (terminal(phase)) this.untrack(id, operationId)
   }
 
   private async receipt(id: string, operationId: string, delivery: AgentMuxContinuityInputDelivery): Promise<boolean> {
@@ -307,7 +323,7 @@ export class AgentSessionContinuityInputs {
 
   private async advance(id: string, operationId: string): Promise<void> {
     const operation = this.deps.read(id).continuityOperations?.[operationId], delivery = operation?.recoveryDelivery
-    if (!delivery || terminal(delivery.phase)) { this.operations.get(id)?.delete(operationId); return }
+    if (!delivery || terminal(delivery.phase)) { this.untrack(id, operationId); return }
     if (await this.receipt(id, operationId, delivery)) return
     // No receipt is not proof of non-application after a possibly executing call.
     if (delivery.phase !== 'waiting') {
