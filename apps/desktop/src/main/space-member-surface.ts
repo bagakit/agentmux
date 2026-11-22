@@ -177,7 +177,7 @@ export async function createSpaceMemberSurface(input: SpaceMountMemberRoute, por
     refreshAttachment: value => attach(value.afterByte, value.attachmentId),
     replay: async value => { check(); requireLease(value.attachmentId); const result = await client.readRunReplay(originalRun(), value.afterByte, 'raw'); check(); return { replay: result.replay, gap: result.gap } },
     detach: async value => { requireLease(value.attachmentId); leases.delete(value.attachmentId); if (!leases.size) await client.releaseRunAttachment(originalRun()) },
-    resize: async value => { check(); requireLease(value.attachmentId); const result = await client.resizeTerminal(originalRun(), value.cols, value.rows); return { cols: result.cols, rows: result.rows } },
+    resize: async value => { check(); requireLease(value.attachmentId); const result = await client.resizeAgent(input.target.agentSessionId, originalRun(), value.cols, value.rows); return { cols: result.cols, rows: result.rows } },
     write: async value => { check(); await client.writeAgent({ agentSessionId: input.target.agentSessionId, expectedRun: originalRun(), ...value }) },
     paste: async value => { check(); await client.pasteAgent({ agentSessionId: input.target.agentSessionId, expectedRun: originalRun(), ...value }) },
     inspectInteraction: async value => { check(); const result = await client.inspectAgentInteractionOperation({ agentSessionId: input.target.agentSessionId, operationId: value.operationId }); check(); return result }

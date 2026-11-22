@@ -36,8 +36,8 @@ export type SpaceMemberSessionTarget = PinnedSpaceMemberIdentity & { kind: 'sess
 export type SpaceMemberRoute = SpaceMemberTarget | SpaceMemberReadingTarget | SpaceMemberSessionTarget
 export const SPACE_MEMBER_INPUT_READING_INVOCATIONS = ['readAgentSessionHistory', 'sessionHistoryResource', 'readAgentInputMailbox'] as const
 export const SPACE_MEMBER_INVOCATIONS = [
-  'readAgentInputEpoch', 'readAgentSession', 'runtimeSubject', 'attachTerminal', 'refreshRunAttachment', 'readRunReplay',
-  'releaseRunAttachment', 'resizeTerminal', 'writeAgent', 'pasteAgent', 'submitAgentPrompt',
+  'readAgentInputEpoch', 'readAgentSession', 'runtimeSubject', 'refreshRunAttachment', 'readRunReplay',
+  'releaseRunAttachment', 'resizeAgent', 'writeAgent', 'pasteAgent', 'submitAgentPrompt',
   'statusAgent', 'inspectAgentInteractionOperation', 'inspectAgentInput', 'inspectAgentPromptSubmission',
   'stopAgentInputWaiting', 'rejoinAgentInputWaiting', 'signalAgent',
   'readAgentConversation', 'conversationCheckpoint', 'readConversationChanges', 'releaseConversationView',

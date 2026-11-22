@@ -8,8 +8,8 @@ import type { AgentMuxHostedClient, AgentMuxHostedRpcPort, AgentMuxHostedStreamE
 import type { SpaceMemberTarget, SpaceMemberReadingTarget, SpaceMemberRoute } from './space-member.js'
 
 export type SpaceMemberClient = Pick<AgentMuxHostedClient, 'connect' | 'dispose' | 'onEvent' | 'onRunEvent' | 'runtimeOwnerIdentity' | 'runtimeIdentity' |
-  'readAgentInputEpoch' | 'catalog' | 'providers' | 'agentSessions' | 'agentSession' | 'readAgentSession' | 'reattachAgent' | 'attachTerminal' |
-  'refreshRunAttachment' | 'readRunReplay' | 'releaseRunAttachment' | 'resizeTerminal' | 'writeAgent' | 'pasteAgent' |
+  'readAgentInputEpoch' | 'catalog' | 'providers' | 'agentSessions' | 'agentSession' | 'readAgentSession' | 'reattachAgent' |
+  'refreshRunAttachment' | 'readRunReplay' | 'releaseRunAttachment' | 'resizeAgent' | 'writeAgent' | 'pasteAgent' |
   'submitAgentPrompt' | 'statusAgent' | 'inspectAgentInteractionOperation' | 'inspectAgentInput' | 'inspectAgentPromptSubmission' |
   'stopAgentInputWaiting' | 'signalAgent' |
   'readAgentConversation' | 'conversationCheckpoint' | 'readConversationChanges' | 'releaseConversationView' | 'observeConversation' |
@@ -39,8 +39,12 @@ export async function connectSpaceMember(rpc: Pick<AgentMuxRpcClient, 'call' | '
       const p = rpcRecord(params)
       // The original SDK's SID attachment shorthand has no Run argument. This
       // fixed carrier adds only its already explicit expected Run, never a new one.
-      const current = 'expectedRun' in target && (method === 'runtime.attachment-watch' || method === 'runtime.replay-watch') ? { ...p,
-        target: { ...rpcRecord(p.target), runId: target.expectedRun.runId } } : p
+      let current = p
+      if ('expectedRun' in target && (method === 'runtime.attachment-watch' || method === 'runtime.replay-watch')) {
+        const request = rpcRecord(p.target)
+        if (request.kind === 'agent-session' && request.runId === undefined)
+          current = { ...p, target: { ...request, runId: target.expectedRun.runId } }
+      }
       const input = parseSpaceMemberParams('space.member.watch', { target, call: { method, params: current } })
       return await rpc.subscribe('space.member.watch', input, handlers)
     }

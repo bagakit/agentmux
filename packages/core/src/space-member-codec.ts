@@ -95,7 +95,7 @@ export function assertSpaceMemberCall(target: SpaceMemberRoute, call: { method: 
   const run = (value: unknown) => { if (!('expectedRun' in target) || (typeof value === 'string' ? value !== target.expectedRun.runId : rpcRecord(value).runId !== target.expectedRun.runId)) mismatch() }
   if (call.method === 'runtime.attachment-watch' || call.method === 'runtime.replay-watch') {
     const ref = rpcRecord(p.target, ['kind', 'agentSessionId', 'runId'])
-    if (ref.kind !== 'agent-session' && ref.kind !== 'terminal-run' || ref.kind === 'agent-session' && ref.agentSessionId !== target.agentSessionId) mismatch()
+    if (ref.kind !== 'run' && ref.kind !== 'agent-session' || ref.kind === 'agent-session' && ref.agentSessionId !== target.agentSessionId) mismatch()
     run(ref); return
   }
   const invocation = rpcRecord(decodeHostedValue(p.invocation), ['method', 'args'])
@@ -165,7 +165,11 @@ export function assertSpaceMemberCall(target: SpaceMemberRoute, call: { method: 
     'This member read accepts one original selector. A caller cannot supply a known Runtime fact or another caller identity.', 'INVALID_CONTROL_REQUEST')
   if (invocation.method === 'readAgentSession') { if (first !== target.agentSessionId) mismatch(); return }
   if (invocation.method === 'runtimeSubject') { const ref = rpcRecord(first); if (ref.kind !== 'agent-session' || ref.agentSessionId !== target.agentSessionId) mismatch(); return }
-  if (['attachTerminal', 'refreshRunAttachment', 'readRunReplay', 'releaseRunAttachment', 'resizeTerminal'].includes(String(invocation.method))) { run(first); return }
+  if (invocation.method === 'resizeAgent') {
+    if (invocation.args.length !== 4 || first !== target.agentSessionId) mismatch()
+    run(invocation.args[1]); return
+  }
+  if (['refreshRunAttachment', 'readRunReplay', 'releaseRunAttachment'].includes(String(invocation.method))) { run(first); return }
   const input = rpcRecord(first)
   if (invocation.method === 'inspectAgentInput') {
     const key = rpcRecord(input.key)

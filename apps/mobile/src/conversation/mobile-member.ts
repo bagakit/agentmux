@@ -13,7 +13,7 @@ const readingMethods = ['readAgentInputEpoch', 'readAgentConversation', 'convers
 const controlMethods = ['connect', 'agentSession', 'agentSessions', 'catalog', 'onEvent', 'runtimeOwnerIdentity', 'statusAgent',
   'readAgentSession', 'submitAgentPrompt', 'inspectAgentInput', 'inspectAgentPromptSubmission', 'stopAgentInputWaiting',
   'rejoinAgentInputWaiting', 'inspectAgentInteractionOperation', 'signalAgent', 'runtimeIdentity', 'reattachAgent',
-  'readRunReplay', 'releaseRunAttachment', 'writeAgent'] as const satisfies readonly (keyof SpaceMemberClient)[]
+  'readRunReplay', 'releaseRunAttachment', 'writeAgent', 'resizeAgent'] as const satisfies readonly (keyof SpaceMemberClient)[]
 
 export async function connectMobileMember(source: AgentMuxHostedClient, selection: MobileMemberSelection): Promise<{ client: MobileConversationClient; issue?: string }> {
   if (!selection.target || !source.forwardRpc) throw Error(selection.issue ?? '原成员的传输尚未确认，原对话和草稿保持不变。')
@@ -53,11 +53,6 @@ export async function connectMobileMember(source: AgentMuxHostedClient, selectio
   if (control) {
     for (const key of controlMethods) Object.assign(client, { [key]: control[key].bind(control) })
     Object.assign(client, { providers: control.providers })
-    const original = control
-    client.resizeAgent = async (id, run, cols, rows) => {
-      if (id !== target.agentSessionId) throw Error('终端大小请求不属于原成员，未改动其他对话。')
-      return await original.resizeTerminal(run, cols, rows)
-    }
   }
   return { client }
 }
