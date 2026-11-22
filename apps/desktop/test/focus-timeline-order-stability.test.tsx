@@ -92,8 +92,17 @@ it('extends only new keys, keeps old name/activity ranks and bounds ranks by cur
   const contexts = [context('a', 'Zeta', NOW - 20_000), context('d', 'Solo', NOW - 100)]
   const original = createFocusTimelineOrder(focusTimelineOrderCandidates(contexts, lanes(contexts), visits()))
   const changed = [context('a', 'AAA renamed', NOW), context('d', 'ZZZ renamed', null)]
-  const same = extendFocusTimelineOrder(original, focusTimelineOrderCandidates(changed, lanes(changed), visits()))
+  const candidates = focusTimelineOrderCandidates(changed, lanes(changed), visits())
+  const sortFields = vi.fn()
+  const same = extendFocusTimelineOrder(original, candidates.map(project => ({ ...project,
+    get activityAt() { sortFields(); return project.activityAt } })))
   expect(same).toBe(original); expect([...same.projects.keys()]).toEqual([key('beta'), key('alpha')])
+  expect(sortFields, 'retained ranks do not read sort fields').not.toHaveBeenCalled()
+  const replacement = [...visits().filter(visit => visit.sessionId !== 'b'), entry('replacement', .5)]
+  const replaced = extendFocusTimelineOrder(same, focusTimelineOrderCandidates(changed, lanes(changed), replacement))
+  expect(replaced.tracks.has(key('alpha', 'b'))).toBe(false)
+  expect(replaced.tracks.get(key('alpha', 'c'))).toBe(original.tracks.get(key('alpha', 'c')))
+  expect([...replaced.tracks.keys()].at(-1)).toBe(key('alpha', 'replacement'))
   const added = extendFocusTimelineOrder(same, focusTimelineOrderCandidates(changed, lanes(changed), [...visits(), entry('new', .1, 'gamma', 'A newly observed')]))
   expect([...added.projects.keys()]).toEqual([key('beta'), key('alpha'), key('gamma')])
   const removed = extendFocusTimelineOrder(added, focusTimelineOrderCandidates([], [], [entry('new', .1, 'gamma', 'A newly observed')]))

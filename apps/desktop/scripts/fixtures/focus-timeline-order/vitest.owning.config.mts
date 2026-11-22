@@ -12,7 +12,8 @@ export default defineConfig({ ...original,
       const changes: Record<string, [string, string]> = {
         'window-order': ['return [...projects].sort((a, b) => compareRank(order.projects, a, b)).map(project => ({ ...project,', 'return [...projects].map(project => ({ ...project,'],
         'name-order': ['[...project.tracks].sort(compareName)', '[...project.tracks]'],
-        'activity-reorder': ['const fresh = createFocusTimelineOrder(candidates)', 'return createFocusTimelineOrder(candidates)\n  const fresh = createFocusTimelineOrder(candidates)']
+        'activity-reorder': ['if (order.projects.size === candidates.length) {', 'return createFocusTimelineOrder(candidates)\n  if (order.projects.size === candidates.length) {'],
+        'sort-retained': ['if (retained && trackCount === order.tracks.size) return order', 'if (false) return order']
       }
       const change = changes[mutation]; if (!change) throw new Error(`Unknown order mutation ${mutation}`)
       if (code.split(change[0]).length !== 2) throw new Error(`Missing unique actual Source mutation ${mutation}`)
