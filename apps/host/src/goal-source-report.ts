@@ -1,5 +1,5 @@
 import { AgentMuxError, sessionSemanticResumeSourceRuns } from '@agentmux/core'
-import { assertGoalSourceReport, goalDelegationReportBody, goalReportApplication, readGoalDelegationSource,
+import { assertGoalSourceReport, formatGoalDelegationReportMessage, goalReportApplication, readGoalDelegationSource, readGoalReportApplication, sameGoalDelegationReport,
   type GoalDelegationAuthority, type GoalDelegationParamsMap, type GoalReportSubmissionResult } from '@agentmux/core/goal-delegation'
 import type { AgentMuxRpcCallContext, DurableAgentMuxMessage } from '@agentmux/core'
 import type { GoalDelegationCorePort } from './goal-delegation-owner.js'
@@ -25,11 +25,15 @@ export async function submitGoalSourceReport(core: GoalDelegationCorePort, runti
       data.goalId !== request.goalId || data.delegationOperationId !== request.operationId || request.report.authorAgentSessionId !== authority.actor.id)
     throw new AgentMuxError('The original received source, worker, Run or Goal does not match this report. Original messages and healthy input remain available.', 'CONTROL_PERMISSION_DENIED')
   assertGoalSourceReport(data, request.report)
+  const hostId = authority.hostId
+  const retained = (await core.call(hostId, 'message.read', { hostId, operationId: request.report.operationId }, context)).message
+  if (retained && !sameGoalDelegationReport(readGoalReportApplication(retained, data.goalId, data.delegationOperationId), request.report))
+    throw new AgentMuxError('The original worker report is frozen. Read it before continuing.', 'CONTROL_REQUEST_CONFLICT')
   context.signal?.throwIfAborted(); await context.assertCurrent?.()
-  const submission = await core.call(authority.hostId, 'agent.send', { target: { kind: 'reply', sourceMessageId: envelope.messageId },
-    operationId: request.report.operationId, messageId: request.report.replyMessageId, threadId: envelope.threadId,
-    correlationId: envelope.messageId, replyTo: envelope.messageId, text: goalDelegationReportBody(data.goalId, data.delegationOperationId, request.report),
-    application: goalReportApplication(data.goalId, data.delegationOperationId, request.report) }, context)
+  const submission = await core.call(hostId, 'agent.send', { target: { kind: 'reply', sourceMessageId: envelope.messageId },
+    operationId: request.report.operationId, messageId: request.report.replyMessageId,
+    text: retained?.envelope.body ?? formatGoalDelegationReportMessage(data.goalId, data.delegationOperationId, request.report, data.ticketLink),
+    application: retained?.envelope.application ?? goalReportApplication(data.goalId, data.delegationOperationId, request.report) }, context)
   const reply = submission.envelope
   if (reply.senderRuntimeId !== envelope.recipientRuntimeId || reply.recipientRuntimeId !== envelope.senderRuntimeId ||
       reply.senderSessionId !== envelope.recipientSessionId || !sourceRuns.includes(reply.senderRunId!) ||

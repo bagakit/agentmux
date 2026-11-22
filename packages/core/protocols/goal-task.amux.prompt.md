@@ -153,6 +153,14 @@ Project: unassigned
 Read the verified envelope.application and, when assigned, the current Ticket before acting. Use goal report --input FILE with this original delegation operation to return every delegated criterion with evidence, gap or unknown. Include sourceMessageId when reporting from another Core. For a question or blocker, reply to the original source and record message dispatch report --kind question|escalation. Keep the worker report distinct from collection by the current Supervisor. See amux goal --skill for verified handoff and exact Run closeout.
 ~~~
 
+## delegation-report
+
+~~~text
+{{summary}}
+
+Review the original results and evidence for {{work}}. Use amux goal collect for delegation {{delegation}} and reply {{reply}}.
+~~~
+
 ## workflow-budget-unknown
 
 ~~~text

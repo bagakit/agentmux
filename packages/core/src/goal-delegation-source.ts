@@ -1,5 +1,6 @@
 import type { AgentMuxMessageApplication } from './agent-message-envelope.js'
 import type { DurableAgentMuxMessage } from './agent-global-message-queue.js'
+import { renderAmuxProtocol } from './amux-protocol.js'
 import { AgentMuxError } from './errors.js'
 import { parseAmuxObjectLink } from './sharing.js'
 import { parseDemandDelegationReportInput, parseGoalPlanPredecessors, type GoalPlanPredecessor, type DemandDelegation, type DemandDelegationReportInput } from '@agentmux/demand/delegations'
@@ -69,9 +70,15 @@ export function goalReportApplication(goalId: string, operationId: string, repor
     report: { operationId: report.operationId, replyMessageId: report.replyMessageId, authorAgentSessionId: report.authorAgentSessionId, grounding: report.grounding } } }
 }
 
-/** Stable wire encoding remains distinct from display text and human result acceptance. */
-export function goalDelegationReportBody(goalId: string, operationId: string, report: DemandDelegationReportInput): string {
-  return JSON.stringify({ schema: 'agentmux.goal-report.v1', ...goalReportApplication(goalId, operationId, report).data as object })
+/** Project a new report from its authored summary and original work reference. */
+export function formatGoalDelegationReportMessage(goalId: string, operationId: string, report: DemandDelegationReportInput, ticketLink?: string): string {
+  return renderAmuxProtocol('goal-task', 'delegation-report', { summary: report.grounding.summary, work: ticketLink ?? `Goal ${goalId}`,
+    delegation: operationId, reply: report.replyMessageId })
+}
+
+export function sameGoalDelegationReport(left: DemandDelegationReportInput, right: DemandDelegationReportInput): boolean {
+  return left.operationId === right.operationId && left.replyMessageId === right.replyMessageId &&
+    left.authorAgentSessionId === right.authorAgentSessionId && JSON.stringify(left.grounding) === JSON.stringify(right.grounding)
 }
 
 export function readGoalReportApplication(message: Pick<DurableAgentMuxMessage, 'envelope'>, goalId: string, operationId: string): DemandDelegationReportInput {

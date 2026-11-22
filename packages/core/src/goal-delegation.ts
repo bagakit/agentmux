@@ -14,6 +14,7 @@ import { parseOwnerGoalPlanState } from './goal-plan-state.js'
 import type { DemandDelegation, DemandDelegationIntent, DemandDelegationReportInput, DemandDelegationCollectionInput, GoalCloseoutContext } from '@agentmux/demand/delegations'
 import type { DemandGrounding } from '@agentmux/demand/goals'
 import { parseRpcNativeResult } from './rpc-native-codec.js'
+import { validateAgentMuxMessageEnvelope } from './agent-message-envelope.js'
 import type { AgentMuxRun } from './types.js'
 import type { DurableAgentMuxMessage } from './agent-global-message-queue.js'
 import type { DispatchObservation } from './agent-handoff.js'
@@ -24,8 +25,8 @@ import { demandExecutionReferences, parseDemandProgressInput, parseDemandProgres
 import { parseGoalResponsibility, type GoalResponsibilityObservation } from './goal-responsibility.js'
 import type { AgentMuxRpcCallContext } from './public-rpc-service.js'
 import type { AgentMuxRpcResult } from './public-rpc.js'
-import { goalDelegationReportBody, goalReportApplication, readGoalDelegationSource, readGoalReportApplication } from './goal-delegation-source.js'
-export { goalDelegationReportBody, goalDelegationApplication, goalReportApplication, readGoalDelegationSource, readGoalReportApplication, assertGoalSourceReport } from './goal-delegation-source.js'
+import { goalReportApplication, readGoalDelegationSource, readGoalReportApplication, sameGoalDelegationReport } from './goal-delegation-source.js'
+export { formatGoalDelegationReportMessage, goalDelegationApplication, goalReportApplication, readGoalDelegationSource, readGoalReportApplication, sameGoalDelegationReport, assertGoalSourceReport } from './goal-delegation-source.js'
 export type { GoalDelegationSourceData } from './goal-delegation-source.js'
 
 type GoalPlanTarget = { goalId: string; expectedOwner?: Pick<import('./sharing.js').AmuxGoalAddress, 'runtimeId' | 'namespace'> }
@@ -199,15 +200,14 @@ export function parseGoalDelegationRpcResult<M extends GoalDelegationMethod>(met
     const p = record(value, ['kind', 'goalId', 'delegationOperationId', 'sourceMessageId', 'submission'])
     if (request.sourceMessageId === undefined || p.goalId !== request.goalId || p.delegationOperationId !== request.operationId || p.sourceMessageId !== request.sourceMessageId)
       throw new AgentMuxError('The report submission belongs to another original source.', 'CONTROL_PROTOCOL_ERROR')
+    // Goal requests carry structured data. The underlying send still binds the
+    // frozen envelope bytes, including a previously persisted display format.
+    const envelope = validateAgentMuxMessageEnvelope(p.submission && typeof p.submission === 'object' ? Reflect.get(p.submission, 'envelope') : undefined)
     const submission = parseRpcNativeResult('agent.send', p.submission, { target: { kind: 'reply', sourceMessageId: request.sourceMessageId },
-      operationId: request.report.operationId, messageId: request.report.replyMessageId, text: goalDelegationReportBody(request.goalId, request.operationId, request.report),
-      application: goalReportApplication(request.goalId, request.operationId, request.report) }) as unknown as AgentMuxRpcResult<'agent.send'>
-    const envelope = submission.envelope
+      operationId: request.report.operationId, messageId: request.report.replyMessageId, text: envelope.body }) as unknown as AgentMuxRpcResult<'agent.send'>
     if (!submission.provenance || submission.transport?.state !== 'outbox' ||
-        envelope.messageId !== request.report.replyMessageId || envelope.operationId !== request.report.operationId || envelope.replyTo !== request.sourceMessageId ||
-        envelope.correlationId !== request.sourceMessageId || envelope.sender.kind !== 'agent-session' || envelope.senderSessionId !== request.report.authorAgentSessionId ||
-        envelope.body !== goalDelegationReportBody(request.goalId, request.operationId, request.report) ||
-        goalDelegationReportBody(request.goalId, request.operationId, readGoalReportApplication(submission, request.goalId, request.operationId)) !== goalDelegationReportBody(request.goalId, request.operationId, request.report))
+        envelope.sender.kind !== 'agent-session' || envelope.senderSessionId !== request.report.authorAgentSessionId ||
+        !sameGoalDelegationReport(readGoalReportApplication(submission, request.goalId, request.operationId), request.report))
       throw new AgentMuxError('The original message receipt differs from this worker report. No Goal update was attested.', 'CONTROL_PROTOCOL_ERROR')
     return { kind: 'report-submission', goalId: request.goalId, delegationOperationId: request.operationId,
       sourceMessageId: request.sourceMessageId, submission } as GoalDelegationResultMap[M]
@@ -216,7 +216,7 @@ export function parseGoalDelegationRpcResult<M extends GoalDelegationMethod>(met
   if (method === 'goal.report' && request.sourceMessageId !== undefined) {
     const saved = result.delegations.find(entry => entry.operationId === request.operationId)
     if (!saved?.report || saved.sourceMessageId !== request.sourceMessageId ||
-        goalDelegationReportBody(request.goalId, request.operationId, saved.report) !== goalDelegationReportBody(request.goalId, request.operationId, request.report))
+        !sameGoalDelegationReport(saved.report, request.report))
       throw new AgentMuxError('The saved report does not confirm this original delegation and source message.', 'CONTROL_PROTOCOL_ERROR')
   }
   if (result.passRecorded) {
@@ -345,7 +345,7 @@ export function parseGoalDelegationResult(value: unknown, input: { goalId: strin
       if (recoverableReport) {
         const reply = communication?.replies.find(message => message.envelope.messageId === recoverableReport.replyMessageId)
         if (!communication || !reply ||
-          goalDelegationReportBody(input.goalId, operationId, readGoalDelegationWireReport(input.goalId, delegation, reply, communication.source)) !== goalDelegationReportBody(input.goalId, operationId, recoverableReport))
+          !sameGoalDelegationReport(readGoalDelegationWireReport(input.goalId, delegation, reply, communication.source), recoverableReport))
           throw new AgentMuxError('Recovered report differs from its actual original worker reply.', 'CONTROL_PROTOCOL_ERROR')
       }
       const attention = item.attention === undefined ? undefined : (() => {
@@ -399,7 +399,7 @@ export function assertGoalDelegationSource(saved: DemandDelegationIntent & Parti
 }
 /** For unsigned local replies the Host reads these from the original Core, never from wire text. */
 export type GoalDelegationReplyRuns = { workerSourceRuns?: readonly string[]; ownerSourceRuns?: readonly string[] }
-export function assertGoalDelegationReply(saved: DemandDelegation, report: DemandDelegationReportInput, message: DurableAgentMuxMessage, body: string, source?: DurableAgentMuxMessage, runs?: GoalDelegationReplyRuns): void {
+function assertGoalDelegationReply(saved: DemandDelegation, report: DemandDelegationReportInput, message: DurableAgentMuxMessage, source?: DurableAgentMuxMessage, runs?: GoalDelegationReplyRuns): void {
   const envelope = message.envelope
   // Signed peers admit successors at their signing Core. A local business owner
   // supplies its Core read here; a wire reader only checks the owner's returned structure.
@@ -412,7 +412,7 @@ export function assertGoalDelegationReply(saved: DemandDelegation, report: Deman
     envelope.sender.agentSessionId !== saved.workerAgentSessionId || envelope.senderSessionId !== saved.workerAgentSessionId ||
     envelope.recipient.kind !== 'agent-session' || envelope.recipient.agentSessionId !== saved.ownerAgentSessionId || envelope.recipientSessionId !== saved.ownerAgentSessionId ||
     !signed && runs !== undefined && (!successor(envelope.senderRunId, saved.workerRunId, runs.workerSourceRuns) || !successor(envelope.recipientRunId, saved.ownerRunId, runs.ownerSourceRuns)) ||
-    envelope.replyTo !== saved.sourceMessageId || envelope.threadId !== saved.threadId || envelope.body !== body ||
+    envelope.replyTo !== saved.sourceMessageId || envelope.threadId !== saved.threadId ||
     saved.runtimeIdentity && (!message.provenance || envelope.senderRuntimeId !== saved.runtimeIdentity.workerRuntimeId || envelope.recipientRuntimeId !== saved.runtimeIdentity.ownerRuntimeId) ||
     source && ((!retainedLocal || source.envelope.recipientRuntimeId !== undefined) && envelope.senderRuntimeId !== source.envelope.recipientRuntimeId ||
       (!retainedLocal || source.envelope.senderRuntimeId !== undefined) && envelope.recipientRuntimeId !== source.envelope.senderRuntimeId ||
@@ -427,10 +427,16 @@ export function readGoalDelegationWireReport(goalId: string, saved: DemandDelega
     const p = record(payload, ['schema', 'goalId', 'delegationOperationId', 'report'])
     if (p.schema !== 'agentmux.goal-report.v1' || p.goalId !== goalId || p.delegationOperationId !== saved.operationId)
       throw new AgentMuxError('The structured report refers to another original Goal or delegation.', 'CONTROL_PROTOCOL_ERROR')
-    return parseDemandDelegationReportInput(p.report)
+    const original = parseDemandDelegationReportInput(p.report)
+    // Older local reports had only this exact canonical codec. Do not turn
+    // another textual representation or a failed application into a report.
+    const application = goalReportApplication(goalId, saved.operationId, original)
+    if (reply.envelope.body !== JSON.stringify({ schema: application.schema, ...application.data as object }))
+      throw new AgentMuxError('The retained Goal report does not match its original encoding.', 'CONTROL_PROTOCOL_ERROR')
+    return original
   })()
   validateDemandDelegationReport(saved, report)
-  assertGoalDelegationReply(saved, report, reply, goalDelegationReportBody(goalId, saved.operationId, report), source, runs)
+  assertGoalDelegationReply(saved, report, reply, source, runs)
   return report
 }
 

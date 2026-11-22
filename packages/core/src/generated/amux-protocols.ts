@@ -342,6 +342,7 @@ export const AMUX_PROTOCOL_TEMPLATES = {
     "project-unavailable": "Assigned Project ID: {{id}}\nThe registered Project and its workspace are unavailable.",
     "project-unassigned": "Project: unassigned",
     "delegated-work": "Read the verified envelope.application and, when assigned, the current Ticket before acting. Use goal report --input FILE with this original delegation operation to return every delegated criterion with evidence, gap or unknown. Include sourceMessageId when reporting from another Core. For a question or blocker, reply to the original source and record message dispatch report --kind question|escalation. Keep the worker report distinct from collection by the current Supervisor. See amux goal --skill for verified handoff and exact Run closeout.",
+    "delegation-report": "{{summary}}\n\nReview the original results and evidence for {{work}}. Use amux goal collect for delegation {{delegation}} and reply {{reply}}.",
     "workflow-budget-unknown": "The saved Workflows budget is unconfirmed. Read the original Goal settings before any new automatic Ticket dispatch.",
     "continuation": "As Supervisor of original Goal {{goal}} at confirmed revision {{revision}}, read its current Tickets and follow Reconcile existing work in amux goal --skill. Match existing delivery to its original Ticket before dispatch and at handoff. For dispatch, verify the assigned executor and original predecessor receipts. For review, independently verify the frozen delivery and record the actual result. Reconcile unknown receipts at the original owner. Advance independent ready Tickets while a blocker is being resolved. When execution is complete, use the result handoff in amux goal --skill.\n\n{{original}}",
     "loop": "<amux:goal version=\"1\" action=\"continue-loop\">\nGoal: amux://goal/{{goal}}\nConfirmed proposal: {{revision}}\nUse amux goal --skill and read the original Goal and current Ticket plan. Check the project, original attempts, evidence and review receipts. Advance actionable Tickets and write progress, waiting or new work back to this Goal. If an original attempt is uncertain, reconcile it before sending again. When only another party’s decision remains, record who needs to act and what they need to decide. Report the verified result for acceptance according to the original Goal’s authority.\n</amux:goal>",
@@ -733,6 +734,12 @@ export const AMUX_PROTOCOL_PARAMETERS = {
     ],
     "project-unassigned": [],
     "delegated-work": [],
+    "delegation-report": [
+      "summary",
+      "work",
+      "delegation",
+      "reply"
+    ],
     "workflow-budget-unknown": [],
     "continuation": [
       "goal",
