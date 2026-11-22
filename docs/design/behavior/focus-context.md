@@ -59,7 +59,11 @@ List 视图提供 Cards 与 Compact list 两种任务布局，在顶部视图选
 
 Focus 项目头提供「新 Agent」动作。在当前 Focus 的右侧打开原 Launcher，固定目标资源 Workspace、Zone 与展示 Group。一个已确认的目标直接进入。项目、worktree 或 Collection 有多个合法目标时，先明确选择准确位置，包含可辨的 Host 与目录。发现未确认时保留原工作面和草稿，就近呈现准确缺口。目标以原空间事实为准。
 
-打开虚拟 Launcher 本身保持真实 Tab、Region、Session 和 Run 数量。项目内草稿和所选配置由原 Launcher 输入 owner 保全，准确目标间隔离。只在用户明确 Launch 或明确打开原 Launcher 支持的真实工具时物化工作面，再沿[Launcher 工作起点](workface-launcher.md)与原 Core 启动合同执行。原操作结果未知或失败时保住原目标、意图、草稿及可继续入口，回执按原身份核对。离开虚拟 Launcher 回到原 Focus 位置。后来主动导航优先于迟到准备或启动结果。 Focus 中查看真实 Launcher 或复核启动失败时，Terminal 沿原显式打开动作启动。
+打开虚拟 Launcher 本身保持真实 Tab、Region、Session 和 Run 数量。项目内草稿和所选配置由原 Launcher 输入 owner 保全，准确目标间隔离。只在用户明确 Launch 或明确打开原 Launcher 支持的真实工具时物化工作面，再沿[Launcher 工作起点](workface-launcher.md)与原 Core 启动合同执行。原操作结果未知或失败时保住原目标、意图、草稿及可继续入口，回执按原身份核对。离开虚拟 Launcher 回到原 Focus 位置。后来主动导航优先于迟到准备或启动结果。
+
+Focus 扫描区默认使用现有任务视图，可切换工作面浏览。工作面按照原 Work 项目与允许的展示范围读取 Core 的 Tab／Region 元数据。每个准确 Tab 展示位置是一项。Region 类型筛选取所选类型的并集，混合 Tab 在同一展示位置出现一次，打开整项复用原分屏与导航，类型入口按原 Region 定位。真实 Launcher Region 属于类型筛选，虚拟创建入口不加入 Tab 目录。多处合法位置保留各自引用，缺失的拓扑或来源继续保持未确认。文件内容、Browser 正文、PTY 字节和输入草稿不参与目录索引。
+
+工作面筛选与预览只更新浏览呈现。明确打开沿 Work 原选择合同，现有执行任务桶、无当前 Tab 的 Agent、历史、时间轴及 Mote／Survey／Recall 范围继续沿各自 owner。Focus 中查看真实 Launcher 或复核启动失败时，Terminal 沿原显式打开动作启动。非 Agent 工作面不生成 Agent 任务事实。加载按已确认元数据和真正受影响的可见消费者进行，保当时的阅读、工作面和后来焦点。
 
 ### 搜索上下文、对象身份与历史正文
 
