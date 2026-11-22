@@ -191,6 +191,62 @@ describe('Mote calendar original schedule consumer', () => {
     expect((await fixture!.store.load())[0]).toMatchObject({ revision: 3, nextCheckAt: shifted, everyMs: 7_200_000 })
   })
 
+  it('confirms the original request while showing a later edit to the same occurrence', async () => {
+    const { afterMs: _, ...base } = saved('superseded-occurrence', { nextCheckAt: now + 300_000 })
+    const record = { ...base, everyMs: 3_600_000 }
+    await owner([record])
+    await dom.render(<MoteCalendar scope={scope} reference={reference} active />)
+    const target = () => dom.container.querySelector<HTMLButtonElement>('[data-calendar-schedule-id="superseded-occurrence"]')
+    await vi.waitFor(() => expect(target()).not.toBeNull())
+    await act(async () => target()!.click())
+    await act(async () => dom.container.querySelector<HTMLButtonElement>('[data-focus-event]')!.click())
+    const editor = dom.container.querySelector<HTMLElement>('.mote-calendar__occurrence-editor')!
+    const local = (at: number) => DateTime.fromMillis(at, { zone: 'UTC' }).toFormat("yyyy-MM-dd'T'HH:mm")
+    const shift = record.nextCheckAt + 600_000, later = shift + 300_000
+    await edit('Move to', local(shift), editor)
+    const send = vi.mocked(api.schedule.editOccurrence).getMockImplementation()!
+    vi.mocked(api.schedule.editOccurrence).mockImplementationOnce(async request => {
+      await send(request)
+      throw new Error('Original acknowledgement lost')
+    })
+    await button('Save new time')
+    await vi.waitFor(() => expect(editor.textContent).toContain('Original acknowledgement lost'))
+    await fixture!.rpc.call('schedule.occurrence.edit', { scheduleId: record.loopId, expectedRevision: 2,
+      operationId: 'later-edit', originalAt: record.nextCheckAt, change: { kind: 'move', at: later } })
+    await button('Check original operation')
+    await vi.waitFor(() => expect(editor.textContent).toContain('The original edit was recorded. The current arrangement is shown.'))
+    await button('Retry original operation')
+    await vi.waitFor(() => expect(editor.textContent).toContain('Original edit confirmed. Current time is'))
+    expect(editor.querySelector('input')?.value).toBe(local(later))
+  })
+
+  it('keeps the rejected request visible when retried from the arrangement list', async () => {
+    const { afterMs: _, ...base } = saved('rejected-occurrence', { nextCheckAt: now + 300_000 })
+    const record = { ...base, everyMs: 3_600_000 }
+    await owner([record])
+    await dom.render(<MoteCalendar scope={scope} reference={reference} active />)
+    const target = () => dom.container.querySelector<HTMLButtonElement>('[data-calendar-schedule-id="rejected-occurrence"]')
+    await vi.waitFor(() => expect(target()).not.toBeNull())
+    await act(async () => target()!.click())
+    await act(async () => dom.container.querySelector<HTMLButtonElement>('[data-focus-event]')!.click())
+    const editor = dom.container.querySelector<HTMLElement>('.mote-calendar__occurrence-editor')!
+    const moved = DateTime.fromMillis(record.nextCheckAt + 600_000, { zone: 'UTC' })
+    await edit('Move to', moved.toFormat("yyyy-MM-dd'T'HH:mm"), editor)
+    vi.mocked(api.schedule.editOccurrence).mockRejectedValueOnce(new Error('Original request did not reach Host'))
+    await button('Save new time')
+    await vi.waitFor(() => expect(editor.textContent).toContain('Original request did not reach Host'))
+    await fixture!.rpc.call('schedule.update', { scheduleId: record.loopId, expectedRevision: 1,
+      operationId: 'new-series-rule', everyMs: 7_200_000 })
+    await button('Upcoming')
+    await vi.waitFor(() => expect(dom.container.querySelector('[data-schedule-id="rejected-occurrence"]')).not.toBeNull())
+    await button('Retry original operation')
+    const row = dom.container.querySelector('[data-schedule-id="rejected-occurrence"]')!
+    await vi.waitFor(() => expect(row.textContent).toContain('The original edit was not applied'))
+    expect(row.textContent).toContain('Move to ' + moved.toFormat('ccc, LLL d · HH:mm ZZZZ'))
+    expect(row.textContent).not.toContain('Retry original operation')
+    expect(fixture!.manager.inspectLoop(record.loopId)).toMatchObject({ everyMs: 7_200_000, revision: 2 })
+  })
+
   it('focuses the calendar arrangement that was clicked', async () => {
     const first = saved('earlier', { prompt: 'Review earlier evidence', nextCheckAt: now + 60000 })
     const selected = saved('selected', { prompt: 'Review selected evidence', nextCheckAt: now + 120000 })

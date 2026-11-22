@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { createScheduleRpcFixture } from './helpers/schedule-rpc-fixture'
 import { objectCliEnvironment, runCompiledObjectCli } from '../../../packages/core/test/helpers/object-cli-rpc.js'
-import { nextCalendarOccurrence, latestCalendarOccurrence } from '@agentmux/core/schedule-calendar'
+import { nextCalendarOccurrence, latestCalendarOccurrence, projectScheduleOccurrences } from '@agentmux/core/schedule-calendar'
 import { ContinuousProgressLoopManager, type LoopTickHandler, type LoopObservationProvider, type FutureProgressInputOwner } from '@agentmux/host/continuous-progress-loop-manager'
 import { readSchedulePlugins } from '../../host/src/schedule-plugins.js'
 import { createMoteScheduleThreads } from '../../host/src/mote-schedule-threads.js'
@@ -194,6 +194,50 @@ it('keeps the next deadline after an interval edit and never restores a previous
   h.set({ now: due }); await h.manager.check(due)
   expect(ticks).toEqual([accepted, due])
   expect(h.manager.inspectLoop(schedule.loopId)?.nextCheckAt).toBe(due + 120_000)
+})
+
+it('restores a future occurrence at its original time even after the series changes cadence', async () => {
+  const sent: number[] = []
+  const h = await owner(async loop => {
+    sent.push(loop.pendingCompletion!.futureIntent!.occurrenceAt)
+    return 'sent'
+  })
+  const { schedule } = await h.manager.call('schedule.create', { target, everyMs: 60_000, operationId: 'original-interval', prompt: 'Original recurring work' })
+  const first = schedule.nextCheckAt, originalAt = first + 60_000, scheduleId = schedule.loopId
+  await h.manager.call('schedule.occurrence.edit', { scheduleId, originalAt, expectedRevision: 1,
+    operationId: 'move-original', change: { kind: 'move', at: originalAt + 10_000 } })
+  await h.manager.call('schedule.update', { scheduleId, expectedRevision: 2, operationId: 'new-cadence', everyMs: 120_000 })
+  const restored = await h.manager.call('schedule.occurrence.edit', { scheduleId, originalAt,
+    expectedRevision: 3, operationId: 'restore-original', change: { kind: 'restore' } })
+  expect(projectScheduleOccurrences([restored.schedule], { from: originalAt - 10_000, to: originalAt + 30_000 }, first - 1))
+    .toEqual([{ scheduleId, revision: 4, at: originalAt, kind: 'projected' }])
+  await h.manager.stop()
+  const reopened = h.reopen()
+  await reopened.start()
+  h.set({ now: first }); await reopened.check(first)
+  h.set({ now: originalAt }); await reopened.check(originalAt)
+  expect(sent).toEqual([first, originalAt])
+  expect(reopened.inspectLoop(scheduleId)?.nextCheckAt).toBe(first + 120_000)
+})
+
+it('keeps an unconfirmed occurrence operation ID with its original arrangement', async () => {
+  const h = await owner()
+  const create = (operationId: string) => h.manager.call('schedule.create', {
+    target, operationId, prompt: 'Keep the original owner', everyMs: 60_000
+  })
+  const { schedule: first } = await create('first-series')
+  const { schedule: other } = await create('other-series')
+  const request = { scheduleId: first.loopId, expectedRevision: 1, operationId: 'original-unconfirmed',
+    originalAt: first.nextCheckAt, change: { kind: 'move' as const, at: first.nextCheckAt + 10_000 } }
+  vi.spyOn(h.store, 'save').mockRejectedValueOnce(new Error('Original transaction is temporarily unavailable'))
+  await expect(h.manager.call('schedule.occurrence.edit', request)).rejects.toThrow('Original transaction is temporarily unavailable')
+  await expect(h.manager.call('schedule.occurrence.edit', { ...request, scheduleId: other.loopId }))
+    .rejects.toMatchObject({ code: 'SCHEDULE_OCCURRENCE_OPERATION_CONFLICT' })
+  expect(h.manager.inspectLoop(other.loopId)).toEqual(other)
+  await expect(h.manager.call('schedule.occurrence.edit', request)).resolves.toMatchObject({
+    diskDurability: 'confirmed', occurrenceEdit: request, schedule: { loopId: first.loopId, nextCheckAt: request.change.at }
+  })
+  expect((await h.reload()).find(record => record.loopId === other.loopId)).toEqual(other)
 })
 
 describe('civil calendar', () => {

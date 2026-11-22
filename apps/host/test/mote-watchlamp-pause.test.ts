@@ -12,7 +12,7 @@ import { headlessFixture, until } from '../../../packages/core/test/helpers/head
 import { ScratchTopics } from '../src/mote-resources.js'
 import { directoryIdentity, homeZoneId, SCRATCH_WORKSPACE_ID } from '../src/mote-model.js'
 import { ContinuousProgressLoopStore } from '../src/continuous-progress-loop-store.js'
-import { ContinuousProgressLoopManager } from '../src/continuous-progress-loop-manager.js'
+import { ContinuousProgressLoopManager, type LoopTickHandler } from '../src/continuous-progress-loop-manager.js'
 const closes: Array<() => Promise<void>> = []
 afterEach(async () => { for (const close of closes.splice(0).reverse()) await close(); vi.restoreAllMocks() })
 const standing = (id = 'original', patch: Partial<ContinuousProgressLoop> = {}): ContinuousProgressLoop => ({ loopId:id,hostId:'local',agentSessionId:id,providerId:'generic',workspacePath:'/private/'+id,prompt:'Original internal check',intervalMs:1000,everyMs:60000,nextCheckAt:1000,status:'active',creationOperationId:'create-'+id,futureIntentId:'future-'+id,managedSource:{sourceId:'source-'+id,revision:'original-role'},revision:1,...patch })
@@ -23,7 +23,7 @@ async function fixture(records = [standing()]) {
   let clock = 1000
   const root = await mkdtemp(join(tmpdir(),'mote-pause-'));closes.push(()=>rm(root,{recursive:true,force:true}))
   const store = new ContinuousProgressLoopStore(join(root,'loops.json'));await store.save(records)
-  const onTick = vi.fn(async ():Promise<'sent'|'unknown'> => 'unknown'), saveFutureIntent = vi.fn(async()=>{})
+  const onTick = vi.fn<LoopTickHandler>(async () => 'unknown'), saveFutureIntent = vi.fn(async()=>{})
   const manager = new ContinuousProgressLoopManager(store,onTick,()=>clock,async(loop,tickId)=>idle(loop,tickId),{saveFutureIntent})
   manager.setMaintenanceOwner({maintain:async()=>{},qualify:async()=>({action:'continue'})})
   await manager.start();closes.push(()=>manager.stop())
@@ -60,7 +60,7 @@ it('legacy paused text and tick time never fabricate reason or onset, even on ex
 })
 it('a late unknown receipt preserves a newer explicit pause and the original pending input',async()=>{
   const f=await fixture(),entered=Promise.withResolvers<void>(),gate=Promise.withResolvers<void>()
-  f.onTick.mockImplementation(async()=>{entered.resolve();await gate.promise;return 'unknown'})
+  f.onTick.mockImplementation(async(_loop,_id,_isCurrent,_signal,markDispatched)=>{markDispatched?.();entered.resolve();await gate.promise;return 'unknown'})
   const checking=f.manager.check(1000);await entered.promise
   const pending=structuredClone(f.manager.inspectLoop('original')!.pendingCompletion)
   f.at(2000);const paused=await f.manager.pause('original')
@@ -88,14 +88,16 @@ it('an internal pause uses an explicit owner reason while public callers cannot 
   expect(internal.pause!.reason).toBe('execution-ended');expect(internal.lastMutation!.action).toBe('pause')
   expect(()=>parseScheduleRpcParams('schedule.pause',{scheduleId:'original',expectedRevision:1,operationId:'opaque',pauseReason:'manual'})).toThrow()
 })
-it('only the original persistence-induced pause gets its reason; a healthy managed due remains active',async()=>{
+it('a pre-dispatch persistence failure leaves a healthy due schedule eligible to retry',async()=>{
   for(const managed of [false,true]) {
     const f=await fixture([standing('original',managed?{}:{managedSource:undefined})])
     vi.spyOn(f.store,'save').mockRejectedValueOnce(new Error('Original claim directory unavailable'))
     await expect(f.manager.check(1000)).rejects.toThrow('Original claim directory unavailable')
-    expect(f.manager.inspectLoop('original')!.status).toBe(managed?'active':'paused')
-    expect(f.manager.inspectLoop('original')!.pause).toEqual(managed?undefined:{reason:'persistence-unconfirmed',episodeId:expect.any(String),pausedAt:1000})
+    expect(f.manager.inspectLoop('original')).toMatchObject({status:'active',nextCheckAt:1000})
+    expect(f.manager.inspectLoop('original')!.pause).toBeUndefined()
     expect(f.onTick).not.toHaveBeenCalled()
+    f.at(2000);await f.manager.check(2000)
+    expect(f.onTick).toHaveBeenCalledOnce()
   }
 })
 it('a real repeating-clock overflow owns a pause without fabricating another occurrence',async()=>{

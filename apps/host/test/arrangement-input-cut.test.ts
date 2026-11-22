@@ -52,9 +52,9 @@ it('real Host future admission keeps old activation unknown and new exact public
  await expect(rpc.call('schedule.create',{...request,inputEpoch:'another-cut'})).rejects.toMatchObject({code:'SCHEDULE_OPERATION_CONFLICT'})
  const progress=await run(['agent','progress','create','--data','-'],{target:f.target,intervalMs:60_000,prompt:'independent progress',operationId:'progress-new',inputEpoch:epoch})
  expect(progress.code,progress.stderr).toBe(0);expect(JSON.parse(progress.stdout).result.loop.inputEpoch).toBe(epoch)
- const coldCode="import{readFile}from'node:fs/promises';process.stdout.write(await readFile(process.argv[1],'utf8'))"
+ const coldCode = "import{DatabaseSync}from'node:sqlite';const db=new DatabaseSync(process.argv[1],{readOnly:true});try{process.stdout.write(JSON.stringify(db.prepare('SELECT body FROM arrangements ORDER BY position').all().map(row=>JSON.parse(row.body))))}finally{db.close()}"
  const cold=await promisify(execFile)(process.execPath,['--input-type=module','-e',coldCode,join(f.root,'loops.json')])
- expect(JSON.parse(cold.stdout).loops??JSON.parse(cold.stdout)).toEqual(await f.store.load())
+ expect(JSON.parse(cold.stdout)).toEqual(await f.store.load())
  // Real Host submit facade -> Client -> Provider -> original Store, only Native leaf controlled.
  await expect(f.runtime.submitPrompt({kind:'agent',...f.target,run:{runId:'run-recipient'}},'new manual body','fresh-native-proof',{expectedRun:{runId:'run-recipient'},inputEpoch:epoch,admissionIntent:{kind:'manual-actor'}},undefined,{execution:'immediate'})).resolves.toBeDefined()
  for(const value of Reflect.get(f.client,'inputWaitingRecipients').values())await value.pending
@@ -67,8 +67,9 @@ it('real Host future admission keeps old activation unknown and new exact public
 it.each([undefined,'earlier-cut'])('old automatic progress (%s) never captures fresh epoch, while a new explicit arrangement can run',async old=>{
  const f=await fixture(),epoch=await f.cut('restore-auto')
  const oldRecord={...f.target,loopId:'retained-loop',intervalMs:60_000,prompt:'original body',status:'active' as const,nextCheckAt:100,...(old===undefined?{}:{inputEpoch:old})}
- await f.manager.stop();await f.store.save([oldRecord])
- const manager=new ContinuousProgressLoopManager(f.store,async loop=>{f.sent.push(loop);return 'sent'},()=>100,async(loop,tickId)=>{
+ await f.manager.stop()
+ const persisted = new ContinuousProgressLoopStore(join(f.root,'loops.json'));await persisted.save([oldRecord])
+ const manager=new ContinuousProgressLoopManager(persisted,async loop=>{f.sent.push(loop);return 'sent'},()=>100,async(loop,tickId)=>{
   const session=f.client.agentSession('recipient'),status={state:'done' as const,source:'native-hook' as const,observedAt:1}
   return{session:{...session,semanticStatus:status},observation:observeAgent({process:'running',status,timelineCapability:'complete-events',awaitingRequest:false,terminalCapabilityUnverified:false},100),now:100,tickId,inputByte:0,inputOccupied:false}
  })
@@ -81,7 +82,7 @@ it.each([undefined,'earlier-cut'])('old automatic progress (%s) never captures f
  const created=await manager.callProgress('agent.progress.create',{target:f.target,intervalMs:60_000,prompt:'fresh explicit',operationId:'fresh-loop',inputEpoch:epoch},{principal:{kind:'user',id:'human'}})
  await manager.checkNow(created.loop.loopId)
  expect(f.sent).toHaveLength(1);expect(f.sent[0]!.pendingCompletion?.condition?.inputEpoch).toBe(epoch)
- expect((await f.store.load()).find(x=>x.loopId==='retained-loop')?.inputEpoch).toBe(old)
+ expect((await persisted.load()).find(x=>x.loopId==='retained-loop')?.inputEpoch).toBe(old)
 })
 it('current-cut pause/resume keeps the original progress epoch and operation; ordinary never-restored absence stays usable',async()=>{
  const f=await fixture()
