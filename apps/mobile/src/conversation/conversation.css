@@ -158,7 +158,7 @@
 .mobile-delivery-details__caret { transition: transform 120ms ease-out; }
 .mobile-delivery-details[open] > summary .mobile-delivery-details__caret { transform: rotate(90deg); }
 .mobile-delivery-details__content { max-height: min(33dvh, 220px); padding-block: 6px; border-top: 1px solid var(--line-soft); overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; }
-.mobile-delivery-details__content :is(button, summary) { min-height: 44px; }
+.mobile-delivery-details > .mobile-delivery-details__content :is(button, summary) { min-height: 44px; }
 @media (prefers-reduced-motion: reduce) { .mobile-delivery-details__caret { transition: none; } }
 .mobile-retained-prompts { margin: 4px 6px; color: var(--text-3); font-size: var(--fs-meta); }
 .mobile-retained-prompts > summary { display: flex; align-items: center; min-height: 44px; cursor: pointer; }
