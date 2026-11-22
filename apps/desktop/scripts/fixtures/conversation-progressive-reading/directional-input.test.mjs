@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { runInNewContext } from 'node:vm'
-import { directionalPageReceipt } from './directional-input.mjs'
+import { directionEdge, directionalPageReceipt } from './directional-input.mjs'
 
 const expected = { hostId: 'local', agentSessionId: 'original-session', id: 'original-view', revision: 2, readIndex: 0,
   direction: 'older', cursors: ['original-older-cursor', 'relative:original-older-cursor'] }
@@ -41,4 +41,16 @@ test('a different source address, cursor or accepted window cannot provide a dir
   const first = page({ preserveCurrent: true, complete: false, started: 19 })
   const different = page({ cursor: 'other-completion', preserveCurrent: true, revision: 4 })
   assert.equal(directionalPageReceipt([first, different], expected, gesture, 21), null)
+})
+
+test('the edge witness measures the viewport at the trusted input, including a moved longbody anchor', () => {
+  const viewportTop = 120, height = 782
+  const viewport = (top, tail) => ({ scrollTop: top, clientHeight: height, getBoundingClientRect: () => ({ top: viewportTop }),
+    querySelector: selector => ({ getBoundingClientRect: () => selector === '.activity-feed__reading'
+      ? { bottom: viewportTop - top } : { top: viewportTop + tail - top } }) })
+  const evaluate = runInNewContext('(' + directionEdge + ')')
+  assert.equal(evaluate(viewport(160, 14542), 'older').near, true)
+  assert.equal(evaluate(viewport(4400, 20254), 'older').near, false)
+  assert.equal(evaluate(viewport(17000, 20254), 'newer').near, false)
+  assert.equal(evaluate(viewport(19300, 20254), 'newer').near, true)
 })

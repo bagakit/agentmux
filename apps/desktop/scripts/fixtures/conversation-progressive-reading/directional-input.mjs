@@ -22,6 +22,16 @@ export function directionalPageReceipt(reads, expected, gesture, adoptionAt) {
     revision: complete.window.revision, adopted: request.input.preserveCurrent === true }
 }
 
+// Real viewport edges of the existing reader and its retained navigation markers.
+export function directionEdge(viewport, direction) {
+  if (!viewport?.clientHeight) return null
+  const bounds = viewport.getBoundingClientRect()
+  const boundary = viewport.querySelector(direction === 'older' ? '.activity-feed__reading' : '[data-conversation-reading-tail]')?.getBoundingClientRect()
+  if (!boundary) return null
+  const distance = direction === 'older' ? bounds.top - boundary.bottom : boundary.top - bounds.top - viewport.clientHeight
+  return { top: viewport.scrollTop, height: viewport.clientHeight, distance, near: distance <= Math.max(80, viewport.clientHeight * 2) }
+}
+
 export async function exerciseDirectionalInput({ read, ready, shot, scene, phase, native }) {
   const head = `${scene}-answer-96`
   const original = await ready(`(() => {
@@ -33,36 +43,50 @@ export async function exerciseDirectionalInput({ read, ready, shot, scene, phase
 
   const agentSessionId = await read('readingProof.ids.sessionId')
   const state = () => ready('readingProof.directionState()')
-  const frame = () => read('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))')
   const demand = async (direction, kind) => {
     const idle = await state()
-    const point = await read(`readingProof.prepareDirection(${JSON.stringify(direction)},${kind === 'keyboard'})`)
-    await frame()
-    const before = await state()
+    const eventType = kind === 'keyboard' ? 'keydown' : kind === 'touch' ? 'touchmove' : 'wheel'
+    const { before, point } = await ready(`(async () => {
+      const positioned = readingProof.directionState();
+      const feed = document.querySelector('[data-workbench-region-id="reading-region"] .activity-feed');
+      if (!positioned || !feed) return null;
+      const geometry = ${directionEdge};
+      const direction = ${JSON.stringify(direction)};
+      const point = readingProof.prepareDirection(direction, ${kind === 'keyboard'});
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const before = readingProof.directionState();
+      const edge = geometry(feed, direction);
+      if (before?.id !== positioned.id || before.revision !== positioned.revision ||
+        !edge?.near || Math.abs(edge.top - point.top) > 1 ||
+        (${kind === 'keyboard'} && !feed.contains(document.activeElement))) return null;
+
+      const listener = new AbortController();
+      const original = readingProof.consumer();
+      let actualEdge = null, acceptedAt = null;
+      const target = event => event.isTrusted && feed.contains(event.target) ${kind === 'keyboard' ? "&& event.key === 'PageUp'" : ''};
+      document.addEventListener(${JSON.stringify(eventType)}, event => {
+        if (actualEdge || !target(event)) return;
+        actualEdge = { ...geometry(feed, direction), focused: feed.contains(document.activeElement) };
+      }, { signal: listener.signal, capture: true, passive: true });
+      // The document's bubble phase follows the original reader's React handler.
+      document.addEventListener(${JSON.stringify(eventType)}, event => {
+        if (direction !== 'older' || acceptedAt !== null || !target(event)) return;
+        const active = readingProof.consumer();
+        if (!active?.matchesExpectedRun || active.consumerId !== original?.consumerId ||
+          active.accepted?.id !== before.id || !active.directionalReadPending) return;
+        acceptedAt = performance.now();
+      }, { signal: listener.signal, passive: true });
+      readingProof.endDirectionWitness = () => {
+        listener.abort(); delete readingProof.endDirectionWitness;
+        return { actualEdge, acceptedAt };
+      };
+      return { before, point };
+    })()`)
     assert.equal(before.id, idle.id)
     assert.equal(before.navigationReadCount, idle.navigationReadCount, 'Positioning before the gesture cannot start another direction read')
     const cursor = before.navigation[direction]
     assert.ok(cursor, `The exact original view exposes a ${direction} cursor before ${kind}`)
-    const eventType = kind === 'keyboard' ? 'keydown' : kind === 'touch' ? 'touchmove' : 'wheel'
-    let adoptionAt = null
-    if (direction === 'older') {
-      // The document's bubble phase follows the original reader's React handler.
-      await read(`(() => {
-        const listener = new AbortController();
-        const original = readingProof.consumer();
-        const feed = document.querySelector('[data-workbench-region-id="reading-region"] .activity-feed');
-        let acceptedAt = null;
-        document.addEventListener(${JSON.stringify(eventType)}, event => {
-          if (!event.isTrusted || !feed?.contains(event.target) ${kind === 'keyboard' ? "|| event.key !== 'PageUp'" : ''}) return;
-          const active = readingProof.consumer();
-          if (!active?.matchesExpectedRun || active.consumerId !== original?.consumerId ||
-            active.accepted?.id !== ${JSON.stringify(before.id)} || !active.directionalReadPending) return;
-          acceptedAt = performance.now();
-          listener.abort();
-        }, { signal: listener.signal, passive: true });
-        readingProof.endDirectionWitness = () => { listener.abort(); delete readingProof.endDirectionWitness; return acceptedAt; };
-      })()`)
-    }
+    let witness
     try {
       if (kind === 'keyboard') {
         const key = { key: 'PageUp', code: 'PageUp', windowsVirtualKeyCode: 33 }
@@ -80,14 +104,16 @@ export async function exerciseDirectionalInput({ read, ready, shot, scene, phase
           deltaY: direction === 'older' ? -350 : 350, deltaX: 0 })
       }
     } finally {
-      if (direction === 'older') adoptionAt = await read('readingProof.endDirectionWitness()')
+      witness = await read('readingProof.endDirectionWitness()')
     }
     const gesture = await ready(`readingProof.events.slice(${before.eventIndex}).find(event =>
       event.type === ${JSON.stringify(eventType)} && event.detail?.trusted
       ${kind === 'keyboard' ? "&& event.detail.key === 'PageUp'" : ''})`)
+    assert.ok(witness.actualEdge?.near && (kind !== 'keyboard' || witness.actualEdge.focused),
+      `The trusted ${kind} must reach the actual ${direction} edge and original keyboard focus: ${JSON.stringify(witness.actualEdge)}`)
     const expected = { hostId: 'local', agentSessionId, direction, readIndex: before.readIndex, id: before.id,
       revision: before.revision, cursors: originalCursorForms(cursor) }
-    const page = await ready(`(${directionalPageReceipt})(readingProof.reads, ${JSON.stringify(expected)}, ${JSON.stringify(gesture)}, ${JSON.stringify(adoptionAt)})`)
+    const page = await ready(`(${directionalPageReceipt})(readingProof.reads, ${JSON.stringify(expected)}, ${JSON.stringify(gesture)}, ${JSON.stringify(witness.acceptedAt)})`)
     const after = await ready(`(() => { const value = readingProof.directionState();
       return value?.id === ${JSON.stringify(before.id)} && value.revision >= ${page.revision} && value;
     })()`)
@@ -98,7 +124,7 @@ export async function exerciseDirectionalInput({ read, ready, shot, scene, phase
     assert.equal(readable.windowId, before.id, 'The additional original body must be readable in the same view')
     assert.ok(readable.revision >= page.revision, 'The exposed original is from the accepted direction page or its continuation')
     assert.ok(after.count <= CONVERSATION_MAX_WINDOW_RECORDS, 'The accepted window remains bounded during both directions')
-    return { gesture, request: page, readable, after }
+    return { gesture, edge: witness.actualEdge, request: page, readable, after }
   }
 
   const keyboard = await demand('older', 'keyboard')
