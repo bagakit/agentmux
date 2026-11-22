@@ -13,6 +13,7 @@ import { noteKnowledge } from '@agentmux/client-ui/note/note-knowledge'
 import { newNoteDocument, readNoteDocument, type NoteDocument } from '@agentmux/client-ui/note/note-document'
 import { FileReadOwner } from '@agentmux/host/file-read-owner'
 import { NoteFileWriter } from '@agentmux/host/note-file-writer'
+import { NoteTitleFileWriter } from '@agentmux/host/note-title-file-writer'
 import { createNotebookObservationServices } from '../src/main/notebook-observation-requests'
 import { WorkspaceFiles } from '../src/main/workspace-files'
 import { createPreloadNotebookObservation } from '../src/preload/notebook-observation'
@@ -29,7 +30,13 @@ async function fixture() {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'amx-wiki-'))); roots.push(root)
   const workspace: WorkspaceRecord = { id: 'notes', hostId: 'local', path: root, name: 'Notes', kind: 'folder' }
   const files = new WorkspaceFiles(() => ({ id: 'local', kind: 'local' }) as never); filesOwners.push(files)
-  const store = new AgentMuxNotebookStore(join(root, 'catalog.json')), services = createNotebookObservationServices(store, { files, workspace: () => workspace })
+  const store: AgentMuxNotebookStore = new AgentMuxNotebookStore(join(root, 'catalog.json'), undefined, { title: {
+    inspect: id => titleWriter.inspect(id),
+    write: intent => titleWriter.write(workspace, intent),
+    current: (id, resource) => titleWriter.current(workspace, id, resource)
+  } })
+  const titleWriter = new NoteTitleFileWriter(files, store)
+  const services = createNotebookObservationServices(store, { files, workspace: () => workspace })
   const writer = new NoteFileWriter(files, { state: () => store.read(), owner: services.owner }, store)
   const resource = (path: string) => ({ hostId: 'local', workspaceId: workspace.id, workspacePath: root, path })
   async function add(noteId: string, title: string, note = newNoteDocument(title, noteId, noteId + '-block')) {
@@ -68,7 +75,14 @@ it('canonicalizes actual CLI Files saves, reads the same inline page/block targe
   expect(graph.references[0]).toMatchObject({ source: { noteId: 'source', blockId: 'source-block' }, occurrence: { kind: 'stored', referenceId: links[0]!.attrs!.referenceId }, mode: 'link', target: { kind: 'page', noteId: 'target' }, resolution: 'resolved' })
   expect(graph.references[1]!.target).toEqual({ kind: 'block', noteId: 'target', blockId: 'heading-stable' }); expect(graph.references[3]!.target).toEqual({ kind: 'unbound', text: 'Unknown page' })
   expect(await f.cli(['notebook', 'resolve', '--link', '[[Research #Decision]]'])).toMatchObject({ result: { status: 'resolved', target: { noteId: 'target', blockId: 'heading-stable' } } })
-  const skill = await runCompiledObjectCli(['notebook', '--skill'], f.env); expect(skill.code).toBe(0); for (const word of ['note:targetNote#targetBlock', 'notebook resolve', 'saved unbound occurrence', 'occurrence', 'canonical content']) expect(skill.stdout).toContain(word)
+  const skill = await runCompiledObjectCli(['notebook', '--skill'], f.env)
+  expect(skill.code).toBe(0)
+  expect(skill.stdout).toContain('amux notebook --help')
+  const help = await runCompiledObjectCli(['notebook', '--help'], f.env)
+  expect(help.code).toBe(0)
+  for (const example of ['note:targetNote#targetBlock', 'notebook resolve', 'saved unbound occurrence', 'canonical content']) {
+    expect(help.stdout).toContain(example)
+  }
 })
 
 it('uses no body IO for page search or ambiguous names, never equates a truncated result to uniqueness, and confirms one chosen original', async () => {
@@ -104,11 +118,17 @@ it('keeps stable bound IDs through title and heading changes instead of retarget
   const source = await f.files.read(f.workspace, 'source.recall.md'); if (source.status !== 'read') throw Error('Missing original source')
   const original = nodes(parsed(source.document.content), 'noteLink')[0]!
   await f.store.apply({ expectedRevision: (await f.store.read()).revision, operationId: 'rename', change: { kind: 'rename-page', noteId: 'target', title: 'Renamed research' } }, actor)
-  f.target.content.content![1]!.content![0]!.text = 'Renamed decision'; await writeFile(join(f.root, 'target.recall.md'), json(f.target)); await f.add('new-page', 'Research')
+  const targetPath = join(f.root, 'target.recall.md')
+  const renamed = parsed(await readFile(targetPath, 'utf8'))
+  expect(renamed.title).toBe('Renamed research')
+  renamed.content.content![1]!.content![0]!.text = 'Renamed decision'
+  await writeFile(targetPath, json(renamed))
+  await f.add('new-page', 'Research')
   const receipt = await f.writer.write(f.workspace, { path: 'source.recall.md', content: source.document.content, expectedRevision: source.document.revision }, { actor })
   expect(receipt.status).toBe('written'); expect(nodes(parsed(await readFile(join(f.root, 'source.recall.md'), 'utf8')), 'noteLink')[0]).toEqual(original)
   const graph = await f.services.owner.graph(await f.store.read(), { noteId: 'target' }); expect(graph.references[0]).toMatchObject({ target: { kind: 'block', noteId: 'target', blockId: 'heading-stable' }, resolution: 'resolved' })
-  f.target.content.content!.pop(); await writeFile(join(f.root, 'target.recall.md'), json(f.target))
+  renamed.content.content!.pop()
+  await writeFile(targetPath, json(renamed))
   expect((await f.services.owner.graph(await f.store.read(), {})).references[0]!.resolution).toBe('missing')
 })
 
