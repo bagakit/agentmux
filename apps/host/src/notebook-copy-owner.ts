@@ -8,10 +8,10 @@ import type { WorkspaceFiles, WorkspaceRecord } from './content-types.js'
 import type { NotebookObservationOwner } from './notebook-observation-owner.js'
 
 /** Publish only the selected copy. The old Note and its history keep their original owners. */
-export class NotebookCopyOwner {
+export class NotebookCopyOwner<W extends WorkspaceRecord = WorkspaceRecord> {
   constructor(private readonly options: {
-    workspace(id: string): WorkspaceRecord | undefined
-    files: Pick<WorkspaceFiles, 'read' | 'write'>
+    workspace(id: string): W | undefined
+    files: Pick<WorkspaceFiles<W>, 'read' | 'write'>
     metadata: Pick<AgentMuxNotebookStore, 'readHistoryOperation' | 'recordHistory'>
     observation: Pick<NotebookObservationOwner, 'verifyCopySource'>
   }) {}

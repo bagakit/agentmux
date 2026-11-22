@@ -1404,9 +1404,9 @@ export async function registerIpc(args: {
   const notebookObservation = createNotebookObservationServices(notebookStore, { files, workspace: id => config.workspaces.find(item => item.id === id),
     recoveryRoots: libraryId => selectedNoteRecoveryRoots(libraryId, config.notes?.recoveryRoots)
   }, () => notesStorageReady)
-  const notebookCopy: NotebookCopyOwner = new NotebookCopyOwner({
+  const notebookCopy: NotebookCopyOwner<WorkspaceRecord> = new NotebookCopyOwner({
     workspace: id => config.workspaces.find(item => item.id === id), observation: notebookObservation.owner, metadata: notebookStore,
-    files: { read: files.read.bind(files), write: (owner, input, context) => notesStorageOwner.write(owner, input, actual => files.write(actual, input, context)) }
+    files: { read: files.read.bind(files), write: (owner, input, context) => notesStorageOwner.write(owner, input, async actual => { await context?.beforeWrite?.(); return files.write(actual, input) }) }
   })
   const noteFileWriter = new NoteFileWriter(files, { state: async () => { await notesStorageReady; return notebookStore.read() }, readLibrary: async () => { await notesStorageReady; return notebookStore.readLibrary() }, owner: notebookObservation.owner }, notebookStore)
   let noteSharedBlocks: NoteSharedBlockOwner
