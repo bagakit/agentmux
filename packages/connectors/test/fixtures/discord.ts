@@ -1,4 +1,6 @@
 import { createServer } from 'node:http'
+import { createServer as createSecureServer } from 'node:https'
+import type { IncomingMessage, ServerResponse } from 'node:http'
 import { Readable } from 'node:stream'
 import { WebSocketServer, type WebSocket } from 'ws'
 import type { DiscordHttpOptions } from '../../src/adapters/discord/client.js'
@@ -7,7 +9,7 @@ export { DefaultRestOptions } from '@discordjs/rest'
 export const discordConfig = { connectionId: 'discord-connection', adapterId: 'discord', application: { domain: 'discord.com', appId: '100' }, label: 'Discord bot', enabled: true, credentialRef: 'discord-credential' }
 export const discordBotId = '200', discordUserId = '400', discordRoomId = '300'
 /** Real pinned REST and Gateway SDKs talk to these controlled HTTP/WebSocket leaves. */
-export async function discordTransport(nativeFetch: typeof fetch = fetch) {
+export async function discordTransport(nativeFetch: typeof fetch = fetch, tls?: { key: Buffer; cert: Buffer }) {
   const calls: Array<{ method: string; path: string; body: string; contentType: string }> = [], messages = new Map<string, Record<string, unknown>>()
   const sessions: Array<{ op: number; data: Record<string, unknown> }> = [], sockets = new Set<WebSocket>()
   const paused = new Set<WebSocket>(); let pauseHello = false
@@ -32,9 +34,10 @@ export async function discordTransport(nativeFetch: typeof fetch = fetch) {
     read(value); return count <= 40 && characters <= 4000
   }
   let sequence = 0, nextMessage = 1000, dropNextResponse = false, suppressNextEcho = false, dropCallback = false, dropReaction: 'PUT' | 'DELETE' | undefined
+  let gatewayRejection: number | undefined
   const dispatches: Array<{ sequence: number; raw: string }> = []
   const emit = (event: string, data: unknown) => { const payload = JSON.stringify({ op: 0, t: event, s: ++sequence, d: data }); dispatches.push({ sequence, raw: payload }); for (const socket of sockets) if (socket.readyState === 1) socket.send(payload); return sequence }
-  const server = createServer(async (request, response) => {
+  const respond = async (request: IncomingMessage, response: ServerResponse) => {
     const chunks: Buffer[] = []; for await (const chunk of request) chunks.push(Buffer.from(chunk))
     const url = new URL(request.url!, 'http://native'), path = url.pathname.replace(/^\/api\/v10/u, ''), bytes = Buffer.concat(chunks)
     let body = bytes.toString('utf8')
@@ -82,7 +85,8 @@ export async function discordTransport(nativeFetch: typeof fetch = fetch) {
       else result = original
     } else { status = 404; result = { message: 'Unknown route', code: 0 } }
     response.writeHead(status, status === 204 ? {} : { 'content-type': 'application/json' }); response.end(result === undefined ? undefined : JSON.stringify(result))
-  })
+  }
+  const server = tls ? createSecureServer(tls, respond) : createServer(respond)
   const websocket = new WebSocketServer({ server })
   let gateway = ''
   websocket.on('connection', socket => {
@@ -94,13 +98,14 @@ export async function discordTransport(nativeFetch: typeof fetch = fetch) {
       if (payload.op === 1) socket.send(JSON.stringify({ op: 11, d: null }))
       else if (payload.op === 2 || payload.op === 6) {
         sessions.push({ op: payload.op, data: payload.d })
+        if (gatewayRejection !== undefined) { socket.close(gatewayRejection); return }
         if (payload.op === 6) { for (const event of dispatches) if (event.sequence > payload.d.seq) socket.send(event.raw); emit('RESUMED', {}) }
         else emit('READY', { v: 10, user: { id: discordBotId, username: 'Original bot', bot: true }, guilds: [], session_id: 'original-gateway-session', resume_gateway_url: gateway, application: { id: '100', flags: 0 } })
       }
     })
   })
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
-  const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`; gateway = origin.replace('http:', 'ws:')
+  const origin = `${tls ? 'https' : 'http'}://127.0.0.1:${(server.address() as { port: number }).port}`; gateway = origin.replace(/^http/u, 'ws')
   const http: DiscordHttpOptions = { makeRequest: async (url, init) => {
     const original = new URL(url)
     if (original.origin !== 'https://discord.com') throw Error('Unexpected native Discord API origin')
@@ -115,6 +120,7 @@ export async function discordTransport(nativeFetch: typeof fetch = fetch) {
     disconnect() { pauseHello = true; for (const socket of sockets) if (socket.readyState === 1) socket.close(4000) },
     resumeGateway() { pauseHello = false; for (const socket of paused) if (socket.readyState === 1) socket.send(JSON.stringify({ op: 10, d: { heartbeat_interval: 60000 } })); paused.clear() },
     changeApplication(id: string) { applicationId = id },
+    rejectGateway(code: number | undefined) { gatewayRejection = code },
     interaction(id: string, type: 3 | 5, data: Record<string, unknown>, messageId?: string, userId = discordUserId) {
       const value = { id, application_id: discordConfig.application.appId, type, version: 1, token: 'fixture-interaction-token', channel_id: discordRoomId, guild_id: '500', member: { user: { id: userId, username: 'Original person' } }, data, ...(messageId ? { message: messages.get(messageId) } : {}) }
       emit('INTERACTION_CREATE', value); return value

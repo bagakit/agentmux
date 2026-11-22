@@ -1,7 +1,9 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { join } from 'node:path'
-import { appendFile, mkdir, writeFile } from 'node:fs/promises'
+import { appendFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { DefaultRestOptions } from '@discordjs/rest'
+import { getCACertificates, setDefaultCACertificates } from 'node:tls'
 import * as core from '../../core/src/index.js'
 import { createWorkspaceLayout } from '../../core/src/spatial-layout.js'
 import { rpcOwnerFixture } from '../../core/test/helpers/public-rpc-owner.js'
@@ -11,6 +13,8 @@ import { createBuiltinConnectionAdapters } from '../src/platform-adapters.js'
 import { context } from './fixtures/room-binding.js'
 import { readyTerminalConversation } from './fixtures/ready-terminal-conversation.js'
 import { discordTransport, discordConfig, discordRoomId } from './fixtures/discord.js'
+import { discordConnectProxy, loopbackCertificate } from './fixtures/discord-connect-proxy.js'
+import { connectionProxy } from '../../../apps/host/src/connection-egress.js'
 import { savedQuestionEvent, savedQuestionJsonl, savedQuestionId } from '../../core/test/helpers/codex-saved-question.js'
 import { codexQuestionAnswers } from '../../core/src/providers/app-server.js'
 import { request as httpRequest } from 'node:http'
@@ -29,9 +33,24 @@ async function nativeProof(name: string, value: unknown) {
   await mkdir(directory, { recursive: true }); await writeFile(join(directory, name + '.json'), JSON.stringify(value, null, 2))
 }
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); vi.restoreAllMocks(); vi.unstubAllEnvs() })
-async function fixture(providerId = 'claude', currentSource = false, queryReactions?: ConnectionQueryReactions) {
-  const wire = await discordTransport(); cleanup.push(wire.close)
-  vi.spyOn(DefaultRestOptions, 'makeRequest').mockImplementation(wire.http.makeRequest)
+async function fixture(providerId = 'claude', currentSource = false, queryReactions?: ConnectionQueryReactions, options: { proxy?: boolean; rejectGateway?: number } = {}) {
+  const tls = options.proxy ? await loopbackCertificate() : undefined
+  const wire = await discordTransport(fetch, tls); cleanup.push(wire.close)
+  if (tls) {
+    const prior = getCACertificates()
+    setDefaultCACertificates([...prior, tls.cert]); cleanup.push(() => setDefaultCACertificates(prior))
+  }
+  const port = new URL(wire.origin).port
+  const proxy = options.proxy ? await discordConnectProxy(Number(port)) : undefined
+  if (proxy) {
+    cleanup.push(proxy.close)
+    for (const name of ['HTTPS_PROXY', 'https_proxy', 'HTTP_PROXY', 'http_proxy']) vi.stubEnv(name, proxy.url)
+    for (const name of ['NO_PROXY', 'no_proxy', 'ALL_PROXY', 'all_proxy']) vi.stubEnv(name, undefined)
+    const nativeRequest = DefaultRestOptions.makeRequest
+    vi.spyOn(DefaultRestOptions, 'makeRequest').mockImplementation((url, init) =>
+      nativeRequest(new URL(url).href.replace('https://discord.com/', `https://localhost:${port}/`), init))
+  } else vi.spyOn(DefaultRestOptions, 'makeRequest').mockImplementation(wire.http.makeRequest)
+  wire.rejectGateway(options.rejectGateway)
   let services: Awaited<ReturnType<typeof createConnectionServices>>
   class Owner extends core.AgentMuxClient {
     constructor(options: ConstructorParameters<typeof core.AgentMuxClient>[0]) {
@@ -58,7 +77,8 @@ async function fixture(providerId = 'claude', currentSource = false, queryReacti
     tabLayouts: { tab: { root: { type: 'leaf', regionId: 'region' }, activeRegionId: 'region' } }, resources: {}
   } })
   const conversation = createPublicationConversationPort(f.coreClients)
-  const serviceOptions: Parameters<typeof createConnectionServices>[0] = { directory: join(f.root, 'connections'), bindings: { spatial, checkpoint: input => f.client.conversationCheckpoint(input) }, ingress: { core: host => host === 'local' ? f.client : undefined }, publication: conversation }
+  const serviceOptions: Parameters<typeof createConnectionServices>[0] = { directory: join(f.root, 'connections'), ...(proxy ? { connectionProxy } : {}),
+    bindings: { spatial, checkpoint: input => f.client.conversationCheckpoint(input) }, ingress: { core: host => host === 'local' ? f.client : undefined }, publication: conversation }
   services = await createConnectionServices(serviceOptions); cleanup.push(() => services.close())
   expect(createBuiltinConnectionAdapters().map(adapter => adapter.adapterId)).toContain('discord')
   const credential = await services.secrets.store({ operationId: 'discord-secret', secret: 'fixture-bot-token' })
@@ -71,9 +91,70 @@ async function fixture(providerId = 'claude', currentSource = false, queryReacti
   await services.connections.bindings!.grant({ operationId: 'discord-grant', bindingId: 'discord-binding', expectedBindingRevision: 1, grantId: 'discord-user-grant', expectedRevision: null,
     actor: { application: discordConfig.application, idType: 'snowflake', userId: '400' }, capabilities: ['input'], state: 'active' }, context)
   await until(() => expect(wire.sessions.length).toBeGreaterThan(0))
-  return { ...f, wire, transcript, conversation, get services() { return services }, binding: result.state === 'applied' ? result.binding : (() => { throw Error('Original Binding required') })(),
+  return { ...f, wire, transcript, conversation, proxy, port, get services() { return services }, binding: result.state === 'applied' ? result.binding : (() => { throw Error('Original Binding required') })(),
     async restart() { services.close(); services = await createConnectionServices(serviceOptions); await until(() => expect(wire.sessions.at(-1)?.op).toBe(6)); return services } }
 }
+
+it('uses the Hosting Host route for both native REST and original Gateway resume through CONNECT', async () => {
+  const f = await fixture('claude', false, undefined, { proxy: true })
+  const inspect = async () => (await f.services.connections.inspect({ connectionId: discordConfig.connectionId })).connection
+  await until(async () => expect((await inspect())?.receiver?.state).toBe('ready'))
+  expect(f.proxy?.tunnels).toContain(`localhost:${f.port}`)
+  expect(f.proxy?.tunnels).toContain(`127.0.0.1:${f.port}`)
+  const gatewayTunnels = () => f.proxy?.tunnels.filter(host => host.startsWith('127.0.0.1:')).length ?? 0
+  const first = gatewayTunnels()
+  f.wire.disconnect()
+  await until(() => expect(f.wire.pausedConnections).toBeGreaterThan(0))
+  f.wire.resumeGateway()
+  await until(async () => expect((await inspect())?.receiver?.state).toBe('ready'))
+  expect(gatewayTunnels()).toBeGreaterThan(first)
+  expect(f.wire.sessions.at(-1)?.op).toBe(6)
+  await readyTerminalConversation(f, 'original-agent')
+  const message = f.wire.message()
+  await until(async () => expect((await f.services.ingress!.list({ connectionId: discordConfig.connectionId })).ingresses)
+    .toContainEqual(expect.objectContaining({ externalMessageId: message.id, state: 'claimed' })))
+})
+
+it('retains a native Gateway rejection with successful REST identity and an explicit same-receiver recovery', async () => {
+  const f = await fixture('claude', false, undefined, { rejectGateway: 4014 })
+  const inspect = async () => (await f.services.connections.inspect({ connectionId: discordConfig.connectionId })).connection
+  await until(async () => expect(await inspect()).toMatchObject({ receiver: { state: 'ended', reason: 'native-rejected' },
+    observation: { authentication: { state: 'ready' }, transport: { state: 'unavailable', reason: 'platform-rejected' } } }))
+  const original = (await inspect())!.receiver!
+  await new Promise(resolve => setTimeout(resolve, 5_100))
+  expect(f.wire.sessions).toHaveLength(1)
+  f.wire.rejectGateway(undefined)
+  const recovered = await f.services.connections.receiver!.recover({ operationId: 'recover-original-gateway', connectionId: discordConfig.connectionId,
+    expectedRevision: 1, receiverRef: original.ref }, context)
+  expect(recovered.operation.disposition).toBe('scheduled')
+  await until(async () => expect((await inspect())?.receiver).toMatchObject({ state: 'ready' }))
+  expect((await inspect())?.config.connectionId).toBe(discordConfig.connectionId)
+  expect(f.wire.sessions).toHaveLength(2)
+})
+
+it('reports proxy selection, network failure and native application rejection independently', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'connection-stage-')); cleanup.push(() => rm(root, { recursive: true, force: true }))
+  const wire = await discordTransport(); cleanup.push(wire.close)
+  const unavailable = await discordConnectProxy(Number(new URL(wire.origin).port))
+  await unavailable.close()
+  const request = DefaultRestOptions.makeRequest
+  vi.spyOn(DefaultRestOptions, 'makeRequest').mockImplementation((url, init) =>
+    request(new URL(url).href.replace('https://discord.com/', wire.origin + '/'), init))
+  let proxy: string | null = 'socks5://127.0.0.1:1'
+  const services = await createConnectionServices({ directory: root, connectionProxy: () => proxy })
+  cleanup.push(() => services.close())
+  const credential = await services.secrets.store({ operationId: 'discord-secret', secret: 'fixture-bot-token' })
+  await services.connections.configure({ operationId: 'discord-config', expectedRevision: null, connection: { ...discordConfig, credentialRef: credential.credentialRef } })
+  const test = () => services.connections.test({ connectionId: discordConfig.connectionId })
+  await expect(test()).resolves.toMatchObject({ observation: { authentication: { state: 'unknown', reason: 'not-tested' }, transport: { state: 'unavailable', reason: 'proxy-unavailable' } } })
+  proxy = unavailable.url
+  await expect(test()).resolves.toMatchObject({ observation: { authentication: { state: 'unknown', reason: 'not-tested' }, transport: { state: 'unavailable', reason: 'network-unavailable' } } })
+  proxy = null
+  wire.changeApplication('101')
+  await expect(test()).resolves.toMatchObject({ observation: { authentication: { state: 'unavailable', reason: 'platform-rejected' }, transport: { state: 'unknown', reason: 'not-started' } } })
+  wire.changeApplication('100')
+  await expect(test()).resolves.toMatchObject({ observation: { authentication: { state: 'ready' } } })
+})
 
 it('default Desktop registration carries authenticated Gateway input through Core and public replies through native REST', async () => {
   const f = await fixture()
