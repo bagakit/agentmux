@@ -42,7 +42,7 @@
 [inert] .conversation-send-receipt__activity .semantic-icon-motion,
 [data-receipt-active='false'] .conversation-send-receipt__activity .semantic-icon-motion { --icon-spin-animation: none; animation-play-state: paused; }
 @media (max-width: 620px) {
-  .conversation-send-receipt__summary > time { display: none; }
+  .conversation-send-receipt:not([data-linked-native-body]) .conversation-send-receipt__summary > time { display: none; }
   .conversation-send-receipt[data-receipt-mode='compact'] > .message-disclosure > summary > .message-disclosure__action { font-size: 0; gap: 0; }
   .conversation-send-receipt[data-receipt-mode='compact'] > .message-disclosure > summary > .message-disclosure__action > svg { width: 12px; height: 12px; }
 }

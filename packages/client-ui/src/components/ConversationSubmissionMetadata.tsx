@@ -39,11 +39,13 @@ export function ConversationSendReceipt({ record, nativeAccepted = false, native
   const platform = useClientUiPlatform()
   if (record.original.kind !== 'captured') return children
   const item = record.original.item
+  const linkedNativeBody = nativeAccepted && nativeReadable
   const state = conversationSendReceiptPresentation(record, { nativeAccepted, nativeReadable, original,
     showReceipts: platform.conversationShowSendReceipts, confirmedReceipt: platform.conversationConfirmedSendReceipt })
   return <div className="conversation-send-receipt" data-receipt-mode={state.compact ? 'compact' : 'keep'} data-receipt-confirmed={state.confirmed} data-receipt-attention={state.attention} data-receipt-active={active && state.show}
+    data-linked-native-body={linkedNativeBody || undefined}
     data-message-source-key={conversationMessageSourceKey(item.agentSessionId, { kind: 'captured', recordId: item.id })} tabIndex={-1}>
-    <ConversationMessageDisclosure preview={conversationSubmissionPreview(item.content ?? '', 96)} reveal={reveal}
+    <ConversationMessageDisclosure preview={linkedNativeBody ? '' : conversationSubmissionPreview(item.content ?? '', 96)} reveal={reveal}
       hidden={state.hidden} expanded={!state.compact} {...(!state.compact ? { open: true } : open === undefined ? {} : { open })} {...(onOpenChange ? { onOpenChange } : {})}
       summary={<span className="conversation-send-receipt__summary"><SemanticIcon name={state.confirmed ? 'action.confirm' : 'action.send'} size={12} aria-hidden="true" />
         <span>{state.label}</span><time>{renderClock(item.createdAt)}</time>
@@ -129,7 +131,7 @@ export function ConversationSubmissionMetadata({ records, renderClock, nativeRea
       {item.inputRef ? <ConversationSendReceipt record={record} renderClock={renderClock} nativeAccepted nativeReadable={nativeReadable} reveal={Boolean(locatedSourceKey && locatedSourceKey === sourceKey)}
         {...(expandedRecords?.has(record.id) ? { open: true } : {})} onOpenChange={open => onOpenChange?.(record.id, open)}>
         {renderOriginal ? <OriginalSubmission record={record} render={renderOriginal} /> : <SubmissionFactsDisclosure record={record} />}
-      </ConversationSendReceipt> : <ConversationMessageDisclosure preview={conversationSubmissionPreview(item.content ?? '', 64)} reveal={Boolean(locatedSourceKey && locatedSourceKey === sourceKey)}
+      </ConversationSendReceipt> : <ConversationMessageDisclosure preview={nativeReadable ? '' : conversationSubmissionPreview(item.content ?? '', 64)} reveal={Boolean(locatedSourceKey && locatedSourceKey === sourceKey)}
         {...(expandedRecords ? { open: expandedRecords.has(record.id) } : {})} onOpenChange={open => onOpenChange?.(record.id, open)}
         summary={<ConversationSubmissionSummary record={record} renderClock={renderClock} />}>
         <ConversationSubmissionFacts record={record} />{renderOriginal ? <OriginalSubmission record={record} render={renderOriginal} /> : null}
