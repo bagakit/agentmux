@@ -103,7 +103,7 @@ it.each([['Mac', { metaKey: true }, { ctrlKey: true }], ['Windows', { ctrlKey: t
     expect(await gesture(bare, modifier, selectWord, 12)).toBe(false)
     await act(async () => { field.editor.commands.setTextSelection({ from: 1, to: 1 }) })
     expect(openExternal).not.toHaveBeenCalled()
-    expect(await gesture(bare, modifier)).toBe(true)
+    expect(await gesture(bare, modifier, selectWord)).toBe(true)
     expect(await gesture(authored, modifier)).toBe(true)
     expect(openExternal.mock.calls).toEqual([[url], ['http://other.test/result']])
     expect(dom.draft()).toBe(draft)
