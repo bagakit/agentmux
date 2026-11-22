@@ -48,7 +48,7 @@ export const goalOwnerRecoveryMutations = {
     '// Confirmed original owner updates cancel any in-flight input synchronously.\n        this.cancelDelivery(loop.loopId)',
     '// Confirmed original owner updates cancel any in-flight input synchronously.\n        queueMicrotask(() => this.cancelDelivery(loop.loopId))']] },
   'directory-sync-ack-omitted': { pattern: 'after-replace directory sync uncertainty', edits: [['apps/host/src/continuous-progress-loop-store.ts',
-    'durableWriteFile(this.path, content, { requireDirectorySync: true })', 'durableWriteFile(this.path, content)']] }
+    'durableWriteFile(this.path, await readFile(candidate), { requireDirectorySync: true })', 'durableWriteFile(this.path, await readFile(candidate))']] }
 }
 export const goalOwnerRecoverySources = [manager, ...observers,
   'apps/host/src/goals.ts', 'apps/host/src/goal-runtime.ts', 'apps/host/src/continuous-progress-loop-store.ts',

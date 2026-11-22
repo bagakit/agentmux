@@ -112,7 +112,7 @@ try {
       }
       const directoryProof = observations.filter(row => row.phase === 'directory-durability')
       assert.equal(directoryProof.length, 1)
-      assert.equal(directoryProof[0].renames, 3); assert.equal(directoryProof[0].directorySyncs, 3)
+      assert.equal(directoryProof[0].renames, 1); assert.equal(directoryProof[0].directorySyncs, 3)
       assert.equal(directoryProof[0].confirmedDirectorySyncs, 1); assert.equal(directoryProof[0].directoryCloses, 3)
       assert.equal(directoryProof[0].nativeInputs, 0)
     }

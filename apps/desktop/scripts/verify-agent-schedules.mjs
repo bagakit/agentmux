@@ -88,7 +88,7 @@ const mutations = [
   { file: 'packages/core/src/hosted-client-contract.ts', from: ", 'saveAgentFuturePromptIntent'", to: '', filter: 'delegates a borrowed future-message', name: 'hosted-method-disconnect' },
   { file: 'packages/core/src/client.ts', from: 'let authorAgentSessionId: string | undefined\n      if (input.caller)', to: 'let authorAgentSessionId: string | undefined\n      if (false && input.caller)', filter: 'authenticates future producer', name: 'future-author-disconnect' },
   { file: 'apps/host/src/continuous-progress-loop-manager.ts', from: 'await this.authorizeCaller(loop, context)', to: 'void context', filter: 'refuses unauthorized mutation', name: 'mutation-authorization' },
-  { file: 'apps/host/src/continuous-progress-loop-manager.ts', from: 'await this.store.save(this.scheduler.list())\n              if (!isCurrent()) continue', to: 'if (!isCurrent()) continue', filter: 'freezes and persists the original claim', name: 'claim-before-send' },
+  { file: 'apps/host/src/continuous-progress-loop-manager.ts', from: 'try { await this.saveBeforeDispatch(loopId, checkAt) }', to: 'try { await Promise.resolve() }', filter: 'freezes and persists the original claim', name: 'claim-before-send' },
   { file: 'apps/host/src/continuous-progress-loop-manager.ts', from: "futureIntent ? decideFutureProgress(observation, futureIntent)", to: 'false ? decideFutureProgress(observation, futureIntent)', filter: 'keeps the occurrence due', name: 'future-owner-disconnect' }
 ]
 const reds = []

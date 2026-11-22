@@ -129,14 +129,14 @@ it('public create retains after-replace directory sync uncertainty for the same 
     // The replacement is physically visible. That readback is not a directory durability ACK.
     expect(await ContinuousProgressLoopStore.forUserData(f.root).load()).toMatchObject([{ loopId: first.loopId, status: 'active', creationOperationId: input.operationId, prompt: input.prompt }])
     expect(directoryDurability.events).toEqual(['file-sync', 'rename', 'directory-sync', 'directory-close'])
-    await expect(f.service.call('agent.progress.create', input, context)).rejects.toMatchObject({ code: 'EIO', phase: 'after-replace', cause: failure })
-    expect(directoryDurability.directorySyncs).toBe(2); expect(directoryDurability.renames).toBe(2)
+    await expect(f.service.call('agent.progress.create', input, context)).rejects.toMatchObject({ code: 'EIO' })
+    expect(directoryDurability.directorySyncs).toBe(2); expect(directoryDurability.renames).toBe(1)
     expect(directoryDurability.confirmedDirectorySyncs).toBe(0); expect(directoryDurability.directoryCloses).toBe(2)
-    expect(await ContinuousProgressLoopStore.forUserData(f.root).load()).toMatchObject([{ loopId: first.loopId, status: 'paused', creationOperationId: input.operationId }])
+    expect(await ContinuousProgressLoopStore.forUserData(f.root).load()).toMatchObject([{ loopId: first.loopId, status: 'active', creationOperationId: input.operationId }])
     directoryDurability.failure = null
     const confirmed = await f.service.call('agent.progress.create', input, context)
     expect(confirmed).toMatchObject({ diskDurability: 'confirmed', loop: { loopId: first.loopId, status: 'paused', creationOperationId: input.operationId, prompt: input.prompt } })
-    expect(directoryDurability.fileSyncs).toBe(3); expect(directoryDurability.renames).toBe(3)
+    expect(directoryDurability.fileSyncs).toBe(1); expect(directoryDurability.renames).toBe(1)
     expect(directoryDurability.directorySyncs).toBe(3); expect(directoryDurability.confirmedDirectorySyncs).toBe(1); expect(directoryDurability.directoryCloses).toBe(3)
     expect(await independentlyReadLoops(f.root, 'directory-sync')).toEqual([confirmed.loop])
     expect(f.statusAgent).toHaveBeenCalledTimes(1); expect(f.submitAgentPrompt).not.toHaveBeenCalled()
@@ -186,16 +186,16 @@ it('failed startup loads can retry while concurrent and successful starts share 
   expect(timer).toHaveBeenCalledTimes(1); expect(tick).not.toHaveBeenCalled()
 })
 
-it.each(['never-started', 'failed-load', 'failed-save'] as const)('stop releases its acquired Goal subscription after %s without concealing the original failure', async mode => {
+it.each(['never-started', 'failed-load', 'failed-flush'] as const)('stop releases its acquired Goal subscription after %s without concealing the original failure', async mode => {
   const root = await directory(), store = ContinuousProgressLoopStore.forUserData(root), release = vi.fn()
   const original = new Error('Original startup failure')
   if (mode === 'failed-load') vi.spyOn(store, 'load').mockRejectedValue(original)
-  if (mode === 'failed-save') vi.spyOn(store, 'save').mockRejectedValueOnce(original)
+  if (mode === 'failed-flush') vi.spyOn(store, 'flush').mockRejectedValueOnce(original)
   const manager = new ContinuousProgressLoopManager(store, async () => 'skipped', () => 0, async () => ({}) as ContinuousProgressObservation, undefined,
     { read: async () => null, subscribe: () => release, inspectInitial: async () => 'unconfirmed' })
   cleanup.push(() => manager.stop())
   if (mode === 'failed-load') await expect(manager.start()).rejects.toBe(original)
-  if (mode === 'failed-save') {
+  if (mode === 'failed-flush') {
     await manager.start()
     await expect(manager.stop()).rejects.toBe(original)
     expect(release).toHaveBeenCalledTimes(1)

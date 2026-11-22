@@ -333,7 +333,7 @@ it('edits a paused ordinary loop without touching its source and rejects other l
   const goal = { ...original, loopId: 'goal', taskSource: { kind: 'goal' as const, goalId: 'goal-original', alignmentRevision: 1 } }
   const schedule = { ...original, loopId: 'schedule', taskSource: undefined, afterMs: 1000 }
   const ended = { ...original, loopId: 'ended', status: 'stopped' as const }
-  const store = { load: async () => [original, goal, schedule, ended], save: async () => {} }
+  const store = { load: async () => [original, goal, schedule, ended], save: async () => {}, flush: async () => {} }
   const manager = new ContinuousProgressLoopManager(store as never, async () => { throw new Error('Unexpected delivery') }, () => 0, observedDone)
   const context = { principal: { kind: 'user' as const, id: 'person' } }
   try {

@@ -160,7 +160,7 @@ it('actual Host, SDK and source CLI share typed facts and retain original Run/ep
   const disabled=await until(()=>rpc.call('schedule.inspect',{scheduleId:managed.loopId}),v=>v.schedule?.status==='paused','internal disabled pause')
   expect(disabled.schedule!.pause).toMatchObject({reason:'source-disabled',episodeId:expect.any(String),pausedAt:expect.any(Number)})
   const preferences=await cli(f,['space','mote','preferences','read'],{kind:'quick',target});expect(preferences.maintenance.schedule.pause).toEqual(disabled.schedule!.pause)
-  const persisted=JSON.parse(await readFile(join(state,'continuous-progress-loops.json'),'utf8')),before=await cli(f,['schedule','list'],{})
+  const persisted=await ContinuousProgressLoopStore.forUserData(state).load(),before=await cli(f,['schedule','list'],{})
   await rpc.dispose();const secondOwner=(await f.restart()).owner;expect(secondOwner.ownerInstanceId).not.toBe(firstOwner.ownerInstanceId)
   ownedPids.add(secondOwner.processId);expect(secondOwner.processId).not.toBe(firstOwner.processId)
   rpc=await core.connectAgentMuxRpc({endpoint:{transport:'unix',path:f.socketPath}});client=await f.client()
@@ -170,6 +170,6 @@ it('actual Host, SDK and source CLI share typed facts and retain original Run/ep
   expect(restored.run.pid).toBe(original.run.pid);expect(restored.run.acceptedInputBytes).toBe(original.run.acceptedInputBytes)
   expect((await rpc.call('schedule.inspect',{scheduleId:managed.loopId})).schedule!.pause).toEqual(disabled.schedule!.pause)
   expect((await cli(f,['space','mote','preferences','read'],{kind:'quick',target})).maintenance.schedule.pause).toEqual(disabled.schedule!.pause)
-  const durable=JSON.parse(await readFile(join(state,'continuous-progress-loops.json'),'utf8'));expect(durable).toEqual(persisted)
+  const durable=await ContinuousProgressLoopStore.forUserData(state).load();expect(durable).toEqual(persisted)
   if(process.env.MOTE_WATCHLAMP_RECEIPT){await writeFile(process.env.MOTE_WATCHLAMP_RECEIPT,JSON.stringify({schema:'agentmux.mote-watchlamp.host-proof.v1',scope:'private actual Host + official ctxmux + fake-codex fixture; no vendor model',firstOwner,secondOwner,original,restored,pending,legacy,manual,disabled:disabled.schedule,preferences,before,after,persisted,durable,root:f.root},null,2));wroteReceipt=true}
 },120000)

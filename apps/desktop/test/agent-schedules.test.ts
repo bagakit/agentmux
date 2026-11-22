@@ -66,7 +66,10 @@ it('continues a large exact Session list across changing state, without reading 
     expect(first.schedules.map(item => item.loopId)).toEqual(records.slice(0, 128).map(item => item.loopId))
     const copied = clone.mock.calls.flatMap(([value]) => typeof value === 'object' && value !== null && 'loopId' in value ? [value.loopId] : [])
     expect(new Set(copied)).toEqual(new Set(first.schedules.map(schedule => schedule.loopId)))
+    const writes = vi.spyOn(f.store, 'save')
     await f.rpc.call('schedule.pause', { scheduleId: records[0]!.loopId, expectedRevision: 1, operationId: 'pause-original' })
+    expect(writes.mock.calls.map(([changed]) => changed.map(row => row.loopId))).toEqual([[records[0]!.loopId], [records[0]!.loopId]])
+    writes.mockRestore()
     await f.rpc.call('schedule.create', { target, everyMs: 120_000, prompt: 'Next read will include this', operationId: 'concurrent-save' })
     await expect(f.rpc.call('schedule.list', { target: { ...target, agentSessionId: other.agentSessionId }, cursor: first.nextCursor! }))
       .rejects.toMatchObject({ code: 'SCHEDULE_LIST_SCOPE_CHANGED' })
@@ -1486,7 +1489,7 @@ describe('independent due targets', () => {
 })
 
 it('keeps a later due schedule unchanged when it is cancelled while an earlier target is delivering', async () => {
-  const entered = deferred(), release = deferred(), seen: string[] = []
+  const entered = deferred(), release = deferred(), reading = deferred(), resumeRead = deferred(), seen: string[] = []
   const h = await owner(async loop => {
     seen.push(loop.agentSessionId)
     if (loop.agentSessionId === target.agentSessionId) { entered.resolve(); await release.promise }
@@ -1495,13 +1498,24 @@ it('keeps a later due schedule unchanged when it is cancelled while an earlier t
   const a = await h.manager.call('schedule.create', { target, afterMs: 60_000, prompt: 'A', operationId: 'before-a' })
   const b = await h.manager.call('schedule.create', { target: { ...target, agentSessionId: 'other' }, everyMs: 60_000, prompt: 'B', operationId: 'cancel-b' })
   const now = a.schedule.nextCheckAt + 120_000
+  const ports = h.manager as unknown as { observe: LoopObservationProvider }, observe = ports.observe
+  ports.observe = async (...args) => {
+    if (args[0].loopId === b.schedule.loopId) { reading.resolve(); await resumeRead.promise }
+    return await observe(...args)
+  }
   h.set({ now })
-  const checking = h.manager.check(now); await entered.promise
-  const cancelled = await h.manager.call('schedule.cancel', { scheduleId: b.schedule.loopId, expectedRevision: 1, operationId: 'cancel-original-b' })
-  release.resolve(); await checking
+  const checking = h.manager.check(now)
+  try {
+    await Promise.all([entered.promise, reading.promise])
+    const cancelled = await h.manager.call('schedule.cancel', { scheduleId: b.schedule.loopId, expectedRevision: 1, operationId: 'cancel-original-b' })
+    expect(h.manager.list().find(loop => loop.loopId === b.schedule.loopId)).toEqual(cancelled.schedule)
+    expect((await h.reload()).find(loop => loop.loopId === b.schedule.loopId)).toEqual(cancelled.schedule)
+  } finally {
+    release.resolve()
+    resumeRead.resolve()
+    await checking
+  }
   expect(seen).toEqual([target.agentSessionId])
-  expect(h.manager.list().find(loop => loop.loopId === b.schedule.loopId)).toEqual(cancelled.schedule)
-  expect((await h.reload()).find(loop => loop.loopId === b.schedule.loopId)).toEqual(cancelled.schedule)
 })
 
 it.each(['occupied', 'permission'] as const)('preserves the original due and avoids repeated writes while %s remains confirmed', async blocked => {

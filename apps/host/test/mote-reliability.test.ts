@@ -55,7 +55,9 @@ async function fixture(records = [standing('original')]) {
   const submitPrompt=vi.fn(async(..._args:any[])=>undefined)
   const runtime={ observeContinuousProgress:vi.fn(async(loop:ContinuousProgressLoop,tickId:string)=>idle(loop,tickId)),submitPrompt }
   const observe=vi.fn(async(loop:ContinuousProgressLoop,tickId:string)=>idle(loop,tickId))
-  const store={ load:async()=>structuredClone(saved),save:vi.fn(async(next:readonly ContinuousProgressLoop[])=>{saved=structuredClone([...next])}) }
+  const store={ load:async()=>structuredClone(saved),flush:async()=>{},save:vi.fn(async(next:readonly ContinuousProgressLoop[])=>{
+    saved=[...new Map([...saved,...structuredClone(next)].map(record=>[record.loopId,record])).values()]
+  }) }
   const manager=new ContinuousProgressLoopManager(store as never,(...args)=>deliverContinuousProgress(runtime as never,...args),()=>clock,observe)
   manager.setMaintenanceOwner({maintain:async()=>{},qualify:async()=>({action:'continue'})})
   await manager.start();closes.push(()=>manager.stop())
