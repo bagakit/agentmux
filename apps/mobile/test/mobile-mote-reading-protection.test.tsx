@@ -1,5 +1,6 @@
 import { appendFileSync } from 'node:fs'
-import { act } from 'react'
+import { act, useState } from 'react'
+import { MobileConversationStatusDetails, type MobileConversationStatus } from '../src/conversation/MobileConversationStatus'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { AgentSessionHistoryPage } from '@agentmux/core'
 import type { MoteDialoguePage } from '@agentmux/core/mote-dialogue'
@@ -39,6 +40,79 @@ beforeEach(async () => {
 afterEach(async () => {
   for (const item of mounted.splice(0)) { await act(async () => item.root.unmount()); item.element.remove() }
   vi.restoreAllMocks(); vi.unstubAllGlobals()
+})
+
+it('mobile reading navigation retries its failed cursor and returns to its accepted native source', async () => {
+  const f = fixture(), originalRead = f.client.readAgentConversation.bind(f.client)
+  let failed = false
+  const read = vi.spyOn(f.client, 'readAgentConversation').mockImplementation(async input => {
+    if (input.cursor && !failed) { failed = true; throw new Error('Original reading cursor failed') }
+    return originalRead(input)
+  })
+  const options = props(f)
+  function Surface() {
+    const [status, setStatus] = useState<MobileConversationStatus | null>(null)
+    return <><MobileConversationSurface {...options} onStatusChange={setStatus} />
+      {status && <MobileConversationStatusDetails status={status} onConnection={() => {}} />}</>
+  }
+  const view = await mount(<Surface />)
+  await paste(view.element, '保留我的草稿')
+  const originalEditor = editor(view.element)
+  await click(button(view.element, '更早消息'))
+  await wait(() => expect(view.element.textContent).toContain('Original reading cursor failed'))
+  const failedCursor = read.mock.calls.at(-1)![0].cursor
+  expect(failedCursor).toBeTruthy()
+  expect(button(view.element, '读取当前记录')).toBeDefined()
+  read.mockClear()
+  await click(button(view.element, '重试原读取'))
+  await wait(() => expect(read.mock.calls[0]?.[0].cursor).toBe(failedCursor))
+  await wait(() => expect(button(view.element, '较新消息')).toBeDefined())
+  read.mockClear()
+  const originalObserve = f.client.observeConversation.bind(f.client)
+  vi.spyOn(f.client, 'observeConversation').mockImplementation(async (...args) => {
+    const handle = await originalObserve(...args)
+    if (!args[0].view) return { ...handle, scope: { sources: handle.scope.sources.map(source =>
+      source.kind === 'native' ? { ...source, nativeSessionId: 'replacement-native-session' } : source) } }
+    return handle
+  })
+  await click(button(view.element, '回到最新'))
+  await wait(() => expect(read.mock.calls[0]?.[0]).toMatchObject({
+    agentSessionId: 'session-original', hostId: 'local', nativeSource: history().source
+  }))
+  expect(read.mock.calls[0]![0].cursor).toBeUndefined()
+  expect(editor(view.element)).toBe(originalEditor)
+  expect(originalEditor.textContent).toBe('保留我的草稿')
+  expect(f.submit).not.toHaveBeenCalled()
+})
+
+it('mobile reading navigation retries historical question answers without replacing the history window', async () => {
+  const f = fixture(), options = props(f), read = f.client.readAgentConversation.bind(f.client)
+  let historical = false, failAnswers = true
+  f.readHistory.mockImplementation(async (id, input) => {
+    const page = history(id)
+    if (input?.cursor) page.items = [{ id: 'question-record', kind: 'assistant-message',
+      contentParts: [{ kind: 'text', text: '原历史问题' }], questionRequest: {
+        delivery: 'async', questions: [{ id: 'question', prompt: '如何继续？', options: [], acceptsText: true }]
+      } }]
+    return page
+  })
+  const reads = vi.spyOn(f.client, 'readAgentConversation').mockImplementation(async input => {
+    if (input.cursor) historical = true
+    else if (historical && failAnswers) { failAnswers = false; throw new Error('Original answer context unavailable') }
+    return read(input)
+  })
+  const status = vi.fn()
+  const view = await mount(<MobileConversationSurface {...options} onStatusChange={status} />)
+  await click(button(view.element, '更早消息'))
+  await wait(() => expect(status.mock.calls.at(-1)?.[0].readingIssue).toContain('Original answer context unavailable'))
+  reads.mockClear()
+  const diagnostics = await mount(<MobileConversationStatusDetails status={status.mock.calls.at(-1)![0]} onConnection={() => {}} />)
+  await click(button(diagnostics.element, '重试原读取'))
+  await wait(() => expect(status.mock.calls.at(-1)?.[0].readingIssue).toBeNull())
+  expect(reads.mock.calls.length).toBeGreaterThan(0)
+  expect(reads.mock.calls.every(([input]) => input.agentSessionId === sid && input.cursor === undefined)).toBe(true)
+  expect(button(view.element, '较新消息')).toBeDefined()
+  expect(view.element.textContent).toContain('如何继续？')
 })
 
 it('keeps an observed Discussion role after its current Main becomes unknown, freezing the original public input instead of generic input', async () => {

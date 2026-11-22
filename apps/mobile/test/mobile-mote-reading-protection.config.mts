@@ -4,6 +4,9 @@ import { defineConfig } from 'vitest/config'
 import base from './mobile-mote-default-entry.config.mts'
 
 const variants: Record<string, { file: string; before: string; after: string }> = {
+  'retry-answers-as-primary': { file: '/src/conversation/use-hosted-conversation.ts', before: 'failedAnswers && answers.retry()', after: 'failedAnswers && view.retry()' },
+  'retry-cursor-as-latest': { file: '/src/conversation/use-hosted-conversation.ts', before: 'failedRead && view.retry()', after: 'failedRead && view.refresh()' },
+  'return-as-fresh-latest': { file: '/src/conversation/MobileConversationSurface.tsx', before: 'void reading.returnToLatest()', after: 'void reading.refresh()' },
   'main-observation': { file: '/src/conversation/mote-main-input.ts', before: 'return observedMobileMoteMain(snapshot, target, agentSessionId) ?? (previous && target &&',
     after: 'return observedMobileMoteMain(snapshot, target, agentSessionId) ?? (false && previous && target &&' },
   'main-cold-role': { file: '/src/conversation/MobileConversationSurface.tsx', before: 'moteTarget && !moteMain ?', after: 'false && moteTarget && !moteMain ?' },
