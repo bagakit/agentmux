@@ -87,7 +87,7 @@ async function firstWorkfaceRelay<T>(addresses: readonly RelayAddress[], limit: 
     while (next < addresses.length) {
       signal.throwIfAborted()
       const index = next++
-      try { return await check(addresses[index]!, AbortSignal.any([signal, AbortSignal.timeout(CARRIER_CHECK_MS)])) }
+      try { return await check(addresses[index]!, signal) }
       catch (error) { errors[index] = error }
     }
     throw unavailable()
@@ -133,12 +133,16 @@ export function createHostedRelayRoutes({ offer: { alternateRelays: offered, ...
   let alternates = savedRelays ?? offered ?? []
   let reading: Promise<void> | undefined
   let qualifyCarrier = readRuntime
-  const approved = [offer.relay, ...alternates]
+  const approved = new Map<string, number>()
+  for (const [index, address] of [offer.relay, ...alternates].entries()) {
+    const key = addressKey(address)
+    if (!approved.has(key)) approved.set(key, index)
+  }
   let openingFailures: Map<string, ConnectionFailure<number>> | undefined
   const recordFailure = (address: RelayAddress, phase: ConnectionFailure<number>['phase'], outcome: ConnectionFailure<number>['outcome']) => {
     if (!openingFailures) return
-    const candidate = approved.findIndex(value => sameAddress(value, address))
-    if (candidate < 0) return
+    const candidate = approved.get(addressKey(address))
+    if (candidate === undefined) return
     const key = candidate + ':' + phase
     if (openingFailures.get(key)?.outcome === outcome) return
     openingFailures.set(key, { candidate, phase, outcome })
@@ -217,10 +221,11 @@ export function createHostedRelayRoutes({ offer: { alternateRelays: offered, ...
     const lifetime = AbortSignal.any([signal, checking.signal])
     try {
       return await firstWorkfaceRelay(eligible, CONCURRENT_WORKFACE_CHECKS, lifetime, async (address, probeSignal) => {
+        const readSignal = AbortSignal.any([probeSignal, AbortSignal.timeout(CARRIER_CHECK_MS)])
         // A scoped read on the original device and exact Runtime fence never opens a second directory.
-        try { await readWorkface(relayFor(address), fence, probeSignal) }
+        try { await readWorkface(relayFor(address), fence, readSignal) }
         catch (error) {
-          if (!lifetime.aborted) recordReadFailure(address, 'workface-access', probeSignal.aborted ? probeSignal.reason : error)
+          if (!lifetime.aborted) recordReadFailure(address, 'workface-access', readSignal.aborted ? readSignal.reason : error)
           throw error
         }
         return address
@@ -339,7 +344,27 @@ export function createHostedRelayRoutes({ offer: { alternateRelays: offered, ...
           }
         }
         const primary = qualify(offer.relay, readSignal).catch(error => { startAlternates(); throw error })
-        const standby = readyForAlternates.then(() => firstWorkfaceRelay(alternates, CONCURRENT_WORKFACE_CHECKS - 1, readSignal, qualify))
+        const standby = readyForAlternates.then(async () => {
+          const limit = CONCURRENT_WORKFACE_CHECKS - 1
+          let pending = alternates, slice = CARRIER_CHECK_MS
+          while (pending.length > limit) {
+            // Rotate only while other saved addresses are waiting for a slot. A timed-out
+            // observation stays eligible until the caller cancels the whole opening.
+            const unconfirmed = new Set<RelayAddress>()
+            try {
+              return await firstWorkfaceRelay(pending, limit, readSignal, async address => {
+                const turn = AbortSignal.timeout(slice)
+                try { return await qualify(address, AbortSignal.any([readSignal, turn])) }
+                catch (error) { if (turn.aborted && !readSignal.aborted) unconfirmed.add(address); throw error }
+              })
+            } catch (error) {
+              if (readSignal.aborted || !unconfirmed.size) throw error
+              pending = pending.filter(address => unconfirmed.has(address))
+              slice *= 2
+            }
+          }
+          return await firstWorkfaceRelay(pending, limit, readSignal, qualify)
+        })
         const { address, runtimeId: original } = await Promise.any([primary, standby])
         lifetime.throwIfAborted()
         selected = address
