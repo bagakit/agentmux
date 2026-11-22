@@ -5836,12 +5836,6 @@ export class AgentMuxClient {
     return await this.kernel.observePreparedStartRetirement(prepared.createOperationId, runtime)
   }
 
-  /** Classify persisted Agent ownership once per read, never per output chunk. */
-  private async originalAgentRunIds(): Promise<Set<string>> {
-    const [sessions, retired, retiredRuns] = await Promise.all([loadAgentSessionMetadata(this.store), this.store.loadRetiredAgentSessions(), this.store.loadRetiredRuns()])
-    return new Set([...sessions.flatMap(s => [s.run.runId, ...s.retiredRuns.map(r => r.runId)]),
-      ...retired.map(s => s.run.runId), ...retiredRuns.map(r => r.runId)])
-  }
   private async assertRawTerminal(ref: AgentMuxRunRef): Promise<void> {
     if (this.registry.findByRun(ref) || this.registry.isRetiredRun(ref) || await this.store.hasAgentRun(ref) ||
       this.registry.findByRun(ref) || this.registry.isRetiredRun(ref))
@@ -5856,10 +5850,11 @@ export class AgentMuxClient {
     const runtime = this.terminalCreationRuntimeIdentity()
     if (input.cursor && (runtime.runtimeId !== input.cursor.runtimeId || runtime.instanceId !== input.cursor.ownerInstanceId))
       throw new AgentMuxError('The original Terminal page owner changed. Begin a new listing; original Runs remain available.', 'TERMINAL_CURSOR_EXPIRED')
-    const agentRuns = await this.originalAgentRunIds(), page = await this.kernel.listPage(input.cursor?.afterRunId ?? null, input.limit)
+    const page = await this.kernel.listPage(input.cursor?.afterRunId ?? null, input.limit)
+    const agentOwned = await Promise.all(page.runs.map(run => this.store.hasAgentRun(runRef(run.runId))))
     if (this.terminalCreationRuntimeIdentity().instanceId !== runtime.instanceId)
       throw new AgentMuxError('The original Terminal page owner changed.', 'TERMINAL_RUNTIME_MISMATCH')
-    const items = page.runs.flatMap(run => agentRuns.has(run.runId) || this.registry.findByRun({ runId: run.runId }) || this.registry.isRetiredRun({ runId: run.runId })
+    const items = page.runs.flatMap((run, index) => agentOwned[index] || this.registry.findByRun({ runId: run.runId }) || this.registry.isRetiredRun({ runId: run.runId })
       ? [] : [{ runtime, run: this.projectRun(run), firstAvailableByte: run.firstAvailableByte }])
     return { runtime, items, nextCursor: page.nextCursor }
   }
