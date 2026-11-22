@@ -82,8 +82,7 @@ async function fixture() {
     focus: (zoneId: string) => publicApi.call('app.focus', { target: { kind: 'space', spaceId: saved.reference.spaceId, zoneId }, inputPolicy: 'preserve' }) }
 }
 
-it('distinguishes an invalid Explorer name from a refused write at the original Source', async () => {
-  const f = await fixture()
+async function mountExplorer(f: Awaited<ReturnType<typeof fixture>>) {
   await expect(f.store.getState().resolveFilesSource(f.workspace.id)).resolves.toMatchObject({ status: 'located' })
   const { FileExplorer } = await import('../src/renderer/src/components/FileExplorer')
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
@@ -98,21 +97,28 @@ it('distinguishes an invalid Explorer name from a refused write at the original 
     expect(button).not.toBeNull()
     return button!
   })
+  return { container, label }
+}
+
+async function submitExplorerName(input: HTMLInputElement, value: string) {
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value)
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await act(async () => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })))
+}
+
+it('distinguishes an invalid Explorer name from a refused write at the original Source', async () => {
+  const f = await fixture()
+  const { container, label } = await mountExplorer(f)
   await act(async () => label.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })))
   const input = container.querySelector<HTMLInputElement>('.tree-inline-input')!
   expect(document.activeElement).toBe(input)
   const writeCount = () => vi.mocked(f.api.sourceFiles.call).mock.calls.filter(call => call[1] === 'file.move').length
-  async function submit(value: string) {
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value)
-      input.dispatchEvent(new Event('input', { bubbles: true }))
-    })
-    await act(async () => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })))
-  }
-  await submit('..')
+  await submitExplorerName(input, '..')
   expect(input.getAttribute('aria-invalid')).toBe('true')
   expect(writeCount()).toBe(0)
-  await submit('next.txt')
+  await submitExplorerName(input, 'next.txt')
   await vi.waitFor(() => expect(container.querySelector('.inline-rename-field__error')?.textContent).toBeTruthy())
   expect(input.value).toBe('next.txt')
   expect(input.hasAttribute('aria-invalid')).toBe(false)
@@ -122,6 +128,32 @@ it('distinguishes an invalid Explorer name from a refused write at the original 
   expect(writeCount()).toBe(1)
   expect(await readFile(join(f.source.project, 'original.txt'), 'utf8')).toBe(f.source.id + ' original body')
   expect(await readFile(join(f.source.project, 'next.txt'), 'utf8')).toBe('Another file in the original resource')
+}, 60000)
+
+it('renames and creates through the original Source and shows the confirmed tree', async () => {
+  const f = await fixture()
+  const { container, label } = await mountExplorer(f)
+  await act(async () => label.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })))
+  const field = container.querySelector<HTMLInputElement>('.tree-inline-input')
+  expect(document.activeElement).toBe(field)
+  await submitExplorerName(field!, 'renamed.txt')
+  await vi.waitFor(() => expect(container.querySelector('[data-tree-path="renamed.txt"]')).not.toBeNull())
+  expect(container.querySelector('[data-tree-path="original.txt"]')).toBeNull()
+  expect(await readFile(join(f.source.project, 'renamed.txt'), 'utf8')).toBe(f.source.id + ' original body')
+  const other = f.sources[0]!
+  expect(await readFile(join(other.project, 'original.txt'), 'utf8')).toBe(other.id + ' original body')
+  await act(async () => container.querySelector<HTMLButtonElement>('[title="New file"]')!.click())
+  const create = container.querySelector<HTMLInputElement>('input[aria-label="New file name"]')
+  expect(document.activeElement).toBe(create)
+  await submitExplorerName(create!, 'created.txt')
+  await vi.waitFor(() => expect(container.querySelector('[data-tree-path="created.txt"]')).not.toBeNull())
+  expect(await readFile(join(f.source.project, 'created.txt'), 'utf8')).toBe('')
+  const writes = vi.mocked(f.api.sourceFiles.call).mock.calls.filter(call => call[1] === 'file.move' || call[1] === 'file.create')
+  const original = { hostId: f.workspace.hostId, reference: f.saved.reference }
+  expect(writes.map(([target, action, request]) => [target, action, request.zoneId])).toEqual([
+    [original, 'file.move', f.saved.zoneId],
+    [original, 'file.create', f.saved.zoneId]
+  ])
 }, 60000)
 
 it.each([false, true])('public Work navigation changes Files while an opened document retains its original Source; visible consumer=%s', async automatic => {

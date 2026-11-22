@@ -13,13 +13,12 @@ import { composerConfig, composerDOM } from './helpers/composer-dom-fixture'
 const dom = composerDOM()
 const first = { id: 'polish-one', hostId: 'local', name: 'First', path: _hygiene_fixturePath("Users/reader/first"), kind: 'folder' as const }
 const second = { ...first, id: 'polish-two', name: 'Second', path: _hygiene_fixturePath("Users/reader/second") }
-const originalActions = { renamePath: useAppStore.getState().renamePath, createPath: useAppStore.getState().createPath }
 const originalBridge = Object.getOwnPropertyDescriptor(window, 'agentmux')
-type WorkspaceMoveResult = Awaited<ReturnType<typeof api.files.move>>
+type Store = ReturnType<typeof useAppStore.getState>
 let paths: Record<string, string[]>
 let read: ReturnType<typeof vi.spyOn<typeof api.files, 'readDirectory'>>
-let move: ReturnType<typeof vi.spyOn<typeof api.files, 'move'>>
-let create: ReturnType<typeof vi.spyOn<typeof api.files, 'create'>>
+let move: ReturnType<typeof vi.fn<Store['renamePath']>>
+let create: ReturnType<typeof vi.fn<Store['createPath']>>
 let open: ReturnType<typeof vi.fn>, report: ReturnType<typeof vi.fn>
 beforeEach(() => {
   installFileTreeGeometry()
@@ -30,12 +29,17 @@ beforeEach(() => {
       path, name: path, isDirectory: path === 'folder', isSymlink: false
     }))
   })
-  move = vi.spyOn(api.files, 'move').mockImplementation(async input => {
-    const { workspaceId: id, path } = input.source
-    paths[id] = paths[id]!.map(current => current === path ? input.destination.path : current)
-    return { status: 'moved' }
+  // Keep UI admission cases fast at the current Store action boundary. The
+  // original Source transaction is covered through the private Host fixture.
+  move = vi.fn<Store['renamePath']>(async (path, destination, id) => {
+    expect(paths[id ?? ''], 'Rename uses the original Workspace').toBeDefined()
+    paths[id!] = paths[id!]!.map(current => current === path ? destination : current)
   })
-  create = vi.spyOn(api.files, 'create').mockImplementation(async (id, input) => { paths[id]!.push(input.path) })
+  create = vi.fn<Store['createPath']>(async (input, id) => {
+    expect(paths[id ?? ''], 'Create uses the original Workspace').toBeDefined()
+    paths[id!]!.push(input.path)
+    return id!
+  })
   open = vi.fn(async () => undefined); report = vi.fn()
   Object.defineProperty(window, 'agentmux', { configurable: true, value: { git: {
     status: vi.fn(async () => ({ kind: 'not-a-git-repository', hostId: 'local', workspacePath: first.path }))
@@ -43,7 +47,8 @@ beforeEach(() => {
   useAppStore.setState({ config: { ...composerConfig, workspaces: [first, second], copyPathsAsAbsolute: false }, localHome: _hygiene_fixturePath("Users/reader"),
     activeWorkspaceId: first.id, sessions: [], tabs: {}, layouts: {}, documents: {}, dirtyDocuments: {}, pinnedItems: {},
     fileExplorerStates: {}, workspaceFileRevisions: {}, lastActiveFileByWorkspace: {}, scratchTopicSnapshots: {},
-    agentComposerDrafts: { preserved: 'Original unsent draft' }, error: null, reportError: report, openFile: open, openFileAndReveal: open, ...originalActions })
+    agentComposerDrafts: { preserved: 'Original unsent draft' }, error: null, reportError: report,
+    openFile: open, openFileAndReveal: open, renamePath: move, createPath: create })
 })
 afterEach(() => {
   if (originalBridge) Object.defineProperty(window, 'agentmux', originalBridge)
@@ -82,7 +87,7 @@ function deferred<T>() {
   return { promise, resolve, reject }
 }
 
-describe('Explorer editing through the actual tree hook and file transaction owner', () => {
+describe('Explorer editing through the actual tree and Store action boundary', () => {
   it('uses the same reusable field for double-click, F2 and create, selecting the established file stem', async () => {
     await mount()
     await act(async () => element('[data-tree-path="a.test.ts"] .tree-row__label').click())
@@ -106,7 +111,7 @@ describe('Explorer editing through the actual tree hook and file transaction own
     expect(created.closest('.inline-rename-field')).not.toBeNull()
     await value('created.ts', created)
     await key(created, 'Enter')
-    expect(create).toHaveBeenCalledExactlyOnceWith(first.id, { kind: 'file', path: 'created.ts' })
+    expect(create).toHaveBeenCalledExactlyOnceWith({ kind: 'file', path: 'created.ts' }, first.id, undefined)
     expect(open).toHaveBeenCalledExactlyOnceWith('created.ts', undefined, undefined, first.id, expect.any(AbortSignal))
     expect(element('[data-tree-path="created.ts"]')).not.toBeNull()
     expect(move).not.toHaveBeenCalled()
@@ -114,21 +119,20 @@ describe('Explorer editing through the actual tree hook and file transaction own
   })
 
   it('keeps pending read only and writes Enter then blur once through the original Workspace file owner', async () => {
-    const write = deferred<WorkspaceMoveResult>()
+    const write = deferred<void>()
     move.mockImplementationOnce(() => write.promise)
     await mount(); await begin(); await value('renamed.ts')
     await act(async () => {
       input().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
       element<HTMLInputElement>('.file-search input').focus()
     })
-    expect(move).toHaveBeenCalledExactlyOnceWith({ source: { workspaceId: first.id, path: 'a.test.ts' },
-      destination: { workspaceId: first.id, path: 'renamed.ts' } })
+    expect(move).toHaveBeenCalledExactlyOnceWith('a.test.ts', 'renamed.ts', first.id, undefined)
     const pendingFacts = { readOnly: input().readOnly, busy: input().getAttribute('aria-busy') }
     await key(input(), 'Enter'); await key(input(), 'Escape')
     expect(move).toHaveBeenCalledTimes(1)
     expect(input().value).toBe('renamed.ts')
     paths[first.id] = paths[first.id]!.map(path => path === 'a.test.ts' ? 'renamed.ts' : path)
-    await act(async () => write.resolve({ status: 'moved' }))
+    await act(async () => write.resolve())
     // Resolve the admitted transaction before assertions that intentionally fail under a mutant.
     expect(pendingFacts).toEqual({ readOnly: true, busy: 'true' })
     expect(dom.container.querySelector('.tree-inline-input')).toBeNull()
@@ -139,7 +143,7 @@ describe('Explorer editing through the actual tree hook and file transaction own
   })
 
   it('keeps a failed draft and caller error retryable without stealing focus or reselecting the stem', async () => {
-    const write = deferred<WorkspaceMoveResult>()
+    const write = deferred<void>()
     move.mockImplementationOnce(() => write.promise)
     await mount(); await begin(); await value('taken.ts')
     const search = element<HTMLInputElement>('.file-search input')
@@ -157,11 +161,10 @@ describe('Explorer editing through the actual tree hook and file transaction own
     expect(dom.container.querySelector('[role="alert"]')).toBeNull()
     await key(input(), 'Enter')
     expect(move).toHaveBeenCalledTimes(2)
-    expect(move).toHaveBeenLastCalledWith({ source: { workspaceId: first.id, path: 'a.test.ts' },
-      destination: { workspaceId: first.id, path: 'available.ts' } })
+    expect(move).toHaveBeenLastCalledWith('a.test.ts', 'available.ts', first.id, undefined)
     expect(element('[data-tree-path="available.ts"]')).not.toBeNull()
     expect(dom.container.querySelector('.tree-inline-input')).toBeNull()
-    expect(report).toHaveBeenCalledTimes(1)
+    expect(report).not.toHaveBeenCalled()
   })
 
   it('waits for final IME composition after blur, retaining final characters in the actual rename transaction', async () => {
@@ -176,14 +179,13 @@ describe('Explorer editing through the actual tree hook and file transaction own
       input().dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }))
       await new Promise(resolve => setTimeout(resolve, 5))
     })
-    expect(move).toHaveBeenCalledExactlyOnceWith({ source: { workspaceId: first.id, path: 'a.test.ts' },
-      destination: { workspaceId: first.id, path: '最终.ts' } })
+    expect(move).toHaveBeenCalledExactlyOnceWith('a.test.ts', '最终.ts', first.id, undefined)
     expect(element('[data-tree-path="最终.ts"]')).not.toBeNull()
     expect(dom.container.querySelector('.tree-inline-input')).toBeNull()
   })
 
-  it('keeps final IME characters after a real move failure and retries the same final name', async () => {
-    const write = deferred<WorkspaceMoveResult>()
+  it('keeps final IME characters after a rejected move action and retries the same final name', async () => {
+    const write = deferred<void>()
     move.mockImplementationOnce(() => write.promise)
     await mount(); await begin()
     await act(async () => input().dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true })))
@@ -195,8 +197,7 @@ describe('Explorer editing through the actual tree hook and file transaction own
       input().dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }))
       await new Promise(resolve => setTimeout(resolve, 5))
     })
-    expect(move).toHaveBeenCalledExactlyOnceWith({ source: { workspaceId: first.id, path: 'a.test.ts' },
-      destination: { workspaceId: first.id, path: '最终.ts' } })
+    expect(move).toHaveBeenCalledExactlyOnceWith('a.test.ts', '最终.ts', first.id, undefined)
     await act(async () => write.reject(new Error('Destination already exists')))
     expect(input().value).toBe('最终.ts')
     expect(element('[role="alert"]').textContent).toContain('Destination already exists')
@@ -204,8 +205,7 @@ describe('Explorer editing through the actual tree hook and file transaction own
     await act(async () => input().focus())
     await key(input(), 'Enter')
     expect(move).toHaveBeenCalledTimes(2)
-    expect(move).toHaveBeenLastCalledWith({ source: { workspaceId: first.id, path: 'a.test.ts' },
-      destination: { workspaceId: first.id, path: '最终.ts' } })
+    expect(move).toHaveBeenLastCalledWith('a.test.ts', '最终.ts', first.id, undefined)
     expect(element('[data-tree-path="最终.ts"]')).not.toBeNull()
     expect(dom.container.querySelector('.tree-inline-input')).toBeNull()
   })
@@ -233,13 +233,13 @@ describe('Explorer editing through the actual tree hook and file transaction own
     expect(initialSelection).toEqual([0, 0])
     expect(current.value).toBe('')
     await value('new-folder', current); await key(current, 'Enter')
-    expect(create).toHaveBeenCalledExactlyOnceWith(first.id, { kind: 'directory', path: 'new-folder' })
+    expect(create).toHaveBeenCalledExactlyOnceWith({ kind: 'directory', path: 'new-folder' }, first.id, undefined)
     expect(open).not.toHaveBeenCalled()
     expect(element('[data-tree-path="new-folder"]')).not.toBeNull()
   })
 
   it.each(['workspace', 'same-id-root'] as const)('does not project a late failed rename into a new %s edit', async change => {
-    const write = deferred<WorkspaceMoveResult>()
+    const write = deferred<void>()
     move.mockImplementationOnce(() => write.promise)
     await mount(); await begin(); await value('old-intent.ts'); await key(input(), 'Enter')
     expect(move).toHaveBeenCalledTimes(1)
@@ -250,11 +250,11 @@ describe('Explorer editing through the actual tree hook and file transaction own
     await begin(); await value('new-intent.ts')
     await act(async () => write.reject(new Error('Old scope move failed')))
     expect(input().value).toBe('new-intent.ts')
-    expect(input().getAttribute('aria-invalid')).toBe('false')
+    expect(input().hasAttribute('aria-invalid')).toBe(false)
     expect(input().readOnly).toBe(false)
     expect(document.activeElement).toBe(input())
     expect(dom.container.querySelector('[role="alert"]')).toBeNull()
-    expect(move.mock.calls[0]![0].source.workspaceId).toBe(first.id)
+    expect(move).toHaveBeenCalledExactlyOnceWith('a.test.ts', 'old-intent.ts', first.id, undefined)
     await key(input(), 'Escape')
     expect(move).toHaveBeenCalledTimes(1)
     expect(useAppStore.getState().agentComposerDrafts.preserved).toBe('Original unsent draft')
