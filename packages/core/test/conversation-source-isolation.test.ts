@@ -85,6 +85,17 @@ it.each(['native', 'captured'] as const)('a qualified live source advances while
   await expect(f.rpc.call('agent.conversation.changes', { ...updated, source: { kind: 'captured', epoch: 'foreign-stream' } })).rejects.toMatchObject({ code: 'INVALID_CONTROL_REQUEST' })
   const late = consumeConversationWindowPage(await f.rpc.call('agent.conversation.changes', { ...updated, source: heldSource }))
   expect(late.kind === 'complete' && ids(late.snapshot)).toEqual(expect.arrayContaining(['new-native', 'new-captured']))
+  if (heldKind === 'native' && late.kind === 'complete') {
+    await captured(f, 'followed-by-cli')
+    const cli = await conversationReaderCli(f.root); closes.push(cli.close)
+    const result = await cli.run(['agent', 'conversation', 'changes', '--input', '-'], JSON.stringify({ ...f.ref,
+      source: readySource, view: late.snapshot.window.view!, checkpoint: late.snapshot.window.checkpoint }))
+    expect(result.code, result.stderr).toBe(0)
+    const assembled = consumeConversationWindowPage(JSON.parse(result.stdout).result)
+    if (assembled.kind !== 'complete') throw Error('The compiled CLI original source read must complete')
+    expect(ids(assembled.snapshot)).toContain('followed-by-cli')
+    expect(cut(assembled.snapshot, 'native')).toEqual(cut(late.snapshot, 'native'))
+  }
   untouched(f)
 })
 
