@@ -144,7 +144,10 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
     .filter(executor => executor.detection?.state !== 'missing') : [], [config, scratch, detections, clubInventory])
   const [clubExecutorChoice, setClubExecutorChoice] = useState<string | null>(null)
   const clubExecutorFieldId = useId()
-  const clubExecutor = clubExecutorChoice ?? clubExecutors.find(executor => executor.id === source.executorId)?.id ?? ''
+  const sourceClubExecutor = clubExecutors.find(executor => executor.id === source.executorId)?.id
+  const clubExecutor = clubExecutorChoice ?? sourceClubExecutor ?? null
+  const followsSourceExecutor = sourceClubExecutor !== undefined && clubExecutor === sourceClubExecutor
+  const clubExecutorDescriptionId = followsSourceExecutor ? clubExecutorFieldId + '-source' : undefined
   const surface = useRef<HTMLElement>(null)
   const admitted = useRef(false)
   const submitted = useRef(false)
@@ -518,9 +521,13 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
               <p>Make the next Agent the Mote’s first Main.</p>
               <div className="session-takeover__club-create">
                 <div>
-                  <label htmlFor={clubExecutorFieldId}>Executor</label>
-                  <SelectionField id={clubExecutorFieldId} label="New Mote Executor" value={clubExecutor} onValueChange={setClubExecutorChoice} disabled={busy || creatingClub || unconfirmed}
-                    options={[{ value: '', label: 'Choose an Executor' }, ...clubExecutors.map(executor => ({ value: executor.id, label: executor.label }))]} />
+                  <label htmlFor={clubExecutorFieldId}>Executor
+                    {followsSourceExecutor ? <small id={clubExecutorDescriptionId}> · From current Agent</small> : null}
+                  </label>
+                  <AgentExecutorPicker presentation="field" id={clubExecutorFieldId} label="New Mote Executor"
+                    appearance="identity" menuBoundary={takeoverBoundary} placeholder="Choose an Executor"
+                    selected={clubExecutor} preferred={sourceClubExecutor} executors={clubExecutors} describedBy={clubExecutorDescriptionId}
+                    disabled={busy || creatingClub || unconfirmed} onSelect={setClubExecutorChoice} />
                 </div>
                 <Button type="button" variant="primary" disabled={!placement || !clubExecutors.some(executor => executor.id === clubExecutor) || busy || creatingClub || unconfirmed ||
                   hasUnfinishedClub || closedRequest !== null || config?.promotion?.enabled === false} onClick={() => { void createClub() }}><MoteIcon size={14} />Create Mote and take over</Button>

@@ -156,8 +156,9 @@
 .session-takeover--promotion .selection-field, .session-takeover__club-create > button { min-block-size: 36px; }
 .session-takeover--promotion .session-takeover__placement { margin-block: 6px 4px; }
 .session-takeover__club-create { display: flex; align-items: end; flex-wrap: wrap; gap: 8px; }
-.session-takeover__club-create > div { flex: 1 1 98px; min-inline-size: 0; }
+.session-takeover__club-create > div { flex: 1 1 13rem; min-inline-size: 0; }
 .session-takeover__club-create label { display: block; margin-block-end: 4px; color: var(--text-2); font-size: var(--fs-meta); }
+.session-takeover__club-create label small { color: var(--text-3); font-size: inherit; }
 .session-takeover__club-create > button { max-inline-size: 100%; text-align: start; white-space: normal; }
 .session-takeover__promotion-path .session-takeover__club-blocked { margin: 10px 0 0; font-size: var(--fs-meta); }
 .session-takeover--promotion .session-takeover__issue { margin-block: 0 14px; }

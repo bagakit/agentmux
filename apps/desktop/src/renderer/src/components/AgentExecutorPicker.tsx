@@ -8,6 +8,7 @@ import { agentProviderLabel } from '@agentmux/client-ui/components/AgentProvider
 import { SettingsNavigation } from './SettingsNavigation'
 import { LiquidSelectionSurface } from './LiquidSelectionSurface'
 import { SelectionField } from './SelectionField'
+import type { SelectionFieldProps } from '@agentmux/client-ui/components/SelectionField'
 
 const ThemeStatusUnknownIcon = semanticIconComponent('status.unknown')
 const ThemeStatusLoadingIcon = semanticIconComponent('status.loading')
@@ -23,9 +24,11 @@ type ExecutorPickerProps = {
   onSelect(id: string): void
   active?: boolean
   disabled?: boolean
-  /** Listed first and so focused first; it never selects or starts anything by itself. */
+  /** Moves this Executor to the front; selection remains controlled by the caller. */
   preferred?: string | undefined
-} & ({ presentation?: 'catalog' } | { presentation: 'field'; id?: string; label: string; unsetLabel: string })
+} & ({ presentation?: 'catalog' } | ({
+  presentation: 'field'; id?: string; label: string; unsetLabel?: string
+} & Pick<SelectionFieldProps, 'appearance' | 'placeholder' | 'menuBoundary' | 'describedBy'>))
 
 /** Host-scoped Executor identities. Catalog starts a choice; field configures one without launching. */
 export function AgentExecutorPicker(props: ExecutorPickerProps) {
@@ -50,15 +53,22 @@ export function AgentExecutorPicker(props: ExecutorPickerProps) {
     catalog.addEventListener('scroll', measure, { passive: true })
     return () => { observer.disconnect(); catalog.removeEventListener('scroll', measure) }
   }, [active, executors, showUnavailable, showDefaults, props.presentation])
-  if (props.presentation === 'field') return <SelectionField id={props.id} label={props.label} value={selected ?? ''}
-    disabled={disabled} onValueChange={onSelect} options={[
-      { value: '', label: props.unsetLabel },
-      ...(selected && !executors.some(executor => executor.id === selected)
-        ? [{ value: selected, label: selected, description: 'Configuration unavailable', disabled: true }] : []),
-      ...executors.map(executor => ({ value: executor.id, label: executor.label,
-        description: `${agentProviderLabel(executor.providerId)} · ${executorDetectionLabel(executor.detection)}`,
-        icon: <AgentAvatar executorId={executor.id} label={executor.label} providerId={executor.providerId} size={18} /> }))
-    ]} />
+  if (props.presentation === 'field') {
+    const choices = preferred ? [...executors].sort((a, b) => Number(b.id === preferred) - Number(a.id === preferred)) : executors
+    const { id, label, unsetLabel, appearance, placeholder, menuBoundary, describedBy } = props
+    return <SelectionField id={id} label={label} describedBy={describedBy} value={selected ?? (unsetLabel ? '' : null)}
+      {...(placeholder !== undefined ? { placeholder } : {})}
+      {...(menuBoundary !== undefined ? { menuBoundary } : {})}
+      {...(appearance === 'identity' ? { appearance, searchPlaceholder: 'Find an Executor…', emptyMessage: 'No matching Executors.' } : {})}
+      disabled={disabled} onValueChange={onSelect} options={[
+        ...(unsetLabel ? [{ value: '', label: unsetLabel }] : []),
+        ...(selected && !executors.some(executor => executor.id === selected)
+          ? [{ value: selected, label: selected, description: 'Configuration unavailable', disabled: true }] : []),
+        ...choices.map(executor => ({ value: executor.id, label: executor.label,
+          description: `${agentProviderLabel(executor.providerId)} · ${executorDetectionLabel(executor.detection)}`,
+          icon: <AgentAvatar executorId={executor.id} label={executor.label} providerId={executor.providerId} size={18} /> })),
+      ]} />
+  }
   // Only an authoritative missing command excludes a configured Agent.
   const available = executors.filter(item => item.detection?.state !== 'missing')
     .sort((a, b) => Number(b.id === preferred) - Number(a.id === preferred) || Number(b.detection?.state === 'ready') - Number(a.detection?.state === 'ready'))
