@@ -1,13 +1,13 @@
-import { serializeNoteDocument } from '@agentmux/client-ui/note/note-document'
+import { newNoteDocument, serializeNoteDocument } from '@agentmux/client-ui/note/note-document'
 const { fixtureEpoch: _reshape_fixtureEpoch } = await vi.hoisted(async () => await import("../../../test/fixture-values.mjs"))
 const { fixturePath: _hygiene_fixturePath } = await vi.hoisted(async () => await import("../scripts/lib/fixture-values.mjs"))
-import { openNotebookPage } from '../src/renderer/src/lib/recall-notebooks'
+import { openNotebookPage, prepareNotebookWorkface } from '../src/renderer/src/lib/recall-notebooks'
 import { reconcileNotesStorageResources } from '../src/renderer/src/lib/notes-storage-reconciliation'
 import { emptyNotebookState, applyNotebookChange } from '@agentmux/core/notebook-catalog'
 import { changeNotebook, useNotebookLibrary } from '../src/renderer/src/lib/notebook-library'
 // @vitest-environment happy-dom
 import { readFileSync } from 'node:fs'
-import { mkdir, mkdtemp, readFile, realpath, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { AgentMuxSpatialStateStore } from '../../../packages/core/src/spatial-state'
@@ -264,6 +264,33 @@ function intactOriginalWork() {
   expect(state.documents[key]?.content).toBe('Unsaved file'); expect(state.dirtyDocuments[key]).toBe(true)
   expect(api.sessions.stop).not.toHaveBeenCalled()
 }
+
+it('keeps the directory selection that initiated a real external Note recovery', async () => withActualNotes(async (owner, _files, notesWorkspace) => {
+  await renderApp(); await enterSurvey()
+  await vi.waitFor(async () => { await act(async () => {}); expect(dom.container.querySelector('[aria-label="Switch notebook"]')).not.toBeNull() })
+  await createNotebook()
+  const notebookId = useAppStore.getState().recallNotebookId!, noteId = 'moved-note'
+  const book = (await owner.read()).notebooks[notebookId]!
+  const resource = { workspaceId: notesWorkspace.id, workspacePath: notesWorkspace.path, hostId: notesWorkspace.hostId, path: 'original.recall.md' }
+  const moved = 'moved.recall.md'
+  await act(async () => {
+    const workface = await prepareNotebookWorkface(book, notesWorkspace.id)
+    await writeFile(join(notesWorkspace.path, resource.path), serializeNoteDocument(newNoteDocument('Original Markdown body', noteId, 'body-block', 'Recorded Note')))
+    await changeNotebook({ kind: 'register', notebookId, noteId, title: 'Recorded Note', resource, workface })
+    await rename(join(notesWorkspace.path, resource.path), join(notesWorkspace.path, moved))
+  })
+  vi.spyOn(api.notebooks, 'readLibrary').mockImplementation(() => owner.readLibrary())
+  const observe = vi.mocked(api.notebooks.content).getMockImplementation()!
+  vi.mocked(api.notebooks.content).mockImplementation(async (...args) => ({ ...await observe(...args), libraryId: (await owner.readLibrary()).libraryId }))
+  await dom.click('.survey-notebook-page[data-note-id="moved-note"]')
+  await vi.waitFor(async () => {
+    await act(async () => {})
+    expect(dom.container.querySelector('.note-surface')?.textContent).toContain('Update location')
+  }, { timeout: 5000 })
+  expect(useAppStore.getState().documents[documentKey(notesWorkspace.id, moved)]?.content).toContain('Original Markdown body')
+  expect((await owner.read()).pages[noteId]?.resource).toEqual(resource)
+  intactOriginalWork()
+}))
 
 it('switches real Notebook directory views and reopens the exact original dirty editor without extra file IO', async () => withActualNotes(async (owner, _files, notesWorkspace) => {
   await renderApp(); await enterSurvey(); await startNotebookWithPage(); await readyNoteRegion()
