@@ -54,7 +54,7 @@ function unplacedLink(object: UnplacedObject): string {
  return formatAmuxObjectLink({ kind: 'region', regionId: object.id })
 }
 
-function groupLocations(locations: readonly FocusSearchLocation[], groupKeyFor: (location: FocusSearchLocation) => string | null) {
+export function groupFocusSearchLocations(locations: readonly FocusSearchLocation[], groupKeyFor: (location: FocusSearchLocation) => string | null) {
  const groups: { key: string | null; items: FocusSearchLocation[] }[] = []
  const byKey = new Map<string, { key: string; items: FocusSearchLocation[] }>()
  for (const location of locations) {
@@ -70,7 +70,7 @@ function groupLocations(locations: readonly FocusSearchLocation[], groupKeyFor: 
 }
 
 /** Original object results share one reading area; details never change their targets. */
-export function FocusSearchLocations({ result, query, sections = 'all', embedded = false, hideIssue = false, onSelect, onRead, onCopyLink, describeLocation, nameLocation, nameSource, nameUnplaced, groupKeyLocation, activeAddress, activeIdForAddress, hidden }: {
+export function FocusSearchLocations({ result, query, sections = 'all', embedded = false, hideIssue = false, onSelect, onRead, onCopyLink, describeLocation, nameLocation, nameSource, nameUnplaced, groupKeyLocation, activeAddress, activeIdForAddress, activeSourceKey, activeIdForSource, hidden }: {
  describeLocation(location: FocusSearchLocation): string
  nameLocation?(location: FocusSearchLocation): string | undefined
  nameSource?(source: AgentSessionHistoryDescriptor): string | undefined
@@ -85,7 +85,9 @@ export function FocusSearchLocations({ result, query, sections = 'all', embedded
  onRead?: (source: AgentSessionHistoryDescriptor, trigger: HTMLButtonElement, name?: string) => void
  onCopyLink?: (uri: string) => Promise<boolean> | boolean
  activeAddress?: string | null | undefined
- activeIdForAddress?: ((address: string) => string) | undefined
+ activeIdForAddress?: ((address: string) => string | undefined) | undefined
+ activeSourceKey?: string | null | undefined
+ activeIdForSource?: ((sourceKey: string) => string | undefined) | undefined
  hidden?: boolean
 }) {
  const [collapsed, setCollapsed] = useState(false)
@@ -111,7 +113,7 @@ export function FocusSearchLocations({ result, query, sections = 'all', embedded
  const count = locations.length + unplaced.length + sources.length
  if (!count && !issue) return null
 
- const groupedLocations = groupLocations(locations, location =>
+ const groupedLocations = groupFocusSearchLocations(locations, location =>
   groupKeyLocation ? groupKeyLocation(location) : (location.kind === 'agent' && location.sessionId ? location.sessionId : null))
 
  const renderCopyButton = (key: string, uri: string, label: string) => onCopyLink ? (
@@ -204,9 +206,10 @@ export function FocusSearchLocations({ result, query, sections = 'all', embedded
     const displayName = focusSearchResultName(nameSource?.(source), [source.agentSessionId])
     const title = displayName ?? 'Recorded conversation'
     const uri = formatAmuxObjectLink({ kind: 'agent', agentSessionId: source.agentSessionId })
-    return <article className={`focus-search-result${onCopyLink ? ' focus-search-result--with-copy' : ''}`} data-focus-search-result="conversation" data-focus-search-source={sourceKey} key={sourceKey}>
+    const isActive = Boolean(activeSourceKey && activeSourceKey === sourceKey)
+    return <article className={`focus-search-result${onCopyLink ? ' focus-search-result--with-copy' : ''}`} data-focus-search-result="conversation" data-focus-search-source={sourceKey} data-search-active={isActive || undefined} key={sourceKey}>
     <div className="focus-search-result__identity"><span className="focus-search-result__icon" aria-hidden="true"><HistoryIcon size={14} /></span><span className="focus-search-result__copy"><strong>{displayName ? highlightSearchText(title, query) : title}</strong><small>{source.hostId} · {source.state}</small></span></div>
-    {onRead ? <Button type="button" className="focus-search-result__read" onClick={event => onRead(source, event.currentTarget, displayName)}>Read conversation</Button> : null}
+    {onRead ? <Button type="button" id={activeIdForSource?.(sourceKey)} className="focus-search-result__read" onClick={event => onRead(source, event.currentTarget, displayName)}>Read conversation</Button> : null}
     {renderCopyButton(`src:${sourceKey}`, uri, 'agent link')}
     <details className="focus-search-details"><summary className="focus-search-details__summary" aria-label="Source details"><DisclosureIcon size={11} aria-hidden="true" /><span>Details</span></summary><dl>
      <div><dt>Host</dt><dd>{source.hostId}</dd></div><div><dt>Session</dt><dd>{source.agentSessionId}</dd></div>

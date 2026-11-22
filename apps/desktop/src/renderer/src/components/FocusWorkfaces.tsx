@@ -15,6 +15,7 @@ import * as Menu from './HoverDropdownMenu'
 const TabIcon = semanticIconComponent('object.tab')
 const FolderIcon = semanticIconComponent('object.folder')
 const SearchIcon = semanticIconComponent('action.search')
+const ClearSearchIcon = semanticIconComponent('action.close')
 const FilterIcon = semanticIconComponent('action.filter')
 const SelectedIcon = semanticIconComponent('status.selected')
 const WarningIcon = semanticIconComponent('status.warning')
@@ -31,7 +32,17 @@ export function FocusWorkfaceControls({ value, onChange, searchRef }: {
     <label className="global-board-search focus-workface-search">
       <SearchIcon size={13} />
       <TextInput ref={searchRef} aria-label="Search workfaces" placeholder="Find" title="Find tabs, paths or IDs" value={value.query}
+        onKeyDown={event => {
+          if (event.nativeEvent.isComposing || event.key !== 'Escape') return
+          event.preventDefault(); event.stopPropagation()
+          if (value.query) onChange({ ...value, query: '' })
+          else searchRef.current?.blur()
+        }}
         onChange={event => onChange({ ...value, query: event.target.value })} />
+      {value.query ? <button type="button" className="focus-search-clear" aria-label="Clear workface search" title="Clear search · Esc"
+        onClick={event => { event.preventDefault(); event.stopPropagation(); onChange({ ...value, query: '' }); searchRef.current?.focus({ preventScroll: true }) }}>
+        <ClearSearchIcon size={12} aria-hidden="true" />
+      </button> : null}
     </label>
     <Menu.Root>
       <Menu.Trigger asChild><button type="button" className="focus-workface-control" data-active={value.kinds.length > 0 || undefined}

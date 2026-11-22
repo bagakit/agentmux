@@ -11,7 +11,10 @@ type Search = { confirmed: boolean; matched: number; trimmed: number; query: str
 /** One explicit reading projection, using the shared Host query owner and its continuations. */
 export function useFocusHistorySearch(query: string, visible: boolean) {
  const [result, setResult] = useState<Search | null>(null), [expandedKey, setExpandedKey] = useState<string | null>(null)
+ const [caseSensitive, setCaseSensitive] = useState(false)
  const pinned = useRef<string | null>(null), sizes = useRef(new WeakMap<object, number>())
+ const resultRef = useRef<Search | null>(null)
+ resultRef.current = result
  const expand = useCallback((key: string, open: boolean) => {
   if (open) { pinned.current = key; setExpandedKey(key) }
   else if (pinned.current === key) { pinned.current = null; setExpandedKey(null) }
@@ -31,10 +34,10 @@ export function useFocusHistorySearch(query: string, visible: boolean) {
   }
   return trimmed
  }
- const generation = useRef(0), active = useRef<AbortController | null>(null), latest = useRef({ query, visible })
+ const generation = useRef(0), active = useRef<AbortController | null>(null), latest = useRef({ query, visible, caseSensitive })
  const retainedLocalQuery = useRef<string | null>(null)
  const retainForLocalQuery = useCallback((nextQuery: string) => { retainedLocalQuery.current = nextQuery }, [])
- latest.current = { query, visible }
+ latest.current = { query, visible, caseSensitive }
  const cancel = useCallback(() => { generation.current++; active.current?.abort(); active.current = null; setResult(current => current && { ...current, loading: false }) }, [])
  const close = useCallback(() => {
   cancel()
@@ -72,14 +75,23 @@ export function useFocusHistorySearch(query: string, visible: boolean) {
   }
   if (current()) { next.loading = false; setResult({ ...next }); active.current = null }
  }, [])
- const start = useCallback((selected?: AgentSessionHistoryDescriptor, name?: string) => {
+ const start = useCallback((selected?: AgentSessionHistoryDescriptor, name?: string, overrideCaseSensitive?: boolean) => {
   if (!latest.current.visible || !selected && !query.trim()) return
+  const matchCase = overrideCaseSensitive ?? latest.current.caseSensitive
   const input: AgentMuxSearchInput = { mode: 'history', query: selected ? '' : query.trim(), limit: 30, scanLimit: 1600,
-   ...(selected ? { hostId: selected.hostId, agentSessionId: selected.agentSessionId } : {}) }
+   ...(selected ? { hostId: selected.hostId, agentSessionId: selected.agentSessionId } : { caseSensitive: matchCase }) }
   pinned.current = null; setExpandedKey(null)
   void read({ confirmed: false, matched: 0, trimmed: 0, query: input.query, label: selected ? name ?? 'Recorded conversation' : input.query,
    input, nextCursor: null, remaining: 0, total: 0, completed: 0, examined: 0, hits: [], issues: [], loading: false })
  }, [query, read])
+ const toggleCaseSensitive = useCallback(() => {
+  const next = !latest.current.caseSensitive
+  setCaseSensitive(next)
+  const current = resultRef.current
+  if (current && current.input.agentSessionId === undefined && current.query) {
+   start(undefined, undefined, next)
+  }
+ }, [start])
  const more = useCallback(() => { if (result && !result.loading) void read(result) }, [result, read])
- return { result, start, more, cancel, close, expandedKey, expand, retainForLocalQuery }
+ return { result, caseSensitive, toggleCaseSensitive, start, more, cancel, close, expandedKey, expand, retainForLocalQuery }
 }

@@ -320,6 +320,18 @@
 .focus-saved-task__preview-details > p { margin: 0 0 var(--sp-3); white-space: pre-wrap; overflow-wrap: anywhere; }
 
 .global-focus-surface .global-focus-main:has(> .focus-search-results) > .global-board-columns { flex-basis: 0; }
+.focus-active-filters { flex: none; display: flex; align-items: center; gap: 6px; min-height: 28px; padding: 2px 8px; border-bottom: 1px solid var(--line-soft); background: var(--surface-1); font-size: var(--fs-micro); }
+.focus-active-filters__chips { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 4px; overflow-x: auto; scrollbar-width: none; }
+.focus-active-filters__chips::-webkit-scrollbar { display: none; }
+.focus-active-filter-chip { display: inline-flex; flex: none; align-items: center; gap: 4px; max-width: 220px; height: 22px; padding: 0 3px 0 7px; border: 1px solid var(--line-soft); border-radius: var(--radius-sm); background: var(--surface-0); color: var(--text); white-space: nowrap; }
+.focus-active-filter-chip__label { flex: none; color: var(--text-3); }
+.focus-active-filter-chip > strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 500; }
+.focus-active-filter-chip__remove { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 16px; height: 16px; padding: 0; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--text-3); cursor: pointer; }
+.focus-active-filter-chip__remove:hover, .focus-active-filter-chip__remove:focus-visible { background: var(--surface-3); color: var(--text); }
+.focus-active-filter-chip__remove:focus-visible { outline: 1px solid var(--focus-line); outline-offset: -1px; }
+.focus-active-filters__clear { flex: none; height: 22px; padding: 0 6px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--text-3); font: inherit; white-space: nowrap; cursor: pointer; }
+.focus-active-filters__clear:hover, .focus-active-filters__clear:focus-visible { background: var(--surface-2); color: var(--text); }
+.focus-active-filters__clear:focus-visible { outline: 1px solid var(--focus-line); outline-offset: -1px; }
 .focus-search-segments { flex: none; display: flex; align-items: center; gap: 2px; min-height: 32px; padding: 3px 8px; border-bottom: 1px solid var(--line-soft); background: var(--surface-1); overflow-x: auto; scrollbar-width: none; }
 .focus-search-segments::-webkit-scrollbar { display: none; }
 .focus-search-segment { display: inline-flex; flex: none; align-items: center; gap: 5px; height: 24px; padding: 0 9px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--text-3); font: 500 var(--fs-micro) var(--font-sans); white-space: nowrap; cursor: pointer; }
@@ -419,6 +431,10 @@
 }
 .focus-history-search__heading > strong:focus-visible { outline: 1px solid var(--focus-line); outline-offset: -1px; border-radius: 2px; }
 .focus-history-search > header > button { flex: none; white-space: nowrap; }
+.focus-history-search__case { display: inline-flex; align-items: center; justify-content: center; min-width: 28px; height: 26px; padding: 0 6px; border: 1px solid var(--line-soft); border-radius: var(--radius-sm); background: transparent; color: var(--text-3); font: 600 var(--fs-micro) var(--font-mono); cursor: pointer; }
+.focus-history-search__case:hover, .focus-history-search__case:focus-visible { background: var(--surface-2); color: var(--text); border-color: var(--line); }
+.focus-history-search__case[aria-pressed='true'] { background: var(--surface-3); color: var(--text); border-color: var(--focus-line); }
+.focus-history-search__case:focus-visible { outline: 1px solid var(--focus-line); outline-offset: -1px; }
 .focus-history-search__close.small-button { width: 26px; min-height: 26px; padding: 0; }
 .focus-history-search__body { min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 0 var(--sp-2) var(--sp-2); }
 .focus-history-search__body > p { margin: var(--sp-2); color: var(--text-2); }
@@ -448,6 +464,8 @@
 
 /* A secondary Goal control shares only the heading budget; original prose stays full width. */
 .focus-context-card { position: relative; min-width: 0; border-radius: var(--radius-sm); }
+.focus-context-card[data-search-active='true'] { outline: 2px solid var(--focus-line); outline-offset: -1px; }
+.focus-context-card[data-search-active='true'] > .focus-context { background: var(--surface-2); color: var(--text); }
 .focus-context-card:hover > .focus-context { background: var(--surface-2); color: var(--text); }
 .focus-context-card > .focus-context.is-selected { background: var(--surface-3); }
 .focus-goal__space, .focus-goal__trigger { display: inline-flex; align-items: center; justify-content: center; flex: none; min-width: 18px; height: 18px; padding: 0 2px; gap: 2px; box-sizing: border-box; }
