@@ -90,6 +90,14 @@ Host 校验原 Mote 归属时，直接消费持久图的 Space、Home Zone 和�
 - **原子交换**。[`migrateTopicDirectories`](../../apps/host/src/mote-directory-maintenance.mjs) 的 `exchange` 调用原生 helper `agentmux-workspace-move --alias-swap <root> <dev> <ino> …`（`AGENTMUX_WORKSPACE_MOVE_HELPER` 可覆盖其路径），在同一卷上以不覆盖目标的一次交换保留原 inode 与完整内容，并把旧地址变为指向同一对象的别名。非 darwin 平台返回 `DIRECTORY_MIGRATION_UNSUPPORTED`，不做非原子迁移；结果无法确认、目标已存在或别名不指向原对象时，分别返回 `DIRECTORY_MIGRATION_RESULT_UNKNOWN`、`DIRECTORY_MIGRATION_TARGET_EXISTS` 与 `DIRECTORY_MIGRATION_ALIAS_INVALID`，保留原内容与交换见证。Host 的 [mote-resources.ts](../../apps/host/src/mote-resources.ts) 与 Desktop 的 [scratch-topics.ts](../../apps/desktop/src/main/scratch-topics.ts) 以 `motesOnly` 调用它。
 - **解析**。[`resolveScratchTopicDirectory`](../../apps/host/src/mote-directories.ts) 在三个根中按完整目录名与 Mote 短名查找候选：短名目录必须有确认的完整内容 ID，别名必须解析到同一物理对象，出现多个物理位置时拒绝并保留全部字节，待确认的交换中间地址只在同一操作的见证一致时接受。
 
+### Mote 目录视图与晋升受理
+
+[ScratchTopics](../../apps/host/src/mote-resources.ts)读取原内容和归档事实。[Mote 目录视图](../../apps/host/src/mote-directory.ts)投影完整名册及可选新目标。Desktop 使用同一候选规则并可保留最近确认的事实，[公共 Topic owner](../../apps/host/src/topic-knowledge.ts)提供当前读到的归档观察与读取缺口。两侧按各自原空间事实确认准确目的地。
+
+Core 在 [prepareTakeover](../../packages/core/src/public-rpc-service.ts)核实原来源并组装接手上下文。[Host 准入](../../apps/host/src/promotion-policy.ts)按 Core 图的原 Zone 资源定位 Mote，并在持久提交时复核目标。[归档写入与文件 CAS](files-and-git.md#文件读写与修订)和新晋升的空间受理共用该 Mote 的目录锁。锁覆盖归档读取及 Core 空间受理。本地接手在同一锁内准备可能改动目标 Mote 的文件上下文。分端接手的 launch note 在取得锁前准备，仍经同一锁提交 Source 受理。实际 Agent 创建、首条输入与初始 Main 跟进沿其各自回执在锁外执行。每个 Mote 独立定序。
+
+Desktop 的 [prepareTakeoverClub](../../apps/desktop/src/renderer/src/lib/session-takeover.ts)先持久保存原准备、通过 Mote 工厂确认目录与空间，再提交 Takeover。已保存准备与 Core 持久受理分别确认。历史字段 `clubPreparation` 和 `destinationKind: 'club'` 在此仍指目标 Mote，产品中的 Club 对应原内置群。当前行为沿[普通 Agent 进入 Mote](../design/behavior/companions-from-work.md#普通-agent-进入-mote)。
+
 ## 独立窗口的宿主与内容
 
 打开整面 Survey、Recall、Tab 或 Region 都经过同一组公共窗口操作。Desktop Main 根据原目标和窗口文档代次打开、复用、归还或恢复展示。Renderer 将原工作面的 DOM 移到新 document，继续使用已有编辑器和状态。窗口生命周期见 [WorkbenchWindows](../../apps/desktop/src/main/workbench-windows.ts)，内容交接见 [StableWorkbenchView](../../apps/desktop/src/renderer/src/components/StableWorkbenchView.tsx)。

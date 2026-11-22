@@ -14,10 +14,11 @@ For ordinary Topic appearance, `topic ls/inspect` retain the original optional `
 and `contentIdentity` alongside `contentKind`; these come from the original workspace and
 spatial owner. Use them for the exact `space object avatar` target. Missing identity stays
 unknown: neither `zoneId` decoding nor `directoryPath` hashing establishes it.
-Use `topic ls --motes all` for the Mote directory or `topic ls --motes new-targets` to
-discover destinations for new work. The original Mote owner reports `archiveState`.
-An unconfirmed archive observation remains visible with its issue. A listed Mote can
-change before submission, so the original Host checks archive state when admitting Promotion.
+Use `topic ls --motes all` for the complete Mote directory, including archived Motes.
+Use `topic ls --motes new-targets` to discover candidates for new work. It omits
+confirmed archived Motes. Read `archiveState` for each returned item and `unavailable`
+for observation gaps. An item absent from a partial result may still exist. Keep the
+returned original identity and follow `agent open --help` for Promotion admission.
 A Mote display location is not its knowledge directory. Missing/unavailable sources stay
 explicit; do not replace a user's SOUL/Wiki or invent a parallel registry.
 

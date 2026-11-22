@@ -20,7 +20,9 @@ Agent-first workflow:
    For File open, retain the original resource and inspect its actual File Regions as
    amux space --skill describes. An unknown original operation stays unconfirmed; do not blindly repeat.
 
-For Takeover, use `agent open --executor EXECUTOR --takeover-source FILE|-` with an
+Submitting a Takeover requires the original person or device. A managed Agent can
+discover candidates with its own credential. For Takeover, use
+`agent open --executor EXECUTOR --takeover-source FILE|-` with an
 explicit `--operation-id` and an existing background destination. The source JSON is
 `{hostId,agentSessionId,organization:{runtimeId,spaceId}|null,expectedRun?,expectedRuntimeId?}`. A saved
 native-only source instead retains `{hostId,nativeSource,executorId,organization:null}`
@@ -38,14 +40,23 @@ this typed variant. Missing qualification leaves this action unconfirmed, preser
 existing work and original requests. Core derives promotion, transfer or
 ordinary takeover from original organization identities. Unknown organization remains
 unknown, and a category display selector does not hide its Zone's Mote membership.
-Promotion still follows the original Host policy. None of these relations grants a
-Main role, Goal authority or another Agent's credentials.
+For an Agent Promotion, use `topic ls --motes new-targets` to find Mote candidates.
+See `topic --skill` for archive observations and incomplete results. Retain the exact
+address for the authorized submission. A candidate can change before
+admission. If archive is confirmed first, restore the original Mote or choose a
+different one. If Core already admitted the original request, archive preserves
+that operation's inspection and continuation. An unconfirmed receipt always keeps
+the exact original request. Main, Goal and credentials each have separate authority.
 
 Use `space mote dialogue handson open --help` to start a Handson Thread from a Mote
 in a Project its original Runtime can launch. The Thread and Project share an AgentSession.
 
-For the original initial Main of a newly prepared local Mote, combine
-`--takeover-source` and `--mote-main` with its exact home and unbound MOTE baseline.
+For the initial Main, start with a local Mote whose original home and Space binding
+have been confirmed. Desktop's Promotion can prepare this Mote before submission.
+`agent open` uses the prepared address. Combine `--takeover-source` and `--mote-main`
+with its exact home and unbound MOTE baseline. The saved preparation retains the
+Mote and original intent. An original Core admission is required for continuation
+while new promotions are disabled.
 The selected Executor starts the Agent and becomes the saved default when unset.
 Core advances the original Main setup and includes File Base initialization in the
 first Takeover task. Inspect the original space operation and Main setup after an

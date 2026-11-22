@@ -14,7 +14,7 @@ Portal 使用稳定的 DOM host。工作面跨 document 移动时，host 随原�
 
 [`overlays.css`](../../packages/client-ui/src/styles/overlays.css) 定义全局层级 token 和 modal 内部局部次序，Desktop 与 Mobile 引入同一文件。业务组件只消费角色，不计算“当前在弹窗里所以再加一层”。Desktop 的 [`WindowOverlayHost`](../../apps/desktop/src/renderer/src/components/WindowOverlayHost.tsx) 将已有 Portal 接到共享作用域和实际 `WorkbenchDocument`；内容与焦点使用同一个 document，不能从主窗口全局变量猜测目标。
 
-Agent Promotion 从原菜单携带准确来源进入共享 Modal。整窗内容以窗口工作面标记让同一 document 内的 Browser backing stage 暂时交出几何，复用原展示租约的可见性更新和回归。原生浮层收集器在该边界内停止位图投影，菜单走共享 Modal 附件。普通 Takeover 仍在来源 Region。两者共用 SessionTakeoverSurface 的提交、回执、原恢复及导航。庆祝只投影当前界面提交的确认回执，由局部 CSS 播放。持久字段、公共 API 和后台导航沿原 owner。
+普通 Takeover 与 Agent Promotion 共用 [SessionTakeoverSurface](../../apps/desktop/src/renderer/src/components/SessionTakeoverSurface.tsx)。[SessionPane](../../apps/desktop/src/renderer/src/components/SessionPane.tsx) 在准确来源 Region 挂载局部界面。[Focus 的 Promotion 控制](../../apps/desktop/src/renderer/src/lib/use-agent-promotion.tsx)有准确 Region 时导航后就地展开，缺少唯一位置时在 Focus 工作侧展开。浮层按原工作面限定范围，旁侧工作面继续可用。Promotion 的 [MotePicker](../../apps/desktop/src/renderer/src/components/MotePicker.tsx)接收已定位的候选，复用共享 `SelectionField` 的单选、搜索与焦点。完成呈现消费原回执，视觉规范见 [接手的中央 Agent 选择](../design/presentation/session-recovery.md#接手的中央-agent-选择)。
 
 ## 共享菜单
 

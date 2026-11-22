@@ -56,8 +56,9 @@ unconfirmed launch or existing input retains its original target and operation.
 
 ## Work in a built-in Group
 
-Use `amux space mote group --help` to find commands. Read the leaf help for
-its JSON fields and target discovery. From your current Mote Main, include
+In the product, Club is the built-in group for several Motes. Its CLI uses
+`amux space mote group` and its public links use `amux://mote-group/`.
+Read the leaf help for exact inputs and target discovery. From your current Mote Main, include
 `sourceMote` with your exact Mote target in `create`, `list`, `inspect` and
 `send`. Creating a Group adds your Mote as an administrator. Use the same
 creation operation and request to read back the original Group. Send as your

@@ -22,7 +22,7 @@
 | Agent 工作经验提炼、用户确认与向 Mote／Topic 交付学习 | [Agent 工作经验的转正](behavior/knowledge-workflows.md#agent-工作经验的转正) |
 | Topics 的分类、主题、讨论、知识沉淀与本地承接 | [Topics 知识库的层级与沉淀](behavior/spaces-and-layout.md#topics-知识库的层级与沉淀) |
 | 持久 Mote、PMO、快捷面、日历与协调 | [Mote 与 PMO 协调](behavior/motes-and-coordination.md) · [Mote 安排日历](behavior/motes-and-coordination.md#mote-安排日历) |
-| 伙伴的两条来源、Topic 晋升与成员连续性 | [伙伴从哪里来：从 Topic 到 Mote](behavior/companions-from-work.md) |
+| 伙伴的创建、Topic 晋升和普通 Agent Promotion | [伙伴从哪里来](behavior/companions-from-work.md) · [Mote 归档与恢复](behavior/motes-and-coordination.md#mote-归档与恢复) · [Takeover 的流转性质](behavior/session-recovery.md#takeover-的流转性质与派生关系) |
 | 目标定义、目标确认与结果接受 | [Goals](behavior/goals.md) |
 | 目标计划、节点认领、交付与评审 | [Goal 计划与 Ticket](behavior/goal-plans-and-tickets.md) |
 | Goal 执行、委派、持续推进与巡查 | [Goal 执行与监督](behavior/goal-execution-and-supervision.md) |

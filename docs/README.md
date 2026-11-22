@@ -13,7 +13,7 @@
 | 多层注意力的分层依据、边界与验证 | [多层注意力](design/multi-layer-attention.md) |
 | 产品定位、安装与 Core 使用概览 | [项目 README](../README.md)（英文）· [中文版](../README.zh-CN.md) |
 | Mote／Work／Know 产品分组、空间模型、Space 入口与实体 | [空间模型与概念](design/behavior/spaces-and-layout.md#空间模型) |
-| 伙伴的两条来源、Topic 晋升与内部 Agent 的成长 | [伙伴从哪里来：从 Topic 到 Mote](design/behavior/companions-from-work.md) · [用户故事板](design/presentation/motes-and-coordination.md#伙伴从哪里来用户故事板与教程-banner) |
+| 怎样让 Topic 或 Agent 的工作在 Mote 继续，怎样管理已归档的 Mote | [Topic 与 Agent 晋升](design/behavior/companions-from-work.md) · [Mote 归档与恢复](design/behavior/motes-and-coordination.md#mote-归档与恢复) · [用户故事板](design/presentation/motes-and-coordination.md#伙伴从哪里来用户故事板与教程-banner) |
 | 浏览研究与知识积累、创建和继续工作 | [Survey／Recall 工作流](design/behavior/knowledge-workflows.md)（[呈现](design/presentation/knowledge-workflows.md)）、[Launcher 工作起点](design/behavior/workface-launcher.md) |
 | 用户数据怎样保存、确认并跨进程恢复 | [用户数据与本地持久化](design/behavior/persistence.md) |
 | Capsule 持久页面、隔离／注入模式、HITL 及 Browser／Toolkit 联动 | [Capsule PRD](design/behavior/local-page-hosting.md) · [呈现合同](design/presentation/local-page-hosting.md) |

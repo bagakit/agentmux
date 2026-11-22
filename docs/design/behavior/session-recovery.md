@@ -443,17 +443,17 @@ Take over 是用户明确选择一位新 Agent，先理解原会话留下的工�
 
 #### Takeover 的流转性质与派生关系
 
-Takeover 是所有从原工作到新位置承接的基础机制。新 Agent 独立创建，原 Agent、Run、位置、归属、输出和未发送草稿保留。Promotion 与其他接手共用准确上下文、原创建、首条输入、检查和恢复。Handson 作为 [Mote 的项目工作 Thread](motes-and-coordination.md#handson-的项目关系与接续) 按明确项目关联建立；已有 `handson` 接手记录保留原派生事实。
+Takeover 是所有从原工作到新位置承接的基础机制。新 Agent 独立创建，原 Agent、Run、位置、归属、输出和未发送草稿保留。Promotion 与其他接手共用准确上下文、原创建、首条输入、检查和恢复。准确组织身份决定流转性质。
 
-| 准确来源 | 准确去向 | Takeover 性质 |
-| --- | --- | --- |
-| 一般 Project | Mote | Promotion：在 Mote 建立承接原工作的 Thread |
-| Mote | 一般 Project | 项目接手：在项目继续原工作，沿同一原操作记录来源与去向 |
-| 一个 Project | 另一个 Project | Transfer（转岗）：在另一个 Project 接手 |
-| 一个 Mote | 另一个 Mote | Transfer（转岗）：在另一个 Mote 接手 |
-| 同一原 Project 或 Mote | 其内部准确位置 | 普通 Takeover |
+| 准确来源 | 准确去向 | 接手性质 | 公共回执 `nature` |
+| --- | --- | --- | --- |
+| Project | Mote | [Promotion](companions-from-work.md#普通-agent-进入-mote) | `promotion` |
+| Mote | Project | 项目接手 | `takeover` |
+| Project 或 Mote | 另一同类组织 | Transfer（转岗） | `transfer` |
+| 同一 Project 或 Mote | 内部准确位置 | 普通接手 | `takeover` |
+| 任一端组织未确认 | 保留准确原引用与已知位置 | 性质未知 | `null` |
 
-来源与去向采用本次明确选择、由原 Core 空间 owner 确认的持久 Project／Mote 身份。Zone、worktree、展示 Workspace 与执行 cwd 不能自动代替组织身份；名称、图标、当前焦点和 Agent 当前名片也不能补造性质。来源或目标组织尚未确认时，保准确原会话与已知位置，性质保持未知；不能据此推断旧工作为空、健康 Agent 不可用或原权限已转移。Topic 到 Mote 的组织晋升仍沿原 Topic owner，不冒充 Agent Takeover。
+判定采用本次明确选择、由原 Core 核实的持久组织身份。Zone、worktree、显示 Workspace、cwd 和焦点分别保留各自含义。性质未知的请求仍可按已确认的准确目标核对对应受理规则。Mote → Project 的旧记录可保留 `nature: handson`。当前从 Mote 发起并关联 Project 的工作使用独立的 [Handson Thread](motes-and-coordination.md#handson-的项目关系与接续)。[Topic 晋升](companions-from-work.md#用户主动晋升)归原内容对象。[Resume](#启动页-resume-快捷入口)接续原会话身份。
 
 本次 Takeover 在原创建与派生记录中冻结准确来源、新位置和性质判据，沿原 operationId、实际新 Agent、目标地址与执行资源核对结果。`createdBy` 表达真实认证创建者，Provider-native fork ancestry 表达原生 fork；它们不能冒充用户所选的 Takeover 来源。历史性质以当次已确认事实成立，后来改名、改变归属或关闭新 Agent 不重写原派生关系。当前成员、Main、权限与 Goal 责任继续读取各自原 owner，不由流转标签授予。
 

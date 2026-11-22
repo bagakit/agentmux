@@ -17,7 +17,7 @@ Desktop Main 的 [`WorkspaceFiles`](../../apps/desktop/src/main/workspace-files.
 
 Mote 归档由 [`ScratchTopics`](../../apps/host/src/mote-resources.ts) 从同一份原文件字节取得业务版本与 File revision，再经上述 File 实现提交；冲突拒绝原意图，不借新读的 revision 重试。首次归档文件以 `0600` 创建，既有权限保持。业务状态、原目录身份和写后读取确认仍归 Mote owner，原 File 回执未知时保留已发布字节与重读入口。
 
-Desktop 与 Headless Host 按准确 Mote 目录共用一把跨进程锁。锁独立于原子替换的归档文件，覆盖归档或恢复的确认，也覆盖 [Promotion](../design/behavior/companions-from-work.md#普通-agent-进入-mote) 的原目录核对、上下文准备和持久受理。晋升进入 Core 空间事务前取得该锁，实际启动 Agent 与首条输入在释放锁之后执行。目录读取仍直接观察原文件，其他 Mote 无需等待这次事务。
+归档与恢复经 [ScratchTopics](../../apps/host/src/mote-resources.ts)使用同一物理目录下稳定的 `.agentmux/mote-state.lock`。归档文件仍沿上面的 File CAS 原子发布，目录读取直接观察原文件。[空间受理](spatial-state.md#mote-目录视图与晋升受理)说明这把锁何时与 Core 提交交接。
 
 ## 移动与改名
 

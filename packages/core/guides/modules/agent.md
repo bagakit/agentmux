@@ -333,23 +333,23 @@ The older `agent rename` retains its receiving-client display-override semantics
 and original records. It is not silently redirected to another Core. Local label
 saves do not claim Provider-native title synchronization or Agent health.
 
+## Promote work into a Mote
+
+Use `agent open --help` for the shared Takeover workflow, including existing
+Mote discovery and the initial Main of a prepared Mote. Read `space --skill` for
+exact navigation. To start a project-linked Handson Thread from a Mote, read
+`space mote dialogue handson open --help`.
+
 ## Continue an accepted Agent promotion
 
-New Promotion and transfer use the shared Takeover workflow. For an
-ordinary Agent's Promotion, prefer an existing Mote. The new Agent takes over
-the work in a Thread inside the chosen Mote. The original Agent, Session and
-workface stay where they are. For a newly prepared Mote, the original initial
-Main can be set up with the same Takeover request. Read `agent open --help`
-and `space --skill` for the exact source, destination and Main input.
-
-To start a Project Agent as a Handson Thread of a Mote, use
-`space mote dialogue handson open --help`. The Thread and the project entry share
-one AgentSession. This Mote work request has its own operation and receipt.
+This section covers records already accepted by the original `agent promote`
+operation. Current Takeover receipt inspection uses the original `agent.open`
+operation described in `agent open --help`.
 
 `agent promote inspect --input FILE|-` retains the original accepted record for
 `{"target":{"hostId":"HOST","agentSessionId":"SID"},"operationId":"ORIGINAL"}`.
 Omit operationId only to discover that Agent's one original record. This response
-contains a retained `promotion` or null. Use Space discovery to look up Motes.
+contains a retained `promotion` or null. Use the recorded Mote address for exact Space lookup.
 A mismatched operation is refused rather than substituted. A managed Agent may
 inspect only its own retained operation.
 
