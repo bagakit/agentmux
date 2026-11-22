@@ -77,15 +77,19 @@ export function restoreConversationAnchor(viewport: HTMLElement, anchor: Reading
   if (bounds.height <= 0 || rect.height <= 0) return
   const current = viewport.scrollTop
   const target = current + rect.top - bounds.top - anchor.offset
-  if (target !== current) viewport.scrollTop = target
-  if (tailSpace && (viewport.scrollTop < target || tailSpace.style.height)) {
+  let needsScroll = target !== current
+  if (tailSpace && (target > current || tailSpace.style.height)) {
     // A folded, underfilled page otherwise clamps the accepted Earlier anchor at zero.
     // Keep only the blank extent needed for this position, outside both reading tails.
-    const end = viewport.scrollTop + tailSpace.getBoundingClientRect().top - bounds.top
+    const end = current + tailSpace.getBoundingClientRect().top - bounds.top
       + (Number.parseFloat(getComputedStyle(viewport).paddingBottom) || 0)
-    const height = Math.min(viewport.clientHeight, Math.max(0, target + viewport.clientHeight - end))
+    const clientHeight = viewport.clientHeight
+    const height = Math.min(clientHeight, Math.max(0, target + clientHeight - end))
     const value = height ? `${height}px` : ''
-    if (tailSpace.style.height !== value) tailSpace.style.height = value
-    if (viewport.scrollTop !== target) viewport.scrollTop = target
+    if (tailSpace.style.height !== value) {
+      tailSpace.style.height = value
+      needsScroll = true
+    }
   }
+  if (needsScroll) viewport.scrollTop = target
 }
