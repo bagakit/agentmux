@@ -3,9 +3,9 @@ import type { DatabaseSync } from 'node:sqlite';
 import { AgentMuxError } from './errors.js';
 import { conversationRevision } from './conversation-stream.js';
 import { normalizeAgentTimelineItem } from './session-timeline.js';
-import { applyNormalizedTimelineMutation } from './session-timeline-reducer.js';
+import { applyNormalizedTimelineMutation, MAX_TIMELINE_ITEMS_PER_WINDOW, TIMELINE_ACTIVITY_STATE_KIND, timelineItemKinds } from './session-timeline-reducer.js';
 import { parseAgentInputJournalCut, type AgentInputJournalCut } from './agent-input-conversation.js'
-import type { AgentCapturedTimelinePage, AgentCapturedTimelineRead, AgentCapturedTimelineRecord, AgentCapturedTimelineStream, AgentTimelineCommit, AgentTimelineMutation, AgentTimelineSnapshot } from './types.js';
+import type { AgentCapturedTimelinePage, AgentCapturedTimelineRead, AgentCapturedTimelineRecord, AgentCapturedTimelineStream, AgentTimelineCommit, AgentTimelineItemKind, AgentTimelineMutation, AgentTimelineSnapshot } from './types.js';
 // These are tables in the original Session database, under its original transaction/flock.
 // Original headers survive body retirement. Heads and recent windows are indexes/queries.
 export const capturedHistorySchema = `
@@ -213,15 +213,29 @@ export function readCapturedOpening(db: DatabaseSync, id: string, requestedLimit
     return { stream, error };
   }
 }
+// The recent index can seek directly to one kind. A shared top-N window only
+// needs the top N heads of each of its kinds. State records are lifecycle items.
+function recentKindHeads(activity: 0 | 1, kind: AgentTimelineItemKind): string {
+  return `SELECT first_sequence,latest_sequence FROM (
+    SELECT first_sequence,latest_sequence FROM captured_record_heads INDEXED BY captured_recent
+    WHERE session_id=$id AND epoch=$epoch AND activity=${activity} AND kind='${kind}'
+    ORDER BY first_sequence DESC LIMIT ${MAX_TIMELINE_ITEMS_PER_WINDOW})`;
+}
+const otherRecentHeads = timelineItemKinds.filter(kind => kind !== 'user_message').map(kind => recentKindHeads(0, kind)).join(' UNION ALL ');
+// Drive the version lookup from the bounded head set, avoiding a scan of the
+// original Session's accumulated heads to check membership in that set.
+const recentCapturedSql = `WITH recent AS MATERIALIZED (
+  ${recentKindHeads(1, TIMELINE_ACTIVITY_STATE_KIND)}
+  UNION ALL ${recentKindHeads(0, 'user_message')}
+  UNION ALL SELECT * FROM (${otherRecentHeads} ORDER BY first_sequence DESC LIMIT ${MAX_TIMELINE_ITEMS_PER_WINDOW})
+)
+SELECT v.*,h.first_sequence FROM recent h CROSS JOIN captured_record_versions v
+WHERE v.session_id=$id AND v.epoch=$epoch AND v.sequence=h.latest_sequence
+ORDER BY h.first_sequence`;
+
 export function readRecentCaptured(db: DatabaseSync, id: string): AgentTimelineSnapshot {
   const stream = capturedStreamMetadata(db, id);
-  const rows = db.prepare(`SELECT v.*,h.first_sequence FROM captured_record_heads h JOIN captured_record_versions v
-  ON v.session_id=h.session_id AND v.epoch=h.epoch AND v.sequence=h.latest_sequence
-  WHERE h.session_id=? AND h.epoch=? AND h.record_id IN (
-   SELECT record_id FROM (SELECT record_id FROM captured_record_heads WHERE session_id=? AND epoch=? AND activity=1 ORDER BY first_sequence DESC LIMIT 200)
-   UNION ALL SELECT record_id FROM (SELECT record_id FROM captured_record_heads WHERE session_id=? AND epoch=? AND activity=0 AND kind='user_message' ORDER BY first_sequence DESC LIMIT 200)
-   UNION ALL SELECT record_id FROM (SELECT record_id FROM captured_record_heads WHERE session_id=? AND epoch=? AND activity=0 AND kind!='user_message' ORDER BY first_sequence DESC LIMIT 200))
-  ORDER BY h.first_sequence`).all(id, stream.epoch, id, stream.epoch, id, stream.epoch, id, stream.epoch).map(decodeHead);
+  const rows = db.prepare(recentCapturedSql).all({ $id: id, $epoch: stream.epoch }).map(decodeHead);
   return { agentSessionId: id, revision: stream.revision, items: rows.map(row => row.item), stream: { ...stream,
       positions: rows.map(({ item, ...position }) => ({ id: item.id, ...position })) } };
 }

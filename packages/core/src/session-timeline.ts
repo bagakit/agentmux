@@ -14,7 +14,7 @@ import { normalizeOperationDevice } from './operation-device.js'
 import { AgentMuxError } from './errors.js'
 import { browserInputContextFields } from './browser-input-context.js'
 import { isAgentActivityStatusSource, semanticStatusStale } from './agent-status-freshness.js'
-import { applyNormalizedTimelineMutation, MAX_TIMELINE_ITEMS_PER_WINDOW } from './session-timeline-reducer.js'
+import { applyNormalizedTimelineMutation, MAX_TIMELINE_ITEMS_PER_WINDOW, TIMELINE_ACTIVITY_STATE_KIND, timelineItemKinds } from './session-timeline-reducer.js'
 import type {
   AgentActivityState,
   AgentDisplayState,
@@ -63,15 +63,6 @@ const UTF8_ENCODER = new TextEncoder()
 // on an extra key; that is the load-bearing thing here, not any runtime `.includes` check — a
 // hand-written array is behaviourally identical to this projection, so only the compiler catches the
 // drift. Blind spot: it does not check the ORDER of members, only their exact set.
-const KIND_MEMBERS: Record<AgentTimelineItemKind, true> = {
-  system_message: true,
-  user_message: true,
-  assistant_message: true,
-  tool_call: true,
-  permission: true,
-  lifecycle: true
-}
-const KINDS = Object.keys(KIND_MEMBERS) as readonly AgentTimelineItemKind[]
 const STATUS_MEMBERS: Record<AgentTimelineItemStatus, true> = {
   recorded: true,
   streaming: true,
@@ -186,7 +177,7 @@ export function normalizeAgentActivityState(value: unknown): AgentActivityState 
 
 export function normalizeAgentTimelineItem(value: unknown): AgentTimelineItem {
   const source = record(value)
-  if (!KINDS.includes(source.kind as AgentTimelineItemKind)) {
+  if (!timelineItemKinds.includes(source.kind as AgentTimelineItemKind)) {
     throw new AgentMuxError('Timeline item kind is invalid.', 'INVALID_AGENT_TIMELINE')
   }
   if (!STATUSES.includes(source.status as AgentTimelineItemStatus)) {
@@ -230,7 +221,7 @@ export function normalizeAgentTimelineItem(value: unknown): AgentTimelineItem {
     throw new AgentMuxError('Timeline input identity does not describe its original public user submission.', 'INVALID_AGENT_TIMELINE')
   if (a2aNotificationId !== undefined && (!inputRef || inputRef.kind !== 'prompt' || inputRef.submissionId !== a2aNotificationId)) throw new AgentMuxError('A platform notification requires its exact original input key.', 'INVALID_AGENT_TIMELINE')
   if (source.authorExternal !== undefined && (authorAgent.authorAgentSessionId !== undefined || source.authorHuman === true)) throw new AgentMuxError('External attribution cannot claim another author.', 'INVALID_AGENT_TIMELINE')
-  if (source.activityState !== undefined && source.kind !== 'lifecycle') {
+  if (source.activityState !== undefined && source.kind !== TIMELINE_ACTIVITY_STATE_KIND) {
     throw new AgentMuxError('Activity state requires a lifecycle item.', 'INVALID_AGENT_TIMELINE')
   }
   return {

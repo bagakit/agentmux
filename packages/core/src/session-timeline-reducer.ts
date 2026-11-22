@@ -1,7 +1,18 @@
 import { AgentMuxError } from './errors.js'
-import type { AgentTimelineItem, AgentTimelineMutation } from './types.js'
+import type { AgentTimelineItem, AgentTimelineItemKind, AgentTimelineMutation } from './types.js'
 
 export const MAX_TIMELINE_ITEMS_PER_WINDOW = 200
+export const TIMELINE_ACTIVITY_STATE_KIND = 'lifecycle'
+
+const kindMembers: Record<AgentTimelineItemKind, true> = {
+  system_message: true,
+  user_message: true,
+  assistant_message: true,
+  tool_call: true,
+  permission: true,
+  lifecycle: true
+}
+export const timelineItemKinds = Object.keys(kindMembers) as readonly AgentTimelineItemKind[]
 
 function sameItemSemantics(left: AgentTimelineItem, right: AgentTimelineItem): boolean {
   const { createdAt: _leftCreatedAt, updatedAt: _leftUpdatedAt, ...leftSemantics } = left
