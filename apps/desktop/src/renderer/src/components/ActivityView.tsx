@@ -265,7 +265,7 @@ export function ActivityView({
       followRef.current = { ...followRef.current, following: true }
     }
     return true
-  }, RULER_WINDOWS[rulerWindow], feedEl?.ownerDocument ?? null)
+  }, RULER_WINDOWS[rulerWindow], feedEl?.ownerDocument ?? null, () => followRef.current.following)
   function readEarlierRecords(): void {
     readAhead.cancel()
     followRef.current = { ...followRef.current, following: false }
@@ -524,10 +524,12 @@ export function ActivityView({
   function syncTailAfterLayout(cause?: 'resize', pinned = false): void {
     // Only a pin in this same layout already sampled the tail. Historical restore can still have follow intent.
     if (pinned) return
+    // Earlier anchor space can extend below the messages. A resize can expose
+    // their tail without moving the scrollbar to the end of that empty space.
     if (followRef.current.following || atLoadedTail) { syncTailPosition(); return }
-    const resized = cause === 'resize' ? feedEl : null
-    const physicalTail = resized && isNearBottom({ scrollTop: resized.scrollTop, scrollHeight: resized.scrollHeight, clientHeight: resized.clientHeight })
-    if (physicalTail) syncTailPosition()
+    if (cause !== 'resize' || !feedEl) return
+    const anchorSpace = Number.parseFloat(readingSpaceRef.current?.style.height ?? '') || 0
+    if (isNearBottom({ scrollTop: feedEl.scrollTop, scrollHeight: feedEl.scrollHeight - anchorSpace, clientHeight: feedEl.clientHeight })) syncTailPosition()
   }
 
   function clearEarlierSpace(): void {
@@ -563,7 +565,7 @@ export function ActivityView({
 
   const returnToLatest = (): void => {
     readAhead.cancel()
-    if (readingWindow.historical || readingWindow.newerOutside || readingWindow.held || readingWindow.error || readingWindow.loadingEarlier) {
+    if (readingWindow.historical || readingWindow.held || readingWindow.error) {
       readingWindow.showCurrent()
     } else jumpToLatest()
   }
@@ -632,8 +634,8 @@ export function ActivityView({
       } else setAtLoadedTail(isNearBottom(geometry))
       setShowJump(shouldShowJumpToLatest(followRef.current))
       if (!programmatic && !layoutClamp && direction) {
-        // Returning to the loaded head supersedes an older page that may already
-        // have advanced the Core view. An accepted historical page still uses Newer.
+        // Returning to a retained tail cancels further backfill. The in-flight
+        // page can still contribute earlier rows without a second latest read.
         if (direction > 0 && followRef.current.following && !readingWindow.historical && !readingWindow.held && readingWindow.loadingEarlier) returnToLatest()
         else requestReadingEdge(direction, el)
       }

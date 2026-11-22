@@ -44,7 +44,8 @@ function remainingReadLimit(snapshot: ConversationWindowSnapshot | null): number
 export function useSessionConversationWindow(reading: ConversationReading | undefined,
   beforeCommit: (frame: ReturnType<typeof projectConversationWindow>, intent: ConversationReadingIntent, beforeRecordId?: string) => boolean,
   coverageDuration = 24 * 3_600_000,
-  coverageDocument: Document | null = typeof document === 'undefined' ? null : document) {
+  coverageDocument: Document | null = typeof document === 'undefined' ? null : document,
+  followingTail?: () => boolean) {
   const presentationIntent = useRef(0)
   const boundary = useRef<string | null>(null)
   const intent = useRef<ConversationReadingIntent>('seed')
@@ -55,6 +56,7 @@ export function useSessionConversationWindow(reading: ConversationReading | unde
   const acceptedBinding = useRef({ key, bindingKey })
   const coverageDemand = useRef({ key, duration: coverageDuration, remaining: 2 })
   const stalledDirection = useRef<Partial<Record<ReadingDirection, { id: string; revision: number }>>>({})
+  const displacedTail = useRef<ConversationWindowSnapshot['window'] | null>(null)
   const protectionReason = useRef<ReadingDiagnosticReason>('unknown')
   const view = useConversationView(reading?.port ?? api.conversation, reading?.reference, reading?.enabled === true, {
     ...(reading ? { identity: reading.identity } : {}),
@@ -63,13 +65,21 @@ export function useSessionConversationWindow(reading: ConversationReading | unde
     ...(reading?.reference.hostId === 'local' && !reading.port ? { inputProjection: 'committed' as const } : {}),
     diagnostics: desktopConversationDiagnostics('conversation-pane', reading?.consumer?.runId),
     heldReason: () => protectionReason.current,
-    beforeCommit: (snapshot, operation, _displayedFrame, replayingHeldIntent) => {
+    beforeCommit: (snapshot, operation, displayed, replayingHeldIntent) => {
       protectionReason.current = 'unknown'
-      const next = projectConversationWindow(snapshot)
-      const currentIntent = replayingHeldIntent ? admissionIntent.current
+      // An upward request detaches before it starts. Following again means the
+      // user returned to this displayed tail while the original read was in flight.
+      const returned = operation === 'older' && intent.current === 'earlier' && followingTail?.()
+        && displayed && !displayed.window.anchor && !displayed.window.navigation.newer
+      if (returned && snapshot.window.navigation.newer) {
+        displacedTail.current = snapshot.window
+        protectionReason.current = 'native-reading-protection'
+        return false
+      }
+      const currentIntent = returned ? 'current' : replayingHeldIntent ? admissionIntent.current
         : operation === 'changes' || operation === 'reopen' || operation === 'resume' ? 'live' : intent.current
       admissionIntent.current = currentIntent
-      if (!beforeCommit(next, currentIntent, boundary.current ?? undefined)) {
+      if (!beforeCommit(projectConversationWindow(snapshot), currentIntent, boundary.current ?? undefined)) {
         protectionReason.current = 'native-reading-protection'; return false
       }
       // The accepted current page is the first page of this explicit batch.
@@ -98,7 +108,17 @@ export function useSessionConversationWindow(reading: ConversationReading | unde
     markNavigation(operation)
     return operation === 'older' ? view.earlier() : operation === 'newer' ? view.newer() : view.changes()
   }
-  useEffect(() => { boundary.current = null; intent.current = 'seed'; admissionIntent.current = 'seed' }, [key])
+  useEffect(() => {
+    const displaced = displacedTail.current
+    if (!displaced || view.inspect().pending?.window !== displaced) return
+    displacedTail.current = null
+    if (!followingTail?.()) { view.acceptHeld(); return }
+    // Core actually evicted the tail. Keep the displayed latest until its
+    // replacement arrives, without admitting the stale historical navigation.
+    markNavigation('latest')
+    void view.returnToLatest()
+  }, [view.held, view.snapshot, view.inspect, view.returnToLatest, view.acceptHeld])
+  useEffect(() => { boundary.current = null; intent.current = 'seed'; admissionIntent.current = 'seed'; displacedTail.current = null }, [key])
   // A time-range selection admits bounded complete Core pages. No raw records or
   // Provider positions are accumulated by this presentation.
   useEffect(() => {
