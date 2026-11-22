@@ -21,6 +21,7 @@ const appMethods = new Set<string>([
 const appMethodPrefixes = ['space.mote.', 'goal.', 'topic.', 'note.', 'file.note.']
 type RemoteWorkfaceRpc = Pick<AgentMuxRpcClient, 'call' | 'subscribe'>
 type WorkfaceReadIssue = { message: string; code?: string }
+type SavedRoute = AgentMuxRpcResult<'route.choices'>['routes'][number]
 type SignedWorkface = {
   key: string
   readAccess(fence: AgentMuxRuntimeFence, signal?: AbortSignal): Promise<HostRouteWorkfaceAccess>
@@ -40,23 +41,28 @@ export function remoteRelayHostViews(client: DesktopRuntimeClient, isCurrent: ()
   const discovery = raw.call('runtime.owner.identity', {}, options).then(async ({ owner }) => {
     const fence = { runtimeId: owner.runtimeId, ownerInstanceId: owner.ownerInstanceId }
     const { actor, routes } = await raw.call('route.choices', {}, { runtimeFence: fence, ...options })
-    return { fence, actor, routes }
+    const direct = new Map<string, SavedRoute | undefined>()
+    for (const route of routes) {
+      const { runtimeId, adoptedRoute } = route.agentTarget
+      const hop = adoptedRoute.hops[0]
+      if (adoptedRoute.source.runtimeId !== fence.runtimeId || adoptedRoute.hops.length !== 1 || hop?.kind !== 'relay') continue
+      const key = JSON.stringify([runtimeId, hop.edgeId])
+      direct.set(key, direct.has(key) ? undefined : route)
+    }
+    return { fence, actor, direct }
   })
   return async (edgeId: string, expectedRuntimeId: string) => {
-    const { fence, actor, routes } = await discovery
-    return await remoteRelayHostView(raw, client, isCurrent, edgeId, expectedRuntimeId, fence, actor, routes, signal)
+    const { fence, actor, direct } = await discovery
+    const route = direct.get(JSON.stringify([expectedRuntimeId, edgeId]))
+    if (!route) throw new AgentMuxError('Choose the original adopted signed Relay route to this device in Mesh.', 'HOST_ROUTE_UNKNOWN')
+    return await remoteRelayHostView(raw, client, isCurrent, expectedRuntimeId, fence, actor, route, signal)
   }
 }
 
 async function remoteRelayHostView(raw: RemoteWorkfaceRpc, client: DesktopRuntimeClient, isCurrent: () => boolean,
-  edgeId: string, expectedRuntimeId: string, source: AgentMuxRuntimeFence,
-  actor: AgentMuxRpcResult<'route.choices'>['actor'], routes: AgentMuxRpcResult<'route.choices'>['routes'], signal?: AbortSignal) {
+  expectedRuntimeId: string, source: AgentMuxRuntimeFence, actor: AgentMuxRpcResult<'route.choices'>['actor'],
+  { id, agentTarget: { adoptedRoute } }: SavedRoute, signal?: AbortSignal) {
   let sourceFence = source
-  const matches = routes.filter(({ agentTarget: { runtimeId, adoptedRoute } }) => runtimeId === expectedRuntimeId &&
-    adoptedRoute.source.runtimeId === source.runtimeId && adoptedRoute.hops.length === 1 &&
-    adoptedRoute.hops[0]?.kind === 'relay' && adoptedRoute.hops[0].edgeId === edgeId)
-  if (matches.length !== 1) throw new AgentMuxError('Choose the original adopted signed Relay route to this device in Mesh.', 'HOST_ROUTE_UNKNOWN')
-  const { id, agentTarget: { adoptedRoute } } = matches[0]!
   const sourceRpc = originalRpc(client, () => sourceFence)
   const routed = routedAgentMuxRpc(sourceRpc, id, adoptedRoute, { expectedActor: actor })
   async function readAccess(fence: AgentMuxRuntimeFence, signal?: AbortSignal): Promise<HostRouteWorkfaceAccess> {
