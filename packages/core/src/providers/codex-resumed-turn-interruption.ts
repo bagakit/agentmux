@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import type { AgentProvider } from '../agent-provider.js'
-import { nativeProcessBirth, nativeProcessTcpListeners } from '../agent-native-process.js'
+import { originalCodexListener } from './codex-managed-frontend.js'
 import { readCodexPromptExecutionEvidence } from './codex-prompt-execution-evidence.js'
 import { connectCodexNativeActor } from '@agentmux/providers/codex/native-rpc'
 import { codexFailure } from '@agentmux/providers/codex/errors'
@@ -18,11 +18,8 @@ export const readCodexResumedTurnInterruption: NonNullable<AgentProvider['readRe
   let connection: Awaited<ReturnType<typeof connectCodexNativeActor>> | undefined
   try {
     signal.throwIfAborted()
-    const birth = await nativeProcessBirth(processId, signal)
     if (!matchesOriginalSource(await readOriginalSource())) return null
-    const listeners = await nativeProcessTcpListeners(processId, signal)
-    if (listeners.length !== 1) return null
-    const listener = listeners[0]!, listenerBirth = await nativeProcessBirth(listener.processId, signal)
+    const listener = await originalCodexListener({ processId, nativeActor, signal })
     connection = await connectCodexNativeActor(listener.endpoint, nativeActor.token, signal, 'agentmux_resumed_turn_read')
     const value = await connection.request('thread/read', { threadId: nativeHandle.sessionId, includeTurns: false })
     const thread = value?.thread
@@ -37,11 +34,8 @@ export const readCodexResumedTurnInterruption: NonNullable<AgentProvider['readRe
     const endReason = turn.status === 'interrupted' ? 'interrupted' : turn.status === 'completed' ? 'completed'
       : turn.status === 'failed' ? 'failed' : undefined
     if (!endReason) return null
-    const afterListeners = await nativeProcessTcpListeners(processId, signal)
-    if (await nativeProcessBirth(processId, signal) !== birth ||
-      await nativeProcessBirth(listener.processId, signal) !== listenerBirth ||
-      afterListeners.length !== 1 || afterListeners[0]!.processId !== listener.processId || afterListeners[0]!.endpoint !== listener.endpoint ||
-      !matchesOriginalSource(await readOriginalSource())) return null
+    await listener.assertCurrent()
+    if (!matchesOriginalSource(await readOriginalSource())) return null
     signal.throwIfAborted()
     return { sourceId: previousTurn.sourceId, nativeTurnId: previousTurn.nativeTurnId,
       id: createHash('sha256').update(JSON.stringify(['resumed-turn', nativeActor.actorId, nativeActor.lifecycleOperationId,

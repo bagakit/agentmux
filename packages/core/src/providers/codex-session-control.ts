@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { CODEX_NATIVE_INPUT_PROTOCOL, isCodexLoadedThread } from '@agentmux/providers/codex/input-protocol'
 import { connectCodexNativeActor } from '@agentmux/providers/codex/native-rpc'
-import { nativeProcessBirth, nativeProcessTcpListeners } from '../agent-native-process.js'
+import { originalCodexListener } from './codex-managed-frontend.js'
 import type { AgentProviderNativeInputPreparationContext } from '../agent-provider.js'
 import { AgentMuxError } from '../errors.js'
 import { codexConfigurationSourceId, codexConfigurationText } from './codex-configuration-source.js'
@@ -15,9 +15,7 @@ export async function connectCodexSessionControl(context: AgentProviderNativeInp
   if (!nativeActor || nativeActor.protocolId !== CODEX_NATIVE_INPUT_PROTOCOL || !nativeSessionId ||
       nativeHandle && (nativeHandle.kind !== 'provider' || nativeHandle.providerId !== 'codex' || nativeHandle.sessionId !== nativeSessionId)) throw unavailable()
   signal.throwIfAborted()
-  const birth = await nativeProcessBirth(processId, signal), listeners = await nativeProcessTcpListeners(processId, signal)
-  if (listeners.length !== 1) throw unavailable()
-  const listener = listeners[0]!, actorBirth = await nativeProcessBirth(listener.processId, signal)
+  const listener = await originalCodexListener({ processId, nativeActor, signal })
   const connection = await connectCodexNativeActor(listener.endpoint, nativeActor.token, signal, 'agentmux_native_input')
   let runtimeSessionId: string | undefined
   const readThread = async (): Promise<CodexControlledThread> => {
@@ -32,15 +30,13 @@ export async function connectCodexSessionControl(context: AgentProviderNativeInp
   }
   const assertCurrent = async () => {
     signal.throwIfAborted()
-    const current = await nativeProcessTcpListeners(processId, signal)
-    if (await nativeProcessBirth(processId, signal) !== birth || await nativeProcessBirth(listener.processId, signal) !== actorBirth ||
-        current.length !== 1 || current[0]!.processId !== listener.processId || current[0]!.endpoint !== listener.endpoint) throw unavailable()
+    await listener.assertCurrent()
     return await readThread()
   }
   try {
     await readThread()
     const sourceId = createHash('sha256').update(JSON.stringify([nativeActor.actorId, nativeActor.lifecycleOperationId,
-      nativeSessionId, runtimeSessionId, birth, actorBirth])).digest('base64url')
+      nativeSessionId, runtimeSessionId, listener.runBirth, listener.birth])).digest('base64url')
     const configurationSource = (thread: CodexControlledThread) => {
       if (!codexConfigurationText(thread.modelProvider)) throw unavailable()
       return { nativeSessionId, sourceId: codexConfigurationSourceId({ actorId: nativeActor.actorId,

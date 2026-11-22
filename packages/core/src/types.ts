@@ -1658,6 +1658,8 @@ export type AgentPrivateNativeActor = Readonly<{ protocolId: string; actorId: st
 /**
  * 一个权限选项的四种答复方向。元组是 SSOT，{@link AgentMuxPermissionOption} 的 `kind` 从它派生，
  * 存储层的运行期白名单复用它（见 agent-session-store 的 permission 分支）——与 {@link RISK_TIERS}
+  /** Original actor can report its own backend listener. */
+  listenerControl?: true;
  * 同一套做法，理由也同一个：手抄一份数组只强制 ⊆（列出的每个串都是成员），对 ⊇ 完全失明。往这个
  * 联合加一个方向而忘了往那份手抄里加，会让**每一条带新方向的合法磁盘记录**被
  * `INVALID_AGENT_SESSION_STORE` 拒掉——fail-closed 的数据丢失，且没有任何编译错，而"加成员"正是

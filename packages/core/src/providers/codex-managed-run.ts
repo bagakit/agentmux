@@ -8,7 +8,7 @@ import { JSONRPCErrorException } from 'json-rpc-2.0'
 import { CODEX_NATIVE_TOKEN_ENV, CODEX_ACTOR_ID_ENV, CODEX_ACTOR_LIFECYCLE_ENV, joinCodexNativeFrontend, openCodexFrontendControl } from './codex-managed-frontend.js'
 import type { AgentTerminalFrontendObservation, AgentTerminalInitialization } from '../agent-terminal-frontend.js'
 import { resolve } from 'node:path'
-import { nativeProcessTcpListeners } from '../agent-native-process.js'
+import { nativeProcessBirth, nativeProcessTcpListeners } from '../agent-native-process.js'
 import type { CodexManagedRunPlan } from '@agentmux/providers/codex/input-protocol'
 import { isCodexLoadedThread } from '@agentmux/providers/codex/input-protocol'
 import { connectCodexNativeActor } from '@agentmux/providers/codex/native-rpc'
@@ -129,17 +129,29 @@ export async function runCodexManaged(plan: CodexManagedRunPlan): Promise<number
   }
   process.on('SIGTERM', stop); process.on('SIGINT', stop)
   try {
-    let endpoint: string | undefined
+    let backendListener: { processId: number; endpoint: string; birth: Promise<string | undefined> } | undefined
     const live = (): boolean => !stopping && !backendEnded
     const exact = (expectedId: string): boolean => frontend.frontendId === expectedId
     const detached = (expectedId: string): boolean => exact(expectedId) && frontend.state === 'detached'
     const locateEndpoint = async (): Promise<string> => {
-      if (endpoint) return endpoint
+      if (backendListener) return backendListener.endpoint
       const deadline = Date.now() + 10_000
       while (live() && !serverError && Date.now() < deadline) {
         const listeners = await nativeProcessTcpListeners(process.pid, lifetime.signal).catch(() => [])
-        if (listeners.length > 1) throw new ManagedNativeLaunchError('The original native actor listener is ambiguous.')
-        if (listeners[0]) { endpoint = listeners[0].endpoint; return endpoint }
+        // Prefer the child launched for app-server. The CLI may also use a launcher
+        // shim, in which case only one original group listener is admissible at bootstrap.
+        const direct = listeners.filter(listener => listener.processId === server.pid)
+        const candidates = direct.length ? direct : listeners
+        if (candidates.length > 1) throw new ManagedNativeLaunchError('The original native actor listener is ambiguous.')
+        if (candidates[0]) {
+          const candidate = candidates[0]
+          // Listener identity is auxiliary to the actor's own established backend.
+          // An unavailable kernel witness must not prevent its original startup.
+          const birth = nativeProcessBirth(candidate.processId, lifetime.signal).catch(() => undefined)
+          if (!live() || server.exitCode !== null || server.signalCode !== null) throw new ManagedNativeLaunchError('The original backend ended.')
+          backendListener = { ...candidate, birth }
+          return candidate.endpoint
+        }
         await new Promise(resolve => setTimeout(resolve, 60))
       }
       throw new ManagedNativeLaunchError('The original managed native actor did not publish its exact listener.')
@@ -168,8 +180,9 @@ export async function runCodexManaged(plan: CodexManagedRunPlan): Promise<number
           await joinCodexNativeFrontend({ request: (method, params) => connection.request(method, params, { retainPending: true }) }, target, assertCurrent)
           assertCurrent()
           setInitialization({ lifecycleOperationId, phase: 'ready', native: { state: 'confirmed', sessionId: target.sessionId } })
-          initialFrontendDispatched = true
-          await spawnTui(endpoint!, ['resume', target.sessionId, ...plan.frontendArgs], frontendId)
+          const address = await locateEndpoint()
+          assertCurrent(); initialFrontendDispatched = true
+          await spawnTui(address, ['resume', target.sessionId, ...plan.frontendArgs], frontendId)
         } catch (error) {
           if (!live() || initialFrontendDispatched) return
           initializationStep = 'frontend'
@@ -302,6 +315,12 @@ export async function runCodexManaged(plan: CodexManagedRunPlan): Promise<number
     type Operation = { request: string; result: Promise<AgentTerminalFrontendObservation>; applied: boolean; failed: boolean }
     const operations = new Map<string, Operation>()
     control = await openCodexFrontendControl(token, { actorId, lifecycleOperationId, processId: process.pid }, {
+      listener: async () => {
+        const listener = backendListener
+        if (!listener || !live()) return
+        const birth = await listener.birth
+        if (birth && live()) return { processId: listener.processId, endpoint: listener.endpoint, birth }
+      },
       current: () => ({ ...frontend, initialization }),
       configuration: expectedId => {
         if (expectedId !== nativeSessionId) throw new ManagedNativeLaunchError('The original initialized configuration target is unconfirmed.')
@@ -332,7 +351,7 @@ export async function runCodexManaged(plan: CodexManagedRunPlan): Promise<number
             if (value?.thread?.id !== target.nativeSessionId || value.thread.canAcceptDirectInput !== true) throw new ManagedNativeLaunchError('The original loaded native thread is unconfirmed. No replacement was started.')
             if (!live() || !detached(request.expectedFrontendId)) throw new ManagedNativeLaunchError('The original frontend or backend changed before reconnect.')
             operation.applied = true
-            return await spawnTui(endpoint!, ['resume', target.nativeSessionId, ...plan.frontendArgs])
+            return await spawnTui(await locateEndpoint(), ['resume', target.nativeSessionId, ...plan.frontendArgs])
           } finally { connection.dispose() }
         })().catch(error => { operation.failed = true; throw error })
         operations.set(request.operationId, operation)

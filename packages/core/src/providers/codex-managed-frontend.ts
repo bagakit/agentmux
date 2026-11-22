@@ -28,11 +28,12 @@ function writeObservation(socket: Socket, frame: string): void {
 type Identity = { actorId: string; lifecycleOperationId: string; processId: number }
 // Keep the declared native-session wire stable for already running actors.
 // The new initialization action has its own frozen capability and target field.
-type Request = Identity & { token: string; method: 'observe' | 'observe-configuration' | 'reconnect'; operationId?: string;
+type Request = Identity & { token: string; method: 'observe' | 'observe-configuration' | 'reconnect' | 'read-listener'; operationId?: string;
   expectedFrontendId?: string; nativeSessionId?: string; initializationOperationId?: string }
 
 /** Private Provider control only. Runtime remains the sole Run/PTY/byte owner. */
 export async function openCodexFrontendControl(token: string, identity: Identity, handlers: {
+  listener?(): Promise<{ processId: number; endpoint: string; birth: string } | undefined>
   current(): AgentTerminalFrontendObservation
   reconnect(request: AgentTerminalFrontendRecoveryRequest): Promise<AgentTerminalFrontendObservation>
   configuration?(nativeSessionId: string): Promise<CodexConfigurationPacket>
@@ -56,6 +57,11 @@ export async function openCodexFrontendControl(token: string, identity: Identity
           const actual = Buffer.from(p.token ?? ''), expected = Buffer.from(token)
           if (actual.length !== expected.length || !timingSafeEqual(actual, expected) ||
             p.actorId !== identity.actorId || p.lifecycleOperationId !== identity.lifecycleOperationId || p.processId !== identity.processId) return
+          if (p.method === 'read-listener') {
+            const listener = await handlers.listener?.()
+            if (!listener) throw unavailable('The original managed backend listener is not yet confirmed.')
+            socket.end(JSON.stringify({ listener }) + '\n'); return
+          }
           if (p.method === 'observe') { watchers.add(socket); socket.write(JSON.stringify({ frontend: handlers.current() }) + '\n'); return }
           const id = (value: unknown) => typeof value === 'string' && value.length > 0 && value.length < 512
           if (p.method === 'observe-configuration') {
@@ -102,7 +108,7 @@ export async function openCodexFrontendControl(token: string, identity: Identity
 }
 
 async function connect(context: Pick<Parameters<NonNullable<AgentProvider['observeTerminalFrontend']>>[0], 'nativeActor' | 'processId' | 'signal'>, method: Request['method'],
-  extra: Partial<Request>, onPacket: (value: { frontend?: unknown; configuration?: unknown; configurationBarrier?: unknown }) => void | boolean, onUnavailable: (message: string) => void) {
+  extra: Partial<Request>, onPacket: (value: { frontend?: unknown; configuration?: unknown; configurationBarrier?: unknown; listener?: unknown }) => void | boolean, onUnavailable: (message: string) => void) {
   context.signal.throwIfAborted()
   const socket = createConnection(codexFrontendSocketPath(context.nativeActor.token))
   let closed = false, buffer = '', ready = false, rejectInitial: ((error: unknown) => void) | undefined
@@ -166,6 +172,37 @@ export async function readCodexConfigurationControl(context: Parameters<typeof o
   return result
 }
 
+/** Resolve exactly the endpoint retained by the launch owner before using its credential. */
+export async function originalCodexListener(context: Pick<Parameters<NonNullable<AgentProvider['observeTerminalFrontend']>>[0], 'nativeActor' | 'processId' | 'signal'>) {
+  const { processId, nativeActor, signal } = context
+  const birth = await nativeProcessBirth(processId, signal)
+  let original: { processId: number; endpoint: string; birth: string }
+  if (nativeActor.listenerControl) {
+    let receipt: typeof original | undefined
+    const control = await connect(context, 'read-listener', {}, packet => {
+      const candidate = packet.listener as Partial<typeof original> | undefined
+      if (!candidate || !Number.isSafeInteger(candidate.processId) || candidate.processId! <= 0 || typeof candidate.endpoint !== 'string' ||
+          !/^ws:\/\/127\.0\.0\.1:[1-9]\d*$/u.test(candidate.endpoint) || typeof candidate.birth !== 'string' || !candidate.birth) throw unavailable()
+      receipt = { processId: candidate.processId!, endpoint: candidate.endpoint, birth: candidate.birth }
+    }, () => {})
+    control.dispose()
+    if (!receipt) throw unavailable()
+    original = receipt
+  } else {
+    // Earlier retained actors have no listener receipt. Only their original unambiguous lookup is available.
+    const listeners = await nativeProcessTcpListeners(processId, signal)
+    if (listeners.length !== 1) throw unavailable()
+    original = { ...listeners[0]!, birth: await nativeProcessBirth(listeners[0]!.processId, signal) }
+  }
+  const assertCurrent = async (): Promise<void> => {
+    const listeners = await nativeProcessTcpListeners(processId, signal)
+    if (await nativeProcessBirth(processId, signal) !== birth || await nativeProcessBirth(original.processId, signal) !== original.birth ||
+        (!nativeActor.listenerControl && listeners.length !== 1) || !listeners.some(entry => entry.processId === original.processId && entry.endpoint === original.endpoint)) throw unavailable()
+  }
+  await assertCurrent()
+  return { ...original, runBirth: birth, assertCurrent }
+}
+
 /** Loaded membership and a same-object resume receipt are separate native facts. */
 export async function joinCodexNativeFrontend(connection: Pick<Awaited<ReturnType<typeof connectCodexNativeActor>>, 'request'>,
   target: { sessionId: string; runtimeSessionId?: string }, assertCurrent: () => void | Promise<void>): Promise<void> {
@@ -186,10 +223,7 @@ export const reconnectCodexTerminalFrontend: NonNullable<AgentProvider['reconnec
     if (context.nativeActor.protocolId !== 'codex-app-server-v2-0.163' || target?.kind !== 'provider' ||
         target.providerId !== 'codex' || target.sessionId !== request.target.nativeSessionId) throw unavailable('The original native recovery target is unconfirmed. No frontend was dispatched.')
     const { processId, nativeActor, signal } = context
-    const birth = await nativeProcessBirth(processId, signal)
-    const listeners = await nativeProcessTcpListeners(processId, signal)
-    if (listeners.length !== 1) throw unavailable()
-    const listener = listeners[0]!, listenerBirth = await nativeProcessBirth(listener.processId, signal)
+    const listener = await originalCodexListener({ processId, nativeActor, signal })
     const connection = await connectCodexNativeActor(listener.endpoint, nativeActor.token, signal, 'agentmux_frontend_reconnect')
     try {
       // Loaded membership does not prove that the original TUI can resume. Join
@@ -197,9 +231,7 @@ export const reconnectCodexTerminalFrontend: NonNullable<AgentProvider['reconnec
       // A missing source leaves this operation pending, without spawning a doomed
       // frontend or consuming the actor's original reconnect operation.
       await joinCodexNativeFrontend(connection, target, context.assertCurrent)
-      const after = await nativeProcessTcpListeners(processId, signal)
-      if (await nativeProcessBirth(processId, signal) !== birth || await nativeProcessBirth(listener.processId, signal) !== listenerBirth ||
-          after.length !== 1 || after[0]!.processId !== listener.processId || after[0]!.endpoint !== listener.endpoint) throw unavailable()
+      await listener.assertCurrent()
     } catch (error) {
       if (error instanceof AgentMuxError) throw error
       const failure = unavailable(`The original native frontend join is unconfirmed. The backend and input remain available. ${error instanceof Error ? error.message : String(error)}`)

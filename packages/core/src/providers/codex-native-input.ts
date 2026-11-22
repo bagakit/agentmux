@@ -1,11 +1,10 @@
 import { mintObjectId } from '../object-id.js'
-import { CODEX_NATIVE_TOKEN_ENV, CODEX_ACTOR_ID_ENV, CODEX_ACTOR_LIFECYCLE_ENV } from './codex-managed-frontend.js'
+import { originalCodexListener, CODEX_NATIVE_TOKEN_ENV, CODEX_ACTOR_ID_ENV, CODEX_ACTOR_LIFECYCLE_ENV } from './codex-managed-frontend.js'
 import { randomBytes } from 'node:crypto'
 import { nativeInputSourceId } from '../native-input-correlation.js'
 import { fileURLToPath } from 'node:url'
 import { AgentMuxError } from '../errors.js'
 import { runProcess } from '../process-runner.js'
-import { nativeProcessBirth, nativeProcessTcpListeners } from '../agent-native-process.js'
 import type { AgentProvider } from '../agent-provider.js'
 import { CODEX_NATIVE_INPUT_PROTOCOL as PROTOCOL_ID, createCodexManagedLaunchSyntax, isCodexDirectInputThread,
   sendCodexNativeInput, type CodexManagedRunPlan } from '@agentmux/providers/codex/input-protocol'
@@ -34,7 +33,7 @@ export const prepareCodexManagedLaunch: NonNullable<AgentProvider['prepareManage
   // The first admitted prompt materializes the rollout that these TUI releases join.
   if (context.kind === 'create' && (release === 'codex-cli 0.165.0' || requiresMaterializedHistory && !carriesPrompt)) return { plan }
   const nativeActor = { protocolId: PROTOCOL_ID, actorId: mintObjectId(), lifecycleOperationId, token: randomBytes(32).toString('hex'), frontendControl: true as const,
-    initializationControl: true as const, configurationObservation: true as const, launch: { command: plan.command, args: [...plan.args] } }
+    initializationControl: true as const, listenerControl: true as const, configurationObservation: true as const, launch: { command: plan.command, args: [...plan.args] } }
   const managed: CodexManagedRunPlan = { command: plan.command, serverConfig, frontendArgs,
     ...(prepared ? { resume: prepared.resume } : { create: creation!.configuration,
       // The CLI's remote frontend and AgentMux's original history reader both
@@ -49,10 +48,7 @@ export const prepareCodexNativeInput: NonNullable<AgentProvider['prepareNativeIn
   if (!context.nativeActor) return await prepareCodexDurableQueueInput(context, target.allowIdleQueue ? { ...target, idleOnly: true } : target)
   if (target.providerId !== 'codex' || context.nativeActor.protocolId !== PROTOCOL_ID || target.idleOnly && target.expectedTurnId !== undefined) throw unavailable()
   const { processId, nativeActor, signal } = context
-  const birth = await nativeProcessBirth(processId, signal)
-  const listeners = await nativeProcessTcpListeners(processId, signal)
-  if (listeners.length !== 1) throw unavailable()
-  const listener = listeners[0]!, listenerBirth = await nativeProcessBirth(listener.processId, signal)
+  const listener = await originalCodexListener({ processId, nativeActor, signal })
   const { request: call, dispose } = await connectCodexNativeActor(listener.endpoint, nativeActor.token, signal, 'agentmux_native_input')
   try {
     const assertPresent = async (): Promise<void> => {
@@ -66,8 +62,7 @@ export const prepareCodexNativeInput: NonNullable<AgentProvider['prepareNativeIn
       ...(target.idleOnly ? { operation: 'queue-idle' as const } : target.expectedTurnId === undefined ? { operation: 'start-or-steer' as const } : { operation: 'steer' as const, expectedTurnId: target.expectedTurnId }) }
     const assertCurrent = async (): Promise<void> => {
       signal.throwIfAborted()
-      if (await nativeProcessBirth(processId, signal) !== birth || await nativeProcessBirth(listener.processId, signal) !== listenerBirth ||
-          !(await nativeProcessTcpListeners(processId, signal)).some(x => x.processId === listener.processId && x.endpoint === listener.endpoint)) throw unavailable()
+      await listener.assertCurrent()
       await assertPresent()
     }
     return { plan, assertCurrent, dispose,
