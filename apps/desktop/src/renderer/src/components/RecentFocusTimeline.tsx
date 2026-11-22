@@ -17,7 +17,7 @@ import { useShallow } from 'zustand/react/shallow'
 import type { AgentSessionHistoryPage, AgentTimelineItem, AgentTimelineSnapshot } from '@agentmux/core'
 import type { AgentSessionControl, SessionHistoryReference } from '../../../shared/contracts'
 import type { AgentFocusHistoryEntry, AgentFocusHistoryIdentity } from '../lib/agent-focus'
-import type { FocusContext } from '../lib/focus-context'
+import { focusTimelineForSession, type FocusContext } from '../lib/focus-context'
 import { useAppStore } from '../store'
 import { FOCUS_TIMELINE_HEIGHT_MAX, FOCUS_TIMELINE_HEIGHT_MIN } from '../lib/focus-timeline-height'
 import { FOCUS_TIMELINE_NAME_WIDTH_DEFAULT, FOCUS_TIMELINE_NAME_WIDTH_MIN, FOCUS_TIMELINE_NAME_WIDTH_MAX } from '../lib/focus-timeline-name-width'
@@ -286,19 +286,21 @@ const FocusTimeTrack = memo(function FocusTimeTrack({ track, selected, nativeMes
   const session = context?.access ? context.access.session : localSession
   const userName = useAppStore(state => localIdentity ? state.agentNames[sessionId] : undefined)
   // A track observes only its own canonical timeline; unrelated output never scans its messages.
-  const localTimeline = useAppStore(state => localIdentity ? state.timelines[sessionId] : undefined)
+  const sessionControl = session?.kind === 'agent' ? session.control : undefined
+  const canonicalSessionId = sessionControl?.agentSessionId ?? context?.control?.agentSessionId ?? context?.access?.identity.agentSessionId
+  const localTimeline = useAppStore(state => localIdentity ? focusTimelineForSession(state.timelines[sessionId], canonicalSessionId) : undefined)
   const timeline = context?.access ? context.access.timeline : localTimeline
   const resyncTimeline = useAppStore(state => state.resyncTimeline)
   const requestedHistory = useRef<string | null>(null)
-  const sessionHostId = session?.kind === 'agent' ? session.control.hostId : undefined
+  const sessionHostId = sessionControl?.hostId
   useEffect(() => {
     if (timeline) { requestedHistory.current = null; return }
-    if (originalSource || !observing || context?.kind !== 'agent' || sessionHostId !== context.hostId) return
-    const key = JSON.stringify([context.hostId, sessionId])
+    if (originalSource || !observing || context?.kind !== 'agent' || sessionHostId !== context.hostId || canonicalSessionId === undefined) return
+    const key = focusContextIdentityKey(sessionHostId, canonicalSessionId)
     if (requestedHistory.current === key) return
     requestedHistory.current = key
     void resyncTimeline(sessionId, { observationOnly: true })
-  }, [originalSource, observing, context?.kind, context?.hostId, sessionHostId, sessionId, timeline, resyncTimeline])
+  }, [originalSource, observing, context?.kind, context?.hostId, sessionHostId, canonicalSessionId, sessionId, timeline, resyncTimeline])
   const name = context?.access ? context.name : agentDisplayName({ userName,
     firstPrompt: session?.kind === 'agent' ? firstPromptFromTimeline(timeline) : undefined,
     fallbackLabel: session?.kind === 'agent' ? session.label : context?.name ?? identity?.name ?? sessionId,
@@ -321,10 +323,16 @@ const FocusTimeTrack = memo(function FocusTimeTrack({ track, selected, nativeMes
   const currentStateLabel = activitySemantic === 'unknown' ? 'Activity unknown' : activitySemantic === 'unsupported' ? 'Activity not reported' : context?.stateLabel
   const working = context?.kind === 'agent' && context.processState === 'running' && context.state === 'working' && semanticActive
   const workSelector = useMemo(() => createFocusWorkSelector(sessionId), [sessionId])
-  const localWorkItems = useAppStore(!localIdentity ? () => EMPTY_FOCUS_WORK_ITEMS : workSelector)
+  const localWorkItems = useAppStore(!localTimeline ? () => EMPTY_FOCUS_WORK_ITEMS : workSelector)
   const ownWorkItems = useMemo(() => originalSource ? timeline?.items.filter(item => !!item.activityState) ?? EMPTY_FOCUS_WORK_ITEMS : localWorkItems, [originalSource, timeline, localWorkItems])
   const retainedHere = retainedWork
-  const workItems = retainedHere?.items ?? (context ? ownWorkItems : EMPTY_FOCUS_WORK_ITEMS)
+  const retainedItems = useMemo(() => {
+    const items = retainedHere?.items
+    if (!items?.length || canonicalSessionId === undefined) return items
+    const matching = items.filter(item => item.agentSessionId === canonicalSessionId)
+    return matching.length ? matching : undefined
+  }, [retainedHere?.items, canonicalSessionId])
+  const workItems = retainedItems ?? (context ? ownWorkItems : EMPTY_FOCUS_WORK_ITEMS)
   const semantic = session?.kind === 'agent' ? session.semanticStatus : undefined
   const runId = session?.kind === 'agent' ? session.control.run.runId : undefined
   const available = working && session?.kind === 'agent' && session.status.state !== 'disconnected'
@@ -795,10 +803,11 @@ export const RecentFocusTimeline = memo(function RecentFocusTimeline({ entries, 
   const inputContext = contexts.find(context => context.id === inputContextId && context.kind === 'agent')
   const inputSource = inputSources.find(source => source.id === inputContextId)
   const inputControl = useAppStore(state => {
-    const session = inputContext?.access ? inputContext.access.session : state.sessions.find(item => item.id === inputContext?.id)
+    const session = inputContext?.access ? inputContext.access.session : inputContext ? sessionPresentationById(state.sessions).get(inputContext.id) : undefined
     return session?.kind === 'agent' ? session.control : undefined
   })
-  const inputTimeline = useAppStore(state => inputContext?.access ? inputContext.access.timeline : inputContext ? state.timelines[inputContext.id] : undefined)
+  const inputTimeline = useAppStore(state => inputContext?.access ? inputContext.access.timeline : inputContext
+    ? focusTimelineForSession(state.timelines[inputContext.id], inputControl?.agentSessionId ?? inputContext.control?.agentSessionId) : undefined)
   const inputReference = inputSource?.reference
   const observedFocusSession = useRef(currentSessionId)
   useEffect(() => {

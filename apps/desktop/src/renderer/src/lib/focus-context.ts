@@ -212,9 +212,14 @@ export function agentContextForConversation(session: SessionSnapshot, records: r
   const conversation: FocusConversationFacts = { ...focusTimelineStamp(undefined), ...focusRecordFacts(records) }
   return agentContextWithConversation(session, undefined, userName, workspace, topicId, conversation)
 }
+/** Reject a confirmed different owner of this display slot. Missing ownership is inconclusive. */
+export function focusTimelineForSession(timeline: AgentTimelineSnapshot | undefined, agentSessionId: string | undefined) {
+  return timeline && (agentSessionId === undefined || timeline.agentSessionId === agentSessionId) ? timeline : undefined
+}
 /** Read-only Agent facts shared by Focus and the scoped Space directory. No eligibility policy or IO. */
 export function agentContextForSession(session: SessionSnapshot, timeline: AgentTimelineSnapshot | undefined, userName: string | undefined, workspace: WorkspaceRecord | undefined, topicId: string | null): FocusContext {
-  return agentContextWithConversation(session, timeline, userName, workspace, topicId, focusConversationFacts(timeline))
+  const ownTimeline = focusTimelineForSession(timeline, session.kind === 'agent' ? session.control.agentSessionId : undefined)
+  return agentContextWithConversation(session, ownTimeline, userName, workspace, topicId, focusConversationFacts(ownTimeline))
 }
 function agentContextWithConversation(session: SessionSnapshot, timeline: AgentTimelineSnapshot | undefined, userName: string | undefined, workspace: WorkspaceRecord | undefined, topicId: string | null, conversation: FocusConversationFacts | undefined): FocusContext {
   const state = session.status.state, items = timeline?.items ?? [], recap = conversation?.recap, latest = conversation?.latest
@@ -314,7 +319,7 @@ export function createWorkspaceAgentContextsSelector() {
     const rows = sessions.map(session => {
       const key = JSON.stringify([session.hostId, session.id]), old = cache.get(key)
       retained.add(key)
-      const timeline = timelines[session.id], name = names[session.id]
+      const timeline = focusTimelineForSession(timelines[session.id], session.kind === 'agent' ? session.control.agentSessionId : undefined), name = names[session.id]
       const semantic = session.kind === 'agent' ? observeAgentSession(session, now).semantic : undefined
       const topicId = scratchTopicIdFromWorkspacePath(workspace.path, session.workspacePath, topics)
       if (old && now < (old.model.nativeSubagents?.refreshAt ?? Infinity) && old.semantic === semantic && sameSessionPresentation(old.session, session, now) && old.timeline === timeline && sameConversationFacts(old.conversation, timeline) && old.name === name && old.model.workspace === workspace && old.model.topicId === topicId) {
@@ -365,7 +370,7 @@ function createFocusProjectionCache() {
       // even if its producer reused the individual Timeline object.
       let subjectsChanged = false
       for (const [id, row] of cache) {
-        const timeline = input.timelines[id]
+        const timeline = focusTimelineForSession(input.timelines[id], row.session?.kind === 'agent' ? row.session.control.agentSessionId : undefined)
         if ((!sameNames && row.name !== input.agentNames[id]) || row.timeline !== timeline || (mode !== undefined
           ? !sameTimelineStamp(row.stamp, timeline) : row.conversation && !sameConversationFacts(row.conversation, timeline))) {
           subjectsChanged = true
@@ -389,7 +394,7 @@ function createFocusProjectionCache() {
       if (session.kind !== 'agent') continue
       retained.add(session.id)
       const activitySemantic = observeAgentSession(session, now).semantic
-      const timeline = input.timelines[session.id], name = input.agentNames[session.id], old = cache.get(session.id)
+      const timeline = focusTimelineForSession(input.timelines[session.id], session.control.agentSessionId), name = input.agentNames[session.id], old = cache.get(session.id)
       // These exact subjects always take the original idle/service branch;
       // their result classification and detail never consume conversation text.
       const deferred = mode === 'metadata' && (session.processState === 'interrupted' || session.runUnobserved === true)
