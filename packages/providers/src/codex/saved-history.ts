@@ -16,9 +16,12 @@ type SavedNativeItem<Text> = NativeHistoryItem<Text> & SavedQuestionFields & {
   conversationDiagnostic?: Diagnosis
 }
 type MaterializedItem = NativeHistoryItem<never> & SavedQuestionFields
+type SavedRecord = { value: Record<string, unknown>; start: number; end: number }
+type FinalSpeech<Text> = { parts: NativeHistoryPart<Text>[]; end: number; nativeItemId?: string }
 type SavedHistoryReader<Text> = NativeJsonlHistoryReader<Text, MaterializedItem> & {
   sourceSizeBytes: number
-  readAt(offset: number): Promise<{ value: Record<string, unknown>; start: number; end: number } | null>
+  readAt(offset: number): Promise<SavedRecord | null>
+  readBefore(offset: number): Promise<SavedRecord | null>
   atClosedWriterEnd(): Promise<boolean>
   historyChangesCursor(): Promise<string>
   historyReplayCursor(): Promise<string>
@@ -35,7 +38,7 @@ export function createCodexSavedHistory<Text extends { length: number }, Context
       SESSION_HISTORY_MAX_PAGE_BYTES: number
       NATIVE_CONVERSATION_CHANGES_PAGE_RESERVE_BYTES: number
       readNativeConversationChanges(reader: Reader, context: Changes,
-        convert: (record: Record<string, unknown>, start: number, end: number) => Promise<MaterializedItem | null | undefined>,
+        convert: (record: Record<string, unknown>, start: number, end: number) => Promise<(MaterializedItem & { sourceRecordEnd?: number }) | null | undefined>,
         identify: (record: Record<string, unknown>, start: number) => string | null,
         stable: (record: Record<string, unknown>) => boolean): Promise<ChangesPage>
     }
@@ -50,26 +53,76 @@ export function createCodexSavedHistory<Text extends { length: number }, Context
     ? value as Record<string, unknown> : {}
   const text = (value: unknown) => isNativeText(value) ? value : value === undefined ? '' : nativeJsonStringify(value)
 
-  function isFinalFrame(record: Record<string, unknown>, nativeSessionId: string): boolean {
+  const sameSource = (payload: Record<string, unknown>, nativeSessionId: string) =>
+    (payload.thread_id === undefined || payload.thread_id === nativeSessionId) &&
+    (payload.session_id === undefined || payload.session_id === nativeSessionId)
+
+  function legacyFinal(record: Record<string, unknown>, nativeSessionId: string) {
     const payload = object(record.payload)
     return record.type === 'event_msg' && payload.type === 'agent_message' && payload.phase === 'final_answer' &&
       payload.delivery === undefined && isNativeText(payload.message) && payload.message.length > 0 &&
-      (payload.thread_id === undefined || payload.thread_id === nativeSessionId) &&
-      (payload.session_id === undefined || payload.session_id === nativeSessionId)
+      sameSource(payload, nativeSessionId) ? payload.message : undefined
   }
 
-  /** Codex persists the final speech event before its structured ResponseItem. */
-  async function finalFrame(reader: Reader, context: NativeHistoryReaderContext<Context>, record: Record<string, unknown>, end: number) {
-    if (!isFinalFrame(record, context.source.nativeSessionId)) return 'ordinary'
-    const next = await reader.readAt(end)
-    if (next) {
-      const payload = object(next.value.payload)
-      const boundary = next.value.type === 'turn_context' || next.value.type === 'event_msg' &&
-        ['task_started', 'task_complete', 'turn_aborted'].includes(String(payload.type))
-      return boundary && (payload.thread_id === undefined || payload.thread_id === context.source.nativeSessionId) &&
-        (payload.session_id === undefined || payload.session_id === context.source.nativeSessionId) ? 'final' : 'ordinary'
+  function completedFinal(record: Record<string, unknown>, nativeSessionId: string) {
+    const payload = object(record.payload), item = object(payload.item)
+    if (record.type !== 'event_msg' || payload.type !== 'item_completed' || payload.thread_id !== nativeSessionId ||
+      typeof payload.turn_id !== 'string' || !payload.turn_id || !sameSource(payload, nativeSessionId) ||
+      item.type !== 'AgentMessage' || item.phase !== 'final_answer' || item.delivery !== undefined ||
+      typeof item.id !== 'string' || !item.id || !Array.isArray(item.content)) return undefined
+    const parts = item.content.map(value => object(value))
+    if (!parts.every(part => part.type === 'Text' && isNativeText(part.text))) return undefined
+    const body = parts.map(part => part.text as NativeHistoryText<Text>)
+    return body.some(part => part.length > 0) ? { id: item.id, body } : undefined
+  }
+
+  function finalBookkeeping(record: Record<string, unknown>, nativeSessionId: string, turnId: unknown): boolean {
+    const payload = object(record.payload)
+    return sameSource(payload, nativeSessionId) && (turnId === undefined || payload.turn_id === undefined || payload.turn_id === turnId) &&
+      (record.type === 'token_usage_record' || record.type === 'event_msg' &&
+        (payload.type === 'token_count' || payload.type === 'thread_goal_updated' || payload.type === 'thread_settings_applied'))
+  }
+
+  /** A typed completion precedes its model-context copy. Legacy encodes its Text parts as consecutive final events. */
+  async function finalSpeech(reader: Reader, nativeSessionId: string, paginated: boolean, record: Record<string, unknown>, start: number, end: number):
+    Promise<FinalSpeech<Text> | 'waiting' | undefined> {
+    const canonical = paginated ? completedFinal(record, nativeSessionId) : undefined
+    const first = paginated ? undefined : legacyFinal(record, nativeSessionId)
+    if (first === undefined && !canonical) return undefined
+    let turnId = object(record.payload).turn_id
+    const sameTurn = (payload: Record<string, unknown>) => turnId === undefined || payload.turn_id === undefined || payload.turn_id === turnId
+    if (first !== undefined) {
+      let previous = await reader.readBefore(start)
+      while (previous && finalBookkeeping(previous.value, nativeSessionId, turnId)) previous = await reader.readBefore(previous.start)
+      if (previous && sameTurn(object(previous.value.payload)) && legacyFinal(previous.value, nativeSessionId) !== undefined) return undefined
     }
-    return await reader.atClosedWriterEnd() ? 'final' : 'waiting'
+    const body = canonical?.body ?? [first!]
+    let last = end
+    const finish = (): FinalSpeech<Text> => ({ end: last, ...(canonical ? { nativeItemId: canonical.id } : {}),
+      parts: [{ kind: 'text', text: nativeTextConcat(...body) }] })
+    for (let next = await reader.readAt(end); next; next = await reader.readAt(next.end)) {
+      const payload = object(next.value.payload)
+      if (finalBookkeeping(next.value, nativeSessionId, turnId)) continue
+      if (!sameSource(payload, nativeSessionId)) return undefined
+      const part = first !== undefined && sameTurn(payload) ? legacyFinal(next.value, nativeSessionId) : undefined
+      if (part !== undefined) {
+        turnId ??= payload.turn_id
+        body.push(part)
+        last = next.end
+        continue
+      }
+      const boundary = next.value.type === 'turn_context' || next.value.type === 'event_msg' &&
+        (payload.type === 'task_started' || payload.type === 'task_complete' || payload.type === 'turn_aborted')
+      if (boundary || canonical && completedFinal(next.value, nativeSessionId)) return finish()
+      const responseTurn = object(payload.internal_chat_message_metadata_passthrough).turn_id
+      if (next.value.type === 'response_item' && payload.type === 'message' && payload.role === 'assistant' && payload.phase === 'final_answer') {
+        const sameResponse = sameTurn(payload) && (turnId === undefined || responseTurn === undefined || responseTurn === turnId) &&
+          (!canonical || payload.id === undefined || payload.id === canonical.id)
+        return sameResponse ? undefined : finish()
+      }
+      return undefined
+    }
+    return await reader.atClosedWriterEnd() ? finish() : 'waiting'
   }
 
   function metrics(record: Record<string, unknown>, payload: Record<string, unknown>, nativeSessionId: string): object {
@@ -79,9 +132,7 @@ export function createCodexSavedHistory<Text extends { length: number }, Context
         ...(payload.duration_ms === undefined ? {} : { durationMs: payload.duration_ms }) }
     })
     if (record.type !== 'token_usage_record') return {}
-    const sameSource = (payload.thread_id === undefined || payload.thread_id === nativeSessionId) &&
-      (payload.session_id === undefined || payload.session_id === nativeSessionId)
-    if (!sameSource) return { metricsDiagnostic: { code: 'NATIVE_HISTORY_METRICS_SOURCE_UNCONFIRMED',
+    if (!sameSource(payload, nativeSessionId)) return { metricsDiagnostic: { code: 'NATIVE_HISTORY_METRICS_SOURCE_UNCONFIRMED',
       message: 'Native usage identifies another source. Its original record remains readable; usage is unknown for this conversation.' } }
     // This record reports a cumulative whole-turn snapshot. Keep each native snapshot,
     // never sum them or replace them with token_count.info.last_token_usage (one response).
@@ -167,7 +218,7 @@ export function createCodexSavedHistory<Text extends { length: number }, Context
     return parts
   }
 
-  function item(record: Record<string, unknown>, start: number, nativeSessionId: string, paginated: boolean, projectQuestion = true, savedFinal = false): SavedNativeItem<Text> | null {
+  function item(record: Record<string, unknown>, start: number, nativeSessionId: string, paginated: boolean, projectQuestion = true, final?: FinalSpeech<Text>): SavedNativeItem<Text> | null {
     const payload = object(record.payload), type = payload.type
     if (record.type === 'session_meta' || record.type === 'turn_context') return null
     const nativeItem = object(payload.item)
@@ -194,7 +245,11 @@ export function createCodexSavedHistory<Text extends { length: number }, Context
     let kind: SavedNativeItem<Text>['kind'] = 'activity', parts: NativeHistoryPart<Text>[], title: string | undefined
     let collaboration: SavedNativeItem<Text>['collaboration'], conversationDiagnostic: SavedNativeItem<Text>['conversationDiagnostic']
     let contentEligibility: MaterializedItem['contentParts'][number]['contentEligibility'] = 'unconfirmed'
-    if (asyncQuestion) {
+    if (final) {
+      contentEligibility = 'public'
+      kind = 'assistant-message'
+      parts = final.parts
+    } else if (asyncQuestion) {
       contentEligibility = 'public'
       kind = 'assistant-message'
       parts = questionRequest === undefined ? [{ kind: 'text', text: nativeJsonStringify(payload), contentEligibility: 'unconfirmed' }]
@@ -249,8 +304,6 @@ export function createCodexSavedHistory<Text extends { length: number }, Context
       parts = [{ kind: 'tool-result', output: text(payload.output), ...(typeof payload.call_id === 'string' ? { callId: payload.call_id } : {}) }]
     } else if (record.type === 'event_msg' && (type === 'user_message' || type === 'agent_message')) {
       contentEligibility = type === 'user_message' ? 'unconfirmed' : 'public'
-      // The structured response owns speech when present. A confirmed standalone final owns its original body.
-      if (savedFinal) kind = 'assistant-message'
       parts = [{ kind: 'text', text: text(payload.message) }]
     } else if (record.type === 'event_msg' && type === 'token_count') return null
     else if (record.type === 'compacted' && isNativeText(payload.message)) { parts = [{ kind: 'text', text: payload.message }]; contentEligibility = 'private' }
@@ -262,7 +315,7 @@ export function createCodexSavedHistory<Text extends { length: number }, Context
       ? userContent.map(part => object(part).type === 'input_text' ? { ...object(part), type: 'text' } : part)
       : userContent) : undefined
     const timestamp = typeof record.timestamp === 'string' ? Date.parse(record.timestamp) : NaN
-    const id = codexTurnRecordId(record, start)
+    const id = final?.nativeItemId ?? codexTurnRecordId(record, start)
     const turnOutcome = codexTurnOutcome(record, nativeSessionId)
     const directTurnId = typeof payload.turn_id === 'string' && payload.turn_id.length > 0 ? payload.turn_id : undefined
     const metadata = record.type === 'response_item' && (type === 'message' || type === 'agent_message') ? object(payload.internal_chat_message_metadata_passthrough) : {}
@@ -283,7 +336,7 @@ export function createCodexSavedHistory<Text extends { length: number }, Context
       ...(conversationDiagnostic === undefined ? {} : { conversationDiagnostic }),
       ...metrics(record, payload, nativeSessionId),
       ...(turnOutcome ? { turnOutcome } : {}),
-      ...(kind === 'assistant-message' && (asyncQuestion ? nativeItem.phase : payload.phase) === 'final_answer' ? { messagePhase: 'final' as const }
+      ...(final || kind === 'assistant-message' && (asyncQuestion ? nativeItem.phase : payload.phase) === 'final_answer' ? { messagePhase: 'final' as const }
         : kind === 'assistant-message' && (asyncQuestion ? nativeItem.phase : payload.phase) === 'commentary' ? { messagePhase: 'progress' as const } : {}),
       ...(questionRequest === undefined ? {} : { questionRequest }),
       ...(questionDiagnostic === undefined ? {} : { questionDiagnostic }),
@@ -291,6 +344,13 @@ export function createCodexSavedHistory<Text extends { length: number }, Context
       ...(turnId === undefined ? {} : { turnId }),
       ...(Number.isSafeInteger(timestamp) && timestamp >= 0 ? { startedAt: timestamp } : {}),
       ...(title ? { title } : kind === 'activity' ? { title: String(type ?? record.type) } : {}) }
+  }
+
+  async function projectSavedRecord(reader: Reader, nativeSessionId: string, paginated: boolean, entry: SavedRecord) {
+    const decision = await finalSpeech(reader, nativeSessionId, paginated, entry.value, entry.start, entry.end)
+    const final = typeof decision === 'object' ? decision : undefined
+    return { pending: decision === 'waiting', item: item(entry.value, entry.start, nativeSessionId, paginated, true, final),
+      ...(final && final.end !== entry.end ? { sourceRecordEnd: final.end } : {}) }
   }
 
   const requestBudgetDiagnostic = { code: 'CODEX_QUESTION_REQUEST_DETAILS_UNAVAILABLE',
@@ -384,8 +444,7 @@ export function createCodexSavedHistory<Text extends { length: number }, Context
       while (items.length < context.limit) {
         const entry = await reader.readPrevious()
         if (!entry) break
-        const converted = item(entry.value, entry.start, context.source.nativeSessionId, paginated, true,
-          await finalFrame(reader, context, entry.value, entry.end) === 'final')
+        const { item: converted } = await projectSavedRecord(reader, context.source.nativeSessionId, paginated, entry)
         if (converted) items.push({ record: entry.value, start: entry.start, converted })
       }
       const nextCursor = await reader.nextCursor()
@@ -402,16 +461,14 @@ export function createCodexSavedHistory<Text extends { length: number }, Context
       const byteIdentity = /^codex-record:(0|[1-9]\d*)$/u.exec(context.recordId)
       if (byteIdentity) {
         const entry = await reader.readAt(Number(byteIdentity[1]))
-        const converted = entry && item(entry.value, entry.start, context.source.nativeSessionId, paginated, true,
-          await finalFrame(reader, { ...context, limit: 1 }, entry.value, entry.end) === 'final')
+        const converted = entry && (await projectSavedRecord(reader, context.source.nativeSessionId, paginated, entry)).item
         if (!entry || !converted || converted.id !== context.recordId || context.turnId !== undefined && converted.turnId !== context.turnId) throw new AgentMuxError(
           'The original saved Codex record is unavailable.', 'UNKNOWN_AGENT_SESSION_HISTORY_RECORD')
         await reader.verifyUnchanged()
         return fitQuestionAnswerProjection({ ...context, limit: 1 }, [await materializeSavedItem(reader, { ...context, limit: 1 }, entry.value, entry.start, converted, paginated)], null)[0]!
       }
       for (let entry = await reader.readPrevious(); entry; entry = await reader.readPrevious()) {
-        const converted = item(entry.value, entry.start, context.source.nativeSessionId, paginated, true,
-          await finalFrame(reader, { ...context, limit: 1 }, entry.value, entry.end) === 'final')
+        const { item: converted } = await projectSavedRecord(reader, context.source.nativeSessionId, paginated, entry)
         if (converted?.id === context.recordId && (context.turnId === undefined || converted.turnId === context.turnId)) {
           await reader.verifyUnchanged()
           return fitQuestionAnswerProjection({ ...context, limit: 1 }, [await materializeSavedItem(reader, { ...context, limit: 1 }, entry.value, entry.start, converted, paginated)], null)[0]!
@@ -425,11 +482,14 @@ export function createCodexSavedHistory<Text extends { length: number }, Context
   async function readCodexSavedConversationChanges(context: Changes): Promise<ChangesPage> {
     const { reader, paginated } = await open(context)
     try { return await readNativeConversationChanges(reader, context, async (record, start, end) => {
-      const frame = await finalFrame(reader, context, record, end)
-      if (frame === 'waiting' && !('through' in context)) return undefined
-      const converted = item(record, start, context.source.nativeSessionId, paginated, true, frame === 'final')
-      return converted ? await materializeSavedItem(reader, context, record, start, converted, paginated) : null
-    }, (record, start) => item(record, start, context.source.nativeSessionId, paginated, false)?.id ?? null, record => record.type === 'response_item' && object(record.payload).type === 'message' && typeof object(record.payload).id === 'string' && !!object(record.payload).id) }
+      const projection = await projectSavedRecord(reader, context.source.nativeSessionId, paginated, { value: record, start, end })
+      if (projection.pending && !('through' in context)) return undefined
+      if (!projection.item) return null
+      const value = await materializeSavedItem(reader, context, record, start, projection.item, paginated)
+      return projection.sourceRecordEnd === undefined ? value : { ...value, sourceRecordEnd: projection.sourceRecordEnd }
+    }, (record, start) => item(record, start, context.source.nativeSessionId, paginated, false)?.id ?? null, record =>
+      paginated && !!completedFinal(record, context.source.nativeSessionId) || record.type === 'response_item' &&
+      object(record.payload).type === 'message' && typeof object(record.payload).id === 'string' && !!object(record.payload).id) }
     finally { await reader.close() }
   }
 

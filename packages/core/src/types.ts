@@ -995,9 +995,7 @@ export type AgentProviderSessionHistoryContext = {
   agentSessionId?: string
   /** A live reading window can retain exact witnesses for supplemental records. */
   trackSupplementalRecords?: true
-  /** Exact retained native writer has ended. A content phase alone cannot supply this fact. */
-  nativeWriterEnded?: true
-  /** Recheck that writer after capturing bytes, before making the fact durable. */
+  /** Recheck the exact ended writer after the reader has captured its byte extent. */
   confirmNativeWriterEnded?(): Promise<boolean>
   /** Existing private Session credential for domain-separated content signatures; never a public locator. */
   contentSigningSecret?: string

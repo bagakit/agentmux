@@ -232,7 +232,7 @@ export class NativeJsonlHistoryReader {
     }
   }
 
-  async prepareRecovery(convert: (row: Record<string, unknown>, start: number, end: number) => NativeHistoryItem | null | undefined | Promise<NativeHistoryItem | null | undefined>,
+  async prepareRecovery(convert: NativeConversationRecordConverter,
     stable: ((row: Record<string, unknown>) => boolean) | undefined, original: string): Promise<void> {
     if (this.snapshotCursor?.recovery) { await this.openRecoveryIndex(); return }
     if (!this.snapshotLease || !this.snapshotCursor || !stable) return failure('SOURCE_REPAIR_REQUIRED', 'This original source lacks qualified stable recovery identities.')
@@ -293,7 +293,7 @@ export class NativeJsonlHistoryReader {
         const publicCandidate = ['assistant-message', 'user-message'].includes(item.kind) && item.contentParts.some(part => part.contentEligibility === 'public') || !!item.questionRequest || !!item.questionAnswers || item.turnOutcome?.status === 'failed' || item.contentParts.some(part => part.kind === 'resource' && part.contentEligibility === 'public')
         const crossRecord = item.conversation && Object.keys(item.conversation).some(key => key !== 'nativeInvocationScope')
         if (entry.start >= start && publicCandidate && (!stable(entry.value) || crossRecord || item.questionRequest || item.questionAnswers)) return failure('SOURCE_REPAIR_REQUIRED', 'The frozen range contains an identity or semantic relation needing original-owner qualification.')
-        const digest = await this.recordDigest(entry), previous = find.get(item.id)
+        const digest = await this.recordDigest({ start: entry.start, end: item.sourceRecordEnd ?? entry.end }), previous = find.get(item.id)
         if (previous && previous.digest !== digest) return failure('SOURCE_REPAIR_REQUIRED', 'The frozen range contains conflicting versions of one native identity.')
         if (!previous) insert.run(item.id, digest, entry.start, entry.start < start ? 1 : 0)
       }
@@ -523,7 +523,8 @@ export class NativeJsonlHistoryReader {
   async atClosedWriterEnd(): Promise<boolean> {
     const snapshot = this.snapshotLease?.manifest
     if (snapshot) return snapshot.writerEnded === true && this.cut === snapshot.end
-    return this.context.nativeWriterEnded === true && (await this.file.stat()).size === (this.discardedTailSize ?? this.cut)
+    if (!this.context.confirmNativeWriterEnded || (await this.file.stat()).size !== (this.discardedTailSize ?? this.cut)) return false
+    return await this.context.confirmNativeWriterEnded()
   }
 
   /** Inspect the original record immediately before the validated changes cut.
@@ -714,8 +715,15 @@ export const NATIVE_CONVERSATION_CHANGES_PAGE_RESERVE_BYTES = 64 * 1024
 const RECORD_DIGEST_READ_BYTES = 1024 * 1024
 
 /** Physical append iteration is shared; the original Provider alone interprets each row. */
+type NativeConversationOriginal = NativeHistoryItem & {
+  /** End of the original byte extent when a Provider joins consecutive native records. */
+  sourceRecordEnd?: number
+}
+type NativeConversationRecordConverter = (row: Record<string, unknown>, start: number, end: number) =>
+  NativeConversationOriginal | null | undefined | Promise<NativeConversationOriginal | null | undefined>
+
 export async function readNativeConversationChanges(reader: NativeJsonlHistoryReader, context: ProviderConversationChangesContext,
-  convert: (row: Record<string, unknown>, start: number, end: number) => NativeHistoryItem | null | undefined | Promise<NativeHistoryItem | null | undefined>,
+  convert: NativeConversationRecordConverter,
   /** The Provider supplies record identity so returned original bytes can carry digests. */
   identify?: (row: Record<string, unknown>, start: number) => string | null,
   stable?: (row: Record<string, unknown>) => boolean): Promise<ProviderConversationChangesPage> {
@@ -737,7 +745,8 @@ export async function readNativeConversationChanges(reader: NativeJsonlHistoryRe
     if (original === undefined) { reader.repeatNext(); awaitingAppend = true; break }
     if (!original) continue
     if (!await reader.recoveredItemAccepted(original.id, entry.start)) continue
-    const item = await reader.materializeItem(original), size = Buffer.byteLength(JSON.stringify(item))
+    const { sourceRecordEnd, ...nativeItem } = original
+    const item = await reader.materializeItem(nativeItem), size = Buffer.byteLength(JSON.stringify(item))
     if (bytes + size > SESSION_HISTORY_MAX_PAGE_BYTES - NATIVE_CONVERSATION_CHANGES_PAGE_RESERVE_BYTES) {
       if (!items.length) throw new AgentMuxError('The original change cannot fit its materialized page.', 'AGENT_SESSION_HISTORY_TOO_LARGE')
       reader.repeatNext(); break
@@ -746,7 +755,7 @@ export async function readNativeConversationChanges(reader: NativeJsonlHistoryRe
     if (items.some(previous => previous.id === item.id)) { reader.repeatNext(); break }
     items.push(item); bytes += size
     if (stable) identities[item.id] = stable(entry.value) ? 'protocol' : 'position'
-    if (identify) digests[item.id] = await reader.recordDigest(entry)
+    if (identify) digests[item.id] = await reader.recordDigest({ start: entry.start, end: sourceRecordEnd ?? entry.end })
   }
   const recoveryRange = await reader.recoveryRange()
   return { source: context.source, items, ...(recoveryRange ? { recoveryRange } : {}), ...(identify ? { digests } : {}), ...(stable ? { identities } : {}), cursor: await reader.changesCursor(), more: context.tail || context.head || awaitingAppend ? false : await reader.hasMoreChanges() }
