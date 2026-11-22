@@ -49,6 +49,7 @@
 .mobile-topic-source { display: block; width: 100%; text-align: left; overflow-wrap: anywhere; }
 .mobile-topic-editor { border-top: 1px solid var(--line-soft); margin-top: 12px; padding-top: 8px; }
 .mobile-topic-editor form, .mobile-topic-editor label { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; gap: var(--sp-4); }
+.mobile-topic-copy-action { display: grid; min-width: 0; gap: var(--sp-2); }
 .mobile-topic-editor textarea { resize: vertical; }
 .mobile-topic-workface { min-height: 0; }
 

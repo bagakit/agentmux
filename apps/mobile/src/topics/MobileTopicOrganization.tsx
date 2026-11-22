@@ -4,6 +4,7 @@ import { useCallback, useEffect, useId, useReducer, useRef, useState } from 'rea
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { TextInput } from '@agentmux/client-ui/input'
 import { useContentCopyAction } from '@agentmux/client-ui/use-content-copy-action'
+import { Notice } from '@agentmux/client-ui/components/Notice'
 import { useMarkdownCopyText } from '@agentmux/client-ui/platform'
 import type { KnowledgeTopic, TopicCategory } from '@agentmux/core/control'
 import type { AgentMuxHostedClient } from '@agentmux/core/hosted'
@@ -309,6 +310,7 @@ export function MobileTopicOrganization({ rpc, client, categories, category, top
   const requested = screen === 'menu' ? undefined : screen.requested
   const storageIssue = selected?.storageIssue
   const draftCopy = useContentCopyAction(draft, copyText)
+  const canCopyDraft = copyText && (storageIssue || draft?.issue)
   const copyIssue = draftCopy.state === 'copied' ? '已复制本页管理内容。'
     : draftCopy.state === 'failed' ? '复制未确认，本页的原管理内容保留。' : ''
   const original = draft?.action
@@ -353,10 +355,12 @@ export function MobileTopicOrganization({ rpc, client, categories, category, top
       {draft.issue && <MobileNotice kind="feedback" identity={[draft.issue]} className="mobile-topics-issue" role="status">{draft.issue}</MobileNotice>}
       {storageIssue && <MobileNotice kind="feedback" identity={[storageIssue]} className="mobile-topics-issue" role="status">{storageIssue}</MobileNotice>}
       {storageIssue && !busy && <button type="button" onClick={() => { void retain(selected, draft, draft) }}>重试设备保存</button>}
-      {copyText && (storageIssue || draft.issue) && <button type="button" onClick={() => {
-        void draftCopy.copy(JSON.stringify(retainedData(draft), null, 2))
-      }}>复制管理内容</button>}
-      {copyIssue && <MobileNotice identity={[draft.newId, copyIssue]} role="status">{copyIssue}</MobileNotice>}
+      {(canCopyDraft || copyIssue) && <div className="mobile-topic-copy-action">
+        {canCopyDraft && <button type="button" onClick={() => {
+          void draftCopy.copy(JSON.stringify(retainedData(draft), null, 2))
+        }}>复制管理内容</button>}
+        {copyIssue && <Notice appearance="row" tone={draftCopy.state === 'copied' ? 'success' : 'error'} messageRole="status">{copyIssue}</Notice>}
+      </div>}
       {unknown && <button type="button" disabled={draft.checking} onClick={() => { void inspect(selected) }}>{draft.checking ? '检查中…' : '检查操作结果'}</button>}
       {unknown && draft.checked && <button type="button" disabled={draft.checking} onClick={() => { void adoptCheck(selected) }}>以检查结果为基准继续</button>}
       <div className="mobile-topic-organization__actions"><button type="button" onClick={close}>保留草稿并返回</button>

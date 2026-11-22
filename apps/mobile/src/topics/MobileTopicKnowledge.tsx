@@ -14,6 +14,7 @@ import { MobileWorkfaceFrame, MobileWorkfacePane } from '../layout/MobileWorkfac
 import { workfacePanes } from '../layout/workface-presentation'
 import { useKnowledgeDraft, type KnowledgeSourceChoice, type MobileKnowledgeEditTarget } from './useKnowledgeDraft'
 import { useContentCopyAction } from '@agentmux/client-ui/use-content-copy-action'
+import { Notice, NoticeDetails } from '@agentmux/client-ui/components/Notice'
 import { readTopicsSource, type TopicsRpc } from './topics-source'
 import './knowledge-actions.css'
 
@@ -356,16 +357,24 @@ export function MobileTopicKnowledgeEditor({ rpc: _rpc, target, sourceChoice, on
   const copyText = useMarkdownCopyText(), [localCopyIssue, setLocalCopyIssue] = useState('')
   const { draft, draftKey, saving, adopting, checked } = editor
   const draftCopy = useContentCopyAction(draft, copyText)
-  const copyIssue = localCopyIssue || (draftCopy.state === 'copied' ? '已复制正文和原请求。'
-    : draftCopy.state === 'failed' ? `草稿和原请求没有复制${draftCopy.error === undefined ? '。' : '：' + errorText(draftCopy.error)}` : '')
+  const copied = draftCopy.state === 'copied', copyFailed = draftCopy.state === 'failed'
+  const copyDetails = copyFailed && draftCopy.error !== undefined ? errorText(draftCopy.error) : ''
   useEffect(() => { if (draftKey) onDraftKeyChange?.(draftKey) }, [draftKey, onDraftKeyChange])
   const blocked = draft.attempts.find(value => value.attemptId === draft.blockedAttemptId)
   const recovering = blocked && !saving
   const canCheckRecovery = draft.expectedResource && (recovering || adopting || draft.baselinePending)
-  const copyDraftButton = copyText && <button type="button" onClick={() => {
-    setLocalCopyIssue('')
-    void draftCopy.copy(JSON.stringify(draft, null, 2))
-  }}>复制知识草稿和原请求</button>
+  const canCopyDraft = copyText && (!draft.expectedResource || recovering || editor.sourceIssue || editor.storageIssue)
+  const copyFeedback = !localCopyIssue && (copied || copyFailed)
+  const copyDraftAction = (canCopyDraft || copyFeedback) && <div className="mobile-topic-copy-action">
+    {canCopyDraft && <button type="button" onClick={() => {
+      setLocalCopyIssue('')
+      void draftCopy.copy(JSON.stringify(draft, null, 2))
+    }}>复制知识草稿和原请求</button>}
+    {copyFeedback && <Notice appearance="row" tone={copied ? 'success' : 'error'} messageRole="status">
+      <p>{copied ? '已复制正文和原请求。' : '草稿和原请求没有复制。'}</p>
+      {copyDetails.trim() && <NoticeDetails summary="复制详情"><pre>{copyDetails}</pre></NoticeDetails>}
+    </Notice>}
+  </div>
   const inspectButton = <button type="button" onClick={() => { void editor.inspect() }}>检查保存结果</button>
   const notice = editor.notice && <MobileNotice kind="feedback" identity={[draft.entryId,editor.notice]} className="mobile-topics-issue" role="status">{editor.notice}</MobileNotice>
   const checkedResult = checked && <div className="mobile-knowledge-recovery">
@@ -388,7 +397,7 @@ export function MobileTopicKnowledgeEditor({ rpc: _rpc, target, sourceChoice, on
         {sourceChoice && editor.canChooseSource(sourceChoice) && <button className="mobile-knowledge-source-choice" type="button" onClick={() => { void editor.chooseSource(sourceChoice) }}>
           <span>选择原来源 · {sourceChoice.title}</span><small>{sourceChoice.resource.zonePath}</small>
         </button>}
-        {copyDraftButton}
+        {copyDraftAction}
       </div>}
       {canCheckRecovery && <>
         {draft.sourceTitle && <div className="mobile-knowledge-source-receipt">
@@ -409,11 +418,11 @@ export function MobileTopicKnowledgeEditor({ rpc: _rpc, target, sourceChoice, on
         <label>性质<select value={draft.certainty} onChange={event => editor.edit('certainty', event.target.value)}>{Object.entries(certaintyLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label></div>
       <label>适用范围<TextInput aria-label="知识适用范围" value={draft.authoringScope} onChange={event => editor.edit('authoringScope', event.target.value)} /></label>
       {editor.storageIssue && <MobileNotice identity={[draft.entryId,editor.storageIssue]} className="mobile-topics-issue" role="status">{editor.storageIssue}</MobileNotice>}
+      {draft.expectedResource && copyDraftAction}
       {!canCheckRecovery && <>{checkedNotice}{notice}</>}
       {!draft.scope && <MobileNotice identity={[draft.entryId,JSON.stringify(draft.scope)]} role="status">还没确认当前连接的 Mac，正文还没备份；仍可编辑和复制。</MobileNotice>}
       {draft.attempts.length > 0 && <details><summary>保存请求与诊断 · {draft.attempts.length}</summary>{draft.attempts.map(attempt =>
         <div key={attempt.attemptId}><p>{attempt.issue ?? (saving && attempt.attemptId === blocked?.attemptId ? '此页明确保存进行中。' : '保存还没确认。')}</p><pre>{JSON.stringify(attempt.input, null, 2)}</pre></div>)}</details>}
-      {draft.expectedResource && (recovering || editor.sourceIssue || editor.storageIssue) && copyDraftButton}
       {draft.expectedResource && !canCheckRecovery && !checked && !original.isNew && inspectButton}
       {!canCheckRecovery && checkedResult}
       {editor.storageConflict && <button type="button" onClick={editor.keepDeviceConflict}>保留本页正文和两边的请求</button>}
@@ -427,7 +436,7 @@ export function MobileTopicKnowledgeEditor({ rpc: _rpc, target, sourceChoice, on
           void copyText(JSON.stringify(copy, null, 2), fail).then(copied => { if (copied) editor.confirmCopy(copy) }).catch(fail)
         }}>复制本页副本</button>}
       </details>)}
-      {copyIssue && <MobileNotice identity={[draft.entryId, copyIssue]} className="mobile-topics-issue" role="status">{copyIssue}</MobileNotice>}
+      {localCopyIssue && <MobileNotice identity={[draft.entryId, localCopyIssue]} className="mobile-topics-issue" role="status">{localCopyIssue}</MobileNotice>}
       <div className="mobile-topics-actions"><button type="button" onClick={onClose}>返回阅读</button><button type="submit" disabled={saving || adopting || Boolean(draft.blockedAttemptId)}>{saving ? '保存中…' : '保存知识'}</button></div>
     </form>
   </section>
