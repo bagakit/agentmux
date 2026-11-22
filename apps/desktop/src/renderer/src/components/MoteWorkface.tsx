@@ -107,7 +107,6 @@ function MoteWorkfaceBody({ scope, workspaceId, topicId, floating = false, visib
     setThreads(previous => previous.owner !== owner || JSON.stringify(previous.working) === JSON.stringify(working) ? previous : { ...previous, working })
   }, [owner, reportCount])
   const section = sharedFrame?.section === 'threads' ? 'threads' : sharedFrame?.section === 'discussion' ? 'discussion' : currentLocal.section
-  const entryHold = useMoteHeldEntryInput(scope ? moteEntryDraftKey(scope) : null, visible && section === 'discussion')
   const memberIntent = section === 'threads' && currentLocal.member
   const selectReference = useCallback((next: WorkbenchProjectionSelection, intent?: 'main' | 'member') => {
     if (onReferenceSelect) return onReferenceSelect(next, intent)
@@ -259,13 +258,13 @@ function MoteWorkfaceBody({ scope, workspaceId, topicId, floating = false, visib
   const roleOwned = main?.status === 'ready' && !dialogue?.unavailable && main.identity?.hostId === scope?.workspace.hostId && main.identity?.moteId === scope?.topic.id
   const entry = !scope || section !== 'discussion' || showOriginal || currentLocal.period ? null : currentLocal.start ? 'welcome' as const
     : roleOwned && !main?.current ? 'welcome' as const : currentMain ? 'current' as const : !dialogue?.page && !dialogue?.issue ? 'reading' as const : 'unconfirmed' as const
-  // A message held while reading goes to the Main the role owner then confirms, once it is shown, never to a guessed one.
-  const heldInput = visible && entryHold.held && showOriginal && selectedMain && currentMain && readingMain?.sessionId === currentMain.sessionId
-    ? entryHold.held : undefined
-  const settleHeldInput = entryHold.settle
+  const composerActive = visible && section === 'discussion' && presentation === 'conversation' && !memberIntent && !currentLocal.period
+  const entryHold = useMoteHeldEntryInput(scope ? moteEntryDraftKey(scope) : null, composerActive)
+  // This open can offer its hold only when reading the exact confirmed Main.
+  const heldOperationId = composerActive && showOriginal && currentMain && readingMain === currentMain ? entryHold.held?.operationId : undefined
+  const submitHeldInput = entryHold.submit
   // An unconfirmed role source sends nothing; the held text returns to the editable draft.
   useEffect(() => { if (entry === 'unconfirmed' && entryHold.held) entryHold.release() }, [entry, entryHold.held, entryHold.release])
-  const composerActive = visible && section === 'discussion' && presentation === 'conversation' && !memberIntent && !currentLocal.period
   const composerSource = readingMain && showOriginal ? moteComposerSessionKey(readingMain, main?.roleRevision) : entry === 'welcome' ? 'welcome' : 'reading'
   const [pendingCreations, setPendingCreations] = useState<{ owner: string; ids: string[] }>({ owner, ids: [] })
   const pendingOwner = useRef(owner); pendingOwner.current = owner
@@ -285,10 +284,11 @@ function MoteWorkfaceBody({ scope, workspaceId, topicId, floating = false, visib
   const context = useMemo(() => scope ? { ...scope, floating, defaultConversation: defaults.conversation, presentation, section, memberIntent, entryToken, bodyVisible: showOriginal && !calendarOpen, mainService,
     composer: { draftKey: moteEntryDraftKey(scope), active: composerActive, reference: readingMain ?? null },
     showOriginalWorkface: () => setLocal(previous => ({ ...previous, owner, original: true })),
-    showConversation: showDiscussion, startRollover, showThreads, showThread, selectReference, heldInput, settleHeldInput,
+    showConversation: showDiscussion, startRollover, showThreads, showThread, selectReference,
+    heldInput: heldOperationId ? { operationId: heldOperationId, submit: submitHeldInput } : undefined,
     selectTab: (tabId: string, groupId: string) => onTabSelect ? onTabSelect(tabId, groupId) : useAppStore.getState().activateTab(workspaceId, groupId, tabId, 'local')
   } : null, [scope, floating, defaults.conversation, presentation, section, memberIntent, entryToken, showOriginal, calendarOpen, owner, selectReference, onTabSelect, workspaceId, startRollover,
-    heldInput?.operationId, settleHeldInput, composerActive, readingMain, mainService?.hostId, mainService?.agentSessionId, mainService?.runId, mainService?.composerHint])
+    heldOperationId, submitHeldInput, composerActive, readingMain, mainService?.hostId, mainService?.agentSessionId, mainService?.runId, mainService?.composerHint])
   const issue = scope?.issue ?? defaults.issue
   const selectedReference = selected?.groupId && selected.tabId && selected.regionId ? {
     displayWorkspaceId: 'displayWorkspaceId' in selected ? selected.displayWorkspaceId : selected.workspaceId,

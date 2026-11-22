@@ -1409,9 +1409,8 @@ export function SessionPane({
       renderFrame={renderPresentationFrame} selectRegion={() => onPresentationSelected?.(target)}
       {...(hasAgentComposer ? { renderComposer: (pendingLayout: PendingDeliveryLayout) => <ProjectedAgentComposer {...composerExecutionProps} aboveInput={COMPOSER_PROCESS_DOCK} resourceWorkspaceId={fileContext.workspaceId} pendingLayout={pendingLayout} reading={mailboxReading} target={target} origin={linkOrigin} reveal={revealMailboxMessage} sessionId={session.id}
         pendingDeliveryObscured={promotionCovers(presentationOrigin(target), workbenchSessionStageHostId(target, linkOrigin.regionId!))}
-        // In the floating Main, this producer supplies the shared Message Tool outside the reader.
-        visible={target.visible !== false && (target.surface === 'mote' && target.moteInputIntent === 'main' ||
-          viewMode !== 'terminal' && canReadConversation)} {...(tabName ? { tabName } : {})} /> } : {})}
+        visible={target.visible !== false} projectedReaderVisible={viewMode !== 'terminal' && canReadConversation}
+        {...(tabName ? { tabName } : {})} /> } : {})}
     />) : null}
     <PrimarySessionSurface surfaceRef={surfaceRef} mode={session.kind === 'agent' ? viewMode : 'terminal'}
       composer={hasAgentComposer && session.kind === 'agent'

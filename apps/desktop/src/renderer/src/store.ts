@@ -2044,7 +2044,7 @@ export type AppState = GitReadingActions & {
   resendRefusedAgentSteer(sessionId: string, operationId: string): Promise<'submitted' | 'unconfirmed'>
   cancelAgentSteerPreparation(sessionId: string, operationId: string): Promise<boolean>
   flushAgentSteerQueue(sessionId: string, explicitOperationId?: string): Promise<void>
-  send(sessionId: string, text: string, onRejected?: (error: unknown) => void, origin?: 'manual', agentMuxNote?: string, options?: AgentSteerOptions): boolean
+  send(sessionId: string, text: string, onRejected?: (error: unknown) => void, origin?: 'manual', agentMuxNote?: string, options?: AgentSteerOptions & { operationId?: string }): boolean
   inspectInteraction(sessionId: string, operationId: string): Promise<import('@agentmux/core').AgentMuxInteractionOperationReceipt | null>
   respondInteraction(sessionId: string, response: AgentMuxInteractionResponse, intent: import('@agentmux/core').AgentMuxInteractionOperationIntent & { moteSource?: import('@agentmux/core').AgentInputMoteSource }): Promise<import('@agentmux/core').AgentMuxInteractionOperationReceipt>
   setConfiguration(sessionId: string, request: Omit<import('@agentmux/core').AgentConfigurationSet, 'operationId'>): Promise<import('@agentmux/core').AgentConfigurationReceipt>
@@ -6331,7 +6331,7 @@ function restoredBoolean(candidate: unknown, fallback: boolean): boolean {
 
 
 
-function admitAgentSteer(sessionId: string, text: string, onRejected?: (error: unknown) => void, operationId: string = mintObjectId(), origin?: 'manual', agentMuxNote?: string, options?: AgentSteerOptions, directInputBinding?: AgentSteerQueueEntry['directInputBinding']): string | false {
+function admitAgentSteer(sessionId: string, text: string, onRejected?: (error: unknown) => void, operationId: string = mintObjectId(), origin?: 'manual', agentMuxNote?: string, options?: AgentSteerOptions, directInputBinding?: AgentSteerQueueEntry['directInputBinding']): 'admitted' | 'existing' | false {
   if (!text.trim() && !agentMuxNote?.trim()) return false
   const session = options?.originalSession ?? useAppStore.getState().sessions.find((item) => item.id === sessionId)
   if (!session || session.kind !== 'agent') return false
@@ -6372,9 +6372,10 @@ function admitAgentSteer(sessionId: string, text: string, onRejected?: (error: u
   const sourceNote = options?.moteMain && !browserInput ? fixedNote
     : moteSource && !browserInput ? [agentMuxNote, MOTE_INPUT_GUIDANCE].filter(Boolean).join('\n\n') : agentMuxNote
   const originalNote = focusTask && !options?.moteMain ? [sourceNote, fixedNote].filter(Boolean).join('\n\n') : sourceNote
+  const inputImages = options?.inputImages?.length ? options.inputImages : undefined
   const existing = useAppStore.getState().agentSteerQueues[sessionId]?.find(entry => entry.operationId === operationId)
   if (existing) {
-    if (JSON.stringify(existing.focusTask) === JSON.stringify(focusTask) && existing.text === text && JSON.stringify(existing.inputImages) === JSON.stringify(options?.inputImages) && existing.agentMuxNote === originalNote && JSON.stringify(existing.moteSource) === JSON.stringify(moteSource) && JSON.stringify(existing.moteMain) === JSON.stringify(options?.moteMain) && JSON.stringify(existing.browserInput) === JSON.stringify(browserInput) && JSON.stringify(existing.browserRecipient) === JSON.stringify(browserRecipient) && reactionIntentKey(existing.reaction) === reactionIntentKey(options?.reaction) && existing.sourceChannel === options?.sourceChannel && JSON.stringify(existing.goalContinuation) === JSON.stringify(options?.goalContinuation) && JSON.stringify(existing.goalPmo) === JSON.stringify(options?.goalPmo) && JSON.stringify(existing.goalDispatch) === JSON.stringify(options?.goalDispatch) && JSON.stringify(existing.originalMember) === JSON.stringify(options?.originalMember) && (options?.execution === undefined || existing.execution === options.execution)) return operationId
+    if (JSON.stringify(existing.focusTask) === JSON.stringify(focusTask) && existing.text === text && JSON.stringify(existing.inputImages) === JSON.stringify(inputImages) && existing.agentMuxNote === originalNote && JSON.stringify(existing.moteSource) === JSON.stringify(moteSource) && JSON.stringify(existing.moteMain) === JSON.stringify(options?.moteMain) && JSON.stringify(existing.browserInput) === JSON.stringify(browserInput) && JSON.stringify(existing.browserRecipient) === JSON.stringify(browserRecipient) && reactionIntentKey(existing.reaction) === reactionIntentKey(options?.reaction) && existing.sourceChannel === options?.sourceChannel && JSON.stringify(existing.goalContinuation) === JSON.stringify(options?.goalContinuation) && JSON.stringify(existing.goalPmo) === JSON.stringify(options?.goalPmo) && JSON.stringify(existing.goalDispatch) === JSON.stringify(options?.goalDispatch) && JSON.stringify(existing.originalMember) === JSON.stringify(options?.originalMember) && (options?.execution === undefined || existing.execution === options.execution)) return 'existing'
     ;(onRejected ?? useAppStore.getState().reportError)(new Error('This message identity already belongs to different content, source or an earlier execution choice. Your original message and draft are kept.'))
     return false
   }
@@ -6400,7 +6401,7 @@ function admitAgentSteer(sessionId: string, text: string, onRejected?: (error: u
     ...(session.processState === 'running' && (session.status.state !== 'disconnected' || options?.reaction !== undefined)
       ? { runId: session.control.run.runId } : {}),
     text,
-    ...(options?.inputImages?.length ? { inputImages: structuredClone(options.inputImages) } : {}),
+    ...(inputImages ? { inputImages: structuredClone(inputImages) } : {}),
     ...(browserInput ? { browserInput } : {}),
     ...(browserRecipient ? { browserRecipient: structuredClone(browserRecipient) } : {}),
     ...(originalNote === undefined ? {} : { agentMuxNote: originalNote }),
@@ -6414,7 +6415,7 @@ function admitAgentSteer(sessionId: string, text: string, onRejected?: (error: u
     ...(origin === 'manual' && !options?.goalContinuation && !options?.goalPmo && !options?.goalDispatch ? { freshComposerIntent: true as const } : {})
   }
   setAuthoredWorkbench((state) => ({ agentSteerQueues: { ...state.agentSteerQueues, [sessionId]: [...(state.agentSteerQueues[sessionId] ?? []), entry] } }))
-  return entry.operationId
+  return 'admitted'
 }
 
 // File data requests are shared; display intent belongs to each explicit caller.
@@ -14907,7 +14908,8 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
   },
   send(sessionId, text, onRejected, origin, agentMuxNote, options) {
     // Admission transfers ownership from draft to queue; transport completion is a separate fact.
-    const operationId = mintObjectId(), session = options?.originalSession ?? get().sessions.find(item => item.id === sessionId)
+    const operationId = options?.operationId ?? mintObjectId()
+    const session = options?.originalSession ?? get().sessions.find(item => item.id === sessionId)
     const closeoutSession = session?.kind === 'agent' && agentOperationsForSubject(get().agentOperations, session.control).some(operation =>
       operation.kind === 'stop' && operation.inputCloseout && operation.phase === 'pending' && operation.control.run.runId === session.control.run.runId)
       ? session : undefined
@@ -14923,9 +14925,11 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
           ...(failure.code ? { code: failure.code } : {}), logId: diagnostic.logId }))
       })
     }
-    if (admitAgentSteer(sessionId, text, reject, operationId, origin, agentMuxNote,
-      closeoutSession ? { ...options, originalSession: closeoutSession, awaitingExplicitSend: true } : options, binding) === false) return false
+    const admission = admitAgentSteer(sessionId, text, reject, operationId, origin, agentMuxNote,
+      closeoutSession ? { ...options, originalSession: closeoutSession, awaitingExplicitSend: true } : options, binding)
+    if (admission === false) return false
     options?.onAdmitted?.(operationId)
+    if (admission === 'existing') return true
     if (closeoutSession) {
       // The exact original queue takes custody. This edit remains available for an
       // explicit send after reading the original Stop, without sending itself.

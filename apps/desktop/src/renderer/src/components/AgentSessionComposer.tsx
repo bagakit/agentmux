@@ -171,7 +171,7 @@ function rolloverDeliveryLayout(pendingLayout: PendingDeliveryLayout | undefined
 
 /** Direct Session intent keeps its editor; logical Mote intent publishes to its permanent Host. */
 function SessionComposerSurface({ source, value, onChange, ...props }: AgentComposerProps & {
-  source?: { ownerKey: string; sourceKey: string; enabled: boolean; connection?: ComposerConnection | null | undefined } | undefined
+  source?: { ownerKey: string; sourceKey: string; enabled: boolean; connection?: ComposerConnection | null | undefined; onSelected?: () => void } | undefined
 }) {
   return source ? <ComposerSource {...props} {...source} /> : <AgentComposer {...props} value={value} onChange={onChange} />
 }
@@ -194,7 +194,8 @@ export function AgentSessionComposer({
   onOpenTerminal,
   mailboxOrigin,
   source,
-  visible = true
+  visible: requestedVisible = true,
+  projectedReaderVisible
 }: {
   pendingLayout?: PendingDeliveryLayout | undefined
   pendingDeliveryObscured?: boolean | undefined
@@ -219,11 +220,22 @@ export function AgentSessionComposer({
   /** Foreign execution facts and locator; drafts and queues still use sessionId as their canonical owner. */
   source?: { target: SpaceMountMemberTarget; viewMode?: SessionViewMode; session?: SessionSnapshot | undefined; inputReading?: ComposerInputReading | undefined; originalProgress?: import('../../../shared/continuous-progress').OriginalContinuousProgressControl | undefined; originalMail?: import('../lib/use-session-messages').SessionMailReading | undefined; retainImage?: ComposerImageRetention | undefined; onRefreshTools?: (() => void) | undefined } | undefined
   visible?: boolean
+  /** Activity's reader visibility for a projected Pane. A selected Mote Composer lives outside that reader. */
+  projectedReaderVisible?: boolean | undefined
 }) {
   const moteWorkface = useContext(MoteWorkfaceContext)
   const motePresentation = useWorkbenchBrowserPresentation()
   const moteDialogue = useMoteDialogueView()
   const main = moteDialogue?.page?.main
+  const memberInput = motePresentation.moteInputIntent === 'member' || Boolean(moteWorkface?.memberIntent)
+  const composerReference = moteWorkface?.composer?.reference
+  const moteComposer = !memberInput && moteWorkface?.presentation === 'conversation' && moteWorkface.section === 'discussion' &&
+    composerReference && mailboxOrigin && composerReference.displayWorkspaceId === mailboxOrigin.workspaceId &&
+    composerReference.groupId === mailboxOrigin.tabGroupId && composerReference.tabId === mailboxOrigin.tabId &&
+    composerReference.regionId === mailboxOrigin.regionId ? moteWorkface.composer : undefined
+  const floatingProjection = projectedReaderVisible !== undefined && motePresentation.surface === 'mote'
+  const visible = requestedVisible && (!floatingProjection || moteWorkface?.bodyVisible !== false) &&
+    ((projectedReaderVisible ?? true) || (floatingProjection && Boolean(moteComposer?.active)))
   useObservedConsumerCommit('composer', visible)
   // Without an explicit Agent from the Pane, keep observing the original source or Session discovery.
   const observeTimeline = visible || Boolean(source) || !paneSession
@@ -232,12 +244,6 @@ export function AgentSessionComposer({
   const insertionRef = useRef<ComposerInsertionHandle>(null)
   useEffect(() => { void reportMessageDeliveryDiagnostics() }, [])
   const feedback = useComposerFeedback(ownerKey)
-  const memberInput = motePresentation.moteInputIntent === 'member' || Boolean(moteWorkface?.memberIntent)
-  const composerReference = moteWorkface?.composer?.reference
-  const moteComposer = !memberInput && moteWorkface?.presentation === 'conversation' && moteWorkface.section === 'discussion' &&
-    composerReference && mailboxOrigin && composerReference.displayWorkspaceId === mailboxOrigin.workspaceId &&
-    composerReference.groupId === mailboxOrigin.tabGroupId && composerReference.tabId === mailboxOrigin.tabId &&
-    composerReference.regionId === mailboxOrigin.regionId ? moteWorkface.composer : undefined
   const moteDraftKey = moteComposer?.draftKey
   const draftOwner = moteDraftKey ?? ownerKey
   // The fixed Host observes the Mote text. A Source only supplies actions and never mirrors that text into a Session.
@@ -302,7 +308,7 @@ export function AgentSessionComposer({
   const session = source ? source.session : observedSession
   const currentSourceSession = useRef(source?.session)
   currentSourceSession.current = source?.session
-  const moteMain = motePresentation.moteInputIntent !== 'member' && !moteWorkface?.memberIntent && moteDialogue?.target && main?.roleRevision && main.current && session?.kind === 'agent' &&
+  const moteMain = !memberInput && moteDialogue?.target && main?.roleRevision && main.current && session?.kind === 'agent' &&
     main.current.sessionId === session.control.agentSessionId && main.current.hostId === session.control.hostId
     ? { target: moteDialogue.target, expectedRoleRevision: main.roleRevision } : undefined
   const configuredService = useRunService(source ? undefined : session)
@@ -357,8 +363,12 @@ export function AgentSessionComposer({
   const postureControl = !source && session?.kind === 'agent' ? originalProviderCatalogEntry?.postureControl : undefined
   const composerOptions = session?.kind === 'agent' ? originalProviderCatalogEntry?.composer : undefined
   const sendDirect = useAppStore.getState().send
-  const send: typeof sendDirect = (id, value, rejected, origin, note, options) => sendDirect(id, value, rejected, origin, note,
-    { ...options, ...(session?.kind === 'agent' ? { originalSession: session } : {}), ...(source ? { originalMember: source.target } : {}) })
+  function send(value: string, options?: Parameters<typeof sendDirect>[5]): boolean {
+    return sendDirect(ownerKey, value, feedback.report, 'manual', undefined, {
+      ...options, moteSource: moteInputSource(sessionId, mailboxOrigin), moteMain,
+      ...(session?.kind === 'agent' ? { originalSession: session } : {}), ...(source ? { originalMember: source.target } : {})
+    })
+  }
   const interrupt = useAppStore.getState().interrupt
   const setPosture = useAppStore.getState().setPosture
   const setConfiguration = useAppStore.getState().setConfiguration
@@ -411,8 +421,7 @@ export function AgentSessionComposer({
   } : undefined
 
   function acceptsMoteMainInput(): boolean {
-    const direct = motePresentation.moteInputIntent === 'member' || moteWorkface?.memberIntent
-    const logicalMain = !direct && (motePresentation.moteInputIntent === 'main' || motePresentation.surface === 'mote' || moteWorkface?.section === 'discussion')
+    const logicalMain = !memberInput && (motePresentation.moteInputIntent === 'main' || motePresentation.surface === 'mote' || moteWorkface?.section === 'discussion')
     if (logicalMain && !moteMain) {
       feedback.report(main?.status === 'ready'
         ? '主 Agent 已更换或解除绑定。原输入尚未发送，草稿保留；返回当前主对话，或从 Threads 明确选择这位 Agent 继续。'
@@ -425,9 +434,14 @@ export function AgentSessionComposer({
   function sendStatusPrompt(prompt: ComposerShortcut): boolean {
     if (disabled || readOnly || !submitMode.canSubmit || !acceptsMoteMainInput()) return false
     // State actions leave the independently authored Composer draft intact.
-    if (!send(ownerKey, prompt.body, feedback.report, 'manual', undefined, { moteSource: moteInputSource(sessionId, mailboxOrigin), moteMain })) return false
+    if (!send(prompt.body)) return false
     feedback.dismiss()
     return true
+  }
+
+  function rememberSubmitted(value: string) {
+    lastSubmitBySession.record(ownerKey, value)
+    useAppStore.getState().recordAgentComposerHistory(ownerKey, value)
   }
 
   function submit(): void {
@@ -435,12 +449,11 @@ export function AgentSessionComposer({
     if (!submitMode.canSubmit || !original.text.trim() || !acceptsMoteMainInput()) return
     const { text: value, inputImages } = expandComposerInput(original.text)
     if (lastSubmitBySession.isDuplicate(ownerKey, value)) return
-    if (!send(ownerKey, value, feedback.report, 'manual', undefined, { inputImages, moteSource: moteInputSource(sessionId, mailboxOrigin), moteMain,
+    if (!send(value, { inputImages,
       ...(original.record?.focusTask ? { focusTask: original.record.focusTask } : {}) })) return
     feedback.dismiss()
     clearDraft(original)
-    lastSubmitBySession.record(ownerKey, value)
-    useAppStore.getState().recordAgentComposerHistory(ownerKey, value)
+    rememberSubmitted(value)
   }
 
   function queue(): void {
@@ -457,26 +470,8 @@ export function AgentSessionComposer({
     feedback.dismiss()
     clearDraft(original)
     void useAppStore.getState().flushAgentSteerQueue(ownerKey)
-    lastSubmitBySession.record(ownerKey, value)
-    useAppStore.getState().recordAgentComposerHistory(ownerKey, value)
+    rememberSubmitted(value)
   }
-
-  // A message the person sent while this Mote's Main was still being read. Only the Composer whose Session the role owner
-  // confirms as the current Main (moteMain) sends it, once, through the same submit as typing.
-  const held = moteWorkface?.heldInput
-  const heldStarted = useRef<string | null>(null)
-  useEffect(() => {
-    if (!held || !visible || !moteMain || !submitMode.canSubmit || heldStarted.current === held.operationId) return
-    heldStarted.current = held.operationId
-    const { text: value, inputImages } = expandComposerInput(held.prompt)
-    const accepted = send(ownerKey, value, feedback.report, 'manual', undefined, { inputImages, moteSource: moteInputSource(sessionId, mailboxOrigin), moteMain,
-      ...(held.focusTask ? { focusTask: held.focusTask } : {}) })
-    if (accepted) {
-      useAppStore.getState().recordAgentComposerHistory(ownerKey, value)
-      lastSubmitBySession.record(ownerKey, value)
-    }
-    moteWorkface?.settleHeldInput?.(held.operationId, accepted)
-  }, [held?.operationId, visible, Boolean(moteMain), submitMode.canSubmit])
 
   // Enter history only at the editing boundary. Once browsing, every plain arrow navigates,
   // including a multiline entry whose editor selection is at its end.
@@ -529,8 +524,19 @@ export function AgentSessionComposer({
   } })
   const inbox = useServiceNotices(ownerKey, notices, session?.kind === 'agent')
 
+  const held = moteWorkface?.heldInput
+  const onSelected = held && moteMain && submitMode.canSubmit ? () => {
+    held.submit(held.operationId, (input, onAdmitted) => {
+      const { text: value, inputImages } = expandComposerInput(input.prompt)
+      if (!send(value, { operationId: input.operationId, onAdmitted, inputImages,
+        ...(input.focusTask ? { focusTask: input.focusTask } : {}) })) return false
+      rememberSubmitted(value)
+      return true
+    })
+  } : undefined
   const sourceProps = moteComposer && composerReference ? { ownerKey: moteComposer.draftKey, connection: moteComposer.connection,
     sourceKey: moteComposerSessionKey(composerReference, main?.roleRevision),
+    ...(onSelected ? { onSelected } : {}),
     enabled: visible && moteComposer.active && session?.kind === 'agent' &&
       composerReference.hostId === session.control.hostId && composerReference.sessionId === session.control.agentSessionId } : undefined
 
