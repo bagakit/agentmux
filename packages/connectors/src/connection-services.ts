@@ -234,47 +234,47 @@ export async function createConnectionServices(options: { directory: string | un
         inspect: async (input, context) => (await ensure()).connections.api!.inspect(input, context)
       } satisfies import('@agentmux/core/connections').ConnectionApiPort } : {}),
       applicationAccess: {
-        get: async input => (await ensure()).connections.applicationAccess.get(input),
+        get: async input => (await directoryServices()).connections.applicationAccess.get(input),
         configure: async (input, context) => { const owner = await ensure(), result = await owner.connections.applicationAccess.configure(input, context); if (result.state === 'applied') owner.publication?.refreshAccess(result.grant.adapterId, result.grant.actor.application); return result },
-        inspect: async input => (await ensure()).connections.applicationAccess.inspect(input)
+        inspect: async input => (await directoryServices()).connections.applicationAccess.inspect(input)
       },
-      ownsEnrollmentConnection: async (connectionId, agentSessionId) => (await ensure()).connections.ownsEnrollmentConnection(connectionId, agentSessionId),
+      ownsEnrollmentConnection: async (connectionId, agentSessionId) => (await directoryServices()).connections.ownsEnrollmentConnection(connectionId, agentSessionId),
       service: {
-        get: async input => (await ensure()).connections.service.get(input),
+        get: async input => (await directoryServices()).connections.service.get(input),
         configure: async input => { const owner = await ensure(); const result = await owner.connections.service.configure(input); owner.receivers?.refresh(); owner.publication?.refresh(); return result },
-        inspect: async input => (await ensure()).connections.service.inspect(input)
+        inspect: async input => (await directoryServices()).connections.service.inspect(input)
       },
       metadata: {
-        watch: async (changed, ended, context) => (await ensure()).connections.metadata.watch(changed, ended, context),
-        get: async (input, context) => (await ensure()).connections.metadata.get(input, context),
-        list: async (input, context) => (await ensure()).connections.metadata.list(input, context),
+        watch: async (changed, ended, context) => (await directoryServices()).connections.metadata.watch(changed, ended, context),
+        get: async (input, context) => (await directoryServices()).connections.metadata.get(input, context),
+        list: async (input, context) => (await directoryServices()).connections.metadata.list(input, context),
         refresh: async (input, context) => (await ensure()).connections.metadata.refresh(input, context),
         clear: async (input, context) => (await ensure()).connections.metadata.clear(input, context)
       },
       profile: {
-        get: async (input, context) => (await ensure()).connections.profile!.get(input, context),
-        inspect: async (input, context) => (await ensure()).connections.profile!.inspect(input, context),
-        list: async (input, context) => (await ensure()).connections.profile!.list(input, context)
+        get: async (input, context) => (await directoryServices()).connections.profile!.get(input, context),
+        inspect: async (input, context) => (await directoryServices()).connections.profile!.inspect(input, context),
+        list: async (input, context) => (await directoryServices()).connections.profile!.list(input, context)
       },
       setup: {
         begin: async (input, context) => (await ensure()).connections.setup!.begin(input, context),
         advance: async (input, context) => (await ensure()).connections.setup!.advance(input, context),
-        inspect: async (input, context) => (await ensure()).connections.setup!.inspect(input, context),
-        list: async (input, context) => (await ensure()).connections.setup!.list(input, context)
+        inspect: async (input, context) => (await directoryServices()).connections.setup!.inspect(input, context),
+        list: async (input, context) => (await directoryServices()).connections.setup!.list(input, context)
       },
       enrollment: {
         begin: async (input, context) => (await ensure()).connections.enrollment!.begin(input, context),
         advance: async (input, context) => { const owner = await ensure(); const result = await owner.connections.enrollment!.advance(input, context); if (result.operation?.configuration === 'configured') { owner.receivers?.refresh(); owner.publication?.refresh() }; return result },
-        inspect: async (input, context) => (await ensure()).connections.enrollment!.inspect(input, context),
-        list: async (input, context) => (await ensure()).connections.enrollment!.list(input, context)
+        inspect: async (input, context) => (await directoryServices()).connections.enrollment!.inspect(input, context),
+        list: async (input, context) => (await directoryServices()).connections.enrollment!.list(input, context)
       },
       rooms: {
-        list: async input => (await ensure()).connections.rooms!.list!(input),
-        search: async input => (await ensure()).connections.rooms!.search!(input),
-        get: async input => (await ensure()).connections.rooms!.get!(input),
-        members: async input => (await ensure()).connections.rooms!.members!(input),
+        list: async input => (await directoryServices()).connections.rooms!.list!(input),
+        search: async input => (await directoryServices()).connections.rooms!.search!(input),
+        get: async input => (await directoryServices()).connections.rooms!.get!(input),
+        members: async input => (await directoryServices()).connections.rooms!.members!(input),
         createLink: async (input, context) => (await ensure()).connections.rooms!.createLink!(input, context),
-        inspectLink: async input => (await ensure()).connections.rooms!.inspectLink!(input),
+        inspectLink: async input => (await directoryServices()).connections.rooms!.inspectLink!(input),
         ...(options.bindings ? {
           create: async (input, context) => (await ensure()).rooms!.create(input, context),
           inspect: async input => (await ensure()).rooms!.inspect(input)
@@ -306,7 +306,7 @@ export async function createConnectionServices(options: { directory: string | un
         rejoin: async (input, context) => (await ensure()).ingress!.rejoin(input, context)
       } satisfies import('@agentmux/core/connections').ConnectionIngressPort } : {}),
       delete: async (input, context) => { const owner = await ensure(); const result = await owner.connections.delete(input, context); owner.receivers?.refresh(); owner.publication?.refresh(); return result },
-      inspectDeletion: async input => (await ensure()).connections.inspectDeletion(input),
+      inspectDeletion: async input => (await directoryServices()).connections.inspectDeletion(input),
       list: async () => (await directoryServices()).connections.list(),
       identifyCredential: async (input, signal) => (await ensure()).connections.identifyCredential(input, signal),
       inspect: async input => (await directoryServices()).connections.inspect(input),
