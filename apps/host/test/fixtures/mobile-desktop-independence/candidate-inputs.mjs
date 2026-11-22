@@ -28,8 +28,13 @@ export async function bindCandidate(repository, output) {
     assert.equal(complaint, null, complaint ?? undefined)
   }
   const mobileRoot = join(root, 'apps/mobile/dist')
-  assert.equal(await freshness.staleDistComplaint(join(root, 'apps/mobile'), 'dist/mobile-release.json'), null,
-    'The current formal Mobile source must precede every consumed build artifact')
+  async function checkAppBuild(source, output) {
+    const newest = await freshness.extremeModification(source, (a, b) => a > b)
+    const oldest = await freshness.extremeModification(output, (a, b) => a < b)
+    assert.ok(newest && oldest, 'The application must have both source and release files')
+    assert.equal(freshness.distIsStale(newest, oldest), false, 'The application source must precede the consumed release')
+  }
+  await checkAppBuild(join(root, 'apps/mobile/src'), mobileRoot)
   const mobile = JSON.parse(await readFile(join(mobileRoot, 'mobile-release.json'), 'utf8'))
   assert.equal(mobile.schema, 'agentmux.mobile-web-release.v1')
   const { digest: mobileDigest, ...body } = mobile
@@ -41,11 +46,7 @@ export async function bindCandidate(repository, output) {
     const bytes = await readFile(join(mobileRoot, file.path))
     assert.equal(bytes.length, file.bytes); assert.equal(digest(bytes), file.digest)
   }
-  const newestRendererSource = await freshness.extremeModification(join(root, 'apps/desktop/src/renderer'), (a, b) => a > b)
-  const oldestRendererArtifact = await freshness.extremeModification(join(root, 'apps/desktop/out/renderer'), (a, b) => a < b)
-  assert.ok(newestRendererSource && oldestRendererArtifact, 'The original Desktop Renderer source and artifacts must both be nonempty')
-  assert.equal(freshness.distIsStale(newestRendererSource, oldestRendererArtifact), false,
-    'The current Desktop Renderer source must precede the consumed release')
+  await checkAppBuild(join(root, 'apps/desktop/src/renderer'), join(root, 'apps/desktop/out/renderer'))
   const renderer = JSON.parse(await readFile(join(root, 'apps/desktop/out/renderer/release.json'), 'utf8'))
   const { payloadUpdateIdentity } = await import(pathToFileURL(join(root, 'apps/desktop/scripts/update-identity.mjs')).href)
   assert.deepEqual(renderer.identity, await payloadUpdateIdentity(root), 'Desktop runtime payload differs from the built candidate')
