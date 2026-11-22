@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { defineConfig } from 'vitest/config'
 import { staleDistComplaint } from '../../../../../vitest.dist-freshness'
+import { candidateAlias } from '../../candidate-package-resolve.mjs'
 
 const repository = resolve(import.meta.dirname, '../../../../..')
 let runtimeSourceCheck: Promise<string | null> | undefined
@@ -51,7 +52,7 @@ const aliases = ['core', 'demand', 'layout', 'identity', 'client-ui', 'host'].fl
 export default defineConfig({
   root: resolve(repository, 'apps/desktop'),
   define: { __AGENTMUX_WEB_PREVIEW__: 'true' },
-  resolve: { alias: aliases },
+  resolve: { alias: [...aliases, candidateAlias(repository, { source: true, browser: true })] },
   test: {
     setupFiles: [resolve(repository, 'vitest.setup.ts')],
     include: ['test/mote-avatar-identity.test.tsx', 'test/mote-avatar-assets.test.ts', 'test/mote-primary-identity.test.tsx', 'test/mote-primary-directory.test.ts', 'test/space-object-appearance.test.tsx', 'test/space-object-appearance-persistence.test.ts', 'test/mote-floating-resize.test.tsx', 'test/pmo-teams-topic-floating.test.tsx', 'test/mote-navigation-rail.test.tsx', 'test/mote-footer-density.test.tsx',
