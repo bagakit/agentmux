@@ -764,6 +764,52 @@ describe('One Activity reading surface over public original-sequence windows', (
   expect(ids()).toEqual(Array.from({ length: 300 }, (_, n) => `record-${1100 + n}`))
   expect(acceptedWindow().navigation.newer).toBeNull()
  })
+ it.each(['source discovery', 'exact view observation'] as const)('returns from evicted history while %s is pending', async delayed => {
+  await writeEdgeHistory(1400)
+  await render(<Reading />)
+  for (let n = 0; n < 12 && !acceptedWindow().navigation.newer; n++) await click('Earlier')
+  expect(acceptedWindow().navigation.newer).toBeTypeOf('string')
+  expect(ids()).not.toContain('record-1393')
+
+  let release!: () => void
+  const waiting = new Promise<void>(resolve => { release = resolve })
+  const observe = vi.mocked(api.conversation.observeConversation), originalObserve = observe.getMockImplementation()!
+  const watchStart = observe.mock.calls.length
+  let observationPending = false
+  observe.mockImplementation(async (...args) => {
+   const handle = await originalObserve(...args)
+   if (Boolean(args[0].view) === (delayed === 'exact view observation')) {
+    observationPending = true
+    await waiting
+   }
+   return handle
+  })
+  const reads = vi.mocked(api.conversation.readAgentConversation), readStart = reads.mock.calls.length
+  const button = container.querySelector<HTMLButtonElement>('[data-message-tool-control="jump-to-latest"]')!
+  expect(button.textContent?.trim()).toBe('滚动到最新')
+  try {
+   await act(async () => button.click())
+   await vi.waitFor(async () => {
+    await flush({ pending: true })
+    const body = container.querySelector('[data-native-record-id="record-1393"] .log-turn__body')
+    expect(body?.textContent ?? '', 'The original latest body must render before observation settles').toContain('Reply 1393')
+   }, { timeout: 2500 })
+   expect(acceptedWindow().navigation.newer).toBeNull()
+   expect(reads.mock.calls[readStart]?.[0].nativeSource).toEqual({ providerId: 'claude', nativeSessionId: native })
+   if (delayed === 'exact view observation') await vi.waitFor(() => expect(observationPending).toBe(true))
+   else expect(observe.mock.calls.slice(watchStart).every(([input]) => Boolean(input.view)), 'A known original source needs no discovery').toBe(true)
+   const returned = acceptedWindow()
+   await appendFile(transcript, JSON.stringify(record(1401)) + '\n')
+   await act(async () => release())
+   await flush()
+   await vi.waitFor(async () => {
+    await flush()
+    const body = container.querySelector('[data-native-record-id="record-1401"] .log-turn__body')
+    expect(body?.textContent ?? '').toContain('Reply 1401')
+   })
+   expect(acceptedWindow().id).toBe(returned.id)
+  } finally { release() }
+ })
  it('cancels a superseded pending older page after explicit Current and rejects its late original result', async () => {
   await writeFile(transcript, Array.from({ length: 1400 }, (_, n) => JSON.stringify(record(n))).join('\n') + '\n')
   await render(compose())
