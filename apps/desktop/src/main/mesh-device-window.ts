@@ -24,7 +24,6 @@ type DeviceWindow = {
   onDeviceConnected?: DeviceConnected
   hostedRuntimeId?: string
   currentReader?: () => string | undefined
-  readerIssue?: HostedWindow['readerIssue']
 }
 type QualifiedWorkface = { record: DeviceWindow; receipt: RemoteViewOpeningReceipt }
 type CarrierSelection = { signal: AbortSignal; claim(): void; beforeFresh(): Promise<void> }
@@ -96,21 +95,21 @@ async function findDeviceWorkface(records: readonly DeviceWindow[], opening: Dev
   const candidates = records.filter(record =>
     (!opening.expectedRuntimeId || !record.admitted || record.admitted.runtimeId === opening.expectedRuntimeId) &&
     record.origins.some(origin => links.has(origin)))
+  if (!candidates.length) return null
+  const notAdmitted = Symbol()
   try {
     const checks = candidates.map(async record => {
       const confirmed = await readDeviceAdmission(record, signal)
-      if (!confirmed) return null
+      if (!confirmed) throw notAdmitted
       const { runtimeId, origin } = confirmed, link = links.get(origin)
       if (!link || opening.expectedRuntimeId && runtimeId !== opening.expectedRuntimeId ||
-          record.admitted && runtimeId !== record.admitted.runtimeId || record.window.isDestroyed()) return null
+          record.admitted && runtimeId !== record.admitted.runtimeId || record.window.isDestroyed()) throw notAdmitted
       return { record, receipt: { runtimeId, link } }
     })
-    // Keep the previously used default workface when there are also open explicit windows.
-    for (const [index, candidate] of candidates.entries()) if (candidate.admitted) {
-      const match = await checks[index]
-      if (match) return match
-    }
-    return (await Promise.all(checks)).find(match => match !== null) ?? null
+    return await Promise.any(checks).catch(error => {
+      if (error instanceof AggregateError && error.errors.every(cause => cause === notAdmitted)) return null
+      throw error
+    })
   } finally { lifetime.abort() }
 }
 
@@ -343,11 +342,11 @@ async function openDeviceWindow(url: string | undefined, title: string, partitio
   if (existing && (!device || existing.explicitLink) && !existing.window.isDestroyed()) {
     if (onDeviceConnected) existing.onDeviceConnected = onDeviceConnected
     const receipt = await observeRead(existing.loaded, selection?.signal ?? signal)
-    if (host && existing.currentReader?.() !== host.originalOwnerInstanceId)
-      throw existing.readerIssue?.() ?? new AgentMuxError('The original workface reader is reconnecting. Its window and draft are retained.', 'CONTROL_UNAVAILABLE')
-    selection?.claim()
-    existing.window.show(); existing.window.focus()
-    return receipt
+    if (!existing.window.isDestroyed() && (!host || existing.currentReader?.() === host.originalOwnerInstanceId)) {
+      selection?.claim()
+      existing.window.show(); existing.window.focus()
+      return receipt
+    }
   }
   if (selection) {
     await selection.beforeFresh()
@@ -391,9 +390,9 @@ async function openDeviceWindow(url: string | undefined, title: string, partitio
     const loaded = Promise.all([document, admitted, hostReady]).then(([, receipt]) => receipt)
     const links = opening?.intent.links ?? (device && url ? [url] : [])
     record = { window, loaded, documentUrl: pathToFileURL(entry).href, origins: links.map(link => new URL(link).origin),
-      ...(host ? { hostedRuntimeId: host.runtimeId, currentReader: host.currentReader, readerIssue: host.readerIssue } : {}),
+      ...(host ? { hostedRuntimeId: host.runtimeId, currentReader: host.currentReader } : {}),
       ...(device && url ? { explicitLink: url } : {}), ...(onDeviceConnected ? { onDeviceConnected } : {}) }
-    if (url && !selection) windows.set(url, record)
+    if (url && !selection && (!host || !existing)) windows.set(url, record)
     if (device) {
       const entries = deviceWindows.get(device) ?? new Set<DeviceWindow>()
       entries.add(record)
@@ -416,16 +415,16 @@ async function openDeviceWindow(url: string | undefined, title: string, partitio
       }
       // A completed admission can still be shown if an optional reuse read used the remaining budget.
     }
-    const publishedHost = url && selection && host ? windows.get(url) : undefined
+    const publishedHost = url && host ? windows.get(url) : undefined
     selection?.claim()
-    if (publishedHost && !publishedHost.window.isDestroyed() && publishedHost.currentReader?.() === host?.originalOwnerInstanceId) {
+    if (publishedHost && publishedHost !== record && !publishedHost.window.isDestroyed() && publishedHost.currentReader?.() === host?.originalOwnerInstanceId) {
       publishedHost.window.show(); publishedHost.window.focus()
       notifyAdoption?.(false)
       window.destroy()
       return receipt
     }
     if (receipt) retainDeviceAdmission(record, receipt)
-    if (url && selection) windows.set(url, record)
+    if (url && (selection || host)) windows.set(url, record)
     window.show()
     notifyAdoption?.(true)
     return receipt

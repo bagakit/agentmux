@@ -101,7 +101,6 @@ function remoteHostWorkface(rpc: RemoteWorkfaceRpc, isCurrent: () => boolean,
   let eventsToken: string | undefined
   let eventsOwner: string | undefined
   let confirmedOwner: string | undefined
-  let eventsIssue: AgentMuxError | undefined
   const assertCurrent = () => {
     if (!isCurrent() || expectedRuntimeId && runtimeId !== expectedRuntimeId) throw new AgentMuxError(
       'This saved connection no longer resolves to the original device. Check the connection in Mesh.', 'RUNTIME_OWNER_MISMATCH')
@@ -112,12 +111,12 @@ function remoteHostWorkface(rpc: RemoteWorkfaceRpc, isCurrent: () => boolean,
     let admit: (() => void) | undefined, refuse: ((cause: AgentMuxError) => void) | undefined
     const ready = new Promise<void>((resolve, reject) => { admit = resolve; refuse = reject })
     const entryUrl = pathToFileURL(entry).href
-    const verify = (event: IpcMainInvokeEvent) => {
+    const verify = (event: IpcMainInvokeEvent, requireCurrent = true) => {
       const frame = event.senderFrame
       if (event.sender !== contents || !frame || frame !== contents.mainFrame || frame.url.split('#', 1)[0] !== entryUrl) {
         throw new AgentMuxError('Remote View is available only in its packaged window.', 'CONTROL_PERMISSION_DENIED')
       }
-      assertCurrent()
+      if (requireCurrent) assertCurrent()
     }
     function validate(method: unknown, input: unknown): { method: AgentMuxRpcMethod; params: Record<string, unknown> } {
       if (!isAgentMuxRpcMethod(method) || !appMethods.has(method) && !appMethodPrefixes.some(prefix => method.startsWith(prefix)) ||
@@ -145,7 +144,6 @@ function remoteHostWorkface(rpc: RemoteWorkfaceRpc, isCurrent: () => boolean,
             assertCurrent()
             if (read !== identityRead) throw new AgentMuxError('A newer owner observation superseded this read.', 'CONTROL_CANCELLED')
             if (value.owner.runtimeId !== runtimeId) throw new AgentMuxError('Remote View received a different device identity.', 'RUNTIME_OWNER_MISMATCH')
-            if (ownerInstanceId !== value.owner.ownerInstanceId) eventsIssue = undefined
             ownerInstanceId = value.owner.ownerInstanceId
             return value
           }
@@ -160,9 +158,8 @@ function remoteHostWorkface(rpc: RemoteWorkfaceRpc, isCurrent: () => boolean,
         if (!isAgentMuxRpcStream(name, request.params)) throw new AgentMuxError('This request does not open a stream.', 'INVALID_CONTROL_REQUEST')
         return reads.read(contents, token, async signal => {
           const owner = fence(expected)
-          const endEvents = (issue?: WorkfaceReadIssue) => {
+          const endEvents = () => {
             if (eventsToken !== token) return
-            if (issue) eventsIssue = new AgentMuxError(issue.message, issue.code ?? 'CONTROL_UNAVAILABLE')
             eventsToken = undefined
             eventsOwner = undefined
             confirmedOwner = undefined
@@ -179,20 +176,20 @@ function remoteHostWorkface(rpc: RemoteWorkfaceRpc, isCurrent: () => boolean,
                 eventsToken = token
                 eventsOwner = owner.ownerInstanceId
                 confirmedOwner = undefined
-                eventsIssue = undefined
               }
               publish('initial', value)
-            }, onEvent: value => { if (value.type === 'error') endEvents(value.error); publish('event', value) },
+            }, onEvent: value => { if (value.type === 'error') endEvents(); publish('event', value) },
             onEnd: error => {
               const issue = error ? { message: error.message, ...(typeof (error as WorkfaceReadIssue).code === 'string' ? { code: (error as WorkfaceReadIssue).code } : {}) } : undefined
-              endEvents(issue); publish('end', issue); end()
+              endEvents(); publish('end', issue); end()
             },
             runtimeFence: owner,
           })
           try { await completed } finally { endEvents(); await stream.dispose() }
         })
       }))
-    ipc.handle('remote-view:cancel', (event, token: string) => { verify(event); reads.cancel(contents.id, token) })
+    // A replaced Host cannot receive more work. Its original window can still release its own reads.
+    ipc.handle('remote-view:cancel', (event, token: string) => { verify(event, false); reads.cancel(contents.id, token) })
     if (signed) ipc.handle('remote-view:input-access', (event, token: string, expected: AgentMuxRuntimeFence) =>
       sessionInputOperationResult(async () => {
         verify(event)
@@ -218,6 +215,5 @@ function remoteHostWorkface(rpc: RemoteWorkfaceRpc, isCurrent: () => boolean,
     return ready
   }
   return { runtimeId, signed, originalOwnerInstanceId: original.ownerInstanceId,
-    currentReader: () => isCurrent() && confirmedOwner === ownerInstanceId ? confirmedOwner : undefined,
-    readerIssue: () => isCurrent() ? eventsIssue : undefined, attach }
+    currentReader: () => isCurrent() && confirmedOwner === ownerInstanceId ? confirmedOwner : undefined, attach }
 }
