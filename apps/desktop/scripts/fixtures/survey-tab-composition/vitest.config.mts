@@ -9,8 +9,12 @@ export default defineConfig({ ...owning, plugins: [{ name: 'original-composition
   const mutant = process.env.SURVEY_COMPOSITION_MUTANT ? JSON.parse(process.env.SURVEY_COMPOSITION_MUTANT) : null
   let code = source
   if (process.env.SURVEY_COMPOSITION_COST && file.endsWith('/WorkbenchRegionOwners.tsx')) {
-    code = code.replace('entries.current.set(regionId, entry);', '(((globalThis as any).__regionCost ??= { copies: 0, visited: 0 }).registrations ??= []).push(regionId); entries.current.set(regionId, entry);')
-      .replace('entry.content = content;', '(((globalThis as any).__regionCost ??= { copies: 0, visited: 0 }).updates ??= []).push(regionId); entry.content = content;')
+    const register = 'const register = useCallback<Register>((regionId, entry) => {'
+    const publish = 'entry.content = content;'
+    if (code.split(register).length !== 2 || code.split(publish).length !== 2)
+      throw new Error('A composition cost probe requires exact Region registration and content publication')
+    code = code.replace(register, `${register} (((globalThis as any).__regionCost ??= { copies: 0, visited: 0 }).registrations ??= []).push(regionId);`)
+      .replace(publish, `(((globalThis as any).__regionCost ??= { copies: 0, visited: 0 }).updates ??= []).push(regionId); ${publish}`)
     code = code.replaceAll('new Map(current)', 'new Map(((globalThis as any).__regionCost ??= { copies: 0, visited: 0 }, (globalThis as any).__regionCost.copies++, (globalThis as any).__regionCost.visited += current.size, current))')
   }
   if (mutant?.file === file) {
@@ -20,4 +24,4 @@ export default defineConfig({ ...owning, plugins: [{ name: 'original-composition
   if (process.env.SURVEY_COMPOSITION_LOADED && /^(apps\/desktop\/src|packages\/core\/src)\//.test(file))
     appendFileSync(process.env.SURVEY_COMPOSITION_LOADED, JSON.stringify({ file, original: createHash('sha256').update(source).digest('hex'), loaded: createHash('sha256').update(code).digest('hex') }) + '\n')
   return code === source ? null : { code, map: null }
-} }, ...(owning.plugins ?? [])], test: { ...owning.test, setupFiles: [...(owning.test!.setupFiles as string[]), fileURLToPath(new URL('./native-listener.setup.ts', import.meta.url))], include: ['apps/desktop/test/survey-tab-composition.test.tsx', 'apps/desktop/test/survey-composition-mote-context.test.tsx'], hookTimeout: 30_000, testTimeout: 30_000 } })
+} }, ...(owning.plugins ?? [])], test: { ...owning.test, setupFiles: [...(owning.test!.setupFiles as string[]), fileURLToPath(new URL('./native-listener.setup.ts', import.meta.url))], include: ['apps/desktop/test/survey-tab-composition.test.tsx', 'apps/desktop/test/survey-composition-mote-context.test.tsx', 'apps/desktop/test/workbench-region-owner-scheduling.test.tsx'], hookTimeout: 30_000, testTimeout: 30_000 } })
