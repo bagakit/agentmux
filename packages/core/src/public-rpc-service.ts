@@ -570,7 +570,7 @@ const NATIVE_FIELDS = {
   'agent.conversation.snapshot.ls': ['hostId', 'agentSessionId', 'source', 'after', 'limit'],
   'agent.conversation.snapshot.release': ['hostId', 'agentSessionId', 'source', 'reference'],
   'agent.conversation.checkpoint': ['hostId', 'agentSessionId', 'nativePosition', 'nativeSnapshot', 'nativeSource'],
-  'agent.conversation.changes': ['hostId', 'agentSessionId', 'checkpoint', 'through', 'recover', 'limit', 'cursor', 'maxBytes', 'view'],
+  'agent.conversation.changes': ['hostId', 'agentSessionId', 'checkpoint', 'through', 'recover', 'source', 'limit', 'cursor', 'maxBytes', 'view'],
   'agent.conversation.release': ['hostId', 'agentSessionId', 'view'],
   'agent.conversation.watch': ['hostId', 'agentSessionId', 'view'],
   'agent.conversation.inspect': ['hostId', 'agentSessionId', 'limit', 'cursor', 'maxBytes', 'record', 'anchor', 'view', 'nativeSource', 'preserveCurrent'],
