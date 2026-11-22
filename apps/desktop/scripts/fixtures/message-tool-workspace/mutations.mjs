@@ -1,4 +1,6 @@
 export const mutations = [
+  { name: 'original-input-id-hidden', file: 'packages/client-ui/src/components/InputMailboxRecords.tsx',
+    testName: 'keeps unconfirmed records readable', before: '<dt>Record</dt><dd><code>{recordId}</code></dd>', after: '{null}' },
   { name: 'draft-link-open-disconnected', file: 'apps/desktop/src/renderer/src/components/DesktopClientUiProvider.tsx',
     testName: 'opens the exact draft link',
     before: 'void api.ui.openExternal(url).catch(useAppStore.getState().reportError)', after: 'void url' },

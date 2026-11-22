@@ -20,8 +20,13 @@ const trigger = () => dom.container.querySelector<HTMLButtonElement>('.composer_
 const unread = () => trigger().getAttribute('data-unread')
 const receiptKey = (id: string, hostId = 'local') => JSON.stringify([hostId, id])
 async function toggle(state: 'open' | 'closed') {
-  const event = new Event('toggle'); Object.defineProperty(event, 'newState', { value: state })
-  await act(async () => dom.container.querySelector('.composer-mailbox')!.dispatchEvent(event))
+  await act(async () => {
+    for (const type of ['beforetoggle', 'toggle']) {
+      const event = new Event(type)
+      Object.defineProperty(event, 'newState', { value: state })
+      dom.container.querySelector('.composer-mailbox')!.dispatchEvent(event)
+    }
+  })
   if (state === 'open') { await dom.click('[id$="-agents-tab"]'); await dom.click('[id$="-inbox-tab"]') }
 }
 async function show(sessionId = 'agent-1', hostId = 'local') {

@@ -180,8 +180,9 @@ it('keeps unconfirmed records readable with unknown author and original identity
   expect(panel().querySelector('.log-turn')?.getAttribute('data-speaker-role')).toBe('unknown')
   expect(panel().querySelector('.log-turn__body')?.textContent).toContain('原文末尾仍然可读。')
   await click(panel().querySelector('[aria-label="Message details"]'))
-  expect(panel().textContent).toContain('journal-0')
-  expect(panel().textContent).toContain('unconfirmed')
+  expect(panel().querySelector('.conversation-input-details__body code')?.textContent).toBe('journal-0')
+  expect(panel().querySelector('.message-delivery-disclosure > summary')?.textContent).toContain('本次读取未确认')
+  expect(panel().querySelector<HTMLDetailsElement>('.message-delivery-disclosure')?.open).toBe(false)
   expect(api.sessions.submitPrompt).not.toHaveBeenCalled()
 })
 

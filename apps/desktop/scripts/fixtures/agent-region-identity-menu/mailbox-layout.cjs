@@ -254,6 +254,20 @@ module.exports = async function ({ win, evaluate, waitFor, visible, painted, cli
     await evaluate(`${tab('system')}.focus()`); await key('Home', 'Home', 36); await waitFor(`document.activeElement===${tab('user')}`)
     await key('End', 'End', 35); await waitFor(`document.activeElement===${tab('system')}`)
     await preserve(before)
+    if (width === 320) {
+      await choose('user')
+      const record = `${folder('user')}.querySelector('[data-input-mailbox-key] button[data-record-key]')`
+      await waitFor(visible(record)); await reveal(record); await click(record)
+      const inputDetail = `${folder('user')}.querySelector('.composer-mailbox__detail[data-record-key]')`
+      const info = `${inputDetail}.querySelector('[aria-label="Message details"]')`
+      await waitFor(visible(info)); await reveal(info); await click(info)
+      const identity = `${inputDetail}.querySelector('.conversation-input-details__body .composer-mailbox__record-facts code')`
+      await waitFor(visible(identity))
+      assert.equal(await evaluate(`${identity}.textContent`), `layout-human-${theme}-${width}`)
+      assert.equal(await evaluate(`${inputDetail}.querySelector('.message-delivery-disclosure').open`), false)
+      await reveal(identity); await frame(width, theme, 'input-record-info')
+      await reveal(back); await click(back); await waitFor(visible(record))
+    }
     if (width === 380 && theme === 'dark') {
       await choose('user')
       const journal = `${folder('user')}.querySelectorAll('[data-input-mailbox-key] button[data-record-key]')`
