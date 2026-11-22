@@ -14,8 +14,28 @@ export type RecoveryQueueOptions = Readonly<{
   progressIntervalMs: number
 }>
 
+type RecoverySubject = Pick<RecoveryCandidate, 'key' | 'operation'>
+
+export type RecoveryQueueSample = Readonly<{
+  waiting: number
+  inFlight: number
+  capacity: number
+  nextCheckAt: number | null
+}>
+
+export type RecoveryQueueEvent = Readonly<{
+  at: number
+  stage: 'queued' | 'began' | 'released' | 'removed'
+  dependency: string
+  subject?: RecoverySubject
+  waitedMs?: number
+  outcome?: RecoveryCheck
+  requeued?: boolean
+  sample: RecoveryQueueSample
+}>
+
 type Group = {
-  waiting: Map<string, { candidate: RecoveryCandidate; due: number }>
+  waiting: Map<string, { candidate: RecoveryCandidate; due: number; queuedAt: number }>
   active: boolean
   interval?: number
   nextCheckAt: number
@@ -27,6 +47,7 @@ export class RecoveryQueue {
   private readonly candidates = new Map<string, RecoveryCandidate>()
   private readonly groups = new Map<string, Group>()
   private active = 0
+  private waiting = 0
   private nextDispatchAt = 0
   private timer: ReturnType<typeof setTimeout> | undefined
   private wakeAt: number | undefined
@@ -36,7 +57,8 @@ export class RecoveryQueue {
   constructor(
     schedule: RecoveryQueueOptions,
     private readonly check: (candidate: RecoveryCandidate) => Promise<RecoveryCheck>,
-    private readonly failed: (candidate: RecoveryCandidate, error: unknown) => void
+    private readonly failed: (candidate: RecoveryCandidate, error: unknown) => void,
+    private readonly observe?: (event: RecoveryQueueEvent) => void
   ) {
     if (!Number.isSafeInteger(schedule.concurrency) || schedule.concurrency < 1 ||
         ![schedule.dispatchIntervalMs, schedule.quietIntervalMs, schedule.progressIntervalMs]
@@ -64,10 +86,11 @@ export class RecoveryQueue {
     if (!group.active && this.active < this.schedule.concurrency) {
       this.wakeBy(Math.max(group.nextCheckAt, this.nextDispatchAt, entry.notBefore ?? 0))
     }
+    this.emit({ stage: 'queued', dependency: entry.dependency, subject: entry })
   }
 
   /** Reserve a slot for an already-qualified caller without waiting behind other work. */
-  tryAcquire(dependency: string): ((result: RecoveryCheck) => void) | undefined {
+  tryAcquire(dependency: string, subject?: RecoverySubject): ((result: RecoveryCheck) => void) | undefined {
     if (this.closed || this.active >= this.schedule.concurrency) return
     const now = Date.now(), group = this.groups.get(dependency)
     if (now < this.nextDispatchAt || group?.active || group?.waiting.size || (group && now < group.nextCheckAt)) return
@@ -75,11 +98,13 @@ export class RecoveryQueue {
     if (this.wakeAt !== undefined && this.wakeAt <= now && this.next(now).ready) return
     const acquired = this.group(dependency, now)
     this.begin(dependency, acquired)
+    this.emit({ stage: 'began', dependency, ...(subject ? { subject } : {}) })
     let held = true
     return result => {
       if (!held) return
       held = false
       this.complete(acquired, result)
+      this.emit({ stage: 'released', dependency, outcome: result, ...(subject ? { subject } : {}) })
     }
   }
 
@@ -102,13 +127,23 @@ export class RecoveryQueue {
       else this.wakeBy(group.nextCheckAt)
     }
     if (!this.groups.size) this.arm(undefined)
+    this.emit({ stage: 'removed', dependency: candidate.dependency, subject: candidate })
+  }
+
+  snapshot(): RecoveryQueueSample {
+    return { waiting: this.waiting, inFlight: this.active, capacity: this.schedule.concurrency, nextCheckAt: this.wakeAt ?? null }
+  }
+
+  private emit(event: Omit<RecoveryQueueEvent, 'at' | 'sample'>): void {
+    this.observe?.({ ...event, at: Date.now(), sample: this.snapshot() })
   }
 
   close(): void {
     this.closed = true
     this.candidates.clear()
     this.groups.clear()
-    clearTimeout(this.timer)
+    this.waiting = 0
+    this.arm(undefined)
   }
 
   private group(dependency: string, now: number, initialDelay = 0): Group {
@@ -122,14 +157,17 @@ export class RecoveryQueue {
   private addWaiting(group: Group, candidate: RecoveryCandidate, due = candidate.notBefore ?? 0): void {
     if (!group.waiting.size) group.earliestDue = due
     else if (group.earliestDue !== undefined) group.earliestDue = Math.min(group.earliestDue, due)
-    group.waiting.set(candidate.key, { candidate, due })
+    group.waiting.set(candidate.key, { candidate, due, queuedAt: Date.now() })
+    this.waiting++
   }
 
-  private removeWaiting(group: Group, candidate: RecoveryCandidate): void {
+  private removeWaiting(group: Group, candidate: RecoveryCandidate) {
     const entry = group.waiting.get(candidate.key)
     if (!entry) return
     group.waiting.delete(candidate.key)
+    this.waiting--
     if (entry.due === group.earliestDue) group.earliestDue = undefined
+    return entry
   }
 
   private dueAt(group: Group): number {
@@ -214,21 +252,26 @@ export class RecoveryQueue {
   }
 
   private async run(candidate: RecoveryCandidate, group: Group): Promise<void> {
-    this.removeWaiting(group, candidate)
+    const entry = this.removeWaiting(group, candidate)
     this.begin(candidate.dependency, group)
     this.wake()
+    this.emit({ stage: 'began', dependency: candidate.dependency, subject: candidate,
+      ...(entry ? { waitedMs: Math.max(0, Date.now() - entry.queuedAt) } : {}) })
     let outcome: RecoveryCheck = 'waiting'
     try {
       outcome = await this.check(candidate)
     } catch (error) {
       this.failed(candidate, error)
     } finally {
-      if (this.current(candidate)) {
+      const current = this.current(candidate)
+      if (current) {
         if (outcome === 'waiting') this.addWaiting(group, candidate)
         else if (outcome === 'deferred') this.addWaiting(group, candidate, Date.now() + (group.interval ?? this.schedule.quietIntervalMs))
         else this.candidates.delete(candidate.key)
       }
       this.complete(group, outcome)
+      if (!this.closed) this.emit({ stage: 'released', dependency: candidate.dependency, subject: candidate,
+        outcome, requeued: current && (outcome === 'waiting' || outcome === 'deferred') })
     }
   }
 }
