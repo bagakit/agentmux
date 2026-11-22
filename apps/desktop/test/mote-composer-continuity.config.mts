@@ -42,8 +42,6 @@ const mutations: Record<string, { file: string; from: string; to: string }> = {
   'queue-archives-before-draft-ack': { file: 'apps/desktop/src/renderer/src/store.ts',
     from: 'await checkpointLauncherState()\n    }\n    set(state => {\n      const { entry, session } = readOriginal(state)',
     to: '/* wrong: archive without destination ACK */\n    }\n    set(state => {\n      const { entry, session } = readOriginal(state)' },
-  'multi-query-auto-selects-remainder': { file: 'apps/desktop/src/renderer/src/components/AgentSessionComposer.tsx',
-    from: '!rolloverChoiceRequired.current && rollovers.length === 1', to: 'rollovers.length === 1' },
   'welcome-clears-later-draft': { file: 'apps/desktop/src/renderer/src/components/MoteConversationStart.tsx',
     from: "useLauncherState.getState().drafts[key] !== original.draft || original.lifetime !== lifetime.current || useLauncherState.getState().drafts[key]?.prompt !== original.prompt",
     to: 'original.lifetime !== lifetime.current' },

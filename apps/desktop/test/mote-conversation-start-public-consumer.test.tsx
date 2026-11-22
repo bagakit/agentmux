@@ -80,6 +80,12 @@ async function click(element: HTMLElement, label: string) {
   expect(button, label).toBeDefined(); await act(async () => button!.click())
 }
 
+async function continueQueuedRollover(element: HTMLElement, operationId: string) {
+  const button = () => element.querySelector<HTMLButtonElement>(`[data-mote-rollover="${operationId}"] button`)
+  await wait(() => expect(button()?.closest('[hidden],[inert]')).toBeNull())
+  await act(async () => button()!.click())
+}
+
 async function originalWelcome(providerId: 'codex' | 'claude' = 'claude') {
   const f = await createMoteConversationStartFixture({ providerId }); closes.push(f.close)
   const workspace = { ...f.target.expectedResource, id: f.target.expectedResource.workspaceId, hostId: f.target.expectedResource.hostId,
@@ -215,7 +221,7 @@ async function originalAutomatic(focusTask?: AgentMuxFocusTaskReference, ended =
   return { f, idle, reference, native, session, topic: topic!, operationId, prompt, before, due, node, binding }
 }
 
-it.each(['native-idle', 'confirmed end'] as const)('actual Desktop queue delivers the new Main query exactly once after %s', async cause => {
+it.each(['native-idle', 'confirmed end'] as const)('actual Desktop queue delivers the explicitly continued Main query exactly once after %s', async cause => {
   const { f, reference, native, session, operationId, prompt, before, due, node } = await originalAutomatic(undefined, cause === 'confirmed end')
   expect(due.mainRollover?.policy.kind).toBe(cause === 'native-idle' ? 'idle' : 'continuity-unavailable')
   let resume!: () => void
@@ -224,6 +230,9 @@ it.each(['native-idle', 'confirmed end'] as const)('actual Desktop queue deliver
   const advance = f.advance.getMockImplementation()!
   f.advance.mockImplementationOnce(async input => { await held; return advance(input) })
   const view = await mounted(node())
+  await wait(() => expect(view.element.querySelector('[data-mote-rollover]')).not.toBeNull())
+  expect(f.advance).not.toHaveBeenCalled()
+  await continueQueuedRollover(view.element, operationId)
   await wait(() => expect(f.advance).toHaveBeenCalledOnce())
   expect(useAppStore.getState().agentSteerQueues[session.id]?.[0]?.archived).not.toBe(true)
   expect((await f.main.readCurrentMoteMain(f.target)).current).toEqual(reference)
@@ -251,6 +260,7 @@ it('automatic Main setup with a real unconfirmed Query never archives the origin
     return input(...args)
   })
   const view = await mounted(node())
+  await continueQueuedRollover(view.element, operationId)
   await wait(() => expect(f.advance).toHaveBeenCalledOnce())
   const result = await f.advance.mock.results[0]!.value
   await wait(() => expect(view.element.textContent).toContain(due.mainRollover!.creationOperationId))
@@ -841,6 +851,7 @@ it('typed Focus rollover preserves the exact original reference through Composer
   expect(due.focusTask).toEqual(focusTask)
   const archive = vi.spyOn(useAppStore.getState(), 'archiveAgentSteer')
   const view = await mounted(node())
+  await continueQueuedRollover(view.element, operationId)
   await wait(() => expect(f.advance).toHaveBeenCalledOnce())
   // A recorded API call is not its response; do not race a second observation ahead of creation.
   const originalResponse = await f.advance.mock.results[0]!.value

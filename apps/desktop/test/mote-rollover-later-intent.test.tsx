@@ -21,7 +21,9 @@ import { MoteWorkface } from '../src/renderer/src/components/MoteWorkface'
 import { AgentSessionComposer } from '../src/renderer/src/components/AgentSessionComposer'
 import { DesktopClientUiProvider } from '../src/renderer/src/components/DesktopClientUiProvider'
 import { moteQuickBaseline } from '../../../packages/core/src/mote/preferences'
-import { scratchTopicLogicalPath } from '../../host/src/mote-topic-model'
+import { scratchTopicDirectoryName, scratchTopicLogicalPath } from '../../host/src/mote-topic-model'
+import { moteEntryDraftKey } from '../src/renderer/src/lib/mote-entry-hold'
+import { useLauncherState } from '../src/renderer/src/lib/launcher-state'
 import { moteGoalContext } from '../src/renderer/src/lib/mote-goals'
 
 vi.mock('electron', () => ({ app: { isPackaged: false }, nativeImage: {} }))
@@ -36,7 +38,7 @@ async function actualApp(policy: 'idle' | 'executor-change' = 'idle', observatio
   const dispose = await useAppStore.getState().initialize(); dispose?.()
   const app = createMoteApp(); closes.push(app.dispose)
   const f = await createMoteConversationStartFixture({ providerId: 'claude' }); closes.push(f.close)
-  await f.start('later-intent-original-main', 'Earlier original question'); const initialSetup = await f.setup('later-intent-original-main')
+  await f.start('later-intent-original-main', 'Earlier original question'); const initialSetup = await f.settledSetup('later-intent-original-main')
   const idle = policy === 'idle' ? await f.qualifyMainIdle(1) : { snapshot: await f.main.readCurrentMoteMain(f.target) }
   const reference = idle.snapshot.current!, native = (await f.h.client.readAgentSession(reference.sessionId))!
   if (policy === 'executor-change') {
@@ -64,6 +66,8 @@ async function actualApp(policy: 'idle' | 'executor-change' = 'idle', observatio
   // directory observation, whose logical address has not been confirmed.
   const topics = observation ? originalTopics.map(item => item.id === topic.id
     ? { ...item, directoryPath: undefined, ...(issue ? { readError: issue } : {}) } as unknown as typeof item : item) : originalTopics
+  const draftKey = moteEntryDraftKey({ workspace, topic, rootPath: scratchTopicLogicalPath(workspace, topics.find(item => item.id === topic.id)!) ?? scratchTopicDirectoryName(topic.id) })
+  const mainDraft = () => useLauncherState.getState().drafts[draftKey]?.prompt
   const state = (await f.spatial.read())!, spaceId = directoryIdentity('local', foreignOrigin.identityDirectoryPath!), zoneId = homeZoneId(spaceId)
   await f.spatial.commit({ expectedRevision: state.revision, graph: { ...state.graph,
     spaces: [...state.graph.spaces, { spaceId, kind: 'mote', topicId: foreign.id, name: 'Other Mote', hostId: 'local', directoryPath: foreignOrigin.physicalDirectoryPath!, projectId: null }],
@@ -112,14 +116,15 @@ async function actualApp(policy: 'idle' | 'executor-change' = 'idle', observatio
   await app.mount()
   await act(async () => requestPmoTeamsTopicFloatingOpen({ targetTopicId: topic.id }))
   const body = () => app.panel().querySelector<HTMLElement>('.mote-workface__original:not([hidden])')
-  await wait(() => expect(body()?.querySelector('[aria-label="Message Agent"]'), app.panel().textContent ?? '').toBeTruthy())
+  const composer = () => app.panel().querySelector<HTMLElement>('.mote-composer-surface:not([hidden])')
+  await wait(() => expect(composer()?.querySelector('[aria-label="Message Agent"]'), app.panel().textContent ?? '').toBeTruthy())
   return { app, f, reference, native, initialSetup, session, topic, observedTopic: topics.find(item => item.id === topic.id)!, workspace,
-    foreign, submit, open, advance, body, resume, decisionReady: () => decisionReady }
+    foreign, submit, open, advance, body, composer, mainDraft, resume, decisionReady: () => decisionReady }
 }
 async function pendingQuery(policy: 'idle' | 'executor-change' = 'idle') {
   const f = await actualApp(policy), prompt = 'Continue this original Q after my later choice'
-  const editor = f.body()!.querySelector<HTMLElement>('[aria-label="Message Agent"]')!
-  await moteType(editor, prompt); await moteClick(button(f.body()!, 'Send'))
+  const editor = f.composer()!.querySelector<HTMLElement>('[aria-label="Message Agent"]')!
+  await moteType(editor, prompt); await moteClick(button(f.composer()!, 'Send'))
   await wait(() => expect(f.submit).toHaveBeenCalledOnce())
   await wait(() => expect(f.decisionReady()).toBe(true))
   const original = useAppStore.getState().agentSteerQueues[f.session.id]![0]!
@@ -131,7 +136,7 @@ async function pendingQuery(policy: 'idle' | 'executor-change' = 'idle') {
 
 it.each(['idle', 'executor-change'] as const)('actual App late Core %s rollover respects later same-Agent member, keeps Q and offers an explicit single continuation', async policy => {
   const f = await pendingQuery(policy)
-  await moteType(f.editor, 'Later unsent member draft')
+  await moteType(f.editor, 'Later unsent Main draft')
   // The original Agent/object entry carries an explicit member intent, even for
   // the same Host/Session as Main. The Threads inventory omits the current Main.
   await act(async () => requestPmoTeamsTopicFloatingOpen({ targetTopicId: f.topic.id, reference: f.reference }))
@@ -142,7 +147,7 @@ it.each(['idle', 'executor-change'] as const)('actual App late Core %s rollover 
   await wait(() => expect(useAppStore.getState().agentSteerQueues[f.session.id]![0]!.mainRollover).toBeDefined())
   expect(f.app.panel().querySelector('[data-mote-workface]')?.getAttribute('data-mote-section')).toBe('threads')
   expect(f.body()).toBe(originalBody); expect(f.body()!.querySelector('[aria-label="Message Agent"]')).toBe(originalEditor)
-  expect(useAppStore.getState().agentComposerDrafts[f.session.id]).toBe('Later unsent member draft')
+  expect(f.mainDraft()).toBe('Later unsent Main draft')
   const retained = useAppStore.getState().agentSteerQueues[f.session.id]![0]!
   expect(retained.archived).not.toBe(true)
   expect(retained).toMatchObject({ operationId: f.original.operationId, text: f.prompt,
@@ -164,7 +169,7 @@ it.each(['idle', 'executor-change'] as const)('actual App late Core %s rollover 
   expect((await f.f.h.client.readAgentSession(f.reference.sessionId))?.run).toEqual(f.native.run)
   expect((await f.f.rpc.call('space.mote.dialogue.input.inspect', { target: f.f.target, operationId: 'later-intent-original-main_query' })).route).toEqual(f.initialSetup.deferredInput!.route)
   expect((await f.f.spatial.read())!.graph.resources['tab:old-tab']).toEqual({ draft: 'original draft' })
-  expect(useAppStore.getState().agentComposerDrafts[f.session.id]).toBe('Later unsent member draft')
+  expect(f.mainDraft()).toBe('Later unsent Main draft')
   expect(f.f.h.started).toHaveLength(2); expect(f.f.h.inner.kernel.stop).not.toHaveBeenCalled()
 }, 45_000)
 
@@ -196,6 +201,9 @@ it('an actual App Query survives the real Composer and Workface rejecting anothe
   expect(useAppStore.getState().agentSteerQueues[f.session.id]![0]!.archived).not.toBe(true)
   // Settle the destination's own entry before admitting its original Composer.
   await render(false, false); await render(false)
+  await wait(() => expect(button(element, '接到新对话')).toBeDefined())
+  expect(f.open).not.toHaveBeenCalled()
+  await moteClick(button(element, '接到新对话'))
   await wait(() => expect(f.advance).toHaveBeenCalledOnce())
   await wait(() => expect(useAppStore.getState().agentSteerQueues[f.session.id]![0]!.archived).toBe(true))
   // Same original Composer survives the target change; a remount cannot reset handled for the test.
@@ -207,7 +215,7 @@ it('an actual App Query survives the real Composer and Workface rejecting anothe
 
 it.each(['missing-directory', 'directory-read-failed'] as const)('actual Main retains its healthy workface when the logical directory is %s', async observation => {
   const f = await actualApp('idle', observation), state = useAppStore.getState()
-  const editor = f.body()!.querySelector<HTMLElement>('[aria-label="Message Agent"]')!
+  const editor = f.composer()!.querySelector<HTMLElement>('[aria-label="Message Agent"]')!
   expect(scratchTopicLogicalPath(f.workspace, f.observedTopic)).toBeNull()
   expect(moteGoalContext(state, { workspace: f.workspace, topic: f.observedTopic, rootPath: f.topic.directoryPath })).toMatchObject({
     sourceUnconfirmed: true, contentRef: null, sessionIds: []
@@ -217,11 +225,69 @@ it.each(['missing-directory', 'directory-read-failed'] as const)('actual Main re
     ? 'Original directory observation unavailable' : 'Mote metadata is not confirmed')
   await moteType(editor, 'Original healthy Main draft while directory is unknown')
   await settleMoteApp()
-  expect(f.body()!.querySelector('[aria-label="Message Agent"]')).toBe(editor)
-  expect(useAppStore.getState().agentComposerDrafts[f.session.id]).toBe('Original healthy Main draft while directory is unknown')
+  expect(f.composer()!.querySelector('[aria-label="Message Agent"]')).toBe(editor)
+  expect(f.mainDraft()).toBe('Original healthy Main draft while directory is unknown')
   expect(useAppStore.getState().tabs[f.reference.tabId]).toBe(state.tabs[f.reference.tabId])
   expect((await f.f.main.readCurrentMoteMain(f.f.target)).current).toEqual(f.reference)
   expect((await f.f.h.client.readAgentSession(f.reference.sessionId))?.run).toEqual(f.native.run)
   expect(f.f.h.started).toHaveLength(1); expect(f.f.h.inner.kernel.stop).not.toHaveBeenCalled()
   expect(f.open).not.toHaveBeenCalled(); expect(f.advance).not.toHaveBeenCalled(); expect(f.submit).not.toHaveBeenCalled()
+}, 45_000)
+
+it('only the originating floating Discussion enters rollover when the same Main is editable in Space', async () => {
+  const f = await actualApp()
+  await act(async () => requestPmoTeamsTopicFloatingClose({ restoreFocus: false }))
+  await act(async () => { await useAppStore.getState().openScratchTopic(f.topic.id, f.workspace.id, { tabId: f.reference.tabId }) })
+  await settleMoteApp()
+  await moteClick(button(f.app.container.querySelector('.mote-space-frame__header')!, 'Discussion'))
+  await act(async () => requestPmoTeamsTopicFloatingOpen({ targetTopicId: f.topic.id }))
+  await settleMoteApp()
+
+  const space = f.app.container.querySelector<HTMLElement>(`.workbench-context-frame[data-mote-workface="${f.topic.id}"]`)!
+  const floating = f.app.panel().querySelector<HTMLElement>(`.mote-workface[data-mote-workface="${f.topic.id}"]`)!
+  const stage = (face: HTMLElement) => face.querySelector<HTMLElement>('.mote-composer-stage')!
+  const editor = (face: HTMLElement) => face.querySelector<HTMLElement>('.mote-composer-surface [aria-label="Message Agent"]')!
+  await wait(() => {
+    for (const face of [space, floating]) {
+      expect(face.dataset.moteSection).toBe('discussion')
+      expect(stage(face).dataset.phase).toBe('conversation')
+      expect(editor(face)).toBeTruthy()
+      expect(editor(face).closest('[hidden],[inert],[aria-hidden=true]')).toBeNull()
+    }
+  })
+  const originalEditor = editor(space)
+  expect(editor(floating)).not.toBe(originalEditor)
+  const prompt = 'Carry the question sent from this floating Discussion'
+  await moteType(editor(floating), prompt)
+  const send = () => floating.querySelector<HTMLButtonElement>('.mote-composer-surface [aria-label=Send]')!
+  await wait(() => expect(send()?.disabled).toBe(false))
+  await moteClick(send())
+  await wait(() => expect(f.submit).toHaveBeenCalledOnce())
+  await wait(() => expect(f.decisionReady()).toBe(true))
+  const query = useAppStore.getState().agentSteerQueues[f.session.id]![0]!
+  expect(query.text).toBe(prompt)
+
+  let release!: () => void
+  const gate = new Promise<void>(resolve => { release = resolve })
+  closes.push(release)
+  const advance = f.advance.getMockImplementation()!
+  f.advance.mockImplementation(async input => { await gate; return advance(input) })
+  try {
+    await act(async () => f.resume())
+    await wait(() => expect(f.advance).toHaveBeenCalledOnce())
+    expect(stage(floating).dataset.phase).toBe('welcome')
+    expect(stage(space).dataset.phase).toBe('conversation')
+    expect(editor(space)).toBe(originalEditor)
+    expect(space.querySelector('.mote-workface__original')?.hasAttribute('hidden')).toBe(false)
+  } finally { await act(async () => release()) }
+
+  await wait(() => expect(useAppStore.getState().agentSteerQueues[f.session.id]?.find(item => item.operationId === query.operationId)?.archived).toBe(true))
+  const decision = useAppStore.getState().agentSteerQueues[f.session.id]!.find(item => item.operationId === query.operationId)!.mainRollover!
+  expect(f.open).toHaveBeenCalledOnce()
+  expect(f.open.mock.calls[0]![0].operationId).toBe(decision.creationOperationId)
+  const accepted = await f.f.setup(decision.creationOperationId, false)
+  expect(accepted.record?.moteMain?.deferredInput).toMatchObject({ operationId: query.operationId, prompt })
+  expect(f.submit).toHaveBeenCalledOnce()
+  expect(f.advance).toHaveBeenCalledOnce()
+  expect(f.f.h.started).toHaveLength(2)
 }, 45_000)

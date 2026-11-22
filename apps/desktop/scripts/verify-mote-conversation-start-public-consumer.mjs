@@ -12,7 +12,7 @@ const config = 'apps/desktop/test/mote-conversation-start-public-consumer.config
 const test = 'apps/desktop/test/mote-conversation-start-public-consumer.test.tsx'
 const mutations = ['welcome-query-dropped', 'welcome-unaccepted-clears-draft', 'welcome-reading-cancels-landing', 'menu-unconfirmed-hides-recovery',
   'rollover-ipc-decision-dropped', 'rollover-treated-as-send-error', 'rollover-unconfirmed-archives', 'rollover-foreign-start-archives',
-  'rollover-not-discovered', 'rollover-multiple-auto-selects', 'rollover-target-unchecked', 'closed-history-needs-live-occurrence', 'discussion-merges-same-session-periods',
+  'rollover-single-continuation-hidden', 'rollover-multiple-auto-selects', 'rollover-target-unchecked', 'closed-history-needs-live-occurrence', 'discussion-merges-same-session-periods',
   'period-upper-dropped', 'period-wire-assembly-dropped', 'period-source-key-collapsed', 'hidden-period-reads']
 // Baseline/restored run all cases. Each mutant runs its exact real consumer oracle.
 const targets = {
@@ -20,11 +20,11 @@ const targets = {
   'welcome-unaccepted-clears-draft': 'a real unconfirmed deferred input',
   'welcome-reading-cancels-landing': 'reading, clicking or switching apps while the first message starts',
   'menu-unconfirmed-hides-recovery': 'a real unconfirmed deferred input',
-  'rollover-ipc-decision-dropped': 'actual Desktop ordered queue',
-  'rollover-treated-as-send-error': 'actual Desktop ordered queue',
+  'rollover-ipc-decision-dropped': 'exactly once after native-idle',
+  'rollover-treated-as-send-error': 'exactly once after native-idle',
   'rollover-unconfirmed-archives': 'automatic Main setup',
   'rollover-foreign-start-archives': 'an accepted different manual start',
-  'rollover-not-discovered': 'actual Desktop ordered queue',
+  'rollover-single-continuation-hidden': 'exactly once after native-idle',
   'rollover-multiple-auto-selects': 'multiple actual Core rollover',
   'rollover-target-unchecked': 'the actual Mote workface refuses',
   'closed-history-needs-live-occurrence': 'a closed historical occurrence',
