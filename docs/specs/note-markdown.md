@@ -36,6 +36,8 @@ title: "研究记录"
 需要独立地址又尚未锚定的块仍可读，`unanchoredBlockCount` 反映这部分覆盖缺口。卡内无需独立地址的正文不计入。按标题解析只会返回符合观察合同的稳定目标。
 重复身份不自动改写或选首；同文件重复块／引用 ID 按原 schema 报解析问题，跨资源重复 Note ID 在图中保持歧义。
 
+Recall 用原文件的头部确认注册页的 Note ID，正文格式错误仍可在原工作面查看。Source 编辑器用同一 Markdown 读取器提示格式错误。有确切位置时标记原文范围。富文本预览遇到无效正文时提供打开原 Source 的操作，已定位的错误可直接跳到对应行。锚点冲突要由编辑者确认保留哪一个原地址。
+
 ### Recall 知识卡
 
 在 Note 正文顶层写 `:::card{#编号}`，用单独成段的 `:::` 结束。边界前后留空行。中间写普通 Markdown，前后可以混写普通笔记。
@@ -325,6 +327,8 @@ parent 未知不丢弃独立已知创建者。GUI 和 CLI 共享原权限、可�
 ## 存量转换与恢复
 
 Desktop 启动时，原 Notes 库通过 NotesStorage 事务把旧 `.note.md` 文件改为 `.recall.md`，保留原字节、正文修订、Note／Block ID、归因和历史。可以通过 `amux notebook storage inspect` 查迁移结果，也可以在原目录上重新发起同目录转换。库外文件保留原路径，沿同一格式读写。Recall 链接和共享块按稳定身份解析。普通 Markdown 的相对文件链接仍指向其字面路径。
+
+搜索、引用发现和目录迁移从活跃正文发现 Note。NotesStorage 的事务备份及共享块删除的归集文件留在原恢复路径，可按历史回执中的准确资源核对。
 
 原 `.note.json` 和 JSON 目录只作显式一次转换输入。原 NotesStorage journal 配合
 [Desktop Main 转换适配器](../../apps/desktop/src/main/note-legacy-conversion.ts) 校验原身份、全部语义与 source／target hashes，
