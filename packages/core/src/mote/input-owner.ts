@@ -6,6 +6,7 @@ import type {
   ConversationReadRecord
 } from '../conversation-changes.js'
 import { AgentMuxError } from '../errors.js'
+import { observeRead } from '../observation-read.js'
 import type { DurableAgentMuxMessageQueue } from '../agent-global-message-queue.js'
 import { agentPromptCondition, type AgentPromptInputKey } from '../agent-prompt-condition.js'
 import { agentTurnCompletionIdentity } from '../agent-session-identity.js'
@@ -78,6 +79,21 @@ export class MoteInputOwner {
   private readonly reads = new Set<AbortController>()
   private disposed = false
   constructor(private readonly deps: Dependencies) {}
+
+  /** Read the frozen location for this exact attempt without consulting current Mote topology. */
+  async readPromptSource(key: AgentPromptInputKey, signal?: AbortSignal): Promise<AgentInputMoteSource | undefined> {
+    signal?.throwIfAborted()
+    try {
+      const origin = { kind: 'prompt' as const, key }
+      const original = await observeRead(this.deps.queue.readMoteInputObservation(moteInputObservationId(origin)), signal)
+      signal?.throwIfAborted()
+      return original && (original.sourceStatus === 'confirmed' || original.sourceStatus === 'self') &&
+        isDeepStrictEqual(original.origin, origin) ? original.source : undefined
+    } catch {
+      signal?.throwIfAborted()
+      return undefined
+    }
+  }
 
   private issue(member: string, error: unknown): void {
     const text = error instanceof Error ? error.message : String(error)

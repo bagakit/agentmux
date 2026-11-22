@@ -10,6 +10,15 @@ import type {
   AgentTimelineSnapshot
 } from './types.js'
 import { recordedConversationAuthor } from './conversation-author.js'
+import type { AgentPromptInputKey } from './agent-prompt-condition.js'
+
+export function sessionUserMessageMoteInputKey(message: AgentSessionUserMessage): AgentPromptInputKey | undefined {
+  const adoption = message.conversation?.adoptedInput
+  const key = message.source.kind === 'native'
+    ? adoption?.purpose === undefined ? adoption?.key : undefined
+    : message.author.kind === 'human' && message.publicContent === 'confirmed' ? message.inputRef : undefined
+  return key?.agentSessionId === message.agentSessionId ? key : undefined
+}
 
 function inputConversation(conversation: AgentSessionUserMessage['conversation']): Pick<AgentSessionUserMessage, 'conversation'> {
   if (!conversation) return {}

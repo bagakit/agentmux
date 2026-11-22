@@ -1129,6 +1129,8 @@ export type AgentSessionUserMessage = {
   sourceRecord?: import('./conversation-changes.js').ConversationWindowBoundary
   /** Original captured user input identity; never inferred from the body or submission label. */
   inputRef?: import('./agent-prompt-condition.js').AgentPromptInputKey
+  /** Host-confirmed original Mote location of this exact input, when available. */
+  moteSource?: import('./mote/input-source.js').AgentInputMoteSource
   /** Minimal original reading relationships, independent of the projected body and its ID. */
   conversation?: Pick<import('./conversation-stream.js').ConversationRecordProvenance, 'sameEvent' | 'nativeInput' | 'adoptedInput'>
   author: AgentSessionUserMessageAuthor

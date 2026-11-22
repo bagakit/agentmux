@@ -20,6 +20,8 @@ import { parseConversationProvenance } from './conversation-provenance.js'
 import { validateAgentPromptInputKey } from './agent-prompt-condition.js'
 import type { AgentMuxRunRef, AgentSessionHistoryItem, AgentTimelineItem, AgentSessionHistorySource, AgentSessionUserMessage, AgentCapturedTimelineStream } from './types.js'
 import { normalizeFollowUpPrompts } from './agent-follow-up-prompts.js'
+import { parseAgentInputMoteSource } from './mote/input-source.js'
+import { sessionUserMessageMoteInputKey } from './session-user-messages.js'
 
 // Pure wire/data contract. Host readers own crypto, source IO and read leases;
 // Hosted/browser consumers validate the same result without importing those owners.
@@ -227,7 +229,7 @@ export function parseUserMessageHistoryPage(value: unknown, input: AgentSessionH
     (!text(nativeSource.providerId) || !text(nativeSource.nativeSessionId)) || input.nativeSource &&
     (nativeSource?.providerId !== input.nativeSource.providerId || nativeSource?.nativeSessionId !== input.nativeSource.nativeSessionId)) return bad()
   for (const value of page.userMessages) {
-    const message = rpcRecord(value, ['id', 'rawId', 'agentSessionId', 'turnId', 'source', 'sourceRecord', 'inputRef', 'inputSubmission', 'conversation', 'author', 'authorProfile', 'inputImages', 'inputContext', 'inputContextSource', 'inputContextCaptureProof', 'publicContent', 'declaredTrigger', 'content', 'contentParts', 'questionAnswers', 'questionDiagnostic', 'recordedAt', 'deliveryStatus'], 'CONTROL_PROTOCOL_ERROR')
+    const message = rpcRecord(value, ['id', 'rawId', 'agentSessionId', 'turnId', 'source', 'sourceRecord', 'inputRef', 'moteSource', 'inputSubmission', 'conversation', 'author', 'authorProfile', 'inputImages', 'inputContext', 'inputContextSource', 'inputContextCaptureProof', 'publicContent', 'declaredTrigger', 'content', 'contentParts', 'questionAnswers', 'questionDiagnostic', 'recordedAt', 'deliveryStatus'], 'CONTROL_PROTOCOL_ERROR')
     if (typeof message.id !== 'string' || !message.id || typeof message.rawId !== 'string' || !message.rawId || message.agentSessionId !== input.agentSessionId || typeof message.content !== 'string' ||
       !Array.isArray(message.contentParts) || message.recordedAt !== undefined && (!Number.isSafeInteger(message.recordedAt) || (message.recordedAt as number) < 0) ||
       message.deliveryStatus !== undefined && !['complete', 'failed', 'unverified'].includes(String(message.deliveryStatus))) return bad()
@@ -263,6 +265,10 @@ export function parseUserMessageHistoryPage(value: unknown, input: AgentSessionH
       } catch { return bad() }
     }
     const author = rpcRecord(message.author, undefined, 'CONTROL_PROTOCOL_ERROR')
+    try {
+      if (message.moteSource !== undefined && (!sessionUserMessageMoteInputKey(message as AgentSessionUserMessage) ||
+          !sameOriginal(parseAgentInputMoteSource(message.moteSource), message.moteSource))) return bad()
+    } catch { return bad() }
     if (message.inputSubmission !== undefined) {
       const observedInput = author.kind === 'human' || author.kind === 'external' && message.inputRef !== undefined &&
         validateAgentPromptInputKey(message.inputRef).kind === 'message'

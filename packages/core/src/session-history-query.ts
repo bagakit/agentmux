@@ -4,7 +4,7 @@ import parser from 'stream-json/parser.js'
 import type { Token } from 'stream-json/parser.js'
 import { AgentMuxError } from './errors.js'
 import { rpcRecord } from './rpc-data.js'
-import { projectSessionUserMessages, sessionHistoryTextForReading } from './session-user-messages.js'
+import { projectSessionUserMessages, sessionHistoryTextForReading, sessionUserMessageMoteInputKey } from './session-user-messages.js'
 import { conversationRevision } from './conversation-stream.js'
 import type { AgentSessionHistoryReadInput, AgentSessionHistoryReadPage, AgentSessionHistoryReader, AgentSessionHistoryReadContext } from './session-history-reader.js'
 import type { AgentSessionHistoryDescriptor, AgentSessionHistoryPage, AgentSessionHistoryItem, AgentTimelineItem, AgentSessionHistoryContentPart, AgentSessionHistoryQuestionAnswer, AgentSessionHistorySource, AgentCapturedTimelinePage } from './types.js'
@@ -330,5 +330,21 @@ export async function readAgentSessionHistoryQuery(owner: Reader, input: AgentSe
     position.index++; result.scan!.examined++
   }
   if (!result.scan!.complete) result.nextCursor = cursor()
+  if (result.userMessages?.length && options.readMoteInputSource) {
+    // Reading the optional location never expands the original scan or displaces a body.
+    let available: number | undefined
+    for (const message of result.userMessages) {
+      const key = sessionUserMessageMoteInputKey(message)
+      if (!key) continue
+      const moteSource = await options.readMoteInputSource(key)
+      if (!moteSource) continue
+      available ??= budgetBytes - 1024 - Buffer.byteLength(JSON.stringify(result))
+      const added = Buffer.byteLength(JSON.stringify({ moteSource })) - 1
+      if (added <= available) {
+        message.moteSource = moteSource
+        available -= added
+      }
+    }
+  }
   return result
 }

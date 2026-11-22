@@ -3512,7 +3512,8 @@ export class AgentMuxClient {
       // is distinct from the execution Host retained in its own durable descriptor.
       const descriptor = input.hostId === 'local' ? await this.historyDescriptor(input.agentSessionId) : undefined
       const page = await readAgentSessionHistory(this, descriptor ? { ...input, hostId: descriptor.hostId } : input,
-        { ...options, resolveSource: id => this.historyDescriptor(id), readPinnedNativeHistory: (id, query, source) => this.readSessionHistoryPage(id, query, source), readCapturedHistory: async (id, query) => {
+        { ...options, resolveSource: id => this.historyDescriptor(id), readPinnedNativeHistory: (id, query, source) => this.readSessionHistoryPage(id, query, source),
+          readMoteInputSource: key => this.moteInputs.readPromptSource(key, options.signal), readCapturedHistory: async (id, query) => {
           if (!isUserMessageHistoryRead(input) || input.cursor || query?.throughSequence !== undefined) return this.store.readCapturedHistory(id, query)
           const { inputJournal, failure } = await this.readInputConversationCut(id, options.signal)
           const captured = await this.store.readCapturedHistory(id, query)
