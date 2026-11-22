@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import ctxmuxArtifacts from '../src/ctxmux-artifact-contract.json' with { type: 'json' }
 import fsNative from 'fs-native-extensions'
+import { packageBuildInputs, writePackageBuildIdentity } from '../../../scripts/package-build-identity.mjs'
 import { buildHookWorker } from './build-hook-worker.mjs'
 
 const execFileAsync = promisify(execFile)
@@ -48,6 +49,7 @@ try {
     cwd: packageRoot,
     maxBuffer: 1024 * 1024
   })
+  const inputs = await packageBuildInputs(packageRoot)
   const manifestPath = join(artifactRoot, 'manifest.json')
   if (await sha256(manifestPath) !== expectedManifestSha256) {
     throw new Error('CtxMux build input manifest digest does not match the pinned consumer contract.')
@@ -128,6 +130,7 @@ try {
       '-o', join(candidate, 'native-socket-peer-darwin')
     ], { cwd: packageRoot, maxBuffer: 1024 * 1024 })
   }
+  await writePackageBuildIdentity(packageRoot, candidate, inputs)
   const published = join(packageRoot, 'dist')
   // rename handles a first publication, including two concurrent first builds.
   // Replacing an existing complete, nonempty directory requires an atomic exchange.
