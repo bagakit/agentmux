@@ -1,9 +1,17 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { readFile, appendFile } from 'node:fs/promises'
+import { readFile, appendFile, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { AgentMuxFileAgentSessionStore, AgentMuxLifecycleReservation } from '../src/agent-session-store.js'
+import type { AgentTimelineMutation } from '../src/types.js'
+import { readCapturedHistoryOpening } from '../src/captured-history.js'
+import { consumeConversationWindowPage, projectConversationWindow, type AgentConversationReadPage } from '../src/conversation.js'
+import { connectAgentMuxRpc } from '../src/public-rpc-client.js'
+import { AgentMuxControlServer } from '../src/public-rpc-server.js'
 import { rpcOwnerFixture } from './helpers/public-rpc-owner.js'
 import { capturedStorageRecords, writeCapturedLegacyFixture } from './helpers/captured-history-fixture.js'
+import { savedQuestionJsonl, savedQuestionSource } from './helpers/codex-saved-question.js'
 
 const closes: Array<() => Promise<void>> = []
 afterEach(async () => {
@@ -15,14 +23,15 @@ const deferred = () => {
   const promise = new Promise<void>(done => { resolve = done })
   return { promise, resolve }
 }
-function pauseCommits(store: AgentMuxFileAgentSessionStore, count = 1) {
-  const owner = store as unknown as { commit(signal?: AbortSignal): Promise<void> }
+function pauseCommits(store: AgentMuxFileAgentSessionStore, count = 1, stage: 'before' | 'after' = 'before') {
+  const owner = store as unknown as { commit(signal?: AbortSignal, onAttempt?: () => void): Promise<void> }
   const original = owner.commit.bind(owner), gates = Array.from({ length: count }, deferred), entered = gates.map(() => deferred())
   let index = 0
-  vi.spyOn(owner, 'commit').mockImplementation(async signal => {
+  vi.spyOn(owner, 'commit').mockImplementation(async (...args) => {
     const current = index++
+    if (stage === 'after') await original(...args)
     if (gates[current]) { entered[current]!.resolve(); await gates[current]!.promise }
-    await original(signal)
+    if (stage === 'before') await original(...args)
   })
   return gates.map((gate, index) => ({ entered: entered[index]!.promise, release: gate.resolve }))
 }
@@ -43,6 +52,147 @@ function retainsOriginal(f: Awaited<ReturnType<typeof fixture>>, page: Awaited<R
   expect(page.records.map(record => record.item)).toEqual(f.expected)
   if (f.page) expect(page.stream).toEqual(f.page.stream)
 }
+
+async function conversationFixture(prepare?: (f: Awaited<ReturnType<typeof fixture>>) => Promise<void>) {
+  const f = await fixture()
+  await prepare?.(f)
+  const server = new AgentMuxControlServer({ socketPath: join(f.root, 'control.sock'), coreClients: f.coreClients })
+  await server.start(); closes.push(() => server.stop())
+  const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: server.path } })
+  closes.push(() => rpc.dispose())
+  const ref = { hostId: 'local', agentSessionId: f.sid }
+  const input = { ...ref, inputProjection: 'committed' as const, limit: 30 }
+  async function complete(request: Promise<AgentConversationReadPage>) {
+    const result = consumeConversationWindowPage(await request)
+    if (result.kind !== 'complete') throw new Error('The small Captured fixture needs one complete frame.')
+    return result.snapshot
+  }
+  const inspect = (view?: string) => complete(rpc.call('agent.conversation.inspect', { ...input, ...(view ? { view } : {}) }))
+  const original = await inspect()
+  const cut = { kind: 'captured' as const, epoch: f.page!.stream.epoch, sequence: f.page!.stream.sequence }
+  const items = (snapshot: typeof original) => projectConversationWindow(snapshot).captured.items
+  expect(original.window.checkpoint.frontier.cuts).toContainEqual(cut)
+  expect(items(original).find(item => item.id === f.legacy.target.id)?.toolOutput).toBe(f.legacy.completed.toolOutput)
+  const nextOutput = 'Next confirmed tool output 中🙂'
+  const publishNext = () => {
+    const owner = f.client as unknown as {
+      persistAndPublishTimeline(mutation: AgentTimelineMutation, evidence: { source: 'native-hook'; observedAt: number; run: typeof f.session.run },
+        sourceHostId: string): Promise<void>
+    }
+    const updatedAt = f.legacy.completed.updatedAt + 1
+    return owner.persistAndPublishTimeline({ type: 'update', agentSessionId: f.sid, itemId: f.legacy.target.id, updatedAt,
+      toolOutput: nextOutput }, { source: 'native-hook', observedAt: updatedAt, run: f.session.run }, ref.hostId)
+  }
+  const changes = (snapshot: typeof original) => complete(rpc.call('agent.conversation.changes',
+    { ...input, view: snapshot.window.view!, checkpoint: snapshot.window.checkpoint }))
+  const retainsOriginalCut = (snapshot: typeof original) => {
+    expect(snapshot.scope).toEqual(original.scope)
+    expect(snapshot.window.checkpoint.frontier.cuts).toContainEqual(cut)
+    expect(items(snapshot)).toEqual(items(original))
+  }
+  const advancesOriginalView = async (snapshot: typeof original) => {
+    expect(snapshot.window.view).toBeTruthy()
+    const live = await changes(snapshot)
+    expect(live.scope).toEqual(original.scope)
+    expect(live.window.id).toBe(snapshot.window.id)
+    expect(live.window.checkpoint.frontier.cuts).toContainEqual({ ...cut, sequence: cut.sequence + 1 })
+    expect(items(live).filter(item => item.id === f.legacy.target.id)).toMatchObject([{ toolOutput: nextOutput }])
+  }
+  return { ...f, inspect, original, cut, nextOutput, publishNext, retainsOriginalCut, advancesOriginalView }
+}
+
+function nextUnixInspect(client: Awaited<ReturnType<typeof fixture>>['client']) {
+  const arrival = deferred(), inspect = client.readAgentConversation.bind(client)
+  vi.spyOn(client, 'readAgentConversation').mockImplementationOnce((...args) => { arrival.resolve(); return inspect(...args) })
+  return arrival.promise
+}
+
+function physicalCapturedCut(f: Awaited<ReturnType<typeof conversationFixture>>) {
+  const db = new DatabaseSync(f.store.path, { readOnly: true })
+  try {
+    const sequence = db.prepare('SELECT sequence FROM captured_streams WHERE session_id=?').get(f.sid)?.sequence
+    const row = db.prepare('SELECT item_json FROM captured_record_versions WHERE session_id=? AND record_id=? ORDER BY sequence DESC LIMIT 1')
+      .get(f.sid, f.legacy.target.id)
+    return { sequence, toolOutput: JSON.parse(String(row?.item_json)).toolOutput }
+  } finally { db.close() }
+}
+
+it('a Captured update visible to SQLite before its durability acknowledgement cannot advance committed Unix Latest', async () => {
+  const f = await conversationFixture(), [pause] = pauseCommits(f.store, 1, 'after'), pending: Promise<unknown>[] = []
+  try {
+    let acknowledged = false
+    const write = f.publishNext().then(() => { acknowledged = true }); pending.push(write)
+    await pause!.entered
+    expect(physicalCapturedCut(f)).toEqual({ sequence: f.cut.sequence + 1, toolOutput: f.nextOutput })
+
+    const arrival = nextUnixInspect(f.client)
+    let held = true, unacknowledged: typeof f.original | undefined
+    const read = f.inspect().then(snapshot => { if (held) unacknowledged = snapshot; return snapshot }); pending.push(read)
+    await arrival
+    await delay(100)
+    expect(acknowledged).toBe(false)
+    if (unacknowledged) f.retainsOriginalCut(unacknowledged)
+    held = false
+    pause!.release(); await write; await read
+    await f.advancesOriginalView(f.original)
+  } finally { pause!.release(); await Promise.allSettled(pending) }
+})
+
+it('committed Unix Latest waits for a preceding metadata write that binds a different native source', async () => {
+  const f = await conversationFixture(), transcriptPath = join(f.root, 'native.jsonl'), pending: Promise<unknown>[] = []
+  const nativeHandle = { kind: 'provider' as const, providerId: savedQuestionSource.providerId,
+    sessionId: savedQuestionSource.nativeSessionId, transcriptPath }
+  await writeFile(transcriptPath, savedQuestionJsonl([
+    { type: 'session_meta', payload: { id: nativeHandle.sessionId, cwd: f.root } },
+    { type: 'response_item', payload: { type: 'message', id: 'bound-native-original', role: 'assistant',
+      content: [{ type: 'output_text', text: 'Exact native body after binding.' }] } }
+  ]))
+  const [pause] = pauseCommits(f.store)
+  try {
+    const write = f.store.compareAndSwapMetadata(f.session, { ...f.session, updatedAt: f.session.updatedAt + 1, nativeHandle })
+    pending.push(write); await pause!.entered
+    const arrival = nextUnixInspect(f.client)
+    let opened = false
+    const read = f.inspect().then(snapshot => { opened = true; return snapshot }); pending.push(read)
+    await arrival; await delay(100)
+    expect(opened, 'the exact native binding write must settle before the reader qualifies its source').toBe(false)
+    pause!.release(); await write
+    const later = await read
+    expect(later.scope.sources).toContainEqual({ kind: 'native', ...savedQuestionSource })
+    expect(later.window.checkpoint.frontier.cuts).toContainEqual(f.cut)
+    expect(later.units.flatMap(unit => unit.records).filter(record => record.original.kind === 'native').map(record => record.original.item))
+      .toContainEqual(expect.objectContaining({ id: 'bound-native-original',
+        contentParts: [expect.objectContaining({ text: 'Exact native body after binding.' })] }))
+  } finally { pause!.release(); await Promise.allSettled(pending) }
+})
+
+it('a retired record deleted after the physical read still rejects the late and previously accepted Unix views', async () => {
+  const f = await conversationFixture(async f => {
+    const reservation: AgentMuxLifecycleReservation = { kind: 'stop', agentSessionId: f.sid, expectedRun: f.session.run,
+      reservationId: 'original-stop-reservation', operationId: 'original-stop', ownerId: 'original-stop-owner',
+      ownerPid: process.pid, expiresAt: Date.now() + 60_000,
+      stopOperation: { daemonInstance: 'fixture-runtime', operationKey: 'fixture-only', runId: f.session.run.runId } }
+    await f.store.reserveLifecycle(reservation)
+    await f.store.commitLifecycle(reservation, null)
+  })
+  const retirement = (await f.store.readRetiredAgentSession(f.sid))!
+  const arrival = deferred(), release = deferred(), readOpening = f.store[readCapturedHistoryOpening].bind(f.store)
+  const pending: Promise<unknown>[] = []
+  vi.spyOn(f.store, readCapturedHistoryOpening).mockImplementationOnce(async (...args) => {
+    const read = await readOpening(...args)
+    arrival.resolve(); await release.promise
+    return read
+  })
+  try {
+    const rejected = expect(f.inspect()).rejects.toMatchObject({ code: 'AGENT_SESSION_RECORD_DELETED' }); pending.push(rejected)
+    await arrival.promise
+    const receipt = await f.store.deleteRecord(retirement, 'original-deletion')
+    expect(receipt).toMatchObject({ admitted: true, retirement: { recordDeletion: { operationId: 'original-deletion', phase: 'pending' } } })
+    release.resolve(); await rejected
+    expect(f.original.window.view).toBeTruthy()
+    await expect(f.inspect(f.original.window.view!)).rejects.toMatchObject({ code: 'AGENT_SESSION_RECORD_DELETED' })
+  } finally { release.resolve(); await Promise.allSettled(pending) }
+})
 
 it('ready actual Core timeline/history and FileStore page/projection finish before an unrelated writer commits', async () => {
   const f = await fixture(), [pause] = pauseCommits(f.store), pending: Promise<unknown>[] = []
