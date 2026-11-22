@@ -51,7 +51,7 @@ Core Session Store 在原 Session 路径使用 SQLite 保存身份与生命周�
 
 重连时，Core 按 Run 补读状态，并让已确认的 Session 继续恢复。单项读取失败会发布原 Run 的诊断；手动刷新和后台观察沿原 Session 与连接代次重试该项。
 
-退役 Run 的持久归属保存在 Session Store。裸终端 remove 在交给 Runtime 之前核对持久归属。Hosted 的 attach 和 refresh 可仅连接 Runtime，这两个入口的部分分支只读取内存 Registry；冷进程尚未载入归属时，旧 Run 仍可进入裸终端读取路径。[Hosted 接入分类](../../packages/core/src/hosted-client-contract.ts) · [Core 终端入口](../../packages/core/src/client.ts)
+Session Store 按 Run ID 保存当前 Session 绑定和退役事实。Hosted 只连接 Runtime 时，裸终端的挂接、写入、调整尺寸、发信号、停止和删除仍须核对该 Run 的持久归属。通用 Run 刷新与回放按原 Run ID 读取。当前 Agent Run 带回原 Session 身份，普通终端保留终端身份，退役 Run 返回绑定已过期。索引观察失败时，已知 Session 可以按原 SID 与 Run 再核对一次。若两次观察均失败，本次读取报告未知，原订阅和健康 Run 继续工作，调用者可用同一身份重试。[Hosted 接入分类](../../packages/core/src/hosted-client-contract.ts) · [Core 终端入口](../../packages/core/src/client.ts)
 
 Session 元数据与每条未来消息正文分行持久化。Registry 只保留元数据，目录读取不带累计未来正文；准确 Session 读取、元数据 CAS 与单条未来消息读写只访问目标事实。未来消息正文、原 Session／Run 与 occurrence 领取在同一事务内核对，元数据更新不会因未携带正文而删除它。显式 `Store.load()`／完整 CAS 保持完整业务事实合同；普通控制使用名称明确的 metadata／单条／有界分页接口。SQLite 提交及文件、目录同步分别确认；提交结果未知或同步未确认不冒充未发生，也不停止健康 Run，原绑定可重新读取并在同一 owner 确认保存。
 

@@ -146,7 +146,7 @@ Core 在私有 Session 记录中保留稳定的 Hook binding identity 和随机 
 
 Session 的可选字段 `managedLaunchRelease` 记录 Provider 对启动可执行文件的版本观察。能识别的版本返回 `supported` 或 `unsupported` 和版本号；探测失败、输出无法解析时分别返回 `unconfirmed` 和原因 `probe-failed`、`unrecognized-output`。已保存这项观察的运行中 Session 可以通过 `refreshAgentSession(sid, expectedRun)` 重查原启动命令。版本变化只更新观察，原 Run 的输入能力仍由其当前协议和操作回执确认。
 
-Agent 的生命周期通过公开 Core API 和 `amux agent` 对象命令操作。Provider 原生 Resume 保留 `agentSessionId`，创建新的 ctxmux RunId；Core 保留旧 Run 的退役记录和恢复身份。按恢复合同，退役 Run 仍归原 Agent。裸终端删除核对持久归属；冷 Host 的读取边界详见「恢复机制」（仓库 `docs/architecture/agent-session-recovery.md`）。
+Agent 的生命周期通过公开 Core API 和 `amux agent` 对象命令操作。Provider 原生 Resume 保留 `agentSessionId`，创建新的 ctxmux RunId；Core 保留旧 Run 的退役记录和恢复身份。按恢复合同，退役 Run 仍归原 Agent。裸终端控制和挂接核对持久归属。读当前 Agent Run 的历史或刷新已有挂接使用通用 `readRunReplay`、`refreshRunAttachment`，键盘输入和尺寸变更沿原 Session 使用 `writeAgent`、`resizeAgent`。
 
 空间命令从 `@agentmux/core/control` 使用类型化请求和报告。`agent open` 创建 Agent，或为已有 Session 增加一个投影；`space mv` 只移动指定的 Region。执行 cwd、AgentSession 与 Run 身份各自保持不变。
 
