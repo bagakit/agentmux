@@ -11016,7 +11016,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     let explicitSource = placement?.fileSource
     if (workspaceId && placement && explicitSource) placement = { ...placement, documentScope: fileSourceWorkspaceId(workspaceId, explicitSource, path) }
     const displayId = placement?.displayWorkspaceId ?? workspaceId
-    if (workspaceId && displayId && placement && !explicitSource && !placement.reference && !placement.split && !placement.launcher) {
+    if (workspaceId && displayId && placement && !placement.expectedNoteId && !explicitSource && !placement.reference && !placement.split && !placement.launcher) {
       const source = placement.candidateSource ?? navigation.sourceFilesInputs.selections[workspaceId]
       if (source?.locator) {
         fileViewOccurrences(navigation.tabs)
@@ -11310,18 +11310,24 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     }
     if (!background) prepareFileSurface(path, effectiveFileRegionMode(navigation.editorRegionModes, exactRegionId ?? '', path,
       navigation.documentIssues[key]?.kind === 'binary', Boolean(navigation.documents[key] && navigation.dirtyDocuments[key])))
+    function confirmNoteIdentity(document?: FileDocument) {
+      if (!placement?.expectedNoteId) return
+      const header = document?.path === path ? readNoteMarkdownHeader(document.noteEditing?.baseline?.content ?? document.content) : null
+      if (header?.noteId !== placement.expectedNoteId) throw new Error('The original Note file could not be confirmed. Its directory entry and sources are kept; reconnect or restore this same file.')
+    }
+    const publishReveal = () => {
+      if (location) set(state => ({ documentRevealTargets: { ...state.documentRevealTargets, [key]: location } }))
+    }
     try {
       // Stash the reveal target before opening. EditorPane consumes it once on Monaco mount (new
       // document) or on the `line` prop it reads (already-open document), then clears it. Setting it
       // for both paths means re-clicking a `:line` link on an open file re-reveals that line.
-      if (location) {
-        set((state) => ({
-          documentRevealTargets: { ...state.documentRevealTargets, [key]: location }
-        }))
-      }
+      if (!placement?.expectedNoteId) publishReveal()
       const existing = get().documents[key]
       if (existing) {
+        confirmNoteIdentity(existing)
         if (!mayReveal()) return false
+        if (placement?.expectedNoteId) publishReveal()
         releaseNavigation()
         const targetGroupId = tabGroupId ?? layout.activeGroupId
 
@@ -11383,6 +11389,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
                   ? `File was deleted: ${path}`
                   : result.message)
               }
+              confirmNoteIdentity(result.status === 'read' ? result.document : undefined)
               if (documentLifetime(key) !== openedLifetime) {
                 await releaseObservation()
                 return false
@@ -11460,7 +11467,9 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
         const state = get(), currentLayout = state.layouts[displayId!]
         result.data = { kind: format && !format.sourceEditable ? 'media-preview' : state.documentIssues[key]?.kind === 'binary' ? 'binary-preview' : 'text', reason: null }
         if ((state.documents[key] || state.documentIssues[key]?.kind === 'binary' || format && !format.sourceEditable) && currentLayout) {
+          confirmNoteIdentity(state.documents[key])
           if (!mayReveal()) return false
+          if (placement?.expectedNoteId) publishReveal()
           releaseNavigation()
 
           set((current) => current.documents[key]

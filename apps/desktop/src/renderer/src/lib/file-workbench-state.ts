@@ -125,6 +125,7 @@ export type FileOpenPlacement = {
   /** An explicit link resolves from its originating editor's captured Source. */
   fileSource?: NonNullable<FileDocument['readSource']>
   documentScope?: string
+  expectedNoteId?: string
   /** Intended object/occurrence, including background creation; only focus grants navigation. */
   selection?: import('@agentmux/core').AgentMuxDesktopSpaceSelection
   onResult?: (result: FileOpenResult) => void

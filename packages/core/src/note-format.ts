@@ -1,10 +1,10 @@
-import { isNode, parseDocument } from 'yaml'
+import { isMap, isNode, isScalar, parseDocument } from 'yaml'
 import { NOTE_MARKDOWN_SCHEMA, isNoteJournalDay } from './note-format-metadata.js'
 export { NOTE_MARKDOWN_SCHEMA, NOTE_FILE_EXTENSION, isNoteMarkdownPath } from './note-format-metadata.js'
 export type NoteSharedOrigin = { operationId: string; sourceNoteId: string; sourcePath: string; sourceRevision: string; sourceBlockId: string;
   requestFingerprint?: string; sourceOperationId?: string; destination?: { noteId: string; path: string; operationId: string; expectedRevision: string } }
 export type NoteSharedMetadata = { kind?: 'shared-block'; origin?: NoteSharedOrigin }
-export type NoteMarkdownHeaderRead = ({ status: 'valid'; noteId: string; title?: string; journalDay?: string; schema: typeof NOTE_MARKDOWN_SCHEMA; body: string; bodyOffset: number } & NoteSharedMetadata) | { status: 'invalid'; raw: string; message: string; sourceRange?: { start: number; end: number } }
+export type NoteMarkdownHeaderRead = ({ status: 'valid'; noteId: string; title?: string; journalDay?: string; schema: typeof NOTE_MARKDOWN_SCHEMA; body: string; bodyOffset: number } & NoteSharedMetadata) | { status: 'invalid'; raw: string; message: string; noteId?: string; sourceRange?: { start: number; end: number } }
 /** A hint remains within the original Workspace; it never grants a content identity. */
 export const isNoteWorkspaceRelativePath = (value: unknown): value is string => typeof value === 'string' && !!value && !/[\\\0\r\n]/u.test(value) && !value.startsWith('/') && value.split('/').every(part => !!part && part !== '.' && part !== '..')
 /** Recovery declarations travel with Markdown. They are not trusted author or commit receipts. */
@@ -28,10 +28,15 @@ export function parseNoteSharedMetadata(value: { kind?: unknown; origin?: unknow
 }
 /** A pure format header, shared by Core resource owners and the rich Markdown codec. */
 export function readNoteMarkdownHeader(raw: string): NoteMarkdownHeaderRead {
+  let noteId: string | undefined
   let sourceRange: { start: number; end: number } | undefined
   try {
     const header = /^(?:\uFEFF)?---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/u.exec(raw)
-    if (!header) throw new Error('The original Note Markdown identity header is missing.')
+    if (!header) {
+      const newline = raw.search(/[\r\n]/u)
+      sourceRange = { start: 0, end: newline < 0 ? raw.length : newline }
+      throw new Error('The original Note Markdown identity header is missing.')
+    }
     const parsed = parseDocument(header[1]!)
     const mark = (start: number, end: number) => {
       const offset = header[0].indexOf('\n') + 1
@@ -53,7 +58,13 @@ export function readNoteMarkdownHeader(raw: string): NoteMarkdownHeaderRead {
       markField(fields.schema !== NOTE_MARKDOWN_SCHEMA ? 'schema' : 'note-id')
       throw new Error('The original Note Markdown schema or identity is missing or unsupported.')
     }
-    if (Object.keys(fields).some(key => !['schema', 'note-id', 'title', 'journal-day', 'kind', 'origin'].includes(key))) throw new Error('The Note header contains unsupported fields; its original source is preserved.')
+    noteId = fields['note-id']
+    const unsupportedField = Object.keys(fields).find(key => !['schema', 'note-id', 'title', 'journal-day', 'kind', 'origin'].includes(key))
+    if (unsupportedField !== undefined) {
+      const key = isMap(parsed.contents) ? parsed.contents.items.find(item => isScalar(item.key) && item.key.value === unsupportedField)?.key : undefined
+      if (isNode(key) && key.range) mark(key.range[0], key.range[1])
+      throw new Error(`The Note header field "${unsupportedField}" is unsupported. The original source is preserved.`)
+    }
     if (fields.title !== undefined && (typeof fields.title !== 'string' || !fields.title.trim() || /[\0\r\n]/u.test(fields.title))) {
       markField('title')
       throw new Error('The original Note title must be nonempty single-line text.')
@@ -63,9 +74,12 @@ export function readNoteMarkdownHeader(raw: string): NoteMarkdownHeaderRead {
       markField('journal-day')
       throw new Error('A journal day must be a valid calendar date on an ordinary Note.')
     }
-    return { status: 'valid', ...parseNoteSharedMetadata(fields), ...(fields.title === undefined ? {} : { title: fields.title as string }),
-      ...(journalDay === undefined ? {} : { journalDay }), noteId: fields['note-id'], schema: NOTE_MARKDOWN_SCHEMA, body: raw.slice(header[0].length), bodyOffset: header[0].length }
-  } catch (error) { return { status: 'invalid', raw, message: error instanceof Error ? error.message : String(error), ...(sourceRange ? { sourceRange } : {}) } }
+    let shared: NoteSharedMetadata
+    try { shared = parseNoteSharedMetadata(fields) }
+    catch (error) { markField(fields.kind !== undefined && fields.kind !== 'shared-block' ? 'kind' : 'origin'); throw error }
+    return { status: 'valid', ...shared, ...(fields.title === undefined ? {} : { title: fields.title as string }),
+      ...(journalDay === undefined ? {} : { journalDay }), noteId, schema: NOTE_MARKDOWN_SCHEMA, body: raw.slice(header[0].length), bodyOffset: header[0].length }
+  } catch (error) { return { status: 'invalid', raw, message: error instanceof Error ? error.message : String(error), ...(noteId === undefined ? {} : { noteId }), ...(sourceRange ? { sourceRange } : {}) } }
 }
 
 /** Change only original YAML metadata. Body bytes/anchors/links are never parsed or rewritten. */

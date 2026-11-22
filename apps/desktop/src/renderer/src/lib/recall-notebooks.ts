@@ -1,14 +1,12 @@
 import { detachedFileSurface, knowledgeSurfacePresented } from './knowledge-surface-navigation'
 import type { Notebook, NotebookPage, NoteResource } from '@agentmux/core/notebook-catalog'
 import { fileNavigationSelection, useAppStore } from '../store'
-import { api } from './api'
 import { changeNotebook, notebookPageResourceMatches } from './notebook-library'
 import { spatialCatalog, zoneContext } from './space-agent-control'
 import { scratchTopicsForConfig, scratchTopicsForWorkspace } from './scratch-topic-snapshots'
 import { noteResourceReadParams } from './note-history-target'
 import { surveyInitialZoneSelection, surveySelectReference } from './survey-workface'
 import { SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
-import { readNoteMarkdownHeader } from '@agentmux/core/note-format'
 import type { NoteBlockTarget } from '@agentmux/client-ui/note/note-document'
 import type { WorkbenchProjection, WorkbenchProjectionSelection } from './workbench-projection'
 import { sameWorkbenchProjectionSelection } from './workbench-projection'
@@ -46,12 +44,7 @@ export async function openNotebookPage(page: NotebookPage, onSelectReference?: (
 export async function openNotebookFile(page: Pick<NotebookPage, 'noteId' | 'resource' | 'workface'>, onSelectReference?: (reference: WorkbenchProjectionSelection) => void, selectedReference?: WorkbenchProjectionSelection | null, target?: NoteBlockTarget, origin?: NotePageOpenOrigin, signal?: AbortSignal): Promise<boolean> {
   if (signal?.aborted) return false
   if (target && target.noteId !== page.noteId) throw new Error('The requested block belongs to another Note. The original page is kept; choose its exact source.')
-  return openNotebookResource(page, onSelectReference, selectedReference, target ? { line: 1, noteBlock: target } : undefined, origin, signal, async () => {
-    const observed = await api.files.read(page.resource.workspaceId, page.resource.path)
-    if (signal?.aborted) return
-    const header = observed.status === 'read' && observed.document.path === page.resource.path ? readNoteMarkdownHeader(observed.document.content) : null
-    if (header?.status !== 'valid' || header.noteId !== page.noteId) throw new Error('The original Note file could not be confirmed. Its directory entry and sources are kept; reconnect or restore this same file.')
-  }, true)
+  return openNotebookResource(page, onSelectReference, selectedReference, target ? { line: 1, noteBlock: target } : undefined, origin, signal, page.noteId)
 }
 
 /** Attachments retain the same Files owner without claiming a Note identity. */
@@ -59,7 +52,7 @@ export function openNotebookAttachment(resource: NoteResource, workface: NonNull
   return openNotebookResource({ resource, workface }, onSelectReference, selectedReference, location, origin, signal)
 }
 
-async function openNotebookResource(page: Pick<NotebookPage, 'resource' | 'workface'>, onSelectReference?: (reference: WorkbenchProjectionSelection) => void, selectedReference?: WorkbenchProjectionSelection | null, location?: { line: number; column?: number; noteBlock?: NoteBlockTarget }, origin?: NotePageOpenOrigin, signal?: AbortSignal, confirm?: () => Promise<void>, openAsText?: boolean): Promise<boolean> {
+async function openNotebookResource(page: Pick<NotebookPage, 'resource' | 'workface'>, onSelectReference?: (reference: WorkbenchProjectionSelection) => void, selectedReference?: WorkbenchProjectionSelection | null, location?: { line: number; column?: number; noteBlock?: NoteBlockTarget }, origin?: NotePageOpenOrigin, signal?: AbortSignal, expectedNoteId?: string): Promise<boolean> {
   if (signal?.aborted) return false
   const before = useAppStore.getState()
   if (!notebookPageResourceMatches(page, before.config)) throw new Error('The Note’s original Host or folder is unavailable. Its page and history are kept; reconnect this resource.')
@@ -82,7 +75,6 @@ async function openNotebookResource(page: Pick<NotebookPage, 'resource' | 'workf
   // The layout's active sibling is not an intermediate navigation destination.
   if (!origin) before.setRecallZoneSelection(reference ? surveySelectReference(initial, reference) : initial)
   const heldSelection = useAppStore.getState().recallZoneSelection
-  if (confirm) await confirm()
   if (signal?.aborted) return false
   if (matches.length && !reference) throw new Error('This page is already open in multiple locations. Choose its Tab in the work surface, then reopen from this Notebook. Your page and all locations are kept.')
   const current = useAppStore.getState()
@@ -104,9 +96,9 @@ async function openNotebookResource(page: Pick<NotebookPage, 'resource' | 'workf
       : origin.projection.entity.kind === 'tab' ? { kind: 'tab', tabId: reference.tabId }
         : { kind: 'region', regionId: reference.regionId }
   } : origin?.projection
-  return current.openFile(page.resource.path, groupId, location, page.resource.workspaceId, openAsText,
+  return current.openFile(page.resource.path, groupId, location, page.resource.workspaceId, Boolean(expectedNoteId),
     { displayWorkspaceId, ...(reference ? { reference } : {}), space: { zoneId: zone.zoneId, spaceId: zoneContext(current, scratchTopicsForWorkspace(current.scratchTopicSnapshots, current.config?.workspaces.find(w => w.id === SCRATCH_WORKSPACE_ID)) ?? [], zone) },
-      resource: { hostId: page.resource.hostId, path: page.resource.workspacePath }, ...(origin ? { ...(targetProjection ? { projection: targetProjection } : {}),
+      resource: { hostId: page.resource.hostId, path: page.resource.workspacePath }, ...(expectedNoteId ? { expectedNoteId } : {}), ...(origin ? { ...(targetProjection ? { projection: targetProjection } : {}),
         ...(origin.onResult || origin.onPlaced ? { onResult(result) {
           const placed = result.placement
           if ((placed.status === 'created' || placed.status === 'reused') && placed.tabId && placed.regionId)
