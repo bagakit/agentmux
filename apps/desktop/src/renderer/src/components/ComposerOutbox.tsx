@@ -141,22 +141,6 @@ export function queuedMessageState(entry: ComposerQueuedMessage, pendingInteract
   return { label: '排队中', detail: '尚未发送。点击发送只提交这条消息；其他消息继续保留。', busy: false }
 }
 
-/** A retained queue record is not a submission receipt or a conversation position. */
-export function queuedMessageLocation(entry: ComposerQueuedMessage) {
-  if (entry.inputReceipt?.persistence === 'observed') return '已读到原记录，保存与对话位置待确认'
-  if (entry.inputReceipt?.status === 'launch-carried') return '恢复启动已携带消息；Agent 是否接收与回复位置尚未确认'
-  if (entry.resumeInputReceipt?.state === 'launch-carried') return '恢复启动参数已携带原消息；Native 采用与回复位置另行核对'
-  if (entry.resumeInputReceipt?.state === 'not-applied') return 'Core 已确认原恢复输入未应用'
-  if (entry.inputReceipt?.status === 'terminal-confirmed') return '原终端输入字节已确认；Native 采用与回复位置尚未确认'
-  if (entry.confirmed) return '原输入已确认，可读取原记录'
-  if (entry.archived) return entry.unconfirmed ? '已归档；此前输入结果待核实' : '已归档；不会自动发送'
-  if (entry.preparing) return '准备发送，对话位置暂不可用'
-  if (entry.sending) return '正在提交，对话位置等待确认'
-  if (entry.unconfirmed) return '发送结果待核实，对话位置暂不可用'
-  if (!entry.deliverable || entry.error || entry.status === 'failed') return '暂无已确认的对话位置'
-  return '尚未发送，暂无对话位置'
-}
-
 export type MoveQueuedMessageToDraft = (id: string, expectedText: string) => Promise<void>
 
 export type ArchiveQueuedMessage = (id: string, expectedText: string, archive: boolean | 'cancel') => Promise<void>
