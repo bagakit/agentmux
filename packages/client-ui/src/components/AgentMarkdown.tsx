@@ -407,6 +407,8 @@ type AgentMarkdownProps = {
   renderImage?: RenderMarkdownImage
   /** Reveal one explicitly located original body, without changing semantic disclosures. */
   reveal?: boolean
+  /** Inline message prose or answer text participates in the active reader's tail priority. */
+  primaryMessageBody?: boolean
   /** Document reading layout owned by the Host; only an interactive file document offers it. */
   readingLayout?: MarkdownReadingLayout
 }
@@ -446,7 +448,8 @@ export function AgentMarkdown(props: AgentMarkdownProps) {
     return () => blocks ??= markdownReadingBlocks(parse()?.blocks ?? null, content, context)
   },
     [parse, content, isInput, documentMode, readOnly, readOnlyImages, renderObjectLink, readPastedImage, openWorkspaceFile, workspaceRoot, homeDir, sourcePath, hasDiagramRenderer, visible])
-  return <ConversationProgressiveBody heavy={needsProgressiveText(content)} reveal={reveal} reading={reading}>
+  return <ConversationProgressiveBody heavy={needsProgressiveText(content)} reveal={reveal} reading={reading}
+    primaryMessageBody={props.primaryMessageBody === true}>
     <AgentMarkdownBody content={content} className={className} context={context} parse={parse}
       readingLayout={documentMode && !readOnly ? readingLayout : undefined} />
   </ConversationProgressiveBody>

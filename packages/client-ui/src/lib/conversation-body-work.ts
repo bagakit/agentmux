@@ -16,7 +16,7 @@ export type ConversationReadingGeometry = {
   restoreAnchor?(): void
   onLayout?(cause: 'resize' | undefined, pinned: boolean): void
 }
-type Body = { node: HTMLElement; mount(): void }
+type Body = { node: HTMLElement; primaryMessageBody: boolean; mount(): void }
 type Anchor = { node: HTMLElement; viewport: HTMLElement; offset: number }
 
 export function conversationScrollParent(root: HTMLElement | null): HTMLElement | null {
@@ -104,8 +104,8 @@ export class ConversationBodyWork {
     for (const node of next) if (!this.shells.has(node)) this.observer?.observe(node)
     this.shells = next
   }
-  register(node: HTMLElement, mount: () => void): () => void {
-    this.bodies.set(node, { node, mount }); this.observer?.observe(node)
+  register(node: HTMLElement, mount: () => void, primaryMessageBody = false): () => void {
+    this.bodies.set(node, { node, mount, primaryMessageBody }); this.observer?.observe(node)
     const shell = node.closest<HTMLElement>('[data-conversation-layout-key]')
     if (shell && !this.shells.has(shell)) { this.shells.add(shell); this.observer?.observe(shell) }
     this.schedule()
@@ -186,15 +186,21 @@ export class ConversationBodyWork {
       this.frame = undefined
       if (!this.available()) return
       const bounds = this.viewport?.getBoundingClientRect() ?? { top: 0, bottom: view.innerHeight }
+      const following = this.geometry?.following() === true
       let next: Body | undefined, distance = Infinity
-      const pending = [...this.near].filter(node => this.bodies.has(node))
-      for (const node of pending) {
-        if (!this.bodies.has(node) || !node.isConnected || node.ownerDocument !== this.owner || this.observer && !this.near.has(node)) continue
+      for (const node of this.near) {
+        const body = this.bodies.get(node)
+        if (!body || !node.isConnected || node.ownerDocument !== this.owner) continue
         if (node.contains(this.owner?.activeElement ?? null)) continue
         const rect = node.getBoundingClientRect()
         if (rect.height <= 0 || rect.bottom < bounds.top - 600 || rect.top > bounds.bottom + 600) continue
         const gap = rect.bottom <= bounds.top ? bounds.top - rect.bottom + 1 : rect.top >= bounds.bottom ? rect.top - bounds.bottom + 1 : 0
-        if (gap < distance) { distance = gap; next = this.bodies.get(node) }
+        // Following prioritizes actual on-screen prose at the tail, even when
+        // earlier placeholders or a later attachment all have the same gap.
+        const preferTail = following && gap === 0 && distance === 0 && next &&
+          (body.primaryMessageBody !== next.primaryMessageBody ? body.primaryMessageBody
+            : Boolean(next.node.compareDocumentPosition(node) & node.DOCUMENT_POSITION_FOLLOWING))
+        if (gap < distance || preferTail) { distance = gap; next = body }
       }
       if (!next) return
       this.bodies.delete(next.node); this.observer?.unobserve(next.node); this.near.delete(next.node)

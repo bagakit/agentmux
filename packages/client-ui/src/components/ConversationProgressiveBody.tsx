@@ -10,8 +10,8 @@ export function needsProgressiveText(text: string): boolean {
   return text.length > 2000 || /```|~~~|!\[|\$\$/.test(text)
 }
 
-export function ConversationProgressiveBody({ heavy, reveal = false, reading, children }: {
-  heavy: boolean; reveal?: boolean; reading?: () => readonly string[]; children: ReactNode
+export function ConversationProgressiveBody({ heavy, reveal = false, primaryMessageBody = false, reading, children }: {
+  heavy: boolean; reveal?: boolean; primaryMessageBody?: boolean; reading?: () => readonly string[]; children: ReactNode
 }) {
   const scope = useContext(ConversationBodyWorkContext)
   const find = useContext(ReadingFindBodies)
@@ -48,8 +48,8 @@ export function ConversationProgressiveBody({ heavy, reveal = false, reading, ch
     const target = node.current.firstElementChild as HTMLElement | null
     if (!target) return
     observed.current = target
-    return work.register(target, () => setMounted(true))
-  }, [mounted, work])
+    return work.register(target, () => setMounted(true), primaryMessageBody)
+  }, [mounted, work, primaryMessageBody])
   if (!work) return children
   const body = <div ref={node} className="conversation-progressive-body" data-conversation-body-presented={mounted}>
     {mounted ? children : <div className="log-turn__body conversation-progressive-body__placeholder"><button type="button" onClick={show}>显示正文</button></div>}
