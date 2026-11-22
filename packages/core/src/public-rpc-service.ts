@@ -3358,13 +3358,14 @@ export class AgentMuxRpcService {
         const page = await client.conversationCheckpoint({ ...input, hostId: 'local' }, options)
         return parseConversationCheckpointPage({ ...page, hostId: input.hostId, checkpoint: { ...page.checkpoint, hostId: input.hostId } }, input) as AgentMuxRpcResult<M>
       }
+      const releaseUnreturned = (view: string) => client.releaseConversationView({ hostId: 'local', agentSessionId: input.agentSessionId, view })
       if (method === 'agent.conversation.inspect') {
         const request = input as import('./conversation-changes.js').ConversationTimelineReadInput, forwarded = forwardConversationInput(request)
-        const page = await readRoutedConversation(request, (maxBytes, replay) => client.readAgentConversation({ ...forwarded.input, maxBytes, ...(replay ? { cursor: replay } : {}) }, options), forwarded.sourceHostId)
+        const page = await readRoutedConversation(request, (maxBytes, replay) => client.readAgentConversation({ ...forwarded.input, maxBytes, ...(replay ? { cursor: replay } : {}) }, options), forwarded.sourceHostId, releaseUnreturned)
         return parseConversationReadPageForWindow(page, request) as AgentMuxRpcResult<M>
       }
       const request = input as import('./conversation-changes.js').ConversationChangesInput, forwarded = forwardConversationInput(request)
-      const page = await readRoutedConversation(request, (maxBytes, replay) => client.readConversationChanges({ ...forwarded.input, maxBytes, ...(replay ? { cursor: replay } : {}) }, options), forwarded.sourceHostId)
+      const page = await readRoutedConversation(request, (maxBytes, replay) => client.readConversationChanges({ ...forwarded.input, maxBytes, ...(replay ? { cursor: replay } : {}) }, options), forwarded.sourceHostId, releaseUnreturned)
       return parseConversationChangesPageForWindow(page, request) as AgentMuxRpcResult<M>
     }
     if (method === 'app.search') {
