@@ -45,8 +45,8 @@ function cadence(timing: Timing) {
 }
 
 /** The same decorative projection reads the offered rule, an edited draft, or the saved arrangement. */
-export function ScheduleThumbnail({ entry, timing = entry.defaultTiming, avatar, compact = false }: {
-  entry: ThumbnailEntry; timing?: Timing | undefined; avatar?: ReactNode; compact?: boolean
+export function ScheduleThumbnail({ entry, timing = entry.defaultTiming, avatar, compact = false, showTiming = true }: {
+  entry: ThumbnailEntry; timing?: Timing | undefined; avatar?: ReactNode; compact?: boolean; showTiming?: boolean
 }) {
   const [failedImage, setFailedImage] = useState<string>()
   const official = entry.source === 'official'
@@ -56,7 +56,7 @@ export function ScheduleThumbnail({ entry, timing = entry.defaultTiming, avatar,
   const fallbackTone = accents[Array.from(id).reduce((hash, letter) => (hash * 31 + letter.charCodeAt(0)) >>> 0, 0) % accents.length]
   const tone = official ? officialAccents[id] ?? fallbackTone : fallbackTone
   const rule = timing?.everyMs !== undefined || timing?.calendar ? timing : entry.defaultTiming
-  const pattern = showCalendar && rule && (rule.everyMs !== undefined || rule.calendar) ? cadence(rule) : null
+  const pattern = showTiming && showCalendar && rule && (rule.everyMs !== undefined || rule.calendar) ? cadence(rule) : null
   return <span className="schedule-thumbnail" aria-hidden="true" data-schedule-thumbnail={official ? 'official' : 'community'}
     data-tone={tone} data-compact={compact || undefined} data-kind={pattern ? image ? 'both' : 'calendar' : image ? 'image' : 'identity'}>
     {image ? <img className="schedule-thumbnail__cover" src={image} alt="" draggable={false} loading="lazy"

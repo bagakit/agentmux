@@ -28,4 +28,45 @@ export type ScheduleSubscriptionDraft = {
   minutes: string
   zone: string
 }
-export type ScheduleDraft = { form?: ScheduleFormDraft; pending?: ScheduleRequest | undefined; subscriptionForm?: ScheduleSubscriptionDraft | undefined }
+export type SubscriptionEntryDraft = { pending?: ScheduleRequest | undefined; subscriptionForm?: ScheduleSubscriptionDraft | undefined }
+
+export type ScheduleDraft = SubscriptionEntryDraft & {
+  form?: ScheduleFormDraft
+  subscriptions?: Record<string, SubscriptionEntryDraft>
+}
+export const scheduleDefinitionKey = ({ pluginId, scheduleId, version, digest }: ScheduleCatalogEntry['reference']) =>
+  JSON.stringify([pluginId, scheduleId, version, digest])
+
+/** Include the original single subscription slot with its own definition on read. */
+export function subscriptionDrafts(draft: ScheduleDraft | undefined): Record<string, SubscriptionEntryDraft> {
+  const entries = { ...draft?.subscriptions }
+  const form = draft?.subscriptionForm
+  if (form?.selected) {
+    const key = scheduleDefinitionKey(form.selected.reference)
+    entries[key] = { ...entries[key], subscriptionForm: form }
+  }
+  const pending = draft?.pending
+  if (pending?.action === 'subscribe') {
+    const key = scheduleDefinitionKey(pending.params.definition)
+    entries[key] = { ...entries[key], pending }
+  }
+  return entries
+}
+
+export function scheduleDraftFor(draft: ScheduleDraft | undefined, entryKey?: string) {
+  if (!entryKey || !draft) return draft
+  const entry = draft.subscriptions?.[entryKey]
+  const pending = draft.pending?.action === 'subscribe' && scheduleDefinitionKey(draft.pending.params.definition) === entryKey ? draft.pending : undefined
+  const form = draft.subscriptionForm?.selected && scheduleDefinitionKey(draft.subscriptionForm.selected.reference) === entryKey ? draft.subscriptionForm : undefined
+  return pending || form ? { ...entry, ...(pending ? { pending } : {}), ...(form ? { subscriptionForm: form } : {}) } : entry
+}
+
+export function patchScheduleDraft(draft: ScheduleDraft | undefined, patch: Partial<ScheduleDraft>, entryKey?: string): ScheduleDraft {
+  if (!entryKey) return { ...draft, ...patch }
+  const subscriptions = subscriptionDrafts(draft)
+  const entry = { ...subscriptions[entryKey], ...patch }
+  if (entry.subscriptionForm || entry.pending) subscriptions[entryKey] = entry
+  else delete subscriptions[entryKey]
+  return { ...draft, ...(draft?.pending?.action === 'subscribe' ? { pending: undefined } : {}),
+    ...(draft?.subscriptionForm?.selected ? { subscriptionForm: undefined } : {}), subscriptions }
+}

@@ -295,7 +295,7 @@
   }
   .mote-calendar__toolbar > .surface-mode-switch { grid-column: span 2; justify-self: start; margin: 0; }
   .mote-calendar__toolbar > .surface-mode-switch button { padding-inline: var(--sp-2); }
-  .mote-calendar__subscribe-tools { grid-column: span 2; }
+  .mote-calendar__subscribe-tools { grid-column: span 2; justify-self: start; max-inline-size: 100%; }
   .mote-calendar__create { justify-self: end; }
   .mote-calendar__weekdays > span { text-align: center; padding-inline: 0; }
   .mote-calendar__cell { min-height: 52px; padding: var(--sp-1); }
@@ -313,4 +313,18 @@
   .mote-calendar__navigation > button, .mote-calendar__create { min-width: 44px; }
   .mote-calendar__slot { display: none; }
   .mote-calendar__period-close, .mote-calendar__reader-action { min-height: 44px; min-inline-size: 44px; }
+}
+
+.mote-calendar__date-heading { display: flex; min-width: 0; align-items: baseline; gap: var(--sp-1); }
+.mote-calendar__date-heading > span { flex: none; color: var(--text-2); font-size: var(--fs-micro); }
+.mote-calendar__hidden-count { color: var(--text-2); font-size: var(--fs-micro); font-variant-numeric: tabular-nums; }
+
+.mote-calendar__date abbr { display: none; text-decoration: none; }
+@container mote-calendar (max-width: 480px) {
+  .mote-calendar__grid[data-view="week"] .mote-calendar__date { justify-content: center; gap: 0; }
+  .mote-calendar__grid[data-view="week"] .mote-calendar__date > small,
+  .mote-calendar__grid[data-view="week"] .mote-calendar__date > strong > span { display: none; }
+  .mote-calendar__grid[data-view="week"] .mote-calendar__date abbr { display: inline; }
+  .mote-calendar__grid[data-view="three-days"] .mote-calendar__date > small > span { display: none; }
+  .mote-calendar__grid[data-view="three-days"] .mote-calendar__date { gap: var(--sp-1); }
 }

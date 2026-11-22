@@ -1,5 +1,5 @@
 import type { NoteCreationReceipt } from './note-creation'
-import type { ScheduleDraft } from './schedule-draft'
+import { patchScheduleDraft, type ScheduleDraft } from './schedule-draft'
 import type { MoteIdeaSchedulePreparation } from './mote-idea-request'
 import { EMPTY_LAUNCHER_NAMES, type LauncherNames, type LauncherNameField } from './launcher-name-draft'
 import { EMPTY_LAUNCHER_OPTIONS, updateLauncherOption, type LauncherProviderOptions } from './launcher-option-draft'
@@ -68,7 +68,7 @@ type LauncherState = {
   setMoteQuickDraft(launcherId: string, value: MoteQuickDraft | undefined): boolean
   setMoteChatDraft(launcherId: string, value: MoteChatDraft | undefined, expectedVersion?: string): boolean
   setMoteHandsonDraft(launcherId: string, value: MoteHandsonDraft | undefined, expected: MoteHandsonDraft | undefined): boolean
-  setScheduleDraft(launcherId: string, patch: Partial<ScheduleDraft>): boolean
+  setScheduleDraft(launcherId: string, patch: Partial<ScheduleDraft>, entryKey?: string): boolean
   setProgressUpdate(launcherId: string, request: import('../../../shared/continuous-progress').ProgressUpdateRequest | undefined): boolean
   setProgressRequest(launcherId: string, request: import('../../../shared/continuous-progress').ProgressRequest): boolean
   setProgressRequestDispatch(launcherId: string, operationId: string, dispatch: 'prepared' | 'started'): boolean
@@ -202,9 +202,9 @@ export const useLauncherState = create<LauncherState>()(persist((save) => {
     }); return true }
     catch { reportStorageIssue('The original unconfirmed save remains available; its local persistence is unconfirmed.'); return false }
   },
-  setScheduleDraft(launcherId, patch) {
+  setScheduleDraft(launcherId, patch, entryKey) {
     try { set(state => ({ persistenceIssue: null, drafts: { ...state.drafts, [launcherId]: { ...(state.drafts[launcherId] ?? EMPTY_LAUNCHER_DRAFT),
-      schedule: { ...state.drafts[launcherId]?.schedule, ...patch } } } })); return true }
+      schedule: patchScheduleDraft(state.drafts[launcherId]?.schedule, patch, entryKey) } } })); return true }
     catch { reportStorageIssue('Arrangement input could not be saved. Current input and original request remain available.'); return false }
   },
   setSection(workspaceId, section, mode) {

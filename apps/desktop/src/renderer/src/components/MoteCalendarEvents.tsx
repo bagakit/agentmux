@@ -82,7 +82,7 @@ function HeartbeatEventGroup({ first, last, count, timezone, children }: {
   </li>
 }
 
-export function MoteCalendarEvents({ heartbeatSourceId, window, schedules, items, timezone, now, active, onOpenRule, onOpenDiscussion }: {
+export function MoteCalendarEvents({ heartbeatSourceId, window, schedules, items, timezone, now, active, focusOccurrence, onOpenRule, onOpenDiscussion }: {
   heartbeatSourceId: string
   window: ScheduleOccurrenceWindow
   schedules: ReadonlyMap<string, CalendarSchedule>
@@ -90,6 +90,7 @@ export function MoteCalendarEvents({ heartbeatSourceId, window, schedules, items
   timezone: string
   now: number
   active: boolean
+  focusOccurrence?: { scheduleId: string; at: number } | undefined
   onOpenRule(scheduleId: string): void
   onOpenDiscussion(record: ContinuousProgressLoop, occurrenceSessionId?: string): void
 }) {
@@ -106,53 +107,55 @@ export function MoteCalendarEvents({ heartbeatSourceId, window, schedules, items
   const [request, setRequest] = useState<{ action: 'more' | 'retry' }>()
   const [busy, setBusy] = useState(false)
   const [disclosure, setDisclosure] = useState<Disclosure>()
-  const previous = useRef<string | undefined>(undefined)
+  const previous = useRef(new Map<string, string>())
   const consumed = useRef<typeof request>(undefined)
 
   useEffect(() => {
-    if (!active) { setBusy(false); previous.current = undefined; return }
+    if (!active) { setBusy(false); previous.current.clear(); return }
     const action = consumed.current !== request ? request?.action : undefined
     consumed.current = request
     const rows = JSON.parse(watch) as [string, unknown][]
-    const before = new Map(previous.current ? JSON.parse(previous.current) as [string, unknown][] : [])
+    const ids = new Set(rows.map(([id]) => id))
+    for (const id of previous.current.keys()) if (!ids.has(id)) previous.current.delete(id)
     const reads = rows.flatMap(([id, marker]) => {
-      const page = current.current.get(id)
-      if (action === 'more') return page?.next && !page.retry ? [{ id, cursor: page.next }] : []
-      if (action === 'retry') return page?.retry ? [{ id, cursor: page.retry.cursor }] : []
-      return !before.has(id) || JSON.stringify(before.get(id)) !== JSON.stringify(marker) ? [{ id, cursor: undefined }] : []
+      const page = current.current.get(id), version = JSON.stringify(marker)
+      if (action === 'more' && page?.next && !page.retry) return [{ id, version, cursor: page.next }]
+      if (action === 'retry' && page?.retry) return [{ id, version, cursor: page.retry.cursor }]
+      return previous.current.get(id) !== version ? [{ id, version, cursor: undefined }] : []
     })
-    if (!reads.length) { previous.current = watch; setBusy(false); return }
+    if (!reads.length) { setBusy(false); return }
     let valid = true
     setBusy(true)
-    async function read() {
-      for (let offset = 0; valid && offset < reads.length; offset += 4) {
-        const results = await Promise.all(reads.slice(offset, offset + 4).map(async ({ id, cursor }) => {
-          const params = { scheduleId: id, from, to, limit: 12, ...(cursor ? { cursor } : {}) }
-          try { return { id, cursor, page: validateScheduleRpcResult('schedule.history', await api.schedule.history(params), params) } }
-          catch { return { id, cursor, page: null } }
-        }))
+    let next = 0
+    async function worker() {
+      while (valid && next < reads.length) {
+        const { id, version, cursor } = reads[next++]!
+        const params = { scheduleId: id, from, to, limit: 12, ...(cursor ? { cursor } : {}) }
+        let page: ReturnType<typeof validateScheduleRpcResult<'schedule.history'>> | null
+        try { page = validateScheduleRpcResult('schedule.history', await api.schedule.history(params), params) }
+        catch { page = null }
         if (!valid) return
         const merged = new Map(current.current)
-        for (const { id, cursor, page } of results) {
-          const prior = merged.get(id)
-          const entries = new Map(prior?.entries.map(receipt => [receiptKey(receipt), receipt]))
-          for (const receipt of page?.entries ?? []) {
-            const key = receiptKey(receipt), known = entries.get(key)
-            entries.set(key, known ? { ...receipt, occurrenceAt: known.occurrenceAt, recap: known.recap ?? receipt.recap } : receipt)
-          }
-          const failed = !page || page.coverage === 'unconfirmed'
-          const publications = new Map(prior?.publications.map(publication => [publication.operationId, publication]))
-          for (const publication of page?.publications ?? []) publications.set(publication.operationId, publication)
-          merged.set(id, { entries: [...entries.values()], publications: [...publications.values()], next: page?.nextCursor ?? (failed ? prior?.next ?? null : null),
-            ...(failed ? { retry: { cursor } } : {}) })
+        const prior = merged.get(id)
+        const entries = new Map(prior?.entries.map(receipt => [receiptKey(receipt), receipt]))
+        for (const receipt of page?.entries ?? []) {
+          const key = receiptKey(receipt), known = entries.get(key)
+          entries.set(key, known ? { ...receipt, occurrenceAt: known.occurrenceAt, recap: known.recap ?? receipt.recap } : receipt)
         }
+        const failed = !page || page.coverage === 'unconfirmed'
+        const publications = new Map(prior?.publications.map(publication => [publication.operationId, publication]))
+        for (const publication of page?.publications ?? []) publications.set(publication.operationId, publication)
+        merged.set(id, { entries: [...entries.values()], publications: [...publications.values()], next: page?.nextCursor ?? (failed ? prior?.next ?? null : null),
+          ...(failed ? { retry: { cursor } } : {}) })
+        previous.current.set(id, version)
         current.current = merged
         setPages(merged)
       }
-      previous.current = watch
-      setBusy(false)
     }
-    void Promise.resolve().then(read)
+    void Promise.all(Array.from({ length: Math.min(4, reads.length) }, worker)).then(() => {
+      if (!valid) return
+      setBusy(false)
+    })
     return () => { valid = false }
   }, [active, from, to, request, watch])
 
@@ -195,8 +198,13 @@ export function MoteCalendarEvents({ heartbeatSourceId, window, schedules, items
         group!.push(row)
       } else groups.push([row])
     }
+    if (focusOccurrence) {
+      const related = rows.filter(row => row.record.loopId === focusOccurrence.scheduleId)
+      const event = related.find(row => row.at === focusOccurrence.at)
+      return { groups, focus: event ?? related[0], focusLabel: event ? 'Selected event' : 'Selected schedule' }
+    }
     return { groups, focus: attention ?? upcoming ?? recent, focusLabel: attention ? 'Needs attention' : upcoming ? 'Next up' : 'Latest event' }
-  }, [events, heartbeatSourceId, now])
+  }, [events, heartbeatSourceId, now, focusOccurrence])
 
   function isExpanded(event: EventDetails, inFocus: boolean) {
     return disclosure?.key === event.key && disclosure.inFocus === inFocus && disclosure.open
@@ -253,13 +261,13 @@ export function MoteCalendarEvents({ heartbeatSourceId, window, schedules, items
       {recap(focus, true)}
     </div> : null}
     {failed ? <Notice tone="unknown" density="compact" messageRole="status"
-      actions={<Button disabled={!active || busy} onClick={() => setRequest({ action: 'retry' })}>Retry</Button>}>
+      actions={<Button disabled={!active} onClick={() => setRequest({ action: 'retry' })}>Retry</Button>}>
       Some events could not be checked.
     </Notice> : null}
     {groups.length || more ? <section className="mote-calendar__timeline">
       <header className="mote-calendar__timeline-heading">
         <h5>Events</h5>
-        {more ? <button type="button" className="mote-calendar__reader-action" disabled={!active || busy} onClick={() => setRequest({ action: 'more' })}>Earlier events</button> : null}
+        {more ? <button type="button" className="mote-calendar__reader-action" disabled={!active} onClick={() => setRequest({ action: 'more' })}>Earlier events</button> : null}
       </header>
       <ol aria-label="Calendar events">{groups.map(group => {
         const first = group[0]!

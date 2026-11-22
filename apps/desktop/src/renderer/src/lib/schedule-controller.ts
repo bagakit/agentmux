@@ -5,9 +5,9 @@ import { matchesScheduleList, type MoteScheduleScope, scheduleMatchesCreation, s
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import { api } from './api'
 import { useLauncherState, checkpointLauncherState, initializeLauncherState } from './launcher-state'
-import type { ScheduleRequest } from './schedule-draft'
+import { scheduleDraftFor, type ScheduleRequest } from './schedule-draft'
 
-export type ScheduleQuery = ScheduleParamsMap['schedule.list']
+export type ScheduleQuery = Exclude<ScheduleParamsMap['schedule.list'], { self: true }>
 function mergeSchedules(previous: readonly ContinuousProgressLoop[], incoming: readonly ContinuousProgressLoop[]) {
   if (!incoming.length) return previous
   const result = new Map(previous.map(record => [record.loopId, record]))
@@ -93,6 +93,7 @@ export function useScheduleRecords(query: ScheduleQuery | undefined, enabled: bo
   const readError = projection?.readError, error = readError ?? projection?.directoryIssue
   return { records, observed: records.length > 0 || projection?.observed === true,
     complete: projection?.observed === true && !error,
+    arrangementsRead: projection?.observed === true && !readError,
     error, readError, accept, refresh: () => setRefresh(value => value + 1) }
 }
 
@@ -113,23 +114,23 @@ function requestMatches(request: ScheduleRequest, record: ContinuousProgressLoop
 
 /** One original UI operation per arrangement/form. Unknown work never blocks other rows. */
 export function useScheduleOperation(draftKey: string, accept: (record: ContinuousProgressLoop) => void,
-  onConfirmed?: (record: ContinuousProgressLoop, request: ScheduleRequest) => void) {
-  const pending = useLauncherState(state => state.drafts[draftKey]?.schedule?.pending)
-  const persistenceIssue = useLauncherState(state => state.persistenceIssue)
+  onConfirmed?: (record: ContinuousProgressLoop, request: ScheduleRequest) => void, entryKey?: string) {
+  const pending = useLauncherState(state => scheduleDraftFor(state.drafts[draftKey]?.schedule, entryKey)?.pending)
+  const persistenceIssue = useLauncherState(state => entryKey ? undefined : state.persistenceIssue)
   const [busyKey, setBusyKey] = useState<string>(), [issue, setIssue] = useState<{ key: string; message: string }>()
   const alive = useRef(true), flight = useRef<{ key: string } | null>(null), current = useRef(draftKey); current.current = draftKey
   useEffect(() => { alive.current = true; return () => { alive.current = false } }, [])
-  const remember = (request: ScheduleRequest) => useLauncherState.getState().setScheduleDraft(draftKey, { pending: request })
+  const remember = (request: ScheduleRequest) => useLauncherState.getState().setScheduleDraft(draftKey, { pending: request }, entryKey)
   const isCurrent = () => alive.current && current.current === draftKey
   const setError = (message: string | undefined) => { if (isCurrent()) setIssue(message ? { key: draftKey, message } : undefined) }
   const finish = (request: ScheduleRequest) => {
-    if (sameRequest(useLauncherState.getState().drafts[draftKey]?.schedule?.pending, request))
-      useLauncherState.getState().setScheduleDraft(draftKey, { pending: undefined })
+    if (sameRequest(scheduleDraftFor(useLauncherState.getState().drafts[draftKey]?.schedule, entryKey)?.pending, request))
+      useLauncherState.getState().setScheduleDraft(draftKey, { pending: undefined }, entryKey)
   }
   async function perform(request: ScheduleRequest): Promise<ContinuousProgressLoop | null> {
     try { await initializeLauncherState() } catch (error) { setError(presentError(error)); return null }
     if (!isCurrent()) return null
-    const original = useLauncherState.getState().drafts[draftKey]?.schedule?.pending
+    const original = scheduleDraftFor(useLauncherState.getState().drafts[draftKey]?.schedule, entryKey)?.pending
     if (flight.current?.key === draftKey) return null
     if (original && !sameRequest(original, request)) { setError('An original arrangement request remains unconfirmed. Inspect that request before submitting another.'); return null }
     const token = { key: draftKey }; flight.current = token; setBusyKey(draftKey); setError(undefined)
@@ -157,7 +158,7 @@ export function useScheduleOperation(draftKey: string, accept: (record: Continuo
     finally { if (flight.current === token) { flight.current = null; if (isCurrent()) setBusyKey(undefined) } }
   }
   async function inspect() {
-    const request = useLauncherState.getState().drafts[draftKey]?.schedule?.pending
+    const request = scheduleDraftFor(useLauncherState.getState().drafts[draftKey]?.schedule, entryKey)?.pending
     if (!request || flight.current?.key === draftKey) return
     const token = { key: draftKey }; flight.current = token; setBusyKey(draftKey)
     try {
