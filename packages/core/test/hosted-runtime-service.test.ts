@@ -19,7 +19,8 @@ type AgentMuxHostedRuntimeService = SourceHostedService
 
 
 function fixture() {
-  let eventListener: ((event: AgentMuxClientEvent) => void) | undefined
+  const listeners = new Set<(event: AgentMuxClientEvent) => void>()
+  const emit = (event: AgentMuxClientEvent) => { for (const listener of listeners) listener(event) }
   const attachment: AgentMuxRunAttachment = { run: {
     nativeService: null,
     runId: 'original-run', kind: 'terminal', providerId: null, executorId: null, agentSessionId: null,
@@ -32,7 +33,7 @@ function fixture() {
   const core = {
     connect: vi.fn(async () => {}),
     connectRuntime: vi.fn(async () => {}),
-    onEvent: vi.fn((listener: (event: AgentMuxClientEvent) => void) => { eventListener = listener; return () => {} }),
+    onEvent: vi.fn((listener: (event: AgentMuxClientEvent) => void) => { listeners.add(listener); return () => { listeners.delete(listener) } }),
     runtimeIdentity: () => ({ hostId: 'local', instanceId: 'original-daemon', buildIdentity: 'private-fixture', protocolVersion: 1, processId: 123, ownership: 'owned' as const }),
     catalog: () => [], agentSessions: () => [], agentMessageQueuePath: () => fixturePath("original-store/messages.ndjson"),
     async readAgentSessions() { return this.agentSessions() },
@@ -54,9 +55,9 @@ function fixture() {
     await subscription.start?.(); return subscription
   }
   const invoke = (consumerId: string, method: string, args: unknown[]) => service.call('runtime.invoke', { fence, consumerId, invocation: { method, args } })
-  const output = (runId: string) => eventListener!({ type: 'terminal-output', run: { runId }, data: 'x', dataBytes: Uint8Array.of(120),
+  const output = (runId: string) => emit({ type: 'terminal-output', run: { runId }, data: 'x', dataBytes: Uint8Array.of(120),
     evidence: { source: 'terminal-output', observedAt: reshapeFixtureEpoch(0, 0, 2), run: { runId }, outputByteRange: { startByte: 0, endByte: 1 } } })
-  return { core, service, eventsA, eventsB, subscribe, invoke, output, emit: (event: AgentMuxClientEvent) => eventListener!(event) }
+  return { core, service, eventsA, eventsB, subscribe, invoke, output, emit }
 }
 
 function rpcPort(service: AgentMuxHostedRuntimeService) {
