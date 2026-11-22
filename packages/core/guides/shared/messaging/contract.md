@@ -37,6 +37,8 @@ Ordinary peer sends enter the Inbox without injecting their body or interrupting
 
 Reading does not acknowledge an Inbox batch or accept delegation. Notification submission is not proof of model adoption; unread bodies do not cause repeated reminders. Authenticated Agents may select immediate delivery. Use agent send --execution immediate for a new full message through the existing direct input path, or message notify for an immediate reference to an existing Inbox MID. Both preserve original participant authority and operation receipts; inspecting a notification never resends it.
 
+Reply to an original received message with `agent send --reply-source MID --text TEXT`. Core derives the original peer, Run and thread from that source. A same-Core reply goes to the peer's Inbox. A cross-Runtime reply uses the signed Outbox described below.
+
 Keep the original operationId and messageId while delivery is unknown or partial; never automatically resend with new IDs. An explicit replacement of that refused message may create a new operationId and messageId only after Core confirms the whole logical message was not applied. Keeping an old messageId still retries that original message, even with a new operationId.
 
 Native subagent collaboration remains available within the same Provider runtime subtree; it does not deliver AgentMux messages across independent Sessions.
@@ -71,12 +73,9 @@ target. A newly approved message records `notification.state=inbox-only` in the 
 Read the original body in Inbox. Approval admits no notification, source trust, reverse
 authorization, thread export, or direct input.
 
-After reading the original received message, reply with `agent send --reply-source
-MID --text TEXT` or the equivalent complete JSON input. Core derives the exact
-reverse participant, Run and thread from that source. A same-Core reply uses the
-original peer's Inbox. A cross-Runtime reply saves a signed Outbox using the original
-peer's key, without requiring a return connection. `transport.state=outbox` confirms
-the local signed save. Read the original outcome before continuing an uncertain send.
+A cross-Runtime reply saves a signed Outbox using the original peer's key,
+without requiring a return connection. `transport.state=outbox` confirms the local
+signed save. Read the original outcome before continuing an uncertain send.
 Record a question or escalation with `message dispatch report --source-message MID
 --reply-message REPLY --kind question|escalation` after saving its actual reply.
 A remote worker receives `kind=dispatch-event-submission`: its own signed fact is
