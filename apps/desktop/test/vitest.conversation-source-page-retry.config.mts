@@ -4,14 +4,20 @@ import { appendFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { relative, resolve } from 'node:path'
 const root = resolve(import.meta.dirname, '../../..'), owner = 'packages/core/src/conversation-reader.ts'
-const observed = [owner, 'packages/client-ui/src/lib/use-conversation-view.ts', 'apps/desktop/src/renderer/src/lib/session-conversation-window.ts']
+const view = 'packages/client-ui/src/lib/use-conversation-view.ts'
+const observed = [owner, view, 'apps/desktop/src/renderer/src/lib/session-conversation-window.ts']
 export default defineConfig({ ...base, cacheDir: '.cache/conversation-source-page-retry', plugins: [...base.plugins ?? [], {
   name: 'source-page-retry-proof', enforce: 'pre', transform(source, id) {
     const path = relative(root, id.split('?')[0]!)
     if (!observed.includes(path)) return
     const mutation = process.env.AGENTMUX_SOURCE_PAGE_RETRY_MUTATION
-    if (mutation && !['failure-as-eof', 'keep-unaccepted-native-page'].includes(mutation)) throw new Error('Unknown source-page retry mutation')
+    if (mutation && !['failure-as-eof', 'keep-unaccepted-native-page', 'ignore-missing-native-cut'].includes(mutation)) throw new Error('Unknown source-page retry mutation')
     let code = source
+    if (mutation === 'ignore-missing-native-cut' && path === view) {
+      const before = "if (sameNative && accepted.window.checkpoint.frontier.cuts.some(cut => cut.kind === 'native')) return"
+      if (code.split(before).length !== 2) throw new Error('The original source cut check must match exactly once')
+      code = code.replace(before, 'if (sameNative) return')
+    }
     if (mutation === 'keep-unaccepted-native-page' && path === owner) {
       const before = `      nativePage = undefined; checkpoint = state.checkpoint!\n      if (state.position.native === undefined) delete after.native; else after.native = state.position.native`
       if (code.split(before).length !== 2) throw new Error('Native qualification rollback must match exactly once')

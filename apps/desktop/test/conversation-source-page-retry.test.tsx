@@ -19,6 +19,71 @@ const wait = (assertion: () => void) => vi.waitFor(async () => {
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)) }); assertion()
 }, { timeout: 7000, interval: 20 })
 
+it('restores the same native changes cut after a partial opening in one of two Desktop readers', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const reference = { hostId: 'local', agentSessionId: 'mote-partial-native-opening' }
+  const source = { providerId: 'codex', nativeSessionId: 'mote-original-native-source' }
+  const record = (id: string, text: string): AgentSessionHistoryPage['items'][number] => ({
+    id, kind: 'assistant-message', contentParts: [{ kind: 'text', text }]
+  })
+  let nativeAvailable = false
+  const f = await conversationPagePortFixture(reference, source, async () => {
+    if (!nativeAvailable) throw new AgentMuxError('Original native page is temporarily unavailable', 'AGENT_SESSION_HISTORY_UNAVAILABLE')
+    return { agentSessionId: reference.agentSessionId, source, items: [record('native-first', 'Original native reply')], nextCursor: null }
+  })
+  closes.push(f.close)
+  const discovery = Promise.withResolvers<void>()
+  closes.push(() => discovery.resolve())
+  const checkpoint = f.nativeCheckpoint.getMockImplementation()!
+  f.nativeCheckpoint.mockImplementation(async (...args) => { await discovery.promise; return checkpoint(...args) })
+  await f.publishCaptured([{ id: 'saved-captured', agentSessionId: reference.agentSessionId, kind: 'user_message', source: 'user', status: 'complete',
+    title: 'Captured input', content: 'Saved original input', createdAt: _followupFixtureEpoch(0, 0, 1), updatedAt: _followupFixtureEpoch(0, 0, 1) }])
+
+  const host = document.createElement('div'); document.body.append(host); const root = createClientUiRoot(host)
+  closes.push(async () => { await act(async () => root.unmount()); host.remove() })
+  const readers = new Map<string, ReturnType<typeof useSessionConversationWindow>>()
+  function Reader({ identity }: { identity: string }) {
+    const view = useSessionConversationWindow({ reference, identity, enabled: true }, () => true, 0)
+    readers.set(identity, view)
+    return <section data-reader={identity}>{view.projection?.records.map(item => <p key={item.id}>{item.content}</p>)}</section>
+  }
+  const main = () => readers.get('main')!
+  const cut = (view: ReturnType<typeof useSessionConversationWindow>) => view.snapshot?.window.checkpoint.frontier.cuts.find(value => value.kind === 'native')
+  const message = (reader: string, text: string) => [...host.querySelectorAll(`[data-reader="${reader}"] p`)].find(node => node.textContent === text)
+  await act(async () => root.render(<><Reader identity="main" /></>))
+  await wait(() => {
+    expect(message('main', 'Saved original input')).toBeDefined()
+    expect(main().snapshot?.scope.sources).toContainEqual({ kind: 'native', ...source })
+    expect(cut(main())).toBeUndefined()
+    expect(f.nativeCheckpoint).toHaveBeenCalled()
+  })
+  const saved = message('main', 'Saved original input')
+  await act(async () => {
+    nativeAvailable = true
+    discovery.resolve()
+    root.render(<><Reader identity="main" /><Reader identity="floating" /></>)
+  })
+  await wait(() => {
+    expect(message('floating', 'Original native reply')).toBeDefined()
+    expect(cut(main())).toMatchObject({ kind: 'native', checkpoint: { source } })
+    expect(message('main', 'Original native reply')).toBeDefined()
+    expect(message('main', 'Saved original input')).toBe(saved)
+  })
+
+  f.nativeChanges.mockImplementation(async (_id, options) => ({ ...reference, source,
+    items: options.checkpoint?.cursor === 'mote-following-native-cut' ? [] : [record('native-live', 'Original later reply')],
+    checkpoint: { agentSessionId: reference.agentSessionId, source, cursor: 'mote-following-native-cut' }, more: false }))
+  await act(async () => {
+    await f.publishCaptured([{ id: 'wake-original-window', agentSessionId: reference.agentSessionId, kind: 'user_message', source: 'user', status: 'complete',
+      title: 'Another captured input', content: 'Another captured input', createdAt: _followupFixtureEpoch(0, 0, 2), updatedAt: _followupFixtureEpoch(0, 0, 2) }])
+  })
+  await wait(() => {
+    expect(message('main', 'Original later reply')).toBeDefined()
+    expect(message('floating', 'Original later reply')).toBeDefined()
+  })
+  expect(f.controls.map(control => control.mock.calls.length)).toEqual([0, 0, 0, 0, 0, 0])
+})
+
 it('Desktop keeps an accepted source across same-target confirmation and requires navigation only after a different locator is accepted', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const reference = { hostId: 'local', agentSessionId: 'original-source-confirmation-reader' }
@@ -123,19 +188,26 @@ it.each([{ failedSource: 'native', phase: 'primitive' }, { failedSource: 'captur
       title: 'Original captured answer', content: `Original captured body ${index}`, createdAt: index + 1, updatedAt: index + 1 } })
   const metadata = await f.store.readMetadata(reference.agentSessionId)
   const native = f.nativeRead.getMockImplementation()!, captured = f.store.readCapturedHistory.bind(f.store)
-  let nativeAttempts = 0, capturedAttempts = 0
+  // This fixture owns a readable native source without a physical transcript.
+  const watchNative = f.client['watchSessionHistory']
+  f.client['watchSessionHistory'] = async (_sessionId, _notify, options) => {
+    options.signal?.throwIfAborted()
+    return { source, dispose() {} }
+  }
+  closes.push(() => { f.client['watchSessionHistory'] = watchNative })
+  let nativeOlderAttempts = 0, capturedOlderAttempts = 0
   f.nativeRead.mockImplementation(async (...args) => {
-    nativeAttempts++
-    if (failedSource === 'native' && nativeAttempts === 2) {
+    if (args[1]?.cursor === 'original-older-page') nativeOlderAttempts++
+    if (failedSource === 'native' && args[1]?.cursor === 'original-older-page' && nativeOlderAttempts === 1) {
       if (phase === 'qualification') return { ...await native(...args), changesCursor: 'unaccepted-source-cut', nextCursor: null }
       throw new AgentMuxError('Exact native older page unavailable', 'AGENT_SESSION_HISTORY_UNAVAILABLE')
     }
     return native(...args)
   })
   vi.spyOn(f.store, 'readCapturedHistory').mockImplementation((id, input) => {
-    if (input?.throughSequence !== undefined) {
-      capturedAttempts++
-      if (failedSource === 'captured' && capturedAttempts === 2) throw new AgentMuxError('Exact captured older page unavailable', 'AGENT_SESSION_HISTORY_UNAVAILABLE')
+    if (input?.beforeFirstSequence !== undefined) {
+      capturedOlderAttempts++
+      if (failedSource === 'captured' && capturedOlderAttempts === 1) throw new AgentMuxError('Exact captured older page unavailable', 'AGENT_SESSION_HISTORY_UNAVAILABLE')
     }
     return captured(id, input)
   })
@@ -152,15 +224,15 @@ it.each([{ failedSource: 'native', phase: 'primitive' }, { failedSource: 'captur
   expect(failed.units.reduce((count, unit) => count + unit.records.length, 0)).toBe(300)
   expect(failed.window.checkpoint.frontier.cuts.find(cut => cut.kind === 'native')?.checkpoint.cursor).toBe('original-page-cut')
   expect(failure.current).toBe('unavailable'); expect(failure.gaps.some(gap => Boolean(gap.continuation))).toBe(true)
-  expect(nativeAttempts).toBe(2); expect(capturedAttempts).toBe(2)
+  expect(nativeOlderAttempts).toBe(1); expect(capturedOlderAttempts).toBe(1)
   const healthySource = failedSource === 'native' ? 'captured' : 'native'
   const healthy = failed.units.flatMap(unit => unit.records).filter(record => record.original.kind === healthySource).map(record => record.id)
   expect(healthy).toHaveLength(200)
   expect(host.textContent).toContain('Original native body 199'); expect(host.textContent).toContain('Original captured body 199')
   await act(async () => current.retry())
   await wait(() => expect(current.loading).toBe(false))
-  expect(failedSource === 'native' ? nativeAttempts : capturedAttempts, 'Explicit source Retry must reach the original failed page rather than treating unavailable as EOF').toBe(3)
-  expect(failedSource === 'native' ? capturedAttempts : nativeAttempts, 'The other source already reached its accepted EOF').toBe(2)
+  expect(failedSource === 'native' ? nativeOlderAttempts : capturedOlderAttempts, 'Explicit source Retry must reach the original failed page rather than treating unavailable as EOF').toBe(2)
+  expect(failedSource === 'native' ? capturedOlderAttempts : nativeOlderAttempts, 'The other source already reached its accepted EOF').toBe(1)
   expect(f.nativeRead.mock.calls.at(-1)![1]?.cursor).toBe('original-older-page')
   expect(current.snapshot!.window.checkpoint.frontier.cuts.find(cut => cut.kind === 'native')?.checkpoint.cursor).toBe('original-page-cut')
   expect(current.error).toBeNull(); expect(current.snapshot!.window.id).toBe(failed.window.id)
