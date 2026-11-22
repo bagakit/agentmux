@@ -3935,7 +3935,7 @@ let regionCaretFocusNonce = 0
 let sessionMembershipResync: SessionMembershipResync | null = null
 let runtimeSubscriptionCount = 0
 let sessionObservationGeneration = 0
-const membershipTimelineReads = new Map<string, symbol>()
+const membershipTimelineReads = new Map<string, { refreshed: Set<string> }>()
 let latestBindingRead = 0
 let pendingSessionNames: { generation: number; again: boolean } | null = null
 let startupHistoryReadSequence = 0
@@ -4300,8 +4300,8 @@ type MembershipAgent = Extract<SessionSnapshot, { kind: 'agent' }>
 async function readMembershipHostTimelines(sessions: MembershipAgent[], generation: number): Promise<void> {
   const sources = new Map(sessions.map(({ control }) => [savedAgentExecutionKey(control.hostId, control.agentSessionId),
     { hostId: control.hostId, agentSessionId: control.agentSessionId }]))
-  const read = Symbol()
-  for (const key of sources.keys()) membershipTimelineReads.set(key, read)
+  const read = { refreshed: new Set<string>() }
+  for (const { id } of sessions) membershipTimelineReads.set(id, read)
   try {
     const observations = await api.sessions.timelineObservations([...sources.values()])
     if (generation !== sessionObservationGeneration) return
@@ -4316,10 +4316,20 @@ async function readMembershipHostTimelines(sessions: MembershipAgent[], generati
         const active = current.get(original.id)
         const control = original.control
         const key = savedAgentExecutionKey(control.hostId, control.agentSessionId)
-        if (membershipTimelineReads.get(key) !== read || active?.kind !== 'agent' || active.control.hostId !== control.hostId ||
+        if (membershipTimelineReads.get(original.id) !== read || active?.kind !== 'agent' || active.control.hostId !== control.hostId ||
           active.control.agentSessionId !== control.agentSessionId) continue
         const result = bySource.get(key)
         if (!result) continue
+        if (read.refreshed.has(original.id)) {
+          // This slot already received an independent successful read. The batch
+          // can still reconcile input and contribute a later durable revision.
+          const accepted = state.timelines[original.id]
+          if (!accepted || !('timeline' in result) || result.timeline.sourceHostId !== accepted.sourceHostId ||
+              result.timeline.stream?.epoch !== accepted.stream?.epoch || result.timeline.revision <= accepted.revision) {
+            if (accepted && state.agentSteerQueues[original.id]) completed.push(original.id)
+            continue
+          }
+        }
         if ('timeline' in result) {
           if (result.timeline.agentSessionId !== control.agentSessionId) continue
           histories.push({ timeline: result.timeline, sessionId: original.id, control })
@@ -4354,11 +4364,11 @@ async function readMembershipHostTimelines(sessions: MembershipAgent[], generati
       const current = active.get(session.id), { hostId, agentSessionId } = session.control
       return current?.kind === 'agent' && current.control.hostId === hostId && current.control.agentSessionId === agentSessionId &&
         current.control.run.runId === session.control.run.runId &&
-        membershipTimelineReads.get(savedAgentExecutionKey(hostId, agentSessionId)) === read
+        membershipTimelineReads.get(session.id) === read && !read.refreshed.has(session.id)
     })) state.reportError(error, { kind: 'indeterminate',
       summary: 'Work history could not be read. The original Sessions and available controls are retained.' })
   } finally {
-    for (const key of sources.keys()) if (membershipTimelineReads.get(key) === read) membershipTimelineReads.delete(key)
+    for (const { id } of sessions) if (membershipTimelineReads.get(id) === read) membershipTimelineReads.delete(id)
   }
 }
 
@@ -15770,10 +15780,12 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
           const reconcile = entry.reconcileRequested
           entry.reconcileRequested = false
           try {
+            const batch = membershipTimelineReads.get(sessionId)
             const snapshot = await api.sessions.timeline(target.control)
             // Durable history survives Run replacement within the same original Session.
             if (!currentSession()) return
             if (snapshot.agentSessionId !== target.control.agentSessionId) throw new Error('Work history returned a different Session. The original work surface is retained.')
+            if (batch && membershipTimelineReads.get(sessionId) === batch) batch.refreshed.add(sessionId)
             const pendingBefore = get().agentSteerQueues[sessionId]
             publishRuntimeObservation(state => {
               const projected = reduceTimelineSnapshot(runtimeEventProjection(state), snapshot, sessionId, target.control)
