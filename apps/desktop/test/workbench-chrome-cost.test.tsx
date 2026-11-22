@@ -193,6 +193,41 @@ it('isolates late and failed module loads and returns to the original workface',
   expect(surfaceLoad.requests).toEqual(['Survey', 'Goals'])
 })
 
+it('mounts saved Launcher editors on first display and retains the original draft and editor', async () => {
+  const original = scene(4), workspaceId = original.next.id
+  const launchers = Array.from({ length: 32 }, (_, index) => createWorkbenchTab(`saved-launcher-${index}`, {
+    kind: 'launcher', regionId: `saved-launcher-region-${index}`, workspaceId
+  }))
+  const originalLauncher = launchers[0]!, regionId = originalLauncher.layout.activeRegionId
+  const draft = 'Keep the original launcher prompt'
+  const prewarm = vi.fn(async () => {})
+  const expectedDrafts = { ...original.drafts, [regionId]: draft }
+  useAppStore.setState({ tabs: { ...original.tabs, ...Object.fromEntries(launchers.map(launcher => [launcher.id, launcher])) },
+    layouts: { ...original.layouts, [workspaceId]: createWorkspaceLayout('saved-launcher-group', launchers.map(launcher => launcher.id)) },
+    agentComposerDrafts: expectedDrafts, prewarmTerminal: prewarm })
+
+  await dom.render(<App />)
+  const originalRegion = region(regionId), originalTerminal = terminal(original.active.id)
+  expect(originalRegion).not.toBeNull()
+  expect(originalTerminal).not.toBeNull()
+  const editors = () => launchers.flatMap(tab => Array.from(region(tab.layout.activeRegionId).querySelectorAll('.launch-surface')))
+  expect(editors()).toHaveLength(0)
+  expect(prewarm).not.toHaveBeenCalled()
+  expect(useAppStore.getState().agentComposerDrafts).toBe(expectedDrafts)
+
+  await act(async () => useAppStore.getState().selectWorkspace(workspaceId))
+  const editor = originalRegion.querySelector('[aria-label="Agent prompt"]')
+  expect(editor?.textContent).toBe(draft)
+  expect(editors()).toHaveLength(1)
+  await act(async () => useAppStore.getState().selectWorkspace(original.active.id))
+  expect(terminal(original.active.id)).toBe(originalTerminal)
+  await act(async () => useAppStore.getState().selectWorkspace(workspaceId))
+  expect(region(regionId)).toBe(originalRegion)
+  expect(originalRegion.querySelector('[aria-label="Agent prompt"]')).toBe(editor)
+  expect(editors()).toHaveLength(1)
+  expect(useAppStore.getState().agentComposerDrafts).toBe(expectedDrafts)
+})
+
 function coldBrowser(id: string, workspaceId: string): BrowserWorkbenchSurface {
   return {
     id, browserId: id, regionId: 'region-' + id, kind: 'browser', workspaceId, mode: 'normal',
