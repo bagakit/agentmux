@@ -58,6 +58,26 @@ async function fixture() {
 }
 
 describe('output opening keeps one original Attachment', () => {
+  it('dispatches live bytes to both readers without projecting the Session again', async () => {
+    const h = await rpcOwnerFixture(['output-agent']); cleanups.push(h.close)
+    const output = [vi.fn(), vi.fn()]
+    for (const listener of output) {
+      const reader = await h.client.observeAgentOutput('output-agent', 0, listener)
+      cleanups.push(reader.close)
+    }
+    const projection = vi.spyOn(h.client as unknown as { projectSession: () => unknown }, 'projectSession')
+    for (let cursor = 2; cursor < 5; cursor++) {
+      for (const receive of h.observers) receive({ type: 'data', runId: 'run-output-agent', startByte: cursor, endByte: cursor + 1,
+        data: 'x', dataBytes: Uint8Array.of(120) })
+    }
+    for (const listener of output) {
+      expect(listener).toHaveBeenCalledTimes(3)
+      expect(listener.mock.calls.map(([event]) => [event.agentSessionId, event.evidence.outputByteRange.startByte])).toEqual([
+        ['output-agent', 2], ['output-agent', 3], ['output-agent', 4]
+      ])
+    }
+    expect(projection).not.toHaveBeenCalled()
+  })
   it('retains nonzero revision and terminal absence after a real Core resize, with one attachment read per subscription', async () => {
     const f = await fixture(), openings: AgentMuxRpcOutputInitial[] = []
     const carriers = [{ transport: 'unix' as const, path: f.path },
