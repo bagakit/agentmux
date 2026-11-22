@@ -12,6 +12,7 @@ import '../../../src/renderer/src/styles/index.css'
 const channel = new URLSearchParams(window.location.search).get('channel') === 'telegram' ? 'telegram' : 'discord'
 const records: ConnectionRecord[] = [], operations = new Map<string, unknown>(), calls: string[] = []
 let checks = 0
+const recoveries = new Map<string, unknown>()
 const config = { ...await api.config.get(), workspaces: [] }
 useAppStore.setState({ config, sessions: [], botTaskSelections: {} })
 mountThemeRuntime(window, config.appearance)
@@ -29,9 +30,25 @@ api.connections.call = async <M extends ConnectionMethod>(method: M, input: Conn
     const p = input as ConnectionParamsMap['connection.configure']
     const record: ConnectionRecord = { config: p.connection, revision: 1, observation: { authentication: { state: 'unknown' }, transport: { state: 'unknown' }, intake: { state: 'unknown' }, delivery: { state: 'unknown' } } }
     records.push(record); value = { operationId: p.operationId, status: 'configured', connection: record }; operations.set(p.operationId, value)
+  } else if (method === 'connection.receiver.recover') {
+    const request = input as ConnectionParamsMap['connection.receiver.recover'], record = records[0]!
+    if (request.connectionId !== record.config.connectionId || request.expectedRevision !== record.revision || request.receiverRef !== record.receiver?.ref) throw Error('Unexpected recovery target')
+    const operation = { operationId: request.operationId, connectionId: request.connectionId, configurationRevision: request.expectedRevision, receiverRef: request.receiverRef, disposition: 'scheduled' }
+    recoveries.set(operation.operationId, operation)
+    record.receiver = { ref: 'preview-reconnected', state: 'ready' }
+    record.observation.transport = { state: 'ready' }
+    value = { operation, connection: record }
+  } else if (method === 'connection.receiver.inspect') {
+    const request = input as ConnectionParamsMap['connection.receiver.inspect']
+    value = { operation: recoveries.get(request.operationId) ?? null, connection: records[0] }
   } else if (method === 'connection.test') {
     const record = records[0]!
-    value = { ...record, observation: { authentication: ++checks > 1 ? { state: 'unavailable', reason: 'check-failed' } : { state: 'ready' }, transport: { state: 'ready' }, intake: { state: 'unknown', reason: 'not-started' }, delivery: { state: 'unknown', reason: 'not-started' } } }
+    if (++checks === 3 && channel === 'discord') {
+      record.capabilities = { roomDiscovery: true, roomCreation: false, roomLink: true, receiverRecovery: true }
+      record.receiver = { state: 'ended', ref: 'preview-ended', reason: 'native-rejected' }
+      record.observation = { authentication: { state: 'ready' }, transport: { state: 'unavailable', reason: 'platform-rejected' }, intake: { state: 'unknown' }, delivery: { state: 'unknown' } }
+      value = record
+    } else value = { ...record, observation: { authentication: checks > 1 ? { state: 'unavailable', reason: 'check-failed' } : { state: 'ready' }, transport: { state: 'ready' }, intake: { state: 'unknown', reason: 'not-started' }, delivery: { state: 'unknown', reason: 'not-started' } } }
   } else if (method === 'connection.metadata.ls') value = { connectionId: records[0]!.config.connectionId, connectionRevision: 1, application: records[0]!.config.application, entries: [], next: null }
   else if (method === 'connection.delete.ls') value = { operations: [], next: null }
   else throw Error('Preview does not perform ' + method)

@@ -139,3 +139,48 @@ it('Discord library excludes other platforms and edits its original identity whi
   expect(f.store).not.toHaveBeenCalled(); expect(f.wire.sessions).toHaveLength(0)
   expect(JSON.stringify(f.calls)).not.toContain('private-original-token')
 })
+
+it('reconnects a rejected original receiver in Settings before any group is bound and inspects its lost reply on reopen', async () => {
+  const f = await fixture()
+  f.wire.rejectGateway(4014)
+  const credential = await f.services.secrets.store({ operationId: 'receiver-setting-secret', secret: 'private-fixture-token' })
+  const connectionId = 'unbound-discord'
+  await f.services.connections.configure({ operationId: 'receiver-setting-save', expectedRevision: null, connection: {
+    connectionId, adapterId: 'discord', application: { domain: 'discord.com', appId: '100' }, label: 'Saved bot', enabled: true, credentialRef: credential.credentialRef } })
+  const inspect = async () => (await f.services.connections.inspect({ connectionId })).connection!
+  await vi.waitFor(async () => expect((await inspect()).receiver?.state).toBe('ended'), { timeout: 10_000 })
+  const original = (await inspect()).receiver!
+  await mount(f)
+  await dom.click('[data-connection="unbound-discord"] button')
+  await vi.waitFor(async () => { await act(async () => {}); expect(dom.container.querySelector('[data-receiver-action=recover]')).not.toBeNull() })
+  f.wire.rejectGateway(undefined)
+  await dom.click('[data-connection-check]')
+  await vi.waitFor(async () => { await act(async () => {}); expect(dom.container.textContent).toContain('Connection checked.') })
+  expect((await inspect()).receiver?.ref).toBe(original.ref)
+  expect(f.wire.sessions).toHaveLength(1)
+
+  const call = vi.mocked(api.connections.call), send = call.getMockImplementation()!
+  call.mockImplementation(async (method, params, target) => {
+    const result = await send(method, params, target)
+    if (method === 'connection.receiver.recover') throw Error('Synthetic lost recovery reply')
+    return result
+  })
+  await dom.click('[data-receiver-action=recover]')
+  await vi.waitFor(async () => { await act(async () => {}); expect(dom.container.textContent).toContain('Recovery reply unconfirmed.') })
+  const [attempt] = f.calls.filter(c => c.method === 'connection.receiver.recover')
+  expect(attempt).toMatchObject({ target: f.hostingTarget, params: { connectionId, expectedRevision: 1, receiverRef: original.ref, operationId: expect.any(String) } })
+  const { operationId } = attempt!.params as { operationId: string }
+  expect(useAppStore.getState().connectorRoomIntents[operationId]).toMatchObject({ target: null, hostingTarget: f.hostingTarget, input: attempt!.params })
+  await vi.waitFor(async () => expect((await inspect()).receiver?.state).toBe('ready'))
+  await dom.render(null)
+  const Pane = discordSettingsModule.Pane
+  await dom.render(<Pane active config={f.config} onClose={() => {}} onNavigate={() => {}} />)
+  await vi.waitFor(async () => {
+    await act(async () => {})
+    expect(f.calls).toContainEqual({ method: 'connection.receiver.inspect', params: { operationId }, target: f.hostingTarget })
+    expect(dom.container.textContent).toContain('Connected')
+  })
+  expect(f.calls.filter(c => c.method === 'connection.receiver.recover')).toHaveLength(1)
+  expect(f.wire.sessions).toHaveLength(2)
+  expect(f.inner.kernel.stop).not.toHaveBeenCalled()
+}, 25_000)
