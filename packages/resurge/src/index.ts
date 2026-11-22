@@ -52,6 +52,7 @@ export class RecoveryQueue {
   private timer: ReturnType<typeof setTimeout> | undefined
   private wakeAt: number | undefined
   private closed = false
+  private warnedObserverFailure = false
   private readonly schedule: RecoveryQueueOptions
 
   constructor(
@@ -135,7 +136,15 @@ export class RecoveryQueue {
   }
 
   private emit(event: Omit<RecoveryQueueEvent, 'at' | 'sample'>): void {
-    this.observe?.({ ...event, at: Date.now(), sample: this.snapshot() })
+    try {
+      this.observe?.({ ...event, at: Date.now(), sample: this.snapshot() })
+    } catch {
+      // An observer is outside the queue's admission and release contract.
+      if (!this.warnedObserverFailure) {
+        this.warnedObserverFailure = true
+        process.emitWarning('Recovery queue observation failed. Recovery work continues.', { code: 'RESURGE_OBSERVER_FAILED' })
+      }
+    }
   }
 
   close(): void {
