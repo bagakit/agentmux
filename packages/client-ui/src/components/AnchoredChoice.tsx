@@ -55,6 +55,19 @@ export function AnchoredChoice({ open, onOpenChange, trigger, label, placement =
     <Dialog.Trigger asChild ref={anchor}>{trigger}</Dialog.Trigger>
     <Dialog.Portal container={container}>
       <Dialog.Content ref={setPanel} aria-describedby={undefined} {...surface}
+        onInteractOutside={event => {
+          surface?.onInteractOutside?.(event)
+          // Reusing the trigger can promote a hover preview to an explicit opening.
+          if (anchor.current?.contains(event.target as Node | null)) event.preventDefault()
+        }}
+        onCloseAutoFocus={event => {
+          surface?.onCloseAutoFocus?.(event)
+          const original = anchor.current
+          if (original) {
+            const { activeElement, body } = original.ownerDocument
+            if (activeElement && activeElement !== body && activeElement !== original.closest('[data-overlay-modal-boundary]')) event.preventDefault()
+          }
+        }}
         style={{ position: 'fixed', top: 0, left: 0, bottom: 'auto', margin: 0, visibility: 'hidden', zIndex: 'var(--layer-popover)' }}>
         <Dialog.Title hidden>{label}</Dialog.Title>
         {children}
