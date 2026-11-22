@@ -12,6 +12,15 @@ import { TerminalLiveOutputQueue } from '@agentmux/client-ui/terminal/live-outpu
 
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
+it('accounts for a connection observation without recording a restored transition', () => {
+  const costs = createRendererPerformance(() => 10)
+  costs.sessionEvent('connection-observation', 5)
+  const { byType } = parseRendererPerformanceSnapshot(costs.snapshot()).sessionEvents
+  expect(byType['connection-observation'].count).toBe(1)
+  expect(byType['connection-state'].count).toBe(0)
+  expect(byType.unknown.count).toBe(0)
+})
+
 it('retains bounded independent facts, releases terminal readers, and does not inspect excess terminals', () => {
   let time = 0, reads = 0
   const costs = createRendererPerformance(() => time, () => 1000 + time)
