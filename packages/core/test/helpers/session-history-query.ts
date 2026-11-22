@@ -30,7 +30,15 @@ export async function createHistoryQueryFixture(cleanups: Array<() => Promise<un
   const captured = (index: number, content: string): AgentTimelineItem => ({ id: `captured-${index}`, agentSessionId: id, kind: 'user_message', status: 'complete', source: 'user',
     title: 'Original input', content, createdAt: index + 1, updatedAt: index + 1, authorHuman: true, sourceChannel: 'message-tool', sourceDevice: { hostId: 'sender-host', deviceId: 'sender-device', name: 'Private device' } })
   for (let index = 0; index < 4; index++) await store.applyTimelineMutation({ type: 'append', agentSessionId: id, item: captured(index, index >= 2 ? 'same input' : `older ${index}`) })
-  const client = new AgentMuxClient({ store })
+  const inheritedQueue = process.env.AGENTMUX_MESSAGE_QUEUE_PATH
+  let client: AgentMuxClient
+  try {
+    process.env.AGENTMUX_MESSAGE_QUEUE_PATH = join(root, 'global-messages.ndjson')
+    client = new AgentMuxClient({ store })
+  } finally {
+    if (inheritedQueue === undefined) delete process.env.AGENTMUX_MESSAGE_QUEUE_PATH
+    else process.env.AGENTMUX_MESSAGE_QUEUE_PATH = inheritedQueue
+  }
   cleanups.push(() => client.dispose())
   const kernel = (client as unknown as { kernel: Record<string, (...args: unknown[]) => unknown> }).kernel
   const forbidden = ['connect', 'start', 'input', 'attach', 'stop', 'resize', 'status'].map(name => vi.spyOn(kernel, name).mockImplementation(() => { throw new Error(`Unexpected Runtime control: ${name}`) }))

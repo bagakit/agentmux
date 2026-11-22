@@ -141,6 +141,7 @@ it('enumerates original user messages across retained sources with the same Unix
 
 it('reads the exact frozen Mote for returned user messages through Unix RPC and compiled CLI', async () => {
   const f = await fixture(), { agentSessionId, run } = f.session
+  expect(await f.client.readAgentMessageQueuePath()).toBe(join(f.root, 'global-messages.ndjson'))
   const queue = Reflect.get(f.client, 'messageQueue') as DurableAgentMuxMessageQueue
   const source = { spaceId: 'original-mote', zoneId: 'original-zone', tabId: 'original-tab', regionId: 'original-region' }
   const save = async (index: number, status: 'confirmed' | 'self' | 'unavailable' | 'absent', attemptId?: string) => {
