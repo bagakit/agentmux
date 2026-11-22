@@ -9,6 +9,7 @@ import { createConnectionServices } from '../src/connection-services.js'
 import { createPublicationConversationPort } from '../src/core-conversation-port.js'
 import { createBuiltinConnectionAdapters } from '../src/platform-adapters.js'
 import { context } from './fixtures/room-binding.js'
+import { readyTerminalConversation } from './fixtures/ready-terminal-conversation.js'
 import { discordTransport, discordConfig, discordRoomId } from './fixtures/discord.js'
 import { savedQuestionEvent, savedQuestionJsonl, savedQuestionId } from '../../core/test/helpers/codex-saved-question.js'
 import { codexQuestionAnswers } from '../../core/src/providers/app-server.js'
@@ -75,10 +76,15 @@ async function fixture(providerId = 'claude', currentSource = false, queryReacti
 }
 
 it('default Desktop registration carries authenticated Gateway input through Core and public replies through native REST', async () => {
-  const f = await fixture(), message = f.wire.message()
+  const f = await fixture()
+  await readyTerminalConversation(f, 'original-agent')
+  const message = f.wire.message()
   await until(() => expect(f.inner.kernel.input).toHaveBeenCalledOnce())
   const input = (await f.services.ingress!.list({ connectionId: discordConfig.connectionId })).ingresses.find(item => item.externalMessageId === message.id)!
   expect(input.input?.author.actor).toEqual({ application: discordConfig.application, idType: 'snowflake', userId: '400' })
+  await until(async () => expect((await f.services.ingress!.inspect({ ingressId: input.ingressId })).inputReceipt).toMatchObject({
+    key: { messageId: input.input!.messageId, agentSessionId: 'original-agent' }, status: 'terminal-confirmed'
+  }))
   const data = (f.inner.kernel.input as ReturnType<typeof vi.fn>).mock.calls[0]![1].data as string
   expect(data).toContain('<amux:channel domain="discord.com" app-id="100" id-type="snowflake" user-id="400"')
   expect(data).toContain(message.content)

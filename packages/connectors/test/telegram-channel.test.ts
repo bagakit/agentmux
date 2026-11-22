@@ -16,6 +16,7 @@ import { TelegramAdapter } from '../src/adapters/telegram/index.js'
 import { ChannelStorage } from '../src/channel-storage.js'
 import { telegramConfig, telegramCredential, telegramTransport } from './fixtures/telegram.js'
 import { context } from './fixtures/room-binding.js'
+import { readyTerminalConversation } from './fixtures/ready-terminal-conversation.js'
 
 const cleanup: Array<() => unknown | Promise<unknown>> = []
 const until = <T>(read: () => T | Promise<T>, options: { timeout?: number; interval?: number } = {}) => vi.waitFor(read, { timeout: 5_000, ...options })
@@ -87,10 +88,15 @@ async function fixture(backlog?: string | string[]) {
 const speech = (uuid: string, text: string) => JSON.stringify({ sessionId: 'original-native', uuid, type: 'assistant', message: { role: 'assistant', stop_reason: 'end_turn', content: [{ type: 'text', text }] } }) + '\n'
 
 it('default Telegram registration carries native mentions through durable ingress and Core and sends public replies to the exact native chat', async () => {
-  const f = await fixture(), update = f.wire.message()
+  const f = await fixture()
+  await readyTerminalConversation(f, 'original-agent')
+  const update = f.wire.message()
   await until(() => expect(f.inner.kernel.input).toHaveBeenCalledOnce())
   const ingress = (await f.services.ingress!.list({ connectionId: telegramConfig.connectionId })).ingresses[0]!
   expect(ingress).toMatchObject({ externalMessageId: '-300:' + update.message!.message_id, actor: { idType: 'user_id', userId: '400' }, state: 'claimed' })
+  await until(async () => expect((await f.services.ingress!.inspect({ ingressId: ingress.ingressId })).inputReceipt).toMatchObject({
+    key: { messageId: ingress.input!.messageId, agentSessionId: 'original-agent' }, status: 'terminal-confirmed'
+  }))
   expect(f.cursorCustody).toContain(update.update_id)
   expect((f.inner.kernel.input as ReturnType<typeof vi.fn>).mock.calls[0]![1].data).toContain('Original Telegram input')
   await appendFile(f.transcript, speech('telegram-public-reply', 'Exact original Telegram reply')); f.services.publication!.refresh()
