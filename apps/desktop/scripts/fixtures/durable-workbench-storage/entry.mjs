@@ -9,6 +9,8 @@ import { createWorkbenchTab, addWorkbenchRegion } from '../../../src/renderer/sr
 import { createWorkspaceLayout } from '@agentmux/layout'
 import { desktopSpatialGraph } from '../../../src/renderer/src/lib/desktop-spatial-state'
 import { projectPersistedWorkbench } from '../../../src/renderer/src/lib/workbench-persistence'
+import { subscribeGlobalGoalPatrol } from '../../../src/renderer/src/lib/global-goal-patrol-state'
+import { readMoteAvatarSaveDraft } from '../../../src/renderer/src/lib/mote-avatar-save-draft'
 import { desktopUserFragments } from '../../../src/renderer/src/lib/desktop-user-state'
 import { DESKTOP_FRAGMENT_KEYS } from '../../../src/renderer/src/lib/desktop-user-fragments'
 import { auxiliaryUserValues } from '../../../test/helpers/auxiliary-user-values'
@@ -23,7 +25,7 @@ const queueId = 'original-retained-agent', queue = [{ operationId: 'original-que
   text: 'Original queued user input; do not replay', status: 'deferred', awaitingExplicitSend: true, enqueuedAt: 1 }]
 const originalFile = '# Original file\n\nOriginal unsaved content survives.\n'
 api.config.get = async () => setup.config
-api.providers.list = async options => options?.observation ? { catalog: [], warnings: [] } : []
+api.providers.list = async options => options?.observation ? { catalog: [], catalogsByHost: { local: [] }, warnings: [] } : []
 api.demands.list = async () => []
 api.spatial.read = () => request('spatial-read')
 api.spatial.commit = value => request('spatial-commit', value)
@@ -38,9 +40,10 @@ api.sessions.attach = (control, afterByte) => request('attach', control, afterBy
 api.sessions.detach = attachment => request('detach', attachment)
 api.sessions.replay = (attachment, afterByte) => request('replay', attachment, afterByte)
 api.sessions.resize = (attachment, cols, rows) => request('resize', attachment, cols, rows)
-api.sessions.write = (control, value, source) => request('write', control, value, source)
+api.sessions.write = (...args) => request('write', ...args)
 api.sessions.refresh = control => request('refresh', control)
-api.sessions.onEvent = createRendererSessionEvents(window.durableRestart.onSessionEvent)
+api.sessions.onEvent = createRendererSessionEvents(window.durableRestart.onSessionEvent,
+  (hostId, runId, active) => { void request('terminal-event-demand', hostId, runId, active) })
 for (const operation of ['launchAgent', 'launchTerminal', 'recover', 'stop', 'submitPrompt']) api.sessions[operation] = () => {
   throw Error('Recovery must not issue lifecycle or replayed input: ' + operation)
 }
@@ -87,6 +90,12 @@ useAppStore.setState({ initialize: async () => {
   window.durableRestartReady = true
   return dispose
 } })
+
+window.inspectOriginalAuxiliary = async () => {
+  const unsubscribe = subscribeGlobalGoalPatrol(() => {})
+  try { return (await readMoteAvatarSaveDraft(auxiliary.avatar.target))?.operationId }
+  finally { unsubscribe() }
+}
 
 window.durableRestartFacts = () => {
   const state = useAppStore.getState(), persisted = projectPersistedWorkbench(state)

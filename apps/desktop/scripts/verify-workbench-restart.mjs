@@ -121,6 +121,15 @@ export async function verifyWorkbenchRestart({ root, evidence }) {
       assert.ok(Object.keys(inputs).some(file => file.endsWith('/' + owner)), 'Actual product source compiled: ' + owner)
     await record(fileURLToPath(import.meta.url))
     await record(join(fixture, 'preload.cjs'))
+    const bootstrap = join(temporary, 'bootstrap.cjs')
+    await writeFile(bootstrap, `import('./main.mjs').catch(error => {
+      const [, , , , evidence, phase] = process.argv
+      console.error(error)
+      require('node:fs').writeFileSync(require('node:path').join(evidence, phase + '.json'), JSON.stringify({
+        passed: false, failure: { name: error.name, message: error.message, stack: error.stack }
+      }))
+      require('electron').app.exit(1)
+    })`)
     report.compiled = Object.fromEntries(await Promise.all((await files(temporary)).map(async file => [relative(temporary, file), hash(await readFile(file))])))
     const env = Object.fromEntries(['PATH', 'TMPDIR', 'LANG', 'LC_ALL', 'SHELL', 'USER'].filter(key => process.env[key] !== undefined)
       .map(key => [key, process.env[key]]))
@@ -134,7 +143,7 @@ export async function verifyWorkbenchRestart({ root, evidence }) {
         for (const phase of ['seed', 'restore']) {
           const log = []
           const phaseReceipt = { phase, process: null, actual: null }; receipt.phases.push(phaseReceipt)
-          const outcome = await runProbeProcess(require('electron'), [main, join(renderer, 'index.html'), privateRoot, output,
+          const outcome = await runProbeProcess(require('electron'), [bootstrap, join(renderer, 'index.html'), privateRoot, output,
             phase, mode, join(fixture, 'preload.cjs'), process.execPath], { cwd: root, env: { ...env,
               AGENTMUX_RUNTIME_DIRECTORY: join(privateRoot, 'runtime'), AGENTMUX_STATE_DIRECTORY: join(privateRoot, 'state'),
               AGENTMUX_MESSAGE_QUEUE_PATH: join(privateRoot, 'messages.ndjson'), HOME: join(privateRoot, 'home') },

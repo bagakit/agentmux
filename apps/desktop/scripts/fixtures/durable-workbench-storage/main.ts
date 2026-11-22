@@ -61,11 +61,12 @@ app.whenReady().then(async () => {
         case 'user-import': return user.importIfAbsent(args[0])
         case 'flush': await user.read(); return
         case 'snapshot': return runtime.snapshot(config)
+        case 'terminal-event-demand': return runtime.setTerminalEventDemand(event.sender, args[0], args[1], args[2])
         case 'attach': return runtime.attachSession(event.sender.id, args[0], args[1] ?? 0, config)
         case 'detach': return runtime.detachSession(event.sender.id, args[0])
         case 'replay': return runtime.readSessionReplay(event.sender.id, args[0], args[1])
         case 'resize': return runtime.resizeSessionAttachment(event.sender.id, args[0], args[1], args[2])
-        case 'write': return runtime.write(args[0], args[1], args[2])
+        case 'write': return runtime.write(args[0], args[1], args[2], args[3])
         case 'refresh': return runtime.refresh(args[0], config)
         default: throw Error('Unsupported original fixture port: ' + operation)
       }
@@ -86,6 +87,9 @@ app.whenReady().then(async () => {
     await until('original visible Regions and native output', () => read(`window.durableRestartReady && (()=>{
       const f=durableRestartFacts();return !f.loading&&f.regions.includes('original-terminal')&&f.regions.includes('original-file')&&f.terminal.some(t=>t.connected&&t.lines.includes('ORIGINAL-LIVE'));
     })()`))
+    assert.equal(await read('inspectOriginalAuxiliary()'), 'original-avatar-operation')
+    await until('original on-demand fragments transferred to their native owner', () =>
+      read('durableRestartFacts().auxiliary.globalGoalPatrolOperation === "original-patrol-operation" && !durableRestartFacts().auxiliaryLegacyPresent'))
     await until('automatic host save with latest draft and unsaved edit', async () => {
       const raw = await user.read()
       if (!raw) return false
