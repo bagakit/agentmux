@@ -40,6 +40,8 @@ export type ComposerQueuedMessage = {
   deliverable: boolean
   editable?: boolean
   immediateSend?: boolean
+  /** This send targets the current terminal, where the CLI may queue the message. */
+  terminalSend?: true
   preparationWait?: PromptPreparationRetryProgress
   /** The original control binding, including before its first typed receipt arrives. */
   inputControlled?: boolean
@@ -68,6 +70,10 @@ export function queuedInputContinuationLabel(entry: ComposerQueuedMessage): stri
   return '接回原等待'
 }
 
+export function queuedSendDetail(entry: ComposerQueuedMessage): string {
+  return entry.terminalSend ? '立即提交到原终端，由 Agent 决定何时接收' : '只发送这条原消息'
+}
+
 /** Labels describe the queue owner's facts, not native CLI rendering or model progress. */
 export function queuedMessageState(entry: ComposerQueuedMessage, pendingInteraction = false) {
   if (entry.inputReceipt?.persistence === 'observed') return { label: '已读到原输入 · 保存未确认',
@@ -82,8 +88,10 @@ export function queuedMessageState(entry: ComposerQueuedMessage, pendingInteract
     detail: 'Core 已确认这条恢复输入未应用；原消息与已有草稿保留。可移至草稿，明确编辑并发送一条新消息。', busy: false }
   if (entry.resumeInputReceipt?.state === 'terminal-confirmed') return { label: entry.archived ? '已归档 · 终端输入已确认' : '终端输入已确认',
     detail: '原终端已确认恢复后的输入字节；Native 是否采用与任务完成另行核对。不会重新派发这条原输入。', busy: false }
-  if (entry.inputReceipt?.status === 'terminal-confirmed') return { label: entry.archived ? '已归档 · 终端输入已确认' : '终端输入已确认',
-    detail: '原终端已确认输入字节；Native 是否采用尚未确认。这不是任务完成回执。归档不撤回输入，不能恢复为待发重投。', busy: false }
+  if (entry.inputReceipt?.status === 'terminal-confirmed') {
+    const { title, state } = presentMessageDeliveryFailure({ inputReceipt: entry.inputReceipt, error: null })
+    return { label: entry.archived ? '已归档 · ' + title : title, detail: state, busy: false }
+  }
   if (entry.inputReceipt && !entry.archived) {
     const input = entry.inputReceipt
     if (isOriginalInputWaitStopped(input, entry.inputStopReceipt)) {
@@ -249,7 +257,7 @@ export function ComposerOutbox({ queued, selectedId, onSelect, onCopy, onArchive
         </> : undefined
         const actions = <>
             {!moveWaitingActions && !moveToDraft && !launchCarried && !entry.archived && onSend ? <button key="send" type="button" className="composer-tool composer-outbox__send" disabled={!canSend}
-              aria-label={continuation ?? ((entry.immediateSend ?? sendImmediately) ? 'Send queued message immediately' : 'Send queued message')} title={canSend ? continuation ?? '只发送这条原消息' : state.detail}
+              aria-label={continuation ?? (entry.terminalSend ? 'Send queued message to terminal' : (entry.immediateSend ?? sendImmediately) ? 'Send queued message immediately' : 'Send queued message')} title={canSend ? continuation ?? queuedSendDetail(entry) : state.detail}
               onClick={() => onSend(entry.id)}>{continuation ? <ThemeActionRefreshIcon size={14} aria-hidden="true" /> : <ThemeActionSubmitIcon size={14} aria-hidden="true" />}</button> : null}
             {onFill ? <MailboxDraftAction key={`fill:${entry.id}`} value={entry.text} onFill={() => onFill(entry.text)} /> : null}
             {moveToDraft && !entry.archived && onMoveToDraft ? <button type="button" className="composer-tool" disabled={state.busy || Boolean(editingId)} aria-label="移至草稿" title="退出待发队列并追加正文到草稿；保留原投递记录，不会发送" onClick={async () => {

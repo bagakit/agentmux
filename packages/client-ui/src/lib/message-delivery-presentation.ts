@@ -70,8 +70,8 @@ function presentDeliveryOutcome(input: MessageDeliveryDiagnostic) {
   // A terminal original-owner receipt resolves prior uncertainty. The old error remains in the report.
   if (status === 'launch-carried') return { kind: 'launch-carried', title: '恢复启动已携带消息',
     state: '恢复启动已携带原消息；Agent 是否接收尚未确认。', action: '可检查原输入与 Agent 回复；不会重新发送这条消息。' }
-  if (status === 'terminal-confirmed') return { kind: 'terminal-confirmed', title: '终端输入已确认',
-    state: '原终端已确认输入；Agent 是否接收尚未确认。', action: '请在原对话或终端查看 Agent 后续处理。' }
+  if (status === 'terminal-confirmed') return { kind: 'terminal-confirmed', title: '已写入终端',
+    state: '终端已确认写入原消息。Agent 是否接收、何时处理仍待确认。', action: '可查看原对话或终端，避免重复发送。' }
   if (status === 'admitted') return { kind: 'admitted', title: '输入已确认',
     state: '原消息已接收；Agent 后续处理尚未确认。', action: '可在原对话查看 Agent 回复。' }
   if (status === 'not-applied') return { kind: 'not-applied', title: '尚未送出',

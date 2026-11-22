@@ -539,12 +539,14 @@ export function AgentSessionComposer({
   const control = session?.kind === 'agent' ? session.control : undefined
   const compositionOwner = useRef({})
   const capabilities = session?.kind === 'agent' ? session.capabilities : undefined
+  const structuredInput = session?.kind === 'agent' && session.structuredPromptInput === true
   const runId = control?.run.runId
   const canDrain = session?.kind === 'agent' && steerQueueCanEverDrain(session.processState)
   const continuityOperations = session?.kind === 'agent' ? session.continuityOperations : undefined
   const presentQueueEntry = useCallback((entry: AgentSteerQueueEntry) => {
     const storageWait = agentInputIntakeWait(ownerKey, entry)
     const recoveryNotSent = originalMoteRecoveryNotSent(control, continuityOperations, entry)
+    const immediateSend = capabilities !== undefined && agentSteerExecution(entry, capabilities) === 'immediate'
     return {
       id: entry.operationId,
       ...(entry.directInputControl && entry.directInputBinding ? { inputOrigin: {
@@ -563,7 +565,8 @@ export function AgentSessionComposer({
       ...(entry.enqueuedAt !== undefined ? { enqueuedAt: entry.enqueuedAt } : {}),
       status: entry.status,
       editable: agentSteerCanEdit(entry, sendingId, ownerKey),
-      immediateSend: capabilities !== undefined && agentSteerExecution(entry, capabilities) === 'immediate',
+      immediateSend,
+      ...(immediateSend && !structuredInput && capabilities?.promptExecution?.immediate === 'terminal-submit' ? { terminalSend: true as const } : {}),
       preparing: !entry.archived && entry.operationId === sendingId && sendingPhase !== 'submitting',
       sending: !entry.archived && entry.operationId === sendingId && sendingPhase === 'submitting',
       recoveryNotSent,
@@ -582,7 +585,7 @@ export function AgentSessionComposer({
       ...(entry.error ? { error: entry.error } : {}),
       ...(entry.preparationWait ? { preparationWait: entry.preparationWait } : {}),
     }
-  }, [ownerKey, control, continuityOperations, capabilities, runId, canDrain, sendingId, sendingPhase, timeline, timelineRevision])
+  }, [ownerKey, control, continuityOperations, capabilities, structuredInput, runId, canDrain, sendingId, sendingPhase, timeline, timelineRevision])
   const queued = useMemo(() => queuedEntries.map(presentQueueEntry), [queuedEntries, presentQueueEntry])
   const sendImmediately = useMemo(() => queued.some(entry => entry.immediateSend), [queued])
 
