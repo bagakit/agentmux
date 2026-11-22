@@ -1545,7 +1545,9 @@ export class ContinuousProgressLoopManager {
   }
   async check(now?: number, onlyLoopId?: string): Promise<void> {
     if (!this.running) return
-    const checkAt = now ?? this.now(), owner = this.maintenanceOwner
+    const checkAt = now ?? this.now()
+    if (onlyLoopId !== undefined) return this.runDue(checkAt, now, onlyLoopId)
+    const owner = this.maintenanceOwner
     // The maintenance owner isolates its exact targets, so a held target cannot hold the next cadence.
     const signal = this.maintenanceController?.signal
     const maintenance = owner && signal ? Promise.resolve().then(() => owner.maintain(checkAt, signal))
@@ -1554,7 +1556,7 @@ export class ContinuousProgressLoopManager {
       this.maintenanceChecks.add(maintenance)
       void maintenance.finally(() => { this.maintenanceChecks.delete(maintenance) })
     }
-    const checking = this.runDue(checkAt, now, onlyLoopId)
+    const checking = this.runDue(checkAt, now)
     try { await checking } finally {
       // Callers still receive the original maintenance result, while later due checks run.
       // Releasing an owner does not assign its old result to the new owner.
