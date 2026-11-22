@@ -1,4 +1,4 @@
-import { createContext, Fragment, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { createContext, Fragment, startTransition, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { WorkbenchDocumentContext } from '../lib/workbench-document'
 import { WorkbenchPresentationContext, WorkbenchBrowserTargetsContext } from '../lib/workbench-presentation'
 import { WorkbenchProjectionContext } from '../lib/workbench-projection'
@@ -16,17 +16,44 @@ function RegionContent({ entry }: { entry: Entry }) {
 
 /** Window-local React ownership only. Moving a durable Region changes its slots and props, never its content tree. */
 export function WorkbenchRegionOwners({ children }: { children: ReactNode }) {
-  const entries = useRef(new Map<string, Entry>())
-  const [, changed] = useState(0)
+  const firstBatch = useRef<Map<string, Entry> | null | undefined>(undefined)
+  const [entries, setEntries] = useState<ReadonlyMap<string, Entry>>(() => new Map())
   const register = useCallback<Register>((regionId, entry) => {
-    entries.current.set(regionId, entry); changed(value => value + 1)
+    const pending = firstBatch.current
+    if (pending !== null) {
+      const staged = pending ?? new Map<string, Entry>()
+      staged.set(regionId, entry)
+      // Publish the first actual layout batch once, including the rest of the
+      // registrations and cleanups from this commit. React owns the sealed map.
+      if (!pending) {
+        firstBatch.current = staged
+        queueMicrotask(() => {
+          if (staged.size === 0) { firstBatch.current = undefined; return }
+          firstBatch.current = null
+          startTransition(() => setEntries(staged))
+        })
+      }
+    } else {
+      // Once presented, a Tab move must replace its exact entry in the same
+      // commit as the old branch leaves so the Region keeps its React tree.
+      setEntries(current => current.get(regionId) === entry ? current : new Map(current).set(regionId, entry))
+    }
     return () => {
-      if (entries.current.get(regionId) !== entry) return
-      entries.current.delete(regionId); changed(value => value + 1)
+      const pending = firstBatch.current
+      if (pending) {
+        if (pending.get(regionId) === entry) pending.delete(regionId)
+        return
+      }
+      setEntries(current => {
+        if (current.get(regionId) !== entry) return current
+        const next = new Map(current)
+        next.delete(regionId)
+        return next
+      })
     }
   }, [])
   return <RegionOwners.Provider value={register}>{children}
-    {[...entries.current].map(([regionId, entry]) => <Fragment key={regionId}><RegionContent entry={entry} /></Fragment>)}
+    {[...entries].map(([regionId, entry]) => <Fragment key={regionId}><RegionContent entry={entry} /></Fragment>)}
   </RegionOwners.Provider>
 }
 
