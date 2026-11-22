@@ -82,3 +82,25 @@ it('withdraws a ready command replaced on the same lease before the owner can co
   </ComposerHost>)
   expect(consume.mock.calls).toEqual([[fresh]])
 })
+
+it('reconnects the visible exact Source after an overlapping presentation releases it', async () => {
+  const consume = vi.fn(), original = vi.fn(() => true), replacement = vi.fn(() => true)
+  const mount = (first: boolean, second: boolean) => render(<ComposerHost {...target} value="Original draft" onChange={() => {}} active
+    unbound={{ ...actions, placeholder: 'Waiting for the original source' }} consumeSelectedSubmit={consume}>
+    {first ? <ComposerSource key="original" {...target} {...actions} submitFrozen={original} /> : null}
+    {second ? <ComposerSource key="replacement" {...target} {...actions} submitFrozen={replacement} /> : null}
+    <ComposerSurface />
+  </ComposerHost>)
+
+  await mount(true, false)
+  const editor = container.querySelector('[contenteditable]')
+  expect(editor?.textContent).toBe('Original draft')
+  await mount(true, true)
+  expect(consume.mock.calls.some(([command]) => command === replacement)).toBe(false)
+  consume.mockClear()
+
+  await mount(false, true)
+  expect(consume.mock.calls).toEqual([[replacement]])
+  expect(container.querySelector('[contenteditable]')).toBe(editor)
+  expect(editor?.textContent).toBe('Original draft')
+})
