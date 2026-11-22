@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
 import { buildReplayScript } from '../src/main/browser-replay-compiler'
 import { BROWSER_OPERATION_PHASES, narrowBrowserOperation } from '@agentmux/browser/model'
 
@@ -26,6 +27,36 @@ async function runReplayScript(
 }
 
 describe('Browser semantic replay', () => {
+  it('loads the actual replay compiler without the Core Runtime entry', () => {
+    const entry = new URL('../src/main/browser-replay-compiler.ts', import.meta.url).href
+    const probe = `
+      import { registerHooks } from 'node:module';
+      const [entry, mutation] = process.argv.slice(1);
+      registerHooks({
+        resolve(specifier, context, next) {
+          if (mutation === 'restore-root' && context.parentURL === entry &&
+              specifier === '@agentmux/core/browser-page-capability') specifier = '@agentmux/core';
+          if (specifier === '@agentmux/core') throw new Error('Replay compiler pulled the Core Runtime entry');
+          return next(specifier, context);
+        }
+      });
+      const { compileBrowserSteps } = await import(entry);
+      const script = compileBrowserSteps({ url: 'https://example.invalid/', steps: [{ method: 'snapshot', args: [] }] });
+      console.log(script);
+    `
+    const run = (mutation?: 'restore-root') => spawnSync(process.execPath,
+      ['--input-type=module', '--eval', probe, entry, ...(mutation ? [mutation] : [])],
+      { encoding: 'utf8', timeout: 10_000 })
+    const actual = run()
+    expect(actual.error).toBeUndefined()
+    expect(actual.status, actual.stderr).toBe(0)
+    expect(actual.stdout).toContain('await snapshot(...[])')
+    const mutant = run('restore-root')
+    expect(mutant.error).toBeUndefined()
+    expect(mutant.status).toBe(1)
+    expect(mutant.stderr).toContain('Replay compiler pulled the Core Runtime entry')
+  })
+
   it('resolves targets by role/name/ordinal and checks page identity', () => {
     const script = buildReplayScript({
       schema: 'agentmux.browser-replay.v1',
@@ -274,29 +305,30 @@ describe('T-008 收口的范围与词汇', () => {
 
   it('无关的本地控制仍走直连 IPC，没被这次收口顺手改道', () => {
     const pane = read('renderer/src/components/BrowserPane.tsx')
-    // 视口、截图、DevTools、元素选择、交还控制都不是能力协议的一部分。它们被改道不会报错，只会让
-    // 这一刀从"收口三条语义"变成一次大重构——这条守的正是范围蔓延。
-    const localControls = ['setViewport', 'captureScreenshot', 'openDevTools', 'selectElement', 'returnControl']
-    const missing = localControls.filter((symbol) => !pane.includes(`api.browser.${symbol}(`))
-    expect(missing, `这些本地控制被改道了（或被删了）：${missing.join(', ')}`).toEqual([])
+    const captureTools = read('renderer/src/components/BrowserCaptureTools.tsx')
+    expect(pane).toContain('useBrowserCaptureTools(tab,')
+    for (const symbol of ['setViewport', 'openDevTools', 'returnControl'])
+      expect(pane).toContain(`api.browser.${symbol}(`)
+    for (const symbol of ['captureScreenshot', 'selectElement'])
+      expect(captureTools).toContain(`api.browser.${symbol}(`)
   })
 
   it('phase 词汇只有一处收窄点：协议的宽类型进 Desktop 只经过一个门', () => {
-    const shared = read('shared/browser-operation.ts')
-    expect(shared, 'phase 词表不在 shared 里了——收窄点搬走了').toContain('BROWSER_OPERATION_PHASES')
+    const model = readFileSync(new URL('../../../packages/browser/src/model/browser-operation.ts', import.meta.url), 'utf8')
+    expect(model).toContain('BROWSER_OPERATION_PHASES')
     // 词表必须与类型逐字一致。分开写两份时，加一档 phase 只改一处，另一处会把新档静默降成
     // indeterminate——而那看起来完全像是"这次真的不确定"。
-    const declared = shared.slice(shared.indexOf('export type BrowserOperationPhase'))
+    const declared = model.slice(model.indexOf('export type BrowserOperationPhase'))
     const typeEnd = declared.indexOf('\n')
     expect(typeEnd, 'BrowserOperationPhase 的声明行取不到').toBeGreaterThan(0)
     const fromType = [...declared.slice(0, typeEnd).matchAll(/'([a-z]+)'/g)].map((match) => match[1]!)
     // 锚在 `= [` 上，**不是** `[`：后者会先撞上 `readonly BrowserOperationPhase[]` 里那对空方括号，
     // 于是切出来的是空串，而空串上 `matchAll` 给空数组、两个空集相等——判据恒真。（实测踩过。）
-    const listStart = shared.indexOf('BROWSER_OPERATION_PHASES')
+    const listStart = model.indexOf('BROWSER_OPERATION_PHASES')
     expect(listStart, 'BROWSER_OPERATION_PHASES 不在场').toBeGreaterThan(-1)
-    const bodyStart = shared.indexOf('= [', listStart)
+    const bodyStart = model.indexOf('= [', listStart)
     expect(bodyStart, '词表的 `= [` 起锚点不在场——切出来会是空串或整段').toBeGreaterThan(listStart)
-    const listBody = shared.slice(bodyStart, shared.indexOf(']', bodyStart))
+    const listBody = model.slice(bodyStart, model.indexOf(']', bodyStart))
     const fromList = [...listBody.matchAll(/'([a-z]+)'/g)].map((match) => match[1]!)
     expect(fromType.length, '类型里一个 phase 都没捞到——下面的比对是两个空集').toBeGreaterThan(3)
     expect(fromList.length, '词表里一个 phase 都没捞到——下面的比对是两个空集').toBeGreaterThan(3)
