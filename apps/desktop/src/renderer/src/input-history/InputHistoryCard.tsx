@@ -6,6 +6,7 @@ import { presentError } from '@agentmux/client-ui/error-presentation'
 import { SaveConversationLandmark } from '../components/ConversationLandmarks'
 import { copyTextToClipboard } from '../lib/clipboard-copy'
 import type { inputHistoryContext } from './input-history-context'
+import { useInputHistoryText } from './use-input-history-text'
 import { blockableInputPhrase, describeInputHistoryRecord, type InputHistoryRecord } from './input-history-feed'
 
 const AttachmentIcon = semanticIconComponent('object.file')
@@ -20,23 +21,30 @@ const date = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric'
 const clock = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit', second: '2-digit' })
 const exactTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'full', timeStyle: 'long' })
 
-export function InputHistoryCard({ record, context, onContinue, onBlock, active, previouslyRead }: {
+export function InputHistoryCard({ record, context, onContinue, onBlock, active, previouslyRead, onTextRead }: {
   record: InputHistoryRecord
   context: ReturnType<typeof inputHistoryContext>
   onBlock(phrase: string): void
   onContinue?: (() => void) | undefined
   active: boolean
   previouslyRead: boolean
+  onTextRead?: (original: InputHistoryRecord, text: string) => void
 }) {
   const [open, setOpen] = useState(false)
   const [copied, setCopied] = useState(false)
   const [copyIssue, setCopyIssue] = useState<string | null>(null)
+  const body = useInputHistoryText(record, open && active, onTextRead)
   const presentation = useMemo(() => describeInputHistoryRecord(record), [record])
   const phrase = blockableInputPhrase(record, presentation)
   const time = record.at !== undefined && Number.isFinite(record.at) ? new Date(record.at) : null
   const route = record.route ? `${record.route.hostId} / ${record.route.agentSessionId}` : undefined
   const entry = record.local?.entry
-  const original = useMemo(() => open ? restoreComposerInput(record.originalText, record.images) : '', [open, record.originalText, record.images])
+  const original = useMemo(() => {
+    if (!open) return ''
+    if (body.deferred) return body.completed?.originalText ?? ''
+    if (record.message?.source.kind === 'native') return record.originalText
+    return restoreComposerInput(record.originalText, record.images)
+  }, [open, body.deferred, body.completed, record.message, record.originalText, record.images])
   async function copy() {
     setCopyIssue(null)
     setCopied(await copyTextToClipboard(original, error => setCopyIssue(presentError(error))))
@@ -47,11 +55,11 @@ export function InputHistoryCard({ record, context, onContinue, onBlock, active,
         <span className="focus-input-history__agent-icon"><AgentIcon size={17} aria-hidden="true" /></span>
         <div>
           <div className="focus-input-history__agent" title={route}>
-            <strong dir="auto">{context.agentName}</strong>
+            <span>To Agent</span><strong dir="auto">{context.agentName}</strong>
             {context.providerName ? <span>{context.providerName}</span> : null}
           </div>
           <span className="focus-input-history__mote" title={context.moteId}>
-            <MoteIcon size={13} aria-hidden="true" /><span dir="auto">{context.moteName}</span>
+            <MoteIcon size={13} aria-hidden="true" /><span>From Mote</span><span dir="auto">{context.moteName}</span>
           </span>
         </div>
       </div>
@@ -62,7 +70,10 @@ export function InputHistoryCard({ record, context, onContinue, onBlock, active,
     <details className="focus-input-history__disclosure" onToggle={event => setOpen(event.currentTarget.open)}>
       <summary><span dir="auto">{open ? 'Original input' : presentation.excerpt}</span><ExpandIcon size={13} aria-hidden="true" /></summary>
       {open ? <div className="focus-input-history__original">
-        {original ? <pre dir="auto">{original}</pre> : <p>No text in this original record.</p>}
+        {original ? <pre dir="auto">{original}</pre> : body.deferred ? body.error ? <>
+          <p role="status">{body.error}</p>
+          <Button type="button" onClick={body.retry}>Retry complete text</Button>
+        </> : <p role="status">Reading complete text…</p> : <p>No text in this original record.</p>}
         <Button type="button" onClick={() => void copy()} disabled={!original}>
           {copied ? <ConfirmIcon size={12} /> : <CopyIcon size={12} />}{copied ? 'Copied' : 'Copy original'}
         </Button>
@@ -72,7 +83,7 @@ export function InputHistoryCard({ record, context, onContinue, onBlock, active,
             <div><dt>Source</dt><dd>{record.source}</dd></div>
             <div><dt>Session</dt><dd>{route ?? 'Unknown'}</dd></div>
             {record.sourceHostId && record.sourceHostId !== record.route?.hostId ? <div><dt>Original Host</dt><dd>{record.sourceHostId}</dd></div> : null}
-            <div><dt>Mote</dt><dd>{record.moteSource ? [record.moteSource.spaceId, record.moteSource.zoneId, record.moteSource.tabId, record.moteSource.regionId].join(' / ') : context.moteId ?? 'Unknown'}</dd></div>
+            <div><dt>{record.moteSourceFrom === 'desktop' ? 'Mote at Desktop submission' : 'Mote'}</dt><dd>{record.moteSource ? [record.moteSource.spaceId, record.moteSource.zoneId, record.moteSource.tabId, record.moteSource.regionId].join(' / ') : context.moteId ?? 'Unknown'}</dd></div>
             {record.original ? <div><dt>Record</dt><dd>{record.original.source.recordId}</dd></div> : null}
             {entry ? <><div><dt>Operation</dt><dd>{entry.operationId}</dd></div>
               <div><dt>Storage</dt><dd>{entry.archived ? 'Archived' : 'Retained'}</dd></div></> : null}
