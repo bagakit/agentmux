@@ -74,6 +74,32 @@ it('keeps real pending order and exact actions through independent queue details
   expect(panel().querySelector('.log-turn__body')!.textContent).toBe(longText)
 })
 
+it('cancels only the selected unsent message using its original queue owner', async () => {
+  const session = composerSession(), entries = ['first', 'selected', 'last'].map(operationId => ({
+    operationId, text: operationId + ' original message', status: 'queued' as const, promptCondition: null,
+    runId: session.control.run.runId
+  }))
+  useAppStore.setState({ sessions: [session], agentSteerQueues: { [session.id]: entries } })
+  const send = vi.fn()
+  await dom.render(<SessionMailbox control={session.control} system={system}
+    queued={entries.map(entry => ({ ...entry, id: entry.operationId, deliverable: true, cancellable: true }))}
+    onSendQueued={send} onArchiveQueued={async (id, text, archive) => {
+      await useAppStore.getState().archiveAgentSteer(session.id, id, text, archive)
+    }} />)
+  await open()
+  await choose('user')
+  await read('queue:selected')
+  await dom.click('[data-operation-id="selected"] [aria-label="取消发送"]')
+  const result = useAppStore.getState().agentSteerQueues[session.id]!
+  expect(result.filter(entry => !entry.archived).map(entry => entry.operationId)).toEqual(['first', 'last'])
+  expect(result.find(entry => entry.operationId === 'selected')).toMatchObject({ text: 'selected original message', archived: true })
+  expect(send).not.toHaveBeenCalled()
+  useAppStore.setState({ agentSteerInFlight: { [session.id]: 'last' } })
+  await expect(useAppStore.getState().archiveAgentSteer(session.id, 'last', 'last original message', 'cancel'))
+    .rejects.toMatchObject({ code: 'AGENT_PROMPT_INPUT_UNCONFIRMED' })
+  expect(useAppStore.getState().agentSteerQueues[session.id]!.find(entry => entry.operationId === 'last')?.archived).toBeUndefined()
+})
+
 it('does not retain a different System occurrence and keeps a time-only update in the same detail', async () => {
   const action=vi.fn();let notice={id:'connection',cause:'one',observedAt:_tailFixtureEpoch(0, 0, 1),notice:{kind:'indeterminate' as const,notice:{step:'Original problem',mode:longText,restore:'Original recovery'}},action:{label:'Retry original',run:action}}
   const show=()=>dom.render(<SessionMailbox system={{available:true,notices:[notice],unread:[],acknowledge:vi.fn()}} queued={[]} />)
