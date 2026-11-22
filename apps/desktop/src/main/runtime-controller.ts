@@ -3360,6 +3360,14 @@ export class RuntimeController {
     return { message, hostId: reference.hostId }
   }
 
+  async recordOutboxInbox(hostId: string, source: { runtimeId: string; fingerprint: string }, receipt: NonNullable<AgentMuxRpcResult<'message.federation.approve'>['recipientInbox']>) {
+    const client = this.configuredClient(hostId)
+    const authority = await client.agentMessageAuthority()
+    if (authority.runtimeId !== source.runtimeId || authority.fingerprint !== source.fingerprint)
+      throw new AgentMuxError('The original sender changed after Inbox approval. Check the original recipient for the saved message.', 'MESSAGE_PARTICIPANT_MISMATCH')
+    return client.recordFederatedInboxReceipt(receipt)
+  }
+
   async notifySessionMessage(reference: SessionHistoryReference, messageId: string, operationId: string) {
     await this.sessionMessage(reference, messageId)
     return { ...await this.configuredClient(reference.hostId).notifyMessages({ operationId, messageIds: [messageId] }), hostId: reference.hostId }

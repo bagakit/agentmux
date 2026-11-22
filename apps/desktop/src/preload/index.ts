@@ -720,6 +720,7 @@ const api: AgentMuxPreloadApi = {
     dispatch: (session, sourceMessageId) => ipcRenderer.invoke('sessions:dispatch', session, sourceMessageId),
     listMessages: (session, options) => ipcRenderer.invoke('sessions:messages', session, options),
     readMessage: (session, messageId, notificationId) => ipcRenderer.invoke('sessions:message', session, messageId, notificationId),
+    approveOutboxMessage: (session, original) => ipcRenderer.invoke('sessions:approveOutboxMessage', session, original),
     notifyMessage: (session, messageId, operationId) => ipcRenderer.invoke('sessions:notifyMessage', session, messageId, operationId),
     inspectMessageNotification: (session, messageId, operationId) => ipcRenderer.invoke('sessions:inspectMessageNotification', session, messageId, operationId),
     messageEvents: (session, options) => ipcRenderer.invoke('sessions:messageEvents', session, options),

@@ -965,6 +965,7 @@ export type BrowserControlHandoff = {
 
 /** Reading a retained conversation needs identity, never a live Run lease. */
 export type SessionHistoryReference = Pick<AgentSessionControl, 'hostId' | 'agentSessionId'>
+export type OriginalOutboxApproval = { messageId: string; operationId: string; provenance: import('@agentmux/core').AgentMuxMessageProvenance }
 export type SessionDispatchPageOptions = Pick<AgentMuxRpcParams<'message.dispatch.ls'>, 'afterSourceMessageId' | 'limit'>
 export type SessionMessagePageOptions = Pick<AgentMuxRpcParams<'message.ls'>, 'direction' | 'beforeSequence' | 'limit' | 'replyTo'>
 export type SessionMessageEventsOptions = Omit<AgentMuxRpcParams<'message.events'>, 'hostId' | 'participantSessionId'>
@@ -2228,6 +2229,7 @@ export type AgentMuxDesktopApi = {
     listMessages(session: SessionHistoryReference, options: SessionMessagePageOptions): Promise<AgentMuxRpcResult<'message.ls'>>
     readMessage(session: SessionHistoryReference, messageId: string, notificationId?: string): Promise<AgentMuxRpcResult<'message.read'>>
     notifyMessage(session: SessionHistoryReference, messageId: string, operationId: string): Promise<AgentMuxRpcResult<'message.notify'>>
+    approveOutboxMessage(session: SessionHistoryReference, original: OriginalOutboxApproval): Promise<{ status: 'saved' | 'cancelled' }>
     inspectMessageNotification(session: SessionHistoryReference, messageId: string, operationId: string): Promise<AgentMuxRpcResult<'message.notify.inspect'>>
     messageEvents(session: SessionHistoryReference, options?: SessionMessageEventsOptions): Promise<AgentMuxRpcResult<'message.events'>>
     spawns(session: SessionHistoryReference, options: SessionSpawnPageOptions): Promise<AgentMuxRpcResult<'agent.spawn.ls'>>

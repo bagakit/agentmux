@@ -845,6 +845,7 @@ export function SessionMailbox({ pendingLayout, pendingDeliveryObscured = false,
             selectedKey={current ? wanted : saved?.key ?? null} active={active} loading={window.loading} error={window.error} observationError={window.observationError}
             nextCursor={window.nextCursor} refresh={window.refresh} loadEarlier={window.loadEarlier} readMessage={readMessage}
             onOpen={selectRecord} reading={messageReading} onCopy={onCopyQueued}
+            approveOutbox={originalMail ? undefined : api.sessions.approveOutboxMessage}
             {...(originalMail ? {} : {
               renderNotification: (message: AgentMuxMessageMetadata | DurableAgentMuxMessage, placement: 'list' | 'detail') => notifications.render(message,
                 window.refresh, reading?.describeSpeaker?.({ role: 'agent', id: message.envelope.recipientSessionId! }, 18)?.name || message.envelope.recipientSessionId!,

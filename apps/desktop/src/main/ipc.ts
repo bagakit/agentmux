@@ -312,6 +312,7 @@ import { SettingsHostsMaintenanceOwner } from './settings-hosts-maintenance.js'
 import { checkSettingsHost, executeSettingsHostsControl } from './settings-hosts-control.js'
 import { readHostCreationTrust, approveHostCreationTrust } from './settings-host-creation-trust.js'
 import { readHostMessageTrust, approveHostMessageTrust } from './settings-host-message-trust.js'
+import { approveOriginalOutbox } from './federated-message-approval.js'
 import { SettingsHostsInstallOwner } from './settings-hosts-install.js'
 import { SettingsHostsUpgradeOwner } from './settings-hosts-upgrade.js'
 import { RemoteCoreUpgradeManager, RemoteCoreInstallManager, type RemoteCoreInstallExpected, type RemoteCoreUpgradeExpected } from '@agentmux/core'
@@ -2075,6 +2076,21 @@ export async function registerIpc(args: {
   handleWithEvent('sessions:message', async (event, session: import('../shared/contracts.js').SessionHistoryReference, messageId: string, notificationId?: string) => {
     return await args.runtime.sessionMessage(session, messageId, notificationId)
   })
+  handleWithEvent('sessions:approveOutboxMessage', async (event, session: import('../shared/contracts.js').SessionHistoryReference, original: Parameters<typeof approveOriginalOutbox>[1]) =>
+    approveOriginalOutbox(session, original, {
+      hosts: () => config.hosts,
+      call: args.runtime.callOriginalCore.bind(args.runtime),
+      record: args.runtime.recordOutboxInbox.bind(args.runtime),
+      confirm: async review => {
+        if (event.sender.isDestroyed()) return false
+        const answer = await dialog.showMessageBox(args.window, {
+          type: 'question', message: `Allow this message into the inbox on ${review.host}?`,
+          detail: `Agent ${review.sender} → ${review.recipient}\n\nSender key: ${review.sourceFingerprint}\nRecipient key: ${review.targetFingerprint}\n\nThis approval saves only the original message to the recipient’s inbox. It does not notify the Agent or grant future access.`,
+          buttons: ['Cancel', 'Allow this message'], cancelId: 0, defaultId: 0
+        })
+        return answer.response === 1 && !event.sender.isDestroyed()
+      }
+    }))
   handleWithEvent('sessions:notifyMessage', async (event, session: import('../shared/contracts.js').SessionHistoryReference, messageId: string, operationId: string) => {
     return await args.runtime.notifySessionMessage(session, messageId, operationId)
   })

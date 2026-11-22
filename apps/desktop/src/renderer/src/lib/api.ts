@@ -1064,6 +1064,7 @@ const mockApi: AgentMuxDesktopApi = {
     listMessages: async () => { throw new Error('Original A2A messages require their connected Host. The current reading window is retained.') },
     readMessage: async () => { throw new Error('The original A2A body requires its connected Host. Keep the original message ID and selection.') },
     notifyMessage: async () => { throw new Error('Notification requires the original connected Host. The message and notification operation are retained; refresh its receipt before another action.') },
+    approveOutboxMessage: async () => { throw new Error('Message approval requires the original connected Host. The signed message is retained.') },
     inspectMessageNotification: async () => { throw new Error('The original notification receipt is unavailable. Keep its operation ID and refresh this same receipt.') },
     messageEvents: async () => { throw new Error('Original A2A event reading requires its connected Host. The participant and reading window remain available.') },
     spawns: async () => { throw new Error('Original Agent creation relationships require their connected Host. The original Session identity is retained.') },

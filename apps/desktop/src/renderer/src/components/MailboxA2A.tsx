@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react'
 import type { AgentMuxMessageDirection, AgentMuxMessageMetadata, DurableAgentMuxMessage } from '@agentmux/core'
 import { ConversationMessage, type ConversationReadingProps } from '@agentmux/client-ui/components/ConversationMessage'
-import type { SessionHistoryReference } from '../../../shared/contracts'
+import type { AgentMuxDesktopApi, OriginalOutboxApproval, SessionHistoryReference } from '../../../shared/contracts'
 import { ConversationMessageAvatar } from './ConversationMessageAvatar'
 import { MailboxCopyAction, MailboxDraftAction, MailboxEmpty, MailboxRecordRow, MailboxSourceNotice, MailboxTime } from './MailboxReading'
 
@@ -118,6 +118,30 @@ type Props = {
   notificationSubmitted?: ((message: AgentMuxMessageMetadata | DurableAgentMuxMessage) => SubmittedNotice | undefined) | undefined
   notificationAttempt?: ((message: AgentMuxMessageMetadata | DurableAgentMuxMessage) => NotificationAttempt | undefined) | undefined
   renderReplies?: ((message: DurableAgentMuxMessage) => ReactNode) | undefined
+  approveOutbox?: AgentMuxDesktopApi['sessions']['approveOutboxMessage'] | undefined
+}
+
+function OutboxApproval({ reference, original, approve, onSaved }: {
+  reference: SessionHistoryReference
+  original: OriginalOutboxApproval
+  approve: NonNullable<Props['approveOutbox']>
+  onSaved(): void
+}) {
+  const [state, setState] = useState<{ busy: boolean; error?: string }>({ busy: false })
+  async function review() {
+    setState({ busy: true })
+    try {
+      const result = await approve(reference, original)
+      if (result.status === 'saved') onSaved()
+      setState({ busy: false })
+    } catch (error) {
+      setState({ busy: false, error: error instanceof Error ? error.message : String(error) })
+    }
+  }
+  return <>
+    <button type="button" className="composer-tool" disabled={state.busy} onClick={() => void review()}>Review one-time delivery</button>
+    {state.error ? <p className="composer-mailbox__risk" role="alert">{state.error}</p> : null}
+  </>
 }
 
 /** Original message reading, independent of input history, delivery and consumption. */
@@ -214,6 +238,10 @@ export function MailboxA2A(props: Props) {
         </dl>} />
       {receipt || deliveryStatus ? <p className="composer-mailbox__record-status" title={receipt?.detail ?? observed?.label}>{receipt ? <>To {name(record.envelope.recipientSessionId!)} · {receipt.label}</> : deliveryStatus}{receipt?.at !== undefined ? <> · <MailboxTime value={receipt.at} zoned /></> : null}</p> : null}
       {deliveryReason ? <p className="composer-mailbox__risk">{!receipt && observed?.otherNotification ? 'Other notification: ' : !receipt && observed?.priorInbox ? 'Prior inbox observation: ' : ''}{deliveryReason}</p> : null}
+      {active && direction === 'outgoing' && props.approveOutbox && record.deliveryMode === 'outbox' && !record.peerInbox && record.provenance
+        ? <OutboxApproval key={JSON.stringify([scope, record.envelope.operationId, record.provenance.signature])} reference={reference}
+          original={{ messageId: record.envelope.messageId, operationId: record.envelope.operationId, provenance: record.provenance }} approve={props.approveOutbox}
+          onSaved={() => { if (isCurrent()) { void loadDetail(); void props.refresh() } }} /> : null}
       {props.renderReplies?.(record)}
     </>}
   </article>
