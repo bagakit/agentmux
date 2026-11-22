@@ -3,6 +3,7 @@ import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { spatialCatalog, nameTargetKey, AGENTMUX_DISPLAY_LABEL_RESOURCE, type AgentMuxSpatialGraph } from '../../../packages/core/src/spatial-graph.js'
 import { rpcOwnerFixture } from '../../../packages/core/test/helpers/public-rpc-owner.js'
+import { parseSpaceControlSuccessReceipt } from '../../../packages/core/src/space-control-parser.js'
 import { createHostSpatialPresentation } from '../src/spatial-presentation.js'
 import { configuredAgentFallbackLabel } from '../src/presentation-configuration.js'
 const cleanup: Array<() => Promise<void>> = []
@@ -31,6 +32,18 @@ it('the original scoped directory reads each selected Session once and no unrela
   const remote = await createHostSpatialPresentation({ configurationPath, clients: f.coreClients })({ graph: remoteGraph, catalog: spatialCatalog(remoteGraph, { tabId: 'selected-tab' }), target: { tabId: 'selected-tab' } }, {})
   expect(remote.agentPresentation).toMatchObject([{ agentSessionId: 'selected-agent', providerId: '', presenceUnknown: true }])
   expect(read).not.toHaveBeenCalled()
+  const collision = { ...graph, regions: [...graph.regions, { ...graph.regions[0]!, regionId: 'remote-copy', execution: { hostId: 'remote', cwd: f.root } }],
+    tabs: [{ ...graph.tabs[0]!, regionIds: [...graph.tabs[0]!.regionIds, 'remote-copy'] }, ...graph.tabs.slice(1)] }
+  const scoped = spatialCatalog(collision, { tabId: 'selected-tab' })
+  const shared = await createHostSpatialPresentation({ configurationPath, clients: () => [...f.coreClients(), { hostId: 'remote', client: f.client }] })({
+    graph: collision, catalog: scoped, target: { tabId: 'selected-tab' } }, {})
+  const receipt = parseSpaceControlSuccessReceipt({ schemaVersion: 5, ok: true, operation: 'space.ls', requestId: 'shared-session',
+    result: { catalog: { ...scoped, ...shared } } })
+  expect(receipt.result).toMatchObject({ catalog: { agentPresentation: expect.arrayContaining([
+    expect.objectContaining({ hostId: 'local', agentSessionId: 'selected-agent', presenceUnknown: false }),
+    expect.objectContaining({ hostId: 'remote', agentSessionId: 'selected-agent', presenceUnknown: false })]) } })
+  expect(shared.agentPresentation).toHaveLength(2)
+  expect(read.mock.calls.map(call => call[0])).toEqual(['selected-agent', 'selected-agent'])
   expect(f.inner.kernel.stop).not.toHaveBeenCalled()
 })
 

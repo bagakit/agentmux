@@ -153,3 +153,20 @@ it('the accepted query owns its original Zone Tab Region and expected Agent unti
   expect(view.element.textContent).toContain('此 Topic 暂无讨论')
   expect(open).not.toHaveBeenCalled()
 })
+
+it('renders the matching execution Host for each Region when two Hosts share a Session ID', async () => {
+  const a = await owner('First')
+  const original = a.catalog.regions[1]!
+  const second = { ...original, regionId: 'second-agent', execution: { ...original.execution!, hostId: 'second' } }
+  a.catalog.regions = [original, { ...original, regionId: 'first-copy' }, second]
+  a.catalog.tabs[0]!.regionIds = a.catalog.regions.map(region => region.regionId)
+  const first = { ...a.catalog.agentPresentation![0]!, hostId: 'local', name: 'First Agent' }
+  a.catalog.agentPresentation = [{ ...first, hostId: 'second', name: 'Second Agent' }, first]
+  const view = await mount(<ClientUiProvider platform={createBrowserPlatform()}><MobileZoneWorkface client={a.client}
+    zoneId="same-zone" name="Shared ID" visible openSession={vi.fn()} /></ClientUiProvider>)
+  await settled(() => {
+    const rows = [...view.element.querySelectorAll('.mobile-agent-row')].map(row => row.textContent)
+    expect(rows).toHaveLength(3)
+    expect(rows).toEqual([expect.stringContaining('First Agent'), expect.stringContaining('First Agent'), expect.stringContaining('Second Agent')])
+  })
+})
