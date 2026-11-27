@@ -6,6 +6,8 @@ import { composerSession } from './helpers/composer-dom-fixture'
 import { LauncherResumePicker } from '../src/renderer/src/components/LauncherResumePicker'
 import { SessionConnectingSurface } from '../src/renderer/src/components/SessionConnectingSurface'
 import { SessionPane } from '../src/renderer/src/components/SessionPane'
+import { SessionRecap } from '../src/renderer/src/components/SessionRecap'
+import { SessionResultReview } from '../src/renderer/src/components/SessionResultReview'
 import { api } from '../src/renderer/src/lib/api'
 import { useAppStore } from '../src/renderer/src/store'
 
@@ -72,6 +74,62 @@ it('Launcher Resume reads a selected captured-only result without preloading ano
   expect(h.calls.timeline.mock.calls.map(([control]) => control.agentSessionId)).toEqual([h.original.id, h.other.id])
 })
 
+it('releases a captured Review window after its last reader and reopens the updated original record', async () => {
+  const h = await coldHistory()
+  const { id, control } = h.original
+  const origin = { workspaceId: h.workspace.id, tabGroupId: 'original-review-group' }
+  const render = (first: boolean, second: boolean) => act(async () => h.root.render(<>
+    <SessionResultReview sessionId={id} origin={origin} surfaceAnchor="--first" visible={first} />
+    <SessionResultReview sessionId={id} origin={origin} surfaceAnchor="--second" visible={second} />
+  </>))
+  const open = async (index = 0) => act(async () => {
+    const trigger = h.element.querySelectorAll<HTMLButtonElement>('.session-result-review__trigger')[index]
+    expect(trigger).toBeDefined()
+    trigger!.click()
+  })
+  const reviewDetails = () => h.element.querySelectorAll('.session-result-review__details')
+  const observedHistory = () => useAppStore.getState().timelines[id]
+  await render(true, true)
+  await open(0)
+  await h.wait(() => expect(h.element.querySelector(`[title="${URL}"]`)).not.toBeNull())
+  await open(1)
+  expect(reviewDetails()).toHaveLength(2)
+  expect(h.calls.timeline).toHaveBeenCalledExactlyOnceWith(control)
+  await render(false, true)
+  expect(observedHistory()?.items).not.toHaveLength(0)
+  expect(reviewDetails()).toHaveLength(1)
+  await render(false, false)
+  expect(observedHistory()).toBeUndefined()
+
+  // An original committed update arriving when nobody reads must not hydrate this
+  // closed presentation. The next explicit open reads that update from Core.
+  const nextUrl = 'https://updated-review.example.test/'
+  const commit = await h.store.applyTimelineMutation({ type: 'update', agentSessionId: control.agentSessionId,
+    itemId: 'saved-result', updatedAt: NOW + 1, content: `Updated original result ${nextUrl}` })
+  await act(async () => useAppStore.getState().applyEvent({ type: 'core', hostId: control.hostId, event: {
+    type: 'agent-timeline', agentSessionId: control.agentSessionId, sourceHostId: control.hostId, revision: commit.revision,
+    stream: commit.stream, position: commit.position, mutation: commit.mutation,
+    evidence: { source: 'native-hook', observedAt: NOW + 1, run: control.run }
+  } }))
+  expect(observedHistory()).toBeUndefined()
+  expect(h.calls.timeline).toHaveBeenCalledTimes(1)
+
+  const late = Promise.withResolvers<Awaited<ReturnType<typeof api.sessions.timeline>>>()
+  h.calls.timeline.mockReturnValueOnce(late.promise)
+  await render(true, false)
+  await open()
+  await render(false, false)
+  await act(async () => late.resolve(await h.store.loadTimeline(control.agentSessionId)))
+  expect(observedHistory()).toBeUndefined()
+
+  await render(true, false)
+  await open()
+  await h.wait(() => expect(h.element.querySelector(`[title="${nextUrl}"]`)).not.toBeNull())
+  expect(h.calls.timeline.mock.calls).toEqual([[control], [control], [control]])
+  expect(useAppStore.getState().sessions[0]?.control).toBe(control)
+  expect(useAppStore.getState().agentComposerDrafts[id]).toBe(DRAFT)
+})
+
 it('a visible original restore stage reads one bounded captured recap when its native excerpt is unavailable', async () => {
   const h = await coldHistory()
   const readCaptured = vi.spyOn(api.sessions, 'readHistory')
@@ -95,4 +153,17 @@ it('a visible original restore stage reads one bounded captured recap when its n
   await render(false)
   await render(true)
   expect(readCaptured).toHaveBeenCalledTimes(1)
+})
+
+it('reuses the original native recap on hide and reveal without rereading its source', async () => {
+  const h = await fixture([{ id: 'original-recap', body: 'Original native recap', at: NOW }], 1, { retire: false })
+  const render = (visible: boolean) => act(async () => h.root.render(<SessionRecap session={h.reference} visible={visible} context />))
+  const recap = () => h.element.querySelector('.session-recap__excerpt')?.textContent
+  await render(true)
+  await h.wait(() => expect(recap()).toBe('Original native recap'))
+  expect(h.element.textContent).toContain('All available saved records were read.')
+  await render(false)
+  await render(true)
+  await h.wait(() => expect(recap()).toBe('Original native recap'))
+  expect(h.calls.page.mock.calls).toEqual([[h.reference, { limit: 6 }]])
 })
