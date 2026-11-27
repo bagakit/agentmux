@@ -2,14 +2,16 @@ import { DatabaseSync } from 'node:sqlite'
 import { runSourceObjectCli } from './helpers/source-object-cli.js'
 import { objectCliEnvironment } from './helpers/object-cli-rpc.js'
 import { spawn } from 'node:child_process'
-import { writeFile } from 'node:fs/promises'
+import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createTakeoverOwnerFixture } from './helpers/takeover-owner.js'
 import { hostedTestClient } from './helpers/hosted-runtime-port.js'
 import { AgentMuxClient } from '../src/client.js'
 import { AgentMuxMemoryAgentSessionStore } from '../src/agent-session-store.js'
+import { AgentMuxSpatialStateStore, spatialAgentOpenRecord } from '../src/spatial-state.js'
 import { parseAgentTakeoverCancellationResult } from '../src/agent-takeover-cancellation.js'
+import { TAKEOVER_CANCELLATION_RESOURCE } from '../src/agent-takeover-cancellation-record.js'
 const cleanup: Array<() => unknown | Promise<unknown>> = []
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); vi.restoreAllMocks() })
 it('cancels a complete original public takeover before admission and keeps its source workface', async () => {
@@ -41,6 +43,124 @@ function originalRequest(f: Awaited<ReturnType<typeof createTakeoverOwnerFixture
   return { operationId, content: { kind: 'takeover-agent' as const, executorId: 'codex', source: { hostId: 'local', agentSessionId: f.source.agentSessionId, organization: { runtimeId: f.owner.runtimeId, spaceId: f.a.spaceId } } },
     destination: { spaceId: f.b.spaceId, zoneId: f.b.zoneId, newTab: true as const, displayWorkspaceId: 'project-a', groupId: 'original-group' }, focus: false }
 }
+
+function sourceStopRequest(f: Awaited<ReturnType<typeof createTakeoverOwnerFixture>>, operationId: string) {
+  const request = originalRequest(f, operationId)
+  const target = { agentSessionId: f.source.agentSessionId, expectedRun: f.source.run, operationId: operationId + '-source-stop' }
+  return { request: { ...request, content: { ...request.content, source: { ...request.content.source,
+    expectedRuntimeId: f.owner.runtimeId, expectedRun: target.expectedRun, closeOperationId: target.operationId } } },
+    target, expectedRuntimeId: f.owner.runtimeId }
+}
+
+it('fences the source Stop when cancellation commits after handoff delivery but before Stop dispatch', async () => {
+  const f = await createTakeoverOwnerFixture(cleanup)
+  const { request, target, expectedRuntimeId } = sourceStopRequest(f, 'cancel-before-source-stop')
+  const reached = deferred(), release = deferred()
+  const admit = f.spatial.admitTakeoverSourceStop.bind(f.spatial)
+  vi.spyOn(f.spatial, 'admitTakeoverSourceStop').mockImplementationOnce(async (...args) => {
+    reached.resolve()
+    await release.promise
+    await admit(...args)
+  })
+  const stop = vi.spyOn(f.client, 'stopAgent')
+  const opening = f.rpc.call('agent.open', request)
+  await reached.promise
+  try {
+    const cancelled = await f.rpc.call('agent.takeover.cancel', { expectedRuntimeId, operationId: 'cancel-delivered-handoff', request })
+    expect(cancelled).toMatchObject({ cancellationAdmission: 'observed', outcome: 'created', initialInput: 'already-dispatched', diskDurability: 'confirmed' })
+    expect(stop).not.toHaveBeenCalled()
+  } finally { release.resolve() }
+  const opened = await opening
+  expect(opened).toMatchObject({ outcome: 'opened', agent: { initialPrompt: 'confirmed' }, issues: [{ step: 'source-stop' }] })
+  expect(opened.sourceStop).toBeUndefined()
+  expect(await f.client.inspectAgentStop(target)).toMatchObject({ phase: 'not-requested' })
+  expect(await f.client.readAgentSession(f.source.agentSessionId)).toEqual(f.source)
+  expect(stop).not.toHaveBeenCalled()
+})
+
+it('can cancel while an already dispatched source Stop waits for its owner and can still read its receipt', async () => {
+  const f = await createTakeoverOwnerFixture(cleanup)
+  const { request, target, expectedRuntimeId } = sourceStopRequest(f, 'cancel-after-source-stop')
+  const reached = deferred(), release = deferred()
+  const dispatch = f.client.stopAgent.bind(f.client)
+  const stop = vi.spyOn(f.client, 'stopAgent').mockImplementationOnce(async (...args) => {
+    const receipt = await dispatch(...args)
+    reached.resolve()
+    await release.promise
+    return receipt
+  })
+  const opening = f.rpc.call('agent.open', request)
+  await reached.promise
+  try {
+    const cancelled = await f.rpc.call('agent.takeover.cancel', { expectedRuntimeId, operationId: 'cancel-dispatched-stop', request })
+    expect(cancelled).toMatchObject({ cancellationAdmission: 'observed', outcome: 'created', diskDurability: 'confirmed' })
+  } finally { release.resolve() }
+  const opened = await opening
+  expect(opened.sourceStop).toMatchObject(target)
+  const read = await f.rpc.call('space.inspect', { target: { operationId: request.operationId } })
+  expect(read.request?.report?.sourceStop).toEqual({ ...opened.sourceStop, admission: 'retained' })
+  expect(await f.client.inspectAgentStop(target)).toMatchObject({ phase: 'retired', operationIdMatched: true })
+  expect(stop).toHaveBeenCalledTimes(1)
+})
+
+it.each([false, true])('retains a source Stop dispatch claim if its response is lost before dispatch (later cancelled: %s)', async cancelled => {
+  const f = await createTakeoverOwnerFixture(cleanup)
+  const { request, target, expectedRuntimeId } = sourceStopRequest(f, 'lost-stop-dispatch-claim')
+  const admit = f.spatial.admitTakeoverSourceStop.bind(f.spatial)
+  vi.spyOn(f.spatial, 'admitTakeoverSourceStop').mockImplementationOnce(async (...args) => {
+    await admit(...args)
+    throw Error('The durable dispatch claim response was lost.')
+  })
+  const stop = vi.spyOn(f.client, 'stopAgent')
+  const opened = await f.rpc.call('agent.open', request)
+  expect(opened).toMatchObject({ outcome: 'opened', agent: { initialPrompt: 'confirmed' }, issues: [{ step: 'source-stop' }] })
+  expect(opened.sourceStop).toBeUndefined()
+  const reloaded = await new AgentMuxSpatialStateStore(f.spatial.path).read()
+  expect(spatialAgentOpenRecord(reloaded!.graph, request.operationId)?.takeoverSourceStopStarted).toBe(true)
+  const before = await f.rpc.call('space.inspect', { target: { operationId: request.operationId } })
+  expect(before.request?.report?.sourceStop).toBeUndefined()
+  expect(await f.client.inspectAgentStop(target)).toMatchObject({ phase: 'not-requested' })
+  expect(stop).not.toHaveBeenCalled()
+  if (cancelled) {
+    expect(await f.rpc.call('agent.takeover.cancel', { expectedRuntimeId, operationId: 'cancel-held-source-stop', request }))
+      .toMatchObject({ cancellationAdmission: 'observed', outcome: 'created', diskDurability: 'confirmed' })
+    await expect(f.rpc.call('agent.open', request)).rejects.toMatchObject({ code: 'AGENT_TAKEOVER_CANCELLED' })
+    expect(await f.client.readAgentSession(f.source.agentSessionId)).toEqual(f.source)
+    expect(stop).not.toHaveBeenCalled()
+  } else {
+    const retried = await f.rpc.call('agent.open', request)
+    expect(retried.sourceStop).toMatchObject(target)
+    expect(stop).toHaveBeenCalledExactlyOnceWith(target.agentSessionId, target.expectedRun, { operationId: target.operationId })
+  }
+  expect(f.started).toHaveLength(1)
+})
+
+it('preserves the original cancellation through a public layout commit and refuses contributions to its owner record', async () => {
+  const f = await createTakeoverOwnerFixture(cleanup)
+  const { request, expectedRuntimeId } = sourceStopRequest(f, 'cancel-before-layout-save')
+  const input = { expectedRuntimeId, operationId: 'cancel-saved-layout-takeover', request }
+  expect(await f.rpc.call('agent.takeover.cancel', input)).toMatchObject({ outcome: 'cancelled', diskDurability: 'confirmed' })
+  const { state: before } = await f.rpc.call('space.state', {})
+  const graph = structuredClone(before!.graph)
+  const cancellation = before!.graph.resources[TAKEOVER_CANCELLATION_RESOURCE]
+  delete graph.resources[TAKEOVER_CANCELLATION_RESOURCE]
+  graph.resources['region:original-region'] = { draft: 'Saved without a copy of the internal owner record.', workspaceId: 'project-a' }
+  const { state: saved } = await f.rpc.call('space.commit', { expectedRevision: before!.revision, graph })
+  expect(saved.graph.resources['region:original-region']).toEqual(graph.resources['region:original-region'])
+  expect(saved.graph.resources[TAKEOVER_CANCELLATION_RESOURCE]).toEqual(cancellation)
+  expect(await f.rpc.call('agent.takeover.cancel.inspect', input)).toMatchObject({ cancellationAdmission: 'observed', outcome: 'cancelled' })
+  await expect(f.rpc.call('agent.open', request)).rejects.toMatchObject({ code: 'AGENT_TAKEOVER_CANCELLED' })
+  await expect(f.rpc.call('space.commit', { expectedRevision: saved.revision, graph: {
+    ...graph, resources: { ...graph.resources, [TAKEOVER_CANCELLATION_RESOURCE]: {} }
+  } })).rejects.toMatchObject({ code: 'SPATIAL_RESOURCE_AUTHORITY_CONFLICT' })
+
+  const other = await createTakeoverOwnerFixture(cleanup)
+  const { state: original } = await other.rpc.call('space.state', {})
+  await expect(other.rpc.call('space.commit', { expectedRevision: original!.revision, graph: {
+    ...original!.graph, resources: { ...original!.graph.resources, [TAKEOVER_CANCELLATION_RESOURCE]: cancellation }
+  } })).rejects.toMatchObject({ code: 'SPATIAL_RESOURCE_AUTHORITY_CONFLICT' })
+})
+
 it('public cancellation admission inspection separates an absent control from a confirmed original spatial admission without writing', async () => {
   const f = await createTakeoverOwnerFixture(cleanup), request = originalRequest(f, 'admission-observation')
   const input = { expectedRuntimeId: f.owner.runtimeId, operationId: 'admission-observation-cancel', request }
@@ -403,12 +523,14 @@ it('explicit cancellation advances an earlier retained exact-key fence without r
 it.each(['control','runtime','original','foreign-runtime'] as const)('a broken stored cancellation %s reference stays unknown and does not revoke an independent new intent',async field=>{
   const f=await createTakeoverOwnerFixture(cleanup),request=originalRequest(f,'broken-cancellation'),input={expectedRuntimeId:f.owner.runtimeId,operationId:'broken-control',request}
   await f.rpc.call('agent.takeover.cancel',input)
-  const state=(await f.spatial.read())!,document=state.graph.resources['core:takeover-cancellations'] as any,stored=document[request.operationId].input
+  // Inject a damaged disk record so the test exercises recovery from existing data.
+  const durable=JSON.parse(await readFile(f.spatial.path,'utf8'))
+  const stored=durable.graph.resources[TAKEOVER_CANCELLATION_RESOURCE][request.operationId].input
   if(field==='control')stored.operationId=''
   else if(field==='runtime')stored.expectedRuntimeId='invalid\nowner'
   else if(field==='original')stored.request.operationId='another-original'
   else stored.expectedRuntimeId='another-original-spatial-core'
-  await f.spatial.commit({expectedRevision:state.revision,graph:state.graph})
+  await writeFile(f.spatial.path,JSON.stringify(durable)+'\n')
   await expect(f.rpc.call('agent.open',request)).rejects.toMatchObject({code:'AGENT_TAKEOVER_CANCELLATION_UNCONFIRMED'})
   expect(f.started).toHaveLength(0)
   const independent=await f.rpc.call('agent.open',originalRequest(f,'independent-new-intent'))

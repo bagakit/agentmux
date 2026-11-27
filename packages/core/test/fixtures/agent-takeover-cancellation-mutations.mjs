@@ -17,6 +17,10 @@ const variants = {
   'missing-private-is-held': {path:'packages/core/src/client.ts',edits:[["        initialInput: confirmed ? 'already-dispatched' : notDispatched || notRequested ? 'held' : 'unknown',", "        initialInput: 'held',"]]},
   'skip-input-claim-fence': {path:'packages/core/src/agent-session-store.ts',edits:[['  if (cancellation && newPromptClaim(previous, next)', '  if (false && cancellation && newPromptClaim(previous, next)']]},
   'skip-source-admission': { path:'packages/core/src/spatial-agent-open.ts', edits:[['  const cancelled = takeoverCancellationRecord(graph, input.request.requestId)', '  const cancelled = null']] },
+  'skip-source-stop-fence': { path:'packages/core/src/spatial-state.ts', edits:[[
+    'if (takeoverCancellationRecord(current.graph, input.requestId))', 'if (false)']] },
+  'layout-replaces-cancellation': { path:'packages/core/src/spatial-state.ts', edits:[[
+    "key.startsWith('owned:') || key === TAKEOVER_CANCELLATION_RESOURCE", "key.startsWith('owned:')"]] },
   'skip-start-fence': { path:'packages/core/src/client.ts', edits:[['      await this.assertCreationNotCancelled(createOperationId)\n','']] },
   'skip-initial-input-hold': { path:'packages/core/src/client.ts', edits:[
     ['    if (original.creation?.createOperationId) await this.assertCreationNotCancelled(original.creation.createOperationId)\n',''],
