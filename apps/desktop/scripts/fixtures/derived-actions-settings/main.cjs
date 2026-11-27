@@ -20,7 +20,8 @@ app.whenReady().then(async () => {
     }
     const capture = async (name, width, height) => {
       win.setContentSize(width, height); await wait(300)
-      await writeFile(join(directory, name + '.png'), (await win.webContents.capturePage()).toPNG())
+      const image = await win.webContents.debugger.sendCommand('Page.captureScreenshot', { format: 'png', fromSurface: true })
+      await writeFile(join(directory, name + '.png'), Buffer.from(image.data, 'base64'))
       receipt.screenshots.push({ name, file: name + '.png', width, height })
     }
     await win.loadFile(process.env.DERIVED_VISUAL_HTML)
@@ -34,7 +35,15 @@ app.whenReady().then(async () => {
     await click('.derived-actions__scope-choice:has(input[value="both"])')
     await evaluate('derivedVisual.appearance("light")')
     await capture('settings-both-light', 1250, 900)
+    const preview = '[aria-label="Focus selection menu preview"]'
+    await ready(`document.querySelector(${JSON.stringify(preview)})?.querySelectorAll('.derive-panel__actions button').length >= 4`)
+    await evaluate(`document.querySelector(${JSON.stringify(preview)}).scrollIntoView({block:'center'})`)
+    await capture('settings-shared-preview-light', 1250, 900)
+    await click(`${preview} .derive-panel__actions button`)
+    await ready(`document.querySelector(${JSON.stringify(preview + ' .derive-panel__title')}).textContent === '找出可合并或收尾的任务'`)
     await capture('settings-both-narrow-light', 560, 860)
+    await evaluate(`document.querySelector(${JSON.stringify(preview + ' .derive-panel__title')}).scrollIntoView({block:'center'})`)
+    await capture('settings-shared-preview-narrow-light', 560, 860)
     await win.setContentSize(1250, 900)
     await wait(300)
     await click('[data-derived-action-id="pass-on-experience"]')

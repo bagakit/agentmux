@@ -49,7 +49,7 @@ it('shows the exact Focus prompt used by the real task producer and opens its ed
   await search('Focus group tasks')
   const row = await toggle('focus-task', true)
   expect(row.querySelector('[data-protocol-example] pre')?.textContent)
-    .toBe(focusGroupTaskPrompt('organize', { kind: 'new-agent', targetKey: 'original-project' }))
+    .toBe(focusGroupTaskPrompt('organize', 'new-agent'))
   expect(row.querySelector('.amux-protocols__templates pre')).toBeNull()
   const templates = row.querySelector<HTMLDetailsElement>('.amux-protocols__templates')!
   await act(async () => { templates.open = true; templates.dispatchEvent(new Event('toggle')) })

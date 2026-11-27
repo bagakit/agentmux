@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { spawn } from 'node:child_process'
 import { join, resolve } from 'node:path'
+import { candidateAlias } from './candidate-package-resolve.mjs'
 
 // Capture-only: real Settings and takeover components with preview config. Review the PNGs separately.
 const root = resolve(import.meta.dirname, '../../..'), desktop = join(root, 'apps/desktop')
@@ -11,7 +12,7 @@ const fixture = join(desktop, 'scripts/fixtures/derived-actions-settings'), dire
 const output = join(directory, 'compiled')
 await mkdir(directory, { recursive: true })
 await build({ configFile: false, root: fixture, base: './', logLevel: 'error', worker: { format: 'es' }, define: { __AGENTMUX_WEB_PREVIEW__: 'true' },
-  resolve: { alias: { '@agentmux/core/agent-derived-actions': join(root, 'packages/core/src/agent-derived-actions.ts') } },
+  resolve: { alias: [candidateAlias(root, { browser: true, source: true })] },
   build: { outDir: output, emptyOutDir: true, minify: false, sourcemap: false, chunkSizeWarningLimit: 20000 } })
 const electron = createRequire(join(desktop, 'package.json'))('electron')
 const logs = [], exit = await new Promise((done, reject) => {
