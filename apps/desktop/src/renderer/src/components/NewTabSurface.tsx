@@ -693,7 +693,7 @@ export function NewTabSurface({
         <div className="launcher-composer composer" onFocusCapture={attachments.claimScreenshotTarget}><ComposerCompletionEditor completionConfig={completion.completionConfig} commands={completion.commands} skills={completion.skills}
           references={completion.references} promptKeywords={completion.promptKeywords} onCompletionQuery={completion.onCompletionQuery}
           completionFeedback={completion.completionFeedback} active={visible && presentationActive} aria-label={sourceMode ? 'Original Space task draft' : 'Agent prompt'} disabled={false} readPastedImage={api.ui.readPastedImage} insertionRef={insertionRef}
-          onPasteImage={attachments.pasteImage} onDropFiles={attachments.dropFiles}
+          onPasteImage={attachments.pasteImage} onDropFiles={attachments.dropFiles} preparingImage={attachments.preparingImage}
           autoFocus={visible && presentationActive && inputRegionActive && !controlNavigation && shouldFocusLauncherPrompt} value={prompt} onValueChange={setPrompt}
           onKeyDown={event => { if (!launcherKeydownLaunches(event, isMacPlatform(), readiness)) return; event.preventDefault(); launchFromLauncher() }}
           placeholder="What would you like to work on?" /></div>

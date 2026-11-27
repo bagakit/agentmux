@@ -647,6 +647,7 @@ export function AgentSessionComposer({
         {followUps ? <ComposerFollowUps key={followUps.scope} source={followUps} /> : null}
       </>} mailbox={mailbox}
       readPastedImage={api.ui.readPastedImage}
+      preparingImage={attachments.preparingImage}
       insertionRef={insertionRef}
       identity={session?.kind === 'agent' && displayName ? <AgentIdentity session={session} name={displayName}
         originalStatus={source?.session?.kind === 'agent' ? source.session : undefined}

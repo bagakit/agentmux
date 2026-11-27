@@ -1,7 +1,7 @@
 import { encodeSelectedImageReference } from '@agentmux/client-ui/composer-semantic-reference'
 import type { FileUploadIdentity } from '@agentmux/core/files'
 import type { AgentSessionControl } from '../../../shared/contracts'
-import { useEffect, useMemo, useRef, type RefObject } from 'react'
+import { useEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import type { ComposerInsert, ComposerInsertionHandle } from '@agentmux/client-ui/composer-insertion'
 import { appendFileReferences, appendSelectedFileReferences } from '@agentmux/client-ui/composer-file-reference'
 import { PASTED_IMAGE_MIME_TYPES } from '@agentmux/client-ui/pasted-images'
@@ -30,10 +30,11 @@ export function useComposerAttachments({ scope, sessionControl, retainImage, hos
   document?: WorkbenchWindowDocument | undefined; onRemoteFiles?: (() => void) | undefined
   shortcutActive?: boolean
 }) {
-  const latest = useRef({ scope, disabled })
-  if (latest.current.scope !== scope) latest.current = { scope, disabled }
+  const latest = useRef({ scope, disabled, imageInsertions: Promise.resolve() })
+  if (latest.current.scope !== scope) latest.current = { scope, disabled, imageInsertions: Promise.resolve() }
   else latest.current.disabled = disabled
   const target = latest.current
+  const [images, setImages] = useState<{ target: typeof target; pending: number } | null>(null)
   const isCurrent = () => latest.current === target && !target.disabled && feedback.isCurrent()
   const files = fileResource === undefined ? { hostId, workspacePath } : fileResource
   function requireFileResource() {
@@ -73,17 +74,38 @@ export function useComposerAttachments({ scope, sessionControl, retainImage, hos
     }
     catch (error) { feedback.report(error); return text }
   }
-  async function imageReference(file: File): Promise<string> {
+  async function imageReference(file: File): Promise<string | null> {
     if (!retainImage) requireLocal()
     const extension = Object.entries(PASTED_IMAGE_MIME_TYPES).find(([, mime]) => mime === file.type)?.[0]
     if (!extension) throw new Error(`Image format ${file.type || 'unknown'} is not supported by the image saver.`)
     const bytes = new Uint8Array(await file.arrayBuffer())
+    if (!isCurrent()) return null
     const path = await api.ui.savePastedImage({ bytes, extension })
+    if (!isCurrent()) return null
     try { return await selectedImage(appendFileReferences('', [path]), bytes, file.type, path) }
     catch (cause) { throw new Error(`The image is saved at ${path}. ${presentError(cause)}`, { cause }) }
   }
+  async function insertImage(resolve: () => Promise<string | null>, insert: ComposerInsert) {
+    if (!isCurrent()) return
+    const prior = target.imageInsertions
+    const finished = Promise.withResolvers<void>()
+    target.imageInsertions = finished.promise
+    setImages(current => ({ target, pending: current?.target === target ? current.pending + 1 : 1 }))
+    try {
+      // Preparation can finish in either order. Bookmarks commit in gesture order.
+      await insertResolved(async () => {
+        const [prepared] = await Promise.allSettled([resolve(), prior])
+        if (prepared.status === 'rejected') throw prepared.reason
+        return prepared.value
+      }, insert)
+    } finally {
+      await prior
+      finished.resolve()
+      setImages(current => current?.target !== target ? current : current.pending === 1 ? null : { target, pending: current.pending - 1 })
+    }
+  }
   const pasteImage = (file: File, insert: ComposerInsert) => {
-    void feedback.run(() => insertResolved(() => imageReference(file), insert))
+    void feedback.run(() => insertImage(() => imageReference(file), insert))
   }
   const dropFiles = (files: readonly File[], insert: ComposerInsert) => {
     // Partial success has no whole-batch Retry: a retry must not insert successful files twice.
@@ -91,12 +113,15 @@ export function useComposerAttachments({ scope, sessionControl, retainImage, hos
     void (async () => {
       const failures: string[] = []
       try {
-        await insertResolved(async () => {
+        const resolve = async () => {
           const references: string[] = []
           for (const file of files) {
             if (!isCurrent()) return null
             try {
-              if (file.type.startsWith('image/')) references.push(await imageReference(file))
+              if (file.type.startsWith('image/')) {
+                const reference = await imageReference(file)
+                if (reference) references.push(reference)
+              }
               else {
                 const resource = requireFileResource()
                 if (resource.hostId !== 'local') throw new Error('This local file has not been transferred to the project machine. Your draft is kept; use Files to reference a file in that project.')
@@ -107,7 +132,9 @@ export function useComposerAttachments({ scope, sessionControl, retainImage, hos
             } catch (error) { failures.push(`${file.name || 'Resource'}: ${presentError(error)}`) }
           }
           return references.join(' ')
-        }, insert)
+        }
+        if (files.some(file => file.type.startsWith('image/'))) await insertImage(resolve, insert)
+        else await insertResolved(resolve, insert)
         if (failures.length && isCurrent()) feedback.report(new Error(failures.join('\n')))
       } catch (error) { if (isCurrent()) feedback.report(error) }
     })()
@@ -177,5 +204,5 @@ export function useComposerAttachments({ scope, sessionControl, retainImage, hos
     } else selectScreenshotTarget(null)
   }
   const referencePaths = (paths: readonly string[]) => feedback.run(() => insertResolved(() => appendSelectedFileReferences('', paths, requireFileResource().workspacePath)))
-  return { pasteImage, dropFiles, chooseFiles, capture, referencePaths, claimScreenshotTarget }
+  return { pasteImage, dropFiles, chooseFiles, capture, referencePaths, claimScreenshotTarget, preparingImage: images?.target === target }
 }

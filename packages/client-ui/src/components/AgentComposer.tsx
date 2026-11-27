@@ -50,6 +50,7 @@ export type AgentComposerProps = ComposerCompletionProps & {
   onAttach?: () => void
   onPasteImage?: ComposerPasteImage
   onDropFiles?: ComposerDropFiles
+  preparingImage?: boolean
   insertionRef?: Ref<ComposerInsertionHandle>
 }
 
@@ -95,6 +96,7 @@ export function AgentComposer({
   onAttach,
   onPasteImage,
   onDropFiles,
+  preparingImage = false,
   insertionRef,
   onHistoryRecall,
   historyNavigation,
@@ -188,6 +190,7 @@ export function AgentComposer({
         {...(readPastedImage ? { readPastedImage } : {})}
         {...(onPasteImage ? { onPasteImage } : {})}
         {...(onDropFiles ? { onDropFiles } : {})}
+        preparingImage={preparingImage}
         {...(onActivateSemanticReference ? { onActivateReference: onActivateSemanticReference } : {})}
         placeholder={placeholder}
       />

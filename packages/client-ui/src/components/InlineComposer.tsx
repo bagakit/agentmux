@@ -258,6 +258,7 @@ export type InlineComposerProps = {
   onKeyDown(event: KeyboardEvent, caret: number, selectionEmpty: boolean): void
   onPasteImage?: ComposerPasteImage
   onDropFiles?: ComposerDropFiles
+  preparingImage?: boolean
   insertionRef?: Ref<ComposerInsertionHandle>
   onActivateReference?: (reference: ComposerSemanticReference) => void
   onActivateLink?: ClientUiPlatform['activateComposerLink']
@@ -352,6 +353,33 @@ function PresentedInlineComposer(props: InlineComposerProps) {
       return event.defaultPrevented
     },
     handleDOMEvents: {
+      paste: (view: Editor['view'], event: ClipboardEvent) => {
+        const editor = editorRef.current
+        const { active, disabled, onPasteImage, onDropFiles } = latest.current
+        if (!editor || active === false || disabled || view.composing || (!onPasteImage && !onDropFiles)) return false
+        const files: File[] = []
+        let image: File | undefined
+        for (const item of event.clipboardData?.items ?? []) {
+          if (item.kind !== 'file') continue
+          const isImage = item.type.startsWith('image/')
+          if (!isImage && !onDropFiles) continue
+          const file = item.getAsFile()
+          if (!file) continue
+          files.push(file)
+          if (isImage) image ??= file
+        }
+        const insert: ComposerInsertionHandle['insert'] = (resolve, options) => insertComposerContent(editor, resolve, draftDocument, options)
+        // Handle the original file before ProseMirror reads unrelated text or HTML.
+        if (files.length > 1 && onDropFiles) {
+          event.preventDefault()
+          onDropFiles(files, insert)
+          return true
+        }
+        if (!image || !onPasteImage) return false
+        event.preventDefault()
+        onPasteImage(image, insert)
+        return true
+      },
       mousedown: (view: Editor['view'], event: MouseEvent) => {
         pressedLink.current = null
         if (event.button !== 0 || event.shiftKey || !(event.metaKey || event.ctrlKey || event.altKey)) return false
@@ -423,20 +451,6 @@ function PresentedInlineComposer(props: InlineComposerProps) {
     handlePaste: (_view: any, event: ClipboardEvent) => {
       const editor = editorRef.current
       if (!editor || latest.current.disabled) return false
-      const insert: ComposerInsertionHandle['insert'] = (resolve, options) => insertComposerContent(editor, resolve, draftDocument, options)
-      const files = [...(event.clipboardData?.items ?? [])].filter(item => item.kind === 'file').map(item => item.getAsFile()).filter((file): file is File => file !== null)
-      if (files.length > 1 && latest.current.onDropFiles) {
-        event.preventDefault()
-        latest.current.onDropFiles(files, insert)
-        return true
-      }
-      const callback = latest.current.onPasteImage
-      const file = [...(event.clipboardData?.items ?? [])].find((item) => item.kind === 'file' && item.type.startsWith('image/'))?.getAsFile()
-      if (file && callback) {
-        event.preventDefault()
-        callback(file, insert)
-        return true
-      }
       const text = event.clipboardData?.getData('text/plain')
       if (text) {
         event.preventDefault()
@@ -585,6 +599,7 @@ function PresentedInlineComposer(props: InlineComposerProps) {
     <ComposerReferenceActivation.Provider value={props.onActivateReference}><ComposerDraftEditable.Provider value={!props.disabled}><ComposerImageReader.Provider value={props.readPastedImage}><ConversationImageCollection references={imageReferences} readImage={props.readPastedImage}>
       <EditorContent editor={editor} />
     </ConversationImageCollection></ComposerImageReader.Provider></ComposerDraftEditable.Provider></ComposerReferenceActivation.Provider>
+    {props.onPasteImage ? <div className="composer-paste-progress" role="status">{props.active !== false && props.preparingImage ? 'Preparing image attachment…' : ''}</div> : null}
     {linkPreview.reading ? <div className="composer-link-title" role="status">
       <span title={linkPreview.reading.url}>{'pending' in linkPreview.reading ? 'Reading document title…' : 'title' in linkPreview.reading ? linkPreview.reading.title : linkPreview.reading.issue}</span>
       <button type="button" className="small-button" aria-label="Dismiss document title" onClick={linkPreview.dismiss}><SemanticIcon name="action.close" size={12} /></button>

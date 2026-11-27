@@ -169,6 +169,7 @@
 .composer__editor .tiptap p { margin: 0; }
 .composer-link-title { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); padding: var(--sp-1) var(--sp-5); color: var(--text-2); font-size: var(--fs-meta); }
 .composer-link-title span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.composer-paste-progress:not(:empty) { padding: var(--sp-1) var(--sp-5); color: var(--text-2); font-size: var(--fs-meta); overflow-wrap: anywhere; }
 /*
  * placeholder 只在真正 empty 时显示。判据从 JS 侧 props.value 的空/非空派生成
  * .composer__editor[data-empty='true'],CSS 只做样式激活,不做判据。
