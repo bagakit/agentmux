@@ -509,7 +509,13 @@ it('different original Runtimes with the same raw SID remain separate ordinary c
 
 it('keeps the real foreign Source projection through unrelated file metadata and consumes its next original name', async () => {
   const f = await fixture({ foreign: true }); await f.settle(2)
-  await vi.waitFor(() => expect(cardWith('真正远端的独立任务').textContent).toContain(foreignRecap))
+  await vi.waitFor(async () => {
+    await act(async () => {})
+    const source = sourceProjectionObservation.value?.contexts.find(row => row.access?.identity.runtimeId === f.d.owner.runtimeId &&
+      row.access.identity.agentSessionId === SID)
+    expect(source?.access?.observation).toBe('current')
+    expect(cardWith('真正远端的独立任务').textContent).toContain(foreignRecap)
+  }, { timeout: 10000 })
   const before = sourceProjectionObservation.value
   expect(before).toBeDefined()
   expect(before!.contexts).toHaveLength(1)
@@ -856,8 +862,7 @@ it('a foreign task uses the same durable bookmark and execution-history owners w
   await vi.waitFor(async () => { await act(async () => {}); expect(cardWith('真正远端的独立任务').textContent).toContain(foreignRecap) })
   cleanup.push(async () => { for (const bookmark of agentBookmarks.get().bookmarks) agentBookmarks.remove(bookmark.key); await agentBookmarks.flush() })
   const remote = cardWith('真正远端的独立任务')
-  await act(async () => remote.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse', buttons: 0 })))
-  await act(async () => { await new Promise(resolve => setTimeout(resolve, 250)) })
+  await act(async () => remote.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })))
   await vi.waitFor(async () => { await act(async () => {}); expect(document.querySelector('.agent-information-reader')).not.toBeNull() })
   const reader = document.querySelector<HTMLElement>('.agent-information-reader')!
   expect(reader.dataset.dragToPin).toBe('true')
