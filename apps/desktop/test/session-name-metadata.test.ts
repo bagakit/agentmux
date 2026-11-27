@@ -21,7 +21,8 @@ it('retains readable Tab and Region names without a live Session or changing ret
 it('keeps manual and prompt naming priority, and prefers later canonical facts', () => {
   expect(workbenchTabDisplayName(tab, [], {original:'My work'}, {}, {original:metadata})).toBe('My work')
   expect(workbenchTabDisplayName({...tab,name:'Tab title'}, [], {}, {}, {original:metadata})).toBe('Tab title')
-  const live = {id:'original',kind:'agent',providerId:'codex',label:'Current · Workspace'} as SessionSnapshot
+  const live = { id: 'original', kind: 'agent', providerId: 'codex', label: 'Current · Workspace',
+    control: { kind: 'agent', hostId: 'local', agentSessionId: 'original', run: { runId: 'original-run' } } } as SessionSnapshot
   expect(workbenchTabDisplayName(tab, [live], {}, {}, {original:metadata})).toBe('Current · Workspace')
   const timeline = {agentSessionId:'original',revision:1,items:[{kind:'user_message',content:'Fix startup'}]} as never
   expect(agentDisplayName(workbenchAgentFactsFor([], {}, {original:timeline}, {original:metadata})('original')!)).toBe('Fix startup')
@@ -55,4 +56,17 @@ it('refuses a shared Tab name when repeated Session IDs have different or unknow
   expect(sessionNamesForReferences(names,[{agentSessionId:'original',hosts:['local']},{agentSessionId:'original',hosts:['remote']}])).toEqual({})
   expect(sessionNamesForReferences(names,[{agentSessionId:'original',hosts:['local']},{agentSessionId:'original',hosts:[]}])).toEqual({})
   expect(sessionNamesForReferences(names,[{agentSessionId:'original',hosts:['local']},{agentSessionId:'original',hosts:['local']}])).toEqual({original:metadata})
+})
+
+it('uses an already-derived title for an exact offline presentation without treating it as an override', () => {
+  const promptTitle = 'Read the original Session', canonical = { ...metadata, promptTitle }
+  const names = sessionNameMetadataRecord([canonical, { ...canonical, hostId: 'other-host', promptTitle: 'Another original source' }])
+  const aliased = { ...surface, sessionId: 'presentation' }
+  const held = sessionNamesForReferences(names, [{ agentSessionId: canonical.agentSessionId, presentationId: aliased.sessionId, hosts: ['local'] }])
+  expect(workbenchTabDisplayName(createWorkbenchTab('alias-tab', aliased), [], {}, {}, held)).toBe(promptTitle)
+  expect(regionSurfaceLabel(aliased, [], held)).toBe(promptTitle)
+  const facts = workbenchAgentFactsFor([], {}, {}, held)(aliased.sessionId)!
+  expect(facts.userName).toBeUndefined()
+  expect(agentDisplayName({ ...facts, launchName: 'Launched with this name' })).toBe('Launched with this name')
+  expect(agentDisplayName({ ...facts, firstPrompt: 'Actually opened original prompt' })).toBe('Actually opened original prompt')
 })
