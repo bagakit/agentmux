@@ -582,7 +582,7 @@ export type EditorRegionDiffState = {
 }
 export type MainSurface = 'recall' | 'survey' | 'agents' | 'workbench' | 'board'
 /** One derived action for one exact Region, Session and Run; `actionId` names a resolved derived action. */
-type RegionDerivedActionTarget = { tabId: string; regionId: string; sessionId: string; runId: string } & (
+type RegionDerivedActionTarget = { tabId: string; regionId: string; sessionId: string; control: AgentSessionControl } & (
   | { actionId: 'take-over' | 'mote-promotion' | 'pass-on-experience'; derived?: never }
   | { actionId: string; derived: AgentDerivedAction }
 )
@@ -10574,7 +10574,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     }
   },
   requestRegionDerivedAction(request) {
-    set({ regionDerivedActionRequest: { ...request, nonce: ++regionCaretFocusNonce } })
+    set({ regionDerivedActionRequest: { ...request, control: { ...request.control, run: { ...request.control.run } }, nonce: ++regionCaretFocusNonce } })
   },
   clearRegionDerivedAction(nonce) {
     set(state => state.regionDerivedActionRequest?.nonce === nonce ? { regionDerivedActionRequest: null } : state)

@@ -7,6 +7,7 @@ import { useAppStore } from '../store'
 import { sessionPresentationById } from '../lib/session-presentation'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { useContext, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import type { AgentSessionControl } from '../../../shared/contracts'
 import type { AgentDerivedAction } from '@agentmux/core/agent-derived-actions'
 import { SettingsNavigation } from './SettingsNavigation'
 import { createPortal } from 'react-dom'
@@ -35,7 +36,7 @@ function createRegionHeaderCleanup(host: HTMLDivElement | null, surface: HTMLEle
 }
 
 /** SessionPane owns identity/reading; layout and address actions arrive already bound to the Region. */
-export function AgentRegionHeader({ name, executorLabel, sessionId, sessionKind, executionHost, regionId, readOnly, onHistory, onTakeOver, onPromotion, onLearn, onDerived, onRefreshObservation, refreshing = false, portalTargetId = null, resultReview, recordDetails, nativeSession, currentConversationActions, forkAction }: {
+export function AgentRegionHeader({ name, executorLabel, sessionId, sessionKind, executionHost, regionId, readOnly, onHistory, onTakeOver, onPromotion, onLearn, onDerived, onRefreshObservation, refreshing = false, portalTargetId = null, resultReview, recordDetails, nativeSession, currentConversationActions, forkAction, deriveControl }: {
   name: string
   executorLabel: string
   sessionId: string
@@ -47,7 +48,8 @@ export function AgentRegionHeader({ name, executorLabel, sessionId, sessionKind,
   onTakeOver?: ((trigger?: HTMLButtonElement) => void) | undefined
   onPromotion?: ((trigger?: HTMLElement) => void) | undefined
   onLearn?: ((trigger?: HTMLButtonElement) => void) | undefined
-  onDerived?: ((action: AgentDerivedAction, trigger?: HTMLButtonElement) => void) | undefined
+  deriveControl?: AgentSessionControl | undefined
+  onDerived?: ((action: AgentDerivedAction, trigger?: HTMLButtonElement, reviewedControl?: AgentSessionControl) => void) | undefined
   onRefreshObservation?: (() => void) | undefined
   refreshing?: boolean
   /** One precise owner may present its existing controls in the Focus bar. */
@@ -123,7 +125,7 @@ export function AgentRegionHeader({ name, executorLabel, sessionId, sessionKind,
   useLayoutEffect(() => createRegionHeaderCleanup(host, home.current?.parentElement), [host])
   const content = (Menu: typeof ContextMenu | typeof DropdownMenu, contextual?: RegionContextContribution | null) => <AgentMenuContent
     name={name} executorLabel={executorLabel} sessionId={nativeSession?.control.agentSessionId ?? sessionId}
-    sessionKind={sessionKind} executionHost={executionHost} readOnly={readOnly}
+    sessionKind={sessionKind} executionHost={executionHost} readOnly={readOnly} deriveControl={deriveControl}
     links={sessionKind === 'agent' ? <AgentMenuIdentityActions
       links={regionCopyLinkActions([...(contextual?.agentLink ? [{ kind: 'action' as const, action: contextual.agentLink }] : []), ...entries])}
       session={nativeSession ?? null} providerId={connectorSession?.providerId} executorId={connectorSession?.executorId}
@@ -138,7 +140,7 @@ export function AgentRegionHeader({ name, executorLabel, sessionId, sessionKind,
     } : undefined}
     onTakeOver={onTakeOver ? () => { handoffFocus.current = true; onTakeOver(moreTrigger.current ?? undefined) } : undefined}
     onLearn={onLearn ? () => { handoffFocus.current = true; onLearn(moreTrigger.current ?? undefined) } : undefined}
-    onDerived={onDerived ? action => { handoffFocus.current = true; onDerived(action, moreTrigger.current ?? undefined) } : undefined}
+    onDerived={onDerived ? (action, reviewedControl) => { handoffFocus.current = true; onDerived(action, moreTrigger.current ?? undefined, reviewedControl) } : undefined}
     onCustomize={settings ? () => settings.open('derived-actions') : undefined}
     onHistory={onHistory ? () => { handoffFocus.current = true; onHistory(moreTrigger.current ?? undefined) } : undefined}
     onRefreshObservation={onRefreshObservation} refreshing={refreshing}

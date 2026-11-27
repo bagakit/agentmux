@@ -3,6 +3,8 @@ import { flushSync } from 'react-dom'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { Textarea } from '@agentmux/client-ui/input'
+import type { AgentSessionControl } from '../../../shared/contracts'
+import { sameAgentControl } from '../lib/agent-menu-target'
 import { parseAgentDerivedActionFields, resolveAgentDerivedActions, supportsAgentDerivedActionSources, type AgentDerivedAction } from '@agentmux/core/agent-derived-actions'
 import { useAppStore } from '../store'
 import type { RegionExecutionHost } from '../lib/region-execution-host'
@@ -40,9 +42,10 @@ export type AgentMenuExtensions = {
 }
 
 type DeriveControls = {
+  deriveControl?: AgentSessionControl | undefined
   onTakeOver?: (() => void) | undefined
   onLearn?: (() => void) | undefined
-  onDerived?: ((action: AgentDerivedAction) => void) | undefined
+  onDerived?: ((action: AgentDerivedAction, reviewedControl?: AgentSessionControl) => void) | undefined
   onCustomize?: (() => void) | undefined
 }
 
@@ -50,12 +53,14 @@ type DeriveEntry = {
   id: string; label: string; description: string; action?: AgentDerivedAction; control: ReactNode
 }
 
-function AgentMenuDerive({ canControl, onTakeOver, onLearn, onDerived, onCustomize, controls, forkAction }: DeriveControls & {
+function AgentMenuDerive({ deriveControl, canControl, onTakeOver, onLearn, onDerived, onCustomize, controls, forkAction }: DeriveControls & {
   canControl: boolean; controls: ReactNode; forkAction: AgentMenuExtensions['forkAction']
 }) {
   const Menu = useContext(WorkbenchMenuScope)
   // The invoking menu unmounts on close. Its review keeps the action definition
   // it opened with while the callers continue to qualify the current source.
+  const [reviewedControl] = useState(deriveControl)
+  const sourceChanged = Boolean(reviewedControl && deriveControl && !sameAgentControl(reviewedControl, deriveControl))
   const [catalogue] = useState(() => resolveAgentDerivedActions(useAppStore.getState().config?.agentDerivedActions)
     .map(item => item.kind === 'custom' ? { ...item, action: { ...item.action } } : item))
   const [previewId, setPreviewId] = useState<string | null>(null)
@@ -89,7 +94,7 @@ function AgentMenuDerive({ canControl, onTakeOver, onLearn, onDerived, onCustomi
       const edited = edits.get(item.action.id)
       const action = edited === undefined ? item.action : { ...item.action, instruction: edited }
       const control = action.base === 'fork' ? forkAction?.(action) : onDerived
-        ? <Menu.Item className="tab-context-menu__item" data-derived-action={action.id} onSelect={() => onDerived(action)}>
+        ? <Menu.Item className="tab-context-menu__item" data-derived-action={action.id} onSelect={() => reviewedControl ? onDerived(action, reviewedControl) : onDerived(action)}>
           <Derived size={14} /><span>{action.label}…</span>
         </Menu.Item> : null
       return control ? [{ id: action.id, label: action.label, description: action.instruction, action, control }] : []
@@ -142,7 +147,8 @@ function AgentMenuDerive({ canControl, onTakeOver, onLearn, onDerived, onCustomi
     <Menu.Group aria-label="Derived actions" className="agent-menu-derive">
       <Menu.Label className="agent-menu-derive__heading"><Derived aria-hidden="true" size={14} />Derive</Menu.Label>
       <DerivePanel actions={<>
-        {entries.map(entry => <div key={entry.id} className="derive-panel__action-row"
+        {sourceChanged ? <p role="status">The original Agent or Run changed. Reopen the menu to derive from its current source.</p>
+          : entries.map(entry => <div key={entry.id} className="derive-panel__action-row"
           onPointerEnter={event => { if (event.pointerType === 'mouse' && !editing) setPreviewId(entry.id) }}
           onFocus={event => {
             if (event.target.matches('[role="menuitem"]')) {
@@ -174,14 +180,14 @@ function AgentMenuDerive({ canControl, onTakeOver, onLearn, onDerived, onCustomi
         {!editing && <div className="derive-panel__instruction" data-derive-preview-focus="" ref={reading} tabIndex={-1}
           aria-label={activeAction ? 'Full instruction' : 'Action description'} role="region" key={active.id}>{active.description}</div>}
         {editing && activeAction ? <>
-          <Textarea aria-label="Instruction for this run" data-derive-preview-focus="" ref={editorInput} value={editing.text}
+          <Textarea aria-label="Instruction for this run" data-derive-preview-focus="" ref={editorInput} value={editing.text} readOnly={sourceChanged}
             aria-invalid={editing.issue ? true : undefined} onChange={event => setEditor({ id: editing.id, text: event.currentTarget.value })} />
           {editing.issue ? <p role="alert">{editing.issue}</p> : null}
           <div className="agent-menu-derive__editor-actions">
             <Button data-derive-preview-focus="" onClick={closeEditor}>Cancel</Button>
-            <Button data-derive-preview-focus="" onClick={() => applyEdit(activeAction, editing.text)}>Use edits</Button>
+            <Button data-derive-preview-focus="" disabled={sourceChanged} onClick={() => applyEdit(activeAction, editing.text)}>Use edits</Button>
           </div>
-        </> : activeAction ? <>
+        </> : activeAction && !sourceChanged ? <>
           {edits.has(active.id) ? <p>Edited for this run</p> : null}
           <div className="agent-menu-derive__editor-actions">
             <Button data-derive-preview-focus="" onClick={() => setEditor({ id: active.id, text: active.description })}><Customize aria-hidden="true" size={13} />Edit instruction</Button>
@@ -194,14 +200,15 @@ function AgentMenuDerive({ canControl, onTakeOver, onLearn, onDerived, onCustomi
 
 /** One Agent menu body for cards, Region context menus and Header More. */
 export function AgentMenuContent({ name, executorLabel, sessionId, sessionKind = 'agent', executionHost, readOnly = false,
-  links, onHistory, onTakeOver, onLearn, onDerived, onCustomize, onPromote, promotionAvailable, onRestart, onStop, onCloseWorkface, onRefreshObservation, refreshing = false,
+  links, onHistory, onTakeOver, onLearn, onDerived, deriveControl, onCustomize, onPromote, promotionAvailable, onRestart, onStop, onCloseWorkface, onRefreshObservation, refreshing = false,
   nativeSourceDetails, nativeSourceCheck, refreshPlacement = 'maintenance', extensions = {} }: {
   name: string; executorLabel: string; sessionId: string | undefined; sessionKind?: 'agent' | 'terminal'
   executionHost: RegionExecutionHost; readOnly?: boolean
   links: ReactNode
   onHistory?: (() => void) | undefined; onTakeOver?: (() => void) | undefined; onLearn?: (() => void) | undefined
+  deriveControl?: AgentSessionControl | undefined
   /** Starts one user-defined derived action from this exact Agent; absent where none can start here. */
-  onDerived?: ((action: AgentDerivedAction) => void) | undefined
+  onDerived?: ((action: AgentDerivedAction, reviewedControl?: AgentSessionControl) => void) | undefined
   onPromote?: (() => void) | undefined
   promotionAvailable?: (() => boolean) | undefined
   onCustomize?: (() => void) | undefined
@@ -251,7 +258,7 @@ export function AgentMenuContent({ name, executorLabel, sessionId, sessionKind =
         {extensions.details}
       </WorkbenchMenuSubmenu>
     </Menu.Group>
-    {sessionKind === 'agent' ? <AgentMenuDerive canControl={canControl} onTakeOver={onTakeOver} onLearn={onLearn}
+    {sessionKind === 'agent' ? <AgentMenuDerive canControl={canControl} deriveControl={deriveControl} onTakeOver={onTakeOver} onLearn={onLearn}
       onDerived={onDerived} onCustomize={onCustomize} controls={extensions.controls} forkAction={extensions.forkAction} /> : null}
     {lifecycle ? <>
       <Menu.Separator className="tab-context-menu__separator" />

@@ -93,6 +93,9 @@ export function takeoverExecution(agentSessionId: string, histories: readonly Ag
 export async function takeoverRequestId(source: TakeoverSource, previousRequestId?: string): Promise<string> {
   const identity = source.kind === 'session' ? ['session', source.agentSessionId, source.expectedRun.runId] : source.kind === 'saved' ? ['saved', source.agentSessionId ?? null, source.nativeSource?.nativeHandle.providerId ?? null, source.nativeSource?.nativeHandle.sessionId ?? null] : source.agentSessionId
   const parts: unknown[] = [source.hostId, identity, source.origin.tabId, source.origin.regionId]
+  if (source.kind !== 'session' && source.kind !== 'saved' && source.expectedControl) {
+    parts.push(['region-source', source.expectedControl.agentSessionId, source.expectedControl.run.runId])
+  }
   if (source.closeOriginalRun) parts.push(['close-source', source.closeOriginalRun.runId])
   if (previousRequestId !== undefined) parts.push(previousRequestId)
   // A derived action is its own intent on the same source, frozen with the instruction it was started with.

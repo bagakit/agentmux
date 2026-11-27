@@ -133,7 +133,7 @@ function LocalFocusContextMenu({ open, context, children, onOpenChange, onRename
     try { requireFocusAgentMenuLocation(state, context, reference) } catch { return false }
     actionOwnsFocus.current = true
     if (!state.focusExecutionSession(context.id, reference)) return true
-    const target = { tabId: reference.tabId, regionId: reference.regionId, sessionId: current.id, runId: current.control.run.runId }
+    const target = { tabId: reference.tabId, regionId: reference.regionId, sessionId: current.id, control: current.control }
     state.requestRegionDerivedAction(typeof action === 'string' ? { ...target, actionId: action } : { ...target, actionId: action.id, derived: { ...action } })
     return true
   }
@@ -207,7 +207,7 @@ function LocalFocusContextMenu({ open, context, children, onOpenChange, onRename
             onHistory={context.control ? () => openReading('history') : undefined}
             onLearn={context.control ? () => openReading('learn') : undefined}
             onTakeOver={session ? () => openTakeover() : undefined}
-            onDerived={session ? action => openTakeover(action) : undefined}
+            deriveControl={session?.control} onDerived={session ? action => openTakeover(action) : undefined}
             onCustomize={settings ? () => { actionOwnsFocus.current = true; settings.open('derived-actions') } : undefined}
             nativeSourceDetails={nativeSource.details} nativeSourceCheck={nativeSource.checkAction}
             onRefreshObservation={session ? refreshObservation : undefined} refreshing={refreshing}

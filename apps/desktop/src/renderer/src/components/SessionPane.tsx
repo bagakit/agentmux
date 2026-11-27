@@ -18,6 +18,7 @@ import { ConversationMessageAvatar } from './ConversationMessageAvatar'
 import { SemanticIcon, semanticIconComponent } from '@agentmux/client-ui/icons'
 import { cloneElement, memo, useContext, useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode, type ReactElement, type ComponentProps, type RefObject } from 'react'
 import { agentRegionNameReference, useAppStore, currentCoreSpatialGraph } from '../store'
+import { sameAgentControl } from '../lib/agent-menu-target'
 import type { AgentDerivedAction } from '@agentmux/core/agent-derived-actions'
 import { sessionNameMetadataFor } from '../lib/session-name-metadata'
 import { useShallow } from 'zustand/react/shallow'
@@ -777,8 +778,10 @@ export function SessionPane({
   }, [derivedSelection, takeoverKey])
   function openDerivedAt(origin: OpenHttpLinkOrigin, displayId: string | null = null) {
     if (surfaceKind !== 'agent' || !projectionPolicy.allowsRecovery || !origin.tabId || !origin.regionId) return undefined
-    return (action: DerivedAction, trigger?: HTMLElement) => setDerivedSelection({ action, key: takeoverKey, displayId, origin, trigger: trigger ?? null,
-      expectedControl: typeof action === 'object' && agentControl ? { ...agentControl, run: { ...agentControl.run } } : undefined })
+    return (action: DerivedAction, trigger?: HTMLElement, reviewedControl = agentControl) => setDerivedSelection({
+      action, key: takeoverKey, displayId, origin, trigger: trigger ?? null,
+      expectedControl: typeof action === 'object' && reviewedControl ? { ...reviewedControl, run: { ...reviewedControl.run } } : undefined
+    })
   }
   function takeOverAt(origin: OpenHttpLinkOrigin, displayId: string | null = null) {
     return openDerivedAt(origin, displayId)?.bind(null, 'take-over')
@@ -792,7 +795,8 @@ export function SessionPane({
   useEffect(() => {
     if (!derivedRequest || !visible) return
     useAppStore.getState().clearRegionDerivedAction(derivedRequest.nonce)
-    if (session?.kind !== 'agent' || session.id !== derivedRequest.sessionId || session.control.run.runId !== derivedRequest.runId) {
+    const expected = derivedRequest.control
+    if (session?.kind !== 'agent' || session.id !== derivedRequest.sessionId || !sameAgentControl(session.control, expected)) {
       useAppStore.getState().reportError(new Error('The original Agent or Run in this Region changed. Its work is kept; reopen the Agent menu to review its current source.'), { kind: 'indeterminate' })
       return
     }
@@ -1027,7 +1031,7 @@ export function SessionPane({
     displayId?: string | null; onHistory?: ((trigger?: HTMLButtonElement) => void) | undefined; resultReview?: ReactNode
   } = {}) =>
     <AgentRegionHeader name={name} executorLabel={surfaceKind === 'terminal' ? 'Shell' : executorLabel}
-      sessionId={sessionId} sessionKind={surfaceKind} executionHost={preSnapshotHost}
+      sessionId={sessionId} sessionKind={surfaceKind} executionHost={preSnapshotHost} deriveControl={agentControl}
       regionId={origin.regionId} readOnly={readOnly} portalTargetId={portalTargetId} onHistory={onHistory} onTakeOver={retainedHistory?.state === 'deleted' ? undefined : takeOverAt(origin, displayId)}
       onPromotion={openDerivedAt(origin, displayId)?.bind(null, 'mote-promotion')}
       onLearn={retainedHistory?.state === 'deleted' || !takeoverOriginal?.hostId ? undefined : openDerivedAt(origin, displayId)?.bind(null, 'pass-on-experience')} onDerived={retainedHistory?.state === 'deleted' ? undefined : openDerivedAt(origin, displayId)}

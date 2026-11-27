@@ -57,7 +57,7 @@ export function useAgentPromotion(session: AgentSession | null | undefined,
         if (onOpenHere) { onOpenHere(trigger); return }
         if (!state.focusExecutionSession(current.id, exact)) return
         state.requestRegionDerivedAction({ tabId: exact.tabId, regionId: exact.regionId, sessionId: current.id,
-          runId: current.control.run.runId, actionId: 'mote-promotion' })
+          control: current.control, actionId: 'mote-promotion' })
         return
       }
       setSelection({ trigger: trigger ?? null, source: { kind: 'session', agentSessionId: current.control.agentSessionId, presentationSessionId: current.id,

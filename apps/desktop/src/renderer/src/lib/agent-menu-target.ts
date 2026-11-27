@@ -11,6 +11,10 @@ export function agentMenuSession(sessions: readonly SessionSnapshot[], target: A
     session.control.hostId === control.hostId && session.control.agentSessionId === control.agentSessionId)
 }
 
+export function sameAgentControl(left: AgentSessionControl, right: AgentSessionControl): boolean {
+  return left.hostId === right.hostId && left.agentSessionId === right.agentSessionId && left.run.runId === right.run.runId
+}
+
 export function agentMenuRunMatches(session: ReturnType<typeof agentMenuSession>, control: AgentSessionControl): boolean {
   return Boolean(session && session.control.run.runId === control.run.runId)
 }
