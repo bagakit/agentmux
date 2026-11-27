@@ -469,6 +469,32 @@ describe.runIf(process.platform === 'darwin' && process.arch === 'arm64')(
       const vectors = await realpath(consumerRequire.resolve('@agentmux/terminal-semantics/conformance.json'))
       expect(vectors.startsWith(consumerDirectory + '/')).toBe(true)
       expect(await readFile(vectors, 'utf8')).toBe(await readFile(join(repositoryRoot, 'packages/terminal-semantics/conformance.json'), 'utf8'))
+      // Simulate an npm install whose external dependency is the stock registry artifact.
+      // The Core executable must reach the patched parser shipped inside terminal-semantics.
+      const externalHeadless = consumerRequire.resolve('@xterm/headless')
+      const parkedHeadless = externalHeadless + '.test-displaced'
+      await rename(externalHeadless, parkedHeadless)
+      try {
+        await execFileAsync(process.execPath, ['--input-type=module', '-e', `
+          import assert from 'node:assert/strict'
+          import { AgentTerminalScreen } from './node_modules/@agentmux/core/dist/agent-terminal-screen.js'
+          const original = Buffer.from('1b5b3f376c1b5b344741e7958ccc8142', 'hex')
+          for (const cuts of [[16], [13, 15, 16]]) {
+            const screen = new AgentTerminalScreen(4, 3)
+            try {
+              let startByte = 0
+              for (const endByte of cuts) {
+                await screen.write({ startByte, endByte, dataBytes: original.subarray(startByte, endByte) })
+                startByte = endByte
+              }
+              assert.deepEqual(screen.snapshot().cursor, { row: 0, column: 4 })
+              assert.equal(screen.snapshot().lines[0].text, '   B')
+            } finally { screen.dispose() }
+          }
+        `], { cwd: consumerDirectory, timeout: 10_000 })
+      } finally {
+        await rename(parkedHeadless, externalHeadless)
+      }
       const installedManifest = JSON.parse(await readFile(join(packageRoot, 'package.json'), 'utf8'))
       expect(installedManifest).toMatchObject({
         license: 'UNLICENSED',

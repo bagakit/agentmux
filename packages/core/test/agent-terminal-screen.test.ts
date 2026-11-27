@@ -1,7 +1,7 @@
 import { fixturePath } from './helpers/fixture-values.js'
 import { gapFacts } from './helpers/output-gap.js'
 import { describe, expect, it, vi } from 'vitest'
-import headless, { type Terminal } from '@xterm/headless'
+import { Terminal } from '@agentmux/terminal-semantics/headless'
 import {
   AgentTerminalScreen,
   AgentTerminalScreenEvidence
@@ -158,7 +158,7 @@ async function settle(): Promise<void> {
 
 describe('AgentTerminalScreenEvidence 帧游标', () => {
   it('continues consuming bytes when the width table cannot support a screen observation', async () => {
-    const addon = vi.spyOn(headless.Terminal.prototype, 'loadAddon').mockImplementationOnce(() => {
+    const addon = vi.spyOn(Terminal.prototype, 'loadAddon').mockImplementationOnce(() => {
       throw new Error('width table unavailable')
     })
     const warning = vi.spyOn(console, 'warn').mockImplementation(() => {})

@@ -75,8 +75,8 @@ beforeAll(() => {
     schema: 'agentmux.terminal-conformance.v1', encoding: 'base64', coordinates: 'zero-based'
   })
   expect(conformance.vectors.map(vector => vector.id).sort()).toEqual([
-    'normal-origin', 'off-wide-then-combine', 'original-51', 'reverse-origin',
-    'saved-wrap', 'switch-without-restore', 'unicode11-width'
+    'adjacent-wide-then-rejected', 'normal-origin', 'off-wide-then-combine', 'original-51',
+    'overwrite-wide-trailer', 'reverse-origin', 'saved-wrap', 'switch-without-restore', 'unicode11-width'
   ])
   const original = conformance.vectors.find(vector => vector.id === 'original-51')!
   const bytes = Buffer.from(original.steps[0]!.output, 'base64')
@@ -86,42 +86,65 @@ beforeAll(() => {
   )
 })
 
-// Each portable step is an actual write boundary, with expected cells independent of either parser.
-it.each(conformance.vectors)('uses identical cells and cursor for $id', async ({ size, steps }) => {
+// Observation points belong to the vector. The parser writes before each observation are free
+// to use a different partition, including across the vector's earlier observation points.
+it.each(conformance.vectors)('preserves the same grid at every byte split for $id', async ({ size, steps }) => {
+  let input = Buffer.alloc(0)
   expect(steps.length).toBeGreaterThan(0)
-  const screen = new AgentTerminalScreen(size.cols, size.rows)
-  const terminal = browserTerminal(size.cols, size.rows)
-  try {
-    for (const step of steps) {
-      expect(step.cells.length).toBeGreaterThan(0)
-      const input = Buffer.from(step.output, 'base64')
-      expect(input.length).toBeGreaterThan(0)
-      await Promise.all([coreWrite(screen, input), browserWrite(terminal, input)])
-      const result = screen.snapshot()
-      expect(result).toEqual(viewport(terminal))
-      expect(cellLayout(coreParser(screen))).toEqual(cellLayout(terminal))
-      expect(result.cursor).toEqual(step.cursor)
-      const buffer = terminal.buffer.active
-      expect(buffer.type).toBe(step.buffer)
-      for (const { row, column, chars, width } of step.cells) {
-        expect(result.lines[row]!.cells[column]!.chars).toBe(chars)
-        expect(buffer.getLine(buffer.baseY + row)!.getCell(column)!.getWidth()).toBe(width)
+  const observationCuts: number[] = []
+  for (const step of steps) {
+    expect(step.cells.length).toBeGreaterThan(0)
+    expect(step.output.length).toBeGreaterThan(0)
+    input = Buffer.concat([input, Buffer.from(step.output, 'base64')])
+    observationCuts.push(input.length)
+    const partitions = [
+      [input.length],
+      observationCuts,
+      Array.from(input, (_, index) => index + 1),
+      ...Array.from({ length: input.length - 1 }, (_, index) => [index + 1, input.length])
+    ]
+    let expectedGrid: ReturnType<typeof viewport> | undefined
+    let expectedLayout: ReturnType<typeof cellLayout> | undefined
+    for (const cuts of partitions) {
+      const screen = new AgentTerminalScreen(size.cols, size.rows)
+      const terminal = browserTerminal(size.cols, size.rows)
+      try {
+        let cursor = 0
+        for (const cut of cuts) {
+          const data = input.subarray(cursor, cut)
+          await Promise.all([coreWrite(screen, data), browserWrite(terminal, data)])
+          cursor = cut
+        }
+        const grid = viewport(terminal)
+        const layout = cellLayout(terminal)
+        expect(grid.cursor, cuts.join(',')).toEqual(step.cursor)
+        expect(layout.buffer).toBe(step.buffer)
+        for (const { row, column, chars, width } of step.cells) {
+          expect(grid.lines[row]!.cells[column]!.chars).toBe(chars)
+          expect(layout.rows[row]!.widths[column]).toBe(width)
+        }
+        expectedGrid ??= grid
+        expectedLayout ??= layout
+        expect(grid, cuts.join(',')).toEqual(expectedGrid)
+        expect(layout, cuts.join(',')).toEqual(expectedLayout)
+        expect(screen.snapshot(), cuts.join(',')).toEqual(expectedGrid)
+        expect(cellLayout(coreParser(screen)), cuts.join(',')).toEqual(expectedLayout)
+        if (step === steps.at(-1) && step.buffer === 'alternate') {
+          const leave = encode(csi + '?47l')
+          await Promise.all([coreWrite(screen, leave), browserWrite(terminal, leave)])
+          const normal = viewport(terminal)
+          expect(terminal.buffer.active.type).toBe('normal')
+          expect(normal.lines.every(line => line.text === '')).toBe(true)
+          expect(screen.snapshot()).toEqual(normal)
+          expect(cellLayout(coreParser(screen))).toEqual(cellLayout(terminal))
+        }
+      } finally {
+        screen.dispose()
+        terminal.dispose()
       }
     }
-    if (steps.at(-1)?.buffer === 'alternate') {
-      const leave = encode(csi + '?47l')
-      await Promise.all([coreWrite(screen, leave), browserWrite(terminal, leave)])
-      const normal = viewport(terminal)
-      expect(terminal.buffer.active.type).toBe('normal')
-      expect(normal.lines.every(line => line.text === '')).toBe(true)
-      expect(screen.snapshot()).toEqual(normal)
-      expect(cellLayout(coreParser(screen))).toEqual(cellLayout(terminal))
-    }
-  } finally {
-    terminal.dispose()
-    screen.dispose()
   }
-})
+}, 20_000)
 
 it('reconstructs the reflowed prefix immediately and preserves its saved mode for the next raw bytes', async () => {
   const original = browserTerminal(8, 5)
