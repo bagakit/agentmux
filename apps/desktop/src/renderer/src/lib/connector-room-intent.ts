@@ -57,7 +57,7 @@ export function restoredConnectorRoomIntents(value: unknown): Record<string, Con
       const input = entry.method === 'connection.bind' || entry.method === 'connection.binding.relink'
         ? parseRecordedRoomBindingInput(entry.method, entry.input) : parseConnectionParams(entry.method, entry.input)
       const target = entry.method === 'connection.receiver.recover' && entry.target === null ? null : parseRoomBindingTarget(entry.target)
-      if (key !== connectorRoomIntentKey({ ...entry, input } as ConnectorRoomIntent) || 'executionHostId' in input && (!sameConnectorTarget(input, target) || input.regionAnchor?.regionId !== target?.regionAnchor?.regionId)) continue
+      if (key !== connectorRoomIntentKey({ ...entry, input } as ConnectorRoomIntent) || 'executionHostId' in input && (!sameConnectorTarget(target, input) || input.regionAnchor?.regionId !== target?.regionAnchor?.regionId)) continue
       let lineage: { replacesOperationId?: string } = {}
       if (entry.method === 'connection.room.link.create' && entry.replacesOperationId !== undefined) {
         try {
