@@ -8,6 +8,7 @@ import { nativeHistoryFixture, jsonl } from '../../../packages/core/test/fixture
 import { AgentProviderRegistry } from '../../../packages/core/src/agent-provider'
 import { projectSessionUserMessages } from '@agentmux/core/session-user-messages'
 import { ClientUiProvider, type ClientUiPlatform } from '@agentmux/client-ui/platform'
+import { conversationMessageSourceKey } from '@agentmux/client-ui/conversation-message-location'
 import { ActivityView } from '../src/renderer/src/components/ActivityView'
 import { desktopConversationReadBridge } from './helpers/conversation-read-bridge'
 import { activityReadingProps } from './helpers/activity-reading-props'
@@ -238,6 +239,42 @@ it('exact captured reveal and ruler target the visible body, preserving original
       expect(native.querySelector('.log-turn__body')).toBe(body)
     } finally { frame.mockRestore(); selection.removeAllRanges() }
   })
+})
+
+it.each(['external', 'local'] as const)('the %s reveal confirms and focuses the exact deferred captured step in a folded group', async mode => {
+  const f = await fixture([raw('adjacent-input', 'Selected original text')], [
+    { ...captured('target-step', ''), kind: 'tool_call', source: 'native-hook', toolName: 'read', toolOutput: 'original result' }
+  ])
+  const record = { hostId: 'local', agentSessionId: 'private-agent', source: { kind: 'captured' as const, recordId: 'target-step' } }
+  let local!: Parameters<NonNullable<ComponentProps<typeof ActivityView>['renderReadingTools']>>[1]
+  await mount(f, async (node, update) => {
+    await vi.waitFor(() => expect(node.querySelector('[data-native-record-id="adjacent-input"] .log-turn__body p')).not.toBeNull())
+    const text = node.querySelector('[data-native-record-id="adjacent-input"] .log-turn__body p')!.firstChild!
+    const range = document.createRange(); range.selectNodeContents(text)
+    const selection = window.getSelection()!
+    const head = node.querySelector('.wf-head')!
+    expect(head.getAttribute('aria-expanded')).toBe('false')
+    expect(node.querySelector('[data-deferred-process-id="target-step"]')).toBeNull()
+    vi.spyOn(HTMLElement.prototype, 'scrollIntoView').mockImplementation(() => {})
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ x: 0, y: 0, width: 400, height: 100, top: 0, bottom: 100, left: 0, right: 400, toJSON() {} })
+    const complete = vi.fn()
+    try {
+      selection.removeAllRanges(); selection.addRange(range)
+      if (mode === 'external') {
+        await update({ revealRequest: { generation: 1, signal: new AbortController().signal, record, sourceKey: conversationMessageSourceKey(record.agentSessionId, record.source)!,
+          isCurrent: () => true, present: () => true, complete } })
+      } else {
+        await act(async () => { void local(record).then(result => complete(result.kind === 'located', undefined)) })
+      }
+      await vi.waitFor(async () => { await act(async () => {}); expect(complete).toHaveBeenCalledWith(true, undefined) })
+      const step = node.querySelector('[data-deferred-process-id="target-step"] > button')!
+      expect(step.getAttribute('aria-expanded')).toBe('true')
+      expect(document.activeElement).toBe(step)
+      expect(range.startContainer).toBe(text)
+      expect(selection.toString()).toBe('Selected original text')
+      f.controls.forEach(control => expect(control).not.toHaveBeenCalled())
+    } finally { selection.removeAllRanges() }
+  }, { renderReadingTools: (_active, reveal) => { local = reveal; return null } })
 })
 
 it('Hook replies stay readable beside native history and original tool input/output use the shared payload reader', async () => {
