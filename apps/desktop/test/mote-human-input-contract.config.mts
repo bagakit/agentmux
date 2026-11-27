@@ -14,6 +14,7 @@ process.env.HOST_LIFECYCLE_LISTENER_ENTRY = listener
 process.env.NODE_OPTIONS = [process.env.NODE_OPTIONS, '--import', JSON.stringify(resolve(root, 'apps/host/test/host-lifecycle-recovery-node-loader.mjs'))].filter(Boolean).join(' ')
 const owners = new Set([
   'apps/desktop/src/renderer/src/store.ts',
+  'apps/desktop/src/renderer/src/lib/steer-queue-delivery.ts',
   'apps/desktop/src/renderer/src/components/AgentSessionComposer.tsx',
   'apps/desktop/src/renderer/src/components/MoteWorkface.tsx',
   'apps/desktop/src/main/runtime-controller.ts',
@@ -29,6 +30,9 @@ const actor = "{ expectedRun: { ...session.control.run }, ...(session.inputEpoch
 const mutations: Record<string, [string, string, string]> = {
   'restore-native-only-main': [store, actor, actor.replace("kind: 'manual-actor'", "kind: options?.moteMain ? 'session-conversation' : 'manual-actor'")],
   'upgrade-started-main': [store, 'entry.directInputBinding || entry.inputIntakeStarted || entry.inputIntakeStopped', 'entry.directInputBinding || entry.inputIntakeStopped'],
+  'thread-same-text-guard': ['apps/desktop/src/renderer/src/components/AgentSessionComposer.tsx', 'if (!operationId && lastSubmitBySession.isDuplicate(ownerKey, value)) return', 'if (lastSubmitBySession.isDuplicate(ownerKey, value)) return'],
+  'thread-timeline-confirms': ['apps/desktop/src/renderer/src/lib/steer-queue-delivery.ts',
+    'return !entry.mainThread && entry.directInputBinding === undefined', 'return entry.directInputBinding === undefined'],
   'thread-collapse-operations': [store, 'options.moteMain.target, options.operationId, text, options)', 'options.moteMain.target, undefined, text, options)'],
   'thread-global-search': [store, 'const address = threadQueueAddress(target), locations = threadQueueLocations.get(address)',
     'for (const queue of Object.values(queues)) queue.find(row => row.mainThread && row.operationId === operationId); const address = threadQueueAddress(target), locations = threadQueueLocations.get(address)'],

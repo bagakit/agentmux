@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { act, type ReactNode } from 'react'
+import { conversationRevision } from '@agentmux/core/conversation'
 import { createRoot } from 'react-dom/client'
 import { dirname } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -89,16 +90,20 @@ async function originalMain(state: 'idle' | 'working', thread = false, observeNa
   </MoteWorkface>)
   await renderVisit(true)
   await wait(() => expect(view.querySelector('.mote-composer-surface [data-placeholder]')?.getAttribute('data-placeholder')).toBe('Ask, steer, or paste a command…'))
-  const send = async (text: string) => {
-    const editor = view.querySelector<HTMLElement & { editor: import('@tiptap/core').Editor }>('.mote-composer-surface .tiptap')!
+  const type = async (text: string) => {
+    const editor = view.querySelector<HTMLElement>('.mote-composer-surface .tiptap')!
     await act(async () => { editor.focus(); editor.replaceChildren(Object.assign(document.createElement('p'), { textContent: text }));
       editor.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: text })) })
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 30)) })
+  }
+  const pressSend = () => {
     // A working turn keeps Stop as its button; Cmd+Enter is the product's immediate human Send.
-    await act(async () => {
-      if (state === 'idle') view.querySelector<HTMLButtonElement>('button[aria-label=Send]')!.click()
-      else editor.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true, cancelable: true }))
-    })
+    if (state === 'idle') view.querySelector<HTMLButtonElement>('button[aria-label=Send]')!.click()
+    else view.querySelector<HTMLElement>('.mote-composer-surface .tiptap')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true, cancelable: true }))
+  }
+  const send = async (text: string) => {
+    await type(text)
+    await act(async () => pressSend())
     if (thread) {
       await wait(() => expect(threadSubmit).toHaveBeenCalledOnce())
       return threadSubmit.mock.calls[0]![0].thread.operationId
@@ -106,7 +111,7 @@ async function originalMain(state: 'idle' | 'working', thread = false, observeNa
     await wait(() => expect(submit).toHaveBeenCalledOnce())
     return submit.mock.calls[0]![2]
   }
-  return { ...f, view, send, submit, threadSubmit, routes, recover, session, renderVisit, navigate }
+  return { ...f, view, send, type, pressSend, submit, threadSubmit, routes, recover, session, renderVisit, navigate }
 }
 
 it.each(['idle', 'working'] as const)('mounted Mote fresh human Send reaches its original ordinary %s TUI without a native actor', async state => {
@@ -300,4 +305,65 @@ it.each(['same', 'left and returned', 'moved occurrence'])('late Main Thread bin
   await wait(() => expect(f.view.querySelector('[data-observed-main]')?.getAttribute('data-observed-main')).toBe('member'))
   if (visit !== 'same') expect(f.navigate).not.toHaveBeenCalled()
   else await wait(() => expect(f.navigate).toHaveBeenCalledWith(expect.objectContaining({ sessionId: 'member' }), 'main'))
+}, 40_000)
+
+it.each(['waiting', 'lost reply'])('a complete captured prompt preserves the mounted Main Thread and its original receipt (%s)', async outcome => {
+  const f = await originalMain('working', true)
+  // A directed submission to this Core fixture has no native actor and remains
+  // durably waiting. Its timeline can nevertheless echo the complete human text.
+  f.threadSubmit.mockImplementationOnce(async input => {
+    if (!('thread' in input)) throw Error('Expected a Main Thread question')
+    const result = await f.mainRpc.call('space.mote.dialogue.input.submit', { target: input.target, thread: input.thread })
+    if (outcome === 'lost reply') throw Error('Lost original Thread acknowledgement')
+    return result
+  })
+  const inspect = vi.spyOn(api.moteDialogue, 'inspectInput').mockImplementation(input => f.mainRpc.call('space.mote.dialogue.input.inspect', input))
+  const text = 'Original Thread question before a history echo: ' + outcome
+  const operationId = await f.send(text)
+  const original = () => useAppStore.getState().agentSteerQueues.primary?.find(row => row.operationId === operationId)
+  if (outcome === 'waiting') await wait(() => expect(original()?.inputReceipt).toMatchObject({ status: 'waiting', persistence: 'confirmed' }))
+  else await wait(() => expect(original()?.error).toContain('Lost original Thread acknowledgement'))
+  const receipt = original()!.inputReceipt
+  const item = { id: 'prompt:' + operationId, agentSessionId: 'primary', kind: 'user_message' as const, status: 'complete' as const,
+    source: 'user' as const, title: 'Prompt', content: text, createdAt: 1, updatedAt: 1 }
+  const legacy = { operationId: 'neighboring-legacy', text: 'Previous legacy input', promptCondition: null,
+    status: 'deferred' as const, awaitingExplicitSend: true as const }
+  await act(async () => {
+    useAppStore.setState(state => ({ agentSteerQueues: { ...state.agentSteerQueues, primary: [...state.agentSteerQueues.primary!, legacy] } }))
+    useAppStore.getState().applyEvent({ type: 'core', hostId: 'local', event: {
+      type: 'agent-timeline', sourceHostId: 'local', agentSessionId: 'primary', revision: 1,
+      stream: { epoch: 'thread-history', sequence: 1, revision: 1, origin: 'beginning', gaps: [] },
+      position: { id: item.id, firstSequence: 1, sequence: 1, revision: conversationRevision(item) },
+      mutation: { type: 'append', agentSessionId: 'primary', item }, evidence: { source: 'user', observedAt: 2, run: f.session.control.run }
+    } })
+  })
+  expect(useAppStore.getState().timelines.primary?.items.some(row => row.id === item.id && row.status === 'complete')).toBe(true)
+  // An event may only carry a header for a cold reader. Load complete history,
+  // and prove that reconciliation actually ran by settling a real legacy row.
+  const snapshot = { agentSessionId: 'primary', revision: 2, items: [item, { ...item, id: 'prompt:' + legacy.operationId, content: legacy.text }] }
+  vi.spyOn(api.sessions, 'timeline').mockResolvedValue(snapshot)
+  await act(async () => { await useAppStore.getState().resyncTimeline('primary') })
+  expect(useAppStore.getState().agentSteerQueues.primary?.some(entry => entry.operationId === legacy.operationId) ?? false).toBe(false)
+  expect(original()).toMatchObject({ operationId, text })
+  expect(original()?.inputReceipt).toEqual(receipt)
+  expect(original()?.archived).not.toBe(true)
+  await act(async () => { await useAppStore.getState().sendQueuedAgentSteer('primary', operationId) })
+  expect(inspect).toHaveBeenCalledExactlyOnceWith({ target: f.target, thread: true, operationId })
+  expect(original()?.inputReceipt).toMatchObject({ status: 'waiting', persistence: 'confirmed' })
+  expect(f.threadSubmit).toHaveBeenCalledOnce()
+}, 40_000)
+
+it('the mounted Main Thread accepts a rapid identical edit while a double click on one draft submits once', async () => {
+  const f = await originalMain('idle', true), text = 'Repeat these same words as two independent questions'
+  // Keep both explicit edits inside the guard window even on a slow test host.
+  const realNow = performance.now.bind(performance), began = realNow()
+  vi.spyOn(performance, 'now').mockImplementation(() => began + (realNow() - began) / 100)
+  await f.type(text)
+  await act(async () => { f.pressSend(); f.pressSend() })
+  await f.type(text)
+  await act(async () => f.pressSend())
+  await wait(() => expect(f.threadSubmit).toHaveBeenCalledTimes(2))
+  const questions = f.threadSubmit.mock.calls.map(([input]) => 'thread' in input ? input.thread : null)
+  expect(questions.map(q => q?.prompt)).toEqual([text, text])
+  expect(new Set(questions.map(q => q?.operationId)).size).toBe(2)
 }, 40_000)
