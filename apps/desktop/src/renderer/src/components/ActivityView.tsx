@@ -586,7 +586,10 @@ export function ActivityView({
     const edge = direction < 0 ? 'earlier' : 'newer'
     const full = readingWindow.windowFullDirection === edge
     const atEdge = full && readingEdgeDistance(edge, el) <= 1 &&
-      readingEdgeDistance(edge === 'earlier' ? 'newer' : 'earlier', el) > 1
+      (readingEdgeDistance(edge === 'earlier' ? 'newer' : 'earlier', el) > 1 ||
+        // A folded history can show both markers after the reader has
+        // scrolled to its actual lower edge. An unscrolled frame stays put.
+        edge === 'newer' && el.scrollTop > 1 && el.scrollHeight - el.clientHeight - el.scrollTop <= 1)
     if (!readingWindow.canReadDirection(edge) || (full ? !atEdge : !readingEdgeIsNear(edge, el, delta))) {
       readAhead.cancel(); return
     }
