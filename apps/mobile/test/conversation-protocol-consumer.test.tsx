@@ -716,6 +716,20 @@ it('authenticated Mobile pages the original captured stream beyond the recent wi
   const latest = await waitForElement(view.element, '[data-message-id="captured:retained-mobile:719"] .log-turn__body')
   expect(latest.textContent).toBe('Complete retained 719')
   await paste(view.element, 'Original retained draft')
+  await vi.waitFor(() => expect(view.element.textContent).toContain('Original native source unavailable'))
+  const feed = view.element.querySelector<HTMLElement>('.mobile-conversation__reading')!
+  const retained = '[data-message-id^="captured:retained-mobile:"]'
+  const initialRows = feed.querySelectorAll(retained).length
+  // Keep the original demand near the edge until two full captured pages supply its reserve.
+  Object.defineProperties(feed, {
+    clientHeight: { configurable: true, value: 400 },
+    scrollHeight: { configurable: true, value: 12_000 },
+    scrollTop: { configurable: true, get: () => feed.querySelectorAll(retained).length >= initialRows + 200 ? 2000 : 0, set() {} }
+  })
+  const failedSourceReads = vi.mocked(provider.readSessionHistoryPage).mock.calls.length
+  await act(async () => { feed.dispatchEvent(new browser.WheelEvent('wheel', { deltaY: -100, bubbles: true }) as unknown as Event) })
+  await vi.waitFor(() => expect(feed.querySelectorAll(retained).length, 'One gesture must admit both healthy captured pages').toBe(initialRows + 200), { timeout: 5000 })
+  expect(vi.mocked(provider.readSessionHistoryPage).mock.calls.length, 'Advancing captured history must retain the native failure for explicit Retry').toBe(failedSourceReads)
   const originalIds = [...view.element.querySelectorAll<HTMLElement>('[data-message-id^="captured:retained-mobile:"]')].map(node => node.dataset.messageId?.slice(9))
   let foreignSource = true
   reads.mockImplementation(async (...args) => {

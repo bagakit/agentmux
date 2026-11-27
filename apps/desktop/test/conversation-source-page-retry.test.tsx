@@ -242,3 +242,38 @@ it.each([{ failedSource: 'native', phase: 'primitive' }, { failedSource: 'captur
   expect(await f.store.readMetadata(reference.agentSessionId)).toEqual(metadata)
   expect(f.controls.map(control => control.mock.calls.length)).toEqual([0, 0, 0, 0, 0, 0])
 })
+
+it('Desktop reads adjacent captured pages without retrying a known unavailable native head', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const reference = { hostId: 'local', agentSessionId: 'partial-adjacent-desktop' }
+  const source = { providerId: 'codex', nativeSessionId: 'partial-adjacent-original' }
+  const f = await conversationPagePortFixture(reference, source, async () => {
+    throw new AgentMuxError('Original native head unavailable', 'AGENT_SESSION_HISTORY_UNAVAILABLE')
+  })
+  closes.push(f.close)
+  await f.publishCaptured(Array.from({ length: 350 }, (_, index) => ({
+    id: 'original-' + index, agentSessionId: reference.agentSessionId, kind: 'user_message', source: 'user',
+    status: 'complete', title: 'Captured input', content: 'Original input ' + index, createdAt: index + 1, updatedAt: index + 1
+  })))
+  const host = document.createElement('div'); document.body.append(host)
+  const root = createClientUiRoot(host)
+  closes.push(async () => { await act(async () => root.unmount()); host.remove() })
+  let current!: ReturnType<typeof useSessionConversationWindow>
+  function Consumer() {
+    current = useSessionConversationWindow({ reference, identity: 'original-window', enabled: true }, () => true, 0)
+    return <div>{current.projection?.records.map(record => <p key={record.id}>{record.content}</p>)}</div>
+  }
+  await act(async () => root.render(<Consumer />))
+  await wait(() => {
+    expect(current.snapshot?.window.navigation.available?.older).toBeTruthy()
+    expect(host.textContent).toContain('Original input 349')
+    expect(current.loading).toBe(false)
+  })
+  const failed = f.nativeRead.mock.calls.length
+  for (const original of [150, 50]) {
+    await act(async () => { expect(await current.prepareDirection('earlier')).toBeTruthy() })
+    await wait(() => expect(host.textContent).toContain('Original input ' + original))
+    expect(f.nativeRead).toHaveBeenCalledTimes(failed)
+    expect(current.error).toContain('Original native head unavailable')
+  }
+})

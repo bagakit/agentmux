@@ -245,9 +245,10 @@ it.each([
   const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: server.path } }); closes.push(() => rpc.dispose())
   const read = (request: ConversationTimelineReadInput) => rpc.call('agent.conversation.inspect', request)
   let frame = await complete(read, input)
-  const advance = async (side: 'older' | 'newer') => {
-    expect(frame.window.navigation[side]).toBeTruthy()
-    frame = await complete(read, { ...input, cursor: requestRelativeConversationView(frame.window.navigation[side]!) }, frame)
+  const advance = async (side: 'older' | 'newer', availableOnly = false) => {
+    const navigation = availableOnly ? frame.window.navigation.available : frame.window.navigation
+    expect(navigation?.[side]).toBeTruthy()
+    frame = await complete(read, { ...input, cursor: requestRelativeConversationView(navigation![side]!) }, frame)
   }
   const healthy = () => frame.units.flatMap(unit => unit.records).filter(record => record.original.kind !== failed)
   const originals = new Map(healthy().map(row => [row.id, row]))
@@ -270,7 +271,7 @@ it.each([
   try {
     const seen = new Set(healthy().map(row => row.reference!.source.recordId))
     for (let page = 0; page < 8 && seen.size < count; page++) {
-      await advance(direction === 'newer' ? 'newer' : 'older')
+      await advance(direction === 'newer' ? 'newer' : 'older', page > 0)
       expect(frame.window).toMatchObject({ id: start.id, checkpoint: start.checkpoint })
       const coverage = frame.coverage.find(source => source.source.kind === failed)
       expect(coverage?.current).toBe('unavailable')
@@ -280,8 +281,14 @@ it.each([
         if (missing.delete(row.id)) expect(row).toEqual(originals.get(row.id))
       }
     }
-    expect(reader.mock.calls.length).toBeGreaterThan(1)
-    for (const call of reader.mock.calls.slice(1)) expect(call).toEqual(reader.mock.calls[0])
+    expect(reader, 'Reading the healthy adjacent pages cannot retry a known source failure').toHaveBeenCalledTimes(1)
+    await advance(direction === 'newer' ? 'newer' : 'older')
+    expect(reader, 'Explicit retry must reach the same original failed page').toHaveBeenCalledTimes(2)
+    const positions = reader.mock.calls.map(([session, options]) => {
+      const { signal: _signal, ...position } = options ?? {}
+      return { session, position }
+    })
+    expect(positions[1]).toEqual(positions[0])
     expect(missing.size).toBe(0)
     expect(seen.size).toBe(count)
   } finally { reader.mockRestore() }
