@@ -1,5 +1,9 @@
 import { afterEach, expect, it } from 'vitest'
-import { consumeConversationWindowPage, parseConversationReadPage, requestRelativeConversationView, type ConversationWindowSnapshot, type ConversationOutlineRow } from '../src/conversation.js'
+import { AgentMuxClient } from '../src/client.js'
+import { AgentMuxMemoryAgentSessionStore } from '../src/agent-session-store.js'
+import { mintObjectId } from '../src/object-id.js'
+import { forwardConversationInput, forwardConversationPage, readRoutedConversation } from '../src/conversation-reader.js'
+import { consumeConversationWindowPage, parseConversationReadPage, requestRelativeConversationView, type ConversationWindowSnapshot, type ConversationOutlineRow, type ConversationTimelineReadInput } from '../src/conversation.js'
 import { nativeHistoryFixture } from './fixtures/native-history-session.js'
 import { settledConversationOpening } from './helpers/settled-conversation-opening.js'
 
@@ -86,3 +90,69 @@ it('freezes the exact group range across parent changes and release, rejects cro
   expect(cursor).toBeNull()
   for (const control of f.controls) expect(control).not.toHaveBeenCalled()
 })
+
+
+it('replays every visible peer and unrelated message at the default route budget, then opens the exact fragmented group', async () => {
+  const f = await nativeHistoryFixture('claude', '', { agentSessionId: mintObjectId() }); close.push(f.close)
+  const store = new AgentMuxMemoryAgentSessionStore()
+  await store.compareAndSwap(null, f.session)
+  const client = f.createClient(() => new AgentMuxClient({ store })); close.push(() => client.dispose())
+  const ref = { hostId: 'local', agentSessionId: f.session.agentSessionId }
+  const request = { ...ref, processDetails: 'outline' as const, limit: 100 }
+  const write = async (index: number, kind: 'message' | 'step' | 'peer') => {
+    const id = mintObjectId()
+    await store.applyTimelineMutation({ type: 'append', agentSessionId: ref.agentSessionId, item: { agentSessionId: ref.agentSessionId, id,
+      kind: kind === 'step' ? 'tool_call' : 'assistant_message', status: 'complete', title: 'Original', source: kind === 'peer' ? 'native-hook' : 'agentmux',
+      createdAt: index, updatedAt: index, content: 'Original note' } })
+    return id
+  }
+  const message = await write(1, 'message'), step = await write(2, 'step')
+  let page = await settledConversationOpening(input => client.readAgentConversation(input), request)
+  let received = consumeConversationWindowPage(page)
+  if (received.kind !== 'complete') throw Error('The original opening must include the process and the independent message')
+  let snapshot = received.snapshot
+  for (let batch = 0; batch < 9; batch++) {
+    for (let i = 0; i < 100; i++) await write(3 + batch * 100 + i, 'peer')
+    const change = { ...request, maxBytes: 4 * 1024 * 1024, view: requestRelativeConversationView(snapshot.window.view!), checkpoint: snapshot.window.checkpoint }
+    page = await client.readConversationChanges(change)
+    received = consumeConversationWindowPage(page, undefined, snapshot)
+    while (received.kind === 'pending') {
+      page = await client.readConversationChanges({ ...change, cursor: page.nextCursor! })
+      received = consumeConversationWindowPage(page, received.pending, snapshot)
+    }
+    snapshot = received.snapshot
+  }
+  const scoped = { ...request, hostId: 'original-host-route' }
+  const route = (input: ConversationTimelineReadInput) => {
+    const origin = forwardConversationInput(input)
+    return readRoutedConversation(input, (maxBytes, replay) => client.readAgentConversation({ ...origin.input, maxBytes, ...(replay ? { cursor: replay } : {}) }), origin.sourceHostId)
+  }
+  const first = await route({ ...scoped, view: forwardConversationPage(page, scoped).window.view! })
+  page = first
+  let fragments = 0, rejectedForeign = false
+  const check = (value: typeof page) => {
+    expect(Buffer.byteLength(JSON.stringify(value))).toBeLessThanOrEqual(65536)
+    fragments += value.items.filter(entry => entry.kind === 'fragment' && entry.groupRead).length
+  }
+  check(page); received = consumeConversationWindowPage(page)
+  while (received.kind === 'pending') {
+    page = await route({ ...scoped, cursor: page.nextCursor! })
+    const pending = received.pending, altered = structuredClone(page)
+    const continuation = altered.items.find(entry => entry.kind === 'fragment' && entry.groupRead && entry.itemId === pending.fragment?.itemId)
+    if (continuation?.kind === 'fragment') {
+      continuation.groupRead = first.window.replay
+      expect(() => consumeConversationWindowPage(altered, pending)).toThrow()
+      rejectedForeign = true
+    }
+    check(page); received = consumeConversationWindowPage(page, pending)
+  }
+  expect(fragments).toBeGreaterThan(1)
+  expect(rejectedForeign).toBe(true)
+  expect(received.snapshot.window.itemCount).toBe(902)
+  expect(received.snapshot.units.at(-1)!.records[0]!.reference!.source.recordId).toBe(message)
+  const entry = received.snapshot.outline!.find(row => row.kind === 'group')
+  if (entry?.kind !== 'group') throw Error('Missing frozen group after fragmented route replay')
+  expect(entry.group.peers).toHaveLength(900)
+  const child = consumeConversationWindowPage(await route({ ...scoped, cursor: entry.group.read, processDetails: 'deferred', limit: 1 }))
+  expect(child.kind === 'complete' && child.snapshot.units[0]!.records[0]!.reference!.source.recordId).toBe(step)
+}, 60_000)
