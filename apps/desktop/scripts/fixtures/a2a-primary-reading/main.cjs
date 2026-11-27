@@ -61,10 +61,11 @@ async function scenario(surface, theme, width, generation) {
   assert.ok(card.text.includes('原始协作消息')); assert.ok(card.left >= 0 && card.right <= width + 1 && card.width > 100)
   assert.ok(card.scrollWidth <= card.clientWidth + 1, 'Original card fits the actual consumer')
   if (metadata) {
-    const centers = await evaluate(`(() => {
+    const receiptControl = `${details}.querySelector('summary.conversation-receipt-mark')`
+    const header = await evaluate(`(() => {
       const header = ${notice}.querySelector('.conversation-a2a-batch__head')
       const kind = header.querySelector('.conversation-a2a-kind')
-      const label = header.querySelector('summary .conversation-a2a-timing__notice')
+      const mark = ${receiptControl}, icon = mark.querySelector('svg'), brief = mark.querySelector('span')
       const middle = rect => rect.top + rect.height / 2
       const textMiddle = element => {
         const text = [...element.childNodes].find(node => node.nodeType === Node.TEXT_NODE && node.textContent.trim())
@@ -72,20 +73,44 @@ async function scenario(surface, theme, width, generation) {
         range.selectNodeContents(text)
         return middle(range.getBoundingClientRect())
       }
-      return [middle(kind.querySelector('svg').getBoundingClientRect()), textMiddle(kind),
-        textMiddle(kind.querySelector('small')), textMiddle(label)]
+      const glyph = icon.querySelector('use').getBoundingClientRect()
+      const centers = [middle(kind.querySelector('svg').getBoundingClientRect()), textMiddle(kind),
+        textMiddle(kind.querySelector('small')), middle(glyph)]
+      if (brief) centers.push(textMiddle(brief))
+      return { centers, ink: glyph.toJSON(), symbol: icon.dataset.semanticIcon, brief: brief?.textContent ?? null,
+        label: mark.getAttribute('aria-label') }
     })()`)
-    assert.ok(Math.max(...centers) - Math.min(...centers) <= 1, 'Visible batch title, count and receipt must align: ' + centers)
-    const timing = await evaluate(`${details}.querySelector('summary').textContent`)
+    assert.ok(header.ink.width > 0 && header.ink.height > 0)
+    assert.ok(Math.max(...header.centers) - Math.min(...header.centers) <= 1, 'Visible batch title, count and receipt must align: ' + JSON.stringify(header))
+    const timing = header.label
     const sendTime = await evaluate(`${original}.querySelector('.conversation-a2a-sent').textContent`)
     if (surface === 'focus') assert.ok(sendTime.length > 0 && !sendTime.includes('发送'))
     else assert.match(sendTime, /^\d{2}:\d{2}$/)
-    assert.equal(timing, variant === 'legacy' ? '通知时间未记录' : variant === 'unconfirmed' ? '通知待核实' : '通知确认')
-    await click(`${details}.querySelector('summary')`)
-    const facts = await evaluate(`${details}.querySelector('.conversation-a2a-receipt-facts').textContent`)
+    assert.equal(timing, variant === 'legacy' ? '本批通知时间未记录' : variant === 'unconfirmed' ? '本批通知待核实' : '本批通知确认')
+    assert.equal(header.symbol, variant === 'legacy' || variant === 'unconfirmed' ? 'status.info' : 'conversation.delivery-admitted')
+    assert.equal(header.brief, variant === 'legacy' ? '时间未记录' : variant === 'unconfirmed' ? '通知待核实' : null)
+    await evaluate(`${receiptControl}.scrollIntoView({block:'center',inline:'nearest'})`); await painted()
+    const bounds = `${receiptControl}.getBoundingClientRect().toJSON()`
+    const before = await evaluate(bounds)
+    await click(receiptControl)
+    const panel = `document.getElementById(${receiptControl}.getAttribute('aria-controls'))`
+    await waitFor(`${panel}?.matches(':popover-open')`)
+    const after = await evaluate(bounds)
+    for (const axis of ['x', 'y', 'width', 'height']) assert.ok(Math.abs(after[axis] - before[axis]) <= 1, 'Opening the receipt moved its control: ' + JSON.stringify({ before, after }))
+    const body = await evaluate(`(() => {
+      const facts = ${panel}.querySelector('.conversation-a2a-receipt-facts')
+      const field = facts.querySelector('time') ?? facts.querySelector('dt')
+      const range = new Range(); range.selectNodeContents(field)
+      const rect = range.getBoundingClientRect()
+      const hit = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)
+      return { facts: facts.textContent, field: field.textContent, visible: rect.width > 0 && rect.height > 0 && field.contains(hit) }
+    })()`)
+    assert.ok(body.visible, 'The recorded time or its status label must receive the pointer: ' + body.field)
+    const facts = body.facts
     assert.ok(facts.includes(variant === 'steer' ? '立即通知' : '空闲后通知'))
-    await click(`${details}.querySelector('summary')`)
-    receipt.operations.push({ kind: 'read-exact-notification-metadata', variant, timing, facts })
+    await click(`${panel}.querySelector('header button')`)
+    await waitFor(`!${details}.open`)
+    receipt.operations.push({ kind: 'read-exact-notification-metadata', variant, timing, facts, field: body.field, header, before, after })
   }
   await frame(`${surface}-${theme}-${width}-original`)
   if (metadata && theme === 'dark' && width === 360) {
