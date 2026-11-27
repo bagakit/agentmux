@@ -9,7 +9,7 @@ import {
   AgentMuxMemoryAgentSessionStore,
   type AgentMuxAgentSessionStore,
   type AgentMuxRuntimeProjection,
-  type AgentMuxStoredAgentSession
+  type AgentMuxStoredAgentSession, type AgentSessionDirectoryEntry
 } from '@agentmux/core'
 import type { DesktopRuntimeClient } from '../src/main/desktop-host.js'
 import type { AppConfig, HostConfig } from '../src/shared/contracts.js'
@@ -91,6 +91,7 @@ describe('Runtime snapshot saved Session names', () => {
     const store = new AgentMuxFileAgentSessionStore(path)
     await store.loadMetadata()
     const database = await readFile(path)
+    const directoryRead = vi.spyOn(store, 'readSessionDirectory')
     const load = vi.spyOn(store, 'loadMetadata')
     const retiredRead = vi.spyOn(store, 'loadRetiredAgentSessions')
     const correlations = vi.spyOn(store, 'loadReopenCorrelations')
@@ -110,9 +111,10 @@ describe('Runtime snapshot saved Session names', () => {
     expect(snapshot).not.toHaveProperty('timelines')
     expect(snapshot.sessionNameMetadataWarning).toBeUndefined()
     expect(snapshot.runtimeEndpointWarnings).toEqual([expect.objectContaining({ hostId: 'local', code: 'RUNTIME_UNAVAILABLE' })])
-    expect(load).toHaveBeenCalledTimes(1)
-    expect(retiredRead).toHaveBeenCalledTimes(1)
-    expect(correlations).toHaveBeenCalledTimes(1)
+    expect(directoryRead).toHaveBeenCalledExactlyOnceWith('local')
+    expect(load).not.toHaveBeenCalled()
+    expect(retiredRead).not.toHaveBeenCalled()
+    expect(correlations).not.toHaveBeenCalled()
     expect(timeline).not.toHaveBeenCalled()
     for (const write of writes) expect(write).not.toHaveBeenCalled()
     for (const operation of [client.startAgent, client.resumeAgent, client.reopenAgent, client.writeAgent, client.startTerminal,
@@ -122,31 +124,35 @@ describe('Runtime snapshot saved Session names', () => {
     const renamed = { ...config, workspaces: config.workspaces.map(workspace => ({ ...workspace, name: 'Renamed project' })) }
     const refreshed = await controller.readSessionNames(renamed)
     expect(refreshed.sessionNameMetadata?.[0]?.label).toBe('Review · Renamed project')
-    expect(load).toHaveBeenCalledTimes(2)
+    expect(directoryRead).toHaveBeenCalledTimes(2)
+    expect(load).not.toHaveBeenCalled()
   })
 
   it('matches exact configured local Host identities and never lends local metadata to SSH', async () => {
     const store = new AgentMuxMemoryAgentSessionStore()
     await store.compareAndSwap(null, storedSession('local-record'))
     await store.compareAndSwap(null, storedSession('other-record', 'another-local'))
+    const directoryRead = vi.spyOn(store, 'readSessionDirectory')
     const load = vi.spyOn(store, 'loadMetadata')
     const multiHostConfig: AppConfig = { ...config, hosts: [...config.hosts, { id: 'ssh-host', kind: 'ssh', label: 'Remote', hostname: 'unused.invalid' }] }
     const controller = await controllerWith(store, runtimeClient(), multiHostConfig)
     expect((await controller.readSessionNames(multiHostConfig)).sessionNameMetadata?.map(entry => [entry.hostId, entry.agentSessionId]))
       .toEqual([['local', 'local-record']])
-    expect(load).toHaveBeenCalledTimes(1)
+    expect(directoryRead).toHaveBeenCalledExactlyOnceWith('local')
+    expect(load).not.toHaveBeenCalled()
 
-    load.mockClear()
+    directoryRead.mockClear()
     const sshOnly: AppConfig = { ...config, hosts: [{ id: 'local', kind: 'ssh', label: 'Same string, remote source', hostname: 'unused.invalid' }] }
     const sshController = await controllerWith(store, runtimeClient(), sshOnly)
     expect((await sshController.readSessionNames(sshOnly)).sessionNameMetadata).toEqual([])
+    expect(directoryRead).not.toHaveBeenCalled()
     expect(load).not.toHaveBeenCalled()
   })
 
   it('publishes Runtime membership while the independent saved-name catalogue is pending', async () => {
     const store = new AgentMuxMemoryAgentSessionStore()
-    const blocked = Promise.withResolvers<AgentMuxStoredAgentSession[]>()
-    vi.spyOn(store, 'loadMetadata').mockReturnValue(blocked.promise)
+    const blocked = Promise.withResolvers<AgentSessionDirectoryEntry[]>()
+    vi.spyOn(store, 'readSessionDirectory').mockReturnValue(blocked.promise)
     const client = runtimeClient(false)
     const controller = await controllerWith(store, client)
     const names = controller.readSessionNames(config)
@@ -162,7 +168,7 @@ describe('Runtime snapshot saved Session names', () => {
 
   it('keeps healthy Runtime facts and abilities when the independent name read fails', async () => {
     const store = new AgentMuxMemoryAgentSessionStore()
-    const read = vi.spyOn(store, 'loadMetadata').mockRejectedValue(new AgentMuxError('Saved names cannot be read', 'NAME_STORE_READ_FAILED'))
+    const read = vi.spyOn(store, 'readSessionDirectory').mockRejectedValue(new AgentMuxError('Saved names cannot be read', 'NAME_STORE_READ_FAILED'))
     const client = runtimeClient(false)
     client.runtimeProjection.mockResolvedValue({ hostId: 'local', subjects: [{
       subjectId: 'healthy-terminal', hostId: 'local', kind: 'terminal', workspacePath: _hygiene_fixturePath("work/repo"),
