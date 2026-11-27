@@ -710,7 +710,9 @@ it('the same original name and recap survive unavailable metadata and reconnect 
 it('a late original name read cannot overwrite a newer explicit rename during refresh', async () => {
   const f = await fixture({ foreign: true }); await f.settle(2)
   await vi.waitFor(() => expect(cardWith('真正远端的独立任务').querySelector('.focus-context__recap')?.textContent).toContain(foreignRecap))
-  await act(async () => cardWith('真正远端的独立任务').dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse', buttons: 0 })))
+  // Open the real reader explicitly after the Source has published its name and recap.
+  const remote = cardWith('真正远端的独立任务')
+  await act(async () => remote.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })))
   await vi.waitFor(() => expect(agentInformationPreview.get()?.context.access?.rename).toBeDefined())
   const access = agentInformationPreview.get()!.context.access!, originalCall = vi.mocked(api.spaceMounts.call).getMockImplementation()!
   let release!: () => void, observed = false
