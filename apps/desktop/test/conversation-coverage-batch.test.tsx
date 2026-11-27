@@ -32,13 +32,13 @@ const HOUR = 3_600_000
 const pause = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 20)) })
 const wait = (assertion: () => void) => vi.waitFor(async () => { await pause(); assertion() }, { timeout: 10000, interval: 20 })
 
-async function fixture(options: { total?: number; timed?: boolean; step?: number; pageSize?: number; bodySize?: number; initialShort?: number; process?: boolean; renderMessageActions?: () => null } = {}) {
+async function fixture(options: { total?: number; timed?: boolean; step?: number; pageSize?: number; bodySize?: number; initialShort?: number; process?: boolean; messageIndices?: readonly number[]; renderMessageActions?: () => null } = {}) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
   vi.stubGlobal('IntersectionObserver', class { observe() {} unobserve() {} disconnect() {} })
   const total = options.total ?? 1000, reference = { hostId: 'local', agentSessionId: 'original-coverage-batch' }
   const source = { providerId: 'claude', nativeSessionId: 'original-native' }
-  const items: AgentSessionHistoryPage['items'] = Array.from({ length: total }, (_, index) => ({ id: `original-${index}`, kind: options.process ? 'activity' : 'assistant-message',
+  const items: AgentSessionHistoryPage['items'] = Array.from({ length: total }, (_, index) => ({ id: `original-${index}`, kind: options.process && !options.messageIndices?.includes(index) ? 'activity' : 'assistant-message',
     ...(options.timed === false ? {} : { startedAt: 1 + index * (options.step ?? 1000) }),
     contentParts: [{ kind: 'text', text: `Original body ${index}.` + 'x'.repeat(options.bodySize ?? 0) }] }))
   const calls: Array<{ cursor?: string; limit: number }> = []
@@ -592,6 +592,60 @@ it.each([false, true])('an upward wheel fills a short opening with original earl
     expect(original.getBoundingClientRect().top).toBeLessThan(height)
   }
 })
+
+it.each(['none', 'retained selection', 'evicted selection', 'evicted focus'] as const)(
+  'sliding history shows newer originals while protecting %s', async protection => {
+    const f = await fixture({ total: 1300, process: true, messageIndices: [25, 99, 450, 598, 647, 1295] })
+    const state = () => inspectConversationConsumers(f.reference).consumers[0]!
+    const message = (n: number) => f.host.querySelector<HTMLElement>(`[data-native-record-id="original-${n}"]`)
+    await f.activity()
+    await wait(() => { expect(f.calls).toHaveLength(3); expect(state().loading).toBe(false) })
+    const feed = foldedReadingGeometry(f.host)
+    const wheel = (deltaY: number) => act(async () => feed.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY })))
+    // Earlier reaches the oldest of 1,300 originals across the 1,200-record window cap.
+    await wheel(-200)
+    await wait(() => { expect(message(25)).not.toBeNull(); expect(message(1295)).toBeNull(); expect(state().loading).toBe(false) })
+    const before = state().accepted!
+    const retained = message(647)!
+    const discarded = message(25)!
+    const range = document.createRange()
+    const control = discarded.querySelector<HTMLElement>('summary, button')
+    if (protection.endsWith('selection')) {
+      range.selectNodeContents((protection === 'retained selection' ? retained : discarded).querySelector('.log-turn__body p')!)
+      window.getSelection()!.addRange(range)
+      await act(async () => document.dispatchEvent(new Event('selectionchange')))
+    } else if (protection === 'evicted focus') {
+      expect(control).not.toBeNull()
+      control!.focus()
+      expect(document.activeElement).toBe(control)
+    }
+    await wheel(200)
+    if (protection.startsWith('evicted')) {
+      await wait(() => { expect(state().held).toBe(true); expect(state().pending?.revision).toBeGreaterThan(before.revision) })
+      expect(state().accepted?.revision).toBe(before.revision)
+      expect(message(25)).toBe(discarded)
+      if (protection === 'evicted selection') {
+        expect(window.getSelection()!.getRangeAt(0)).toBe(range)
+        await act(async () => { window.getSelection()!.removeAllRanges(); document.dispatchEvent(new Event('selectionchange')) })
+      } else {
+        expect(document.activeElement).toBe(control)
+        await act(async () => control!.blur())
+      }
+      await wait(() => { expect(state().held).toBe(false); expect(message(25)).toBeNull() })
+      if (state().historical) await wheel(200)
+    }
+    await wait(() => {
+      expect(state().historical).toBe(false)
+      expect(state().held).toBe(false)
+      expect(message(1295)?.textContent).toContain('Original body 1295.')
+    })
+    expect(state().accepted?.id).toBe(before.id)
+    expect(message(647)).toBe(retained)
+    if (protection === 'retained selection') {
+      expect(window.getSelection()!.getRangeAt(0)).toBe(range)
+      expect(range.toString()).toBe('Original body 647.')
+    }
+  })
 
 it('one upward demand passes three folded pages and stops at original EOF without renewing on repaint', async () => {
   const f = await fixture({ total: 1000, process: true })

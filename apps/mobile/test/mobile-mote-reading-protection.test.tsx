@@ -192,7 +192,7 @@ it('mobile reading navigation retries historical question answers without replac
   expect(view.element.textContent).toContain('如何继续？')
 })
 
-it('mobile reading navigation takes adjacent pages in both directions after touch input and leaves passive layout alone', async () => {
+it('mobile reading navigation shows sliding history in both directions after touch input and leaves passive layout alone', async () => {
   const f = fixture(), read = vi.spyOn(f.client, 'readAgentConversation')
   f.readHistory.mockImplementation(async (id, input) => {
     const page = history(id)
@@ -221,11 +221,20 @@ it('mobile reading navigation takes adjacent pages in both directions after touc
   await touch('touchmove', 160)
   await wait(() => expect(view.element.textContent).toContain('较早一页里的原话'))
   expect(read.mock.calls[0]![0].cursor).toBe('older-opaque')
+  // Near the newer edge of a folded window the first visible row can still
+  // belong to its older edge. The next valid page retires that ordinary anchor.
+  const earlier = view.element.querySelector<HTMLElement>('[data-native-record-id="older-body"]')!
+  const original = view.element.querySelector<HTMLElement>('[data-native-record-id="native-answer"]')!
+  expect(original).not.toBeNull()
+  const shell = earlier.closest<HTMLElement>('[data-conversation-layout-key]')!
+  vi.spyOn(feed, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 360, 300))
+  vi.spyOn(shell, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 8, 360, 32))
   feed.scrollTop = 1400
   await touch('touchstart', 160)
   await touch('touchmove', 80)
   await wait(() => expect(read.mock.calls.some(([request]) => request.cursor === 'fixture-latest')).toBe(true))
   await wait(() => expect(view.element.textContent).not.toContain('较早一页里的原话'))
+  expect(original.isConnected).toBe(true)
   expect(editor(view.element)).toBe(input)
   expect(input.textContent).toBe('回翻时保留输入')
 })
