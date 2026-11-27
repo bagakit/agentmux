@@ -16,9 +16,10 @@ export async function confirmNativeInputAdoption(item: AgentSessionHistoryItem, 
   const unconfirmed = (): AgentSessionHistoryItem => ({ ...original, conversationDiagnostic: { code: 'CONVERSATION_INPUT_ADOPTION_UNCONFIRMED',
     message: 'The original native input cannot be confirmed against its exact durable claim. Its complete record remains readable; no input is replayed.' } })
   const queued = native.queuedSubmissionId !== undefined
+  const observation = !queued && item.kind === 'activity' && native.semanticItemId === item.id
   if (!key || !ref.hostId || key.agentSessionId !== ref.agentSessionId ||
       (queued ? native.turnId !== undefined || item.turnId !== undefined || native.queuedSubmissionId !== native.clientCorrelation
-        : item.kind !== 'user-message' || native.turnId !== item.turnId) ||
+        : (!observation && item.kind !== 'user-message') || native.turnId !== item.turnId) ||
       !isDeepStrictEqual(native.source, source)) return unconfirmed()
   try {
     signal?.throwIfAborted()
@@ -55,6 +56,9 @@ export async function confirmNativeInputAdoption(item: AgentSessionHistoryItem, 
       target?.kind === 'exact-condition' && isDeepStrictEqual(target.condition.expectedRun, key.expectedRun) &&
       (intent.execution ?? 'default') === 'default' && plan.operation === 'queue-idle' && plan.expectedTurnId === undefined &&
       frozenContent
+    // A recorded input observation stays an activity. Only a verified platform
+    // notice may use it to read that notice's originals.
+    if (observation && !notification) return intent.message?.a2aNotificationId === undefined ? original : unconfirmed()
     const future = key.kind === 'prompt' && claim.futureIntent !== undefined &&
       target?.kind === 'exact-condition' && isDeepStrictEqual(target.condition.expectedRun, key.expectedRun) &&
       (intent.execution ?? 'default') === 'default' && plan.operation === 'queue-idle' && plan.expectedTurnId === undefined && frozenContent

@@ -326,7 +326,8 @@ export function conversationNativeInputWitness(record: ConversationInputRecord):
   // A branded canonical candidate supplies no input key or adoption authority.
   // Only an exact qualified witness can relate its complete token/source/target to a key.
   const target = fact && (fact.queuedSubmissionId === undefined
-    ? record.original.item.kind === 'user-message' && record.original.item.turnId === fact.turnId && typeof fact.turnId === 'string'
+    ? (record.original.item.kind === 'user-message' || record.original.item.kind === 'activity' && fact.semanticItemId === record.reference.source.recordId) &&
+      record.original.item.turnId === fact.turnId && typeof fact.turnId === 'string'
       ? { turnId: fact.turnId } : undefined
     : fact.turnId === undefined && record.original.item.turnId === undefined && fact.queuedSubmissionId === fact.clientCorrelation
       ? { queuedSubmissionId: fact.queuedSubmissionId } : undefined)

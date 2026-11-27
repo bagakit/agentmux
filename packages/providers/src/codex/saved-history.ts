@@ -374,11 +374,46 @@ export function createCodexSavedHistory<Text extends { length: number }, Context
       ...(title ? { title } : kind === 'activity' ? { title: String(type ?? record.type) } : {}) }
   }
 
+  // Legacy UserMessage events carry the client ID themselves. Never transfer it
+  // to a nearby model-context message, even when its text is identical.
+  async function legacyInputObservation(reader: Reader, entry: SavedRecord, payload: Record<string, unknown>, nativeSessionId: string) {
+    if (!sameSource(payload, nativeSessionId) ||
+      typeof payload.client_id !== 'string' || !payload.client_id || payload.client_id.length > 8192 || !isNativeText(payload.message)) return
+    // A flattened message omits attachments and spans. It can witness the
+    // complete frozen text of a notification only for a plain input.
+    if (['images', 'local_images', 'audio', 'local_audio', 'text_elements', 'image_details', 'local_image_details']
+      .some(key => payload[key] != null && !(Array.isArray(payload[key]) && payload[key].length === 0))) return
+    let turn = payload.turn_id
+    if (turn === undefined) {
+      let previous = await reader.readBefore(entry.start)
+      if (!previous) return
+      const message = object(previous.value.payload)
+      const scope = object(message.internal_chat_message_metadata_passthrough).turn_id
+      if (previous.value.type === 'response_item' && message.type === 'message' && message.role === 'user') {
+        if (!sameSource(message, nativeSessionId)) return
+        previous = await reader.readBefore(previous.start)
+      }
+      if (previous?.value.type !== 'turn_context') return
+      const context = object(previous.value.payload)
+      if (!sameSource(context, nativeSessionId) || scope !== undefined && scope !== context.turn_id ||
+        message.turn_id !== undefined && message.turn_id !== context.turn_id) return
+      turn = context.turn_id
+    }
+    if (typeof turn !== 'string' || !turn) return
+    return { source: { providerId: 'codex', nativeSessionId }, semanticItemId: codexTurnRecordId(entry.value, entry.start),
+      clientCorrelation: payload.client_id, turnId: turn }
+  }
+
   async function projectSavedRecord(reader: Reader, nativeSessionId: string, paginated: boolean, entry: SavedRecord) {
     const decision = await finalSpeech(reader, nativeSessionId, paginated, entry.value, entry.start, entry.end)
     const final = typeof decision === 'object' ? decision : undefined
     const modelContext = paginated && await retainedModelContext(reader, entry, nativeSessionId)
-    return { pending: decision === 'waiting', item: item(entry.value, entry.start, nativeSessionId, paginated, true, final, modelContext),
+    const original = item(entry.value, entry.start, nativeSessionId, paginated, true, final, modelContext)
+    const payload = object(entry.value.payload)
+    const observation = !paginated && entry.value.type === 'event_msg' && payload.type === 'user_message' && payload.client_id
+      ? await legacyInputObservation(reader, entry, payload, nativeSessionId) : undefined
+    return { pending: decision === 'waiting', item: observation && original ? { ...original, turnId: observation.turnId,
+      conversation: { nativeInput: observation } } : original,
       ...(final && final.end !== entry.end ? { sourceRecordEnd: final.end } : {}) }
   }
 
