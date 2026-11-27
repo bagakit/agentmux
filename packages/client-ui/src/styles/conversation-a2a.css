@@ -59,7 +59,8 @@
   background: var(--surface-1); box-shadow: 0 1px 3px color-mix(in srgb, var(--text) 5%, transparent);
 }
 .conversation-a2a-batch__head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-3); padding: var(--sp-2) var(--sp-3); }
-.conversation-a2a-batch__receipt { min-width: 0; color: var(--text-2); font-size: var(--fs-micro); }
+.conversation-a2a-batch__receipt { align-items: center; min-width: 0; color: var(--text-2); font-size: var(--fs-micro); }
+.conversation-a2a-batch__receipt > details > summary { display: flex; align-items: center; }
 .conversation-a2a-originals > [data-a2a-original-message-id] > .log-turn {
   width: 100%; max-width: none; margin: 0; background: transparent; box-shadow: none; border: 0;
 }
