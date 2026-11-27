@@ -266,6 +266,8 @@ export function MobileConversationSurface({ client, agentSessionId, draftScope, 
 
   const session = reading.session
   const isWorking = Boolean(session && (currentActivity || retainedActivity?.state === 'working'))
+  const hasDraftText = Boolean(draft.trim())
+  const hasDraftContent = hasDraftText || hasPendingAttachments
   const providerCapabilities = (() => {
     try {
       if (client?.sessionObservation?.().state === 'unconfirmed') return {}
@@ -715,9 +717,9 @@ export function MobileConversationSurface({ client, agentSessionId, draftScope, 
           connected={connection.state === 'connected' && !reading.disconnected} controls={attachmentControls}
           onPendingContentChange={setHasPendingAttachments}
           promptOperationId={attempt?.operationId ?? null} confirmedPrompt={confirmedAttachmentPrompt}
-          onSendBodyOnly={sendBodyOnly}
+          {...(hasDraftText ? { onSendBodyOnly: sendBodyOnly } : {})}
           onCancelPreparation={() => cancelPreparation()} preparing={preparing}
-          bodyOnlyDisabled={!draft.trim() || attempt?.phase === 'sending'}
+          bodyOnlyDisabled={attempt?.phase === 'sending'}
           insert={async (resolve, original) => {
             const originalClient = current.current.client, selectedId = current.current.agentSessionId
             const selected = originalClient && selectedId ? (await readMobileConversationSession(originalClient, selectedId)).session : null
@@ -749,13 +751,13 @@ export function MobileConversationSurface({ client, agentSessionId, draftScope, 
             commandsIssue={mobileCommands.issue} retryCommands={mobileCommands.retry}
             skills={<MobileSkillsPicker client={client} session={session} agentSessionId={agentSessionId} scope={JSON.stringify([historyScope, session?.providerId, session?.workspacePath, session?.run.runId])}
               connected={connection.state === 'connected' && !reading.disconnected} visible={visible} onSelect={item => { void insertSuggestion(item) }} />}
-            {...(isWorking && available && Boolean(draft.trim()) ? { onInterrupt: () => { void interruptCurrentTurn() } } : {})} />}
+            {...(isWorking && available && hasDraftContent ? { onInterrupt: () => { void interruptCurrentTurn() } } : {})} />}
           {...(postureControl && available && reading.activity?.process !== 'exited' && reading.activity?.process !== 'interrupted' ? { postureTool:
             <MobilePosturePicker key={JSON.stringify([historyScope, runId, postureControl.id])}
               control={postureControl} disabled={!available} onSet={modeId => { void changePosture(modeId) }} />
           } : {})}
           {...(postureControl && available && !reading.activity ? { feedback: <MobileNotice identity={[session?.run.runId]} className="composer-feedback" role="status">运行状态未确认，模式切换以 Mac 的结果为准。</MobileNotice> } : {})}
-          primaryAction={isWorking && !draft.trim() && !hasPendingAttachments ? 'stop' : 'send'}
+          primaryAction={isWorking && !hasDraftContent ? 'stop' : 'send'}
           {...(isWorking && available ? { onInterrupt: () => { void interruptCurrentTurn() } } : {})}
           value={draft} disabled={false} placeholder={connection.state !== 'connected' || reading.disconnected ? '离线草稿' : conversationStatus.metadata.state === 'retired' || conversationStatus.metadata.state === 'deleted' ? '保留一份草稿' : '发消息'}
           hasPendingContent={hasPendingAttachments}
