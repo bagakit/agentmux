@@ -22,7 +22,7 @@ export function conversationSendReceiptState(record: ConversationSourceRecord, n
   const status = item?.inputSubmission?.status
   const refused = item?.externalInput?.state === 'refused'
   const failedRecord = item?.status === 'failed' || refused
-  const accepted = originalInputAcceptance(status, nativeAccepted)
+  const accepted = originalInputAcceptance(item?.inputSubmission, nativeAccepted)
   const confirmed = accepted !== undefined && !refused
   const pending = !confirmed && !failedRecord && status === 'waiting' && item?.inputSubmission?.observation === 'owned'
   return { confirmed, attention: failedRecord || !confirmed, pending }

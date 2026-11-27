@@ -466,7 +466,7 @@ export function MobileConversationSurface({ client, agentSessionId, draftScope, 
   }, [hasAttempts, currentPage, agentSessionId, reading.projection, mailboxMessages])
   const representedByConversation = (original: PromptAttempt) => {
     const groupId = mobilePromptInputGroupId(original, runtimeId)
-    return groupId !== undefined && adoptedGroups.has(groupId) && originalInputAcceptance(original.inputReceipt?.status, true) !== undefined
+    return groupId !== undefined && adoptedGroups.has(groupId) && originalInputAcceptance(original.inputReceipt, true) !== undefined
   }
   const visibleRetainedAttempts = retainedAttempts.filter(([, original]) => !representedByConversation(original))
   const appendQuote = (quote: string) => setDraft(`${drafts.current.get(textDraftKey) ?? ''}${drafts.current.get(textDraftKey) ? '\n\n' : ''}${quote}`)
@@ -504,7 +504,7 @@ export function MobileConversationSurface({ client, agentSessionId, draftScope, 
   const renderPromptAttempt = ([key, original]: [string, PromptAttempt]) => {
     const receipt = original.inputReceipt
     const waiting = receipt?.control.waiting
-    const accepted = originalInputAcceptance(receipt?.status, receipt?.nativeAdoption?.state === 'observed')
+    const accepted = originalInputAcceptance(receipt)
     const canStop = !accepted && receipt?.persistence === 'confirmed' && receipt.status === 'waiting' && !isOriginalInputWaitStopped(receipt, original.manualInput?.stopReceipt)
     const canResend = receipt?.persistence === 'confirmed' && receipt.status === 'not-applied'
     const failure = waiting?.phase === 'native-environment' ? waiting.observation?.failure : waiting?.failure

@@ -36,7 +36,7 @@ function OriginalWaiting({ hostId, receipt, onRefresh, showReceipt = false, nati
   useEffect(() => { alive.current = true; return () => { alive.current = false } }, [])
   const observed = checked?.source === receipt ? checked.value ?? receipt : receipt
   const changed = referenceKey(observed.ref) !== referenceKey(ref)
-  const accepted = originalInputAcceptance(observed.status, nativeAdmitted || observed.nativeAdoption?.state === 'observed')
+  const accepted = originalInputAcceptance(observed, nativeAdmitted)
   const enabled = !accepted && !changed && observed.status === 'waiting' && observed.control.state === 'enabled'
   const needsRejoin = !accepted && !changed && originalInputCanRejoin(observed)
   const handoff = observed.continuation === 'continue-handoff'

@@ -67,7 +67,7 @@ function presentDeliveryOutcome(input: MessageDeliveryDiagnostic) {
   const control = fields(failure?.controlFailure)
   const receipt = input.inputReceipt
   const status = receipt?.status ?? input.inputSubmission?.status
-  const accepted = originalInputAcceptance(status, input.nativeAdmitted || receipt?.nativeAdoption?.state === 'observed')
+  const accepted = originalInputAcceptance(receipt ?? input.inputSubmission, input.nativeAdmitted)
   if (accepted === 'native-admitted') {
     const prior = !input.nativeAdmitted && receipt?.nativeAdoption?.state === 'observed' && receipt.nativeAdoption.refresh === 'unavailable'
     const transport = status === 'terminal-confirmed' ? '终端已确认写入原消息。'

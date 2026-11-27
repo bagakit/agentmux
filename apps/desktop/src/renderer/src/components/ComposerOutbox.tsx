@@ -67,8 +67,7 @@ export type ComposerQueuedMessage = {
 }
 
 export function queuedInputAccepted(entry: ComposerQueuedMessage): boolean {
-  return originalInputAcceptance(entry.inputReceipt?.status,
-    entry.nativeAdmitted || entry.inputReceipt?.nativeAdoption?.state === 'observed') !== undefined
+  return originalInputAcceptance(entry.inputReceipt, entry.nativeAdmitted) !== undefined
 }
 
 export function queuedInputContinuationLabel(entry: ComposerQueuedMessage): string | undefined {

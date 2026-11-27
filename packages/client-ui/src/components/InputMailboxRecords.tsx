@@ -79,8 +79,8 @@ export function InputMailboxRecord({ item, hostId, failed, reading, onCopy, comp
   const readFailureLabel = readFailure === 'admission' ? '本次接纳读取未确认' : '本次读取未确认'
   const retained = Boolean(failed && failed !== item)
   const originalReadFailure = readFailure ? { item: failed ?? item, retained } : undefined
-  const receipt = item.kind === 'controlled' ? item.receipt : undefined
-  const accepted = originalInputAcceptance(receipt?.status, nativeAdmitted || receipt?.nativeAdoption?.state === 'observed')
+  const receipt = item.kind === 'controlled' ? item.receipt ?? undefined : undefined
+  const accepted = originalInputAcceptance(receipt, nativeAdmitted)
   const state = accepted === 'native-admitted' ? view.state : readFailure ? `${retained ? '此前已读 · ' : ''}${readFailureLabel}`
     : item.kind === 'controlled' ? accepted ? null : view.state
     : item.failure ? '原提交读取未确认' : !item.record ? view.state : null

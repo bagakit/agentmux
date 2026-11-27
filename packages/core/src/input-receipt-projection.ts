@@ -57,10 +57,11 @@ export function originalInputIsInspectionOnly(receipt: AgentInputSubmissionRecei
  * Original Agent acceptance is independent of transport and the waiting observer.
  * A definitive refusal stays visible as the outcome of that attempt.
  */
-export function originalInputAcceptance(status: AgentInputSubmissionReceipt['status'] | undefined,
+export function originalInputAcceptance(observation: Pick<AgentInputSubmissionReceipt, 'status' | 'nativeAdoption'> | undefined,
   nativeAdmitted = false): 'admitted' | 'native-admitted' | undefined {
+  const status = observation?.status
   if (status === 'admitted') return 'admitted'
-  if (nativeAdmitted && status !== 'not-applied') return 'native-admitted'
+  if (status !== 'not-applied' && (nativeAdmitted || observation?.nativeAdoption?.state === 'observed')) return 'native-admitted'
   return undefined
 }
 
