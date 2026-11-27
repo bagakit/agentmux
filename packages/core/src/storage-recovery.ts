@@ -437,7 +437,8 @@ export class AgentMuxStorageRecovery {
   async retentionInspect(): Promise<RecoveryRetentionPolicy> {
     return await this.withOwnerLock('read', async () => {
       const saved = await this.readRetentionPolicy()
-      return saved ?? this.unsavedRetentionPolicy((await this.listGenerations(true)).length > 0)
+      // Any retained candidate keeps the earlier window until an explicit preview verifies the archive.
+      return saved ?? this.unsavedRetentionPolicy((await this.generationNames(true)).some(name => name.endsWith('.json')))
     })
   }
 
@@ -710,16 +711,17 @@ export class AgentMuxStorageRecovery {
       verification, ...(force || verification === 'manifest-only' ? { coverage: manifest.sources.flatMap(source => source.members.map(member => ({ sourceId: source.id, memberId: member.id, kind: member.kind }))) } : {}) }
   }
   async list(): Promise<RecoveryGeneration[]> { return await this.listGenerations(false) }
-  private async listGenerations(strict: boolean): Promise<RecoveryGeneration[]> {
+  private async generationNames(strict: boolean): Promise<string[]> {
     const path = join(this.directory, 'generations')
-    let names: string[]
-    try {
-      if (strict) {
-        const directory = await lstat(path)
-        if (!directory.isDirectory() || (directory.mode & 0o077) !== 0) invalid('The recovery generation directory is not protected.')
-      }
-      names = await readdir(path)
-    } catch (error) { if (absent(error)) return []; throw error }
+    if (strict) {
+      const directory = await lstat(path).catch(error => { if (absent(error)) return null; throw error })
+      if (!directory) return []
+      if (!directory.isDirectory() || (directory.mode & 0o077) !== 0) invalid('The recovery generation directory is not protected.')
+    }
+    return await readdir(path).catch(error => { if (!strict && absent(error)) return []; throw error })
+  }
+  private async listGenerations(strict: boolean): Promise<RecoveryGeneration[]> {
+    const names = await this.generationNames(strict)
     const results: RecoveryGeneration[] = []
     for (const name of names.filter(name => name.endsWith('.json'))) {
       try { results.push(await this.describe(basename(name, '.json'), false, 'manifest-only')) }
