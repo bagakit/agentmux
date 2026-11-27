@@ -6,8 +6,9 @@ import { autoUpdate, computePosition, flip, offset, shift, size } from '@floatin
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { mintObjectId } from '@agentmux/core/object-id'
 import { conversationRecordId, parseConversationLandmarkWrite, type ConversationItemRef, ConversationRef, ConversationLandmark, ConversationLandmarkChange, ConversationLandmarkPage, ConversationLandmarkWrite } from '@agentmux/core/conversation'
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { isImeOwnedKeyboardEvent } from '@agentmux/client-ui/ime-keyboard-event'
+import { ConversationMenuCommand, ConversationMenuContribution } from '@agentmux/client-ui/components/ConversationMessage'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { api } from '../lib/api'
 import { useAppStore, retainConversationLandmarkIntent, clearConversationLandmarkIntent } from '../store'
@@ -120,19 +121,47 @@ function useLandmarks(reference: ConversationRef, active: boolean, retainedKey?:
   return { page, intent, busy, issue, confirmed, observed, conflict, beginNewConfirmedIntent, restoreRetained, adopt, refresh: () => run(async () => { await load(intent?.operationId) }), apply, check, refreshAfterConflict }
 }
 
-function LandmarkPopover({ title, trigger, active, onOpen, onClose, primary, children }: {
+type PointListEntry = { source: ConversationRef; open(trigger: HTMLButtonElement): void }
+const PointList = createContext<RefObject<PointListEntry | null> | null>(null)
+
+/** A reader may open only the list mounted on its own reading surface. */
+export function ConversationLandmarkScope({ children }: { children: ReactNode }) {
+  const list = useRef<PointListEntry | null>(null)
+  return <PointList.Provider value={list}>{children}</PointList.Provider>
+}
+function OpenReadingPoints({ source }: { source: ConversationRef }) {
+  const list = useContext(PointList)?.current
+  return list && list.source.hostId === source.hostId && list.source.agentSessionId === source.agentSessionId
+    ? <ConversationMenuCommand icon="object.notebook" label="打开阅读点列表" next onSelect={list.open} /> : null
+}
+
+function RegisterReadingPointList({ source, open }: PointListEntry) {
+  const list = useContext(PointList)
+  useLayoutEffect(() => {
+    if (!list) return
+    const entry = { source, open }
+    list.current = entry
+    return () => { if (list.current === entry) list.current = null }
+  }, [source, open, list])
+  return null
+}
+
+function LandmarkPopover({ title, trigger, active, onOpen, onClose, primary, listSource, children }: {
   title: string; trigger: ReactNode; active: boolean; onOpen?: () => void; onClose?: () => void; children: ReactNode
-  primary?: { label: string; action: () => void; busy: boolean; saved: boolean }
+  listSource?: ConversationRef
+  primary?: { label: string; action: () => void; busy: boolean; saved: boolean; source: ConversationRef }
 }) {
   const [open, setOpen] = useState(false), [anchor, setAnchor] = useState<HTMLButtonElement | null>(null), [content, setContent] = useState<HTMLDivElement | null>(null)
+  const [menuAnchor, setMenuAnchor] = useState<HTMLButtonElement | null>(null)
+  const triggerAnchor = menuAnchor ?? anchor
   const focusPending = useRef(false)
-  useLayoutEffect(() => { if (!active) { focusPending.current = false; setOpen(false) } }, [active])
+  useLayoutEffect(() => { if (!active) { focusPending.current = false; setOpen(false); setMenuAnchor(null) } }, [active])
   useLayoutEffect(() => {
-    if (!open || !active || !anchor || !content) return
+    if (!open || !active || !triggerAnchor || !content) return
     let current = true
     const update = async () => {
       const padding = 10
-      const result = await computePosition(anchor, content, { strategy: 'fixed', placement: 'bottom-end',
+      const result = await computePosition(triggerAnchor, content, { strategy: 'fixed', placement: 'bottom-end',
         middleware: [offset(6), flip({ padding }), shift({ padding }), size({ padding, apply({ availableHeight }) {
           if (current) content.style.setProperty('--conversation-landmark-available-height', `${Math.max(0, availableHeight)}px`)
         } })] })
@@ -141,11 +170,18 @@ function LandmarkPopover({ title, trigger, active, onOpen, onClose, primary, chi
         if (focusPending.current) { focusPending.current = false; (content.querySelector<HTMLElement>('input:not([disabled])') ?? content.querySelector<HTMLElement>('button:not([disabled])'))?.focus({ preventScroll: true }) }
       }
     }
-    const release = autoUpdate(anchor, content, () => { void update() })
+    const release = autoUpdate(triggerAnchor, content, () => { void update() })
     return () => { current = false; release() }
-  }, [open, active, anchor, content])
-  function changeOpen(next: boolean) { focusPending.current = next; setOpen(next); if (next) onOpen?.(); else onClose?.() }
+  }, [open, active, triggerAnchor, content])
+  function changeOpen(next: boolean) { focusPending.current = next; setOpen(next); if (next) onOpen?.(); else { setMenuAnchor(null); onClose?.() } }
+  function openFromMenu(button: HTMLButtonElement) { setMenuAnchor(button); changeOpen(true) }
   return <Dialog.Root modal={false} open={open && active} onOpenChange={changeOpen}>
+    {listSource && active ? <RegisterReadingPointList source={listSource} open={openFromMenu} /> : null}
+    {primary ? <ConversationMenuContribution section="knowledge">{() => <>
+      <ConversationMenuCommand icon={primary.saved ? 'action.confirm' : 'object.bookmark'} label={primary.saved ? '已收藏' : '收藏'} hint="今日 Daily" disabled={primary.busy} onSelect={primary.action} />
+      <ConversationMenuCommand icon="object.notebook" label="命名阅读点" next disabled={primary.busy} onSelect={openFromMenu} />
+      <OpenReadingPoints source={primary.source} />
+    </>}</ConversationMenuContribution> : null}
     <Dialog.Trigger asChild><button ref={setAnchor} type="button" className="conversation-landmark__trigger"
       aria-label={primary?.label ?? title} title={primary ? `${primary.label} · Right-click for reading point options` : title}
       aria-busy={primary?.busy || undefined} data-saved={primary?.saved || undefined}
@@ -221,7 +257,7 @@ function SaveConversationLandmarkInner({ reference, routeHostId, active = true }
   }
   const captureLabel = capture?.phase === 'saving' ? 'Saving to Daily…' : capture?.phase === 'saved' ? 'Saved to Recall' : 'Save to Today’s Daily'
   return <><LandmarkPopover title="Name reading point" trigger={capture?.phase === 'saved' ? <SavedIcon size={12}/> : <BookmarkIcon size={12}/>}
-    primary={{ label: captureLabel, action: () => { void saveToday() }, busy: state.busy || capture?.phase === 'saving', saved: capture?.phase === 'saved' }}
+    primary={{ source: catalog, label: captureLabel, action: () => { void saveToday() }, busy: state.busy || capture?.phase === 'saving', saved: capture?.phase === 'saved' }}
     active={active} onOpen={() => { const retained = state.restoreRetained(); if (retained?.change.kind === 'create') { setName(retained.change.point.name); pointId.current = retained.change.point.id } else if (state.beginNewConfirmedIntent()) { setName(''); pointId.current = null } }}>
     <form onSubmit={event => { event.preventDefault(); if (!name.trim() || state.intent || state.confirmed) return; pointId.current ??= mintObjectId(); void state.apply({ kind: 'create', point: { id: pointId.current, name, reference, ...(routeHostId ? { routeHostId } : {}) } }) }}
       onKeyDown={event => { if (event.key === 'Enter' && isImeOwnedKeyboardEvent(event)) event.preventDefault() }}>
@@ -305,7 +341,7 @@ function ConversationLandmarkListInner({ reference, reveal, active }: { referenc
     : linkStatus === 'unavailable' ? (backlinks?.byCard.size
       ? 'Couldn’t refresh Recall cards. Previously found cards are still available.'
       : 'Couldn’t look up Recall cards. Refresh points to retry.') : null
-  return <LandmarkPopover title="Reading points" trigger={<><BookmarkIcon size={13} aria-hidden="true"/>{count > 0 ? <span className="conversation-landmark__count">{count}</span> : null}</>} active={active} onOpen={() => { setOpen(true); void state.refresh() }} onClose={closeList}>
+  return <LandmarkPopover title="Reading points" listSource={reference} trigger={<><BookmarkIcon size={13} aria-hidden="true"/>{count > 0 ? <span className="conversation-landmark__count">{count}</span> : null}</>} active={active} onOpen={() => { setOpen(true); void state.refresh() }} onClose={closeList}>
     <div className="conversation-landmark__list">
       {!state.page && !state.issue ? <p role="status">{state.busy ? 'Reading saved points…' : 'Open the list to read saved points.'}</p> : null}
       {state.page?.points.length === 0 ? <p>No named points in this conversation.</p> : null}

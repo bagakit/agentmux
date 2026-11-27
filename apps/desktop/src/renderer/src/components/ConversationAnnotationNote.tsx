@@ -87,8 +87,10 @@ export function ConversationAnnotationNote({ ref, sessionId, regionRef, active, 
     select(target, sourceSessionId) {
       if (!onAnnotate || sourceSessionId !== sessionId || !target.messageId || !target.quote.trim()) return
       focusRequested.current = null
+      const next = { key: mintObjectId(), target, sessionId: sourceSessionId, ...(origin ? { origin } : {}) }
+      if (target.intent === 'edit') { beginEdit(next); return }
       if (!current.current.note.trim() && !current.current.pending) setEdit(null)
-      setSelection({ key: mintObjectId(), target, sessionId: sourceSessionId, ...(origin ? { origin } : {}) })
+      setSelection(next)
       setOpened(false); setCopied(false); setError(null); setStatus(null); setPosition(null)
     }
   }), [onAnnotate, origin, sessionId])
@@ -194,14 +196,14 @@ export function ConversationAnnotationNote({ ref, sessionId, regionRef, active, 
     if (pending) return
     close(); setEdit(null); setNote(''); setError(null); setRects([]); setPosition(null)
   }
-  function annotate(): void {
-    if (!selection) return
+  function beginEdit(next: Edit): void {
+    const { edit, note, pending } = current.current
     if (pending) {
       setError('原批注请求仍待确认，请先检查同一请求。新的选区仍可复制。')
-    } else if (edit && note.trim() && !sameTarget(edit, selection)) {
+    } else if (edit && note.trim() && !sameTarget(edit, next)) {
       setError('已有未完成的批注。请先发送、加入草稿或丢弃，再批注另一处。')
     } else {
-      if (!edit || !sameTarget(edit, selection)) { setEdit(selection); setNote('') }
+      if (!edit || !sameTarget(edit, next)) { setEdit(next); setNote('') }
       setError(null)
     }
     focusRequested.current = { origin: document.activeElement }
@@ -246,7 +248,7 @@ export function ConversationAnnotationNote({ ref, sessionId, regionRef, active, 
         style={{ position: 'fixed', left: position?.x ?? 0, top: position?.y ?? 0,
           maxWidth: position?.width, visibility: position ? 'visible' : 'hidden' }}
         onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close() } }}>
-          <button type="button" onMouseDown={event => event.preventDefault()} onClick={annotate}><ThemeActionCreateConversationIcon size={14} aria-hidden="true" />批注</button>
+          <button type="button" onMouseDown={event => event.preventDefault()} onClick={() => { if (selection) beginEdit(selection) }}><ThemeActionCreateConversationIcon size={14} aria-hidden="true" />批注</button>
           <button type="button" onMouseDown={event => event.preventDefault()} onClick={() => { void copy() }}>{copied ? <ThemeStatusCopiedIcon size={14} aria-hidden="true" /> : <ThemeActionCopyIcon size={14} aria-hidden="true" />}{copied ? '已复制' : '复制'}</button>
           {error ? <span role="alert">{error}</span> : null}
       </div> : null}

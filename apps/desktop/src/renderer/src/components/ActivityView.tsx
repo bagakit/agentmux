@@ -1,3 +1,4 @@
+import { ConversationLandmarkScope } from './ConversationLandmarks'
 import { MoteActivityConversation } from './MoteActivityConversation'
 import { CapturedProcessRecord } from '@agentmux/client-ui/components/CapturedProcessRecord'
 import { conversationItemRef, conversationRecordId } from '@agentmux/core/conversation'
@@ -944,7 +945,7 @@ export function ActivityView({
   }
 
   const renderSurface = (content: (findTrigger: ReactNode) => JSX.Element): JSX.Element => {
-    return <ReadingFind className="activity-feed-frame"
+    return <ConversationLandmarkScope><ReadingFind className="activity-feed-frame"
     active={readingEnabled} source={JSON.stringify([executionHostId, sessionId, conversationReading?.identity])}
     label="loaded conversation" bodySelector=".log-turn__body, .log-row__prose, .conversation-tool-trace__payload, .wf-native-process__body, .log-diff__body" scrollSelector=".activity-feed"
     onOpen={() => {
@@ -952,7 +953,7 @@ export function ActivityView({
       if (feedEl) anchorRef.current = captureReadingAnchor(feedEl)
     }}>
     {findTrigger => <>{content(findTrigger)}{latestControl}</>}
-  </ReadingFind>
+  </ReadingFind></ConversationLandmarkScope>
   }
 
   // Native reading and the original Mote dialogue/dispatches are independent

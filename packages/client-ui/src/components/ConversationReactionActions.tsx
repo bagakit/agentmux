@@ -1,4 +1,5 @@
 import { conversationReplySourceKey, type ConversationReplySource, type PromptReactionDefinition, type PromptReactionIcon } from '@agentmux/core/prompt-reaction'
+import { ConversationMenuCommand, ConversationMenuContribution } from './ConversationActionMenu.js'
 import { SemanticIcon } from '../theme/icons.js'
 import { cloneElement, useId, useLayoutEffect, useRef, useState, type ReactElement, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
@@ -106,11 +107,15 @@ export function ConversationReactionActions({ definitions, source, onSend, pendi
     finally { busy.current = false }
   }
 
+  const unavailable = (definition: PromptReactionDefinition) => currentFeedback?.state === 'preparing' || pending.some(entry => entry.code === definition.keyword)
   return <span className="conversation-reactions" aria-label="Quick replies">
+    <ConversationMenuContribution section="replies">{() => definitions.map(definition =>
+      <ConversationMenuCommand key={definition.id} label={definition.label} icon={glyphs[definition.reactionIcon]} disabled={unavailable(definition)}
+        onSelect={() => { void send(definition) }} />)}</ConversationMenuContribution>
     {definitions.map(definition => <ReactionChoice key={definition.id} hint={<><strong>{definition.label}</strong>
       <span>{definition.body}</span><small>{definition.keyword} · 作为新消息发送</small></>}>
       <button type="button" className="log-turn__action conversation-reactions__button"
-        aria-label={`回复：${definition.label}`} disabled={currentFeedback?.state === 'preparing' || pending.some(entry => entry.code === definition.keyword)}
+        aria-label={`回复：${definition.label}`} disabled={unavailable(definition)}
         onClick={() => { void send(definition) }}>
         <PromptReactionIconView icon={definition.reactionIcon} />
       </button>

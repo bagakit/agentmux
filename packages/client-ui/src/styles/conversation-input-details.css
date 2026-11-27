@@ -61,3 +61,26 @@
 }
 .conversation-input-details__records { padding-block-start: 5px; border-block-start: 1px solid var(--line-soft); }
 .conversation-input-details__records > dl { margin-top: 5px; }
+
+/* Actions on the message use its existing owners and one rounded hit area per command. */
+.conversation-detail-popover:has(.conversation-commands) { width: min(232px, var(--detail-available-width, 90vw)); padding: 4px; }
+.conversation-detail-popover:has(.conversation-commands) > .conversation-detail-popover__head { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.conversation-detail-popover:has(.conversation-commands) > .conversation-detail-popover__head button { display: none; }
+.conversation-commands [hidden], .conversation-command-group:empty { display: none; }
+.conversation-command-group:not(:empty) ~ .conversation-command-group:not(:empty) { border-top: 1px solid var(--line-soft); margin-top: 3px; padding-top: 3px; }
+.conversation-command { display: flex; align-items: center; gap: var(--sp-2); width: 100%; min-height: 28px; padding: 4px 7px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--text); text-align: start; font: inherit; font-size: var(--fs-meta); cursor: pointer; }
+.conversation-command:enabled:is(:hover, :focus-visible) { outline: none; background: var(--surface-3); }
+.conversation-command:focus-visible { box-shadow: inset 0 0 0 1px var(--focus-line); }
+.conversation-command:disabled { opacity: .55; }
+.conversation-command > svg { flex: none; color: var(--text-2); }
+.conversation-command > small, .conversation-command > span + svg { margin-inline-start: auto; color: var(--text-3); }
+.conversation-command-group--replies { display: flex; flex-wrap: wrap; }
+.conversation-command-group--replies:not(:empty)::before { content: '快捷回复'; width: 100%; padding: 2px 7px; font-size: var(--fs-micro); color: var(--text-3); }
+.conversation-command-group--replies .conversation-command { width: auto; flex: 1 1 auto; justify-content: center; }
+.conversation-command--passage { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+@media (pointer: coarse) { .conversation-command { min-height: 40px; } }
+@container conversation-reading (max-width: 460px) {
+  .log-turn__actions:has(> .conversation-actions-trigger) > .conversation-landmark__trigger,
+  .log-turn__actions:has(> .conversation-actions-trigger) > .conversation-copy-action,
+  .log-turn__actions:has(> .conversation-actions-trigger) > .conversation-reactions > .conversation-reactions__choice:has(> button) { display: none; }
+}

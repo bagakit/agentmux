@@ -23,6 +23,8 @@ import { ConversationA2AProtocolDetails } from './ConversationAmuxProtocol.js'
 import { ConversationNotificationDetails } from './ConversationNotificationDetails.js'
 import { ConversationMoteNotice } from './ConversationMoteNotice.js'
 import { parseMoteInputNotice } from '@agentmux/core/mote-input-notice'
+import { ConversationActionMenu } from './ConversationActionMenu.js'
+export { ConversationMenuCommand, ConversationMenuContribution } from './ConversationActionMenu.js'
 import { ConversationInputText, triggerAppearance } from './ConversationInputText.js'
 import { ConversationDeclarations, messageDeclarations } from './ConversationDeclarations.js'
 import { ConversationResourceFile } from './ConversationResourceFile.js'
@@ -326,9 +328,9 @@ export function ConversationMessage({
   const copyState = messageCopy.state, idCopyState = idCopy.state
   const copyReadError = messageCopy.error instanceof Error ? messageCopy.error.message : undefined
 
-  function captureSelection(): void {
-    if (!canAnnotate || !onSelectAnnotation) return
-    const current = window.getSelection()
+  function selectedText(): ConversationAnnotationSelection | undefined {
+    if (!canAnnotate) return
+    const current = bodyRef.current?.ownerDocument.getSelection()
     if (!current || current.isCollapsed || !bodyRef.current || !current.rangeCount) return
     const range = current.getRangeAt(0)
     const start = (range.startContainer.nodeType === Node.ELEMENT_NODE ? range.startContainer as Element : range.startContainer.parentElement)?.closest<HTMLElement>('.log-turn__text')
@@ -337,7 +339,11 @@ export function ConversationMessage({
     if (!start || start !== end || !bodyRef.current.contains(start)) return
     const quote = range.toString()
     if (!quote.trim()) return
-    onSelectAnnotation({ messageId, quote, range: range.cloneRange(), contextElement: start })
+    return { messageId, quote, range: range.cloneRange(), contextElement: start }
+  }
+  function captureSelection(): void {
+    const selection = selectedText()
+    if (selection) onSelectAnnotation?.(selection)
   }
 
   async function copyMessage(): Promise<void> {
@@ -425,6 +431,10 @@ export function ConversationMessage({
     {renderClock === formatClock ? <>{clock.slice(0, 5)}<span className="log-turn__clock-seconds">{clock.slice(5)}</span></> : clock}
   </span>
   const detailSourceLabels = sourceLabelsInDetails && sources ? <ConversationSourceLabels sources={sources.main} observation={replySnapshot ? undefined : sources.collectedReply} /> : null
+  const hasMessageMenu = hasCopyContent && !copyInParent && !compact && !embeddedContent && !isSystemContext && !nativeCollaboration && !isTraceOnly && !automaticOrigin
+  const copyAction = hasCopyContent && !copyInParent ? <button type="button" className="log-turn__action conversation-copy-action" onClick={() => { void copyMessage() }} title="Copy message" aria-label={copyState === 'copied' ? 'Message copied' : 'Copy message'}>
+    <SemanticIcon name={copyState === 'copied' ? 'action.confirm' : 'action.copy'} size={13} />
+  </button> : null
   const card = {
     avatar: embeddedContent || nativeCollaboration ? null : described?.channelProfile?.profile?.avatarUrl ? <ChannelProfileAvatar key={JSON.stringify([avatarSpeaker?.id, described.channelProfile.checkedAt])} url={described.channelProfile.profile.avatarUrl}>{platform.renderMessageAvatar({ speaker: avatarSpeaker!, name: displayName })}</ChannelProfileAvatar>
       : avatarSpeaker ? described?.avatar ?? platform.renderMessageAvatar({ speaker: avatarSpeaker, name: recordedUnknown ? displayName : agentReference ? senderName : isDeclaredSender ? prefix.sourceLabel : displayName, project: described?.project, providerId: displayProvider }) : platform.renderIcon('neutral', 12),
@@ -439,10 +449,8 @@ export function ConversationMessage({
     </>,
     time: embeddedContent ? null : messageHeaderTime ?? (messageTiming ? null : recordedTime),
     actions: hasCopyContent && !copyInParent || messageActions || headerDeclarations ? <span className="log-turn__actions" data-copy-state={copyState}>
-      {messageActions}
-      {hasCopyContent && !copyInParent ? <button type="button" className="log-turn__action" onClick={() => { void copyMessage() }} title="Copy message" aria-label={copyState === 'copied' ? 'Message copied' : 'Copy message'}>
-        <SemanticIcon name={copyState === 'copied' ? 'action.confirm' : 'action.copy'} size={13} />
-      </button> : null}
+      {hasMessageMenu ? <ConversationActionMenu key={JSON.stringify([recordSourceKey, messageId])} active={active} copied={copyState === 'copied'} onCopy={() => { void copyMessage() }}
+        annotation={canAnnotate && onSelectAnnotation ? { messageId, body: bodyRef, selected: selectedText, edit: onSelectAnnotation } : undefined}>{messageActions}{copyAction}</ConversationActionMenu> : <>{messageActions}{copyAction}</>}
       {headerDeclarations ? <ConversationDeclarations contexts={headerDeclarations} /> : null}
     </span> : null,
     feedback: copyState === 'failed' ? <span className="log-turn__copy-error" role="alert">{copyReadError ?? 'Copy failed'} · Retry Copy</span> : null,
