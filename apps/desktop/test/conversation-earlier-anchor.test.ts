@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, expect, it, vi } from 'vitest'
-import { conversationReadingAnchor, restoreConversationAnchor } from '../src/renderer/src/lib/session-conversation-window'
+import { conversationReadingAnchor, restoreConversationAnchor } from '@agentmux/client-ui/conversation-reading-anchor'
 import { conversationReadingNode } from '../../../packages/client-ui/src/lib/conversation-body-work'
 
 const surfaces: HTMLElement[] = []
@@ -9,63 +9,40 @@ afterEach(() => { getSelection()?.removeAllRanges(); surfaces.splice(0).forEach(
 // Model the browser's real scroll clamp, with geometry depending on the actual applied scroll.
 // The private full-App probe separately records native Chromium rectangles and frame positions.
 function foldedPage() {
-  const viewport = document.createElement('div'), row = document.createElement('div'), space = document.createElement('div')
+  const viewport = document.createElement('div'), row = document.createElement('div')
   row.dataset.nativeRecordId = 'original'
-  viewport.style.paddingBottom = '24px'; viewport.append(row, space); document.body.append(viewport); surfaces.push(viewport)
-  let scroll = 0, rowTop = 258, end = 478
-  const operations: string[] = []
-  const blank = () => Number.parseFloat(space.style.height) || 0
+  viewport.style.paddingBottom = '24px'; viewport.append(row); document.body.append(viewport); surfaces.push(viewport)
+  let scroll = 0, end = 478
+  const setScroll = vi.fn((target: number) => { scroll = Math.max(0, Math.min(target, viewport.scrollHeight - viewport.clientHeight)) })
   Object.defineProperties(viewport, {
     clientHeight: { value: 600 },
-    scrollHeight: { get: () => Math.max(600, end + blank() + 24) },
-    scrollTop: { get: () => scroll, set: (target: number) => {
-      operations.push('scroll')
-      scroll = Math.max(0, Math.min(target, end + blank() + 24 - 600))
-    } }
+    scrollHeight: { get: () => Math.max(600, end + 24) },
+    scrollTop: { get: () => scroll, set: setScroll }
   })
   viewport.getBoundingClientRect = () => new DOMRect(0, 0, 300, 600)
-  row.getBoundingClientRect = () => new DOMRect(0, rowTop - scroll, 300, 20)
-  space.getBoundingClientRect = () => {
-    operations.push('measure spacer')
-    return new DOMRect(0, end - scroll, 300, blank())
-  }
-  return { viewport, row, space, operations, growBelow(pixels: number) { end += pixels } }
+  row.getBoundingClientRect = () => new DOMRect(0, 258 - scroll, 300, 20)
+  return { viewport, row, setScroll, growBelow(pixels: number) { end += pixels } }
 }
 
-it('adds only the bounded tail extent needed when a folded Earlier prepend is clamped, without accumulating on repeated restoration', () => {
-  const { viewport, row, space } = foldedPage(), anchor = { kind: 'record' as const, id: 'original', offset: 180 }
+it('clamps the original row to the natural reading extent and restores its exact offset as more content fits', () => {
+  const { viewport, row, growBelow, setScroll } = foldedPage()
+  const anchor = { kind: 'record' as const, id: 'original', offset: 180 }
   restoreConversationAnchor(viewport, anchor)
   expect(viewport.scrollTop).toBe(0); expect(row.getBoundingClientRect().top).toBe(258)
-  restoreConversationAnchor(viewport, anchor, space)
+  growBelow(150); restoreConversationAnchor(viewport, anchor)
+  expect(viewport.scrollTop).toBe(52); expect(row.getBoundingClientRect().top).toBe(206)
+  growBelow(26); restoreConversationAnchor(viewport, anchor)
   expect(viewport.scrollTop).toBe(78); expect(row.getBoundingClientRect().top).toBe(180)
-  expect(space.style.height).toBe('176px'); expect(space.getBoundingClientRect().height).toBeLessThanOrEqual(viewport.clientHeight)
-  restoreConversationAnchor(viewport, anchor, space)
-  expect(space.style.height).toBe('176px'); expect(viewport.scrollTop).toBe(78)
+  setScroll.mockClear(); restoreConversationAnchor(viewport, anchor)
+  expect(setScroll).not.toHaveBeenCalled()
 })
 
-it('measures the reading end before applying one Earlier scroll', () => {
-  const { viewport, space, operations } = foldedPage()
-  restoreConversationAnchor(viewport, { kind: 'record', id: 'original', offset: 180 }, space)
-  expect(operations).toEqual(['measure spacer', 'scroll'])
-  expect(space.style.height).toBe('176px'); expect(viewport.scrollTop).toBe(78)
-})
-
-it('shrinks and removes the same reading space when actual content makes the retained position reachable', () => {
-  const { viewport, row, space, growBelow } = foldedPage(), anchor = { kind: 'record' as const, id: 'original', offset: 180 }
-  restoreConversationAnchor(viewport, anchor, space)
-  growBelow(150); restoreConversationAnchor(viewport, anchor, space)
-  expect(space.style.height).toBe('26px'); expect(row.getBoundingClientRect().top).toBe(180)
-  growBelow(200); restoreConversationAnchor(viewport, anchor, space)
-  expect(space.style.height).toBe(''); expect(viewport.scrollTop).toBe(78); expect(row.getBoundingClientRect().top).toBe(180)
-})
-
-it('does not create space without the retained row or on a viewport that has no measured geometry', () => {
-  const { viewport, row, space } = foldedPage()
-  restoreConversationAnchor(viewport, { kind: 'record', id: 'missing', offset: 180 }, space)
-  expect(space.style.height).toBe(''); expect(viewport.scrollTop).toBe(0)
+it('leaves scrolling alone when the retained row or its geometry is missing', () => {
+  const { viewport, row, setScroll } = foldedPage()
+  restoreConversationAnchor(viewport, { kind: 'record', id: 'missing', offset: 180 })
   row.getBoundingClientRect = () => new DOMRect(0, 258, 300, 0)
-  restoreConversationAnchor(viewport, { kind: 'record', id: 'original', offset: 180 }, space)
-  expect(space.style.height).toBe(''); expect(viewport.scrollTop).toBe(0)
+  restoreConversationAnchor(viewport, { kind: 'record', id: 'original', offset: 180 })
+  expect(setScroll).not.toHaveBeenCalled()
 })
 
 it('anchors the selected native original before a stale visible leading-group candidate', () => {
@@ -123,7 +100,8 @@ it('uses a selected original leaf when Range boundaries are offsets on its proce
 
 
 for (const kind of ['segment', 'record', 'group'] as const) it(`restores a known ${kind} by its quoted JSON identity without enumerating the reading window`, () => {
-  const { viewport, row, space } = foldedPage()
+  const { viewport, row, growBelow } = foldedPage()
+  growBelow(200)
   const id = JSON.stringify(['local', 'original-session', kind, 'record"quote\\path'])
   const attribute = kind === 'segment' ? 'data-segment-key' : kind === 'record' ? 'data-native-record-id' : 'data-observation-id'
   row.removeAttribute('data-native-record-id'); row.setAttribute(attribute, id)
@@ -146,9 +124,9 @@ for (const kind of ['segment', 'record', 'group'] as const) it(`restores a known
   }
   const range = document.createRange(); range.selectNodeContents(body.firstChild!); getSelection()!.addRange(range)
   const enumerate = vi.spyOn(viewport, 'querySelectorAll')
-  restoreConversationAnchor(viewport, { kind, id, offset: 180 }, space)
+  restoreConversationAnchor(viewport, { kind, id, offset: 180 })
   expect(target.getBoundingClientRect().top, 'The original first matching target keeps its saved offset').toBe(180)
-  expect(viewport.scrollTop).toBe(78); expect(space.style.height).toBe('176px')
+  expect(viewport.scrollTop).toBe(78)
   expect(getSelection()!.getRangeAt(0)).toBe(range); expect(getSelection()!.toString()).toBe('Original selected anchor body')
   expect(outsideRect).not.toHaveBeenCalled(); expect(neighborRect).not.toHaveBeenCalled(); expect(duplicateRect).not.toHaveBeenCalled(); expect(nestedRect).not.toHaveBeenCalled()
   expect(enumerate, 'Restoring a known identity must not enumerate the reading window').not.toHaveBeenCalled()
