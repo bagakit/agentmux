@@ -12,6 +12,7 @@ import { projectConversationWindow, projectConversationReading } from '@agentmux
 import { ActivityView } from '../src/renderer/src/components/ActivityView'
 import { createFocusTimeFormatters } from '../src/renderer/src/lib/focus-timeline-ruler'
 import { FocusMessagePreview } from '../src/renderer/src/components/FocusMessagePreview'
+import * as direct from '../../../packages/client-ui/test/helpers/direct-message-reading'
 import { MobileConversationSurface } from '../../mobile/src/conversation/MobileConversationSurface'
 import { createBrowserPlatform } from '../../mobile/src/platform/browser'
 import { api } from '../src/renderer/src/lib/api'
@@ -311,6 +312,29 @@ it('the actual Focus preview forwards the qualified notification and exact sourc
   const caption = document.querySelector('.recent-focus__message-caption')!
   expect(caption.textContent).toContain('System message')
   expect(caption.textContent).not.toContain('Sender not recorded')
+})
+
+it.each(['captured', 'adopted', 'unattributed'] as const)('Focus reads the same %s message evidence as the conversation', async kind => {
+  const timeline = { agentSessionId: direct.recipient, sourceHostId: 'reader-host', revision: 1, items: kind === 'unattributed' ? [] : [direct.captured] }
+  const historyPage = kind === 'adopted' ? direct.page : kind === 'unattributed'
+    ? { ...direct.page, items: [{ ...direct.page.items[0]!, id: 'unattributed-native', conversation: {}, contentParts: [{ kind: 'text' as const, text: wire }] }] } : undefined
+  const projected = projectConversationReading({ agentSessionId: direct.recipient, timeline, ...(historyPage ? { historyPage } : {}) })
+  const record = projected.records[0]!
+  const read = vi.spyOn(api.sessions, 'readMessage')
+  await render(<ConversationView sessionId={direct.recipient} page={historyPage ?? null} timeline={timeline} records={projected.records} originalRecords={projected.originalRecords} />)
+  function expectEvidence(surface: Element) {
+    expect(surface.querySelector('[data-direct-message]')?.textContent).toBe(kind === 'unattributed' ? undefined : '直发')
+    if (kind === 'unattributed') {
+      expect(surface.querySelector('[data-reference-evidence] [aria-label="原信引用"]')).not.toBeNull()
+      expect(surface.querySelector('[data-reference-evidence]')?.getAttribute('data-conversation-author')).toBe(JSON.stringify({ kind: 'unknown' }))
+      expect(surface.querySelector('[data-a2a-original-message-id]')).toBeNull()
+    } else expect(surface.querySelector('.log-turn__sender-id')?.textContent).toBe(direct.sender)
+  }
+  expectEvidence(host)
+  await render(<FocusMessagePreview message={record} sender={undefined} recipient={undefined} lane={undefined} hierarchy={undefined}
+    interactive anchor={anchor} autoFocus={false} describeSpeaker={speaker => ({ name: speaker.id })} onSelect={() => {}} onClose={() => {}} />)
+  expectEvidence(document.querySelector('.recent-focus__message-body')!)
+  expect(read).not.toHaveBeenCalled()
 })
 
 it('unknown original Host remains passive in Focus despite a known execution route', async () => {
