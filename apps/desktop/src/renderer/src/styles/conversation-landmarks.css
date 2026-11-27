@@ -3,6 +3,11 @@
 .conversation-landmark__trigger:hover { background: var(--surface-2); color: var(--text); }
 .conversation-landmark__trigger[data-saved] { color: var(--blue); }
 .conversation-landmark__trigger:focus-visible { outline: 2px solid var(--focus-line); outline-offset: 2px; }
+.conversation-landmark__trigger--capture { justify-content: center; width: var(--conversation-message-action-size, 24px); height: var(--conversation-message-action-size, 24px); }
+.conversation-landmark__trigger--capture[aria-busy="true"] { color: var(--text-2); cursor: default; }
+.log-turn__actions:has(> .conversation-landmark__trigger--capture:is([data-capture-state="saving"], [aria-expanded="true"])) { opacity: 1; }
+.conversation-landmark__trigger[data-capture-state="issue"] { color: var(--status-warning-text); }
+.conversation-landmark__announcement { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .conversation-landmark { position: fixed; z-index: var(--layer-popover); box-sizing: border-box; width: 310px; max-width: calc(100vw - 20px); max-height: min(480px, var(--conversation-landmark-available-height, calc(100vh - 20px))); overflow: auto; padding: var(--sp-3); border: 0; border-radius: var(--radius); background: var(--surface-2); color: var(--text); box-shadow: var(--elev-2), var(--hl); font-size: var(--fs-meta); }
 .conversation-landmark > header { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); margin-bottom: var(--sp-2); }
 .conversation-landmark > header h2 { margin: 0; font-size: var(--fs-body); font-weight: 600; }
@@ -32,6 +37,9 @@
 .conversation-landmark input:focus-visible { border-color: var(--focus-line); box-shadow: var(--focus-ring); outline: none; }
 
 .conversation-landmark[data-naming] { width: 284px; padding: 10px 12px; }
+.conversation-landmark[data-capture-result] { width: 266px; }
+.conversation-landmark__capture-result { overflow-wrap: anywhere; }
+.conversation-landmark__capture-result > svg { margin-inline-end: var(--sp-2); vertical-align: middle; }
 .conversation-landmark__excerpt { display: flex; align-items: center; gap: var(--sp-2); width: 100%; min-width: 0; margin-bottom: var(--sp-2); padding: 5px 8px; background: var(--wash-2); border: 0; border-radius: var(--radius-sm); color: var(--text-2); text-align: start; font: inherit; cursor: pointer; }
 .conversation-landmark__excerpt > :first-child { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; line-height: 1.45; }
 .conversation-landmark__excerpt > :last-child { flex: none; margin-inline-start: auto; }

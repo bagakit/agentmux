@@ -22,6 +22,7 @@ import { DocumentOverlayPortal } from './WindowOverlayHost'
 const BookmarkIcon = semanticIconComponent('object.bookmark'), CloseIcon = semanticIconComponent('action.close')
 const LocateIcon = semanticIconComponent('action.locate')
 const EditIcon = semanticIconComponent('action.edit'), RemoveIcon = semanticIconComponent('action.remove'), SavedIcon = semanticIconComponent('action.confirm')
+const SavingIcon = semanticIconComponent('status.loading'), SaveIssueIcon = semanticIconComponent('status.info')
 const message = (error: unknown) => error instanceof Error ? error.message : String(error)
 const code = (error: unknown) => error && typeof error === 'object' && 'code' in error ? error.code : undefined
 
@@ -160,24 +161,41 @@ function RegisterReadingPointList({ source, open }: PointListEntry) {
   return null
 }
 
+type BookmarkCapture = { phase: 'saving' | 'saved' | 'issue'; message: string }
+
 function LandmarkPopover({ title, trigger, active, onOpen, onClose, primary, listSource, children }: {
   title: string; trigger: ReactNode; active: boolean; onOpen?: () => void; onClose?: () => void; children: ReactNode
   listSource?: ConversationRef
-  primary?: { label: string; action: () => void; busy: boolean; saved: boolean; source: ConversationRef; reference: ConversationItemRef }
+  primary?: { label: string; action: () => void; busy: boolean; capture: BookmarkCapture | null; source: ConversationRef; reference: ConversationItemRef }
 }) {
-  const [open, setOpen] = useState(false), [anchor, setAnchor] = useState<HTMLButtonElement | null>(null), [content, setContent] = useState<HTMLDivElement | null>(null)
+  const [panel, setPanel] = useState<'default' | 'capture' | null>(null)
+  const [anchor, setAnchor] = useState<HTMLButtonElement | null>(null), [content, setContent] = useState<HTMLDivElement | null>(null)
+  const open = panel !== null
+  const capture = primary?.capture
+  const outcome = capture && capture.phase !== 'saving' ? capture : null
+  const showingCapture = panel === 'capture'
+  const panelTitle = showingCapture ? '收藏到今日日记' : title
   const [menuAnchor, setMenuAnchor] = useState<HTMLButtonElement | null>(null)
   const [excerpt, setExcerpt] = useState<ReturnType<typeof originalMessageExcerpt>>(null)
   const returnTo = useRef<HTMLElement | null>(null)
   const triggerAnchor = menuAnchor ?? anchor
   const focusPending = useRef(false)
-  useLayoutEffect(() => { if (!active) { focusPending.current = false; setOpen(false); setMenuAnchor(null) } }, [active])
+  useLayoutEffect(() => { if (!active) { focusPending.current = false; setPanel(null); setMenuAnchor(null) } }, [active])
   useLayoutEffect(() => {
     if (!open || !active || !triggerAnchor || !content) return
     let current = true
+    const original = showingCapture ? triggerAnchor.closest('.log-turn') : null
+    const reference = original ? {
+      contextElement: triggerAnchor,
+      getBoundingClientRect: () => {
+        const card = original.getBoundingClientRect()
+        const button = triggerAnchor.getBoundingClientRect()
+        return DOMRect.fromRect({ x: button.x, y: card.y, width: button.width, height: card.height })
+      },
+    } : triggerAnchor
     const update = async () => {
       const padding = 10
-      const result = await computePosition(triggerAnchor, content, { strategy: 'fixed', placement: 'bottom-end',
+      const result = await computePosition(reference, content, { strategy: 'fixed', placement: 'bottom-end',
         middleware: [offset(6), flip({ padding }), shift({ padding }), size({ padding, apply({ availableHeight }) {
           if (current) content.style.setProperty('--conversation-landmark-available-height', `${Math.max(0, availableHeight)}px`)
         } })] })
@@ -186,47 +204,62 @@ function LandmarkPopover({ title, trigger, active, onOpen, onClose, primary, lis
         if (focusPending.current) { focusPending.current = false; (content.querySelector<HTMLElement>('input:not([disabled])') ?? content.querySelector<HTMLElement>('button:not([disabled])'))?.focus({ preventScroll: true }) }
       }
     }
-    const release = autoUpdate(triggerAnchor, content, () => { void update() })
+    const release = autoUpdate(reference, content, () => { void update() })
     return () => { current = false; release() }
-  }, [open, active, triggerAnchor, content])
+  }, [open, active, triggerAnchor, content, showingCapture])
   function changeOpen(next: boolean) {
     focusPending.current = next
-    setOpen(next)
+    setPanel(next ? 'default' : null)
     if (next) {
       if (primary) setExcerpt(originalMessageExcerpt(anchor, primary.reference))
       onOpen?.()
     } else { returnTo.current ??= menuAnchor; setMenuAnchor(null); onClose?.() }
   }
   function openFromMenu(button: HTMLButtonElement) { setMenuAnchor(button); changeOpen(true) }
+  function activatePrimary(fromMenu?: HTMLButtonElement) {
+    if (!primary || primary.busy) return
+    if (outcome || fromMenu) {
+      if (showingCapture && !fromMenu) { changeOpen(false); return }
+      focusPending.current = true
+      setMenuAnchor(fromMenu ?? null)
+      setPanel('capture')
+      if (outcome) return
+    } else if (open) changeOpen(false)
+    primary.action()
+  }
   return <Dialog.Root modal={false} open={open && active} onOpenChange={changeOpen}>
     {listSource && active ? <RegisterReadingPointList source={listSource} open={openFromMenu} /> : null}
     {primary ? <ConversationMenuContribution section="knowledge">{() => <>
-      <ConversationMenuCommand icon={primary.saved ? 'action.confirm' : 'object.bookmark'} label={primary.saved ? '已收藏' : '收藏'} hint="今日日记" disabled={primary.busy} onSelect={primary.action} />
+      <ConversationMenuCommand icon={outcome?.phase === 'saved' ? 'action.confirm' : 'object.bookmark'} label={capture?.phase === 'saving' ? '正在收藏…' : outcome ? '查看收藏结果' : '收藏'} hint="今日日记" disabled={primary.busy} onSelect={activatePrimary} />
       <ConversationMenuCommand icon="object.notebook" label="命名阅读点" next disabled={primary.busy} onSelect={openFromMenu} />
       <OpenReadingPoints source={primary.source} />
     </>}</ConversationMenuContribution> : null}
-    <Dialog.Trigger asChild><button ref={setAnchor} type="button" className="conversation-landmark__trigger"
+    <Dialog.Trigger asChild><button ref={setAnchor} type="button" className={primary ? 'conversation-landmark__trigger conversation-landmark__trigger--capture' : 'conversation-landmark__trigger'}
       aria-label={primary?.label ?? title} title={primary ? `${primary.label} · 右键命名阅读点` : title}
-      aria-busy={primary?.busy || undefined} data-saved={primary?.saved || undefined}
-      {...(primary ? { 'aria-haspopup': false as const, 'aria-keyshortcuts': 'Shift+F10',
-        onClick: (event: React.MouseEvent) => { event.preventDefault(); if (!primary.busy) { if (open) changeOpen(false); primary.action() } },
+      aria-busy={primary?.busy || undefined} data-capture-state={capture?.phase} data-saved={capture?.phase === 'saved' || undefined}
+      {...(primary ? { 'aria-haspopup': outcome ? 'dialog' as const : false as const, 'aria-keyshortcuts': 'Shift+F10',
+        onClick: (event: React.MouseEvent) => { event.preventDefault(); activatePrimary() },
         onContextMenu: (event: React.MouseEvent) => { event.preventDefault(); if (!primary.busy) changeOpen(true) },
         onKeyDown: (event: React.KeyboardEvent) => {
           if (event.key === 'ContextMenu' || event.shiftKey && event.key === 'F10') { event.preventDefault(); if (!primary.busy) changeOpen(true) }
         } } : {})}>{trigger}</button></Dialog.Trigger>
-    <DocumentOverlayPortal component={Dialog.Portal}><Dialog.Content ref={setContent} className="conversation-landmark" data-naming={primary ? true : undefined} style={{ visibility: 'hidden' }} aria-describedby={undefined} onOpenAutoFocus={event => event.preventDefault()}
+    {primary ? <span className="conversation-landmark__announcement" role="status">{capture?.message}</span> : null}
+    <DocumentOverlayPortal component={Dialog.Portal}><Dialog.Content ref={setContent} className="conversation-landmark" data-naming={primary && !showingCapture ? true : undefined} data-capture-result={showingCapture ? true : undefined} style={{ visibility: 'hidden' }} aria-describedby={undefined} onOpenAutoFocus={event => event.preventDefault()}
       onCloseAutoFocus={event => {
         const target = returnTo.current
         if (target?.isConnected) { event.preventDefault(); target.focus({ preventScroll: true }) }
         returnTo.current = null
       }}>
-      <header><Dialog.Title>{title}</Dialog.Title><Dialog.Close type="button" className="icon-button" aria-label={`关闭${title}`}><CloseIcon size={13}/></Dialog.Close></header>
-      {excerpt ? <button type="button" className="conversation-landmark__excerpt" title="回到这条消息" aria-label={excerpt.text ? '回到原消息：' + excerpt.text : '回到原消息'} onClick={() => {
+      <header><Dialog.Title>{panelTitle}</Dialog.Title><Dialog.Close type="button" className="icon-button" aria-label={`关闭${panelTitle}`}><CloseIcon size={13}/></Dialog.Close></header>
+      {showingCapture ? <>
+        <p className="conversation-landmark__capture-result">{capture?.phase === 'saving' ? <><SavingIcon size={12} animation="spin" aria-hidden="true" />正在保存…</> : capture?.message}</p>
+        {capture?.phase === 'issue' && primary ? <Button type="button" onClick={primary.action}>重试收藏</Button> : null}
+      </> : <>{excerpt ? <button type="button" className="conversation-landmark__excerpt" title="回到这条消息" aria-label={excerpt.text ? '回到原消息：' + excerpt.text : '回到原消息'} onClick={() => {
         returnTo.current = excerpt.record
         changeOpen(false)
         excerpt.record.scrollIntoView({ block: 'nearest' })
       }}><span>{excerpt.text || '回到原消息'}</span><LocateIcon aria-hidden="true" size={12}/></button> : null}
-      {children}
+      {children}</>}
     </Dialog.Content></DocumentOverlayPortal>
   </Dialog.Root>
 }
@@ -246,7 +279,7 @@ function SaveConversationLandmarkInner({ reference, routeHostId, active = true }
   const key = retainedInput(newKey) ? newKey : old?.hostId === catalog.hostId && old.agentSessionId === catalog.agentSessionId ? oldKey : newKey
   const state = useLandmarks(catalog, active, key), field = useId(), [name, setName] = useState(() => { const input = retainedInput(key); return input?.change.kind === 'create' ? input.change.point.name : '' }), pointId = useRef<string | null>(null)
   const saving = useRef(false)
-  const [capture, setCapture] = useState<{ phase: 'saving' | 'saved' | 'issue'; message: string } | null>(null)
+  const [capture, setCapture] = useState<BookmarkCapture | null>(null)
   const savedPoint = state.confirmed ? state.page?.points.find(point => point.id === pointId.current) : undefined
   const toCard = (point: ConversationLandmark) => ({ id: point.id, title: point.name, reference: point.reference, routeHostId: point.routeHostId ?? catalog.hostId })
   async function saveToday() {
@@ -288,9 +321,10 @@ function SaveConversationLandmarkInner({ reference, routeHostId, active = true }
     } catch (error) { setCapture({ phase: 'issue', message: message(error) }) }
     finally { saving.current = false }
   }
-  const captureLabel = capture?.phase === 'saving' ? '正在保存到今日日记…' : capture?.phase === 'saved' ? '已收藏' : '保存到今日日记'
-  return <><LandmarkPopover title="命名阅读点" trigger={capture?.phase === 'saved' ? <SavedIcon size={12}/> : <BookmarkIcon size={12}/>}
-    primary={{ reference, source: catalog, label: captureLabel, action: () => { void saveToday() }, busy: state.busy || capture?.phase === 'saving', saved: capture?.phase === 'saved' }}
+  const captureLabel = capture?.phase === 'saving' ? capture.message : capture?.phase === 'saved' ? '已收藏，查看结果' : capture?.phase === 'issue' ? '收藏待处理，查看原因' : '保存到今日日记'
+  const Bookmark = capture?.phase === 'saving' ? SavingIcon : capture?.phase === 'saved' ? SavedIcon : capture?.phase === 'issue' ? SaveIssueIcon : BookmarkIcon
+  return <LandmarkPopover title="命名阅读点" trigger={<Bookmark size={12} animation={capture?.phase === 'saving' ? 'spin' : 'none'} aria-hidden="true"/>}
+    primary={{ reference, source: catalog, label: captureLabel, action: () => { void saveToday() }, busy: state.busy || capture?.phase === 'saving', capture }}
     active={active} onOpen={() => { const retained = state.restoreRetained(); if (retained?.change.kind === 'create') { setName(retained.change.point.name); pointId.current = retained.change.point.id } else if (state.beginNewConfirmedIntent()) { setName(''); pointId.current = null } }}>
     <form onSubmit={event => { event.preventDefault(); if (!name.trim() || state.intent || state.confirmed) return; pointId.current ??= mintObjectId(); void state.apply({ kind: 'create', point: { id: pointId.current, name, reference, ...(routeHostId ? { routeHostId } : {}) } }) }}
       onKeyDown={event => { if (event.key === 'Enter' && isImeOwnedKeyboardEvent(event)) event.preventDefault() }}>
@@ -306,7 +340,6 @@ function SaveConversationLandmarkInner({ reference, routeHostId, active = true }
     </details>
     {savedPoint ? <ConversationRecallCard card={{ id: savedPoint.id, title: savedPoint.name, reference: savedPoint.reference, routeHostId: savedPoint.routeHostId ?? catalog.hostId }} inNamedRow /> : null}
   </LandmarkPopover>
-  {capture ? <span className={capture.phase === 'issue' ? 'conversation-landmark__issue' : undefined} role="status">{capture.message}</span> : null}</>
 }
 export const renderConversationLandmarkAction = (reference: ConversationItemRef, active: boolean, routeHostId?: string) => <SaveConversationLandmark key={JSON.stringify([routeHostId,reference])} reference={reference} routeHostId={routeHostId} active={active}/>
 
