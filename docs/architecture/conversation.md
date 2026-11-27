@@ -217,7 +217,7 @@ Renderer 桥使用 Core [`conversation-changes`](../../packages/core/src/convers
 
 用户命名的阅读点由 [`ConversationLandmarks`](../../apps/desktop/src/renderer/src/components/ConversationLandmarks.tsx) 经 Main 与公共控制服务写入 [`ConversationLandmarkStore`](../../packages/core/src/conversation-landmark-store.ts)，该 Store 只持引用元数据。返回沿 SessionPane 的导航 owner；写入未确认时保留 operation 与暂存草稿，不另建一份已保存事实。
 
-资源读取沿 `SessionPane.readHistoryResource` → IPC → [`RuntimeController`](../../apps/desktop/src/main/runtime-controller.ts) → `sessionHistoryResource`。共同的 [`ConversationResourceImage`](../../packages/client-ui/src/components/ConversationResourceImage.tsx) 与 [`readSessionHistoryTextResource`](../../packages/core/src/session-history-content.ts) 校验记录、part、引用、完整 extent 与 digest。粘贴的图片另经 Main 受限的 [`readPastedImage`](../../apps/desktop/src/main/pasted-image-read.ts) 读取，它不能替代原生资源 owner。
+资源读取沿 `SessionPane.readHistoryResource` → IPC → [`RuntimeController`](../../apps/desktop/src/main/runtime-controller.ts) → `sessionHistoryResource`。共同的 [`ConversationResourceImage`](../../packages/client-ui/src/components/ConversationResourceImage.tsx) 与 [`readSessionHistoryTextResource`](../../packages/core/src/session-history-content.ts) 校验记录、part、引用、完整 extent 与 digest。粘贴的图片另经 Main 受限的 [`readPastedImage`](../../apps/desktop/src/main/pasted-image-read.ts) 读取，它不能替代原生资源 owner。 已合并的含图输入有唯一且可见的原上传引用时，共同正文会在该引用位置读取对应的原生资源。冻结选区末尾的分隔空白留在原文中，读取按准确的引用和资源摘要进行。
 
 ### Session Timeline 的快照与观察失败
 
