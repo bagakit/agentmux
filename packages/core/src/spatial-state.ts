@@ -438,6 +438,26 @@ export class AgentMuxSpatialStateStore {
     })
   }
 
+  async admitTakeoverSourceStop(input: { requestId: string; recipientSessionId: string; hostId: string; runtimeId: string;
+    agentSessionId: string; expectedRun: import('./types.js').AgentMuxRunRef; operationId: string }, assertCurrent: () => Promise<void>): Promise<void> {
+    return this.locked(async () => {
+      const current = await this.requiredState(), original = spatialAgentOpenRecord(current.graph, input.requestId)
+      const source = original?.takeover?.source
+      if (!source || original.agentSessionId !== input.recipientSessionId || source.hostId !== input.hostId ||
+          source.runtimeId !== input.runtimeId || source.agentSessionId !== input.agentSessionId ||
+          source.run?.runId !== input.expectedRun.runId || source.closeOperationId !== input.operationId)
+        throw new AgentMuxError('The original handoff Stop admission is unconfirmed.', 'AGENT_TAKEOVER_ADMISSION_UNCONFIRMED')
+      if (takeoverCancellationRecord(current.graph, input.requestId))
+        throw new AgentMuxError('The original handoff was cancelled. The receiving Agent remains available.', 'AGENT_TAKEOVER_CANCELLED')
+      await assertCurrent()
+      if (original.takeoverSourceStopStarted === true) return
+      const graph = structuredClone(current.graph), originalCreations = spatialAgentOpenDocument(graph)
+      originalCreations.requests[input.requestId] = { ...original, takeoverSourceStopStarted: true }
+      graph.resources[AGENTMUX_SPATIAL_AGENT_OPEN_RESOURCE] = originalCreations as unknown as SpatialJson
+      await this.writeLocked(current, graph)
+    })
+  }
+
   async admitAgentOpen(input: Parameters<typeof admitSpatialAgentOpen>[1], assertCurrent?: (admission: ReturnType<typeof admitSpatialAgentOpen>) => Promise<void>) {
     return this.locked(async () => {
       const current = await this.requiredState(), admission = admitSpatialAgentOpen(current.graph, input);
@@ -818,11 +838,12 @@ export class AgentMuxSpatialStateStore {
       // Bulk/bootstrap callers may echo confirmed owned metadata, but cannot
       // contribute it or erase it by omitting it from a layout snapshot.
       for (const [key, value] of Object.entries(graph.resources)) {
-        if (key.startsWith('owned:') && (!current || !Object.hasOwn(current.graph.resources, key) || !isDeepStrictEqual(value, current.graph.resources[key])))
+        if ((key.startsWith('owned:') || key === TAKEOVER_CANCELLATION_RESOURCE) &&
+            (!current || !Object.hasOwn(current.graph.resources, key) || !isDeepStrictEqual(value, current.graph.resources[key])))
           throw new AgentMuxError('This resource belongs to its original owner. Preserve its binding and submit the layout edit without replacing owned metadata.', 'SPATIAL_RESOURCE_AUTHORITY_CONFLICT');
       }
       if (current) for (const [key, value] of Object.entries(current.graph.resources)) {
-        if (key.startsWith('owned:')) graph.resources[key] = value;
+        if (key.startsWith('owned:') || key === TAKEOVER_CANCELLATION_RESOURCE) graph.resources[key] = value;
       }
       if (current) retainFolderDirectoryIdentity(graph,current.graph);
       if (current) retainAdmittedAgentIdentity(graph, current.graph);

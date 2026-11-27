@@ -805,14 +805,17 @@ export class AgentMuxRpcService {
         return { ...report, sourceStop }
       }
       if (!request || !canStopSource) return report
-      const state = await this.spatial.read()
-      if (!state || takeoverCancellationRecord(state.graph, report.requestId))
-        throw new AgentMuxError('The original handoff is cancelled or its admission is unavailable.', 'AGENT_TAKEOVER_ADMISSION_UNCONFIRMED')
-      context.signal?.throwIfAborted(); await context.assertCurrent?.()
       if (!client.stopAgent) throw new AgentMuxError('The original Stop owner is unavailable.', 'CONTROL_UNAVAILABLE')
+      context.signal?.throwIfAborted()
+      await this.spatial.admitTakeoverSourceStop({ requestId: report.requestId, recipientSessionId: agent.agentSessionId,
+        hostId: source.hostId, runtimeId: source.runtimeId, ...target }, async () => {
+        await context.assertCurrent?.()
+        context.signal?.throwIfAborted()
+      })
+      context.signal?.throwIfAborted()
       const receipt = await client.stopAgent(agentSessionId, expectedRun, { operationId })
-      const sourceStop = parseAgentStopReceipt(receipt, { agentSessionId })
-      if (sourceStop.expectedRun.runId !== expectedRun.runId || sourceStop.admission === 'new' && sourceStop.operationId !== operationId)
+      const sourceStop = parseAgentStopReceipt(receipt, target)
+      if (sourceStop.expectedRun.runId !== expectedRun.runId)
         throw new AgentMuxError('The Stop receipt does not match the selected Run and operation.', 'CONTROL_PROTOCOL_ERROR')
       return { ...report, sourceStop }
     } catch (cause) {

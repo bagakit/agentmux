@@ -96,6 +96,8 @@ export function isHeadlessSpatialAgentOpen(request: { operation: string; content
 export type AgentMuxSpatialAgentOpenRecord = {
   takeover?: import('./agent-takeover.js').AgentTakeoverProvenance
   takeoverRequestDigest?: string
+  /** Dispatch qualification only. The original Stop owner keeps the Run and its receipt. */
+  takeoverSourceStopStarted?: true
   /** Private frozen invocation. Public relation reads expose only the qualified facts. */
   takeoverSourceAgentMuxNote?: string
   takeoverOptionalContext?: readonly import('./agent-outbound-message.js').AgentMuxOptionalContext[]
