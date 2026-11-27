@@ -1,6 +1,8 @@
 // @vitest-environment happy-dom
 import { webcrypto } from 'node:crypto'
-import { act, useMemo, useRef, useState } from 'react'
+import { rename } from 'node:fs/promises'
+import { join } from 'node:path'
+import { act, StrictMode, useMemo, useRef, useState } from 'react'
 import type { Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { createWorkspaceLayout } from '@agentmux/layout'
@@ -19,7 +21,6 @@ vi.mock('../src/renderer/src/components/TerminalView', () => ({ TerminalView: ()
 
 const initial = useAppStore.getState()
 let host: HTMLDivElement, root: Root
-let pending: Set<Promise<unknown>>
 beforeEach(() => {
   vi.stubGlobal('crypto', webcrypto)
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
@@ -27,7 +28,6 @@ beforeEach(() => {
   host = document.createElement('div')
   document.body.append(host)
   root = createClientUiRoot(host)
-  pending = new Set()
 })
 afterEach(async () => {
   await act(async () => root.unmount())
@@ -38,13 +38,13 @@ afterEach(async () => {
 })
 
 async function waitFor(assertion: () => void) {
-  await vi.waitFor(async () => { await act(async () => { while (pending.size) await Promise.all([...pending]) }); assertion() })
-}
-
-function track<T>(promise: Promise<T>) {
-  pending.add(promise)
-  void promise.then(() => pending.delete(promise), () => pending.delete(promise))
-  return promise
+  const deadline = Date.now() + 5_000
+  let lastFailure: unknown
+  do {
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 15)) })
+    try { assertion(); return } catch (error) { lastFailure = error }
+  } while (Date.now() < deadline)
+  throw lastFailure
 }
 
 function press(node: HTMLElement, key: string, extra: KeyboardEventInit = {}, nativeKeyCode?: number) {
@@ -55,12 +55,12 @@ function press(node: HTMLElement, key: string, extra: KeyboardEventInit = {}, na
 
 async function learningScenario() {
   const f = await learningPublicFixture()
-  vi.spyOn(api.agentLearning, 'call').mockImplementation((method, input) => track(f.client.call(method, input)))
-  vi.spyOn(api.agentLearning, 'confirm').mockImplementation(input => track(f.authority.confirm(input)))
-  vi.spyOn(api.topics, 'call').mockImplementation((method, input) => track(f.client.call(method, input)))
-  vi.spyOn(api.spatial, 'read').mockImplementation(() => track(f.spatial.read()))
+  vi.spyOn(api.agentLearning, 'call').mockImplementation((method, input) => f.client.call(method, input))
+  vi.spyOn(api.agentLearning, 'confirm').mockImplementation(input => f.authority.confirm(input))
+  vi.spyOn(api.topics, 'call').mockImplementation((method, input) => f.client.call(method, input))
+  vi.spyOn(api.spatial, 'read').mockImplementation(() => f.spatial.read())
   useAppStore.setState({ config: { ...composerConfig, ...f.config }, executorDetections: {}, hostExecutorInventories: {},
-    executeControl: async () => ({ operation: 'space.ls', ...(await track(f.client.call('space.ls', { target: {} }))) }) })
+    executeControl: async () => ({ operation: 'space.ls', ...(await f.client.call('space.ls', { target: {} })) }) })
   const operation = await f.propose(await f.prepare())
   return { ...f, operation }
 }
@@ -103,6 +103,164 @@ it('distinguishes same-name Topics through explicit review and records the actua
   expect(operation?.approved?.target).toMatchObject({ topicId: other.topicId, zoneId: other.zoneId })
   expect(operation?.learner?.context).toBe('confirmed')
   expect(f.started).toHaveLength(2)
+})
+
+it.each(['partial topic list', 'missing spatial snapshot', 'failed spatial read'] as const)('keeps only the selected original Topic identifiable after a %s', async unavailable => {
+  const f = await learningScenario()
+  const first = (await f.client.call('topic.inspect', { topicId: f.targets[1]!.topicId })).topic!
+  const selected = (await f.client.call('topic.create', { topicId: 'view:selected-topic', title: first.title })).topic
+  expect(selected.categorySpaceIds).toEqual(first.categorySpaceIds)
+  expect(selected.directoryPath).not.toBe(first.directoryPath)
+  await act(async () => root.render(<SessionLearningSurface active source={{ hostId: 'local', agentSessionId: 'source' }} label="Original work" onClose={() => {}} />))
+  await waitFor(() => expect(stage()?.querySelector('textarea')?.value).toBe(f.operation.candidate!.content))
+  await choose('Learning destination', selected.directoryPath)
+  await choose('Learning Executor', 'Original saved Executor')
+  const chosen = button('Learning destination')
+  const confirm = button('Confirm & send for learning')
+  const caption = () => document.getElementById(confirm.getAttribute('aria-describedby') ?? '')?.textContent ?? ''
+  const exactValue = chosen.dataset.value
+  const refresh = () => [...stage()!.querySelectorAll<HTMLButtonElement>('button')].find(node => node.textContent === 'Check original')!
+  const options = () => [...document.querySelectorAll<HTMLButtonElement>('[role="option"]')]
+  async function openChoices() {
+    await act(async () => { chosen.focus(); press(chosen, 'ArrowDown') })
+    await waitFor(() => expect(options().length).toBeGreaterThan(1))
+  }
+  async function closeChoices() {
+    await act(async () => press(document.activeElement as HTMLElement, 'Escape'))
+    await waitFor(() => expect(options()).toHaveLength(0))
+  }
+  async function confirmSelected(label: string) {
+    await act(async () => confirm.click())
+    await waitFor(() => expect(stage()?.querySelector('.session-learning__status')?.textContent).toContain(label))
+    const { operation } = await f.client.call('agent.learning.inspect', { hostId: 'local', operationId: f.operation.operationId })
+    expect(operation?.approved?.target).toMatchObject({ topicId: selected.topicId, zoneId: selected.zoneId })
+    expect(operation?.learner?.context).toBe('confirmed')
+    expect(f.started).toHaveLength(2)
+  }
+  expect(caption()).toContain(selected.directoryPath)
+  const collaborators = join(selected.directoryPath, '.agents'), parked = join(selected.directoryPath, '.agents-parked')
+  if (unavailable === 'partial topic list') {
+    await rename(collaborators, parked)
+    const partial = await f.client.call('topic.ls', {})
+    expect(partial.unavailable.map(item => item.source)).toContain(selected.topicId)
+    expect(partial.topics.find(topic => topic.topicId === selected.topicId)?.readError).toBeTruthy()
+    expect(partial.topics.find(topic => topic.topicId === first.topicId)?.readError).toBeUndefined()
+  } else if (unavailable === 'missing spatial snapshot') vi.mocked(api.spatial.read).mockResolvedValueOnce(null)
+  else vi.mocked(api.spatial.read).mockRejectedValueOnce(new Error('The original spatial observation was interrupted'))
+  await act(async () => refresh().click())
+  await waitFor(() => expect(caption()).toContain('Current details unconfirmed'))
+  expect(chosen.textContent).toContain(first.title)
+  expect(chosen.dataset.value).toBe(exactValue)
+  expect(caption()).toContain(selected.directoryPath)
+  expect(confirm.disabled).toBe(false)
+  expect(stage()?.querySelector('textarea')?.value).toBe(f.operation.candidate!.content)
+  await openChoices()
+  const retained = options().find(row => row.dataset.value === exactValue)!
+  expect(retained.getAttribute('aria-selected')).toBe('true')
+  expect(retained.disabled).toBe(true)
+  expect(options().some(row => row.textContent?.includes(first.directoryPath))).toBe(unavailable === 'partial topic list')
+  await closeChoices()
+  expect(f.started).toHaveLength(1)
+
+  if (unavailable === 'failed spatial read') {
+    await confirmSelected('Current details unconfirmed')
+    return
+  }
+
+  if (unavailable === 'partial topic list') {
+    await choose('Learning destination', first.directoryPath)
+    await openChoices()
+    expect(options().some(row => row.dataset.value === exactValue)).toBe(false)
+    await closeChoices()
+    await rename(parked, collaborators)
+  } else if (unavailable === 'missing spatial snapshot') {
+    const temporarilyRemoved = join(f.root, 'test-removed-topic')
+    await rename(selected.directoryPath, temporarilyRemoved)
+    const complete = await f.client.call('topic.ls', {})
+    expect(complete.unavailable).toHaveLength(0)
+    expect(complete.topics.some(topic => topic.topicId === selected.topicId)).toBe(false)
+    const unrelated = join(first.directoryPath, '.agents'), unavailableUnrelated = join(first.directoryPath, '.agents-parked')
+    await rename(unrelated, unavailableUnrelated)
+    const scoped = await f.client.call('topic.ls', {})
+    expect(scoped.unavailable.map(item => item.source)).toEqual([first.topicId])
+    await act(async () => refresh().click())
+    await waitFor(() => expect(chosen.textContent).toContain('Not in current options'))
+    expect(confirm.disabled).toBe(true)
+    expect(chosen.dataset.value).toBe(exactValue)
+    await rename(unavailableUnrelated, unrelated)
+    await rename(temporarilyRemoved, selected.directoryPath)
+  }
+  await f.topics.renameTitle(f.workspace, selected.topicId, 'Updated learning destination')
+  await act(async () => refresh().click())
+  if (unavailable === 'partial topic list') await choose('Learning destination', 'Updated learning destination')
+  await waitFor(() => expect(chosen.textContent).toContain('Updated learning destination'))
+  expect(chosen.dataset.value).toBe(exactValue)
+  expect(caption()).not.toContain('Current details unconfirmed')
+  await openChoices()
+  const updated = options().filter(row => row.dataset.value === exactValue)
+  expect(updated).toHaveLength(1)
+  expect(updated[0]!.disabled).toBe(false)
+  await closeChoices()
+  await confirmSelected('Updated learning destination')
+  if (unavailable === 'partial topic list') {
+    await rename(collaborators, parked)
+    await act(async () => refresh().click())
+    await waitFor(() => expect(stage()?.querySelector('.session-learning__status')?.textContent).toContain('Current details unconfirmed'))
+    expect(stage()?.querySelector('.session-learning__status')?.textContent).toContain('Updated learning destination')
+    expect(stage()?.querySelector('.session-learning__status')?.textContent).toContain(selected.directoryPath)
+    await rename(parked, collaborators)
+    expect(f.started).toHaveLength(2)
+  }
+})
+
+it('confirms an original Mote while independent Topic discovery is still waiting', async () => {
+  const f = await learningScenario()
+  const source = { hostId: 'local', agentSessionId: 'source' }
+  const originalTopic = (await f.client.call('topic.inspect', { topicId: f.targets[1]!.topicId })).topic!
+  const collaborators = join(originalTopic.directoryPath, '.agents'), parked = collaborators + '-parked'
+  await rename(collaborators, parked)
+  const originalRead = vi.mocked(api.topics.call).getMockImplementation()!
+  let release!: () => void
+  const held = new Promise<void>(resolve => { release = resolve })
+  const read = vi.mocked(api.topics.call).mockImplementationOnce(async (method, input) => {
+    const snapshot = await originalRead(method, input)
+    expect(snapshot).toMatchObject({ unavailable: [{ source: originalTopic.topicId }] })
+    await held
+    return snapshot
+  })
+  const inspect = () => f.client.call('agent.learning.inspect', { hostId: source.hostId, operationId: f.operation.operationId })
+  try {
+    await act(async () => root.render(<StrictMode><SessionLearningSurface active source={source} label="Original work" onClose={() => {}} /></StrictMode>))
+    await waitFor(() => expect(read).toHaveBeenCalledExactlyOnceWith('topic.ls', {}))
+    expect(button('Learning destination').textContent).toContain('Choose a Mote or Topic')
+    await choose('Learning destination', 'Mote · local')
+    await choose('Learning Executor', 'Original saved Executor')
+    const confirm = button('Confirm & send for learning')
+    expect(confirm.disabled).toBe(false)
+    await act(async () => { confirm.click(); confirm.click() })
+    await waitFor(() => expect(stage()?.textContent).toContain('Reviewed candidate confirmed'))
+    const before = (await inspect()).operation!
+    expect(before.approved?.target).toEqual(f.targets[0])
+    expect(before.learner?.context).toBe('confirmed')
+    expect(api.agentLearning.confirm).toHaveBeenCalledOnce()
+    expect(stage()?.textContent).toContain('Reading Topics…')
+
+    await rename(parked, collaborators)
+    const refresh = [...stage()!.querySelectorAll<HTMLButtonElement>('button')].find(node => node.textContent === 'Check original')!
+    expect(refresh.disabled).toBe(false)
+    await act(async () => refresh.click())
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(stage()?.textContent).not.toContain('Reading Topics…'))
+    await act(async () => { release(); await read.mock.results[0]!.value })
+    expect(stage()?.textContent).toContain('Same displayed destination')
+    expect(stage()?.textContent).not.toContain('Original result needs attention')
+    expect((await inspect()).operation).toEqual(before)
+    expect(useAppStore.getState().agentLearningReviewDrafts[JSON.stringify(['local', 'source'])]?.target).toEqual(f.targets[0])
+    expect(f.started).toHaveLength(2)
+  } finally {
+    await act(async () => release())
+    await waitFor(() => expect(stage()?.textContent).not.toContain('Reading Topics…'))
+  }
 })
 
 it('keeps IME Escape in the candidate and returns a Focus handoff to the exact Region menu', async () => {
