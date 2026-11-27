@@ -3,10 +3,11 @@ import { defineConfig } from 'vitest/config'
 import base from './conversation-message.config.mts'
 
 const mutations = {
+  'split-schedule-glyph': ['conversation-records.ts', "heartbeat: { title: 'Mote 心跳', icon: 'object.schedule' }", "heartbeat: { title: 'Mote 心跳', icon: 'object.heartbeat' }"],
   'expose-quote-wire': ['ConversationMessage.tsx', 'text={quote?.note ?? sessionHistoryTextForReading(part)}', 'text={sessionHistoryTextForReading(part)}'],
   'hide-short-content': ['ConversationMessageCard.tsx', '</div> : renderBody()}', '</div> : null}'],
   'omit-disclosure': ['ConversationMessageCard.tsx', '{fold ? <button', '{false && fold ? <button'],
-  'invent-trigger': ['ConversationMessage.tsx', "declaredTrigger !== undefined && (!recordedSpeaker || recordedSpeaker.role === 'unknown')", 'declaredTrigger !== undefined']
+  'invent-trigger': ['conversation-records.ts', "return !speaker || speaker.role === 'unknown' ? trigger : undefined", 'return trigger']
 } as const
 const variant = process.env.AGENTMUX_EVENT_READING_MUTATION as keyof typeof mutations | undefined
 if (variant && !mutations[variant]) throw new Error('Unknown event reading mutation')
@@ -23,7 +24,7 @@ export default defineConfig({ ...base, cacheDir: '.cache/conversation-event-read
   name: 'event-reading-source-proof', enforce: 'pre', transform(code, id) {
     if (!variant) return
     const [file, original, replacement] = mutations[variant]
-    if (!id.endsWith('/components/' + file)) return
+    if (!id.startsWith(process.cwd() + '/packages/client-ui/src/') || !id.endsWith('/' + file)) return
     if (code.split(original).length !== 2) throw new Error('Expected one original event reading decision')
     if (process.env.AGENTMUX_EVENT_READING_HITS) appendFileSync(process.env.AGENTMUX_EVENT_READING_HITS, variant + '\n')
     return { code: code.replace(original, replacement), map: null }

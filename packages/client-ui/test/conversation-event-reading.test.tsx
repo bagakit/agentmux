@@ -18,8 +18,8 @@ afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi
 const sid = 'event-reader'
 const captured: AgentTimelineItem = { kind: 'user_message', source: 'user', agentSessionId: sid, id: 'original-event', title: '原提交',
   publicContent: 'confirmed', status: 'complete', createdAt: 1, updatedAt: 1, content: '请核对发布清单。' }
-async function draw(item: AgentTimelineItem, page?: AgentSessionHistoryPage) {
-  const timeline = { agentSessionId: sid, sourceHostId: 'original-host', revision: 1, items: [item] }
+async function draw(item?: AgentTimelineItem, page?: AgentSessionHistoryPage) {
+  const timeline = { agentSessionId: sid, sourceHostId: 'original-host', revision: 1, items: item ? [item] : [] }
   const projection = projectConversationReading({ agentSessionId: sid, timeline, ...(page ? { historyPage: page } : {}) })
   await act(async () => root.render(<ClientUiProvider platform={platform}><ConversationView sessionId={sid} page={page ?? null} timeline={timeline} records={projection.records} originalRecords={projection.originalRecords} /></ClientUiProvider>))
 }
@@ -36,6 +36,26 @@ it.each(['heartbeat', 'calendar', 'automation'] as const)('puts short %s events 
   expect(row.querySelector('.log-turn__event-reading')?.compareDocumentPosition(row.querySelector('.log-turn__event-title')!)! & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   expect(row.querySelector('.log-turn__system-toggle')).toBeNull()
   expect(row.querySelector('.log-turn__event-title')?.textContent).toBe({ heartbeat: 'Mote 心跳', calendar: '日历安排', automation: '自动继续' }[kind])
+  expect(row.querySelector(`.log-turn__event-icon [data-semantic-icon="${kind === 'automation' ? 'object.automation' : 'object.schedule'}"]`)).not.toBeNull()
+})
+it('reads an adopted native heartbeat as a Schedule event with a single title and complete wire Copy', async () => {
+  const note = '原调度说明。', body = '请检查还未跟进的事项。'
+  const wire = composeAgentPrompt(body, formatAmuxTriggerNote('heartbeat', note)).text
+  const source = { providerId: 'codex', nativeSessionId: 'native-reader' }
+  await draw(undefined, { agentSessionId: sid, sourceHostId: 'original-host', source, items: [{ id: 'native-heartbeat',
+    kind: 'user-message', turnId: 'original-turn', contentParts: [{ kind: 'text', text: wire }], conversation: {
+      nativeInput: { source, semanticItemId: 'native-heartbeat', turnId: 'original-turn', clientCorrelation: 'original-correlation' },
+      adoptedInput: { key: { kind: 'prompt', agentSessionId: sid, expectedRun: { runId: 'original-run' }, submissionId: 'scheduled-input' }, trigger: 'heartbeat' }
+    } }] })
+  const row = host.querySelector<HTMLElement>('[data-conversation-event-kind="heartbeat"]')!
+  expect(row).not.toBeNull()
+  expect(row.querySelector('.log-turn__event-reading')?.textContent).toBe(body)
+  expect(row.querySelector('.log-turn__event-title')?.textContent).toBe('Mote 心跳')
+  expect(row.querySelector('.conversation-protocol__original')).toBeNull()
+  await click(row, '[aria-label="Copy message"]')
+  expect(copy).toHaveBeenCalledWith(wire, expect.any(Function))
+  await click(row, '[aria-label="查看 AMUX 协议"]')
+  expect(row.querySelector('.conversation-detail-popover pre')?.textContent).toBe(wire)
 })
 it('keeps the full event in place behind a named disclosure, including failure and the exact raw copy', async () => {
   const body = '入口已准备。\n\n剩余两项需要核对。'

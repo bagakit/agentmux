@@ -7,10 +7,11 @@ import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { AgentMuxClient, AgentMuxFileAgentSessionStore, type AgentSessionHistoryPage } from '@agentmux/core'
+import { composeAgentPrompt, formatAmuxTriggerNote } from '@agentmux/core/agent-outbound-message'
 import { Ruler } from '../src/renderer/src/components/ConversationRuler'
 import { ConversationAxis } from '../src/renderer/src/components/ConversationAxis'
 import { createRulerScale, describeRulerRange, rulerBand } from '../src/renderer/src/lib/activity-ruler'
-import { conversationRulerRecords } from '../src/renderer/src/lib/conversation-ruler'
+import { conversationRulerRecords, rulerRecordQuote } from '../src/renderer/src/lib/conversation-ruler'
 
 const sid = 'range-managed-session', native = 'range-native-session'
 const start = new Date(_hygiene_fixtureYear - 1, 0, 1, 23, 30).getTime()
@@ -100,6 +101,33 @@ it('uses actual public endpoint facts and loaded ordinal count without fabricati
     expect(result).not.toHaveProperty('elapsed')
   }
 })
+
+it('uses the Schedule face on native and captured marks while an authored message keeps its speaker', async () => {
+  const body = 'Check the remaining commitments.'
+  const wire = composeAgentPrompt(body, formatAmuxTriggerNote('heartbeat', 'Original Schedule guidance.')).text
+  const response = { id: 'native-heartbeat', kind: 'user-message' as const, turnId: 'original-turn', startedAt: 1,
+    contentParts: [{ kind: 'text' as const, text: wire }], conversation: {
+      nativeInput: { source: page.source, semanticItemId: 'native-heartbeat', turnId: 'original-turn', clientCorrelation: 'original-correlation' },
+      adoptedInput: { key: { kind: 'prompt' as const, agentSessionId: sid, expectedRun: { runId: 'original-run' }, submissionId: 'heartbeat' }, trigger: 'heartbeat' as const }
+    } }
+  const calendar = { id: 'captured-calendar', agentSessionId: sid, kind: 'user_message' as const, source: 'user' as const, status: 'complete' as const,
+    publicContent: 'confirmed' as const, createdAt: 2, updatedAt: 2, title: 'Schedule', content: 'Check the release list.', declaredTrigger: 'calendar' as const }
+  const human = { ...calendar, id: 'captured-human', createdAt: 3, updatedAt: 3, authorHuman: true }
+  const shown = conversationRulerRecords(sid, { ...page, items: [response] }, [calendar, human])
+  await render(<ConversationAxis items={shown} belongs={() => true} label="Participants" size={16} width={440}
+    describe={() => ({ name: 'Original author' })} selectedIndex={null} onSelect={select} />)
+  for (const title of ['Mote 心跳', '日历安排']) {
+    const mark = container.querySelector<HTMLElement>(`button[aria-label="${title}"]`)
+    expect(mark).not.toBeNull()
+    expect(mark!.querySelector('[data-semantic-icon="object.schedule"]')).not.toBeNull()
+    expect(mark!.querySelector('.conversation-axis__avatar')).toBeNull()
+  }
+  const author = container.querySelector('button[aria-label="Original author"]')
+  expect(author?.querySelector('.conversation-axis__avatar')).toBeTruthy()
+  const heartbeat = shown.find(record => record.trigger === 'heartbeat')!
+  expect(rulerRecordQuote(heartbeat)).toBe(body)
+})
+
 it('keeps the cold ruler focusable and uses each real layout receipt without a synchronous geometry read', async () => {
   rulerWidth = 200
   const axes: NonNullable<Parameters<typeof Ruler>[0]['axes']> = ({ width }) =>
