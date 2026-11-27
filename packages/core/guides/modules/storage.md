@@ -21,8 +21,8 @@ recovery point window and the built-in default. `amux storage retention preview
 --keep N` gives the exact recovery points the change would remove, those kept
 outside the ordinary window and their reasons, the estimated backup object bytes
 eligible for reclamation and a planHash. Use the current count to read the reasons
-for extra points under the current window. Source details identify the last complete
-copy or how many missing files a point covers. A proposed point would be created
+for extra points under the current window. Source details identify the latest complete
+backup or the number of files whose latest available copy a point holds. A proposed point would be created
 by applying the plan. Preview leaves backups and policy intact. After
 reviewing the proposed change, use `amux storage retention apply --keep N
 --confirm-plan SHA256` with the same count and the returned digest. A stale plan
