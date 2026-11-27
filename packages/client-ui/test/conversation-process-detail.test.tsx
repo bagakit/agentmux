@@ -123,12 +123,14 @@ it('opens a process-only outline and reads one page of headers, one exact body a
   const { host, render } = surface(), read = vi.spyOn(f.client, 'readAgentConversation'), release = vi.spyOn(f.client, 'releaseConversationView')
   const ref = { hostId: 'local', agentSessionId: sid }
   const presentation = { controller: { current: null as ConversationPresentationController | null }, pending: false, onRelease() {} }
+  let following = true
+  const geometry = { viewport: () => host, following: () => following, pinToBottom() {}, pauseFollowing: vi.fn(() => { following = false }) }
   let accepted!: ReturnType<typeof projectConversationWindow>
   function Owner() {
     const owner = useConversationView(f.client, ref, true, { processDetails: 'outline', limit: 100 })
     if (!owner.snapshot) return <p>{owner.error?.message}</p>
     const projection = accepted = projectConversationWindow(owner.snapshot)
-    return <ConversationView presentation={presentation} sessionId={sid} executionHostId="local" records={projection.records} originalRecords={projection.originalRecords}
+    return <ConversationView readingGeometry={geometry} presentation={presentation} sessionId={sid} executionHostId="local" records={projection.records} originalRecords={projection.originalRecords}
       page={projection.historyPage} timeline={projection.captured} outline={owner.snapshot.outline} openProcessGroup={owner.openProcessGroup}
       readProcessDetail={owner.readProcessDetail} />
   }
@@ -140,11 +142,18 @@ it('opens a process-only outline and reads one page of headers, one exact body a
   expect(host.querySelector('.native-process-observation__issue')?.textContent).toContain('1 个步骤标记为失败')
   expect(headers()).toHaveLength(0); expect(groups()).toHaveLength(0)
   expect(host.textContent).not.toContain('original output')
+  const rect = (top: number, height: number) => ({ top, bottom: top + height, left: 0, right: 390, x: 0, y: top, width: 390, height, toJSON() {} })
+  vi.spyOn(host, 'getBoundingClientRect').mockReturnValue(rect(0, 720))
+  vi.spyOn(host.querySelector<HTMLButtonElement>('[data-conversation-process-group] .wf-head')!, 'getBoundingClientRect').mockReturnValue(rect(80, 44))
   await click(host, '[data-conversation-process-group] .wf-head')
+  expect(geometry.pauseFollowing).toHaveBeenCalledTimes(1)
   await eventually(() => expect(headers()).toHaveLength(24))
   expect(groups()).toHaveLength(1)
   expect(read.mock.calls.filter(([input]) => input.anchor)).toHaveLength(0)
+  following = true
+  vi.spyOn(host.querySelector<HTMLButtonElement>('[data-deferred-process-id="original-step-30"] > button')!, 'getBoundingClientRect').mockReturnValue(rect(135, 44))
   await click(host, '[data-deferred-process-id="original-step-30"] > button')
+  expect(geometry.pauseFollowing).toHaveBeenCalledTimes(2)
   await eventually(() => expect(host.textContent).toContain('original output 30'))
   const exact = host.querySelector('[data-deferred-process-id="original-step-30"] pre')!
   expect(exact).not.toBeNull()
