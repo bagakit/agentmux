@@ -8,6 +8,7 @@ import { FOCUS_AGENT_PIN_SCOPE, resolveFocusAgentPins } from './focus-agent-pins
 import { focusTimelineReadingFacts } from './focus-context'
 import { focusAgentDirectorySources } from './focus-agent-directory-sources'
 import { boundedFocusAgentRecap, focusSourceKey } from './focus-source-model'
+import { originalSessionNameMetadata } from './session-name-metadata'
 import { uniqueSessionPresentation } from './session-presentation'
 import { savedMeshDevices } from './saved-mesh-devices'
 
@@ -29,6 +30,7 @@ export function createFocusAgentDirectorySelector() {
   let previous: readonly unknown[] = [], entries: FocusAgentDirectoryEntry[] = []
   let rows = new Map<string, Row>()
   let sourceDeps: readonly unknown[] = [], sources: ReturnType<typeof focusAgentDirectorySources>
+  let previousNames: AppState['sessionNameMetadata'] | undefined
   const times = new WeakMap<AppState['timelines'][string], { stamp: readonly unknown[]; at: number | null }>()
   return (state: AppState): readonly FocusAgentDirectoryEntry[] => {
     const sourceInputs = [state.mountedSpaceInputs, state.mountedSpaceObservations, state.mountedSpaceSessions, state.focusSourceDirectoryReadings, state.agentFocus.execution.history,
@@ -39,7 +41,10 @@ export function createFocusAgentDirectorySelector() {
     }
     const deps = [sources, state.sessions, state.timelines, state.agentNames, state.pinnedItems, state.config?.hosts, state.config?.workspaces,
       state.scratchTopicSnapshots, state.spaceZoneBindings, state.spaceObjectIcons, state.hostTransports, state.meshDeviceLinks]
-    if (same(deps, previous)) return entries
+    const names = state.sessionNameMetadata, heldNames = previousNames
+    previousNames = names
+    if (same(deps, previous) && (names === heldNames || !state.sessions.some(agent => agent.kind === 'agent' &&
+      originalSessionNameMetadata(names, agent.control)?.promptTitle !== originalSessionNameMetadata(heldNames, agent.control)?.promptTitle))) return entries
     const pinned = new Set<string>()
     for (const [scope, values] of Object.entries(state.pinnedItems)) {
       if (scope === FOCUS_AGENT_PIN_SCOPE || scope.startsWith(FOCUS_AGENT_PIN_SCOPE + ':')) {
@@ -101,14 +106,16 @@ export function createFocusAgentDirectorySelector() {
       const { hostId, agentSessionId } = agent.control, old = rows.get(key), timeline = timelines[agent.id]
       const reading = timeline ? focusTimelineReadingFacts(timeline) : undefined
       const unique = Boolean(uniqueSessionPresentation(state.sessions, agent.id))
+      const promptTitle = originalSessionNameMetadata(names, agent.control)?.promptTitle
       const identity = [state.config?.workspaces, state.scratchTopicSnapshots, state.spaceObjectIcons, state.spaceZoneBindings,
-        unique, agent.id, agent.hostId, agent.workspacePath, agent.providerId, agent.label, state.agentNames[agent.id], state.agentNames[agent.id] ? null : reading?.firstPrompt]
+        unique, agent.id, agent.hostId, agent.workspacePath, agent.providerId, agent.label, state.agentNames[agent.id], promptTitle,
+        state.agentNames[agent.id] || promptTitle ? null : reading?.firstPrompt]
       let metadata = old?.metadata
       if (!old || !same(identity, old.identity)) {
         readMetadata ??= createConversationSpeakerMetadataReader({ ...state, timelines, workspaces: state.config?.workspaces ?? [] })
-        metadata = unique ? readMetadata(agent.id) : undefined
+        metadata = unique ? readMetadata(agent.id, promptTitle) : undefined
       }
-      const name = metadata?.mote?.name ?? metadata?.label ?? agent.label
+      const name = metadata?.mote?.name ?? metadata?.label ?? promptTitle ?? agent.label
       const hostLabel = labels.get(hostId) ?? hostId, projectName = metadata?.project?.name ?? agent.workspacePath
       const runtimeId = sources.runtimeByHost.get(hostId) ?? null
       const isPinned = pinned.has(JSON.stringify(['host', hostId, agentSessionId])) ||

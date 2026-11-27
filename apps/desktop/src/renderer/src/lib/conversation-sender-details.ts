@@ -64,7 +64,7 @@ export function createConversationSpeakerMetadataReader(snapshot: SpeakerSnapsho
   let projects: Map<string, WorkspaceProject> | undefined
   const sourceTopics = scratchTopicsForConfig(snapshot.config, snapshot.scratchTopicSnapshots)
   const contexts = new Map<string, { project: ConversationSenderDetails['project']; mote: MoteConversationIdentity | undefined }>()
-  return (sessionId: string): (Omit<ConversationSenderDetails, 'goals'> & { mote?: MoteConversationIdentity }) | undefined => {
+  return (sessionId: string, promptTitle?: string): (Omit<ConversationSenderDetails, 'goals'> & { mote?: MoteConversationIdentity }) | undefined => {
     const sender = sessions.get(sessionId)
     if (!sender || sender.kind !== 'agent') return undefined
     const resource = JSON.stringify([sender.hostId, sender.workspacePath])
@@ -88,7 +88,7 @@ export function createConversationSpeakerMetadataReader(snapshot: SpeakerSnapsho
     return {
       sessionId: sender.id,
       label: agentDisplayName({ userName: snapshot.agentNames[sender.id],
-        firstPrompt: firstPromptFromTimeline(snapshot.timelines?.[sender.id]),
+        promptTitle, firstPrompt: promptTitle ? undefined : firstPromptFromTimeline(snapshot.timelines?.[sender.id]),
         fallbackLabel: sender.label, providerLabel: sender.providerId }),
       providerId: sender.providerId,
       createdAt: sender.createdAt,

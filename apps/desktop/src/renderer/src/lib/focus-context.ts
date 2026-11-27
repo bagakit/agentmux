@@ -3,6 +3,7 @@ import { type AgentConversationRecord, projectConversationSummary } from '@agent
 import { scratchTopicsForConfig } from './scratch-topic-snapshots'
 import type { AgentTimelineItem, AgentTimelineSnapshot } from '@agentmux/core'
 import { isAgentActivityStatusSource } from '@agentmux/core/agent-status'
+import { directoryPromptText } from '@agentmux/core/session-directory'
 import type { AgentSessionNameMetadata, AgentWorkPlacement, AppConfig, SessionHistoryDescriptor, SessionSnapshot, WorkspaceRecord } from '../../../shared/contracts'
 import { type ScratchTopicSnapshot, scratchTopicIdFromWorkspacePath } from '@agentmux/host/mote-model'
 import { focusLaneForSession, type AgentFocusLane } from './agent-focus'
@@ -197,10 +198,10 @@ function focusConversationFacts(timeline: AgentTimelineSnapshot | undefined, pre
     }
   }
   const records = timeline ? projectConversationSummary({ agentSessionId: timeline.agentSessionId, timeline }) : []
-  const summary = focusRecordFacts(records, latestId)
-  const firstPrompt = summary.firstPrompt ?? firstPromptFromTimeline(timeline)
+  const { recap, latest } = focusRecordFacts(records, latestId)
+  const firstPrompt = firstPromptFromTimeline(timeline)
   const facts: FocusConversationFacts = { items, stream: timeline?.stream, revision: timeline?.revision, sourceHostId: timeline?.sourceHostId, agentSessionId: timeline?.agentSessionId, streamEpoch: timeline?.stream?.epoch,
-    ...summary, ...(firstPrompt === null ? {} : { firstPrompt }) }
+    recap, latest, ...(firstPrompt === null ? {} : { firstPrompt }) }
   if (timeline) conversationFactsByTimeline.set(timeline, facts)
   return facts
 }
@@ -218,7 +219,11 @@ export function focusRecordFacts(records: readonly Pick<AgentConversationRecord,
   const text = latestRecord?.content ? clampStep(latestRecord.content.replace(/\s+/g, ' ').trim(), 'head', 140) : ''
   const label = latestRecord?.role === 'observation' ? COLLECTED_REPLY_TITLE : latestRecord?.author?.kind === 'agent' ? 'Response' : 'Prompt'
   const prompt = records.find(record => record.original.kind === 'captured' && record.original.item.kind === 'user_message' || record.kind === 'user-message')
-  const facts: FocusRecordFacts = { recap, ...(prompt?.content ? { firstPrompt: prompt.content } : {}), latest: latestRecord?.content ? { detail: `${label} · ${text}`, text,
+  let firstPrompt: string | null = null
+  if (prompt?.original.kind === 'captured') firstPrompt = directoryPromptText(prompt.original.item)
+  else if (prompt?.original.kind === 'native' && !prompt.original.item.contentParts.some(part =>
+    part.contentEligibility === 'private' || part.contentEligibility === 'unconfirmed')) firstPrompt = prompt.content
+  const facts: FocusRecordFacts = { recap, ...(firstPrompt ? { firstPrompt } : {}), latest: latestRecord?.content ? { detail: `${label} · ${text}`, text,
     currentResult: Boolean((latestRecord.role === 'observation' || latestRecord.role === 'message' && latestRecord.author?.kind === 'agent') &&
       (latestId === undefined || latestRecord.rawId === latestId) && latestRecord.original.kind === 'captured' && latestRecord.original.item.status === 'complete' && latestRecord.content.trim()),
     matchesRecap: Boolean(recap && latestRecord.content.trim() && (recap.source === 'Last reply observation' ? latestRecord.role === 'observation' : latestRecord.role === 'message' && (recap.source === 'Last assistant message') === (latestRecord.author?.kind === 'agent'))) } : null }

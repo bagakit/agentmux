@@ -11,6 +11,7 @@ import { highlightSearchText } from '../lib/focus-search-highlight'
 import { api } from '../lib/api'
 import { useAppStore } from '../store'
 import { agentSessionPresentationIndex } from '../lib/session-presentation'
+import { originalSessionNameMetadata } from '../lib/session-name-metadata'
 import { agentDisplayName } from '../lib/workbench-tabs'
 import { firstPromptFromTimeline } from '@agentmux/client-ui/display-name'
 
@@ -44,12 +45,19 @@ const Hit = memo(function Hit({ hit, query, caseSensitive, scoped, open, onExpan
    if (!observing) return name
    const matches = (agentSessionPresentationIndex(state.sessions).get(hit.reference.agentSessionId) ?? []).filter(session =>
     session.hostId === hit.reference.hostId && session.control.hostId === hit.reference.hostId && session.control.agentSessionId === hit.reference.agentSessionId)
-   const session = matches.length === 1 ? matches[0] : undefined, timeline = session ? state.timelines[session.id] : undefined
+   const session = matches.length === 1 ? matches[0] : undefined
+   const metadata = originalSessionNameMetadata(state.sessionNameMetadata, hit.reference)
+   const promptTitle = metadata?.promptTitle, fallbackLabel = session?.label ?? metadata?.label
+   const providerLabel = session?.providerId ?? metadata?.providerId ?? 'Agent'
    const userName = session ? state.agentNames[session.id] : undefined
-   const facts = [session?.id, session?.label, session?.providerId, userName, timeline, timeline?.revision, timeline?.items, timeline?.items.length]
+   const candidate = session && !promptTitle && !userName?.trim() ? state.timelines[session.id] : undefined
+   const timeline = candidate?.agentSessionId === hit.reference.agentSessionId &&
+    (!candidate.sourceHostId || candidate.sourceHostId === hit.reference.hostId) ? candidate : undefined
+   const facts = [session?.id, fallbackLabel, providerLabel, userName, promptTitle, timeline, timeline?.revision, timeline?.items, timeline?.items.length]
    if (previous && facts.every((fact, index) => fact === previous![index])) return name
    previous = facts
-   const display = session ? agentDisplayName({ userName, firstPrompt: userName?.trim() ? undefined : firstPromptFromTimeline(timeline), fallbackLabel: session.label.trim() || hit.reference.agentSessionId, providerLabel: session.providerId }) : undefined
+   const display = fallbackLabel === undefined ? undefined : agentDisplayName({ userName, promptTitle, firstPrompt: firstPromptFromTimeline(timeline),
+    fallbackLabel: fallbackLabel.trim() || hit.reference.agentSessionId, providerLabel })
    name = display === hit.reference.agentSessionId ? undefined : display
    return name
   }

@@ -48,7 +48,7 @@ export function resolveAgentName(input: {
   launchName?: string | null | undefined
   /** 首条 prompt / 成员派生。 */
   firstPrompt?: string | null | undefined
-  /** The original owner has already derived the short display title. */
+  /** The original first input's title, even when the opened window starts later. */
   promptTitle?: string | null | undefined
   /** Provider·Workspace 派生，通常是 session.label。 */
   fallback: string
@@ -57,7 +57,7 @@ export function resolveAgentName(input: {
   if (user) return { name: user, source: 'user' }
   const launch = present(input.launchName)
   if (launch) return { name: launch, source: 'launch' }
-  const derived = deriveNameFromPrompt(input.firstPrompt) ?? present(input.promptTitle)
+  const derived = present(input.promptTitle) ?? deriveNameFromPrompt(input.firstPrompt)
   if (derived) return { name: derived, source: 'derived' }
   return { name: input.fallback, source: 'fallback' }
 }
