@@ -40,7 +40,7 @@ nothing about pending review, follow-up work or whether the Session should close
 Read the saved claim or assignment in `goal plan`. For a new worker, include its exact
 Session among the Goal assignees. Send authorized ready work or rework with
 `goal delegate`, using the same `intent.planNodeId` and recorded executor.
-Keep the same node and thread for rework. Use `goal collect` for original reports.
+Keep the same node and thread for rework. Use `goal collect` for original reports and `goal collect --help` to reconcile the Inbox acknowledgement.
 An independent reviewer runs the declared check and uses `goal plan review` with the exact
 delivery hash. Advance dependents after the original signed completion is confirmed.
 
