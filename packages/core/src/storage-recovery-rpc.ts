@@ -207,13 +207,22 @@ export function parseStorageRecoveryResult<M extends StorageRecoveryMethod>(meth
     if (!Array.isArray(p.removeGenerations) || !Array.isArray(p.extraRetainedGenerations)) return invalid()
     const removeGenerations = p.removeGenerations.map(raw => retentionPoint(rpcRecord(raw, ['generationId', 'createdAt'], 'CONTROL_PROTOCOL_ERROR')))
     const extraRetainedGenerations = p.extraRetainedGenerations.map(raw => {
-      const point = rpcRecord(raw, ['generationId', 'createdAt', 'reasons'], 'CONTROL_PROTOCOL_ERROR')
+      const point = rpcRecord(raw, ['generationId', 'createdAt', 'reasons', 'sources', 'proposed'], 'CONTROL_PROTOCOL_ERROR')
       if (!Array.isArray(point.reasons) || !point.reasons.length || new Set(point.reasons).size !== point.reasons.length) return invalid()
       const reasons = point.reasons.map(reason => {
         if (reason === 'restore-operation' || reason === 'latest-complete' || reason === 'source-coverage' || reason === 'member-coverage') return reason
         return invalid()
       })
-      return { ...retentionPoint(point), reasons }
+      if (point.proposed !== undefined && point.proposed !== true || point.sources !== undefined && !Array.isArray(point.sources)) return invalid()
+      const sources = point.sources?.map(raw => {
+        const item = rpcRecord(raw, ['sourceId', 'latestComplete', 'memberCount'], 'CONTROL_PROTOCOL_ERROR')
+        const memberCount = count(item.memberCount)
+        if (typeof item.latestComplete !== 'boolean' || !item.latestComplete && !memberCount ||
+            item.latestComplete && !reasons.includes('source-coverage') || memberCount && !reasons.includes('member-coverage')) return invalid()
+        return { sourceId: string(item.sourceId), latestComplete: item.latestComplete, memberCount }
+      })
+      if (sources && new Set(sources.map(source => source.sourceId)).size !== sources.length) return invalid()
+      return { ...retentionPoint(point), reasons, ...(sources ? { sources } : {}), ...(point.proposed ? { proposed: true as const } : {}) }
     })
     const ids = [...removeGenerations, ...extraRetainedGenerations].map(point => point.generationId)
     if (new Set(ids).size !== ids.length) return invalid()

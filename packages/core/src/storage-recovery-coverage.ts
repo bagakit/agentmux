@@ -1,6 +1,6 @@
 import { AgentMuxError } from './errors.js'
 import { deriveObjectId } from './object-id.js'
-import { recoveryDigest, type RecoveryManifest, type RecoveryMember, type RecoveryRetentionReason } from './storage-recovery.js'
+import { recoveryDigest, type RecoveryManifest, type RecoveryMember, type RecoveryRetentionSource, type RecoveryRetentionReason } from './storage-recovery.js'
 
 const providerSource = 'provider.native'
 const sessionSource = 'core.sessions'
@@ -57,26 +57,31 @@ export async function planRecoveryCoverage(entries: readonly Entry[], retained: 
   const byId = new Map(entries.map(entry => [entry.manifest.generationId, entry]))
   const covered = new Set<string>(), coveredMembers = new Set<string>(), publications: RecoveryManifest[] = []
   const reasonsByGeneration = new Map<string, Set<RecoveryRetentionReason>>()
+  const sourcesByGeneration = new Map<string, RecoveryRetentionSource[]>()
   // A visible replacement from an interrupted attempt needs its own durability confirmation before the original can leave.
   const ordered = [...entries].sort((a, b) => b.manifest.createdAt - a.manifest.createdAt ||
     Number(Boolean(a.manifest.retainedProviderCoverage)) - Number(Boolean(b.manifest.retainedProviderCoverage)))
   for (const { manifest, hash } of ordered) {
-    const neededSources = new Set<string>()
+    const sources: RecoveryRetentionSource[] = []
     const reasons = new Set<RecoveryRetentionReason>()
     for (const source of manifest.sources) {
+      let memberCount = 0
       if (incompleteSources.has(source.id)) for (const member of source.members) {
         const key = JSON.stringify([source.id, member.id])
-        if (!coveredMembers.has(key)) { neededSources.add(source.id); coveredMembers.add(key); reasons.add('member-coverage') }
+        if (!coveredMembers.has(key)) { coveredMembers.add(key); memberCount++ }
       }
-      if (!source.members.length || covered.has(source.id) || manifest.gaps.some(gap => gap.sourceId === source.id)) continue
-      neededSources.add(source.id); covered.add(source.id); reasons.add('source-coverage')
+      const latestComplete = source.members.length > 0 && !covered.has(source.id) && !manifest.gaps.some(gap => gap.sourceId === source.id)
+      if (latestComplete) { covered.add(source.id); reasons.add('source-coverage') }
+      if (memberCount) reasons.add('member-coverage')
+      if (latestComplete || memberCount) sources.push({ sourceId: source.id, latestComplete, memberCount })
     }
-    if (!neededSources.size) continue
+    if (!sources.length) continue
+    sourcesByGeneration.set(manifest.generationId, sources)
     if (retained.has(manifest.generationId)) { reasonsByGeneration.set(manifest.generationId, reasons); continue }
     const providerCuts = manifest.sources.filter(source => source.id === providerSource)
     const provider = providerCuts.length === 1 ? providerCuts[0] : undefined
     // Old v1 readers order ties by generation ID. Replacing a tied point could move its cut.
-    const originalDatabase = neededSources.size === 1 && neededSources.has(providerSource) && !manifest.retainedProviderCoverage &&
+    const originalDatabase = sources.length === 1 && sources[0]!.sourceId === providerSource && !manifest.retainedProviderCoverage &&
       dateCounts.get(manifest.createdAt) === 1 ? sessionDatabase(manifest) : undefined
     const ids = originalDatabase && provider && providerSessionIds(provider.members)
     if (!confirm || !provider || !ids?.length || !originalDatabase || !newerDatabase || originalDatabase.target !== newerDatabase.target ||
@@ -95,8 +100,9 @@ export async function planRecoveryCoverage(entries: readonly Entry[], retained: 
       }
       retained.add(generationId)
     }
+    sourcesByGeneration.set(generationId, sources)
     reasonsByGeneration.set(generationId, reasons)
     publications.push(supplemental)
   }
-  return { publications, reasonsByGeneration }
+  return { publications, reasonsByGeneration, sourcesByGeneration }
 }
