@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { createHash } from 'node:crypto'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import type { AgentSessionHistoryItem, ConversationTimelineReadInput, ConversationWindowAssembly } from '@agentmux/core'
+import type { AgentSessionHistoryItem, AgentTimelineItem, ConversationTimelineReadInput, ConversationWindowAssembly } from '@agentmux/core'
 import { consumeConversationWindowPage } from '@agentmux/core/conversation'
 import { AgentMuxControlServer } from '../../../packages/core/src/public-rpc-server'
 import { connectAgentMuxRpc } from '../../../packages/core/src/public-rpc-client'
@@ -17,11 +17,13 @@ import { nativeHistoryFixture, jsonl } from '../../../packages/core/test/fixture
 import { grokUser, grokChunk, grokDone } from '../../../packages/core/test/fixtures/grok-updates'
 import { objectCliEnvironment } from '../../../packages/core/test/helpers/object-cli-rpc'
 import { runSourceObjectCli } from '../../../packages/core/test/helpers/source-object-cli'
+import { settledConversationOpening } from '../../../packages/core/test/helpers/settled-conversation-opening'
 import { isolateCoreFixtureEnvironment } from './helpers/isolate-core-environment'
 import { StaticActivityView } from './helpers/conversation-static-fixture'
 
 const native = 'native-main', sid = 'synthetic-input-recipient'
 const uiFrame = process.env.AGENTMUX_GROK_UI_FRAME
+const questionUiFrame = process.env.AGENTMUX_GROK_QUESTION_UI_FRAME
 const notice = '<system-reminder>\nMonitor "original-task" ended.\nKeep the complete original notification.\n</system-reminder>'
 const answer = 'Original public reply stays readable.'
 const synthetic = (text = notice, meta: object = { syntheticPrompt: true, hideFromScrollback: true }) => {
@@ -58,7 +60,8 @@ async function rpcFixture(rows: object[]) {
   async function window(input: Omit<ConversationTimelineReadInput, 'hostId' | 'agentSessionId'> = {}) {
     let pending: ConversationWindowAssembly | undefined, cursor: string | undefined
     for (;;) {
-      const page = await rpc.call('agent.conversation.inspect', { ...ref, limit: 100, maxBytes: 1048576, ...input, ...(cursor ? { cursor } : {}) })
+      const page = await settledConversationOpening(request => rpc.call('agent.conversation.inspect', request),
+        { ...ref, limit: 100, maxBytes: 1048576, ...input, ...(cursor ? { cursor } : {}) })
       const result = consumeConversationWindowPage(page, pending)
       if (result.kind === 'complete') {
         const snapshot = result.snapshot
@@ -72,6 +75,60 @@ async function rpcFixture(rows: object[]) {
 }
 const draw = (node: ReactNode, level: 'simple' | 'system' = 'simple') => act(async () => root.render(<ClientUiProvider platform={{ ...platform, conversationDetailLevel: level }}>{node}</ClientUiProvider>))
 const text = (item: AgentSessionHistoryItem) => item.contentParts.map(part => part.kind === 'text' ? part.text : '').join('')
+
+it('reads a completed Grok question answer without treating an equal terminal write as native admission', async () => {
+  const body = 'Keep the existing deployment.'
+  const question = 'Which deployment should we keep?'
+  const update = {
+    sessionUpdate: 'tool_call_update',
+    toolCallId: 'original-question',
+    status: 'completed',
+    rawOutput: { type: 'AskUserQuestion', UserAnswered: {
+      message: 'Original provider report',
+      answers: [{ question, options: ['Keep existing'], picked: [], typed: body }]
+    } }
+  }
+  const row = (change: object) => ({ method: 'session/update', timestamp: 6,
+    params: { sessionId: native, _meta: { promptId: 'original-turn' }, update: { ...update, ...change } } })
+  const f = await rpcFixture([row({ status: 'in_progress' }), row({ rawOutput: { ...update.rawOutput, type: 'OtherTool' } }), row({})])
+  const input: AgentTimelineItem = {
+    id: 'prompt:original-terminal', agentSessionId: sid, kind: 'user_message', source: 'user', title: 'User message',
+    status: 'recorded', createdAt: 1_479, updatedAt: 1_718, content: body, authorHuman: true, publicContent: 'confirmed',
+    inputRef: { kind: 'prompt', agentSessionId: sid, expectedRun: f.session.run, submissionId: 'original-terminal' },
+    inputOrigin: { queueId: 'fixture-input-queue', incarnation: 'fixture-original', sequence: 1 },
+    inputSubmission: { status: 'terminal-confirmed', observation: 'closed' }
+  }
+  await f.store.applyTimelineMutation({ type: 'append', agentSessionId: sid, item: input })
+  const history = await f.rpc.call('agent.history', { ...f.ref, source: 'native', limit: 100 })
+  const originals = history.items.flatMap(entry => entry.kind === 'item' ? [entry.item as AgentSessionHistoryItem] : [])
+  expect(originals.map(item => item.kind)).toEqual(['activity', 'activity', 'user-message'])
+  const original = originals[2]!
+  expect(original).toMatchObject({ turnId: 'original-turn', questionAnswers: [{
+    questionId: JSON.stringify(['grok-ask-user-question', 'original-question', 0]), answer: body, prompt: question
+  }] })
+  expect(JSON.parse(text(original))).toEqual(update.rawOutput)
+  const loader = pathToFileURL(join(process.cwd(), 'packages/core/test/fixtures/hook-delivery/source-loader.mjs'))
+  const cli = await runSourceObjectCli(['--endpoint', 'unix:' + join(f.root, 'private.sock'), 'agent', 'history', '--host', 'local',
+    '--session', sid, '--source', 'native', '--limit', '100'], objectCliEnvironment(f.root), '', 15000, loader)
+  expect(cli.code, cli.stderr).toBe(0)
+  expect(JSON.parse(cli.stdout).result.items.find((entry: { item?: AgentSessionHistoryItem }) => entry.item?.id === original.id).item).toEqual(original)
+
+  const snapshot = await f.window({ inputProjection: 'committed' }), value = projectConversationWindow(snapshot)
+  const terminal = snapshot.units.find(unit => unit.records.some(record => record.reference?.source.recordId === input.id))!
+  const nativeAnswer = snapshot.units.find(unit => unit.records.some(record => record.reference?.source.recordId === original.id))!
+  expect(terminal).toBeDefined()
+  expect(nativeAnswer).toBeDefined()
+  expect(terminal.event.id).not.toBe(nativeAnswer.event.id)
+  await draw(<ConversationView sessionId={sid} executionHostId="local" records={value.records}
+    originalRecords={value.originalRecords} page={value.historyPage ?? null} timeline={value.captured} />)
+  const mark = host.querySelector<HTMLElement>('.conversation-receipt-mark')!
+  expect(mark.textContent).toContain('已送入终端')
+  expect(mark.getAttribute('aria-label')).toContain('Agent 接收未确认')
+  expect(host.querySelector('[data-recorded-question-reply]')?.textContent).toContain(body)
+  expect(host.querySelector('[data-recorded-question-reply]')?.textContent).toContain(question)
+  expect(f.controls.flatMap(control => control.mock.calls)).toEqual([])
+  if (questionUiFrame) await writeFile(questionUiFrame, JSON.stringify(snapshot))
+})
 
 it('uses only original boolean synthetic metadata and preserves native body, privacy and physical identities', async () => {
   const wrongContent = grokUser(native, notice), wrongParams = grokUser(native, notice)
@@ -118,10 +175,12 @@ it('keeps the original system purpose through public RPC history, deferred exact
   const cli = await runSourceObjectCli(['--endpoint', 'unix:' + join(f.root, 'private.sock'), 'agent', 'history', '--host', 'local', '--session', sid, '--source', 'native', '--limit', '100', '--max-bytes', '131072'], env, '', 15000, loader)
   expect(cli.code, cli.stderr).toBe(0)
   expect(JSON.parse(cli.stdout).result.items.find((entry: { item?: AgentSessionHistoryItem }) => entry.item?.id === original.id).item).toEqual(original)
-  const cliFrame = await runSourceObjectCli(['--endpoint', 'unix:' + join(f.root, 'private.sock'), 'agent', 'conversation', 'inspect', '--input', '-'], env,
-    JSON.stringify({ ...f.ref, limit: 100, maxBytes: 1048576, processDetails: 'deferred' }), 15000, loader)
-  expect(cliFrame.code, cliFrame.stderr).toBe(0)
-  const cliPage = JSON.parse(cliFrame.stdout).result
+  const cliPage = await settledConversationOpening(async request => {
+    const cliFrame = await runSourceObjectCli(['--endpoint', 'unix:' + join(f.root, 'private.sock'), 'agent', 'conversation', 'inspect', '--input', '-'],
+      env, JSON.stringify(request), 15000, loader)
+    expect(cliFrame.code, cliFrame.stderr).toBe(0)
+    return JSON.parse(cliFrame.stdout).result
+  }, { ...f.ref, limit: 100, maxBytes: 1048576, processDetails: 'deferred' })
   const accepted = consumeConversationWindowPage(cliPage)
   expect(accepted.kind).toBe('complete')
   cleanups.push(() => f.rpc.call('agent.conversation.release', { ...f.ref, view: cliPage.window.view }))

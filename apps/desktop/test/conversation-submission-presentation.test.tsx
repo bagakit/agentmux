@@ -174,7 +174,7 @@ it.each(['shared', 'desktop'])('uses one original message card when the exactly 
   const card = capturedCard('native-empty-input')
   expect(paragraphs(card.querySelector('.log-turn__body')!)).toBe(original)
   expect(host.querySelectorAll('.log-turn')).toHaveLength(1)
-  expect(card.textContent).toMatch(/Agent 接收(?:未确认|待核实)/u)
+  expect(card.textContent).toContain('已送入终端')
   expect(card.querySelector('[aria-label="Copy message"]')).not.toBeNull()
   const native = host.querySelector<HTMLDetailsElement>('[data-original-contribution]')!
   expect(native).not.toBeNull(); expect(native.open).toBe(false)
@@ -193,7 +193,7 @@ it.each(['shared', 'desktop'])('keeps unassociated originals as independently re
   expect(host.querySelectorAll('[data-conversation-event-id]')).toHaveLength(2)
   expect([...host.querySelectorAll('.log-turn__body')].map(paragraphs)).toEqual([original, original])
   const card = capturedCard('same-text'), key = card.dataset.messageSourceKey
-  expect(card.textContent).toMatch(/Agent 接收(?:未确认|待核实)/u)
+  expect(card.textContent).toContain('已送入终端')
   await act(async () => card.querySelector<HTMLButtonElement>('[aria-label="Copy message"]')!.click())
   expect(copy.mock.calls.at(-1)?.[0]).toBe(original)
   await act(async () => card.querySelector<HTMLButtonElement>('[aria-label="Message details"]')!.click())

@@ -10,9 +10,10 @@ export default defineConfig({ ...base, cacheDir: '.tmp/grok-synthetic-input/cach
   transform(source, id) {
     const file = relative(root, id.split('?')[0]!)
     if (file !== 'packages/providers/src/grok/native-history.ts') return
-    const needle = mutation === 'omit-purpose' ? ", recordPurpose: 'system-event' as const" : "isRecord(update._meta) && update._meta.syntheticPrompt === true"
+    const needle = mutation === 'omit-purpose' ? ", recordPurpose: 'system-event' as const"
+      : mutation === 'omit-question-answer' ? 'if (answers && turnId)' : "isRecord(update._meta) && update._meta.syntheticPrompt === true"
     if (mutation && source.split(needle).length !== 2) throw Error('Grok source mutation must hit one actual owner contribution')
-    const code = mutation ? source.replace(needle, mutation === 'omit-purpose' ? '' : 'false') : source
+    const code = mutation ? source.replace(needle, mutation === 'omit-purpose' ? '' : mutation === 'omit-question-answer' ? 'if (false)' : 'false') : source
     const sha = (value: string) => createHash('sha256').update(value).digest('hex')
     if (loaded) appendFileSync(loaded, JSON.stringify({ file, source: sha(source), consumed: sha(code), mutated: code !== source }) + '\n')
     return code
