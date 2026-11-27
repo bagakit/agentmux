@@ -149,7 +149,7 @@ export function useComposerAttachments({ scope, sessionControl, retainImage, hos
       const paths = await api.ui.chooseFiles(resource.workspacePath ? { defaultPath: resource.workspacePath } : undefined, document)
       return paths?.length ? appendSelectedFileReferences('', paths, resource.workspacePath) : null
     })
-  })
+  }, 'choose-files')
   const shortcutKey = JSON.stringify([scope, document?.windowId, document?.documentGeneration])
   const shortcutFocus = useRef<{ key: string; element: HTMLElement; editor: ComposerInsertionHandle | null } | null>(null)
   async function attachCapture(resolve: () => Promise<string | null>, documentKey?: string): Promise<void> {

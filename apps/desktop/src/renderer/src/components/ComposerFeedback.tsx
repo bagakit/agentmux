@@ -6,7 +6,7 @@ import { copyTextToClipboard } from '../lib/clipboard-copy'
 import { messageDeliveryDiagnostics } from '../lib/message-delivery-diagnostics'
 
 type Action = () => void | Promise<void>
-type Failure = { generation: number; message: string; error: unknown; retry?: () => void }
+type Failure = { generation: number; source: string | Action | undefined; message: string; error: unknown; retry?: () => void }
 
 /** Local user actions own their feedback; delivery/Runtime facts remain with their existing owners. */
 export function useComposerFeedback(scope: string) {
@@ -22,15 +22,18 @@ export function useComposerFeedback(scope: string) {
   const generation = currentScope.current.generation
   const [failure, setFailure] = useState<Failure | null>(null)
   const isCurrent = () => mounted.current && currentScope.current.generation === generation
-  function report(error: unknown, retry?: Action) {
+  function report(error: unknown, retry?: Action, source: string | Action | undefined = retry) {
     if (!isCurrent()) return
     const presented = presentError(error)
-    setFailure({ generation, message: presentMessageDeliveryFailure({ error, context: 'tool' }).state || presented,
-      error, ...(retry ? { retry: () => { void run(retry) } } : {}) })
+    const entry: Failure = { generation, source, message: presentMessageDeliveryFailure({ error, context: 'tool' }).state || presented, error }
+    if (retry) entry.retry = () => { void run(retry, source, entry) }
+    setFailure(entry)
   }
-  async function run(action: Action): Promise<void> {
-    setFailure(null)
-    try { await action() } catch (error) { report(error, action) }
+  async function run(action: Action, source: string | Action = action, prior = failure): Promise<void> {
+    try {
+      await action()
+      if (isCurrent() && prior?.source === source) setFailure(current => current === prior ? null : current)
+    } catch (error) { report(error, action, source) }
   }
   return { failure: failure?.generation === generation ? failure : null, isCurrent, report, run, dismiss: () => setFailure(null) }
 }

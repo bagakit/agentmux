@@ -42,7 +42,7 @@ export function AgentComposerTools({ active = true, disabled, commands, skillDir
   onChooseSkill(skill: AgentSkill): void
   onCommand(text: string, item: ComposerSuggestion): void
   onCapture?: (mode?: import('../../../shared/screenshot-source').ScreenshotCaptureMode, options?: import('../../../shared/screenshot-source').ScreenshotCaptureOptions) => Promise<void>
-  runAction(action: () => void | Promise<void>): Promise<void>
+  runAction(action: () => void | Promise<void>, source?: string): Promise<void>
 }) {
   const skills = skillDirectory?.value ?? []
   const loading = skillDirectory?.loading
@@ -65,7 +65,7 @@ export function AgentComposerTools({ active = true, disabled, commands, skillDir
   function refreshSkills() {
     // A retained directory shows its own refresh and retry beside the original choices.
     if (hasKnownSkills) void loadSkills().catch(() => {})
-    else void runAction(discoverSkills)
+    else void runAction(discoverSkills, 'skills-discovery')
   }
 
   async function capture(mode?: import('../../../shared/screenshot-source').ScreenshotCaptureMode, options?: import('../../../shared/screenshot-source').ScreenshotCaptureOptions) {
@@ -96,7 +96,7 @@ export function AgentComposerTools({ active = true, disabled, commands, skillDir
     {mode !== 'collapsed' && <span className="composer-tool-group" role="group" aria-label="Draft tools">
     {referenceTools}
     {onCapture ? <button type="button" className="composer-tool" disabled={disabled || capturing}
-      aria-label="Capture a screen region" title={isMacPlatform() ? `Capture a screen region (${SCREENSHOT_SHORTCUTS.map(binding => `${formatChord(binding.chord, true).join('')} ${binding.background === 'included' ? 'includes' : 'hides'} AgentMux`).join(' · ')} · system-wide)` : 'Capture a screen region'} onClick={() => { void runAction(() => capture()) }}>{capturing ? <ThemeStatusLoadingIcon size={14} animation="spin" /> : <ThemeActionCaptureIcon size={14} />} <span className="composer-tool__label">Capture</span></button> : null}
+      aria-label="Capture a screen region" title={isMacPlatform() ? `Capture a screen region (${SCREENSHOT_SHORTCUTS.map(binding => `${formatChord(binding.chord, true).join('')} ${binding.background === 'included' ? 'includes' : 'hides'} AgentMux`).join(' · ')} · system-wide)` : 'Capture a screen region'} onClick={() => { void runAction(() => capture(), 'capture') }}>{capturing ? <ThemeStatusLoadingIcon size={14} animation="spin" /> : <ThemeActionCaptureIcon size={14} />} <span className="composer-tool__label">Capture</span></button> : null}
     <SearchChoiceDialog label="Skills" searchLabel="Find skills" clearLabel="Clear skills search" previewOnHover
       boundary={composerBoundary} presented={active}
       trigger={<button type="button" className="composer-tool" disabled={disabled} aria-label="Choose a skill" title="Choose a skill">
