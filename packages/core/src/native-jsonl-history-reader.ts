@@ -13,6 +13,7 @@ import { reportSessionHistoryProgress, SESSION_HISTORY_MAX_PAGE_BYTES, SESSION_H
 import parser from 'stream-json/parser.js'
 import Assembler from 'stream-json/assembler.js'
 import type { Token } from 'stream-json/parser.js'
+import { nativeDataGeneration } from './native-file-clone.js'
 import { nativeInlineImageIdentity } from './native-history-image-identity.js'
 import { materializeNativeContent } from './native-history-content.js'
 import { nativeSourceText, nativeStringMetadata, appendNativeStringMetadata, type NativeHistoryItem, type NativeText } from './native-history-value.js'
@@ -57,6 +58,11 @@ function decodeCursor(text: string): Cursor {
     if (error instanceof AgentMuxError) throw error
     return failure('INVALID_CURSOR', 'Native history cursor is invalid; reopen the newest page.')
   }
+}
+
+function observedDataGeneration(file: FileHandle): number | undefined {
+  try { return nativeDataGeneration(file) }
+  catch { return undefined } // The original read does not require a supported filesystem generation.
 }
 
 /** Bounded physical allocations. Total scan IO follows the related source; it is not a lifetime quota. */
@@ -113,6 +119,7 @@ export class NativeJsonlHistoryReader {
   private cacheStart = 0
   private forwardCache: Buffer = Buffer.alloc(0)
   private forwardCacheStart = 0
+  private delimiterGeneration: number | undefined
   private head = ''
   private tail = ''
   private readonly stringSources = new WeakMap<object, Map<string, { value: string | NativeText; start: number; end: number; text?: NativeText }>>()
@@ -228,6 +235,7 @@ export class NativeJsonlHistoryReader {
       }
       const reader = new NativeJsonlHistoryReader(context, file, current, current.size, cursor, activeBudget, physicalPath)
       reader.snapshotCursor = captured ?? retained; reader.snapshotLease = lease
+      if (!lease) reader.delimiterGeneration = observedDataGeneration(file)
       if (lease) { reader.cut = lease.manifest.end; reader.position = reader.cut }
       if (cursor) await reader.verifyUnchanged()
       return reader
@@ -356,7 +364,7 @@ export class NativeJsonlHistoryReader {
     return this.cache
   }
 
-  /** Reuse delimiter bytes within this open snapshot; parsing and integrity checks read the original file. */
+  /** Forward delimiter discovery shares one bounded buffer within this open reader. */
   private async blockStartingAt(start: number): Promise<Buffer> {
     this.check()
     if (start < this.forwardCacheStart || start >= this.forwardCacheStart + this.forwardCache.length) {
@@ -364,6 +372,20 @@ export class NativeJsonlHistoryReader {
       this.forwardCacheStart = start
     }
     return this.forwardCache.subarray(start - this.forwardCacheStart, Math.min(this.forwardCache.length, this.cut - this.forwardCacheStart))
+  }
+
+  /** Reuse one complete physical record. Ordinary live files without a confirmed
+   * data generation continue through the original file read, including mmap writers. */
+  private cachedRecord(start: number, end: number): Buffer | undefined {
+    if (!this.snapshotLease && this.delimiterGeneration === undefined) return
+    for (const [base, bytes] of [[this.cacheStart, this.cache], [this.forwardCacheStart, this.forwardCache]] as const) {
+      if (start < base || end > base + bytes.length) continue
+      if (!this.snapshotLease && observedDataGeneration(this.file) !== this.delimiterGeneration) {
+        this.delimiterGeneration = undefined
+        return
+      }
+      return bytes.subarray(start - base, end - base)
+    }
   }
 
   /** Streaming tokens retain small metadata while large strings stay at their exact physical extent. */
@@ -422,8 +444,9 @@ export class NativeJsonlHistoryReader {
     })
     try {
       await this.verifyUnchanged()
+      const cached = this.cachedRecord(start, end)
       for (let position = start; position < end; position += 64 * 1024) {
-        const bytes = await this.read(position, Math.min(64 * 1024, end - position))
+        const bytes = cached ?? await this.read(position, Math.min(64 * 1024, end - position))
         // Locate JSON string lexemes without interpreting JSON or retaining their content.
         for (let index = 0; index < bytes.length; index++) {
           const byte = bytes[index]!
