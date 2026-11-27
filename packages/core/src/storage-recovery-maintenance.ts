@@ -7,6 +7,7 @@ import { AgentMuxFileAgentSessionStore } from './agent-session-store.js'
 import { DurableAgentMuxMessageQueue } from './agent-global-message-queue.js'
 import { AgentMuxSpatialStateStore } from './spatial-state.js'
 import { AgentMuxStorageRecovery, recoveryDigest, restoreMissingRecoveryFile, type RecoveryRestoreMember, type RecoverySource } from './storage-recovery.js'
+import { retainedProviderCoverageGap } from './storage-recovery-coverage.js'
 import { legacySessionRecoverySource, semanticRecoverySource, sessionRecoverySource } from './storage-recovery-sources.js'
 import { AgentMuxControlServer } from './public-rpc-server.js'
 import { STORAGE_RECOVERY_METHODS } from './storage-recovery-rpc.js'
@@ -82,6 +83,7 @@ export async function openAgentMuxStorageRecovery(options: AgentMuxStorageMainte
     if (options.generationId !== undefined && !/^[A-Za-z0-9_-]{1,100}$/u.test(options.generationId)) throw new AgentMuxError('Select an exact original generation.', 'STORAGE_RECOVERY_INVALID')
     const names = options.generationId ? [options.generationId + '.json'] : (await readdir(join(directory, 'generations')).catch(error => { if (error.code === 'ENOENT') return []; throw error })).filter(name => /^[A-Za-z0-9_-]{1,100}\.json$/u.test(name))
     const enrolled = new Map<string, RecoverySource>()
+    const observedSources = new Set<string>()
     for (const name of names.sort().reverse()) {
       let value: Record<string, unknown>
       try {
@@ -94,10 +96,15 @@ export async function openAgentMuxStorageRecovery(options: AgentMuxStorageMainte
         continue
       }
       identities.add(value.namespace)
+      if (Array.isArray(value.gaps)) for (const gap of value.gaps) {
+        if (typeof gap?.sourceId === 'string' && gap.sourceId && !retainedProviderCoverageGap(gap)) observedSources.add(gap.sourceId)
+      }
       // Protected original manifests enroll original data owners, never a new
       // client, default document or caller-supplied path from an RPC request.
       if (Array.isArray(value.sources)) for (const source of value.sources) {
-        if (!source || typeof source !== 'object' || !Array.isArray(source.members) || enrolled.has(source.id)) continue
+        if (typeof source?.id !== 'string' || !source.id || !Array.isArray(source.members)) continue
+        observedSources.add(source.id)
+        if (enrolled.has(source.id)) continue
         const original = source.members.find((member: { id?: string }) => member.id === (source.id === 'core.spatial' ? 'original' : 'journal'))
         if (!original || typeof original.target !== 'string' || !isAbsolute(original.target)) continue
         if (source.id === 'core.spatial') enrolled.set(source.id, new AgentMuxSpatialStateStore(original.target).storageRecoverySource())
@@ -119,9 +126,15 @@ export async function openAgentMuxStorageRecovery(options: AgentMuxStorageMainte
     const store = new AgentMuxFileAgentSessionStore(options.storePath)
     const semanticPaths = ['semantic-runtime.json', 'semantic-runtime.json.original', 'agent-creation-identity.json', 'agent-creation-identity.json.original', 'agent-creation-trusted-sources', 'agent-message-trusted-sources', 'host-executors.json'].map(name => join(options.stateDirectory, name))
     const external = options.recoverySources ?? []
-    const recovery = new AgentMuxStorageRecovery(directory, namespace, [sessionRecoverySource(store), legacySessionRecoverySource(store.path),
+    const sources = [sessionRecoverySource(store), legacySessionRecoverySource(store.path),
       semanticRecoverySource(options.stateDirectory, directory, semanticPaths, semanticIdentityValidator(options, namespace)),
-      ...[...enrolled.values()].filter(source => !external.some(owner => owner.id === source.id)), ...external], undefined, { admit: input => store.admitRecoveryInputCut(input) })
+      ...[...enrolled.values()].filter(source => !external.some(owner => owner.id === source.id)), ...external]
+    for (const source of sources) observedSources.delete(source.id)
+    // A cold capture can retain the identities of unavailable original owners without adopting their paths or restore authority.
+    for (const id of observedSources) sources.push({ id, async capture() {
+      return { revision: 'unavailable', members: [], gaps: [{ sourceId: id, code: 'RECOVERY_SOURCE_UNAVAILABLE' }] }
+    } })
+    const recovery = new AgentMuxStorageRecovery(directory, namespace, sources, undefined, { admit: input => store.admitRecoveryInputCut(input) })
     let closed = false
     return { recovery, async close() { if (closed) return; closed = true; try { await recovery.dispose() } finally { await lock.close() } } }
   } catch (error) { await lock.close(); throw error }
