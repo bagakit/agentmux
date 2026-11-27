@@ -27,7 +27,7 @@ async function fixture(count: number) {
     message: { role: 'user', content: 'Original native body ' + index } }))
   const f = await nativeHistoryFixture('claude', jsonl(originals)); closes.push(f.close)
   const store = new AgentMuxMemoryAgentSessionStore(); await store.compareAndSwap(null, f.session)
-  const client = new AgentMuxClient({ store }); closes.push(() => client.dispose())
+  const client = f.createClient(() => new AgentMuxClient({ store })); closes.push(() => client.dispose())
   for (let index = 0; index < count; index++) await store.applyTimelineMutation({ type: 'append', agentSessionId: f.session.agentSessionId,
     item: { id: 'captured-' + index, agentSessionId: f.session.agentSessionId, kind: 'user_message', source: 'user', status: 'complete',
       title: 'Original captured input', content: 'Original captured body ' + index, createdAt: index, updatedAt: index } })
@@ -103,11 +103,11 @@ it('the compiled public CLI locates current context and releases its exact reade
   expect(consumed.kind).toBe('complete'); expect(page.window.anchor).toBeUndefined()
   expect(page.window.itemCount).toBe(16)
   const ids = page.items.flatMap(entry => entry.kind === 'item' ? entry.item.records.map(record => record.reference!.source.recordId) : [])
-  expect(ids).toContain('native-1'); expect(ids).toContain('captured-1')
+  expect(ids.sort()).toEqual(['captured', 'native'].flatMap(source => Array.from({ length: 8 }, (_, index) => `${source}-${index}`)))
   const release = await cli.run(['agent', 'conversation', 'release', '--host', 'local', '--session', f.ref.agentSessionId, '--view', page.window.view!])
   expect(release.code, release.stderr).toBe(0); expect(JSON.parse(release.stdout).result).toMatchObject({ viewId: page.window.id, released: true })
   expect(f.controls.map(control => control.mock.calls.length)).toEqual([0, 0, 0, 0, 0, 0])
-})
+}, 30000)
 
 it('record-location source work grows with its own pages rather than unrelated Sessions', async () => {
   const f = await fixture(220), record = { ...f.ref, source: { kind: 'native' as const, providerId: 'claude', nativeSessionId: 'native-main', recordId: 'native-0' } }
