@@ -34,7 +34,13 @@ export async function exerciseTieredReading({ read, ready, click, shot, scene, f
   await shot('current')
   const beforeOpen = await read('performance.now()')
   await click(header)
-  const heads = await receipt('event.tier.cursor === ' + JSON.stringify(group.read), 'the exact group page response')
+  // An independent source can settle after the original group first appears.
+  // The clicked current version must use a capability already issued by that same parent.
+  const heads = await receipt(`event.tier.groupPage?.id === ${JSON.stringify(group.id)} &&
+    event.tier.groupPage.revision === ${JSON.stringify(group.revision)} &&
+    event.tier.groupPage.offset === 0 && (${reads}).some(parent =>
+      parent.tier?.windowId === ${JSON.stringify(parent.windowId)} &&
+      parent.tier.groups.some(issued => issued.id === event.tier.groupPage.id && issued.read === event.tier.cursor))`, 'the exact group page response')
   await ready(query(step) + '?.textContent.includes(' + JSON.stringify(tierTool) + ')')
   check(heads.windowId !== parent.windowId, 'Group disclosure opens an independent child reading view')
   const headsCount = await count(step)
