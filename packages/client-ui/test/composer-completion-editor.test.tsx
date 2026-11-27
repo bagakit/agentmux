@@ -354,3 +354,16 @@ it('accepts the sole available reference with Tab and skips ambiguous identities
   expect(draft()).toBe(agent('exact') + ' ')
   expect(submitted).not.toHaveBeenCalled(); expect(queued).not.toHaveBeenCalled()
 })
+
+it('keeps the focused Agent when live activity reorders suggestions', async () => {
+  const a = { id: 'a', text: '@Same', description: 'First', insertText: agent('a') }
+  const b = { ...a, id: 'b', description: 'Second', insertText: agent('b') }
+  const scene = await mount('@Sa', { references: [a, b] }, true)
+  await caretAtText('@Sa'); await key('Tab')
+  const original = document.activeElement
+  await scene.update({ references: [b, a] })
+  expect(document.activeElement).toBe(original)
+  await key('Enter')
+  expect(draft()).toBe(agent('a') + ' ')
+  expect(scene.submitted).not.toHaveBeenCalled()
+})
