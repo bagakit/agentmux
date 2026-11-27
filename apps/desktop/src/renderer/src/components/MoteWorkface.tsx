@@ -278,16 +278,43 @@ function MoteWorkfaceBody({ scope, workspaceId, topicId, floating = false, visib
   const inputScopeKey = selectedCurrentMain
     ? JSON.stringify([owner, conversationEntry, entryToken, selectedRegionId, selectedCurrentMain, main?.roleRevision, mainOccurrence?.session?.control]) : null
   const inputScope = useMemo(() => inputScopeKey ? {} : null, [inputScopeKey])
+  const threadScope = JSON.stringify([owner, visible, section, presentation, entryToken, selectedRegionId, currentLocal.period])
+  const [threadInput, setThreadInput] = useState<{ scope: string; sessionId: string; operations: string[] } | null>(null)
   const [rolloverInput, setRolloverInput] = useState<{ scope: object; sessionId: string; operationId: string } | null>(null)
   const rolloverTarget = dialogue?.target, roleRevision = main?.roleRevision
   const ownsInput = useCallback((entry: AgentSteerQueueEntry) => !entry.archived && entry.moteMain && rolloverTarget &&
     entry.moteMain.expectedRoleRevision === roleRevision && sameMotePreferencesTarget(entry.moteMain.target, rolloverTarget), [rolloverTarget, roleRevision])
   const noteInputAdmission = useCallback((sessionId: string, operationId: string) => {
     if (!inputScope) return
+    const justAdmitted = useAppStore.getState().agentSteerQueues[sessionId]?.find(item => item.operationId === operationId)
+    if (justAdmitted?.mainThread) {
+      setThreadInput(previous => ({ scope: threadScope, sessionId, operations: [
+        ...(previous?.scope === threadScope && previous.sessionId === sessionId ? previous.operations : []), operationId
+      ] }))
+      return
+    }
     const overlappingInput = useAppStore.getState().agentSteerQueues[sessionId]?.some(entry => entry.operationId !== operationId &&
       ownsInput(entry) && !entry.inputReceipt && !entry.resumeInputReceipt && !entry.awaitingExplicitSend)
     setRolloverInput(overlappingInput ? null : { scope: inputScope, sessionId, operationId })
-  }, [inputScope, ownsInput])
+  }, [inputScope, ownsInput, threadScope])
+  const threadSetup = useAppStore(state => threadInput?.scope === threadScope
+    ? state.agentSteerQueues[threadInput.sessionId]?.find(item => threadInput.operations.includes(item.operationId) &&
+      item.mainThreadSetup?.binding === 'confirmed')?.mainThreadSetup
+    : undefined)
+  const refreshDialogue = dialogue?.refresh
+  const refreshedThread = useRef<string | undefined>(undefined)
+  useEffect(() => {
+    if (!threadInput || !threadSetup || threadSetup.binding !== 'confirmed' || !threadSetup.reference) return
+    const next = threadSetup.reference
+    if (refreshedThread.current !== threadSetup.operationId) {
+      refreshedThread.current = threadSetup.operationId
+      refreshDialogue?.()
+    }
+    if (!currentMain || mainOccurrence?.session?.control.kind !== 'agent' ||
+        mainOccurrence.session.control.agentSessionId !== currentMain.sessionId) return
+    if (currentMain.hostId !== next.hostId || currentMain.sessionId !== next.sessionId) return
+    if (openMain(currentMain)) setThreadInput(null)
+  }, [threadInput, threadSetup, refreshDialogue, currentMain, mainOccurrence, selectReference])
   const rolloverQueue = useAppStore(state => rolloverInput && rolloverInput.scope === inputScope
     ? state.agentSteerQueues[rolloverInput.sessionId] : undefined)
   useEffect(() => {

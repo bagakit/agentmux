@@ -358,10 +358,13 @@ export function AgentSessionComposer({
   const sendDirect = useAppStore.getState().send
   function send(value: string, options?: Parameters<typeof sendDirect>[5]): boolean {
     const noteAdmission = moteMain && moteComposer?.active ? moteWorkface?.noteInputAdmission : undefined
+    const logical = moteMain && moteComposer?.active && !options?.inputImages?.length && !options?.browserInput &&
+      !options?.browserRecipient && !options?.reaction
     return sendDirect(ownerKey, value, feedback.report, 'manual', undefined, {
       ...options, moteSource: moteInputSource(sessionId, mailboxOrigin), moteMain,
+      ...(logical ? { mainThread: true as const } : {}),
       ...(noteAdmission ? { onAdmitted: (operationId: string) => { options?.onAdmitted?.(operationId); noteAdmission(ownerKey, operationId) } } : {}),
-      ...(session?.kind === 'agent' ? { originalSession: session } : {}), ...(source ? { originalMember: source.target } : {})
+      ...(session?.kind === 'agent' ? { originalSession: session } : {}), ...(source && !logical ? { originalMember: source.target } : {})
     })
   }
   const interrupt = useAppStore.getState().interrupt
@@ -452,6 +455,10 @@ export function AgentSessionComposer({
   }
 
   function queue(): void {
+    if (moteMain && moteComposer?.active && submitMode.primaryAction !== 'stop' && !(session?.kind === 'agent' && session.pendingInteraction)) {
+      submit()
+      return
+    }
     if (!acceptsMoteMainInput()) return
     const original = readDraft()
     const { text: value, inputImages } = expandComposerInput(original.text)

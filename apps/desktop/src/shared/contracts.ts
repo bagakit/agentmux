@@ -2006,6 +2006,8 @@ export type AgentMuxDesktopApi = {
   }
   moteGroup: { call<M extends MoteGroupClientMethod>(method: M, input: AgentMuxRpcParams<M>): Promise<AgentMuxRpcResult<M>> }
   moteDialogue: {
+    submitInput(params: import('@agentmux/core/mote-dialogue').MoteThreadInputSubmit): Promise<import('@agentmux/core/mote-dialogue').MoteDialogueInputInspection>
+    inspectInput(params: import('@agentmux/core/mote-dialogue').MoteDialogueInputRead): Promise<import('@agentmux/core/mote-dialogue').MoteDialogueInputInspection>
     handson: {
       open(params: import('@agentmux/core/mote-dialogue').MoteHandsonOpen): Promise<import('@agentmux/core/mote-dialogue').MoteHandsonThread>
       list(params: import('@agentmux/core/mote-dialogue').MoteHandsonList): Promise<import('@agentmux/core/mote-dialogue').MoteHandsonPage>

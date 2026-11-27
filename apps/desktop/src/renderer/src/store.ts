@@ -1000,6 +1000,7 @@ type AgentSteerSession = Pick<Extract<SessionSnapshot, { kind: 'agent' }>, 'kind
 }
 export type AgentSteerOptions = {
   focusTask?: AgentMuxFocusTaskReference | undefined
+  mainThread?: true
   /** Reports custody in the existing queue, independently of delivery. */
   onAdmitted?: (operationId: string) => void
   /** Exact foreign execution transport; the canonical queue owner remains execution Runtime + raw SID. */
@@ -1024,6 +1025,10 @@ export type AgentSteerOptions = {
 export type AgentSteerQueueEntry = {
   /** Original scoped read reference, retained with its fixed platform guidance. */
   focusTask?: AgentMuxFocusTaskReference | undefined
+  /** Ordinary Main question, with the Mote as the durable address. */
+  mainThread?: true
+  mainThreadTerminal?: import('@agentmux/core/mote-dialogue').MoteThreadInputSubmit['originalTerminal']
+  mainThreadSetup?: import('@agentmux/core/mote-dialogue').MoteThreadSetup
   /** Original Core policy reply; this Query was not applied to the previous Main. */
   mainRollover?: import('@agentmux/core/mote-dialogue').MoteMainRolloverDecision
   /** Original logical-main role at explicit input; never updated from later presentation. */
@@ -1103,6 +1108,20 @@ export function agentSteerCanCancel(entry: AgentSteerQueueEntry, inFlightId?: st
 
 export function agentSteerCanEdit(entry: AgentSteerQueueEntry, inFlightId?: string, ownerKey = entry.directInputControl?.agentSessionId): boolean {
   return !entry.browserInput && agentSteerCanCancel(entry, inFlightId, ownerKey)
+}
+
+/** Only a proven, unowned legacy Main question can be upgraded on explicit Send. */
+export function upgradeUnsentMainQuestion(entry: AgentSteerQueueEntry): AgentSteerQueueEntry {
+  if (entry.mainThread || !entry.moteMain || entry.origin !== 'manual' || !entry.freshComposerIntent ||
+      entry.promptCondition !== null || entry.execution === 'default' || entry.archived || entry.movedToDraft ||
+      entry.directInputBinding || entry.inputIntakeStarted || entry.inputIntakeStopped || entry.inputReceipt || entry.inputStopIntent || entry.inputStopReceipt ||
+      entry.resumeInputIntent || entry.resumeInputReceipt || entry.mainRollover || entry.recoveredSourceInput !== undefined ||
+      entry.browserInput || entry.browserRecipient || entry.inputImages?.length || entry.reaction || entry.originalMember ||
+      entry.goalContinuation || entry.goalDispatch || entry.goalPmo || entry.preparationWait || entry.preparationInputNotApplied ||
+      entry.status !== 'queued' || entry.error !== undefined ||
+      entry.agentMuxNote !== agentInputGuidance({ moteGuidance: true, ...(entry.focusTask ? { focusTask: entry.focusTask } : {}) })) return entry
+  const { runId: _run, inputEpoch: _epoch, directInputControl: _control, ...draft } = entry
+  return { ...draft, mainThread: true }
 }
 
 function manualComposerBinding(sessionId: string, text: string, origin?: 'manual', options?: AgentSteerOptions): AgentSteerQueueEntry['directInputBinding'] {
@@ -6755,6 +6774,7 @@ function admitAgentSteer(sessionId: string, text: string, onRejected?: (error: u
   if (!text.trim() && !agentMuxNote?.trim()) return false
   const session = options?.originalSession ?? useAppStore.getState().sessions.find((item) => item.id === sessionId)
   if (!session || session.kind !== 'agent') return false
+  const mainThread = options?.mainThread && options.moteMain && origin === 'manual'
   if (options?.originalMember && options.inputImages?.length) {
     (onRejected ?? useAppStore.getState().reportError)(new Error('Image input through this original member connection is unavailable. The original draft and attachments are retained.'))
     return false
@@ -6795,7 +6815,7 @@ function admitAgentSteer(sessionId: string, text: string, onRejected?: (error: u
   const inputImages = options?.inputImages?.length ? options.inputImages : undefined
   const existing = useAppStore.getState().agentSteerQueues[sessionId]?.find(entry => entry.operationId === operationId)
   if (existing) {
-    if (JSON.stringify(existing.focusTask) === JSON.stringify(focusTask) && existing.text === text && JSON.stringify(existing.inputImages) === JSON.stringify(inputImages) && existing.agentMuxNote === originalNote && JSON.stringify(existing.moteSource) === JSON.stringify(moteSource) && JSON.stringify(existing.moteMain) === JSON.stringify(options?.moteMain) && JSON.stringify(existing.browserInput) === JSON.stringify(browserInput) && JSON.stringify(existing.browserRecipient) === JSON.stringify(browserRecipient) && reactionIntentKey(existing.reaction) === reactionIntentKey(options?.reaction) && existing.sourceChannel === options?.sourceChannel && JSON.stringify(existing.goalContinuation) === JSON.stringify(options?.goalContinuation) && JSON.stringify(existing.goalPmo) === JSON.stringify(options?.goalPmo) && JSON.stringify(existing.goalDispatch) === JSON.stringify(options?.goalDispatch) && JSON.stringify(existing.originalMember) === JSON.stringify(options?.originalMember) && (options?.execution === undefined || existing.execution === options.execution)) return 'existing'
+    if (JSON.stringify(existing.focusTask) === JSON.stringify(focusTask) && existing.text === text && JSON.stringify(existing.inputImages) === JSON.stringify(inputImages) && existing.agentMuxNote === originalNote && existing.mainThread === (mainThread ? true : undefined) && JSON.stringify(existing.moteSource) === JSON.stringify(moteSource) && JSON.stringify(existing.moteMain) === JSON.stringify(options?.moteMain) && JSON.stringify(existing.browserInput) === JSON.stringify(browserInput) && JSON.stringify(existing.browserRecipient) === JSON.stringify(browserRecipient) && reactionIntentKey(existing.reaction) === reactionIntentKey(options?.reaction) && existing.sourceChannel === options?.sourceChannel && JSON.stringify(existing.goalContinuation) === JSON.stringify(options?.goalContinuation) && JSON.stringify(existing.goalPmo) === JSON.stringify(options?.goalPmo) && JSON.stringify(existing.goalDispatch) === JSON.stringify(options?.goalDispatch) && JSON.stringify(existing.originalMember) === JSON.stringify(options?.originalMember) && (options?.execution === undefined || existing.execution === options.execution)) return 'existing'
     ;(onRejected ?? useAppStore.getState().reportError)(new Error('This message identity already belongs to different content, source or an earlier execution choice. Your original message and draft are kept.'))
     return false
   }
@@ -6808,17 +6828,19 @@ function admitAgentSteer(sessionId: string, text: string, onRejected?: (error: u
   const entry: AgentSteerQueueEntry = {
     ...(focusTask ? { focusTask } : {}),
     operationId,
-    ...(inputEpoch === undefined ? {} : { inputEpoch }),
+    ...(mainThread ? { mainThread: true as const } : inputEpoch === undefined ? {} : { inputEpoch }),
     promptCondition: options?.goalContinuation ? validateAgentPromptCondition(options.goalContinuation.condition) : null,
-    ...(directInputBinding ? { directInputBinding, runId: directInputBinding.expectedRun.runId } : {}),
-    ...(directInputBinding || options?.originalSession ? { directInputControl: structuredClone(browserRecipient ?? session.control) } : {}),
+    ...(directInputBinding ? mainThread ? { mainThreadTerminal: { expectedRoleRevision: options.moteMain!.expectedRoleRevision,
+      hostId: session.control.hostId, agentSessionId: session.control.agentSessionId, expectedRun: directInputBinding.expectedRun } }
+      : { directInputBinding, runId: directInputBinding.expectedRun.runId } : {}),
+    ...(!mainThread && (directInputBinding || options?.originalSession) ? { directInputControl: structuredClone(browserRecipient ?? session.control) } : {}),
     ...(options?.originalMember ? { originalMember: structuredClone(options.originalMember) } : {}),
     ...(options?.execution === undefined ? {} : { execution: options.execution }),
     ...(options?.goalContinuation ? { goalContinuation: structuredClone(options.goalContinuation) } : {}),
     ...(options?.goalPmo ? { goalPmo: structuredClone(options.goalPmo) } : {}),
     ...(options?.goalDispatch ? { goalDispatch: structuredClone(options.goalDispatch) } : {}),
     enqueuedAt: Date.now(),
-    ...(session.processState === 'running' && (session.status.state !== 'disconnected' || options?.reaction !== undefined)
+    ...(!mainThread && session.processState === 'running' && (session.status.state !== 'disconnected' || options?.reaction !== undefined)
       ? { runId: session.control.run.runId } : {}),
     text,
     ...(inputImages ? { inputImages: structuredClone(inputImages) } : {}),
@@ -8194,10 +8216,11 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       } else get().reportWorkbenchSaveFailure(new Error('Core spatial storage API is unavailable. Original work is retained; restore the Host connection to save positions.'))
       // Restored intent is readable evidence. Only an explicit Send can authorize its execution.
       set((state) => state.loading ? ({ agentSteerQueues: Object.fromEntries(Object.entries(state.agentSteerQueues)
-        .map(([sessionId, entries]) => [sessionId, entries.map(({ preparationWait: _wait, ...entry }) => ({ ...entry,
-          status: entry.status === 'restoring' ? 'restoring' as const : 'deferred' as const,
-          awaitingExplicitSend: true as const
-        }))])) }) : state)
+        .map(([sessionId, entries]) => [sessionId, entries.map(original => {
+          const { preparationWait: _wait, ...entry } = upgradeUnsentMainQuestion(original)
+          return { ...entry, status: entry.status === 'restoring' ? 'restoring' as const : 'deferred' as const,
+            awaitingExplicitSend: true as const }
+        })])) }) : state)
       set({ startupProgress: { step: 'runtime' } })
       // Keep the write fence closed until the restored Workbench has been projected into the live
       // store below. Opening it immediately after hydration allows startup observers (and React's
@@ -14737,8 +14760,17 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     if (entry && get().agentSteerInFlight[sessionId] === operationId) {
       return confirmedResumeInputDelivery(entry.resumeInputReceipt) ? 'submitted' : 'unconfirmed'
     }
+    if (entry) {
+      const original = entry
+      entry = upgradeUnsentMainQuestion(original)
+      if (entry !== original) {
+        const upgraded = entry
+        set(state => ({ agentSteerQueues: { ...state.agentSteerQueues,
+          [sessionId]: state.agentSteerQueues[sessionId]!.map(item => item === original ? upgraded : item) } }))
+      }
+    }
     // A queued intent keeps its original request wait. Fresh Send binds at admission.
-    if (session?.kind === 'agent' && !session.pendingInteraction && entry?.freshComposerIntent && !entry.resumeInputIntent &&
+    if (session?.kind === 'agent' && !session.pendingInteraction && entry?.freshComposerIntent && !entry.mainThread && !entry.resumeInputIntent &&
         !entry.directInputBinding && !entry.inputIntakeStarted && entry.promptCondition === null &&
         !entry.goalContinuation && !entry.goalPmo && !entry.goalDispatch) {
       const binding = manualComposerBinding(sessionId, entry.text, 'manual', { ...(entry.moteMain ? { moteMain: entry.moteMain } : {}), ...(entry.execution === undefined ? {} : { execution: entry.execution }), ...(entry.browserInput ? { browserInput: entry.browserInput } : {}), ...(entry.browserRecipient ? { browserRecipient: entry.browserRecipient } : {}), ...(entry.inputImages ? { inputImages: entry.inputImages } : {}) })
@@ -14769,7 +14801,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       }
       if (entry.archived) throw controlFailure('CONTROL_REQUEST_CONFLICT', 'The selected original message is archived. Restore it before choosing Send.')
 
-      if (!entry.directInputBinding && session?.kind !== 'agent') throw controlFailure('UNKNOWN_AGENT_SESSION', 'The original Agent Session is unavailable. No replacement or input was created.')
+      if (!entry.mainThread && !entry.directInputBinding && session?.kind !== 'agent') throw controlFailure('UNKNOWN_AGENT_SESSION', 'The original Agent Session is unavailable. No replacement or input was created.')
       const currentRunId = session?.kind === 'agent' ? session.control.run.runId : undefined
       if (entry.browserRecipient && !entry.directInputBinding && !entry.resumeInputIntent && session?.kind === 'agent' &&
           (session.control.hostId !== entry.browserRecipient.hostId || session.control.run.runId !== entry.browserRecipient.run.runId)) {
@@ -14785,7 +14817,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       manualSteerAttempts.set(attemptKey, attempt)
       if (changedRun && entry.browserRecipient) throw controlFailure('STALE_AGENT_SESSION',
         'This opinion belongs to the original captured Run. Its message and capture are retained; inspect that delivery before composing a new opinion.')
-      const rebindRun = changedRun && !entry.directInputBinding
+      const rebindRun = changedRun && !entry.mainThread && !entry.directInputBinding
       set(state => ({ agentSteerQueues: { ...state.agentSteerQueues,
         [sessionId]: state.agentSteerQueues[sessionId]!.map(item => {
           if (item.operationId !== operationId) return item
@@ -14805,9 +14837,10 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       const carrier = latest?.resumeInputReceipt
       if (confirmedResumeInputDelivery(carrier)) return 'submitted'
       if (carrier?.state === 'not-applied') return 'unconfirmed'
-      if (originalDrain?.submitted.has(operationId) || !entry.directInputBinding && confirmedSteerDelivery(get().timelines[sessionId], session?.kind === 'agent' ? session.control : undefined, operationId)) return 'submitted'
+      if (originalDrain?.submitted.has(operationId) || !entry.mainThread && !entry.directInputBinding && confirmedSteerDelivery(get().timelines[sessionId], session?.kind === 'agent' ? session.control : undefined, operationId)) return 'submitted'
       const inputKey = directSteerInputKey(sessionId, entry)
       const localReceipt = latest?.inputReceipt
+      if (entry.mainThread && !originalDrain?.failures.has(operationId)) return 'unconfirmed'
       let receipt = inputKey && localReceipt && dequal(inputKey, localReceipt.key) &&
         dequal(originalInputRoute(entry), originalInputRoute(latest)) ? localReceipt : undefined
       // The original event can archive and evict the hot row before this call resumes.
@@ -14907,12 +14940,12 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     const selected = current.agentSteerQueues[sessionId]?.find(entry => entry.operationId === explicitOperationId)
     // Controlled input keeps its original Core route even when its presentation is absent.
     const requested = explicitOperationId !== undefined && selected && !selected.archived &&
-      (selected.directInputBinding || target?.kind === 'agent' && (selected.runId === undefined || steerEntryTargetsRun(selected, target.control.run.runId)))
+      (selected.mainThread || selected.directInputBinding || target?.kind === 'agent' && (selected.runId === undefined || steerEntryTargetsRun(selected, target.control.run.runId)))
       ? explicitOperationId : undefined
     if (requested !== undefined && selected?.promptCondition === null && selected.execution === undefined) {
       // Accept the exact user's selection synchronously. Async coordination is not its owner:
       // recovery, interaction and storage waits retain this choice in the one durable queue.
-      const execution = selected.directInputBinding ? 'immediate' : target?.kind === 'agent' ? agentSteerExecution(selected, target.capabilities) : undefined
+      const execution = selected.mainThread || selected.directInputBinding ? 'immediate' : target?.kind === 'agent' ? agentSteerExecution(selected, target.capabilities) : undefined
       if (execution !== undefined) set(state => ({ agentSteerQueues: { ...state.agentSteerQueues,
         [sessionId]: state.agentSteerQueues[sessionId]!.map(entry =>
           entry.operationId === requested && entry.promptCondition === null && entry.execution === undefined
@@ -14976,7 +15009,8 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
           const pendingEntries = state.agentSteerQueues[sessionId]?.filter(item =>
             (!item.directInputBinding || drain.explicitSteers.has(item.operationId) || item.freshComposerIntent && !item.inputIntakeStarted && !item.inputReceipt) &&
             !item.archived && !item.awaitingExplicitSend &&
-            (item.directInputBinding && drain.explicitSteers.has(item.operationId) || currentRunId !== undefined && (item.runId === undefined || steerEntryTargetsRun(item, currentRunId))))
+            (!item.mainThread || drain.explicitSteers.has(item.operationId)) &&
+            ((item.mainThread || item.directInputBinding) && drain.explicitSteers.has(item.operationId) || currentRunId !== undefined && (item.runId === undefined || steerEntryTargetsRun(item, currentRunId))))
           // Explicit steer selects its exact intent, leaving queue-only work untouched. Multiple
           // explicit requests retain their author order in this one queue, including across awaits.
           const entry = retryEntry ?? pendingEntries?.find(item => drain.explicitSteers.has(item.operationId)) ??
@@ -14985,6 +15019,54 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
             if (session?.kind !== 'agent') refuseSelections('UNKNOWN_AGENT_SESSION', 'The original Agent Session disappeared before queue dispatch.')
             else refuseSelections('CONTROL_REQUEST_CONFLICT', 'The selected original message is archived, paused or belongs to a different Run before dispatch.')
             return
+          }
+          if (entry.mainThread && entry.moteMain) {
+            const target = entry.moteMain.target
+            const observation = { target, operationId: entry.operationId, thread: true as const }
+            const update = (patch: (item: AgentSteerQueueEntry) => AgentSteerQueueEntry) => set(current => ({
+              agentSteerQueues: { ...current.agentSteerQueues, [sessionId]: (current.agentSteerQueues[sessionId] ?? []).map(item =>
+                item.operationId === entry.operationId && item.mainThread ? patch(item) : item) }
+            }))
+            set(current => ({ agentSteerInFlight: { ...current.agentSteerInFlight, [sessionId]: entry.operationId } }))
+            let requestedInput = Boolean(entry.inputIntakeStarted)
+            try {
+              let result
+              if (entry.inputIntakeStarted) {
+                result = await api.moteDialogue.inspectInput(observation)
+              } else {
+                update(item => ({ ...item, inputIntakeStarted: true }))
+                await flushMessageWorkbench(false)
+                const saved = get().agentSteerQueues[sessionId]?.find(item => item.operationId === entry.operationId)
+                if (!saved?.mainThread || !saved.inputIntakeStarted || saved.archived || saved.text !== entry.text || !dequal(saved.moteMain, entry.moteMain))
+                  throw controlFailure('CONTROL_REQUEST_CONFLICT', '原主对话消息已变化，请核对保留的正文。')
+                requestedInput = true
+                result = await api.moteDialogue.submitInput({ target, ...(entry.mainThreadTerminal ? { originalTerminal: entry.mainThreadTerminal } : {}), thread: { operationId: entry.operationId, prompt: entry.text,
+                  ...(entry.focusTask ? { focusTask: entry.focusTask } : {}),
+                  ...(entry.sourceChannel ? { sourceChannel: entry.sourceChannel } : {}) } })
+              }
+              const key = result.recovery?.launchInput?.key ?? result.route?.key
+              const receipt = key?.kind === 'prompt' && key.submissionId === entry.operationId && result.input &&
+                dequal(result.input.key, key) ? result.input : undefined
+              const setup = result.setup?.queryOperationId === entry.operationId ? result.setup : undefined
+              if (originalInputDeliveryConfirmed(receipt)) {
+                drain.submitted.add(entry.operationId)
+                update(item => ({ ...item, archived: true, status: 'deferred',
+                  ...(receipt ? { inputReceipt: receipt } : {}), ...(setup ? { mainThreadSetup: setup } : {}) }))
+              } else {
+                update(item => ({ ...item, status: 'deferred', awaitingExplicitSend: true,
+                  ...(receipt ? { inputReceipt: receipt } : {}), ...(setup ? { mainThreadSetup: setup } : {}),
+                  ...(setup?.issue ? { error: setup.issue } : receipt ? {} : { error: '主对话消息正在核对，已保留原消息。' }) }))
+              }
+            } catch (error) {
+              drain.failures.set(entry.operationId, error)
+              update(item => {
+                const { inputIntakeStarted, ...pending } = item
+                return { ...pending, ...(requestedInput && inputIntakeStarted ? { inputIntakeStarted } : {}),
+                  status: 'deferred', awaitingExplicitSend: true, error: presentError(error) }
+              })
+            }
+            drain.explicitSteers.delete(entry.operationId)
+            continue
           }
           if (!entry.directInputBinding && session?.kind === 'agent' && entry.goalDispatch && confirmedSteerDelivery(state.timelines[sessionId], session.control, entry.operationId)) {
             try {
@@ -15418,6 +15500,17 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
         show(Object.assign(new Error(message), { cause: error,
           ...(failure.code ? { code: failure.code } : {}), logId: diagnostic.logId }))
       })
+    }
+    if (options?.mainThread && options.moteMain) {
+      const address = options.moteMain.target
+      for (const [owner, entries] of Object.entries(get().agentSteerQueues)) {
+        const pending = entries.find(entry => entry.mainThread && entry.inputIntakeStarted && !entry.archived && entry.moteMain &&
+          dequal(entry.moteMain.target, address) && entry.text === text && dequal(entry.focusTask, options.focusTask) &&
+          entry.sourceChannel === options.sourceChannel)
+        if (!pending) continue
+        void get().sendQueuedAgentSteer(owner, pending.operationId).catch(error => (onRejected ?? get().reportError)(error))
+        return false
+      }
     }
     const admission = admitAgentSteer(sessionId, text, reject, operationId, origin, agentMuxNote,
       closeoutSession ? { ...options, originalSession: closeoutSession, awaitingExplicitSend: true } : options, binding)

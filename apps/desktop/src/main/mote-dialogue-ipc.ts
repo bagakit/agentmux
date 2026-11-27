@@ -3,7 +3,7 @@ import { parseMoteDialogueParams } from '@agentmux/core/mote-dialogue'
 import type { RuntimeController } from './runtime-controller.js'
 
 type MoteDialogueChannel = 'moteDialogue:setup:inspect' | 'moteDialogue:setup:advance' | 'moteDialogue:read' | 'moteDialogue:link' | 'moteDialogue:recovery:ensure' | 'moteDialogue:recovery:inspect' |
-  'moteDialogue:handson:open' | 'moteDialogue:handson:list' | 'moteDialogue:handson:origins'
+  'moteDialogue:input:submit' | 'moteDialogue:input:inspect' | 'moteDialogue:handson:open' | 'moteDialogue:handson:list' | 'moteDialogue:handson:origins'
 /** The registered App-document transport delegates to the original resource or admission Host. */
 export function registerMoteDialogueIpc(options: {
   handleWithEvent(channel: MoteDialogueChannel, handler: (event: IpcMainInvokeEvent, params: unknown) => Promise<unknown>): void
@@ -22,6 +22,13 @@ export function registerMoteDialogueIpc(options: {
     options.handleWithEvent(channel, async (event, params) => {
       const input = parseMoteDialogueParams(method, params)
       return await options.runtime.callOriginalCore(input.target.expectedResource.hostId, method, input, { transport:'unix' })
+    })
+  }
+  for (const action of ['submit', 'inspect'] as const) {
+    const channel = `moteDialogue:input:${action}` as const, method = `space.mote.dialogue.input.${action}` as const
+    options.handleWithEvent(channel, async (_event, params) => {
+      const input = parseMoteDialogueParams(method, params)
+      return options.runtime.callOriginalCore(input.target.expectedResource.hostId, method, input, { transport: 'unix' })
     })
   }
   options.handleWithEvent('moteDialogue:read', async (event, params) => {
