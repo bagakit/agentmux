@@ -1224,14 +1224,17 @@ export class DurableAgentMuxMessageQueue {
       sequence: Number(this.db.prepare('SELECT COALESCE(MAX(intent_sequence),0) AS n FROM input_intents WHERE recipient_id=?').get(agentSessionId)!.n) }))
   }
 
-  async readConversationInputPage(agentSessionId: string, after?: import('./agent-input-conversation.js').AgentInputJournalCut): Promise<{
+  async readConversationInputPage(agentSessionId: string, after?: import('./agent-input-conversation.js').AgentInputJournalCut, end?: import('./agent-input-conversation.js').AgentInputJournalCut): Promise<{
     cut: import('./agent-input-conversation.js').AgentInputJournalCut
     items: Array<AgentInputJournalEntry & { recordedAt: number }>
     more: boolean
   }> {
     return this.withLock(async () => {
       const incarnation = String(this.db.prepare('SELECT incarnation FROM metadata').get()!.incarnation)
-      const through = Number(this.db.prepare('SELECT COALESCE(MAX(intent_sequence),0) AS n FROM input_intents WHERE recipient_id=?').get(agentSessionId)!.n)
+      const latest = Number(this.db.prepare('SELECT COALESCE(MAX(intent_sequence),0) AS n FROM input_intents WHERE recipient_id=?').get(agentSessionId)!.n)
+      const through = end?.sequence ?? latest
+      if (end && (end.queueId !== this.queueId || end.incarnation !== incarnation || through > latest))
+        throw new AgentMuxError('The original input scan boundary changed.', 'AGENT_INPUT_READ_UNCONFIRMED')
       if (after && (after.queueId !== this.queueId || after.incarnation !== incarnation || after.sequence > through)) throw new AgentMuxError(
         'The original input projection belongs to another journal or recipient position.', 'AGENT_INPUT_READ_UNCONFIRMED')
       const rows = this.db.prepare(`SELECT original.json AS original FROM input_intents i

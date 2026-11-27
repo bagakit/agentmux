@@ -549,6 +549,15 @@ class TerminalStartupPending extends AgentMuxError {
   }
 }
 
+function isInputProjectionRowFailure(error: unknown): error is AgentMuxError {
+  return error instanceof AgentMuxError && (error.code === 'AGENT_TIMELINE_ID_CONFLICT' ||
+    error.code === 'AGENT_INPUT_READ_UNCONFIRMED' || error.code === 'EXTERNAL_RECORD_CONFLICT')
+}
+
+type InputJournalCut = import('./agent-input-conversation.js').AgentInputJournalCut
+type UnresolvedInput = { key: AgentPromptInputKey; sequence: number; preceding: number }
+type IncompleteInputScan = { confirmed: InputJournalCut | null; scanned: InputJournalCut; unresolved: UnresolvedInput[]; pendingUnconfirmed: boolean }
+
 export class AgentMuxClient {
   private readonly hostExecutorOwner: AgentMuxHostExecutorOwner | undefined
   private readonly inputResources: AgentInputResourceOwner | undefined
@@ -1343,7 +1352,7 @@ export class AgentMuxClient {
   private readonly inputWaitingRecipients = new Map<string, { pending: Promise<void>; again: boolean }>()
   private readonly inputStartupReads = new Map<string, InputStartupRead>()
   private readonly inputConversationTails = new Map<string, Promise<import('./agent-input-conversation.js').AgentInputJournalCut>>()
-  private readonly inputConversationRecovered = new Set<string>()
+  private readonly inputConversationRecovered = new Map<string, IncompleteInputScan | null>()
   private readonly inputConversationWrites = new Map<string, Promise<void>>()
   private inputWaitingDisposed = false
   private readonly inputWaitingUnsubscribe: () => void
@@ -8508,38 +8517,84 @@ export class AgentMuxClient {
     }
   }
 
+  private async recheckPendingConversationInputs(agentSessionId: string,
+    position: Awaited<ReturnType<AgentMuxAgentSessionStore['readInputConversationProjection']>>, signal?: AbortSignal) {
+    let failure: AgentMuxError | undefined
+    for (;;) {
+      for (const pending of position.pending) {
+        signal?.throwIfAborted()
+        try {
+          const saved = await this.messageQueue.inspectInput({ key: pending.key })
+          const original = (await this.readCurrentCapturedRecord(agentSessionId, pending.recordId))?.item
+          if (!saved || !original?.inputOrigin) throw new AgentMuxError('An original pending input projection is unavailable.', 'AGENT_INPUT_READ_UNCONFIRMED')
+          await this.writeInputConversation(saved, original.createdAt, original.inputOrigin)
+        } catch (error) {
+          if (!isInputProjectionRowFailure(error)) throw error
+          failure ??= error
+        }
+      }
+      if (!position.next) return failure
+      signal?.throwIfAborted()
+      position = await this.store.readInputConversationProjection(agentSessionId, position.next)
+    }
+  }
+
   /** Materialize the original journal into the existing captured source, never another input owner. */
   private async syncInputConversation(agentSessionId: string, signal?: AbortSignal): Promise<import('./agent-input-conversation.js').AgentInputJournalCut> {
     const previous = this.inputConversationTails.get(agentSessionId)
     const work = (previous?.catch(() => {}) ?? Promise.resolve()).then(async () => {
       signal?.throwIfAborted()
-      let position = await this.store.readInputConversationProjection(agentSessionId)
-      if (!this.inputConversationRecovered.has(agentSessionId)) {
-        for (;;) {
-          for (const pending of position.pending) {
-            signal?.throwIfAborted()
-            const saved = await this.messageQueue.inspectInput({ key: pending.key })
-            const original = (await this.readCurrentCapturedRecord(agentSessionId, pending.recordId))?.item
-            if (!saved || !original?.inputOrigin) throw new AgentMuxError('An original pending input projection is unavailable.', 'AGENT_INPUT_READ_UNCONFIRMED')
-            await this.writeInputConversation(saved, original.createdAt, original.inputOrigin)
-          }
-          if (!position.next) break
-          position = await this.store.readInputConversationProjection(agentSessionId, position.next)
+      const position = await this.store.readInputConversationProjection(agentSessionId)
+      const cached = this.inputConversationRecovered.get(agentSessionId)
+      const pendingFailure = cached === undefined || cached?.pendingUnconfirmed
+        ? await this.recheckPendingConversationInputs(agentSessionId, position, signal) : undefined
+      let previousScan = cached && isDeepStrictEqual(cached.confirmed, position.cut) ? cached : null
+      const unresolved: UnresolvedInput[] = []
+      let failure: AgentMuxError | undefined
+      const project = async (saved: AgentInputJournalEntry, origin: InputJournalCut, preceding: number) => {
+        signal?.throwIfAborted()
+        try { await this.writeInputConversation(saved, saved.recordedAt, origin) }
+        catch (error) {
+          if (!isInputProjectionRowFailure(error)) throw error
+          failure ??= error
+          unresolved.push({ key: saved.intent.key, sequence: saved.sequence, preceding })
         }
-        this.inputConversationRecovered.add(agentSessionId)
       }
-      let cut = position.cut ?? undefined
+      // A completed pass with holes can reuse only its own journal incarnation and confirmed prefix.
+      let end = previousScan ? await this.messageQueue.readConversationInputCut(agentSessionId) : undefined
+      if (previousScan && end && (end.queueId !== previousScan.scanned.queueId ||
+          end.incarnation !== previousScan.scanned.incarnation || end.sequence < previousScan.scanned.sequence)) previousScan = null
+      let cursor = previousScan?.scanned ?? position.cut ?? undefined
+      let confirmed = position.cut
+      if (previousScan) {
+        for (const gap of previousScan.unresolved) {
+          signal?.throwIfAborted()
+          const saved = await this.messageQueue.inspectInput({ key: gap.key })
+          if (!saved || saved.sequence !== gap.sequence) throw new AgentMuxError('The unconfirmed input no longer has its original journal position.', 'AGENT_INPUT_READ_UNCONFIRMED')
+          await project(saved, { ...previousScan.scanned, sequence: gap.sequence }, gap.preceding)
+        }
+      }
       for (;;) {
         signal?.throwIfAborted()
-        const page = await this.messageQueue.readConversationInputPage(agentSessionId, cut)
+        const page = await this.messageQueue.readConversationInputPage(agentSessionId, cursor, end)
+        let preceding = cursor?.sequence ?? 0
         for (const saved of page.items) {
-          signal?.throwIfAborted()
-          await this.writeInputConversation(saved, saved.recordedAt, { ...page.cut, sequence: saved.sequence })
+          await project(saved, { ...page.cut, sequence: saved.sequence }, preceding)
+          preceding = saved.sequence
         }
-        if (page.cut.sequence > 0 && (!cut || !isDeepStrictEqual(cut, page.cut))) await this.store.recordInputConversationProjection(agentSessionId, page.cut)
-        cut = page.cut
-        if (!page.more) return cut
+        const prefix = pendingFailure ? confirmed : unresolved.length ? { ...page.cut, sequence: unresolved[0]!.preceding } : page.cut
+        if (prefix && prefix.sequence > 0 && !isDeepStrictEqual(confirmed, prefix)) {
+          await this.store.recordInputConversationProjection(agentSessionId, prefix)
+          confirmed = prefix
+        }
+        cursor = page.cut
+        if (!page.more) break
+        end ??= await this.messageQueue.readConversationInputCut(agentSessionId)
       }
+      this.inputConversationRecovered.set(agentSessionId, pendingFailure || failure
+        ? { confirmed, scanned: cursor, unresolved, pendingUnconfirmed: Boolean(pendingFailure) } : null)
+      if (pendingFailure || failure) throw pendingFailure ?? failure
+      return cursor
     })
     this.inputConversationTails.set(agentSessionId, work)
     try { return await work }
@@ -8580,9 +8635,11 @@ export class AgentMuxClient {
       const original = (await this.readCurrentCapturedRecord(key.agentSessionId, recordId))?.item
       if (original && (original.content !== body ||
         (author.authorExternal ? !original.authorExternal || !isDeepStrictEqual(externalConversationAuthor(original.authorExternal), author.authorExternal) : original.authorHuman !== true) ||
-        (original.inputRef ? !isDeepStrictEqual(original.inputRef, key) : !author.authorExternal) ||
+        (original.inputRef && !isDeepStrictEqual(original.inputRef, key)) ||
         original.inputOrigin && !isDeepStrictEqual(original.inputOrigin, inputOrigin))) throw new AgentMuxError(
         'The saved input conflicts with its original public conversation record.', 'AGENT_TIMELINE_ID_CONFLICT')
+      if (original && author.authorHuman && !original.inputRef)
+        throw new AgentMuxError('The original human input record has no saved Run reference. Its source and body are retained.', 'AGENT_INPUT_READ_UNCONFIRMED')
       const session = await this.historyDescriptor(key.agentSessionId), at = Math.max(Date.now(), original?.updatedAt ?? recordedAt)
       const item: AgentTimelineItem = { ...original, id: recordId, agentSessionId: key.agentSessionId, kind: 'user_message', source: 'user', status: 'recorded',
         createdAt: original?.createdAt ?? recordedAt, updatedAt: at, title: original?.title ?? (author.authorExternal ? 'External message' : 'User input'), content: body,
