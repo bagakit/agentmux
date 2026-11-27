@@ -12,6 +12,7 @@ export function parseOptions(args) {
     const arg = args[index]
     if (arg === '--help') { options.help = true; continue }
     if (arg === '--check-schema') continue // Every capture validates the full selected Renderer schema.
+    if (arg === '--recovery-retention') { options.recoveryRetention = true; continue }
     if (!['--assert', '--sections', '--sizes', '--modes', '--output'].includes(arg)) throw new Error(`Unknown option: ${arg}`)
     const value = args[++index]
     if (!value || value.startsWith('--')) throw new Error(`Missing value for ${arg}`)
@@ -32,6 +33,7 @@ export function parseOptions(args) {
       if (new Set(options.sizes.map(size => size.join('x'))).size !== options.sizes.length) throw new Error('Viewport sizes must be unique.')
     } else options.output = resolve(value)
   }
+  if (options.recoveryRetention && !options.sections) options.sections = ['general']
   return options
 }
 
@@ -100,7 +102,7 @@ async function capture(options) {
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   try {
     const options = parseOptions(process.argv.slice(2))
-    if (options.help) console.log('Usage: node apps/desktop/scripts/capture-settings-evaluation.mjs [--check-schema] [--assert all|first-screen,type,language,jargon,layout] [--sections ID,...] [--sizes 1280x860,640x860] [--modes dark,light] [--output EMPTY_DIRECTORY]\nEvery selected section is rendered through the real SettingsPanel with preview APIs. Business state is unverified; state-unavailable sections are named in the receipt. Capture is not aesthetic review.')
+    if (options.help) console.log('Usage: node apps/desktop/scripts/capture-settings-evaluation.mjs [--check-schema] [--assert all|first-screen,type,language,jargon,layout] [--sections ID,...] [--sizes 1280x860,640x860] [--modes dark,light] [--output EMPTY_DIRECTORY] [--recovery-retention]\nEvery selected section is rendered through the real SettingsPanel with preview APIs. Business state is unverified; state-unavailable sections are named in the receipt. Capture is not aesthetic review.')
     else await capture(options)
   } catch (error) { console.error(error.stack ?? error); process.exitCode = 1 }
 }

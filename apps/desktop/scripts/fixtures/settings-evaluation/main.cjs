@@ -78,6 +78,7 @@ app.whenReady().then(async () => {
   if (checkLayout) {
     report.layoutInteraction = await require('./layout.cjs').verifySettingsLayout({ win, evaluate, analysis, out })
   }
+  if (options.recoveryRetention) report.recoveryRetention = await require('./recovery-retention.cjs').captureRecoveryRetention({ win, evaluate, out, variants })
   analysis.validateCapture(report, selected, variants)
   const failures = report.rows.flatMap(row => row.issues.filter(issue => options.assertions.includes(issue.dimension)).map(issue => ({ section: row.section, mode: row.mode, viewport: row.viewport, ...issue })))
   report.assertions = options.assertions

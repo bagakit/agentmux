@@ -118,8 +118,25 @@ async function prepareRecycledProfiles() {
   }] })
 }
 
+function prepareRecoveryRetention(longId = false) {
+  const owner = { runtimeId: 'fixture-runtime', ownerInstanceId: 'fixture-instance' }
+  const policy = { ordinaryGenerations: 5, defaultOrdinaryGenerations: 2, configuration: 'existing' as const }
+  api.storageRetention.inspect = async () => ({ owner, policy })
+  api.storageRetention.preview = async (_owner, { ordinaryGenerations }) => ({ ordinaryGenerations, policy,
+    planHash: '1'.repeat(64), reclaimableBytes: 1_367_670_784, reclaimableObjectCount: 5,
+    removeGenerations: [
+      { generationId: '174a7348585976a8', createdAt: 29_014_680 * 1_000 },
+      { generationId: '17bf651e55726d91', createdAt: 28_983_840 * 1_000 }
+    ], extraRetainedGenerations: [
+      { generationId: longId ? '15f1a9b587c1c2e3'.repeat(5) : '15f1a9b587c1c2e3', createdAt: 28_384_200 * 1_000,
+        reasons: ['restore-operation', 'member-coverage'] }
+    ]
+  })
+  api.storageRetention.apply = async () => new Promise(() => {})
+}
+
 show('profile')
 Object.assign(window, { settingsEvaluation: {
-  registered: settingsModules.map(({ id, group, title, archetype }) => ({ id, group, title, archetype })), show, measure, layout, prepareRecycledProfiles,
+  registered: settingsModules.map(({ id, group, title, archetype }) => ({ id, group, title, archetype })), show, measure, layout, prepareRecycledProfiles, prepareRecoveryRetention,
   appearance: (mode: 'dark' | 'light') => updateThemeSelection({ ...config.appearance, appAppearance: mode })
 } })
