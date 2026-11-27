@@ -478,17 +478,29 @@ describe.runIf(process.platform === 'darwin' && process.arch === 'arm64')(
         await execFileAsync(process.execPath, ['--input-type=module', '-e', `
           import assert from 'node:assert/strict'
           import { AgentTerminalScreen } from './node_modules/@agentmux/core/dist/agent-terminal-screen.js'
-          const original = Buffer.from('1b5b3f376c1b5b344741e7958ccc8142', 'hex')
-          for (const cuts of [[16], [13, 15, 16]]) {
-            const screen = new AgentTerminalScreen(4, 3)
+          import conformance from '@agentmux/terminal-semantics/conformance.json' with { type: 'json' }
+          const original = conformance.vectors.find(vector => vector.id === 'off-wide-then-combine')
+          assert.ok(original?.steps.length >= 3)
+          const { cols, rows } = original.size
+          const steps = original.steps.map(step => ({ ...step, bytes: Buffer.from(step.output, 'base64') }))
+          for (const split of [false, true]) {
+            const screen = new AgentTerminalScreen(cols, rows)
             try {
               let startByte = 0
-              for (const endByte of cuts) {
-                await screen.write({ startByte, endByte, dataBytes: original.subarray(startByte, endByte) })
-                startByte = endByte
+              for (const step of steps) {
+                for (const dataBytes of split ? Array.from(step.bytes, byte => Uint8Array.of(byte)) : [step.bytes]) {
+                  const endByte = startByte + dataBytes.byteLength
+                  await screen.write({ startByte, endByte, dataBytes })
+                  startByte = endByte
+                }
+                const snapshot = screen.snapshot()
+                assert.deepEqual(snapshot.cursor, step.cursor)
+                for (const { row, column, chars, width } of step.cells) {
+                  assert.equal(snapshot.lines[row].cells[column].chars, chars)
+                  const active = screen.terminal.buffer.active
+                  assert.equal(active.getLine(active.baseY + row).getCell(column).getWidth(), width)
+                }
               }
-              assert.deepEqual(screen.snapshot().cursor, { row: 0, column: 4 })
-              assert.equal(screen.snapshot().lines[0].text, '   B')
             } finally { screen.dispose() }
           }
         `], { cwd: consumerDirectory, timeout: 10_000 })
