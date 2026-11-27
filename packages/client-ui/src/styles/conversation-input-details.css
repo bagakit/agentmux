@@ -4,8 +4,7 @@
 .conversation-input-details__toggle:focus-visible { outline: 1px solid var(--focus-line); outline-offset: 1px; }
 /* Keep the original target and tab stop; quiet metadata never changes touch geometry. */
 @media (hover: hover) and (pointer: fine) {
-  .log-turn:not([data-status='failed'], [data-status='unverified'], [data-body-first], [data-conversation-role='observation']):not(:hover, :focus-within) > .log-turn__head > .conversation-input-details > .conversation-input-details__toggle[aria-expanded='false'] { opacity: 0; }
-  .log-turn:is(:hover, :focus-within) > .log-turn__head > .conversation-input-details > .conversation-input-details__toggle { opacity: 1; }
+  .log-turn:not([data-status='failed'], [data-status='unverified'], [data-body-first], [data-conversation-role='observation']) > .log-turn__head > .conversation-input-details > .conversation-input-details__toggle[aria-expanded='false'] { opacity: var(--message-actions-opacity, 0); }
 }
 .conversation-input-details__body { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(230px, 100%), 1fr)); flex-basis: 100%; gap: var(--sp-3) var(--sp-5); min-width: 0; margin-top: var(--sp-1); padding: var(--sp-3); border: 1px solid var(--line-soft); border-radius: var(--radius-sm); background: var(--surface-0); color: var(--text-2); font-size: var(--fs-meta); line-height: 1.45; overflow-wrap: anywhere; }
 .conversation-input-details__body[data-amux-protocol] > .conversation-a2a-protocol-details:not(:last-child) { padding-block-end: var(--sp-2); border-block-end: 1px solid var(--line-soft); }
@@ -54,7 +53,7 @@
 
 @media (hover: hover) and (pointer: fine) {
   .log-turn .log-turn__actions:has(> .conversation-declaration__icon) { opacity: 1; }
-  .log-turn:not(:hover, :focus-within) .log-turn__actions:has(> .conversation-declaration__icon)[data-copy-state='idle'] > :not(.conversation-declaration__icon, .conversation-detail-popover) { opacity: 0; }
+  .log-turn .log-turn__actions:has(> .conversation-declaration__icon)[data-copy-state='idle'] > :not(.conversation-declaration__icon, .conversation-detail-popover) { opacity: var(--message-actions-opacity, 0); }
 }
 .conversation-input-details__records { padding-block-start: 5px; border-block-start: 1px solid var(--line-soft); }
 .conversation-input-details__records > dl { margin-top: 5px; }

@@ -51,9 +51,15 @@
 .conversation-submission:not(:only-child) > .conversation-send-receipt > .conversation-receipt-mark > time { display: inline; }
 .conversation-receipt-mark:is(:hover, [aria-expanded='true']) { background: transparent; color: var(--text); }
 .conversation-receipt-mark[aria-expanded='true'] svg { border-radius: 50%; background: var(--wash-2); box-shadow: 0 0 0 3px var(--wash-2); }
+.conversation-receipt-mark > [data-semantic-icon='conversation.delivery-admitted'] {
+  width: 12px; height: 12px; color: var(--text-3);
+}
+.conversation-receipt-mark:is(:hover, :focus-visible, [aria-expanded='true']) > [data-semantic-icon='conversation.delivery-admitted'] {
+  color: var(--text); background: transparent; box-shadow: none;
+}
 .conversation-receipt-mark:focus-visible, .conversation-receipt-panel__original:focus-visible { outline: 1px solid var(--focus-line); outline-offset: 2px; }
 .conversation-receipt-mark[data-failed], .conversation-receipt-panel__state[data-failed] { color: var(--red-text); }
-.conversation-receipt-panel__state { display: flex; align-items: center; gap: var(--sp-2); margin: 0 0 var(--sp-2); color: var(--text); font-size: var(--fs-meta); }
+.conversation-receipt-panel__state { display: inline-flex; align-items: center; gap: var(--sp-2); color: var(--text); font-size: var(--fs-meta); }
 .conversation-receipt-panel__facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 3px var(--sp-3); margin: 0; font-size: var(--fs-meta); line-height: 1.45; }
 .conversation-receipt-panel__facts dt { color: var(--text-3); }
 .conversation-receipt-panel__facts dd { margin: 0; color: var(--text-2); font-variant-numeric: tabular-nums; }
@@ -62,12 +68,34 @@
   margin-top: var(--sp-2); padding: var(--sp-1) var(--sp-2); border: 0; border-radius: var(--radius-sm);
   background: transparent; color: var(--text-2); font: inherit; font-size: var(--fs-meta); text-align: start; cursor: pointer;
 }
+.conversation-receipt-panel__footer, .conversation-receipt-record { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0 var(--sp-4); }
+.conversation-receipt-record > .conversation-receipt-panel__facts, .conversation-receipt-record > .conversation-original-json[open] { flex-basis: 100%; }
+.conversation-receipt-record > .conversation-original-json { margin: 0; }
+:is(.conversation-receipt-panel__footer, .conversation-receipt-record) > .conversation-receipt-panel__original { width: auto; margin: 0; padding-inline-end: 0; }
+@media (pointer: coarse) {
+  .conversation-send-receipt > .conversation-detail-popover :is(.conversation-receipt-panel__original, .conversation-original-json > summary) { min-height: 44px; }
+}
 .conversation-receipt-panel__original:hover { background: var(--surface-3); color: var(--text); }
 @container conversation-reading (min-width: 461px) {
   .log-turn[data-message-bubble]:has(> .conversation-submissions > :only-child > [data-receipt-tail] > .conversation-receipt-mark:not([hidden])) {
     max-width: min(calc(100% - 54px), 72ch);
-    > .conversation-submissions { position: absolute; inset-inline-end: calc(100% + 3px); bottom: 0; }
+    > .conversation-submissions { position: absolute; grid-column: auto; inset-inline-end: 100%; bottom: 0; }
     > .conversation-submissions .conversation-receipt-mark { width: 44px; min-height: 30px; flex-direction: column; gap: 1px; padding: 2px 0; line-height: 1.1; }
+    > .conversation-submissions .conversation-receipt-mark:focus-visible { outline-offset: -2px; }
+    > .conversation-submissions .conversation-receipt-mark > [data-semantic-icon='conversation.delivery-admitted'] {
+      align-self: flex-end; margin-inline-end: 3px;
+    }
+    /* The last line stays the reference in wrapped messages and either author layout. */
+    @supports (anchor-scope: --receipt-body) {
+      &:has(> .log-turn__body) {
+        anchor-scope: --receipt-body;
+        > .log-turn__body { anchor-name: --receipt-body; }
+        > .conversation-submissions {
+          position-anchor: --receipt-body; top: calc(anchor(bottom) - .5lh); bottom: auto; transform: translateY(-50%);
+          font-size: var(--fs-body); line-height: 1.5;
+        }
+      }
+    }
   }
 }
 /* The surrounding conversation supplies the container width, including narrow Desktop splits. */
@@ -96,7 +124,7 @@
 }
 
 /* Keep the original document and its technical appendix inside one scrollable surface. */
-.conversation-send-receipt > .conversation-detail-popover:has(.conversation-submission-reader):popover-open {
+.conversation-send-receipt > .conversation-detail-popover:has(.conversation-submission-reader, .conversation-receipt-record):popover-open {
   display: grid; grid-template-rows: auto minmax(0, 1fr); overflow: hidden;
   > .conversation-detail-popover__content { overflow: auto; overscroll-behavior: contain; }
 }
