@@ -35,8 +35,8 @@ export function ConversationResourceImage({ active = true, interactive = true, p
     [readResource, source.providerId, source.nativeSessionId, recordId, turnId, partIndex, reference])
   const deferred = part.resourceType === 'text' && part.content?.kind === 'resource'
   const label = deferred ? 'Recorded image' : part.label ?? 'Recorded image'
-  return <div className="log-turn__resource log-turn__resource--image">
+  return <span className="log-turn__resource log-turn__resource--image">
     {part.label ? <span>{label}</span> : null}
     <ConversationImage active={active} interactive={interactive} text={deferred ? label : reference.startsWith('data:') ? 'Recorded inline image' : reference} path={reference} label={label} readImage={readImage} />
-  </div>
+  </span>
 }
