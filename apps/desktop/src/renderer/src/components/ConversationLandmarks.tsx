@@ -7,6 +7,7 @@ import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { mintObjectId } from '@agentmux/core/object-id'
 import { conversationRecordId, parseConversationLandmarkWrite, type ConversationItemRef, ConversationRef, ConversationLandmark, ConversationLandmarkChange, ConversationLandmarkPage, ConversationLandmarkWrite } from '@agentmux/core/conversation'
 import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
+import { conversationMessageSourceKey } from '@agentmux/client-ui/conversation-message-location'
 import { isImeOwnedKeyboardEvent } from '@agentmux/client-ui/ime-keyboard-event'
 import { ConversationMenuCommand, ConversationMenuContribution } from '@agentmux/client-ui/components/ConversationMessage'
 import { Button } from '@agentmux/client-ui/components/Button'
@@ -19,6 +20,7 @@ import { readRecallSource } from '../lib/recall-card-source'
 import type { RevealConversationItem } from '../lib/mailbox-message-navigation'
 import { DocumentOverlayPortal } from './WindowOverlayHost'
 const BookmarkIcon = semanticIconComponent('object.bookmark'), CloseIcon = semanticIconComponent('action.close')
+const LocateIcon = semanticIconComponent('action.locate')
 const EditIcon = semanticIconComponent('action.edit'), RemoveIcon = semanticIconComponent('action.remove'), SavedIcon = semanticIconComponent('action.confirm')
 const message = (error: unknown) => error instanceof Error ? error.message : String(error)
 const code = (error: unknown) => error && typeof error === 'object' && 'code' in error ? error.code : undefined
@@ -122,6 +124,18 @@ function useLandmarks(reference: ConversationRef, active: boolean, retainedKey?:
 }
 
 type PointListEntry = { source: ConversationRef; open(trigger: HTMLButtonElement): void }
+function originalMessageExcerpt(anchor: HTMLButtonElement | null, reference: ConversationItemRef) {
+  const record = anchor?.closest<HTMLElement>('.log-turn')
+  if (!record || record.dataset.messageSourceKey !== conversationMessageSourceKey(reference.agentSessionId, reference.source)) return null
+  const preview = record.querySelectorAll<HTMLElement>('.log-turn__text :is(p, li, h1, h2, h3, pre), .message-disclosure__preview')
+  for (const element of preview) {
+    if (element.closest('.log-turn') !== record || element.closest('[hidden], [inert], [role="dialog"], [data-reading-find-exclude], details:not([open]) > :not(summary)')) continue
+    const text = (element.textContent ?? '').trim().replace(/\s+/gu, ' ')
+    if (text) return { record, text: text.length > 140 ? text.slice(0, 139).trimEnd() + '…' : text }
+  }
+  return { record, text: '' }
+}
+
 const PointList = createContext<RefObject<PointListEntry | null> | null>(null)
 
 /** A reader may open only the list mounted on its own reading surface. */
@@ -149,10 +163,12 @@ function RegisterReadingPointList({ source, open }: PointListEntry) {
 function LandmarkPopover({ title, trigger, active, onOpen, onClose, primary, listSource, children }: {
   title: string; trigger: ReactNode; active: boolean; onOpen?: () => void; onClose?: () => void; children: ReactNode
   listSource?: ConversationRef
-  primary?: { label: string; action: () => void; busy: boolean; saved: boolean; source: ConversationRef }
+  primary?: { label: string; action: () => void; busy: boolean; saved: boolean; source: ConversationRef; reference: ConversationItemRef }
 }) {
   const [open, setOpen] = useState(false), [anchor, setAnchor] = useState<HTMLButtonElement | null>(null), [content, setContent] = useState<HTMLDivElement | null>(null)
   const [menuAnchor, setMenuAnchor] = useState<HTMLButtonElement | null>(null)
+  const [excerpt, setExcerpt] = useState<ReturnType<typeof originalMessageExcerpt>>(null)
+  const returnTo = useRef<HTMLElement | null>(null)
   const triggerAnchor = menuAnchor ?? anchor
   const focusPending = useRef(false)
   useLayoutEffect(() => { if (!active) { focusPending.current = false; setOpen(false); setMenuAnchor(null) } }, [active])
@@ -173,12 +189,19 @@ function LandmarkPopover({ title, trigger, active, onOpen, onClose, primary, lis
     const release = autoUpdate(triggerAnchor, content, () => { void update() })
     return () => { current = false; release() }
   }, [open, active, triggerAnchor, content])
-  function changeOpen(next: boolean) { focusPending.current = next; setOpen(next); if (next) onOpen?.(); else { setMenuAnchor(null); onClose?.() } }
+  function changeOpen(next: boolean) {
+    focusPending.current = next
+    setOpen(next)
+    if (next) {
+      if (primary) setExcerpt(originalMessageExcerpt(anchor, primary.reference))
+      onOpen?.()
+    } else { returnTo.current ??= menuAnchor; setMenuAnchor(null); onClose?.() }
+  }
   function openFromMenu(button: HTMLButtonElement) { setMenuAnchor(button); changeOpen(true) }
   return <Dialog.Root modal={false} open={open && active} onOpenChange={changeOpen}>
     {listSource && active ? <RegisterReadingPointList source={listSource} open={openFromMenu} /> : null}
     {primary ? <ConversationMenuContribution section="knowledge">{() => <>
-      <ConversationMenuCommand icon={primary.saved ? 'action.confirm' : 'object.bookmark'} label={primary.saved ? '已收藏' : '收藏'} hint="今日 Daily" disabled={primary.busy} onSelect={primary.action} />
+      <ConversationMenuCommand icon={primary.saved ? 'action.confirm' : 'object.bookmark'} label={primary.saved ? '已收藏' : '收藏'} hint="今日日记" disabled={primary.busy} onSelect={primary.action} />
       <ConversationMenuCommand icon="object.notebook" label="命名阅读点" next disabled={primary.busy} onSelect={openFromMenu} />
       <OpenReadingPoints source={primary.source} />
     </>}</ConversationMenuContribution> : null}
@@ -191,8 +214,18 @@ function LandmarkPopover({ title, trigger, active, onOpen, onClose, primary, lis
         onKeyDown: (event: React.KeyboardEvent) => {
           if (event.key === 'ContextMenu' || event.shiftKey && event.key === 'F10') { event.preventDefault(); if (!primary.busy) changeOpen(true) }
         } } : {})}>{trigger}</button></Dialog.Trigger>
-    <DocumentOverlayPortal component={Dialog.Portal}><Dialog.Content ref={setContent} className="conversation-landmark" style={{ visibility: 'hidden' }} aria-describedby={undefined} onOpenAutoFocus={event => event.preventDefault()}>
-      <header><Dialog.Title>{title}</Dialog.Title><Dialog.Close type="button" className="icon-button" aria-label={`Close ${title}`}><CloseIcon size={13}/></Dialog.Close></header>
+    <DocumentOverlayPortal component={Dialog.Portal}><Dialog.Content ref={setContent} className="conversation-landmark" data-naming={primary ? true : undefined} style={{ visibility: 'hidden' }} aria-describedby={undefined} onOpenAutoFocus={event => event.preventDefault()}
+      onCloseAutoFocus={event => {
+        const target = returnTo.current
+        if (target?.isConnected) { event.preventDefault(); target.focus({ preventScroll: true }) }
+        returnTo.current = null
+      }}>
+      <header><Dialog.Title>{title}</Dialog.Title><Dialog.Close type="button" className="icon-button" aria-label={primary ? '关闭命名阅读点' : `Close ${title}`}><CloseIcon size={13}/></Dialog.Close></header>
+      {excerpt ? <button type="button" className="conversation-landmark__excerpt" title="回到这条消息" aria-label={excerpt.text ? '回到原消息：' + excerpt.text : '回到原消息'} onClick={() => {
+        returnTo.current = excerpt.record
+        changeOpen(false)
+        excerpt.record.scrollIntoView({ block: 'nearest' })
+      }}><span>{excerpt.text || '回到原消息'}</span><LocateIcon aria-hidden="true" size={12}/></button> : null}
       {children}
     </Dialog.Content></DocumentOverlayPortal>
   </Dialog.Root>
@@ -256,16 +289,21 @@ function SaveConversationLandmarkInner({ reference, routeHostId, active = true }
     finally { saving.current = false }
   }
   const captureLabel = capture?.phase === 'saving' ? 'Saving to Daily…' : capture?.phase === 'saved' ? 'Saved to Recall' : 'Save to Today’s Daily'
-  return <><LandmarkPopover title="Name reading point" trigger={capture?.phase === 'saved' ? <SavedIcon size={12}/> : <BookmarkIcon size={12}/>}
-    primary={{ source: catalog, label: captureLabel, action: () => { void saveToday() }, busy: state.busy || capture?.phase === 'saving', saved: capture?.phase === 'saved' }}
+  return <><LandmarkPopover title="命名阅读点" trigger={capture?.phase === 'saved' ? <SavedIcon size={12}/> : <BookmarkIcon size={12}/>}
+    primary={{ reference, source: catalog, label: captureLabel, action: () => { void saveToday() }, busy: state.busy || capture?.phase === 'saving', saved: capture?.phase === 'saved' }}
     active={active} onOpen={() => { const retained = state.restoreRetained(); if (retained?.change.kind === 'create') { setName(retained.change.point.name); pointId.current = retained.change.point.id } else if (state.beginNewConfirmedIntent()) { setName(''); pointId.current = null } }}>
     <form onSubmit={event => { event.preventDefault(); if (!name.trim() || state.intent || state.confirmed) return; pointId.current ??= mintObjectId(); void state.apply({ kind: 'create', point: { id: pointId.current, name, reference, ...(routeHostId ? { routeHostId } : {}) } }) }}
       onKeyDown={event => { if (event.key === 'Enter' && isImeOwnedKeyboardEvent(event)) event.preventDefault() }}>
-      <label htmlFor={field}>Name</label><input id={field} value={name} onChange={event => setName(event.target.value)} readOnly={state.busy || !!state.intent || !!state.confirmed} autoComplete="off" placeholder="A place to return to"/>
-      <p className="conversation-landmark__source">{reference.source.kind === 'native' ? `${reference.source.providerId} · Native record` : 'Captured record'} · <code>{reference.source.recordId}</code></p>
+      <label htmlFor={field}>名称</label><input id={field} value={name} onChange={event => setName(event.target.value)} readOnly={state.busy || !!state.intent || !!state.confirmed} autoComplete="off" placeholder="给这处原文起个名字"/>
       <Pending state={state}/>
-      {state.confirmed ? <p role="status">Saved. Return from Reading points.</p> : <Button type="submit" disabled={state.busy || !!state.intent || !name.trim()}>{state.busy ? 'Saving…' : 'Save reading point'}</Button>}
+      {state.confirmed ? <p role="status">已保存，可从阅读点列表返回。</p> : <Button type="submit" disabled={state.busy || !!state.intent || !name.trim()}>{state.busy ? '正在保存…' : '保存阅读点'}</Button>}
     </form>
+    <details className="conversation-landmark__provenance"><summary>来源详情</summary>
+      <dl><dt>记录</dt><dd><code>{reference.source.recordId}</code></dd><dt>会话</dt><dd><code>{reference.agentSessionId}</code></dd>
+        <dt>主机</dt><dd><code>{reference.hostId}</code></dd>
+        {reference.source.kind === 'native' ? <><dt>原生会话</dt><dd>{reference.source.providerId} · <code>{reference.source.nativeSessionId}</code></dd></> : null}
+      </dl>
+    </details>
     {savedPoint ? <ConversationRecallCard card={{ id: savedPoint.id, title: savedPoint.name, reference: savedPoint.reference, routeHostId: savedPoint.routeHostId ?? catalog.hostId }} inNamedRow /> : null}
   </LandmarkPopover>
   {capture ? <span className={capture.phase === 'issue' ? 'conversation-landmark__issue' : undefined} role="status">{capture.message}</span> : null}</>

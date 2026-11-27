@@ -30,3 +30,12 @@
 
 .conversation-landmark button:focus-visible { outline: 2px solid var(--focus-line); outline-offset: 1px; }
 .conversation-landmark input:focus-visible { border-color: var(--focus-line); box-shadow: var(--focus-ring); outline: none; }
+
+.conversation-landmark[data-naming] { width: 284px; padding: 10px 12px; }
+.conversation-landmark__excerpt { display: flex; align-items: center; gap: var(--sp-2); width: 100%; min-width: 0; margin-bottom: var(--sp-2); padding: 5px 8px; background: var(--wash-2); border: 0; border-radius: var(--radius-sm); color: var(--text-2); text-align: start; font: inherit; cursor: pointer; }
+.conversation-landmark__excerpt > :first-child { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; line-height: 1.45; }
+.conversation-landmark__excerpt > :last-child { flex: none; margin-inline-start: auto; }
+.conversation-landmark__provenance { margin-top: var(--sp-2); color: var(--text-3); }
+.conversation-landmark__provenance summary { width: fit-content; cursor: pointer; }
+.conversation-landmark__provenance dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 8px; margin: var(--sp-2) 0 0; }
+.conversation-landmark__provenance dd { margin: 0; color: var(--text-2); overflow-wrap: anywhere; }
