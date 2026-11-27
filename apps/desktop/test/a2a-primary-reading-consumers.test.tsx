@@ -55,7 +55,7 @@ function originalCard() { return document.querySelector<HTMLElement>('[data-a2a-
 async function waitForUnifiedNotice() {
   await vi.waitFor(() => {
     const notice = document.querySelector('[data-a2a-notification-id]')
-    expect(notice?.querySelectorAll('[data-original-contribution]')).toHaveLength(2)
+    expect(JSON.parse(notice?.getAttribute('data-conversation-item-ref') ?? 'null')).toEqual(conversationItemRef(f.projection.records[0]!))
     expect(originalCard()?.textContent).toContain('原始协作消息')
   }, { timeout: 6_000 })
 }
@@ -116,8 +116,9 @@ it('keeps an opened saved notice and its exact original body mounted as the nati
     await vi.waitFor(() => expect(originalCard()?.textContent).toContain('原始协作消息'))
     const body = originalCard()!.querySelector('.log-turn__body')
     const details = host.querySelector<HTMLDetailsElement>('.conversation-a2a-notice__details')!
-    expect(details.querySelectorAll('[data-original-contribution]')).toHaveLength(1)
+    expect(details.querySelector('[role="dialog"]')).toBeNull()
     await act(async () => details.querySelector('summary')!.click())
+    expect(details.querySelectorAll('[data-original-contribution]')).toHaveLength(1)
     const protocol = details.querySelector<HTMLDetailsElement>('.conversation-a2a-notice__protocol')!
     await act(async () => protocol.querySelector('summary')!.click())
     await act(async () => opening.resolve())
@@ -125,6 +126,7 @@ it('keeps an opened saved notice and its exact original body mounted as the nati
     expect(originalCard()!.querySelector('.log-turn__body')).toBe(body)
     expect(host.querySelector('.conversation-a2a-notice__details')).toBe(details)
     expect(details.open).toBe(true)
+    expect(protocol.querySelectorAll('[data-original-contribution]')).toHaveLength(2)
     expect(protocol.open).toBe(true)
     expect(details.querySelector('.conversation-a2a-notice__protocol')).toBe(protocol)
     expect(protocol.querySelector('pre')?.textContent).toBe(wire)
@@ -180,6 +182,10 @@ it('reads a saved A2A notice once across separated source pages and keeps its ad
   const originals = [...details.querySelectorAll<HTMLDetailsElement>('details')].find(detail => detail.querySelector('summary')?.textContent === '查看原信')!
   await act(async () => { originals.open = true; originals.dispatchEvent(new Event('toggle')) })
   await vi.waitFor(() => expect(originals.querySelector('[data-a2a-original-message-id]')?.textContent).toContain('原始协作消息'))
+  const receipt = originals.querySelector<HTMLDetailsElement>('.conversation-a2a-member-receipt')!
+  await act(async () => receipt.querySelector('summary')!.click())
+  expect(receipt.querySelector('.conversation-a2a-receipt-facts')).not.toBeNull()
+  expect(details.querySelectorAll('[role="dialog"]')).toHaveLength(1)
   const copy = vi.spyOn(api.ui, 'writeClipboardText').mockResolvedValue(undefined)
   await act(async () => originals.querySelector<HTMLButtonElement>('[aria-label="Copy message"]')!.click())
   expect(copy).toHaveBeenCalledExactlyOnceWith(f.original.envelope.body)
@@ -235,6 +241,9 @@ it('Desktop selection of an original body retains the canonical notification rec
 it('Desktop locates the canonical notice group and the exact captured source through its real reading actions', async () => {
   const read = await desktopReader()
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 100, 320, 120))
+  // Floating UI reads the viewport from documentElement, which has zero area in happy-dom.
+  vi.spyOn(document.documentElement, 'clientWidth', 'get').mockReturnValue(850)
+  vi.spyOn(document.documentElement, 'clientHeight', 'get').mockReturnValue(650)
   const canonical = conversationItemRef(f.projection.records[0]!)!, captured = conversationItemRef(f.projection.originalRecords.find(record => record.original.kind === 'captured')!)!
   const complete = vi.fn()
   await render(<ActivityView {...activityReadingProps({ control: f.reference })} renderReadingTools={(_active, reveal) => <>
@@ -251,7 +260,8 @@ it('Desktop locates the canonical notice group and the exact captured source thr
   await vi.waitFor(() => expect(complete).toHaveBeenLastCalledWith({ kind: 'located' }))
   const evidence = host.querySelector<HTMLDetailsElement>('.conversation-a2a-notice__details')!
   const source = [...evidence.querySelectorAll<HTMLDetailsElement>('[data-original-contribution]')].find(node => node.querySelector('summary')?.textContent?.includes(f.captured.id))!
-  expect(evidence.open).toBe(true); expect(source.open).toBe(true); expect(document.activeElement).toBe(source)
+  expect(evidence.open).toBe(true); expect(source.closest<HTMLDetailsElement>('.conversation-a2a-notice__protocol')?.open).toBe(true)
+  expect(source.open).toBe(true); expect(document.activeElement).toBe(source.querySelector('summary'))
   expect(source.querySelector('pre')?.textContent).toContain(f.captured.id)
   expect(read).toHaveBeenCalledTimes(1)
 })

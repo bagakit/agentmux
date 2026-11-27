@@ -39,6 +39,10 @@ export const messageMetadataMutations = [
     before: 'props.timeFormatter ?? minuteClock', after: 'props.timeFormatter ?? formatClock' },
   { name: 'expose-default-mode-in-summary', path: 'packages/client-ui/src/components/ConversationA2AMetadata.tsx', tests: shared,
     before: "{scope === 'letter' && state !== 'queued' && exception", after: "{modeLabel(notice)}{scope === 'letter' && state !== 'queued' && exception" },
+  { name: 'receipt-uses-inline-body', path: 'packages/client-ui/src/components/ConversationReceiptDisclosure.tsx', tests: ['packages/client-ui/test/a2a-original-reading.test.tsx'],
+    before: 'const nested = useContext(InsideReceiptPopover)', after: 'const nested = true' },
+  { name: 'discard-inspected-source-on-close', path: 'packages/client-ui/src/components/ConversationReceiptDisclosure.tsx', tests: ['packages/client-ui/test/a2a-original-reading.test.tsx'],
+    before: 'presented && anchor &&', after: 'open && anchor &&' },
   { name: 'cached-unknown-never-reconciles', path: 'packages/client-ui/src/components/ConversationA2AReferences.tsx', tests: shared,
     before: 'current?.message && current.attempt === attempt', after: 'current?.message' }
 ]

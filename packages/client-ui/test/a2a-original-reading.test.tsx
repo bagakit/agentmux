@@ -126,13 +126,25 @@ it('keeps notification evidence and additional parts readable when every origina
   expect(host.querySelector('[data-a2a-original-message-id]')).toBeNull()
   expect(host.textContent).toContain('Additional recorded context is retained.')
   expect(host.querySelector('.conversation-a2a-notice__details')).not.toBeNull()
+  const trigger = host.querySelector<HTMLElement>('.conversation-a2a-notice__details > summary')!
+  expect(trigger.getAttribute('aria-expanded')).toBe('false')
+  expect(trigger.getAttribute('aria-haspopup')).toBe('dialog')
   await openNoticeDetails()
+  const dialog = document.getElementById(trigger.getAttribute('aria-controls')!)!
+  expect(trigger.getAttribute('aria-expanded')).toBe('true')
+  expect(dialog.getAttribute('role')).toBe('dialog')
+  expect(dialog.getAttribute('popover')).toBe('manual')
   await openProtocol()
-  const payload = host.querySelector('.conversation-a2a-notice__details pre')!
+  expect(host.querySelectorAll('[role="dialog"]')).toHaveLength(1)
+  const payload = dialog.querySelector('pre')!
   expect(payload.textContent).toBe(wire)
   await click('[aria-label="Copy notification protocol"]')
   expect(copy).toHaveBeenLastCalledWith(wire, expect.any(Function))
-  await openNoticeDetails(); await openNoticeDetails()
+  await click('.conversation-detail-popover__head button')
+  expect(trigger.getAttribute('aria-expanded')).toBe('false')
+  expect(document.activeElement).toBe(trigger)
+  await openNoticeDetails()
+  expect(trigger.getAttribute('aria-expanded')).toBe('true')
   expect(host.querySelector('.conversation-a2a-notice__details pre')).toBe(payload)
   expect(read).toHaveBeenCalledTimes(1)
 })
