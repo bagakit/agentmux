@@ -73,8 +73,10 @@ export function FocusCreationConnections({ edges }: {
         const markBox = box(mark)
         const badge = { x: markBox.left + markBox.width / 2, y: markBox.top + markBox.height / 2 }
         const clearance = FOCUS_CREATION_RING_RADIUS + 1
-        const fits = badge.x - clearance >= view.left && badge.x + clearance <= view.right &&
-          badge.y - clearance >= view.top && badge.y + clearance <= view.bottom
+        const strip = node.hasAttribute('data-focus-agent-pin') ? node.parentElement : null
+        const clip = strip ? box(strip) : view
+        const fits = badge.x - clearance >= Math.max(view.left, clip.left) && badge.x + clearance <= Math.min(view.right, clip.right) &&
+          badge.y - clearance >= Math.max(view.top, clip.top) && badge.y + clearance <= Math.min(view.bottom, clip.bottom)
         return fits && markBox.width > 0 && markBox.height > 0 ? [{ rect, badge, lastMark: !mark.nextElementSibling }] : []
       })
       const visible = edges.flatMap(pair => {
@@ -119,7 +121,7 @@ export function FocusCreationConnections({ edges }: {
       nodes = new Map()
       for (const key of endpointKeys) {
         const slots = [...port.querySelectorAll<HTMLElement>(`[data-focus-card-key="${window.CSS.escape(key)}"]`)]
-        const targets = slots.filter(slot => slot.querySelector('button.focus-context'))
+        const targets = slots.filter(slot => slot.querySelector('button.focus-context, button.focus-agent-pin__open'))
         nodes.set(key, targets)
         for (const target of targets) {
           observe?.observe(target)
@@ -144,11 +146,11 @@ export function FocusCreationConnections({ edges }: {
       else schedule()
     })
     mutations.observe(port, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden', 'data-collapsed', 'data-focus-card-slots', 'style'] })
-    port.addEventListener('scroll', schedule, { passive: true })
+    port.addEventListener('scroll', schedule, { passive: true, capture: true })
     refresh()
     return () => {
       window.cancelAnimationFrame(frame)
-      port.removeEventListener('scroll', schedule)
+      port.removeEventListener('scroll', schedule, true)
       observe?.disconnect()
       mutations.disconnect()
     }

@@ -541,14 +541,15 @@
 .focus-context-card[data-focus-heat='warm'] { background: color-mix(in srgb, var(--text-3) 4%, transparent); border-radius: var(--radius-sm); }
 .focus-context-card[data-focus-heat='cool'] { background: color-mix(in srgb, var(--text-3) 2%, transparent); border-radius: var(--radius-sm); }
 .focus-context-card[data-focus-card-key]:is(:hover, :focus-within) { background: var(--surface-2); }
-.focus-context-card[data-focus-card-key][data-focus-creation-related] {
+.focus-context-card[data-focus-card-key][data-focus-creation-related],
+.focus-agent-pin__open[data-focus-creation-related] {
   background: color-mix(in srgb, var(--focus-selected-surface) 45%, var(--surface-1));
   outline: 1px solid color-mix(in srgb, var(--focus-selection-ink, var(--text)) calc(var(--focus-selection-border, 35%) * .6), transparent);
   outline-offset: -1px;
 }
 .focus-context-card[data-focus-creation-related] .focus-context:hover:not(:active, .is-menu-open) { background: transparent; }
 @media (forced-colors: active) {
-  .focus-context-card[data-focus-creation-related] { outline: 1px dashed Highlight; }
+  .focus-context-card[data-focus-creation-related], .focus-agent-pin__open[data-focus-creation-related] { outline: 1px dashed Highlight; }
 }
 .focus-context-card[data-focus-card-key][data-focus-agent-selected='true'] { background: var(--focus-selected-surface); outline: 1px solid color-mix(in srgb, var(--focus-selection-ink, var(--text)) var(--focus-selection-border, 35%), transparent); outline-offset: -1px; }
 .focus-context-card[data-focus-card-key][data-focus-agent-selected='true'] .focus-context.is-selected { background: transparent; }

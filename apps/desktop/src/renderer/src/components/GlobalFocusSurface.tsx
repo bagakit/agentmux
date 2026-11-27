@@ -50,8 +50,8 @@ import { focusCardTrackHeight, type FocusLaneMetrics } from '../lib/focus-lane-l
 import { resolveFocusReplyLines, resolveFocusTopicPresentation } from '../../../shared/focus-preferences'
 import { focusSelectionStyle } from '../lib/focus-selection-style'
 import { FocusToolbar } from './FocusToolbar'
-import { FocusPinnedAgents } from './FocusPinnedAgents'
-import { EMPTY_FOCUS_AGENT_PINS, FOCUS_AGENT_PIN_SCOPE, focusAgentPinScope, originalFocusPinGroups } from '../lib/focus-agent-pins'
+import { FocusPinnedAgents, focusLanePinEntries } from './FocusPinnedAgents'
+import { EMPTY_FOCUS_AGENT_PINS, FOCUS_AGENT_PIN_SCOPE, focusAgentPinScope, originalFocusPinGroups, resolveFocusAgentPins } from '../lib/focus-agent-pins'
 import { FocusHistorySearch } from './FocusHistorySearch'
 import { useFocusHistorySearch } from '../lib/use-focus-history-search'
 import { createFocusGoalLinksSelector } from '../lib/focus-goal-links'
@@ -93,6 +93,7 @@ const NO_WORKFACE_WORKSPACES = [] as const
 const MOTE_COORDINATION_DEFAULT_LIMIT = 6
 const COORDINATION_BUCKET_RANK: Record<FocusContext['bucket'], number> = { attention: 0, working: 1, results: 2, idle: 3 }
 type FocusSearchSegment = 'contexts' | 'locations' | 'history'
+type FocusSearchTaskItem = { kind: 'mote'; key: string; id: string } | { kind: 'execution'; key: string; context: FocusContext; scanId: string }
 
 
 function FocusLocationChoice({ reference, workspaceName, groupIndex, onSelect }: {
@@ -819,12 +820,12 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
   useEffect(() => { setActiveSearchIndex(null) }, [trimmedQuery, activeSearchSegment, workfaceScan, historyOpen])
   const navigableSearchItems = useMemo(() => {
     if (workfaceScan || !trimmedQuery || historyOpen) return [] as (
-      | { kind: 'mote' | 'execution'; key: string; id: string }
+      | FocusSearchTaskItem
       | { kind: 'location'; location: import('../lib/focus-search').FocusSearchLocation }
       | { kind: 'source'; key: string; source: import('@agentmux/core').AgentSessionHistoryDescriptor }
     )[]
     if (activeSearchSegment === 'contexts') {
-      const items: ({ kind: 'mote' | 'execution'; key: string; id: string })[] = []
+      const items: FocusSearchTaskItem[] = []
       const seen = new Set<string>()
       if (!moteCollapsed) {
         for (const context of visibleCoordination) {
@@ -840,7 +841,7 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
         for (const context of [...laneContexts].sort(compareSearchCards)) {
           const key = focusTopicContextKey(context.hostId, context.id)
           if (seen.has(key)) continue
-          seen.add(key); items.push({ kind: 'execution', key, id: context.id })
+          seen.add(key); items.push({ kind: 'execution', key, context, scanId: lane.id })
         }
       }
       return items
@@ -882,22 +883,34 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
     if (item.kind === 'location') { selectSearchLocation(item.location); return }
     if (item.kind === 'source') { setManualSegment('history'); historySearch.start(item.source, searchNames?.sources.get(item.key)); return }
     if (item.kind === 'mote') openMoteContext(item.id)
-    else focusExecutionSession(item.id)
+    else selectTimelineContext(item.context)
   }
+  // An Agent can belong to several scan groups. A search option or reveal has one presented occurrence.
+  const revealScanId = agentReveal && revealedContext && !separateReveal
+    ? scansByContext.get(focusTopicContextKey(revealedContext.context.hostId, revealedContext.context.id))?.[0]?.scanId : undefined
   const laneRows = (lane: typeof boardLanes[number], heading: ReactNode, compact = false) => {
     const contexts = lane.zones ? [...new Map(lane.zones.flatMap(zone => rowsByLane.get(zone.id) ?? []).map(context => [focusTopicContextKey(context.hostId, context.id), context])).values()] : rowsByLane.get(lane.id) ?? []
     const groupKey = focusScanPreferenceKey(lane)
     const scope = groupKey ? focusAgentPinScope(groupKey) : undefined
     const pinGroup = scope ? { scope, originalPins: originalPinsByScope.get(scope) ?? EMPTY_FOCUS_AGENT_PINS } : undefined
     const saved = scope ? groupPinPreferences[scope] ?? EMPTY_FOCUS_AGENT_PINS : EMPTY_FOCUS_AGENT_PINS
-    const pins = pinGroup?.originalPins.length ? [...new Set([...pinGroup.originalPins, ...saved])] : saved
+    const savedPins = pinGroup && (saved.length || pinGroup.originalPins.length) ? resolveFocusAgentPins(saved, pinGroup.originalPins) : []
+    const sorted = [...contexts].sort(compareSearchCards)
+    const { entries, ordinary } = focusLanePinEntries(savedPins, sorted, filtering)
+    const includesScan = (id: string) => lane.id === id || lane.zones?.some(zone => zone.id === id)
+    const searchKey = activeSearchItem?.kind === 'execution' && includesScan(activeSearchItem.scanId) ? activeSearchItem.key : undefined
+    const revealHere = !agentReveal || (revealScanId !== undefined && includesScan(revealScanId))
+    const selectedKey = revealHere ? selectedContextKey : undefined
+    const selectedId = revealHere ? shownSessionId : null
+    const revealRequest = revealHere ? agentReveal : null
     return <FocusScanLaneContent list={list} lane={lane} compact={compact}
-    contexts={[...contexts].sort(compareSearchCards)} heading={heading} metrics={laneMetrics} replyLines={replyLines} topicPresentation={topicPresentation}
-    pins={pinGroup && pins.length ? <FocusPinnedAgents group={pinGroup} name={lane.collection ? lane.name : lane.labels[0] ?? lane.name} pins={pins} contexts={contexts} filtering={filtering} onOpen={openPinnedAgent} searchRef={searchRef} /> : null}
+    contexts={sorted} ordinary={ordinary} heading={heading} metrics={laneMetrics} replyLines={replyLines} topicPresentation={topicPresentation}
+    pins={pinGroup && entries.length ? <FocusPinnedAgents group={pinGroup} name={lane.collection ? lane.name : lane.labels[0] ?? lane.name} entries={entries} onOpen={openPinnedAgent} searchRef={searchRef}
+      presentation={{ list, selectedKey, selectedId, activeSearchKey: searchKey, activeSearchId: activeSearchOptionId, creation, relatedKeys: cardRelations?.relatedKeys, revealRequest, onRevealed: finishReveal }} /> : null}
     creation={creation} visibleKeys={filteredIds} revealKey={agentReveal?.pending ? selectedCreationKey : undefined}
     renderCards={(grouped, _columns, topics, sections, creationRows, toggleCreation) => <FocusContextCards list={list} pinGroup={pinGroup} contexts={grouped} viewport={cardViewport} layoutReady={list || laneMetrics.measured}
       replyLines={replyLines} topics={topics} sections={sections} creation={creation} creationRows={creationRows} onToggleCreation={toggleCreation} onOpenRelated={selectTimelineContext} visits={focusVisits} interactionTimes={interactionTimes} scrollRef={boardRowsRef} visible={!compact && taskScanVisible && documentActive}
-      selectedId={shownSessionId} selectedKey={selectedContextKey} activeSearchKey={activeContextKey} activeSearchId={activeSearchOptionId} creationRelatedKeys={cardRelations?.relatedKeys} revealRequest={agentReveal} onRevealed={finishReveal}
+      selectedId={selectedId} selectedKey={selectedKey} activeSearchKey={searchKey} activeSearchId={activeSearchOptionId} creationRelatedKeys={cardRelations?.relatedKeys} revealRequest={revealRequest} onRevealed={finishReveal}
       goalLinks={goalLinks} identities={contextIdentities} activity={listActivity} onSelect={focusExecutionSession} />} />
   }
   const leadingResults = sortedCoordination.length || moteChoices ? <>
