@@ -17,6 +17,7 @@ class Stream {
   private readonly queued: RunEvent[] = []
   private wake: (() => void) | undefined
   private ended = false
+  get closed(): boolean { return this.ended }
   push(event: RunEvent): void { this.queued.push(event); this.wake?.() }
   close(): void { this.ended = true; this.wake?.() }
   async *events(): AsyncGenerator<RunEvent> {
@@ -37,8 +38,9 @@ const stored: AgentMuxStoredAgentSession = {
   hostId: 'local', workspacePath: fixturePath("private/reconnect"), run: { runId: 'reconnect-run' },
   retiredRuns: [], hookBindingId: 'fixture-binding', hookToken: 'fixture-token', createdAt: 1, updatedAt: 1
 }
-async function fixture(view: AgentMuxRunAttachmentView, initiallyPublishedThroughByte = 100) {
-  const store = new AgentMuxMemoryAgentSessionStore(); await store.compareAndSwap(null, stored)
+async function fixture(view: AgentMuxRunAttachmentView, kind: 'agent' | 'terminal' = 'agent') {
+  const store = new AgentMuxMemoryAgentSessionStore()
+  if (kind === 'agent') await store.compareAndSwap(null, stored)
   const client = new AgentMuxClient({ store }); clients.push(client)
   const adapter = new CtxmuxRunAdapter()
   const adapterInner = adapter as unknown as { client: unknown }
@@ -52,10 +54,9 @@ async function fixture(view: AgentMuxRunAttachmentView, initiallyPublishedThroug
   const events: AgentMuxClientEvent[] = []; client.onEvent(event => events.push(event))
   adapter.onEvent(event => inner.acceptKernelEvent(event))
   adapter.onConnectionLost(() => inner.handleConnectionLost(inner.connectionEpoch))
-  let latest = initiallyPublishedThroughByte; let revision = 4; let size = { cols: 80, rows: 24 }
+  let latest = 100; let revision = 4; let size = { cols: 80, rows: 24 }
   let checkpointByte = 100; let checkpointRevision = 4; let checkpointSize = { ...size }
-  let replay: OutputChunk[] = initiallyPublishedThroughByte > 100
-    ? [chunk(100, 'P'.repeat(initiallyPublishedThroughByte - 100))] : []
+  let replay: OutputChunk[] = []
   let resizes: Extract<AttachedSnapshot['terminal'], { type: 'basic_vt' }>['resizes'] = []
   const streams: Stream[] = []
   const info = (): RunInfo => ({ id: stored.run.runId, spec: { program: 'codex', args: [], cwd: stored.workspacePath,
@@ -85,7 +86,7 @@ async function fixture(view: AgentMuxRunAttachmentView, initiallyPublishedThroug
   // reconnect loop, exact Session guard and event publication remain production sources.
   inner.open = async () => { adapterInner.client = sdk; inner.connected = true }
   inner.reconnectSleep = async () => {}
-  await client.reattachAgent(stored.agentSessionId, 100, view)
+  if (kind === 'agent') await client.reattachAgent(stored.agentSessionId, 100, view)
   return { client, adapter, adapterInner, sdk, events, streams, raw, terminal, registry: inner.registry,
     setSnapshot(partial = false): void {
       latest = 200; revision = 5; size = { cols: 132, rows: 45 }
@@ -102,7 +103,7 @@ async function fixture(view: AgentMuxRunAttachmentView, initiallyPublishedThroug
   }
 }
 
-it('public refresh replaces a retained pump, preserves Run/PID and emits only exact observation-origin projections', async () => {
+it('public refresh observes a newer cut while preserving the original live pump and pending output', async () => {
   const h = await fixture('terminal')
   await h.registry.update(stored.agentSessionId, stored.run, current => ({ ...current, updatedAt: 3,
     semanticStatus: { state: 'done', source: 'native-hook', observedAt: 2 },
@@ -118,10 +119,16 @@ it('public refresh replaces a retained pump, preserves Run/PID and emits only ex
     { kind: 'attachment-refresh', operationId: 'refresh-exact', run: stored.run },
     { kind: 'attachment-refresh', operationId: 'refresh-exact', run: stored.run }
   ])
-  h.streams[0]!.push({ type: 'output', chunk: chunk(200, 'OLD') })
-  h.streams[1]!.push({ type: 'output', chunk: chunk(200, 'NEW') })
-  await vi.waitFor(() => expect(h.events.filter(e => e.type === 'terminal-output').map(e => e.data)).toEqual(['NEW']))
-  expect(h.events.find(e => e.type === 'terminal-output')?.observationOrigin).toBeUndefined()
+  const [original, refreshed] = h.streams
+  expect(original!.closed).toBe(false)
+  expect(refreshed!.closed).toBe(true)
+  const pending = 'P'.repeat(100)
+  original!.push({ type: 'output', chunk: chunk(100, pending) })
+  original!.push({ type: 'output', chunk: chunk(200, 'LIVE') })
+  await vi.waitFor(() => expect(h.events.filter(e => e.type === 'terminal-output').map(e => e.data)).toEqual([pending, 'LIVE']))
+  const output = h.events.filter(e => e.type === 'terminal-output')
+  expect(output.map(e => e.evidence.outputByteRange)).toEqual([{ startByte: 100, endByte: 200 }, { startByte: 200, endByte: 204 }])
+  expect(output.every(e => e.observationOrigin === undefined)).toBe(true)
   expect(h.adapter.hasAttachment(stored.run.runId)).toBe(true)
 })
 
@@ -137,16 +144,20 @@ it('a rejected fresh observation preserves the original retained pump and never 
   expect(h.adapter.hasAttachment(stored.run.runId)).toBe(true)
 })
 
-it('ordinary automatic reconnect keeps its independent origin and public raw Terminal refresh establishes a real pump', async () => {
+it('ordinary automatic reconnect keeps its independent origin', async () => {
   const h = await fixture('terminal')
   h.setSnapshot(); await h.loseWire()
   expect(h.events.filter(e => e.type === 'connection-state').map(e => e.observationOrigin)).toEqual([
     { kind: 'runtime-connection', boundary: 'core-ctxmux' }, { kind: 'runtime-connection', boundary: 'core-ctxmux' }
   ])
-  await h.registry.delete(stored.agentSessionId)
-  const refreshed = await h.client.refreshRunAttachment(stored.run, 200, 'raw', 'refresh-terminal')
+})
+
+it('public raw Terminal refresh starts a live pump when the original Run has no reader', async () => {
+  const h = await fixture('raw', 'terminal')
+  expect(h.adapter.hasAttachment(stored.run.runId)).toBe(false)
+  const refreshed = await h.client.refreshRunAttachment(stored.run, 100, 'raw', 'refresh-terminal')
   expect(refreshed.run).toMatchObject({ runId: stored.run.runId, pid: 4321, kind: 'terminal' })
-  h.streams.at(-1)!.push({ type: 'output', chunk: chunk(200, 'TERMINAL') })
+  h.streams[0]!.push({ type: 'output', chunk: chunk(100, 'TERMINAL') })
   await vi.waitFor(() => expect(h.events.filter(e => e.type === 'terminal-output').map(e => e.data)).toContain('TERMINAL'))
-  expect(h.raw).toHaveBeenCalledExactlyOnceWith(stored.run.runId, 200)
+  expect(h.raw).toHaveBeenCalledExactlyOnceWith(stored.run.runId, 100)
 })
