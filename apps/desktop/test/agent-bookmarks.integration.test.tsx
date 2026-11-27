@@ -80,6 +80,26 @@ it('retains the saved presentation while its original Runtime subject is unavail
   expect(agentBookmarks.get().bookmarks[0]!.key).toBe(saved.key)
   expect(api.sessions.historyPage).toHaveBeenCalledTimes(1)
 })
+it('keeps the restored excerpt when its exact live Session arrives ahead of captured records', async () => {
+  useAppStore.setState({ sessions: [neighbor], timelines: {} })
+  const key = agentBookmarks.pin({ hostId: a.control.hostId, agentSessionId: a.control.agentSessionId, presentationId: a.id,
+    label: 'Saved Agent', workspaceName: 'Saved Project', excerpt: 'Original saved bookmark excerpt', excerptTruncated: true,
+    bounds: { x: 32, y: 72, width: 460, height: 600 } })!
+  const fullHistory = vi.spyOn(api.sessions, 'timeline')
+  await scene(false)
+  const restored = panels()[0]!
+  expect(restored.querySelector('.focus-context-hover__recap')?.textContent ?? '').toContain('Original saved bookmark excerpt')
+  await act(async () => useAppStore.setState({ sessions: [a, neighbor] }))
+  expect(panels()[0]).toBe(restored)
+  expect(restored.querySelector('.focus-context-hover__recap')?.textContent ?? '').toContain('Original saved bookmark excerpt')
+  expect(agentBookmarks.get().bookmarks.find(item => item.key === key)).toMatchObject({ excerpt: 'Original saved bookmark excerpt', excerptTruncated: true })
+  expect(fullHistory).not.toHaveBeenCalled()
+
+  await act(async () => useAppStore.setState({ timelines: { [a.id]: timeline(a.id, 'New observed original reply') } }))
+  expect(panels()[0]).toBe(restored)
+  expect(restored.querySelector('.focus-context-hover__recap')?.textContent).toContain('New observed original reply')
+  expect(agentBookmarks.get().bookmarks.find(item => item.key === key)?.excerpt).toBe('New observed original reply')
+})
 it('keeps keyboard window geometry within the viewport and writes its settled bounds', async () => {
   await scene(); await open(); await pin(); const original = panel()
   vi.spyOn(original, 'getBoundingClientRect').mockImplementation(() => ({ x: 32, y: 72, width: 460, height: 600, top: 72, left: 32, right: 492, bottom: 672, toJSON() {} }))
