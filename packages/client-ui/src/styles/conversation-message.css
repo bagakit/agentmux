@@ -83,11 +83,17 @@
 }
 /* The executing Agent's public speech shares one reading surface. */
 .log-turn[data-speaker-role='agent']:is([data-message-bubble='true'], [data-message-phase='progress']):not([data-compact='true'], [data-speaker-relation='other-agent'], [data-recorded-identity], [data-process-content], [data-native-collaboration], [data-trace-only]) {
+  grid-template-columns: var(--conversation-agent-avatar-size, 32px) minmax(0, 1fr);
   background: transparent;
   box-shadow: none;
   margin-inline: 0;
   padding-inline-start: 0;
   --conversation-sender-ink: color-mix(in srgb, var(--green) 34%, var(--text-2));
+
+  & .conversation-person__face {
+    inline-size: var(--conversation-agent-avatar-size, 32px);
+    justify-content: center;
+  }
 }
 .log-turn:not([data-compact='true']):is([data-speaker-role='human'], [data-speaker-role='external'], [data-speaker-relation='other-agent']) {
   grid-template-columns: minmax(0, 1fr) 20px;
