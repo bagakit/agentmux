@@ -2,7 +2,10 @@ import { parseMoteDialogueResult } from '../../../packages/core/src/mote/dialogu
 import { AgentMuxControlServer } from '../../../packages/core/src/public-rpc-server.js'
 import { connectAgentMuxRpc } from '../../../packages/core/src/public-rpc-client.js'
 import { afterEach, expect, it, vi } from 'vitest'
-import { appendFile } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { appendFile, mkdir, readFile, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { sourceFolderFixture } from '../../../packages/core/test/helpers/space-folder-directory-fixture.js'
 import { createMoteConversationStartFixture } from './helpers/mote-conversation-start-fixture.js'
 import { moteQuickBaseline } from '../../../packages/core/src/mote/preferences.js'
 import { moteMainBaseline, spatialAgentOpenRecord } from '../../../packages/core/src/spatial-agent-open-contract.js'
@@ -24,8 +27,8 @@ vi.mock('node:child_process', async importOriginal => {
 const closes: Array<() => unknown | Promise<unknown>> = []
 afterEach(async () => { for (const close of closes.splice(0).reverse()) await close(); vi.restoreAllMocks(); vi.unstubAllEnvs() })
 async function facts(value: unknown) { if (process.env.MOTE_POLICY_FACTS) await appendFile(process.env.MOTE_POLICY_FACTS, JSON.stringify(value) + '\n') }
-async function fixture(policy: 'idle' | 'keep-current' | 'unconfigured' = 'idle', observeRecovery: boolean | 'previous-attachment' = true) {
-  const f = await createMoteConversationStartFixture({ providerId: 'claude' }); closes.push(f.close)
+async function fixture(policy: 'idle' | 'keep-current' | 'unconfigured' = 'idle', observeRecovery: boolean | 'previous-attachment' = true, fallbackMain = false) {
+  const f = await createMoteConversationStartFixture({ providerId: 'claude', fallbackMain }); closes.push(f.close)
   await facts({ scenario: 'private-root', root: f.h.root })
   await f.start('original-main'); await f.settledSetup('original-main')
   const main = await f.main.readCurrentMoteMain(f.target), session = (await f.h.client.readAgentSession(main.current!.sessionId))!
@@ -345,6 +348,96 @@ it('submits an ordinary Thread question through the public CLI and converges con
   expect(await f.rpc.call('space.mote.dialogue.input.inspect', { target: f.target, operationId: f.old.input.operationId })).toEqual(f.original)
   expect(f.h.inner.kernel.stop).not.toHaveBeenCalled()
   await facts({ scenario: 'public-thread-successor', oldInput: f.original, successor, result, startsBefore: starts, startsAfter: f.h.started.length })
+})
+
+it.each([1, 1000])('point-reads warm Thread submissions and receipts with %i unrelated Sessions', async count => {
+  const f = await fixture('keep-current', false, true)
+  const original = f.session.agentSessionId
+  const { revision, graph } = (await f.spatial.read())!
+  for (let i = 0; i < count; i++) {
+    const spaceId = 'other-space-' + i, zoneId = 'other-zone-' + i, tabId = 'other-tab-' + i, regionId = 'other-region-' + i
+    graph.spaces.push({ ...graph.spaces[0]!, spaceId, kind: 'topic', name: spaceId })
+    graph.zones.push({ ...graph.zones[0]!, zoneId })
+    graph.bindings.push({ spaceId, zoneId })
+    graph.tabs.push({ ...graph.tabs[0]!, tabId, zoneId, regionIds: [regionId] })
+    graph.regions.push({ regionId, tabId, kind: 'agent', agentSessionId: 'other-session-' + i, runId: 'other-run-' + i,
+      execution: { hostId: 'local', cwd: f.h.root } })
+  }
+  await f.spatial.commit({ expectedRevision: revision, graph })
+  const decode = vi.spyOn(f.spatial as unknown as { decode(source: string): unknown }, 'decode')
+  const full = vi.spyOn(f.spatial, 'read')
+  const main = await f.main.readCurrentMoteMain(f.target)
+  expect(main.current?.sessionId).toBe(original)
+  expect(decode).toHaveBeenCalledTimes(1)
+  const submit = (operationId: string) => f.rpc.call('space.mote.dialogue.input.submit', {
+    target: f.target, thread: { operationId, prompt: 'New question ' + operationId } })
+  const inspect = (operationId: string) => f.rpc.call('space.mote.dialogue.input.inspect', { target: f.target, thread: true, operationId })
+  const expectWarm = () => { expect(full).not.toHaveBeenCalled(); expect(decode).not.toHaveBeenCalled() }
+  f.setEnded(false)
+  decode.mockClear(); full.mockClear()
+  const admission = vi.spyOn(f.spatial, 'readMoteMainSetup')
+  const first = await submit('healthy-question')
+  expect(admission).toHaveBeenCalledWith('original-main')
+  expect(first.route?.key.agentSessionId).toBe(original)
+  expect((await inspect('healthy-question')).route?.key).toEqual(first.route!.key)
+  expectWarm()
+
+  f.setEnded(true)
+  const next = await submit('succession-question')
+  const successor = next.setup?.reference?.sessionId
+  expect(next.setup?.binding).toBe('confirmed')
+  expect(successor).toBeTruthy()
+  expect(successor).not.toBe(original)
+  await inspect('succession-question')
+  decode.mockClear(); full.mockClear()
+  const seen = await inspect('succession-question')
+  expect(seen.setup?.reference?.sessionId).toBe(successor)
+  expect(seen.route?.key).toEqual(next.route!.key)
+  expect((await submit('after-succession')).route?.key.agentSessionId).toBe(successor)
+  expect((await inspect('healthy-question')).route?.key).toEqual(first.route!.key)
+  expectWarm()
+})
+
+it('point-reads the retired Files Zone and its Core-only closeout target while preserving conflicts', async () => {
+  const f = await sourceFolderFixture(closes)
+  const original = await f.rpc.call('space.folder.inspect', { runtimeId: f.source.runtimeId, path: f.directory })
+  const target = await f.rpc.call('space.folder.register', { runtimeId: f.source.runtimeId, directory: original.resource! })
+  const configuration = JSON.parse(await readFile(f.configurationPath, 'utf8'))
+  const worktree = { id: 'closed-worktree', name: 'Closed', hostId: 'local', kind: 'worktree', repoPath: f.directory,
+    path: join(f.root, 'original-worktree'), closeout: { targetWorkspaceId: target.workspaceId } }
+  await mkdir(worktree.path)
+  await writeFile(join(worktree.path, 'original.txt'), 'Original closed worktree bytes')
+  await writeFile(f.configurationPath, JSON.stringify({ ...configuration, workspaces: [worktree] }))
+  const state = (await f.spatial.read())!, zoneId = 'original-worktree-zone', spaceId = target.reference.spaceId
+  state.graph.resources['zone:' + zoneId] = { spaceId, closeoutTargetWorkspaceId: target.workspaceId,
+    originalZone: { zoneId, workspaceId: worktree.id, hostId: 'local', kind: 'worktree', directoryPath: worktree.path, branch: 'old' } }
+  await f.spatial.commit({ expectedRevision: state.revision, graph: state.graph })
+  const request = { zoneId, spaceId, path: 'original.txt', expectedResource: { hostId: 'local', workspaceId: worktree.id, workspacePath: worktree.path } }
+  expect(await f.rpc.call('file.read', request)).toMatchObject({ result: { status: 'read', document: { content: 'Original closed worktree bytes' } } })
+  const conflict = { id: target.workspaceId, name: 'Conflicting config', hostId: 'local', path: f.directory, repoPath: join(f.root, 'another-project') }
+  await writeFile(f.configurationPath, JSON.stringify({ ...configuration, workspaces: [worktree, conflict] }))
+  expect(await f.rpc.call('file.read', request)).toMatchObject({ resource: null, result: { status: 'unknown' } })
+})
+
+it('refuses a Thread operation whose deterministic creation key belongs to a Source association', async () => {
+  const f = await fixture('keep-current', false)
+  const identity = f.mainSnapshot.identity!, operationId = 'occupied-thread-question'
+  const key = 'mote-thread-start:' + createHash('sha256').update(JSON.stringify(['main-start', identity.hostId, identity.moteId, operationId])).digest('hex')
+  const zone = (await f.spatial.readSpaceZone(f.target.zoneId, f.target.spaceId))!.zones[0]!
+  const reference = { kind: 'coordinator-agent' as const, runtimeId: 'other-runtime',
+    binding: { bindingId: 'existing-binding', agentSessionId: 'another-agent', createOperationId: 'another-creation' } }
+  const sourceRuntimeId = f.h.inner.kernel.creationRuntimeIdentity().runtimeId
+  await f.spatial.associateAgentOpen({ operation: 'agent.open', requestId: key, focus: false,
+    destination: { spaceId: f.target.spaceId, zoneId: f.target.zoneId, newTab: true },
+    content: { kind: 'agent-session', reference, expectedResource: { runtimeId: sourceRuntimeId,
+      workspaceId: zone.workspaceId, workspacePath: zone.directoryPath! } } }, sourceRuntimeId, async () => {})
+  const before = f.h.started.length, writes = f.h.inner.kernel.input.mock.calls.length
+  await expect(f.rpc.call('space.mote.dialogue.input.submit', { target: f.target, thread: { operationId, prompt: 'New question' } }))
+    .rejects.toMatchObject({ code: 'AGENT_PROMPT_OPERATION_CONFLICT' })
+  expect(await f.spatial.readMoteMainSetup(key)).toMatchObject({ occupied: true, record: null })
+  expect(f.h.started).toHaveLength(before)
+  expect(f.h.inner.kernel.input).toHaveBeenCalledTimes(writes)
+  expect((await f.rpc.call('space.mote.dialogue.input.inspect', { target: f.target, operationId })).route).toBeNull()
 })
 
 it('resumes the same Thread creation after Host restart between creation and binding', async () => {

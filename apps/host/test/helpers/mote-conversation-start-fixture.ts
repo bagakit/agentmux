@@ -18,7 +18,7 @@ import {createHostSpatialAgentControl} from '../../src/spatial-agent-control.js'
 import {ScratchTopics,readConfiguredExecutorChoices} from '../../src/mote-resources.js'
 import {directoryIdentity,homeZoneId,serializeMoteQuickMode} from '../../src/mote-model.js'
 import {fixtureHostExecutorOptions} from './configured-executor-owner.js'
-export async function createMoteConversationStartFixture(input:{providerId?:'codex'|'claude'|'grok';extraClients?:import('../../../../packages/core/src/public-rpc-service.js').AgentMuxRpcCoreClient[]}={}){
+export async function createMoteConversationStartFixture(input:{providerId?:'codex'|'claude'|'grok';fallbackMain?:boolean;extraClients?:import('../../../../packages/core/src/public-rpc-service.js').AgentMuxRpcCoreClient[]}={}){
  const closes:Array<()=>unknown|Promise<unknown>>=[]
  let configurationPath=''
  const h=await creationInputOwner(true,fixtureHostExecutorOptions(()=>configurationPath));closes.push(h.close)
@@ -51,7 +51,7 @@ export async function createMoteConversationStartFixture(input:{providerId?:'cod
  }
  const workspace={id:'__scratch__',hostId:'local',path:join(h.root,'scratch'),name:'Original'};await mkdir(workspace.path)
  const topic=await new ScratchTopics().ensureMote(workspace,'launcher:start-fixture'),spaceId=directoryIdentity('local',topic.identityDirectoryPath!),zoneId=homeZoneId(spaceId),path=join(topic.physicalDirectoryPath!,'MOTE.md')
- await writeFile(path,serializeMoteQuickMode('',{executorId:'saved'})+'\nKeep original cooperation notes.\n')
+ await writeFile(path,serializeMoteQuickMode('',input.fallbackMain ? {executorId:'missing',fallbackExecutorIds:['saved']} : {executorId:'saved'})+'\nKeep original cooperation notes.\n')
  const graph={spaces:[{spaceId,kind:'mote' as const,topicId:topic.id,name:'Original Mote',hostId:'local',directoryPath:topic.physicalDirectoryPath!,projectId:null}],zones:[{zoneId,kind:'home' as const,workspaceId:workspace.id,hostId:'local',directoryPath:topic.physicalDirectoryPath!,branch:null}],bindings:[{spaceId,zoneId}],tabs:[{tabId:'old-tab',zoneId,workspaceId:workspace.id,name:null,regionIds:['old-region']}],regions:[{tabId:'old-tab',regionId:'old-region',kind:'agent' as const,agentSessionId:'source',runId:'run-source',execution:{hostId:'local',cwd:h.root}}],layouts:{__scratch__:{groups:[{id:'group',tabOrder:['old-tab'],activeTabId:'old-tab',recentTabIds:[]}],activeGroupId:'group',root:{type:'leaf' as const,groupId:'group'}}},tabLayouts:{'old-tab':{root:{type:'leaf' as const,regionId:'old-region'},activeRegionId:'old-region'}},resources:{'tab:old-tab':{draft:'original draft'}}}
  const spatial=new AgentMuxSpatialStateStore(join(h.root,'spatial.json'));await spatial.commit({expectedRevision:0,graph})
  configurationPath=join(h.root,'configuration.json');await writeFile(configurationPath,JSON.stringify({workspaces:[workspace],executors:{saved:{label:'Saved',providerId,command:providerId,args:[],env:{},injectAgentMuxGuide:false}}}))

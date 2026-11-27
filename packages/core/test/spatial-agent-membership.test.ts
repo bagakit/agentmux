@@ -58,6 +58,56 @@ it('sees local commits and external same-revision replacements without trusting 
   expect((await store.read())!.revision).toBe(second.revision)
 })
 
+it('rechecks exact Zone bindings after a same-size atomic replacement and preserves a missing original', async () => {
+  const { store, root, saved } = await fixture(1)
+  const source = JSON.stringify(saved)
+  await writeFile(store.path, source)
+  expect((await store.readSpaceZone('main', 'mote'))?.bindings).toEqual([{ spaceId: 'mote', zoneId: 'main' }])
+  const changed = structuredClone(saved)
+  changed.graph.bindings[0]!.spaceId = 'unrelated-0'
+  changed.graph.bindings[1]!.spaceId = 'mote'
+  const updated = JSON.stringify(changed)
+  expect(updated.length).toBe(source.length)
+  const replacement = join(root, 'exact-replacement')
+  await writeFile(replacement, updated)
+  await rename(replacement, store.path)
+  expect((await store.readSpaceZone('main', 'mote'))?.bindings).toEqual([])
+  expect((await store.readSpaceZone('main', 'unrelated-0'))?.bindings).toEqual([{ spaceId: 'unrelated-0', zoneId: 'main' }])
+  await rename(store.path, store.path + '.previous')
+  await expect(store.readMoteMainSetup('unadmitted')).rejects.toMatchObject({ code: 'SPATIAL_STATE_READ_UNCONFIRMED' })
+  expect(await readFile(store.path + '.previous', 'utf8')).toBe(updated)
+})
+
+it('retains only the occupied ID for other creations and reports errors at the original admission scope', async () => {
+  const { store, saved } = await fixture()
+  const resource = 'core:agent-open'
+  const graph = saved.graph
+  graph.resources[resource] = { schema: 'agentmux.spatial-agent-open.v1', requests: {
+    other: { requestId: 'other', digest: 'digest', agentSessionId: 'foreign', address: { tabId: 'main', regionId: 'main' },
+      execution: { hostId: 'local', workspacePath: '/other' }, executorId: 'executor', prompt: 'private unrelated prompt' },
+    association: { kind: 'association', requestId: 'association', digest: 'digest', address: { spaceId: 'mote', zoneId: 'main',
+      workspaceId: 'homes', displayWorkspaceId: 'homes', groupId: 'group', tabId: 'main', regionId: 'main' },
+      placement: { runtimeId: 'source', hostId: 'local', workspaceId: 'homes', workspacePath: '/original' },
+      reference: { kind: 'coordinator-agent', runtimeId: 'remote', binding: { bindingId: 'bound', agentSessionId: 'other', createOperationId: 'created' } } },
+    broken: { requestId: 'different-operation' }, empty: null
+  } }
+  await writeFile(store.path, JSON.stringify(saved))
+  const indexed = vi.spyOn(store as unknown as { decode(source: string): unknown }, 'decode')
+  expect(await store.readMoteMainSetup('other')).toMatchObject({ occupied: true, record: null, region: null })
+  expect(await store.readMoteMainSetup('unused')).toMatchObject({ occupied: false, record: null })
+  expect(await store.readMoteMainSetup('association')).toMatchObject({ occupied: true, record: null })
+  await expect(store.readMoteMainSetup('empty')).rejects.toMatchObject({ code: 'SPATIAL_CREATION_UNCONFIRMED' })
+  await expect(store.readMoteMainSetup('broken')).rejects.toMatchObject({ code: 'SPATIAL_CREATION_UNCONFIRMED' })
+  expect((await store.readSpaceZone('main', 'mote'))?.bindings).toHaveLength(1)
+  await expect(store.readMoteMainSetup('broken')).rejects.toMatchObject({ code: 'SPATIAL_CREATION_UNCONFIRMED' })
+  expect(await store.readMoteMainSetup('other')).toMatchObject({ occupied: true, record: null })
+  expect(indexed).toHaveBeenCalledTimes(1)
+  graph.resources[resource] = { schema: 'broken' }
+  await writeFile(store.path, JSON.stringify(saved))
+  await expect(store.readMoteMainSetup('unused')).rejects.toMatchObject({ code: 'SPATIAL_CREATION_UNCONFIRMED' })
+  expect((await store.readSpaceZone('main', 'mote'))?.bindings).toHaveLength(1)
+})
+
 it('does not authorize from a cached positive after deletion or malformed bytes and recovers on repair', async () => {
   const { store, saved } = await fixture()
   expect((await store.readSpaceAgentMembership(member))!.member).toBe(true)
