@@ -12,7 +12,8 @@ export type ConversationGroupReader = {
 export type ConversationGroupTargets = Map<string, (revision: string, offset: number, record: ConversationRecord) => boolean>
 export type OpenConversationGroup = () => ConversationGroupReader
 
-export function conversationGroupReader(client: ConversationViewClient, reference: ConversationRef): ConversationGroupReader {
+export function conversationGroupReader(client: ConversationViewClient, { hostId, agentSessionId }: ConversationRef): ConversationGroupReader {
+  const reference = { hostId, agentSessionId }
   let lease: string | undefined, closed = false
   const release = (view: string) => { void client.releaseConversationView({ ...reference, view }).catch(() => {}) }
   async function read(input: { cursor: string } | { view: string; record: ConversationItemRef }, limit: number, signal: AbortSignal) {
