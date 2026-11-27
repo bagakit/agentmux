@@ -13,6 +13,8 @@ import { objectCliEnvironment } from './helpers/object-cli-rpc.js'
 import { parseAgentMuxCliInvocation } from '../src/agentmux-cli-commands.js'
 import { matchesProviderNativeSessionTarget } from '../src/agent-native-locator.js'
 import { spawn } from 'node:child_process'
+import { createNativeInputCorrelation } from '../src/native-input-correlation.js'
+import { fileUploadRevision } from '../src/public-rpc-files.js'
 import { AgentMuxClient } from '../src/client.js'
 import { AgentTerminalScreen } from '../src/agent-terminal-screen.js'
 import { AgentMuxFileAgentSessionStore } from '../src/agent-session-store.js'
@@ -52,7 +54,7 @@ function fullQuote(repetitions = 2500): string {
 }
 
 async function fixture(mode: 'ordinary' | 'queue' | 'managed-create', release = mode === 'managed-create' ? '0.171.0' : '0.165.0',
-  terminal?: { cols: number; rows: number }) {
+  terminal?: { cols: number; rows: number }, withUploads = false) {
   const native = true, queue = mode === 'queue', managedCreate = mode === 'managed-create'
   const root = await realpath(await mkdtemp(join(tmpdir(), 'amx-current-codex-')))
   cleanups.push(() => rm(root, { recursive: true }))
@@ -115,7 +117,9 @@ async function fixture(mode: 'ordinary' | 'queue' | 'managed-create', release = 
     fact('cleanup', { remainingRuns })
   })
   const storePath = join(root, 'sessions.json'), store = () => new AgentMuxFileAgentSessionStore(storePath)
-  let client = new AgentMuxClient({ store: store(), ...(providers ? { providers } : {}) }); await client.connect()
+  const uploads = withUploads ? new (await import('../../../apps/host/dist/file-upload-owner.js')).FileUploadOwner(join(root, 'uploads')) : undefined
+  const openClient = () => new AgentMuxClient({ store: store(), ...(uploads ? { inputResources: uploads } : {}), providers })
+  let client = openClient(); await client.connect()
   cleanups.push(() => client.dispose())
   const output = join(root, 'input.jsonl')
   const session = await client.createAgent({ agentSessionId: 'original', createOperationId: 'original-create', providerId: provider.id, executorId: provider.id,
@@ -171,7 +175,7 @@ async function fixture(mode: 'ordinary' | 'queue' | 'managed-create', release = 
   cleanups.push(async () => { releaseResponse?.() })
   const server = new AgentMuxControlServer({ socketPath: join(root, 'control.sock'), coreClients: () => [{ hostId: 'local', client }] }); await server.start(); cleanups.push(() => server.stop())
   const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: server.path } }); cleanups.push(() => rpc.dispose())
-  return { root, inputs, session, initial, key, input, store, rpc, server,
+  return { root, inputs, uploads, requests: endpoint!.requests, session, initial, key, input, store, rpc, server,
     resumeOriginal: async () => {
       await activation.client.stop(await activation.client.prepareStop(currentRun.runId))
       await vi.waitFor(async () => expect((await client.statusAgent('original')).run.state).not.toBe('running'))
@@ -206,7 +210,7 @@ async function fixture(mode: 'ordinary' | 'queue' | 'managed-create', release = 
       return value!
     }, { timeout: 15_000, interval: 100 }),
     terminalInputs: async () => (await readFile(output, 'utf8').catch(error => { if (error.code === 'ENOENT') return ''; throw error })).trim().split('\n').filter(Boolean).map(line => JSON.parse(line).text as string),
-    reopen: async () => { await client.dispose(); client = new AgentMuxClient({ store: store(), ...(providers ? { providers } : {}) }); await client.connect();
+    reopen: async () => { await client.dispose(); client = openClient(); await client.connect();
       const current = await client.statusAgent('original'); expect(current.run).toMatchObject({ runId: currentStatus.run.runId, pid: currentStatus.run.pid, state: 'running' });
       expect(matchesProviderNativeSessionTarget(initial.session.nativeHandle, current.session.nativeHandle)).toBe(true) },
     close: cleanupOwned }
@@ -238,6 +242,70 @@ it.runIf(process.platform === 'darwin')('Codex 0.171 adopts the original startup
       native: { state: 'confirmed', sessionId: h.initial.session.nativeHandle!.sessionId } } })
     expect(h.inputs.filter(text => text.includes('PRIVATE_QUEUE_INITIAL_ORIGINAL'))).toHaveLength(1)
   } finally { await h.close() }
+})
+
+const selectedImage = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC'
+
+it.runIf(process.platform === 'darwin')('sends selected image bytes through an original managed conversation and observes the same saved input', async () => {
+  const h = await fixture('managed-create', '0.172.0', undefined, true)
+  try {
+    if (!h.uploads) throw Error('Expected the original Host file owner')
+    const bytes = Buffer.from(selectedImage, 'base64'), prompt = 'PRIVATE_QUEUE_IMAGE @photo'
+    const input = publicInput(h, 'selected-image', prompt), key = h.key(input.operationId)
+    const upload = { hostId: 'local', agentSessionId: key.agentSessionId, expectedRun: key.expectedRun, operationId: 'original-upload',
+      name: 'original.png', mimeType: 'image/png', byteLength: bytes.length, revision: fileUploadRevision(bytes) }
+    expect(await h.uploads.upload({ ...upload, dataBase64: selectedImage })).toMatchObject({ status: 'uploaded' })
+    const inputImages = [{ start: prompt.indexOf('@photo'), end: prompt.length, bodyRevision: fileUploadRevision(Buffer.from(prompt)), upload }]
+    await h.rpc.call('agent.input.submit', { ...input, inputImages })
+    const receipt = await h.receipt(input.operationId, 'admitted')
+    expect(receipt.admission?.admission?.intent?.message?.inputImages).toMatchObject([{ upload }])
+    const image = { type: 'input_image', image_url: 'data:image/png;base64,' + selectedImage }
+    const modelImage = await vi.waitFor(() => {
+      const users = h.requests.flatMap(request => Array.isArray(request.input) ? request.input.filter(item => item.role === 'user') : [])
+      const matching = users.find(item => item.content.some((part: { text?: string }) => part.text?.includes(prompt)))
+      const observed = matching?.content.find((part: { type: string }) => part.type === 'input_image')
+      expect(observed).toMatchObject(image)
+      return observed.image_url as string
+    }, { timeout: 15_000, interval: 100 })
+    const inspection = await h.rpc.call('agent.input.inspect', { key, inspectNativeAdoption: true })
+    expect(inspection.input?.nativeAdoption).toMatchObject({ state: 'observed', recordId: expect.any(String) })
+    fact('selected-image-model-and-inspect', { uploaded: upload.revision, model: fileUploadRevision(Buffer.from(modelImage.slice(modelImage.indexOf(',') + 1), 'base64')),
+      nativeAdoption: inspection.input?.nativeAdoption })
+    expect((await h.client.statusAgent('original')).run.acceptedInputBytes).toBe(h.initial.run.acceptedInputBytes)
+  } finally { await h.close() }
+})
+
+it.runIf(process.platform === 'darwin')('steers and queues image bytes on the exact running native actor', async () => {
+  const h = await fixture('managed-create', '0.172.0')
+  const release = h.hold()
+  try {
+    const start = publicInput(h, 'held-image-turn', 'PRIVATE_QUEUE_HELD_IMAGE_TURN')
+    await h.rpc.call('agent.input.submit', start)
+    const admission = (await h.receipt(start.operationId, 'admitted')).admission?.admission
+    if (admission?.transport !== 'native' || !admission.native.turnId) throw Error('Expected a running native turn')
+    await h.waitForHeldTurn()
+    const stored = await h.store().readMetadata('original'), nativeHandle = stored?.nativeHandle
+    if (!stored?.nativeActor || nativeHandle?.kind !== 'provider' || !h.initial.run.pid) throw Error('Expected the original private actor')
+    const context = { processId: h.initial.run.pid, nativeActor: stored.nativeActor, nativeHandle,
+      workspacePath: h.root, signal: new AbortController().signal }
+    const source = { providerId: 'codex', nativeSessionId: nativeHandle.sessionId }
+    const provider = new AgentProviderRegistry().get('codex')
+    const images = [{ mimeType: 'image/png', dataBase64: selectedImage }]
+    for (const operation of ['steer', 'queue-idle'] as const) {
+      const prepared = await provider.prepareNativeInput!(context, operation === 'steer' ? { ...source, expectedTurnId: admission.native.turnId } : { ...source, idleOnly: true })
+      try {
+        expect(prepared.images).toBe(true)
+        expect(prepared.plan.operation).toBe(operation)
+        const result = await prepared.send('PRIVATE_QUEUE_IMAGE_' + operation, {
+          ...prepared.plan, clientCorrelation: createNativeInputCorrelation(h.key(operation))
+        }, images)
+        expect(result).toMatchObject(operation === 'steer' ? { outcome: 'admitted', turnId: admission.native.turnId } :
+          { outcome: 'admitted', queuedSubmissionId: expect.any(String) })
+        fact('original-actor-image-receipt', { operation, outcome: result })
+      } finally { await prepared.dispose() }
+    }
+    expect((await h.client.statusAgent('original')).run.acceptedInputBytes).toBe(h.initial.run.acceptedInputBytes)
+  } finally { release(); await h.close() }
 })
 
 it.runIf(process.platform === 'darwin')('Codex 0.172 rejoins the original managed native thread after resume', async () => {
