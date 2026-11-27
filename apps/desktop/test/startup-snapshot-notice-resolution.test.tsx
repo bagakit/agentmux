@@ -203,20 +203,31 @@ async function fixture(bufferedEvent = false, overflow?: 'complete' | 'partial',
   let resolve!: (snapshot: RuntimeSnapshot) => void, reject!: (error: Error) => void
   const pending = new Promise<RuntimeSnapshot>((yes, no) => { resolve = yes; reject = no })
   releasePending = () => resolve(empty())
-  const snapshot = vi.spyOn(api.sessions, 'snapshot').mockImplementationOnce(async () => {
-    if (overflow) for (let index = 0; index < 257; index += 1) listener(unknownEvent())
-    else if (bufferedEvent) listener(unknownEvent())
-    if (options.initialSnapshot instanceof Error) throw options.initialSnapshot
-    return options.initialSnapshot ?? empty()
+  const reads = new Map<string, number>()
+  const snapshot = vi.spyOn(api.sessions, 'snapshot').mockImplementation(async (hostId = 'local') => {
+    const count = reads.get(hostId) ?? 0
+    reads.set(hostId, count + 1)
+    let result: RuntimeSnapshot
+    if (count === 0) {
+      if (hostId === 'local') {
+        if (overflow) for (let index = 0; index < 257; index += 1) listener(unknownEvent())
+        else if (bufferedEvent) listener(unknownEvent())
+      }
+      if (options.initialSnapshot instanceof Error) throw options.initialSnapshot
+      result = options.initialSnapshot ?? empty()
+    } else if (count === 1 && hostId === 'local' && overflow) {
+      result = overflow === 'complete' ? complete() : { ...complete(), sessions: complete().sessions.slice(0, 1) }
+    } else result = await pending
+    return { ...result, sessions: result.sessions.filter(session => session.hostId === hostId),
+      recoveryCandidates: result.recoveryCandidates.filter(candidate => candidate.hostId === hostId),
+      runtimeEndpointWarnings: (result.runtimeEndpointWarnings ?? []).filter(warning => warning.hostId === hostId),
+      runtimeOwnershipWarnings: (result.runtimeOwnershipWarnings ?? []).filter(id => id === hostId) }
   })
-  if (overflow) snapshot.mockResolvedValueOnce(overflow === 'complete'
-    ? complete() : { ...complete(), sessions: complete().sessions.slice(0, 1) })
-  snapshot.mockReturnValue(pending)
   await act(async () => { root.render(<Notices />); dispose = await useAppStore.getState().initialize() })
   // Startup publishes the durable workface before its optional Runtime observation.
   // Wait for the original cut, including its bounded retry, before resolving the deferred next cut.
   if (!options.initialSnapshot || options.initialSnapshot instanceof Error || options.initialSnapshot.sessions.length === 0) {
-    await act(async () => { await vi.waitFor(() => expect(snapshot.mock.calls.length).toBeGreaterThanOrEqual(overflow === 'partial' ? 3 : 2)) })
+    await act(async () => { await vi.waitFor(() => expect(reads.get('local')).toBeGreaterThanOrEqual(overflow === 'partial' ? 3 : 2)) })
   } else await act(async () => { await new Promise(done => setTimeout(done, 0)) })
   expect(useAppStore.getState().loading).toBe(false)
   if (overflow === 'complete') {
@@ -235,9 +246,15 @@ async function fixture(bufferedEvent = false, overflow?: 'complete' | 'partial',
   const settle = async (result: RuntimeSnapshot | Error) => {
     // A complete first cut can finish the optional reader. Request another canonical cut
     // through the original Runtime event consumer before resolving its deferred receipt.
-    if (options.initialSnapshot && !(options.initialSnapshot instanceof Error) && options.initialSnapshot.sessions.length > 0 && snapshot.mock.calls.length < 2) {
-      await act(async () => { listener(unknownEvent()) })
-    }
+    const hosts = new Set(['local'])
+    if (!(result instanceof Error)) for (const hostId of [...result.sessions.map(session => session.hostId),
+      ...result.recoveryCandidates.map(candidate => candidate.hostId), ...(result.runtimeEndpointWarnings ?? []).map(warning => warning.hostId),
+      ...result.runtimeOwnershipWarnings ?? []]) hosts.add(hostId)
+    await act(async () => {
+      for (const hostId of hosts) if ((reads.get(hostId) ?? 0) < 2 && config.hosts.some(host => host.id === hostId)) {
+        listener({ ...unknownEvent(), hostId })
+      }
+    })
     await act(async () => { result instanceof Error ? reject(result) : resolve(result); await new Promise(done => setTimeout(done, 0)) })
   }
   const retained = () => {
@@ -470,6 +487,29 @@ it('publishes a late binding save failure beside the already confirmed membershi
   f.retained()
 })
 
+it('retains original queued input until a completed membership cut confirms its Host', async () => {
+  const f = await fixture(false, undefined, { initialSnapshot: { ...complete(), observedHostIds: ['local'] } })
+  const session = complete().sessions[0]!
+  const queued = { operationId: 'original-queued-input', text: 'Original input', runId: session.control.run.runId,
+    status: 'queued' as const, promptCondition: null }
+  const flush = vi.fn(useAppStore.getState().flushAgentSteerQueue).mockResolvedValue(undefined)
+  useAppStore.setState({ flushAgentSteerQueue: flush, agentSteerQueues: { [session.id]: [queued] } })
+  const warning: RuntimeEndpointWarning = { hostId: 'local', step: 'Reading Runtime state', scope: 'observation',
+    availability: 'connected', code: 'MEMBERSHIP_OBSERVATION_FAILED', message: 'Membership was not observed', recovery: 'Retry the original Host' }
+
+  await f.settle({ ...empty(), observedHostIds: [], runtimeEndpointWarnings: [warning] })
+  expect(useAppStore.getState().runtimeEndpointWarnings).toContainEqual(warning)
+  expect(useAppStore.getState().sessions[0]?.control).toEqual(session.control)
+  expect(useAppStore.getState().agentSteerQueues[session.id]).toEqual([queued])
+  expect(flush).not.toHaveBeenCalled()
+
+  f.snapshot.mockResolvedValue({ ...complete(), observedHostIds: ['local'] })
+  await act(async () => useAppStore.getState().applyEvent(unknownEvent()))
+  await vi.waitFor(() => expect(flush).toHaveBeenCalledExactlyOnceWith(session.id))
+  expect(useAppStore.getState().runtimeEndpointWarnings).not.toContainEqual(warning)
+  f.retained()
+})
+
 it('startup observation reads partial Provider diagnostics after publishing the complete original workface', async () => {
   const catalog = new AgentProviderRegistry().catalog()
   const providers = vi.mocked(api.providers.list).mockImplementation(providerCatalogReader(catalog))
@@ -656,11 +696,14 @@ it('confirms original Session membership while retaining each missing Timeline a
   const f = await fixture()
   vi.spyOn(api.sessions, 'timelineObservations').mockImplementation(async sources => sources.map(source => ({ source,
     issue: { code: 'TIMELINE_OBSERVATION_FAILED', message: 'Original history unavailable' } })))
-  await f.settle(complete())
-  expect(useAppStore.getState().errorNoticeContext?.startupSessionSnapshot).toBeUndefined()
-  expect(useAppStore.getState().sessions.map(session => session.kind === 'agent' ? [session.id, session.timelineObservation?.code] : null))
-    .toEqual(ids.map(id => [id, 'TIMELINE_OBSERVATION_FAILED']))
-  f.retained()
+  const release = ids.map(id => useAppStore.getState().observeTimeline(id, composerSession(id).control))
+  try {
+    await f.settle(complete())
+    expect(useAppStore.getState().errorNoticeContext?.startupSessionSnapshot).toBeUndefined()
+    expect(useAppStore.getState().sessions.map(session => session.kind === 'agent' ? [session.id, session.timelineObservation?.code] : null))
+      .toEqual(ids.map(id => [id, 'TIMELINE_OBSERVATION_FAILED']))
+    f.retained()
+  } finally { release.forEach(dispose => dispose()) }
 })
 it('settles observed original Session facts while keeping unverified Native ownership as its separate notice', async () => {
   const f = await fixture()
@@ -746,10 +789,10 @@ it.each(['absent', 'missing-execution'] as const)('keeps original execution Host
   f.retained()
 })
 it('does not let an unrelated Host warning hold this resolved notice', async () => {
-  const f = await fixture()
-  await f.settle({ ...complete(), runtimeOwnershipWarnings: ['unrelated-host'] })
+  const f = await fixture(false, undefined, { foreignHost: true })
+  await f.settle({ ...complete(), runtimeOwnershipWarnings: ['foreign-host'] })
   expect(useAppStore.getState().sessions.map(session => session.id)).toEqual(ids)
-  expect(useAppStore.getState().runtimeOwnershipWarnings).toEqual(['unrelated-host'])
+  expect(useAppStore.getState().runtimeOwnershipWarnings).toEqual(['foreign-host'])
   expect(useAppStore.getState().error).toBeNull()
   expect(element.querySelector('.notification-item[data-notice-id="current"]')).toBeNull()
   f.retained()
