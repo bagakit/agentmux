@@ -19,6 +19,7 @@ const baseline = useAppStore.getState()
 const sourceId = 'displayed-complete-tab', sourceRegion = 'displayed-agent-region'
 const reference = { displayWorkspaceId: 'project', groupId: 'exact-second-group', tabId: sourceId, regionId: sourceRegion }
 let root: Root, container: HTMLDivElement, launch: ReturnType<typeof vi.fn>
+let initialTabIds: ReadonlySet<string>
 function Scene() {
   const state = useAppStore()
   const presentation = executionFocusPresentation(state.agentFocus.execution, state.tabs, spatialCatalog(state, moteTopics), choice => state.selectMainRegion(choice, state.workbenchSpaceSelection))
@@ -27,7 +28,7 @@ function Scene() {
 const button = (label: string) => container.querySelector<HTMLButtonElement>(`.focus-toolbar [aria-label="${label}"]`)!
 const settle = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 25)) })
 const click = (label: string) => act(async () => { expect(button(label)).toBeTruthy(); button(label).click() })
-const discussions = () => Object.values(useAppStore.getState().tabs).filter(tab => tab.id.startsWith('launcher:'))
+const discussions = () => Object.values(useAppStore.getState().tabs).filter(tab => !initialTabIds.has(tab.id))
 beforeEach(async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true); localStorage.clear(); useAppStore.setState(baseline, true); seedMoteWorkface()
   const state = useAppStore.getState()
@@ -42,6 +43,7 @@ beforeEach(async () => {
     mainSurface: 'agents', agentFocus: { ...state.agentFocus, execution: { sessionId: executionAgent.id, history: [], reference } },
     launchAgent: launch, agentComposerDrafts: { ...state.agentComposerDrafts, [sourceRegion]: 'Source Region unsent' } })
   await initializeSpatialControlFixture(moteTopics)
+  initialTabIds = new Set(Object.keys(useAppStore.getState().tabs))
   vi.spyOn(api.scratch, 'ensureMote').mockImplementation(async (_workspace, id) => moteTopics.find(topic => topic.id === id)!)
   container = document.createElement('div'); document.body.append(container); root = createRoot(container)
   await act(async () => root.render(createElement(Scene)))
@@ -69,8 +71,7 @@ it('creates one exact complete-Tab discussion through the original primary Mote 
   const created = discussions(); expect(created).toHaveLength(1)
   const tab = created[0]!, prompt = useAppStore.getState().agentComposerDrafts[tab.layout.activeRegionId]!
   expect(tab.topicId).toBe(PMO_TEAMS_TOPIC_ID)
-  expect(prompt).toContain('amux://tab/displayed-complete-tab'); expect(prompt).toContain(formatTabAddress(sourceId)); expect(prompt).not.toContain(formatTabAddress('ordinary-decoy'))
-  expect(prompt).not.toContain('original-run-'); expect(prompt).not.toContain('source-file')
+  expect(prompt).toBe(`Discuss this Tab with me. Inspect this exact complete work surface before suggesting or making changes.\n\namux://tab/displayed-complete-tab`)
   expect(launch).toHaveBeenCalledExactlyOnceWith('fixture', prompt, 'mote-group', { tabId: tab.id, regionId: tab.layout.activeRegionId }, undefined, undefined, undefined)
   for (const [key, value] of Object.entries(drafts)) expect(useAppStore.getState().agentComposerDrafts[key]).toBe(value)
   expect(useAppStore.getState().tabs[sourceId]).toBe(before.tabs[sourceId]); expect(useAppStore.getState().sessions).toBe(before.sessions)
