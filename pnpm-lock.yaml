@@ -20,7 +20,6 @@ overrides:
   '@ctxmux/sdk@0.0.0': file:packages/core/vendor/ctxmux/darwin-arm64/ctxmux-sdk-0.0.0.tgz
 
 patchedDependencies:
-  '@ctxmux/sdk@0.0.0': b4ff1a311dd670845d682176bb753d1da21794fb243993bd326564185e70263d
   '@discordjs/ws@2.0.4': fc0840116fafcd62251a20ecaa5fff5116a9eb5e428fdef8bb4d7174811f58ff
   '@larksuiteoapi/node-sdk@1.76.0': cfd5047ae249ab02400b3e0e081cde147e74f361fac2ffba4807488a47d1ae30
   '@radix-ui/react-dismissable-layer@1.1.19': b6b5973b3794636833fb8f6d26b5e3e549fa8a118f64279508dbe91c1c3bbb0b
@@ -844,7 +843,7 @@ importers:
         version: 1.10.1
       '@ctxmux/sdk':
         specifier: file:vendor/ctxmux/darwin-arm64/ctxmux-sdk-0.0.0.tgz
-        version: file:packages/core/vendor/ctxmux/darwin-arm64/ctxmux-sdk-0.0.0.tgz(patch_hash=b4ff1a311dd670845d682176bb753d1da21794fb243993bd326564185e70263d)
+        version: file:packages/core/vendor/ctxmux/darwin-arm64/ctxmux-sdk-0.0.0.tgz
       '@types/luxon':
         specifier: 3.7.6
         version: 3.7.6
@@ -1295,7 +1294,7 @@ packages:
     resolution: {integrity: sha512-SzKYY68rseOrb9KILVzPsl6SjkQtdWw01SRGB5aCVI5kFcHltQsOYV3JB0Ffst72DgkvHCyDQ0NLwxtmCCf97Q==}
 
   '@ctxmux/sdk@file:packages/core/vendor/ctxmux/darwin-arm64/ctxmux-sdk-0.0.0.tgz':
-    resolution: {integrity: sha512-z+lodN7jjqVUNacxkNC1XG0s6S7M9CeCUv3z7dHEvrMuEafsKkvKXJ7tOj0sMI1jhvE4/0+GXmLU1Fwzk+R9RQ==, tarball: file:packages/core/vendor/ctxmux/darwin-arm64/ctxmux-sdk-0.0.0.tgz}
+    resolution: {integrity: sha512-KNr6wQdeuw/RrjR1KFkOTMq+0l7aVVfcdGzGJaT8AitJjtvUMu7cuE1FuIu2yMBN4dyJAzRSCefO+uWJINrGJg==, tarball: file:packages/core/vendor/ctxmux/darwin-arm64/ctxmux-sdk-0.0.0.tgz}
     version: 0.0.0
     engines: {node: '>=24'}
 
@@ -5888,7 +5887,7 @@ snapshots:
 
   '@chevrotain/utils@13.2.0': {}
 
-  '@ctxmux/sdk@file:packages/core/vendor/ctxmux/darwin-arm64/ctxmux-sdk-0.0.0.tgz(patch_hash=b4ff1a311dd670845d682176bb753d1da21794fb243993bd326564185e70263d)': {}
+  '@ctxmux/sdk@file:packages/core/vendor/ctxmux/darwin-arm64/ctxmux-sdk-0.0.0.tgz': {}
 
   '@dimforge/rapier3d-compat@0.12.0': {}
 

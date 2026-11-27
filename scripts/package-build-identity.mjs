@@ -87,7 +87,7 @@ export async function packageBuildInputs(root) {
   if (name === 'core' && entries.includes('vendor')) {
     inputs.push('guides', 'protocols', 'native', 'scripts/build.mjs', 'scripts/build-hook-worker.mjs', 'scripts/generate-guides.mjs',
       'scripts/generate-amux-protocols.mjs',
-      'scripts/check-guides.mjs', 'vendor/ctxmux/' + process.platform + '-' + process.arch, '../../patches/@ctxmux__sdk.patch',
+      'scripts/check-guides.mjs', 'vendor/ctxmux/' + process.platform + '-' + process.arch,
       '../identity/src', '../providers/src', '../official-schedules/definitions.json')
     const schedules = await readdir(join(root, '../official-schedules'))
     inputs.push(...schedules.filter(file => file.endsWith('.amux.prompt.md')).sort().map(file => '../official-schedules/' + file))

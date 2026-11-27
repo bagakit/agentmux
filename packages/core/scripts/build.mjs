@@ -89,11 +89,6 @@ try {
     cwd: packageRoot,
     maxBuffer: 4 * 1024 * 1024
   })
-  // Apply the same SDK patch used by workspace consumers after verifying the pinned archive.
-  await execFileAsync('patch', ['--batch', '--forward', '-p1', '-i', join(packageRoot, '../../patches/@ctxmux__sdk.patch')], {
-    cwd: join(buildRoot, 'package'),
-    maxBuffer: 1024 * 1024
-  })
   await execFileAsync(join(packageRoot, 'node_modules/.bin/tsc'), [ '-p', 'tsconfig.build.json', '--outDir', candidate,
     '--tsBuildInfoFile', join(buildRoot, 'compile.tsbuildinfo')], {
     cwd: packageRoot,
