@@ -31,13 +31,13 @@ const rejectedGateway = new Set<number>([GatewayCloseCodes.AuthenticationFailed,
 
 function transportFailure(error: unknown): NonNullable<ConnectionObservation['transport']['reason']> {
   const cause = error && typeof error === 'object' ? error as { code?: string; cause?: { code?: string } } : undefined
-  for (const code of [cause?.code, cause?.cause?.code]) {
+  const codes = [cause?.code, cause?.cause?.code]
+  for (const code of codes) {
     if (code === 'CONNECTION_PROXY_UNSUPPORTED') return 'proxy-unsupported'
     if (code === 'CONNECTION_PROXY_REJECTED') return 'proxy-rejected'
     if (code === 'CONNECTION_PROXY_UNAVAILABLE') return 'proxy-unavailable'
-    if (code && networkErrors.has(code)) return 'network-unavailable'
   }
-  return 'check-failed'
+  return codes.some(code => code && networkErrors.has(code)) ? 'network-unavailable' : 'check-failed'
 }
 
 function identityFailure(error: unknown): ConnectionReceiverStages {
