@@ -128,7 +128,7 @@ it('preserves existing history and durably applies a confirmed cleanup while ret
     { generationId: third.generationId, createdAt: third.createdAt },
     { generationId: second.generationId, createdAt: second.createdAt }
   ])
-  expect(plan.extraRetainedGenerations).toEqual([{ generationId: first.generationId, createdAt: first.createdAt }])
+  expect(plan.extraRetainedGenerations).toEqual([{ generationId: first.generationId, createdAt: first.createdAt, reasons: ['restore-operation'] }])
   expect(plan.reclaimableObjectCount).toBe(2)
   expect(plan.reclaimableBytes).toBe(Buffer.byteLength('remove secondremove third'))
   expect((await current.list()).map(point => point.generationId)).toEqual(all)
@@ -161,7 +161,7 @@ it('preserves the most recent complete point when the requested ordinary point h
   expect(partial.gaps).toEqual([{ sourceId: 'second-owner', code: 'UNAVAILABLE' }])
   const plan = await owner.retentionPreview({ ordinaryGenerations: 1 })
   expect(plan.removeGenerations).toEqual([])
-  expect(plan.extraRetainedGenerations).toEqual([{ generationId: complete.generationId, createdAt: complete.createdAt }])
+  expect(plan.extraRetainedGenerations).toEqual([{ generationId: complete.generationId, createdAt: complete.createdAt, reasons: ['latest-complete'] }])
   expect((await owner.retentionApply(plan)).policy.ordinaryGenerations).toBe(1)
   expect((await owner.inspect(complete.generationId)).manifestHash).toBe(complete.manifestHash)
 })
@@ -190,7 +190,7 @@ it('refuses an outdated confirmation when a new restore pins a previously remova
   await expect(f.owner.retentionApply(preview)).rejects.toMatchObject({ code: 'RECOVERY_RETENTION_PLAN_STALE' })
   expect(await f.owner.retentionInspect()).toMatchObject({ ordinaryGenerations: 5, configuration: 'default' })
   expect((await f.owner.retentionPreview({ ordinaryGenerations: 2 })).extraRetainedGenerations).toContainEqual({
-    generationId: first.generationId, createdAt: first.createdAt
+    generationId: first.generationId, createdAt: first.createdAt, reasons: ['restore-operation']
   })
   expect((await f.owner.inspect(first.generationId)).manifestHash).toBe(first.manifestHash)
 })

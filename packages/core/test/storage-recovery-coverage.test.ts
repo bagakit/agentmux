@@ -102,8 +102,12 @@ it('keeps the same Provider cohort through a projected v1 point, releases its un
   const f = await coverageFixture()
   const plan = await f.owner.retentionPreview({ ordinaryGenerations: 2 })
   expect(plan.removeGenerations).toContainEqual(expect.objectContaining({ generationId: f.original.generationId }))
-  expect(plan.extraRetainedGenerations).toContainEqual(expect.objectContaining({ generationId: f.complete.generationId }))
-  expect(plan.extraRetainedGenerations).toContainEqual(expect.objectContaining({ generationId: f.pinned.generationId }))
+  expect(plan.extraRetainedGenerations).toContainEqual(expect.objectContaining({ generationId: f.complete.generationId,
+    reasons: expect.arrayContaining(['latest-complete', 'source-coverage']) }))
+  expect(plan.extraRetainedGenerations).toContainEqual(expect.objectContaining({ generationId: f.pinned.generationId,
+    reasons: expect.arrayContaining(['restore-operation']) }))
+  expect(plan.extraRetainedGenerations).toContainEqual(expect.objectContaining({
+    generationId: deriveObjectId('storage-recovery-provider-coverage', f.original.manifestHash), reasons: ['member-coverage'] }))
   expect(plan.reclaimableBytes).toBeGreaterThanOrEqual(f.database.bytes)
   expect((await f.owner.inspect(f.original.generationId)).manifestHash).toBe(f.original.manifestHash)
   const result = await f.owner.retentionApply({ ordinaryGenerations: 2, planHash: plan.planHash })
@@ -171,7 +175,7 @@ it('keeps a visible unconfirmed supplement and the original until the same publi
   const visible = await f.owner.inspect(supplemental)
   const cold = f.open()
   await expect(cold.retentionApply(await cold.retentionPreview({ ordinaryGenerations: 2 }))).rejects.toMatchObject({ code: 'RECOVERY_RETENTION_UNCONFIRMED' })
-  expect((await cold.inspect(f.original.generationId)).manifestHash).toBe(f.original.manifestHash)
+  await expect(cold.inspect(f.original.generationId)).resolves.toMatchObject({ manifestHash: f.original.manifestHash })
   expect(await lstat(f.owner.blobPath(f.database.sha256))).toMatchObject({ size: f.database.bytes })
   fault.directory = ''
   await expect(cold.retentionApply(await cold.retentionPreview({ ordinaryGenerations: 2 }))).resolves.toMatchObject({ removedGenerationIds: expect.arrayContaining([f.original.generationId]) })
