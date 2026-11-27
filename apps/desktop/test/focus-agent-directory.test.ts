@@ -1,0 +1,122 @@
+// @vitest-environment happy-dom
+import { execFile } from 'node:child_process'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { promisify } from 'node:util'
+import { expect, it, vi } from 'vitest'
+import { connectionOfferUrl } from '@agentmux/relay/offer'
+import { meshDeviceMapId } from '../src/shared/mesh-device-link'
+import { parseFocusParams, parseFocusResult, type FocusResults } from '@agentmux/core/focus-control'
+import { AgentMuxControlServer } from '../../../packages/core/src/public-rpc-server'
+import { createFocusObservation } from '../src/main/focus-observation'
+import { useAppStore } from '../src/renderer/src/store'
+import { api } from '../src/renderer/src/lib/api'
+import * as metadata from '../src/renderer/src/lib/conversation-sender-details'
+import * as agentTime from '@agentmux/core/agent-time'
+import { createFocusAgentDirectorySelector, filterFocusAgentDirectory } from '../src/renderer/src/lib/focus-agent-directory'
+import { composerConfig, composerDOM, composerSession } from './helpers/composer-dom-fixture'
+
+composerDOM()
+function roster() {
+  const at = Date.now() - 60000
+  const agent = composerSession('older')
+  useAppStore.setState({ config: composerConfig, sessions: [agent, composerSession('exact'), composerSession('pinned')],
+    loading: false, agentNames: { older: 'Read the notes', exact: 'Read', pinned: 'Read this first' },
+    pinnedItems: { 'focus:agents:any-project': ['pinned-only:' + JSON.stringify(['host', 'local', 'pinned'])] },
+    timelines: { older: { agentSessionId: 'older', sourceHostId: 'local', revision: 1, items: [
+      { id: 'reply', agentSessionId: 'older', kind: 'assistant_message', title: 'Reply', source: 'native-hook',
+        status: 'complete', createdAt: at, updatedAt: at, content: 'Original short reply' }
+    ] } } })
+  return at
+}
+
+it('shares pin, recent task activity, exact name and excerpt ordering with the actual Focus CLI over the original Desktop owner', async () => {
+  const at = roster()
+  const before = useAppStore.getState()
+  const history = vi.spyOn(api.sessions, 'historyPage')
+  const dir = await mkdtemp(join(tmpdir(), 'focus-agents-'))
+  const renderer = { kind: 'bundled' as const, id: 'a'.repeat(64), identity: { shell: 'shell', ctxmux: 'ctxmux' } }
+  const read = createFocusObservation({ renderer: () => renderer, generation: () => 1,
+    execute: (request, signal) => useAppStore.getState().executeControl(request, signal) })
+  const server = new AgentMuxControlServer({ execute(request, signal) {
+    if (request.operation !== 'focus.agents') throw Error('Expected Focus directory read')
+    return read(request, signal)
+  } }, join(dir, 'read.sock'))
+  const cli = promisify(execFile)
+  await server.start()
+  try {
+    const run = async (...args: string[]): Promise<FocusResults['focus.agents']> => JSON.parse((await cli(process.execPath,
+      [resolve('packages/core/bin/amux'), '--endpoint', `unix:${server.path}`, 'focus', 'agents', ...args],
+      { timeout: 10000, env: { ...process.env, AGENTMUX_ENV: undefined, AGENTMUX_AGENT_SESSION_ID: undefined, AGENTMUX_AGENT_CAPABILITY: undefined } })).stdout).result
+    const result = await run()
+    expect(result.items.map(item => item.agentSessionId)).toEqual(['pinned', 'older', 'exact'])
+    expect(result.items[0]).toMatchObject({ pinned: true, priority: 0, lastActivityAt: null, recap: null })
+    expect(result.items[1]).toMatchObject({ pinned: false, priority: 1, hostId: 'local', lastActivityAt: at, recap: 'Original short reply', reference: 'amux://agent/older' })
+    expect(result.coverage).toMatchObject({ complete: true, total: 3, returned: 3 })
+    const found = await run('--query', 'read', '--limit', '1')
+    expect(found.items.map(item => item.agentSessionId)).toEqual(['exact'])
+    expect(found.coverage.complete).toBe(false)
+    const next = await run('--query', 'read', '--cursor', found.nextCursor!)
+    expect(next.items.map(item => item.agentSessionId)).toEqual(['pinned', 'older'])
+    expect(next.coverage.complete).toBe(true)
+    const previous = found.nextCursor!
+    useAppStore.setState({ pinnedItems: {} })
+    expect(await run('--query', 'read', '--cursor', previous)).toMatchObject({ items: [], status: 'changed', nextCursor: null })
+    expect(useAppStore.getState().agentComposerDrafts).toBe(before.agentComposerDrafts)
+    expect(useAppStore.getState().sessions).toBe(before.sessions)
+    expect(history).not.toHaveBeenCalled()
+  } finally { await server.stop(); await rm(dir, { recursive: true, force: true }) }
+}, 30000)
+
+it('preserves both Host owners of the same SID and scopes recap and recency to the exact loaded timeline', () => {
+  const at = roster(), first = composerSession('local-view'), second = composerSession('remote-view')
+  useAppStore.setState({ sessions: [{ ...first, control: { ...first.control, agentSessionId: 'same' } },
+    { ...second, hostId: 'remote', control: { ...second.control, hostId: 'remote', agentSessionId: 'same' } }],
+    agentNames: { 'local-view': 'Editor', 'remote-view': 'Editor' },
+    timelines: { 'local-view': { agentSessionId: 'same', sourceHostId: 'remote', revision: 1, items: [{
+      agentSessionId: 'same', id: 'private', title: 'Reply', kind: 'assistant_message', status: 'complete',
+      source: 'native-hook', content: 'Other Host reply', createdAt: at, updatedAt: at }] } },
+    pinnedItems: { 'focus:agents': [JSON.stringify(['host', 'remote', 'same'])] } })
+  const select = createFocusAgentDirectorySelector(), state = useAppStore.getState(), items = select(state)
+  expect(items.map(item => [item.hostId, item.pinned, item.reference, item.recap, item.lastActivityAt])).toEqual([
+    ['remote', true, null, null, null], ['local', false, null, null, null] ])
+  expect(filterFocusAgentDirectory(items, 'remote').map(item => item.hostId)).toEqual(['remote'])
+  expect(select({ ...state, agentComposerDrafts: {} })).toBe(items)
+  const runtimeId = 'remote-runtime', offer = { v: 2 as const, serverId: 'receiver',
+    daemonPublicKeyB64: Buffer.alloc(32, 1).toString('base64'), relay: { endpoint: 'localhost:4123', useTls: false } }
+  const saved = [connectionOfferUrl('http://localhost:4123/', offer)]
+  const qualified = select({ ...state, meshDeviceLinks: { saved, draft: '', bindings: { [meshDeviceMapId(offer)]: { runtimeId, alias: 'receiver' } } },
+    hostTransports: { remote: { state: 'connected', transport: 'ssh', fallback: false, establishedAt: 1, observedAt: at, runtimeId } },
+    pinnedItems: { 'focus:agents:group': ['pinned-only:' + JSON.stringify(['runtime', runtimeId, 'same'])] } })
+  expect(qualified.map(row => [row.hostId, row.pinned, row.reference])).toEqual([
+    ['remote', true, 'amux://host/receiver/agent/same?runtime=remote-runtime'], ['local', false, null] ])
+  expect(() => parseFocusParams('focus.agents', { limit: 0 })).toThrow()
+  expect(() => parseFocusParams('focus.agents', { scope: 'another' })).toThrow()
+  const source = { rendererId: 'r', clientId: 'c', documentGeneration: 1 }
+  const wire = { presentationSessionId: 'p', agentSessionId: 'same', hostId: 'local', runtimeId: null, name: 'Editor', hostLabel: 'Host',
+    projectName: 'Project', workspacePath: 'repo', priority: 1, pinned: false, lastActivityAt: null, recap: null, reference: 'amux://agent/other' }
+  expect(() => parseFocusResult('focus.agents', { schemaVersion: 1, source, readAt: at, status: 'observed', items: [wire], nextCursor: null,
+    coverage: { complete: true, total: 1, selected: 1, returned: 1, sourceStatuses: [] }, issues: [] })).toThrow()
+})
+
+it('reuses unaffected entries, their activity reads and the original identity directory across streaming updates', () => {
+  roster()
+  const state = useAppStore.getState(), select = createFocusAgentDirectorySelector()
+  const names = vi.spyOn(metadata, 'createConversationSpeakerMetadataReader')
+  const activity = vi.spyOn(agentTime, 'projectAgentTimelineTimes')
+  const original = select(state), initialTimes = activity.mock.calls.length
+  expect(names).toHaveBeenCalledTimes(1)
+  expect(initialTimes).toBeGreaterThan(0)
+  const item = state.timelines.older!.items[0]!
+  let latest = original
+  for (let revision = 1; revision < 4; revision++) {
+    latest = select({ ...state, timelines: { ...state.timelines, exact: { agentSessionId: 'exact', sourceHostId: 'local', revision,
+      items: [{ ...item, id: 'stream', agentSessionId: 'exact', content: 'Reply ' + revision, status: 'streaming' }] } } })
+    expect(latest.find(row => row.agentSessionId === 'older')).toBe(original.find(row => row.agentSessionId === 'older'))
+  }
+  expect(names).toHaveBeenCalledTimes(1)
+  expect(activity.mock.calls.slice(initialTimes).map(([target]) => target.agentSessionId)).toEqual(['exact', 'exact', 'exact'])
+  const peer = latest.find(entry => entry.agentSessionId === 'exact')
+  expect(peer?.recap).toBe('Reply 3')
+})
