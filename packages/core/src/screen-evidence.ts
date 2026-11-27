@@ -54,6 +54,7 @@ export class AgentScreenEvidenceStore {
   }>()
 
   private readonly builds = new Map<string, Promise<AgentTerminalScreenEvidence>>()
+  private readonly frameReads = new Set<string>()
 
   /**
    * 每个 Session 的屏幕授权世代（作废或已观测 resize）。单调递增，只比相等：`build()` 在握手前记下世代，登记前再比一次。
@@ -288,17 +289,21 @@ export class AgentScreenEvidenceStore {
         void observation.close().catch(() => {})
       }
     })
-    if (continuation.type === 'basic-vt' && matcher && continuation.checkpoint.throughByte > 0) {
+    const runId = session.run.runId
+    if (continuation.type === 'basic-vt' && matcher && continuation.checkpoint.throughByte > 0 && !this.frameReads.has(runId)) {
       const { throughByte, resizeRevision } = continuation.checkpoint
-      const runId = session.run.runId
       const geometryBoundary = resizeRevision === 0 ? 0
         : frameFence?.resizeRevision === resizeRevision ? frameFence.outputByte : undefined
+      // The SDK cannot cancel this read. Rebuilding the screen must not open another
+      // historical attachment while the original request for this Run is pending.
+      this.frameReads.add(runId)
       void this.deps.kernel.replay(runId, Math.max(0, throughByte - FRAME_OBSERVATION_LOOKBACK_BYTES), 'raw')
         .then(frames => {
           if (frames.gap === null && frames.run.runId === runId && frames.run.latestOutputBytes >= throughByte) {
             built.accept({ type: 'frame-history', chunks: frames.replay, resizeRevision, geometryBoundaryByte: geometryBoundary })
           }
         }, () => { /* The ordered attachment can still observe the next complete frame. */ })
+        .finally(() => { this.frameReads.delete(runId) })
     }
     return built
   }
