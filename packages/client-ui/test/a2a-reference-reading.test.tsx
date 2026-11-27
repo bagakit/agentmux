@@ -156,8 +156,14 @@ it('keeps an unattributed reference in additional records alongside a saved noti
   expect(evidence.hasAttribute('data-message-direction')).toBe(false)
   expect(evidence.hasAttribute('data-a2a-notification-id')).toBe(false)
   const readCount = readMail.mock.calls.length
+  const disclosure = host.querySelector('.conversation-detail-summary button')
   await click('.conversation-detail-summary button')
   expect(evidence.closest('[hidden]')).toBeNull()
+  const trigger = evidence.querySelector<HTMLButtonElement>('[aria-label="原信引用"]')!
+  await act(async () => trigger.focus())
+  await draw()
+  expect(host.querySelector('.conversation-detail-summary button'), 'the open disclosure must keep its place while the only extra record has focus').toBe(disclosure)
+  expect(trigger.closest('.log-turn__identity .log-turn__title'), 'the reference uses the content-sized heading beside its time').not.toBeNull()
   await click('[data-reference-evidence] [aria-label="原信引用"]')
   expect(evidence.querySelector('[role="dialog"] pre')?.textContent).toBe(batch)
   expect(readMail.mock.calls).toHaveLength(readCount)
@@ -171,6 +177,12 @@ it('keeps an unattributed reference in additional records alongside a saved noti
   expect(evidence.closest('[hidden]')).toBeNull()
   expect(evidence.dataset.messageSourceKey).toBe(conversationMessageSourceKey('recipient', original.source))
   expect(evidence.querySelector('[aria-label="Message details"]')).not.toBeNull()
+  await act(async () => trigger.focus())
+  await draw(conversationMessageSourceKey('recipient', original.source))
+  await act(async () => trigger.click())
+  expect(evidence.querySelector('[role="dialog"] pre')?.textContent).toBe(batch)
+  await act(async () => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })) })
+  expect(document.activeElement).toBe(trigger)
 })
 
 it('preserves authored quotations and extra content when a native record carries the same reference wire', async () => {

@@ -1,4 +1,6 @@
 export const primaryReadingMutations = [
+  { name: 'move-focused-additional-record', path: 'packages/client-ui/src/components/ConversationView.tsx',
+    before: '(showAdditional ? additionalKeys.size : additionalCount) > 0', after: 'additionalCount > 0' },
   { name: 'attribute-independent-reference', path: 'packages/client-ui/src/lib/conversation-records.ts',
     before: 'const referenceEvidence = nativeReferenceEvidence(record)', after: 'const referenceEvidence = undefined' },
   { name: 'promote-independent-reference', path: 'packages/client-ui/src/lib/conversation-detail-level.ts',
