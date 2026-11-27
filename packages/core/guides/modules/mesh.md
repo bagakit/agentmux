@@ -20,7 +20,7 @@ become a business signer, local user or managed Agent.
 On the Mac experiencing the problem, run `amux mesh diagnose` while Desktop is open.
 The default local invocation reads the Desktop socket directly. Its report can include file
 and service observations even while the original Core is unavailable. The same JSON text is
-available from **Copy diagnostics** in the Mesh and Node settings. To print that text, use
+available from **Copy local diagnostics** in the Mesh and Node settings. To print that text, use
 `amux mesh diagnose | jq -r '.result.report'`. The report contains source-specific results
 for the original Core and the separate Mesh identity. A managed Agent needs its original
 local caller identity to be verifiable. If that authentication is unavailable, ask the local

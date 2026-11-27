@@ -8,7 +8,7 @@ when: "Inspect a Node, read shared resources or explicitly edit this Core's publ
 
 <!-- amux:content -->
 To investigate this Mac’s Node, Mesh and original identity together, use `amux mesh diagnose`
-on this Mac with Desktop open. The same local report is available from **Copy diagnostics**.
+on this Mac with Desktop open. The same local report is available from **Copy local diagnostics**.
 
 A Node describes what one original semantic Core publishes. A Host ID is this client's
 configured route; alias is a mutable locator, never authentication or a global registry.
