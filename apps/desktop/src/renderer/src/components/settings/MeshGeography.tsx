@@ -121,7 +121,7 @@ export function MeshGeographyDirectory({ nodes, reveal }: { nodes: GeographicNod
     const distance = top < 0 ? top : bottom > 0 ? bottom : 0
     if (distance) list.scrollBy({ top: distance, behavior })
   }, [reveal])
-  const ordered = nodes.toSorted((a, b) => Number(Boolean(b.position)) - Number(Boolean(a.position)))
+  const ordered = [...nodes].sort((a, b) => Number(Boolean(b.position)) - Number(Boolean(a.position)))
   return <section className="mesh-geography__directory" aria-label="Map nodes">
     <header><h4>Nodes</h4><span>{nodes.length}</span></header>
     <div className="mesh-geography__scroll" ref={scroll}>
