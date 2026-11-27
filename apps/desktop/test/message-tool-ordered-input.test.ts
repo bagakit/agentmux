@@ -62,37 +62,28 @@ function waiting(operationId: string) {
     observation: 'owned' as const,
   }
 }
-it('keeps manual Sends in author order through the original Core receipt query', async () => {
-  useAppStore.setState({
-    sessions: [session],
-    agentSteerQueues: {},
-    agentSteerInFlight: {},
-    agentSteerInFlightPhase: {},
-  } as never)
-  vi.spyOn(api.continuousProgress, 'pauseForInput').mockResolvedValue(undefined)
-  const firstInspect = deferred<null>()
-  vi.spyOn(api.sessions, 'inspectInput')
-    .mockImplementationOnce(() => firstInspect.promise)
-    .mockResolvedValue(null)
-  const submitted: string[] = []
-  vi.spyOn(api.sessions, 'submitPrompt').mockImplementation(async (_control, text, id) => {
-    submitted.push(text)
-    return waiting(id)
-  })
-  expect(useAppStore.getState().send(session.id, 'first', undefined, 'manual')).toBe(true)
-  expect(useAppStore.getState().send(session.id, 'second', undefined, 'manual')).toBe(true)
-  await vi.waitFor(() => expect(api.sessions.inspectInput).toHaveBeenCalledTimes(1))
-  expect(submitted).toEqual([])
-  expect(useAppStore.getState().agentSteerInFlight[session.id]).toBe(
-    useAppStore.getState().agentSteerQueues[session.id]![0]!.operationId,
-  )
-  firstInspect.resolve(null)
-  await vi.waitFor(() => expect(submitted).toEqual(['first', 'second']))
+it('keeps a later manual Send behind an explicitly selected original receipt read', async () => {
+  useAppStore.setState({ sessions: [session], agentSteerQueues: {}, agentSteerInFlight: {}, agentSteerInFlightPhase: {} })
+  const original = waiting('first-manual')
+  const submit = vi.spyOn(api.sessions, 'submitPrompt').mockImplementation(async (_control, _text, id) => waiting(id))
+  const store = useAppStore.getState()
+  expect(store.enqueueAgentSteer(session.id, 'first', undefined, 'first-manual', 'manual', undefined, { execution: 'immediate' })).toBe(true)
+  await store.sendQueuedAgentSteer(session.id, 'first-manual')
+  const read = deferred<typeof original>()
+  const inspect = vi.spyOn(api.sessions, 'inspectInput').mockImplementationOnce(() => read.promise)
+  const selected = store.sendQueuedAgentSteer(session.id, 'first-manual')
+  try {
+    await vi.waitFor(() => expect(inspect).toHaveBeenCalledExactlyOnceWith(session.control, original.key))
+    expect(store.send(session.id, 'second', undefined, 'manual')).toBe(true)
+    expect(submit.mock.calls.map(call => call[1])).toEqual(['first'])
+    expect(useAppStore.getState().agentSteerInFlight[session.id]).toBe('first-manual')
+  } finally {
+    read.resolve(original)
+    await selected
+  }
   const intents = useAppStore.getState().agentSteerQueues[session.id]!
-  expect(intents.map((item) => item.text)).toEqual(['first', 'second'])
-  expect(vi.mocked(api.sessions.submitPrompt).mock.calls.map((call) => call[2])).toEqual(
-    intents.map((item) => item.operationId),
-  )
+  expect(intents.map(item => item.text)).toEqual(['first', 'second'])
+  expect(submit.mock.calls.map(call => call[2])).toEqual(intents.map(item => item.operationId))
 })
 it('retains the original in-flight marker until Core returns its receipt', async () => {
   useAppStore.setState({
@@ -129,15 +120,12 @@ it('takes two actual Composer steer actions in order without authorizing the que
     agentComposerDrafts: {},
   } as never)
   vi.spyOn(api.continuousProgress, 'pauseForInput').mockResolvedValue(undefined)
-  const gate = deferred<null>()
-  vi.spyOn(api.sessions, 'inspectInput')
-    .mockImplementationOnce(() => gate.promise)
-    .mockResolvedValue(null)
-  const submitted: string[] = []
-  vi.spyOn(api.sessions, 'submitPrompt').mockImplementation(async (_c, text, id) => {
-    submitted.push(text)
+  const gate = deferred<void>()
+  const inspect = vi.spyOn(api.sessions, 'inspectInput')
+  const submit = vi.spyOn(api.sessions, 'submitPrompt').mockImplementationOnce(async (_control, _text, id) => {
+    await gate.promise
     return waiting(id)
-  })
+  }).mockImplementation(async (_control, _text, id) => waiting(id))
   expect(useAppStore.getState().enqueueAgentSteer(session.id, 'queue only', undefined, undefined, 'manual')).toBe(true)
   await dom.render(createElement(AgentSessionComposer, { sessionId: session.id }))
   async function steer(text: string) {
@@ -151,14 +139,18 @@ it('takes two actual Composer steer actions in order without authorizing the que
     )
   }
   await steer('first actual steer')
-  await vi.waitFor(() => expect(api.sessions.inspectInput).toHaveBeenCalledTimes(1))
-  await steer('second actual steer')
-  expect(submitted).toEqual([])
-  await act(async () => {
-    gate.resolve(null)
-    await useAppStore.getState().flushAgentSteerQueue(session.id)
-  })
-  expect(submitted).toEqual(['first actual steer', 'second actual steer'])
+  try {
+    await vi.waitFor(() => expect(submit).toHaveBeenCalledOnce())
+    await steer('second actual steer')
+    expect(submit.mock.calls.map(call => call[1])).toEqual(['first actual steer'])
+  } finally {
+    await act(async () => {
+      gate.resolve()
+      await useAppStore.getState().flushAgentSteerQueue(session.id)
+    })
+  }
+  expect(submit.mock.calls.map(call => call[1])).toEqual(['first actual steer', 'second actual steer'])
+  expect(inspect).not.toHaveBeenCalled()
   expect(
     useAppStore.getState().agentSteerQueues[session.id]!.map((item) => [item.text, Boolean(item.inputReceipt)]),
   ).toEqual([
@@ -176,8 +168,9 @@ it('rejoins the original stopped input without minting another submission', asyn
     agentSteerInFlightPhase: {},
   } as never)
   vi.spyOn(api.continuousProgress, 'pauseForInput').mockResolvedValue(undefined)
-  const original = waiting('original-key')
-  original.observation = 'rejoin-needed' as never
+  const wait = waiting('original-key')
+  const original = { ...wait, status: 'stopped' as const, observation: 'closed' as const,
+    control: { ref: wait.ref, state: 'stopped-before-dispatch' as const, at: wait.control.at } }
   vi.spyOn(api.sessions, 'inspectInput').mockResolvedValue(original)
   const rejoin = vi.spyOn(api.sessions, 'rejoinInputWaiting').mockResolvedValue(original)
   const submit = vi.spyOn(api.sessions, 'submitPrompt')
@@ -188,6 +181,7 @@ it('rejoins the original stopped input without minting another submission', asyn
         execution: 'immediate',
       }),
   ).toBe(true)
+  useAppStore.getState().applyEvent({ type: 'core', hostId: session.hostId, event: { type: 'agent-input', receipt: original } })
   expect(await useAppStore.getState().sendQueuedAgentSteer(session.id, 'original-key')).toBe('unconfirmed')
   expect(submit).not.toHaveBeenCalled()
   expect(rejoin).toHaveBeenCalledExactlyOnceWith(session.control, original.ref)
@@ -208,7 +202,10 @@ it('reads an old-Run unknown operation using its frozen control without replay o
         execution: 'immediate',
       }),
   ).toBe(true)
-  const original = { ...waiting('unknown-key'), status: 'unknown' as const }
+  const wait = waiting('unknown-key')
+  const original = { ...wait, status: 'unknown' as const, observation: 'closed' as const,
+    control: { ref: wait.ref, state: 'dispatch-authorized' as const, gateId: 'unknown-input-gate', at: wait.control.at } }
+  useAppStore.getState().applyEvent({ type: 'core', hostId: session.hostId, event: { type: 'agent-input', receipt: original } })
   useAppStore.setState({
     sessions: [{ ...session, control: { ...session.control, run: { runId: 'later-run' } } }],
     timelines: {
@@ -222,7 +219,7 @@ it('reads an old-Run unknown operation using its frozen control without replay o
   const submit = vi.spyOn(api.sessions, 'submitPrompt'),
     rejoin = vi.spyOn(api.sessions, 'rejoinInputWaiting')
   expect(await useAppStore.getState().sendQueuedAgentSteer(session.id, 'unknown-key')).toBe('unconfirmed')
-  expect(inspect).toHaveBeenCalledExactlyOnceWith(session.control, original.key)
+  expect(inspect).toHaveBeenCalledExactlyOnceWith(session.control, original.key, true)
   expect(submit).not.toHaveBeenCalled()
   expect(rejoin).not.toHaveBeenCalled()
   expect(useAppStore.getState().agentSteerQueues[session.id]![0]!).toMatchObject({
@@ -277,16 +274,13 @@ it('keeps the captured Core input usable after the actual Composer loses its pre
   const original = useAppStore.getState().agentSteerQueues[session.id]![0]!
   expect(removed).toBe(true)
   expect(useAppStore.getState().sessions).toEqual([])
-  expect(submit).toHaveBeenCalledExactlyOnceWith(
-    session.control,
-    'retained input',
-    original.operationId,
-    { expectedRun: session.control.run, admissionIntent: { kind: 'manual-actor' } },
-    { execution: 'immediate' },
-    true,
-    undefined,
-    undefined,
-  )
+  expect(submit).toHaveBeenCalledOnce()
+  const [route, text, id, binding, choice, authorHuman, ...context] = submit.mock.calls[0]!
+  expect([route, text, id, binding, choice, authorHuman]).toEqual([
+    session.control, 'retained input', original.operationId,
+    { expectedRun: session.control.run, admissionIntent: { kind: 'manual-actor' } }, { execution: 'immediate' }, true,
+  ])
+  expect(context.filter(value => value !== undefined)).toEqual([])
   expect(reports).toHaveBeenCalledOnce()
   expect(reports.mock.calls[0]![0]).toMatchObject({
     operationId: original.operationId,

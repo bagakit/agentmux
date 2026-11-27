@@ -227,18 +227,23 @@ it('does not report a stopped first-save wait while its retry can still commit',
   vi.useFakeTimers()
   seedOriginalIntake()
   let resolveRetry!: (receipt: AgentInputSubmissionReceipt) => void
-  vi.mocked(api.sessions.submitPrompt).mockRejectedValueOnce(unsavedIntake()).mockImplementationOnce(() =>
+  const submit = vi.mocked(api.sessions.submitPrompt).mockRejectedValueOnce(unsavedIntake()).mockImplementationOnce(() =>
     new Promise(resolve => { resolveRetry = resolve }))
   expect(await send()).toBe('unconfirmed')
   await vi.advanceTimersByTimeAsync(1_100)
-  await expect(send()).rejects.toMatchObject({ code: 'AGENT_PROMPT_SUBMISSION_BUSY' })
-  expect(selected().awaitingExplicitSend).toBeUndefined()
-  const stop = useAppStore.getState().executeControl({ schemaVersion: 5, requestId: 'stop-inflight',
-    operation: 'message.pending.stop', agentSessionId: sessionId, pendingId: 'selected' })
-  await expect(stop).rejects.toMatchObject({ code: 'CONTROL_REQUEST_CONFLICT' })
-  expect(selected().inputIntakeStopped).toBeUndefined()
-  resolveRetry(inputWaiting())
-  await vi.advanceTimersByTimeAsync(0)
+  try {
+    expect(useAppStore.getState().agentSteerInFlight[sessionId]).toBe('selected')
+    await expect(send()).resolves.toBe('unconfirmed')
+    expect(submit).toHaveBeenCalledTimes(2)
+    expect(selected().awaitingExplicitSend).toBeUndefined()
+    const stop = useAppStore.getState().executeControl({ schemaVersion: 5, requestId: 'stop-inflight',
+      operation: 'message.pending.stop', agentSessionId: sessionId, pendingId: 'selected' })
+    await expect(stop).rejects.toMatchObject({ code: 'CONTROL_REQUEST_CONFLICT' })
+    expect(selected().inputIntakeStopped).toBeUndefined()
+  } finally {
+    resolveRetry(inputWaiting())
+    await vi.advanceTimersByTimeAsync(0)
+  }
   expect(selected().inputReceipt).toEqual(inputWaiting())
 })
 
