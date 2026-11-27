@@ -609,9 +609,9 @@ export function ConversationMessage({
       {onContinue ? <button type="button" className="log-turn__continue" onClick={onContinue}>Continue from here</button> : null}
     </div></ContentCopyIntentContext.Provider>
   )
-  function noticeDetails(mark?: ConversationReceiptMark, receipt?: ReactNode) {
+  function noticeDetails(mark?: ConversationReceiptMark, receipt?: ReactNode, receiptTitle?: string) {
     const origin = capturedNoticeContribution(a2aNotificationId, notificationRecords)
-    return a2aNotificationId ? <ConversationNotificationDetails key={JSON.stringify([itemRef?.hostId, itemRef?.agentSessionId, a2aNotificationId, origin?.id ?? recordSourceKey])} mark={mark} receipt={receipt} notificationId={a2aNotificationId} savedOrigin={savedNotificationOrigin} protocol={firstText}
+    return a2aNotificationId ? <ConversationNotificationDetails key={JSON.stringify([itemRef?.hostId, itemRef?.agentSessionId, a2aNotificationId, origin?.id ?? recordSourceKey])} mark={mark} receipt={receipt} receiptTitle={receiptTitle} notificationId={a2aNotificationId} savedOrigin={savedNotificationOrigin} protocol={firstText}
         {...(savedNotificationOrigin && primaryNotice ? { renderOriginals: (open: boolean) => originalNoticeMessages(active && open) } : {})}
         records={notificationRecords} locatedSourceKey={locatedSourceKey}>
         {primaryNotice || moteNotice ? <>{createdAt === undefined ? null : <p>通知记录时间 · {renderClock(createdAt)}</p>}{metadata}{messageDetails}{card.actions}{card.feedback}</> : null}

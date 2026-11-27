@@ -12,7 +12,7 @@ import { ConversationMessage } from './ConversationMessage.js'
 type Reference = Extract<AgentMuxMessagePrefix, { kind: 'references' }>['references'][number]
 type Reading = Pick<ComponentProps<typeof ConversationMessage>, 'active' | 'describeSpeaker' | 'workspaceRoot' | 'homeDir' | 'openWorkspaceFile' | 'readPastedImage' | 'openHttpLink' | 'timeFormatter'>
 
-type NoticeDetails = (mark: ConversationReceiptMark, receipt?: ReactNode) => ReactNode
+type NoticeDetails = (mark: ConversationReceiptMark, receipt?: ReactNode, title?: string) => ReactNode
 type Receipt = { message: DurableAgentMuxMessage; refresh(): void; refreshing: boolean; error?: string | undefined }
 
 function NoticeReceipt({ receipt, notificationId, timeFormatter, renderNoticeDetails, scope }: {
@@ -21,9 +21,11 @@ function NoticeReceipt({ receipt, notificationId, timeFormatter, renderNoticeDet
   const props = receipt && { message: receipt.message, notificationId, timeFormatter }
   const notice = props && originalNotice(props)
   const checkNotice = a2aNotificationSubmittedAt(notice) === undefined
-  const mark: ConversationReceiptMark = props ? originalReceiptMark({ ...props, scope }) : { icon: 'status.info', label: '查看通知记录' }
+  const mark: ConversationReceiptMark = props ? originalReceiptMark({ ...props, scope })
+    : { icon: 'status.info', label: scope === 'batch' ? '本批通知' : '查看通知记录' }
   const facts = props && <ReceiptFacts {...props} scope={scope} />
-  return <>{renderNoticeDetails ? renderNoticeDetails(mark, facts) : props && <ConversationA2ATiming {...props} scope={scope} />}
+  return <>{renderNoticeDetails ? renderNoticeDetails(mark, facts, scope === 'batch' ? mark.label : undefined)
+    : props && <ConversationA2ATiming {...props} scope={scope} />}
     {receipt && props && (checkNotice || scope === 'letter' && receipt.error) &&
       <button type="button" className="conversation-a2a-timing__refresh" aria-label={checkNotice ? "核对通知状态" : "核对回执"} aria-busy={receipt.refreshing}
         title={checkNotice ? '重新读取本次通知的记录' : '重新读取本封原信的回执'} onClick={receipt.refresh}>{receipt.refreshing ? '正在核对' : checkNotice ? '核对通知' : '核对回执'}</button>}

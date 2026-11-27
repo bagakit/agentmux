@@ -44,7 +44,8 @@
   border-radius: var(--radius-lg);
   background: color-mix(in srgb, var(--surface-0) 86%, var(--green));
 }
-.conversation-a2a-batch__head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-3); padding: var(--sp-2) var(--sp-4); }
+.conversation-a2a-batch__head { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-3); padding: var(--sp-2) var(--sp-4); }
+.conversation-a2a-batch__head > .conversation-a2a-kind { min-height: 24px; }
 .conversation-a2a-batch__receipt { align-items: center; min-width: 0; color: var(--text-2); font-size: var(--fs-micro); }
 .conversation-a2a-batch__receipt > details > summary { display: flex; align-items: center; }
 .conversation-a2a-originals > [data-a2a-original-message-id] {
@@ -72,6 +73,15 @@
 }
 @media (pointer: coarse) {
   :is(.conversation-a2a-letter__mark, .conversation-a2a-batch__receipt) > details > .conversation-receipt-mark { min-width: 44px; min-height: 44px; }
+}
+@container conversation-reading (min-width: 461px) {
+  .conversation-a2a-batch__receipt > details:has(> .conversation-receipt-mark):not(:has(> .conversation-receipt-mark > span)) {
+    position: absolute;
+    inset-inline-end: 100%;
+    inset-block-start: 50%;
+    transform: translateY(-50%);
+    > .conversation-receipt-mark { justify-content: flex-end; padding-inline-end: 3px; }
+  }
 }
 @supports (top: anchor(--mail-body bottom)) {
   @container conversation-reading (min-width: 461px) {

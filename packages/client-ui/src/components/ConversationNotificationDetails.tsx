@@ -6,8 +6,8 @@ import { ConversationReceiptDisclosure } from './ConversationReceiptDisclosure.j
 import { ConversationToolPayload } from './ConversationToolPayload.js'
 
 /** Opening source details reads only the notice. Its original messages require their own explicit disclosure. */
-export function ConversationNotificationDetails({ notificationId, savedOrigin, renderOriginals, protocol, mark, receipt, records = [], locatedSourceKey, children }: {
-  mark?: ConversationReceiptMark | undefined; receipt?: ReactNode; notificationId: string; savedOrigin?: ConversationItemRef | undefined; protocol?: string | undefined; records?: readonly ConversationSourceRecord[] | undefined
+export function ConversationNotificationDetails({ notificationId, savedOrigin, renderOriginals, protocol, mark, receipt, receiptTitle, records = [], locatedSourceKey, children }: {
+  mark?: ConversationReceiptMark | undefined; receipt?: ReactNode; receiptTitle?: string | undefined; notificationId: string; savedOrigin?: ConversationItemRef | undefined; protocol?: string | undefined; records?: readonly ConversationSourceRecord[] | undefined
   renderOriginals?: (open: boolean) => ReactNode; locatedSourceKey?: string | null | undefined; children?: ReactNode
 }) {
   const located = records.some(record => record.reference && conversationMessageSourceKey(record.reference.agentSessionId, record.reference.source) === locatedSourceKey)
@@ -22,7 +22,7 @@ export function ConversationNotificationDetails({ notificationId, savedOrigin, r
     {savedOrigin && <><dt>原通知</dt><dd><code>{savedOrigin.source.recordId}</code></dd></>}
     <dt>通知 ID</dt><dd><code>{notificationId}</code></dd>
   </dl>
-  return <ConversationReceiptDisclosure className="conversation-a2a-notice__details" title={mark ? '回执详情' : '通知来源'}
+  return <ConversationReceiptDisclosure className="conversation-a2a-notice__details" title={receiptTitle ?? (mark ? '回执详情' : '通知来源')}
     mark={mark} summary={savedOrigin ? '通知已采用 · 查看来源' : '通知与来源'} reveal={located ? locatedSourceKey : null}>
     {open => {
       const originals = records.map(record => <Original key={record.id} record={record} locatedSourceKey={locatedSourceKey} active={open} />)

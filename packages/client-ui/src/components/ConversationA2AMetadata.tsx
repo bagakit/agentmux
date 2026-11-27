@@ -92,7 +92,8 @@ export function ReceiptFacts({ scope = 'letter', ...props }: ReceiptProps) {
 }
 
 export function ConversationA2ATiming(props: ReceiptProps) {
-  return <ConversationReceiptDisclosure className="conversation-a2a-timing conversation-a2a-member-receipt" title={props.scope === 'batch' ? '本批通知' : '原信回执'} mark={originalReceiptMark(props)}>
+  const mark = originalReceiptMark(props)
+  return <ConversationReceiptDisclosure className="conversation-a2a-timing conversation-a2a-member-receipt" title={props.scope === 'batch' ? mark.label : '原信回执'} mark={mark}>
     {() => <ReceiptFacts {...props} />}
   </ConversationReceiptDisclosure>
 }
