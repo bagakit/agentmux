@@ -1,5 +1,5 @@
 import { readConversationFrame } from './read-conversation-frame.js'
-import { conversationDirectionCursor } from './use-conversation-read-ahead'
+import { conversationDirectionCursor } from './use-conversation-read-ahead.js'
 import { createConversationViewCustody } from './conversation-view-custody.js'
 import { readConversationProcessDetail } from './read-conversation-process-detail.js'
 import { projectConversationWindowReading } from './conversation-records.js'
