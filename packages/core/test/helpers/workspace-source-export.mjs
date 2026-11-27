@@ -18,6 +18,8 @@ export function workspaceSourceExport(root, specifier) {
   let path = typeof entry === 'string' ? entry : entry?.types ?? entry?.import
   if (substitution !== undefined) path = path?.replace('*', substitution)
   if (typeof path !== 'string') throw Error('Declared workspace source export is unavailable: ' + specifier)
+  // The headless export consumes its generated sibling copied by the owning package build.
+  if (specifier === '@agentmux/terminal-semantics/headless') return resolve(directory, entry.import)
   const file = resolve(directory, path.replace(/^\.\/dist\/(?:src\/)?/u, './src/').replace(/\.d\.ts$/u, '.ts').replace(/\.js$/u, '.ts'))
   if (existsSync(file)) return file
   if (existsSync(file.replace(/\.ts$/u, '.tsx'))) return file.replace(/\.ts$/u, '.tsx')

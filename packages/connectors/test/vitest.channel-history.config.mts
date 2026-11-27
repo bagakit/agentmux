@@ -2,6 +2,7 @@ import { defineConfig } from 'vitest/config'
 import { appendFileSync, readFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { dirname, resolve } from 'node:path'
+import { workspaceSourceExport } from '../../core/test/helpers/workspace-source-export.mjs'
 const root = resolve(import.meta.dirname, '../../..')
 export default defineConfig({ root, cacheDir: resolve(root, '.cache/channel-history'), plugins: [{ name: 'native-history-loaded-source', enforce: 'pre',
   transform(code, id) {
@@ -37,7 +38,7 @@ export default defineConfig({ root, cacheDir: resolve(root, '.cache/channel-hist
       const exported = manifest.exports[parts.length ? './' + parts.join('/') : '.']
       if (name === 'client-ui' && exported?.browser?.startsWith('./src/')) return resolve(root, 'packages', name, exported.browser)
       const entry = exported?.import
-      if (entry?.startsWith('./dist/')) return resolve(root, 'packages', name!, 'src', entry.slice(7).replace(/^src\//u, '').replace(/\.js$/u, '.ts'))
+      if (entry?.startsWith('./dist/')) return workspaceSourceExport(root, source)
     }
     if (!importer || !source.startsWith('.')) return
     const match = resolve(dirname(importer), source).match(/\/packages\/(core|connectors)\/dist\/(.+)\.js$/u)
