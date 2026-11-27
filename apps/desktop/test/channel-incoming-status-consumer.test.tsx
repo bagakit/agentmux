@@ -14,6 +14,7 @@ import '../../mobile/test/device-locks'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { groupConversationFixture as fixture, cleanup } from '../../../packages/connectors/test/helpers/group-conversation-fixture.js'
+import { readyTerminalConversation } from '../../../packages/connectors/test/fixtures/ready-terminal-conversation.js'
 import { composerDOM } from './helpers/composer-dom-fixture'
 import { MobileConversationSurface } from '../../mobile/src/conversation/MobileConversationSurface'
 import { createBrowserPlatform } from '../../mobile/src/platform/browser'
@@ -42,15 +43,14 @@ it('real group recording and exact no-grant refusal reach the mounted Hosted car
   const diagnosis = await f.rpc.call('connection.diagnose', { executionHostId: 'local', agentSessionId: 'original-agent', bindingId: f.binding.bindingId })
   expect(diagnosis.groups.value!.items[0]!.binding.value!.activeInputGrants).toBe(0)
   expect(diagnosis.groups.value!.items[0]!.incoming.value!.rows).toContainEqual(expect.objectContaining({ ingressId: received.ingressId, state: 'refused', code: 'INGRESS_ACTOR_NOT_AUTHORIZED', recording: { state: 'recorded' }, inputOperationId: null, coreStatus: null }))
-  await mount(f); await ready('对话已收录 · 未提交 Agent：成员未获输入权限')
+  await mount(f); await ready('未提交 · 成员未获输入权限')
   expect(summary().textContent).not.toContain('提交已记录')
   await scene('refused', f)
   expect(original.item.inputRef).toBeUndefined(); expect(original.item.inputSubmission).toBeUndefined(); expect(f.inner.kernel.input).not.toHaveBeenCalled()
-  await act(async () => summary().closest('summary')!.click())
-  expect(dom.container.textContent).toContain('AgentMux 记录'); expect(dom.container.textContent).not.toContain('AgentMux 提交记录')
-  const info = [...dom.container.querySelectorAll<HTMLButtonElement>('[aria-label="Message details"]')].find(button => button.closest('[data-submission-id]'))
+  const info = summary().closest('.log-turn')?.querySelector<HTMLButtonElement>('[aria-label="消息信息"], [aria-label="Message details"]')
   if (!info) throw Error('The original captured card has no discoverable details')
   await act(async () => info.click()); await ready('Member access')
+  expect(dom.container.textContent).toContain('AgentMux 记录'); expect(dom.container.textContent).not.toContain('AgentMux 提交记录')
   expect(dom.container.textContent).toContain('查看或修改权限不会重发这条旧消息')
   await grant(f); await f.services.ingress!.dispatch(received.ingressId); await f.reopen(); await f.services.ingress!.dispatch(received.ingressId)
   expect((await f.captured()).map(x => x.item.id)).toEqual([original.item.id]); expect(f.inner.kernel.input).not.toHaveBeenCalled()
@@ -67,16 +67,21 @@ it('real external waiting stop and byte acknowledgement update one mounted origi
   expect(submissionError, JSON.stringify(submissionError)).toBeNull()
   let receipt: Awaited<ReturnType<typeof f.hosted.inspectAgentInput>>
   await vi.waitFor(async () => { receipt = (await f.services.ingress!.inspect({ ingressId: received.ingressId })).inputReceipt; expect(receipt?.status, JSON.stringify((await f.services.ingress!.inspect({ ingressId: received.ingressId })).ingress)).toBe('waiting') })
-  await ready('已保存 · 等待 Agent')
+  await ready('等待 Agent')
   await scene('waiting', f)
   const id = (await f.captured())[0]!.item.id, born = (await f.captured())[0]!.item.createdAt
   expect((await f.captured())[0]!.item.inputRef).toEqual(receipt!.key)
   expect(f.inner.kernel.input).not.toHaveBeenCalled()
-  await f.hosted.stopAgentInputWaiting({ ref: receipt!.ref, cancelOperationId: 'stop-original-wait' }); await ready('已保存 · 已停止送达')
+  await f.hosted.stopAgentInputWaiting({ ref: receipt!.ref, cancelOperationId: 'stop-original-wait' }); await ready('已停止等待')
   f.inner.connected = true; f.inner.kernel.isConnected = () => true
+  await readyTerminalConversation(f, 'original-agent')
   vi.spyOn(f.client.providers.get('claude'), 'planPromptInput').mockImplementation(text => ({ kind: 'single-phase', data: text + '\r' }))
   await f.hosted.rejoinAgentInputWaiting({ ref: receipt!.ref })
-  await ready('已送入终端 · Agent 接收未确认')
+  await vi.waitFor(async () => {
+    const observed = await f.hosted.inspectAgentInput({ key: receipt!.key })
+    expect(observed?.status, JSON.stringify(observed?.control.waiting)).toBe('terminal-confirmed')
+  })
+  await ready('Agent 接收待核实')
   await scene('terminal', f)
   expect(summary().textContent).not.toContain('Agent 已接收')
   expect(f.inner.kernel.input).toHaveBeenCalledOnce()
@@ -84,10 +89,12 @@ it('real external waiting stop and byte acknowledgement update one mounted origi
   expect(records[0]!.item.authorHuman).not.toBe(true)
   await f.reopen(); await f.services.ingress!.dispatch(received.ingressId)
   expect((await f.captured())[0]!.item).toMatchObject({ id, inputSubmission: { status: 'terminal-confirmed' } }); expect(f.inner.kernel.input).toHaveBeenCalledOnce()
-  expect(dom.container.querySelectorAll('[data-submission-id]')).toHaveLength(1)
+  const originalCards = [...dom.container.querySelectorAll<HTMLElement>('[data-message-id]')]
+    .filter(card => card.dataset.messageId === `captured:${id}`)
+  expect(originalCards).toHaveLength(1)
 }, 30_000)
 
-it.each([['admitted', 'Agent 已接收'], ['unknown', '已保存 · 送达 Agent 未确认'], ['not-applied', '未送达 Agent']] as const)('original native %s receipt traverses Hosted strict decoding into the same external card', async (outcome, caption) => {
+it.each([['admitted', 'Agent 已接收'], ['unknown', '送达待核实'], ['not-applied', '未送达 Agent']] as const)('original native %s receipt traverses Hosted strict decoding into the same external card', async (outcome, caption) => {
   const f = await fixture(true, false, outcome); await grant(f); await mount(f)
   const received = await f.receive({ addressing: 'response' })
   await vi.waitFor(async () => { const inspected = await f.services.ingress!.inspect({ ingressId: received.ingressId }); expect(inspected.inputReceipt?.status, JSON.stringify(inspected)).toBe(outcome) }, { timeout: 8000 })
@@ -111,8 +118,8 @@ it('an original record without ingress or input observation remains conversation
     return { ...result, message }
   })
   await f.receive({ addressing: 'response' })
-  await mount(f); await ready('对话已收录')
-  expect(summary().textContent).not.toContain('未提交 Agent'); expect(summary().textContent).not.toContain('提交已记录')
+  await mount(f); await ready('Original group message')
+  expect(summary()).toBeNull()
   await scene('record-only', f)
   expect((await f.captured())[0]!.item.externalInput).toBeUndefined()
   expect(f.inner.kernel.input).not.toHaveBeenCalled(); expect(f.inner.kernel.stop).not.toHaveBeenCalled()
@@ -138,9 +145,7 @@ it('an active revised grant cannot wake the original external waiting generation
   vi.spyOn(f.client.providers.get('claude'), 'planPromptInput').mockImplementation(text => ({ kind: 'single-phase', data: text + '\r' }))
   await expect(f.hosted.rejoinAgentInputWaiting({ ref: receipt!.ref })).rejects.toMatchObject({ code: 'EXTERNAL_INPUT_AUTHORITY_UNCONFIRMED' })
   expect((await f.hosted.inspectAgentInput({ key: receipt!.key }))?.status).toBe('stopped')
-  const read = await f.hosted.readAgentConversation({ hostId: 'local', agentSessionId: 'original-agent' })
-  expect(read.items.some(x => x.kind === 'item' && x.item.records.some(r => r.original.kind === 'captured' && r.original.item.inputRef?.kind === 'message')), JSON.stringify(read)).toBe(true)
-  await mount(f); await ready('已保存 · 已停止送达')
+  await mount(f); await ready('已停止等待')
   expect(summary().textContent).not.toContain('成员未获输入权限')
   expect((await f.captured())[0]!.item.inputRef).toEqual(receipt!.key)
   expect(f.inner.kernel.input).not.toHaveBeenCalled(); expect(f.inner.kernel.stop).not.toHaveBeenCalled()
@@ -179,6 +184,6 @@ it('concurrent original ingress refresh cannot replace the saved external input 
   const original = (await f.captured())[0]!
   expect(await f.captured()).toHaveLength(1)
   expect(original.item).toMatchObject({ status: 'recorded', inputRef: { kind: 'message' }, inputOrigin: { sequence: expect.any(Number) }, inputSubmission: { status: 'waiting' }, externalInput: { state: 'claimed' } })
-  await mount(f); await ready('已保存 · 等待 Agent')
+  await mount(f); await ready('等待 Agent')
   expect(f.inner.kernel.input).not.toHaveBeenCalled(); expect(f.inner.kernel.stop).not.toHaveBeenCalled()
 }, 30_000)
