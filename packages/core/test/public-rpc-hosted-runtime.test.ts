@@ -414,9 +414,11 @@ describe('one public service borrowed by a long-lived Runtime Host', () => {
     const region = { kind: 'agent' as const, tabId: 'desktop-tab', regionId: 'desktop-region', workspaceId: 'desktop-workspace',
       agentSessionId: 'source-agent', providerId: 'codex', executorId: 'codex', bounds: { x: 0, y: 0, width: 1, height: 1 },
       neighbors: { left: { kind: 'none' as const }, right: { kind: 'none' as const }, up: { kind: 'none' as const }, down: { kind: 'none' as const } } }
+    const tab = { tabId: region.tabId, workspaceId: region.workspaceId, regions: [region] }
     const gui = await endpoint({ coreClients: f.coreClients, execute: async request => {
       requests.push(request)
       if (request.operation === 'inspect.region') return { operation: request.operation, region }
+      if (request.operation === 'inspect.tab') return { operation: request.operation, tab }
       if (request.operation === 'space.inspect') return { operation: request.operation, catalog }
       if (request.operation === 'space.ls') throw Object.assign(new AgentMuxError('Original GUI target refused.', 'SPACE_TARGET_INVALID', 'not_applied'), {
         details: { refusedBy: 'original-gui' }, candidates: [{ zoneId: 'actual-candidate' }] })
@@ -440,6 +442,12 @@ describe('one public service borrowed by a long-lived Runtime Host', () => {
       expect.objectContaining({ operation: 'space.inspect', target: { regionId: region.regionId } })
     ])
     expect(contexts).toEqual([{ caller: f.credentials, signal: true }])
+    await expect(client.call('space.inspect', { target: { tabId: 'self' } })).resolves.toMatchObject({ catalog, presentation: { tab } })
+    expect(requests.slice(2)).toEqual([
+      expect.objectContaining({ operation: 'inspect.tab', caller: f.credentials, target: { kind: 'self' } }),
+      expect.objectContaining({ operation: 'space.inspect', target: { tabId: tab.tabId } })
+    ])
+    expect(contexts).toHaveLength(2)
     await expect(client.call('space.ls', { target: {} })).rejects.toMatchObject({ code: 'SPACE_TARGET_INVALID', detail: 'not_applied',
       details: { refusedBy: 'original-gui' }, candidates: [{ zoneId: 'actual-candidate' }] })
     await expect(client.call('goal.activity', {})).rejects.toMatchObject({ code: 'CONTROL_UNAVAILABLE', detail: 'unknown' })
