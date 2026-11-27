@@ -15,6 +15,7 @@ import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { agentRegionExecution, agentRegionLocationsKnown, currentCoreSpatialGraph, useAppStore } from '../store'
 import { useShallow } from 'zustand/react/shallow'
+import { shallow } from 'zustand/shallow'
 import { createFocusProjectionSelector, agentContextForSession, retainedFocusContext, type FocusContext } from '../lib/focus-context'
 import { copyTextToClipboard } from '../lib/clipboard-copy'
 import { focusAgentCreations, focusSelectedCreations } from '../lib/focus-agent-creations'
@@ -51,7 +52,7 @@ import { resolveFocusReplyLines, resolveFocusTopicPresentation } from '../../../
 import { focusSelectionStyle } from '../lib/focus-selection-style'
 import { FocusToolbar } from './FocusToolbar'
 import { FocusPinnedAgents, focusLanePinEntries } from './FocusPinnedAgents'
-import { EMPTY_FOCUS_AGENT_PINS, FOCUS_AGENT_PIN_SCOPE, focusAgentPinScope, originalFocusPinGroups, resolveFocusAgentPins } from '../lib/focus-agent-pins'
+import { EMPTY_FOCUS_AGENT_PINS, FOCUS_AGENT_PIN_SCOPE, focusAgentPinScope, originalFocusPinGroups, resolveFocusAgentPins, type FocusAgentPinGroup } from '../lib/focus-agent-pins'
 import { FocusHistorySearch } from './FocusHistorySearch'
 import { useFocusHistorySearch } from '../lib/use-focus-history-search'
 import { createFocusGoalLinksSelector } from '../lib/focus-goal-links'
@@ -586,7 +587,21 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
   const filteredIds = new Set(filtered.map(row => focusTopicContextKey(row.hostId, row.id)))
   const collectedLanes = useFocusCollectionLanes(allLanes, navigationCatalog, originContent, boardRowsRef, scanInteraction, taskScanVisible)
   const originalPins = groupPinPreferences[FOCUS_AGENT_PIN_SCOPE] ?? EMPTY_FOCUS_AGENT_PINS
-  const originalPinsByScope = useMemo(() => originalFocusPinGroups(originalPins, executionRows, collectedLanes), [originalPins, executionRows, collectedLanes])
+  const previousPinGroups = useRef<ReadonlyMap<string, FocusAgentPinGroup>>(new Map())
+  const pinGroups = useMemo(() => {
+    const inherited = originalFocusPinGroups(originalPins, executionRows, collectedLanes)
+    const next = new Map<string, FocusAgentPinGroup>()
+    for (const lane of collectedLanes) {
+      const group = focusScanPreferenceKey(lane)
+      if (!group) continue
+      const scope = focusAgentPinScope(group)
+      const pins = inherited.get(scope) ?? EMPTY_FOCUS_AGENT_PINS
+      const previous = previousPinGroups.current.get(scope)
+      next.set(scope, previous && shallow(previous.originalPins, pins) ? previous : { scope, originalPins: pins })
+    }
+    previousPinGroups.current = next
+    return next
+  }, [originalPins, executionRows, collectedLanes])
   const orderedLanes = useFocusProjectOrder(collectedLanes, visible, boardRowsRef, scanInteraction, config?.focus?.projects, projectOrder.by, projectOrder.revision)
   const boardLanes = filterFocusScanLanes(orderedLanes,
     lane => filters.projects.length === 0 || focusMatchesProject(focusLaneProjectKey(lane), filters.projects), filteredIds)
@@ -895,7 +910,7 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
     const contexts = lane.zones ? [...new Map(lane.zones.flatMap(zone => rowsByLane.get(zone.id) ?? []).map(context => [focusTopicContextKey(context.hostId, context.id), context])).values()] : rowsByLane.get(lane.id) ?? []
     const groupKey = focusScanPreferenceKey(lane)
     const scope = groupKey ? focusAgentPinScope(groupKey) : undefined
-    const pinGroup = scope ? { scope, originalPins: originalPinsByScope.get(scope) ?? EMPTY_FOCUS_AGENT_PINS } : undefined
+    const pinGroup = scope ? pinGroups.get(scope) : undefined
     const saved = scope ? groupPinPreferences[scope] ?? EMPTY_FOCUS_AGENT_PINS : EMPTY_FOCUS_AGENT_PINS
     const savedPins = pinGroup && (saved.length || pinGroup.originalPins.length) ? resolveFocusAgentPins(saved, pinGroup.originalPins) : []
     const sorted = [...contexts].sort(compareSearchCards)
