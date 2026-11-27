@@ -126,14 +126,19 @@ export async function confirmRecoveryDirectory(directory: string): Promise<void>
   }
 }
 const confirmDirectoryAncestry = confirmRecoveryDirectory
-async function cloneRecoveryFile(source: string, destination: string): Promise<BigIntStats | undefined> {
-  if (process.platform !== 'darwin') return undefined
+async function cloneRecoveryFile(source: string, destination: string): Promise<{ origin?: BigIntStats } | undefined> {
+  if (process.platform !== 'darwin') {
+    try { await copyFile(source, destination, constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE_FORCE); return {} }
+    catch (error) {
+      if (!['ENOTSUP', 'EOPNOTSUPP', 'EXDEV', 'ENOSYS'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error
+      return undefined
+    }
+  }
   // Node's COPYFILE_FICLONE_FORCE may be unavailable even on a clone-capable
   // APFS volume. Reuse the held-FD primitive that also checks for live writes.
   const file = await open(source, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
   try {
-    const { origin } = await cloneNativeFile(file, dirname(destination), basename(destination))
-    return origin
+    return await cloneNativeFile(file, dirname(destination), basename(destination), undefined, { dataOnly: true })
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'AGENT_SESSION_HISTORY_SNAPSHOT_UNAVAILABLE') return undefined
     if ((error as NodeJS.ErrnoException).code === 'AGENT_SESSION_HISTORY_BUSY')
@@ -148,21 +153,20 @@ export async function snapshotRecoveryFile(source: string, destination: string):
   await mkdir(dirname(destination), { recursive: true, mode: 0o700 })
   const cloned = await cloneRecoveryFile(source, destination)
   if (!cloned) {
-    try { await copyFile(source, destination, constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE_FORCE) }
-    catch (error) {
-      if (!['ENOTSUP', 'EOPNOTSUPP', 'EXDEV', 'ENOSYS'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error
-      await requireRecoverySpace(dirname(destination), before.size)
-      await copyFile(source, destination, constants.COPYFILE_EXCL)
-    }
+    await requireRecoverySpace(dirname(destination), before.size)
+    await copyFile(source, destination, constants.COPYFILE_EXCL)
   }
-  await chmod(destination, 0o600)
-  const after = await lstat(source, { bigint: true })
-  if ((cloned && stamp(cloned) !== stamp(before)) || stamp(before) !== stamp(after)) {
-    await unlink(destination)
-    throw new AgentMuxError('This original source changed during capture. Retry its exact owner.', 'RECOVERY_SOURCE_CHANGED')
+  try {
+    await chmod(destination, 0o600)
+    const after = await lstat(source, { bigint: true })
+    if ((cloned?.origin && stamp(cloned.origin) !== stamp(before)) || stamp(before) !== stamp(after))
+      throw new AgentMuxError('This original source changed during capture. Retry its exact owner.', 'RECOVERY_SOURCE_CHANGED')
+    await syncFile(destination)
+    return stamp(before)
+  } catch (error) {
+    await rm(destination, { force: true })
+    throw error
   }
-  await syncFile(destination)
-  return stamp(before)
 }
 
 function requireRecoveryHeadroom(volume: { bavail: bigint; bsize: bigint }, bytes: bigint): void {
