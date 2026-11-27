@@ -22,7 +22,11 @@ export type ConnectionConfig = {
   credentialRef: string
 }
 export type ConnectionStageState = 'unknown' | 'ready' | 'unavailable' | 'disabled'
-export type ConnectionStage = { state: ConnectionStageState; reason?: 'not-tested' | 'credential-missing' | 'credential-format-unsupported' | 'credential-unavailable' | 'adapter-unavailable' | 'check-failed' | 'not-started' | 'network-unavailable' | 'proxy-unavailable' | 'platform-rejected' | 'cursor-unavailable' }
+export const CONNECTION_STAGE_REASONS = [
+  'not-tested', 'credential-missing', 'credential-format-unsupported', 'credential-unavailable', 'adapter-unavailable', 'check-failed', 'not-started',
+  'network-unavailable', 'proxy-unavailable', 'proxy-unsupported', 'proxy-rejected', 'platform-rejected', 'cursor-unavailable'
+] as const
+export type ConnectionStage = { state: ConnectionStageState; reason?: typeof CONNECTION_STAGE_REASONS[number] }
 export type ConnectionObservation = {
   authentication: ConnectionStage
   transport: ConnectionStage

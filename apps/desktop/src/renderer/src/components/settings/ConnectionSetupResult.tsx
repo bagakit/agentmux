@@ -10,6 +10,8 @@ import type { ConnectionSettingsPort } from '../../lib/connection-settings-port'
 const labels = { authentication: 'Application credentials', transport: 'Live connection', intake: 'Receiving messages', delivery: 'Group delivery' } as const
 const stage = (value: ConnectionStage) => value.state === 'ready' ? 'Confirmed' : value.state === 'disabled' ? 'Paused' : value.state === 'unavailable' ? 'Needs attention' : 'Not confirmed'
 const networkGuidance = (observation: ConnectionObservation) => {
+  if (observation.transport.reason === 'proxy-unsupported') return 'Use an HTTP or HTTPS proxy on the device hosting this connection.'
+  if (observation.transport.reason === 'proxy-rejected') return 'The proxy rejected the connection tunnel. Check its permissions or credentials on the hosting device.'
   if (observation.transport.reason === 'proxy-unavailable') return 'The selected proxy could not be used by the device hosting this connection.'
   if (observation.transport.reason === 'network-unavailable') return 'The device hosting this connection could not reach the platform. Check its network or proxy.'
   if (observation.transport.reason === 'platform-rejected') return 'The platform rejected the live connection. Review the platform application’s connection permissions.'

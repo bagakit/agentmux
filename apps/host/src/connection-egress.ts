@@ -52,7 +52,9 @@ function bindMacosProxy() {
       const selected = first(proxies, 0)
       const type = string(get(selected, typeKey))
       if (type === 'kCFProxyTypeNone') return null
-      if (type !== 'kCFProxyTypeHTTP' && type !== 'kCFProxyTypeHTTPS') throw new Error('The selected system proxy type is unsupported.')
+      if (type !== 'kCFProxyTypeHTTP' && type !== 'kCFProxyTypeHTTPS') {
+        throw Object.assign(new Error('The selected system proxy type is unsupported.'), { code: 'CONNECTION_PROXY_UNSUPPORTED' })
+      }
       const host = string(get(selected, hostKey))
       const port = [0]
       const nativePort = get(selected, portKey)

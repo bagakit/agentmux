@@ -31,8 +31,12 @@ const rejectedGateway = new Set<number>([GatewayCloseCodes.AuthenticationFailed,
 
 function transportFailure(error: unknown): NonNullable<ConnectionObservation['transport']['reason']> {
   const cause = error && typeof error === 'object' ? error as { code?: string; cause?: { code?: string } } : undefined
-  if (cause?.code === 'CONNECTION_PROXY_UNAVAILABLE' || cause?.cause?.code === 'CONNECTION_PROXY_UNAVAILABLE') return 'proxy-unavailable'
-  if (networkErrors.has(cause?.code ?? '') || networkErrors.has(cause?.cause?.code ?? '')) return 'network-unavailable'
+  for (const code of [cause?.code, cause?.cause?.code]) {
+    if (code === 'CONNECTION_PROXY_UNSUPPORTED') return 'proxy-unsupported'
+    if (code === 'CONNECTION_PROXY_REJECTED') return 'proxy-rejected'
+    if (code === 'CONNECTION_PROXY_UNAVAILABLE') return 'proxy-unavailable'
+    if (code && networkErrors.has(code)) return 'network-unavailable'
+  }
   return 'check-failed'
 }
 

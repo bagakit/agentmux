@@ -1,5 +1,6 @@
 import { parseConnectionApplication } from './room-binding-codec.js'
 import { AgentMuxError } from './errors.js'
+import { CONNECTION_STAGE_REASONS } from './connections-contract.js'
 import type { ConnectionConfig, ConnectionObservation, ConnectionQueryReactions, ConnectionQueryReactionSupport, ConnectionRecord, ConnectionReceiverObservation } from './connections-contract.js'
 
 const fail = (): never => { throw new AgentMuxError('Connection data is malformed or belongs to another original object.', 'INVALID_CONNECTION_DATA') }
@@ -46,7 +47,7 @@ export function parseConnectionObservation(value: unknown): ConnectionObservatio
   const p = object(value, ['authentication', 'transport', 'intake', 'delivery'])
   const stage = (value: unknown) => {
     const s = object(value, ['state', 'reason'])
-    if (!['unknown', 'ready', 'unavailable', 'disabled'].includes(s.state as string) || s.reason !== undefined && !['not-tested', 'credential-missing', 'credential-format-unsupported', 'credential-unavailable', 'adapter-unavailable', 'check-failed', 'not-started', 'network-unavailable', 'proxy-unavailable', 'platform-rejected', 'cursor-unavailable'].includes(s.reason as string)) fail()
+    if (!['unknown', 'ready', 'unavailable', 'disabled'].includes(s.state as string) || s.reason !== undefined && !CONNECTION_STAGE_REASONS.some(reason => reason === s.reason)) fail()
     return { state: s.state, ...(s.reason === undefined ? {} : { reason: s.reason }) } as ConnectionObservation['authentication']
   }
   return { authentication: stage(p.authentication), transport: stage(p.transport), intake: stage(p.intake), delivery: stage(p.delivery) }

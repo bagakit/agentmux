@@ -8,6 +8,10 @@ import type { DiscordHttpOptions } from './client.js'
 export type ResolveConnectionProxy = (target: URL) => string | null
 
 const proxyUnavailable = () => Object.assign(new Error('The selected Host proxy is unavailable.'), { code: 'CONNECTION_PROXY_UNAVAILABLE' })
+const proxyUnsupported = () => Object.assign(new Error('The selected Host proxy type is unsupported.'), { code: 'CONNECTION_PROXY_UNSUPPORTED' })
+const proxyRejected = () => Object.assign(new Error('The selected Host proxy rejected the tunnel.'), { code: 'CONNECTION_PROXY_REJECTED' })
+const sanitizeProxyFailure = (error: unknown) => error instanceof Error && 'code' in error && error.code === 'CONNECTION_PROXY_UNSUPPORTED'
+  ? proxyUnsupported() : proxyUnavailable()
 
 function proxyAuthorization(proxy: URL): string | undefined {
   if (!proxy.username && !proxy.password) return undefined
@@ -23,7 +27,7 @@ const classifyConnect: Dispatcher.DispatcherComposeInterceptor = dispatch => (op
   onError(error) { handler.onError?.(error) },
   onUpgrade(code, headers, socket) {
     if (code === 200) handler.onUpgrade?.(code, headers, socket)
-    else { socket.destroy(); handler.onError?.(proxyUnavailable()) }
+    else { socket.destroy(); handler.onError?.(proxyRejected()) }
   },
 })
 
@@ -37,9 +41,10 @@ export class DiscordEgress {
       const address = this.resolve(new URL(target))
       if (address === null) return null
       const proxy = new URL(address)
-      if (!['http:', 'https:'].includes(proxy.protocol) || !proxy.hostname || proxy.pathname !== '/' || proxy.search || proxy.hash) throw proxyUnavailable()
+      if (!['http:', 'https:'].includes(proxy.protocol)) throw proxyUnsupported()
+      if (!proxy.hostname || proxy.pathname !== '/' || proxy.search || proxy.hash) throw proxyUnavailable()
       return proxy
-    } catch { throw proxyUnavailable() }
+    } catch (error) { throw sanitizeProxyFailure(error) }
   }
 
   request(request: DiscordHttpOptions['makeRequest']): DiscordHttpOptions['makeRequest'] {
@@ -67,15 +72,16 @@ export class DiscordEgress {
         headers: () => authorization ? { 'Proxy-Authorization': authorization } : {},
       })
       agent.on('proxyConnect', (response, request) => {
-        if (response.statusCode !== 200) request.destroy(proxyUnavailable())
+        if (response.statusCode !== 200) request.destroy(proxyRejected())
       })
       return agent
-    } catch {
+    } catch (error) {
+      const failure = sanitizeProxyFailure(error)
       // The SDK observes a socket error through its existing lifecycle, including on resume.
       return new class extends Agent {
         override createConnection(_options: ClientRequestArgs, callback?: Parameters<HttpAgent['createConnection']>[1]) {
           // Node's Agent error branch does not consume a stream.
-          queueMicrotask(() => callback?.(proxyUnavailable(), undefined!))
+          queueMicrotask(() => callback?.(failure, undefined!))
           return undefined
         }
       }()
