@@ -43,16 +43,19 @@ it.each(['cards', 'list'] as const)('keeps the only task in its group pin, with 
   expect(pin()?.parentElement?.getAttribute('data-focus-agent-pin')).toBe(pinKey)
   await act(async () => setFocusAgentPinMode(group, pinKey, 'pinned-only'))
   expect(task()).toBeNull()
-  expect(pin()?.matches('.focus-context--list')).toBe(true)
-  const line = () => pin()?.querySelector('.focus-task-list__line')
-  expect(line()?.querySelector('.focus-task-list__state')?.getAttribute('title')).toContain('Approve the pending edit?')
-  expect(line()?.querySelector('.focus-task-list__summary')?.textContent).toContain('Approve the pending edit?')
+  const section = pin()?.closest('section')
+  expect(section?.querySelector('h3 strong')?.textContent).toBe('Pinned')
+  expect(section?.querySelector('h3 .focus-context-group__count')?.textContent).toBe('1')
+  expect(section?.querySelectorAll('ul > li')).toHaveLength(1)
+  expect(pin()?.querySelector('.focus-agent-pin__title')?.textContent).toBe('Patch review')
+  expect(pin()?.querySelector('.focus-task-list__state')?.getAttribute('title')).toContain('Approve the pending edit?')
+  expect(pin()?.querySelector('.focus-agent-pin__summary')?.textContent).toContain('Approve the pending edit?')
   const recap = 'The original callback is ready for review'
   await act(async () => useAppStore.setState({ timelines: { [agent.id]: { agentSessionId: agent.id, revision: 1, items: [
     { id: 'pin-reply', agentSessionId: agent.id, kind: 'assistant_message', title: 'Reply', status: 'complete',
       source: 'native-hook', content: recap, createdAt: 1, updatedAt: 1 }
   ] } } }))
-  await vi.waitFor(() => expect(line()?.querySelector('.focus-task-list__recap')?.textContent).toContain(recap))
+  await vi.waitFor(() => expect(pin()?.querySelector('.focus-agent-pin__summary')?.textContent).toContain(recap))
   expect(pin()?.getAttribute('aria-description')).toContain('Approve the pending edit?')
   expect(dom.container.querySelector('.focus-project-lanes__status-rail [data-bucket="attention"]')?.getAttribute('aria-label')).toBe('Attention · 1')
 
