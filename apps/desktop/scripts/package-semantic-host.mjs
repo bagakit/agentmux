@@ -5,15 +5,14 @@ import { isAbsolute, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 import { observeApplicationProcesses, applicationQuitOwnershipDiagnostic } from './package-process-scope.mjs'
-import { defaultAgentMuxControlSocketPath } from '@agentmux/core'
-import { macosHostService, macosHostServiceAddress, macosHostServiceRegistration, macosHostServicePid,
-  inspectMacosHostService, stopMacosHostService } from '../../host/dist/macos-service.js'
 
 const exec = promisify(execFile)
 const script = fileURLToPath(import.meta.url)
 const fail = (condition, message) => { if (!condition) throw new Error(message) }
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
 const core = app => join(app, 'Contents/Resources/app/node_modules/@agentmux/core/dist/public-rpc-client.js')
+const runtimePaths = client => import(new URL('./runtime-paths.js', pathToFileURL(client)))
+const macosService = () => import('../../host/dist/macos-service.js')
 const scope = app => ({ executable: join(app, 'Contents/MacOS/AgentMux'), helperRoot: join(app, 'Contents/Frameworks') + '/' })
 
 async function packageSource(app) {
@@ -74,13 +73,16 @@ export function assertSemanticHostOwner(app, identity, row, mode) {
   return row
 }
 
-async function activateRegisteredService() {
+async function activateRegisteredService(app) {
+  const [{ defaultAgentMuxControlSocketPath }, { macosHostServiceAddress, macosHostServiceRegistration, macosHostServicePid }] =
+    await Promise.all([runtimePaths(core(app)), macosService()])
   const address = macosHostServiceAddress(defaultAgentMuxControlSocketPath())
   if (!await macosHostServiceRegistration(address)) return false
   await macosHostServicePid(address)
   return true
 }
 async function serviceOwner(app, identity) {
+  const { macosHostService, macosHostServiceRegistration, inspectMacosHostService } = await macosService()
   const service = macosHostService({ executable: scope(app).executable,
     entrypoint: join(app, 'Contents/Resources/app/out/main/agentmux-host.js'),
     storePath: identity.storePath, socketPath: identity.socketPath,
@@ -94,7 +96,7 @@ async function serviceOwner(app, identity) {
 }
 
 const operations = { bootstrap, processRow, processes: observeApplicationProcesses, activateRegisteredService, serviceOwner,
-  stopService: binding => stopMacosHostService(binding.service, binding.expected),
+  stopService: async binding => (await macosService()).stopMacosHostService(binding.service, binding.expected),
   source: packageSource, bundleImage, processImage,
   signal: (pid, signal) => process.kill(pid, signal), wait, now: () => Date.now() }
 
@@ -122,7 +124,7 @@ export function semanticHostProcessIds(app, owner, processes) {
 
 export async function prepareSemanticHostReload(currentApp, candidateApp, ops = operations) {
   const originalSource = await ops.source(currentApp), candidateSource = await ops.source(candidateApp)
-  const registered = await ops.activateRegisteredService()
+  const registered = await ops.activateRegisteredService(currentApp)
   const registeredIdentity = registered ? await ops.bootstrap(currentApp) : null
   const processes = await ops.processes(scope(currentApp))
   const entry = join(currentApp, 'Contents/Resources/app/out/main/agentmux-host.js')
@@ -211,7 +213,7 @@ export async function confirmSemanticHostReload(plan, app, ops = operations) {
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1] && process.argv[2] === '--bootstrap') {
   const { mintObjectId } = await import('@agentmux/core/object-id')
   const { connectAgentMuxRpc } = await import(pathToFileURL(process.argv[3]).href)
-  const { defaultAgentMuxControlSocketPath } = await import(new URL('./runtime-paths.js', pathToFileURL(process.argv[3])))
+  const { defaultAgentMuxControlSocketPath } = await runtimePaths(process.argv[3])
   const rpc = await connectAgentMuxRpc(), consumerId = `package-host-${mintObjectId()}`
   try {
     let owner, last
