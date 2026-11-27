@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { relative, resolve } from "node:path";
-import base from "../scripts/fixtures/settings-overview/vitest.config.mts";
+import base from "../scripts/lib/vitest-desktop-source.mts";
 
 const root = resolve(import.meta.dirname, "../../..");
 const inputs: Record<string, string> = {};
@@ -15,7 +15,7 @@ function bind(file: string) {
 }
 for (const path of [
   "apps/desktop/test/toolkit-frame.config.mts",
-  "apps/desktop/scripts/fixtures/settings-overview/vitest.config.mts",
+  "apps/desktop/scripts/lib/vitest-desktop-source.mts",
   "package.json",
   "apps/desktop/package.json",
   "pnpm-lock.yaml",
