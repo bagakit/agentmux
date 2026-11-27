@@ -104,6 +104,8 @@ Desktop 当前、History、退休会话阅读、Mobile 和 Focus 采用同一 Co
 
 稳定记录引用（代码名 `ConversationItemRef`）只指向一条原记录：所属 Host／AgentSession，加上准确的记录来源。原生记录由 Provider、原生会话与记录身份确定，captured 记录由其提交记录身份确定。引用同样适用于输入、回复和系统发言，不把回复伪装成用户输入，也不把 captured 与原生记录按相同的裸 ID 或正文合并。记录缺少权威 Host 时不形成可导航的引用，正文、来源与未知时间仍可读，不以当前焦点补身份。引用不持有正文、Reader、空间位置、Run 或新的对话生命周期；字段合同见[对话协议](../../specs/conversation-protocol.md#records-events-and-content-ownership)。
 
+Focus 和 Recall 打开原记录时，沿执行路由 Host 与原 AgentSession 定位已存在的准确工作面，记录引用中的来源 Host 与记录身份交给阅读器原样核对。工作面的显示 ID 可以不同于原 AgentSession ID。已有准确选择时使用该位置，缺少唯一位置时保留原内容和已有工作面。显示目标变化或较晚的明确操作撤销本次定位。
+
 ### 命名会话阅读点
 
 人可以对当前真实原记录显式建立、改名、移除阅读点，并在同一会话的阅读入口列出和返回；一次点击收藏使用准确原记录，并以该记录的首行正文或通用标题命名；人可以明确命名或改名。名字用于阅读，记录身份沿原引用确认。收藏的默认去向和回执归[Recall 的 Daily 与知识卡](knowledge-workflows.md#daily-与可复用知识卡)。阅读点仅持有自己的稳定身份、用户名称和原 `ConversationItemRef`，由 Core 持久元数据 owner 保存；不复制会话正文，不建立第二个 Reader、Run、会话生命周期或 Note 文件。重开阅读面与重启后保留原引用，移动 Tab／Region 不改变目标。
