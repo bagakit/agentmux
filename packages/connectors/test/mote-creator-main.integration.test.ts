@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { AgentMuxError, DurableAgentMuxMessageQueue, connectAgentMuxRpc } from '@agentmux/core'
 import { runSourceObjectCli } from '../../core/test/helpers/source-object-cli.js'
 import { objectCliEnvironment } from '../../core/test/helpers/object-cli-rpc.js'
+import { settledConversationOpening } from '../../core/test/helpers/settled-conversation-opening.js'
 import { MoteChatStore } from '../src/mote-chat-store.js'
 import { feishuReactions } from './fixtures/feishu-reactions.js'
 import { feishuConfig, feishuPayload, feishuSdkTransport } from './fixtures/feishu.js'
@@ -27,7 +28,8 @@ it('delivers the authenticated creator to the original logical Main once and kee
   expect(main.main.current?.sessionId).toBe('original-main')
   const original = await new DurableAgentMuxMessageQueue(f.client.agentMessageQueuePath()).readByOperationId(record.input!.operationId)
   expect(original?.envelope.sender).toMatchObject({ kind: 'external', actor: f.creator })
-  const page = await f.client.readAgentConversation({ hostId: 'local', agentSessionId: main.main.current!.sessionId, limit: 100 })
+  const page = await settledConversationOpening(input => f.client.readAgentConversation(input),
+    { hostId: 'local', agentSessionId: main.main.current!.sessionId, limit: 100 })
   expect(JSON.stringify(page.items)).toContain(record.externalMessageId)
   expect(JSON.stringify(page.items)).toContain(f.creator.userId)
   const relation = await f.sdk.call('connection.binding.inspect', { bindingId: record.input!.author.bindingId })
