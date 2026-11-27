@@ -27,6 +27,7 @@ import {
   RUNTIME_CAPABILITY_NATIVE_RECOVERABLE_INPUT,
   RUNTIME_CAPABILITY_NATIVE_RECOVERABLE_STOP,
   RUNTIME_CAPABILITY_NATIVE_START,
+  RUNTIME_CAPABILITY_NATIVE_TERMINAL_READ_POSITION,
   RUNTIME_CAPABILITY_PERSISTENT_STATE,
   RUNTIME_CAPABILITY_PLANNED_EXEC_UPGRADE_CONTINUITY,
   createOperationKey,
@@ -51,7 +52,7 @@ import { classifyReplayGap } from './ctxmux-replay-gap.js'
 import { classifyStreamEnd } from './ctxmux-stream-end.js'
 import { probeSocketLiveness } from './socket-liveness.js'
 import { AGENTMUX_TERMINAL_PROGRAM, missingHostEnvironmentKeys, removeInheritedHostSignals } from './terminal-environment-policy.js'
-import type { AgentMuxRuntimeCompatibilityInput, AgentMuxRunInputData, AgentMuxRuntimeResourceSnapshot, AgentMuxRunAttachmentView, AgentMuxTerminalContinuation, AgentMuxNativeService, AgentMuxNativeServiceFailure, AgentMuxOutputGapCauses, AgentMuxAttachmentGapObservation } from './types.js'
+import type { AgentMuxRuntimeCompatibilityInput, AgentMuxRunInputData, AgentMuxRuntimeResourceSnapshot, AgentMuxRunAttachmentView, AgentMuxRunAttachmentRequest, AgentMuxTerminalContinuation, AgentMuxNativeService, AgentMuxNativeServiceFailure, AgentMuxOutputGapCauses, AgentMuxAttachmentGapObservation } from './types.js'
 import {
   CTXMUX_MANIFEST_SHA256,
   supportedCtxmuxArtifactPlatform,
@@ -351,7 +352,11 @@ function artifactDirectory(): string {
 }
 
 function translateCtxmuxError(error: unknown): AgentMuxError {
+  if (error instanceof CtxmuxUnsupportedCapabilityError && error.capability === RUNTIME_CAPABILITY_NATIVE_TERMINAL_READ_POSITION)
+    return new AgentMuxError(error.message, 'TERMINAL_READ_POSITION_UNAVAILABLE')
   if (error instanceof CtxmuxProtocolError) {
+    if (error.code === 'terminal_read_unavailable')
+      return new AgentMuxError(error.message, 'TERMINAL_READ_POSITION_UNAVAILABLE')
     const creation = error.creationFailure
     const storage = error.storageFailure
     const control = error instanceof CtxmuxCommandError ? {
@@ -1454,7 +1459,7 @@ export class CtxmuxRunAdapter {
     runId: string,
     afterByte: number,
     beforeLive?: (snapshot: CtxmuxAdapterAttachment) => void,
-    view: AgentMuxRunAttachmentView = 'raw',
+    view: AgentMuxRunAttachmentRequest = 'raw',
     replace = false
   ): Promise<CtxmuxAdapterAttachment> {
     if (this.hasAttachment(runId) && !replace) {
@@ -1483,7 +1488,8 @@ export class CtxmuxRunAdapter {
       const token = Symbol(runId)
       let nextSeed = seed
       for (const chunk of attachment.snapshot.replay.chunks) nextSeed = decodeSeed(nextSeed, chunk.data)
-      const next = { attachment, token, view, publishedThroughByte: snapshot.run.latestOutputBytes, decodeSeed: nextSeed }
+      const representation = typeof view === 'string' ? view : 'terminal'
+      const next = { attachment, token, view: representation, publishedThroughByte: snapshot.run.latestOutputBytes, decodeSeed: nextSeed }
       if (!replace) {
         this.attachments.set(runId, next)
         // pump first awaits its iterator. Synchronous validation/publication still precedes
@@ -1542,7 +1548,7 @@ export class CtxmuxRunAdapter {
     return this.attachments.get(runId)?.attachment != null
   }
 
-  async replay(runId: string, afterByte: number, view: AgentMuxRunAttachmentView = 'raw'): Promise<CtxmuxAdapterAttachment> {
+  async replay(runId: string, afterByte: number, view: AgentMuxRunAttachmentRequest = 'raw'): Promise<CtxmuxAdapterAttachment> {
     let attachment: Attachment | null = null
     const client = this.requireClient()
     try {
@@ -1657,8 +1663,15 @@ export class CtxmuxRunAdapter {
     return close
   }
 
-  private async openAttachment(runId: string, afterByte: number, view: AgentMuxRunAttachmentView): Promise<Attachment> {
+  private async openAttachment(runId: string, afterByte: number, view: AgentMuxRunAttachmentRequest): Promise<Attachment> {
     const client = this.requireClient()
+    if (typeof view !== 'string') {
+      if (afterByte !== 0) throw new AgentMuxError('A terminal read position supplies its own output cursor.', 'INVALID_CONTROL_REQUEST')
+      const position = view.position
+      return await client.attachTerminalRead(runId, position ? {
+        seed_id: position.seedId, through_byte: position.throughByte, resize_revision: position.resizeRevision
+      } : undefined)
+    }
     return view === 'terminal' ? await client.attachTerminal(runId, afterByte) : await client.attach(runId, afterByte)
   }
 
@@ -1680,6 +1693,7 @@ export class CtxmuxRunAdapter {
         historyPolicy = { status: 'unavailable', message: error instanceof Error ? error.message : String(error) }
       } finally { this.connectionObservations.delete(controller) }
     }
+    const position = source.type === 'basic_vt' ? source.checkpoint.read_position : undefined
     const terminal: AgentMuxTerminalContinuation = source.type === 'basic_vt'
       ? {
           type: 'basic-vt',
@@ -1691,6 +1705,9 @@ export class CtxmuxRunAdapter {
             restoreSize: source.checkpoint.restore_size,
             restoreScrollbackRows: source.checkpoint.restore_scrollback_rows,
             resizeAfterRestoreBytes: source.checkpoint.resize_after_restore_bytes,
+            ...(position ? { readPosition: {
+              seedId: position.seed_id, throughByte: position.through_byte, resizeRevision: position.resize_revision
+            } } : {}),
             historyPolicy
           },
           restoreBytes: snapshot.terminal_restore,

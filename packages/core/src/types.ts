@@ -238,6 +238,16 @@ export type AgentMuxRunReplayGap = {
  */
 export type AgentMuxRunAttachmentView = 'raw' | 'terminal'
 
+/** An original terminal seed and the byte and geometry actually consumed on it. */
+export type AgentMuxTerminalReadPosition = {
+  seedId: string
+  throughByte: number
+  resizeRevision: number
+}
+
+export type AgentMuxRunAttachmentRequest = AgentMuxRunAttachmentView |
+  { kind: 'terminal-read'; position?: AgentMuxTerminalReadPosition }
+
 export type AgentMuxTerminalResize = {
   throughByte: number
   resizeRevision: number
@@ -252,6 +262,7 @@ export type AgentMuxTerminalCheckpoint = {
   restoreSize: { cols: number; rows: number }
   restoreScrollbackRows: number | null
   resizeAfterRestoreBytes: number
+  readPosition?: AgentMuxTerminalReadPosition
   /** Exact Run's normal operating capacity, independently observed from its pinned Runtime.
    * This transient Core observation is not part of the persisted Native checkpoint.
    * An owner which does not contribute it leaves the policy unconfirmed. */

@@ -1,3 +1,4 @@
+import type { AgentMuxRunAttachmentRequest } from './types.js'
 import { parseCreationInspection } from './agent-creation-inspection.js'
 import { parseCreationResolveInput } from './agent-creation-resolution.js'
 import { parseTerminalCreationRetire, parseTerminalCreationInspect, parseTerminalCreationInspection } from './terminal-creation.js'
@@ -704,7 +705,7 @@ export async function connectHostedAgentMux<P extends AgentMuxHostedSessionProje
     return opening
   }
   const openingReaders = new Map<string, object>()
-  const watchAttachment = async (target: AgentMuxHostedAttachmentTarget, afterByte: number, view: 'raw' | 'terminal',
+  const watchAttachment = async (target: AgentMuxHostedAttachmentTarget, afterByte: number, view: AgentMuxRunAttachmentRequest,
     refresh = false, operationId?: string, readerKey?: string, replayOnly = false): Promise<AgentMuxRunAttachment | { session: AgentMuxAgentSession; attachment: AgentMuxRunAttachment }> => {
     await connectControl()
     let runId = target.runId
@@ -815,7 +816,7 @@ export async function connectHostedAgentMux<P extends AgentMuxHostedSessionProje
         openingReaders.delete(key); key = runId!; openingReaders.set(key, admission)
       }
       const replaced = attached.get(key)
-      attached.set(key, { run: { runId: runId! }, afterByte: cursor, view, target: { ...target, runId: runId! }, stream: subscription,
+      attached.set(key, { run: { runId: runId! }, afterByte: cursor, view: typeof view === 'string' ? view : 'terminal', target: { ...target, runId: runId! }, stream: subscription,
         ...(previous?.automaticRecoveryAttempted ? { automaticRecoveryAttempted: true } : {}) })
       await replaced?.stream.dispose()
       // A valid initial cut cannot confirm a lease which ended while its predecessor released.
@@ -1016,15 +1017,15 @@ export async function connectHostedAgentMux<P extends AgentMuxHostedSessionProje
     }
     // Match the local Core's explicit reattach: refresh the original reader and
     // preserve the agent-session target in the existing wrapped attachment receipt.
-    if (method === 'reattachAgent') return await watchAttachment({ kind: 'agent-session', agentSessionId: args[0] as string }, (args[1] as number | undefined) ?? 0, (args[2] as 'raw' | 'terminal' | undefined) ?? 'raw', true)
-    if (method === 'attachTerminal') return await watchAttachment({ kind: 'terminal-run', runId: args[0] as string }, (args[1] as number | undefined) ?? 0, (args[2] as 'raw' | 'terminal' | undefined) ?? 'raw')
+    if (method === 'reattachAgent') return await watchAttachment({ kind: 'agent-session', agentSessionId: args[0] as string }, (args[1] as number | undefined) ?? 0, (args[2] as AgentMuxRunAttachmentRequest | undefined) ?? 'raw', true)
+    if (method === 'attachTerminal') return await watchAttachment({ kind: 'terminal-run', runId: args[0] as string }, (args[1] as number | undefined) ?? 0, (args[2] as AgentMuxRunAttachmentRequest | undefined) ?? 'raw')
     if (method === 'refreshRunAttachment') {
       const value = await watchAttachment({ kind: 'run', runId: (args[0] as AgentMuxRunRef).runId }, (args[1] as number | undefined) ?? 0,
-        (args[2] as 'raw' | 'terminal' | undefined) ?? 'raw', true, args[3] as string | undefined)
+        (args[2] as AgentMuxRunAttachmentRequest | undefined) ?? 'raw', true, args[3] as string | undefined)
       return 'attachment' in value ? value.attachment : value
     }
     if (method === 'readRunReplay') return await watchAttachment({ kind: 'run', runId: (args[0] as AgentMuxRunRef).runId },
-      (args[1] as number | undefined) ?? 0, (args[2] as 'raw' | 'terminal' | undefined) ?? 'raw', false, undefined, `replay:${randomClientRequestId()}`, true)
+      (args[1] as number | undefined) ?? 0, (args[2] as AgentMuxRunAttachmentRequest | undefined) ?? 'raw', false, undefined, `replay:${randomClientRequestId()}`, true)
     const value = await invoke(method, args)
     // An exact durable read observes its owner without updating the Hosted cache.
     if (method === 'readAgentSession') return value

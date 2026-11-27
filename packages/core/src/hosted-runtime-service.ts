@@ -1,3 +1,4 @@
+import { parseTerminalAttachmentRequest } from './terminal-continuation.js'
 import { parseAgentCreationCancellation } from './agent-creation-cancellation.js'
 import { parseCreationResolveInput } from './agent-creation-resolution.js'
 import { parseCreationInspection } from './agent-creation-inspection.js'
@@ -14,7 +15,7 @@ import { deletedAgentSessionRecord } from './agent-session-record.js'
 import { sanitizeHostedInputInvocation } from './performance-diagnostics.js'
 import type { AgentMuxControlEndpointState } from './control-endpoint-state.js'
 import type { AgentMuxClient } from './client.js'
-import type { AgentMuxClientEvent, AgentMuxRunAttachment, AgentMuxRunRef } from './types.js'
+import type { AgentMuxClientEvent, AgentMuxRunAttachment, AgentMuxRunAttachmentRequest, AgentMuxRunRef } from './types.js'
 import { AgentMuxError } from './errors.js'
 import { captureRuntimeV8Profile } from './runtime-v8-profiler.js'
 import { parseRuntimeV8ProfileInput } from './runtime-v8-profile.js'
@@ -496,7 +497,7 @@ export class AgentMuxHostedRuntimeService {
       const destination: Reader = { initialId: '', sessions: events.sessions, eventDestination: events, get closed() { return events.closed },
         enqueue: chunks => events.enqueue(chunks), fail: error => events.fail(error),
         start: async () => {}, close: () => {} }
-      const attached = await this.acquire(target, invocation.args[1] ?? 0, invocation.args[2] ?? 'raw',
+      const attached = await this.acquire(target, invocation.args[1] ?? 0, parseTerminalAttachmentRequest(invocation.args[2] ?? 'raw'),
         invocation.method === 'refreshRunAttachment', invocation.method === 'refreshRunAttachment' ? invocation.args[3] : undefined,
         destination, p.fence as AgentMuxRuntimeFence, context.signal)
       if (this.consumers.get(id) !== original || events.closed) { await attached.dispose(); throw new AgentMuxError('The original observation closed during admission.', 'CONTROL_CANCELLED') }
@@ -556,7 +557,7 @@ export class AgentMuxHostedRuntimeService {
     return { value: encodeHostedValue(invocation.method === 'readAgentMessageQueuePath' ? parseHostedMessageQueuePath(value) : invocation.method === 'readAgentSession'
       ? parseHostedAgentSessionRead(value, invocation.args[0]) : value) }
   }
-  private async acquire(target: AgentMuxHostedAttachmentTarget, afterByte: number, view: 'raw' | 'terminal',
+  private async acquire(target: AgentMuxHostedAttachmentTarget, afterByte: number, view: AgentMuxRunAttachmentRequest,
     refresh: boolean, operationId: string | undefined, destination: Reader, fence: AgentMuxRuntimeFence, signal?: AbortSignal) {
     if (target.kind === 'terminal-run') await observe(this.client.metadata.assertRawTerminal({ runId: target.runId }), signal)
     const session = target.kind === 'agent-session' ? await observe(this.client.metadata.resolveRaw(target.agentSessionId), signal) : undefined
@@ -722,7 +723,8 @@ export class AgentMuxHostedRuntimeService {
     await observe(this.client.connectRuntime(), context.signal)
     this.assertFence(p.fence)
     const target = record(p.target) as AgentMuxHostedAttachmentTarget, afterByte = count(p.afterByte)
-    if (p.view !== 'raw' && p.view !== 'terminal' || target.kind !== 'agent-session' && target.kind !== 'terminal-run' && target.kind !== 'run') throw new AgentMuxError('Invalid Attachment target or view.', 'INVALID_CONTROL_REQUEST')
+    const view = parseTerminalAttachmentRequest(p.view)
+    if (target.kind !== 'agent-session' && target.kind !== 'terminal-run' && target.kind !== 'run') throw new AgentMuxError('Invalid Attachment target or view.', 'INVALID_CONTROL_REQUEST')
     if (target.kind === 'agent-session' && typeof target.agentSessionId !== 'string' || target.kind !== 'agent-session' && typeof target.runId !== 'string') throw new AgentMuxError('Invalid Attachment identity.', 'INVALID_CONTROL_REQUEST')
     if (method === 'runtime.replay-watch') {
       const session = target.kind === 'agent-session' ? await observe(this.client.metadata.resolveRaw(target.agentSessionId), context.signal) : undefined
@@ -730,7 +732,7 @@ export class AgentMuxHostedRuntimeService {
       const runId = session?.run.runId ?? target.runId!
       if (target.runId !== undefined && runId !== target.runId) throw new AgentMuxError('The Session now refers to another Run.', 'STALE_AGENT_SESSION_BINDING')
       if (target.kind === 'terminal-run') await observe(this.client.metadata.assertRawTerminal({ runId }), context.signal)
-      const attachment = await observe(this.client.readRunReplay({ runId }, afterByte, p.view), context.signal)
+      const attachment = await observe(this.client.readRunReplay({ runId }, afterByte, view), context.signal)
       if (attachment.run.runId !== runId || !matchesHostedRun(target, attachment.run)) throw new AgentMuxError('Replay no longer belongs to its requested owner.', 'RUN_KIND_MISMATCH')
       context.signal?.throwIfAborted(); this.assertFence(p.fence)
       if (this.consumers.get(id) !== original) throw new AgentMuxError('Replay consumer closed during observation admission.', 'CONTROL_CANCELLED')
@@ -759,7 +761,7 @@ export class AgentMuxHostedRuntimeService {
     let released = false
     const dispose = async () => { if (released) return; released = true; destination.close(); original.readers.delete(dispose); this.pruneConsumer(id, original); await acquired?.dispose() }
     try {
-      acquired = await this.acquire(target, afterByte, p.view, p.refresh === true,
+      acquired = await this.acquire(target, afterByte, view, p.refresh === true,
         typeof p.operationId === 'string' ? p.operationId : undefined, destination, p.fence as AgentMuxRuntimeFence, context.signal)
       if (failed !== undefined) throw failed
       if (this.consumers.get(id) !== original || original.events?.closed) throw new AgentMuxError('Consumer closed during Attachment admission.', 'CONTROL_CANCELLED')

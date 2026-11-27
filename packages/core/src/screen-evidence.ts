@@ -264,6 +264,7 @@ export class AgentScreenEvidenceStore {
     )
     try {
       for (const step of terminalContinuationSteps(observation)) {
+        if (step.type === 'read-position') continue
         if (step.type === 'resized') built.accept({ ...step, cols: step.size.cols, rows: step.size.rows })
         else built.accept(step)
       }

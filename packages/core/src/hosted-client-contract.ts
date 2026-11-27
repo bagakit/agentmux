@@ -1,7 +1,7 @@
 import type { AgentMuxClient } from './client.js'
 import type { AGENTMUX_RUNTIME_OWNER_PROTOCOL_VERSION } from './runtime-owner-protocol.js'
 import type { AgentCatalogEntry, AgentMuxAgentSession, AgentMuxClientEvent, AgentMuxRuntimeIdentity,
-  AgentMuxClientEventListener, AgentMuxClientEventListenerOptions, AgentMuxRunAttachment,
+  AgentMuxClientEventListener, AgentMuxClientEventListenerOptions, AgentMuxRunAttachment, AgentMuxRunAttachmentRequest,
   AgentSessionHistoryObservation, AgentSessionHistoryObservationHandle } from './types.js'
 import type { AgentMuxRpcStreamParams } from './public-rpc.js'
 import type { AgentMuxRpcSubscriptionOptions } from './public-rpc-client.js'
@@ -312,9 +312,9 @@ export type AgentMuxHostedRuntimeParameterMap = {
   'runtime.history-watch': { consumerId: string; fence: AgentMuxRuntimeFence; agentSessionId: string;
     options?: Omit<NonNullable<Parameters<AgentMuxClient['observeSessionHistory']>[2]>, 'signal'> }
   'runtime.attachment-watch': { consumerId: string; fence: AgentMuxRuntimeFence; target: AgentMuxHostedAttachmentTarget;
-    afterByte: number; view: 'raw' | 'terminal'; refresh?: boolean; operationId?: string }
+    afterByte: number; view: AgentMuxRunAttachmentRequest; refresh?: boolean; operationId?: string }
   'runtime.replay-watch': { consumerId: string; fence: AgentMuxRuntimeFence; target: AgentMuxHostedAttachmentTarget;
-    afterByte: number; view: 'raw' | 'terminal' }
+    afterByte: number; view: AgentMuxRunAttachmentRequest }
 }
 export type AgentMuxHostedRuntimeResultMap = {
   'runtime.owner.identity': { owner: AgentMuxRuntimeOwnerIdentity }

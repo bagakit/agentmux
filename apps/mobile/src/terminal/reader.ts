@@ -79,6 +79,7 @@ export function createMobileTerminalReader({ client, agentSessionId, canvas, rep
     }
     for (const step of steps) {
       if (closed) return
+      if (step.type === 'read-position') continue
       if (step.type === 'restore') {
         if (preserve) continue
         const checkpoint = step.checkpoint

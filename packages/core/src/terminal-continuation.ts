@@ -2,15 +2,18 @@ import { interleaveTerminalReplay } from '@agentmux/terminal-semantics'
 import { AgentMuxError } from './errors.js'
 import type {
   AgentMuxRun,
+  AgentMuxRunAttachmentRequest,
   AgentMuxRunDataEvent,
   AgentMuxTerminalCheckpoint,
   AgentMuxTerminalContinuation,
-  AgentMuxTerminalResize
+  AgentMuxTerminalResize,
+  AgentMuxTerminalReadPosition
 } from './types.js'
 
 export type AgentMuxTerminalContinuationStep =
   | { type: 'restore'; checkpoint: AgentMuxTerminalCheckpoint; restoreBytes: Uint8Array }
   | { type: 'data'; startByte: number; endByte: number; dataBytes: Uint8Array }
+  | { type: 'read-position'; position: AgentMuxTerminalReadPosition }
   | ({ type: 'resized' } & AgentMuxTerminalResize)
 
 const invalidContinuation = (): never => {
@@ -32,6 +35,26 @@ function continuationSize(value: unknown): void {
     const amount = continuationCursor(size[axis])
     if (amount < 1 || amount > 0xffff) invalidContinuation()
   }
+}
+
+function terminalReadPosition(value: unknown): AgentMuxTerminalReadPosition {
+  const position = continuationRecord(value, ['seedId', 'throughByte', 'resizeRevision'])
+  if (typeof position.seedId !== 'string' ||
+    !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u.test(position.seedId)) return invalidContinuation()
+  return { seedId: position.seedId, throughByte: continuationCursor(position.throughByte), resizeRevision: continuationCursor(position.resizeRevision) }
+}
+
+export function parseTerminalAttachmentRequest(value: unknown): AgentMuxRunAttachmentRequest {
+  if (value === 'raw' || value === 'terminal') return value
+  try {
+    const request = continuationRecord(value, ['kind'], ['position'])
+    if (request.kind === 'terminal-read') return request.position === undefined
+      ? { kind: 'terminal-read' }
+      : { kind: 'terminal-read', position: terminalReadPosition(request.position) }
+  } catch (error) {
+    if (!(error instanceof AgentMuxError)) throw error
+  }
+  throw new AgentMuxError('Invalid terminal Attachment request.', 'INVALID_CONTROL_REQUEST')
 }
 
 /** An absent auxiliary observation does not invalidate the original Run's bytes or geometry. */
@@ -72,7 +95,7 @@ export function parseTerminalContinuation(value: unknown, snapshot: {
     if (typeof terminal.reason !== 'string' || !['origin_unknown', 'source_gap', 'tail_evicted', 'checkpoint_too_large', 'invalid_checkpoint'].includes(terminal.reason)) invalidContinuation()
   } else if (kind === 'basic-vt') {
     const terminal = continuationRecord(value, ['type', 'checkpoint', 'restoreBytes', 'resizes'])
-    const checkpoint = continuationRecord(terminal.checkpoint, ['runId', 'throughByte', 'resizeRevision', 'size', 'restoreSize', 'restoreScrollbackRows', 'resizeAfterRestoreBytes'], ['historyPolicy'])
+    const checkpoint = continuationRecord(terminal.checkpoint, ['runId', 'throughByte', 'resizeRevision', 'size', 'restoreSize', 'restoreScrollbackRows', 'resizeAfterRestoreBytes'], ['historyPolicy', 'readPosition'])
     let throughByte = continuationCursor(checkpoint.throughByte), currentRevision = continuationCursor(checkpoint.resizeRevision)
     if (checkpoint.runId !== snapshot.run.runId || throughByte > latest ||
       !(terminal.restoreBytes instanceof Uint8Array) || terminal.restoreBytes.byteLength < 1 ||
@@ -80,6 +103,11 @@ export function parseTerminalContinuation(value: unknown, snapshot: {
     const restore = checkpoint as AgentMuxTerminalCheckpoint
     assertTerminalCheckpointRestore(restore, terminal.restoreBytes)
     terminalCheckpointHistoryPolicy(restore)
+    if (checkpoint.readPosition !== undefined) {
+      const position = terminalReadPosition(checkpoint.readPosition)
+      if (position.throughByte < throughByte || position.throughByte > latest ||
+        position.resizeRevision < currentRevision || position.resizeRevision > revision) invalidContinuation()
+    }
     for (const item of terminal.resizes) {
       const resize = continuationRecord(item, ['throughByte', 'resizeRevision', 'size'])
       const at = continuationCursor(resize.throughByte), nextRevision = continuationCursor(resize.resizeRevision)
@@ -110,6 +138,45 @@ export function* terminalContinuationSteps(snapshot: {
   }
   const { checkpoint, resizes } = terminal
   yield { type: 'restore', checkpoint, restoreBytes: terminal.restoreBytes }
-  const endByte = yield* interleaveTerminalReplay(checkpoint.throughByte, snapshot.replay, resizes, invalidContinuation)
+  if (!checkpoint.readPosition) {
+    const endByte = yield* interleaveTerminalReplay(checkpoint.throughByte, snapshot.replay, resizes, invalidContinuation)
+    if (endByte !== snapshot.run.latestOutputBytes) invalidContinuation()
+    return
+  }
+  const replay = interleaveTerminalReplay(checkpoint.throughByte, snapshot.replay, resizes, invalidContinuation)
+  let pending: AgentMuxTerminalReadPosition | undefined = checkpoint.readPosition
+  let atByte = checkpoint.throughByte, revision = checkpoint.resizeRevision
+  const mark = (): AgentMuxTerminalContinuationStep | undefined => {
+    if (pending?.throughByte !== atByte || pending.resizeRevision !== revision) return undefined
+    const position = pending
+    pending = undefined
+    return { type: 'read-position', position }
+  }
+  let boundary = mark()
+  if (boundary) yield boundary
+  let item = replay.next()
+  while (!item.done) {
+    const step = item.value
+    if (step.type === 'resized') {
+      yield step
+      atByte = step.throughByte
+      revision = step.resizeRevision
+    } else {
+      if (pending && pending.resizeRevision === revision && step.startByte < pending.throughByte && pending.throughByte < step.endByte) {
+        const split = pending.throughByte - step.startByte
+        yield { ...step, endByte: pending.throughByte, dataBytes: step.dataBytes.subarray(0, split) }
+        atByte = pending.throughByte
+        boundary = mark()
+        if (boundary) yield boundary
+        yield { ...step, startByte: atByte, dataBytes: step.dataBytes.subarray(split) }
+      } else yield step
+      atByte = step.endByte
+    }
+    boundary = mark()
+    if (boundary) yield boundary
+    item = replay.next()
+  }
+  if (pending) invalidContinuation()
+  const endByte = item.value
   if (endByte !== snapshot.run.latestOutputBytes) invalidContinuation()
 }

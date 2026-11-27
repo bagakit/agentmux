@@ -250,7 +250,7 @@ import {
 } from './runtime.js'
 import { agentTimelineMutationFromAcpEvent } from './session-timeline.js'
 import { acceptsAgentActivityState, advanceAgentActivityCommit, agentActivityTimelineItem } from './agent-activity-state.js'
-import type { AgentActivityObservation, AgentSemanticState, AgentActivityState, AgentCapabilitySnapshot, AgentCatalogEntry, AgentExecutorId, AgentProviderId, AgentMuxAgentPasteInput, AgentMuxAgentWriteInput, AgentMuxAgentSession, AgentMuxAgentCreationInspection, AgentNativeActivityEvent, AgentCurrentActivity, AgentMuxNativeSessionConfirmationInput, AgentMuxNativeSessionConfirmation, AgentPromptMessageContent, AgentMuxClientEvent, AgentMuxClientEventListener, AgentMuxClientEventListenerOptions, AgentMuxObservationOrigin, AgentMuxInteractionRequest, AgentMuxInteractionResponse, AgentMuxInteractionOperationReceipt, AgentMuxRun, AgentMuxRunAppliedSize, AgentMuxRunAttachment, AgentMuxRunAttachmentView, AgentMuxRunDataEvent, AgentMuxRunInputAck, AgentMuxRunInputData, AgentMuxRunInputOperation, AgentMuxRunRef, AgentMuxStoredAgentSession, AgentMuxRuntimeDiagnostics, AgentMuxRuntimeIdentity, AgentMuxRuntimeResourceSnapshot, AgentNativeSessionHandle, AgentNativeResumeSource, AgentNativeSessionCatalog, AgentNativeSessionCandidate, AgentNativeHistoryReadOptions, AgentProviderSessionHistoryPage, AgentNativeHistoryResourceReadOptions, AgentProviderSessionHistoryResourceReadResult, AgentSessionHistoryMetadata, AgentSessionHistoryPage, AgentSessionHistoryPageOptions, AgentSessionHistoryResourceReadOptions, AgentSessionHistoryResourceReadResult, AgentSessionQuestionReplyReceipt, AgentSessionHistorySource, AgentSessionHistoryDescriptor, AgentSessionHistoryObservation, AgentSessionHistoryObservationOptions, AgentSessionHistoryObservationHandle, AgentTerminalCapabilityState, AgentTerminalOutputChannelState, AgentTimelineItem, AgentTimelineMutation, AgentTimelineSnapshot, AgentStatus, NativeHookEnvelope } from './types.js';
+import type { AgentActivityObservation, AgentSemanticState, AgentActivityState, AgentCapabilitySnapshot, AgentCatalogEntry, AgentExecutorId, AgentProviderId, AgentMuxAgentPasteInput, AgentMuxAgentWriteInput, AgentMuxAgentSession, AgentMuxAgentCreationInspection, AgentNativeActivityEvent, AgentCurrentActivity, AgentMuxNativeSessionConfirmationInput, AgentMuxNativeSessionConfirmation, AgentPromptMessageContent, AgentMuxClientEvent, AgentMuxClientEventListener, AgentMuxClientEventListenerOptions, AgentMuxObservationOrigin, AgentMuxInteractionRequest, AgentMuxInteractionResponse, AgentMuxInteractionOperationReceipt, AgentMuxRun, AgentMuxRunAppliedSize, AgentMuxRunAttachment, AgentMuxRunAttachmentRequest, AgentMuxRunDataEvent, AgentMuxRunInputAck, AgentMuxRunInputData, AgentMuxRunInputOperation, AgentMuxRunRef, AgentMuxStoredAgentSession, AgentMuxRuntimeDiagnostics, AgentMuxRuntimeIdentity, AgentMuxRuntimeResourceSnapshot, AgentNativeSessionHandle, AgentNativeResumeSource, AgentNativeSessionCatalog, AgentNativeSessionCandidate, AgentNativeHistoryReadOptions, AgentProviderSessionHistoryPage, AgentNativeHistoryResourceReadOptions, AgentProviderSessionHistoryResourceReadResult, AgentSessionHistoryMetadata, AgentSessionHistoryPage, AgentSessionHistoryPageOptions, AgentSessionHistoryResourceReadOptions, AgentSessionHistoryResourceReadResult, AgentSessionQuestionReplyReceipt, AgentSessionHistorySource, AgentSessionHistoryDescriptor, AgentSessionHistoryObservation, AgentSessionHistoryObservationOptions, AgentSessionHistoryObservationHandle, AgentTerminalCapabilityState, AgentTerminalOutputChannelState, AgentTimelineItem, AgentTimelineMutation, AgentTimelineSnapshot, AgentStatus, NativeHookEnvelope } from './types.js';
 import { normalizeSessionHistoryPage, SESSION_HISTORY_TIMEOUT_MS, watchSessionHistoryProgress } from './session-history.js'
 import type { GoalTicketSigner } from '@agentmux/demand/goal-ticket-crypto'
 import { AgentMuxCreationAuthority, agentCreationIntentDigest } from './agent-creation-authority.js'
@@ -5985,11 +5985,11 @@ export class AgentMuxClient {
     } catch (error) { await observation.close(); throw error }
   }
 
-  async attachTerminal(runId: string, afterByte = 0, view: AgentMuxRunAttachmentView = 'raw'): Promise<AgentMuxRunAttachment> {
+  async attachTerminal(runId: string, afterByte = 0, view: AgentMuxRunAttachmentRequest = 'raw'): Promise<AgentMuxRunAttachment> {
     return await this.attachTerminalRun(runId, afterByte, view)
   }
 
-  private async attachTerminalRun(runId: string, afterByte: number, view: AgentMuxRunAttachmentView,
+  private async attachTerminalRun(runId: string, afterByte: number, view: AgentMuxRunAttachmentRequest,
     observationOrigin?: AgentMuxObservationOrigin): Promise<AgentMuxRunAttachment> {
     this.requireConnected()
     await this.assertRawTerminal(runRef(runId))
@@ -6012,7 +6012,7 @@ export class AgentMuxClient {
 
   /** Read a fresh exact continuation, restoring an unavailable live owner without disturbing existing readers or Input. */
   async refreshRunAttachment(ref: AgentMuxRunRef, afterByte = 0,
-    view: AgentMuxRunAttachmentView = 'raw', operationId: string = mintObjectId()): Promise<AgentMuxRunAttachment> {
+    view: AgentMuxRunAttachmentRequest = 'raw', operationId: string = mintObjectId()): Promise<AgentMuxRunAttachment> {
     this.requireConnected()
     safeId(operationId, 'Attachment refresh operation id')
     const observationOrigin: AgentMuxObservationOrigin = { kind: 'attachment-refresh', operationId, run: { ...ref } }
@@ -6026,7 +6026,7 @@ export class AgentMuxClient {
     return { ...attached, run }
   }
 
-  async readRunReplay(ref: AgentMuxRunRef, afterByte = 0, view: AgentMuxRunAttachmentView = 'raw'): Promise<AgentMuxRunAttachment> {
+  async readRunReplay(ref: AgentMuxRunRef, afterByte = 0, view: AgentMuxRunAttachmentRequest = 'raw'): Promise<AgentMuxRunAttachment> {
     this.requireConnected()
     const original = await this.runObservationSession(ref)
     return await this.withRunSnapshot(ref.runId, () => this.kernel.replay(ref.runId, afterByte, view), async (replay, wasRemoved) => {
@@ -7641,7 +7641,7 @@ export class AgentMuxClient {
     return result
   }
 
-  async reattachAgent(agentSessionId: string, afterByte?: number, view: AgentMuxRunAttachmentView = 'raw'): Promise<AgentMuxAgentAttachment> {
+  async reattachAgent(agentSessionId: string, afterByte?: number, view: AgentMuxRunAttachmentRequest = 'raw'): Promise<AgentMuxAgentAttachment> {
     const { session, attached } = await this.attachAgentRun(agentSessionId, afterByte, undefined, view)
     this.publisher.publishRunState(this.projectRun(attached.run, session), agentSessionId)
     return {
@@ -7720,7 +7720,7 @@ export class AgentMuxClient {
     agentSessionId: string,
     afterByte = 0,
     beforeLive?: (snapshot: CtxmuxAdapterAttachment, session: AgentMuxStoredAgentSession) => void,
-    view: AgentMuxRunAttachmentView = 'raw',
+    view: AgentMuxRunAttachmentRequest = 'raw',
     observationOrigin?: AgentMuxObservationOrigin, expectedRun?: AgentMuxRunRef
   ): Promise<{ session: AgentMuxStoredAgentSession; attached: CtxmuxAdapterAttachment }> {
     this.requireConnected()
