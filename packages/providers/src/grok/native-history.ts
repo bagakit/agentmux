@@ -322,6 +322,26 @@ export function grokNativeHistory<Text, Context extends GrokHistoryTarget & { li
   function hostTurn(update: Record<string, unknown>): boolean {
     return isRecord(update._meta) && update._meta.hostTurn === true
   }
+  function questionAnswers(update: Record<string, unknown>): NativeHistoryItem<Text>['questionAnswers'] {
+    const { toolCallId, rawOutput } = update
+    if (update.status !== 'completed' || !extractString(toolCallId)?.trim() || !isRecord(rawOutput) ||
+        rawOutput.type !== 'AskUserQuestion' || !isRecord(rawOutput.UserAnswered)) return
+    const { answers } = rawOutput.UserAnswered
+    if (!Array.isArray(answers) || !answers.length) return
+    const result: NonNullable<NativeHistoryItem<Text>['questionAnswers']> = []
+    for (const [index, entry] of answers.entries()) {
+      if (!isRecord(entry)) return
+      const { question, options, picked, typed } = entry
+      if (typeof question !== 'string' || !question.trim() || !Array.isArray(options) || !Array.isArray(picked) ||
+          picked.some(label => typeof label !== 'string' || !options.includes(label)) ||
+          typed !== null && typeof typed !== 'string') return
+      const values = [...picked, ...(typeof typed === 'string' && typed.trim() ? [typed] : [])]
+      if (!values.length) return
+      result.push({ questionId: JSON.stringify(['grok-ask-user-question', toolCallId, index]),
+        answer: values.join('\n'), prompt: question })
+    }
+    return result
+  }
   function textPart(content: unknown, eligibility: 'public' | 'private' | 'unconfirmed'): AgentSessionHistoryContentPart[] {
     if (!isRecord(content)) return []
     if (content.type === 'text') {
@@ -532,9 +552,14 @@ export function grokNativeHistory<Text, Context extends GrokHistoryTarget & { li
         contentParts: [{ kind: 'tool-call', name: extractString(update.title) ?? 'tool',
           ...(extractString(update.toolCallId) ? { callId: update.toolCallId as string } : {}),
           input: nativeValues.nativeJsonStringify(update.rawInput ?? {}), contentEligibility: 'unconfirmed' }] }
-      if (kind === 'tool_call_update') return { id, kind: 'activity', title: 'Grok tool result', ...time,
-        contentParts: [{ kind: 'tool-result', ...(extractString(update.toolCallId) ? { callId: update.toolCallId as string } : {}),
-          output: nativeValues.nativeJsonStringify(update.rawOutput ?? update.content ?? []), contentEligibility: 'unconfirmed' }] }
+      if (kind === 'tool_call_update') {
+        const answers = !hostTurn(update) && questionAnswers(update), turnId = promptId(row.params)
+        if (answers && turnId) return { id, kind: 'user-message', turnId, ...time, questionAnswers: answers,
+          contentParts: [{ kind: 'text', text: nativeValues.nativeJsonStringify(update.rawOutput), contentEligibility: 'unconfirmed' }] }
+        return { id, kind: 'activity', title: 'Grok tool result', ...time,
+          contentParts: [{ kind: 'tool-result', ...(extractString(update.toolCallId) ? { callId: update.toolCallId as string } : {}),
+            output: nativeValues.nativeJsonStringify(update.rawOutput ?? update.content ?? []), contentEligibility: 'unconfirmed' }] }
+      }
     }
     return { id, kind: 'activity', title: `Grok ${kind}`, ...time,
       contentParts: [{ kind: 'text', text: nativeValues.nativeJsonStringify(entry.value), contentEligibility: 'unconfirmed' }] }

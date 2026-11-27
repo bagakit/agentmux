@@ -16,12 +16,13 @@ import { SemanticIcon } from '../theme/icons.js'
 import { ConversationRetainedDetails } from './ConversationRetainedDetails.js'
 import { useVisibleWork } from '../lib/use-visible-work.js'
 
+const sentToTerminal = '已送入终端'
 const inputStatus: Record<AgentInputSubmissionObservation['status'], string> = {
-  waiting: '已保存 · 等待 Agent', stopped: '已保存 · 已停止等待', 'terminal-confirmed': '已送入终端 · Agent 接收未确认',
+  waiting: '已保存 · 等待 Agent', stopped: '已保存 · 已停止等待', 'terminal-confirmed': sentToTerminal + ' · Agent 接收未确认',
   admitted: 'Agent 已接收', 'launch-carried': '恢复启动已携带消息 · Agent 接收未确认', 'not-applied': '未送达 Agent', unknown: '已保存 · 送达 Agent 未确认'
 }
 const inputAttention: Record<AgentInputSubmissionObservation['status'], string | null> = {
-  waiting: '等待 Agent', stopped: '已停止等待', 'terminal-confirmed': 'Agent 接收待核实',
+  waiting: '等待 Agent', stopped: '已停止等待', 'terminal-confirmed': sentToTerminal,
   admitted: null, 'launch-carried': 'Agent 接收待核实', 'not-applied': '未送达 Agent', unknown: '送达待核实'
 }
 
@@ -35,6 +36,8 @@ function inputMark(item: AgentTimelineItem, confirmed: boolean, sending = false)
   switch (item.inputSubmission?.status) {
     case 'waiting': return sending ? { icon: 'conversation.delivery-sending', label: '发送中 · 等待 Agent 接收', sending: true } : { icon: 'conversation.delivery-waiting', label: '等待 Agent 接收' }
     case 'stopped': return { icon: 'status.paused', label: inputStatus.stopped, brief: '已停止' }
+    case 'terminal-confirmed': return { icon: 'conversation.delivery-unconfirmed', label: inputStatus['terminal-confirmed'],
+      brief: sentToTerminal, unconfirmed: true }
     default: return { icon: 'conversation.delivery-unconfirmed', label: item.inputSubmission ? inputStatus[item.inputSubmission.status] : '原输入状态未确认', brief: '待核实', unconfirmed: true }
   }
 }

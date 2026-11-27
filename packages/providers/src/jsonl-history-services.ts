@@ -24,6 +24,7 @@ export type NativeHistoryItem<Text> = {
   messagePhase?: 'progress' | 'final'
   backgroundTask?: { taskId: string; nativeTaskRunId?: string; nativeToolCallId: string; status: 'completed' | 'failed' | 'stopped' }
   followUpPrompts?: string[]
+  questionAnswers?: Array<{ questionId: string; answer: string; prompt?: string }>
   contentParts: NativeHistoryPart<Text>[]
   title?: string
   startedAt?: number

@@ -106,11 +106,11 @@
 @container conversation-reading (max-width: 460px) {
   @supports (anchor-scope: --send-clock) {
     .log-turn[data-message-bubble]:has(> .log-turn__head > .log-turn__identity > .log-turn__time):has(> .conversation-submissions > :only-child > :is([data-receipt-tail], .conversation-direct-receipt) > .conversation-receipt-mark:not([hidden])) {
-      --receipt-clock-hit-width: max(44px, calc(4 * var(--fs-micro) + 22px));
+      --receipt-clock-hit-width: max(44px, calc(5 * var(--fs-micro) + 22px));
       anchor-scope: --send-clock;
       > .log-turn__head > .log-turn__identity > .log-turn__time { anchor-name: --send-clock; margin-inline-end: var(--receipt-clock-hit-width); }
       > .conversation-submissions { position: absolute; position-anchor: --send-clock; left: anchor(right); top: anchor(center); transform: translateY(-50%); }
-      > .conversation-submissions .conversation-receipt-mark { width: var(--receipt-clock-hit-width); min-height: var(--receipt-clock-hit-height, 28px); justify-content: flex-start; flex-direction: row; gap: 3px; padding: 2px 3px; line-height: 1.1; }
+      > .conversation-submissions .conversation-receipt-mark { width: var(--receipt-clock-hit-width); min-height: var(--receipt-clock-hit-height, 28px); justify-content: flex-start; flex-direction: row; gap: 3px; padding: 2px 3px; line-height: 1.1; white-space: nowrap; }
     }
   }
 }
