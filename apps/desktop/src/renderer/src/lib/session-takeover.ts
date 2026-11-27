@@ -3,7 +3,7 @@ import { moteQuickBaseline } from '@agentmux/core/mote-preferences'
 import { moteMainBaseline, type AgentMuxSpatialGraph } from '@agentmux/core/spatial-graph'
 import { composeAgentDerivedAction, type AgentDerivedAction } from '@agentmux/core/agent-derived-actions'
 import { mintObjectId } from '@agentmux/core/object-id'
-import type { AgentMuxSpaceMutationReport } from '@agentmux/core/control'
+import { parseAgentMuxCreationFailure, type AgentMuxCreationFailure, type AgentMuxSpaceMutationReport } from '@agentmux/core/control'
 import type { AgentNativeResumeSource, AgentSessionHistoryDescriptor, AgentMuxRunRef, AgentMuxRpcParams, AgentMuxRpcResult, SpaceAuthorityRef } from '@agentmux/core'
 import { agentTakeoverNature, qualifyTakeoverOrganization, takeoverDestinationOrganization, type AgentTakeoverNature, type AgentTakeoverSource } from '@agentmux/core/agent-takeover'
 import type { OpenHttpLinkOrigin } from './open-destination'
@@ -368,11 +368,13 @@ export function takeoverPromotionRefusal(error: unknown): 'MOTE_ARCHIVED' | 'PRO
   return error.code === 'MOTE_ARCHIVED' || error.code === 'PROMOTION_DISABLED' ? error.code : null
 }
 
-/** This exact creation reached a definitive refusal from its original owner. */
-export function takeoverCreationRefused(error: unknown, operationId: string | undefined): boolean {
-  if (!operationId || !(error instanceof Error)) return false
-  const failure = (error as { creationFailure?: import('@agentmux/core').AgentMuxCreationFailure }).creationFailure
-  return failure?.operationId === operationId && failure.disposition === 'not_applied'
+/** Only an exact original owner receipt proves this creation was not applied. */
+function takeoverCreationRefusal(error: unknown, operationId: string): AgentMuxCreationFailure | undefined {
+  if (!(error instanceof Error) || !('creationFailure' in error) || error.creationFailure === undefined) return undefined
+  try {
+    const failure = parseAgentMuxCreationFailure(error.creationFailure)
+    return failure.operationId === operationId && failure.disposition === 'not_applied' ? failure : undefined
+  } catch { return undefined }
 }
 
 function takeoverReport(result: AgentMuxRpcResult<'agent.open'>): AgentMuxSpaceMutationReport {
@@ -518,12 +520,16 @@ async function takeOverAtDestination(source: TakeoverSource, executorId: string,
       }
     } catch (cause) { useAppStore.getState().reportError(new Error('The original Takeover observation is unavailable. Its exact request is kept. ' + String(cause))) }
   }
-  updateAgentOperation(operation, { phase: 'pending', message: undefined })
+  updateAgentOperation(operation, { phase: 'pending', message: undefined, canContinue: undefined, creationFailure: undefined })
+  let creationFailure: AgentMuxCreationFailure | undefined
   try {
     onSubmitted?.(operation)
     // A lost reply or Renderer restart must retain this full intent before Core admits it.
     await checkpointAgentOperations()
-    const result = await api.spatial.openAgent(request, frozen.coreRuntimeId)
+    const result = await api.spatial.openAgent(request, frozen.coreRuntimeId).catch(cause => {
+      creationFailure = takeoverCreationRefusal(cause, request.operationId)
+      throw cause
+    })
     if (result.operationId !== request.operationId) throw new Error('The Core result belongs to another Takeover operation. The original request is retained.')
     // Core owns new identities and topology. Refresh only the projection, preserving later user navigation.
     try { await useAppStore.getState().refreshSpatialState() }
@@ -533,9 +539,9 @@ async function takeOverAtDestination(source: TakeoverSource, executorId: string,
     settleAgentCreation(operation, report)
     return report
   } catch (cause) {
-    updateAgentOperation(operation, { ...(takeoverPromotionRefusal(cause) || takeoverCreationRefused(cause, request.operationId)
+    updateAgentOperation(operation, { ...(takeoverPromotionRefusal(cause) || creationFailure
       ? { phase: 'failed' as const, canContinue: false } : { phase: 'unconfirmed' as const }),
-      message: cause instanceof Error ? cause.message : String(cause) })
+      creationFailure, message: cause instanceof Error ? cause.message : String(cause) })
     throw cause
   }
 }

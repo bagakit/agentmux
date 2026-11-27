@@ -6,7 +6,7 @@ import { mintObjectId } from '@agentmux/core/object-id'
 import type { TakeoverSource } from './session-takeover'
 import type { AgentMuxAgentStopReceipt } from '@agentmux/core'
 
-import { agentOperationKey, agentOperationsForSubject, canDismissTakeoverCardFeedback, isRetainedTakeoverRecord, withoutCancellationFeedback, type AgentOperationFeedback } from './agent-operation'
+import { agentOperationKey, agentOperationsForSubject, canDismissTakeoverCardFeedback, isRetainedTakeoverRecord, takeoverCreationNotApplied, withoutCancellationFeedback, type AgentOperationFeedback } from './agent-operation'
 import { agentMenuSession, type retainAgentMenuTarget } from './agent-menu-target'
 import { originalSessionRestart } from './session-original-recovery'
 export { agentOperationKey, restoredAgentOperations } from './agent-operation'
@@ -39,7 +39,7 @@ export function retainTakeoverRequest(operation: Extract<AgentOperationFeedback,
   return retained
 }
 
-export function updateAgentOperation(operation: AgentOperationFeedback, patch: Partial<Pick<AgentOperationFeedback, 'phase' | 'message' | 'canContinue' | 'report'>>) {
+export function updateAgentOperation(operation: AgentOperationFeedback, patch: Partial<Pick<AgentOperationFeedback, 'phase' | 'message' | 'canContinue' | 'report' | 'creationFailure'>>) {
   const key = agentOperationKey(operation)
   useAppStore.setState(state => {
     const held = state.agentOperations[key]
@@ -75,11 +75,14 @@ export function dismissTakeoverCardFeedback(operation: AgentOperationFeedback) {
 }
 
 export function settleAgentCreation(operation: AgentOperationFeedback, report: AgentMuxSpaceMutationReport) {
+  const current = useAppStore.getState().agentOperations[agentOperationKey(operation)]
+  if (takeoverCreationNotApplied(current) && (report.requestId !== operation.operationId ||
+      report.outcome === 'unknown' && !report.agent && !report.to)) return
   if (report.requestId !== operation.operationId) {
     updateAgentOperation(operation, { phase: 'unconfirmed', message: '返回结果不属于原创建请求，请核对原操作。' })
     return
   }
-  updateAgentOperation(operation, { report, phase: report.outcome === 'opened' ? 'succeeded'
+  updateAgentOperation(operation, { report, creationFailure: undefined, phase: report.outcome === 'opened' ? 'succeeded'
     : report.outcome === 'partial' ? 'partial' : report.outcome === 'retired' ? 'retired' : 'unconfirmed',
     message: report.issues.map(issue => issue.message).join('\n') ||
       (report.outcome === 'retired' ? '这次创建的 Agent 后已关闭，原工作仍保留。' : undefined) })
@@ -236,6 +239,10 @@ export async function inspectAgentOperation(operation: AgentOperationFeedback) {
     if (result.operation === 'space.inspect' && result.request?.report) settleAgentCreation(operation, result.request.report)
     else updateAgentOperation(operation, { phase: 'unconfirmed', message: '原创建结果尚未确认；检查不会重新创建 Agent。' })
   } catch (error) {
+    if (stillCurrent() && takeoverCreationNotApplied(started)) {
+      useAppStore.getState().reportError(error instanceof Error ? error : new Error(String(error)))
+      return
+    }
     if (stillCurrent()) updateAgentOperation(operation, {
       ...(started.phase === 'succeeded' || started.phase === 'retired' ? {} : { phase: 'unconfirmed' as const }), message: presentError(error)
     })

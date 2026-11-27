@@ -9,8 +9,8 @@ import { presentError } from '@agentmux/client-ui/error-presentation'
 import { Button } from '@agentmux/client-ui/components/Button'
 import promotionArt from '@agentmux/client-ui/brand/illustrations/concepts/agent-promotion-jade.jpg'
 import { hostExecutorInventoryMatches, executorsForHost } from '../lib/executors'
-import { focusTakeoverResult, inspectTakeover, inspectTakeoverClub, observedTakeoverNature, takeoverCreationRefused, takeoverNatureLabel, takeoverPromotionRefusal, prepareTakeoverClub, retainsTakeoverRequest, takeoverOperationSubject, takeOverSession, type TakeoverSource } from '../lib/session-takeover'
-import type { AgentOperationFeedback } from '../lib/agent-operation'
+import { focusTakeoverResult, inspectTakeover, inspectTakeoverClub, observedTakeoverNature, takeoverNatureLabel, takeoverPromotionRefusal, prepareTakeoverClub, retainsTakeoverRequest, takeoverOperationSubject, takeOverSession, type TakeoverSource } from '../lib/session-takeover'
+import { agentOperationKey, takeoverCreationNotApplied, type AgentOperationFeedback } from '../lib/agent-operation'
 import { useAgentOperations } from '../lib/use-agent-operations'
 import { settleAgentCreation } from '../lib/agent-operation-feedback'
 import { currentCoreSpatialGraph, useAppStore } from '../store'
@@ -341,8 +341,7 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
     surface.current?.querySelector<HTMLButtonElement>('[data-takeover-close]')?.focus({ preventScroll: true })
     setSelected(id); setBusy(true); setIssue(null); setNotice(null); setPromotionRefused(false)
     let submittedHere = false
-    let retainedRequest = Boolean(intent.coreRequest)
-    let operationId = intent.coreRequest?.operationId
+    let operationKey: string | undefined
     try {
       const report = await takeOverSession(target ? { ...intent, destination: target } : intent, id,
       () => submitted.current || mounted.current && activeRef.current, previousRequest, operation => {
@@ -351,8 +350,7 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
         if (workingSource.derived) { submitted.current = true; close(false); onSubmitted?.() }
         else if (operation.kind === 'takeover') {
           submittedHere = !intent.coreRequest
-          retainedRequest = true
-          operationId = operation.operationId
+          operationKey = agentOperationKey(operation)
           setWorkingSource(operation.takeoverSource)
         }
       })
@@ -361,7 +359,8 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
     catch (error) {
       if (mounted.current && !submitted.current) {
         const refusal = takeoverPromotionRefusal(error)
-        if (refusal || takeoverCreationRefused(error, operationId)) {
+        const operation = operationKey ? useAppStore.getState().agentOperations[operationKey] : undefined
+        if (refusal || takeoverCreationNotApplied(operation)) {
           const { coreRequest: _refused, ...original } = intent
           setWorkingSource(original)
           setUnconfirmed(Boolean(original.clubPreparation?.launch))
@@ -380,8 +379,9 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
         setIssue(presentError(error))
         // A retained spatial intent may already have launched. Re-read it rather
         // than resubmitting after a transport/projection failure.
-        setUnconfirmed(retainedRequest || Boolean(intent.clubPreparation))
-        if (!retainedRequest && !intent.clubPreparation) admitted.current = false
+        const retainedRequest = Boolean(operationKey || intent.coreRequest || intent.clubPreparation)
+        setUnconfirmed(retainedRequest)
+        if (!retainedRequest) admitted.current = false
       }
     } finally { if (mounted.current) setBusy(false) }
   }
@@ -501,7 +501,7 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
       {currentReport?.agent && currentReport.to && currentReport.outcome === 'partial' ? <Button type="button" disabled={busy} onClick={() => { void openTakeoverWorkface(currentReport) }}>Open created Agent</Button> : null}
       {workingSource.clubPreparation && !workingSource.coreRequest ? <Button type="button" disabled={busy || creatingClub} onClick={() => { admitted.current = false; void createClub(true) }}>{workingSource.clubPreparation.launch ? 'Continue original Mote Takeover' : 'Continue original Mote preparation'}</Button> : null}
       {workingSource.coreRequest && !closedRequest && (!mainIssue || mainIssue.code === 'MOTE_PROMOTION_MAIN_CAN_ADVANCE') ? <Button type="button" disabled={busy} onClick={() => { const request = workingSource.coreRequest!; if (request.content.kind === 'takeover-agent') { admitted.current = false; void choose(request.content.executorId) } }}>Continue original Takeover</Button> : null}
-      <Button type="button" disabled={busy} onClick={() => { void check() }}><ThemeActionRefreshIcon size={12} /> {mainIssue ? 'Check Main binding' : 'Check again'}</Button>
+      {source.derived || workingSource.coreRequest || workingSource.clubPreparation ? <Button type="button" disabled={busy} onClick={() => { void check() }}><ThemeActionRefreshIcon size={12} /> {mainIssue ? 'Check Main binding' : 'Check again'}</Button> : null}
     </div>
   </Notice> : null
   const newMote = Boolean(workingSource.coreRequest?.moteMain)

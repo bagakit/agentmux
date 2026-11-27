@@ -1,4 +1,4 @@
-import type { AgentMuxSpaceMutationReport } from '@agentmux/core/control'
+import type { AgentMuxCreationFailure, AgentMuxSpaceMutationReport } from '@agentmux/core/control'
 import type { AgentSessionControl } from '../../../shared/contracts'
 import type { TakeoverSource } from './session-takeover'
 import type { AgentTakeoverCancellationInput, AgentTakeoverCancellationResult } from '@agentmux/core/agent-takeover'
@@ -20,6 +20,7 @@ type OperationBase = {
   operationId: string; subject: AgentOperationSubject; startedAt: number
   phase: AgentOperationPhase; message?: string | undefined; canContinue?: boolean | undefined
   report?: AgentMuxSpaceMutationReport
+  creationFailure?: AgentMuxCreationFailure | undefined
   /** A retained Core Stop may answer with its original id, preserving the callers that joined it. */
   callerOperationIds?: string[]
 }
@@ -32,6 +33,11 @@ export type AgentOperationFeedback = OperationBase & (
   | { kind: 'fork' }
 )
 export type AgentOperationReferences = Record<string, AgentOperationFeedback>
+export function takeoverCreationNotApplied(operation: AgentOperationFeedback | undefined): boolean {
+  return operation?.kind === 'takeover' && operation.phase === 'failed' &&
+    operation.takeoverSource.coreRequest?.operationId === operation.operationId &&
+    operation.creationFailure?.operationId === operation.operationId && operation.creationFailure.disposition === 'not_applied'
+}
 /** Historical records have only the original read action. Active and custom actions stay in feedback. */
 export function isRetainedTakeoverRecord(operation: AgentOperationFeedback): boolean {
   return operation.kind === 'takeover' && operation.phase !== 'pending' && !operation.cancellation &&
@@ -103,6 +109,7 @@ export function restoredAgentOperations(operations: AgentOperationReferences | u
         cancellation: { ...withoutCancellationFeedback(operation.cancellation), pending: false },
         message: operation.message ?? (result?.outcome === 'cancelled' ? '这次接手已取消，原工作仍保留。' : '原接手和取消请求已保留，请核对取消结果。') }]
     }
+    if (takeoverCreationNotApplied(operation)) return [key, operation]
     return [key, { ...operation, phase: 'unconfirmed', canContinue: false, message: operation.message ?? '原操作已保留，需核对当前结果。' }]
   }))
 }
