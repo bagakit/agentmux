@@ -31,7 +31,7 @@
 | 边界 | 实现与责任 |
 | --- | --- |
 | 来源适配 | [`conversation-timeline`](../../packages/core/src/conversation-timeline.ts) 将 SDK 的 native page 与 captured timeline 按完整来源身份直接索引，保留 source Host、来源顺序与 writer 版本。重复身份保留首次顺序与最后一条原记录。Provider 解释各自的原生协议。 |
-| 纯语义流 | [`projectConversationStream`](../../packages/conversation/src/conversation-stream.ts) 消费已接受的 `ConversationSourceRecord`，统一事件、作者、关系、版本、覆盖与部分顺序，返回的记录保留原对象与版本。包可在浏览器或 Node 运行，数据来源和读取范围由调用方提供。 |
+| 纯语义流 | [`projectConversationStream`](../../packages/conversation/src/conversation-stream.ts) 消费已接受的 `ConversationSourceRecord`，统一事件、作者、关系、版本、覆盖与部分顺序，返回的记录保留原对象与版本。保存输入的事件排名取原队列及代次内的序号，采集序号继续提供原位置和续页证据。包可在浏览器或 Node 运行，数据来源和读取范围由调用方提供。 |
 | 读取协调 | [`conversation-reader`](../../packages/core/src/conversation-reader.ts) 持有来源读取、cut、分页及临时阅读窗，把带版本的源记录直接交给语义流，不从 page／timeline 还原后再造记录或重算版本。scope、frontier 与分页位置的相等比较复用 `conversationValuesEqual` 的 canonical value 语义，不为纯比较生成内容摘要；记录与事件的版本校验、签名续读资格仍在协议边界执行。语义流在原记录对象与完整事件事实一致时复用已确认的事件版本。分页用完整条目的已知 JSON 字节数、固定包装和分隔符计入预算。每份冻结响应只暂存一个正在输送的分片单元编码，读完即释放该编码；最终的完整页仍执行字节预算与严格解析。 |
 | 公共输送 | [`conversation-changes`](../../packages/core/src/conversation-changes.ts) 校验并组装完整的版本化窗口；尚未收齐的 wire fragment 不表示语义节点处于半开状态。来源回执保留在页头；按记录派生的诊断沿事件分片，同一语义包的 `conversationCoverageWithDiagnostics` 供阅读与发布汇总准确来源和目标。 |
 | 客户端消费 | Desktop、Mobile 与 Connectors 消费同一公共 Reader；`projectConversationWindow` 只适配已接受的事件，不重判关联、作者或顺序。 |
@@ -271,7 +271,7 @@ Core 语义窗口、已呈现布局与视口是三个不同的范围。取得完
 读取由 Core Reader 沿不透明游标完成，Core 窗口最多保留 `CONVERSATION_MAX_WINDOW_RECORDS`（1200）条记录（[conversation-changes.ts](../../packages/core/src/conversation-changes.ts)）。Desktop 有两种自动补读，分别计数：
 
 - **首窗与时间范围的覆盖补读**（[session-conversation-window.ts](../../apps/desktop/src/renderer/src/lib/session-conversation-window.ts)）。首次打开 Current 后，在默认 24 小时的覆盖时长内最多再补 2 页（连同首页共 3 页）；用户扩大时间范围时最多再补 3 页。每页的条数为 `min(100, floor((1200 − 已接受记录数) ÷ 来源数))`。补读使用 `preserveCurrent`：只扩展较早的上下文，绝不逐出读者正在看的最新记录；窗口装不下时这一批就结束。出现错误、保护中（held）、阅读停用、来源绑定改变、没有更多记录、已覆盖所选时长、窗口已满、窗口之外已有更新的记录或用户缩小时间范围时，剩余额度清零。回到 Current、显式切换 Current／Previous source、记录定位与显式的 Earlier／Newer 也先清零当前批次；前三者都以 `latest` 操作打开新窗口，新首页被接受后按首次打开重新开始一批，按版本 anchor 读取的窗口不补读。
-- **方向性补读**（[`useConversationReadAhead`](../../packages/client-ui/src/lib/use-conversation-read-ahead.ts)，由 Desktop 和 Mobile 共用）。一次 wheel／scroll 在某个方向上形成一个需求，最多读 `ceil(1200 / 100)` = 12 页，即一个 Core 窗口的 100 条页；一次只读一页，等上一页的 frame 到达后才可能读下一页。需求只在滚轮、键盘或用户滚动发生时阅读位置距该方向边缘 2 个视口高度以内时形成，之后的页只在仍处于 3 个视口高度以内时继续（两者都至少 80 像素，[ActivityView](../../apps/desktop/src/renderer/src/components/ActivityView.tsx) 的 `readingEdgeIsNear`）。布局反馈只能推进已有的需求，不能创建或补充需求；反向阅读、隐藏、身份切换、保护中、读取错误或切换来源都会取消剩余需求。较早方向的读取不使用 `preserveCurrent`，Core 可以在窗口预算内滑动；显式的 Earlier／Newer 沿原导航始终可用。
+- **方向性补读**（[`useConversationReadAhead`](../../packages/client-ui/src/lib/use-conversation-read-ahead.ts)）。Desktop 和 Mobile 根据各自视口判断手势是否接近阅读边缘，共同 Reader 依据已接纳窗的游标串行读取。一份需求最多读取一个 Core 窗口对应的页数。向较早预读带 `preserveCurrent`。若可读储备没有增长或保留预算已满，结束当次预读。Core 的 `AGENT_CONVERSATION_WINDOW_FULL` 在共同 Reader 投影为 `earlierWindowFull`。实际走到边缘后的新手势或明确 Earlier 可沿原游标移动一次。向较新方向的续读仍依据较新边缘和原游标。需求的取消与正文保护归[连续回翻的渐进加载](../design/behavior/conversation-mode.md#连续回翻的渐进加载)。
 
 一个阅读位置只有一个在途读取，显式返程优先。在 Earlier 结果返回前回到已加载的尾部，Desktop 按该结果的窗口游标决定是否补读：仍覆盖最新正文时把较早记录接入同一窗；若已淘汰尾部，则保留屏上的正文，向原来源读取当前窗。该来源先返回空页和 opening 续位时，共享 Reader 沿续位读取正文，无须等待变化观察建立。合法页提交后的几何反馈只能继续仍有效的需求，不会形成「布局不足就一直扫全历史」的循环。全部源记录仍在持久 owner，停止预取不等于删除历史。行为约束见 [History 阅读面](../design/behavior/conversation-mode.md#history-使用共同对话阅读面)。
 
