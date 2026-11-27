@@ -347,10 +347,7 @@ function localProcessEnvironment(): Record<string, string> {
 export { defaultCtxmuxSocketPath, defaultCtxmuxStateDirectory }
 
 function artifactDirectory(): string {
-  return fileURLToPath(new URL(
-    `../vendor/ctxmux/${process.platform}-${process.arch}/`,
-    import.meta.url
-  ))
+  return join(dirname(fileURLToPath(import.meta.url)), '../vendor/ctxmux', `${process.platform}-${process.arch}`)
 }
 
 function translateCtxmuxError(error: unknown): AgentMuxError {
