@@ -2,16 +2,23 @@ const assert = require('node:assert/strict')
 
 module.exports = async function exerciseRetry({ window, read, until, frame, keyboardActivate }) {
   const measure = () => read(() => {
-    const header = document.querySelector('.activity-feed__reading-header[data-reading-interrupted]')
-    const bounds = selector => header.querySelector(selector).getBoundingClientRect()
-    const notice = bounds('.activity-feed__reading-service'), search = bounds('.reading-find__floating-trigger')
-    const center = rect => rect.top + rect.height / 2
-    return { height: header.getBoundingClientRect().height, notice: notice.height, alignment: Math.abs(center(notice) - center(search)),
-      overlaps: notice.right > search.left, duplicates: document.querySelectorAll('[data-conversation-current-entry], .activity-feed .full-page-loading').length }
+    const feed = document.querySelector('.activity-feed')
+    const overlay = feed.parentElement.querySelector('.activity-feed__overlay')
+    const notice = overlay.querySelector('.activity-feed__reading-service').getBoundingClientRect()
+    const targets = ['.service-disclosure__trigger', '.conversation-reading-retry', '.reading-find__trigger'].map(selector => {
+      const button = feed.parentElement.querySelector(selector)
+      const rect = button.getBoundingClientRect()
+      return { hittable: button.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)), top: rect.top, bottom: rect.bottom }
+    })
+    return { height: notice.height, position: getComputedStyle(overlay).position, insideScroller: feed.contains(overlay),
+      compact: Math.abs(targets[0].top - targets[1].top) <= 1, targets,
+      duplicates: document.querySelectorAll('[data-conversation-current-entry], .activity-feed .full-page-loading').length }
   })
   function check(geometry) {
-    assert.ok(geometry.height <= geometry.notice + 12 && geometry.notice > 0, 'The interruption uses one header row')
-    assert.ok(geometry.alignment <= 1 && !geometry.overlaps, 'Search and notice share a row without overlap')
+    assert.equal(geometry.position, 'absolute')
+    assert.equal(geometry.insideScroller, false)
+    assert.ok(geometry.compact && geometry.height > 0 && geometry.targets.every(target => target.hittable),
+      'The notice is one floating row; its two controls and Find remain independently reachable')
     assert.equal(geometry.duplicates, 0, 'Recovery owns one visible action and no loading scene')
   }
   await until(() => document.querySelector('.activity-feed__reading-service [aria-label="Retry reading"]:enabled'))

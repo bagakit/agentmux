@@ -47,7 +47,7 @@ async function fixture() {
     pendingAgentLaunches: {}, recoveryCandidates: [], timelines: {}, agentSteerQueues: {}, agentSteerInFlight: {}, noticeReadReceipts: {} })
   const host = document.createElement('div'); document.body.append(host); const root = createClientUiRoot(host)
   closes.push(async () => { await act(async () => root.unmount()); host.remove() })
-  const feed = () => host.querySelector<HTMLElement>('.activity-feed')!
+  const reader = () => host.querySelector<HTMLElement>('.activity-feed-frame')!
   const sample = () => inspectConversationConsumers({ hostId: 'local', agentSessionId: agent.id }).consumers.find(value => !value.viewport.hidden)
   const unchanged = async () => {
     expect(useAppStore.getState().sessions).toEqual([agent]); expect(useAppStore.getState().tabs[tab.id]).toEqual(tab)
@@ -59,11 +59,11 @@ async function fixture() {
     expect(bindingReads.mock.calls.length).toBeLessThanOrEqual(1)
     expect(bindingReads.mock.calls.every(([method]) => method === 'connection.binding.ls')).toBe(true)
   }
-  return { f, port, agent, host, feed, sample, unchanged, render: () => act(async () => root.render(<WorkspaceWorkbench workspaceId="workspace" />)) }
+  return { f, port, agent, host, reader, sample, unchanged, render: () => act(async () => root.render(<WorkspaceWorkbench workspaceId="workspace" />)) }
 }
 const button = (scope: ParentNode, label: string) => [...scope.querySelectorAll<HTMLButtonElement>('button')].find(node => node.textContent?.trim() === label)!
 
-it('the actual Workbench presents one inline initial reading failure and retries every failed original read owner without touching input or Run', async () => {
+it('the actual Workbench presents one floating initial reading failure and retries every failed original read owner without touching input or Run', async () => {
   const h = await fixture(), raw = 'RPC connection failed; its business outcome is unconfirmed.'
   let failed = true, attempts = 0
   const retryRead = Promise.withResolvers<void>()
@@ -75,33 +75,35 @@ it('the actual Workbench presents one inline initial reading failure and retries
     return h.port.readAgentConversation(...args)
   })
   await h.render()
-  await until(() => { expect(h.feed()?.querySelectorAll('[aria-label="View service notice: Conversation reading interrupted"]')).toHaveLength(1); expect(button(h.feed(), 'Retry reading')).toBeDefined() })
-  expect(h.feed().querySelector('.full-page-loading--failed')).toBeNull()
-  expect(h.feed().textContent).toContain('The original records are unavailable right now.')
-  expect(h.feed().querySelectorAll('.activity-feed__read-notice')).toHaveLength(0)
-  expect(h.feed().querySelectorAll('button')).not.toHaveLength(0)
-  expect([...h.feed().querySelectorAll('button')].filter(node => node.textContent?.trim() === 'Retry')).toHaveLength(0)
-  expect(h.feed().textContent).toContain(raw)
-  const header = h.feed().querySelector('.activity-feed__reading-header')!
-  const retry = button(header, 'Retry reading')
+  await until(() => { expect(h.reader()?.querySelectorAll('[aria-label="View service notice: Conversation reading interrupted"]')).toHaveLength(1); expect(button(h.reader(), 'Retry reading')).toBeDefined() })
+  expect(h.reader().querySelector('.full-page-loading--failed')).toBeNull()
+  expect(h.reader().textContent).toContain('The original records are unavailable right now.')
+  expect(h.reader().querySelectorAll('.activity-feed__read-notice')).toHaveLength(0)
+  expect(h.reader().querySelectorAll('button')).not.toHaveLength(0)
+  expect([...h.reader().querySelectorAll('button')].filter(node => node.textContent?.trim() === 'Retry')).toHaveLength(0)
+  expect(h.reader().textContent).toContain(raw)
+  const header = h.reader().querySelector('.activity-feed__reading-header')!
+  const overlay = h.reader().querySelector('.activity-feed__overlay')!
+  expect(overlay.previousElementSibling).toBe(h.reader().querySelector('.activity-feed'))
+  const retry = button(overlay, 'Retry reading')
   expect(retry).toBeDefined()
   expect(header.querySelector('.reading-find__floating-trigger')).not.toBeNull()
-  expect(header.querySelector('.service-disclosure__close[aria-label^="Collapse service notice"]')).toBeNull()
+  expect(overlay.querySelector('.service-disclosure__close[aria-label^="Collapse service notice"]')).toBeNull()
   expect(h.host.querySelector('[data-conversation-current-entry]')).toBeNull()
   const failedSources = new Set(vi.mocked(api.conversation.readAgentConversation).mock.calls.map(([input]) => input.source ?? 'native'))
   expect(failedSources.size).toBeGreaterThan(0)
-  expect(h.feed().textContent).not.toContain('Retry the source above')
+  expect(h.reader().textContent).not.toContain('Retry the source above')
   const before = attempts
   const initialCalls = vi.mocked(api.conversation.readAgentConversation).mock.calls.length
   failed = false
   await act(async () => retry.click())
   await until(() => expect(retry).toMatchObject({ disabled: true, textContent: 'Retrying…' }))
   expect(retry.getAttribute('aria-busy')).toBe('true')
-  expect(button(header, 'Retrying…')).toBe(retry)
-  expect(header.querySelector('.full-page-loading')).toBeNull()
+  expect(button(overlay, 'Retrying…')).toBe(retry)
+  expect(h.reader().querySelector('.full-page-loading')).toBeNull()
   expect(h.host.querySelector('[data-conversation-current-entry]')).toBeNull()
   await act(async () => retryRead.resolve())
-  await until(() => { expect(h.feed().textContent).toContain('Original answer with'); expect(h.feed().querySelector('[aria-label="View service notice: Conversation reading interrupted"]')).toBeNull(); expect(h.sample()?.loading).toBe(false) })
+  await until(() => { expect(h.reader().textContent).toContain('Original answer with'); expect(h.reader().querySelector('[aria-label="View service notice: Conversation reading interrupted"]')).toBeNull(); expect(h.sample()?.loading).toBe(false) })
   expect(attempts).toBeGreaterThan(before)
   const retries = vi.mocked(api.conversation.readAgentConversation).mock.calls.slice(initialCalls)
   for (const source of failedSources) expect(retries.filter(([input]) => (input.source ?? 'native') === source)).toHaveLength(1)
@@ -114,13 +116,13 @@ it('the actual Workbench presents one inline initial reading failure and retries
 it('accepted conversation text and selection survive two source failures behind one compact disclosure', async () => {
   const h = await fixture()
   await h.render()
-  await until(() => { expect(h.feed()?.querySelector('.log-turn__body strong')).not.toBeNull(); expect(h.sample()?.loading).toBe(false) })
+  await until(() => { expect(h.reader()?.querySelector('.log-turn__body strong')).not.toBeNull(); expect(h.sample()?.loading).toBe(false) })
   if (process.env['AGENTMUX_READING_VISUAL_FRAME']) {
     const frame = await h.port.readAgentConversation({ hostId: 'local', agentSessionId: h.agent.id, limit: 100 })
     expect(frame.window.complete).toBe(true)
     await writeFile(process.env['AGENTMUX_READING_VISUAL_FRAME'], JSON.stringify(frame))
   }
-  const selected = h.feed().querySelector('.log-turn__body strong')!, range = document.createRange()
+  const selected = h.reader().querySelector('.log-turn__body strong')!, range = document.createRange()
   range.selectNodeContents(selected); getSelection()!.addRange(range)
   let failed = true
   vi.mocked(api.conversation.readAgentConversation).mockImplementation(async (...args) => {
@@ -131,14 +133,14 @@ it('accepted conversation text and selection survive two source failures behind 
   // consumers replay their accepted views and independently retain failures.
   await act(async () => useAppStore.getState().setViewMode(h.agent.id, 'terminal'))
   await act(async () => useAppStore.getState().setViewMode(h.agent.id, 'activity'))
-  await until(() => expect(h.feed()?.querySelectorAll('[aria-label="View service notice: Conversation reading interrupted"]')).toHaveLength(1))
-  expect(h.feed().querySelector('.full-page-loading--failed')).toBeNull()
-  expect(h.feed().querySelectorAll('.activity-feed__read-notice')).toHaveLength(0)
+  await until(() => expect(h.reader()?.querySelectorAll('[aria-label="View service notice: Conversation reading interrupted"]')).toHaveLength(1))
+  expect(h.reader().querySelector('.full-page-loading--failed')).toBeNull()
+  expect(h.reader().querySelectorAll('.activity-feed__read-notice')).toHaveLength(0)
   expect(selected.isConnected).toBe(true); expect(getSelection()!.getRangeAt(0)).toBe(range); expect(getSelection()!.toString()).toBe('selected words')
-  expect(h.feed().textContent).toContain('Original source read temporarily unavailable')
+  expect(h.reader().textContent).toContain('Original source read temporarily unavailable')
   failed = false
-  await act(async () => button(h.feed(), 'Retry reading').click())
-  await until(() => expect(h.feed().querySelector('[aria-label="View service notice: Conversation reading interrupted"]')).toBeNull())
+  await act(async () => button(h.reader(), 'Retry reading').click())
+  await until(() => expect(h.reader().querySelector('[aria-label="View service notice: Conversation reading interrupted"]')).toBeNull())
   expect(selected.isConnected).toBe(true); expect(getSelection()!.toString()).toBe('selected words')
   await h.unchanged()
 })
