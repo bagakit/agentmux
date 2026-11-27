@@ -6,6 +6,7 @@ import type { MeshNetworkInspection, MeshNetworkSettings } from '@agentmux/core/
 import { meshPeerCode } from '@agentmux/core/mesh-peer-code'
 import { PMO_TEAMS_TOPIC_ID, SCRATCH_WORKSPACE_ID, scratchTopicDirectoryName } from '@agentmux/host/mote-model'
 import type { AppConfig, HostConfig, ScratchTopicSnapshot } from '../src/shared/contracts'
+import { ClusterNodeSettingsPane } from '../src/renderer/src/components/settings/ClusterNodeSettingsPane'
 import { HostSettingsPane } from '../src/renderer/src/components/settings/HostSettingsPane'
 import { MeshNetworkSettings as MeshEditor } from '../src/renderer/src/components/settings/MeshNetworkSettings'
 import { MoteTaskAction } from '../src/renderer/src/components/MoteTaskAction'
@@ -77,7 +78,7 @@ it('both real Tailcat forms expose install guidance and hand off to the logical 
   expect(dom.container.textContent).toContain('Task queued. Open Mote to follow up.')
   await button('Open queued task')
   expect(useAppStore.getState().agentSteerQueues['main-ui']).toHaveLength(1)
-  await show('local')
+  await dom.render(<ClusterNodeSettingsPane config={config} active={true} onClose={vi.fn()} onNavigate={vi.fn()} navigationRequest={{ section: 'network-node', field: 'incoming', hostId: 'local' }} />)
   expect(dom.container.querySelector('[data-tailcat-help="server"]')?.textContent).toContain('brew install tailcat')
 })
 
@@ -118,6 +119,8 @@ it('sends the exact Relay guidance from the Mesh wizard to the selected Mote’s
   expect(body).toContain(guidance.code)
   expect(body).toContain(guidance.summary)
   expect(body).toContain(guidance.recommendation)
+  expect(body).toContain('amux mesh diagnose')
+  expect(body).toContain('Copy local diagnostics')
   expect(body).toContain('settings mesh configure --help')
   expect(body).not.toContain('private-config-canary')
   expect(mesh.mock.calls.some(([method]) => method === 'settings.mesh.configure')).toBe(false)
