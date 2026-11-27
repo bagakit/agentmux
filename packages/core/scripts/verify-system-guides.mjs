@@ -9,6 +9,7 @@ import { basename, dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 import { runInNewContext } from 'node:vm'
+import { packExternalRuntimeDependencies } from '../test/helpers/offline-package-archives.mjs'
 
 const exec = promisify(execFile)
 const core = fileURLToPath(new URL('../', import.meta.url))
@@ -44,7 +45,8 @@ async function hashes(includeBuilt = true) {
     ...(includeBuilt ? await files(join(core, 'bin')) : []),
     ...built,
     join(core, 'package.json'), join(core, 'tsconfig.json'), join(core, 'tsconfig.build.json'),
-    join(repository, 'tsconfig.base.json'),
+    join(repository, 'tsconfig.base.json'), join(repository, 'pnpm-workspace.yaml'),
+    join(repository, 'scripts/package-dependencies.mjs'), join(core, 'test/helpers/offline-package-archives.mjs'),
     ...(includeBuilt ? [join(core, 'README.md')] : []),
     join(core, 'test/agentmux-guides-package.test.ts')
   ]
@@ -213,7 +215,7 @@ async function packageProof(root, expected) {
   const packWorkspace = join(root, 'publish-workspace'), archives = join(root, 'archives')
   const consumer = join(root, 'consumer'), isolation = join(root, 'isolation')
   await Promise.all([packWorkspace, archives, consumer, isolation].map(path => mkdir(path, { recursive: true })))
-  await writeFile(join(packWorkspace, 'pnpm-workspace.yaml'), 'packages:\n  - packages/*\n')
+  await cp(join(repository, 'pnpm-workspace.yaml'), join(packWorkspace, 'pnpm-workspace.yaml'))
   const packages = await workspacePackages()
   const workspaceArchives = []
   let packedCore
@@ -242,27 +244,10 @@ async function packageProof(root, expected) {
   for (const path of guideSources) assert(packedPaths.includes(relative(core, path)), `Missing packaged guide ${relative(core, path)}`)
   assert(packedPaths.includes('dist/generated/amux-protocols.js'), 'Generated AMUX templates are absent from npm package')
   assert(packedPaths.includes('dist/generated/agentmux-guides.js'), 'Generated offline code is absent from npm package')
-  const dependencyArchives = [], packedDependencies = new Set()
-  async function packDependencies(owner, dependencies) {
-    for (const [name, version] of Object.entries(dependencies)) {
-      if (version.startsWith('workspace:')) continue
-      const source = await resolveDependency(owner, name)
-      const manifest = JSON.parse(await readFile(join(source, 'package.json'), 'utf8'))
-      const identity = manifest.name + '@' + manifest.version
-      if (packedDependencies.has(identity)) continue
-      packedDependencies.add(identity)
-      await packDependencies(source, manifest.dependencies ?? {})
-      const packed = JSON.parse((await exec('npm', ['pack', source, '--ignore-scripts', '--pack-destination', archives, '--json'], {
-        cwd: packWorkspace, env: ambientFree, maxBuffer: 8 * 1024 * 1024
-      })).stdout)
-      assert.equal(packed.length, 1)
-      dependencyArchives.push(resolve(archives, packed[0].filename))
-    }
-  }
-  for (const item of packages) await packDependencies(item.source, item.manifest.dependencies ?? {})
+  const dependencyArchives = await packExternalRuntimeDependencies(packages, archives, ambientFree)
   assert(dependencyArchives.length, 'Production dependency package closure cannot be empty')
   await writeFile(join(consumer, 'package.json'), '{"name":"guide-offline-consumer","private":true,"type":"module"}\n')
-  await exec('npm', ['install', '--offline', '--ignore-scripts', '--no-package-lock', '--no-save',
+  await exec('npm', ['install', '--offline', '--cache', join(root, 'consumer-cache'), '--ignore-scripts', '--no-package-lock', '--no-save',
     ...dependencyArchives, ...workspaceArchives, packedCore.archive], { cwd: consumer, env: ambientFree, maxBuffer: 8 * 1024 * 1024 })
   const installed = join(consumer, 'node_modules/@agentmux/core')
   assert((await realpath(installed)).startsWith(consumer + '/'), 'Core consumer resolved outside its isolated install')

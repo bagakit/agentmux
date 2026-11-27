@@ -115,6 +115,23 @@ it('shared ordering preserves original UTF8 byte slices and both same-byte resiz
   expect(Buffer.concat(chunks.map(chunk => Buffer.from(chunk.dataBytes)))).toEqual(Buffer.from('界x'))
   expect(chunks[0]!.dataBytes.buffer).toBe(snapshot.replay[0]!.dataBytes.buffer)
 })
+it.each(['wrong Run', 'split beyond the seed'] as const)('rejects %s before yielding a restore step', invalid => {
+  const snapshot = orderedSnapshot()
+  if (snapshot.terminal.type !== 'basic-vt') throw new Error('Expected a checkpoint fixture')
+  if (invalid === 'wrong Run') snapshot.terminal.checkpoint.runId = 'different-run'
+  else snapshot.terminal.checkpoint.resizeAfterRestoreBytes = snapshot.terminal.restoreBytes.byteLength + 1
+  const steps = terminalContinuationSteps(snapshot)
+  expect(() => steps.next()).toThrow(expect.objectContaining({ code: 'CTXMUX_EVENT_INVALID' }))
+})
+it('yields earlier bytes and resizes before a malformed later chunk is reached', () => {
+  const snapshot = orderedSnapshot()
+  const steps = terminalContinuationSteps({ ...snapshot, run: { ...snapshot.run, latestOutputBytes: 105 },
+    replay: [...snapshot.replay, { startByte: 104, endByte: 105, dataBytes: new Uint8Array() }] })
+  for (const type of ['restore', 'resized', 'data', 'resized', 'resized', 'data']) {
+    expect(steps.next().value).toMatchObject({ type })
+  }
+  expect(() => steps.next()).toThrow(expect.objectContaining({ code: 'CTXMUX_EVENT_INVALID' }))
+})
 it('missing resize or discontinuous tail cannot claim complete continuation', () => {
   const snapshot = orderedSnapshot()
   if (snapshot.terminal.type !== 'basic-vt') throw new Error('fixture lost its basic case')

@@ -1,7 +1,7 @@
 import { fixturePath } from './helpers/fixture-values.js'
 import { gapFacts } from './helpers/output-gap.js'
 import { describe, expect, it, vi } from 'vitest'
-import type { Terminal } from '@xterm/headless'
+import headless, { type Terminal } from '@xterm/headless'
 import {
   AgentTerminalScreen,
   AgentTerminalScreenEvidence
@@ -157,6 +157,33 @@ async function settle(): Promise<void> {
 }
 
 describe('AgentTerminalScreenEvidence 帧游标', () => {
+  it('continues consuming bytes when the width table cannot support a screen observation', async () => {
+    const addon = vi.spyOn(headless.Terminal.prototype, 'loadAddon').mockImplementationOnce(() => {
+      throw new Error('width table unavailable')
+    })
+    const warning = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const evidence = new AgentTerminalScreenEvidence(80, 24, null)
+    const predicate = vi.fn(() => true)
+    try {
+      evidenceChunk(evidence, 'first')
+      await expect(evidence.wait({
+        boundaryByte: 0,
+        requireOutputAfterBoundary: true,
+        predicate,
+        timeoutMessage: 'timeout',
+        terminalMessage: 'exit'
+      })).rejects.toMatchObject({ code: 'TERMINAL_WIDTH_UNAVAILABLE' })
+      expect(predicate).not.toHaveBeenCalled()
+      evidenceChunk(evidence, ' next')
+      await vi.waitFor(() => expect(evidence.throughByte).toBe(10))
+      expect(evidence.failed).toBe(false)
+    } finally {
+      evidence.dispose()
+      warning.mockRestore()
+      addon.mockRestore()
+    }
+  })
+
   it('boundary 之前完成的帧不算数，boundary 之后的完整帧才放行', async () => {
     const evidence = new AgentTerminalScreenEvidence(80, 24, { start: FRAME_START, end: FRAME_END })
     try {

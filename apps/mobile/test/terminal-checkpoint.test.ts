@@ -9,6 +9,9 @@ import { join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { AgentMuxClient, AgentMuxFileAgentSessionStore, type AgentMuxRunAttachment, type AgentMuxClientEvent } from '@agentmux/core'
 import type { Terminal as HeadlessTerminal } from '@xterm/headless'
+import { Terminal as MobileTerminal } from '@xterm/xterm'
+import conformance from '@agentmux/terminal-semantics/conformance.json' with { type: 'json' }
+import { activateTerminalUnicodeWidth, TERMINAL_PARSER_OPTIONS } from '@agentmux/terminal-semantics'
 import { createMobileTerminalReader, type MobileTerminalCanvas, type MobileTerminalReading } from '../src/terminal/reader'
 import { session } from './conversation-fixture'
 
@@ -31,6 +34,56 @@ function headlessCanvas(terminal: HeadlessTerminal, facts: unknown[], held?: Arr
   }
 }
 async function write(terminal: HeadlessTerminal, data: Uint8Array) { await new Promise<void>(done => terminal.write(data, done)) }
+
+it('keeps the restored origin and Unicode width on the real mobile canvas when live output resumes', async () => {
+  const original = session()
+  const { size, steps } = conformance.vectors.find(vector => vector.id === 'unicode11-width')!
+  const widthStep = steps[0]!
+  const canvas = new MobileTerminal({ ...TERMINAL_PARSER_OPTIONS, ...size })
+  expect(activateTerminalUnicodeWidth(canvas)).toBe('11')
+  const prefix = Buffer.from(widthStep.output, 'base64')
+  const suffix = encode('\x1b[2;4r\x1b[?6h\x1b7\x1b[?6l')
+  const restoreBytes = Buffer.concat([prefix, suffix])
+  const throughByte = restoreBytes.length
+  const attachment: AgentMuxRunAttachment = {
+    run: { ...original.run, ...size, nativeService: null, kind: 'agent', agentSessionId: original.agentSessionId,
+      providerId: 'codex', executorId: 'local', workspacePath: original.workspacePath, pid: 1, state: 'running',
+      observedAt: 1, latestOutputBytes: throughByte, acceptedInputBytes: 0 },
+    replay: [], gap: null, resizeRevision: 0,
+    terminal: { type: 'basic-vt', checkpoint: { runId: original.run.runId, throughByte, resizeRevision: 0,
+      size, restoreSize: size, restoreScrollbackRows: null, resizeAfterRestoreBytes: prefix.length,
+      historyPolicy: { status: 'observed', scrollbackRows: 100 } }, restoreBytes, resizes: [] }
+  }
+  let receive: ((event: AgentMuxClientEvent) => void) | undefined
+  const reader = createMobileTerminalReader({ agentSessionId: original.agentSessionId, canvas, report() {},
+    client: { agentSession: () => original, onEvent(listener) { receive = listener; return () => {} },
+      reattachAgent: async () => ({ session: original, attachment }), readRunReplay: async () => attachment,
+      releaseRunAttachment: async () => {} } })
+  try {
+    reader.setVisible(true)
+    await vi.waitFor(() => expect(reader.facts().cursor).toBe(throughByte))
+    const buffer = canvas.buffer.active
+    for (const { row, column, chars, width } of widthStep.cells) {
+      const cell = buffer.getLine(row)!.getCell(column)!
+      expect(cell.getChars()).toBe(chars)
+      expect(cell.getWidth()).toBe(width)
+    }
+    expect(buffer.getLine(1)!.translateToString(true)).toBe('')
+
+    const tail = '\x1b8\x1b[1;1HY'
+    const bytes = encode(tail)
+    const endByte = throughByte + bytes.length
+    receive!({ type: 'terminal-output', agentSessionId: original.agentSessionId, run: original.run, data: tail,
+      dataBytes: bytes, evidence: { source: 'terminal-output', observedAt: 2, outputByteRange: { startByte: throughByte, endByte } } })
+    await vi.waitFor(() => expect(reader.facts().cursor).toBe(endByte))
+    expect(buffer.getLine(0)!.translateToString(true)).toBe('🧪X')
+    expect(buffer.getLine(1)!.translateToString(true)).toBe('Y')
+    expect([buffer.cursorY, buffer.cursorX]).toEqual([1, 1])
+  } finally {
+    await reader.dispose()
+    canvas.dispose()
+  }
+})
 
 it('keeps absent policy explicit, preserves known canvas tail, and releases unused prior owner capacity', async () => {
   const original = session(), reports: MobileTerminalReading[] = [], terminal = new Terminal({cols:80,rows:24,scrollback:5000,allowProposedApi:true})
@@ -135,14 +188,14 @@ it('restores the local history policy on a failed parser write and leaves the or
 })
 
 it('hydrates one real private Core21 checkpoint without changing its live Run, accepted Input or PTY geometry', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'amx-mobile-checkpoint-'))
+  const root = await mkdtemp(join(process.platform === 'darwin' ? '/tmp' : tmpdir(), 'amx-mobile-checkpoint-'))
   await mkdir(join(root, 'home/codex'), { recursive: true })
   const originalHomes = Object.fromEntries(['HOME', 'home', 'CODEX_HOME'].map(key => [key, process.env[key]]))
   for (const [key, value] of Object.entries({
     AGENTMUX_RUNTIME_DIRECTORY: join(root, 'runtime'), AGENTMUX_STATE_DIRECTORY: join(root, 'state'), AGENTMUX_MESSAGE_QUEUE_PATH: join(root, 'messages.ndjson') })) vi.stubEnv(key, value)
   const client = new AgentMuxClient({ store: new AgentMuxFileAgentSessionStore(join(root, 'sessions.json')) })
   const sourceFiles = ['apps/mobile/src/terminal/reader.ts', 'apps/mobile/test/terminal-checkpoint.test.ts',
-    'packages/core/src/terminal-continuation.ts', 'packages/client-ui/src/terminal/replay.ts']
+    'packages/core/src/terminal-continuation.ts', 'packages/client-ui/src/terminal/replay.ts', 'packages/terminal-semantics/src/checkpoint.ts']
   const sourceHashes = async () => Object.fromEntries(await Promise.all(sourceFiles.map(async file =>
     [file, createHash('sha256').update(await readFile(resolve(repository, file))).digest('hex')])))
   const source = await sourceHashes()

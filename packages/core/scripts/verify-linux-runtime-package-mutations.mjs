@@ -15,15 +15,18 @@ await mkdir(core, { recursive: true })
 for (const path of ['src', 'bin', 'vendor']) {
   await cp(join(repository, 'packages/core', path), join(core, path), { recursive: true })
 }
-await mkdir(join(core, 'test'))
-for (const path of ['linux-runtime-package.integration.test.ts', 'agent-terminal-checkpoint-restore.test.ts']) {
+await mkdir(join(core, 'test/helpers'), { recursive: true })
+for (const path of ['helpers/fixture-values.ts', 'linux-runtime-package.integration.test.ts', 'agent-terminal-checkpoint-restore.test.ts']) {
   await cp(join(repository, 'packages/core/test', path), join(core, 'test', path))
 }
 await cp(join(repository, 'packages/core/package.json'), join(core, 'package.json'))
 await symlink(join(repository, 'node_modules'), join(work, 'node_modules'), 'dir')
 await symlink(join(repository, 'packages/core/node_modules'), join(core, 'node_modules'), 'dir')
+const semantics = join(work, 'packages/terminal-semantics')
+await cp(join(repository, 'packages/terminal-semantics/src'), join(semantics, 'src'), { recursive: true })
+await symlink(join(repository, 'packages/terminal-semantics/node_modules'), join(semantics, 'node_modules'), 'dir')
 const config = join(work, 'vitest.config.mjs')
-await writeFile(config, `import { defineConfig } from 'vitest/config';\nexport default defineConfig({test:{include:['packages/core/test/linux-runtime-package.integration.test.ts','packages/core/test/agent-terminal-checkpoint-restore.test.ts']}})\n`)
+await writeFile(config, `import { defineConfig } from 'vitest/config';\nexport default defineConfig({resolve:{alias:{'@agentmux/terminal-semantics':${JSON.stringify(join(semantics, 'src/index.ts'))}}},test:{include:['packages/core/test/linux-runtime-package.integration.test.ts','packages/core/test/agent-terminal-checkpoint-restore.test.ts']}})\n`)
 const vitest = join(repository, 'node_modules/vitest/vitest.mjs')
 const inputs = {}
 const cases = [
@@ -37,17 +40,17 @@ const cases = [
   { name: 'installer-leaves-native-nonexecutable', path: 'bin/install-ctxmux.mjs',
     before: 'await chmod(path, 0o755)', after: 'await chmod(path, 0o644)',
     assertion: 'restores npm-normalized native modes from verified package contents' },
-  { name: 'checkpoint-imports-prefix-at-final-geometry', path: 'src/agent-terminal-screen.ts',
-    before: 'this.terminal.resize(checkpoint.restoreSize.cols, checkpoint.restoreSize.rows)',
-    after: 'this.terminal.resize(checkpoint.size.cols, checkpoint.size.rows)',
+  { name: 'checkpoint-imports-prefix-at-final-geometry', path: '../terminal-semantics/src/checkpoint.ts',
+    before: 'resize(checkpoint.restoreSize)',
+    after: 'resize(checkpoint.size)',
     assertion: 'imports the complete owner seed at its acknowledged geometry before advancing the original byte fence' },
-  { name: 'checkpoint-retains-temporary-history-policy', path: 'src/agent-terminal-screen.ts',
-    before: 'this.terminal.options.scrollback = scrollback',
-    after: 'this.terminal.options.scrollback = checkpoint.restoreScrollbackRows ?? scrollback',
+  { name: 'checkpoint-retains-temporary-history-policy', path: '../terminal-semantics/src/checkpoint.ts',
+    before: 'setHistoryCapacity(scrollbackRows)\n    if (checkpoint.size.cols',
+    after: 'setHistoryCapacity(checkpoint.restoreScrollbackRows ?? scrollbackRows)\n    if (checkpoint.size.cols',
     assertion: 'imports the complete owner seed at its acknowledged geometry before advancing the original byte fence' },
-  { name: 'checkpoint-replays-prefix-as-suffix', path: 'src/agent-terminal-screen.ts',
-    before: 'restoreBytes.subarray(checkpoint.resizeAfterRestoreBytes), resolve',
-    after: 'restoreBytes, resolve',
+  { name: 'checkpoint-replays-prefix-as-suffix', path: '../terminal-semantics/src/checkpoint.ts',
+    before: 'write(restoreBytes.subarray(checkpoint.resizeAfterRestoreBytes))',
+    after: 'write(restoreBytes)',
     assertion: 'imports the complete owner seed at its acknowledged geometry before advancing the original byte fence' }
 ]
 const results = []

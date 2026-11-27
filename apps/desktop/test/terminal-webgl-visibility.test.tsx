@@ -626,6 +626,26 @@ function continuedAttachment(text: string) {
     replay: [{ runId: session.control.run.runId, data: text, dataBytes, startByte: 0, endByte: dataBytes.byteLength }] }
 }
 
+it('uses the shared width table for the first characters parsed by a mounted TerminalView', async () => {
+  const attachment = continuedAttachment('before ')
+  const prefix = new TextEncoder().encode('🧪X')
+  attachment.terminal.restoreBytes = prefix
+  attachment.terminal.checkpoint.throughByte = prefix.byteLength
+  const tail = attachment.replay[0]!
+  tail.startByte = prefix.byteLength
+  tail.endByte = tail.startByte + tail.dataBytes.byteLength
+  attachment.session.latestOutputBytes = tail.endByte
+  fixture.attach.mockResolvedValue(attachment)
+
+  await render(true)
+  expect(fixture.terminals).toHaveLength(1)
+  const terminal = fixture.terminals[0]!
+  expect(terminal.completed[0]).toBe('🧪X')
+  const firstLine = terminal.buffer.active.getLine(0)!
+  expect(firstLine.getCell(0)!.getWidth()).toBe(2)
+  expect(firstLine.getCell(2)!.getChars()).toBe('X')
+})
+
 it.each([false, true])('passes original replay storage through the mounted parser (fragmented=%s)', async fragmented => {
   const attachment = continuedAttachment('before ')
   const raw = attachment.replay[0]!.dataBytes

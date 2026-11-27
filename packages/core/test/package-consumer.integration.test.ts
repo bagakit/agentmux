@@ -5,13 +5,14 @@ import { createHash, randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import { cp, mkdtemp, mkdir, readFile, readdir, realpath, rename, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { createConnection, createServer, type Server, type Socket } from 'node:net'
+import { createRequire } from 'node:module'
 import { basename, dirname, join, relative, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
-import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { execFile } from 'node:child_process'
 import { afterEach, describe, expect, it } from 'vitest'
+import { parse as parseYaml } from 'yaml'
 
 import { CtxmuxClient } from '@ctxmux/sdk'
 import { CTXMUX_MANIFEST_SHA256, ctxmuxOwnerReceiptPath } from '../src/runtime-paths.js'
@@ -356,7 +357,7 @@ describe.runIf(process.platform === 'darwin' && process.arch === 'arm64')(
       // Pack the existing artifacts in an owned workspace. A prepack must never rebuild shared
       // dist while other consumers read it. pnpm supplies the actual publish-time workspace
       // dependency conversion; npm pack would retain workspace:* and produce an unusable Core.
-      await writeFile(join(packWorkspace, 'pnpm-workspace.yaml'), 'packages:\n  - packages/*\n')
+      await cp(join(repositoryRoot, 'pnpm-workspace.yaml'), join(packWorkspace, 'pnpm-workspace.yaml'))
       async function pack(directory: string): Promise<{ filename: string; files: Array<{ path: string }> }> {
         try {
           const result = await execFileAsync('pnpm', ['pack', '--pack-destination', packDirectory, '--json'], {
@@ -411,32 +412,8 @@ describe.runIf(process.platform === 'darwin' && process.arch === 'arm64')(
       const packedArchive = resolve(packDirectory, metadata.filename)
       // Provide the locked installed dependency graph, including native prebuilds, as ordinary
       // tarballs. An offline external consumer must not depend on an incidental npm cache.
-      const dependencyArchives: string[] = []
-      const packedDependencies = new Set<string>()
-      async function packDependencies(owner: string, dependencies: Record<string, string>): Promise<void> {
-        for (const [name, version] of Object.entries(dependencies)) {
-          if (version.startsWith('workspace:')) continue
-          const resolver = createRequire(join(owner, 'package.json'))
-          let source: string | undefined
-          for (const searchPath of resolver.resolve.paths(name) ?? []) {
-            try { source = await realpath(join(searchPath, name)); break }
-            catch (error) { if (!['ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error }
-          }
-          expect(source, `Installed dependency ${name} of ${owner}`).toBeDefined()
-          const manifest = JSON.parse(await readFile(join(source!, 'package.json'), 'utf8'))
-          const identity = `${manifest.name}@${manifest.version}`
-          if (packedDependencies.has(identity)) continue
-          packedDependencies.add(identity)
-          await packDependencies(source!, manifest.dependencies ?? {})
-          const packed = await execFileAsync('npm', ['pack', source!, '--ignore-scripts', '--pack-destination', packDirectory, '--json'], {
-            cwd: packWorkspace, maxBuffer: 8 * 1024 * 1024
-          })
-          const metadata = JSON.parse(packed.stdout)
-          expect(metadata).toHaveLength(1)
-          dependencyArchives.push(resolve(packDirectory, metadata[0].filename))
-        }
-      }
-      for (const item of workspacePackages) await packDependencies(item.source, item.manifest.dependencies ?? {})
+      const { packExternalRuntimeDependencies } = await import(/* @vite-ignore */ new URL('./helpers/offline-package-archives.mjs', import.meta.url).href)
+      const dependencyArchives: string[] = await packExternalRuntimeDependencies(workspacePackages, packDirectory)
       expect(dependencyArchives.length).toBeGreaterThan(0)
       const packedPaths = metadata.files.map((file) => file.path)
       expect(packedPaths).not.toContain('bin/agentmux')
@@ -454,6 +431,7 @@ describe.runIf(process.platform === 'darwin' && process.arch === 'arm64')(
       await execFileAsync('npm', [
         'install',
         '--offline',
+        '--cache', join(root, 'consumer-cache'),
         '--ignore-scripts',
         '--no-package-lock',
         '--no-save',
@@ -487,6 +465,10 @@ describe.runIf(process.platform === 'darwin' && process.arch === 'arm64')(
       const resolvedPackageRoot = await realpath(packageRoot)
       expect(resolvedPackageRoot.startsWith(consumerDirectory)).toBe(true)
       expect(resolvedPackageRoot.startsWith(repositoryRoot)).toBe(false)
+      const consumerRequire = createRequire(join(consumerDirectory, 'package.json'))
+      const vectors = await realpath(consumerRequire.resolve('@agentmux/terminal-semantics/conformance.json'))
+      expect(vectors.startsWith(consumerDirectory + '/')).toBe(true)
+      expect(await readFile(vectors, 'utf8')).toBe(await readFile(join(repositoryRoot, 'packages/terminal-semantics/conformance.json'), 'utf8'))
       const installedManifest = JSON.parse(await readFile(join(packageRoot, 'package.json'), 'utf8'))
       expect(installedManifest).toMatchObject({
         license: 'UNLICENSED',
@@ -510,8 +492,11 @@ describe.runIf(process.platform === 'darwin' && process.arch === 'arm64')(
       expect(installedManifest.os).toEqual(sourceManifest.os)
       expect(installedManifest.cpu).toEqual(sourceManifest.cpu)
       expect(installedManifest.dependencies).not.toHaveProperty('node-pty')
-      const publishedDependencies = Object.fromEntries(Object.entries(sourceManifest.dependencies!).map(([name, version]) =>
-        [name, version === 'workspace:*' ? manifests.get(name)!.version : version]))
+      const { catalogs } = parseYaml(await readFile(join(packWorkspace, 'pnpm-workspace.yaml'), 'utf8'))
+      const publishedDependencies = Object.fromEntries(Object.entries(sourceManifest.dependencies!).map(([name, version]) => {
+        if (version.startsWith('catalog:')) return [name, catalogs[version.slice('catalog:'.length)][name]]
+        return [name, version === 'workspace:*' ? manifests.get(name)!.version : version]
+      }))
       expect(installedManifest.dependencies).toEqual(publishedDependencies)
       expect(installedManifest.dependencies['@agentmux/demand']).toBe(manifests.get('@agentmux/demand')!.version)
       expect(installedManifest.dependencies['@agentmux/providers']).toBe(manifests.get('@agentmux/providers')!.version)
@@ -547,7 +532,7 @@ describe.runIf(process.platform === 'darwin' && process.arch === 'arm64')(
       expect(createHash('sha256').update(await readFile(sdkArchive)).digest('hex')).toBe(artifactManifest.sdk.archive.sha256)
       const publicManifest = structuredClone(installedManifest)
       delete publicManifest.devDependencies['@ctxmux/sdk']
-      expect(JSON.stringify(publicManifest)).not.toMatch(/(?:workspace|file|link):/u)
+      expect(JSON.stringify(publicManifest)).not.toMatch(/(?:workspace|catalog|file|link):/u)
       expect(await realpath(join(consumerDirectory, 'node_modules/@agentmux/demand'))).toBe(join(consumerDirectory, 'node_modules/@agentmux/demand'))
       await Promise.all([
         writeFile(join(consumerDirectory, 'consumer.ts'), [
