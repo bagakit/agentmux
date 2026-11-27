@@ -1,6 +1,7 @@
 import { useEffect, useId, useState, type ReactElement, type ReactNode } from 'react'
 import type { AgentSessionHistoryCollaboration } from '@agentmux/core'
 import { SemanticIcon } from '../theme/icons.js'
+import { ConversationPersonIdentity } from './ConversationPersonIdentity.js'
 
 type MessageCardSlots = {
   avatar: ReactNode
@@ -14,11 +15,11 @@ type MessageCardSlots = {
 type MessageCardBody = { renderBody(contentId?: string): ReactNode }
 
 /** Card chrome does not own record identity, body readers, copying or source details. */
-function MessageCardFrame({ avatar, heading, badges, time, actions, feedback, details, metadata, children, hasSenderIdentity, bodyFirst }: MessageCardSlots & {
-  heading: ReactNode; children: ReactNode; hasSenderIdentity?: boolean; bodyFirst?: boolean
+function MessageCardFrame({ avatar, heading, badges, time, actions, feedback, details, metadata, children, hasSenderIdentity, bodyFirst, personInHeading }: MessageCardSlots & {
+  heading: ReactNode; children: ReactNode; hasSenderIdentity?: boolean; bodyFirst?: boolean; personInHeading?: boolean
 }) {
   return <>
-    {bodyFirst ? <>{children}{metadata}</> : <span className="log-turn__node" aria-hidden="true">{avatar}</span>}
+    {bodyFirst ? <>{children}{metadata}</> : personInHeading ? null : <span className="log-turn__node" aria-hidden="true">{avatar}</span>}
     <div className="log-turn__head" data-sender-identity={hasSenderIdentity || undefined}>
       <div className="log-turn__identity"><div className="log-turn__title">{heading}{badges}</div>{time}</div>
       {actions}{details}{feedback}
@@ -27,11 +28,13 @@ function MessageCardFrame({ avatar, heading, badges, time, actions, feedback, de
   </>
 }
 
-export function ConversationSpeechCard({ sender, senderIdentity, renderBody, bodyFirst, ...slots }: MessageCardSlots & MessageCardBody & {
+export function ConversationSpeechCard({ sender, senderIdentity, person, renderBody, bodyFirst, ...slots }: MessageCardSlots & MessageCardBody & {
   sender: ReactNode; senderIdentity: ReactElement | null; bodyFirst: boolean
+  person?: { name: string; identified: boolean; key: string } | undefined
 }) {
-  return <MessageCardFrame {...slots} bodyFirst={bodyFirst} hasSenderIdentity={senderIdentity !== null}
-    heading={sender || senderIdentity ? <span className="log-turn__sender">{sender}{senderIdentity}</span> : null}>{renderBody()}</MessageCardFrame>
+  const author = person ? <ConversationPersonIdentity key={person.key} avatar={slots.avatar} name={person.name} identified={person.identified} /> : sender
+  return <MessageCardFrame {...slots} bodyFirst={bodyFirst} personInHeading={Boolean(person)} hasSenderIdentity={senderIdentity !== null}
+    heading={author || senderIdentity ? <span className="log-turn__sender">{author}{senderIdentity}</span> : null}>{renderBody()}</MessageCardFrame>
 }
 
 /** The owning disclosure supplies the heading, and the record retains its own actions and provenance. */

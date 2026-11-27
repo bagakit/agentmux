@@ -46,8 +46,8 @@
 /* Shared message shells retain their identity and direction. */
 .log-turn[data-message-bubble='true'] {
   width: min(calc(100% - var(--sp-4)), 760px);
-  margin: var(--sp-2) var(--sp-2);
-  padding: var(--sp-3) var(--sp-4);
+  margin: var(--sp-2) 0;
+  padding: var(--sp-2) var(--sp-4);
   border: 0;
   border-radius: var(--radius-lg);
   background: var(--surface-1);
@@ -58,7 +58,7 @@
 .log-turn[data-message-bubble='true'] > .log-turn__head > .log-turn__identity > .log-turn__title > .log-turn__sender > .log-turn__who {
   flex: 0 1 auto;
   min-width: 0;
-  color: var(--text-2);
+  color: var(--conversation-sender-ink, var(--text-2));
   font-size: var(--fs-meta);
   font-weight: 560;
 }
@@ -78,6 +78,8 @@
 .log-turn[data-message-bubble='true'][data-speaker-role='agent']:not([data-speaker-relation='other-agent'], [data-recorded-identity], [data-process-content], [data-native-collaboration]) {
   background: transparent;
   box-shadow: none;
+  padding-inline-start: 0;
+  --conversation-sender-ink: color-mix(in srgb, var(--green) 34%, var(--text-2));
 }
 .log-turn:not([data-compact='true']):is([data-speaker-role='human'], [data-speaker-role='external'], [data-speaker-relation='other-agent']) {
   grid-template-columns: minmax(0, 1fr) 20px;
@@ -95,7 +97,7 @@
   height: auto;
   border: 0;
   border-radius: var(--radius-lg) var(--radius-lg) var(--radius-sm) var(--radius-lg);
-  background: color-mix(in srgb, var(--blue) 5%, var(--surface-1));
+  background: color-mix(in srgb, var(--blue) 9%, var(--surface-1));
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--blue) 10%, transparent);
 }
 .log-turn:not([data-compact='true']):is([data-speaker-role='human'], [data-speaker-role='external'], [data-speaker-relation='other-agent']) > .log-turn__head,
@@ -111,16 +113,30 @@
   background: transparent;
 }
 .log-turn[data-message-bubble='true']:is([data-speaker-role='human'], [data-speaker-role='external'], [data-speaker-relation='other-agent']) > .log-turn__node { grid-row: 1 / span 3; }
-/* Stacked layout (narrow touch clients): the person's words lead, metadata follows, and copy and
- * details sit in a quiet trailing footer that never covers the text. The sender name is read by
- * assistive technology only, because the right-aligned bubble already says who spoke. */
+/* A person owns one header target; the words below use the whole bubble width. */
+.log-turn[data-person-identity]:not([data-message-layout='stacked']) {
+  grid-template-columns: minmax(0, 1fr);
+  > :is(.log-turn__head, .log-turn__meta, .log-turn__body, .message-disclosure, .conversation-a2a-timing, .log-turn__continue) { grid-column: 1; }
+}
+.conversation-person { display: inline-flex; align-items: center; gap: var(--sp-2); min-width: 0; max-width: 100%; padding: 0; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--text-2); font: inherit; text-align: start; }
+.conversation-person__face { display: inline-flex; flex: none; align-items: center; }
+.log-turn .conversation-person .log-turn__who { flex: 0 1 auto; min-width: 0; color: inherit; font-size: var(--fs-meta); font-weight: 560; line-height: 1.35; }
+button.conversation-person { cursor: pointer; }
+button.conversation-person:is(:hover, [aria-expanded='true']) { color: var(--text); background: var(--wash-2); }
+button.conversation-person:focus-visible, .conversation-person-profile button:focus-visible { outline: 1px solid var(--focus-line); outline-offset: 2px; }
+.conversation-person-profile { display: grid; gap: var(--sp-3); }
+.conversation-person-profile__name { display: flex; align-items: center; gap: var(--sp-3); color: var(--text); overflow-wrap: anywhere; }
+.conversation-person-profile__name > span { display: inline-flex; flex: none; }
+.conversation-person-profile button { display: flex; align-items: center; justify-self: start; gap: var(--sp-2); padding: var(--sp-2); border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--text-2); font: inherit; font-size: var(--fs-meta); cursor: pointer; }
+.conversation-person-profile button:hover { background: var(--wash-2); color: var(--text); }
+/* In the stacked reading layout the words lead, followed by their author, clock and actions. */
 .log-turn[data-message-layout='stacked'] { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto auto; }
 .log-turn[data-message-layout='stacked'] > .log-turn__node { display: none; }
-.log-turn[data-message-layout='stacked'] > .log-turn__body { grid-row: 1; margin-top: 0; }
-.log-turn[data-message-layout='stacked'] > .message-disclosure { grid-row: 1; margin-top: 0; }
-.log-turn[data-message-layout='stacked'] > .log-turn__meta { grid-row: 2; }
-.log-turn[data-message-layout='stacked'] > .log-turn__head { grid-column: 1 / -1; grid-row: 3; grid-template-columns: max-content auto auto; justify-self: end; min-height: 0; margin: 0 calc(-1 * var(--sp-4)) calc(-1 * var(--sp-4)) 0; }
-.log-turn[data-message-layout='stacked'] > .log-turn__head .log-turn__sender { display: block; position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.log-turn[data-message-layout='stacked'] > :is(.log-turn__body, .message-disclosure) { grid-column: 1; grid-row: 1; margin-top: 0; }
+.log-turn[data-message-layout='stacked'] > .log-turn__meta { grid-column: 1; grid-row: 2; }
+.log-turn[data-message-layout='stacked'] > .log-turn__head {
+  grid-column: 1; grid-row: 3; min-width: 0; min-height: 0; align-items: center;
+}
 .log-turn__context { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-3); font-size: var(--fs-micro); }
 .log-turn__source-caption { color: var(--text-3); font-weight: 400; }
 .log-turn__declared-source { color: var(--text-3); font-size: var(--fs-micro); overflow-wrap: anywhere; }

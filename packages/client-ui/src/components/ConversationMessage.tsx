@@ -299,6 +299,9 @@ export function ConversationMessage({
     : speaker?.role === 'external' ? described?.name ?? externalSpeakerLabel(speaker)
     : speaker?.role === 'human' ? conversationHumanName(speaker, selfLabel)
     : described?.name ?? name ?? (isPeerAgent ? speaker.id : isSystemContext ? 'AgentMux' : speaker ? 'Assistant' : 'Activity')
+  const person = !bodyFirst && !agentReference && !isDeclaredSender && (speaker?.role === 'human' || speaker?.role === 'external')
+    ? { name: displayName, identified: recordedSpeaker?.role === 'human' || recordedSpeaker?.role === 'external',
+      key: JSON.stringify([recordSourceKey, messageId, recordedSpeaker?.role, speaker.id, displayName]) } : undefined
   const canAnnotate = onSelectAnnotation !== undefined && messageId.length > 0
   const bodyRef = useRef<HTMLDivElement>(null)
   const platformCopy = useMarkdownCopyText()
@@ -471,6 +474,7 @@ export function ConversationMessage({
       tabIndex={-1}
       data-speaker-role={speaker?.role}
       data-speaker-relation={isPeerAgent ? 'other-agent' : undefined}
+      data-person-identity={person && !embeddedContent && !nativeCollaboration ? true : undefined}
       data-message-direction={isIncoming ? 'incoming' : 'outgoing'}
       data-declared-source={prefix?.sourceLabel}
       data-status={status}
@@ -491,7 +495,7 @@ export function ConversationMessage({
         preview={collaborationPreview} hasResources={collaborationHasResources} emptyText={!collaborationPreview && parts.every(part => part.kind === 'text')} />
         : isSystemContext ? <SystemRecordCard {...card} identity={readingIdentity} title={recordTitle || '系统记录'} summary={detailsOnlyMetadata ? undefined : systemSummary} hasContent={hasContent} />
         : embeddedContent ? <ConversationRecordContent {...card} bodyFirst={replySnapshot} />
-        : <ConversationSpeechCard {...card} bodyFirst={bodyFirst} senderIdentity={detailsOnlyMetadata ? null : senderIdentity} sender={
+        : <ConversationSpeechCard {...card} bodyFirst={bodyFirst} person={person} senderIdentity={detailsOnlyMetadata ? null : senderIdentity} sender={
           bodyFirst && recordedUnknown ? null : <span className="log-turn__who">{recordedUnknown ? displayName : agentReference ? senderName : isDeclaredSender ? prefix.packet?.name ?? prefix.sourceLabel : displayName}</span>
         } />}
       {bubbleSubmissions}

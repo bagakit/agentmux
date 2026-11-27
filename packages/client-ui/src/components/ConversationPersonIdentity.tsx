@@ -1,0 +1,33 @@
+import { useId, useState, type ReactNode } from 'react'
+import { useContentCopyAction } from '../lib/use-content-copy-action.js'
+import { useMarkdownCopyText } from '../platform.js'
+import { SemanticIcon } from '../theme/icons.js'
+import { ConversationDetailPopover } from './ConversationDetailPopover.js'
+
+function PersonProfile({ avatar, name }: { avatar: ReactNode; name: string }) {
+  const writer = useMarkdownCopyText()
+  const copy = useContentCopyAction(name, writer)
+  return <div className="conversation-person-profile">
+    <div className="conversation-person-profile__name"><span aria-hidden="true">{avatar}</span><strong>{name}</strong></div>
+    {writer ? <button type="button" onClick={() => void copy.copy(name)}>
+      <SemanticIcon name={copy.state === 'copied' ? 'action.confirm' : 'action.copy'} size={14} aria-hidden="true" />
+      <span aria-live="polite">{copy.state === 'copied' ? '已复制姓名' : copy.state === 'failed' ? '复制失败，重试' : '复制姓名'}</span>
+    </button> : null}
+  </div>
+}
+
+/** An unattributed input can share the reading layout without acquiring a person's profile. */
+export function ConversationPersonIdentity({ avatar, name, identified }: { avatar: ReactNode; name: string; identified: boolean }) {
+  const id = useId()
+  const [anchor, setAnchor] = useState<HTMLButtonElement | null>(null)
+  const identity = <><span className="conversation-person__face" aria-hidden="true">{avatar}</span><span className="log-turn__who">{name}</span></>
+  if (!identified) return <span className="conversation-person">{identity}</span>
+  return <>
+    <button type="button" className="conversation-person" title={`查看${name}的资料`} aria-label={`查看${name}的资料`}
+      aria-haspopup="dialog" aria-expanded={Boolean(anchor)} aria-controls={anchor ? id : undefined}
+      onClick={event => setAnchor(anchor ? null : event.currentTarget)}>{identity}</button>
+    {anchor ? <ConversationDetailPopover anchor={anchor} id={id} title="发言人" onClose={() => setAnchor(null)}>
+      <PersonProfile avatar={avatar} name={name} />
+    </ConversationDetailPopover> : null}
+  </>
+}
