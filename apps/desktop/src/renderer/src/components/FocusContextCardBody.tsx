@@ -10,7 +10,8 @@ import { useWorkbenchPresentationActive } from '../lib/workbench-presentation'
  * detail remain the projection owner's facts, including unconfirmed Mote scope. */
 export const FocusContextCardBody = memo(function FocusContextCardBody({ summaryActive = true, ...props }: ComponentProps<typeof FocusContextRow> & { summaryActive?: boolean }) {
   const { context } = props
-  const presentationActive = useWorkbenchPresentationActive(), active = summaryActive && presentationActive && !props.list
+  const previewOnly = props.list || props.compact
+  const presentationActive = useWorkbenchPresentationActive(), active = summaryActive && presentationActive && !previewOnly
   useEffect(() => { if (active && context.access?.readConversation) void context.access.readConversation().catch(error => useAppStore.getState().reportError(error)) }, [active, context.access?.readConversation])
   const summary = !props.disclosure || props.disclosure.summary > 0
   const facts = useAppStore(useShallow(state => {
@@ -24,7 +25,7 @@ export const FocusContextCardBody = memo(function FocusContextCardBody({ summary
     return agentContextForSession(facts.session, facts.timeline, facts.name, context.workspace, context.topicId).recap
   }, [context, facts, summary])
   const complete = useMemo(() => recap === context.recap ? context : { ...context, recap }, [context, recap])
-  function resolveListPreview() {
+  function resolvePreview() {
     // Source readers carry their own references. The shared reader consumes
     // that exact conversation on demand; a same-SID local cache cannot fill it.
     if (context.access || context.recap !== undefined) return context
@@ -34,5 +35,5 @@ export const FocusContextCardBody = memo(function FocusContextCardBody({ summary
     const held = agentContextForSession(session, state.timelines[context.id], state.agentNames[context.id], context.workspace, context.topicId)
     return { ...context, recap: held.recap }
   }
-  return <FocusContextRow {...props} visible={summaryActive} context={complete} resolvePreview={props.list ? resolveListPreview : undefined} />
+  return <FocusContextRow {...props} visible={summaryActive} context={complete} resolvePreview={previewOnly ? resolvePreview : undefined} />
 })

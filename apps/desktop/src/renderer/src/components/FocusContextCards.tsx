@@ -5,6 +5,7 @@ import type { FocusContext } from '../lib/focus-context'
 import type { FocusAgentPinGroup, FocusLanePinEntry } from '../lib/focus-agent-pins'
 import { focusContextIdentityKey, type FocusContextIdentity } from '../lib/focus-context-identity'
 import { focusGoalCardKey, type FocusGoalLinks } from '../lib/focus-goal-links'
+import { FocusShortcutHeading } from './AgentContextContent'
 import { FocusContextCardBody } from './FocusContextCardBody'
 import { focusListActivityKey, type FocusListActivity } from '../lib/focus-list-activity'
 import type { FocusReplyLines } from '../../../shared/focus-preferences'
@@ -257,7 +258,8 @@ export function FocusContextCards({ contexts, viewport, scrollRef, visible, list
     const pin = 'mode' in item ? item : undefined
     const context = 'mode' in item ? item.context : item
     if (!context) return pin && pinPlacement?.renderPin(pin)
-    const primary = pin?.mode !== 'both'
+    const shortcut = pin?.mode === 'both'
+    const primary = !shortcut
     const select = pinPlacement ? () => pinPlacement.onOpen(context) : onSelect
     const key = contextKey(context)
     const requested = primary && revealRequest?.pending && (context.control?.hostId ?? context.hostId) === revealRequest.hostId && (context.control?.agentSessionId ?? context.id) === revealRequest.agentSessionId &&
@@ -276,18 +278,19 @@ export function FocusContextCards({ contexts, viewport, scrollRef, visible, list
     const listCreationMark = listCreationPorts || Boolean(createdBy && !branch?.depth && !branch?.childCount)
     const branchStyle = list ? { minHeight: cardHeight, '--focus-creation-depth': Math.min(branch?.depth ?? 0, 4) } as CSSProperties
       : { display: 'flex', flexDirection: 'column', minHeight: `var(--focus-card-min-height, ${cardHeight}px)` } as CSSProperties
+    const pinControl = pin && pinPlacement?.renderPin(pin)
     return <Fragment key={key}>{section ? <div className="focus-topic-section" data-focus-topic-section={section.kind === 'worktree' ? undefined : section.id} aria-label={`${section.kind === 'worktree' ? 'Zone' : 'Topic'} · ${section.name}`} data-focus-zone-section={section.kind === 'worktree' ? section.id : undefined}>{section.content ?? <FocusTopicLabel topic={section} />}</div> : null}
-    <FocusCardSlot cardKey={key} register={register} className={selected ? 'focus-context-card is-selected' : 'focus-context-card'} style={branchStyle}
+    <FocusCardSlot cardKey={key} register={register} className={selected ? 'focus-context-card is-selected' : 'focus-context-card'} style={shortcut ? undefined : branchStyle}
       data-focus-agent-pin={pin?.key} data-pin-mode={pin?.mode} data-search-active={isSearchActive || undefined}
       data-focus-creation-depth={branch?.depth ? branch.depth : undefined} data-focus-creation-parent={branch?.childCount ? true : undefined}
       data-focus-card-body={full ? 'mounted' : 'pending'} data-focus-heat={focusContextHeat(context, visits ? focusContextVisit(context, visits) : undefined, Date.now())}
       data-focus-agent-host={context.control?.hostId ?? context.hostId} data-focus-agent-session={context.control?.agentSessionId ?? context.id}
       data-focus-presentation-session={context.id} data-focus-agent-selected={primary && selected ? 'true' : undefined}
       data-focus-creation-related={!selected && creationRelatedKeys?.has(key) || undefined}>
-      {full ? <FocusContextCardBody context={context} list={list} pinGroup={pinGroup} topic={topic} summaryActive={visible} goalLinks={goals}
+      {full ? <FocusContextCardBody context={context} compact={shortcut} list={list} pinGroup={pinGroup} topic={topic} summaryActive={visible} goalLinks={goals}
         identity={identities.get(focusContextIdentityKey(context.hostId, context.id))} selected={selected} searchActive={isSearchActive} searchOptionId={isSearchActive ? activeSearchId : undefined} activity={activity?.get(focusListActivityKey(context))} interactionAt={interactionAt} createdBy={createdBy} createdAgents={createdAgents} listCreationMark={listCreationMark} listCreationPorts={listCreationPorts}
-        pinControl={pin && pinPlacement?.renderPin(pin)} onUnpin={pinPlacement?.onUnpin} onSelect={select} />
-        : <button type="button" id={isSearchActive ? activeSearchId : undefined} data-search-active={isSearchActive || undefined} className={`focus-context focus-context--card${list ? ' focus-context--list' : ''}${selected ? ' is-selected' : ''}`}
+        pinControl={pinControl} onUnpin={pinPlacement?.onUnpin} onSelect={select} />
+        : <button type="button" id={isSearchActive ? activeSearchId : undefined} data-search-active={isSearchActive || undefined} className={`focus-context focus-context--card${shortcut ? ' focus-context--compact' : ''}${list ? ' focus-context--list' : ''}${selected ? ' is-selected' : ''}`}
           data-session-id={context.id} data-state={context.state} data-bucket={context.bucket} data-activity={context.activitySemantic} data-focus-scan-card={!list || undefined}
           data-focus-list-goal={list && Boolean(goals) || undefined} aria-pressed={selected} aria-label={`${context.name} · ${context.stateLabel}${!list && context.detailKind === 'service' ? ` · ${context.detail}` : ''}${topic ? ` · ${topic.kind === 'worktree' ? 'Zone' : 'Topic'} · ${topic.name}` : ''}`} aria-description={[list ? focusTaskListDescription(context) : context.originAddress, createdBy, createdAgents].filter(Boolean).join(' · ') || undefined}
           onMouseDown={event => { if (event.button === 0) event.preventDefault() }}
@@ -298,7 +301,7 @@ export function FocusContextCards({ contexts, viewport, scrollRef, visible, list
             const button = reveal(context, event.currentTarget.parentElement as HTMLDivElement)
             button?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: event.clientX, clientY: event.clientY }))
           }}>
-            {list ? <FocusTaskListContent context={context} interactionAt={interactionAt} placeholder
+            {shortcut ? <FocusShortcutHeading context={context} /> : list ? <FocusTaskListContent context={context} interactionAt={interactionAt} placeholder
               creationLabel={listCreationMark ? createdBy : undefined} /> : <span className="focus-context__copy"><strong>{context.name}</strong>{interactionAt ? <FocusInteractionAge at={interactionAt} /> : null}{context.kind === 'agent' ? <AgentWorkModeBadge source={context} embedded /> : null}<span className="focus-context__detail">{context.stateLabel}</span></span>}
           </button>}
       {branch?.childCount && onToggleCreation ? <button type="button" className="focus-creation-disclosure"
@@ -309,9 +312,9 @@ export function FocusContextCards({ contexts, viewport, scrollRef, visible, list
         {branch.references.map(({ context: child, label }) => <button key={contextKey(child)} type="button" title={`Open ${child.name} · ${child.workspaceName}`}
           onClick={() => onOpenRelated(child)}><strong>{child.name}</strong><small>{label ?? FOCUS_BUCKET_PRESENTATION[child.bucket].label}</small></button>)}
       </div> : null}
-      {topic?.notice ? <div className="focus-zone-notices" data-focus-zone-notices="" role="status">{topic.notice}</div> : null}
-      {list || !full ? <FocusZoneFooter zone={topic} card={!list}
-        metadata={!list ? <>{pin && pinPlacement?.renderPin(pin)}<FocusCreationMarks createdBy={createdBy} createdAgents={createdAgents} /></> : undefined} /> : null}
+      {!shortcut && topic?.notice ? <div className="focus-zone-notices" data-focus-zone-notices="" role="status">{topic.notice}</div> : null}
+      {shortcut ? <>{pinControl}<FocusCreationMarks createdBy={createdBy} createdAgents={createdAgents} /></> : list || !full ? <FocusZoneFooter zone={topic} card={!list}
+        metadata={!list ? <>{pinControl}<FocusCreationMarks createdBy={createdBy} createdAgents={createdAgents} /></> : undefined} /> : null}
     </FocusCardSlot></Fragment>
   })}</div>
 }

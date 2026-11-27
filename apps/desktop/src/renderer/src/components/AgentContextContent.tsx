@@ -22,6 +22,14 @@ export function mandatoryAgentContextDetails(context: FocusContext, presentation
   return context.bucket === 'attention' || showsActivity(context, presentation) || context.detailKind === 'observation' || context.activitySemantic === 'unknown' || context.state === 'disconnected'
 }
 
+/** A shortcut shares the task's status and original editable name. */
+export function FocusShortcutHeading({ context, title }: { context: FocusContext; title?: ReactNode }) {
+  return <span className="focus-context__copy"><span className="focus-context__identity">
+    <span title={context.stateLabel}><FocusContextStateMark context={context} /></span>
+    {title ?? <strong title={context.name}>{context.name}</strong>}
+  </span></span>
+}
+
 /** Identity used by both the detailed card and the compact task line. */
 export function AgentContextAvatar({ context, placeholder = false }: { context: FocusContext; placeholder?: boolean }) {
   const active = useWorkbenchPresentationActive()
