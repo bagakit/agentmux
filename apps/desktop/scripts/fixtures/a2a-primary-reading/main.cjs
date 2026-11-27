@@ -61,6 +61,21 @@ async function scenario(surface, theme, width, generation) {
   assert.ok(card.text.includes('原始协作消息')); assert.ok(card.left >= 0 && card.right <= width + 1 && card.width > 100)
   assert.ok(card.scrollWidth <= card.clientWidth + 1, 'Original card fits the actual consumer')
   if (metadata) {
+    const centers = await evaluate(`(() => {
+      const header = ${notice}.querySelector('.conversation-a2a-batch__head')
+      const kind = header.querySelector('.conversation-a2a-kind')
+      const label = header.querySelector('summary .conversation-a2a-timing__notice')
+      const middle = rect => rect.top + rect.height / 2
+      const textMiddle = element => {
+        const text = [...element.childNodes].find(node => node.nodeType === Node.TEXT_NODE && node.textContent.trim())
+        const range = new Range()
+        range.selectNodeContents(text)
+        return middle(range.getBoundingClientRect())
+      }
+      return [middle(kind.querySelector('svg').getBoundingClientRect()), textMiddle(kind),
+        textMiddle(kind.querySelector('small')), textMiddle(label)]
+    })()`)
+    assert.ok(Math.max(...centers) - Math.min(...centers) <= 1, 'Visible batch title, count and receipt must align: ' + centers)
     const timing = await evaluate(`${details}.querySelector('summary').textContent`)
     const sendTime = await evaluate(`${original}.querySelector('.conversation-a2a-sent').textContent`)
     if (surface === 'focus') assert.ok(sendTime.length > 0 && !sendTime.includes('发送'))
