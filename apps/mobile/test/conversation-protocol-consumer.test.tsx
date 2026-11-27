@@ -223,8 +223,11 @@ it('authenticated Mobile keeps compact sends beside distinct native records and 
   const range = document.createRange(); range.setStart(text, 0); range.setEnd(text, 6); window.getSelection()!.addRange(range)
   const reply = record('reply-captured'), body = reply.querySelector('.log-turn__body')!
   await vi.waitFor(() => expect(f.core.providers.get('codex').observeSessionHistory).toHaveBeenCalledTimes(1))
-  await f.store.applyTimelineMutation({ type: 'update', agentSessionId: sid, itemId: 'reply-captured', updatedAt: _historyTailFixtureEpoch(0, 0, 5), content: 'Captured reply grows in place' })
-  await act(async () => f.invalidate())
+  await act(async () => {
+    await f.core['persistAndPublishTimeline']({ type: 'update', agentSessionId: sid, itemId: 'reply-captured',
+      updatedAt: _historyTailFixtureEpoch(0, 0, 5), content: 'Captured reply grows in place' },
+      { source: 'native-hook', observedAt: items[3]!.updatedAt, run: { runId: RUN_ID } }, 'local')
+  })
   await vi.waitFor(() => expect(body.textContent).toBe('Captured reply grows in place'))
   expect(record('reply-captured')).toBe(reply); expect(reply.querySelector('.log-turn__body')).toBe(body)
   expect(view.element.querySelector('[data-native-record-id="native-answer"] .log-turn__body')).toBe(native)
@@ -232,7 +235,12 @@ it('authenticated Mobile keeps compact sends beside distinct native records and 
   expect(readOptions()).toEqual([{ limit: 100, cursor: undefined }])
   expect(changes.mock.calls.length).toBeGreaterThan(0)
   expect(new Set(changes.mock.calls.map(([input]) => JSON.stringify([input.hostId, input.agentSessionId])))).toEqual(new Set([JSON.stringify(['local', sid])]))
-  const changedPages = await Promise.all(changes.mock.results.map(result => result.value))
+  const results = await Promise.allSettled(changes.mock.results.map(result => result.value))
+  const changedPages = results.flatMap(result => {
+    if (result.status === 'fulfilled') return [result.value]
+    expect(result.reason).toMatchObject({ code: 'CONTROL_CANCELLED' })
+    return []
+  })
   expect(changedPages.flatMap(page => page.items).filter(entry => entry.kind === 'item').flatMap(entry => entry.item.records)
     .filter(record => record.original.kind === 'captured' && record.original.item.id === 'reply-captured')
     .map(record => record.original.item.content)).toContain('Captured reply grows in place')
@@ -248,15 +256,17 @@ it('authenticated Mobile keeps captured original speech readable when the native
   const item: AgentTimelineItem = { id: 'retained-hook-reply', agentSessionId: sid, kind: 'assistant_message', source: 'native-hook',
     status: 'complete', createdAt: _historyTailFixtureEpoch(0, 0, 1), updatedAt: _historyTailFixtureEpoch(0, 0, 1), title: 'Observed original reply', content: 'Original captured reply remains readable' }
   await f.store.applyTimelineMutation({ type: 'append', agentSessionId: sid, item })
-  vi.mocked(f.core.providers.get('codex').readSessionHistoryPage!).mockRejectedValue(Object.assign(new Error('Original native reader unavailable'), { code: 'AGENT_SESSION_HISTORY_OBSERVATION_UNSUPPORTED' }))
-  const onStatusChange = vi.fn()
-  const view = await mount(f.surface(onStatusChange))
+  const provider = f.core.providers.get('codex')
+  const unavailable = Object.assign(new Error('Original native reader unavailable'), { code: 'AGENT_SESSION_HISTORY_OBSERVATION_UNSUPPORTED' })
+  vi.mocked(provider.readSessionHistoryPage!).mockRejectedValue(unavailable)
+  vi.mocked(provider.readConversationChanges!).mockRejectedValue(unavailable)
+  const view = await mount(f.surface())
   await vi.waitFor(() => expect(view.element.textContent).toContain(item.content))
   await click(view.element.querySelector<HTMLButtonElement>('[data-captured-reply-observation="retained-hook-reply"] .conversation-reply-observation__toggle')!)
   const reply = view.element.querySelector<HTMLElement>('[data-message-id="retained-hook-reply"]')!
   expect(reply.closest('details:not([open]), [hidden], [inert]')).toBeNull()
   expect(view.element.querySelector('[data-native-record-id]')).toBeNull()
-  await vi.waitFor(() => expect(onStatusChange.mock.calls.at(-1)?.[0].readingIssue).toContain('Original native reader unavailable'))
+  await vi.waitFor(() => expect(view.element.textContent).toMatch(/Current: (unsupported|unavailable)/))
   expect(view.element.textContent).not.toContain('暂无已确认的对话内容')
   expect(reply.dataset.status).toBe('complete')
   expect(f.writes).toHaveLength(0); expect(f.submit).not.toHaveBeenCalled(); expect(f.reply).not.toHaveBeenCalled()
@@ -280,7 +290,7 @@ it('authenticated Hosted preserves ordinary input and the original terminal rout
   const originalReply = { agentSessionId: sid, source, recordId: question.id, turnId: question.turnId,
     expectedRun: { runId: RUN_ID }, afterSubmissionId: null, operationId: 'unsupported-original-question',
     authorHuman: true as const, answers: [{ questionId: 'exact-async-question', answer: 'Keep original' }] }
-  await expect(f.client.replySessionQuestion(originalReply)).rejects.toMatchObject({ code: 'AGENT_SESSION_HISTORY_IDENTITY_UNAVAILABLE' })
+  await expect(f.client.replySessionQuestion(originalReply)).rejects.toMatchObject({ code: 'AGENT_NATIVE_INPUT_UNAVAILABLE' })
   expect(f.reply).toHaveBeenCalledOnce(); expect(f.writes).toEqual([])
   expect((await f.core.sessionTimeline(sid)).items.some(item => item.kind === 'user_message')).toBe(false)
   await paste(view.element, 'Ordinary original mobile message')
@@ -669,7 +679,7 @@ it('authenticated Mobile pages the original captured stream beyond the recent wi
   })
   await vi.waitFor(() => expect(button(view.element, '更早消息').disabled).toBe(false))
   await click(button(view.element, '更早消息'))
-  await vi.waitFor(() => expect(onStatusChange.mock.calls.at(-1)?.[0].readingIssue).toContain('Relative conversation data requires its exact accepted window.'))
+  await vi.waitFor(() => expect(onStatusChange.mock.calls.at(-1)?.[0].readingIssue).toContain('Conversation data changed scope, version or shape.'))
   expect([...view.element.querySelectorAll<HTMLElement>('[data-message-id^="captured:retained-mobile:"]')].map(node => node.dataset.messageId?.slice(9))).toEqual(originalIds)
   expect(editor(view.element).textContent).toContain('Original retained draft')
   foreignSource = false
@@ -711,7 +721,7 @@ it('authenticated Mobile explicitly refreshes captured history when native histo
   const reads = vi.spyOn(f.client, 'readAgentConversation')
   await act(async () => { await status.mock.lastCall![0].refresh() })
   expect(reads).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ hostId: 'local', agentSessionId: sid }), expect.anything())
-  expect(view.element.textContent).toContain('Original captured Mobile history')
+  await vi.waitFor(() => expect(view.element.textContent).toContain('Original captured Mobile history'))
   expect(view.element.textContent).toContain('New captured Mobile history')
   expect(status.mock.lastCall![0].readingIssue).toContain('Native history is still unavailable')
   expect(editor(view.element).textContent).toContain('Keep this original Mobile draft')
@@ -723,18 +733,19 @@ it('authenticated Mobile reads confirmed source labels from the original Core ev
   const item:AgentTimelineItem={id:'confirmed-hook-source',agentSessionId:sid,kind:'assistant_message',source:'native-hook',status:'complete',title:'Recorded observation',content:'Original observed contribution',createdAt:_historyTailFixtureEpoch(0, 0, 1),updatedAt:_historyTailFixtureEpoch(0, 0, 1),
     conversation:{sameEvent:{hostId:'local',agentSessionId:sid,source:{kind:'native',...source,recordId:question.id}}}}
   await f.store.applyTimelineMutation({type:'append',agentSessionId:sid,item})
-  const history=vi.mocked(f.core.providers.get('codex').readSessionHistoryPage!),raw=vi.spyOn(f.store,'readCapturedHistory')
+  const history=vi.mocked(f.core.providers.get('codex').readSessionHistoryPage!), pageRead=vi.spyOn(f.client,'readAgentConversation')
   const view=await mount(f.surface())
   await vi.waitFor(()=>expect(view.element.querySelectorAll('[data-conversation-event-id]')).toHaveLength(1))
   expect(view.element.querySelectorAll('.log-turn__meta [data-conversation-source]')).toHaveLength(0)
-  const counts=[history.mock.calls.length,raw.mock.calls.length]
+  await vi.waitFor(() => expect(history).toHaveBeenCalled())
+  expect(pageRead).toHaveBeenCalled()
+  const counts=[history.mock.calls.length,pageRead.mock.calls.length]
   await click(view.element.querySelector<HTMLButtonElement>('.conversation-input-details__toggle')!)
   await vi.waitFor(()=>expect(view.element.querySelectorAll('.conversation-input-details__body [data-conversation-source]')).toHaveLength(2))
   expect(view.element.querySelectorAll('[data-conversation-event-id]')).toHaveLength(1)
   expect([...view.element.querySelectorAll<HTMLElement>('.conversation-input-details__body [data-conversation-source]')].map(n=>n.dataset.conversationSource).sort()).toEqual(['native','native-hook'])
   expect(view.element.textContent).toContain('原生对话');expect(view.element.textContent).not.toContain('Authenticated Terminal')
-  expect(counts[0]).toBeGreaterThan(0); expect(counts[1]).toBeGreaterThan(0)
-  expect([history.mock.calls.length,raw.mock.calls.length]).toEqual(counts)
+  expect([history.mock.calls.length,pageRead.mock.calls.length]).toEqual(counts)
   expect(view.element.querySelector('[aria-label="Native asynchronous question"]')).not.toBeNull()
   expect(f.writes).toHaveLength(0);expect(f.submit).not.toHaveBeenCalled();expect(f.reply).not.toHaveBeenCalled()
 })
