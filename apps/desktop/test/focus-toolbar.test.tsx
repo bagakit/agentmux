@@ -67,6 +67,23 @@ it('titles and renames the exact Tab through its owner while preserving Agent an
   expect(container.querySelector(`[data-session-id="${id}"] strong`)!.textContent).toBe('Agent task · distinct from Tab')
   expect(useAppStore.getState().agentFocus).toBe(beforeFocus)
 })
+it('keeps native composition keys out of the original Focus Tab rename action', async () => {
+  const renameTab = vi.fn(async () => true)
+  await act(async () => useAppStore.setState({ renameTab }))
+  const identity = container.querySelector<HTMLButtonElement>('.focus-toolbar__identity')!
+  await act(async () => identity.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, button: 2, clientX: 200, clientY: 18 })))
+  await pick('Rename Tab')
+  const input = await inputValue('正在输入的名字')
+  for (const init of [{ key: 'Enter', isComposing: true }, { key: 'Escape', keyCode: 229 }]) {
+    const key = new KeyboardEvent('keydown', { ...init, bubbles: true, cancelable: true })
+    await act(async () => input.dispatchEvent(key))
+    expect(key.defaultPrevented).toBe(false)
+    expect(renameTab).not.toHaveBeenCalled()
+    expect(container.querySelector('input[aria-label="Rename Tab"]')).toBe(input)
+  }
+  await act(async () => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })))
+  expect(renameTab).toHaveBeenCalledExactlyOnceWith(tabId, '正在输入的名字', expect.any(Number))
+})
 it('direct Space control uses the existing navigation owner and close only dismisses observation', async () => {
   const selectSession = vi.fn(); await act(async () => useAppStore.setState({ selectSession }))
   await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="View in Space"]')!.click())

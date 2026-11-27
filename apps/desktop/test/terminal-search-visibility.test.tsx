@@ -123,6 +123,13 @@ it('only scans for visible search, and catches up without replacing the original
   expect(addon).toBeDefined()
   const refreshes = vi.fn()
   addon.onAfterSearch(refreshes)
+  const findNext = vi.spyOn(addon, 'findNext')
+  await act(async () => {
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true }))
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', keyCode: 229, bubbles: true }))
+  })
+  expect(findNext).not.toHaveBeenCalled()
+  expect(document.querySelector('[aria-label="Find in terminal"]')).toBe(input)
   const buffer = terminal.buffer.active
   const readLine = vi.spyOn(buffer, 'getLine')
 

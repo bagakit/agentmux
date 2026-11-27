@@ -127,6 +127,11 @@ describe('the actual File PDF reader', () => {
     const input = container.querySelector<HTMLInputElement>('[aria-label="Find in PDF"]')!
     await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'reading'); input.dispatchEvent(new Event('input', { bubbles: true })) })
     expect(dispatch).toHaveBeenCalledWith('find', expect.objectContaining({ query: 'reading', highlightAll: true, type: '' }))
+    const findCalls = dispatch.mock.calls.filter(([event]) => event === 'find').length
+    const composition = new KeyboardEvent('keydown', { key: 'Enter', isComposing: true, cancelable: true, bubbles: true })
+    await act(async () => input.dispatchEvent(composition))
+    expect(composition.defaultPrevented).toBe(false)
+    expect(dispatch.mock.calls.filter(([event]) => event === 'find')).toHaveLength(findCalls)
     await act(async () => bus.dispatch('updatefindcontrolstate', { source: reader.options.findController, rawQuery: 'reading', state: 0, matchesCount: { current: 1, total: 3 } }))
     expect(container.textContent).toContain('1 / 3')
     await click('Next PDF match'); expect(dispatch).toHaveBeenCalledWith('find', expect.objectContaining({ type: 'again', findPrevious: false }))
