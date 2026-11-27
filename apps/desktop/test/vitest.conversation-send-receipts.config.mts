@@ -16,6 +16,7 @@ const raw = 'packages/client-ui/src/components/ConversationOriginalRecords.tsx'
 const popover = 'packages/client-ui/src/components/ConversationDetailPopover.tsx'
 const speaker = 'packages/client-ui/src/lib/conversation-speaker.ts'
 const changes: Record<string, [string, string]> = {
+  'hide-unconfirmed-state': ["'data-unconfirmed': mark.unconfirmed || undefined", "'data-unconfirmed': undefined"],
   'ignore-native-admission-mark': ['mark={inputMark(item, state.confirmed)}', "mark={inputMark(item, item.inputSubmission?.status === 'admitted')}"],
   'drop-accepted-tail': ['const tail = linkedNativeBody && state.compact', 'const tail = linkedNativeBody && state.compact && !state.attention'],
   'mislabel-failed-send': ["brief: '未送达', failed: true", "brief: '已接收', failed: false"],
@@ -43,7 +44,7 @@ export default defineConfig({ ...base, cacheDir: '.cache/conversation-send-recei
   name: 'send-receipt-effective-source', enforce: 'pre', transform(source, id) {
     const path = relative(root, id.split('?')[0]!)
     if (![policy, component, captured, mark, speaker, linked, actions, native, message, raw, popover].includes(path)) return
-    const target = mutation === 'separate-primary-input' ? captured : mutation === 'ignore-document-visibility' ? mark
+    const target = mutation === 'separate-primary-input' ? captured : ['ignore-document-visibility', 'hide-unconfirmed-state'].includes(mutation ?? '') ? mark
       : mutation === 'discard-dialog-passages' ? actions
       : ['inline-linked-original', 'ignore-linked-location', 'disable-identical-inspection', 'mount-original-with-record'].includes(mutation ?? '') ? linked
       : mutation === 'collapse-partial-native' ? native : mutation === 'remove-original-actions' ? message

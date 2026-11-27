@@ -59,6 +59,8 @@ it.each([false, true])('the same captured speech bubble follows its own receipt 
     await draw(submission(status), {}, { desktop })
     expect(message()).toBe(card); expect(card.querySelector('.log-turn__body')).toBe(body); expect(linkedMark()).toBe(mark)
     expect(mark.getAttribute('aria-label')).toContain(label); expect(panel.textContent).toContain(label)
+    expect(mark.hasAttribute('data-unconfirmed')).toBe(status === 'unknown')
+    expect(Boolean(mark.querySelector('[data-semantic-icon="conversation.delivery-unconfirmed"]'))).toBe(status === 'unknown')
     expect(mark.querySelector('[data-icon-animation]')).toBeNull()
     expect(mark.querySelector('[data-semantic-icon="conversation.delivery-admitted"]') !== null).toBe(status === 'admitted')
   }
@@ -298,4 +300,14 @@ it('keeps the native adoption observation in message info and opens it by its ex
   await act(async () => info.click())
   await draw(item, {}, { native, located: conversationMessageSourceKey(sid, { ...target.source, recordId: witness.id })! })
   expect(card.querySelector('details[data-original-contribution][open]')).not.toBeNull()
+})
+
+
+it.each(['terminal-confirmed', 'launch-carried'] as const)('uses a static unconfirmed mark after %s with no native receipt', async status => {
+  await draw(submission(status))
+  const mark = linkedMark()
+  expect(mark.hasAttribute('data-unconfirmed')).toBe(true)
+  expect(mark.querySelector('[data-semantic-icon="conversation.delivery-unconfirmed"]')).not.toBeNull()
+  expect(mark.querySelector('[data-icon-animation]')).toBeNull()
+  expect(mark.getAttribute('aria-label')).toContain('Agent 接收未确认')
 })
