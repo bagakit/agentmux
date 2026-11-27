@@ -13,7 +13,7 @@ export function useConversationReadingPosition(identity: string, active: boolean
   const state = useRef({ ...initFollowState(), following: saved?.following ?? true }), source = useRef(identity)
   const anchor = useRef(saved?.anchor ?? null), physical = useRef<ScrollGeometry | null>(null)
   const positionChanged = useRef(onPosition); positionChanged.current = onPosition
-  const releaseHeld = useRef<() => void>(() => {}), resumeAtBottom = useRef<() => void>(() => {})
+  const resumeAtBottom = useRef<() => void>(() => {})
   const [atTail, setAtTail] = useState(true)
   if (source.current !== identity) {
     source.current = identity; state.current = { ...initFollowState(), following: saved?.following ?? true }; anchor.current = saved?.anchor ?? null; physical.current = null
@@ -61,11 +61,6 @@ export function useConversationReadingPosition(identity: string, active: boolean
     }
     anchor.current = null; state.current = { ...state.current, following: true }; pin(); save(); return true
   }, [pin, selected, save])
-  const beforeCommit = useCallback(() => {
-    if (selected()) { detach(); return false }
-    if (!state.current.following) capture()
-    return true
-  }, [selected, detach, capture])
   const readingGeometry = useMemo<ConversationReadingGeometry>(() => ({ viewport: () => viewport.current, content: () => content.current,
     following: () => state.current.following && !selected(), pinToBottom: pin, captureAnchor: capture, restoreAnchor: restore,
     onLayout: cause => {
@@ -96,7 +91,7 @@ export function useConversationReadingPosition(identity: string, active: boolean
       const target = event.target as Element | null
       if (target?.closest('[data-conversation-process-key] button, summary')) detach()
     }
-    const selection = () => { if (selected()) detach(); else releaseHeld.current() }
+    const selection = () => { if (selected()) detach() }
     node.addEventListener('scroll', scroll, { passive: true }); node.addEventListener('click', disclose, true)
     node.ownerDocument.addEventListener('selectionchange', selection)
     return () => { node.removeEventListener('scroll', scroll); node.removeEventListener('click', disclose, true); node.ownerDocument.removeEventListener('selectionchange', selection) }
@@ -115,5 +110,5 @@ export function useConversationReadingPosition(identity: string, active: boolean
     else restore()
   }, [pin, restore, selected])
   useLayoutEffect(() => { if (active && state.current.following) pin(); else if (active) restore() }, [identity, active, pin, restore])
-  return { viewport, content, tail, readingGeometry, beforeCommit, releaseHeld, resumeAtBottom, committed, layoutChanged, atTail, detach, latest }
+  return { viewport, content, tail, readingGeometry, resumeAtBottom, committed, layoutChanged, atTail, detach, latest }
 }

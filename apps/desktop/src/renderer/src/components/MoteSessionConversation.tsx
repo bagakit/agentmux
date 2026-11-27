@@ -1,6 +1,7 @@
-import { useCallback, useLayoutEffect, useMemo, useState } from 'react'
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useConversationView } from '@agentmux/client-ui/use-conversation-view'
-import { describeConversationWindow } from '@agentmux/client-ui/conversation-records'
+import { projectConversationWindow } from '@agentmux/client-ui/conversation-records'
+import type { ConversationPresentationController } from '@agentmux/client-ui/use-conversation-record-layout'
 import { ConversationView } from '@agentmux/client-ui/components/ConversationView'
 import { ConversationLatestButton } from '@agentmux/client-ui/components/ConversationLatestButton'
 import { InputMailboxRecords } from '@agentmux/client-ui/components/InputMailboxRecords'
@@ -22,10 +23,15 @@ export function MoteSessionConversation({ hostId, agentSessionId, identity, acti
     [sourceHost, runtimeId])
   const readingIdentity = runtimeId ? JSON.stringify([runtimeId, identity]) : identity
   const scroll = useConversationReadingPosition(JSON.stringify([hostId, agentSessionId, readingIdentity]), active)
-  const view = useConversationView(port, reference, active, { identity: readingIdentity, beforeCommit: scroll.beforeCommit })
-  scroll.releaseHeld.current = view.acceptHeld
-  scroll.resumeAtBottom.current = () => { if (view.historical || view.newerAvailable) void view.refresh(); else view.acceptHeld() }
-  const reading = useMemo(() => view.reading ? describeConversationWindow(view.reading) : null, [view.reading])
+  const presentation = useRef<ConversationPresentationController | null>(null)
+  const view = useConversationView(port, reference, active, { identity: readingIdentity,
+    beforeCommit: (frame, operation) => presentation.current?.canPresent(projectConversationWindow(frame), {
+      preserveAnchor: operation === 'changes' || operation === 'resume' || operation === 'reopen'
+    }) !== false })
+  const presentationPort = useMemo(() => ({ controller: presentation, pending: view.held, onRelease: view.acceptHeld }), [view.held, view.acceptHeld])
+  const resume = () => { if (view.historical || view.newerAvailable) void view.returnToLatest(); else view.acceptHeld() }
+  scroll.resumeAtBottom.current = resume
+  const reading = view.snapshot ? projectConversationWindow(view.snapshot) : null
   useLayoutEffect(() => {
     if (!reading) return
     const end = reading.records.at(-1)
@@ -33,20 +39,20 @@ export function MoteSessionConversation({ hostId, agentSessionId, identity, acti
       lastItemLength: end?.contentParts.reduce((length, part) => length + Object.values(part).reduce<number>((size, value) => size + (typeof value === 'string' ? value.length : 0), 0), 0) ?? 0 })
   }, [reading, active, scroll.committed])
   const earlier = () => { scroll.detach(); void view.earlier(undefined, { preserveCurrent: true }) }
-  const latest = () => { if (!scroll.latest()) return; view.acceptHeld(); void view.refresh() }
+  const latest = () => { if (scroll.latest()) resume() }
   const [receiptsOpen, setReceiptsOpen] = useState(false)
   return <section className="mote-session-conversation" aria-label="原对话" data-mote-session-conversation={JSON.stringify(reference)}>
     <div ref={scroll.viewport} className="mote-session-conversation__scroll" data-workbench-reading-scroll role="region" tabIndex={0} aria-label="对话消息"><div ref={scroll.content} className="mote-session-conversation__content">
     {view.error || view.observationError ? <p role="status" className="mote-conversation__issue">{(view.error ?? view.observationError)?.message} 原对话与已读内容保留。</p> : null}
     {reading ? <ConversationView sessionId={agentSessionId} executionHostId={hostId} records={reading.records} originalRecords={reading.originalRecords}
-      readingGeometry={scroll.readingGeometry} page={reading.historyPage ?? null} coverage={reading.timeline.coverage} coverageSummary="阅读范围与来源"
+      presentation={presentationPort} readingGeometry={scroll.readingGeometry}
+      page={reading.historyPage ?? null} coverage={reading.timeline.coverage} coverageSummary="阅读范围与来源"
       active={active} readProcessDetail={view.readProcessDetail} detailsOnlyMetadata sourceLabelsInDetails />
       : <p className="mote-conversation__muted">{view.loading ? '读取原对话…' : view.error ? '原来源暂不可读，可重读同一会话。' : '此读取范围尚无对话记录。'}</p>}
     <div ref={scroll.tail} data-mote-conversation-tail aria-hidden="true" /></div>
     <div className="mote-session-conversation__footer"><div className="mote-chat-actions">{view.hasMore ? <Button type="button" disabled={view.loading} onClick={earlier}>更早的消息</Button> : null}
-      <Button type="button" disabled={view.loading} onClick={() => void view.refresh()}>重读原对话</Button></div>
+      <Button type="button" disabled={view.loading} onClick={() => void (view.snapshot ? view.returnToLatest() : view.refresh())}>重读原对话</Button></div>
     <details><summary>原会话来源</summary><code>{runtimeId ?? hostId} / {agentSessionId}</code></details>
-    {view.held ? <p className="mote-conversation__muted" role="status">保留选区，取消选择后更新原对话。</p> : null}
     {source ? null : <details onToggle={event => setReceiptsOpen(event.currentTarget.open)}><summary>输入回执</summary><MoteSessionInputs hostId={hostId} agentSessionId={agentSessionId} active={active && receiptsOpen} /></details>}
     </div></div>
     {!scroll.atTail || view.historical || view.newerAvailable || view.held ? <ConversationLatestButton className="mote-session-conversation__latest" onClick={latest} /> : null}
