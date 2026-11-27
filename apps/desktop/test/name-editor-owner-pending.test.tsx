@@ -300,7 +300,8 @@ it('Focus Agent conflict keeps the draft and requires a fresh read before an exp
   expect((await request(0, 'Keep my draft')).result.applied).toBe(false)
   await deliver(0)
   expect(edit.input()?.value).toBe('Keep my draft')
-  expect(container.querySelector('[role="status"]')?.textContent).toMatch(/Name changed since/)
+  const feedbackId = edit.input()!.getAttribute('aria-describedby')!
+  expect(document.getElementById(feedbackId)?.textContent).toMatch(/Name changed since/)
   await edit.submit()
   expect(api.spatial.renameLabel).toHaveBeenCalledTimes(1)
   const read = [...container.querySelectorAll('button')].find(button => button.textContent === 'Check current name')!
@@ -308,7 +309,7 @@ it('Focus Agent conflict keeps the draft and requires a fresh read before an exp
   await vi.waitFor(() => expect(container.textContent).toContain('Current name: Other writer.'))
   expect(edit.input()?.value).toBe('Keep my draft')
   expect(api.spatial.renameLabel).toHaveBeenCalledTimes(1)
-  const save = [...container.querySelectorAll('button')].find(button => button.textContent === 'Save name')!
+  const save = container.querySelector<HTMLButtonElement>('button[aria-label="Save name"]')!
   await act(async () => save.click())
   const newOperation = await request(1, 'Keep my draft')
   expect(newOperation.input.operationId).not.toBe(held[0]?.input.operationId)
@@ -322,7 +323,7 @@ it('Focus Agent confirmation keeps the draft when another owner has since change
   const edit = await mount('Agent row', true), nameTarget = target('Agent row')
   const initial = currentDisplayNameRevision(nameTarget.kind, nameTarget.id)
   await value(edit.input()!, 'My submitted name')
-  const save = [...container.querySelectorAll('button')].find(button => button.textContent === 'Save name')!
+  const save = container.querySelector<HTMLButtonElement>('button[aria-label="Save name"]')!
   await act(async () => save.click())
   const earlier = await request(0, 'My submitted name')
   expect(earlier.result.applied).toBe(true)

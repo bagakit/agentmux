@@ -11,6 +11,11 @@ export default defineConfig({
     name: 'focus-inline-rename-mutations',
     enforce: 'pre',
     transform(source, id) {
+      if (process.env.AGENTMUX_FOCUS_REPLACE_RENAMED_CARD === '1' && id.endsWith('/apps/desktop/src/renderer/src/components/FocusContextRow.tsx')) {
+        assert.equal(source.split('{content}').length, 2, 'One edit of the original card title')
+        process.stderr.write('FOCUS_REPLACE_RENAMED_CARD_LOADED\n')
+        return source.replace('{content}', '{title => title}')
+      }
       if (ignoreSupersedingEdit && id.endsWith('/apps/desktop/src/renderer/src/components/FocusAgentNameEdit.tsx')) {
         const comparison = 'result.nameRevision !== feedback.nameRevision'
         assert.equal(source.split(comparison).length, 2, 'One check for a later original name')
@@ -28,6 +33,7 @@ export default defineConfig({
     }
   }],
   test: { ...base.test, include: [
+    'apps/desktop/test/focus-context-card-interaction.test.tsx',
     'apps/desktop/test/name-editor-owner-pending.test.tsx',
     'apps/desktop/test/name-editor-pending.test.tsx',
     'apps/desktop/test/focus-source-unification.test.tsx',
