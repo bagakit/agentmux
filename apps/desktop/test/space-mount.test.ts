@@ -114,25 +114,32 @@ it('a pending foreign Agent-choice read cannot gate the original project list or
 })
 
 
-it('the original member Core SDK reaches fixed trusted Main IPC and the scoped presenter without putting a foreign SID in A', async () => {
+async function mountedMemberFixture() {
   const { createSpaceSessionsFixture } = await import('../../../packages/core/test/helpers/space-session-fixture')
-  const { AgentProviderRegistry } = await import('../../../packages/core/src/agent-provider')
   const { DEFAULT_CONFIG } = await import('../src/main/config-store')
   const { spaceMountTransport } = await import('./helpers/space-mount-fixture')
   const f = await createSpaceSessionsFixture(cleanup), sid = 'same-member-sid'
-  f.d.core.providers.register(new AgentProviderRegistry().get('codex'))
   await f.b.put(sid); const session = await f.d.put(sid), admission = await f.admit('D-in-B', f.d.owner.runtimeId, sid, 'original-member-window-op')
-  const write = vi.spyOn(f.d.core, 'writeAgent').mockResolvedValue({ runId: session.run.runId, appliedByteRange: { startByte: 0, endByte: 4 }, acceptedThroughByte: 4 })
   const carrier = { forwardRpc: f.b.rpc.call.bind(f.b.rpc), subscribeRpc: f.b.rpc.subscribe.bind(f.b.rpc) }
   const main = spaceMountTransport(cleanup, [{ id: 'original-b-carrier', carrier }], structuredClone(DEFAULT_CONFIG))
   const events: import('../src/shared/space-mount').SpaceMountMemberEvent[] = []
+  const opened = vi.spyOn(main.runtime, 'openMountedSpaceMember')
   const surface = await main.api.member({ hostId: 'original-b-carrier', target: { reference: f.reference, regionId: admission.address.regionId,
-    runtimeId: f.d.owner.runtimeId, agentSessionId: sid, expectedRun: session.run } }, event => events.push(event)); cleanup.push(() => surface.dispose())
+    runtimeId: f.d.owner.runtimeId, agentSessionId: sid, expectedRun: session.run } }, event => events.push(event))
+  const sourceSurface = await opened.mock.results[0]!.value
+  const close = async () => { surface.dispose(); await sourceSurface.dispose() }
+  cleanup.push(close)
+  const store = (f.d.core as unknown as { store: import('../../../packages/core/src/agent-session-store').AgentMuxMemoryAgentSessionStore }).store
+  return { f, sid, session, main, carrier, surface, store, events, close }
+}
+
+it('the original member Core SDK reaches fixed trusted Main IPC and the scoped presenter without putting a foreign SID in A', async () => {
+  const { f, sid, session, main, carrier, surface, store, events } = await mountedMemberFixture()
+  const write = vi.spyOn(f.d.core, 'writeAgent').mockResolvedValue({ runId: session.run.runId, appliedByteRange: { startByte: 0, endByte: 4 }, acceptedThroughByte: 4 })
   const snapshot = await surface.call('read', {})
   expect(snapshot).toMatchObject({ id: surface.initial.id, hostId: surface.initial.hostId, workspacePath: session.workspacePath,
     control: { kind: 'agent', hostId: surface.initial.hostId, agentSessionId: sid, run: session.run } })
   expect(snapshot.id).not.toBe(sid); expect(snapshot.hostId).not.toBe('local'); expect(snapshot.hostId).not.toBe('D-in-B')
-  const store = (f.d.core as unknown as { store: import('../../../packages/core/src/agent-session-store').AgentMuxMemoryAgentSessionStore }).store
   await store.applyTimelineMutation({ type: 'append', agentSessionId: sid, item: { id: 'source-result', agentSessionId: sid,
     kind: 'assistant_message', source: 'native-hook', status: 'complete', title: 'Original result', content: 'Original D work remains source-qualified', createdAt: 1, updatedAt: 1 } })
   const observerConversation = vi.spyOn(f.b.core, 'readAgentConversation').mockRejectedValue(Error('Never read the source-local same-SID conversation'))
@@ -165,4 +172,73 @@ it('the original member Core SDK reaches fixed trusted Main IPC and the scoped p
   main.routes.set('original-b-carrier', { client: { ...carrier } })
   await expect(surface.call('write', { data: 'late', source: 'user' })).rejects.toMatchObject({ code: 'RUNTIME_OWNER_MISMATCH' })
   expect(write).toHaveBeenCalledOnce(); expect(await f.d.core.readAgentSession(sid)).toMatchObject({ run: session.run })
+})
+
+async function memberConversationFixture() {
+  const member = await mountedMemberFixture()
+  const { f, sid, store, surface } = member
+  const reference = { hostId: 'local', agentSessionId: sid }
+  const record = { ...reference, source: { kind: 'captured' as const, recordId: 'long-original' } }
+  for (const [i, id] of ['first', 'second', record.source.recordId].entries()) {
+    await store.applyTimelineMutation({ type: 'append', agentSessionId: sid, item: { id, agentSessionId: sid,
+      kind: 'assistant_message', source: 'acp', status: 'complete', title: 'Source reply',
+      content: id === record.source.recordId ? 'payload'.repeat(15_000) : id, createdAt: i + 1, updatedAt: i + 1 } })
+  }
+  const release = vi.spyOn(f.d.core, 'releaseConversationView')
+  const fragment = () => surface.call('conversationRead', { input: { record, maxBytes: 32768 } })
+  return { ...member, reference, release, fragment }
+}
+
+function holdSourceReply<T>() {
+  let resume!: () => void, captured!: (page: T) => void
+  const gate = new Promise<void>(resolve => { resume = resolve })
+  const minted = new Promise<T>(resolve => { captured = resolve })
+  return { resume, minted, hold: async (page: T) => { captured(page); await gate; return page } }
+}
+
+it('releases each member conversation view once across partial frames, revisions and explicit release', async () => {
+  const { f, surface, close, release, fragment } = await memberConversationFixture()
+  const first = await surface.call('conversationRead', { input: { limit: 1, maxBytes: 1048576 } })
+  expect(first.window.navigation.older).toEqual(expect.any(String))
+  let older = await surface.call('conversationRead', { input: { cursor: first.window.navigation.older!, limit: 1, maxBytes: 1048576 } })
+  while (!older.window.complete) {
+    expect(older.nextCursor).toEqual(expect.any(String))
+    older = await surface.call('conversationRead', { input: { cursor: older.nextCursor!, limit: 1, maxBytes: 1048576 } })
+  }
+  expect(first.window.view).toEqual(expect.any(String))
+  expect(older.window.id).toBe(first.window.id)
+  expect(older.window.view).toEqual(expect.any(String))
+  expect(older.window.view).not.toBe(first.window.view)
+  const partial = await fragment()
+  expect(partial.window).toMatchObject({ complete: false, view: null, replay: expect.any(String) })
+  expect(partial.window.id).not.toBe(first.window.id)
+  const changes = f.d.core.readConversationChanges.bind(f.d.core)
+  const late = holdSourceReply<Awaited<ReturnType<typeof changes>>>()
+  vi.spyOn(f.d.core, 'readConversationChanges').mockImplementationOnce(async (...args) => late.hold(await changes(...args)))
+  const changing = surface.call('conversationChanges', { input: { view: older.window.view!, checkpoint: older.window.checkpoint } })
+  const page = await late.minted
+  try {
+    expect(page.window.id).toBe(first.window.id)
+    await expect(surface.call('conversationRelease', { view: first.window.view! })).resolves.toMatchObject({ viewId: first.window.id, released: true })
+  } finally { late.resume(); await changing }
+  await close()
+  const receipts = await Promise.all(release.mock.results.map(result => result.value))
+  expect(receipts.map(({ viewId, released }) => [viewId, released])).toEqual([[first.window.id, true], [partial.window.id, true]])
+})
+
+it('releases a member conversation view whose first fragment returns after the surface closes', async () => {
+  const { f, reference, close, release, fragment } = await memberConversationFixture()
+  const read = f.d.core.readAgentConversation.bind(f.d.core)
+  const late = holdSourceReply<Awaited<ReturnType<typeof read>>>()
+  vi.spyOn(f.d.core, 'readAgentConversation').mockImplementationOnce(async (...args) => late.hold(await read(...args)))
+  const reading = fragment()
+  const page = await late.minted
+  const closed = close()
+  const rejected = expect(reading).rejects.toThrow()
+  late.resume()
+  expect(page.window).toMatchObject({ complete: false, view: null, replay: expect.any(String) })
+  await Promise.all([closed, rejected])
+  await expect(Promise.all(release.mock.results.map(result => result.value))).resolves.toEqual([
+    expect.objectContaining({ ...reference, viewId: page.window.id, released: true }),
+  ])
 })
