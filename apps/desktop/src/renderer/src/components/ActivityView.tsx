@@ -841,14 +841,11 @@ export function ActivityView({
     })
   }
 
-  const hasUserMessages = Boolean(readingWindow.projection?.inputs.length)
-  const hasNativeRecords = nativeHistoryPage?.agentSessionId === sessionId && nativeHistoryPage.items.length > 0
-    || conversationRecords.some(record => record.source.kind === 'native')
-  const hasItems = unifiedItems.length > 0 || conversationRecords.length > 0
+  const hasRecords = conversationRecords.length > 0 || Boolean(readingWindow.projection?.inputs.length)
+    || nativeHistoryPage?.agentSessionId === sessionId && nativeHistoryPage.items.length > 0
   const readPending = readingEnabled && readingWindow.loading
   const initialReadPending = readPending && !hasAcceptedFrame || readingEnabled && conversationAwaitingFirstContent(readingWindow.snapshot)
   const earlierReadPending = readingWindow.loadingEarlier || readingWindow.coverageLoading
-  const hasRecords = hasUserMessages || hasNativeRecords || hasItems
   const hasReadContent = hasRecords || rulerRecords.length > 0
   const readingIssues: ConversationReadIssue[] = []
   if (readingWindow.error || !hasReadContent && readingWindow.automaticReadError) readingIssues.push({
