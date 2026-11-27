@@ -1,8 +1,10 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, unlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createHash } from 'node:crypto'
+import { DatabaseSync } from 'node:sqlite'
+import { editComposerDraft } from '../src/renderer/src/lib/composer-draft-edits'
 import { WorkbenchUserStateStore } from '../src/main/workbench-user-state'
 import { createBatchedPersistentStorage, USER_SAVE_REPLY_MS } from '../src/renderer/src/lib/persisted-ui-writer'
 import { createWorkbenchUserDocument, createWorkbenchUserStorage, WORKBENCH_USER_STATE_KEY as key } from '../src/renderer/src/lib/workbench-user-storage'
@@ -415,4 +417,96 @@ it('a checkpoint requested from a rejected receipt survives the previous observa
     expect(writes).toEqual(['captured request', 'captured request'])
     await retry
   } finally { vi.useRealTimers() }
+})
+
+it('saves a burst of original draft rows and recovers the same SQLite backup twice', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'workbench-drafts-'))
+  try {
+    const native = new WorkbenchUserStateStore(join(directory, 'workbench.json'))
+    const writer = {}, requests: string[] = []
+    let revision = 0, loseReply = false
+    const document = createWorkbenchUserDocument({
+      readWorkbenchState: () => native.read(),
+      importWorkbenchState: value => native.importIfAbsent(value),
+      writeWorkbenchState: async (value, discoverDraftRows) => {
+        requests.push(value)
+        const receipt = await native.writeFromRenderer(writer, { value, writeRevision: ++revision, ...(discoverDraftRows ? { discoverDraftRows } : {}) }, () => true)
+        if (loseReply) { loseReply = false; throw new Error('Original save reply lost') }
+        return receipt
+      }
+    }, browser)
+    const original = Object.fromEntries(Array.from({ length: 300 }, (_, i) => ['other-' + i, 'Unrelated ' + i]))
+    let drafts = { ...original, active: 'Old', discarded: 'Remove me' } as Record<string, string>
+    const checkpoint = () => document.persistent.checkpoint(key, { version: 1, state: { agentComposerDrafts: drafts } })
+    await native.write(JSON.stringify({ state: { agentComposerDrafts: drafts }, version: 1, draftDelta: 'original opaque field' }))
+    await document.hydrate()
+    await checkpoint()
+    drafts = editComposerDraft(drafts, 'active', 'New')
+    drafts = editComposerDraft(drafts, 'discarded', null)
+    drafts = editComposerDraft(drafts, '__proto__', 'Literal owner key')
+    loseReply = true
+    await expect(checkpoint()).rejects.toThrow('Original save reply lost')
+    const lost = requests.at(-1)!
+    expect(JSON.parse(lost).inputQueueDelta.draftRows.agentComposerDrafts).toEqual({
+      active: 'New', discarded: null, ['__proto__']: 'Literal owner key'
+    })
+    expect(lost).not.toContain('Unrelated')
+    drafts = editComposerDraft(drafts, 'active', 'Final')
+    await checkpoint()
+    expect(JSON.parse(requests.at(-1)!).state.agentComposerDrafts).toEqual(drafts)
+    expect(JSON.parse((await native.read())!)).toEqual({ state: { agentComposerDrafts: drafts }, version: 1, draftDelta: 'original opaque field' })
+
+    const archive = join(directory, 'backup')
+    await mkdir(archive)
+    const cut = await native.recoverySource().capture(archive)
+    expect(cut.gaps).toEqual([])
+    const saved = cut.members.find(member => member.id === 'document')!
+    const bytes = await readFile(saved.file)
+    const sha256 = createHash('sha256').update(bytes).digest('hex')
+    for (const operationId of ['first-loss', 'second-loss']) {
+      await unlink(native.databasePath)
+      const cold = new WorkbenchUserStateStore(native.path)
+      const output = join(directory, operationId)
+      await mkdir(output)
+      const source = cold.recoverySource()
+      const prepared = await source.prepareRestore!([{ ...saved, sha256, operationId }], output)
+      expect(prepared.state).toBe('prepared')
+      if (prepared.state !== 'prepared') throw Error('Expected original snapshot')
+      await source.restoreMissing!(prepared.members[0]!)
+      expect(JSON.parse((await cold.read())!).state.agentComposerDrafts).toEqual(drafts)
+      expect(await readFile(saved.file)).toEqual(bytes)
+    }
+  } finally { await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 10 }) }
+})
+
+it('keeps a competing SQLite commit through a sparse draft save and its full retry', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  const directory = await mkdtemp(join(tmpdir(), 'workbench-draft-conflict-'))
+  try {
+    const native = new WorkbenchUserStateStore(join(directory, 'workbench.json'))
+    const writer = {}, requests: string[] = []
+    const document = createWorkbenchUserDocument({
+      readWorkbenchState: () => native.read(), importWorkbenchState: value => native.importIfAbsent(value),
+      writeWorkbenchState: (value, discoverDraftRows) => {
+        requests.push(value)
+        return native.writeFromRenderer(writer, { value, writeRevision: requests.length, ...(discoverDraftRows ? { discoverDraftRows } : {}) }, () => true)
+      }
+    }, browser)
+    let drafts = { active: 'Original' } as Record<string, string>
+    const checkpoint = () => document.persistent.checkpoint(key, { version: 1, state: { agentComposerDrafts: drafts } })
+    await document.hydrate()
+    await checkpoint()
+    const competing = new DatabaseSync(native.databasePath)
+    try {
+      competing.prepare("UPDATE document_rows SET body = ? WHERE scope = 'agentComposerDrafts' AND name = 'active'")
+        .run(JSON.stringify('Winning concurrent save'))
+    } finally { competing.close() }
+    drafts = editComposerDraft(drafts, 'active', 'Stale')
+    await expect(checkpoint()).rejects.toMatchObject({ code: 'WORKBENCH_USER_DATABASE_CHANGED' })
+    expect(JSON.parse(requests.at(-1)!).inputQueueDelta.draftRows.agentComposerDrafts).toEqual({ active: 'Stale' })
+    drafts = editComposerDraft(drafts, 'second', 'Subsequent input')
+    await expect(checkpoint()).rejects.toMatchObject({ code: 'WORKBENCH_USER_DATABASE_CHANGED' })
+    expect(JSON.parse(requests.at(-1)!).state.agentComposerDrafts).toEqual(drafts)
+    expect(JSON.parse((await native.read())!).state.agentComposerDrafts).toEqual({ active: 'Winning concurrent save' })
+  } finally { await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 10 }) }
 })
