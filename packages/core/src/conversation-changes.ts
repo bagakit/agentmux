@@ -54,8 +54,8 @@ export function conversationFrontierHasSource(frontier: ConversationFrontier, so
 }
 export type ConversationVersionedAnchor = { record: ConversationItemRef; revision: string; frontier: ConversationCheckpoint }
 export type ConversationTimelineReadInput = ConversationRef & { limit?: number; cursor?: string; maxBytes?: number; record?: ConversationItemRef; anchor?: ConversationVersionedAnchor; view?: string; nativeSource?: { providerId: string; nativeSessionId: string };
-  /** Older expansion must retain every accepted contribution or leave the original view unchanged. */
-  preserveCurrent?: boolean; processDetails?: 'deferred'; inputProjection?: 'committed' }
+  /** An adjacent expansion must retain every accepted contribution or leave the original view unchanged. */
+  preserveCurrent?: boolean; retainLatest?: true; processDetails?: 'deferred'; inputProjection?: 'committed' }
 export type ConversationUnit = { event: ConversationEvent; records: readonly ConversationReadRecord[] }
 export type ConversationBaseRange = { kind: 'base'; from: number; count: number }
 export type ConversationUnitEntry = JsonReadEntry<ConversationUnit> | ConversationBaseRange
@@ -65,7 +65,7 @@ export type ConversationWindowBoundary = { record: ConversationItemRef; revision
 export type ConversationReadWindow = { id: string; revision: number; itemCount: number; complete: boolean;
   view: string | null; replay: string; checkpoint: ConversationCheckpoint; anchor?: ConversationVersionedAnchor;
   outside: { older: ConversationWindowBoundary | null; newer: ConversationWindowBoundary | null };
-  navigation: { older: string | null; newer: string | null; available?: { older: string | null; newer: string | null } } }
+  navigation: { older: string | null; newer: string | null; latest?: string; available?: { older: string | null; newer: string | null } } }
 export type AgentConversationReadPage = ConversationRef & { sourceHostId: string; scope: ConversationScope; coverage: readonly ConversationSourceCoverage[];
   order: ConversationTimeline['order'] & { direction: 'newest-first' }; items: readonly ConversationUnitEntry[]; nextCursor: string | null; budgetBytes: number; window: ConversationReadWindow;
   processDetails?: 'deferred'; update?: 'unchanged' | ConversationRelativeUpdate }
@@ -301,7 +301,7 @@ function optionValues(value: Record<string, unknown>) {
     ...(value.view === undefined ? {} : { view: text(value.view, 131_072) }) }
 }
 export function parseConversationTimelineReadInput(value: unknown): ConversationTimelineReadInput {
-  const p = rpcRecord(value, ['hostId', 'agentSessionId', 'limit', 'cursor', 'maxBytes', 'record', 'anchor', 'view', 'nativeSource', 'preserveCurrent', 'processDetails', 'inputProjection'])
+  const p = rpcRecord(value, ['hostId', 'agentSessionId', 'limit', 'cursor', 'maxBytes', 'record', 'anchor', 'view', 'nativeSource', 'preserveCurrent', 'retainLatest', 'processDetails', 'inputProjection'])
   const ref = parseConversationRef({ hostId: p.hostId, agentSessionId: p.agentSessionId })
   const relative = typeof p.cursor === 'string' ? originalRelativeConversationView(p.cursor) : undefined
   if (relative !== undefined && (conversationViewUpdatePrefix(relative) !== CONVERSATION_VIEW_RANGE_PREFIX ||
@@ -313,9 +313,12 @@ export function parseConversationTimelineReadInput(value: unknown): Conversation
   if (p.record !== undefined && (p.anchor !== undefined || p.view !== undefined || p.nativeSource !== undefined)) return bad('An exact current record cannot be combined with another read mode.')
   if (p.preserveCurrent !== undefined && typeof p.preserveCurrent !== 'boolean') return bad('Window preservation must be a boolean.')
   if (p.preserveCurrent && (p.cursor === undefined || p.record !== undefined || p.anchor !== undefined || p.view !== undefined || p.nativeSource !== undefined)) return bad('Window preservation requires an original adjacent cursor and its wire continuations.')
+  if (p.retainLatest !== undefined && (p.retainLatest !== true || p.anchor !== undefined || p.record !== undefined))
+    return bad('Latest retention requires an ordinary reading window.')
   const record = p.record === undefined ? undefined : itemRef(p.record, { hostId: text(rpcRecord(p.record).hostId), agentSessionId: ref.agentSessionId })
   const native = p.nativeSource === undefined ? undefined : rpcRecord(p.nativeSource, ['providerId', 'nativeSessionId'])
   return { ...ref, ...options(p), ...(p.preserveCurrent === undefined ? {} : { preserveCurrent: p.preserveCurrent as boolean }), ...(record ? { record } : {}), ...(native ? { nativeSource: { providerId: text(native.providerId), nativeSessionId: text(native.nativeSessionId) } } : {}),
+    ...(p.retainLatest === true ? { retainLatest: true } : {}),
     ...(p.anchor === undefined ? {} : { anchor: parseConversationVersionedAnchor(p.anchor, ref) }), ...(p.inputProjection === 'committed' ? { inputProjection: p.inputProjection } : {}) }
 }
 export function parseConversationChangesInput(value: unknown): ConversationChangesInput {
@@ -593,11 +596,12 @@ function basePage(value: unknown, input: ConversationTimelineReadInput, changes 
     const point = rpcRecord(value, ['record', 'revision'])
     return { record: itemRef(point.record, source, accepted), revision: revision(point.revision) }
   }
-  const navigation = rpcRecord(w.navigation, ['older', 'newer', 'available'])
+  const navigation = rpcRecord(w.navigation, ['older', 'newer', 'latest', 'available'])
   const navigationCursor = (value: unknown) => value === null ? null : text(value, 131_072)
   const available = navigation.available === undefined ? undefined : rpcRecord(navigation.available, ['older', 'newer'])
   if (available && (!w.complete || w.anchor || available.older !== null && navigation.older === null || available.newer !== null && navigation.newer === null)) return bad()
   if (!w.complete && (navigation.older !== null || navigation.newer !== null)) return bad()
+  if (navigation.latest !== undefined && (!w.complete || navigation.newer === null || w.anchor)) return bad()
   const anchor = w.anchor === undefined ? undefined : parseConversationVersionedAnchor(w.anchor, input)
   if (input.record && (anchor || w.complete && Number(w.itemCount) === items.length && items.every(entry => entry.kind === 'item') &&
       !items.some(entry => entry.kind === 'item' && entry.item.records.some(record => same(record.reference, input.record))))) return bad('The current record location does not include its requested original.')
@@ -607,6 +611,7 @@ function basePage(value: unknown, input: ConversationTimelineReadInput, changes 
     ...(anchor ? { anchor } : {}), complete: w.complete, view: w.view === null ? null : text(w.view, 131_072), replay: text(w.replay, 131_072), checkpoint,
     outside: { older: boundary(outside.older), newer: boundary(outside.newer) },
     navigation: { older: navigationCursor(navigation.older), newer: navigationCursor(navigation.newer),
+      ...(navigation.latest === undefined ? {} : { latest: text(navigation.latest, 131_072) }),
       ...(available ? { available: { older: navigationCursor(available.older), newer: navigationCursor(available.newer) } } : {}) } }
   if (relative && (relative.base.id !== window.id || relative.base.revision >= window.revision || window.anchor)) return bad()
   return { hostId: input.hostId, agentSessionId: input.agentSessionId, ...(input.processDetails ? { processDetails: input.processDetails } : {}), sourceHostId: source.hostId, scope: accepted, coverage: coverage(p.coverage, source, accepted), order: order as AgentConversationReadPage['order'], items, nextCursor: p.nextCursor === null ? null : text(p.nextCursor, 131_072), budgetBytes: Number(p.budgetBytes), window, ...(relative ? { update: relative } : {}) }

@@ -45,7 +45,7 @@ type Batch = { index: number; offset: number;
 type HistorySource = 'native' | 'captured'
 type HistoryPages = { native: number; captured: number }
 type Cursor = ConversationRef & { processDetails?: 'deferred'; inputProjection?: 'committed'; version: 1; mode: 'inspect' | 'changes'; scope: ConversationFrontier['scope']; position: Position;
-  opening?: true; through?: ConversationCheckpoint; recover?: ConversationCheckpoint; changeSource?: ConversationSourceRef; batch?: Pick<Batch, 'index' | 'offset'>; checkpoint?: ConversationFrontier; anchor?: ConversationVersionedAnchor; record?: ConversationItemRef; viewId?: string; viewRevision?: number; snapshotId?: string; pageIndex?: number; sourcePages?: HistoryPages; availableSource?: HistorySource; direction?: 'newer'; preserveCurrent?: true; unchanged?: true; ranges?: true }
+  opening?: true; through?: ConversationCheckpoint; recover?: ConversationCheckpoint; changeSource?: ConversationSourceRef; batch?: Pick<Batch, 'index' | 'offset'>; checkpoint?: ConversationFrontier; anchor?: ConversationVersionedAnchor; record?: ConversationItemRef; viewId?: string; viewRevision?: number; snapshotId?: string; pageIndex?: number; sourcePages?: HistoryPages; availableSource?: HistorySource; direction?: 'newer'; latest?: true; preserveCurrent?: true; unchanged?: true; ranges?: true }
 type HistoryPosition = { position: Position; only?: HistorySource; after: Position; checkpoint: ConversationFrontier; limit: number; more: boolean;
   native?: { witness: string; first: string; last: string; count: number; membership?: string; ids?: readonly string[] };
   captured?: { first: number; last: number; count: number; membership?: string };
@@ -76,14 +76,14 @@ type Snapshot = { rows: ConversationSourceRecord[]; batch: Batch; units: Complet
 /** Accepted source position. The view's lookup borrows the ID and witness of its measured history page. */
 type NativeLocation = { witness: string; offset: number; revisioned?: true }
 type ReadingView = ConversationRef & { openingScope?: ConversationFrontier['scope']; pendingOpening?: PendingOpening; nativeLocations: Map<string, NativeLocation>; processDetails?: 'deferred'; id: string; scope: ConversationFrontier['scope']; revision: number; rows: ConversationSourceRecord[];
-  checkpoint: ConversationFrontier; snapshots: Map<string, Snapshot>; accepted?: { id: string; frame: Snapshot };
+  checkpoint: ConversationFrontier; snapshots: Map<string, Snapshot>; accepted?: { id: string; frame: Snapshot }; retainLatest: boolean; latest?: { id: string; frame: Snapshot };
   outside: ConversationReadWindow['outside']; history: HistoryPosition[]; anchor?: ConversationReadWindow['anchor']; capturedBodyGap?: CapturedBodyGap; inputWitnesses: ConversationInputWitnessIndex }
 /** Temporary views live until their explicit release or this Reader owner's disposal.
  * Stopping observation parks a workface; unrelated reads cannot expire its continuation. */
 export class ConversationReaderState {
   private readonly views = new Map<string, ReadingView>()
-  create(ref: ConversationRef, checkpoint: ConversationFrontier, processDetails?: 'deferred'): ReadingView {
-    const view: ReadingView = { ...ref, ...(processDetails ? { processDetails } : {}), id: mintObjectId(), scope: checkpoint.scope, revision: 0, rows: [], history: [], nativeLocations: new Map(), checkpoint, snapshots: new Map(), outside: { older: null, newer: null }, inputWitnesses: new ConversationInputWitnessIndex() }
+  create(ref: ConversationRef, checkpoint: ConversationFrontier, processDetails?: 'deferred', retainLatest = false): ReadingView {
+    const view: ReadingView = { ...ref, ...(processDetails ? { processDetails } : {}), id: mintObjectId(), scope: checkpoint.scope, revision: 0, rows: [], history: [], nativeLocations: new Map(), checkpoint, snapshots: new Map(), retainLatest, outside: { older: null, newer: null }, inputWitnesses: new ConversationInputWitnessIndex() }
     this.views.set(view.id, view); return view
   }
   get(id: string, ref: ConversationRef, scope: ConversationFrontier['scope']): ReadingView {
@@ -1001,6 +1001,24 @@ function acceptHistoryPosition(previousPosition: HistoryPosition | undefined, lo
   }
   return previousPosition ?? observed
 }
+/** Only replay a complete adjacent contribution at its accepted cut. */
+function retainedHistoryPage(latest: Snapshot, position: HistoryPosition, current: readonly ConversationSourceRecord[], only?: HistorySource): LoadedBatch | undefined {
+  const native = only !== 'captured' ? position.native : undefined
+  const captured = only !== 'native' ? position.captured : undefined
+  const belongs = (row: ConversationSourceRecord) => row.order.kind === 'native-page'
+    ? native && row.order.pageWitness === native.witness
+    : captured && row.order.kind === 'captured-stream' && row.order.firstSequence >= captured.first && row.order.firstSequence <= captured.last
+  const count = (native?.count ?? 0) + (captured?.count ?? 0)
+  let rows = latest.rows.filter(belongs)
+  if (rows.length < count) rows = [...new Map([...rows, ...current.filter(belongs)].map(row => [row.id, row])).values()]
+  if (rows.length !== count) return
+  const coverage = latest.batch.coverage.filter(source => !only || source.source.kind === only)
+  if (coverage.some(source => source.current === 'unavailable')) return
+  // The pinned frame proves the records and cut. Its read extent may describe
+  // a different page and must not be reported for this adjacent replay.
+  return { rows, batch: { index: 0, offset: 0, after: position.after, end: latest.checkpoint, more: position.more,
+    coverage: coverage.map(source => ({ ...source, readExtent: { through: 'accepted-records' } })) } }
+}
 /** Original accepted page adjacency, never timestamps or opaque-cursor ordering. */
 function historyNavigation(rows: readonly ConversationSourceRecord[], history: readonly HistoryPosition[], coverage: readonly ConversationSourceCoverage[] = [], attempt?: Cursor) {
   // One short-lived inventory of the bounded accepted frame. Original page
@@ -1137,7 +1155,8 @@ async function read(input: ConversationTimelineReadInput | ConversationChangesIn
     if (!state.viewId) { state.viewId = token.viewId; state.viewRevision = token.viewRevision! }
   }
   const created = !state.viewId
-  const view = state.viewId ? port.state.get(state.viewId, ref, state.scope) : port.state.create(ref, state.checkpoint!, state.processDetails)
+  const view = state.viewId ? port.state.get(state.viewId, ref, state.scope)
+    : port.state.create(ref, state.checkpoint!, state.processDetails, 'retainLatest' in input && input.retainLatest)
   if (view.processDetails !== state.processDetails) return fail('The accepted view changed its original process detail representation.', 'AGENT_SESSION_HISTORY_INVALID_CURSOR')
   if (first && 'pending' in first && first.pending) view.pendingOpening = first.pending
   let delivered = false
@@ -1173,18 +1192,35 @@ async function read(input: ConversationTimelineReadInput | ConversationChangesIn
         })])
       } finally { if (cancel) signal?.removeEventListener('abort', cancel) }
     }
-    const requestKey = hash(JSON.stringify([mode, state.viewRevision ?? view.revision, state.checkpoint, state.through, state.recover, state.changeSource,
-      state.position, state.opening, state.anchor, state.pageIndex, state.sourcePages, state.availableSource, state.direction, preserveCurrent, state.processDetails, state.ranges]))
+    const requestKey = hash(JSON.stringify([mode, state.latest ? view.revision : state.viewRevision ?? view.revision, state.checkpoint, state.through, state.recover, state.changeSource,
+      state.position, state.opening, state.anchor, state.pageIndex, state.sourcePages, state.availableSource, state.direction, state.latest, preserveCurrent, state.processDetails, state.ranges]))
     if (!state.snapshotId) {
       const repeated = [...view.snapshots].find(([, snapshot]) => snapshot.requestKey === requestKey)
       if (repeated) { state.snapshotId = repeated[0]; state.batch = { index: 0, offset: 0 } }
     }
     let snapshot: Snapshot
+    const freeze = (candidate: Snapshot, baseRevision: number) => {
+      state.viewRevision = baseRevision; state.snapshotId = mintObjectId(); state.batch = { index: 0, offset: 0 }
+      view.snapshots.set(state.snapshotId, candidate)
+      if (view.snapshots.size > 3) for (const id of view.snapshots.keys()) {
+        if (id === view.accepted?.id || id === view.latest?.id) continue
+        view.snapshots.delete(id)
+        break
+      }
+    }
     if (state.snapshotId) {
       const retained = view.snapshots.get(state.snapshotId)
       if (retained && state.unchanged) return unchanged(retained, state.snapshotId)
       if (!retained || !state.batch) return fail('The original frozen window expired. Retain its exact anchor and displayed originals.', 'AGENT_CONVERSATION_VIEW_EXPIRED')
       snapshot = retained
+    } else if (state.latest) {
+      const latest = view.latest?.frame
+      if (!latest || state.viewRevision === undefined || state.viewRevision > view.revision || !same(state.scope, latest.checkpoint.scope))
+        return fail('The retained latest page no longer matches this reading operation.', 'AGENT_CONVERSATION_VIEW_EXPIRED')
+      state.checkpoint = latest.checkpoint
+      const { acceptedWindow: _acceptedWindow, relative: _relative, pendingFragment: _fragment, ...original } = latest
+      snapshot = { ...original, revision: view.revision + 1, requestKey }
+      freeze(snapshot, view.revision)
     } else {
       if (state.viewRevision !== undefined && state.viewRevision !== view.revision || mode === 'changes' && view.revision > 0 && !same(view.checkpoint, state.checkpoint)) return fail('This operation does not continue the accepted window revision and original source cut.', 'AGENT_CONVERSATION_VIEW_EXPIRED')
       const baseRevision = view.revision
@@ -1192,6 +1228,7 @@ async function read(input: ConversationTimelineReadInput | ConversationChangesIn
       const nativePosition = history[state.sourcePages?.native ?? pageIndex]
       let relocated: ReadonlyMap<string, NativeLocation> | undefined
       let indexed: Map<string, ConversationSourceRecord> | undefined
+      let reusedLatest = false
       const indexAccepted = () => indexed ??= new Map(view.rows.map(record => [record.id, record]))
       const inspectPosition = async (index: number, requested?: HistorySource): Promise<LoadedBatch> => {
         if (index > history.length) return fail('The original page position is not adjacent to this window.')
@@ -1201,6 +1238,15 @@ async function read(input: ConversationTimelineReadInput | ConversationChangesIn
         const checkpoint = only ? previousPosition?.checkpoint ?? tail!.checkpoint : state.checkpoint!
         const scope = only ? { sources: state.scope.sources.filter(source => source.kind === only) } : state.scope
         const limit = previousPosition?.limit ?? input.limit ?? 30
+        const latest = state.direction === 'newer' ? view.latest?.frame : undefined
+        const retained = latest && previousPosition && latest.history[index] === previousPosition &&
+          same(latest.checkpoint, view.checkpoint) ? retainedHistoryPage(latest, previousPosition, view.rows, only) : undefined
+        if (retained) {
+          reusedLatest = true
+          if (only && (!requested || state.availableSource))
+            retained.batch.coverage.push(...view.accepted!.frame.batch.coverage.filter(entry => entry.source.kind !== only))
+          return retained
+        }
         const originalPort = previousPosition?.head ? { ...port, nativePage: async () => previousPosition.head!.page } : port
         const loaded = first?.loaded ?? (previousPosition?.live ? await liveSpanBatch(ref, port, scope, previousPosition, view.checkpoint)
           : await inspectBatch(ref, originalPort, { ...state, position, checkpoint, scope }, limit,
@@ -1371,7 +1417,9 @@ async function read(input: ConversationTimelineReadInput | ConversationChangesIn
       let inputAdoption = inputWitnesses.context(rows)
       const removedBeforeProjection = removed.size
       const retainedUnits = new Map(previous?.units.map(unit => [unit.event.id, unit]))
-      const noticeOrigins = await readConversationNoticeOrigins(rows, frontier, port, previous?.checkpoint, retainedUnits)
+      const latestUnits = reusedLatest ? view.latest?.frame.units : undefined
+      const noticeOrigins = await readConversationNoticeOrigins(rows, frontier, port, previous?.checkpoint,
+        latestUnits ? new Map([...latestUnits.map(unit => [unit.event.id, unit] as const), ...retainedUnits]) : retainedUnits)
       if (baseRevision !== view.revision)
         return fail('Another read advanced the accepted window. Read its complete original window to recover.', 'AGENT_CONVERSATION_VIEW_EXPIRED')
       let projected = projection(ref, frontier.scope, rows, loaded.batch.coverage, inputAdoption, preserveCurrent, retainedUnits, noticeOrigins)
@@ -1394,13 +1442,7 @@ async function read(input: ConversationTimelineReadInput | ConversationChangesIn
         const relative = relativeFrame(view.id, previous, wire(previous), wire(snapshot))
         if (relative) snapshot.relative = relative
       }
-      state.viewRevision = baseRevision; state.snapshotId = mintObjectId(); state.batch = { index: 0, offset: 0 }
-      view.snapshots.set(state.snapshotId, snapshot)
-      if (view.snapshots.size > 3) for (const id of view.snapshots.keys()) {
-        if (id === view.accepted?.id) continue
-        view.snapshots.delete(id)
-        break
-      }
+      freeze(snapshot, baseRevision)
     }
     const batch = snapshot.batch, relative = ranges ? snapshot.relative : undefined
     const units = relative?.items ?? wireUnits(snapshot, state.processDetails, port.nativeRecordAvailable === true)
@@ -1421,6 +1463,10 @@ async function read(input: ConversationTimelineReadInput | ConversationChangesIn
       if (index < units.length) return wireCursor({ ...state, position: {}, batch: { index, offset } })
       return mode === 'inspect' ? historyCursor(navigation.older) : null
     }
+    const latest = navigation.newer !== null && !snapshot.anchor ? view.latest?.frame : undefined
+    const latestCursor = latest && same(latest.checkpoint.scope, snapshot.checkpoint.scope) ? encode({ ...ref, version: 1, mode: 'inspect',
+      scope: latest.checkpoint.scope, position: {}, checkpoint: latest.checkpoint, viewId: view.id, viewRevision: snapshot.revision, latest: true,
+      ...(state.processDetails ? { processDetails: state.processDetails } : {}), ...(state.inputProjection ? { inputProjection: state.inputProjection } : {}) }) : undefined
     const result = (index: number, offset: number, entries = items) => {
       const complete = index >= units.length
       const checkpoint = { ...target, sourceHostId: ref.hostId, frontier: complete ? snapshot.checkpoint : { ...state.checkpoint!, scope: snapshot.checkpoint.scope } }
@@ -1430,6 +1476,7 @@ async function read(input: ConversationTimelineReadInput | ConversationChangesIn
           ...(snapshot.anchor ? { anchor: { ...snapshot.anchor, frontier: checkpoint } } : {}),
           view: complete ? encode({ ...ref, ...(state.processDetails ? { processDetails: state.processDetails } : {}), ...(state.inputProjection ? { inputProjection: state.inputProjection } : {}), version: 1, mode: 'inspect', scope: snapshot.checkpoint.scope, position: {}, viewId: view.id, viewRevision: snapshot.revision }, snapshot.anchor ? '' : CONVERSATION_VIEW_RANGE_PREFIX) : null,
           replay: wireCursor({ ...state, position: {}, batch: state.batch! }), checkpoint, outside: snapshot.outside, navigation: { older: complete ? historyCursor(navigation.older) : null, newer: complete ? historyCursor(navigation.newer, 'newer') : null,
+            ...(complete && latestCursor ? { latest: latestCursor } : {}),
             ...(complete && !snapshot.anchor && navigation.available !== undefined ? { available: {
               older: navigation.available ? historyCursor(navigation.available.older, undefined, navigation.available.source) : null,
               newer: navigation.available ? historyCursor(navigation.available.newer, 'newer', navigation.available.source) : null
@@ -1506,6 +1553,7 @@ async function read(input: ConversationTimelineReadInput | ConversationChangesIn
       view.rows = snapshot.rows; view.revision = snapshot.revision; view.checkpoint = snapshot.checkpoint; view.outside = snapshot.outside; view.history = snapshot.history; if (snapshot.anchor) view.anchor = snapshot.anchor; if (snapshot.capturedBodyGap) view.capturedBodyGap = snapshot.capturedBodyGap; view.inputWitnesses.accept(snapshot.inputRecords)
       snapshot.inputRecords = []; snapshot.acceptedWindow = parsed.window
       view.accepted = { id: state.snapshotId!, frame: snapshot }
+      if (view.retainLatest && !snapshot.anchor && snapshot.navigation.newer === null && snapshot.units.length) view.latest = view.accepted
     }
     delivered = true
     return parsed
@@ -1604,6 +1652,7 @@ export function forwardConversationPage<T extends AgentConversationReadPage>(pag
   return { ...page, hostId: input.hostId, budgetBytes: input.maxBytes ?? CONVERSATION_DEFAULT_READ_BYTES,
     nextCursor: page.nextCursor === null ? null : wrap(page.nextCursor),
     window: { ...page.window, ...(page.window.anchor ? { anchor: { ...page.window.anchor, frontier: { ...page.window.anchor.frontier, hostId: input.hostId } } } : {}), view: page.window.view === null ? null : wrap(page.window.view), replay: wrap(page.window.replay), navigation: { older: page.window.navigation.older ? wrap(page.window.navigation.older) : null, newer: page.window.navigation.newer ? wrap(page.window.navigation.newer) : null,
+        ...(page.window.navigation.latest ? { latest: wrap(page.window.navigation.latest) } : {}),
         ...(page.window.navigation.available ? { available: { older: page.window.navigation.available.older ? wrap(page.window.navigation.available.older) : null,
           newer: page.window.navigation.available.newer ? wrap(page.window.navigation.available.newer) : null } } : {}) }, checkpoint: { ...page.window.checkpoint, hostId: input.hostId } },
     coverage: page.coverage.map(source => ({ ...source, gaps: source.gaps.map(gap => gap.continuation ? { ...gap, continuation: wrap(gap.continuation) } : gap) })),
