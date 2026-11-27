@@ -81,6 +81,23 @@ module.exports = async function exerciseAgentMentions({ win, read, until, settle
   await capture('launcher-light-other.png', 'Reverse Tab targets the unpinned Agent in a narrow Launcher')
   await key('Escape', 27)
   assert.ok((await contents(input)).focus)
+  await prepare(input, ' @发布核查')
+  await until('the launcher opens two choices before a live ranking change', async () => (await rows()).length === 2)
+  await key('Tab', 9)
+  const before = await rows()
+  assert.ok(before[0].focused && before[0].text.includes('reading'))
+  await read('window.agentMentionsProof.promoteOther()')
+  await until('the other Agent moves ahead in the same open query', async () => (await rows())[0]?.text.includes('interrupted'))
+  const after = await rows()
+  const focus = await read('({tag:document.activeElement.tagName, role:document.activeElement.getAttribute("role"), context:document.activeElement.querySelector(".composer__suggestion-context")?.textContent})')
+  await capture('launcher-light-reordered.png', 'Another Agent receives a pin and recent activity while the original choice is focused')
+  await key('Enter', 13)
+  const draft = await contents(input)
+  const references = draft.doc.content.flatMap(paragraph => paragraph.content ?? []).filter(node => node.type === 'toolReference').map(node => node.attrs.reference)
+  result.reorder = {before, after, focus, references, draftFocused:draft.focus}
+  assert.ok(after[1].focused, 'Original Agent must retain focus after reorder. Active element: ' + JSON.stringify(focus))
+  assert.deepEqual(references, ['amux://agent/reading', 'amux://agent/reading'])
+  assert.equal(draft.focus, true)
   assert.equal(await read('window.agentMentionsProof.drafts().working'), submitted)
   result.passed = true
 }

@@ -347,7 +347,17 @@ if (window.__agentMentionsScene) {
     kind:'assistant_message', source:'native-hook', status:'complete', createdAt:at, updatedAt:at, content:recap}]}},
   pinnedItems:{['focus:agents:' + JSON.stringify(['local', workspace.id])]:[key]}
  })
- window.agentMentionsProof = {at, recap, drafts:() => useAppStore.getState().agentComposerDrafts}
+ window.agentMentionsProof = {at, recap, drafts:() => useAppStore.getState().agentComposerDrafts,
+  promoteOther() {
+   const current = useAppStore.getState(), at = Date.now(), id = 'interrupted'
+   const scope = 'focus:agents:' + JSON.stringify(['local', workspace.id])
+   useAppStore.setState({
+    pinnedItems: {...current.pinnedItems, [scope]:[...current.pinnedItems[scope], JSON.stringify(['host', 'local', id])]},
+    timelines: {...current.timelines, [id]:{agentSessionId:id, sourceHostId:'local', revision:2, items:[{id:'new-update', agentSessionId:id,
+     kind:'assistant_message', source:'native-hook', status:'complete', createdAt:at, updatedAt:at, content:'部署回执已到。'}]}}
+   })
+  }
+ }
 }
 if(window.__inlineRenameScene)prepareInlineRename({api,useAppStore})
 if(window.__sourceConnectionScene)prepareSourceConnection({api,snapshot,opening,useAppStore})
