@@ -2,6 +2,7 @@ import type { MobileQuestionReplyAttempt } from './question-replies'
 import type { MobileMoteMainInput } from './mote-main-input'
 import type { AgentInputMoteSource, AgentInputSubmissionReceipt, AgentInputWaitRef, AgentInputWaitStopReceipt, AgentSessionHistoryQuestionAnswer, AgentMuxAgentInteractionInput, AgentMuxInteractionOperationReceipt, AgentPromptSubmissionRecord } from '@agentmux/core'
 import type { AgentPromptCondition } from '@agentmux/core/prompt-condition'
+import { sessionInputGroupId } from '@agentmux/core/conversation'
 import { DeviceProjectionError } from '../recovery/device-storage-lock'
 import { DeviceWorkfaceRecordChangedError, getDeviceWorkface, type ConversationBucket, type ConversationCommit, type ConversationConflict, type ConversationEdit, type ConversationValue, type DraftRecord, type DeviceWorkface, type UnstoredConversationDraft } from '../recovery/device-workface'
 
@@ -43,6 +44,16 @@ export type ResponseAttempt = { phase: PromptAttempt['phase']; message: string;
   receipt?: AgentMuxInteractionOperationReceipt;
   /** Frozen device intent only. Cold readers query Core; they never restore dispatch authority. */
   original?: { input: AgentMuxAgentInteractionInput; hostId: string; runtimeId: string | null } }
+
+export function mobileManualInputKey(operationId: string, input: NonNullable<PromptAttempt['manualInput']>) {
+  return { kind: 'prompt' as const, agentSessionId: input.agentSessionId, expectedRun: input.expectedRun, submissionId: operationId }
+}
+
+export function mobilePromptInputGroupId(attempt: PromptAttempt, runtimeId: string | undefined): string | undefined {
+  const originalRuntimeId = attempt.manualInput?.runtimeId ?? attempt.request?.runtimeId ?? attempt.originalRuntimeId
+  const key = attempt.inputReceipt?.key ?? (attempt.manualInput && mobileManualInputKey(attempt.operationId, attempt.manualInput))
+  if (runtimeId && runtimeId === originalRuntimeId && attempt.originalHostId && key) return sessionInputGroupId(attempt.originalHostId, key)
+}
 function restoredMessage(value: PromptAttempt['phase'], interaction = false): string {
   if (value === 'unknown') return interaction
     ? '重启前的答复还没确认送达，不会重复发送。可以打开对话查看。'

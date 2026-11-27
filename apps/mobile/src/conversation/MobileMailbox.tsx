@@ -13,7 +13,7 @@ import { speakerOfUserMessage, type DescribeSpeaker } from '@agentmux/client-ui/
 import type { ClientUiPlatform } from '@agentmux/client-ui/platform'
 import { InputHistoryList, InputHistoryOriginalRecords, sameOriginalReading, type InputHistoryLocalEntry } from '@agentmux/client-ui/components/InputHistoryList'
 import { useAgentInputHistory, type InputHistoryRead } from '@agentmux/client-ui/use-agent-input-history'
-import type { PromptAttempt } from './local-drafts'
+import { mobilePromptInputGroupId, type PromptAttempt } from './local-drafts'
 import { MobileSheetHeader } from '../navigation/MobileSheetHeader'
 
 const ThemeObjectMailboxIcon = semanticIconComponent('object.mailbox')
@@ -67,7 +67,10 @@ export function MobileMailbox({ client, session, connected, messages, inputs, so
       // An open original version stays readable until released; its newer version cannot reuse that row.
       : !group.mailbox.length && group.primary && group.primary.id !== selectedOriginal?.id ? [group.primary] : [])]
   const groupedHistory = { ...history, messages: groupedMessages }
-  const adoptedMessages = new Set(groups.filter(group => group.nativeAdmitted).flatMap(group => group.messages))
+  const adopted = groups.filter(group => group.nativeAdmitted)
+  const adoptedMessages = new Set(adopted.flatMap(group => group.messages))
+  const adoptedGroups = new Set(adopted.map(group => group.id))
+  const runtimeId = client?.runtimeOwnerIdentity?.()?.runtimeId
   const relatedMessages = new Map(groups.flatMap(group => {
     const primary = group === selectedGroup ? selectedOriginal : !group.mailbox.length ? group.primary : null
     return primary ? [[primary.id, group.messages.filter(message => !sameOriginalReading(message, primary))] as const] : []
@@ -123,10 +126,13 @@ export function MobileMailbox({ client, session, connected, messages, inputs, so
             const waiting = attempt.inputReceipt?.control.waiting
             const failure = waiting?.phase === 'native-environment' ? waiting.observation?.failure : waiting?.failure
             const submittingLabel = attempt.manualInput ? '正在保存' : '正在发送'
+            const group = mobilePromptInputGroupId(attempt, runtimeId)
+            const nativeAdmitted = group !== undefined && adoptedGroups.has(group)
             return <div key={attempt.operationId} className="mobile-message-tools__attempt" data-operation-id={attempt.operationId} data-phase={attempt.phase}>
               <MobileDeliveryDetails body={attempt.draft} error={failure ?? diagnostics?.get(attempt.logId ?? '')?.record.error ?? (attempt.message || undefined)}
-                submittingLabel={attempt.phase === 'sending' && !attempt.inputReceipt ? submittingLabel : undefined}
+                submittingLabel={attempt.phase === 'sending' && !attempt.inputReceipt && !nativeAdmitted ? submittingLabel : undefined}
                 inputUnconfirmed={!attempt.inputReceipt && attempt.phase === 'unknown'}
+                nativeAdmitted={nativeAdmitted}
                 logId={attempt.logId} log={attempt.logId ? diagnostics?.get(attempt.logId) : undefined}
                 inputReceipt={attempt.inputReceipt} inputStopReceipt={attempt.manualInput?.stopReceipt}
                 originalRecord={attempt.inputReceipt ? undefined : <small className="mobile-message-tools__attempt-meta">

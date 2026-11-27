@@ -9,7 +9,7 @@ import { expandSemanticReferences } from '@agentmux/client-ui/composer-semantic-
 import { originalInputCanRejoin, projectInputReceipt } from '@agentmux/core/input-receipt-projection'
 import { ClientDeliveryDiagnostics, startDeliveryAttempt, type DeliveryAttemptSeed } from '@agentmux/client-ui/delivery-diagnostics'
 import { deliveryOutcome, errorMessage } from './delivery'
-import type { createLocalDrafts, PromptAttempt } from './local-drafts'
+import { mobileManualInputKey, type createLocalDrafts, type PromptAttempt } from './local-drafts'
 import type { MobileConnection } from './use-hosted-conversation'
 import { readMobileConversationSession, type MobileConversationMetadata } from './mobile-conversation-session'
 import type { ConfirmedAttachmentPrompt } from './attachments'
@@ -283,10 +283,6 @@ export function useMobilePromptController({ local, textDraft, isTextTargetCurren
     void local.save(); redraw(value => value + 1)
     return true
   }
-  function manualKey(original: PromptAttempt) {
-    const input = original.manualInput!
-    return { kind: 'prompt' as const, agentSessionId: input.agentSessionId, expectedRun: input.expectedRun, submissionId: original.operationId }
-  }
   function originalManualClient(original: PromptAttempt) {
     const input = original.manualInput, originalClient = client
     if (!input || !originalClient) throw Object.assign(new Error('这条消息还没连上 Mac。'), { code: 'CONTROL_UNAVAILABLE' })
@@ -339,7 +335,7 @@ export function useMobilePromptController({ local, textDraft, isTextTargetCurren
   async function inspectOriginalManual(source: MobileConversationClient, original: PromptAttempt) {
     return original.moteMain ? (await inspectMobileMoteMain(source, original.moteMain, { operationId: original.operationId,
       agentSessionId: original.manualInput!.agentSessionId, expectedRun: original.manualInput!.expectedRun })).input
-      : mobileCapability(source, 'inspectAgentInput')({ key: manualKey(original) })
+      : mobileCapability(source, 'inspectAgentInput')({ key: mobileManualInputKey(original.operationId, original.manualInput!) })
   }
   async function retryManualInput(key: string, original: PromptAttempt, action: PendingInputAction, readOnly = false) {
     if (readOnly) action.allowUpdate()
@@ -417,7 +413,7 @@ export function useMobilePromptController({ local, textDraft, isTextTargetCurren
       action.dispatched = true; action.allowUpdate(); if (mounted.current) redraw(value => value + 1)
       const stopped = await pending
       if (attempts.current.get(key) !== original || input.stopIntent !== stop) return
-      const stoppedKey = stopped.ref.key, originalKey = manualKey(original)
+      const stoppedKey = stopped.ref.key, originalKey = mobileManualInputKey(original.operationId, input)
       if (stopped.cancelOperationId !== stop.cancelOperationId || stopped.ref.waitGeneration !== stop.ref.waitGeneration ||
           stoppedKey.kind !== 'prompt' || stoppedKey.agentSessionId !== originalKey.agentSessionId ||
           stoppedKey.expectedRun.runId !== originalKey.expectedRun.runId || stoppedKey.submissionId !== originalKey.submissionId) {
@@ -829,7 +825,7 @@ export function useMobilePromptController({ local, textDraft, isTextTargetCurren
   const historyLocalEntries = allAttempts
     .filter(([, original]) => original.draft && session?.hostId && original.originalHostId === session.hostId)
     .map(([key, original]) => ({ id: key + ':' + original.operationId, text: original.draft,
-      ...(original.manualInput && original.originalHostId ? { inputOrigin: { hostId: original.originalHostId, key: manualKey(original) } } : {}) }))
+      ...(original.manualInput && original.originalHostId ? { inputOrigin: { hostId: original.originalHostId, key: mobileManualInputKey(original.operationId, original.manualInput) } } : {}) }))
   const retainedAttempts = allAttempts.filter(([key, original]) => key !== draftKey && original.phase !== 'confirmed')
   let confirmedAttachmentPrompt: ConfirmedAttachmentPrompt | null = null
   if (attempt?.phase === 'confirmed') {

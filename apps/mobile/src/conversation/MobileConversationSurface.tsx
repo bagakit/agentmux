@@ -5,6 +5,8 @@ import { observeReadingScroll, markProgrammaticReadingScroll } from '@agentmux/c
 import type { ConversationReadingGeometry } from '@agentmux/client-ui/conversation-body-work'
 import { MobileDeliveryDetails } from './MobileDeliveryDetails'
 import { isOriginalInputWaitStopped } from '@agentmux/client-ui/message-delivery-presentation'
+import { originalInputAcceptance } from '@agentmux/core/input-receipt-projection'
+import { projectSessionInputs } from '@agentmux/core/conversation'
 import { SemanticIcon } from '@agentmux/client-ui/icons'
 import { mobileQuestionReplyState, reconcileMobileQuestionReplies, submitMobileQuestionReply } from './question-replies'
 import { questionReplyKey } from '@agentmux/client-ui/conversation-question-reply'
@@ -30,7 +32,7 @@ import { ConversationView } from '@agentmux/client-ui/components/ConversationVie
 import type { ConversationMessageProps } from '@agentmux/client-ui/components/ConversationMessage'
 import { createSpeakerResolver, type DescribeSpeaker } from '@agentmux/client-ui/conversation-speaker'
 import { errorMessage } from './delivery'
-import type { PromptAttempt, ResponseAttempt } from './local-drafts'
+import { mobilePromptInputGroupId, type PromptAttempt, type ResponseAttempt } from './local-drafts'
 import { useMobileLocalDrafts } from './local-drafts-owner'
 import type { MobileConnection } from './use-hosted-conversation'
 import { useMobileReadingGesture } from './use-mobile-reading-gesture'
@@ -452,6 +454,21 @@ export function MobileConversationSurface({ client, agentSessionId, draftScope, 
   }, [client, session, agentSessionId, displayName, peerNames, moteDialogue?.page?.main.current, reading.pageOwner, moteTarget, moteName, mainAvatar])
   // Source-history search is keyed by original records, independently of message entities.
   const mailboxMessages = useMemo(() => reading.projection?.originalRecords.flatMap(record => record.input ? [record.input] : []) ?? [], [reading.projection])
+  const showAttempt = Boolean(attempt && (attempt.phase !== 'confirmed' || attempt.logId))
+  const hasAttempts = showAttempt || retainedAttempts.length > 0
+  const currentPage = reading.pageOwner?.client === client && reading.pageOwner?.agentSessionId === agentSessionId
+  const runtimeId = client?.runtimeOwnerIdentity?.()?.runtimeId
+  const adoptedGroups = useMemo(() => {
+    const projection = reading.projection, sourceHostId = projection?.timeline.reference?.hostId
+    if (!hasAttempts || !currentPage || !agentSessionId || !projection || !sourceHostId) return new Set<string>()
+    const groups = projectSessionInputs({ hostId: 'local', sourceHostId, agentSessionId, messages: mailboxMessages, inputs: projection.inputs })
+    return new Set(groups.filter(group => group.nativeAdmitted).map(group => group.id))
+  }, [hasAttempts, currentPage, agentSessionId, reading.projection, mailboxMessages])
+  const representedByConversation = (original: PromptAttempt) => {
+    const groupId = mobilePromptInputGroupId(original, runtimeId)
+    return groupId !== undefined && adoptedGroups.has(groupId) && originalInputAcceptance(original.inputReceipt?.status, true) !== undefined
+  }
+  const visibleRetainedAttempts = retainedAttempts.filter(([, original]) => !representedByConversation(original))
   const appendQuote = (quote: string) => setDraft(`${drafts.current.get(textDraftKey) ?? ''}${drafts.current.get(textDraftKey) ? '\n\n' : ''}${quote}`)
   const readHistoryResource = useCallback<NonNullable<ConversationMessageProps['readHistoryResource']>>(input => {
     if (!client || !agentSessionId) throw new Error('Mac 还没连接，暂时打不开这个资源。')
@@ -487,7 +504,8 @@ export function MobileConversationSurface({ client, agentSessionId, draftScope, 
   const renderPromptAttempt = ([key, original]: [string, PromptAttempt]) => {
     const receipt = original.inputReceipt
     const waiting = receipt?.control.waiting
-    const canStop = receipt?.persistence === 'confirmed' && receipt.status === 'waiting' && !isOriginalInputWaitStopped(receipt, original.manualInput?.stopReceipt)
+    const accepted = originalInputAcceptance(receipt?.status, receipt?.nativeAdoption?.state === 'observed')
+    const canStop = !accepted && receipt?.persistence === 'confirmed' && receipt.status === 'waiting' && !isOriginalInputWaitStopped(receipt, original.manualInput?.stopReceipt)
     const canResend = receipt?.persistence === 'confirmed' && receipt.status === 'not-applied'
     const failure = waiting?.phase === 'native-environment' ? waiting.observation?.failure : waiting?.failure
     const signature = JSON.stringify([key, original.operationId, original.phase, original.phase === 'confirmed' ? original.logId ?? null : null,
@@ -523,7 +541,7 @@ export function MobileConversationSurface({ client, agentSessionId, draftScope, 
             {original.phase === 'sending' && !original.inputReceipt ? <p role="status">正在保存这条消息…</p>
               : original.phase === 'confirmed' && !original.inputReceipt ? <p role="status">之前的输入已送达，最新状态还没读到。这不代表任务已完成。</p>
               : <MobileDeliveryDetails key={original.operationId} body={original.draft} {...diagnostic}
-                onRetry={original.phase === 'confirmed' || checkOnly ? undefined : () => { clearDismissedForOperation(); void retryOriginalPrompt(key) }}
+                onRetry={accepted || original.phase === 'confirmed' || checkOnly ? undefined : () => { clearDismissedForOperation(); void retryOriginalPrompt(key) }}
                 originalActions={<>
                   {checkOnly ? <button type="button" onClick={() => { void checkOriginalPrompt(key) }}>核对原输入</button> : null}
                   {canStop ? <button type="button" onClick={() => { void stopManualInput(key, original) }}>
@@ -752,9 +770,9 @@ export function MobileConversationSurface({ client, agentSessionId, draftScope, 
         {preparationIssue ? <MobileNotice identity={[agentSessionId,preparationIssue]} role="status" className="mobile-compact-notice">{preparationDetail
           ? <details><summary>{preparationIssue}</summary><p className="mobile-compact-notice__detail">{preparationDetail}</p></details>
           : <p>{preparationIssue}</p>}</MobileNotice> : null}
-        {attempt && (attempt.phase !== 'confirmed' || Boolean(attempt.logId)) ? renderPromptAttempt([draftKey, attempt]) : null}
-        {retainedAttempts.length ? <details className="mobile-retained-prompts"><summary>保留的消息 ({retainedAttempts.length})</summary>
-          {retainedAttempts.map(renderPromptAttempt)}
+        {attempt && showAttempt && !representedByConversation(attempt) ? renderPromptAttempt([draftKey, attempt]) : null}
+        {visibleRetainedAttempts.length ? <details className="mobile-retained-prompts"><summary>保留的消息 ({visibleRetainedAttempts.length})</summary>
+          {visibleRetainedAttempts.map(renderPromptAttempt)}
         </details> : null}
         {clipboardFeedback ? <MobileNotice kind="feedback" identity={[clipboardFeedback]} role="status">{clipboardFeedback}</MobileNotice> : null}
         {postureMessage ? <MobileNotice kind="feedback" identity={[agentSessionId, runId, postureMessage]} role="status">{postureMessage}</MobileNotice> : null}

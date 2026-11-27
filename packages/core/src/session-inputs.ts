@@ -1,5 +1,6 @@
 import type { AgentSessionUserMessage } from './types.js'
 import type { AgentInputMailboxItem } from './agent-input-mailbox.js'
+import type { AgentPromptInputKey } from './agent-prompt-condition.js'
 import type { ConversationInputEntity } from './conversation.js'
 import { recordedConversationAuthor } from './conversation-author.js'
 import { externalConversationAuthor } from './external-conversation.js'
@@ -17,6 +18,9 @@ export type SessionInputGroup = {
   author: ConversationAuthor
   nativeAdmitted?: true
 }
+
+/** Match an already established reading group to its original input on the source Host. */
+export const sessionInputGroupId = (sourceHostId: string, key: AgentPromptInputKey): string => `input:${conversationInputIdentity(sourceHostId, key)}`
 
 /** Original typed attribution only; journal reading never authenticates an unknown sender. */
 export function sessionInputMailboxAuthor(item: AgentInputMailboxItem): ConversationAuthor {
@@ -135,7 +139,7 @@ export function projectSessionInputs(input: {
   }
   for (const item of input.mailbox ?? []) {
     const key = item.kind === 'controlled' ? item.intent.key : item.key
-    const id = sourceHostId && key.agentSessionId === agentSessionId ? `input:${conversationInputIdentity(sourceHostId, key)}`
+    const id = sourceHostId && key.agentSessionId === agentSessionId ? sessionInputGroupId(sourceHostId, key)
       : `mailbox:${JSON.stringify([hostId, key, item.sequence])}`
     const value = group(id); value.mailbox.push(item)
     value.authors.push(sessionInputMailboxAuthor(item))

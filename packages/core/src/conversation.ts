@@ -7,7 +7,7 @@ import { projectSessionUserMessages, sessionHistoryTextForReading } from './sess
 import { isPublicReplyText } from './agent-follow-up-prompts.js'
 import { projectConversationTimeline, projectConversationEventFacts, type ConversationProjectionInput } from './conversation-timeline.js'
 import { conversationCoverageWithDiagnostics, conversationRecordId, conversationRecordRole, conversationRecordAuthor, conversationEventPrimary, type ConversationAuthor, type ConversationEvent, type ConversationSourceRecord, type ConversationTimeline } from './conversation-stream.js'
-export { projectSessionInputs, sessionInputMailboxAuthor, type SessionInputGroup } from './session-inputs.js'
+export { projectSessionInputs, sessionInputGroupId, sessionInputMailboxAuthor, type SessionInputGroup } from './session-inputs.js'
 export { capturedToolEdit, type ConversationToolEdit } from './conversation-tool-edit.js'
 
 /** A view of already read facts. The original record owns its body and metadata. */
