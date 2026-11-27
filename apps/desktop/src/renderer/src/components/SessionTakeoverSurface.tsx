@@ -73,6 +73,15 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
   const icons = useAppStore(state => state.spaceObjectIcons)
   const [workingSource, setWorkingSource] = useState(source)
   const subject = takeoverOperationSubject(source)
+  const liveSourceRunId = useAppStore(state => {
+    if (!ordinary || !subject.agentSessionId) return undefined
+    const session = state.sessions.find(value => value.kind === 'agent' && value.control.hostId === subject.hostId &&
+      value.control.agentSessionId === subject.agentSessionId && (source.kind !== 'session' || value.control.run.runId === source.expectedRun.runId))
+    return session?.kind === 'agent' ? session.control.run.runId : undefined
+  })
+  const [closeChoice, setCloseChoice] = useState<{ hostId: string; sessionId: string; runId: string } | null>(null)
+  const closeOriginal = Boolean(closeChoice && closeChoice.hostId === source.hostId && closeChoice.sessionId === subject.agentSessionId &&
+    closeChoice.runId === liveSourceRunId)
   const originals = useAgentOperations(source.derived || !source.hostId ? null : subject)
   const operations = useMemo(() => originals.filter((operation): operation is Extract<AgentOperationFeedback, { kind: 'takeover' }> =>
     operation.kind === 'takeover' && operation.phase !== 'succeeded' && operation.phase !== 'cancelled' &&
@@ -191,6 +200,7 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
   const [clubExecutorChoice, setClubExecutorChoice] = useState<string | null>(null)
   const clubExecutorFieldId = useId()
   const destinationFieldId = useId()
+  const placementFieldId = useId()
   const sourceClubExecutor = scratch?.hostId === source.hostId ? clubExecutors.find(executor => executor.id === source.executorId)?.id : undefined
   const clubExecutor = clubExecutorChoice ?? sourceClubExecutor ?? null
   const followsSourceExecutor = sourceClubExecutor !== undefined && clubExecutor === sourceClubExecutor
@@ -288,7 +298,7 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
   }, [active, closing])
   async function accept(report: AgentMuxSpaceMutationReport, observed?: AgentOperationFeedback, submittedHere = false, afterSubmit = false) {
     if (!mounted.current || submitted.current) return
-    if (observed) settleAgentCreation(observed, report)
+    if (observed && !afterSubmit) settleAgentCreation(observed, report)
     if (report.outcome === 'opened') {
       const current = activeRef.current
       if (promotion && current && submittedHere && report.to && report.agent?.takeover?.nature === 'promotion' &&
@@ -298,7 +308,11 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
         return
       }
       if (!current) { close(false); return }
-      if (afterSubmit && focusTakeoverResult(workingSource, report)) {
+      if (report.agent?.takeover?.source.closeOperationId && !report.sourceStop) {
+        setIssue(null); setUnconfirmed(false); setResult({ report, presentation: 'review' })
+        return
+      }
+      if (afterSubmit && focusTakeoverResult(observed?.kind === 'takeover' ? observed.takeoverSource : workingSource, report)) {
         close(false)
         onOpened?.()
         return
@@ -343,7 +357,9 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
     let submittedHere = false
     let operationKey: string | undefined
     try {
-      const report = await takeOverSession(target ? { ...intent, destination: target } : intent, id,
+      const launch = ordinary && !intent.coreRequest && closeOriginal && closeChoice
+        ? { ...intent, closeOriginalRun: { runId: closeChoice.runId } } : intent
+      const report = await takeOverSession(target ? { ...launch, destination: target } : launch, id,
       () => submitted.current || mounted.current && activeRef.current, previousRequest, operation => {
         // A public Takeover keeps its local progress and exact continuation visible until its receipt.
         // Custom derived actions retain their established background presentation.
@@ -354,7 +370,7 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
           setWorkingSource(operation.takeoverSource)
         }
       })
-      await accept(report, undefined, submittedHere, true)
+      await accept(report, operationKey ? useAppStore.getState().agentOperations[operationKey] : undefined, submittedHere, true)
     }
     catch (error) {
       if (mounted.current && !submitted.current) {
@@ -441,6 +457,7 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
   function chooseAnother() {
     if (busy || !activeRef.current || !closedRequest) return
     setPreviousRequest(closedRequest)
+    setCloseChoice(null)
     const { coreRequest: _original, ...next } = workingSource
     setWorkingSource(next)
     setClosedRequest(null)
@@ -532,13 +549,16 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
     missingOptionDescription="The original resource choice is retained. Choose another destination or return after its observation recovers."
     onValueChange={chooseDestination} disabled={destinationDisabled}
     options={destinationKey ? [...destinations, { value: '', label: 'Clear destination' }] : destinations} />
-  const placementField = <details className="session-takeover__placement" open={chooseDisplayFirst || undefined}><summary>Show in · {placement?.label ?? 'Choose a display location'}</summary>
-    <SelectionField label="Takeover display location" appearance="identity" searchable menuBoundary={takeoverBoundary} searchPlaceholder="Find a display location…"
+  const placementPicker = <SelectionField id={placementFieldId} label="Takeover display location" appearance="identity" searchable menuBoundary={takeoverBoundary} searchPlaceholder="Find a display location…"
       value={placementKey || null} placeholder="Choose a display location" missingOptionLabel="Selected display location unavailable"
       onValueChange={value => { setPlacementKey(value); setSelected(null) }}
       disabled={busy || creatingClub || unconfirmed || closedRequest !== null}
       options={placements} />
-  </details>
+  const placementField = ordinary
+    ? <div><label htmlFor={placementFieldId}>Show in</label>{placementPicker}</div>
+    : <details className="session-takeover__placement" open={chooseDisplayFirst || undefined}>
+      <summary>Show in · {placement?.label ?? 'Choose a display location'}</summary>{placementPicker}
+    </details>
   const executorPicker = !needsDestination || destination && !remotePromotion && !remoteTakeover || workingSource.coreRequest
     ? <>{hostExecutorsUnconfirmed && host
       ? <Notice role="status" tone="unknown" heading="Executor inventory is unconfirmed">
@@ -587,8 +607,17 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
         {reviewedResult ? <section className="session-takeover__promotion-path">
           <h3>{reviewedResult.agent?.initialPrompt === 'confirmed' ? newMote ? 'Main ready' : 'Handoff delivered' : 'Agent created'}</h3>
           <p>{reviewedResult.agent?.takeover?.destination.organization?.title ?? retainedDestination(workingSource)}</p>
+          {reviewedResult.agent?.takeover?.source.closeOperationId && !reviewedResult.sourceStop && !reviewedResult.issues.some(item => item.step === 'source-stop')
+            ? <p role="status">Closing the original session is unconfirmed.</p> : null}
           {reviewedResult.issues.map((item, index) => <p key={index} role="status">{item.message}</p>)}
-          <Button type="button" variant="primary" disabled={busy} onClick={() => { void openTakeoverWorkface(reviewedResult) }}>Open created Agent</Button>
+          <div className="session-takeover__result-actions">
+            {reviewedResult.agent?.takeover?.source.closeOperationId && !reviewedResult.sourceStop && workingSource.coreRequest?.content.kind === 'takeover-agent'
+              ? <Button type="button" disabled={busy} onClick={() => {
+                const request = workingSource.coreRequest
+                if (request?.content.kind === 'takeover-agent') { admitted.current = false; void choose(request.content.executorId) }
+              }}>Retry closing original session</Button> : null}
+            <Button type="button" variant="primary" disabled={busy} onClick={() => { void openTakeoverWorkface(reviewedResult) }}>Open created Agent</Button>
+          </div>
         </section> : retainedPromotion ? <section className="session-takeover__promotion-path">
           <h3>{retainedDestination(workingSource)}</h3>
           <p>{newMote || preparedLaunch ? 'Initial Main' : mainIssue ? 'Main binding' : 'New Thread'}{retainedExecutorName ? ' · ' + retainedExecutorName : ''}</p>
@@ -652,6 +681,11 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
               </div> : null}
               {placementField}
             </div>
+            {ordinary && liveSourceRunId && !workingSource.coreRequest ? <label className="session-takeover__close-source">
+              <input type="checkbox" checked={closeOriginal} disabled={destinationDisabled} onChange={event => setCloseChoice(
+                event.target.checked ? { hostId: subject.hostId, sessionId: subject.agentSessionId!, runId: liveSourceRunId } : null)} />
+              Close original session after handoff
+            </label> : null}
             {executorPicker ? <h3 className="session-takeover__start">Choose an Executor to start</h3> : null}
           </> : history}
           {executorPicker ?? <p className="session-takeover__notice" role={remoteTakeover ? 'status' : undefined}>{remoteTakeover
@@ -665,7 +699,7 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
         <div className="session-takeover__footer" aria-live="polite">
           {busy ? <span><ThemeStatusLoadingIcon size={13} animation="spin" />{unconfirmed || closedRequest ? 'Checking the original request…' : 'Passing the work to your Agent…'}</span>
             : creatingClub ? <span><ThemeStatusLoadingIcon size={13} animation="spin" />Preparing the Mote…</span>
-            : <span>{source.derived ? 'The original work is read automatically. Your original session stays here.' : 'Your original session stays here.'}</span>}
+            : <span>{source.derived ? 'The original work is read automatically. Your original session stays here.' : ordinary && (closeOriginal || workingSource.coreRequest?.content.kind === 'takeover-agent' && workingSource.coreRequest.content.source.closeOperationId) ? 'You can reopen the original conversation from Resume.' : 'Your original session stays here.'}</span>}
           {!ordinary ? <button type="button" className="session-takeover__back" onClick={() => close()}>Back<span aria-hidden="true">Esc</span></button> : null}
         </div>
         {!promotion ? issueFeedback : null}

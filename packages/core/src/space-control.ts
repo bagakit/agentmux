@@ -239,6 +239,7 @@ export type AgentMuxSpaceAgentFact = {
   toolExecution?: import('./agent-tool-execution.js').AgentToolExecutionBinding
 }
 export type AgentMuxSpaceMutationReport = {
+  sourceStop?: import('./agent-stop-receipt.js').AgentMuxAgentStopReceipt
   requestId: string
   outcome: 'opened' | 'moved' | 'unchanged' | 'partial' | 'unknown' | 'retired'
   from: AgentMuxSpaceAddress | null

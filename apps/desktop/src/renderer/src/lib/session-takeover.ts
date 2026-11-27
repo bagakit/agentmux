@@ -31,6 +31,7 @@ type TakeoverSourceDetails = {
   organization?: SpaceAuthorityRef | null
   /** Entry presentation only; Core determines the actual nature from original organization facts. */
   destinationKind?: 'club'
+  closeOriginalRun?: AgentMuxRunRef
   expectedRuntimeId?: string
   /** The original spatial admission owner, independently pinned from the source Agent. */
   coreRuntimeId?: string
@@ -85,6 +86,7 @@ export function takeoverExecution(agentSessionId: string, histories: readonly Ag
 export async function takeoverRequestId(source: TakeoverSource, previousRequestId?: string): Promise<string> {
   const identity = source.kind === 'session' ? ['session', source.agentSessionId, source.expectedRun.runId] : source.kind === 'saved' ? ['saved', source.agentSessionId ?? null, source.nativeSource?.nativeHandle.providerId ?? null, source.nativeSource?.nativeHandle.sessionId ?? null] : source.agentSessionId
   const parts: unknown[] = [source.hostId, identity, source.origin.tabId, source.origin.regionId]
+  if (source.closeOriginalRun) parts.push(['close-source', source.closeOriginalRun.runId])
   if (previousRequestId !== undefined) parts.push(previousRequestId)
   // A derived action is its own intent on the same source, frozen with the instruction it was started with.
   if (source.derived) parts.push(['derived', source.derived.id, source.derived.instruction])
@@ -427,7 +429,7 @@ async function originalTakeoverSource(source: TakeoverSource): Promise<AgentTake
     (session.id === (source.kind === 'session' ? source.presentationSessionId : source.agentSessionId)))
   if (snapshot && (snapshot.kind !== 'agent' || snapshot.control.hostId !== source.hostId)) throw new Error('The original Agent route changed. No replacement source was selected.')
   const agentSessionId = takeoverOperationSubject(source).agentSessionId
-  const expectedRun = source.kind === 'session' ? source.expectedRun : snapshot?.kind === 'agent' ? snapshot.control.run : undefined
+  const expectedRun = source.closeOriginalRun ?? (source.kind === 'session' ? source.expectedRun : snapshot?.kind === 'agent' ? snapshot.control.run : undefined)
   const accepted = currentCoreSpatialGraph()
   const originalRegion = accepted ? originalTakeoverRegion(accepted, source, agentSessionId) : undefined
   let expectedRuntimeId = source.expectedRuntimeId ?? originalRegion?.execution?.runtimeId
@@ -484,7 +486,7 @@ async function takeOverAtDestination(source: TakeoverSource, executorId: string,
       coreRuntimeId = await retainedTakeoverRuntime(held.takeoverSource, held.report)
     } else {
       coreRuntimeId = (await api.spatial.owner(coreRuntimeId)).owner.runtimeId
-      request = { operationId, focus: false, destination, content: { kind: 'takeover-agent', executorId, source: original } }
+      request = { operationId, focus: false, destination, content: { kind: 'takeover-agent', executorId, source: source.closeOriginalRun ? { ...original, closeOperationId: 'stop-' + operationId.slice('takeover:'.length) } : original } }
       if (originalClub && destination.spaceId && !predecessor) {
         const target = { spaceId: destination.spaceId, zoneId: destination.zoneId, expectedResource: originalClub.expectedResource }
         const reading = await api.motePreferences.read({ kind: 'quick', target })
@@ -498,7 +500,8 @@ async function takeOverAtDestination(source: TakeoverSource, executorId: string,
       if (!current()) throw new Error('The original Takeover choice was closed before submission.')
     }
   }
-  const frozen: TakeoverSource = { ...source, ...(coreRuntimeId ? { coreRuntimeId } : {}), coreRequest: structuredClone(request) }
+  const { closeOriginalRun: _choice, ...originalSource } = source
+  const frozen: TakeoverSource = { ...originalSource, ...(coreRuntimeId ? { coreRuntimeId } : {}), coreRequest: structuredClone(request) }
   const reference = beginAgentOperation({ kind: 'takeover', operationId: request.operationId, phase: 'pending', startedAt: Date.now(),
     takeoverSource: frozen, subject: { hostId: source.hostId!, agentSessionId: request.content.kind === 'takeover-agent' ? request.content.source.agentSessionId : source.agentSessionId,
       regionId: source.origin.regionId } })
@@ -515,6 +518,7 @@ async function takeOverAtDestination(source: TakeoverSource, executorId: string,
         ['opened', 'retired'].includes(observed.request.report.outcome)) {
         const held = useAppStore.getState().agentOperations[agentOperationKey(operation)]
         const report = held?.kind === 'takeover' && held.cancellation ? takeoverReport(observed.request.report) : await nameTakeover(frozen, takeoverReport(observed.request.report))
+        if (report.agent?.takeover?.source.closeOperationId && !report.sourceStop) onSubmitted?.(operation)
         settleAgentCreation(operation, report)
         return report
       }

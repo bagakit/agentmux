@@ -331,6 +331,13 @@ export function assertControlResultTarget(request: AgentMuxControlRequest, resul
         if (request.content.kind === 'agent-session' && agent.agentSessionId !== request.content.agentSessionId ||
           request.content.kind === 'new-agent' && agent.executorId !== null && agent.executorId !== request.content.executorId) fail()
         if (request.content.kind === 'new-agent' && request.content.toolWorkspaceId !== undefined && !agent.toolExecution) fail()
+        if (actual.sourceStop) {
+          const source = (agent.takeover as import('./agent-takeover.js').AgentTakeoverProvenance | undefined)?.source
+          if (request.content.kind !== 'takeover-agent' || !source?.closeOperationId ||
+              source.closeOperationId !== request.content.source.closeOperationId || source.hostId !== request.content.source.hostId ||
+              source.agentSessionId !== request.content.source.agentSessionId || source.run?.runId !== request.content.source.expectedRun?.runId ||
+              request.content.source.expectedRuntimeId && source.runtimeId !== request.content.source.expectedRuntimeId) fail()
+        }
         if (request.content.kind === 'fork-agent') {
           const origin = agent.forkedFrom as typeof request.content.source | undefined, expected = request.content.source
           if (agent.agentSessionId === expected.agentSessionId || !origin || origin.agentSessionId !== expected.agentSessionId ||

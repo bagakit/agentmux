@@ -208,7 +208,7 @@ import { rpcControlRequest, rpcControlResult, parseRpcControlResult, assertContr
 import { parseRpcNativeResult } from './rpc-native-codec.js'
 import { parseNativeHistoryParams, parseNativeHistoryResult, parseNativeHistoryResourceParams, parseNativeHistoryResourceResult } from './public-rpc-native-history.js'
 import { parseAgentRestartInput } from './agent-session-recovery/restart-contract.js'
-import { parseAgentStopIdentity } from './agent-stop-receipt.js'
+import { parseAgentStopIdentity, parseAgentStopInspection, parseAgentStopReceipt } from './agent-stop-receipt.js'
 import { observeHostRuntime, parseTailcatListenerObservation } from './host-runtime-observation.js'
 import { observeHostAgentResources } from './host-agent-resources.js'
 import { observeRead } from './observation-read.js'
@@ -771,8 +771,52 @@ export class AgentMuxRpcService {
     catch (cause) { diagnostic = 'Original context observation is unavailable: ' + String(cause) }
     const input = agentTakeoverInput({ hostId: origin.hostId, agentSessionId: origin.agentSessionId, nativeSource: origin.nativeSource,
       executorId: metadata.executorId, diagnostic }, sameCore ? 'local' : null, contextPage, request.moteMain?.target)
-    context.agentTakeover = { requestId: request.requestId, requestDigest, ...input, preparation: { source: { hostId: origin.hostId, runtimeId: identity.runtimeId, agentSessionId: origin.agentSessionId ?? null, ...(origin.nativeSource ? { nativeSource: origin.nativeSource } : {}), ...(origin.executorId ? { executorId: origin.executorId } : {}), run: session?.run ?? null, organization, ...(organizationIssue ? { organizationIssue } : {}) },
+    context.agentTakeover = { requestId: request.requestId, requestDigest, ...input, preparation: { source: { hostId: origin.hostId, runtimeId: identity.runtimeId, agentSessionId: origin.agentSessionId ?? null, ...(origin.closeOperationId ? { closeOperationId: origin.closeOperationId } : {}), ...(origin.nativeSource ? { nativeSource: origin.nativeSource } : {}), ...(origin.executorId ? { executorId: origin.executorId } : {}), run: session?.run ?? null, organization, ...(organizationIssue ? { organizationIssue } : {}) },
       destination: { owner: { runtimeId: current.runtimeId }, organization: destination }, nature: agentTakeoverNature(organization, destination) } }
+  }
+
+  /** Only an explicit continuation can dispatch Stop. An inspection reads its durable receipt. */
+  private async closeTakeoverSource(report: import('./space-control.js').AgentMuxSpaceMutationReport,
+    request: import('./agent-takeover.js').AgentTakeoverSource | undefined, context: AgentMuxRpcCallContext): Promise<import('./space-control.js').AgentMuxSpaceMutationReport> {
+    const agent = report.agent, source = agent?.takeover?.source
+    if (report.outcome !== 'opened' || !report.to || !agent?.runId || agent.initialPrompt !== 'confirmed' ||
+        agent.createOperationId !== report.requestId || agent.retirement || agent.creationFailure || agent.creationPersistence) return report
+    try {
+      if (!source?.closeOperationId || !source.agentSessionId || !source.run || source.agentSessionId === agent.agentSessionId ||
+          request && (source.closeOperationId !== request.closeOperationId || source.run.runId !== request.expectedRun?.runId ||
+            source.agentSessionId !== request.agentSessionId || source.hostId !== request.hostId ||
+            request.expectedRuntimeId && source.runtimeId !== request.expectedRuntimeId))
+        throw new AgentMuxError('The handoff has no matching original Stop target.', 'AGENT_TAKEOVER_SOURCE_CHANGED')
+      const scopes = (await this.clients(source.hostId)).filter(scope => scope.hostId === source.hostId)
+      const client = scopes.length === 1 ? scopes[0]!.client : undefined
+      if (!client || this.endpointUnverified(client) || (await client.agentCreationAuthority()).runtimeId !== source.runtimeId)
+        throw new AgentMuxError('The original source Runtime is unavailable.', 'CONTROL_UNAVAILABLE')
+      const { agentSessionId, run: expectedRun, closeOperationId: operationId } = source
+      const target = { agentSessionId, expectedRun, operationId }
+      // A lost Stop reply may already have retired this exact Run. Read its original record before retry.
+      const observed = await client.inspectAgentStop(target).then(value => parseAgentStopInspection(value, target)).catch(() => undefined)
+      if (observed?.phase === 'retired' && observed.operationIdMatched) {
+        const sourceStop = parseAgentStopReceipt({ ...target, admission: 'retained', lifecycleOperationId: observed.lifecycleOperationId,
+          stages: observed.stages, runtime: observed.runtime, retiredAt: observed.retiredAt,
+          ...(observed.supersededResume ? { supersededResume: observed.supersededResume } : {}) }, { agentSessionId })
+        return { ...report, sourceStop }
+      }
+      if (!request) return report
+      const state = await this.spatial.read()
+      if (!state || takeoverCancellationRecord(state.graph, report.requestId))
+        throw new AgentMuxError('The original handoff is cancelled or its admission is unavailable.', 'AGENT_TAKEOVER_ADMISSION_UNCONFIRMED')
+      context.signal?.throwIfAborted(); await context.assertCurrent?.()
+      if (!client.stopAgent) throw new AgentMuxError('The original Stop owner is unavailable.', 'CONTROL_UNAVAILABLE')
+      const receipt = await client.stopAgent(agentSessionId, expectedRun, { operationId })
+      const sourceStop = parseAgentStopReceipt(receipt, { agentSessionId })
+      if (sourceStop.expectedRun.runId !== expectedRun.runId || sourceStop.admission === 'new' && sourceStop.operationId !== operationId)
+        throw new AgentMuxError('The Stop receipt does not match the selected Run and operation.', 'CONTROL_PROTOCOL_ERROR')
+      return { ...report, sourceStop }
+    } catch (cause) {
+      return { ...report, issues: [...report.issues, { step: 'source-stop', code: 'TAKEOVER_SOURCE_STOP_UNCONFIRMED',
+        message: 'Handoff delivered. Closing the original session is unconfirmed. ' + (cause instanceof Error ? cause.message : String(cause)),
+        recovery: 'Inspect the original Stop operation on the source Host. The receiving Agent is available.' }] }
+    }
   }
 
   private async settleTakeoverMain(report: import('./space-control.js').AgentMuxSpaceMutationReport, advance: boolean, context: AgentMuxRpcCallContext,
@@ -3828,12 +3872,18 @@ export class AgentMuxRpcService {
         : await this.execute(request, nameContext, operationContext)
       if (requestedMoteAddress && resolvedMoteLink) { const focus=result as AgentMuxControlResult; if(focus.operation !== 'focus' || focus.navigation.requested.kind !== 'mote' || focus.navigation.requested.address || focus.navigation.requested.spaceId !== resolvedMoteLink.target.spaceId || focus.navigation.requested.eventId !== resolvedMoteLink.target.eventId) throw new AgentMuxError('Mote navigation returned another original target.','CONTROL_PROTOCOL_ERROR'); result={...focus,navigation:{...focus.navigation,requested:requestedMoteAddress,moteLink:resolvedMoteLink}} }
       const produced = result as AgentMuxControlResult
-      if (produced.operation === 'agent.open' && request.operation === 'agent.open' && request.content.kind === 'takeover-agent' && request.moteMain)
-        result = { operation: 'agent.open', ...await this.settleTakeoverMain(produced, true, operationContext, request.moteMain) }
+      if (produced.operation === 'agent.open' && request.operation === 'agent.open' && request.content.kind === 'takeover-agent') {
+        const report = request.moteMain ? await this.settleTakeoverMain(produced, true, operationContext, request.moteMain) : produced
+        const settled = request.content.source.closeOperationId ? await this.closeTakeoverSource(report, request.content.source, operationContext) : report
+        result = { ...settled, operation: 'agent.open' }
+      }
       if (independentSpatial && method === 'space.inspect') {
         context.signal?.throwIfAborted(); await context.assertCurrent?.()
-        if (produced.operation === 'space.inspect' && produced.request?.report)
-          result = { ...produced, request: { ...produced.request, report: await this.settleTakeoverMain(produced.request.report, false, operationContext) } }
+        if (produced.operation === 'space.inspect' && produced.request?.report) {
+          const report = await this.settleTakeoverMain(produced.request.report, false, operationContext)
+          const settled = report.agent?.takeover?.source.closeOperationId ? await this.closeTakeoverSource(report, undefined, operationContext) : report
+          result = { ...produced, request: { ...produced.request, report: settled } }
+        }
       }
       return rpcControlResult(method, result as AgentMuxControlResult) as AgentMuxRpcResult<M>
     }

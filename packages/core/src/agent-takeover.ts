@@ -3,17 +3,18 @@ export * from './agent-takeover-cancellation.js'
 import { parseAgentNativeResumeSource } from './agent-native-sessions.js'
 import type { AgentNativeResumeSource } from './types.js'
 import { AgentMuxError } from './errors.js'
+import { parseAgentStopIdentity } from './agent-stop-receipt.js'
 import { rpcRecord, rpcString } from './rpc-data.js'
 import { parseSpaceAuthorityRef, type SpaceAuthorityRef, type SpaceAuthoritySource } from './space-reference.js'
 import type { AgentMuxRunRef } from './types.js'
 import type { AgentMuxSpaceAddress } from './space-control.js'
 
 /** The selected source is a locator. The original Core verifies membership and freezes its facts. */
-export type AgentTakeoverSource = { hostId: string; expectedRuntimeId?: string; agentSessionId?: string; expectedRun?: AgentMuxRunRef; nativeSource?: AgentNativeResumeSource; executorId?: string; organization: SpaceAuthorityRef | null }
+export type AgentTakeoverSource = { hostId: string; expectedRuntimeId?: string; agentSessionId?: string; expectedRun?: AgentMuxRunRef; closeOperationId?: string; nativeSource?: AgentNativeResumeSource; executorId?: string; organization: SpaceAuthorityRef | null }
 export type AgentTakeoverOrganization = { reference: SpaceAuthorityRef; kind: 'project' | 'mote'; organizationId: string; title: string }
 export type AgentTakeoverNature = 'takeover' | 'promotion' | 'handson' | 'transfer'
 export type AgentTakeoverProvenance = {
-  source: { hostId: string; runtimeId: string; agentSessionId: string | null; run: AgentMuxRunRef | null; organization: AgentTakeoverOrganization | null; organizationIssue?: string; nativeSource?: AgentNativeResumeSource; executorId?: string }
+  source: { hostId: string; runtimeId: string; agentSessionId: string | null; run: AgentMuxRunRef | null; closeOperationId?: string; organization: AgentTakeoverOrganization | null; organizationIssue?: string; nativeSource?: AgentNativeResumeSource; executorId?: string }
   destination: { owner: { runtimeId: string }; address: AgentMuxSpaceAddress; organization: AgentTakeoverOrganization | null }
   nature: AgentTakeoverNature | null
 }
@@ -37,9 +38,11 @@ export const AGENT_TAKEOVER_METHODS = { 'agent.takeover.ls': 'short' } as const
 const invalid = (message: string, code = 'INVALID_CONTROL_REQUEST'): never => { throw new AgentMuxError(message, code) }
 const run = (value: unknown): AgentMuxRunRef => { const p = rpcRecord(value, ['runId']); return { runId: rpcString(p.runId, 'Original Takeover Run') } }
 export function parseAgentTakeoverSource(value: unknown): AgentTakeoverSource {
-  const p = rpcRecord(value, ['hostId', 'expectedRuntimeId', 'agentSessionId', 'expectedRun', 'organization', 'nativeSource', 'executorId'])
+  const p = rpcRecord(value, ['hostId', 'expectedRuntimeId', 'agentSessionId', 'expectedRun', 'closeOperationId', 'organization', 'nativeSource', 'executorId'])
+  if (p.closeOperationId !== undefined) parseAgentStopIdentity({ agentSessionId: p.agentSessionId, expectedRun: p.expectedRun, operationId: p.closeOperationId })
   if (p.agentSessionId === undefined && (!p.nativeSource || !p.executorId || p.organization !== null || p.expectedRun !== undefined)) invalid('A native-only Takeover retains its exact native locator and Executor, without a fabricated Agent or organization.')
-  return { ...(p.expectedRuntimeId === undefined ? {} : { expectedRuntimeId: rpcString(p.expectedRuntimeId, 'Original Takeover source Runtime') }), hostId: rpcString(p.hostId, 'Original Takeover Host'), ...(p.agentSessionId === undefined ? {} : { agentSessionId: rpcString(p.agentSessionId, 'Original Takeover Session') }),
+  return { ...(p.closeOperationId === undefined ? {} : { closeOperationId: rpcString(p.closeOperationId, 'Original source Stop operation') }),
+    ...(p.expectedRuntimeId === undefined ? {} : { expectedRuntimeId: rpcString(p.expectedRuntimeId, 'Original Takeover source Runtime') }), hostId: rpcString(p.hostId, 'Original Takeover Host'), ...(p.agentSessionId === undefined ? {} : { agentSessionId: rpcString(p.agentSessionId, 'Original Takeover Session') }),
     ...(p.nativeSource === undefined ? {} : { nativeSource: parseAgentNativeResumeSource(p.nativeSource) }), ...(p.executorId === undefined ? {} : { executorId: rpcString(p.executorId, 'Original history Executor') }),
     organization: p.organization === null ? null : parseSpaceAuthorityRef(p.organization), ...(p.expectedRun === undefined ? {} : { expectedRun: run(p.expectedRun) }) }
 }
@@ -50,7 +53,7 @@ export function agentTakeoverNature(source: AgentTakeoverOrganization | null, ta
   return source.reference.runtimeId === target.reference.runtimeId && source.kind === target.kind && source.organizationId === target.organizationId ? 'takeover' : 'transfer'
 }
 export function parseAgentTakeoverProvenance(value: unknown): AgentTakeoverProvenance {
-  const p = rpcRecord(value, ['source', 'destination', 'nature']), source = rpcRecord(p.source, ['hostId', 'runtimeId', 'agentSessionId', 'run', 'organization', 'organizationIssue', 'nativeSource', 'executorId'])
+  const p = rpcRecord(value, ['source', 'destination', 'nature']), source = rpcRecord(p.source, ['hostId', 'runtimeId', 'agentSessionId', 'run', 'closeOperationId', 'organization', 'organizationIssue', 'nativeSource', 'executorId'])
   const destination = rpcRecord(p.destination, ['owner', 'address', 'organization'])
   const organization = (value: unknown): AgentTakeoverOrganization | null => {
     if (value === null) return null
@@ -65,9 +68,10 @@ export function parseAgentTakeoverProvenance(value: unknown): AgentTakeoverProve
   const retainedProjectTakeover = p.nature === 'handson' && origin?.kind === 'mote' && target?.kind === 'project'
   if (target && (target.reference.runtimeId !== owner.runtimeId) || !retainedProjectTakeover && p.nature !== agentTakeoverNature(origin, target))
     invalid('Takeover nature or destination disagrees with its original organization facts.')
+  if (source.closeOperationId !== undefined) parseAgentStopIdentity({ agentSessionId: source.agentSessionId, expectedRun: source.run, operationId: source.closeOperationId })
   if (source.agentSessionId === null && (!source.nativeSource || !source.executorId || source.run !== null || origin !== null)) invalid('The native-only source cannot claim a Session, Run or organization.')
   if (source.organizationIssue !== undefined && (typeof source.organizationIssue !== 'string' || !source.organizationIssue || origin !== null)) invalid('An original organization observation issue must keep its organization unknown.')
-  return { source: { ...(source.organizationIssue === undefined ? {} : { organizationIssue: source.organizationIssue as string }), ...(source.nativeSource === undefined ? {} : { nativeSource: parseAgentNativeResumeSource(source.nativeSource) }), ...(source.executorId === undefined ? {} : { executorId: rpcString(source.executorId, 'Original history Executor') }), hostId: rpcString(source.hostId, 'Original Takeover Host'), runtimeId: rpcString(source.runtimeId, 'Original Takeover Runtime'),
+  return { source: { ...(source.closeOperationId === undefined ? {} : { closeOperationId: rpcString(source.closeOperationId, 'Original source Stop operation') }), ...(source.organizationIssue === undefined ? {} : { organizationIssue: source.organizationIssue as string }), ...(source.nativeSource === undefined ? {} : { nativeSource: parseAgentNativeResumeSource(source.nativeSource) }), ...(source.executorId === undefined ? {} : { executorId: rpcString(source.executorId, 'Original history Executor') }), hostId: rpcString(source.hostId, 'Original Takeover Host'), runtimeId: rpcString(source.runtimeId, 'Original Takeover Runtime'),
     agentSessionId: source.agentSessionId === null ? null : rpcString(source.agentSessionId, 'Original Takeover Session'), run: source.run === null ? null : run(source.run), organization: origin },
     destination: { owner, address: location, organization: target }, nature: p.nature as AgentTakeoverNature | null }
 }

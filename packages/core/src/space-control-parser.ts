@@ -1,3 +1,4 @@
+import { parseAgentStopReceipt } from './agent-stop-receipt.js'
 import { parseAgentTakeoverSource, parseAgentTakeoverProvenance } from './agent-takeover.js'
 import { isExecutionDiagnosticCode, type AgentExecutionSourceDiagnostics } from './agent-execution-source-diagnostics.js'
 import { parseAgentToolExecutionBinding } from './agent-tool-execution.js'
@@ -559,7 +560,7 @@ function save(value: unknown, code: Code): AgentMuxSpatialSave {
     reason: nullableString(saved.reason, 'Save reason', code) }
 }
 function report(value: unknown, code: Code): AgentMuxSpaceMutationReport {
-  const source = fields(value, ['requestId', 'outcome', 'from', 'to', 'agent', 'execution', 'resource', 'association', 'save', 'issues'], code)
+  const source = fields(value, ['requestId', 'outcome', 'from', 'to', 'agent', 'execution', 'resource', 'association', 'sourceStop', 'save', 'issues'], code)
   const agent = source.agent === null ? null : (() => {
     const item = fields(source.agent, ['agentSessionId', 'runId', 'providerId', 'executorId', 'hostId', 'cwd', 'createOperationId', 'initialPrompt', 'agentMuxContext', 'forkedFrom', 'creationPersistence', 'creationFailure', 'executorRevision', 'initialMessageOrigin', 'createdBy', 'createdRun', 'initialMessageId', 'retirement', 'toolExecution', 'takeover'], code)
     return { agentSessionId: spaceControlId(item.agentSessionId, 'Agent Session', code), runId: nullableId(item.runId, 'Run', code),
@@ -619,7 +620,15 @@ function report(value: unknown, code: Code): AgentMuxSpaceMutationReport {
       fail('An unconfirmed Source placement cannot claim an Agent or location.', code)
     return { coordinatorRuntimeId, reference, inspection, ...(diagnostics === undefined ? {} : { diagnostics }), ...(placement ? { placement } : {}) }
   })()
-  return { ...(association ? { association } : {}), ...(execution ? { execution } : {}), requestId: spaceControlId(source.requestId, 'Mutation Request', code), outcome: member(source.outcome, ['opened', 'moved', 'unchanged', 'partial', 'unknown', 'retired'], 'Mutation outcome', code),
+  const sourceStop = source.sourceStop === undefined ? undefined : parseAgentStopReceipt(source.sourceStop)
+  if (sourceStop) {
+    const original = agent?.takeover?.source
+    if (!original?.closeOperationId || sourceStop.agentSessionId !== original.agentSessionId ||
+        sourceStop.expectedRun.runId !== original.run?.runId ||
+        sourceStop.admission === 'new' && sourceStop.operationId !== original.closeOperationId)
+      fail('The Stop receipt belongs to another Takeover source or operation.', code)
+  }
+  return { ...(sourceStop ? { sourceStop } : {}), ...(association ? { association } : {}), ...(execution ? { execution } : {}), requestId: spaceControlId(source.requestId, 'Mutation Request', code), outcome: member(source.outcome, ['opened', 'moved', 'unchanged', 'partial', 'unknown', 'retired'], 'Mutation outcome', code),
     from: source.from === null ? null : address(source.from, code), to: source.to === null ? null : address(source.to, code), agent, resource,
     save: save(source.save, code),
     issues: list(source.issues, value => {

@@ -82,8 +82,12 @@ export function settleAgentCreation(operation: AgentOperationFeedback, report: A
     updateAgentOperation(operation, { phase: 'unconfirmed', message: '返回结果不属于原创建请求，请核对原操作。' })
     return
   }
-  updateAgentOperation(operation, { report, creationFailure: undefined, phase: report.outcome === 'opened' ? 'succeeded'
-    : report.outcome === 'partial' ? 'partial' : report.outcome === 'retired' ? 'retired' : 'unconfirmed',
+  const closeOperation = report.agent?.takeover?.source.closeOperationId
+  if (closeOperation && !report.sourceStop && current?.report?.sourceStop && current.report.requestId === report.requestId)
+    report = { ...report, sourceStop: current.report.sourceStop }
+  const opened = report.outcome === 'opened'
+  updateAgentOperation(operation, { report, creationFailure: undefined, phase: opened && (!closeOperation || report.sourceStop) ? 'succeeded'
+    : opened || report.outcome === 'partial' ? 'partial' : report.outcome === 'retired' ? 'retired' : 'unconfirmed',
     message: report.issues.map(issue => issue.message).join('\n') ||
       (report.outcome === 'retired' ? '这次创建的 Agent 后已关闭，原工作仍保留。' : undefined) })
 }
