@@ -80,10 +80,10 @@ function revealMessageActions(reading: HTMLElement, target: EventTarget) {
   else message.setAttribute('data-actions-revealed', '')
 }
 
-/** A focused header has already been revealed. Keep that choice when focus moves to its body,
+/** Keyboard focus reveals a header. Keep that choice when focus moves to its body,
  * so a visible body action cannot move between pointerdown and click. */
 function retainFocusedMessageActions(reading: HTMLElement, target: EventTarget) {
-  if (!(target instanceof Element)) return
+  if (!(target instanceof Element) || !target.matches(':focus-visible')) return
   const message = target.closest('.log-turn')
   if (!message || !reading.contains(message) || !message.querySelector(':scope > .log-turn__head')?.contains(target)) return
   if (!message.hasAttribute('data-actions-revealed')) message.setAttribute('data-actions-revealed', '')
