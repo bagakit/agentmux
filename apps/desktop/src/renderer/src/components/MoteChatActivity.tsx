@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import type { MoteChatDiagnosis, MoteChatDiagnosisIntake, MoteChatTarget } from '@agentmux/core/mote-chat'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { presentError } from '@agentmux/client-ui/error-presentation'
+import { Button } from '@agentmux/client-ui/components/Button'
 import { IconButton } from '@agentmux/client-ui/components/IconButton'
 import type { ConnectionHostingTarget } from '../../../shared/contracts'
 import { api } from '../lib/api'
@@ -63,6 +64,7 @@ function groupPublicationLabel(effect: NonNullable<MoteChatDiagnosis['publicatio
 
 function replyLabel(reply: MoteChatDiagnosisIntake['reply']): string | undefined {
   if (!reply) return
+  if (reply.state === 'not-started') return 'Reply has not been submitted to the platform'
   if (reply.state === 'unavailable') return 'Reply could not be checked'
   if (reply.confirmed > 0 && reply.confirmed < reply.total) {
     const remaining = reply.state === 'saved' ? 'remaining delivery pending'
@@ -73,8 +75,9 @@ function replyLabel(reply: MoteChatDiagnosisIntake['reply']): string | undefined
     unconfirmed: 'Reply delivery unconfirmed', 'not-applied': 'Reply could not be delivered' }[reply.state]
 }
 
-export function MoteChatActivity({ target, hostingTarget, active, revision, conversationKind }: {
+export function MoteChatActivity({ target, hostingTarget, active, revision, conversationKind, account, awaitingAccount, onReviewGroupSettings }: {
   target: MoteChatTarget; hostingTarget: ConnectionHostingTarget; active: boolean; revision: number | null; conversationKind?: 'group'
+  account?: ReactNode; awaitingAccount?: boolean; onReviewGroupSettings?(): void
 }) {
   const group = conversationKind === 'group', kind = group ? 'group' : 'private'
   const [report, setReport] = useState<MoteChatDiagnosis | null>(null), [reading, setReading] = useState(false), [issue, setIssue] = useState('')
@@ -90,10 +93,17 @@ export function MoteChatActivity({ target, hostingTarget, active, revision, conv
   }, [target, hostingTarget, conversationKind])
   useEffect(() => { if (active) void read(); return () => { lifetime.current++ } }, [active, revision, read])
   const rows = report?.incoming?.rows ?? [], latest = rows[0], status = latest ? intakeLabel(latest) : null
+  const unrouted = report?.unroutedGroupMessages
+  const channelOff = report?.configuration?.revision === revision && report?.configuration?.enabled === false && !!report.configuration.connection
+  const linkSuggested = awaitingAccount && latest?.code === 'MOTE_CHAT_QUOTA_EXHAUSTED'
   return <section className="mote-chat-activity" aria-label={group ? 'Group chat message activity' : 'Private chat message activity'} aria-busy={reading}>
     <header><span><ChatIcon size={13} />{group ? 'Recent group requests' : 'Recent messages'}</span><IconButton type="button" aria-label={`Refresh ${kind} chat activity`} title={`Refresh ${kind} chat activity`} disabled={reading} onClick={() => void read()}><RefreshIcon size={13} animation={reading ? 'spin' : undefined} /></IconButton></header>
-    {status ? <div className="mote-chat-activity__latest" role="status"><strong>{status.title}</strong>{latest?.reply ? <p>{replyLabel(latest.reply)}</p> : null}{status.detail ? <p>{status.detail}</p> : null}{latest && currentNotice(latest) ? <p><strong>Current route notice</strong> · {currentNotice(latest)}</p> : null}</div>
-      : <p role="status">{reading ? 'Checking recent messages…' : !report ? 'Recent messages could not be checked.' : report.incoming ? `No ${kind} messages in the current reading window.` : report.configuration?.connection ? 'Recent message records are unavailable.' : 'Choose a bot and save to start receiving messages.'}</p>}
+    {channelOff ? <p role="status">{group ? 'Group requests are off for this Mote.' : 'Private chat is off for this Mote.'}</p> : null}
+    {unrouted && unrouted.count > 0 ? <p role="status">{unrouted.more ? `At least ${unrouted.count}` : unrouted.count} earlier group {unrouted.count === 1 ? 'message reached' : 'messages reached'} this bot without a route. To link a channel to a specific Agent, use Connect group in that Agent’s menu.</p> : null}
+    {group && channelOff && onReviewGroupSettings ? <Button type="button" onClick={onReviewGroupSettings}>Review group settings</Button> : null}
+    {status ? <div className="mote-chat-activity__latest" role="status"><strong>{linkSuggested ? 'Private message received' : status.title}</strong>{latest?.reply ? <p>{replyLabel(latest.reply)}</p> : null}{linkSuggested ? <p>If you sent this message, link your account to chat with Main.</p> : status.detail ? <p>{status.detail}</p> : null}{latest && currentNotice(latest) ? <p><strong>Current route notice</strong> · {currentNotice(latest)}</p> : null}</div>
+      : !unrouted?.count && !channelOff ? <p role="status">{reading ? 'Checking recent messages…' : !report ? 'Recent messages could not be checked.' : report.incoming ? `No ${kind} messages in the current reading window.` : report.configuration?.connection ? 'Recent message records are unavailable.' : 'Choose a bot and save to start receiving messages.'}</p> : null}
+    {account}
     {issue ? <p className="mote-details__issue" role="status">{report ? 'Previously read status is kept. ' : ''}{issue}</p> : null}
     {report ? <details><summary>Message details{reading ? ' · refreshing' : ''}</summary>
       {rows.length ? <ol>{rows.map((row, index) => { const view = intakeLabel(row); return <li key={row.key}><strong>{index === 0 ? 'Latest' : 'Earlier'} · {view.title}</strong>{row.reply ? <p>{replyLabel(row.reply)}</p> : null}{view.detail ? <p>{view.detail}</p> : null}{currentNotice(row) ? <p><strong>Current route notice</strong> · {currentNotice(row)}</p> : null}{row.input.failureCode || row.code ? <code>{row.input.failureCode ?? row.code}</code> : null}</li> })}</ol> : null}

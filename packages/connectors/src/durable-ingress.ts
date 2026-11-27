@@ -86,6 +86,9 @@ type IngressWork = { promise?: Promise<ConnectionIngressInspection>; observer?: 
 } }
 const equal = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 const intakeRows = 'SELECT sequence,connection_id,ingress_id,record_json FROM connection_ingress_message UNION ALL SELECT intake_sequence AS sequence,connection_id,ingress_id,record_json FROM connection_ingress_event WHERE record_json IS NOT NULL'
+const unroutedGroup = `json_extract(record_json,'$.conversationKind')='group' AND json_extract(record_json,'$.state')='refused'
+  AND json_extract(record_json,'$.code')='INGRESS_BINDING_UNAVAILABLE'
+  AND json_extract(record_json,'$.group.target') IS NULL AND json_extract(record_json,'$.group.mote') IS NULL`
 const unfinishedIntake = "(json_extract(record_json,'$.state')='received' OR (COALESCE(json_extract(record_json,'$.code'),'')!='INGRESS_CONTENT_UNSUPPORTED' AND json_extract(record_json,'$.group.target.agentSessionId') IS NOT NULL AND json_extract(record_json,'$.group.recorded') IS NULL AND COALESCE(json_extract(record_json,'$.group.recording.state'),'')!='refused'))"
 const recoveryOperationId = (ref: import('@agentmux/core').AgentInputWaitRef) => createHash('sha256')
   .update(JSON.stringify(['connector-input', ref.key, ref.waitGeneration])).digest('hex')
@@ -138,6 +141,7 @@ export class DurableIngressHost implements ConnectionIngressPort {
       CREATE INDEX IF NOT EXISTS connection_ingress_received ON connection_ingress_message(connection_id,sequence) WHERE json_extract(record_json,'$.state')='received';
       CREATE INDEX IF NOT EXISTS connection_ingress_direct_application ON connection_ingress_message(domain,app_id,sequence) WHERE json_extract(record_json,'$.conversationKind')='direct';
       CREATE INDEX IF NOT EXISTS connection_ingress_message_application ON connection_ingress_message(domain,app_id,sequence);
+      CREATE INDEX IF NOT EXISTS connection_ingress_unrouted_group ON connection_ingress_message(connection_id,domain,app_id) WHERE ${unroutedGroup};
       CREATE UNIQUE INDEX IF NOT EXISTS connection_ingress_input_operation ON connection_ingress_message(json_extract(record_json,'$.input.operationId')) WHERE json_extract(record_json,'$.input.operationId') IS NOT NULL;
     `))
     // Action receipts belong to the original authenticated event, not a fabricated platform message.
@@ -1171,6 +1175,16 @@ export class DurableIngressHost implements ConnectionIngressPort {
   knownGroup(source: Pick<ConnectionIngressMessage, 'application' | 'externalConversationId'>): boolean {
     return this.safe(() => !!this.database.prepare("SELECT 1 FROM connection_ingress_message WHERE domain=? AND app_id=? AND json_extract(record_json,'$.externalConversationId')=? AND json_extract(record_json,'$.conversationKind')='group' LIMIT 1")
       .get(connectionApplicationScope(source.application), source.application.appId, source.externalConversationId))
+  }
+  countUnroutedGroupMessages(connection: Pick<ConnectionIngressMessage, 'connectionId' | 'application'>, limit: number) {
+    const { connectionId, application } = connection
+    return this.safe(() => {
+      const row = this.database.prepare(`SELECT count(*) AS observed FROM (
+        SELECT 1 FROM connection_ingress_message WHERE connection_id=? AND domain=? AND app_id=? AND ${unroutedGroup} LIMIT ?)`)
+        .get(connectionId, connectionApplicationScope(application), application.appId, limit + 1)
+      const observed = Number(row!.observed)
+      return { count: Math.min(observed, limit), more: observed > limit }
+    })
   }
   listMoteChatIntake(application: ConnectionIngressMessage['application'], limit: number, groupSpaceId?: string): { ingresses: ConnectionIngressMessage[]; more: boolean } {
     return this.safe(() => {

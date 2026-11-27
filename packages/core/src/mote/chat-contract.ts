@@ -28,7 +28,7 @@ export type MoteChatValues = {
 export const moteChatGroupsEnabled = (values: MoteChatValues): boolean => values.groupsEnabled ?? values.enabled
 /** Editable product defaults, not a runtime expiry or a limit on retained conversations. */
 export const MOTE_CHAT_DEFAULT_VALUES: Readonly<MoteChatValues> = Object.freeze({
-  enabled: false, connection: null, conversationIdleMs: 30 * 60_000, strangerMessageLimit: 0
+  enabled: false, groupsEnabled: false, connection: null, conversationIdleMs: 30 * 60_000, strangerMessageLimit: 0
 })
 export type MoteChatConfiguration = {
   target: MoteChatTarget

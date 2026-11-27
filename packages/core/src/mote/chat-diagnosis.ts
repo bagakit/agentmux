@@ -53,8 +53,9 @@ export type MoteChatInputWaitObservation = {
   phase: typeof inputObservationPhases[number] | null
   initialization: AgentProviderInputInitialization | null
 }
-/** A bounded observation of the most recently saved explicit reply for this intake. */
+/** A bounded observation of the explicit reply lane for this intake. */
 export type MoteChatDiagnosisReply = { state: 'saved' | 'confirmed' | 'unconfirmed' | 'not-applied'; confirmed: number; total: number }
+  | { state: 'not-started' }
   | { state: 'unavailable' }
 export type MoteChatDiagnosisIntake = {
   key: string
@@ -102,7 +103,7 @@ export function moteChatPreparationReason(receipt: AgentInputSubmissionReceipt):
   return observed && observed.agentSessionId === receipt.key.agentSessionId && observed.runId === receipt.key.expectedRun.runId &&
     observed.operationId === agentPromptInputId(receipt.key) ? observed.reason : null
 }
-export const moteChatDiagnosisIssues = ['configuration-unavailable', 'target-changed', 'service-unavailable', 'connection-unavailable', 'intake-unavailable'] as const
+export const moteChatDiagnosisIssues = ['configuration-unavailable', 'target-changed', 'service-unavailable', 'connection-unavailable', 'intake-unavailable', 'group-intake-unavailable'] as const
 /** One generation's publication window, never a causal reply to an individual intake. */
 export type MoteChatDiagnosisPublication = {
   generationKey: string
@@ -131,6 +132,8 @@ export type MoteChatDiagnosis = {
   adapterService: { enabled: boolean; revision: number } | null
   connection: ({ enabled: boolean; revision: number } & ConnectionObservation) | null
   incoming: { rows: MoteChatDiagnosisIntake[]; more: boolean } | null
+  /** Management-only window on the selected bot's original intake, independent of Mote group ownership. */
+  unroutedGroupMessages?: { count: number; more: boolean }
   publications: MoteChatDiagnosisPublication[]
   issues: Array<typeof moteChatDiagnosisIssues[number]>
 }
@@ -171,7 +174,9 @@ function array<T>(value: unknown, parse: (value: unknown) => T, limit: number): 
   })
 }
 export function parseMoteChatDiagnosis(value: unknown, input?: MoteChatDiagnosisInput): MoteChatDiagnosis {
-  const p = fields(value, ['targetKey', 'limit', 'configuration', 'readiness', 'service', 'adapterService', 'connection', 'incoming', 'publications', 'issues'])
+  const required = ['targetKey', 'limit', 'configuration', 'readiness', 'service', 'adapterService', 'connection', 'incoming', 'publications', 'issues']
+  const p = rpcRecord(value, [...required, 'unroutedGroupMessages'], 'CONTROL_PROTOCOL_ERROR')
+  if (required.some(name => !Object.hasOwn(p, name))) fail()
   const targetKey = key(p.targetKey)
   if (p.limit !== moteChatDiagnosisWindowLimit || input && targetKey !== moteChatDiagnosisKey(input.target)) fail()
   const configuration = nullable(p.configuration, value => {
@@ -180,6 +185,13 @@ export function parseMoteChatDiagnosis(value: unknown, input?: MoteChatDiagnosis
     if (c.enabled === true && connection === null) fail()
     return { revision: count(c.revision, 1), enabled: bool(c.enabled), connection }
   })
+  const unroutedGroupMessages = p.unroutedGroupMessages === undefined ? undefined : (() => {
+    if (input && input.conversationKind !== 'group' || !configuration?.connection) fail()
+    const sample = fields(p.unroutedGroupMessages, ['count', 'more'])
+    const observed = count(sample.count, 0), more = bool(sample.more)
+    if (observed > moteChatDiagnosisWindowLimit || more && observed !== moteChatDiagnosisWindowLimit) fail()
+    return { count: observed, more }
+  })()
   const r = fields(p.readiness, ['state', 'code']), readiness = {
     state: member(r.state, ['ready', 'unavailable', 'not-configured'] as const),
     code: nullable(r.code, value => member(value, moteChatDiagnosisCodes))
@@ -205,8 +217,8 @@ export function parseMoteChatDiagnosis(value: unknown, input?: MoteChatDiagnosis
       if (row.reply !== undefined) {
         if (input?.conversationKind === 'group' || preparation !== 'ready' || row.state !== 'claimed') fail()
         const candidate = rpcRecord(row.reply, ['state', 'confirmed', 'total'], 'CONTROL_PROTOCOL_ERROR')
-        if (candidate.state === 'unavailable') {
-          fields(row.reply, ['state']); reply = { state: 'unavailable' }
+        if (candidate.state === 'unavailable' || candidate.state === 'not-started') {
+          fields(row.reply, ['state']); reply = { state: candidate.state }
         } else {
           const state = member(candidate.state, ['saved', 'confirmed', 'unconfirmed', 'not-applied'] as const)
           const confirmed = count(candidate.confirmed, 0), total = count(candidate.total, 1)
@@ -298,5 +310,6 @@ export function parseMoteChatDiagnosis(value: unknown, input?: MoteChatDiagnosis
   }, moteChatDiagnosisWindowLimit)
   if (new Set(publications.map(row => row.generationKey)).size !== publications.length) fail()
   return { targetKey, limit: moteChatDiagnosisWindowLimit, configuration, readiness,
-    service: nullable(p.service, service), adapterService: nullable(p.adapterService, service), connection, incoming, publications, issues }
+    service: nullable(p.service, service), adapterService: nullable(p.adapterService, service), connection, incoming, publications, issues,
+    ...(unroutedGroupMessages ? { unroutedGroupMessages } : {}) }
 }

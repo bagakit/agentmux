@@ -14,8 +14,8 @@ export type MoteChatDiagnosisOwner = {
   assertTarget(target: MoteChatTarget): Promise<void>
   inputNoticeCode?(ingressId: string): 'MOTE_CHAT_MAIN_EXTERNAL_AUDIENCE' | 'MOTE_CHAT_MAIN_UNCONFIRMED' | 'MOTE_CHAT_REPLY_ROUTE_UNCONFIRMED' | undefined
   assertReady?(target: MoteChatTarget): Promise<void>
-  replyStatus?(target: MoteChatTarget, ingressId: string): MoteChatDiagnosisReply | undefined
-  ingress?(): Pick<DurableIngressHost, 'listMoteChatIntake' | 'inspect' | 'inspectInputRuntime'> | undefined
+  management?: { replyStatus(target: MoteChatTarget, ingressId: string): MoteChatDiagnosisReply }
+  ingress?(): Pick<DurableIngressHost, 'listMoteChatIntake' | 'inspect' | 'inspectInputRuntime' | 'countUnroutedGroupMessages'> | undefined
 }
 const safeCode = (error: unknown) => moteChatDiagnosisCode(error instanceof AgentMuxError ? error.code : undefined)
 
@@ -85,6 +85,10 @@ export async function readMoteChatDiagnosis(input: MoteChatDiagnosisInput, owner
   } catch { report.issues.push('connection-unavailable') }
   const ingress = owner.ingress?.()
   if (!ingress) { report.issues.push('intake-unavailable'); return report }
+  if (conversationKind === 'group' && owner.management) {
+    try { report.unroutedGroupMessages = ingress.countUnroutedGroupMessages(ref, report.limit) }
+    catch { report.issues.push('group-intake-unavailable') }
+  }
   try {
     const page = ingress.listMoteChatIntake(ref.application, moteChatDiagnosisWindowLimit, conversationKind === 'group' ? target.spaceId : undefined)
     const rows: NonNullable<MoteChatDiagnosis['incoming']>['rows'] = []
@@ -134,8 +138,8 @@ export async function readMoteChatDiagnosis(input: MoteChatDiagnosisInput, owner
       }
       const routeCode = preparation === 'other-route' ? undefined : owner.inputNoticeCode?.(record.ingressId)
       let reply: MoteChatDiagnosisReply | undefined
-      if (conversationKind !== 'group' && admission?.kind === 'main' && preparation === 'ready' && record.state === 'claimed' && owner.replyStatus) {
-        try { reply = owner.replyStatus(target, record.ingressId) }
+      if (conversationKind !== 'group' && admission?.kind === 'main' && preparation === 'ready' && record.state === 'claimed' && owner.management) {
+        try { reply = owner.management.replyStatus(target, record.ingressId) }
         catch { reply = { state: 'unavailable' } }
       }
       rows.push({ key: moteChatDiagnosisKey(target, record.ingressId), state: record.state,

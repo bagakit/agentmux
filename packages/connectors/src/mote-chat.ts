@@ -55,7 +55,8 @@ export type MoteChatHostOptions = {
   assertTarget(target: MoteChatTarget): Promise<void>
   assertReady?: NonNullable<MoteChatDiagnosisOwner['assertReady']>
   publication?(): PublicationHost | undefined
-  ingress?(): Pick<DurableIngressHost, 'readMessage' | 'queryAuthorized' | 'listMoteChatIntake' | 'inspect' | 'inspectInputRuntime' | 'listApplication' | 'countApplication' | 'newestApplication' | 'knownGroup'> | undefined
+  ingress?(): Pick<DurableIngressHost, 'readMessage' | 'queryAuthorized' | 'listMoteChatIntake' | 'inspect' | 'inspectInputRuntime'
+    | 'listApplication' | 'countApplication' | 'newestApplication' | 'knownGroup' | 'countUnroutedGroupMessages'> | undefined
   /** Host spatial fact: this exact Host Session is one of the Mote's own Agents. Unknown is refusal, never membership. */
   member?(target: MoteChatTarget, agent: { hostId: string; agentSessionId: string }): Promise<boolean>
   now?: () => number
@@ -194,9 +195,9 @@ export class MoteChatHost implements MoteChatPort, RoomBindingReadPort {
     const outbox = this.options.publication?.()?.store
     return operation.deliveryOperationIds.flatMap(id => { const effect = outbox?.inspect(id); return effect ? [outbox!.delivery(effect)] : [] })
   }
-  private replyStatus(target: MoteChatTarget, ingressId: string): MoteChatDiagnosisReply | undefined {
+  private replyStatus(target: MoteChatTarget, ingressId: string): MoteChatDiagnosisReply {
     const operation = this.store.latestReplyOperation(ingressId)
-    if (!operation) return
+    if (!operation) return { state: 'not-started' }
     if (!sameMotePreferencesTarget(operation.target, target)) return { state: 'unavailable' }
     const deliveries = parseMoteChatResult('space.mote.chat.inspect', {
       configuration: null, operation, deliveries: this.replyDeliveries(operation)
@@ -271,7 +272,8 @@ export class MoteChatHost implements MoteChatPort, RoomBindingReadPort {
     const input = parseMoteChatParams('space.mote.chat.diagnose', value)
     await context?.assertCurrent?.()
     const report = await readMoteChatDiagnosis(input, { ...this.options, store: this.store, inputNoticeCode: id => this.inputNoticeCode(id),
-      ...(context?.actor.kind === 'user' || context?.actor.kind === 'device' ? { replyStatus: (target, ingressId) => this.replyStatus(target, ingressId) } : {}) })
+      ...(context?.actor.kind === 'user' || context?.actor.kind === 'device'
+        ? { management: { replyStatus: (target, ingressId) => this.replyStatus(target, ingressId) } } : {}) })
     await context?.assertCurrent?.()
     return parseMoteChatResult('space.mote.chat.diagnose', report, input)
   }

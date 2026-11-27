@@ -57,6 +57,7 @@ function MotePrivateChatPanel({ scope, target: initialTarget, active, reference,
   const [minutes, setMinutes] = useState(openingDraft?.minutes ?? String(openingValues.conversationIdleMs / 60000)), [strangers, setStrangers] = useState(openingDraft?.strangers ?? String(openingValues.strangerMessageLimit))
   const [reading, setReading] = useState(false), [saving, setSaving] = useState(false), [issue, setIssue] = useState(''), [notice, setNotice] = useState(''), [peopleOpen, setPeopleOpen] = useState(false)
   const [groupsOpen, setGroupsOpen] = useState(false)
+  const groupSwitch = useRef<HTMLInputElement>(null)
   const [identityBusy, setIdentityBusy] = useState(false)
   const [identityFeedback, setIdentityFeedback] = useState<{ kind: 'issue' | 'confirmed'; message: string } | null>(null)
   const [executorOpen, setExecutorOpen] = useState(false), executorInvoker = useRef<HTMLButtonElement | null>(null)
@@ -214,6 +215,15 @@ function MotePrivateChatPanel({ scope, target: initialTarget, active, reference,
   const update = (values: MoteChatValues) => { edited.current++; retainPolicy(draftOwner(), values, minutes, strangers); setDraft(values); setNotice('') }
   const savedPolicyDrafts = target ? Object.entries(useLauncherState.getState().drafts).flatMap(([key, entry]) => { const saved = restoredMoteChatDraft(entry.moteChat, key); return saved?.kind === 'policy' && sameMotePreferencesTarget(saved.target, target) ? [saved] : [] }) : []
   const mainAccount = configuration ? moteMainAccount(configuration) : null
+  const mainIdentityControl = configuration?.values.connection ? <section aria-label="Main identity"><div className="mote-private-chat__executor"><span>Your account for Main<strong>{mainAccount ? 'Account linked · ' + mainAccount.userId : 'No account linked'}</strong></span></div>
+      {hostingTarget && savedConnection ? <MoteMainAccount key={JSON.stringify([hostingTarget, configuration.revision])} configuration={configuration} hostingTarget={hostingTarget} botLabel={savedConnection.config.label}
+        busy={identityBusy || identityPending} onChoose={message => void saveMainIdentity(message)} /> : null}
+      {savedConnection?.capabilities?.nativeCreator && configuration.mainIdentity === undefined ? <details className="connector-diagnostics"><summary>Platform creator check</summary>
+        <button type="button" className="small-button" disabled={identityBusy || identityPending || !hostingTarget} onClick={() => void saveMainIdentity()}>{identityBusy ? 'Checking identity…' : mainAccount ? 'Refresh Main identity' : 'Confirm Main identity'}</button>
+      </details> : null}
+      {identityPending ? <p role="status" className="mote-details__hint">The original identity request is kept below. Guest settings can still be edited and saved.</p> : null}
+      {identityFeedback ? <p role="status" className={identityFeedback.kind === 'issue' ? 'mote-details__issue' : 'mote-private-chat__notice'}>{identityFeedback.message}</p> : null}
+    </section> : null
   const savedEnabled = configuration && (configuration.values.enabled || moteChatGroupsEnabled(configuration.values))
   return <section className="mote-private-chat" aria-label="External chat" data-mote-private-chat={scope.topic.id}>
     <header><div><h3><ChatIcon size={15} />External chat</h3><p>Receive private messages and group requests through a saved connection.</p></div><span role="status" data-mote-chat-saved={ready ? savedEnabled ? 'on' : 'off' : 'unknown'}>{ready ? savedEnabled ? 'On' : 'Off' : 'Not confirmed'}</span></header>
@@ -226,20 +236,12 @@ function MotePrivateChatPanel({ scope, target: initialTarget, active, reference,
       </select></label>
       {hostingTarget ? <details className="connector-diagnostics"><summary>Hosting details</summary><p className="settings-group-note">This Host stores bot credentials and chat policy. Agents can run elsewhere.</p><p><code>{hostingTarget.hostId}</code> · <code>{hostingTarget.runtimeId}</code></p></details> : null}
     </div>
-    {target && hostingTarget ? <MoteChatActivity key={JSON.stringify(hostingTarget)} target={target} hostingTarget={hostingTarget} active={active} revision={configuration?.revision ?? null} /> : null}
+    {target && hostingTarget ? <MoteChatActivity key={JSON.stringify(hostingTarget)} target={target} hostingTarget={hostingTarget} active={active}
+      revision={configuration?.revision ?? null} account={mainIdentityControl} awaitingAccount={!!savedConnection && !mainAccount} /> : null}
     <label className="mote-private-chat__toggle"><span>Allow private messages<small>Save to apply. A conversation starts with an incoming message.</small></span><Switch aria-label="Enable external private chat" checked={draft.enabled} disabled={saving} onChange={event => update({ ...draft, enabled: event.target.checked })} /></label>
-    <label className="mote-private-chat__toggle"><span>Allow group requests<small>The first accepted message opens a group Thread. Each group has its own reply mode.</small></span><Switch aria-label="Enable external group chat" checked={moteChatGroupsEnabled(draft)} disabled={saving} onChange={event => update({ ...draft, groupsEnabled: event.target.checked })} /></label>
+    <label className="mote-private-chat__toggle"><span>Allow group requests<small>The first accepted message opens a group Thread. Each group has its own reply mode.</small></span><Switch ref={groupSwitch} aria-label="Enable external group chat" checked={moteChatGroupsEnabled(draft)} disabled={saving} onChange={event => update({ ...draft, groupsEnabled: event.target.checked })} /></label>
     <div className="mote-private-chat__executor"><span>Shared Mote Executor<strong title={executorId}>{executorLabel}</strong></span><button ref={executorInvoker} type="button" className="small-button" onClick={() => setExecutorOpen(true)}>Mote preferences</button></div>
     {!executorId ? <p className="mote-details__hint">Choose the shared Executor in Mote preferences before enabling external chat.</p> : null}
-    {configuration?.values.connection ? <section aria-label="Main identity"><div className="mote-private-chat__executor"><span>Your account for Main<strong>{mainAccount ? 'Account linked · ' + mainAccount.userId : 'No account linked'}</strong></span></div>
-      {hostingTarget && savedConnection ? <MoteMainAccount key={JSON.stringify([hostingTarget, configuration.revision])} configuration={configuration} hostingTarget={hostingTarget} botLabel={savedConnection.config.label}
-        busy={identityBusy || identityPending} onChoose={message => void saveMainIdentity(message)} /> : null}
-      {savedConnection?.capabilities?.nativeCreator && configuration.mainIdentity === undefined ? <details className="connector-diagnostics"><summary>Platform creator check</summary>
-        <button type="button" className="small-button" disabled={identityBusy || identityPending || !hostingTarget} onClick={() => void saveMainIdentity()}>{identityBusy ? 'Checking identity…' : mainAccount ? 'Refresh Main identity' : 'Confirm Main identity'}</button>
-      </details> : null}
-      {identityPending ? <p role="status" className="mote-details__hint">The original identity request is kept below. Guest settings can still be edited and saved.</p> : null}
-      {identityFeedback ? <p role="status" className={identityFeedback.kind === 'issue' ? 'mote-details__issue' : 'mote-private-chat__notice'}>{identityFeedback.message}</p> : null}
-    </section> : null}
     <div className="mote-private-chat__fields">
       <label><span>Bot identity</span><SelectionField label="Private chat bot" value={refChoice(draft.connection)} disabled={saving} searchable options={[
         { value: '', label: 'Choose a bot' }, ...records.map(record => ({ value: choice(record), label: record.config.label,
@@ -258,7 +260,8 @@ function MotePrivateChatPanel({ scope, target: initialTarget, active, reference,
     {settings && !draft.connection ? <SelectionField label="Manage connector" value="" options={[{ value: '', label: 'Manage a connector…' }, ...settings.channelEntries.map(entry => ({ value: entry.section, label: entry.title, icon: <entry.icon size={14} /> }))]} onValueChange={value => { const entry = settings.channelEntries.find(entry => entry.section === value); if (entry) settings.openMoteConnection({ ...settingsOrigin, section: entry.section }) }} /> : null}
     {configuration && hostingTarget ? <details className="mote-private-chat__people" onToggle={event => setPeopleOpen(event.currentTarget.open)}><summary>People &amp; conversations</summary><MoteChatPeople key={hostingKey(hostingTarget)} configuration={configuration} hostingTarget={hostingTarget} active={active && peopleOpen} refreshRevision={audienceRevision} onSaved={() => { if (hostingKey(hostingTarget) === hostingKey(currentHosting.current)) setNotice('Message allowance saved. Messages already used are kept.') }} /></details> : null}
     {target && hostingTarget ? <details className="mote-private-chat__people" data-mote-group-preferences onToggle={event => setGroupsOpen(event.currentTarget.open)}><summary>群请求与回复方式</summary>
-      <MoteChatActivity key={`group-activity:${hostingKey(hostingTarget)}`} target={target} hostingTarget={hostingTarget} active={active && groupsOpen} revision={configuration?.revision ?? null} conversationKind="group" />
+      <MoteChatActivity key={`group-activity:${hostingKey(hostingTarget)}`} target={target} hostingTarget={hostingTarget} active={active && groupsOpen}
+        revision={configuration?.revision ?? null} conversationKind="group" onReviewGroupSettings={() => groupSwitch.current?.focus()} />
       <MoteChatHistory key={`group-history:${hostingKey(hostingTarget)}`} target={target} hostingTarget={hostingTarget} active={active && groupsOpen} conversationKind="group" configureGroup />
     </details> : null}
     {target ? <MoteChatRequests target={target} onConfirmed={confirmed} /> : null}
