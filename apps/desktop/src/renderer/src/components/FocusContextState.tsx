@@ -29,6 +29,23 @@ export function FocusContextStateMark({ context, animate = false }: { context: F
     ? <FocusWorkingMark /> : <FocusStateMark kind={kind} presenceUnknown={context.runUnobserved} />
 }
 
+export function FocusContextStatus({ context, presentation = 'scan-card', animate = false, opacity }: {
+  context: FocusContext; presentation?: 'row' | 'card' | 'scan-card'; animate?: boolean; opacity?: number | undefined
+}) {
+  const observation = context.detailKind === 'observation'
+  const scan = presentation === 'scan-card'
+  const interrupted = scan && context.interruptionOnly && !context.access
+  const sourceIssue = scan ? context.sourceIssueLabel ?? (context.access?.issue ? 'Source unconfirmed' : undefined) : undefined
+  const label = sourceIssue ?? (presentation === 'row' && observation ? context.detail : context.stateLabel)
+  const hint = interrupted ? `Open session to view recovery options. ${context.detail}` :
+    context.detailKind === 'service' || observation ? context.detail : context.stateLabel
+  return <span className="focus-context__state" style={opacity === undefined ? undefined : { opacity }}
+    title={hint} aria-hidden={!observation || undefined}>
+    <FocusContextStateMark context={context} animate={animate} />
+    <small>{label}</small>
+  </span>
+}
+
 function FocusWorkingMark() {
   const { ref, visible } = useVisibleWork<HTMLSpanElement>()
   return <span ref={ref} className="focus-state-mark" data-focus-state-icon="working" aria-hidden="true">

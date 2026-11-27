@@ -482,13 +482,11 @@
 .focus-history-coverage { padding: var(--sp-2); color: var(--text-2); line-height: 1.4; overflow-wrap: anywhere; }
 .focus-history-coverage > summary { width: fit-content; color: var(--text-3); cursor: pointer; }
 
-/* A secondary Goal control shares only the heading budget; original prose stays full width. */
 .focus-context-card { position: relative; min-width: 0; border-radius: var(--radius-sm); }
 .focus-context-card:hover > .focus-context { background: var(--surface-2); color: var(--text); }
 .focus-context-card > .focus-context.is-selected { background: var(--surface-3); }
-.focus-goal__space, .focus-goal__trigger { display: inline-flex; align-items: center; justify-content: center; flex: none; min-width: 18px; height: 18px; padding: 0 2px; gap: 2px; box-sizing: border-box; }
-.focus-goal__space { position: relative; visibility: hidden; }
-.focus-goal__trigger { position: absolute; top: var(--sp-1); right: calc(var(--sp-2) + 21px); border: 0; border-radius: 4px; background: transparent; color: var(--text-3); cursor: pointer; }
+.focus-goal__trigger { position: relative; display: inline-flex; align-items: center; justify-content: center; flex: none; min-width: 18px; height: 18px; padding: 0 2px; gap: 2px; box-sizing: border-box; }
+.focus-goal__trigger { border: 0; border-radius: 4px; background: transparent; color: var(--text-3); cursor: pointer; }
 .focus-goal__trigger:hover, .focus-goal__trigger[data-state='open'] { color: var(--text); background: var(--surface-3); }
 .focus-goal__trigger:focus-visible { outline: 1px solid var(--green); outline-offset: 1px; }
 .focus-goal__count { font-size: 10px; font-weight: 500; font-variant-numeric: tabular-nums; }
@@ -520,7 +518,7 @@
 .agent-information-details li > button:focus-visible { outline: 1px solid var(--green); outline-offset: 2px; }
 .agent-information-details .agent-usage-details__section { margin-top: 8px; padding-top: 6px; }
 .agent-information-details .agent-usage-details__observed { margin-top: 8px; }
-.workspace-agent-card > .focus-goal__trigger { top: var(--sp-2); }
+.focus-context-card > .focus-goal__trigger { position: absolute; top: var(--sp-1); inset-inline-end: calc(var(--sp-2) + 21px); }
 
 .focus-coordination-results { --focus-card-min-height: 0px; flex: none; margin: var(--sp-2); border: 1px solid var(--line-soft); border-radius: var(--radius-sm); background: color-mix(in srgb, var(--purple) 4%, var(--surface-0)); min-width: 0; }
 .focus-coordination-results > header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 4px var(--sp-2); padding: var(--sp-1) var(--sp-2); border-bottom: 1px solid var(--line-soft); color: var(--text-2); font-size: var(--fs-meta); }

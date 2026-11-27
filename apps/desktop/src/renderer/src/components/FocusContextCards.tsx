@@ -5,7 +5,7 @@ import type { FocusContext } from '../lib/focus-context'
 import type { FocusAgentPinGroup, FocusLanePinEntry } from '../lib/focus-agent-pins'
 import { focusContextIdentityKey, type FocusContextIdentity } from '../lib/focus-context-identity'
 import { focusGoalCardKey, type FocusGoalLinks } from '../lib/focus-goal-links'
-import { FocusShortcutHeading } from './AgentContextContent'
+import { AgentContextAvatar, FocusShortcutHeading } from './AgentContextContent'
 import { FocusContextCardBody } from './FocusContextCardBody'
 import { focusListActivityKey, type FocusListActivity } from '../lib/focus-list-activity'
 import type { FocusReplyLines } from '../../../shared/focus-preferences'
@@ -19,9 +19,9 @@ import { FocusZoneFooter } from './FocusZoneFooter'
 import { FocusPlacementCard } from './FocusPlacementCard'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import type { FocusAgentCreations, FocusCreationRow } from '../lib/focus-agent-creations'
-import { FOCUS_BUCKET_PRESENTATION } from './FocusContextState'
+import { FOCUS_BUCKET_PRESENTATION, FocusContextStatus } from './FocusContextState'
 import { FocusCreationMarks } from './FocusCreationConnections'
-import { FocusInteractionAge } from './FocusInteractionAge'
+import { FocusCardAge } from './FocusInteractionAge'
 import { FocusTaskListContent, focusTaskListDescription } from './FocusTaskListContent'
 
 const DisclosureIcon = semanticIconComponent('navigation.disclosure')
@@ -301,7 +301,11 @@ export function FocusContextCards({ contexts, viewport, scrollRef, visible, list
             button?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: event.clientX, clientY: event.clientY }))
           }}>
             {shortcut ? <FocusShortcutHeading context={context} /> : list ? <FocusTaskListContent context={context} interactionAt={interactionAt} placeholder
-              creationLabel={listCreationMark ? createdBy : undefined} /> : <span className="focus-context__copy"><strong>{context.name}</strong>{interactionAt ? <FocusInteractionAge at={interactionAt} /> : null}{context.kind === 'agent' ? <AgentWorkModeBadge source={context} embedded /> : null}<span className="focus-context__detail">{context.stateLabel}</span></span>}
+              creationLabel={listCreationMark ? createdBy : undefined} /> : <span className="focus-context__copy">
+                <span className="focus-context__pending-heading"><AgentContextAvatar context={context} placeholder /><strong title={context.name}>{context.name}</strong>
+                  <span className="focus-context__scan-meta"><FocusCardAge activityAt={context.lastActivityAt} interactionAt={interactionAt} /></span>
+                </span>
+              </span>}
           </button>}
       {branch?.childCount && onToggleCreation ? <button type="button" className="focus-creation-disclosure"
         aria-expanded={branch.expanded} aria-label={`${branch.expanded ? 'Collapse' : 'Expand'} agents created by ${context.name}`}
@@ -313,7 +317,9 @@ export function FocusContextCards({ contexts, viewport, scrollRef, visible, list
       </div> : null}
       {!shortcut && topic?.notice ? <div className="focus-zone-notices" data-focus-zone-notices="" role="status">{topic.notice}</div> : null}
       {shortcut ? <>{pinControl}<FocusCreationMarks createdBy={createdBy} createdAgents={createdAgents} /></> : list || !full ? <FocusZoneFooter zone={topic} card={!list}
-        metadata={!list ? <>{pinControl}<FocusCreationMarks createdBy={createdBy} createdAgents={createdAgents} /></> : undefined} /> : null}
+        status={!list ? <FocusContextStatus context={context} /> : null}
+        metadata={!list && context.kind === 'agent' ? <AgentWorkModeBadge source={context} embedded /> : null}
+        actions={!list && (pinControl || createdBy || createdAgents) ? <>{pinControl}<FocusCreationMarks createdBy={createdBy} createdAgents={createdAgents} /></> : null} /> : null}
     </FocusCardSlot></Fragment>
   })}</div>
 }

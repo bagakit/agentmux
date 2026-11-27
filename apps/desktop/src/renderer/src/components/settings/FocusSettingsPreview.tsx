@@ -17,6 +17,7 @@ import { FocusProjectLanes } from '../FocusProjectLanes'
 import { FocusScanLaneContent } from '../FocusScanLaneContent'
 import { FocusPlacementCard } from '../FocusPlacementCard'
 import { FocusTopicLabel } from '../FocusTopicLabel'
+import { FocusContextStatus } from '../FocusContextState'
 import { FocusZoneFooter } from '../FocusZoneFooter'
 import { focusCardTrackHeight, type FocusLaneMetrics } from '../../lib/focus-lane-layout'
 import type { FocusContext } from '../../lib/focus-context'
@@ -131,7 +132,7 @@ export function FocusSettingsPreview({ values, active, scene, onScene, previewRe
   useEffect(() => { if (!enabled) { intent.cancel(); setPeek(false) } }, [enabled, intent.cancel])
   const style = { ...focusSelectionStyle(values), '--focus-reply-lines': values.replyLines, '--focus-card-track-height': `${focusCardTrackHeight(values.replyLines)}px` } as CSSProperties
   const card = (context: FocusContext, interactive = false) => {
-    const content = <AgentContextContent context={context} presentation="card" scanCard animate={enabled} metadata={<FocusCardAge activityAt={context.lastActivityAt} />} identity={<ResolvedAgentAvatar label="Example Executor" providerId="codex" size={18} />} />
+    const content = <AgentContextContent context={context} presentation="card" scanCard metadata={<FocusCardAge activityAt={context.lastActivityAt} />} identity={<ResolvedAgentAvatar label="Example Executor" providerId="codex" size={18} />} />
     if (!interactive) return <button type="button" className={`focus-context focus-context--card${selectedExampleId === context.id ? ' is-selected' : ''}`} data-example-agent={context.id} data-bucket={context.bucket}
       data-focus-scan-card aria-pressed={selectedExampleId === context.id} onClick={() => setSelectedExampleId(context.id)}>{content}</button>
     return <button type="button" className="focus-context focus-context--card" data-focus-scan-card tabIndex={interactive ? 0 : -1} data-example-agent={context.id} data-bucket={context.bucket} aria-label={`Example Agent: ${context.name}`} ref={interactive ? cardRef : undefined}
@@ -154,14 +155,14 @@ export function FocusSettingsPreview({ values, active, scene, onScene, previewRe
               renderCards={(rows, columns, topics, sections) => <div className="focus-context-group__cards" style={{ '--focus-card-columns': columns } as CSSProperties}>
                 {rows.map(context => { const key = focusTopicContextKey(context.hostId, context.id), topic = topics?.get(key), section = sections?.get(key)
                   return <Fragment key={key}>{section ? <div className="focus-topic-section" data-focus-topic-section={section.id} aria-label={`Topic · ${section.name}`}>{section.content ?? <FocusTopicLabel topic={section} />}</div> : null}
-                    <FocusPlacementCard className="focus-context-card" cardKey={key} data-focus-agent-selected={selectedExampleId === context.id ? 'true' : undefined} data-example-card={context.id} style={{ display: 'flex', flexDirection: 'column', minHeight: focusCardTrackHeight(values.replyLines) }}>{card(context)}{topic?.notice ? <div className="focus-zone-notices" data-focus-zone-notices="" role="status">{topic.notice}</div> : null}<FocusZoneFooter zone={topic} card /></FocusPlacementCard></Fragment>
+                    <FocusPlacementCard className="focus-context-card" cardKey={key} data-focus-agent-selected={selectedExampleId === context.id ? 'true' : undefined} data-example-card={context.id} style={{ display: 'flex', flexDirection: 'column', minHeight: focusCardTrackHeight(values.replyLines) }}>{card(context)}{topic?.notice ? <div className="focus-zone-notices" data-focus-zone-notices="" role="status">{topic.notice}</div> : null}<FocusZoneFooter zone={topic} card status={<FocusContextStatus context={context} animate={enabled} />} /></FocusPlacementCard></Fragment>
                 })}
               </div>} />
           </div>} />
       </div> : null}
       {scene === 'reading' ? <div className="focus-settings-preview__reading" onKeyDown={event => { if (event.key === 'Escape' && (peek || inspected !== null)) { event.preventDefault(); event.stopPropagation(); if (inspected !== null) setInspected(null); else closePeek() } }}>
         <p className="focus-settings-preview__hint">{values.previewTrigger === 'keyboard' ? 'Focus the card and press ↓, or try the preview button.' : 'Hover the card to feel the preview timing.'}</p>
-        {card(contexts[0]!, true)}
+        <div className="focus-context-card">{card(contexts[0]!, true)}<FocusZoneFooter card status={<FocusContextStatus context={contexts[0]!} animate={enabled} />} /></div>
         {agentOpen ? <div className="focus-settings-preview__workface" role="status"><strong>Example Agent workspace</strong><p>Clicking the card opens its Agent. Use ↓ to read the preview.</p><Button type="button" onClick={() => setAgentOpen(false)}>Back to the example</Button></div> : null}
         <Button type="button" className="focus-settings-preview__try" aria-expanded={peek} onClick={() => { intent.cancel(); if (peek) setPeek(false); else openPeek(true) }}>Try preview <SemanticIcon name="navigation.disclosure" size={12} /></Button>
         {peek ? <section ref={readingRef} tabIndex={-1} className="focus-settings-preview__peek" aria-label="Example Agent reading">

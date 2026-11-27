@@ -8,7 +8,7 @@ import * as Menu from './HoverDropdownMenu'
 
 const GoalIcon = semanticIconComponent('object.goal')
 
-export function FocusGoalMark({ links }: { links: Links }) {
+function FocusGoalMark({ links }: { links: Links }) {
   return <><GoalIcon size={13} aria-hidden="true" />{links.confirmedCount > 1 ? <span className="focus-goal__count">{links.confirmedCount}</span> : null}
     {!links.confirmedCount ? <span className="focus-goal__unknown" aria-hidden="true">?</span> : null}</>
 }
