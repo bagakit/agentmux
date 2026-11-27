@@ -23,7 +23,12 @@ export function privateRuntimeConnector(localSocket: string, remoteSocket: (host
       await prepare(); return await rpc.subscribe(method, params, handlers)
     }
     const port: AgentMuxHostedRpcPort = { call, subscribe }
-    const client = await connectHostedAgentMux({ rpc: port, waitForReady: false,
+    const client = await connectHostedAgentMux({ rpc: port, waitForReady: false, subscribeRpc: subscribe,
+      forwardRpc: (method, params, context = {}, expectedOwner) => {
+        const runtimeFence = expectedOwner ?? context.runtimeFence
+        return call(method, params, { ...(context.signal ? { signal: context.signal } : {}),
+          ...(context.caller ? { credentials: context.caller } : {}), ...(runtimeFence ? { runtimeFence } : {}) })
+      },
       ...(config.kind === 'ssh' && config.runtimeId ? { expectedRuntimeId: config.runtimeId } : {}) })
     const dispose = client.dispose.bind(client)
     client.dispose = async () => { try { await dispose() } finally { await rpc.dispose() } }

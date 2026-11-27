@@ -1,10 +1,9 @@
 import { publishedTerminalText } from './helpers/published-terminal-text'
-import { testWorkbenchUserState } from './helpers/workbench-user-state-fixture'
 const { fixturePath: _hygiene_fixturePath } = await vi.hoisted(async () => await import("../scripts/lib/fixture-values.mjs"))
 import { testAppDocumentSources } from "./helpers/app-document-fixture"
 import { EventEmitter } from 'node:events'
 import { join } from 'node:path'
-import { readFile } from 'node:fs/promises'
+import { readFile, rm } from 'node:fs/promises'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { BrowserWindow, IpcMainInvokeEvent } from 'electron'
 import { headlessFixture, until } from '../../../packages/core/test/helpers/headless-runtime-fixture.js'
@@ -14,12 +13,13 @@ import { RuntimeController } from '../src/main/runtime-controller.js'
 import { privateRuntimeConnector, runtimeOwnerIdentity } from './helpers/private-runtime-connector.js'
 import { ConfigStore } from '../src/main/config-store.js'
 import { createExecutionHost } from '../src/main/host-factory.js'
+import { WorkbenchUserStateStore } from '../src/main/workbench-user-state.js'
 import type { AgentMuxPreloadApi, AppConfig, RuntimeEvent } from '../src/shared/contracts.js'
+import { unwrapSessionObservationResult } from '../src/shared/session-observation-result.js'
+import { unwrapSessionInputWriteResult } from '../src/shared/session-input-result.js'
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs.js'
 import { projectPersistedWorkbench } from '../src/renderer/src/lib/workbench-persistence.js'
 import { desktopSpatialGraph } from '../src/renderer/src/lib/desktop-spatial-state.js'
-import { useAppStore } from '../src/renderer/src/store.js'
-import { api } from '../src/renderer/src/lib/api.js'
 
 const bridge = vi.hoisted(() => ({ api: null as AgentMuxPreloadApi | null, invoke: vi.fn(),
   handlers: new Map<string, (...args: unknown[]) => unknown>(),
@@ -30,7 +30,7 @@ const controlled = vi.hoisted(() => ({ paths: new Map<string, string>(),
 // selector and connect scheduling are controlled: this is not an SSH/Farm qualification.
 vi.mock('@agentmux/core', async importOriginal => ({ ...await importOriginal<typeof import('@agentmux/core')>(),
   AgentMuxControlServer: class { async start() {} async stop() {} } }))
-vi.mock('electron', () => ({ nativeTheme: { shouldUseDarkColors: true, on: vi.fn(), off: vi.fn() },
+vi.mock('electron', () => ({ nativeTheme: { shouldUseDarkColors: true, on: vi.fn(), off: vi.fn(), removeListener: vi.fn() },
   contextBridge: { exposeInMainWorld: (_name: string, value: AgentMuxPreloadApi) => { bridge.api = value } },
   ipcRenderer: { invoke: bridge.invoke, send: vi.fn(),
     on: (channel: string, callback: (...args: unknown[]) => void) => {
@@ -38,32 +38,57 @@ vi.mock('electron', () => ({ nativeTheme: { shouldUseDarkColors: true, on: vi.fn
     }, off: (channel: string, callback: (...args: unknown[]) => void) => bridge.listeners.get(channel)?.delete(callback),
     removeListener: (channel: string, callback: (...args: unknown[]) => void) => bridge.listeners.get(channel)?.delete(callback) },
   webFrame: { getZoomFactor: () => 1 },
-  app: { getPath: () => bridge.home, getAppPath: () => bridge.appPath, isPackaged: false },
+  app: { getPath: () => bridge.home, getAppPath: () => bridge.appPath, isPackaged: false, once: vi.fn(), on: vi.fn(), off: vi.fn(), removeListener: vi.fn() },
   ipcMain: { handle: (channel: string, callback: (...args: unknown[]) => unknown) => bridge.handlers.set(channel, callback),
     removeHandler: (channel: string) => bridge.handlers.delete(channel), on: vi.fn(), removeListener: vi.fn() },
-  clipboard: {}, dialog: {}, nativeImage: {}, shell: {}
+  clipboard: {}, dialog: {}, nativeImage: {}, shell: {}, safeStorage: { isAsyncEncryptionAvailable: async () => false },
+  globalShortcut: { register: () => true, unregister: vi.fn() }
 }))
-vi.mock('@agentmux/demand', () => ({ openDemandStore: () => ({ list: async () => [] }) }))
-vi.mock('../src/main/browser-profile-manager.js', () => ({ BrowserProfileManager: class { async initialize() {} async dispose() {} } }))
+vi.mock('@agentmux/demand', () => ({ openDemandStore: () => ({ list: async () => [], subscribe: () => () => {} }) }))
+vi.mock('../src/preload/theme-bootstrap.js', () => ({ projectInitialTheme: () => () => {} }))
+vi.mock('../src/main/browser-profile-manager.js', () => ({ BrowserProfileManager: class {
+  storage = { setConfirmationHandler() {} }
+  cookieFiles = { setFileOwner() {}, setConfirmationHandler() {} }
+  extensions = { setConfirmationHandler() {} }
+  onChange() { return () => {} }
+  onEnvironmentApplicationChange() { return () => {} }
+  async cleanupApprovedTrash() {}
+  async initialize() {}
+  async dispose() {}
+} }))
 vi.mock('../../../packages/browser/src/browser-operation-journal.ts', () => ({ BROWSER_OPERATION_JOURNAL_FILE: 'private-startup-journal.json',
   BrowserOperationFileStore: class {}, BrowserOperationJournal: class { async ready() {} } }))
 vi.mock('../../../packages/browser/src/browser-ref-ledger-store.ts', () => ({ BrowserRefLedgerStore: class {} }))
-vi.mock('../src/main/browser-view-manager.js', () => ({ BrowserViewManager: class { dispose() {} } }))
+vi.mock('../src/main/browser-view-manager.js', () => ({ BrowserViewManager: class {
+  dispose() {} async release() {} async flushProfileActivity() {} setPresentationWindowOwner() {}
+} }))
+vi.mock('../src/main/native-overlay-windows.js', () => ({ NativeOverlayWindows: class { dispose() {} resourceProcessIds() { return [] } } }))
 vi.mock('../src/main/agent-notifier.js', () => ({ createAgentNotifier: () => ({ dispose() {} }) }))
 import '../src/preload/index.js'
 import { registerIpc } from '../src/main/ipc.js'
 
 const scopes: Array<Awaited<ReturnType<typeof headlessFixture>>> = []
 const controllers: RuntimeController[] = [], disposals: Array<() => void | Promise<void>> = []
-const initialStore = useAppStore.getState()
+let useAppStore: typeof import('../src/renderer/src/store.js').useAppStore
+let api: typeof import('../src/renderer/src/lib/api.js').api
+const shellWarning = 'The original test shell observation is unconfirmed.'
 afterEach(async () => {
   for (const gate of controlled.gates.values()) gate.release()
-  for (const dispose of disposals.splice(0).reverse()) await dispose()
-  for (const controller of controllers.splice(0)) await controller.dispose()
-  for (const scope of scopes.splice(0)) await scope.cleanup()
-  useAppStore.setState(initialStore, true)
+  const failures: unknown[] = []
+  for (const dispose of [...disposals.splice(0).reverse(), ...controllers.splice(0).map(controller => () => controller.dispose())]) {
+    try { await dispose() } catch (error) { failures.push(error) }
+  }
+  for (const scope of scopes.splice(0)) {
+    try { await scope.cleanup() }
+    catch (error) {
+      // The fixture stops both workers before removing its private root.
+      if (!(error instanceof Error && 'code' in error && error.code === 'ENOTEMPTY')) { failures.push(error); continue }
+      try { await rm(scope.root, { recursive: true, force: true, maxRetries: 5 }) } catch (retry) { failures.push(retry) }
+    }
+  }
   controlled.paths.clear(); controlled.gates.clear(); bridge.handlers.clear(); bridge.listeners.clear()
   vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.unstubAllEnvs()
+  if (failures.length) throw new AggregateError(failures, 'Private startup fixture cleanup failed: ' + failures.map(String).join(', '))
 })
 const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 async function setup() {
@@ -83,7 +108,7 @@ async function setup() {
   const configStore = new ConfigStore(join(local.root, 'desktop-config.json'))
   const defaults = await configStore.get()
   const config: AppConfig = { ...defaults, hosts: [defaults.hosts[0]!, { id: 'build-host', kind: 'ssh', label: 'Pending owner', hostname: 'pending.fixture' }],
-    executors: {}, workspaces: [{ id: 'local-space', name: 'Local', hostId: 'local', path: local.root, kind: 'folder' },
+    executors: {}, workspaces: [...defaults.workspaces, { id: 'local-space', name: 'Local', hostId: 'local', path: local.root, kind: 'folder' },
       { id: 'remote-space', name: 'Remote', hostId: 'build-host', path: remote.root, kind: 'folder' }] }
   await configStore.save(config)
   const controller = new RuntimeController(new AgentMuxFileAgentSessionStore(join(local.root, 'main-sessions.json')), privateRuntimeConnector(local.socketPath, hostname => controlled.paths.get(hostname)!, async hostname => {
@@ -103,20 +128,22 @@ async function ipc(scope: Awaited<ReturnType<typeof setup>>) {
     const handler = bridge.handlers.get(channel); expect(handler).toBeTypeOf('function')
     return await handler!({ senderFrame: Reflect.get(sender as object, 'mainFrame'), sender } as unknown as IpcMainInvokeEvent, ...args)
   })
-  const registration = registerIpc({ workbenchUserState: testWorkbenchUserState(), appDocumentSources: testAppDocumentSources(sender), initialConfig: await scope.configStore.get(), window: { setBackgroundColor: vi.fn(), webContents: sender, isDestroyed: () => false } as unknown as BrowserWindow,
-    runtime: scope.controller, configStore: scope.configStore, scratchTopics: { setNameAudit: vi.fn(), normalizeDirectoryIdentities: vi.fn().mockResolvedValue([]) } as never,
-    progressLoops: { subscribe: () => () => {} } as never, workspaceFiles: { dispose: async () => {} } as never })
+  const registration = registerIpc({ workbenchUserState: new WorkbenchUserStateStore(join(scope.local.root, 'workbench-user-state.json')), appDocumentSources: testAppDocumentSources(sender), initialConfig: await scope.configStore.get(), window: { setBackgroundColor: vi.fn(), webContents: sender, isDestroyed: () => false } as unknown as BrowserWindow,
+    runtime: scope.controller, configStore: scope.configStore, applicationAccess: {} as never, environmentWarning: () => shellWarning,
+    workbenchWindows: { setNativeOwner: () => () => {} } as never,
+    scratchTopics: { setNameAudit: vi.fn(), normalizeDirectoryIdentities: vi.fn().mockResolvedValue([]) } as never,
+    progressLoops: { subscribe: () => () => {} } as never,
+    workspaceFiles: { listFiles: async () => [], readDirectory: async () => [], dispose: async () => {} } as never })
   // A still-pending remote connect must not delay actual IPC registration. The latch stays closed.
   try { expect(await Promise.race([registration.then(() => true), pause(3000).then(() => false)])).toBe(true) }
   catch (error) { scope.gate.release(); disposals.push(await registration); throw error }
   disposals.push(await registration)
   expect(bridge.api).not.toBeNull()
+  await bridge.api!.notesStorage.inspect()
   return { events, native: bridge.api! }
 }
 
-it('registers actual Main IPC and restores the durable Renderer workface with original local input before the remote handshake completes', async () => {
-  const scope = await setup(), { native, events } = await ipc(scope)
-  expect(scope.gate.calls).toBe(1)
+async function restoreOriginalWorkbench(scope: Awaited<ReturnType<typeof setup>>, native: AgentMuxPreloadApi) {
   const localTab = createWorkbenchTab('saved-local', { regionId: 'saved-local-region', kind: 'terminal', phase: 'attached',
     workspaceId: 'local-space', sessionId: scope.localRun.runId })
   const remoteTab = createWorkbenchTab('saved-remote', { regionId: 'saved-remote-region', kind: 'terminal', phase: 'attached',
@@ -137,19 +164,38 @@ it('registers actual Main IPC and restores the durable Renderer workface with or
   await native.spatial.commit({ expectedRevision: (await native.spatial.read())?.revision ?? 0, graph })
   const saved = JSON.stringify({ version: 1, state: { restoredWorkbench: projectPersistedWorkbench({ tabs, layouts }),
     agentComposerDrafts: { 'saved-agent': 'Original unsent draft' }, activeWorkspaceId: 'local-space' } })
-  const storage = new Map([['agentmux-workbench-v1', saved]])
-  vi.stubGlobal('window', { localStorage: { getItem: (key: string) => storage.get(key) ?? null,
-    setItem: (key: string, value: string) => storage.set(key, value), removeItem: (key: string) => storage.delete(key) } })
+  await native.ui.importWorkbenchState(saved)
+  const restored = await native.ui.readWorkbenchState()
+  expect(restored).not.toBeNull()
+  const storage = new Map([['agentmux-workbench-v1', restored!]])
+  vi.stubGlobal('window', Object.assign(new EventTarget(), { localStorage: { get length() { return storage.size }, key: (index: number) => [...storage.keys()][index] ?? null,
+    getItem: (key: string) => storage.get(key) ?? null,
+    setItem: (key: string, value: string) => storage.set(key, value), removeItem: (key: string) => storage.delete(key) } }))
+  // Each fixture opens a new Renderer over its own original Main user-state document.
+  vi.resetModules()
+  useAppStore = (await import('../src/renderer/src/store.js')).useAppStore
+  api = (await import('../src/renderer/src/lib/api.js')).api
   vi.spyOn(api.config, 'get').mockImplementation(() => native.config.get())
-  vi.spyOn(api.sessions, 'snapshot').mockImplementation(() => native.sessions.snapshot())
+  const membership = vi.spyOn(api.sessions, 'snapshot').mockImplementation(native.sessions.snapshot)
   vi.spyOn(api.sessions, 'onEvent').mockImplementation(listener => native.sessions.onEvent(listener))
+  vi.spyOn(api.sessions, 'nameMetadata').mockImplementation(native.sessions.nameMetadata)
   vi.spyOn(api.providers, 'list').mockImplementation(native.providers.list)
   vi.spyOn(api.sessions, 'historySources').mockImplementation(native.sessions.historySources)
+  vi.spyOn(api.sessions, 'syncRuntimeBindings').mockImplementation(native.sessions.syncRuntimeBindings)
   vi.spyOn(api.spatial, 'read').mockImplementation(native.spatial.read)
   vi.spyOn(api.spatial, 'commit').mockImplementation(native.spatial.commit)
   vi.spyOn(api.spatial, 'onChange').mockImplementation(native.spatial.onChange)
   vi.spyOn(api.demands, 'list').mockImplementation(() => native.demands.list())
+  vi.spyOn(api.ui, 'readWorkbenchState').mockImplementation(native.ui.readWorkbenchState)
+  vi.spyOn(api.ui, 'writeWorkbenchState').mockImplementation(native.ui.writeWorkbenchState)
   vi.spyOn(api.ui, 'requestStorageFlush').mockImplementation(() => native.ui.requestStorageFlush())
+  return { layouts, membership }
+}
+
+it('registers actual Main IPC and restores the durable Renderer workface with original local input before the remote handshake completes', async () => {
+  const scope = await setup(), { native, events } = await ipc(scope)
+  expect(scope.gate.calls).toBe(1)
+  const { layouts } = await restoreOriginalWorkbench(scope, native)
   const reads = Promise.all([native.providers.list({ observation: true }), native.sessions.historySources({ observation: true })])
   try { expect(await Promise.race([reads.then(() => true), pause(3000).then(() => false)]),
     'Untrusted remote observations must not hold the healthy Host catalog or History read.').toBe(true) }
@@ -159,11 +205,17 @@ it('registers actual Main IPC and restores the durable Renderer workface with or
   expect(catalog.warnings).toEqual([expect.objectContaining({ hostId: 'build-host', scope: 'observation', step: 'Reading Provider catalog', availability: 'unverified' })])
   expect(history.sources).toEqual([])
   expect(history.warnings).toEqual([expect.objectContaining({ hostId: 'build-host', scope: 'observation', step: 'Reading retained History sources', availability: 'unverified' })])
-  useAppStore.setState({ loading: true, config: null, restoredWorkbench: null, sessions: [], tabs: {}, layouts: {}, agentComposerDrafts: {} })
   const initialization = useAppStore.getState().initialize()
   try { expect(await Promise.race([initialization.then(() => true), pause(3000).then(() => false)])).toBe(true) }
   catch (error) { scope.gate.release(); disposals.push(await initialization); throw error }
   disposals.push(await initialization)
+  await vi.waitFor(() => {
+    const state = useAppStore.getState()
+    expect(state.sessions.map(session => session.id)).toContain(scope.localRun.runId)
+    expect(state.runtimeEndpointWarnings?.map(warning => warning.step)).toEqual(expect.arrayContaining([
+      'Reading Provider catalog', 'Reading retained History sources', 'Connecting to Runtime'
+    ]))
+  }, { timeout: 15_000 })
   const restored = useAppStore.getState()
   expect(restored.loading).toBe(false)
   expect(Object.keys(restored.tabs).sort()).toEqual(['saved-local', 'saved-remote'])
@@ -172,20 +224,27 @@ it('registers actual Main IPC and restores the durable Renderer workface with or
   expect(restored.activeWorkspaceId).toBe('local-space')
   expect(restored.agentComposerDrafts).toEqual({ 'saved-agent': 'Original unsent draft' })
   expect(restored.sessions.map(session => [session.id, session.hostId])).toEqual([[scope.localRun.runId, 'local']])
-  expect(restored.runtimeEndpointWarnings).toHaveLength(3)
+  expect(restored.runtimeEndpointWarnings?.map(({ hostId, step }) => [hostId, step]).sort()).toEqual([
+    ['build-host', 'Connecting to Runtime'], ['build-host', 'Reading Provider catalog'],
+    ['build-host', 'Reading Session directory'], ['build-host', 'Reading retained History sources']
+  ])
   expect(restored.runtimeEndpointWarnings).toEqual(expect.arrayContaining([
     expect.objectContaining({ hostId: 'build-host', scope: 'observation', step: 'Reading Provider catalog', availability: 'unverified' }),
     expect.objectContaining({ hostId: 'build-host', scope: 'observation', step: 'Reading retained History sources', availability: 'unverified' }),
+    expect.objectContaining({ hostId: 'build-host', scope: 'observation', step: 'Reading Session directory', availability: 'unverified' }),
     expect.objectContaining({ hostId: 'build-host', step: 'Connecting to Runtime', availability: 'unverified' })
   ]))
   expect(scope.gate.calls).toBe(1)
   const control = restored.sessions[0]!.control
-  const attached = await native.sessions.attach(control, 0)
-  await native.sessions.write(control, 'local-input-before-remote\n', 'user')
+  const attached = unwrapSessionObservationResult(await native.sessions.attach(control, 0))
+  await native.sessions.setTerminalEventDemand(control.hostId, control.run.runId, true)
+  unwrapSessionInputWriteResult(await native.sessions.write(control, 'local-input-before-remote\n', 'user'))
   await until(() => events, values => publishedTerminalText(values, 'local', scope.localRun.runId).includes('local-input-before-remote'), 'actual local terminal output')
   const originalLocal = (await scope.localClient.listRuns()).find(run => run.runId === scope.localRun.runId)
   expect([originalLocal?.pid, originalLocal?.state]).toEqual([scope.localRun.pid, 'running'])
   expect(originalLocal!.acceptedInputBytes).toBeGreaterThan(0)
+  await native.sessions.detach(attached.attachmentId)
+  await native.sessions.setTerminalEventDemand(control.hostId, control.run.runId, false)
   scope.gate.release()
   const remoteRestored = await until(() => useAppStore.getState(), state => state.runtimeEndpointWarnings?.length === 0 &&
     state.sessions.some(session => session.id === scope.remoteRun.runId), 'fresh remote restoration in real Renderer Store').then(() => true, () => false)
@@ -205,9 +264,66 @@ it('registers actual Main IPC and restores the durable Renderer workface with or
   expect(useAppStore.getState().tabs).toEqual(restored.tabs)
   expect(useAppStore.getState().layouts).toEqual(restored.layouts)
   expect(useAppStore.getState().agentComposerDrafts).toEqual(restored.agentComposerDrafts)
-  expect(JSON.parse(await readFile(join(scope.local.root, 'desktop-config.json'), 'utf8')).hosts)
-    .toContainEqual(expect.objectContaining({ id: 'build-host', runtimeId: scope.remote.owner.runtimeId }))
-  await native.sessions.detach(attached.attachmentId)
+  await vi.waitFor(async () => expect(JSON.parse(await readFile(join(scope.local.root, 'desktop-config.json'), 'utf8')).hosts)
+    .toContainEqual(expect.objectContaining({ id: 'build-host', runtimeId: scope.remote.owner.runtimeId })), { timeout: 10_000 })
+}, 90_000)
+
+it('publishes the first healthy membership and controls its original Run while a connected sibling projection is held', async () => {
+  const scope = await setup(), { native, events } = await ipc(scope)
+  const { layouts, membership } = await restoreOriginalWorkbench(scope, native)
+  scope.gate.release()
+  const remoteClient = scope.controller.rpcClients().find(owner => owner.hostId === 'build-host')!.client
+  await until(() => runtimeOwnerIdentity(remoteClient), identity => identity?.availability === 'connected', 'trusted sibling connection')
+  const held = Promise.withResolvers<void>(), entered = Promise.withResolvers<void>()
+  const readRemote = remoteClient.runtimeProjection.bind(remoteClient)
+  const remoteReads = vi.spyOn(remoteClient, 'runtimeProjection').mockImplementation(async () => {
+    const projection = await readRemote()
+    entered.resolve()
+    await held.promise
+    return projection
+  })
+  try {
+    disposals.push(await useAppStore.getState().initialize())
+    await entered.promise
+    const published = await until(() => useAppStore.getState(), current => current.sessions.some(session =>
+      session.id === scope.localRun.runId && session.control.run.runId === scope.localRun.runId), 'healthy membership before the sibling answers')
+    expect(membership.mock.calls).toEqual(expect.arrayContaining([['local'], ['build-host']]))
+    expect(membership.mock.calls).not.toContainEqual([undefined])
+    expect(remoteReads).toHaveBeenCalledTimes(1)
+    expect(published.loading).toBe(false)
+    expect(Object.keys(published.tabs).sort()).toEqual(['saved-local', 'saved-remote'])
+    expect(published.layouts).toMatchObject(layouts)
+    expect(published.agentComposerDrafts).toEqual({ 'saved-agent': 'Original unsent draft' })
+    expect(published.sessions.map(session => session.id)).toEqual([scope.localRun.runId])
+    expect(published.environmentWarning).toBe(shellWarning)
+    expect(published.localHome).toBe(scope.local.root)
+
+    const control = published.sessions[0]!.control
+    const attached = unwrapSessionObservationResult(await native.sessions.attach(control, 0))
+    try {
+      await native.sessions.setTerminalEventDemand(control.hostId, control.run.runId, true)
+      unwrapSessionInputWriteResult(await native.sessions.write(control, 'original-local-input-while-sibling-membership-is-pending\n', 'user'))
+      await until(() => events, values => publishedTerminalText(values, 'local', scope.localRun.runId)
+        .includes('original-local-input-while-sibling-membership-is-pending'), 'actual original Run accepted input before the slow Host response')
+    } finally {
+      await native.sessions.detach(attached.attachmentId)
+      await native.sessions.setTerminalEventDemand(control.hostId, control.run.runId, false)
+    }
+    expect((await scope.localClient.listRuns()).find(run => run.runId === scope.localRun.runId))
+      .toMatchObject({ pid: scope.localRun.pid, state: 'running' })
+    expect(useAppStore.getState().sessions.some(session => session.id === scope.remoteRun.runId)).toBe(false)
+    held.resolve()
+    const finished = await until(() => useAppStore.getState(), current => current.sessions.some(session =>
+      session.id === scope.remoteRun.runId), 'the sibling publishes its original Run after its own response')
+    expect(vi.mocked(api.sessions.syncRuntimeBindings).mock.calls).toEqual(expect.arrayContaining([['local'], ['build-host']]))
+    expect(vi.mocked(api.sessions.syncRuntimeBindings).mock.calls).not.toContainEqual([undefined])
+    expect(finished.sessions.map(session => [session.hostId, session.control.run.runId])).toEqual([
+      ['local', scope.localRun.runId], ['build-host', scope.remoteRun.runId]
+    ])
+    expect(finished.tabs).toEqual(published.tabs)
+    expect(finished.layouts).toEqual(published.layouts)
+    expect(finished.agentComposerDrafts).toEqual(published.agentComposerDrafts)
+  } finally { held.resolve() }
 }, 90_000)
 
 it('retains the omitted endpoint warning in the actual IPC snapshot when its connection finishes during the local read', async () => {
