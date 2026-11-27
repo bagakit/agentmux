@@ -4,7 +4,7 @@ import { createRequire } from 'node:module'
 import { act, createElement, useEffect } from 'react'
 import { createClientUiRoot as createRoot } from './helpers/client-ui-render'
 import { expect, it, vi } from 'vitest'
-import { createWorkspaceLayout, splitWorkbenchRegion, type WorkspaceLayout } from '@agentmux/layout'
+import { addTab, createWorkspaceLayout, splitWorkbenchRegion, type WorkspaceLayout } from '@agentmux/layout'
 vi.mock('react-resizable-panels', () => createRequire(import.meta.url)(
   '../node_modules/react-resizable-panels/dist/react-resizable-panels.browser.development.cjs.js'))
 const leaves = vi.hoisted(() => ({ mounts: [] as string[], unmounts: [] as string[] }))
@@ -61,13 +61,28 @@ async function fixture() {
     agentComposerDrafts: { [session.id]: 'Original unsent draft' } }, true)
   const reference = { displayWorkspaceId: display.id, groupId: 'display-exact-group', tabId: exact.id, regionId: 'exact-r2' }
   const container = document.createElement('div'); document.body.append(container); const root = createRoot(container)
-  await act(async () => root.render(createElement(App)))
-  expect(container.querySelector('main.main-shell')).not.toBeNull()
-  await act(async () => {
-    useAppStore.getState().focusRegion(reference.displayWorkspaceId, reference.tabId, reference.regionId, 'pointer', reference.groupId)
-    useAppStore.getState().setMainSurface('agents')
-  })
-  expect(container.querySelector('.focused-tab-workspace')?.getAttribute('data-focus-tab-id')).toBe(exact.id)
+  async function close() {
+    try { await act(async () => root.unmount()) }
+    finally {
+      container.remove(); restorePopover()
+      useAppStore.setState(initial, true); useLauncherState.setState(initialLauncher, true); window.localStorage.clear(); vi.restoreAllMocks(); vi.unstubAllGlobals()
+    }
+  }
+  try {
+    await act(async () => root.render(createElement(App)))
+    expect(container.querySelector('main.main-shell')).not.toBeNull()
+    await act(async () => {
+      useAppStore.getState().focusRegion(reference.displayWorkspaceId, reference.tabId, reference.regionId, 'pointer', reference.groupId)
+      useAppStore.getState().setMainSurface('agents')
+    })
+    // Focus loads through App's deferred surface entry after it becomes visible.
+    await act(async () => { await vi.dynamicImportSettled() })
+    expect(container.querySelector('.focused-tab-workspace')?.getAttribute('data-focus-tab-id')).toBe(exact.id)
+  } catch (error) {
+    try { await close() }
+    catch (cleanupError) { throw new AggregateError([error, cleanupError], 'Focus fixture setup and cleanup failed') }
+    throw error
+  }
   const file = { ...reference, regionId: 'exact-r1' }
   return { container, reference, file, resource, display, session, other, exact,
     async chooseFile() {
@@ -75,8 +90,7 @@ async function fixture() {
       expect(node).not.toBeNull()
       await act(async () => node!.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 })))
     },
-    async close() { await act(async () => root.unmount()); container.remove(); restorePopover()
-      useAppStore.setState(initial, true); useLauncherState.setState(initialLauncher, true); window.localStorage.clear(); vi.restoreAllMocks(); vi.unstubAllGlobals() }
+    close
   }
 }
 it('actual File pointer selects its original occurrence without changing Agent/history or original DOM/Range', async () => {
@@ -221,9 +235,18 @@ it('rejects the late old held tuple and later main navigation without overwritin
     await act(async () => expect(current.selectMainRegion(f.reference, old)).toBe(false))
     expect(useAppStore.getState().workbenchSpaceSelection).toEqual(current.workbenchSpaceSelection)
     expect(useAppStore.getState().agentFocus).toBe(current.agentFocus)
-    await act(async () => current.focusExecutionSession(f.other.id))
-    await act(async () => useAppStore.getState().selectMainRegion(f.reference))
+    const other = createWorkbenchTab('newer-agent-tab', { regionId: 'newer-agent-region', workspaceId: f.resource.id,
+      kind: 'agent', phase: 'attached', sessionId: f.other.id })
+    const otherReference = { displayWorkspaceId: f.resource.id, groupId: 'resource-home-group',
+      tabId: other.id, regionId: other.layout.activeRegionId }
+    await act(async () => {
+      useAppStore.setState({ tabs: { ...current.tabs, [other.id]: other }, layouts: { ...current.layouts,
+        [f.resource.id]: addTab(current.layouts[f.resource.id]!, otherReference.groupId, other.id) } })
+      expect(current.focusExecutionSession(f.other.id, otherReference)).toBe(true)
+    })
     const newer = useAppStore.getState()
+    expect(mainRegionReference(newer.workbenchSpaceSelection)).toEqual(otherReference)
+    expect(newer.agentFocus.execution.reference).toEqual(otherReference)
     await act(async () => expect(newer.selectMainRegion(f.file, current.workbenchSpaceSelection)).toBe(false))
     expect(useAppStore.getState().workbenchSpaceSelection).toEqual(newer.workbenchSpaceSelection)
     expect(useAppStore.getState().agentFocus).toBe(newer.agentFocus)
@@ -238,11 +261,13 @@ it('actual Settings click rejects old selection and returns the original DOM/Ran
     range.setStart(text, 9); range.setEnd(text, 17); const selection = window.getSelection()!; selection.removeAllRanges(); selection.addRange(range)
     const settings = f.container.querySelector<HTMLButtonElement>('button[aria-label="Settings"]')!
     expect(settings).not.toBeNull(); await act(async () => settings.click())
-    expect(f.container.querySelector('.settings-page')).not.toBeNull()
-    await act(async () => useAppStore.getState().selectMainRegion(f.file, before.workbenchSpaceSelection))
+    expect(f.container.querySelector('.settings-page:not([hidden])')).not.toBeNull()
+    await act(async () => expect(useAppStore.getState().selectMainRegion(f.file, before.workbenchSpaceSelection)).toBe(false))
     expect(useAppStore.getState().agentFocus).toBe(before.agentFocus)
-    await act(async () => settings.click())
-    expect(f.container.querySelector('.settings-page')).toBeNull()
+    expect(useAppStore.getState().workbenchSpaceSelection).toBe(before.workbenchSpaceSelection)
+    const close = f.container.querySelector<HTMLButtonElement>('.settings-page button[aria-label="Close settings"]')!
+    expect(close).not.toBeNull(); await act(async () => close.click())
+    expect(f.container.querySelector('.settings-page:not([hidden])')).toBeNull()
     expect(f.container.querySelector('[data-selection-leaf="explicit-exact-tab/exact-r2"]')).toBe(leaf)
     expect(selection.getRangeAt(0)).toBe(range); expect(selection.toString()).toBe('readable')
     expect(leaf.querySelector('textarea')?.value).toBe('Original unsent draft')
