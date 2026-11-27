@@ -216,6 +216,16 @@ the original configuration owner and binding generation. Change that original co
 than treating the schedule as a second preference store. Agent message authority cannot activate
 or edit standing maintenance.
 
+For a plain direct interval arrangement, the authenticated user/device can use the
+same update with `prompt` in place of `everyMs`. The original creation body remains
+in `schedule.prompt`. The current definition names its immutable replacement body in
+the matching `guidanceAdoptions` receipt. Inspect after an unknown update by its
+operationId. A prepared receipt retains the new body and waits for any prior
+claimed occurrence to settle. Retry the exact request to complete that original
+revision. The revision keeps cadence, due time, pause state, and previous Run input
+receipts. Long-running Mote work can use an internal Thread with its own execution
+succession when it is first scheduled.
+
 Inspect the current help for supported triggers and complete input. Pause/resume/cancel
 change the exact schedule; they do not stop unrelated healthy Agents or accept its results.
 Creation/activation, a timer firing, input delivery and completed business work are separate.
