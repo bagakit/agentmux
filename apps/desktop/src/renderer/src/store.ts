@@ -202,7 +202,7 @@ import { observeAgentInputOccupation } from './lib/continuous-progress-input'
 import type { DesktopWorkbenchObservation } from '../../shared/client-observation'
 import type { MoteContextOperations } from '../../shared/mote-context-observation'
 import { observeMoteContextOperation } from './lib/mote-context-observation'
-import { sessionPresentationById, uniqueSessionPresentation, agentSessionPresentationIndex } from './lib/session-presentation'
+import { sessionPresentationById, uniqueSessionPresentation, agentSessionPresentationIndex, replaceSessionPresentation } from './lib/session-presentation'
 import { SessionTimelineGaps } from './lib/session-timeline-gaps'
 import { observeFocusHistoryIdentity } from './lib/focus-history-identity'
 import { clampFocusTimelineHeight, FOCUS_TIMELINE_HEIGHT_DEFAULT } from './lib/focus-timeline-height'
@@ -211,7 +211,7 @@ import { DEFAULT_FOCUS_RULER, restoreFocusRuler, sameFocusRuler, type FocusRuler
 import { readTerminalViewObservation } from './lib/terminal-view-observation'
 import type { GitCommitSnapshot, GitHistoryResult, GitCommitDetailsResult } from '../../shared/git-contracts'
 import { confirmedResumeInputDelivery, confirmedSteerDelivery, needsCapturedDelivery, reconcileDeliveredSteers } from './lib/steer-queue-delivery'
-import { membershipHistoryBatches, savedAgentExecutionKey, type MembershipHistoryRequests } from './lib/session-membership-history'
+import { membershipHistoryBatches, savedAgentExecutionKey, SessionTimelineDemand, type MembershipHistoryRequests } from './lib/session-membership-history'
 import { archivedInputMatchesSession, readArchivedInputForSession, readWorkbenchInputArchive } from './lib/workbench-input-archive'
 import { browserOperatorForSession } from './lib/browser-operator-identity'
 import { clampProjectRailWidth, PROJECT_RAIL_DEFAULT_WIDTH } from './lib/project-rail-width'
@@ -2073,6 +2073,7 @@ export type AppState = GitReadingActions & {
   /** Never silent: every result other than `stopped` names what happened and the action that works. */
   stopSession(sessionId: string): Promise<SessionStopOutcome>
   canonicalizeAgentLaunch(result: AgentLaunchResult): Promise<AgentLaunchResult | null>
+  observeTimeline(sessionId: string, source: TimelineResync['source']): () => void
   resyncTimeline(sessionId: string, options?: { observationOnly?: boolean }): Promise<void>
   applyEvent(event: RuntimeEvent): void
   /**
@@ -2478,6 +2479,7 @@ type TimelineResync = {
   promise: Promise<void>
 }
 const timelineResyncs = new Map<string, TimelineResync>()
+const sessionTimelineDemand = new SessionTimelineDemand()
 
 function pendingTimelineResync(sessionId: string, { hostId, agentSessionId }: TimelineResync['source']): TimelineResync | undefined {
   const entry = timelineResyncs.get(sessionId)
@@ -4011,6 +4013,7 @@ function drainSessionMembershipEvents(entry: SessionMembershipEventBuffer): Buff
 function cancelSessionMembershipResync(): void {
   sessionObservationGeneration++
   timelineResyncs.clear()
+  sessionTimelineDemand.clearObservations()
   membershipTimelineReads.clear()
   startupRecoveryReaders.clear()
   const entry = sessionMembershipResync
@@ -4291,9 +4294,19 @@ function missingSavedRuntimeFactsNotice(count: number): string {
   return `${count} saved Session reference(s) have no current Runtime facts. Their Regions remain visible; retry recovery when the Runtime can confirm them.`
 }
 
-function requestMembershipTimeline(entry: SessionMembershipResync, event: RuntimeEvent): void {
-  const agentSessionId = sessionEventAgentId(event)
-  if (agentSessionId) entry.timelineRequests.sources.set(savedAgentExecutionKey(event.hostId, agentSessionId), 'requested')
+function needsCapturedTimelineReceipt(state: AppState, id: string): boolean {
+  return state.agentSteerQueues[id]?.some(item => item.promptCondition !== null && !item.preparationInputNotApplied &&
+    (needsCapturedDelivery(item) || !item.archived && !item.directInputBinding && !item.resumeInputIntent &&
+      (item.goalDispatch !== undefined || item.goalPmo?.creationOperationId !== undefined))) === true
+}
+
+function requestTimelineRepair(sessionId: string): void {
+  const state = useAppStore.getState(), session = uniqueSessionPresentation(state.sessions, sessionId)
+  if (session?.kind !== 'agent') return
+  sessionTimelineDemand.invalidateSource(session.control)
+  if (sessionTimelineDemand.hasReaders(sessionId, session.control) || needsCapturedTimelineReceipt(state, sessionId)) {
+    void state.resyncTimeline(sessionId)
+  }
 }
 
 type MembershipAgent = Extract<SessionSnapshot, { kind: 'agent' }>
@@ -4317,6 +4330,7 @@ async function readMembershipHostTimelines(sessions: MembershipAgent[], generati
   const sources = new Map(sessions.map(({ control }) => [savedAgentExecutionKey(control.hostId, control.agentSessionId),
     { hostId: control.hostId, agentSessionId: control.agentSessionId }]))
   const read = { refreshed: new Set<string>() }
+  const receipts = new Map(sessions.map(({ id, control }) => [id, sessionTimelineDemand.beginRead(id, control)]))
   for (const { id } of sessions) membershipTimelineReads.set(id, read)
   try {
     const observations = await api.sessions.timelineObservations([...sources.values()])
@@ -4349,6 +4363,7 @@ async function readMembershipHostTimelines(sessions: MembershipAgent[], generati
         }
         if ('timeline' in result) {
           if (result.timeline.agentSessionId !== control.agentSessionId) continue
+          receipts.get(original.id)?.accept()
           histories.push({ timeline: result.timeline, sessionId: original.id, control })
           if (reconcile) completed.push({ sessionId: original.id, control: active.control })
         } else if (sameRun) {
@@ -4377,24 +4392,34 @@ async function readMembershipHostTimelines(sessions: MembershipAgent[], generati
       flushReconciledTimelineQueue(changed)
     }
   } catch (error) {
-    const state = useAppStore.getState()
-    if (generation === sessionObservationGeneration && sessions.some(session => {
-      const current = uniqueSessionPresentation(state.sessions, session.id), { hostId, agentSessionId } = session.control
-      return current?.kind === 'agent' && current.control.hostId === hostId && current.control.agentSessionId === agentSessionId &&
-        current.control.run.runId === session.control.run.runId &&
-        membershipTimelineReads.get(session.id) === read && !read.refreshed.has(session.id)
-    })) state.reportError(error, { kind: 'indeterminate',
+    if (generation !== sessionObservationGeneration) return
+    const failures = new Map(sessions.map(session => [session.id, session.control]))
+    let reported = false
+    publishRuntimeObservation(state => ({ sessions: state.sessions.map(current => {
+      const control = failures.get(current.id)
+      if (!control || current.kind !== 'agent' || current.control.agentSessionId !== control.agentSessionId ||
+        !sessionOwnsControl(current, control) || uniqueSessionPresentation(state.sessions, current.id) !== current ||
+        membershipTimelineReads.get(current.id) !== read || read.refreshed.has(current.id)) return current
+      reported = true
+      return { ...current, timelineObservation: {
+        run: current.control.run, code: 'TIMELINE_OBSERVATION_FAILED', message: presentError(error)
+      } }
+    }) }))
+    if (reported) useAppStore.getState().reportError(error, { kind: 'indeterminate',
       summary: 'Work history could not be read. The original Sessions and available controls are retained.' })
   } finally {
+    for (const receipt of receipts.values()) receipt.close()
     for (const { id } of sessions) if (membershipTimelineReads.get(id) === read) membershipTimelineReads.delete(id)
   }
 }
 
-function readMembershipTimelines(entry: SessionMembershipResync, snapshot: RuntimeSnapshot, previous: readonly SessionSnapshot[], cut: number,
+function readMembershipTimelines(entry: SessionMembershipResync, snapshot: RuntimeSnapshot, cut: number,
   timelineGaps: ReadonlySet<string>): void {
   const state = useAppStore.getState()
-  const batches = membershipHistoryBatches(entry.timelineRequests, snapshot, cut, previous, state.sessions, id =>
-    state.agentSteerQueues[id]?.some(item => needsCapturedDelivery(item) && item.promptCondition !== null && !item.preparationInputNotApplied) === true)
+  const batches = membershipHistoryBatches(entry.timelineRequests, snapshot, cut, state.sessions,
+    session => sessionTimelineDemand.needsRead(session.id, session.control, state.timelines[session.id]?.agentSessionId === session.control.agentSessionId,
+      session.timelineObservation?.run.runId === session.control.run.runId),
+    id => needsCapturedTimelineReceipt(state, id))
   for (const batch of batches) {
     const sessions = batch.filter(session => {
       if (timelineGaps.has(session.id)) return false
@@ -4437,7 +4462,7 @@ function refreshSessionNames(generation: number): void {
 
 function startSessionMembershipResync(
   event?: RuntimeEvent,
-  options: { recoverSavedAgents?: boolean; restoredHostId?: string; readInitialTimelines?: boolean } = {}
+  options: { recoverSavedAgents?: boolean; restoredHostId?: string } = {}
 ): void {
   const currentNotice = useAppStore.getState().errorNoticeContext
   const startupNotice = currentNotice?.startupSessionSnapshot ? currentNotice : null
@@ -4447,17 +4472,15 @@ function startSessionMembershipResync(
     generation: sessionObservationGeneration,
     historyReading: false,
     cancelDelay: null,
-    timelineRequests: { initial: false, restoredHosts: new Map(), sources: new Map() },
+    timelineRequests: { restoredHosts: new Map(), readSources: new Set() },
     recoverSavedAgents: false,
     startupNotice
   }
   entry.recoverSavedAgents ||= options.recoverSavedAgents === true
-  entry.timelineRequests.initial ||= options.readInitialTimelines === true
   // initialize can join the resync already started by a buffered membership event.
   if (startupNotice) entry.startupNotice = startupNotice
   if (event) {
     enqueueSessionMembershipEvent(entry, event)
-    requestMembershipTimeline(entry, event)
   }
   if (options.restoredHostId) {
     entry.timelineRequests.restoredHosts.set(options.restoredHostId, { sequence: entry.sequence, read: false })
@@ -4538,7 +4561,6 @@ function startSessionMembershipResync(
         const restoredDuringRead = new Set([...entry.timelineRequests.restoredHosts].filter(([, request]) => request.sequence > timelineCut).map(([hostId]) => hostId))
         let membershipGap = readOverflowed || restoredDuringRead.size > 0
         const timelineGaps = new Set<string>()
-        const previousSessions = useAppStore.getState().sessions
         publishRuntimeObservation((state) => {
           let projected = reduceAgentMembershipSnapshot(runtimeEventProjection(state), snapshot)
           projected = reduceTerminalMembershipSnapshot(projected, snapshot)
@@ -4562,7 +4584,6 @@ function startSessionMembershipResync(
             if (reduced.sessionMembershipGap || (runService?.agentSessionId &&
               !agentSessionPresentationIndex(projected.sessions).has(runService.agentSessionId))) {
               membershipGap = true
-              requestMembershipTimeline(entry, pending.event)
             }
             // A reconnect during this read needs its own later canonical cut. A sparse restored
             // event cannot clear a snapshot's unavailable-owner notice or prove membership.
@@ -4674,9 +4695,9 @@ function startSessionMembershipResync(
         }
         const resolvedTimelineGaps = entry.timelineGaps.drain(useAppStore.getState().sessions, timelineGaps)
         for (const sessionId of resolvedTimelineGaps) {
-          void useAppStore.getState().resyncTimeline(sessionId)
+          requestTimelineRepair(sessionId)
         }
-        readMembershipTimelines(entry, snapshot, previousSessions, timelineCut, resolvedTimelineGaps)
+        readMembershipTimelines(entry, snapshot, timelineCut, resolvedTimelineGaps)
         // Recovery can publish events while its public API call is pending.
         const retryStartupSnapshot = entry.startupNotice?.startupSessionSnapshot
           && useAppStore.getState().errorNoticeContext === entry.startupNotice
@@ -8173,7 +8194,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
         })
         .catch(error => { if (observing) get().reportError(new Error('Notes directory view could not reconnect. Your original workface and drafts are kept; refresh the Notes directory in Settings. ' + presentError(error))) })
       for (const pending of drainSessionMembershipEvents(pendingSessionEvents)) get().applyEvent(pending.event)
-      for (const sessionId of pendingSessionEvents.timelineGaps.drain(get().sessions)) void get().resyncTimeline(sessionId)
+      for (const sessionId of pendingSessionEvents.timelineGaps.drain(get().sessions)) requestTimelineRepair(sessionId)
       for (const { hostId, warning, observationStep } of pendingSessionEvents.endpointWarnings.values()) {
         publishRuntimeObservation(state => {
           const warnings = runtimeEndpointWarningsAfterObservation(state.runtimeEndpointWarnings, hostId, warning, observationStep)
@@ -8183,7 +8204,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       // Catalog observations may finish after the initial Runtime cut. Read their
       // current diagnostics through the same reader after publishing the workface;
       // a successful catalog does not broaden recovery authorization.
-      startSessionMembershipResync(undefined, { recoverSavedAgents: true, readInitialTimelines: true })
+      startSessionMembershipResync(undefined, { recoverSavedAgents: true })
       if (!persistWarning) openPersistWrites()
       // Let the original workface publish and its Run observation begin before
       // fetching independent metadata for the Provider catalog and Goal index.
@@ -15773,6 +15794,16 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     }
     return result
   },
+  observeTimeline(sessionId, source) {
+    const release = sessionTimelineDemand.retain(sessionId, source)
+    const current = get(), session = uniqueSessionPresentation(current.sessions, sessionId)
+    if (session?.kind === 'agent' && session.control.hostId === source.hostId && session.control.agentSessionId === source.agentSessionId &&
+      sessionTimelineDemand.needsRead(sessionId, source, current.timelines[sessionId]?.agentSessionId === source.agentSessionId,
+        session.timelineObservation?.run.runId === session.control.run.runId)) {
+      void current.resyncTimeline(sessionId, { observationOnly: true })
+    }
+    return release
+  },
   async resyncTimeline(sessionId, { observationOnly = false } = {}) {
     const session = uniqueSessionPresentation(get().sessions, sessionId)
     if (session?.kind !== 'agent') return
@@ -15795,6 +15826,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
           if (!target) return
           const reconcile = entry.reconcileRequested
           entry.reconcileRequested = false
+          const receipt = sessionTimelineDemand.beginRead(sessionId, target.control)
           try {
             const batch = membershipTimelineReads.get(sessionId)
             const snapshot = await api.sessions.timeline(target.control)
@@ -15802,6 +15834,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
             const active = currentSession()
             if (!active) return
             if (snapshot.agentSessionId !== target.control.agentSessionId) throw new Error('Work history returned a different Session. The original work surface is retained.')
+            receipt.accept()
             if (batch && membershipTimelineReads.get(sessionId) === batch) batch.refreshed.add(sessionId)
             let changedQueue: ReconciledTimelineQueue | undefined
             publishRuntimeObservation(state => {
@@ -15814,9 +15847,14 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
             })
             if (changedQueue && timelineResyncs.get(sessionId) === entry) flushReconciledTimelineQueue(changedQueue)
           } catch (error) {
-            if (currentSession()?.control.run.runId !== target.control.run.runId) continue
+            const active = currentSession()
+            if (active?.control.run.runId !== target.control.run.runId) continue
+            const issue = { run: active.control.run, code: 'TIMELINE_OBSERVATION_FAILED', message: presentError(error) }
+            publishRuntimeObservation(state => ({ sessions: replaceSessionPresentation(state.sessions, active, { ...active, timelineObservation: issue }) }))
             get().reportError(error, !reconcile ? { kind: 'indeterminate', subject: target.control,
               summary: 'Work history could not be read. The original Session and work surface are kept; open Conversation records and Refresh source to retry.' } : undefined)
+          } finally {
+            receipt.close()
           }
         } while (entry.reconcileRequested)
       } finally {
@@ -15828,7 +15866,10 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
   applyEvent(event) {
     // The original history readers consume this terminal metadata event. It is not a Run
     // removal or membership observation and must not trigger a global Session resync.
-    if (event.type === 'core' && event.event.type === 'agent-session-record-deleted') return
+    if (event.type === 'core' && event.event.type === 'agent-session-record-deleted') {
+      sessionTimelineDemand.retire({ hostId: event.hostId, agentSessionId: event.event.agentSessionId })
+      return
+    }
     const observationStarted = rendererPerformance.start()
     const observationSource = rendererSessionEventSource(event.hostId, event.event)
     try {
@@ -15857,6 +15898,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       return { runtimeEndpointWarnings, sessions: projectRuntimeEndpointSessions(state.sessions, runtimeEndpointWarnings) }
     })
     if (core.type === 'connection-state' && core.state === 'restored') {
+      sessionTimelineDemand.invalidateHost(event.hostId)
       // Reconcile already requested diagnostics on this exact Host. Reconnection
       // does not authorize discovery on every configured remote Host.
       const state = get(), host = state.config?.hosts.find(item => item.id === event.hostId)
@@ -15945,7 +15987,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     if (core.type === 'agent-timeline' && eventSourceId && get().agentSteerQueues[eventSourceId] !== pendingBefore &&
       !observationRefresh && !agentSteerDrains.has(eventSourceId)) void get().flushAgentSteerQueue(eventSourceId)
     if (sessionMembershipGap) startSessionMembershipResync(event)
-    if (timelineGapSessionId) void get().resyncTimeline(timelineGapSessionId)
+    if (timelineGapSessionId) requestTimelineRepair(timelineGapSessionId)
     if (observationRefresh) return
     {
       // A consumed/degraded snapshot can be emitted by the attempt itself. It is not a new
