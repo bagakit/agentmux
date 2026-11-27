@@ -9,6 +9,7 @@ import { AgentMuxFileAgentSessionStore, normalizeStoredAgentSession } from '../s
 import { AgentMuxControlServer } from '../src/public-rpc-server.js'
 import { connectAgentMuxRpc } from '../src/public-rpc-client.js'
 import { AgentMuxStorageRecovery, recoveryDirectorySource } from '../src/storage-recovery.js'
+import { startAgentMuxStorageRecovery } from '../src/storage-recovery-maintenance.js'
 import { sessionRecoverySource } from '../src/storage-recovery-sources.js'
 import { deriveObjectId } from '../src/object-id.js'
 import type { AgentMuxStoredAgentSession } from '../src/types.js'
@@ -176,4 +177,25 @@ it('keeps a visible unconfirmed supplement and the original until the same publi
   await expect(cold.retentionApply(await cold.retentionPreview({ ordinaryGenerations: 2 }))).resolves.toMatchObject({ removedGenerationIds: expect.arrayContaining([f.original.generationId]) })
   expect((await cold.inspect(supplemental)).manifestHash).toBe(visible.manifestHash)
   await expect(lstat(f.owner.blobPath(f.database.sha256))).rejects.toMatchObject({ code: 'ENOENT' })
+})
+
+it('reports omitted original sources as gaps during real data-only maintenance and retains their recovery evidence', async () => {
+  const f = await coverageFixture()
+  await f.owner.retentionApply(await f.owner.retentionPreview({ ordinaryGenerations: 2 }))
+  const projected = (await f.owner.list()).find(generation => generation.gaps.some(gap => gap.code === 'RECOVERY_RETAINED_PARTIAL_COVERAGE'))!
+  expect(projected).toBeDefined()
+  await f.owner.dispose()
+  const socketPath = join(f.root, 'maintenance.sock')
+  const maintenance = await startAgentMuxStorageRecovery({ stateDirectory: f.root, storePath: f.store.path, socketPath })
+  cleanups.push(() => maintenance.stop())
+  const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: socketPath } })
+  cleanups.push(() => rpc.dispose())
+  const observation = (await rpc.call('storage.backup.create', {})).generation
+  for (const sourceId of ['provider.native', 'original-notes'])
+    expect(observation.gaps).toContainEqual({ sourceId, code: 'RECOVERY_SOURCE_UNAVAILABLE' })
+  expect(observation.gaps).not.toContainEqual(expect.objectContaining({ sourceId: 'recovery.coverage' }))
+  expect((await maintenance.recovery.inspect(f.complete.generationId)).manifestHash).toBe(f.complete.manifestHash)
+  const stored = await maintenance.recovery.readManifest(projected.generationId)
+  expect(stored.hash).toBe(projected.manifestHash)
+  expect(stored.manifest.sources).toEqual([f.cohort])
 })
