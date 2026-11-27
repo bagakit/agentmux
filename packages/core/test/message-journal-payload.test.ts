@@ -28,9 +28,9 @@ const native = (failure: DeliveryFailure): AgentInputWaitReason => ({ phase: 'na
 async function fixture() {
   const h = await rpcOwnerFixture(['recipient']); cleanup.push(h.close)
   const path = join(h.root, 'messages.ndjson'), queue = new DurableAgentMuxMessageQueue(path)
-  const save = (submissionId: string) => {
+  const save = (submissionId: string, owner = queue) => {
     const key = { kind: 'prompt' as const, agentSessionId: 'recipient', expectedRun: { runId: 'run-recipient' }, submissionId }
-    return queue.savePromptInput({ key, admissionIntent: { kind: 'manual-actor', expectedRun: key.expectedRun }, execution: 'immediate',
+    return owner.savePromptInput({ key, admissionIntent: { kind: 'manual-actor', expectedRun: key.expectedRun }, execution: 'immediate',
       environment: { providerId: 'codex', executorId: 'codex' }, source: { kind: 'prompt', authorHuman: true, prompt: 'Original body' } })
   }
   const original = (await save('original'))!, ref = original.control.ref
@@ -44,12 +44,6 @@ it('keeps every wait log ID, state and original stack across repeated writes and
   const original = reasons[0]!
   expect(await h.queue.recordInputWaiting(h.ref, original)).toBe(true)
   const [first] = (await h.queue.readJournal()).filter(record => record.kind === 'input-control')
-  const previous = new DatabaseSync(h.path)
-  try {
-    // Preserve a pre-upgrade inline observation and leave its original control index intact.
-    previous.prepare('UPDATE records SET json=? WHERE sequence=?').run(JSON.stringify(first), first!.sequence)
-    previous.exec('DROP TABLE IF EXISTS input_wait_failure_stacks')
-  } finally { previous.close() }
 
   for (let ordinal = 0; ordinal < 16; ordinal++) {
     const next = ordinal < 8 ? direct(error()) : native(error())
@@ -68,10 +62,11 @@ it('keeps every wait log ID, state and original stack across repeated writes and
     expect(rows).toHaveLength(reasons.length)
     expect(rows[0]).toBe(JSON.stringify(first))
     expect(rows.slice(1).filter(json => json.includes(JSON.stringify(stack)) || json.includes(JSON.stringify(cause)) || json.includes(JSON.stringify(deepest)))).toHaveLength(0)
-    const payload = db.prepare('SELECT count(*) AS count, sum(length(bytes)) AS size FROM input_wait_failure_stacks').get()!
-    expect(payload.count).toBe(3)
+    expect(rows.slice(1).map(json => JSON.parse(json).waitingStackSources?.map((source: { sequence: number }) => source.sequence))).toEqual(
+      reasons.slice(1).map(() => [first!.sequence, first!.sequence, first!.sequence]))
+    expect(db.prepare("SELECT 1 FROM sqlite_schema WHERE name='input_wait_failure_stacks'").get()).toBeUndefined()
     const inlineBytes = controls.slice(1).reduce((sum, record) => sum + Buffer.byteLength(JSON.stringify(record)), 0)
-    const persistedBytes = rows.slice(1).reduce((sum, row) => sum + Buffer.byteLength(row), Number(payload.size))
+    const persistedBytes = rows.slice(1).reduce((sum, row) => sum + Buffer.byteLength(row), 0)
     expect(persistedBytes).toBeLessThan(inlineBytes / 3)
     expect(rows.map(json => JSON.parse(json).control.at)).toEqual(controls.map(record => record.control.at))
   } finally { db.close() }
@@ -88,9 +83,45 @@ it('keeps every wait log ID, state and original stack across repeated writes and
   expect(h.inner.kernel.input).not.toHaveBeenCalled()
 })
 
+it('keeps unique stacks inline and allocates fewer SQLite pages for repeated, paired and mixed stacks', async () => {
+  const h = await fixture()
+  const workloads = [
+    { name: 'unique', value: (index: number) => index, linked: 0 },
+    { name: 'repeated', value: () => 0, linked: 95 },
+    { name: 'paired', value: (index: number) => Math.floor(index / 2), linked: 48 },
+    { name: 'mixed', value: (index: number) => index % 4 === 1 ? index - 1 : index, linked: 24 }
+  ]
+  const pages: number[] = []
+  for (const workload of workloads) {
+    const queue = new DurableAgentMuxMessageQueue(join(h.root, `${workload.name}.sqlite`))
+    const ref = (await h.save('storage-measurement', queue))!.control.ref
+    for (let index = 0; index < 96; index++) {
+      const suffix = String(workload.value(index)).padStart(4, '0')
+      const failure = { name: 'Error', message: 'Original wait', stack: 'x'.repeat(1020) + suffix, logId: newDeliveryLogId() }
+      await queue.recordInputWaiting(ref, direct(failure))
+    }
+    const db = new DatabaseSync(queue.path, { readOnly: true })
+    try {
+      const facts = db.prepare(`SELECT count(*) AS count,
+        sum(json_type(json, '$.waitingStackSources') IS NOT NULL) AS linked,
+        sum(json_type(json, '$.control.waiting.failure.stack')='text') AS inline
+        FROM records WHERE json_extract(json, '$.kind')='input-control'`).get()
+      expect(facts).toEqual({ count: 96, linked: workload.linked, inline: 96 - workload.linked })
+      expect(db.prepare("SELECT 1 FROM sqlite_schema WHERE name='input_wait_failure_stacks'").get()).toBeUndefined()
+      pages.push(Number(db.prepare('PRAGMA page_count').get()?.page_count))
+    } finally { db.close() }
+  }
+  const [unique, repeated, paired, mixed] = pages
+  expect(repeated).toBeLessThan(paired!)
+  expect(paired).toBeLessThan(mixed!)
+  expect(mixed).toBeLessThan(unique!)
+})
+
 it('restores exact wait evidence and keeps the waiting input readable if a stack is lost', async () => {
   const h = await fixture(), original = error()
+  expect(await h.queue.recordInputWaiting(h.ref, native(error()))).toBe(true)
   expect(await h.queue.recordInputWaiting(h.ref, native(original))).toBe(true)
+  const [anchor] = (await h.queue.readJournal()).filter(record => record.kind === 'input-control')
   const cut = await h.queue.storageRecoverySource().capture(join(h.root, 'wait-evidence-cut'))
   expect(cut.gaps).toEqual([])
   const journal = cut.members.find(member => member.id === 'journal')!, mutex = cut.members.find(member => member.id === 'mutex')!
@@ -107,8 +138,9 @@ it('restores exact wait evidence and keeps the waiting input readable if a stack
   expect(await h.queue.restoreRecoveryMember(member)).toBe('same')
 
   const db = new DatabaseSync(h.path)
-  const revision = 'sha256:' + createHash('sha256').update(JSON.stringify(stack)).digest('hex')
-  try { expect(db.prepare('DELETE FROM input_wait_failure_stacks WHERE revision=?').run(revision).changes).toBe(1) }
+  try {
+    expect(db.prepare("UPDATE records SET json=json_remove(json,'$.control.waiting.observation.failure.stack') WHERE sequence=?").run(anchor!.sequence).changes).toBe(1)
+  }
   finally { db.close() }
   expect(await h.queue.restoreRecoveryMember(member)).toBe('conflict')
   const { stack: _missing, ...retained } = original

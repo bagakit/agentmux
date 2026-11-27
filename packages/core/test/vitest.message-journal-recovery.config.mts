@@ -5,8 +5,8 @@ import { relative, resolve } from 'node:path'
 
 const root = resolve(import.meta.dirname, '../../..')
 const mutations: Record<string, [string, string, string]> = {
-  'write-inline-stack': ['packages/core/src/agent-message-journal-payload.ts', 'JSON.stringify(detachWaitingStacks(db, record))', 'JSON.stringify(record)'],
-  'skip-stack-restore-check': ['packages/core/src/agent-message-journal.ts', "        if(!matchesOriginalJournalPayloads(candidate,existing))return 'conflict'\n", ''],
+  'write-inline-stack': ['packages/core/src/agent-global-message-queue.ts', 'encodeAppendedWaitingControl(this.db, record)', 'JSON.stringify(record)'],
+  'skip-stack-read': ['packages/core/src/agent-message-journal-wait-stacks.ts', 'const stack = readOriginalStack(db, record, source, depth)', 'const stack = undefined'],
 }
 export default defineConfig({
   cacheDir: resolve(import.meta.dirname, '../../../.local/cache/message-journal-recovery-vite'),
