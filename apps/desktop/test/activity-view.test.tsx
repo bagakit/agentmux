@@ -21,6 +21,7 @@ import { fixtureEpoch } from '../../../test/fixture-values.mjs'
 
 const reference = { hostId: 'local', agentSessionId: 'activity-original' }
 const source = { providerId: 'codex', nativeSessionId: 'activity-native' }
+const trackWidth = 200
 const beginning = fixtureEpoch(0, 0, 1)
 let host: HTMLDivElement, root: Root
 const fixtures: Awaited<ReturnType<typeof conversationPagePortFixture>>[] = []
@@ -70,7 +71,15 @@ function card(id: string) {
 }
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
-  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(private readonly receive: ResizeObserverCallback) {}
+    observe(target: Element) {
+      if (!target.matches('.activity-ruler__track')) return
+      const size = { inlineSize: trackWidth, blockSize: 14 }
+      this.receive([{ target, borderBoxSize: [size], contentRect: new DOMRect(0, 0, trackWidth, 14) } as ResizeObserverEntry], this)
+    }
+    unobserve() {} disconnect() {}
+  })
   vi.stubGlobal('IntersectionObserver', class { observe() {} unobserve() {} disconnect() {} })
   vi.spyOn(HTMLElement.prototype, 'scrollIntoView').mockImplementation(() => {})
   host = document.createElement('div'); document.body.append(host); root = createClientUiRoot(host)
@@ -119,12 +128,16 @@ describe('Activity current public reading wiring', () => {
     const participants = host.querySelector('.activity-ruler__participants')!
     expect(stack).not.toBeNull(); expect(track.parentElement).toBe(stack); expect(participants.parentElement).toBe(stack)
     const mark = host.querySelector<HTMLButtonElement>('.conversation-axis__mark[aria-label="Original Agent"]')!
-    expect(mark).not.toBeNull(); expect(mark.style.left).toBe('100%')
+    expect(mark).not.toBeNull()
+    const stem = mark.querySelector<HTMLElement>('.timeline-marker-stem')!
+    expect(stem.dataset.anchorSide).toBe('right')
+    const anchoredPercent = parseFloat(mark.style.left) + parseFloat(stem.style.width) / trackWidth * 100
+    expect(anchoredPercent).toBe(100)
     await click(mark)
     await vi.waitFor(async () => {
       await act(async () => { await Promise.resolve() })
       expect(mark.hasAttribute('data-selected')).toBe(true)
-      expect(host.querySelector<HTMLElement>('.activity-ruler__tick[data-selected]')?.style.left).toBe(mark.style.left)
+      expect(host.querySelector<HTMLElement>('.activity-ruler__tick[data-selected]')?.style.left).toBe(`${anchoredPercent}%`)
     })
     expect(host.querySelectorAll('.activity-feed')).toHaveLength(1)
   })

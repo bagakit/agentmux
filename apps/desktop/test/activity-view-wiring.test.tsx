@@ -24,17 +24,19 @@ async function fixture() {
   const item = recordedToolEdit(reference.agentSessionId)
   const f = await conversationPagePortFixture(reference, source, async () => ({ agentSessionId: reference.agentSessionId, source, nextCursor: null, items: [] }))
   closes.push(f.close)
-  await f.store.applyTimelineMutation({ type: 'upsert', agentSessionId: reference.agentSessionId, item })
+  await f.publishCaptured([item])
   const host = document.createElement('div'); document.body.append(host); const root = createClientUiRoot(host)
   closes.push(async () => { await act(async () => root.unmount()); host.remove() })
   const copied = vi.spyOn(api.ui, 'writeClipboardText').mockResolvedValue(undefined)
-  const packet = await api.conversation.readAgentConversation({ ...reference, limit: 100 })
+  const record = { ...reference, source: { kind: 'captured' as const, recordId: item.id } }
+  const packet = await api.conversation.readAgentConversation({ ...reference, record })
+  closes.push(() => api.conversation.releaseConversationView({ ...reference, view: packet.window.view ?? packet.window.replay }))
   const accepted = consumeConversationWindowPage(packet)
   expect(accepted.kind).toBe('complete')
   if (accepted.kind !== 'complete') throw new Error('Missing complete public window')
   const projection = projectConversationWindow(accepted.snapshot)
   expect(projection.records).toHaveLength(1)
-  const locatedMessageKey = conversationMessageSourceKey(reference.agentSessionId, { kind: 'captured', recordId: item.id })
+  const locatedMessageKey = conversationMessageSourceKey(reference.agentSessionId, record.source)
   if (!locatedMessageKey) throw new Error('Missing original captured location key')
   const draw = async (desktop: boolean, located = false) => act(async () => root.render(desktop
     ? <ActivityView {...activityReadingProps({ control: reference })} />
