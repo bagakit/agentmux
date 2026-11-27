@@ -94,6 +94,18 @@
   line-height: 1.4;
   overflow-wrap: anywhere;
 }
+.focus-task-list__recap {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  padding-inline-start: 44px;
+  color: var(--text-2);
+  font-size: var(--fs-meta);
+  line-height: 1.4;
+  white-space: normal;
+}
 .focus-task-list__state { font-weight: 600; }
 .focus-context--list[data-bucket='attention'] .focus-task-list__state { color: var(--amber); }
 .focus-context--list[data-state='error'] .focus-task-list__state { color: var(--red); }

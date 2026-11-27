@@ -7,7 +7,7 @@ import { useWorkbenchNameTooltip } from './WorkbenchNameTooltip'
 const CreatedByIcon = semanticIconComponent('object.agent-created-by')
 const CreatedOthersIcon = semanticIconComponent('object.agent-created-others')
 const linkObstacles = '[data-focus-card-key], .focus-context-group__bucket, .focus-context-group__count, .focus-context-group__pending, .focus-project-lanes__axis, .focus-project-frame__title > :is(button, span), .focus-topic-section'
-const linkContent = '[data-focus-scan-card] .focus-context__copy, [data-focus-card-footer] .focus-creation-mark, .focus-context-group__bucket, .focus-project-lanes__axis, .focus-topic-section'
+const linkContent = '[data-focus-scan-card] .focus-context__copy, .focus-creation-marks .focus-creation-mark, .focus-context-group__bucket, .focus-project-lanes__axis, .focus-topic-section'
 
 type RingCenter = { x: number; y: number }
 type Connection = FocusCreationEdge & { path: string; outgoing: RingCenter; incoming: RingCenter }
@@ -68,7 +68,7 @@ export function FocusCreationConnections({ edges }: {
       }
       const endpoint = (key: string, direction: 'incoming' | 'outgoing') => (nodes.get(key) ?? []).flatMap(node => {
         const rect = box(node)
-        const mark = node.querySelector(`[data-focus-card-footer] [data-focus-creation-port="${direction}"]`)
+        const mark = node.querySelector(`.focus-creation-marks [data-focus-creation-port="${direction}"]`)
         if (!mark || !intersecting(rect, view)) return []
         const markBox = box(mark)
         const badge = { x: markBox.left + markBox.width / 2, y: markBox.top + markBox.height / 2 }

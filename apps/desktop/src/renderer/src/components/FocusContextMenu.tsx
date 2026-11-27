@@ -70,7 +70,7 @@ function FocusAgentPinItem({ group, pinKey, onUnpin }: { group: FocusAgentPinGro
       <ContextMenu.RadioGroup value={mode}>
         {FOCUS_AGENT_PIN_MODES.map(value => <ContextMenu.RadioItem key={value} className="tab-context-menu__item" value={value}
           onSelect={() => {
-            if (value === 'pinned-only') restorePinShortcut()
+            if (value === 'pinned-only' || onUnpin) restorePinShortcut()
             setFocusAgentPinMode(group, pinKey, value)
           }}>
           <FocusAgentPinMark mode={value} /><span>{focusAgentPinLabels[value]}</span>

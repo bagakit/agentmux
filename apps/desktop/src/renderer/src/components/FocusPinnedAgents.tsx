@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type RefObject } from 'react'
 import { IconButton } from '@agentmux/client-ui/components/IconButton'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { focusAgentPinKey, focusAgentPinLabel, setFocusAgentPinned, type FocusAgentPin, type FocusAgentPinGroup } from '../lib/focus-agent-pins'
@@ -7,8 +7,9 @@ import type { FocusAgentReveal } from '../lib/focus-agent-navigation'
 import type { FocusAgentCreations } from '../lib/focus-agent-creations'
 import { focusContextIdentityKey } from '../lib/focus-context-identity'
 import { desktopPresentationCommitted } from '../lib/desktop-presentation'
-import { mandatoryAgentContextDetails } from './AgentContextContent'
-import { FocusCreationMarks } from './FocusCreationConnections'
+import { FocusContextCardBody } from './FocusContextCardBody'
+import type { FocusContextCards } from './FocusContextCards'
+import { focusListActivityKey } from '../lib/focus-list-activity'
 import { focusAgentRenameDraft } from '../lib/focus-name-edit'
 import { useWorkbenchPresentationActive } from '../lib/workbench-presentation'
 import { FocusAgentNameEdit } from './FocusAgentNameEdit'
@@ -39,8 +40,7 @@ export function focusLanePinEntries(pins: readonly FocusAgentPin[], contexts: re
   return { entries, ordinary: only.size ? contexts.filter(context => !only.has(context)) : contexts }
 }
 
-type PinPresentation = {
-  list: boolean
+type PinPresentation = Pick<ComponentProps<typeof FocusContextCards>, 'identities' | 'viewport' | 'visible' | 'goalLinks' | 'activity' | 'interactionTimes'> & {
   selectedKey?: string | undefined
   selectedId: string | null
   activeSearchKey?: string | null | undefined
@@ -51,9 +51,8 @@ type PinPresentation = {
   onRevealed(id: string): void
 }
 
-function PinnedAgentButton({ context, group, onOpen, restoreAfterRemoval, only, presentation }: {
+function CompactPin({ context, group, onOpen, restoreAfterRemoval }: {
   context: FocusContext; group: FocusAgentPinGroup; onOpen(context: FocusContext): void; restoreAfterRemoval(origin: HTMLElement): void
-  only: boolean; presentation: PinPresentation
 }) {
   const active = useWorkbenchPresentationActive()
   const [menuOpen, setMenuOpen] = useState(false)
@@ -68,50 +67,62 @@ function PinnedAgentButton({ context, group, onOpen, restoreAfterRemoval, only, 
     anchor.current?.focus({ preventScroll: true })
   }, [active, rename])
 
+  if (rename) return <FocusAgentNameEdit {...rename} sessionId={context.id} className="focus-context focus-context--card" onClose={restore => {
+    restoreRenameFocus.current = restore
+    setRename(null)
+  }} />
+  const description = `${context.name} · ${context.workspaceName} · ${context.stateLabel}`
+  return <FocusContextMenu context={context} pinGroup={group} open={active && menuOpen} onOpenChange={setMenuOpen}
+    onRename={() => setRename(focusAgentRenameDraft(context))} onRestoreFocus={restoreFocus}
+    onUnpin={() => { if (anchor.current) restoreAfterRemoval(anchor.current) }}>
+    <button ref={anchor} type="button" className="focus-agent-pin__open focus-agent-pin__compact" title={description}
+      aria-label={`Open ${description}`} aria-haspopup="menu" aria-keyshortcuts="Shift+F10" onClick={() => onOpen(context)}>
+      <FocusContextStateMark context={context} /><strong>{context.name}</strong>
+    </button>
+  </FocusContextMenu>
+}
+
+/** Both board layouts mount the original list reader, with its own Source and controls. */
+function PriorityPin({ context, group, onOpen, restoreAfterRemoval, presentation }: {
+  context: FocusContext; group: FocusAgentPinGroup; onOpen(context: FocusContext): void
+  restoreAfterRemoval(origin: HTMLElement): void; presentation: PinPresentation
+}) {
+  const slot = useRef<HTMLDivElement>(null)
+  const [visited, setVisited] = useState(false)
+  const { viewport, visible, selectedKey, selectedId, activeSearchKey, activeSearchId, creation, relatedKeys, revealRequest, onRevealed } = presentation
   const key = focusContextIdentityKey(context.hostId, context.id)
-  const { list, selectedKey, selectedId, activeSearchKey, activeSearchId, creation, relatedKeys, revealRequest, onRevealed } = presentation
-  const selected = only && (selectedKey === undefined ? selectedId === context.id : selectedKey === key)
-  const searchActive = only && activeSearchKey === key
+  const selected = selectedKey === undefined ? selectedId === context.id : selectedKey === key
+  const searchActive = activeSearchKey === key
   const host = context.control?.hostId ?? context.hostId, session = context.control?.agentSessionId ?? context.id
   useLayoutEffect(() => {
-    const button = anchor.current
-    if (!active || !selected || !revealRequest?.pending || !button || host !== revealRequest.hostId || session !== revealRequest.agentSessionId ||
+    const node = slot.current, root = node?.closest<HTMLElement>('.focus-project-lanes__rows')
+    if (!visible || visited || !node) return
+    if (!root || !node.ownerDocument.defaultView?.IntersectionObserver) { setVisited(true); return }
+    return viewport.observe(root, 0, node, () => setVisited(true))
+  }, [viewport, visible, visited])
+  useLayoutEffect(() => {
+    const button = slot.current?.querySelector<HTMLButtonElement>('button.focus-agent-pin__open')
+    if (!visible || !selected || !revealRequest?.pending || !button || host !== revealRequest.hostId || session !== revealRequest.agentSessionId ||
       (revealRequest.presentationSessionId !== undefined && context.id !== revealRequest.presentationSessionId)) return
     const rect = button.getBoundingClientRect()
     if (rect.width <= 0 || rect.height <= 0) return
     button.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' })
     onRevealed(revealRequest.requestId)
     desktopPresentationCommitted()
-  }, [active, selected, revealRequest, host, session, context.id, onRevealed, rename])
+  }, [visible, selected, revealRequest, host, session, context.id, onRevealed])
 
-  if (rename) return <FocusAgentNameEdit {...rename} sessionId={context.id} className="focus-context focus-context--card" onClose={restore => {
-    restoreRenameFocus.current = restore
-    setRename(null)
-  }} />
-  const needsDetail = only && mandatoryAgentContextDetails(context, 'card')
-  const serviceReason = needsDetail && !context.detailIsRecap ? context.detail : undefined
-  const detail = needsDetail && (context.bucket === 'attention' || context.detailKind === 'service' ? serviceReason || context.stateLabel : context.sourceIssueLabel ?? context.stateLabel)
-  const subagents = only && list && context.nativeSubagents ? `Subagents · ${context.nativeSubagents.summary}` : undefined
-  const parent = only && creation.parents.get(key), created = only && creation.children.get(key)?.length
-  const createdBy = parent ? `Created by ${parent.creatorName}` : undefined
-  const createdAgents = created ? `Created ${created} ${created === 1 ? 'Agent' : 'Agents'}` : undefined
-  const description = `${context.name} · ${context.workspaceName} · ${context.stateLabel}`
-  const information = [serviceReason, subagents, createdBy, createdAgents].filter(Boolean).join(' · ') || undefined
-  return <FocusContextMenu context={context} pinGroup={group} open={active && menuOpen} onOpenChange={setMenuOpen}
-    onRename={() => setRename(focusAgentRenameDraft(context))} onRestoreFocus={restoreFocus}
-    onUnpin={() => { if (anchor.current) restoreAfterRemoval(anchor.current) }}>
-    <button ref={anchor} type="button" className="focus-agent-pin__open" title={information ? `${description} · ${information}` : description}
-      id={searchActive ? activeSearchId : undefined} data-search-active={searchActive || undefined}
-      aria-pressed={only ? selected : undefined} aria-description={information}
-      data-focus-agent-selected={selected || undefined} data-focus-card-body={only ? 'mounted' : undefined}
-      data-focus-agent-host={only ? host : undefined} data-focus-agent-session={only ? session : undefined}
-      data-focus-presentation-session={only ? context.id : undefined} data-focus-creation-related={only && !selected && relatedKeys?.has(key) || undefined}
-      aria-label={`Open ${description}`} aria-haspopup="menu" aria-keyshortcuts="Shift+F10" onClick={() => onOpen(context)}>
-      <FocusContextStateMark context={context} />{detail || subagents ? <span className="focus-agent-pin__copy"><strong>{context.name}</strong>
-        {detail ? <small>{detail}</small> : null}{subagents ? <small>{subagents}</small> : null}</span> : <strong>{context.name}</strong>}
-      {createdBy || createdAgents ? <span data-focus-card-footer=""><FocusCreationMarks createdBy={createdBy} createdAgents={createdAgents} /></span> : null}
-    </button>
-  </FocusContextMenu>
+  const parent = creation.parents.get(key), created = creation.children.get(key)?.length
+  return <div ref={slot} className="focus-agent-pin__row" data-focus-card-body="mounted" data-focus-agent-selected={selected || undefined}
+    data-focus-agent-host={host} data-focus-agent-session={session} data-focus-presentation-session={context.id}
+    data-focus-creation-related={!selected && relatedKeys?.has(key) || undefined}>
+    <FocusContextCardBody list context={context} pinGroup={group} selected={selected} searchActive={searchActive}
+      searchOptionId={searchActive ? activeSearchId : undefined} summaryActive={visible && (visited || searchActive || selected)}
+      identity={presentation.identities.get(key)} goalLinks={presentation.goalLinks.get(key)}
+      interactionAt={presentation.interactionTimes?.get(key)} activity={presentation.activity?.get(focusListActivityKey(context))}
+      createdBy={parent ? `Created by ${parent.creatorName}` : undefined} listCreationMark
+      createdAgents={created ? `Created ${created} ${created === 1 ? 'Agent' : 'Agents'}` : undefined}
+      onSelect={() => onOpen(context)} pinnedOnly={{ onUnpin() { if (slot.current) restoreAfterRemoval(slot.current) } }} />
+  </div>
 }
 
 export function FocusPinnedAgents({ group, name, entries, onOpen, searchRef, presentation }: {
@@ -128,24 +139,27 @@ export function FocusPinnedAgents({ group, name, entries, onOpen, searchRef, pre
       target?.focus({ preventScroll: true })
     })
   }
+  function renderEntry({ key, context, mode }: PinEntry) {
+    const label = context?.name ?? focusAgentPinLabel(key)
+    return <li key={key} data-focus-agent-pin={key} data-focus-card-key={mode === 'pinned-only' && context ? focusContextIdentityKey(context.hostId, context.id) : undefined}>
+      {context ? mode === 'pinned-only'
+        ? <PriorityPin context={context} group={group} onOpen={onOpen} presentation={presentation} restoreAfterRemoval={restoreAfterRemoval} />
+        : <CompactPin context={context} group={group} onOpen={onOpen} restoreAfterRemoval={restoreAfterRemoval} />
+        : <div className="focus-agent-pin__open focus-agent-pin__compact" title={label}><Unavailable size={13} aria-hidden="true" /><strong>{label}</strong><span>Unavailable</span></div>}
+      <IconButton type="button" className="focus-agent-pin__remove" aria-label={`Unpin ${label} from ${name}`} aria-description={focusAgentPinLabels[mode]} title={`${focusAgentPinLabels[mode]} · Unpin from group`}
+        onClick={event => {
+          const origin = event.currentTarget
+          if (origin.ownerDocument.activeElement === origin) restoreAfterRemoval(origin)
+          setFocusAgentPinned(group, key, false)
+        }}>
+        <FocusAgentPinMark mode={mode} /><Unpin size={14} aria-hidden="true" />
+      </IconButton>
+    </li>
+  }
+  const priority = entries.filter(entry => entry.mode === 'pinned-only')
+  const shortcuts = entries.filter(entry => entry.mode === 'both')
   return <section ref={region} className="focus-agent-pins" aria-label={`Pinned Agents · ${name}`} data-focus-pin-group={group.scope}>
-    <ul>
-      {entries.map(({ key, context, mode }) => {
-        const label = context?.name ?? focusAgentPinLabel(key)
-        const only = mode === 'pinned-only'
-        return <li key={key} data-focus-agent-pin={key} data-focus-card-key={only && context ? focusContextIdentityKey(context.hostId, context.id) : undefined}>
-          {context ? <PinnedAgentButton context={context} group={group} only={only} presentation={presentation} onOpen={onOpen} restoreAfterRemoval={restoreAfterRemoval} />
-            : <div className="focus-agent-pin__open" title={label}><Unavailable size={13} aria-hidden="true" /><strong>{label}</strong><span>Unavailable</span></div>}
-          <IconButton type="button" className="focus-agent-pin__remove" aria-label={`Unpin ${label} from ${name}`} aria-description={focusAgentPinLabels[mode]} title={`${focusAgentPinLabels[mode]} · Unpin from group`}
-            onClick={event => {
-              const origin = event.currentTarget
-              if (origin.ownerDocument.activeElement === origin) restoreAfterRemoval(origin)
-              setFocusAgentPinned(group, key, false)
-            }}>
-            <FocusAgentPinMark mode={mode} /><Unpin size={14} aria-hidden="true" />
-          </IconButton>
-        </li>
-      })}
-    </ul>
+    {priority.length > 0 && <ul className="focus-agent-pins__priority" data-task-layout="list" aria-label={focusAgentPinLabels['pinned-only']}>{priority.map(renderEntry)}</ul>}
+    {shortcuts.length > 0 && <ul className="focus-agent-pins__shortcuts" aria-label={focusAgentPinLabels.both}>{shortcuts.map(renderEntry)}</ul>}
   </section>
 }
