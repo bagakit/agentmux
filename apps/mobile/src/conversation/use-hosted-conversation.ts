@@ -27,6 +27,7 @@ export function useHostedConversation(client: MobileConversationClient | null, i
   const selected = metadata.id === id && metadata.owner === client ? metadata : empty(id, client)
   const activityOwner = useMemo(() => ({}), [client, id, active])
   const view = useConversationView(client, id ? { hostId: 'local', agentSessionId: id } : undefined, active, {
+    retainLatest: true,
     beforeCommit: (snapshot, operation) => beforeCommit?.(projectConversationWindow(snapshot), operation) !== false
   })
   const reading = view.snapshot ? projectConversationWindow(view.snapshot) : null

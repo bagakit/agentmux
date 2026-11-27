@@ -75,6 +75,7 @@ export function useSessionConversationWindow(reading: ConversationReading | unde
   const displacedTail = useRef<ConversationWindowSnapshot['window'] | null>(null)
   const protectionReason = useRef<ReadingDiagnosticReason>('unknown')
   const view = useConversationView(reading?.port ?? api.conversation, reading?.reference, reading?.enabled === true, {
+    retainLatest: true,
     ...(reading ? { identity: reading.identity } : {}),
     // The local bridge and Core ship together. Pinned and routed readers keep
     // their existing input policy until their own Core advertises support.
@@ -98,8 +99,10 @@ export function useSessionConversationWindow(reading: ConversationReading | unde
       if (!beforeCommit(projectConversationWindow(snapshot), currentIntent, boundary.current ?? undefined)) {
         protectionReason.current = 'native-reading-protection'; return false
       }
-      // The accepted current page is the first page of this explicit batch.
-      if (operation === 'latest') coverageDemand.current.remaining = snapshot.window.anchor ? 0 : 2
+      // Opening a new current view can start coverage. Returning to the same
+      // view only resumes its live cut.
+      if (operation === 'latest')
+        coverageDemand.current.remaining = snapshot.window.anchor || snapshot.window.id === displayed?.window.id ? 0 : 2
       if (operation === 'latest') presentationIntent.current++
       // Catch-up and paging continue the accepted source even if a new binding has appeared.
       if (operation === 'latest') acceptedBinding.current = requestedBinding.current
@@ -255,7 +258,8 @@ export function useSessionConversationWindow(reading: ConversationReading | unde
       requestedBinding.current = { key, bindingKey }
       cancelCoverage()
       markNavigation('latest')
-      void (error && (!staleWindow || previousSource || bindingChanged) ? view.refresh() : view.returnToLatest())
+      const retainedLatest = view.snapshot?.window.navigation.latest && !previousSource && !bindingChanged
+      void (!retainedLatest && error && (!staleWindow || previousSource || bindingChanged) ? view.refresh() : view.returnToLatest())
     },
     showCurrentSource: () => selectSource(currentSource), showPreviousSource: () => selectSource(handleSource(reading?.nativeSourceFacts?.nativeConfirmation?.previousNativeHandle)) }
 }

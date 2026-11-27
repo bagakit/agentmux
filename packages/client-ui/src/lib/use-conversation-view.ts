@@ -122,10 +122,11 @@ function wouldLoseReadRecords(prior: ConversationWindowSnapshot, next: Conversat
 /** Presentation lifetime for the original public Reader. The client retains only
  * complete accepted frames and transport assembly; Core owns source pages/joins. */
 export function useConversationView(client: ConversationViewClient | null, reference: ConversationRef | undefined, active: boolean,
-  options: { identity?: string; limit?: number; inputProjection?: ConversationTimelineReadInput['inputProjection']; diagnostics?: ConversationViewDiagnostics; heldReason?(): ReadingDiagnosticReason;
+  options: { identity?: string; limit?: number; inputProjection?: ConversationTimelineReadInput['inputProjection']; retainLatest?: true; diagnostics?: ConversationViewDiagnostics; heldReason?(): ReadingDiagnosticReason;
     beforeCommit?(snapshot: ConversationWindowSnapshot, operation: Operation, displayed: ConversationWindowSnapshot | null, replayingHeldIntent: boolean): boolean } = {}) {
   const key = reference ? JSON.stringify([reference.hostId, reference.agentSessionId, options.identity]) : ''
   const inputProjection = options.inputProjection
+  const retainLatest = options.retainLatest
   const [state, setState] = useState<ViewState>(empty)
   const snapshot = state.snapshot && reference && state.snapshot.hostId === reference.hostId && state.snapshot.agentSessionId === reference.agentSessionId ? state.snapshot : null
   const custody = useMemo(createConversationViewCustody, [])
@@ -472,6 +473,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
       const priorHistorical = current.historical, priorPending = current.pending, priorRetained = retained.current
       const { latestOfAcceptedSource, liveSource, ...wireSelection } = selection
       const openingCursor = kind === 'changes' && !liveSource ? firstContentCursor(prior) : undefined
+      const retainedLatest = latestOfAcceptedSource ? prior?.window.navigation.latest : undefined
       const originalScope = latestOfAcceptedSource ? committed.current.snapshot?.scope : prior?.scope
       const originalNative = originalScope?.sources.find(source => source.kind === 'native')
       // This consumer assembles a complete bounded frame before committing it.
@@ -481,7 +483,9 @@ export function useConversationView(client: ConversationViewClient | null, refer
       const adjacent = direction && (readOptions.directional ? conversationDirectionCursor(prior, direction) : prior?.window.navigation[direction])
       const request: ConversationTimelineReadInput = { ...ref, ...(!selection.record && !selection.anchor && !(kind === 'resume' && prior?.window.anchor) ? { processDetails: 'deferred' as const } : {}), limit, maxBytes: CONVERSATION_MAX_READ_BYTES,
         ...((kind === 'latest' || kind === 'reopen') && inputProjection && !selection.record && !selection.anchor ? { inputProjection } : {}),
-        ...wireSelection, ...((kind === 'reopen' || latestOfAcceptedSource) && originalNative?.kind === 'native' ? { nativeSource: { providerId: originalNative.providerId, nativeSessionId: originalNative.nativeSessionId } } : {}),
+        ...((kind === 'latest' || kind === 'reopen') && retainLatest && !retainedLatest && !selection.record && !selection.anchor ? { retainLatest } : {}),
+        ...wireSelection, ...(retainedLatest ? { cursor: retainedLatest } : (kind === 'reopen' || latestOfAcceptedSource) && originalNative?.kind === 'native'
+          ? { nativeSource: { providerId: originalNative.providerId, nativeSessionId: originalNative.nativeSessionId } } : {}),
         ...(openingCursor ? { cursor: openingCursor } : {}),
         ...(kind === 'resume' && prior?.window.view ? { view: prior.window.view } : {}),
         ...(adjacent ? { cursor: requestRelativeConversationView(adjacent) } : {}) }
@@ -736,7 +740,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
           // Keep the original source witness through the handoff, independent of later reads.
           if (publishBeforeWatch) {
             const originalSource = currentSource ?? supplement?.source ??
-              (discoverCurrent || latestOfAcceptedSource && !request.nativeSource ? openCurrentSource() : undefined)
+              (discoverCurrent || latestOfAcceptedSource && !request.nativeSource && !retainedLatest ? openCurrentSource() : undefined)
             currentSource = undefined
             supplement?.transfer()
             originalSource?.detachFromRead()
@@ -811,7 +815,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
       current.handle?.dispose()
       if (owner.current === current) owner.current = null
     }
-  }, [client, key, active, custody, holdFrame, replaceRetained, inputProjection])
+  }, [client, key, active, custody, holdFrame, replaceRetained, inputProjection, retainLatest])
   useEffect(() => () => {
     const explicit = nextActiveRead.current
     if (explicit?.client === client && explicit.key === key) nextActiveRead.current = null
