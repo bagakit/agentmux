@@ -283,3 +283,19 @@ it.each([false, true])('pending motion follows its actual document and viewport;
   await act(async () => { visibility.foreground(false); visibility.foreground(true) })
   expect(message().querySelector('[data-icon-animation]')).toBeNull(); expect(message().querySelector('.log-turn__body')).toBe(body)
 })
+
+it('keeps the native adoption observation in message info and opens it by its exact source', async () => {
+  const item = submission('terminal-confirmed', true)
+  const witness = { id: 'native-observation', kind: 'activity' as const, contentParts: [],
+    conversation: { sameEvent: target, adoptedInput: { key: item.inputRef! } } }
+  const native = { ...page(), items: [...page().items, witness] }
+  await draw(item, {}, { native })
+  const card = element.querySelector<HTMLElement>('[data-native-record-id="native-input"]')!
+  expect(card.querySelector('[data-original-contribution]')).toBeNull()
+  const info = card.querySelector<HTMLButtonElement>('[aria-label="Message details"]')!
+  await act(async () => info.click())
+  expect(card.querySelector('[role="dialog"] [data-original-contribution]')?.textContent).toContain(witness.id)
+  await act(async () => info.click())
+  await draw(item, {}, { native, located: conversationMessageSourceKey(sid, { ...target.source, recordId: witness.id })! })
+  expect(card.querySelector('details[data-original-contribution][open]')).not.toBeNull()
+})
