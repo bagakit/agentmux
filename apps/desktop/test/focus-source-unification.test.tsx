@@ -584,8 +584,8 @@ it.each([1, 3])('source candidate scope keeps %i independent Spaces out of an or
     expect(useAppStore.getState().mountedSpaceSessions[key]).toBe(before[key])
   }
   const card = cardWith('真正远端的独立任务')
-  expect(card.textContent).toContain('Source unconfirmed')
-  expect(card.querySelector('.focus-context__state')?.getAttribute('title')).toContain('Exact original member metadata is unconfirmed.')
+  expect(card.parentElement?.querySelector('[data-focus-card-footer]')?.textContent).toContain('Source unconfirmed')
+  expect(card.parentElement?.querySelector('[data-focus-card-footer] .focus-context__state')?.getAttribute('title')).toContain('Exact original member metadata is unconfirmed.')
   expect(card.textContent).toContain(foreignRecap)
   const candidateScopes = candidateReads.mock.calls.map(([snapshot]) => snapshot?.reference.spaceId)
   const workspaceScopes = workspaceReads.mock.calls.map(([target]) => target.reference.spaceId)
@@ -669,7 +669,7 @@ it('an independent original name and bounded recap remain visible when Native ob
   await vi.waitFor(() => expect(cards().find(card => card.dataset.sessionId !== SID)?.querySelector('strong')?.textContent).toBe('真正远端的独立任务'))
   const remote = cardWith('真正远端的独立任务')
   await vi.waitFor(() => expect(remote.querySelector('.focus-context__recap')?.textContent).toContain(foreignRecap))
-  expect(remote.textContent).toMatch(/unknown|unavailable|unconfirmed/i)
+  expect(remote.parentElement?.querySelector('[data-focus-card-footer]')?.textContent).toMatch(/unknown|unavailable|unconfirmed/i)
   expect(remote.textContent).not.toContain(localRecap)
 })
 
@@ -705,7 +705,7 @@ it('the same original name and recap survive unavailable metadata and reconnect 
   const retained = cards().find(card => card.dataset.sessionId === identity)!
   expect(retained.querySelector('strong')?.textContent).toBe('真正远端的独立任务')
   expect(retained.querySelector('.focus-context__recap')?.textContent).toContain(foreignRecap)
-  expect(retained.textContent).toMatch(/unknown|unavailable|unconfirmed|ended/i)
+  expect(retained.parentElement?.querySelector('[data-focus-card-footer]')?.textContent).toMatch(/unknown|unavailable|unconfirmed|ended/i)
   await act(async () => f.owner.reconnect())
   await vi.waitFor(() => expect(Object.values(useAppStore.getState().mountedSpaceSessions[f.key]!.members)[0]?.state.status).toBe('observed'), { timeout: 10000 })
   expect(cardWith('真正远端的独立任务').dataset.sessionId).toBe(identity)
@@ -1017,7 +1017,7 @@ it('a restored exact Source visit keeps its original name while the original rea
   await dom.render(<MainFocusFixture navigate={f.navigate} />); await f.settle(2)
   await vi.waitFor(() => {
     expect(api.spaceMounts.call).toHaveBeenCalledWith('memberNameInspect', expect.anything(), expect.anything())
-    expect(cards().find(card => card.dataset.sessionId === contextId)?.textContent).toContain('Source unconfirmed')
+    expect(cards().find(card => card.dataset.sessionId === contextId)?.parentElement?.querySelector('[data-focus-card-footer]')?.textContent).toContain('Source unconfirmed')
   })
   const retained = cards().find(card => card.dataset.sessionId === contextId)!
   expect(retained.querySelector('strong')?.textContent, 'The existing persisted exact Runtime/SID visit is a display source even before the original name can be read again.').toBe('真正远端的独立任务')
@@ -1039,7 +1039,7 @@ it.each(['another-runtime', null] as const)('a saved same-SID visit with Runtime
   await dom.render(<MainFocusFixture navigate={f.navigate} />); await f.settle(2)
   await vi.waitFor(() => {
     expect(api.spaceMounts.call).toHaveBeenCalledWith('memberNameInspect', expect.anything(), expect.anything())
-    expect(cards().find(card => card.dataset.sessionId === contextId)?.textContent).toContain('Source unconfirmed')
+    expect(cards().find(card => card.dataset.sessionId === contextId)?.parentElement?.querySelector('[data-focus-card-footer]')?.textContent).toContain('Source unconfirmed')
   })
   const remote = cards().find(card => card.dataset.sessionId === contextId)!
   expect(remote.querySelector('strong')?.textContent).toBe(`Agent · ${SID}`)

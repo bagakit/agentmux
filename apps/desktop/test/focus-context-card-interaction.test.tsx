@@ -180,7 +180,7 @@ it('Escape returns to the exact menu trigger without opening another preview', a
   expect(preview()).toBeTruthy()
 })
 it('renames only the exact Agent, cancels safely, and clearing restores the existing derived name', async () => {
-  const original = card(), status = original.querySelector('.focus-context__state')!.textContent
+  const original = card(), status = original.parentElement!.querySelector('[data-focus-card-footer] .focus-context__state')!.textContent
   const recap = original.querySelector('.focus-context__recap')!.textContent
   expect(recap).toContain(response)
   const before = useAppStore.getState()
@@ -192,7 +192,7 @@ it('renames only the exact Agent, cancels safely, and clearing restores the exis
   expect(line.querySelector('button[aria-label="Save name"]')).not.toBeNull()
   expect(line.querySelector('button[aria-label="Cancel rename"]')).not.toBeNull()
   expect(editing.querySelector('.focus-context__identity .focus-context__avatar')).not.toBeNull()
-  expect(editing.querySelector('.focus-context__state')?.textContent).toBe(status)
+  expect(editing.parentElement?.querySelector('[data-focus-card-footer] .focus-context__state')?.textContent).toBe(status)
   expect(editing.querySelector('.focus-context__recap')?.textContent).toBe(recap)
   expect(editing.closest('button')).toBeNull()
   expect(editing.querySelector('button button, button input')).toBeNull()

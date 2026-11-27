@@ -43,7 +43,7 @@ it.each(['Focus', 'Workspace'] as const)('%s renders actual bounded recap throug
   expect(excerpt.querySelectorAll('button,a,input,img,table,pre')).toHaveLength(0)
   expect(card.querySelectorAll('button')).toHaveLength(0)
   expect(card.querySelector('.focus-context__activity')).toBeNull()
-  expect(card.querySelector<HTMLElement>('.focus-context__state')!.title).toContain('No current work signal has been received')
+  expect(card.parentElement?.querySelector<HTMLElement>('[data-focus-card-footer] .focus-context__state')?.title).toContain('No current work signal has been received')
   expect(card.getAttribute('aria-label')).toContain('Activity not confirmed')
   expect(card.getAttribute('aria-label')).toContain('Prompt readiness ready')
   expect(h.card.detailKind).toBe('observation'); expect(h.card.activitySemantic).toBe('unknown')
@@ -93,10 +93,10 @@ it.each(['waiting', 'error', 'disconnected', 'disconnected-without-detail', 'int
     expect(card.querySelector('.focus-context__recap')?.textContent).toContain('根因已确认')
     expect(card.querySelector('.focus-context__activity')).toBeNull()
     expect(card.parentElement?.querySelector(kind === 'interrupted' ? '.focus-context__recovery-route' : '.focus-context__footer-status')?.textContent).toBe(c.stateLabel)
-    expect(card.querySelector('.focus-context__state')?.getAttribute('title')).toContain(c.detail)
+    expect(card.parentElement?.querySelector('[data-focus-card-footer] .focus-context__state')?.getAttribute('title')).toContain(c.detail)
   }
   if (kind === 'interrupted') expect(card.parentElement?.querySelector('.focus-context__recovery-route')?.getAttribute('aria-label')).toContain('Open session')
-  expect(card.querySelector('.focus-state-mark svg')).not.toBeNull()
+  expect(card.parentElement?.querySelector('[data-focus-card-footer] .focus-state-mark svg')).not.toBeNull()
   expect(card.getAttribute('aria-label')).toContain(c.detail)
 })
 

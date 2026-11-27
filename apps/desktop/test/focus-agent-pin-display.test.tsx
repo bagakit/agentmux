@@ -70,7 +70,7 @@ it.each(placements)(
     expect(pin().type).toBe('button')
     expect(pin().getAttribute('data-session-id')).toBe(agent.id)
     expect(pin().querySelector('.focus-context__identity strong')?.textContent).toBe('Patch review')
-    const stateMark = pin().querySelector('[data-focus-state-icon]')?.getAttribute('data-focus-state-icon')
+    const stateMark = slot!.querySelector('[data-focus-state-icon]')?.getAttribute('data-focus-state-icon')
     expect(stateMark).toBeTruthy()
     const unpin = () => pinnedSlot()?.querySelector<HTMLButtonElement>('button[aria-label="Unpin Patch review from Project"]')
     expect(unpin()?.querySelector('[data-focus-pin-mark]')?.getAttribute('data-semantic-icon')).toBe(
@@ -80,7 +80,7 @@ it.each(placements)(
       expect(pin().textContent).toBe('Patch review')
       expect(pinnedSlot()!.querySelector('.focus-context__detail, .focus-context__recap, [data-focus-card-footer]')).toBeNull()
       const ordinary = cardButton(ordinarySlot())!
-      expect(ordinary.querySelector('[data-focus-state-icon]')?.getAttribute('data-focus-state-icon')).toBe(stateMark)
+      expect(ordinarySlot()!.querySelector('[data-focus-state-icon]')?.getAttribute('data-focus-state-icon')).toBe(stateMark)
       expect(ordinary.textContent).toContain(question)
     } else {
       expect(ordinarySlot()).toBeNull()

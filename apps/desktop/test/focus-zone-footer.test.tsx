@@ -132,5 +132,7 @@ it('an unmounted pending body keeps the same Topic footer and starts its accessi
   expect(slot(body).dataset.focusCardBody).toBe('pending')
   expect(body.getAttribute('aria-label')).toMatch(/^Original pending task/)
   expect(body.getAttribute('aria-label')).toContain(' · Topic · ' + name)
-  expect(footer.getAttribute('aria-label')).toContain(name); expect(footer.textContent).toBe(name)
+  expect(footer.getAttribute('aria-label')).toContain(name)
+  expect(footer.querySelector('[data-focus-zone-tags]')?.textContent).toBe(name)
+  expect(footer.querySelector('.focus-context__state')).not.toBeNull()
 })

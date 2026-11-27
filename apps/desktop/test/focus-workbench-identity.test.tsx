@@ -99,7 +99,7 @@ describe('mounted Focus consumes original workbench identity', () => {
     await mount()
     expect(card()).not.toBeNull(); expect(marks()).toEqual(['subject-region'])
     expect(card().querySelector('.focus-context__identity .focus-context__position')).not.toBeNull()
-    expect(card().querySelector('.focus-context__identity .focus-context__state [data-focus-state-icon="results"]')).not.toBeNull()
+    expect(card().parentElement?.querySelector('[data-focus-card-footer] .focus-context__state [data-focus-state-icon="results"]')).not.toBeNull()
     expect(card().querySelector('.focus-context__detail .focus-context__recap')?.textContent).toBe(originalReply)
     expect(card().querySelector('.focus-context__copy > .focus-context__detail')).not.toBeNull()
     expect(card().querySelector('.focus-context__recap > svg')).toBeNull()

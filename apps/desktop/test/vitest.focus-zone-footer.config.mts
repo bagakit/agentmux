@@ -6,14 +6,14 @@ import source from './vitest.focus-zone-organization.config.mts'
 const root = resolve(import.meta.dirname, '../../..')
 const mutations = {
   'top-placement': ['renderer/src/components/FocusContextRow.tsx', [
-    ['className="focus-context-card">{main}{!list ?', 'className="focus-context-card">{!list ?'],
-    ['/> : null}{activity ?', '/> : null}{main}{activity ?']]],
+    ['    {main}\n    {!list ?', '    {!list ?'],
+    [' /> : null}\n    {activity ?', ' /> : null}\n    {main}\n    {activity ?']]],
   'topic-body': ['renderer/src/components/FocusContextCards.tsx', [['pinGroup={pinGroup} topic={topic}', 'pinGroup={pinGroup} topic={undefined}']]],
   'multiple-zones': ['renderer/src/lib/focus-collection-lanes.ts', [['if (!held.some(item => item.id === heading.id)) held.push(heading)', 'held.splice(0, held.length, heading)']]],
   'drop-notice': ['renderer/src/lib/focus-collection-lanes.ts', [['notice: held.map(item => item.notice)', 'notice: undefined']]],
   'example-top': ['renderer/src/components/settings/FocusSettingsPreview.tsx', [
     ['>{card(context)}{topic?.notice ?', '><FocusZoneFooter zone={topic} />{card(context)}{topic?.notice ?'],
-    ['<FocusZoneFooter zone={topic} card /></FocusPlacementCard>', '</FocusPlacementCard>']]]
+    ['<FocusZoneFooter zone={topic} card status={<FocusContextStatus context={context} animate={enabled} />} /></FocusPlacementCard>', '</FocusPlacementCard>']]]
 } as const
 const selected = process.env.AGENTMUX_FOCUS_FOOTER_MUTANT as keyof typeof mutations | undefined
 if (selected && !mutations[selected]) throw Error('Unknown Zone footer mutation')

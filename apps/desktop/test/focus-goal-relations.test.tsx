@@ -84,9 +84,13 @@ describe('actual Focus Goal relationships', () => {
     useAppStore.setState({ demands: { closed: goal('closed', { status: 'done', participations: [participation('requirements-record', 'local', 'requirements')] }) } })
     await mount()
     expect(trigger(other.id)).toBeNull(); expect(trigger()?.getAttribute('aria-label')).toBe('1 Goal')
-    expect(card().querySelector('button')).toBeNull(); expect(trigger().parentElement).toBe(card().parentElement)
+    const heading = card().querySelector('.focus-context__identity')!
+    const footer = card().parentElement?.querySelector('[data-focus-card-footer]')!
+    expect(card().querySelector('button')).toBeNull()
+    expect(footer.contains(trigger())).toBe(true)
+    expect(footer.querySelector('.focus-context__state')).not.toBeNull()
+    expect(heading.querySelector('.focus-context__state, .focus-goal__trigger, .focus-goal__space')).toBeNull()
     expect(card().querySelector('.focus-context__copy > .focus-context__detail')).not.toBeNull()
-    expect(card().querySelector('.focus-context__identity .focus-context__state')).not.toBeNull()
     const before = useAppStore.getState(); await inspect()
     expect(menu().textContent).toContain('Historical Goal'); expect(menu().textContent).toContain('Requirements')
     await showSources(); expect(menu().textContent).toContain('participation · requirements-record'); expect(menu().textContent).not.toContain('Executing')

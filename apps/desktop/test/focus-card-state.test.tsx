@@ -48,12 +48,12 @@ afterEach(async () => {
 })
 
 it('the actual card uses distinct static shapes from existing groups and preserves selection and density', () => {
-  for (const id of ['working', 'results', 'idle', 'unknown', 'error']) expect(card(id).querySelector('[data-focus-state-icon]')?.getAttribute('data-focus-state-icon')).toBe(id)
-  expect(card('request').querySelector('[data-focus-state-icon]')?.getAttribute('data-focus-state-icon')).toBe('attention')
+  for (const id of ['working', 'results', 'idle', 'unknown', 'error']) expect(card(id).parentElement?.querySelector('[data-focus-card-footer] [data-focus-state-icon]')?.getAttribute('data-focus-state-icon')).toBe(id)
+  expect(card('request').parentElement?.querySelector('[data-focus-card-footer] [data-focus-state-icon]')?.getAttribute('data-focus-state-icon')).toBe('attention')
   expect(card('working').getAttribute('aria-pressed')).toBe('true')
   expect(container.querySelector('.status__dot')).toBeNull()
-  expect(card('working').querySelector('.focus-state-mark')?.getAttribute('aria-hidden')).toBe('true')
-  expect(card('working').querySelector('.focus-context__state')?.getAttribute('title')).toBe('Working')
+  expect(card('working').parentElement?.querySelector('[data-focus-card-footer] .focus-state-mark')?.getAttribute('aria-hidden')).toBe('true')
+  expect(card('working').parentElement?.querySelector('[data-focus-card-footer] .focus-context__state')?.getAttribute('title')).toBe('Working')
   expect(card('working').querySelectorAll('.focus-context__detail')).toHaveLength(1)
 })
 
