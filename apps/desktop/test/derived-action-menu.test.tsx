@@ -56,6 +56,14 @@ it('previews exact saved instructions by pointer or keyboard and returns from th
   await act(async () => preview().dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true })))
   expect(document.activeElement).toBe(fork)
   expect(onDerived).not.toHaveBeenCalled()
+  const touchPreview = root.querySelector<HTMLButtonElement>('[aria-label="Preview · Review this work"]')!
+  await act(async () => touchPreview.click())
+  expect(document.activeElement).toBe(preview())
+  expect(preview().textContent).toBe(review.instruction)
+  expect(touchPreview.getAttribute('aria-expanded')).toBe('true')
+  await act(async () => preview().dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true })))
+  expect(document.activeElement).toBe(touchPreview)
+  expect(onDerived).not.toHaveBeenCalled()
 })
 
 it('a read-only view shows no custom action and keeps official visibility', async () => {
@@ -64,4 +72,30 @@ it('a read-only view shows no custom action and keeps official visibility', asyn
   expect(root.querySelector('[data-derived-action="review"]')).toBeNull()
   expect(root.querySelector('[data-derived-customize]')).toBeNull()
   expect(root.querySelector('[role="group"][aria-label="Session lifecycle"]')).toBeNull()
+})
+
+it('replaces the reading pane with one editor and returns to the exact instruction without submitting', async () => {
+  useAppStore.setState({ config: { ...useAppStore.getState().config!, agentDerivedActions: { actions: [review] } } })
+  const onDerived = vi.fn()
+  const root = await mount({ onDerived })
+  const action = root.querySelector<HTMLElement>('[data-derived-action="review"]')!
+  const reading = () => root.querySelector<HTMLElement>('[aria-label="Full instruction"]')
+  const button = (label: string) => [...root.querySelectorAll('button')].find(element => element.textContent === label)!
+  await act(async () => action.focus())
+  for (const exit of ['Escape', 'Cancel', 'Use edits']) {
+    await act(async () => button('Edit instruction').click())
+    const editor = root.querySelector<HTMLTextAreaElement>('[aria-label="Instruction for this run"]')!
+    expect(document.activeElement).toBe(editor)
+    expect(editor.value).toBe(review.instruction)
+    expect(reading()).toBeNull()
+    expect(root.querySelector<HTMLButtonElement>('[aria-label="Preview · Take over"]')!.disabled).toBe(true)
+    if (exit === 'Escape') {
+      await act(async () => editor.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })))
+    } else {
+      await act(async () => button(exit).click())
+    }
+    expect(document.activeElement).toBe(reading())
+    expect(reading()!.textContent).toBe(review.instruction)
+    expect(onDerived).not.toHaveBeenCalled()
+  }
 })

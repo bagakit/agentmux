@@ -239,11 +239,60 @@ module.exports = async function agentMenuProof({win,evaluate,waitFor,visible,pai
       const enter = { key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 }
       await win.webContents.debugger.sendCommand('Input.dispatchKeyEvent', { type: 'keyDown', ...enter, text: '\r', unmodifiedText: '\r' })
       await win.webContents.debugger.sendCommand('Input.dispatchKeyEvent', { type: 'keyUp', ...enter })
-      await waitFor(`document.activeElement===${menu}.querySelector('textarea[aria-label="Instruction for this run"]')`)
+      const editor = `${menu}.querySelector('textarea[aria-label="Instruction for this run"]')`
+      await waitFor(`document.activeElement===${editor}`)
+      assert.equal(await evaluate(`${preview} === null && ${editor}.value===${JSON.stringify(instruction)}`), true,
+        'The focused editor replaces the full reading pane and preserves its exact text')
       await frame('derive-single-narrow-editor')
       await key('Escape', 'Escape', 27)
+      assert.equal(await evaluate(`document.activeElement===${preview} && ${preview}.textContent===${JSON.stringify(instruction)}`), true,
+        'Escape restores the exact instruction and its reading focus')
+      await key('ArrowLeft', 'ArrowLeft', 37)
+      assert.equal(await evaluate(`document.activeElement===${action}`), true, 'The reader returns to its original action')
     }
     await close(stacked)
     assert.deepEqual(await measurement(true), before, 'Derive preview and editing preserve the original terminal')
   }
+  await seed(210)
+  await evaluate("identityMenu.appearance('light')")
+  const instruction = await evaluate('identityMenu.menuDerive()')
+  const touch = async expression => {
+    const target = await point(expression)
+    assert.equal(await evaluate(`${expression}.contains(document.elementFromPoint(${target.x},${target.y}))`), true)
+    await win.webContents.debugger.sendCommand('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [target] })
+    await win.webContents.debugger.sendCommand('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+    await painted()
+  }
+  await win.webContents.debugger.sendCommand('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 })
+  await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] })
+  await painted()
+  const beforeTouch = await measurement(true)
+  await touch(more)
+  const inspect = `${menu}.querySelector('button[aria-label="Preview · Review this work"]')`
+  const reader = `${menu}.querySelector('[aria-label="Full instruction"]')`
+  await waitFor(visible(inspect))
+  const touchRows = await evaluate(`[...${menu}.querySelectorAll('.derive-panel__action-row')].map(row=>{
+    const action=row.querySelector('[role="menuitem"]').getBoundingClientRect()
+    const preview=row.querySelector('.derive-panel__touch-preview').getBoundingClientRect()
+    return {action:action.y+action.height/2,preview:preview.y+preview.height/2}
+  })`)
+  assert.ok(touchRows.length >= 4 && touchRows.every(row => Math.abs(row.action - row.preview) <= 1),
+    'Touch preview triggers align with their source actions, including a disabled action with an explanation')
+  assert.equal(await evaluate(`${menu}.querySelector('.derive-panel__title').textContent`), 'Take over')
+  await touch(inspect)
+  await waitFor(`document.activeElement===${reader} && ${reader}.textContent===${JSON.stringify(instruction)}`)
+  assert.equal(await evaluate(`${menu}.querySelector('textarea') === null`), true, 'A touch preview stays in the original menu without editing')
+  await frame('derive-single-touch-preview')
+  const edit = `[...${menu}.querySelectorAll('button')].find(e=>e.textContent==='Edit instruction')`
+  await touch(edit)
+  const area = `${menu}.querySelector('textarea[aria-label="Instruction for this run"]')`
+  await waitFor(`document.activeElement===${area}`)
+  assert.equal(await evaluate(`${reader}===null && ${area}.value===${JSON.stringify(instruction)}`), true)
+  await frame('derive-single-touch-editor')
+  await key('Escape', 'Escape', 27)
+  assert.equal(await evaluate(`document.activeElement===${reader}`), true)
+  await key('ArrowLeft', 'ArrowLeft', 37)
+  assert.equal(await evaluate(`document.activeElement===${inspect}`), true, 'The reader returns to its exact touch preview trigger')
+  await close()
+  assert.deepEqual(await measurement(true), beforeTouch, 'Touch preview and editing preserve the original terminal')
 }
