@@ -33,7 +33,7 @@ import type { ToolkitRunPort } from './toolkit-run-port.js'
 
 import { isAbsolute } from 'node:path'
 import { createHash } from 'node:crypto'
-import { AgentMuxError, readRoutedInputMailbox, createInputPerformanceRecorder, hostedCarrierPerformance, parseAgentNativeResumeSource, hostAgentCreationIntent, type AgentMuxHostAgentCreateInput, type AgentExecutionBindingService, agentPromptPredecessor, agentPromptNotApplied, validateAgentPromptCondition, validateAgentPromptInputBinding, type AgentPromptCondition, type AgentPromptInputBinding, type AgentInputSubmissionReceipt, type AgentPromptExecution, type AgentMessageChannel, type AgentSessionQuestionReplyReceipt, type AgentMuxRpcCallContext, type AgentMuxNativeSessionConfirmationInput, type AgentMuxNativeSessionConfirmation, runtimeStorageUsage, loadSessionHistorySources, agentInteractionResponseUnavailableReason, agentInteractionActiveRequest, type AgentCapabilities, type AgentCatalogEntry, type AgentExecutorId, type AgentProviderId, type AgentSessionHistoryPage, type AgentMuxSshHostedClient, type AgentSessionHistoryResourceRequest, type AgentSessionHistoryResourceReadResult, type AgentSessionHistoryObservation, type AgentSessionHistoryObservationHandle, type AgentMuxClientEvent, type AgentMuxInteractionResponse, type AgentMuxAgentSessionStore, type AgentMuxRun, type AgentMuxRunInputData, type AgentMuxAgentWriteInput, type AgentMuxAgentStopReceipt, type AgentMuxRuntimeSubject, type AgentMuxRuntimeSubjectTarget, type ExecutionHost } from '@agentmux/core'
+import { AgentMuxError, readRoutedInputMailbox, createInputPerformanceRecorder, hostedCarrierPerformance, parseAgentNativeResumeSource, hostAgentCreationIntent, type AgentMuxHostAgentCreateInput, type AgentExecutionBindingService, agentPromptPredecessor, agentPromptNotApplied, validateAgentPromptCondition, validateAgentPromptInputBinding, type AgentPromptCondition, type AgentPromptInputBinding, type AgentInputSubmissionReceipt, type AgentPromptExecution, type AgentMessageChannel, type AgentSessionQuestionReplyReceipt, type AgentMuxRpcCallContext, type AgentMuxNativeSessionConfirmationInput, type AgentMuxNativeSessionConfirmation, runtimeStorageUsage, agentInteractionResponseUnavailableReason, agentInteractionActiveRequest, type AgentCapabilities, type AgentCatalogEntry, type AgentExecutorId, type AgentProviderId, type AgentSessionHistoryPage, type AgentMuxSshHostedClient, type AgentSessionHistoryResourceRequest, type AgentSessionHistoryResourceReadResult, type AgentSessionHistoryObservation, type AgentSessionHistoryObservationHandle, type AgentMuxClientEvent, type AgentMuxInteractionResponse, type AgentMuxAgentSessionStore, type AgentMuxRun, type AgentMuxRunInputData, type AgentMuxAgentWriteInput, type AgentMuxAgentStopReceipt, type AgentMuxRuntimeSubject, type AgentMuxRuntimeSubjectTarget, type ExecutionHost } from '@agentmux/core'
 import { type AgentMuxAgentResumeInput } from '@agentmux/core/agent-session-recovery'
 import { agentPromptSubmissionOutcome, type MoteDialogueInputReference } from '@agentmux/core/mote-dialogue'
 import { callOriginalDesktopHost, subscribeOriginalDesktopHost } from './desktop-host.js'
@@ -70,7 +70,6 @@ import type {
   AgentWorkPlacement,
   SessionHistoryDescriptor,
   AgentSessionRecoveryCandidate,
-  AgentSessionNameMetadata,
   AppConfig,
   HostConfig,
   RuntimeEvent,
@@ -1048,22 +1047,13 @@ export class RuntimeController {
     }
   }
 
-  async readSessionNames(config: AppConfig): Promise<SessionNameObservation> {
-    const localHostIds = new Set<string>(config.hosts.filter(host => host.kind === 'local').map(host => host.id))
-    if (localHostIds.size === 0) return { sessionNameMetadata: [] }
+  async readSessionNames(config: AppConfig, hostId?: string): Promise<SessionNameObservation> {
+    const localHosts = config.hosts.filter(host => host.kind === 'local' && (hostId === undefined || host.id === hostId))
     try {
-      // Read one local catalogue, independently of Runtime membership. The
-      // original store also covers stale bindings and retirement without consulting a live Run.
-      const sources = await loadSessionHistorySources(this.agentSessionStore)
-      const sessionNameMetadata = sources.flatMap((source): AgentSessionNameMetadata[] => {
-        if (!localHostIds.has(source.hostId) || source.state === 'deleted' || !source.history) return []
-        const { providerId, executorId, workspacePath } = source.history
-        return [{
-          agentSessionId: source.agentSessionId, hostId: source.hostId, providerId, executorId, workspacePath,
-          state: source.state,
-          label: agentFallbackLabel(config, { hostId: source.hostId, providerId, executorId, workspacePath })
-        }]
-      })
+      const directories = await Promise.all(localHosts.map(host => this.agentSessionStore.readSessionDirectory(host.id)))
+      const sessionNameMetadata = directories.flat().map(source => ({
+        ...source, label: agentFallbackLabel(config, source)
+      }))
       return { sessionNameMetadata }
     } catch (error) {
       return { sessionNameMetadataWarning: {
