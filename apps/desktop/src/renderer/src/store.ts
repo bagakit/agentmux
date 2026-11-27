@@ -1116,7 +1116,7 @@ function manualComposerBinding(sessionId: string, text: string, origin?: 'manual
   if (session.pendingInteraction) return interactionNativeComposerBinding(session)
   if (session.structuredPromptInput) return { expectedRun: { ...session.control.run },
     ...(session.inputEpoch === undefined ? {} : { inputEpoch: session.inputEpoch }), admissionIntent: { kind: 'session-conversation' } }
-  return managedComposerConversationBinding(session, options?.inputImages?.length ? undefined : text) ??
+  return managedComposerConversationBinding(session, text, Boolean(options?.inputImages?.length)) ??
     { expectedRun: { ...session.control.run }, ...(session.inputEpoch === undefined ? {} : { inputEpoch: session.inputEpoch }), admissionIntent: { kind: 'manual-actor' } }
 }
 
