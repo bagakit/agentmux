@@ -16,7 +16,7 @@ import { DerivedActionOrigin, DerivedActionPage, isolateDerivedBackground, origi
 import { AgentExecutorPicker } from './AgentExecutorPicker'
 import { SelectionField } from './SelectionField'
 
-type LearningDestination = { value: string; label: string; description: string; target: AgentLearningTarget; directoryPath?: string }
+type LearningDestination = { value: string; label: string; description: string; target: AgentLearningTarget; directoryPath?: string; unconfirmed?: boolean }
 
 /** This workface reads the Host's operation; it never decides approval from Agent prose. */
 export function SessionLearningSurface({ source, label, sourceExecutorId, sourceProviderId, active, onClose, returnTrigger, returnRegion }: {
@@ -51,15 +51,23 @@ export function SessionLearningSurface({ source, label, sourceExecutorId, source
       directoryCounts.set(key, (directoryCounts.get(key) ?? 0) + 1)
     }
     return targets.map(choice => {
-      const { label, directoryPath, target } = choice
-      if (directoryPath === undefined || (labelCounts.get(label) ?? 0) < 2) return choice
-      const sameDirectory = (directoryCounts.get(JSON.stringify([label, directoryPath])) ?? 0) > 1
-      return { ...choice, description: `${choice.description} · ${directoryPath}${sameDirectory ? ' · ' + target.topicId : ''}` }
+      const { label, directoryPath, target, unconfirmed } = choice
+      const showDirectory = directoryPath !== undefined && (unconfirmed || (labelCounts.get(label) ?? 0) > 1)
+      if (!showDirectory && !unconfirmed) return choice
+      const sameDirectory = showDirectory && (directoryCounts.get(JSON.stringify([label, directoryPath])) ?? 0) > 1
+      return { ...choice, disabled: Boolean(unconfirmed),
+        description: [choice.description, showDirectory ? directoryPath : undefined, sameDirectory ? target.topicId : undefined,
+          unconfirmed ? 'Current details unconfirmed' : undefined].filter(Boolean).join(' · ') }
     })
   }, [targets])
   const [issue, setIssue] = useState<{ message: string; action: 'read' | 'confirm' } | null>(null)
+  const [topicIssue, setTopicIssue] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [readingTopics, setReadingTopics] = useState(false)
   const admitted = useRef(false), surface = useRef<HTMLElement>(null), navigating = useRef(false)
+  const catalogueRead = useRef(0)
+  const latestOperation = useRef(operation)
+  latestOperation.current = operation
   const activeRef = useRef(active)
   activeRef.current = active
   const dirty = draft !== (operation?.candidate?.content ?? '')
@@ -81,65 +89,104 @@ export function SessionLearningSurface({ source, label, sourceExecutorId, source
       patch.draft = { ...edit, expectedRevision: value.revision }
     if (latest?.operationId !== value.operationId || patch.draft !== undefined) keep(patch)
   }
-  async function run(action: () => Promise<void>, origin: 'read' | 'confirm' = 'read') {
+  async function run<T>(action: () => Promise<T>, origin: 'read' | 'confirm' = 'read') {
     if (admitted.current) return
     admitted.current = true; setBusy(true); setIssue(current => origin === 'confirm' || current?.action !== 'confirm' ? null : current)
-    try { await action() } catch (error) { setIssue({ message: presentError(error), action: origin }) }
+    try { return await action() } catch (error) { setIssue({ message: presentError(error), action: origin }) }
     finally { admitted.current = false; setBusy(false) }
   }
+  async function readCatalogue(current: () => boolean) {
+    const rows: AgentLearningOperation[] = []
+    let cursor: string | undefined
+    do {
+      const page = await api.agentLearning.call('agent.learning.ls', { hostId: source.hostId, agentSessionId: source.agentSessionId, ...(cursor ? { cursor } : {}) })
+      rows.push(...page.operations); cursor = page.nextCursor ?? undefined
+    } while (cursor && current())
+    if (!current()) return
+    setOperations(rows)
+    const id = currentReview()?.operationId ?? operation?.operationId ?? (rows.length === 1 ? rows[0]!.operationId : null)
+    let approvedTarget = operation?.approved?.target
+    if (id) {
+      const result = await api.agentLearning.call('agent.learning.inspect', { hostId: source.hostId, operationId: id })
+      if (!current()) return
+      if (result.operation) {
+        approvedTarget = result.operation.approved?.target
+        const retained = currentReview()?.draft
+        accept(result.operation)
+        if (retained && retained.expectedRevision !== result.operation.revision) setIssue({ message: 'The original candidate changed. Your edits are kept here; save will check their original revision before changing it.', action: 'read' })
+      }
+    }
+    const result = await useAppStore.getState().executeControl({ schemaVersion: 5, requestId: mintObjectId(), operation: 'space.ls', target: {} })
+    if (!current()) return
+    if (result.operation !== 'space.ls') throw new Error('The original destination catalogue is unavailable.')
+    const motes: LearningDestination[] = []
+    for (const space of result.catalog.spaces) {
+      if (space.kind !== 'mote' || space.hostId !== source.hostId || !space.topicId) continue
+      const home = result.catalog.zones.find(zone => zone.zoneId === homeZoneId(space.spaceId) && zone.kind === 'home' && zone.hostId === space.hostId && result.catalog.bindings.some(binding => binding.spaceId === space.spaceId && binding.zoneId === zone.zoneId))
+      const workspace = config?.workspaces.find(item => item.id === home?.workspaceId && item.hostId === space.hostId)
+      if (!home || !workspace) continue
+      const target: AgentLearningTarget = { kind: space.kind, topicId: space.topicId, spaceId: space.spaceId, zoneId: home.zoneId,
+        expectedResource: { hostId: workspace.hostId, workspaceId: workspace.id, workspacePath: workspace.path } }
+      motes.push({ value: JSON.stringify(target), label: space.name ?? space.topicId, description: `Mote · ${space.hostId} · ${space.directoryPath ?? space.spaceId}`, target })
+    }
+    return { catalog: result.catalog, motes, approvedTarget }
+  }
   async function refresh() {
-    await run(async () => {
-      const rows: AgentLearningOperation[] = []
-      let cursor: string | undefined
-      do {
-        const page = await api.agentLearning.call('agent.learning.ls', { hostId: source.hostId, agentSessionId: source.agentSessionId, ...(cursor ? { cursor } : {}) })
-        rows.push(...page.operations); cursor = page.nextCursor ?? undefined
-      } while (cursor)
-      setOperations(rows)
-      const id = currentReview()?.operationId ?? operation?.operationId ?? (rows.length === 1 ? rows[0]!.operationId : null)
-      if (id) {
-        const result = await api.agentLearning.call('agent.learning.inspect', { hostId: source.hostId, operationId: id })
-        if (result.operation) {
-          const retained = currentReview()?.draft
-          accept(result.operation)
-          if (retained && retained.expectedRevision !== result.operation.revision) setIssue({ message: 'The original candidate changed. Your edits are kept here; save will check their original revision before changing it.', action: 'read' })
-        }
-      }
-      const result = await useAppStore.getState().executeControl({ schemaVersion: 5, requestId: mintObjectId(), operation: 'space.ls', target: {} })
-      if (result.operation !== 'space.ls') throw new Error('The original destination catalogue is unavailable.')
-      const values: typeof targets = []
-      for (const space of result.catalog.spaces) {
-        if (space.kind !== 'mote' || space.hostId !== source.hostId || !space.topicId) continue
-        const home = result.catalog.zones.find(zone => zone.zoneId === homeZoneId(space.spaceId) && zone.kind === 'home' && zone.hostId === space.hostId && result.catalog.bindings.some(binding => binding.spaceId === space.spaceId && binding.zoneId === zone.zoneId))
-        const workspace = config?.workspaces.find(item => item.id === home?.workspaceId && item.hostId === space.hostId)
-        if (!home || !workspace) continue
-        const target: AgentLearningTarget = { kind: space.kind, topicId: space.topicId, spaceId: space.spaceId, zoneId: home.zoneId,
-          expectedResource: { hostId: workspace.hostId, workspaceId: workspace.id, workspacePath: workspace.path } }
-        values.push({ value: JSON.stringify(target), label: space.name ?? space.topicId, description: `${space.kind === 'mote' ? 'Mote' : 'Topic'} · ${space.hostId} · ${space.directoryPath ?? space.spaceId}`, target })
-      }
-      // Topic discovery is an independent observation. Keep confirmed Motes and the
-      // last known Topic references available while its original owner is unavailable.
-      setTargets(previous => [...values, ...previous.filter(item => item.target.kind === 'topic')])
-      const topics = await api.topics.call('topic.ls', {})
-      const spatial = await api.spatial.read()
+    if (admitted.current) return
+    const request = ++catalogueRead.current
+    const current = () => catalogueRead.current === request
+    setReadingTopics(false)
+    setTopicIssue(null)
+    try {
+      const catalogue = await run(() => readCatalogue(current))
+      if (!catalogue || !current()) return
+      const { catalog, motes, approvedTarget } = catalogue
+      // Keep confirmed Motes visible while the independent Topic sources are being read.
+      setTargets(previous => [...motes, ...previous.filter(item => item.target.kind === 'topic')])
+      setReadingTopics(true)
+      const [topicRead, spatialRead] = await Promise.allSettled([api.topics.call('topic.ls', {}), api.spatial.read()])
+      if (!current()) return
+      const topics = topicRead.status === 'fulfilled' ? topicRead.value : undefined
+      const spatial = spatialRead.status === 'fulfilled' ? spatialRead.value : null
       const bindings = spatial ? desktopBindingsFromSpatial(spatial.graph, config) : {}
-      for (const topic of topics.topics) {
+      const values = [...motes]
+      for (const topic of topics?.topics ?? []) {
         if (topic.hostId !== source.hostId || topic.readError) continue
-        const home = result.catalog.zones.find(zone => zone.zoneId === topic.zoneId && zone.kind === 'home' && zone.hostId === topic.hostId)
+        const home = catalog.zones.find(zone => zone.zoneId === topic.zoneId && zone.kind === 'home' && zone.hostId === topic.hostId)
         const workspace = config?.workspaces.find(item => item.id === home?.workspaceId && item.hostId === topic.hostId)
         const binding = bindings[topic.zoneId]
         if (!home || !workspace || !binding || binding.contentKind !== 'topic' || binding.topicId !== topic.topicId || binding.workspaceId !== workspace.id) continue
         const target: AgentLearningTarget = { kind: 'topic', topicId: topic.topicId, spaceId: binding.spaceId, zoneId: home.zoneId,
           expectedResource: { hostId: workspace.hostId, workspaceId: workspace.id, workspacePath: workspace.path } }
-        const categories = topic.categorySpaceIds.map(id => result.catalog.spaces.find(space => space.spaceId === id)?.name).filter(Boolean)
+        const categories = topic.categorySpaceIds.map(id => catalog.spaces.find(space => space.spaceId === id)?.name).filter(Boolean)
         values.push({ value: JSON.stringify(target), label: topic.title, description: `Topic · ${topic.hostId}${categories.length ? ' · ' + categories.join(', ') : ''}`,
           directoryPath: topic.directoryPath, target })
       }
-      setTargets(values)
-      if (topics.unavailable.length) setIssue(current => current?.action === 'confirm' ? current : { message: topics.unavailable.map(item => item.message).join('\n'), action: 'read' })
-    })
+      const unavailable = topics?.unavailable ?? []
+      const incomplete = !topics || !spatial || unavailable.some(item => item.source === undefined)
+      const unavailableTopics = new Set(unavailable.map(item => item.source))
+      const observedTopics = new Set(values.map(item => item.target.topicId))
+      const originalKeys = new Set([currentReview()?.target, latestOperation.current?.approved?.target ?? approvedTarget].filter(Boolean).map(target => JSON.stringify(target)))
+      setTargets(previous => [...values, ...previous.filter(item => item.target.kind === 'topic' && originalKeys.has(item.value) &&
+        !observedTopics.has(item.target.topicId) && (incomplete || unavailableTopics.has(item.target.topicId)))
+        .map(item => ({ ...item, unconfirmed: true }))])
+      const messages = unavailable.map(item => item.message)
+      if (topicRead.status === 'rejected') messages.push(presentError(topicRead.reason))
+      if (spatialRead.status === 'rejected') messages.push(presentError(spatialRead.reason))
+      else if (!spatial) messages.push('The original Topic locations could not be read. Check the original request again.')
+      setTopicIssue(messages.join('\n') || null)
+    } finally {
+      if (current()) setReadingTopics(false)
+    }
   }
-  useEffect(() => { if (active) void refresh() }, [active, source.hostId, source.agentSessionId])
+  useLayoutEffect(() => () => { catalogueRead.current += 1 }, [key])
+  useEffect(() => {
+    if (!active) return
+    let disposed = false
+    // Start after the effect is installed, including the StrictMode setup/cleanup cycle.
+    queueMicrotask(() => { if (!disposed) void refresh() })
+    return () => { disposed = true }
+  }, [active, key])
   useLayoutEffect(() => {
     if (!active || !surface.current) return
     const node = surface.current
@@ -200,16 +247,17 @@ export function SessionLearningSurface({ source, label, sourceExecutorId, source
         expectedRevision: operation.revision, target: selectedTarget, executorId, confirmationId: mintObjectId() })).operation)
     }, 'confirm')
   }
-  const issueNotice = issue ? <Notice className="session-takeover__issue" role="status" tone="unknown" heading="Original result needs attention"><p>{issue.message}</p>
+  const presentedIssue = issue ?? (topicIssue ? { message: topicIssue, action: 'read' as const } : null)
+  const issueNotice = presentedIssue ? <Notice className="session-takeover__issue" role="status" tone="unknown" heading="Original result needs attention"><p>{presentedIssue.message}</p>
     <p>The original work and request are kept.</p><div className="session-learning__actions"><Button type="button" disabled={busy} onClick={() => void refresh()}>Inspect original request</Button>
-      {issue.action === 'confirm' ? <Button type="button" disabled={busy || dirty || !executorId || !selectedTarget} onClick={() => void confirm()}>Retry exact confirmation</Button> : null}</div></Notice> : null
+      {presentedIssue.action === 'confirm' ? <Button type="button" disabled={busy || dirty || !executorId || !selectedTarget} onClick={() => void confirm()}>Retry exact confirmation</Button> : null}</div></Notice> : null
   return <DerivedActionPage surfaceRef={surface} className="session-learning" active={active} aria-label="Review Agent experience" aria-busy={busy}
     data-derived-action="pass-on-experience" closeLabel="Close experience review" onClose={onClose}
     origin={<DerivedActionOrigin label={label} executorId={sourceExecutorId} providerId={sourceProviderId} destination={<span>{approvedChoice?.label ?? (operation?.candidate ? 'Learning destination' : 'Extraction Agent')}</span>} />}
     heading={<><h2>Pass on experience</h2><p>{operation?.approved ? 'Review the confirmed handoff.' : operation?.candidate ? 'Review the proposal and choose who learns from it.'
       : operation ? 'Follow the extraction and check for a proposal.' : 'Choose an Executor to start a new Agent that reads this work.'}</p></>}>
     <div className="session-takeover__body">
-      {issue?.action === 'read' ? issueNotice : null}
+      {presentedIssue?.action === 'read' ? issueNotice : null}
       {!operation ? <>
         {operations.length > 1 ? <SelectionField label="Original extraction" value="" onValueChange={id => { const row = operations.find(item => item.operationId === id); if (row) accept(row) }} options={[
           { value: '', label: 'Choose an existing extraction' }, ...operations.map(row => ({ value: row.operationId, label: row.operationId, description: row.candidate ? 'Candidate ready for review' : 'Extraction in progress' }))]} /> : null}
@@ -235,7 +283,8 @@ export function SessionLearningSurface({ source, label, sourceExecutorId, source
             <Button type="button" disabled={busy || !draft.trim()} onClick={() => void save(true)}>Save merged draft against revision {operation.revision}</Button></div> : null}
             <div className="session-learning__actions"><Button type="button" disabled={busy || conflict || !dirty || !draft.trim()} onClick={() => void save()}>Save draft</Button>{dirty ? <span>Save your edits before confirmation.</span> : <span>Review the sources, conditions and uncertainty.</span>}</div>
             <div className="session-learning__field"><span aria-hidden="true">Learning destination</span>
-              <SelectionField label="Learning destination" value={targetKey} onValueChange={key => keep({ target: targetChoices.find(item => item.value === key)?.target ?? null })} disabled={busy} options={[{ value: '', label: 'Choose a Mote or Topic' }, ...targetChoices]} />
+              <SelectionField label="Learning destination" value={targetKey} onValueChange={key => keep({ target: targetChoices.find(item => item.value === key)?.target ?? null })} disabled={busy}
+                options={[{ value: '', label: 'Choose a Mote or Topic' }, ...targetChoices.filter(item => !item.unconfirmed || item.value === targetKey)]} />
               {selectedChoice ? <p id={destinationDescriptionId} className="session-learning__destination">{selectedChoice.description}</p> : null}</div>
             <div className="session-learning__field"><span aria-hidden="true">Learning Executor</span>
               <AgentExecutorPicker presentation="field" label="Learning Executor" unsetLabel="Choose an Executor" executors={executors} selected={executorId} onSelect={id => keep({ executorId: id || null })} disabled={busy} /></div>
@@ -256,7 +305,7 @@ export function SessionLearningSurface({ source, label, sourceExecutorId, source
           </dl>
         </details>
       </>}
-      <footer className="session-takeover__footer"><span>{busy ? 'Reading the original operation…' : 'Your original Agent and work stay here.'}</span><Button type="button" disabled={busy} onClick={() => void refresh()}>Check original</Button></footer>
+      <footer className="session-takeover__footer"><span>{busy ? 'Reading the original operation…' : readingTopics ? 'Reading Topics…' : 'Your original Agent and work stay here.'}</span><Button type="button" disabled={busy} onClick={() => void refresh()}>Check original</Button></footer>
     </div>
   </DerivedActionPage>
 }
