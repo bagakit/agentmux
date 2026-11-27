@@ -24,7 +24,7 @@ beforeAll(async () => {
 afterAll(async () => { if (root) await rm(root, { recursive: true, force: true }) })
 function cli(args: string[]) {
   return new Promise<{ pid: number; code: number | null; value: { demand: Demand }; stderr: string }>((resolve, reject) => {
-    const child = spawn(process.execPath, [join(compiled, 'bin/agentmux-demand.js'), ...args], { stdio: ['ignore', 'pipe', 'pipe'] })
+    const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', join(compiled, 'bin/agentmux-demand.js'), ...args], { stdio: ['ignore', 'pipe', 'pipe'] })
     let out = '', err = ''; child.stdout.on('data', bytes => { out += String(bytes) }); child.stderr.on('data', bytes => { err += String(bytes) })
     child.on('error', reject); child.on('close', code => {
       try { resolve({ pid: child.pid!, code, value: JSON.parse(out.trim() || err.trim()), stderr: err }) } catch (error) { reject(new Error(`Private CLI exited ${code}: ${out || err}`, { cause: error })) }
