@@ -108,9 +108,9 @@ export function createHostContent(options: {
     deleteSnapshots: input => notebookStore.fileDeleteSnapshots(input),
     nameAudit: new NameChangeAudit(options.spatial),
     ...(options.directoryScope ? { directoryScope: options.directoryScope } : {}) })
-  const owners = async () => {
+  const owners = async (workspaceId?: string) => {
     // One original metadata observation per operation, never a competing configuration owner.
-    const current = await configuration()
+    const current = await configuration(workspaceId)
     const workspace = (id: string) => { const matches = current.workspaces.filter(item => item.id === id); return matches.length === 1 ? matches[0] : undefined }
     const observation = new NotebookObservationOwner({ files, workspace, metadata: notebookStore,
       recoveryRoots: libraryId => selectedNoteRecoveryRoots(libraryId, current.noteRecoveryRoots) })
@@ -127,6 +127,7 @@ export function createHostContent(options: {
         inspect: (input, context, owner) => pathMutations.inspect(input, context, owner ? local(owner) : undefined)
       },
       catalog: async () => { const state = await options.spatial.read(); return state ? spatialCatalog(state.graph) : null },
+      exactZone: (zoneId, spaceId) => options.spatial.readSpaceZone(zoneId, spaceId),
       retiredZone: async id => (await options.spatial.read())?.graph.resources['zone:' + id],
       workspace,
       topicForDirectory: (owner, directory) => scratch.readForDirectory(owner, directory),
@@ -164,7 +165,7 @@ export function createHostContent(options: {
     delete: async (...args) => (await owners()).files.delete(...args),
     deleteSnapshots: async (...args) => (await owners()).files.deleteSnapshots(...args),
     inspectMutation: async (...args) => (await owners()).files.inspectMutation(...args),
-    read: async (...args) => (await owners()).files.read(...args),
+    read: async (...args) => (await owners(args[0].expectedResource.workspaceId)).files.read(...args),
     list: async (...args) => (await owners()).files.list(...args),
     write: async (...args) => (await owners()).files.write(...args),
     create: async (...args) => (await owners()).files.create(...args),

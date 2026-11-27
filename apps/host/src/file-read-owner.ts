@@ -24,6 +24,7 @@ export class FileReadOwner<W extends WorkspaceRecord = WorkspaceRecord> extends 
     paths?: Pick<FilePathMutations, 'stat' | 'mkdir' | 'move' | 'delete' | 'deleteSnapshots' | 'inspect'>
     share?: AgentMuxRpcFileShareOwner
     catalog(): Promise<AgentMuxSpaceCatalog | null>
+    exactZone?: NonNullable<import('./file-resource.js').FileResourcePorts<W>['exactZone']>
     /** Original closed Zone descriptor from the same durable spatial resource owner. */
     retiredZone?(zoneId: string): Promise<unknown>
     topicForDirectory?(workspace: W, directory: string): Promise<ScratchDirectoryFact | null>

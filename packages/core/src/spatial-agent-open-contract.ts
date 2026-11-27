@@ -214,7 +214,7 @@ export function spatialAgentAssociationRecord(graph: AgentMuxSpatialGraph, reque
   } catch { fail() }
   return structuredClone(raw)
 }
-export function spatialAgentOpenRecord(graph: AgentMuxSpatialGraph, requestId: string): AgentMuxSpatialAgentOpenRecord | null {
+function originalSpatialAgentOpen(graph: AgentMuxSpatialGraph, requestId: string): AgentMuxSpatialAgentOpenRecord | null {
   const requests = spatialAgentOpenDocument(graph).requests
   const original = Object.hasOwn(requests, requestId) ? requests[requestId] : undefined
   if (!original) return null
@@ -238,7 +238,34 @@ export function spatialAgentOpenRecord(graph: AgentMuxSpatialGraph, requestId: s
     }
   }
   validateMoteMainFollowUps(original, original.takeover ? 'takeover' : undefined)
-  return structuredClone(original)
+  return original
+}
+export function spatialAgentOpenRecord(graph: AgentMuxSpatialGraph, requestId: string): AgentMuxSpatialAgentOpenRecord | null {
+  const original = originalSpatialAgentOpen(graph, requestId)
+  return original && structuredClone(original)
+}
+
+/** One revision's Main setup records. Ordinary admissions retain only their occupied ID.
+ * An unreadable row affects that key alone; an unreadable document cannot prove any absence. */
+export function indexMoteMainAdmissions(graph: AgentMuxSpatialGraph) {
+  type Selection = { record: AgentMuxSpatialAgentOpenRecord | null; occupied: boolean }
+  let requests: Document['requests']
+  try { requests = spatialAgentOpenDocument(graph).requests }
+  catch (cause) { return (_id: string): Selection => { throw cause } }
+  const rows = new Map<string, AgentMuxSpatialAgentOpenRecord | true>(), errors = new Map<string, unknown>()
+  for (const id of Object.keys(requests)) {
+    try {
+      if (!requests[id]) throw new AgentMuxError('The original spatial admission is unreadable. Keep its request.', 'SPATIAL_CREATION_UNCONFIRMED')
+      const record = originalSpatialAgentOpen(graph, id)
+      // A validated Source association also occupies its original request ID.
+      rows.set(id, record?.moteMain ? record : true)
+    } catch (cause) { errors.set(id, cause) }
+  }
+  return (id: string): Selection => {
+    if (errors.has(id)) throw errors.get(id)
+    const row = rows.get(id)
+    return { record: row && row !== true ? structuredClone(row) : null, occupied: row !== undefined }
+  }
 }
 
 /** Both the durable record and its public Main receipt validate the same follow-ups. */

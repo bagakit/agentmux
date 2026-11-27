@@ -1,7 +1,7 @@
 import { TAKEOVER_CANCELLATION_RESOURCE, takeoverCancellationRecord, type TakeoverCancellationAdmission } from './agent-takeover-cancellation-record.js';
 import { SPACE_LINK_RESOURCE, spaceLinkDocument, type SpaceLinkTarget, type SpaceLinkAddress } from './space-link.js';
 import { folderSpaceFacts, folderResourceIdentity, type FolderSpaceResource, type FolderDirectoryResource } from './space-folder.js';
-import { folderDirectoryResourceKey, retainFolderDirectoryIdentity } from './space-folder-resources.js';
+import { folderDirectoryFacts, folderDirectoryResourceKey, retainFolderDirectoryIdentity } from './space-folder-resources.js';
 import { mintObjectId } from './object-id.js';
 import { watch, type FSWatcher } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -16,7 +16,7 @@ import { defaultAgentMuxStateDirectory } from './runtime-paths.js';
 import type { AgentMuxSpaceBindingTarget } from './space-control.js';
 import { addTabOccurrence, removeTab } from './spatial-layout.js';
 import { assertAgentMuxSpatialGraph, parseAgentMuxSpatialGraph, retainAdmittedAgentIdentity, type AgentMuxSpatialGraph, type AgentMuxSpatialState, type AgentMuxSpatialCommit, type SpatialJson } from './spatial-graph.js';
-import { AGENTMUX_SPATIAL_AGENT_OPEN_RESOURCE, spatialAgentOpenDigest, admitSpatialAgentOpen, admitSpatialAgentAssociation, spatialAgentAssociationRecord, spatialAgentOpenRecord, retainedMoteMainBindingReceipt, parseMoteMainBaseline, sameMoteMainBaseline, type MoteMainFollowUpInput, spatialAgentOpenDocument, matchesMoteMainBindingInput, validateMoteMainBindingObservation, type MoteMainBindingObservation } from './spatial-agent-open.js';
+import { indexMoteMainAdmissions, AGENTMUX_SPATIAL_AGENT_OPEN_RESOURCE, spatialAgentOpenDigest, admitSpatialAgentOpen, admitSpatialAgentAssociation, spatialAgentAssociationRecord, spatialAgentOpenRecord, retainedMoteMainBindingReceipt, parseMoteMainBaseline, sameMoteMainBaseline, type MoteMainFollowUpInput, spatialAgentOpenDocument, matchesMoteMainBindingInput, validateMoteMainBindingObservation, type MoteMainBindingObservation } from './spatial-agent-open.js';
 export * from './spatial-agent-open.js';
 import { AGENTMUX_DISPLAY_LABEL_RESOURCE, displayLabelDocument, setDisplayLabelDocument, projectSpatialState, nameTargetKey, validateNameIntent,
   type AgentMuxNameTarget, type AgentMuxNameContext, type AgentMuxNameChangeIntent, type AgentMuxNameChangeRecord,
@@ -39,7 +39,14 @@ export type SpaceAgentRegion = {
   admission?: Pick<import('./spatial-agent-open-contract.js').AgentMuxSpatialAgentOpenRecord, 'requestId' | 'agentSessionId' | 'address' | 'execution' | 'placement'>
 };
 type SpaceAgentIndex = Map<string, { kind: AgentMuxSpatialGraph['spaces'][number]['kind']; agents: Set<string>; regions: Map<string, SpaceAgentRegion> }>;
-type SpaceAgentSnapshot = { stamp: string; index: SpaceAgentIndex; takeovers: Map<string, import('./spatial-agent-open-contract.js').AgentMuxSpatialAgentOpenRecord[]>; takeoverIssue?: string };
+type SpatialZone = AgentMuxSpatialGraph['zones'][number];
+type SpatialSpace = AgentMuxSpatialGraph['spaces'][number];
+type SpatialRegion = AgentMuxSpatialGraph['regions'][number];
+type SpaceAgentSnapshot = {
+  spaces: Map<string, SpatialSpace>; zones: Map<string, SpatialZone>; bindings: Set<string>;
+  regions: Map<string, SpatialRegion>; resources: AgentMuxSpatialGraph['resources'];
+  folders: Map<string, ReturnType<typeof folderDirectoryFacts>>; mainAdmission: ReturnType<typeof indexMoteMainAdmissions>;
+  stamp: string; index: SpaceAgentIndex; takeovers: Map<string, import('./spatial-agent-open-contract.js').AgentMuxSpatialAgentOpenRecord[]>; takeoverIssue?: string };
 const spatialFileStamp = (file: { dev: bigint; ino: bigint; size: bigint; mtimeNs: bigint; ctimeNs: bigint }) =>
   [file.dev, file.ino, file.size, file.mtimeNs, file.ctimeNs].join(':');
 const spatialAgentKey = (agent: { hostId: string; agentSessionId: string }) => JSON.stringify([agent.hostId, agent.agentSessionId]);
@@ -194,13 +201,57 @@ export class AgentMuxSpatialStateStore {
     }
     catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
-        try { await lstat(this.path + '.previous'); }
-        catch (previousError) { if ((previousError as NodeJS.ErrnoException).code === 'ENOENT') return null; throw previousError; }
-        throw new AgentMuxError('The original topology document is missing and its retained original remains available. Restore that owner; no empty topology was initialized.', 'SPATIAL_STATE_READ_UNCONFIRMED');
+        return await this.missingSpatialState();
       }
       throw error;
     }
     return this.decode(source);
+  }
+  /** Point reads share one opened and validated revision. Callers receive only their original facts. */
+  private async readSpatialPoint<T>(select: (snapshot: SpaceAgentSnapshot) => T): Promise<T | null> {
+    const point = await this.readAgentMembership((snapshot, stable) => {
+      if (!stable) throw new AgentMuxError('The original spatial document changed during this read. Inspect the same target again.', 'SPATIAL_STATE_READ_UNCONFIRMED');
+      return { value: select(snapshot) };
+    });
+    if (point) return point.value;
+    return await this.missingSpatialState();
+  }
+  private async missingSpatialState(): Promise<null> {
+    try { await lstat(this.path + '.previous'); }
+    catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null; throw error; }
+    throw new AgentMuxError('The original topology document is missing and its retained original remains available. Restore that owner; no empty topology was initialized.', 'SPATIAL_STATE_READ_UNCONFIRMED');
+  }
+  async readSpaceZone(zoneId: string, spaceId?: string) {
+    return await this.readSpatialPoint(snapshot => {
+      const zone = snapshot.zones.get(zoneId), space = spaceId && snapshot.spaces.get(spaceId);
+      const bound = spaceId && snapshot.bindings.has(JSON.stringify([spaceId, zoneId]));
+      return structuredClone({ spaces: space ? [space] : [], zones: zone ? [zone] : [],
+        bindings: bound ? [{ spaceId, zoneId }] : [], retiredZone: zone ? undefined : snapshot.resources['zone:' + zoneId] });
+    });
+  }
+  async readFolderDirectories(workspaceIds: readonly string[]) {
+    return await this.readSpatialPoint(snapshot => {
+      const facts: ReturnType<typeof folderDirectoryFacts> = { folders: [], issues: [] };
+      for (const id of new Set(workspaceIds)) {
+        const owned = snapshot.folders.get(folderDirectoryResourceKey(id));
+        if (owned) { facts.folders.push(...owned.folders); facts.issues.push(...owned.issues); }
+      }
+      return structuredClone(facts);
+    });
+  }
+  async readMoteMainSetup(requestId: string) {
+    const point = await this.readSpatialPoint(snapshot => {
+      const { record, occupied } = snapshot.mainAdmission(requestId);
+      const region = record && snapshot.regions.get(record.address.regionId);
+      let cancelled = false, cancellationIssue: string | undefined;
+      if (record?.takeover) {
+        try { cancelled = Boolean(takeoverCancellationRecord(snapshot, requestId)); }
+        catch (cause) { cancellationIssue = cause instanceof Error ? cause.message : String(cause); }
+      }
+      return { record, occupied, region: region && region.tabId === record?.address.tabId ? structuredClone(region) : null, cancelled, cancellationIssue };
+    });
+    if (!point) throw new AgentMuxError('The original spatial admission owner is missing. Keep its operation and inspect the original source.', 'SPATIAL_STATE_READ_UNCONFIRMED');
+    return point;
   }
   /** Read this opened file's exact membership. Missing storage is unknown, not a confirmed nonmember.
    * Stable files reuse a private index; public read/commit graphs remain independently mutable. */
@@ -242,13 +293,18 @@ export class AgentMuxSpatialStateStore {
         selected = { stamp, load: this.readAgentIndex(file) };
         this.agentMembership = selected;
       }
-      const snapshot = await selected.load;
+      let snapshot: SpaceAgentSnapshot;
+      try { snapshot = await selected.load; }
+      catch (error) {
+        if (this.agentMembership === selected) this.agentMembership = undefined;
+        throw error;
+      }
       // A concurrent in-place write may change this handle while it is read. Keep
       // the original read semantics, but never reuse that unstable observation.
       if (snapshot.stamp !== stamp && this.agentMembership === selected) this.agentMembership = undefined;
       return select(snapshot, snapshot.stamp === stamp);
     } catch (error) {
-      if (this.agentMembership === selected) this.agentMembership = undefined;
+      // A selector may reject one malformed admission in an otherwise valid revision.
       if (!file && (error as NodeJS.ErrnoException).code === 'ENOENT') return null;
       throw error;
     } finally {
@@ -299,7 +355,16 @@ export class AgentMuxSpatialStateStore {
     }
     for (const rows of takeovers.values()) rows.sort((a, b) => a.requestId < b.requestId ? -1 : a.requestId > b.requestId ? 1 : 0);
     } catch (cause) { takeoverIssue = cause instanceof Error ? cause.message : String(cause); }
-    return { stamp: spatialFileStamp(await file.stat({ bigint: true })), index, takeovers, ...(takeoverIssue ? { takeoverIssue } : {}) };
+    const spaces = new Map(graph.spaces.map(space => [space.spaceId, space]));
+    const bindings = new Set(graph.bindings.map(binding => JSON.stringify([binding.spaceId, binding.zoneId])));
+    const owned = folderDirectoryFacts(graph, { spaces, zones, bindings }), folders: SpaceAgentSnapshot['folders'] = new Map();
+    for (const folder of owned.folders) folders.set(folderDirectoryResourceKey(folder.resource.id), { folders: [folder], issues: [] });
+    for (const issue of owned.issues) folders.set(issue.key, { folders: [], issues: [issue] });
+    return { spaces, zones, bindings, mainAdmission: indexMoteMainAdmissions(graph),
+      regions: new Map(graph.regions.map(region => [region.regionId, region])), folders,
+      resources: Object.fromEntries(Object.entries(graph.resources).filter(([key]) =>
+        key === TAKEOVER_CANCELLATION_RESOURCE || key.startsWith('zone:'))),
+      stamp: spatialFileStamp(await file.stat({ bigint: true })), index, takeovers, ...(takeoverIssue ? { takeoverIssue } : {}) };
   }
   async readForLayout(): Promise<AgentMuxSpatialState | null> {
     const state = await this.read();

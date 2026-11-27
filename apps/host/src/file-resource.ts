@@ -14,6 +14,7 @@ import { FILE_LIST_MAX_RESULT_BYTES } from '@agentmux/core/files'
 export type FileResourcePorts<W extends FileWorkspace> = {
   effects?: FileMutationObservations
   catalog(): Promise<AgentMuxSpaceCatalog | null>
+  exactZone?(zoneId: string, spaceId?: string): ReturnType<import('@agentmux/core').AgentMuxSpatialStateStore['readSpaceZone']>
   retiredZone?(zoneId: string): Promise<unknown>
   topicForDirectory?(workspace: W, directory: string): Promise<ScratchDirectoryFact | null>
   workspace(id: string): W | undefined | Promise<W | undefined>
@@ -93,14 +94,22 @@ export class FileResourceOwner<W extends FileWorkspace> {
   }
   protected async resolve(params: FileReadParams, observedCatalog?: AgentMuxSpaceCatalog | null): Promise<{ resource: FileReadResource; workspace: W } | { message: string }> {
     const unknown = (message: string) => ({ message })
-    let catalog: AgentMuxSpaceCatalog | null
-    try { catalog = observedCatalog === undefined ? await this.ports.catalog() : observedCatalog } catch (error) { return unknown(error instanceof Error ? error.message : String(error)) }
+    let catalog: Pick<AgentMuxSpaceCatalog, 'zones' | 'bindings'> | null
+    let retiredResource: unknown
+    const exactZone = observedCatalog === undefined && this.ports.exactZone
+    try {
+      if (exactZone) {
+        const point = await exactZone(params.zoneId, params.spaceId)
+        catalog = point
+        retiredResource = point?.retiredZone
+      } else catalog = observedCatalog === undefined ? await this.ports.catalog() : observedCatalog
+    } catch (error) { return unknown(error instanceof Error ? error.message : String(error)) }
     if (!catalog) return unknown('The original Zone observation is unavailable. Keep the original file reference and retry discovery.')
     const zones = catalog.zones.filter(zone => zone.zoneId === params.zoneId)
     let zone = zones[0]
     let retired: { zone: AgentMuxZoneFact; spaceId: unknown } | null = null
     if (zones.length === 0 && this.ports.retiredZone) {
-      try { retired = await this.retainedZone(params.zoneId, await this.ports.retiredZone(params.zoneId)); zone = retired?.zone }
+      try { retired = await this.retainedZone(params.zoneId, exactZone ? retiredResource : await this.ports.retiredZone(params.zoneId)); zone = retired?.zone }
       catch (error) { return unknown(error instanceof Error ? error.message : String(error)) }
     }
     if (zones.length > 1 || !zone || zone.kind === 'unknown' || zone.hostId === null || zone.directoryPath === null) {

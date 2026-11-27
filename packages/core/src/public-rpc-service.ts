@@ -5378,7 +5378,7 @@ export class AgentMuxRpcService {
         if(advance&&(outcome==='admitted'||outcome==='terminal-confirmed'||outcome==='not-applied'))await this.spatial.observeMoteMainInput(record.requestId,outcome)
       } catch(cause) { retainIssue(cause) }
     }
-    result.record=spatialAgentOpenRecord((await this.spatial.read())!.graph,record.requestId)
+    result.record=(await this.spatial.readMoteMainSetup(record.requestId)).record
     return result
 
   }
@@ -5486,15 +5486,14 @@ export class AgentMuxRpcService {
     const route = await journal.readMoteMainInputRoute(identity, operationId)
     const digest = query && this.threadQueryDigest(['main-thread-query', query.operationId, query.prompt, query.focusTask ?? null, query.sourceChannel ?? null])
     const threadContext = digest ? { ...context, moteThread: { target, queryOperationId: operationId, creationOperationId, digest } } : context
-    const state = await this.spatial.read()
-    const original = state && spatialAgentOpenRecord(state.graph, creationOperationId)
+    const { record: original, occupied } = await this.spatial.readMoteMainSetup(creationOperationId)
     const settledSetup = async (advance: boolean): Promise<MoteDialogueInputInspection> => {
       const setup = await this.moteMainSetup(advance ? 'space.mote.dialogue.setup.advance' : 'space.mote.dialogue.setup.inspect', creation, threadContext)
       return { ...(setup.deferredInput ?? { route: null, record: null, input: null }),
         setup: { operationId: setup.operationId, queryOperationId: operationId, target, identity, reference: setup.reference, creation: setup.creation, binding: setup.binding, issue: setup.issue } }
     }
-    if (original) {
-      if (!original.moteMain || !sameMotePreferencesTarget(target, original.moteMain.target) ||
+    if (occupied) {
+      if (!original?.moteMain || !sameMotePreferencesTarget(target, original.moteMain.target) ||
           original.moteMain.deferredInput?.operationId !== operationId || query && !isDeepStrictEqual(query, original.moteMain.deferredInput))
         throw new AgentMuxError('This operation belongs to another original Main request. Keep its original input.', 'AGENT_PROMPT_OPERATION_CONFLICT')
       return await settledSetup(Boolean(query && !route))
@@ -5677,8 +5676,7 @@ export class AgentMuxRpcService {
     if (!defaults.executorId) return undefined
     const creationKey = session?.creation?.createOperationId
     if (session && creationKey && session.executorId !== defaults.executorId && moteExecutorPriority(defaults).includes(session.executorId)) {
-      const graph = (await this.spatial.read())?.graph
-      const original = graph && spatialAgentOpenRecord(graph, creationKey)
+      const original = (await this.spatial.readMoteMainSetup(creationKey)).record
       if (original?.moteMain && original.agentSessionId === session.agentSessionId && sameMotePreferencesTarget(main.target, original.moteMain.target) &&
         isDeepStrictEqual(moteExecutorPriority(defaults), moteExecutorPriority(original.moteMain.baseline.defaults))) return session.executorId
     }

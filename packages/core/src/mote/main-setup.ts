@@ -1,8 +1,7 @@
 import { dequal } from 'dequal'
 import type { AgentMuxAgentCreationInspection } from '../types.js'
 import type { AgentMuxSpatialStateStore } from '../spatial-state.js'
-import { moteMainBaseline, moteMainBindingDefaults, moteMainBindingInput, moteMainCreatedReference, retainedMoteMainBindingReceipt, sameMoteMainBaseline, spatialAgentOpenRecord, type AgentMuxSpatialAgentOpenRecord, type MoteMainBindingObservation } from '../spatial-agent-open-contract.js'
-import { takeoverCancellationRecord } from '../agent-takeover-cancellation-record.js'
+import { moteMainBaseline, moteMainBindingDefaults, moteMainBindingInput, moteMainCreatedReference, retainedMoteMainBindingReceipt, sameMoteMainBaseline, type AgentMuxSpatialAgentOpenRecord, type MoteMainBindingObservation } from '../spatial-agent-open-contract.js'
 import { AgentMuxError } from '../errors.js'
 import { moteQuickBaseline, sameMotePreferencesTarget, sameMoteQuickDefaults, type MoteQuickPreferencesReadInput, type MoteQuickPreferencesReadResult, type MoteQuickPreferencesSaveParams, type MoteQuickPreferencesSaveResult } from './preferences.js'
 import type { MoteDialoguePage, MoteDialogueRead, MoteDialogueReceipt, MoteDialogueWrite, MoteMainSetupRequest, MoteMainSetupResult } from './dialogue-contract.js'
@@ -30,10 +29,11 @@ export async function reconcileMoteMainSetup(input: MoteMainSetupRequest, advanc
     creation:'unconfirmed',source:'unconfirmed',binding:'unconfirmed',issue:null,bindingReceipt:null,bindingObserved:null }
   let cancelled = false
   try {
-    const state = await ports.spatial.read(), record = state && spatialAgentOpenRecord(state.graph,input.creation.operationId)
+    const point = await ports.spatial.readMoteMainSetup(input.creation.operationId), record = point.record
     if (!record?.moteMain || !sameMotePreferencesTarget(record.moteMain.target,input.target)) throw new Error('The exact original Main admission and Mote target are unconfirmed. Keep the original Agent and request.')
     result.record = record; result.reference = moteMainCreatedReference(record)
-    cancelled = Boolean(record.takeover && takeoverCancellationRecord(state!.graph, record.requestId))
+    if (point.cancellationIssue) throw new Error(point.cancellationIssue)
+    cancelled = point.cancelled
     result.bindingReceipt = record.moteMainFollowUps?.bindingReceipt ?? null
     result.bindingObserved = record.moteMainFollowUps?.bindingObserved ?? null
     if (result.bindingReceipt) result.binding = result.bindingReceipt.status === 'saved' || result.bindingReceipt.status === 'unchanged' ? 'confirmed' : result.bindingReceipt.status === 'refused-before-write' ? 'refused' : 'unconfirmed'
@@ -43,7 +43,7 @@ export async function reconcileMoteMainSetup(input: MoteMainSetupRequest, advanc
       created.executorId !== record.executorId || created.workspacePath !== record.execution.workspacePath || !created.run.runId ||
       created.creation.persistence === 'unconfirmed' || created.creation.failure) throw new Error('The original Core Agent creation is unconfirmed. Its Session and reserved workface are retained.')
     result.creation = 'confirmed'; result.reference = moteMainCreatedReference(record)
-    const region = state!.graph.regions.find(value => value.tabId === record.address.tabId && value.regionId === record.address.regionId)
+    const region = point.region
     if (region?.kind !== 'agent' || region.agentSessionId !== record.agentSessionId || region.execution?.hostId !== record.execution.hostId ||
       record.address.spaceId !== intent.target.spaceId || record.address.zoneId !== intent.target.zoneId) throw new Error('The created Agent is available, but its original Mote placement is unconfirmed. Keep this exact Agent.')
     const old = intent.baseline.defaults.conversation
@@ -125,7 +125,7 @@ export async function reconcileMoteMainSetup(input: MoteMainSetupRequest, advanc
     try {
       await ports.assertCurrent()
       await ports.spatial.recordMoteMainBindingResult(binding,saved)
-      result.record = spatialAgentOpenRecord((await ports.spatial.read())!.graph,record.requestId)
+      result.record = (await ports.spatial.readMoteMainSetup(record.requestId)).record
       result.bindingReceipt = result.record?.moteMainFollowUps?.bindingReceipt ?? result.bindingReceipt
     } catch (cause) { result.issue = [result.issue,'The original binding receipt retention is unconfirmed: ' + String(cause)].filter(Boolean).join('\n') }
   } catch (cause) { result.issue = cause instanceof Error ? cause.message : String(cause) }

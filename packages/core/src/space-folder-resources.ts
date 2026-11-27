@@ -10,10 +10,17 @@ export type FolderDirectoryFact = {
   runtimeId: string; resource: FolderSpaceResource; directory: FolderDirectoryResource; spaceId: string; zoneId: string
 }
 const text = (v: unknown): v is string => typeof v === 'string' && !!v && !v.includes('\0')
-export function folderDirectoryFacts(graph: AgentMuxSpatialGraph): { folders: FolderDirectoryFact[]; issues: Array<{ key: string; code: string; message: string }> } {
+type FolderTopology = {
+  spaces: Map<string, AgentMuxSpatialGraph['spaces'][number]>
+  zones: Map<string, AgentMuxSpatialGraph['zones'][number]>
+  bindings: Set<string>
+}
+export function folderDirectoryFacts(graph: AgentMuxSpatialGraph, topology?: FolderTopology): { folders: FolderDirectoryFact[]; issues: Array<{ key: string; code: string; message: string }> } {
   const folders: FolderDirectoryFact[] = [], issues: Array<{ key: string; code: string; message: string }> = []
-  const spaces = new Map(graph.spaces.map(s => [s.spaceId,s])), zones = new Map(graph.zones.map(z => [z.zoneId,z]))
-  const bindings = new Set(graph.bindings.map(b => JSON.stringify([b.spaceId,b.zoneId])))
+  const { spaces, zones, bindings } = topology ?? {
+    spaces: new Map(graph.spaces.map(s => [s.spaceId,s])), zones: new Map(graph.zones.map(z => [z.zoneId,z])),
+    bindings: new Set(graph.bindings.map(b => JSON.stringify([b.spaceId,b.zoneId])))
+  }
   for (const [key, value] of Object.entries(graph.resources)) {
     if (!key.startsWith(prefix)) continue
     try {

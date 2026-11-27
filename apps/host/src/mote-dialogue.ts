@@ -31,7 +31,7 @@ export function createHostMoteMainReader(options: {
       documentRevision: null, roleRevision: null, current: null, issue: null }
     try {
       signal?.throwIfAborted()
-      const graph = (await options.spatial.read())?.graph
+      const graph = await options.spatial.readSpaceZone(target.zoneId, target.spaceId)
       signal?.throwIfAborted()
       const space = graph?.spaces.find(space => space.spaceId === target.spaceId && space.kind === 'mote')
       if (!space?.topicId || space.hostId !== target.expectedResource.hostId || target.zoneId !== homeZoneId(space.spaceId) ||

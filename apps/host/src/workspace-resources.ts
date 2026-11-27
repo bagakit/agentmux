@@ -8,8 +8,8 @@ import type { WorkspaceRecord } from './content-types.js'
 const object = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value)
 export type HostWorkspaceResources = ReturnType<typeof createHostWorkspaceResources>
 /** One read-only resource resolver shared by Source discovery, Files and Folder admission. */
-export function createHostWorkspaceResources(configurationPath: string, spatial?: Pick<AgentMuxSpatialStateStore, 'read'>, runtimeId?: () => string) {
-  async function read() {
+export function createHostWorkspaceResources(configurationPath: string, spatial?: Pick<AgentMuxSpatialStateStore, 'read'> & Partial<Pick<AgentMuxSpatialStateStore, 'readFolderDirectories'>>, runtimeId?: () => string) {
+  async function read(workspaceId?: string) {
     const workspaces: Array<WorkspaceRecord & { name: string }> = [], issues: Array<{ code: string; message: string }> = []
     let complete = true
     let noteRecoveryRoots: unknown
@@ -29,7 +29,11 @@ export function createHostWorkspaceResources(configurationPath: string, spatial?
       }
     } catch (cause) { complete = false; issues.push({ code: 'SPACE_RESOURCE_UNAVAILABLE', message: cause instanceof Error ? cause.message : String(cause) }) }
     if (spatial) try {
-      const state = await spatial.read(), owned = state ? folderDirectoryFacts(state.graph) : { folders: [], issues: [] }
+      // Retired worktree Files must also confirm their original closeout target.
+      const closeout = workspaceId && workspaces.find(item => item.id === workspaceId)?.closeout?.targetWorkspaceId
+      const owned = (workspaceId !== undefined && spatial.readFolderDirectories
+        ? await spatial.readFolderDirectories(closeout ? [workspaceId, closeout] : [workspaceId])
+        : await spatial.read().then(state => state && folderDirectoryFacts(state.graph))) ?? { folders: [], issues: [] }
       issues.push(...owned.issues); if (owned.issues.length) complete = false
       const byId = new Map<string, typeof workspaces>()
       for (const workspace of workspaces) { const values = byId.get(workspace.id) ?? []; values.push(workspace); byId.set(workspace.id,values) }
