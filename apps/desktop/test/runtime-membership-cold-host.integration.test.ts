@@ -69,8 +69,8 @@ it('cold actual Host/Main delivers original Agent and Terminal attachments befor
   const nativeBefore = previous.runtimeIdentity()
   const nativeProcessId = scope.nativeProcessId
   expect(nativeProcessId).toBeGreaterThan(1)
-  await previous.writeTerminal(uncertain.run, { ownerInstanceId: nativeBefore.instanceId,
-    operationId: 'private-cold-authorized-input', expectedByte: 0, data: 'Original authorized input\r' })
+  await previous.writeAgent({ agentSessionId: uncertain.agentSessionId, expectedRun: uncertain.run,
+    source: 'user', data: 'Original authorized input\r' })
   const raw = await previous.createTerminal({ workspacePath: scope.root, command: process.execPath,
     args: [outputCli, 'private-raw'], env: { PRIVATE_COLD_OUTPUT_FILE: rawOutput }, cols: 80, rows: 24 })
   const retired = await previous.createTerminal({ workspacePath: scope.root, command: process.execPath,
@@ -92,7 +92,7 @@ it('cold actual Host/Main delivers original Agent and Terminal attachments befor
   await store.retireRuns([{ runId: retired.runId }])
   await store.compareAndSwapMetadata(null, { kind: 'agent', agentSessionId: 'private-foreign-metadata',
     providerId: 'codex', executorId: 'codex', hostId: 'other-host', workspacePath: scope.root,
-    run: { runId: raw.runId }, retiredRuns: [], hookBindingId: 'f'.repeat(43), hookToken: 't'.repeat(43),
+    run: { runId: 'private-foreign-run' }, retiredRuns: [], hookBindingId: 'f'.repeat(43), hookToken: 't'.repeat(43),
     createdAt: pending.createdAt, updatedAt: pending.updatedAt })
   const entering = deferred(), release = deferred()
   cleanup.push(async () => { release.resolve() })
@@ -137,6 +137,7 @@ it('cold actual Host/Main delivers original Agent and Terminal attachments befor
     }
     expect(snapshot.sessions.find(session => session.id === raw.runId)?.kind).toBe('terminal')
     expect(snapshot.sessions.some(session => session.id === retired.runId)).toBe(false)
+    expect(snapshot.sessions.some(session => session.id === 'private-foreign-metadata')).toBe(false)
   }
   const opening = await Promise.race([
     controller.snapshot(config).then(snapshot => ({ snapshot })),
@@ -168,9 +169,11 @@ it('cold actual Host/Main delivers original Agent and Terminal attachments befor
       // An actual classification regression must fail this semantic assertion,
       // then release only this fixture's gate so cleanup cannot hang behind it.
       if (!('value' in attached)) { release.resolve(); await pendingAttachment }
-      expect(attached, 'original Main attachment must not wait for unrelated Session recovery').toHaveProperty('value')
+      expect(attached, `original ${phase} Main attachment for ${target.id}: ${'error' in attached ? String(attached.error) :
+        'unrelatedRecovery' in attached ? 'independent Session observation started' : 'exact original reply'}`).toHaveProperty('value')
       if (!('value' in attached)) throw new Error('Private original Attachment did not complete')
       const value = attached.value
+      controller.setTerminalEventDemand(contents, projected.control.hostId, target.run.runId, true)
       try {
         expect(value.attachmentId).toBeTruthy()
         expect(value.session).toMatchObject({ id: target.id, processState: 'running', control: { run: target.run } })
@@ -197,7 +200,10 @@ it('cold actual Host/Main delivers original Agent and Terminal attachments befor
         attachmentProofs.push({ phase, runId: target.run.runId, pid: native.pid,
           initialBytes: Buffer.byteLength(original) + value.replay.reduce((sum, chunk) => sum + chunk.dataBytes.length, 0),
           liveBytes: cursor - value.session.latestOutputBytes })
-      } finally { await controller.detachSession(contents.id, value.attachmentId) }
+      } finally {
+        controller.setTerminalEventDemand(contents, projected.control.hostId, target.run.runId, false)
+        await controller.detachSession(contents.id, value.attachmentId)
+      }
       await until(() => kernel.hasAttachment(target.run.runId), value => !value, 'original reader lease release')
       // Leave the same known original marker for the next independently opened cut.
       await writeFile(target.file, target.initial)
@@ -342,8 +348,8 @@ it('cold actual Host/Main creates Terminal and Agent Runs during unrelated pendi
   const original = (await store.readMetadata(sibling.agentSessionId))!
   expect(original.terminalHandshake?.acknowledged).toBe(false)
   const native = seed.client.runtimeIdentity(), nativePid = scope.nativeProcessId
-  await seed.client.writeTerminal(sibling.run, { ownerInstanceId: native.instanceId, operationId: 'private-sibling-original-input',
-    expectedByte: 0, data: 'Original authorized private input\r' })
+  await seed.client.writeAgent({ agentSessionId: sibling.agentSessionId, expectedRun: sibling.run,
+    source: 'user', data: 'Original authorized private input\r' })
   const siblingBefore = await seed.client.statusAgent(sibling.agentSessionId)
   await seed.dispose()
   const entered = deferred(), release = deferred(); cleanup.push(async () => { release.resolve() })
@@ -408,6 +414,7 @@ it('cold actual Host/Main creates Terminal and Agent Runs during unrelated pendi
       await until(() => host.client.readRunReplay(target.run), replay => replay.replay.map(chunk => chunk.data).join('').includes(target.initial), 'new private known output')
       const session = (await controller.snapshot(config)).sessions.find(session => session.id === target.id)!
       const attached = await controller.attachSession(contents.id, session.control, 0, config)
+      controller.setTerminalEventDemand(contents, session.control.hostId, target.run.runId, true)
       try {
         const initial = attached.terminal.type === 'basic-vt' ? new TextDecoder().decode(attached.terminal.restoreBytes) : ''
         expect(initial + attached.replay.map(chunk => chunk.data).join('')).toContain(target.initial)
@@ -420,7 +427,10 @@ it('cold actual Host/Main creates Terminal and Agent Runs during unrelated pendi
         for (const event of output) { expect(event.evidence.outputByteRange.startByte).toBe(cursor)
           expect(event.evidence.outputByteRange.endByte - cursor).toBe(event.dataBytes.length); cursor = event.evidence.outputByteRange.endByte }
         proofs.push({ phase, id: target.id, runId: run.runId, pid: run.pid, initialBytes: Buffer.byteLength(initial), liveBytes: cursor - attached.session.latestOutputBytes })
-      } finally { await controller.detachSession(contents.id, attached.attachmentId) }
+      } finally {
+        controller.setTerminalEventDemand(contents, session.control.hostId, target.run.runId, false)
+        await controller.detachSession(contents.id, attached.attachmentId)
+      }
     }
     expect(host.client.runtimeIdentity()).toEqual(native); expect(scope.nativeProcessId).toBe(nativePid)
     if (phase === 'pending') {
@@ -464,17 +474,19 @@ it('Main consumes an original owner resume completed during its delayed metadata
   cleanup.push(() => controller.dispose())
   const config: AppConfig = { ...structuredClone(DEFAULT_CONFIG), hosts: [{ id: 'local', kind: 'local', label: 'Original Host' }],
     workspaces: [{ id: 'private-racing-workspace', hostId: 'local', kind: 'folder', name: 'Private', path: scope.root }] }
-  controller.commit(await controller.prepare(config)); await controller.snapshot(config)
-  const entered = deferred(), release = deferred(); cleanup.push(async () => { release.resolve() })
+  controller.commit(await controller.prepare(config))
+  await controller.rpcClients()[0]!.client.connect()
+  await controller.snapshot(config)
+  const entered = deferred(), nativeEntered = deferred(), release = deferred(); cleanup.push(async () => { release.resolve() })
   const read = store.loadMetadata.bind(store)
   vi.spyOn(store, 'loadMetadata').mockImplementationOnce(async () => {
     const old = await read(); entered.resolve(); await release.promise; return old
   })
   const kernel = (host.client as unknown as { kernel: { list: () => Promise<unknown> } }).kernel
   const list = kernel.list.bind(kernel)
-  vi.spyOn(kernel, 'list').mockImplementationOnce(async () => { await release.promise; return await list() })
+  vi.spyOn(kernel, 'list').mockImplementationOnce(async () => { nativeEntered.resolve(); await release.promise; return await list() })
   const reading = controller.snapshot(config)
-  await entered.promise
+  await Promise.all([entered.promise, nativeEntered.promise])
   const resumed = await host.client.resumeAgent({ agentSessionId: original.agentSessionId,
     expectedRun: original.run, operationId: 'private-cold-racing-resume-operation', commandOverride: fakeCli,
     prompt: 'Continue the same original private conversation.',
