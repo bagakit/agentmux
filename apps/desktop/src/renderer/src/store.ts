@@ -1166,17 +1166,17 @@ export function originalMoteRecoveryNotSent(control: AgentSessionControl | undef
 }
 
 /** Associate a Core receipt with its original client intent; never infer carriage from a current Run. */
-function originalResumeInputReceipt(session: SessionSnapshot, entry: AgentSteerQueueEntry): AgentSteerQueueEntry['resumeInputReceipt'] {
+function originalResumeInputDelivery(session: SessionSnapshot, entry: AgentSteerQueueEntry) {
   if (session.kind !== 'agent') return
   const original = originalResumeInputOperation(session.control, session.continuityOperations, entry)
   if (!original) return
   const { operation, receipt } = original
-  if (receipt.state === 'not-applied') return receipt
+  if (receipt.state === 'not-applied') return { receipt, runId: null }
   if (receipt.key?.kind !== 'prompt' || receipt.key.agentSessionId !== session.control.agentSessionId || receipt.key.submissionId !== entry.operationId ||
       receipt.key.expectedRun.runId !== operation.newRun?.runId || !confirmedResumeInputDelivery(receipt) ||
       receipt.state === 'launch-carried' && (receipt.delivery !== 'launch' || receipt.receipt?.kind !== 'runtime-launch' ||
         receipt.receipt.operationId !== receipt.lifecycleOperationId || receipt.receipt.run.runId !== operation.newRun.runId)) return
-  return receipt
+  return { receipt, runId: receipt.key.expectedRun.runId }
 }
 
 function reconcileResumeInputReceipts(queues: AppState['agentSteerQueues'], session: SessionSnapshot | undefined): AppState['agentSteerQueues'] {
@@ -1186,16 +1186,17 @@ function reconcileResumeInputReceipts(queues: AppState['agentSteerQueues'], sess
   let changed = false
   const projected = queue.map(entry => {
     if (entry.resumeInputReceipt) return entry
-    const receipt = originalResumeInputReceipt(session, entry)
-    if (!receipt) return entry
+    const delivery = originalResumeInputDelivery(session, entry)
+    if (!delivery) return entry
+    const { receipt, runId } = delivery
     changed = true
-    if (receipt.state === 'not-applied') return { ...entry,
+    if (runId === null) return { ...entry,
       runId: session.control.run.runId, resumeInputReceipt: structuredClone(receipt), status: 'deferred' as const,
       promptCondition: { expectedRun: { ...session.control.run }, afterSubmissionId: session.promptSubmissionPredecessor ?? null },
       awaitingExplicitSend: true as const, errorCode: 'AGENT_PROMPT_CONDITION_CHANGED',
       error: 'Core confirmed this recovery input was not applied. The original message is kept. Move it to the draft before explicitly sending a new message.' }
     const { error: _error, errorCode: _code, awaitingExplicitSend: _paused, ...original } = entry
-    return { ...original, runId: receipt.key?.expectedRun.runId, resumeInputReceipt: structuredClone(receipt),
+    return { ...original, runId, resumeInputReceipt: structuredClone(receipt),
       inputIntakeStarted: true as const, archived: true as const, status: 'deferred' as const }
   })
   return changed ? { ...queues, [session.id]: projected } : queues
@@ -14719,7 +14720,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     let entry = get().agentSteerQueues[sessionId]?.find(item => item.operationId === operationId)
     const session = get().sessions.find(item => item.id === sessionId)
     if (entry?.resumeInputIntent && !entry.archived && !entry.resumeInputReceipt && session &&
-        confirmedResumeInputDelivery(originalResumeInputReceipt(session, entry))) {
+        confirmedResumeInputDelivery(originalResumeInputDelivery(session, entry)?.receipt)) {
       set(current => ({ agentSteerQueues: reconcileResumeInputReceipts(current.agentSteerQueues, session) }))
       return 'submitted'
     }
@@ -15133,9 +15134,10 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
                       ? { ...item, runId: recovered.control.run.runId } : item) } }
               })
               if (resumeInputIntent) {
-                const receipt = originalResumeInputReceipt(recovered, { ...entry, resumeInputIntent })
-                if (!receipt) throw new Error('The original recovery input delivery is unconfirmed. The message and its operation are kept; inspect this recovery before retrying.')
-                if (receipt.state === 'not-applied') {
+                const delivery = originalResumeInputDelivery(recovered, { ...entry, resumeInputIntent })
+                if (!delivery) throw new Error('The original recovery input delivery is unconfirmed. The message and its operation are kept; inspect this recovery before retrying.')
+                const { receipt, runId } = delivery
+                if (runId === null) {
                   set(current => ({ agentSteerQueues: reconcileResumeInputReceipts(current.agentSteerQueues, recovered) }))
                   return
                 }
@@ -15143,7 +15145,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
                   [sessionId]: current.agentSteerQueues[sessionId]!.map(item => {
                     if (item.operationId !== entry.operationId) return item
                     const { error: _error, errorCode: _code, awaitingExplicitSend: _paused, ...original } = item
-                    return { ...original, runId: receipt.key?.expectedRun.runId, resumeInputReceipt: structuredClone(receipt),
+                    return { ...original, runId, resumeInputReceipt: structuredClone(receipt),
                       inputIntakeStarted: true as const, archived: true as const, status: 'deferred' as const }
                   }) } }))
                 drain.submitted.add(entry.operationId)
