@@ -11,6 +11,7 @@ const fixture = join(desktop, 'scripts/fixtures/derived-actions-settings'), dire
 const output = join(directory, 'compiled')
 await mkdir(directory, { recursive: true })
 await build({ configFile: false, root: fixture, base: './', logLevel: 'error', worker: { format: 'es' }, define: { __AGENTMUX_WEB_PREVIEW__: 'true' },
+  resolve: { alias: { '@agentmux/core/agent-derived-actions': join(root, 'packages/core/src/agent-derived-actions.ts') } },
   build: { outDir: output, emptyOutDir: true, minify: false, sourcemap: false, chunkSizeWarningLimit: 20000 } })
 const electron = createRequire(join(desktop, 'package.json'))('electron')
 const logs = [], exit = await new Promise((done, reject) => {

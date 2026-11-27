@@ -75,6 +75,32 @@ it('blocks saving an action without an instruction and names the problem', async
   expect((await f.disk()).agentDerivedActions).toBeUndefined()
 })
 
+it('saves the chosen source count and previews the menus where the action is available', async () => {
+  const original = { id: 'review', label: 'Review', base: 'new-agent' as const, instruction: 'Read the selected work.' }
+  await act(async () => { await f.owner.update(current => ({ ...current, agentDerivedActions: { actions: [original] } })) })
+  await dom.render(<SettingsPanel onClose={() => {}} initialSection="derived-actions" />)
+  await act(async () => row('review').click())
+  const sourceCount = (value: string) => pane().querySelector<HTMLInputElement>(`.derived-actions__scope-choices input[value="${value}"]`)!
+  const preview = (name: string) => pane().querySelector(`ol[aria-label="${name}"]`)
+  expect(sourceCount('single').checked).toBe(true)
+  expect(preview('Single Agent menu preview')?.textContent).toContain('Review…')
+  expect(preview('Focus selection menu preview')).toBeNull()
+  await act(async () => sourceCount('multiple').click())
+  expect(preview('Single Agent menu preview')).toBeNull()
+  expect(preview('Focus selection menu preview')?.textContent).toBe('Review…')
+  await save()
+  expect((await f.disk()).agentDerivedActions?.actions).toEqual([{ ...original, sourceCount: 'multiple' }])
+  await act(async () => sourceCount('both').click())
+  expect(preview('Single Agent menu preview')?.textContent).toContain('Review…')
+  expect(preview('Focus selection menu preview')?.textContent).toBe('Review…')
+  await save()
+  expect((await f.disk()).agentDerivedActions?.actions).toEqual([{ ...original, sourceCount: 'both' }])
+  await act(async () => pane().querySelector<HTMLInputElement>('[data-derived-editor="review"] input[value="fork"]')!.click())
+  expect(sourceCount('multiple')).toBeNull()
+  await save()
+  expect((await f.disk()).agentDerivedActions?.actions).toEqual([{ ...original, base: 'fork' }])
+})
+
 it('keeps an unsaved hidden choice on its edited baseline, so a concurrent visibility change conflicts instead of being overwritten', async () => {
   await dom.render(<SettingsPanel onClose={() => {}} initialSection="derived-actions" />)
   await act(async () => row('pass-on-experience').click())

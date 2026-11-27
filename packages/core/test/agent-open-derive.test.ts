@@ -1,13 +1,17 @@
 import { AgentMuxSpatialStateStore } from '../src/spatial-state.js'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { execFile } from 'node:child_process'
+import { mkdtemp, rm, symlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
+import { promisify } from 'node:util'
+import { build } from 'esbuild'
 import { describe, expect, it } from 'vitest'
 import { AgentMuxControlServer } from '../src/public-rpc-server.js'
 import { connectAgentMuxRpc } from '../src/public-rpc-client.js'
 import { parseAgentMuxCliInvocation } from '../src/agentmux-cli-commands.js'
 import { agentMuxCommandHelp } from '../src/agentmux-cli-help.js'
 import { composeAgentDerivedAction } from '../src/agent-derived-actions.js'
+import { AgentMuxError } from '../src/errors.js'
 import { spatialAgentFact } from '../src/spatial-agent-open-contract.js'
 import type { AgentMuxControlRequest } from '../src/control.js'
 
@@ -17,17 +21,24 @@ const source = { agentSessionId: 'original-session', hostId: 'local', run: { run
 const actions: Record<string, Record<string, unknown>> = {
   review: { label: 'Review this work', base: 'new-agent', instruction: 'Review the changes and list concrete bugs.', executorId: 'codex' },
   retry: { label: 'Try another approach', base: 'fork', instruction: 'Try a different design.' },
-  ask: { label: 'Explain', base: 'new-agent', instruction: 'Explain the work in plain words.' }
+  ask: { label: 'Explain', base: 'new-agent', instruction: 'Explain the work in plain words.' },
+  combine: { label: 'Combine results', base: 'new-agent', instruction: 'Combine the results.', executorId: 'codex', sourceCount: 'multiple' },
+  summarize: { label: 'Summarize results', base: 'new-agent', instruction: 'Summarize the results.', executorId: 'codex', sourceCount: 'both' }
 }
 const destination = ['--space', 'space', '--zone', 'zone', '--new-tab']
 const created = { agentSessionId: 'derived-session', run: { runId: 'derived-run' }, providerId: 'codex', executorId: 'codex', workspacePath: source.workspacePath }
+const credentials = { agentSessionId: source.agentSessionId, capability: 'original-derive-test-capability' }
 
-async function harness() {
+async function harness(duplicateSource = false) {
   const root = await mkdtemp(join(process.platform === 'darwin' ? '/tmp' : tmpdir(), 'amx-derive-'))
   const opened: Array<Extract<AgentMuxControlRequest, { operation: 'agent.open' }>> = []
   const client = { readAgentSession: async (id: string) => id === source.agentSessionId ? structuredClone(source) : null,
     agentSession: (id: string) => { if (id !== source.agentSessionId) throw Object.assign(new Error('unknown'), { code: 'UNKNOWN_AGENT_SESSION' }); return structuredClone(source) },
-    readAgentSessions: async () => [structuredClone(source)], sessionHistorySources: async () => [] }
+    readAgentSessions: async () => [structuredClone(source)], sessionHistorySources: async () => [],
+    authorizeRetainedAgentCaller: async (capability: string, id: string) => {
+      if (capability !== credentials.capability || id !== credentials.agentSessionId) throw new AgentMuxError('Unexpected caller', 'AGENT_CAPABILITY_INVALID')
+      return structuredClone(source)
+    } }
   const spatialState = new AgentMuxSpatialStateStore(join(root, 'spatial.json'))
   await spatialState.commit({ expectedRevision: 0, graph: {
     spaces: [{ spaceId: 'space', kind: 'folder', hostId: 'local', directoryPath: source.workspacePath, projectId: 'project', name: 'Original Project' }],
@@ -38,7 +49,11 @@ async function harness() {
     bindings: [{ spaceId: 'space', zoneId: 'zone' }, { spaceId: 'space', zoneId: 'wrong-zone' }],
     tabs: [], regions: [], layouts: {}, tabLayouts: {}, resources: {}
   } })
-  const server = new AgentMuxControlServer({ socketPath: join(root, 'owner.sock'), coreClients: () => [{ hostId: 'local', client: client as never }], spatialState,
+  const clients = [{ hostId: 'local', client: client as never }]
+  if (duplicateSource) clients.push({ hostId: 'other-host', client: {
+    readAgentSession: async (id: string) => id === source.agentSessionId ? { ...source, hostId: 'other-host', workspacePath: '/fixture/other' } : null
+  } as never })
+  const server = new AgentMuxControlServer({ socketPath: join(root, 'owner.sock'), coreClients: () => clients, spatialState,
     execute: async request => {
       if (request.operation === 'settings.resource.get' && request.resource === 'derived-actions') {
         const value = request.id !== undefined ? actions[request.id] : undefined
@@ -55,8 +70,10 @@ async function harness() {
     } })
   await server.start()
   const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: server.path } })
-  const open = async (...args: string[]) => rpc.call('agent.open', (await parseAgentMuxCliInvocation(['agent', 'open', ...args, ...destination])).params as never)
-  return { opened, open, openWrong: async () => rpc.call('agent.open', (await parseAgentMuxCliInvocation(['agent', 'open', '--derive', 'review', '--from-session', source.agentSessionId,
+  const openParams = async (args: string[]) => (await parseAgentMuxCliInvocation(['agent', 'open', ...args, ...destination])).params as never
+  const open = async (...args: string[]) => rpc.call('agent.open', await openParams(args))
+  const openManaged = async (...args: string[]) => rpc.call('agent.open', await openParams(args), { credentials })
+  return { root, endpoint: server.path, rpc, opened, open, openManaged, openWrong: async () => rpc.call('agent.open', (await parseAgentMuxCliInvocation(['agent', 'open', '--derive', 'review', '--from-session', source.agentSessionId,
     '--space', 'space', '--zone', 'wrong-zone', '--new-tab'])).params as never), close: async () => { await rpc.dispose(); await server.stop(); await rm(root, { recursive: true, force: true }) } }
 }
 
@@ -71,8 +88,53 @@ describe('agent open --derive', () => {
     await expect(parseAgentMuxCliInvocation(['agent', 'open', '--derive', 'review', ...destination])).rejects.toThrow()
     await expect(parseAgentMuxCliInvocation(['agent', 'open', '--executor', 'codex', '--from-session', 'original-session', ...destination])).rejects.toThrow('--from-session requires --derive')
     expect(agentMuxCommandHelp('agent.open')).toContain('--derive ACTION --from-session')
-    expect(agentMuxCommandHelp('settings.derived-actions')).toContain('settings derived-actions ls')
+    expect(agentMuxCommandHelp('agent.open')).toContain('For multiple-only actions select the source Agents in Focus')
+    expect(agentMuxCommandHelp('settings.derived-actions.create')).toContain('sourceCount?: single|multiple|both')
   })
+
+  it('rejects a multiple-only action at the single-source public entry before dispatch, while both remains available', async () => {
+    const h = await harness()
+    try {
+      await expect(h.open('--derive', 'combine', '--from-session', source.agentSessionId)).rejects.toMatchObject({ code: 'INVALID_DERIVED_ACTION' })
+      expect(h.opened).toHaveLength(0)
+      await h.open('--derive', 'summarize', '--from-session', source.agentSessionId, '--operation-id', 'derive-summarize')
+      expect(h.opened).toHaveLength(1)
+      expect(h.opened[0]).toMatchObject({ requestId: 'derive-summarize', content: { kind: 'new-agent', executorId: 'codex' } })
+    } finally { await h.close() }
+  })
+
+  it('uses the authenticated source Host for a managed caller when two Hosts retain the same Session ID', async () => {
+    const h = await harness(true)
+    try {
+      await expect(h.open('--derive', 'review', '--from-session', source.agentSessionId)).rejects.toMatchObject({ code: 'AMBIGUOUS_AGENT_SESSION' })
+      await expect(h.openManaged('--derive', 'review', '--from-session', 'another-session')).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
+      expect(h.opened).toHaveLength(0)
+      await expect(h.openManaged('--derive', 'review', '--from-session', source.agentSessionId)).resolves.toMatchObject({ outcome: 'opened' })
+      expect(h.opened).toHaveLength(1)
+      expect(h.opened[0]?.caller?.agentSessionId).toBe(source.agentSessionId)
+    } finally { await h.close() }
+  })
+
+  it('discovers scope and enforces it through the compiled CLI at the original endpoint', async () => {
+    const h = await harness()
+    try {
+      await expect(h.rpc.call('settings.derived-actions.inspect', { id: 'combine' })).resolves.toMatchObject({ item: { id: 'combine', value: { sourceCount: 'multiple' } } })
+      const core = resolve(import.meta.dirname, '..'), cli = join(h.root, 'amux.mjs')
+      await symlink(join(core, 'node_modules'), join(h.root, 'node_modules'))
+      await build({ entryPoints: [join(core, 'src/agentmux.ts')], outfile: cli, bundle: true, packages: 'external', format: 'esm', platform: 'node' })
+      const { AGENTMUX_AGENT_SESSION_ID: _session, AGENTMUX_AGENT_CAPABILITY: _capability, ...env } = process.env
+      const run = (...args: string[]) => promisify(execFile)(process.execPath, [cli, '--endpoint', 'unix:' + h.endpoint, ...args], { env })
+      const inspect = await run('settings', 'derived-actions', 'inspect', 'combine')
+      expect(JSON.parse(inspect.stdout)).toMatchObject({ ok: true, result: { item: { id: 'combine', value: { sourceCount: 'multiple' } } } })
+      const refusal = await run('agent', 'open', '--derive', 'combine', '--from-session', source.agentSessionId, ...destination).catch(error => error)
+      expect(refusal.code).toBe(1)
+      expect(JSON.parse(refusal.stderr)).toMatchObject({ ok: false, error: { code: 'INVALID_DERIVED_ACTION' } })
+      expect(h.opened).toHaveLength(0)
+      const accepted = await run('agent', 'open', '--derive', 'summarize', '--from-session', source.agentSessionId, '--operation-id', 'derive-cli-once', ...destination)
+      expect(JSON.parse(accepted.stdout)).toMatchObject({ ok: true, operationId: 'derive-cli-once', result: { agent: { agentSessionId: created.agentSessionId } } })
+      expect(h.opened.map(request => request.requestId)).toEqual(['derive-cli-once'])
+    } finally { await h.close() }
+  }, 25000)
 
   it('expands a saved new-agent action with the same Core prompt the App sends, and a fork action into a native fork', async () => {
     const h = await harness()

@@ -4,7 +4,7 @@ import { expect, it } from 'vitest'
 import { agentTakeoverInput, type AgentTakeoverContextSource } from '../src/agent-takeover-context.js'
 import {
   composeAgentDerivedAction, parseAgentDerivedActionFields, parseAgentDerivedActionId, parseAgentDerivedActionsConfig,
-  resolveAgentDerivedActions, AGENT_BUILT_IN_DERIVED_ACTIONS
+  resolveAgentDerivedActions, supportsAgentDerivedActionSources, AGENT_BUILT_IN_DERIVED_ACTIONS
 } from '../src/agent-derived-actions.js'
 
 const source: AgentTakeoverContextSource = { hostId: 'remote', agentSessionId: 'original', executorId: 'codex', diagnostic: 'Original context unavailable.' }
@@ -50,6 +50,24 @@ it('validates one user action exactly and keeps official identities read-only', 
   expect(() => parseAgentDerivedActionsConfig({ hidden: ['review'] })).toThrow(/Only official/)
   expect(() => parseAgentDerivedActionsConfig({ hidden: ['fork', 'fork'] })).toThrow(/Only official/)
   expect(parseAgentDerivedActionsConfig({ actions: [] })).toEqual({ actions: [] })
+})
+
+it('retains omitted scopes and applies the saved source count before fan-in', () => {
+  const action = { label: 'Combine results', base: 'new-agent', instruction: 'Combine the results.' } as const
+  const supported = (input: unknown) => {
+    const parsed = parseAgentDerivedActionFields(input)
+    return [0, 1, 2, 3].filter(count => supportsAgentDerivedActionSources(parsed, count))
+  }
+  expect(parseAgentDerivedActionFields(action)).toEqual(action)
+  expect(supported(action)).toEqual([1])
+  expect(supported({ ...action, sourceCount: 'single' })).toEqual([1])
+  expect(supported({ ...action, sourceCount: 'multiple' })).toEqual([2, 3])
+  expect(supported({ ...action, sourceCount: 'both' })).toEqual([1, 2, 3])
+  expect(supported({ ...action, base: 'fork', sourceCount: 'single' })).toEqual([1])
+  for (const sourceCount of ['multiple', 'both', 'everything', null, undefined]) {
+    expect(() => parseAgentDerivedActionFields({ ...action, base: 'fork', sourceCount })).toThrow(expect.objectContaining({ code: 'INVALID_DERIVED_ACTION' }))
+  }
+  expect(AGENT_BUILT_IN_DERIVED_ACTIONS.map(action => action.sourceCount)).toEqual(['single', 'single', 'single'])
 })
 
 it('is published as a Core subpath export', () => {
