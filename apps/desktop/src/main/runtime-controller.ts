@@ -91,7 +91,7 @@ import type {
   TerminalLaunchInput
 } from '../shared/contracts.js'
 import { CONNECTION_OBSERVATION_SOURCE_STEP, CONTROL_ENDPOINT_PUBLICATION_STEP, RUNTIME_BINDING_SAVE_STEP, RUNTIME_MEMBERSHIP_READ_STEP, ORIGINAL_FILE_HOST_CHANGED, runInterruptionFact, SESSION_EVENT_CHANNEL, terminalEventRunId } from '../shared/contracts.js'
-import { projectStorageRecoveryRead, type DesktopStorageRecoveryRead } from '../shared/storage-recovery.js'
+import { projectStorageRecoveryRead, type DesktopStorageRecoveryRead, type DesktopStorageRetentionApi } from '../shared/storage-recovery.js'
 import { projectNativeSourceFacts } from '../shared/agent-native-source.js'
 import {
   scanTerminalOscColorQueries,
@@ -2945,6 +2945,32 @@ export class RuntimeController {
       if (this.configuredClient('local') !== client) throw new AgentMuxError('The original backup Host changed. Its last observed recovery point is retained.', 'RUNTIME_OWNER_MISMATCH')
       return projectStorageRecoveryRead(fence, result.status)
     } finally { clearTimeout(deadline) }
+  }
+
+  readonly storageRetention: DesktopStorageRetentionApi = {
+    inspect: async owner => {
+      const read = await this.callStorageRetention('storage.retention.inspect', {}, owner)
+      return { owner: read.owner, policy: read.result.policy }
+    },
+    preview: async (owner, input) => (await this.callStorageRetention('storage.retention.preview', input, owner)).result.plan,
+    apply: async (owner, input) => (await this.callStorageRetention('storage.retention.apply', input, owner)).result.receipt
+  }
+
+  private async callStorageRetention<M extends 'storage.retention.inspect' | 'storage.retention.preview' | 'storage.retention.apply'>(
+    method: M, input: AgentMuxRpcParams<M>, owner?: import('@agentmux/core').AgentMuxRuntimeFence
+  ) {
+    const client = this.configuredClient('local'), context = { transport: 'unix' as const }
+    if (method === 'storage.retention.inspect' && owner === undefined) {
+      const { owner: current } = await callOriginalDesktopHost(client, 'runtime.owner.identity', {}, context)
+      owner = { runtimeId: current.runtimeId, ownerInstanceId: current.ownerInstanceId }
+    }
+    if (!owner || typeof owner !== 'object' || Object.keys(owner).some(key => key !== 'runtimeId' && key !== 'ownerInstanceId') ||
+      typeof owner.runtimeId !== 'string' || !owner.runtimeId.trim() || typeof owner.ownerInstanceId !== 'string' || !owner.ownerInstanceId.trim())
+      throw new AgentMuxError('Read the original backup Host before requesting a retention change.', 'INVALID_CONTROL_REQUEST')
+    const result = await callOriginalDesktopHost(client, method, input, context, owner)
+    if (this.configuredClient('local') !== client) throw new AgentMuxError(
+      'The original backup Host changed during this request. Check the original Host before requesting another change.', 'RUNTIME_OWNER_MISMATCH')
+    return { owner, result }
   }
 
   async createStorageBackup(owner: import('@agentmux/core').AgentMuxRuntimeFence): Promise<DesktopStorageRecoveryRead> {

@@ -22,6 +22,7 @@ export const generalSettingsModule = {
   searchTargets: [
     { id: 'copy-paths', title: 'Project path display and copying', keywords: 'clipboard home directory ~ absolute full path' },
     { id: 'local-data', title: 'Local data', keywords: 'configuration machine storage', kind: 'info' },
+    { id: 'recovery-point-retention', title: 'Recovery point retention', keywords: 'backups ordinary restore window disk space 保留 恢复点 存储' },
     { id: 'session-recovery', title: 'Session recovery', keywords: 'restore tabs layouts running agents', kind: 'info' },
     { id: 'system-ssh', title: 'System SSH', keywords: 'remote private keys', kind: 'info' },
     { id: 'runtime-versions', title: 'App and kernel versions', keywords: 'about version build source commit Renderer Core protocol ctxmux 应用版本 内核版本 关于', kind: 'info' },

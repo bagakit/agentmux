@@ -1,4 +1,11 @@
-import type { AgentMuxRuntimeFence, RecoveryGeneration, RecoveryStatus } from '@agentmux/core'
+import type { AgentMuxRuntimeFence, RecoveryGeneration, RecoveryRetentionPlan, RecoveryRetentionPolicy, RecoveryRetentionResult,
+  RecoveryStatus, StorageRecoveryParamsMap } from '@agentmux/core'
+
+export type DesktopStorageRetentionApi = {
+  inspect(owner?: AgentMuxRuntimeFence): Promise<{ owner: AgentMuxRuntimeFence; policy: RecoveryRetentionPolicy }>
+  preview(owner: AgentMuxRuntimeFence, input: StorageRecoveryParamsMap['storage.retention.preview']): Promise<RecoveryRetentionPlan>
+  apply(owner: AgentMuxRuntimeFence, input: StorageRecoveryParamsMap['storage.retention.apply']): Promise<RecoveryRetentionResult>
+}
 
 export type DesktopStorageRecoveryPoint = Pick<RecoveryGeneration, 'generationId' | 'createdAt' | 'memberCount' | 'gaps'>
 

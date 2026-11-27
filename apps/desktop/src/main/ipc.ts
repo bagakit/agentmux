@@ -1810,6 +1810,10 @@ export async function registerIpc(args: {
   handleWithEvent('ui:readWorkbenchInputArchive', (_event, query: unknown) => ipcResult(() =>
     workbenchUserState.readInputArchive(parseWorkbenchInputArchiveQuery(query))))
   handleWithEvent('ui:readStorageRecovery', () => args.runtime.readStorageRecovery())
+  const retention = args.runtime.storageRetention
+  handleWithEvent('storageRetention:inspect', (_event, ...input: Parameters<typeof retention.inspect>) => ipcResult(() => retention.inspect(...input)))
+  handleWithEvent('storageRetention:preview', (_event, ...input: Parameters<typeof retention.preview>) => ipcResult(() => retention.preview(...input)))
+  handleWithEvent('storageRetention:apply', (_event, ...input: Parameters<typeof retention.apply>) => ipcResult(() => retention.apply(...input)))
   handleWithEvent('browser:historyPersistence', async (_event, retry?: true) => {
     if (retry === true) await browserOperationJournal.retryPersistence()
     return browserOperationJournal.persistenceStatus()

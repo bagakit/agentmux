@@ -9,6 +9,7 @@ import type { CrashLogRevealResult } from '../../../../shared/contracts'
 import { SettingsSaveBar, useSettingsSave } from './SettingsSaveBar'
 import { useSettingDraftRecord } from './use-setting-draft'
 import { SettingsRuntimeVersions } from './SettingsRuntimeVersions'
+import { RecoveryRetentionSettings } from './RecoveryRetentionSettings'
 import './general-settings.css'
 
 export type GeneralSettingsValues = { copyPathsAsAbsolute: boolean }
@@ -80,6 +81,7 @@ export function GeneralSettingsPane({ active = false, copyPathsAsAbsolute, onSav
             </dd>
           </div>
         </dl>
+        <RecoveryRetentionSettings active={active} />
       </section>
       <SettingsRuntimeVersions active={active} />
       <div className="settings-diagnostics" data-settings-field="crash-log">
@@ -97,7 +99,7 @@ export function GeneralSettingsPane({ active = false, copyPathsAsAbsolute, onSav
           {pending ? 'Requesting…' : 'Show crash log'}
         </button>
       </div>
-      <SettingsSaveBar save={saveState} dirty={draft.dirty} resolution={draft} label="Save path preference" onSave={() => void save()} />
+      <SettingsSaveBar save={saveState} dirty={draft.dirty} resolution={draft} label="Save path preference" scopeLabel="Path preference" onSave={() => void save()} />
     </div>
   )
 }

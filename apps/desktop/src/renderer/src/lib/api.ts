@@ -1030,6 +1030,11 @@ const mockApi: AgentMuxDesktopApi = {
     }
   },
   workbenchClose: createPreviewWorkbenchClose(),
+  storageRetention: {
+    inspect: async () => { throw new Error('Backup retention requires the local Desktop Host.') },
+    preview: async () => { throw new Error('Backup retention requires the local Desktop Host.') },
+    apply: async () => { throw new Error('Backup retention requires the local Desktop Host.') }
+  },
   continuousProgress: {
     goals: async () => { throw new Error('Goal continuation facts require the original background Host.') },
     goalAction: async () => { throw new Error('Goal continuation actions require the original background Host.') },
@@ -1817,6 +1822,7 @@ function requireDesktopApi(): AgentMuxDesktopApi {
     } },
     control: createRendererControlApi(preload.control),
     workbenchClose: { call: (method, input) => preload.workbenchClose.call(method, input).then(unwrapIpcResult) },
+    storageRetention: unwrapIpcResultMethods<AgentMuxDesktopApi['storageRetention'], keyof AgentMuxDesktopApi['storageRetention']>(preload.storageRetention, ['inspect', 'preview', 'apply']),
     browser: {
       ...unwrapIpcResultMethods<AgentMuxDesktopApi['browser'], typeof BROWSER_PROFILE_RESULT_METHODS[number]>(preload.browser as never, BROWSER_PROFILE_RESULT_METHODS),
       runScript: (...args) => preload.browser.runScript(...args).then(unwrapBrowserRunResult)

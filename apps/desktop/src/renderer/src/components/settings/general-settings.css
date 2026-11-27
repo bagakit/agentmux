@@ -18,6 +18,27 @@
 .general-settings__data dt { display: flex; align-items: flex-start; gap: var(--sp-2); color: var(--text-2); font-size: var(--fs-body); font-weight: 500; }
 .general-settings__data dt > svg { flex: none; margin-top: 2px; color: var(--text-3); }
 .general-settings__data dd { display: grid; justify-items: start; gap: var(--sp-3); margin: 0; max-width: 68ch; color: var(--text-3); font-size: var(--fs-body); line-height: 1.65; }
+.general-settings__retention { border-top: 1px solid var(--line-soft); margin-top: var(--sp-5); padding-top: var(--sp-4); }
+.general-settings__retention-controls { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3); }
+.general-settings__retention-field { flex: 1 1 230px; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--sp-4); }
+.general-settings__retention-field > input { grid-area: 1 / 2; width: 8ch; }
+.general-settings__retention-field > span { grid-area: 1 / 1; display: grid; gap: var(--sp-2); }
+.general-settings__retention-field strong { color: var(--text); font-size: var(--fs-body); font-weight: 600; }
+.general-settings__retention-field small { color: var(--text-3); font-size: var(--fs-body); line-height: 1.5; }
+.general-settings__retention-field [role='alert'] { color: var(--red-text); }
+.general-settings__retention-status { margin: var(--sp-3) 0 0; color: var(--text-3); font-size: var(--fs-body); line-height: 1.6; }
+.general-settings__retention-current { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-2) var(--sp-3); margin-top: var(--sp-3); }
+.general-settings__retention-current .general-settings__retention-status { margin: 0; }
+.general-settings__retention-status p { margin: 0 0 var(--sp-2); }
+.general-settings__retention-status button + button { margin-left: var(--sp-2); }
+.recovery-retention-review { display: grid; gap: var(--sp-4); margin-top: var(--sp-4); font-size: var(--fs-body); }
+.recovery-retention-review p, .recovery-retention-review h3, .recovery-retention-review ul { margin: 0; }
+.recovery-retention-review h3 { display: flex; justify-content: space-between; gap: var(--sp-3); font: inherit; font-weight: 600; }
+.recovery-retention-review h3 small { color: var(--text-3); font: inherit; }
+.recovery-retention-review ul { padding: 0; list-style: none; }
+.recovery-retention-review li { display: grid; gap: var(--sp-1); padding: var(--sp-2) 0; border-bottom: 1px solid var(--line-soft); }
+.recovery-retention-review li code { color: var(--text-3); overflow-wrap: anywhere; user-select: text; }
+.recovery-retention-review li small { color: var(--text-2); font-size: var(--fs-meta); }
 .general-settings__versions dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-4) var(--sp-6); margin: 0; }
 .general-settings__versions dl > div { display: grid; grid-template-columns: minmax(102px, auto) minmax(0, 1fr); gap: var(--sp-4); align-items: baseline; padding-top: var(--sp-3); border-top: 1px solid var(--line-soft); }
 .general-settings__versions dt { color: var(--text-2); font-size: var(--fs-body); font-weight: 500; }

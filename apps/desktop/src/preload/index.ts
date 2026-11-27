@@ -663,6 +663,11 @@ const api: AgentMuxPreloadApi = {
     respond: (response: DesktopControlResponse) => ipcRenderer.send(CONTROL_RESPONSE_CHANNEL, response)
   },
   workbenchClose: { call: (method, input) => ipcRenderer.invoke('workbenchClose:call', method, input) },
+  storageRetention: {
+    inspect: owner => ipcRenderer.invoke('storageRetention:inspect', owner),
+    preview: (owner, input) => ipcRenderer.invoke('storageRetention:preview', owner, input),
+    apply: (owner, input) => ipcRenderer.invoke('storageRetention:apply', owner, input)
+  },
   continuousProgress: {
     goals: goalId => ipcRenderer.invoke('continuousProgress:goals', goalId),
     goalAction: (goalId, loopId, action, revision, operationId, caller) => ipcRenderer.invoke('continuousProgress:goalAction', goalId, loopId, action, revision, operationId, caller),
