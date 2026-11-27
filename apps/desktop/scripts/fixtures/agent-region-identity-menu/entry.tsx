@@ -405,6 +405,10 @@ const probe = {
       session.id === first.id && session.kind === 'agent' && session.terminalCapability
         ? { ...session, terminalCapability: { ...session.terminalCapability, observedAt } } : session) })))
   },
+  async readingInterruption(sample: Parameters<typeof import('./reading-interruption').installReadingTransport>[0], empty: boolean) {
+    const { installReadingTransport } = await import('./reading-interruption')
+    return installReadingTransport(sample, empty)
+  },
   mailboxInputs() { return [...mailboxInputs] },
   terminalLoading() {
     const attach = api.sessions.attach

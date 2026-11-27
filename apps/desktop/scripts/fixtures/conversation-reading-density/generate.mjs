@@ -66,7 +66,13 @@ try {
   assert.equal(report.turnId, 'original-review-turn')
   assert.ok(originals.some(record => record.original.item.id === 'reply-observation'))
   assert.deepEqual(await readFile(nativePath), before, 'Public reading preserves original bytes')
-  if (roundtrip) {
+  if (process.argv.includes('--steady')) {
+    const changes = await client.readConversationChanges({ ...ref, checkpoint: frame.window.checkpoint, view: frame.window.view })
+    const refreshed = await assemble(changes, assembled.snapshot)
+    assert.equal(refreshed.kind, 'complete')
+    assert.deepEqual(refreshed.snapshot.units, assembled.snapshot.units, 'The same original records remain readable')
+    await writeFile(join(directory, 'reading.json'), JSON.stringify({ frame, changes, expected: { draft, sessionId } }))
+  } else if (roundtrip) {
     const changesByView = {}
     async function recordChanges(snapshot) {
       const view = requestRelativeConversationView(snapshot.window.view)

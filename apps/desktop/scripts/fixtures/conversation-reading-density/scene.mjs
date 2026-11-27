@@ -1,6 +1,6 @@
 import { fixtureEpoch, fixtureIso } from '../../../../../test/fixture-values.mjs'
 
-export const sessionId = 'conversation-review'
+export const sessionId = process.env.AGENTMUX_READING_FIXTURE_SESSION_ID ?? 'conversation-review'
 export const source = { providerId: 'codex', nativeSessionId: 'native-reading-review' }
 export const reply = '**已完成对话记录检查。**\n\n保留每一份原记录，准确关联的来源共享主要正文。\n\n- 未关联快照保留原文、复制和详情。\n- 子 Agent 回报显示准确发送者与接收者。\n- 连续进度保留身份与时间，减少重复装饰。\n\n原 Session、输入草稿和阅读选区保持。'
 export const draft = '保留这份尚未发送的回复草稿。'
