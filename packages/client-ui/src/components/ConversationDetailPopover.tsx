@@ -1,4 +1,4 @@
-import { autoPlacement, autoUpdate, computePosition, getOverflowAncestors, hide, offset, shift, size, type Placement } from '@floating-ui/dom'
+import { autoPlacement, autoUpdate, computePosition, detectOverflow, getOverflowAncestors, hide, offset, shift, size, type Placement } from '@floating-ui/dom'
 import { Root as DismissableLayer } from '@radix-ui/react-dismissable-layer'
 import { createContext, useContext, useLayoutEffect, useRef, type ReactNode } from 'react'
 import { isImeOwnedKeyboardEvent } from '../lib/ime-keyboard-event.js'
@@ -29,6 +29,7 @@ export function ConversationDetailPopover({ anchor, avoidOverlapWith, title, hea
     } : {}) }
     const place = async () => {
       const version = ++revision
+      const gap = 5
       const rect = anchor.getBoundingClientRect()
       const avoid = avoidOverlapWith?.getBoundingClientRect()
       const view = anchor.ownerDocument.defaultView
@@ -37,7 +38,12 @@ export function ConversationDetailPopover({ anchor, avoidOverlapWith, title, hea
       const bottomGap = avoid ? Math.max(0, avoid.bottom - rect.bottom) : 0
       // Long originals scroll on the chosen side. A moved anchor can choose its side again.
       const result = await computePosition(anchor, surface, { placement, strategy: 'fixed',
-        middleware: [offset(({ placement }) => 5 + (placement.startsWith('top') ? topGap : bottomGap)),
+        middleware: [avoid ? { name: 'offset', async fn(state) {
+          const overflow = await detectOverflow(state, { ...collision, elementContext: 'reference', altBoundary: false })
+          const space = Math.max(-overflow.top - topGap, -overflow.bottom - bottomGap)
+          const clearance = space >= state.rects.floating.height + gap ? (state.placement.startsWith('top') ? topGap : bottomGap) : 0
+          return offset(gap + clearance).fn(state)
+        } } : offset(gap),
           ...(geometry !== lastAnchor ? [autoPlacement({ ...collision, alignment: 'end', allowedPlacements: ['top-end', 'bottom-end'] })] : []), shift(collision),
           size({ ...collision, apply({ availableHeight, availableWidth }) {
             if (active && version === revision) {

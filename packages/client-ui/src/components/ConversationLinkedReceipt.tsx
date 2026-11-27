@@ -82,7 +82,7 @@ export function ConversationLinkedReceipt({ mark, clock, compact, hide, reveal, 
     onClick={() => page ? close() : setPage('status')}>
     <ConversationReceiptMarkContent mark={mark} /><time>{clock}</time>
   </button>{(page || read) && trigger.current && <Activity mode={page ? 'visible' : 'hidden'}>
-    <ConversationDetailPopover anchor={trigger.current} avoidOverlapWith={trigger.current.closest<HTMLElement>('[data-conversation-event-kind]')}
+    <ConversationDetailPopover anchor={trigger.current} avoidOverlapWith={trigger.current.closest<HTMLElement>('[data-message-id]')}
       id={id} title={page === 'status' ? '投递状态' : page === 'record' ? '记录详情' : '原提交'} onClose={close}
       heading={page === 'status' ? <span className="conversation-receipt-panel__state" data-failed={mark.failed || undefined}><SemanticIcon name={mark.icon} size={14} aria-hidden="true" />{mark.label}</span> : undefined}>
       {page === 'status' && <div className="conversation-receipt-panel__footer">
