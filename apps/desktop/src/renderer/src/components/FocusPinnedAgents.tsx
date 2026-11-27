@@ -69,10 +69,10 @@ function CompactPin({ context, group, onOpen, restoreAfterRemoval }: {
     anchor.current?.focus({ preventScroll: true })
   }, [active, rename])
 
-  if (rename) return <FocusAgentNameEdit {...rename} sessionId={context.id} className="focus-context focus-context--card" onClose={restore => {
+  if (rename) return <FocusAgentNameEdit {...rename} sessionId={context.id} className="focus-agent-pin__open focus-agent-pin__compact" onClose={restore => {
     restoreRenameFocus.current = restore
     setRename(null)
-  }} />
+  }}>{title => <FocusPinCardContent mark={<FocusContextStateMark context={context} />} title={title} />}</FocusAgentNameEdit>
   const description = `${context.name} · ${context.workspaceName} · ${context.stateLabel}`
   return <FocusContextMenu context={context} pinGroup={group} open={active && menuOpen} onOpenChange={setMenuOpen}
     onRename={() => setRename(focusAgentRenameDraft(context))} onRestoreFocus={restoreFocus}
