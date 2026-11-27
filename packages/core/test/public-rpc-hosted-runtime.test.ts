@@ -49,6 +49,20 @@ async function hostedFixture(ids = ['source-agent', 'recipient-agent']) {
   const publisher = core.client as unknown as { publisher: { publish(event: AgentMuxClientEvent): void } }
   return { ...core, hosted, owner, fence, inputs, publish: (event: AgentMuxClientEvent) => publisher.publisher.publish(event) }
 }
+// The original authority disappears only after this exact prompt has made it into the real journal.
+function deviceAuthorityLostAfterSave(submissionId: string, assertCurrent: () => Promise<void>) {
+  let available = true
+  const queue = DurableAgentMuxMessageQueue.prototype, save = queue.savePromptInput
+  vi.spyOn(queue, 'savePromptInput').mockImplementation(async function (this: DurableAgentMuxMessageQueue, ...args) {
+    const saved = await save.apply(this, args)
+    if (saved?.intent.key.submissionId === submissionId) available = false
+    return saved
+  })
+  return async () => {
+    if (!available) throw new AgentMuxError('Original device authority unavailable.', 'CONTROL_UNAVAILABLE')
+    await assertCurrent()
+  }
+}
 async function endpoint(options: AgentMuxControlServerOptions = {}) {
   const root = await mkdtemp(fixturePath("tmp/amx-host-join-")), path = join(root, 'owner.sock')
   const owner = new AgentMuxControlServer({ coreClients: () => [], execute: async () => ({ operation: 'space.ls', catalog }), ...options, socketPath: path })
@@ -586,13 +600,23 @@ describe('one public service borrowed by a long-lived Runtime Host', () => {
   })
 
   it('preserves a saved device input when its original current-author source is unavailable', async () => {
-    const f = await hostedFixture(), h = await endpoint({ coreClients: f.coreClients, hostedRuntime: () => f.hosted,
-      http: { host: '127.0.0.1', port: 0, authorize: async () => ({ principal: { kind: 'device', id: 'original-host:original-device' } }) } })
+    const f = await hostedFixture(), authority = await DeviceAuthority.open(join(f.root, 'input-devices.json'))
+    cleanups.push(() => authority.flush())
+    const publicKey = Buffer.alloc(32, 22).toString('base64'), device = await authority.authorizeKey(publicKey)
+    const principal = { kind: 'device' as const, id: authority.hostId + ':' + device.deviceId }
+    let assertCurrent: (() => Promise<void>) | undefined
+    const h = await endpoint({ coreClients: f.coreClients, hostedRuntime: () => f.hosted,
+      http: { host: '127.0.0.1', port: 0, authorize: async () => ({ principal, assertCurrent }) } })
     const client = await connectAgentMuxRpc({ endpoint: { transport: 'http', url: h.url(), token: 'controlled-device-request' } }); cleanups.push(() => client.dispose())
     const key = { kind: 'prompt' as const, agentSessionId: 'recipient-agent', expectedRun: { runId: 'run-recipient-agent' }, submissionId: 'missing-device-authority' }
-    const firstsave = await client.call('runtime.invoke', { fence: f.fence, consumerId: 'unconfirmed-device-consumer', invocation: invocation({ method: 'submitAgentPrompt', args: [{
+    const submit = () => client.call('runtime.invoke', { fence: f.fence, consumerId: 'unconfirmed-device-consumer', invocation: invocation({ method: 'submitAgentPrompt', args: [{
       agentSessionId: key.agentSessionId, expectedRun: key.expectedRun, operationId: key.submissionId, prompt: 'Retained original input',
       admissionIntent: { kind: 'manual-actor' }, execution: 'immediate', authorHuman: true }] }) })
+    await expect(submit()).rejects.toMatchObject({ code: 'CONTROL_UNAVAILABLE',
+      message: 'The original Host device authorization is unconfirmed. Check the device on its original Host.' })
+    expect(await f.client.inspectAgentInput({ key })).toBeNull()
+    assertCurrent = deviceAuthorityLostAfterSave(key.submissionId, () => authority.assertCurrentKey(device, publicKey))
+    const firstsave = await submit()
     expect(decodeHostedValue(firstsave.value)).toMatchObject({ key, persistence: 'confirmed', status: 'waiting' })
     await vi.waitFor(async () => expect(await f.client.inspectAgentInput({ key })).toMatchObject({ admission: null,
       control: { state: 'enabled', waiting: { phase: 'authorization', reason: 'author-authorization-needed',
@@ -609,7 +633,7 @@ describe('one public service borrowed by a long-lived Runtime Host', () => {
     if (method !== 'agent.send') {
       prior = await f.client.submitAgentPrompt({ agentSessionId: 'recipient-agent', expectedRun: { runId: 'run-recipient-agent' },
         operationId: 'original-rejoin-input', prompt: 'Original retained body', admissionIntent: { kind: 'manual-actor' }, execution: 'immediate', authorHuman: true },
-      { assertCurrent: () => { throw new AgentMuxError('Original request authority unavailable.', 'CONTROL_UNAVAILABLE') } }) as AgentInputSubmissionReceipt
+      { assertCurrent: deviceAuthorityLostAfterSave('original-rejoin-input', () => authority.assertCurrentKey(author, publicKey)) }) as AgentInputSubmissionReceipt
       await Reflect.get(f.client, 'inputWaitingRecipients').get('recipient-agent').pending
       expect(await f.client.inspectAgentInput({ key: prior.key })).toMatchObject({ admission: null,
         control: { waiting: { phase: 'authorization', reason: 'author-authorization-needed' } } })
