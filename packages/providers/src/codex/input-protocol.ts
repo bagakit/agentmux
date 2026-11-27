@@ -128,13 +128,14 @@ export function isCodexDirectInputThread(value: InputThread | undefined, nativeS
 }
 
 export async function sendCodexNativeInput(call: Awaited<ReturnType<typeof connectCodexNativeActor>>['request'],
-  unavailable: () => Error, prompt: string, frozen: NativeInputPlan) {
+  unavailable: () => Error, prompt: string, frozen: NativeInputPlan, images?: readonly { dataBase64: string; mimeType: string }[]) {
   try {
+    const attachments = (images ?? []).map(image => ({ type: 'image', url: `data:${image.mimeType};base64,${image.dataBase64}`, detail: 'high' }))
     if (frozen.operation === 'queue-idle') {
       // The original actor's durable queue atomically dispatches only while idle,
       // including when a manual turn wins after Core's final completion check.
       // Never start/reorder a native queue or re-add an unknown original claim.
-      const input = [{ type: 'text', text: prompt, text_elements: [] }]
+      const input = [{ type: 'text', text: prompt, text_elements: [] }, ...attachments]
       const receipt = await call('thread/queue/add', { threadId: frozen.threadId, input, clientUserMessageId: frozen.clientCorrelation })
       const queued = receipt?.queuedSubmission
       if (typeof queued?.id !== 'string' || !queued.id || queued.clientUserMessageId !== frozen.clientCorrelation ||
@@ -143,7 +144,7 @@ export async function sendCodexNativeInput(call: Awaited<ReturnType<typeof conne
     }
     const receipt = await call(frozen.operation === 'start-or-steer' ? 'turn/start' : 'turn/steer', {
       threadId: frozen.threadId, ...(frozen.operation === 'start-or-steer' ? {} : { expectedTurnId: frozen.expectedTurnId }),
-      input: [{ type: 'text', text: prompt }], clientUserMessageId: frozen.clientCorrelation })
+      input: [{ type: 'text', text: prompt }, ...attachments], clientUserMessageId: frozen.clientCorrelation })
     const turnId = frozen.operation === 'start-or-steer' ? receipt?.turn?.id : receipt?.turnId
     if (typeof turnId !== 'string' || !turnId || frozen.expectedTurnId !== undefined && turnId !== frozen.expectedTurnId) throw unavailable()
     return { outcome: 'admitted' as const, turnId }

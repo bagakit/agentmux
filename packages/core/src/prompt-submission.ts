@@ -913,7 +913,6 @@ export class AgentPromptSubmissionCoordinator {
         ...(original.nativeActor ? { nativeActor: original.nativeActor } : {}),
         ...(original.nativeHandle ? { nativeHandle: original.nativeHandle } : {}),
         workspacePath: session.workspacePath, signal: signal ?? new AbortController().signal }
-      const inputImages = managedPlan ? message.inputImages : undefined
       const queueOnly = nativeIdleOnly || carrier?.kind === 'native' && carrier.plan.operation === 'queue-idle'
       const operation = managedPlan?.operation ?? (queueOnly ? 'queue-idle' : target.expectedTurnId === undefined ? 'start-or-steer' : 'steer')
       // A new session-conversation request names a conversation, so its original
@@ -924,7 +923,7 @@ export class AgentPromptSubmissionCoordinator {
           if (!context.nativeActor || context.nativeActor.protocolId !== managedPlan.protocolId ||
               context.nativeActor.actorId !== managedPlan.actorId || target.expectedTurnId !== managedPlan.expectedTurnId ||
               !managed?.prepareInput) throw new AgentMuxError('The original ACP input target changed.', 'AGENT_NATIVE_INPUT_UNAVAILABLE')
-          return managed.prepareInput({ ...context, nativeActor: context.nativeActor }, managedPlan, { hasImages: Boolean(inputImages?.length) })
+          return managed.prepareInput({ ...context, nativeActor: context.nativeActor }, managedPlan, { hasImages: Boolean(message.inputImages?.length) })
         }
         return provider.prepareNativeInput!(context, { ...target.source,
           ...(target.expectedTurnId === undefined ? {} : { expectedTurnId: target.expectedTurnId }), ...(queueOnly ? { idleOnly: true } : {}),
@@ -937,6 +936,7 @@ export class AgentPromptSubmissionCoordinator {
           'The prepared native plan does not address the original source and input operation. No input was sent.', 'AGENT_NATIVE_INPUT_UNAVAILABLE')
         await observeInput(diagnostic, 'provider-verify', () => prepared.assertCurrent())
         let images: readonly AgentProviderPromptImage[] | undefined
+        const inputImages = managedPlan || prepared.images ? message.inputImages : undefined
         if (inputImages?.length) {
           const unavailable = new AgentMuxError('The original selected images could not be read on this Run. The original input remains available.',
             'AGENT_PROMPT_IMAGE_UNAVAILABLE', undefined, { disposition: 'not_applied', confirmedInputBytes: 0 })

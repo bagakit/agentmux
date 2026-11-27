@@ -203,6 +203,8 @@ export type AgentProviderResumedTurnInterruptionContext = AgentProviderNativeInp
 /** Bounded, verified original Host bytes for one native dispatch. */
 export type AgentProviderPromptImage = { dataBase64: string; mimeType: string }
 export type AgentProviderPreparedNativeInput = {
+  /** Images are accepted by this exact prepared actor and transport. */
+  images?: true
   plan: AgentNativePromptInputPlan
   /** Recheck the exact prepared source without sending, loading or replacing a conversation. */
   assertCurrent(): Promise<void>

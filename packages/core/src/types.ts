@@ -605,6 +605,8 @@ export type AgentCapabilities = {
   /** Explicit selected-source input; only supported original managed Runs have its private transport. */
   nativeConversationInput?: {
     managedRuns: true
+    /** A qualified original actor can consume verified image bytes with the same input. */
+    images?: true
     /** An explicit ordinary message has a semantic queue independent of the current interaction. */
     interactionQueue?: true
     /** False narrows the adapter to ordinary messages; its existence does not then offer idle-only automation. */

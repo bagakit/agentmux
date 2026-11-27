@@ -72,13 +72,13 @@ export const prepareCodexNativeInput: NonNullable<AgentProvider['prepareNativeIn
       await listener.assertCurrent()
       await assertPresent()
     }
-    return { plan, assertCurrent, dispose,
-      async send(prompt, frozen) {
+    return { plan, assertCurrent, dispose, images: true,
+      async send(prompt, frozen, images) {
         signal.throwIfAborted()
         if (frozen.protocolId !== plan.protocolId || frozen.actorId !== plan.actorId || frozen.sourceId !== plan.sourceId ||
             frozen.threadId !== plan.threadId || frozen.operation !== plan.operation || frozen.expectedTurnId !== target.expectedTurnId || !frozen.clientCorrelation) throw unavailable()
         await assertCurrent()
-        return await sendCodexNativeInput(call, unavailable, prompt, frozen)
+        return await sendCodexNativeInput(call, unavailable, prompt, frozen, images)
       } }
   } catch (error) { dispose(); throw error }
 }
