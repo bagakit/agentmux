@@ -46,7 +46,7 @@ export function FocusTaskListContent({ context, identity, device, placeholder = 
   const detail = showExplanation && !context.detailIsRecap && context.detail !== context.stateLabel ? context.detail : null
   const statePrefix = `${context.stateLabel} · `
   const explanation = showStatus && detail?.startsWith(statePrefix) ? detail.slice(statePrefix.length) : detail
-  const work = listWorkDetail(context)
+  const summary = listWorkDetail(context) ?? (pinnedOnly ? explanation : null)
   const recap = placeholder ? undefined : pinnedOnly ? context.recap : listResultRecap(context)
   const activity = context.lastActivityAt
   const subagents = context.nativeSubagents
@@ -56,9 +56,10 @@ export function FocusTaskListContent({ context, identity, device, placeholder = 
       title={context.name}
       supporting={<>
         {device}
+        {pinnedOnly && showStatus ? <span className="focus-task-list__state" title={context.detail}>{context.stateLabel}</span> : null}
         {inlineStatus ? <span className={`focus-task-list__summary${inlineRecovery ? ' focus-task-list__summary--recovery' : ''}`} title={context.detail}>{context.stateLabel}</span>
-          : recap && !pinnedOnly ? <span className="focus-task-list__summary focus-task-list__summary--excerpt"><MarkdownExcerpt content={launcherRecapExcerpt(recap)} /></span>
-          : work ? <span className="focus-task-list__summary focus-task-list__summary--excerpt">{work}</span> : null}
+          : recap ? <span className={`focus-task-list__summary ${pinnedOnly ? 'focus-task-list__recap' : 'focus-task-list__summary--excerpt'}`}><MarkdownExcerpt content={launcherRecapExcerpt(recap)} /></span>
+          : summary ? <span className="focus-task-list__summary focus-task-list__summary--excerpt">{summary}</span> : null}
       </>}
       trailing={<>
         <FocusCreationMarks createdBy={creationLabel} createdAgents={createdAgents} />
@@ -69,10 +70,9 @@ export function FocusTaskListContent({ context, identity, device, placeholder = 
         {context.kind === 'agent' && !context.access ? <AgentWorkModeBadge source={context} embedded /> : null}
         <span className="focus-task-list__clock"><FocusCardAge activityAt={placeholder ? null : activity} interactionAt={interactionAt} /></span>
       </>} />
-    {showStatus || explanation ? <span className="focus-task-list__detail">
+    {!pinnedOnly && (showStatus || explanation) ? <span className="focus-task-list__detail">
       {showStatus ? <span className="focus-task-list__state">{context.stateLabel}</span> : null}
       {explanation ? <span className="focus-task-list__explanation">{explanation}</span> : null}
     </span> : null}
-    {pinnedOnly && recap ? <span className="focus-task-list__recap"><MarkdownExcerpt content={launcherRecapExcerpt(recap)} /></span> : null}
   </>
 }
