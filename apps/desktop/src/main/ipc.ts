@@ -334,7 +334,7 @@ import type { AppDocumentSources } from './workbench-document-sources.js'
 import { executeCrashLogControl, requestCrashLogReveal } from './crash-log-access.js'
 import { FileObservationRegistry } from './file-observation-registry.js'
 import { runOwnerDisposals } from './owner-disposal.js'
-import { RuntimeController } from './runtime-controller.js'
+import { RuntimeController, desktopTemplateProviderCatalog } from './runtime-controller.js'
 import { desktopBusinessSocketPath } from './desktop-host.js'
 import { ScratchTopics } from './scratch-topics.js'
 import type { MoteAvatarInput, MoteAvatarRef } from '../shared/mote-avatars.js'
@@ -464,11 +464,11 @@ export async function registerIpc(args: {
         return saved
       } catch (error) { release(); throw error }
     },
-    save: async (next) => {
+    save: async (next, writeAttempted) => {
       const validated = args.configStore.validate(next)
       const release = await args.runtime.reserveExecutorConfigEdit(config, validated)
       try {
-        const saved = await saveRuntimeConfig({ runtime: args.runtime, configWriter: args.configStore, next: validated })
+        const saved = await saveRuntimeConfig({ runtime: args.runtime, configWriter: args.configStore, next: validated, writeAttempted })
         // Keep the reservation until the sole owner publishes the new authoritative config.
         releaseExecutorConfigEdit = release
         return saved
@@ -2038,6 +2038,7 @@ export async function registerIpc(args: {
     }
     return await args.runtime.providerCatalog(options)
   })
+  handle('providers:templateCatalog', desktopTemplateProviderCatalog)
   handleWithEvent('hosts:recoveryActivity', async (_event, hostId: string, window: 'launch' | 'hour') => {
     if (window !== 'launch' && window !== 'hour') throw new AgentMuxError('Unknown recovery activity window.', 'INVALID_CONTROL_REQUEST')
     const since = window === 'launch' ? Math.floor(performance.timeOrigin) : Date.now() - 60 * 60 * 1000

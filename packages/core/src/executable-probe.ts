@@ -5,11 +5,24 @@ import type { AgentMuxExecutorProbeResult } from './control.js'
 import { AgentMuxError } from './errors.js'
 import { missingExecutableCause } from './executable-diagnostics.js'
 import type { AgentCapabilitySnapshot } from './types.js'
+import type { AgentProvider } from './agent-provider.js'
 
 /** The executing Host's original invocation context. Omission never selects a workspace. */
 export type AgentExecutableProbeContext = {
   workspacePath?: string
   env?: Readonly<Record<string, string>>
+}
+
+/** Resolve the Provider's command and observe the filesystem of the process executing this check. */
+export async function probeExecutorAvailability(
+  provider: AgentProvider, commandOverride?: string, context: AgentExecutableProbeContext = {}
+): Promise<AgentMuxExecutorProbeResult> {
+  let resolvedCommand: string | undefined
+  await provider.probeCapabilities({
+    async hasExecutable(command) { resolvedCommand = command; return false }
+  }, commandOverride)
+  if (resolvedCommand === undefined) throw new AgentMuxError('Executor availability probe did not resolve a command.', 'AGENT_NOT_FOUND')
+  return await classifyExecutable(resolvedCommand, context)
 }
 
 /** Observe one command without executing it or modifying the Host environment. */

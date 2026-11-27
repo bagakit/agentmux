@@ -24,12 +24,15 @@ export async function saveRuntimeConfig(args: {
   runtime: RuntimeController
   configWriter: ConfigWriter
   next: AppConfig
+  writeAttempted?: () => void
 }): Promise<AppConfig> {
   const preparation = await args.runtime.prepare(args.next)
   let saved: AppConfig
   try {
     args.runtime.validatePreparation(preparation)
-    saved = await args.configWriter.save(configWithRuntimeBindings(args.next, preparation))
+    const next = configWithRuntimeBindings(args.next, preparation)
+    args.writeAttempted?.()
+    saved = await args.configWriter.save(next)
   } catch (error) {
     try {
       await args.runtime.discard(preparation)

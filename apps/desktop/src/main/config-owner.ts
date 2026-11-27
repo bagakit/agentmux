@@ -15,7 +15,7 @@ export class ConfigOwner {
   constructor(private readonly ports: {
     read(): AppConfig
     prepare?(current: AppConfig, next: AppConfig): AppConfig | Promise<AppConfig>
-    save(next: AppConfig): Promise<AppConfig>
+    save(next: AppConfig, writeAttempted: () => void): Promise<AppConfig>
     /** Read/confirm the original document and prepare its Runtime; never replay the original save. */
     recoverSaved?(): Promise<AppConfig>
     publish(saved: AppConfig): void
@@ -105,10 +105,9 @@ export class ConfigOwner {
       if (unchanged && changes.length === 0) return current
       const commitPrepared = async (): Promise<AppConfig> => {
         if (unchanged) return current
-        let saved: AppConfig
-        try { saved = await this.ports.save(next) }
-        catch (error) { this.saveNeedsReadback = true; throw error }
+        const saved = await this.ports.save(next, () => { this.saveNeedsReadback = true })
         this.publish(saved, current)
+        this.saveNeedsReadback = false
         return saved
       }
       return this.ports.nameAudit

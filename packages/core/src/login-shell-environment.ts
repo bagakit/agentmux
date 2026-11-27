@@ -157,7 +157,7 @@ export async function hydrateProcessEnvironmentFromLoginShell(options: {
 }
 
 /** Prepare exports off to the side; shell setup never owns the original Host namespace. */
-export async function prepareProcessEnvironmentFromLoginShell(
+async function hydrateProtectedProcessEnvironment(
   options: Parameters<typeof hydrateProcessEnvironmentFromLoginShell>[0] = {}
 ): Promise<LoginShellEnvironmentHydration> {
   const target = options.env ?? process.env
@@ -169,6 +169,14 @@ export async function prepareProcessEnvironmentFromLoginShell(
     if (value !== undefined) target[key] = value
   }
   return result
+}
+
+let processPreparation: Promise<LoginShellEnvironmentHydration> | undefined
+export function prepareProcessEnvironmentFromLoginShell(
+  options?: Parameters<typeof hydrateProtectedProcessEnvironment>[0]
+): Promise<LoginShellEnvironmentHydration> {
+  if (options) return hydrateProtectedProcessEnvironment(options)
+  return processPreparation ??= hydrateProtectedProcessEnvironment().finally(() => { processPreparation = undefined })
 }
 
 export function loginShellEnvironmentWarning(result: LoginShellEnvironmentHydration): string | undefined {

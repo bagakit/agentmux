@@ -116,6 +116,7 @@ export * from './managed-hook-installer.js'
 export type { AgentHostProviderHookList, AgentHostProviderHookListInput, AgentHostProviderHookResult,
   AgentHostProviderHookScope, AgentHostProviderHookTarget } from './host-provider-hooks.js'
 export * from './login-shell-environment.js'
+export { probeExecutorAvailability } from './executable-probe.js'
 export { runProcess, type CommandInput, type RunCommandOptions, type CommandResult, type ProcessRunner } from './process-runner.js'
 export * from './runtime.js'
 export * from './runtime-paths.js'

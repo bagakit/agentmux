@@ -1000,6 +1000,7 @@ const mockApi: AgentMuxDesktopApi = {
   },
   providers: {
     list: mockProviderCatalog,
+    templateCatalog: () => mockProviderCatalog(),
     forHost: async hostId => {
       if (!mockConfig.hosts.some(host => host.id === hostId)) throw new Error('The selected Preview Host is unavailable.')
       return { routeHostId: hostId, runtimeId: null, observedAt: Date.now(), catalog: await mockProviderCatalog() }

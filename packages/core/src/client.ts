@@ -84,7 +84,7 @@ import { parseTerminalFrontendObservation, type AgentTerminalFrontend } from './
 import { type AgentMuxAgentRestartIdentity, type AgentMuxAgentRestartInput, type AgentMuxAgentRestartInspection } from './agent-session-recovery/restart-contract.js'
 import { confirmNativeInputAdoption, confirmNativeInputAdoptions, inspectOriginalNativeAdoption } from './native-input-adoption.js'
 import { parseAgentInputMailboxRead, type AgentInputMailboxRead, type AgentInputMailboxPage, type AgentInputMailboxItem } from './agent-input-mailbox.js'
-import { classifyExecutable, executorUnavailableError, type AgentExecutableProbeContext } from './executable-probe.js'
+import { classifyExecutable, executorUnavailableError, probeExecutorAvailability, type AgentExecutableProbeContext } from './executable-probe.js'
 import { unconfirmedExecutableObservation } from './executable-observation.js'
 import { parseAgentExternalMessageAuthor, parseAgentExternalInteractionAuthor } from './external-author.js'
 import { parseNativeConversationCheckpoint, parseNativeConversationChangesPage, type NativeConversationCheckpoint,
@@ -5398,15 +5398,7 @@ export class AgentMuxClient {
    */
   async probeExecutorAvailability(providerId: AgentProviderId, commandOverride?: string, context: AgentExecutableProbeContext = {}): Promise<AgentMuxExecutorProbeResult> {
     await this.prepareExecutionEnvironment({ refresh: true })
-    // 借 probeCapabilities 的命令解析：它把解析后的命令传给 hasExecutable，我们截下那条命令再三态归类，
-    // 不在这里重抄一份 commandOverride/catalog 的取舍（重抄一份就是第二处会漂移的命令解析）。
-    let resolvedCommand: string | null = null
-    await this.providers.get(providerId).probeCapabilities(
-      { async hasExecutable(command) { resolvedCommand = command; return false } },
-      commandOverride
-    )
-    if (resolvedCommand === null) throw new AgentMuxError('Executor availability probe did not resolve a command.', 'AGENT_NOT_FOUND')
-    return await classifyExecutable(resolvedCommand, context)
+    return await probeExecutorAvailability(this.providers.get(providerId), commandOverride, context)
   }
 
   private async withRunSnapshot<T, R>(target: string | null, read: (wasRemoved: (runId: string) => boolean) => Promise<T>,

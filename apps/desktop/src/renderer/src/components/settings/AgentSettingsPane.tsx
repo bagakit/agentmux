@@ -127,7 +127,7 @@ export function AgentSettingsPane({ config, onSave, executorId, navigationReques
   executorId?: string | undefined
   onSave: (executors: Record<string, AgentExecutorConfig>, expected: Record<string, AgentExecutorConfig>) => Promise<Record<string, AgentExecutorConfig> | void>
 }) {
-  const providerCatalog = useAppStore((state) => state.providerCatalog)
+  const [providerCatalog, setProviderCatalog] = useState<Awaited<ReturnType<typeof api.providers.templateCatalog>>>([])
   const detectExecutors = useAppStore((state) => state.detectExecutors)
   const initialHost = config.hosts.find(host => host.kind === 'local')?.id ?? 'local'
   const [filter, setFilter] = useState({ query: '', snapshot: new Set<string>() })
@@ -255,9 +255,9 @@ export function AgentSettingsPane({ config, onSave, executorId, navigationReques
     catalogPending.current = true
     setCatalogRead({ state: 'loading' })
     try {
-      const catalog = await api.providers.list()
+      const catalog = await api.providers.templateCatalog()
       if (!mounted.current) return
-      useAppStore.setState({ providerCatalog: catalog })
+      setProviderCatalog(catalog)
       setCatalogRead({ state: 'ready' })
     } catch (cause) {
       if (mounted.current) setCatalogRead({ state: 'error', error: presentError(cause) })

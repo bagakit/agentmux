@@ -19,7 +19,8 @@ import { callDesktopHostRoute } from './host-routes-client'
 import type { DesktopHostRouteMethod, DesktopHostRouteTarget } from '../shared/host-routes'
 import { configuredAgentFallbackLabel as agentFallbackLabel, workspacePresentationLabel as workspaceLabel } from '@agentmux/host/presentation-configuration'
 import { mintObjectId } from '@agentmux/core/object-id'
-import { executorConfigurationRevision, parseCreationContinueParams, parseCreationContinueResult, type AgentMuxCreationContinueParams } from '@agentmux/core'
+import { AgentProviderRegistry, executorConfigurationRevision, loadAgentSessionMetadata, parseCreationContinueParams, parseCreationContinueResult,
+  prepareProcessEnvironmentFromLoginShell, probeExecutorAvailability, type AgentMuxCreationContinueParams } from '@agentmux/core'
 import { executorEnvironmentRevision } from '../shared/executor-probe-context.js'
 import { readInputObservation, type InputObservationReference, type InputPerformanceSender, type InputPerformanceHandle } from '@agentmux/core/control'
 import { MainPerformanceDiagnostics } from './performance-diagnostics.js'
@@ -111,6 +112,13 @@ type RuntimeHost = {
   historyObservationDisposers: Set<() => void>
   activeOperations: number
   operationRevision: number
+}
+
+const desktopTemplateProviders = new AgentProviderRegistry()
+
+/** Provider declarations usable in the Desktop template editor, without observing a Host. */
+export function desktopTemplateProviderCatalog(): AgentCatalogEntry[] {
+  return desktopTemplateProviders.catalog()
 }
 
 function usesDesktopExecutorTemplate(host: HostConfig, session: { creation?: { executorRevision?: string; executorInvocationDigest?: string } }): boolean {
@@ -916,8 +924,14 @@ export class RuntimeController {
       return owner
     }
     try {
+      if (input.host.kind === 'local') {
+        await prepareProcessEnvironmentFromLoginShell()
+        return { input, ...await probeExecutorAvailability(
+          desktopTemplateProviders.get(input.providerId), input.command, { env: environment }
+        ) }
+      }
       const current = assertOwner()
-      if (current.config.kind !== 'local') await current.client.connect()
+      await current.client.connect()
       assertOwner()
       const result = await current.client.probeExecutorAvailability(input.providerId, input.command, { env: environment })
       executable = result.executable
@@ -1115,10 +1129,10 @@ export class RuntimeController {
           throw Object.assign(new Error(`Executor “${id}” is used by an admitted launch. Keep this template until its launch completes.`), { code: 'SETTING_RESOURCE_IN_USE' })
         }
       }
-      const sessions = (await Promise.all([...this.hosts.values()].filter(host => host.config.kind !== 'ssh').map(async host => {
-        return (await host.client.sessionHistorySources()).flatMap(descriptor =>
-          descriptor.state === 'active' && descriptor.history && usesDesktopExecutorTemplate(host.config, descriptor.history) ? [descriptor.history] : [])
-      }))).flat()
+      // The original local Store owns retained templates even without a running semantic Host.
+      const local = current.hosts.find(host => host.kind === 'local')
+      const sessions = local ? (await loadAgentSessionMetadata(this.agentSessionStore)).filter(session =>
+        usesDesktopExecutorTemplate(local, session)) : []
       for (const id of changed) {
         const references = sessions.filter((session) => session.executorId === id)
         const requested = Object.hasOwn(next.executors, id) ? next.executors[id]! : undefined
