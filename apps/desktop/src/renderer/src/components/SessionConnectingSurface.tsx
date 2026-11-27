@@ -17,7 +17,7 @@ const ThemeActionCopyIcon = semanticIconComponent('action.copy')
 
 
 /** Launch intent stays readable while Runtime facts are still on their way. No guessed progress. */
-export function SessionConnectingSurface({ phase, surfaceKind, request, requestIssue, executor, appearance, session, actions, visible = true, unknownTerminalCreation = false, creationRecovery }: {
+export function SessionConnectingSurface({ phase, surfaceKind, request, requestIssue, executor, appearance, session, presentationId, actions, visible = true, unknownTerminalCreation = false, creationRecovery }: {
   phase: 'launch' | 'restore' | 'connect'
   surfaceKind: 'agent' | 'terminal'
   request?: PendingAgentLaunch['request']
@@ -25,6 +25,7 @@ export function SessionConnectingSurface({ phase, surfaceKind, request, requestI
   executor?: AgentExecutorConfig | undefined
   appearance?: AgentAvatarAppearance | undefined
   session?: SessionHistoryReference | undefined
+  presentationId?: string | undefined
   actions?: ReactNode
   visible?: boolean
   /** Exact retained Terminal Region has no confirmed Run or original creation receipt. */
@@ -100,7 +101,7 @@ export function SessionConnectingSurface({ phase, surfaceKind, request, requestI
         {copyError ? <div className="session-connecting__feedback" role="alert">Copy failed: {copyError}</div> : null}
       </section> : null}
       {surfaceKind === 'agent' && phase !== 'launch' ? <SessionRecap
-        session={session ?? { hostId: '', agentSessionId: '' }} visible={visible} context /> : null}
+        session={session ?? { hostId: '', agentSessionId: '' }} presentationId={presentationId} visible={visible} context /> : null}
     </div>}
   />
 }

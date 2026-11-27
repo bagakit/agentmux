@@ -3,12 +3,13 @@ import type { AgentSessionHistoryPage } from '@agentmux/core'
 import { projectConversationRecords } from '@agentmux/core/conversation'
 import type { SessionHistoryReference } from '../../../shared/contracts'
 import { api } from '../lib/api'
-import { launcherNativeRecap, launcherTimelineRecap } from '@agentmux/client-ui/conversation-recap'
+import { launcherNativeRecap, launcherTimelineRecap, type LauncherRecap } from '@agentmux/client-ui/conversation-recap'
 import { useAppStore } from '../store'
 import { formatRelativeAge } from '../lib/relative-age'
-import { sessionPresentationById } from '../lib/session-presentation'
+import { uniqueSessionPresentation } from '../lib/session-presentation'
 
 type RecapRead = { key: string; state: 'loading' | 'ready' | 'unavailable'; page: AgentSessionHistoryPage | null }
+type CapturedRecapRead = { key: string; state: 'ready' | 'incomplete' | 'unavailable'; recap: LauncherRecap | null }
 
 function transcriptSize(bytes: number): string {
   const unit = bytes < 1024 ? 0 : Math.min(3, Math.floor(Math.log(bytes) / Math.log(1024)))
@@ -16,19 +17,20 @@ function transcriptSize(bytes: number): string {
 }
 
 /** One visible recovery stage's excerpt. Its observation never owns recovery or input. */
-export function SessionRecap({ session, visible, context = false }: { session: SessionHistoryReference; visible: boolean; context?: boolean }) {
+export function SessionRecap({ session, presentationId, visible, context = false }: {
+  session: SessionHistoryReference; presentationId?: string | undefined; visible: boolean; context?: boolean
+}) {
   const { hostId, agentSessionId } = session
   const identified = Boolean(hostId && agentSessionId)
   const key = JSON.stringify([hostId, agentSessionId])
   const timeline = useAppStore(state => {
     if (!visible || !identified) return undefined
-    // Captured Timeline is keyed by SID. The actual projection must confirm its Host;
-    // a display workspace or an old Host's capture cannot establish that binding.
-    if (context) {
-      const projected = sessionPresentationById(state.sessions).get(agentSessionId)
-      if (projected?.kind !== 'agent' || projected.control.hostId !== hostId) return undefined
+    const key = presentationId ?? agentSessionId
+    if (context || presentationId !== undefined) {
+      const projected = uniqueSessionPresentation(state.sessions, key)
+      if (projected?.kind !== 'agent' || projected.control.hostId !== hostId || projected.control.agentSessionId !== agentSessionId) return undefined
     }
-    return state.timelines[agentSessionId]
+    return state.timelines[key]
   })
   const captured = useMemo(() => timeline?.agentSessionId === agentSessionId
     ? launcherTimelineRecap(projectConversationRecords({ agentSessionId, timeline })) : null, [timeline, agentSessionId])
@@ -61,6 +63,28 @@ export function SessionRecap({ session, visible, context = false }: { session: S
   const currentRead = read?.key === key ? read : null
   const page = currentRead?.page
   const nativeRecap = useMemo(() => page ? launcherNativeRecap(page) : null, [page])
+  const [capturedRead, setCapturedRead] = useState<CapturedRecapRead | null>(null)
+  const capturedResult = capturedRead?.key === key ? capturedRead : null
+  const needsCaptured = visible && identified && !captured && !nativeRecap && currentRead !== null && currentRead.state !== 'loading'
+  useEffect(() => {
+    if (!needsCaptured || capturedResult) return
+    const owner = new AbortController()
+    void api.sessions.readHistory({ hostId, agentSessionId }, { source: 'captured', limit: 6 }, { signal: owner.signal }).then(result => {
+      if (owner.signal.aborted) return
+      if (result.hostId !== hostId || result.agentSessionId !== agentSessionId || result.source !== 'captured') {
+        setCapturedRead({ key, state: 'unavailable', recap: null })
+        return
+      }
+      const items = result.items.flatMap(entry => entry.kind === 'item' && 'agentSessionId' in entry.item && entry.item.agentSessionId === agentSessionId ? [entry.item] : [])
+      const complete = items.length === result.items.length
+      const recap = complete ? launcherTimelineRecap(projectConversationRecords({ agentSessionId,
+        timeline: { agentSessionId, revision: result.capturedStream?.revision ?? 0, items: items.reverse() } })) : null
+      setCapturedRead({ key, state: !recap && (!complete || result.nextCursor !== null || result.capturedStream?.gaps.length) ? 'incomplete' : 'ready', recap })
+    }).catch(() => {
+      if (!owner.signal.aborted) setCapturedRead({ key, state: 'unavailable', recap: null })
+    })
+    return () => owner.abort()
+  }, [needsCaptured, capturedResult, hostId, agentSessionId, key])
   const recordedAt = useMemo(() => {
     const times = page?.items.flatMap(item => [item.startedAt, item.completedAt])
       .filter((time): time is number => time !== undefined && Number.isSafeInteger(time) && time >= 0 && time <= 8.64e15) ?? []
@@ -68,8 +92,9 @@ export function SessionRecap({ session, visible, context = false }: { session: S
   }, [page])
 
   if (!visible) return null
-  const recap = captured ?? nativeRecap
-  const state = recap ? 'ready' : !identified ? 'unknown' : currentRead?.state ?? 'loading'
+  const recap = captured ?? nativeRecap ?? capturedResult?.recap
+  const state = recap ? 'ready' : !identified ? 'unknown' : !capturedResult ? 'loading'
+    : currentRead?.state === 'unavailable' || capturedResult.state === 'unavailable' ? 'unavailable' : capturedResult.state
   const bytes = page?.sourceSizeBytes
   const size = bytes !== undefined && Number.isSafeInteger(bytes) && bytes >= 0 ? transcriptSize(bytes) : null
   const count = !page ? null : page.items.length === 0 && page.nextCursor !== null ? 'Earlier records available'
@@ -92,6 +117,7 @@ export function SessionRecap({ session, visible, context = false }: { session: S
     {recap ? <p className="session-recap__excerpt">{recap.text}</p>
     : <p className="session-recap__notice">{state === 'unknown' ? 'Recap source is unconfirmed.'
       : state === 'unavailable' ? 'Recap could not be read.'
+      : state === 'incomplete' ? 'No recap in the saved records read.'
       : state === 'ready' ? 'No saved recap available.' : 'Reading saved conversation…'}</p>}
     {context ? <dl className="session-recap__metadata" aria-label="Saved session context">
       <div><dt>History</dt><dd>{history}</dd></div>
@@ -99,6 +125,6 @@ export function SessionRecap({ session, visible, context = false }: { session: S
         ? <time dateTime={new Date(recordedAt).toISOString()} title={new Date(recordedAt).toLocaleString()}>{formatRelativeAge(Date.now() - recordedAt, ' ago')}</time>
         : 'Unconfirmed'}</dd></div>
     </dl> : null}
-    {context && captured && currentRead?.state === 'unavailable' ? <p className="session-recap__notice">Saved history could not be read. Captured conversation remains available.</p> : null}
+    {context && (captured || capturedResult?.recap) && currentRead?.state === 'unavailable' ? <p className="session-recap__notice">Saved history could not be read. Captured conversation remains available.</p> : null}
   </section>
 }

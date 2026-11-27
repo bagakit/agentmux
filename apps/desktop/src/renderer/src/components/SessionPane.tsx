@@ -1167,7 +1167,8 @@ export function SessionPane({
           requestIssue={pendingLaunch?.requestIssue}
           executor={connectingExecutor}
           appearance={connectingAppearance}
-          session={{ hostId: executionHostId ?? '', agentSessionId: sessionId }}
+          session={agentControl ?? { hostId: executionHostId ?? '', agentSessionId: sessionId }}
+          presentationId={session?.id}
           actions={unobservedActions}
           visible={visible}
         />
@@ -1389,7 +1390,7 @@ export function SessionPane({
                   : startNew ? continuityNotice!.reason : !pendingResume && frontendSurface ? frontendNotice.description : undefined}
                 detail={startNew ? '' : pendingResume ? restorePresentation!.detail : frontendSurface ? frontendNotice.surfaceDetail ?? frontendNotice.detail : restorePresentation?.detail ?? 'The saved Session is retained. Its process state is not yet confirmed.'}
                 actions={!historyOpen ? agentRecoveryAction : null}
-                supplement={<>{frontendDiagnostic}{identityNotice}{originalReadNotice}{session.kind === 'agent' && !frontendSurface ? <SessionRecap session={session.control} visible={visible && !historyOpen} context /> : null}</>}
+                supplement={<>{frontendDiagnostic}{identityNotice}{originalReadNotice}{session.kind === 'agent' && !frontendSurface ? <SessionRecap session={session.control} presentationId={session.id} visible={visible && !historyOpen} context /> : null}</>}
                 details={{ summary: frontendSurface ? frontendNotice.kind === 'initialization' ? 'Session and startup details' : 'Session and failure details' : 'Retained session', content: retainedDetailsAt() }} />
 
   const terminalNoticeSurface = viewMode === 'terminal' && !historyOpen && !inlineHistory &&
