@@ -271,6 +271,8 @@ export type AgentMuxRpcCoreClient = { hostId: string; client: AgentMuxRpcCorePor
 type BorrowedHostedRuntime = Pick<AgentMuxHostedRuntimeService, 'call' | 'subscribe' | 'assertFence'> & Partial<Pick<AgentMuxHostedRuntimeService, 'client' | 'externalAuthor'>>
 export type AgentMuxRpcServiceOptions = Omit<Partial<AgentMuxControlHost>, 'execute'> & {
   hostRoutes?: HostRouteGateway;
+  /** Desktop supplies the redacted, on-demand local report even when a Core reader is unavailable. */
+  meshDiagnostics?(context: AgentMuxRpcCallContext): Promise<{ report: string }>
   /** Exact capabilities composed by a specialized host; absence preserves the normal complete service. */
   exposedMethods?: ReadonlySet<AgentMuxRpcMethod>
   execute?(request: AgentMuxControlRequest, nameContext?: AgentMuxNameContext,
@@ -606,6 +608,7 @@ const NATIVE_FIELDS = {
   'agent.takeover.ls': ['expectedRuntimeId', 'direction', 'subject', 'cursor', 'limit'],
   'agent.spawn.ls': ['hostId', 'participantSessionId', 'direction', 'creatorRuntimeId', 'cursor', 'limit'],
   'agent.handoff': ['toAgentSessionId', 'taskId'], 'agent.output': ['agentSessionId', 'afterByte', 'follow'],
+  'mesh.diagnose': [],
   'system.diagnostics.inspect': ['target', 'includeRaw', 'includeRelated', 'budget'],
   'app.mobile.assets.inspect': ['hostId', 'operationId', 'client'],
   'app.mobile.assets.activate': ['hostId', 'operationId', 'candidatePath', 'candidateDigest', 'expectedActiveRevision'],
@@ -1337,6 +1340,32 @@ export class AgentMuxRpcService {
     // These finite directory reads borrow the exact opening lifetime. Cancelling
     // this reader does not cancel an admitted write or the shared connection.
     if ((method === 'space.ls' || method === 'space.inspect') && context.openingSignal) context = { ...context, signal: context.openingSignal }
+    if (method === 'mesh.diagnose') {
+      rpcRecord(params, NATIVE_FIELDS['mesh.diagnose'])
+      if (context.transport !== 'unix' || context.principal?.kind !== 'user' ||
+        context.principal.id !== `local-user:${process.getuid?.() ?? 'current'}` || context.routeDelegation) {
+        throw new AgentMuxError('Read these diagnostics on the original Mac through its local Desktop.', 'CONTROL_PERMISSION_DENIED')
+      }
+      if (!this.ports.meshDiagnostics) throw new AgentMuxError('This endpoint has no Desktop Mesh diagnostics owner. Read from the running Desktop on this Mac.', 'CONTROL_UNAVAILABLE')
+      const signal = context.openingSignal ?? context.signal
+      signal?.throwIfAborted()
+      if (context.caller) {
+        // A Desktop may also have connected remote Hosts. Only the original local
+        // session owner may verify this capability before observing the Mac.
+        try {
+          const locals = (await this.clients('local')).filter(scope => scope.hostId === 'local' && !this.endpointUnverified(scope.client))
+          if (locals.length !== 1) throw new AgentMuxError('The original local Agent owner is unavailable.', 'AGENT_CALLER_UNAVAILABLE')
+          await locals[0]!.client.authorizeRetainedAgentCaller(context.caller.capability, context.caller.agentSessionId)
+        } catch (cause) {
+          const error = new AgentMuxError('The original local Agent could not be verified. Use Copy diagnostics in the Mesh or Node settings on this Mac.', cause instanceof AgentMuxError ? cause.code : 'AGENT_CALLER_UNAVAILABLE')
+          error.cause = cause
+          throw error
+        }
+      }
+      await context.assertCurrent?.(); await this.assertRuntimeFence(context)
+      signal?.throwIfAborted()
+      return await this.ports.meshDiagnostics({ ...context, ...(signal ? { signal } : {}) }) as AgentMuxRpcResult<M>
+    }
     if (isStorageRecoveryMethod(method)) {
       if (context.transport !== 'unix' || context.principal?.kind !== 'user' || !context.principal.id || context.caller !== undefined || context.routeDelegation !== undefined)
         throw new AgentMuxError('Storage recovery requires the original local Unix user without an Agent caller or delegated route.', 'CONTROL_PERMISSION_DENIED')

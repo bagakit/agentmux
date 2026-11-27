@@ -7,6 +7,7 @@ import { observeSpaceSessionStates } from './space-session-stream.js'
 import type { SpaceAuthorityRef, SpaceWatch } from './space-authority.js'
 import { analyseLocalV8Profile } from './v8-profile-analysis-cli.js'
 import { mintObjectId } from './object-id.js'
+import { defaultAgentMuxControlSocketPath } from './runtime-paths.js'
 import { writeRendererDiagnosticFile } from './renderer-scene-cli.js'
 import { writeRuntimeV8Profile } from './runtime-v8-profile-cli.js'
 import { writeRendererV8Profile } from './renderer-v8-profile-cli.js'
@@ -299,7 +300,18 @@ async function main(): Promise<number> {
     write({ ok: result.status === 'analysed', operation: method, result }); return result.status === 'analysed' ? 0 : 2
   }
   assertAgentToolContextAvailable()
-  const endpoint = await resolveAgentMuxRpcEndpoint(invocation.endpoint)
+  let endpointSelector = invocation.endpoint
+  if (method === 'mesh.diagnose') {
+    const selected = endpointSelector ?? process.env.AGENTMUX_RPC_ENDPOINT
+    if (invocation.sourceHost !== undefined || selected && !selected.startsWith('unix:')) {
+      throw new AgentMuxError('Mesh diagnostics belong to Desktop on this Mac. Run amux mesh diagnose on the Mac to inspect.', 'INVALID_CLI_ARGUMENT')
+    }
+    const original = 'unix:' + defaultAgentMuxControlSocketPath()
+    // Managed local shells receive the original Core socket in their environment.
+    // A named endpoint always stays exact, including an explicit Unix Core socket.
+    if (!selected || endpointSelector === undefined && selected === original) endpointSelector = original + '.desktop'
+  }
+  const endpoint = await resolveAgentMuxRpcEndpoint(endpointSelector)
   if (method === 'system.endpoint' && !invocation.params.inspect) {
     if (invocation.params.stdio) {
       const controller = new AbortController()

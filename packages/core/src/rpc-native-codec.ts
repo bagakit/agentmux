@@ -466,6 +466,11 @@ export function parseRpcNativeResult(method: AgentMuxRpcMethod, value: unknown, 
     if (isConnectionMethod(method)) return parseConnectionResult(method, value, parseConnectionParams(method, params)) as unknown as Record<string, unknown>
     if (isApplicationAccessMethod(method)) return parseApplicationAccessResult(method,value,parseApplicationAccessParams(method,params)) as unknown as Record<string,unknown>
     if (method === 'node.locate') return parseNodeLocateResult(value, parseNodeLocateParams(params)) as unknown as Record<string, unknown>
+    if (method === 'mesh.diagnose') {
+      const { report } = rpcRecord(value, ['report'])
+      if (typeof report !== 'string' || JSON.parse(report)?.schema !== 'agentmux.mesh-local-diagnostics.v1') throw new Error('Invalid Desktop Mesh diagnostics report.')
+      return { report }
+    }
     if (isMeshNetworkMethod(method)) return parseMeshNetworkResult(method, value, parseMeshNetworkParams(method, params)) as unknown as Record<string, unknown>
     if (isNodePublishingMethod(method)) return parseNodePublishingResult(method, value, parseNodePublishingParams(method, params)) as unknown as Record<string, unknown>
     if (method === 'settings.hosts.tailcat.inspect' || method === 'settings.hosts.tailcat.configure') return parseTailcatConfigurationResult(method, value, parseTailcatConfigurationParams(method, params)) as unknown as Record<string, unknown>

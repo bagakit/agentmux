@@ -395,6 +395,7 @@ type NativeParams = StorageRecoveryParamsMap & FocusParams & SpaceLinkParams & M
   'app.mobile.assets.activate': import('./mobile-web.js').MobileAssetsActivateParams
   'app.mobile.assets.loaded': import('./mobile-web.js').MobileAssetsLoadedParams
   'app.mobile.report': import('./mobile-web.js').MobileWebReportParams
+  'mesh.diagnose': Record<string, never>
   'system.diagnostics.inspect': import('./diagnostic-evidence.js').AgentMuxDiagnosticEvidenceInspectParams
   'message.delivery.inspect': { logId: string; hostId?: string }
   'message.delivery.report': { hostId: string; record: import('./delivery-attempt.js').DeliveryAttempt }
@@ -535,6 +536,7 @@ type NativeResult = StorageRecoveryResultMap & FocusResults & SpaceLinkResult & 
   'app.mobile.assets.activate': import('./mobile-web.js').MobileAssetsActivationReceipt
   'app.mobile.assets.loaded': import('./mobile-web.js').MobileAssetsLoadedReceipt
   'app.mobile.report': import('./mobile-web.js').MobileWebReportReceipt
+  'mesh.diagnose': { report: string }
   'system.diagnostics.inspect': import('./diagnostic-evidence.js').AgentMuxDiagnosticEvidenceResult
   'message.delivery.inspect': import('./delivery-attempt.js').DeliveryAttemptLookup
   'message.delivery.report': import('./delivery-attempt.js').DeliveryAttemptLookup
@@ -646,6 +648,7 @@ export const AGENTMUX_RPC_NATIVE_METHODS = {
   'app.mobile.assets.activate': 'long',
   'app.mobile.assets.loaded': 'short',
   'app.mobile.report': 'short',
+  'mesh.diagnose': 'short',
   'system.diagnostics.inspect': 'short',
   'message.delivery.inspect': 'short', 'message.delivery.report': 'long',
   'agent.output': 'long', 'message.inbox.check': 'long', 'message.inbox.ack': 'long',
