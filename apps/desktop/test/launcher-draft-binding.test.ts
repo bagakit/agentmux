@@ -14,12 +14,12 @@ const dom = composerDOM()
 const originalLauncher = useLauncherState.getState()
 const regionId = 'region:launcher-tab'
 beforeEach(() => {
-  useLauncherState.setState({ sections: { workspace: { agents: 'expanded' } } })
+  useLauncherState.setState({ sections: { workspace: { agents: 'expanded', terminal: 'hidden' } } })
   useAppStore.setState({ tabs: { 'launcher-tab': createWorkbenchTab('launcher-tab', { regionId, kind: 'launcher', workspaceId: 'workspace' }) },
     activeWorkspaceId: 'workspace', agentComposerDrafts: {}, recoveryCandidates: [], executorDetections: {} })
 })
 afterEach(async () => { await act(async () => useLauncherState.setState(originalLauncher, true)) })
-async function mount() { await dom.render(createElement(NewTabSurface, { tabGroupId: 'pane', tabId: 'launcher-tab', regionId, visible: false })) }
+async function mount() { await dom.render(createElement(NewTabSurface, { tabGroupId: 'pane', tabId: 'launcher-tab', regionId, visible: true })) }
 
 describe('Launcher input is bound to the original Store draft', () => {
   it('renders the draft stored under its Region across an actual unmount/remount', async () => {
