@@ -60,10 +60,10 @@ export function useConversationReadAhead(input: {
     }
     if (!value.canRead(next.direction)) { demand.current = null; return }
     const reserve = value.readableReserve(next.direction)
-    // A wholly folded prepend can consume a page without adding readable space.
+    // A wholly folded page can consume a page without adding readable space.
     // Another gesture can continue; the completed layout alone cannot.
     const previous = next.reserveBefore
-    if (next.direction === 'earlier' && !next.allowWindowShift && next.accepted && reserve && previous && reserve.distance <= previous.distance + 1 &&
+    if (!next.allowWindowShift && next.accepted && reserve && previous && reserve.distance <= previous.distance + 1 &&
         (reserve.extent ?? 0) <= (previous.extent ?? 0) + 1) {
       demand.current = null
       return
@@ -81,10 +81,11 @@ export function useConversationReadAhead(input: {
     const settle = (accepted: ConversationWindowSnapshot | null) => {
       if (demand.current !== next) return
       if (!accepted) { demand.current = null; return }
-      // Displacing newer records spends the motion the reader supplied. Layout
+      // Displacing records spends the motion the reader supplied. Layout
       // changes can fill a reserve, but cannot authorize another eviction.
-      const before = frame.window.outside.newer, after = accepted.window.outside.newer
-      if (next.direction === 'earlier' && after && (!before || before.revision !== after.revision ||
+      const opposite = next.direction === 'earlier' ? 'newer' : 'older'
+      const before = frame.window.outside[opposite], after = accepted.window.outside[opposite]
+      if (after && (!before || before.revision !== after.revision ||
           conversationRecordId(before.record) !== conversationRecordId(after.record))) {
         demand.current = null
         return

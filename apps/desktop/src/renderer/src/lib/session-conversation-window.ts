@@ -179,16 +179,16 @@ export function useSessionConversationWindow(reading: ConversationReading | unde
   }
   const readErrorCode = (view.error as (Error & { code?: string }) | null)?.code
   const staleWindow = readErrorCode === 'AGENT_CONVERSATION_VIEW_EXPIRED' || readErrorCode === 'AGENT_CONVERSATION_BASE_MISMATCH'
-  const coverageFull = view.earlierWindowFull
+  const windowFullDirection = view.windowFullDirection
   // A full window is the normal end of background coverage, not a read failure.
-  const automaticReadError = intent.current === 'coverage' && view.errorOperation === 'older' && !coverageFull ? view.error : null
+  const automaticReadError = intent.current === 'coverage' && view.errorOperation === 'older' && windowFullDirection !== 'earlier' ? view.error : null
   const acceptedViewExpired = view.errorOperation !== 'latest' && view.errorOperation !== 'reopen' && readErrorCode === 'AGENT_CONVERSATION_VIEW_EXPIRED'
   const canReadDirection = (direction: ReadingDirection): boolean => {
     const operation = direction === 'earlier' ? 'older' : 'newer'
     const window = view.snapshot?.window
     return Boolean(reading?.enabled && !view.held && conversationDirectionCursor(view.snapshot, operation) &&
       !directionProgress.isStalled(direction, window) &&
-      !acceptedViewExpired && (view.errorOperation !== operation || coverageFull))
+      !acceptedViewExpired && (view.errorOperation !== operation || windowFullDirection === direction))
   }
   const coverageLoading = view.loading && view.operation === 'older' && intent.current === 'coverage'
   const prepareDirection = (direction: ReadingDirection, progress?: ConversationReadProgress, allowWindowShift = true): Promise<ConversationWindowSnapshot | null> | null => {
@@ -196,8 +196,8 @@ export function useSessionConversationWindow(reading: ConversationReading | unde
     cancelCoverage()
     if (!original || !canReadDirection(direction)) return null
     const operation = direction === 'earlier' ? 'older' : 'newer'
-    const preserveCurrent = direction === 'earlier' && !allowWindowShift
-    if (preserveCurrent && coverageFull) return null
+    const preserveCurrent = !allowWindowShift
+    if (preserveCurrent && windowFullDirection === direction) return null
     const pending = view.readDirection(operation, original, progress, preserveCurrent)
     if (!pending) return null
     markNavigation(operation)
@@ -211,7 +211,7 @@ export function useSessionConversationWindow(reading: ConversationReading | unde
     })
   }
   const readEarlier = () => { if (!prepareDirection('earlier')) void navigate('older') }
-  const readError = !automaticReadError && !coverageFull ? view.error : null
+  const readError = automaticReadError ? null : windowFullDirection ? view.sourceError : view.error
   const issue = readError ? { kind: 'read' as const, message: readError.message }
     : bindingChanged ? { kind: 'source' as const, message: 'Native source changed. The original window is retained.' }
     : view.observationError ? { kind: conversationObservationKind(view.observationError, view.inspect().watch.closed), message: view.observationError.message } : null
@@ -238,7 +238,7 @@ export function useSessionConversationWindow(reading: ConversationReading | unde
     historyBoundary: boundary.current && boundaryIndex > 0 ? { beforeRecordId: boundary.current,
       recordedAt: previousRecord?.completedAt ?? previousRecord?.startedAt } : null,
     canOpenFreshCurrent, currentOutside, newerOutside: currentOutside, hasNewer: view.hasNewer, hasMore: view.hasMore,
-    earlierWindowFull: coverageFull, readEarlier, readNewer: () => { cancelCoverage(); void navigate('newer') },
+    windowFullDirection, readEarlier, readNewer: () => { cancelCoverage(); void navigate('newer') },
     canReadDirection, prepareDirection, cancelCoverage,
     retryLabel: expiredHistorical ? 'Read current records' : 'Retry',
     retry: () => {

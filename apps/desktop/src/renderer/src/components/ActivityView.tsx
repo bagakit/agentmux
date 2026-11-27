@@ -584,8 +584,9 @@ export function ActivityView({
     if (!readingActive || !direction) return
     readingWindow.cancelCoverage()
     const edge = direction < 0 ? 'earlier' : 'newer'
-    const full = edge === 'earlier' && readingWindow.earlierWindowFull
-    const atEdge = full && readingEdgeDistance(edge, el) <= 1
+    const full = readingWindow.windowFullDirection === edge
+    const atEdge = full && readingEdgeDistance(edge, el) <= 1 &&
+      readingEdgeDistance(edge === 'earlier' ? 'newer' : 'earlier', el) > 1
     if (!readingWindow.canReadDirection(edge) || (full ? !atEdge : !readingEdgeIsNear(edge, el, delta))) {
       readAhead.cancel(); return
     }
@@ -631,7 +632,7 @@ export function ActivityView({
     }
     el.addEventListener('scroll', handle, { passive: true })
     return () => el.removeEventListener('scroll', handle)
-  }, [feedEl, readingWindow.historical, readingWindow.loading, readingWindow.hasMore, readingWindow.hasNewer, readingWindow.error, readingWindow.coverageLoading, readingWindow.loadingEarlier, readingWindow.earlierWindowFull, conversationReading?.enabled, readingEnabled])
+  }, [feedEl, readingWindow.historical, readingWindow.loading, readingWindow.hasMore, readingWindow.hasNewer, readingWindow.error, readingWindow.coverageLoading, readingWindow.loadingEarlier, readingWindow.windowFullDirection, conversationReading?.enabled, readingEnabled])
 
   // The frame's layout effect owns its pin. The shared BodyWork handles later mounted or resized bodies.
   useEffect(() => {

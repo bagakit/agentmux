@@ -312,7 +312,7 @@ export function parseConversationTimelineReadInput(value: unknown): Conversation
     return bad('Committed input projection is available only to ordinary reading views.', 'INVALID_CONTROL_REQUEST')
   if (p.record !== undefined && (p.anchor !== undefined || p.view !== undefined || p.nativeSource !== undefined)) return bad('An exact current record cannot be combined with another read mode.')
   if (p.preserveCurrent !== undefined && typeof p.preserveCurrent !== 'boolean') return bad('Window preservation must be a boolean.')
-  if (p.preserveCurrent && (p.cursor === undefined || p.record !== undefined || p.anchor !== undefined || p.view !== undefined || p.nativeSource !== undefined)) return bad('Window preservation requires the original older cursor and its wire continuations.')
+  if (p.preserveCurrent && (p.cursor === undefined || p.record !== undefined || p.anchor !== undefined || p.view !== undefined || p.nativeSource !== undefined)) return bad('Window preservation requires an original adjacent cursor and its wire continuations.')
   const record = p.record === undefined ? undefined : itemRef(p.record, { hostId: text(rpcRecord(p.record).hostId), agentSessionId: ref.agentSessionId })
   const native = p.nativeSource === undefined ? undefined : rpcRecord(p.nativeSource, ['providerId', 'nativeSessionId'])
   return { ...ref, ...options(p), ...(p.preserveCurrent === undefined ? {} : { preserveCurrent: p.preserveCurrent as boolean }), ...(record ? { record } : {}), ...(native ? { nativeSource: { providerId: text(native.providerId), nativeSessionId: text(native.nativeSessionId) } } : {}),

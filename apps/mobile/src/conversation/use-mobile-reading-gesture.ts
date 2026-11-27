@@ -32,8 +32,8 @@ export function useMobileReadingGesture(reading: Reading, identity: string, acti
       : null,
     read: (direction, _continuation, allowWindowShift) => {
       if (!frame) return null
-      const preserveCurrent = direction === 'earlier' && !allowWindowShift
-      if (preserveCurrent && reading.earlierWindowFull) return null
+      const preserveCurrent = !allowWindowShift
+      if (preserveCurrent && reading.windowFullDirection === direction) return null
       const next = reading.readDirection(direction === 'earlier' ? 'older' : 'newer', frame, undefined, preserveCurrent)
       if (!next) return null
       pauseFollowing()
@@ -43,13 +43,14 @@ export function useMobileReadingGesture(reading: Reading, identity: string, acti
   function move(node: HTMLElement, delta: number) {
     if (!delta) return
     const direction = delta < 0 ? 'earlier' : 'newer'
-    const full = direction === 'earlier' && reading.earlierWindowFull
-    const atEarlierEdge = full && edgeDistance(node, 'earlier') <= 1
-    if (!canRead(direction) || (full ? !atEarlierEdge : !nearEdge(node, direction, 2, delta))) {
+    const full = reading.windowFullDirection === direction
+    const atEdge = full && edgeDistance(node, direction) <= 1 &&
+      edgeDistance(node, direction === 'earlier' ? 'newer' : 'earlier') > 1
+    if (!canRead(direction) || (full ? !atEdge : !nearEdge(node, direction, 2, delta))) {
       ahead.cancel()
       return
     }
-    ahead.request(direction, { force: true, allowWindowShift: atEarlierEdge })
+    ahead.request(direction, { force: true, allowWindowShift: atEdge })
   }
   return {
     cancel: ahead.cancel,

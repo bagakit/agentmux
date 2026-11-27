@@ -135,7 +135,7 @@ export function useHostedConversation(client: MobileConversationClient | null, i
   const refresh = useCallback(async (includeMetadata = true, afterActivation = false) => {
     await Promise.all([view.refresh({ afterActivation }), ...(includeMetadata ? [readMetadata()] : [])])
   }, [view.refresh, readMetadata])
-  const readError = view.earlierWindowFull ? view.sourceError : view.error
+  const readError = view.windowFullDirection ? view.sourceError : view.error
   const failedRead = Boolean(readError || view.observationError)
   const failedAnswers = Boolean(answers.error || answers.observationError)
   const retryReading = useCallback(async (afterActivation = false) => {
@@ -144,8 +144,8 @@ export function useHostedConversation(client: MobileConversationClient | null, i
   const activity = active && selected.activity?.owner === activityOwner &&
     selected.activity.hostId === selected.session?.hostId && selected.activity.runId === selected.session?.run.runId ? selected.activity.observation : null
   return { id: selected.id, metadataClient: selected.owner, agentIssue: selected.agentIssue, session: selected.session, metadata: selected.metadata, disconnected: selected.disconnected, activity, readProcessDetail: view.readProcessDetail, held: view.held, acceptHeld: view.acceptHeld, page: reading?.historyPage ?? null, timeline: reading?.captured ?? null, projection: reading,
-    frame: view.snapshot, readDirection: view.readDirection, failedOperation: view.earlierWindowFull ? null : view.errorOperation,
-    earlierWindowFull: view.earlierWindowFull, readError, readActivity: { sourceRead: view.sourceRead, loading: view.loading },
+    frame: view.snapshot, readDirection: view.readDirection, failedOperation: view.windowFullDirection ? null : view.errorOperation,
+    windowFullDirection: view.windowFullDirection, readError, readActivity: { sourceRead: view.sourceRead, loading: view.loading },
     pageOwner: view.snapshot ? pageOwner.current?.owner ?? null : null, answerContext, reading: view.loading, explicitReading: view.explicitReading || answers.explicitReading,
     olderWindow: view.historical, capturedHasMore: view.hasMore, newerAvailable: view.newerAvailable || view.held,
     notice: [readError, view.observationError, answers.error, answers.observationError].flatMap(error => error ? [error.message] : []).join('\n') || null,

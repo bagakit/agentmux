@@ -1127,7 +1127,7 @@ async function read(input: ConversationTimelineReadInput | ConversationChangesIn
   if (state.snapshotId) {
     if (Boolean(state.preserveCurrent) !== requestedPreservation) return fail('The wire continuation changed its original window preservation policy.', 'AGENT_SESSION_HISTORY_INVALID_CURSOR')
   } else if (requestedPreservation) {
-    if (!state.viewId || state.pageIndex === undefined || state.direction || state.batch || state.anchor) return fail('Window preservation requires the original older-page adjacency.', 'AGENT_SESSION_HISTORY_INVALID_CURSOR')
+    if (!state.viewId || state.pageIndex === undefined || state.batch || state.anchor) return fail('Window preservation requires an original adjacent page.', 'AGENT_SESSION_HISTORY_INVALID_CURSOR')
     state.preserveCurrent = true
   }
   const preserveCurrent = state.preserveCurrent === true
@@ -1345,7 +1345,7 @@ async function read(input: ConversationTimelineReadInput | ConversationChangesIn
       let retainedBytes = positionBytes + [...sizes.values()].reduce((sum, size) => sum + size, 0) +
         [...heads.values()].filter(row => !sizes.has(row.id) || records.get(row.id)?.revision !== row.revision)
           .reduce((sum, row) => sum + measuredBodyBytes(row), 0)
-      if (preserveCurrent && (retainedCount > CONVERSATION_MAX_WINDOW_RECORDS || retainedBytes > CONVERSATION_MAX_UNIT_BYTES)) return fail('This older expansion cannot retain the accepted window within its record and byte budgets. Continue explicit history navigation or retain the current live view.', 'AGENT_CONVERSATION_WINDOW_FULL')
+      if (preserveCurrent && (retainedCount > CONVERSATION_MAX_WINDOW_RECORDS || retainedBytes > CONVERSATION_MAX_UNIT_BYTES)) return fail('This adjacent page cannot retain the accepted window within its record and byte budgets. The original window and continuation remain available.', 'AGENT_CONVERSATION_WINDOW_FULL')
       const removed = new Set<string>(), boundary = (unit: CompleteUnit) => {
         const record = unit.records.find(record => record.id === unit.event.anchorId) ?? unit.records[0]!
         return { record: record.reference!, revision: record.revision }
@@ -1376,7 +1376,7 @@ async function read(input: ConversationTimelineReadInput | ConversationChangesIn
         return fail('Another read advanced the accepted window. Read its complete original window to recover.', 'AGENT_CONVERSATION_VIEW_EXPIRED')
       let projected = projection(ref, frontier.scope, rows, loaded.batch.coverage, inputAdoption, preserveCurrent, retainedUnits, noticeOrigins)
       let unitBytes = projected.units.reduce((sum, unit) => sum + measuredBodyBytes(unit), 0)
-      if (preserveCurrent && unitBytes > CONVERSATION_MAX_UNIT_BYTES) return fail('This older expansion cannot retain the accepted canonical contributions within its assembly budget. The original live view and continuation remain available.', 'AGENT_CONVERSATION_WINDOW_FULL')
+      if (preserveCurrent && unitBytes > CONVERSATION_MAX_UNIT_BYTES) return fail('This adjacent page cannot retain the accepted canonical contributions within its assembly budget. The original window and continuation remain available.', 'AGENT_CONVERSATION_WINDOW_FULL')
       for (const unit of mode === 'changes' || state.direction === 'newer' ? projected.units : [...projected.units].reverse()) {
         if (unitBytes <= CONVERSATION_MAX_UNIT_BYTES) break
         if (unit.records.some(record => protectedIds.has(record.id))) continue
