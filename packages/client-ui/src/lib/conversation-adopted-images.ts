@@ -39,7 +39,7 @@ export function conversationAdoptedImages(records: readonly ConversationSourceRe
     const part = parts[i + 1], native = images[i]!
     if (part?.kind !== 'resource' || part.resourceType !== 'image' || image.observation !== 'confirmed' || image.bodyRevision !== bodyRevision ||
       image.upload.revision !== native.revision || image.upload.mimeType !== native.mimeType || image.upload.byteLength !== native.byteLength) return
-    const token = splitPastedImageReferences(body.text.slice(image.start, image.end))
+    const token = splitPastedImageReferences(body.text.slice(image.start, image.end).trimEnd())
     if (token.length !== 1 || token[0]?.kind !== 'image') continue
     const path = token[0].path
     // An inert or repeated mention has no unique inline reader. Keep the recorded part in its original position.
