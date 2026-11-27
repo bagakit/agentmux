@@ -61,7 +61,7 @@ export function ConversationOutlineGroup({ group, active, visible, openReader, p
       if (!retained) { reader.current?.close(); reader.current = child }
       accepted = true
       setPage(previous => {
-        const byPosition = new Map(previous?.revision === revision ? previous.byPosition : [])
+        const byPosition = new Map(previous && previous.revision === revision ? previous.byPosition : [])
         const first = position.count - position.offset - batch.length
         batch.forEach((record, index) => byPosition.set(first + index, record))
         return { byPosition, revision, count, nextOffset: offset + batch.length, hasLatest: true, older: snapshot.window.navigation.older }

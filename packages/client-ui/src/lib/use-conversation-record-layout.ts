@@ -105,8 +105,11 @@ function protection(root: HTMLElement | null, previous: ReadonlyMap<string, Plac
   if (range || focused && focused !== document?.body && root?.contains(focused)) {
     for (const node of root?.querySelectorAll<HTMLElement>('[data-conversation-layout-key]') ?? []) {
       const key = node.dataset.conversationLayoutKey!, prior = previous.get(key), next = incoming.get(key)
+      // An outline child owns its disclosed headers and exact bodies. Only its
+      // shell belongs to this transaction, so unchanged child nodes stay readable.
+      if (!prior && !next && node.closest('[data-conversation-process-group]')) continue
       if (prior && next && prior.version === next.version && prior.parent === next.parent && prior.mount === next.mount) continue
-      const protectedNode = readingNode(node) ?? node
+      const protectedNode = node.hasAttribute('data-conversation-process-group') && !next ? node : readingNode(node) ?? node
       try { if (range?.intersectsNode(protectedNode)) return 'selection' } catch { return 'selection' }
       // Ordinary same-node updates retain focus. Exact deferred detail state has a
       // versioned mount key: replacing it removes its controls even in the same parent.
