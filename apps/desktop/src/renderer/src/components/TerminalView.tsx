@@ -664,6 +664,7 @@ function TerminalViewOwner({
     const terminal = terminalRef.current
     if (!visible) clearLinkPreview()
     if (!visible && terminal) rememberViewport(terminal)
+    if (terminal) terminal.options.renderRowsEnabled = visible
     searchOwnerRef.current?.setVisible(visible)
     webglVisibilityRef.current?.(visible)
     viewportRef.current?.setVisible(visible)
@@ -744,6 +745,7 @@ function TerminalViewOwner({
     const writes = { live: writeCost(), history: writeCost(), checkpoint: writeCost() }
     const terminal = new Terminal({
       ...terminalOptions(themeId, fontSizeRef.current),
+      renderRowsEnabled: visibleRef.current,
       scrollback: 5_000
     })
     const kittyInputMode = installTerminalKittyInputMode(terminal)
