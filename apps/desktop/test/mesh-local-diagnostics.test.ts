@@ -22,7 +22,7 @@ async function originalMac() {
   vi.stubEnv('AGENTMUX_RUNTIME_DIRECTORY', join(directory, 'original-socket'))
   const workbench = new WorkbenchUserStateStore(join(profile, 'workbench-user-state.json'))
   return { profile, storePath: join(profile, 'agent-sessions.json'), build: null, appVersion: 'test', rendererId: null,
-    lastRecoveryCheck: null, lastDevicesRouteRead: null, savedDevices: () => workbench.meshDiagnosticSettings() }
+    lastRecoveryCheck: null, lastLocalRouteRead: null, savedDevices: () => workbench.meshDiagnosticSettings() }
 }
 it('returns file and recovery evidence when the original socket is missing, without creating a database or separate identity', async () => {
   const source = await originalMac(), privateText = 'PRIVATE_RECORD_DO_NOT_EXPORT'
