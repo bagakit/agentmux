@@ -250,6 +250,38 @@ it('equal task bodies from different group scopes reopen their own original prep
   host.remove()
 })
 
+it('different actions with identical instructions in one group reopen their own Launcher', async () => {
+  const before = useAppStore.getState(), config = before.config!
+  const instruction = 'Review the original selection.'
+  useAppStore.setState({ config: { ...config, agentDerivedActions: { actions: [
+    { id: 'compare', label: 'Compare', base: 'new-agent', sourceCount: 'both', instruction },
+    { id: 'audit', label: 'Audit', base: 'new-agent', sourceCount: 'both', instruction }
+  ] } } })
+  const contexts = createFocusProjectionSelector()(before).laneContexts
+  const lane = deriveFocusProjectLanes(contexts, config).find(lane => lane.projectId === project.id)!
+  const host = document.createElement('div'); document.body.append(host)
+  await dom.render(<FocusGroupDiscussion lane={lane} contexts={contexts} active container={host} />)
+  await chooseNewAgent(); await click('[data-mote-task-action-id="custom:compare"]')
+  const afterCompare = useAppStore.getState(), comparison = Object.values(afterCompare.tabs).find(tab => !before.tabs[tab.id])!
+  await click('[data-mote-task-action-id="custom:audit"]')
+  const afterAudit = useAppStore.getState(), audit = Object.values(afterAudit.tabs).find(tab => !afterCompare.tabs[tab.id])!
+  expect(afterAudit.agentComposerDrafts[audit.layout.activeRegionId]).toBe(instruction)
+  expect(afterAudit.agentComposerDrafts[comparison.layout.activeRegionId]).toBe(instruction)
+  await click('[data-mote-task-action-id="custom:compare"]')
+  const reopened = useAppStore.getState()
+  expect(reopened.layouts[project.id]!.groups.find(group => group.id === 'group-' + project.id)!.activeTabId).toBe(comparison.id)
+  expect(Object.keys(reopened.tabs)).toEqual(Object.keys(afterAudit.tabs))
+  expect(reopened.agentComposerDrafts).toBe(afterAudit.agentComposerDrafts)
+  const originalGroup = 'group-' + project.id
+  await act(async () => reopened.moveTabToNewGroup(project.id, comparison.id, originalGroup, originalGroup, 'right'))
+  const movedGroup = useAppStore.getState().layouts[project.id]!.groups.find(group => group.tabOrder.includes(comparison.id))!
+  expect(movedGroup.id).not.toBe(originalGroup)
+  await click('[data-mote-task-action-id="custom:audit"]')
+  await click('[data-mote-task-action-id="custom:compare"]')
+  expect(useAppStore.getState().layouts[project.id]!.activeGroupId).toBe(movedGroup.id)
+  host.remove()
+})
+
 it('a Collection requires an explicit project and keeps New Agent selected after its exact target changes', async () => {
   const remote = { ...other, hostId: 'audit-remote', name: project.name }
   const original = useAppStore.getState().config!
@@ -318,6 +350,26 @@ it('actual group membership changes supersede a pending consultation before orig
   expect(useAppStore.getState().agentComposerDrafts).toBe(before.agentComposerDrafts)
 })
 
+it('changing the open group keeps its admitted task receipt and original member references', async () => {
+  const before = useAppStore.getState(), contexts = createFocusProjectionSelector()(before).laneContexts
+  const lane = deriveFocusProjectLanes(contexts, before.config).find(lane => lane.projectId === project.id)!
+  const host = document.createElement('div'); document.body.append(host)
+  const render = (currentLane: typeof lane) => dom.render(<FocusGroupDiscussion lane={currentLane} contexts={contexts} active container={host} />)
+  await render(lane)
+  await click('[data-mote-task-action-id="analyze"]')
+  const queue = useAppStore.getState().agentSteerQueues['main-ui']
+  expect(queue).toHaveLength(1)
+  await render({ ...lane, contextRefs: lane.contextRefs.slice(0, 1) })
+  expect(host.querySelector('[data-mote-task-action-id]')).toBeNull()
+  const receipt = host.querySelector('.mote-task-action__result')
+  expect(receipt).not.toBeNull()
+  expect(receipt!.textContent).toContain('Task queued')
+  expect(host.querySelector('.mote-task-details pre')?.textContent).toBe(queue![0]!.text)
+  expect(useAppStore.getState().agentSteerQueues['main-ui']).toBe(queue)
+  requestPmoTeamsTopicFloatingClose()
+  host.remove()
+})
+
 it('keeps the original Launcher target when its project directory changes while Derive is open', async () => {
   const before = useAppStore.getState(), contexts = createFocusProjectionSelector()(before).laneContexts
   const lane = deriveFocusProjectLanes(contexts, before.config).find(lane => lane.projectId === project.id)!
@@ -333,6 +385,30 @@ it('keeps the original Launcher target when its project directory changes while 
   expect(useAppStore.getState().tabs).toBe(before.tabs)
   expect(useAppStore.getState().agentComposerDrafts).toBe(before.agentComposerDrafts)
   expect(document.querySelector('.mote-task-action__result')?.textContent).toContain('selected project is no longer confirmed')
+  await act(async () => useAppStore.setState({ config: before.config }))
+  await click('[data-mote-task-action-id="organize"]')
+  const recovered = useAppStore.getState(), newTabs = Object.values(recovered.tabs).filter(tab => !before.tabs[tab.id])
+  expect(newTabs).toHaveLength(1)
+  expect(newTabs[0]!.workspaceId).toBe(project.id)
+  expect(recovered.agentComposerDrafts[newTabs[0]!.layout.activeRegionId]).toBe(getAmuxProtocolTemplate('focus-task', 'organize'))
+  expect(recovered.agentComposerDrafts.first).toBe(before.agentComposerDrafts.first)
+  host.remove()
+})
+
+it.each([0, 100, 1000])('a display update reads no extra members in a stable open selection with %i neighbors', async count => {
+  const before = useAppStore.getState(), config = before.config!
+  const contexts = createFocusProjectionSelector()(before).laneContexts
+  const original = deriveFocusProjectLanes(contexts, config).find(lane => lane.projectId === project.id)!
+  let reads = 0
+  const neighbors = Array.from({ length: count }, (_, index) => ({ hostId: original.hostId, get id() { reads++; return `neighbor-${index}` } }))
+  const lane = { ...original, contextRefs: [...original.contextRefs, ...neighbors] }
+  const first = original.contextRefs[0]!, selection = new Set([JSON.stringify([first.hostId, first.id])])
+  const host = document.createElement('div'); document.body.append(host)
+  await dom.render(<FocusGroupDiscussion lane={lane} contexts={contexts} selection={selection} active container={host} />)
+  expect(host.querySelector('.mote-task-action__recipient')?.textContent).toContain('1 Agent')
+  reads = 0
+  await act(async () => useAppStore.setState({ config: { ...config, hosts: config.hosts.map(host => ({ ...host, label: `${host.label} renamed` })) } }))
+  expect(reads).toBe(0)
   host.remove()
 })
 

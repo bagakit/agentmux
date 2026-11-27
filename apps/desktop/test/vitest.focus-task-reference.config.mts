@@ -5,8 +5,7 @@ const root = resolve(import.meta.dirname, '../../..')
 const mutants = {
   'ignore-canonical-project': ['lib/focus-group-reference.ts', "if (lane.projectSpaceId) return { kind: 'project', hostId: lane.hostId, projectSpaceId: lane.projectSpaceId }", ''],
   'drop-main-reference': ['lib/mote-task-handoff.ts', '...(task.focusTask ? { focusTask: task.focusTask } : {})', ''],
-  'drop-launcher-reference': ['components/FocusGroupDiscussion.tsx', 'openFocusGroupAgentLauncher(project, prompt, current, focusTask)', 'openFocusGroupAgentLauncher(project, prompt, current)'],
-  'prompt-only-receipt': ['components/FocusGroupDiscussion.tsx', 'moteTaskPacketKey(prompt, focusTask)', 'prompt']
+  'drop-launcher-reference': ['components/FocusGroupDiscussion.tsx', 'openFocusGroupAgentLauncher(project, prompt, current, focusTask, executorId)', 'openFocusGroupAgentLauncher(project, prompt, current, undefined, executorId)']
 } as const
 const selected = process.env.AGENTMUX_FOCUS_TASK_REFERENCE_MUTANT as keyof typeof mutants | undefined
 if (selected && !mutants[selected]) throw Error('Unknown reference-first task inverse')
@@ -15,7 +14,7 @@ export default defineConfig({ ...base, cacheDir: '.tmp/focus-task-reference-cach
   if (!selected || relative(root, id.split('?')[0]!) !== 'apps/desktop/src/renderer/src/' + mutants[selected][0]) return
   const [, before, after] = mutants[selected]
   const count = code.split(before).length - 1
-  if (count !== (selected === 'prompt-only-receipt' ? 2 : 1)) throw Error('Exact reference-first source anchors required')
+  if (count !== 1) throw Error('Exact reference-first source anchor required')
   applied = true; process.stderr.write('MUTATION_APPLIED=' + selected + '\n')
   return { code: code.replaceAll(before, after), map: null }
 }, buildEnd() { if (selected && !applied) throw Error('Actual reference-first source inverse not consumed') } }],

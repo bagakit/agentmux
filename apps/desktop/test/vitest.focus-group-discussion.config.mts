@@ -11,7 +11,11 @@ const mutations = {
   'live-project': ['renderer/src/components/FocusGroupDiscussion.tsx', 'const { scopeKey, project: exactProject } = source', 'const { scopeKey } = source; const exactProject = lane.collection ? undefined : projects.find(project => project.id === lane.projectId && project.hostId === lane.hostId)'],
   'read-closed-directory': ['renderer/src/components/FocusGroupDiscussion.tsx', 'if (!active) source.active = false', 'if (!active) { source.active = false; contexts.flatMap(context => context.workspace ? [context.workspace] : []) }'],
   'fixed-project-select': ['renderer/src/components/FocusGroupDiscussion.tsx', 'className="focus-group-discussion__project">{exactProject ?', 'className="focus-group-discussion__project">{false ?'],
-  'stale-launcher-reference': ['renderer/src/store.ts', 'if (clearFocusReference) delete notes[owner]', 'if (false) delete notes[owner]']
+  'stale-launcher-reference': ['renderer/src/store.ts', 'if (clearFocusReference) delete notes[owner]', 'if (false) delete notes[owner]'],
+  'latest-launcher-receipt': ['renderer/src/components/MoteTaskAction.tsx', 'open(capturedRecipient, original); return', 'open(capturedRecipient, Object.values(ownedResults ?? {}).at(-1)); return'],
+  'hide-admitted-receipts': ['renderer/src/components/MoteTaskAction.tsx', 'Object.entries(ownedResults ?? {}).map', 'Object.entries(actions.length ? ownedResults ?? {} : {}).map'],
+  'lose-refused-retry': ['renderer/src/components/MoteTaskAction.tsx', "{ state: 'not-queued', ...task, detail: preparation.detail }", "{ state: 'unconfirmed', ...task, detail: preparation.detail }"],
+  'scan-unchanged-members': ['renderer/src/components/FocusGroupDiscussion.tsx', '[active, source, lane.contextRefs])', '[active, source, lane.contextRefs, hosts])']
 } as const
 const selected = process.env.AGENTMUX_FOCUS_GROUP_MUTANT as keyof typeof mutations | undefined
 if (selected && !mutations[selected]) throw Error('Unknown Focus group source inverse')

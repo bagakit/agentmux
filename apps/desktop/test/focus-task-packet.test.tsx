@@ -10,7 +10,7 @@ import { MoteTaskAction } from '../src/renderer/src/components/MoteTaskAction'
 import { useAppStore } from '../src/renderer/src/store'
 import { useLauncherState, checkpointLauncherState } from '../src/renderer/src/lib/launcher-state'
 import { moteEntryDraftKey } from '../src/renderer/src/lib/mote-entry-hold'
-import { prepareMoteTask, moteTaskPacketKey } from '../src/renderer/src/lib/mote-task-packet'
+import { prepareMoteTask } from '../src/renderer/src/lib/mote-task-packet'
 import { api } from '../src/renderer/src/lib/api'
 import { composerConfig, composerDOM, composerSession } from './helpers/composer-dom-fixture'
 import { installNoteCanvasGeometry } from './helpers/note-canvas-dom'
@@ -113,30 +113,28 @@ it('the unconfirmed-Main original draft retains its typed reference through real
   expect(useLauncherState.getState().setTaskDraft(key, { prompt: 'Other task', focusTask })).toBe(false)
 })
 
-it('New Agent receives and reopens the original complete packet while legacy strings keep their original callback shape', async () => {
-  const onTask = vi.fn(), onOpen = vi.fn()
+it('New Agent receives the complete packet and opens its returned receipt', async () => {
+  const open = vi.fn(), onTask = vi.fn(() => ({ kind: 'prepared' as const, open }))
   await dom.render(<MoteTaskAction scopeKey="group" orientation="vertical" actions={[{ id: 'inspect', label: 'Inspect', createTask: async () => ({ prompt: 'Same consultation', focusTask }) }]}
-    newAgent={{ key: 'project', onTask, onOpen }} />)
+    newAgent={{ key: 'project', onTask }} />)
   await chooseNewAgent(); await click('Inspect')
-  expect(onTask).toHaveBeenCalledWith('Same consultation', expect.any(Function), focusTask)
+  expect(onTask).toHaveBeenCalledWith('Same consultation', expect.any(Function), focusTask, undefined)
   await click('Inspect')
-  expect(onOpen).toHaveBeenCalledExactlyOnceWith('Same consultation', focusTask)
+  expect(open).toHaveBeenCalledExactlyOnceWith()
   expect(onTask).toHaveBeenCalledOnce()
   await dom.render(<MoteTaskAction scopeKey="legacy" orientation="vertical" actions={[{ id: 'legacy', label: 'Legacy', createTask: async () => 'Legacy consultation' }]}
-    newAgent={{ key: 'legacy-project', onTask, onOpen }} />)
+    newAgent={{ key: 'legacy-project', onTask }} />)
   await chooseNewAgent(); await click('Legacy')
-  expect(onTask.mock.calls[1]).toHaveLength(2)
-  expect(onTask.mock.calls[1]![0]).toBe('Legacy consultation')
+  expect(onTask).toHaveBeenLastCalledWith('Legacy consultation', expect.any(Function), undefined, undefined)
 })
 
-it('a logical task keeps every qualified member beyond one read batch and complete packet keys distinguish equal bodies', () => {
+it('a logical task freezes every qualified member beyond one read batch', () => {
   const original = { prompt: 'Same consultation', focusTask: { ...focusTask, selection: { kind: 'members' as const,
     references: Array.from({ length: 300 }, (_, index) => ({ hostId: 'original-host', contextId: 'original-context-' + index })) } } }
   const task = prepareMoteTask(original)
   expect(task.focusTask!.selection.kind).toBe('members')
   if (task.focusTask!.selection.kind !== 'members') throw Error('Expected exact member selection')
   expect(task.focusTask!.selection.references).toHaveLength(300)
-  expect(moteTaskPacketKey(task.prompt, task.focusTask)).not.toBe(moteTaskPacketKey(task.prompt, focusTask))
   original.focusTask.selection.references.splice(0)
   expect(task.focusTask!.selection.references).toHaveLength(300)
 })
