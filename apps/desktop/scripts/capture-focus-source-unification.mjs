@@ -18,6 +18,8 @@ const creationRelations=process.argv[4]==='--creation-relations', creationMutati
 const cardRecency=process.argv[4]==='--card-recency', recencyMutation=process.env.AGENTMUX_FOCUS_RECENCY_MUTATION
 assert.ok(!cardRecency || !recencyMutation || ['source-order', 'timeline-update-is-activity'].includes(recencyMutation), 'Known Focus recency mutation')
 const taskLayout=process.argv[4]==='--task-layout'||creationRelations||cardRecency||workfaces,inlineRename=process.argv[4]==='--inline-rename'
+const renameMutation = process.env.AGENTMUX_FOCUS_RENAME_MUTATION
+assert.ok(!inlineRename || !renameMutation || ['hide-edit-body', 'separate-edit-actions'].includes(renameMutation), 'Known Focus rename mutation')
 const mentions=process.argv[4]==='--agent-mentions'
 const agentPins=process.argv[4]==='--agent-pins', pinMutation=process.env.AGENTMUX_FOCUS_PIN_MUTATION
 assert.ok(!agentPins || !pinMutation || ['unqualified-sid','unscoped-groups','omit-shortcut-menu','discard-pin-mode','identical-pin-glyphs','omit-priority-recap','shrink-priority-rows','shortcuts-first','stack-priority-copy','starve-priority-recap'].includes(pinMutation),'Known Focus Agent pin mutation')
@@ -301,6 +303,14 @@ try{
       const code=source.replace(target,'.focus-project-lanes__rows { position: static;')
       transformations.push({path:relative(root,path),mutation:creationMutation,sourceSHA256:hash(source),loadedSHA256:hash(code)})
       return{contents:code,loader:'css'}
+    }
+    if (inlineRename && renameMutation && path.endsWith('/styles/focus-context.css')) {
+      const broken = renameMutation === 'hide-edit-body'
+        ? '.focus-context--renaming .focus-context__detail { visibility: hidden !important; }'
+        : '.focus-context--renaming :is(button[aria-label="Save name"], button[aria-label="Cancel rename"]) { transform: translateY(125%) !important; }'
+      const code = source + '\n' + broken
+      transformations.push({ path: relative(root, path), mutation: renameMutation, sourceSHA256: hash(source), loadedSHA256: hash(code) })
+      return { contents: code, loader: 'css' }
     }
     if(creationRelations && creationMutation==='omit-related-paint' && path.endsWith('/styles/focus-context.css')){
       const target=/\.focus-context-card\[data-focus-card-key\]\[data-focus-creation-related\] \{[^}]+\}/g

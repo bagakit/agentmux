@@ -2,7 +2,8 @@ const assert = require('node:assert/strict')
 const { focus, taskLayoutControls } = require('./task-layout-controls.cjs')
 
 module.exports = async function exerciseInlineRename({ win, read, until, settle, click, capture, result }) {
-  const card = focus + ' button.focus-context[data-session-id="working"]'
+  const cardFor = id => focus + ' button.focus-context[data-session-id="' + id + '"]'
+  const card = cardFor('working')
   const editor = focus + ' .focus-context__rename'
   const search = focus + ' input[aria-label="Search contexts"]'
   const draft = 'Mote 恢复与界面改进'
@@ -29,7 +30,7 @@ module.exports = async function exerciseInlineRename({ win, read, until, settle,
   const control = async name => {
     const selector = await read(`(() => {
       const row = document.querySelector(${JSON.stringify(editor)})?.closest('.focus-context--renaming')
-      const target = [...(row?.querySelectorAll('button') ?? []),...document.querySelectorAll('.workbench-tab-rename-feedback button')].find(button =>
+      const target = [...(row?.querySelectorAll('button') ?? [])].find(button =>
         button.getAttribute('aria-label') === ${JSON.stringify(name)} || button.textContent.trim() === ${JSON.stringify(name)})
       if (!target) return null
       target.dataset.inlineRenameFixtureControl = ''
@@ -39,9 +40,9 @@ module.exports = async function exerciseInlineRename({ win, read, until, settle,
     await click(selector)
     await read("document.querySelector('[data-inline-rename-fixture-control]')?.removeAttribute('data-inline-rename-fixture-control')")
   }
-  const open = async () => {
+  const open = async (target = card) => {
     const point = await read(`(() => {
-      const button = document.querySelector(${JSON.stringify(card)})
+      const button = document.querySelector(${JSON.stringify(target)})
       button.scrollIntoView({block:'nearest'})
       const r = button.getBoundingClientRect()
       return {x:r.x+r.width/2,y:r.y+r.height/2}
@@ -77,6 +78,49 @@ module.exports = async function exerciseInlineRename({ win, read, until, settle,
     assert.equal(await read('document.documentElement.scrollWidth > innerWidth + 1'), false)
     await capture(file + '.png', label)
   }
+  const layout = selector => read(`(() => {
+    const row = document.querySelector(${JSON.stringify(selector)})
+    const box = row.getBoundingClientRect()
+    const visible = element => Boolean(element?.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && element.getBoundingClientRect().width > 0)
+    const position = element => {
+      if (!visible(element)) return null
+      const { x, y, width, height } = element.getBoundingClientRect()
+      return { x: x - box.x, y: y - box.y, width, height }
+    }
+    const input = row.querySelector('input')
+    const detail = row.querySelector('.focus-context__detail, .focus-task-list__summary, .focus-task-list__detail')
+    return {
+      width: box.width, height: box.height,
+      name: position(input ?? row.querySelector('.focus-context__identity > strong, .focus-task-list__title')),
+      avatar: visible(row.querySelector('.focus-context__avatar')),
+      state: visible(row.querySelector('.focus-context__state svg, .focus-task-list__mark svg')),
+      detail: visible(detail) ? detail.innerText.trim() : null,
+      text: row.innerText.trim(),
+      serviceRoute: visible(row.querySelector('.focus-context__rename-open')),
+      buttons: [...row.querySelectorAll('button')].filter(button => ['Save name', 'Cancel rename'].includes(button.getAttribute('aria-label') ?? button.textContent.trim())).map(position)
+    }
+  })()`)
+  const editingRow = focus + ' .focus-context--renaming'
+  const checkEdit = async (target, before, label) => {
+    const after = await layout(editingRow)
+    result.editGeometry ??= {}
+    result.editGeometry[label] = { before, after }
+    assert.ok(before.avatar && before.state, label + ': original identity and status are rendered')
+    assert.ok(after.avatar && after.state, label + ': editor retains the original identity and status')
+    assert.equal(after.detail, before.detail, label + ': original visible task text is still readable during rename')
+    assert.ok(before.name && after.name, label + ': original name and its editor both occupy visible space')
+    assert.ok(Math.abs(before.name.y + before.name.height / 2 - after.name.y - after.name.height / 2) < 12, label + ': input stays on the original title line')
+    assert.ok(after.name.width >= 48, label + ': draft has readable width')
+    assert.equal(after.buttons.length, 2, label + ': both explicit edit controls are present')
+    for (const button of after.buttons) {
+      assert.ok(button && Math.min(after.name.y + after.name.height, button.y + button.height) > Math.max(after.name.y, button.y), label + ': edit controls share the title line')
+      assert.ok(button.x + button.width <= after.width + 1, label + ': action stays inside the original row')
+    }
+    if (before.detail) assert.equal(after.text.split(before.detail).length, 2, label + ': task detail appears once')
+    if (target === 'permission') assert.ok(after.serviceRoute, 'Original request retains its route to the Agent')
+    else assert.ok(after.height <= before.height + 14, label + ': entering name edit keeps the task at its original density')
+    assert.equal(await read(`document.querySelector(${JSON.stringify(editingRow)})?.dataset.sessionId`), target)
+  }
 
   await until('private name owner and original card', () => read(`window.inlineRenameProof && !!document.querySelector(${JSON.stringify(card)})`))
   await setSize(960, 'dark', 'no-preference')
@@ -84,12 +128,42 @@ module.exports = async function exerciseInlineRename({ win, read, until, settle,
   assert.ok(initial.sessions.some(session => session.agentSessionId === 'working' && session.runId === 'original-run-working'))
   assert.ok(initial.workface.regions.some(region => region.id === 'ordinary-region' && region.sessionId === 'working'))
   assert.equal(initial.originalDraft, '原未发送草稿')
+  const narrowCard = await layout(card)
+  assert.ok(narrowCard.width <= 210 && narrowCard.detail?.includes('已核对原始数据与发布记录'), 'A naturally narrow card has an original reply to retain')
+  await frame('rename-before-cards', 'Original narrow task card with identity, activity and reply')
   await open()
+  await frame('rename-editing-cards', 'Original narrow task title in edit mode')
+  await checkEdit('working', narrowCard, 'narrow-card')
+  assert.ok(await read(`(() => {
+    const field = document.querySelector(${JSON.stringify(editor)})
+    return field.value.length > 0 && field.selectionStart === 0 && field.selectionEnd === field.value.length && field.scrollLeft < 1
+  })()`), 'Initial selection shows the beginning of the narrow card name and supports typing a replacement')
   await writeDraft('仅取消此编辑')
   await control('Cancel rename')
   await until('Cancel returns focus to the same Agent', focusedCard)
   assert.equal((await facts()).requests.length, 0)
 
+  await setSize(360, 'light', 'reduce')
+  const normalCard = await layout(card)
+  assert.ok(normalCard.width > narrowCard.width && normalCard.detail?.includes('已核对原始数据与发布记录'), 'Single column exposes a wider original task card')
+  await open()
+  await checkEdit('working', normalCard, 'regular-card')
+  await frame('rename-editing-card-360', 'Single column task retains its reply during a title edit')
+  await key('Escape', 'Escape', 27)
+  await until('Escape returns focus to the same Agent', focusedCard)
+  assert.equal((await facts()).requests.length, 0)
+
+  const permission = cardFor('permission')
+  const attentionCard = await layout(permission)
+  assert.ok(attentionCard.detail?.includes('允许读取付款回执'), 'Original Agent card displays the pending request')
+  await open(permission)
+  await frame('rename-editing-request-360', 'Original permission request remains readable while editing its Agent name')
+  await checkEdit('permission', attentionCard, 'permission-card')
+  await key('Escape', 'Escape', 27)
+  await until('Escape returns to the original permission task', () => read(`document.activeElement === document.querySelector(${JSON.stringify(permission)})`))
+  assert.equal((await facts()).requests.length, 0)
+
+  await setSize(960, 'dark', 'no-preference')
   await open()
   await writeDraft(draft)
   await control('Save name')
@@ -97,10 +171,12 @@ module.exports = async function exerciseInlineRename({ win, read, until, settle,
   assert.equal(attempt.value, draft)
   await until('pending edit announces the wait', () => visibleText('Saving name…'))
   assert.equal((await facts()).name, initial.name)
+  assert.equal((await layout(editingRow)).detail, narrowCard.detail, 'Pending save keeps the original task reply visible')
   await frame('rename-saving-cards', 'Pending original name change, keep editable draft and visible exit')
   await release('unavailable')
   await until('original failure appears in place', () => visibleText('The original name store did not respond.'))
   assert.equal(await read(`document.querySelector(${JSON.stringify(editor)}).value`), draft)
+  assert.equal((await layout(editingRow)).detail, narrowCard.detail, 'Original reply remains readable beside the failed save')
   await frame('rename-failed-cards', 'Original name owner failure and local draft beside its recovery control')
 
   await setSize(360, 'light', 'reduce')
@@ -133,7 +209,18 @@ module.exports = async function exerciseInlineRename({ win, read, until, settle,
   await setSize(420, 'light', 'reduce')
   await taskLayoutControls({ read, until, click }).choose('list')
   await until('actual list row enabled', () => read(`document.querySelector(${JSON.stringify(card)})?.classList.contains('focus-context--list')`))
+  const permissionList = await layout(permission)
+  assert.ok(permissionList.text.includes(attentionCard.detail), 'Original list row includes this pending request')
+  await open(permission)
+  await frame('rename-editing-request-list-420', 'Pending request in the compact list during a title edit')
+  await checkEdit('permission', permissionList, 'permission-list')
+  assert.equal((await layout(editingRow)).text.split(attentionCard.detail).length, 2, 'Request text appears once in the compact list editor')
+  await key('Escape', 'Escape', 27)
+  await until('Escape returns to the exact permission list row', () => read(`document.activeElement === document.querySelector(${JSON.stringify(permission)})`))
+  const normalList = await layout(card)
   await open()
+  await checkEdit('working', normalList, 'compact-list')
+  await frame('rename-editing-list-420', 'Original List title edited alongside its identity, state and compact controls')
   await writeDraft(finalListName)
   await key('Enter','Enter',13)
   const third = await awaitRequest(3)
