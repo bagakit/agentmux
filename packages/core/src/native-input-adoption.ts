@@ -5,6 +5,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { inputImageMatches } from './agent-input-resource.js'
 import { fileUploadRevision } from './public-rpc-files.js'
 import { nativeInputCorrelationKey, nativeInputSourceId } from './native-input-correlation.js'
+import { readAmuxTriggerNote } from './amux-protocol-definition.js'
 import type { ConversationRef } from './conversation.js'
 import type { AgentPromptInputKey } from './agent-prompt-condition.js'
 import type { AgentSessionHistoryItem, AgentSessionHistorySource, AgentPromptSubmissionRecord } from './types.js'
@@ -76,6 +77,14 @@ export async function confirmNativeInputAdoption(item: AgentSessionHistoryItem, 
       target?.kind === 'exact-condition' && isDeepStrictEqual(target.condition.expectedRun, key.expectedRun) &&
       (intent.execution ?? 'default') === 'default' && plan.operation === 'queue-idle' && plan.expectedTurnId === undefined &&
       frozenContent
+    const future = key.kind === 'prompt' && claim.futureIntent !== undefined &&
+      target?.kind === 'exact-condition' && isDeepStrictEqual(target.condition.expectedRun, key.expectedRun) &&
+      (intent.execution ?? 'default') === 'default' && plan.operation === 'queue-idle' && plan.expectedTurnId === undefined && frozenContent
+    // A trigger comes from the frozen platform context, never from the Provider's message body.
+    const message = intent.message
+    const trigger = future && !notification && message?.systemContext && !message.authorHuman &&
+      !message.authorAgentSessionId && !message.authorExternal ? readAmuxTriggerNote(message.systemContext)?.kind : undefined
+    const adoptedInput = { key, ...(notification ? { purpose: 'a2a-notification' as const } : {}), ...(trigger ? { trigger } : {}) }
     if (observation && !notification) {
       const originalId = native.userMessageRecordId
       if (!originalId) return intent.message?.a2aNotificationId === undefined ? original : unconfirmed()
@@ -84,15 +93,12 @@ export async function confirmNativeInputAdoption(item: AgentSessionHistoryItem, 
         (addressed || sessionInput || target?.kind === 'exact-condition' &&
           isDeepStrictEqual(target.condition.expectedRun, key.expectedRun) && (intent.execution ?? 'default') === 'default' &&
           plan.expectedTurnId === undefined && (plan.operation === 'queue-idle' || plan.operation === 'start-or-steer'))
-      if (!human || originalId === item.id) return unconfirmed()
-      return { ...original, conversation: { ...conversation, adoptedInput: { key },
+      if ((!human && !trigger) || originalId === item.id) return unconfirmed()
+      return { ...original, conversation: { ...conversation, adoptedInput,
         sameEvent: { ...ref, source: { kind: 'native', ...source, recordId: originalId } } } }
     }
-    const future = key.kind === 'prompt' && claim.futureIntent !== undefined &&
-      target?.kind === 'exact-condition' && isDeepStrictEqual(target.condition.expectedRun, key.expectedRun) &&
-      (intent.execution ?? 'default') === 'default' && plan.operation === 'queue-idle' && plan.expectedTurnId === undefined && frozenContent
     if (!addressed && !defaultInput && !sessionInput && !notification && !future) return unconfirmed()
-    return { ...original, conversation: { ...conversation, adoptedInput: { key, ...(notification ? { purpose: 'a2a-notification' as const } : {}) } } }
+    return { ...original, conversation: { ...conversation, adoptedInput } }
   } catch {
     signal?.throwIfAborted()
     return unconfirmed()

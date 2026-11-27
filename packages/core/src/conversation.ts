@@ -145,13 +145,22 @@ function createConversationRecordAdapter<Event extends ConversationEventFacts>(i
     const kind: AgentSessionHistoryItem['kind'] = original.kind === 'native' ? original.item.kind
       : original.item.kind === 'user_message' ? 'user-message' : original.item.kind === 'assistant_message' ? 'assistant-message'
       : original.item.kind === 'system_message' ? 'system-message' : 'activity'
+    let projectedInput = user
+    if (mode === 'reading' && user && members && members.length > 1) {
+      // The body's original and the evidence of its trigger may be different members of this event.
+      const triggers = new Set(members.map(({ original }) => original.kind === 'native'
+        ? original.item.conversation?.adoptedInput?.trigger : original.item.declaredTrigger).filter(kind => kind !== undefined))
+      const { declaredTrigger: _sourceTrigger, ...bodyInput } = user
+      const trigger = triggers.size === 1 ? triggers.values().next().value : undefined
+      projectedInput = { ...bodyInput, ...(trigger ? { declaredTrigger: trigger } : {}) }
+    }
     const originalId = event?.id ?? record.id, routeHostId = input.routeHostId ?? input.executionHostId
     return { id: routedConversationId(originalId, input.routeHostId), rawId: item.id, agentSessionId: input.agentSessionId,
       ...(routeHostId ? { executionHostId: routeHostId } : {}), sourceHostId: record.reference?.hostId ?? null, kind, source,
       content: user?.content ?? contentParts.flatMap(part => part.kind === 'text' ? [part.text] : []).join('\n'), contentParts,
       ...recordedTime(original.kind === 'native' ? original.item.startedAt : original.item.createdAt),
       author: event?.author ?? user?.author ?? conversationRecordAuthor(record, input.agentSessionId),
-      ...(mode === 'reading' && user ? { input: { ...user, ...(record.reference ? { sourceRecord: { record: record.reference, revision: record.revision } } : {}) } } : {}), original, role: event?.role ?? conversationRecordRole(record),
+      ...(mode === 'reading' && projectedInput ? { input: { ...projectedInput, ...(record.reference ? { sourceRecord: { record: record.reference, revision: record.revision } } : {}) } } : {}), original, role: event?.role ?? conversationRecordRole(record),
       ...(mode === 'reading' ? { ...(event ? { event } : {}), records: members ?? [record] } : {}) }
   }
   function parts(slots: ConversationEvent['content']): readonly AgentSessionHistoryContentPart[] {

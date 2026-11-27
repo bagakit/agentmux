@@ -1,5 +1,8 @@
 import type { ConversationRecordProvenance } from './conversation-stream.js'
 
+export const AMUX_TRIGGER_KINDS = ['heartbeat', 'calendar', 'automation'] as const
+export type AmuxTriggerKind = typeof AMUX_TRIGGER_KINDS[number]
+
 export type AgentConversationRecordSource =
   | (AgentSessionHistorySource & { kind: 'native'; recordId: string })
   | { kind: 'captured'; recordId: string }

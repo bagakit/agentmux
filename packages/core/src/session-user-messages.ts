@@ -92,6 +92,7 @@ export function projectSessionUserMessages(params: {
         nativeSessionId: historyPage.source.nativeSessionId,
         recordId: item.id
       }
+      const declaredTrigger = item.conversation?.adoptedInput?.trigger
 
       result.push({
         id: stableId,
@@ -102,6 +103,7 @@ export function projectSessionUserMessages(params: {
         ...inputConversation(item.conversation),
         author,
         publicContent: 'unknown',
+        ...(declaredTrigger ? { declaredTrigger } : {}),
         content,
         contentParts: [...item.contentParts],
         ...(item.questionAnswers === undefined ? {} : { questionAnswers: item.questionAnswers }),

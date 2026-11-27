@@ -1,7 +1,7 @@
 import { sha256 } from '@noble/hashes/sha2.js'
 import { agentPromptInputId, conversationQuestionIdentity, recordedConversationAuthor,
   type AgentPromptInputKey, type AgentSessionHistoryItem, type AgentSessionHistorySource, type AgentSessionUserMessageAuthor,
-  type AgentTimelineItemKind, type ConversationCapturedItem, type ConversationItemRef, type ConversationQuestionIdentity,
+  type AgentTimelineItemKind, type AmuxTriggerKind, type ConversationCapturedItem, type ConversationItemRef, type ConversationQuestionIdentity,
   type ConversationRef } from './records.js'
 
 export type ConversationAuthor = AgentSessionUserMessageAuthor | { kind: 'system'; providerId?: string }
@@ -27,7 +27,7 @@ export type ConversationRecordProvenance = {
     userMessageRecordId?: string
     images?: readonly ConversationNativeInputImage[] } & ConversationNativeInputTarget
   /** Core confirmed this native item against the original durable input claim. No sharing/control authority. */
-  adoptedInput?: { key: AgentPromptInputKey; purpose?: 'a2a-notification' }
+  adoptedInput?: { key: AgentPromptInputKey; purpose?: 'a2a-notification'; trigger?: AmuxTriggerKind }
   nativeInvocationScope?: Omit<ConversationInvocation, 'callId'>
   observes?: ConversationItemRef
   invocations?: readonly { selector: ConversationSelector; invocation: ConversationInvocation }[]

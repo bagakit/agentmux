@@ -1,9 +1,8 @@
+import { AMUX_TRIGGER_KINDS, type AmuxTriggerKind } from '@agentmux/conversation/records'
 import { AMUX_PROTOCOL_DEFINITIONS, encodeAmuxText, renderAmuxProtocol } from './amux-protocol.js'
 
 export { AMUX_PROTOCOL_DEFINITIONS, type AmuxProtocolId } from './amux-protocol.js'
-
-export const AMUX_TRIGGER_KINDS = ['heartbeat', 'calendar', 'automation'] as const
-export type AmuxTriggerKind = typeof AMUX_TRIGGER_KINDS[number]
+export { AMUX_TRIGGER_KINDS, type AmuxTriggerKind } from '@agentmux/conversation/records'
 
 export function isAmuxTriggerKind(value: unknown): value is AmuxTriggerKind {
   return AMUX_TRIGGER_KINDS.some(kind => kind === value)
