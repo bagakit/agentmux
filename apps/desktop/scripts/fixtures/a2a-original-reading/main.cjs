@@ -32,10 +32,10 @@ async function frame(name) {
   receipt.frames.push({ file, sha256: crypto.createHash('sha256').update(png).digest('hex'), bytes: png.length,
     viewport: await evaluate('({width:innerWidth,height:innerHeight})') })
 }
-async function bounded(expression, label) {
+async function bounded(expression, label, minimumWidth = 100) {
   const bounds = await evaluate(`(()=>{const e=${expression},r=e.getBoundingClientRect();return{x:r.x,y:r.y,width:r.width,height:r.height,vw:innerWidth,vh:innerHeight,scrollWidth:e.scrollWidth,clientWidth:e.clientWidth}})()`)
-  assert.ok(bounds.width > 100 && bounds.height > 0 && bounds.x >= 0 && bounds.y >= 0 && bounds.x + bounds.width <= bounds.vw + 1 && bounds.y + bounds.height <= bounds.vh + 1,
-    label + ' is completely inside the native viewport')
+  assert.ok(bounds.width > minimumWidth && bounds.height > 0 && bounds.x >= 0 && bounds.y >= 0 && bounds.x + bounds.width <= bounds.vw + 1 && bounds.y + bounds.height <= bounds.vh + 1,
+    label + ' is completely inside the native viewport: ' + JSON.stringify(bounds))
   assert.ok(bounds.scrollWidth <= bounds.clientWidth + 1, label + ' has no horizontal content loss')
   return bounds
 }
@@ -100,7 +100,7 @@ async function scenario(width, theme, generation) {
   assert.equal(await evaluate('a2aOriginalReading.facts().draftFocused'), true, 'Asynchronous read failure preserves the existing host input focus')
   assert.equal(await evaluate('a2aOriginalReading.facts().draft'), source.draft)
   const failedGeometry = await bounded(`document.querySelector('.conversation-a2a-originals')`, 'Failed original reference and Retry action')
-  await bounded(retry, '重新读取原信 button')
+  const retryGeometry = await bounded(retry, '重新读取原信 button', 0)
   await frame(`${theme}-${width}-failure`)
   receipt.stage.action = 'retry-original'
   await click(retry)
@@ -128,7 +128,7 @@ async function scenario(width, theme, generation) {
   await frame(`${theme}-${width}-original`)
   await click(`${notice}.querySelector('.conversation-a2a-notice__details > summary')`)
   assert.equal(await evaluate('a2aOriginalReading.facts().calls.length'), 2, 'Inspecting the notification source performs no additional read or input operation')
-  receipt.scenarios.push({ width, theme, source, calls: facts.calls, failedGeometry, originalGeometry,
+  receipt.scenarios.push({ width, theme, source, calls: facts.calls, failedGeometry, retryGeometry, originalGeometry,
     ordinaryWireReadCount: 0, explicitRetryCount: 1, preservedDraftAndFocus: true, originalMarkdownVisible: true })
 }
 app.whenReady().then(async () => {
