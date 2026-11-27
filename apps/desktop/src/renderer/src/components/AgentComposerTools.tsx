@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { ComposerSuggestion } from '@agentmux/client-ui/components/AgentComposer'
 import { composerChoiceReadingProps } from '@agentmux/client-ui/composer-choice-reading'
+import { matchingComposerCommandGroups } from '@agentmux/client-ui/composer-command-candidates'
+import { semanticReferenceKind } from '@agentmux/client-ui/composer-semantic-reference'
+import { composerSkillId, matchingComposerSkills } from '@agentmux/client-ui/composer-skill-candidates'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import type { AgentSkill } from '@agentmux/core'
@@ -100,7 +103,7 @@ export function AgentComposerTools({ active = true, disabled, commands, skillDir
         <SemanticIcon name="object.skill" size={14} /><span className="composer-tool__label">Skills</span>
       </button>} onOpenChange={open => { if (open) refreshSkills(); else discovery.current++ }}>
       {(query, choose) => {
-        const matchingSkills = skills.filter(skill => `${skill.name} ${skill.description} ${skill.source} ${skill.version ?? ''}`.toLocaleLowerCase().includes(query))
+        const matchingSkills = matchingComposerSkills(skills, query)
         return <>
         <p className="search-choice__hint">Choose a skill to reference</p>
         {loading ? <div className="search-choice__hint" role="status">{hasKnownSkills ? 'Refreshing skills…' : 'Loading skills…'}</div> : null}
@@ -110,8 +113,8 @@ export function AgentComposerTools({ active = true, disabled, commands, skillDir
         </div> : null}
         {!hasKnownSkills && !loading && !error ? <div className="search-choice__hint" role="status">No skills found in this Agent’s skill folders.</div> : null}
         {matchingSkills.map(skill =>
-          <SearchChoiceOption key={skill.path} disabled={disabled} {...composerChoiceReadingProps(`${skill.name}\n${skillSourceLabel(skill)} · ${skill.description}\n${skill.path}`)} onClick={() => choose(() => { void runAction(() => onChooseSkill(skill)) })}>
-            <SemanticIcon name={/(^|[\\/])components?([\\/]|$)/i.test(skill.path) ? "object.component" : "object.skill"} size={13} /><span><span data-choice-reading=""><span>{skill.name}</span></span><small data-choice-reading=""><span>{skillSourceLabel(skill)} · {skill.description ? `${skill.description} · ` : ''}{skill.path}</span></small></span>
+          <SearchChoiceOption key={composerSkillId(skill)} disabled={disabled} {...composerChoiceReadingProps(`${skill.name}\n${skillSourceLabel(skill)} · ${skill.description}\n${skill.path}`)} onClick={() => choose(() => { void runAction(() => onChooseSkill(skill)) })}>
+            <SemanticIcon name={semanticReferenceKind(skill.path) === 'component' ? 'object.component' : 'object.skill'} size={13} /><span><span data-choice-reading=""><span>{skill.name}</span></span><small data-choice-reading=""><span>{skillSourceLabel(skill)} · {skill.description ? `${skill.description} · ` : ''}{skill.path}</span></small></span>
           </SearchChoiceOption>)}
         {hasKnownSkills && !loading && !error && !matchingSkills.length ? <div className="search-choice__hint" role="status">No matching skills.</div> : null}
         </>
@@ -123,12 +126,15 @@ export function AgentComposerTools({ active = true, disabled, commands, skillDir
         <SemanticIcon name="object.subcommand" size={14} /><span className="composer-tool__label">Commands</span>
       </button>}>
       {(query, choose) => {
-        const matching = commands.filter(command => `${command.text} ${command.label ?? ''} ${command.description}`.toLocaleLowerCase().includes(query))
+        const groups = matchingComposerCommandGroups(commands, query)
         return <>
-        {matching.map(command => <SearchChoiceOption key={command.id ?? command.text} disabled={disabled} {...composerChoiceReadingProps(`${command.label ?? command.text}\n${command.description}`)} onClick={() => choose(() => { void runAction(() => onCommand(command.text, command)) })}>
-          <SemanticIcon name="object.subcommand" size={13} /><span><span data-choice-reading=""><span>{command.label ?? command.text}</span></span><small data-choice-reading=""><span>{command.description}</span></small></span>
-        </SearchChoiceOption>)}
-        {!matching.length ? <div className="search-choice__hint" role="status">No matching commands.</div> : null}
+        {[...groups].map(([group, choices]) => <div className="composer__suggestion-group" role="group" aria-label={group || 'Commands'} key={group}>
+          {groups.size > 1 ? <h4>{group || 'Commands'}</h4> : null}
+          {choices.map(command => <SearchChoiceOption key={command.id ?? command.text} disabled={disabled} {...composerChoiceReadingProps(`${command.label ?? command.text}\n${command.description}`)} onClick={() => choose(() => { void runAction(() => onCommand(command.text, command)) })}>
+            <SemanticIcon name="object.subcommand" size={13} /><span><span data-choice-reading=""><span>{command.label ?? command.text}</span></span><small data-choice-reading=""><span>{command.description}</span></small></span>
+          </SearchChoiceOption>)}
+        </div>)}
+        {!groups.size ? <div className="search-choice__hint" role="status">No matching commands.</div> : null}
         </>
       }}
     </SearchChoiceDialog> : null}

@@ -2,6 +2,7 @@ import { MobileNotice } from '../notices/MobileNotice'
 import { useEffect, useState, type ReactNode } from 'react'
 import type { AgentPostureControl } from '@agentmux/core'
 import type { ComposerSuggestion } from '@agentmux/client-ui/components/AgentComposer'
+import { matchingComposerCommandGroups } from '@agentmux/client-ui/composer-command-candidates'
 import { SemanticIcon } from '@agentmux/client-ui/icons'
 import { ComposerLayoutToggle, type ComposerToolPhase } from '@agentmux/client-ui/components/ComposerLayoutToggle'
 import { SearchChoiceDialog, SearchChoiceOption } from '@agentmux/client-ui/widgets/search-choice'
@@ -55,13 +56,7 @@ export function MobileCommandPicker({ commands, disabled, onSelect, onOpenChange
         <SemanticIcon name="object.subcommand" size={14} /><span className="composer-tool__label">Commands</span>
       </button>}>
       {(query, choose) => {
-        const matching = commands.filter(item => [item.text, item.label, item.description, item.searchText].join(' ').toLocaleLowerCase().includes(query))
-        const groups = new Map<string, ComposerSuggestion[]>()
-        for (const item of matching) {
-          const group = item.group ?? '', items = groups.get(group)
-          if (items) items.push(item)
-          else groups.set(group, [item])
-        }
+        const groups = matchingComposerCommandGroups(commands, query)
         return <>
           {loading && <p className="mobile-command-menu__empty" role="status">读取自定义 Commands…</p>}
           {issue && <MobileNotice identity={[issue]} className="mobile-command-menu__empty" role="status">{issue}
@@ -76,7 +71,7 @@ export function MobileCommandPicker({ commands, disabled, onSelect, onOpenChange
                 {item.description && <small>{item.description}</small>}
               </SearchChoiceOption>)}
             </div>)}
-            {!loading && !issue && !matching.length && <p className="mobile-command-menu__empty" role="status">
+            {!loading && !issue && !groups.size && <p className="mobile-command-menu__empty" role="status">
               {commands.length ? '无匹配命令' : '当前对话没有可用命令，可以继续输入。'}
             </p>}
           </div>

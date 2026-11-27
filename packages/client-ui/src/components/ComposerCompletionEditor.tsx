@@ -6,7 +6,7 @@ import { useClientUiPlatform } from '../platform.js'
 import { InlineComposer, type InlineComposerProps } from './InlineComposer.js'
 import type { ComposerInsertionHandle } from '../lib/composer-insertion.js'
 import { resolveComposerInputConfig, type ComposerInputConfig } from '../lib/composer-input-config.js'
-import { completionAtCaret, hasExplicitComposerTrigger, matchingComposerSuggestions, type ComposerCaret, type ComposerCompletionQuery, type ComposerSuggestion, type ComposerSuggestionKind } from '../lib/composer-completion.js'
+import { completionAtCaret, groupComposerSuggestions, hasExplicitComposerTrigger, matchingComposerSuggestions, type ComposerCaret, type ComposerCompletionQuery, type ComposerSuggestion, type ComposerSuggestionKind } from '../lib/composer-completion.js'
 import { composerKeywordAtCaret } from '../lib/composer-keywords.js'
 import { matchComposerShortcut } from '../lib/composer-keyboard.js'
 import { isImeOwnedKeyboardEvent } from '../lib/ime-keyboard-event.js'
@@ -133,12 +133,7 @@ export function ComposerCompletionEditor({ completionConfig, commands = [], skil
     }
     return true
   }
-  const groups = new Map<string, ComposerSuggestion[]>()
-  for (const item of suggestions) {
-    const key = item.group ?? ''
-    const group = groups.get(key)
-    if (group) group.push(item); else groups.set(key, [item])
-  }
+  const groups = groupComposerSuggestions(suggestions)
   return <div ref={shell} className="composer-completion-editor" data-completion-open={open || undefined}>
     <InlineComposer {...editorProps} onActivateLink={platform.activateComposerLink} previewLinks completionConfig={config} insertionRef={editorHandle} onSelectionChange={selectionChanged}
       keywords={config.keywords ? promptKeywords.map(item => item.text) : []}

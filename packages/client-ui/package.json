@@ -605,6 +605,11 @@
       "browser": "./src/lib/composer-semantic-reference.ts",
       "import": "./dist/lib/composer-semantic-reference.js"
     },
+    "./composer-skill-candidates": {
+      "types": "./src/lib/composer-skill-candidates.ts",
+      "browser": "./src/lib/composer-skill-candidates.ts",
+      "import": "./dist/lib/composer-skill-candidates.js"
+    },
     "./conversation-annotation": {
       "types": "./src/lib/conversation-annotation.ts",
       "browser": "./src/lib/conversation-annotation.ts",

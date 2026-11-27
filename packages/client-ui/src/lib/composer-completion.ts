@@ -48,7 +48,20 @@ export function completionAtCaret(caret: ComposerCaret | null, config: ComposerI
 
 export function matchingComposerSuggestions(source: readonly ComposerSuggestion[], range: ComposerCompletionQuery): ComposerSuggestion[] {
   const query = range.query.toLocaleLowerCase()
-  return source.filter(item => range.kind === 'keyword'
-    ? item.text.startsWith(range.query)
-    : (item.searchText ?? `${item.text.replace(/^[/$@]/u, '')} ${item.label ?? ''}`).toLocaleLowerCase().includes(query))
+  return source.filter(item => {
+    if (range.kind === 'keyword') return item.text.startsWith(range.query)
+    if (range.kind === 'command') return [item.text, item.label, item.description, item.searchText].join(' ').toLocaleLowerCase().includes(query)
+    return (item.searchText ?? `${item.text.replace(/^[/$@]/u, '')} ${item.label ?? ''}`).toLocaleLowerCase().includes(query)
+  })
+}
+
+export function groupComposerSuggestions(suggestions: readonly ComposerSuggestion[]): Map<string, ComposerSuggestion[]> {
+  const groups = new Map<string, ComposerSuggestion[]>()
+  for (const item of suggestions) {
+    const group = item.group ?? ''
+    const items = groups.get(group)
+    if (items) items.push(item)
+    else groups.set(group, [item])
+  }
+  return groups
 }

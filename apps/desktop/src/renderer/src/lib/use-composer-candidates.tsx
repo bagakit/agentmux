@@ -3,7 +3,8 @@ import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } fro
 import type { AgentSkill } from '@agentmux/core'
 import type { ComposerSuggestion } from '@agentmux/client-ui/components/AgentComposer'
 import type { ComposerInsertionHandle } from '@agentmux/client-ui/composer-insertion'
-import { encodeSemanticReference, semanticReferenceKind, semanticReferenceLabel } from '@agentmux/client-ui/composer-semantic-reference'
+import { encodeSemanticReference } from '@agentmux/client-ui/composer-semantic-reference'
+import { composerSkillCandidate } from '@agentmux/client-ui/composer-skill-candidates'
 import { appendSelectedFileReferences } from '@agentmux/client-ui/composer-file-reference'
 import { resolveComposerInputConfig } from '@agentmux/client-ui/composer-input-config'
 import { presentError } from '@agentmux/client-ui/error-presentation'
@@ -26,12 +27,8 @@ export function skillSourceLabel(skill: AgentSkill): string {
 }
 
 export function skillComposerSuggestion(skill: AgentSkill): ComposerSuggestion {
-  const kind = semanticReferenceKind(skill.path)
-  return { id: `skill:${skill.source}:${skill.path}`, text: `$${skill.name}`, label: skill.name,
-    searchText: `${skill.name} ${skill.description} ${skill.source} ${skill.version ?? ''} ${skill.path}`,
-    description: `${skillSourceLabel(skill)} · ${skill.description || skill.path}`,
-    insertText: encodeSemanticReference({ token: `$${skill.name}`, label: semanticReferenceLabel(skill.name), kind,
-      reference: kind === 'subcommand' ? skill.path : `@${skill.path}` }),
+  const { kind, ...candidate } = composerSkillCandidate(skill)
+  return { ...candidate, description: `${skillSourceLabel(skill)} · ${candidate.description}`,
     icon: <SemanticIcon name={kind === 'component' ? 'object.component' : 'object.skill'} size={15} /> }
 }
 

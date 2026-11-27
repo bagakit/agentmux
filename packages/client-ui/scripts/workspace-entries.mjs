@@ -107,6 +107,7 @@ export const workspaceSources = {
     'composer-keyboard',
     'composer-keywords',
     'composer-semantic-reference',
+    'composer-skill-candidates',
     'conversation-annotation',
     'conversation-body-work',
     'conversation-detail-level',
