@@ -1052,7 +1052,7 @@ export function ActivityView({
       {renderReadingHeader(tools, rulerRecords.length > 0 ? <ConversationReadingRuler
         feedEl={feedEl} sessionId={sessionId} readingEnabled={readingEnabled} rulerRecords={rulerRecords} placed={placed}
         visibleShells={visibleShells} rulerWindow={rulerWindow} onWindow={setRulerWindow} selectedRecordId={selectedRecordId}
-        atCurrentTail={Boolean(feedEl?.clientHeight && atLoadedTail && !readingWindow.historical && !readingWindow.currentOutside)}
+        atCurrentTail={readingEnabled && atLoadedTail && !readingWindow.historical && !readingWindow.currentOutside}
         selectRulerRecord={selectRulerRecord} hasMore={conversationReading ? readingWindow.hasMore : undefined}
         pending={readPending && !earlierReadPending} activity={activity.segments} describeSpeaker={describeSpeaker}
         tools={tools} /> : undefined)}
