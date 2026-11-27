@@ -152,7 +152,8 @@ export function useMobilePromptController({ local, textDraft, isTextTargetCurren
       threadNavigationRevision?.() === revision && getDeviceWorkface().recordIdentity() === recordId
   }
   const memberSource = useMemo(() => moteSource, [moteSource?.spaceId, moteSource?.zoneId, moteSource?.tabId, moteSource?.regionId])
-  const scope = { draftKey, sessionId: agentSessionId, runtimeId, threadScope, memberSource, memberHost: session?.hostId }
+  const memberHost = memberSource ? session?.hostId : undefined
+  const scope = { draftKey, sessionId: agentSessionId, runtimeId, threadScope, memberSource, memberHost }
   const scopedAttempts = () => visiblePromptAttempts(attempts.current, scope)
   const scopedAttempt = (key: string) => scopedAttempts().find(([candidate]) => candidate === key)?.[1]
   const ownDraftEdits = useRef(0), draftEdits = textDraft?.edits ?? ownDraftEdits, producers = useRef(new WeakMap<PromptAttempt, { key: string; revision: number }>())
@@ -503,7 +504,7 @@ export function useMobilePromptController({ local, textDraft, isTextTargetCurren
     })
     inspect()
     return () => { live = false; unlisten?.() }
-  }, [client, agentSessionId, draftKey, runtimeId, threadScope, memberSource, session?.hostId, visible, connection.state])
+  }, [client, agentSessionId, draftKey, runtimeId, threadScope, memberSource, memberHost, visible, connection.state])
   useEffect(() => {
     for (const [key, pending] of scopedAttempts()) {
       if (pending.phase !== 'unknown' || pending.manualInput || pending.moteMain || pending.mainThread) continue
