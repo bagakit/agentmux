@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useRef } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { AgentSessionHistoryPage, AgentSessionHistorySource } from '@agentmux/core'
 import { useConversationView, type ConversationReadProgress, type ConversationViewOperation } from '@agentmux/client-ui/use-conversation-view'
+import { conversationDirectionCursor, createConversationDirectionProgress } from '@agentmux/client-ui/use-conversation-read-ahead'
 import { projectConversationWindow } from '@agentmux/client-ui/conversation-records'
 import { CONVERSATION_MAX_WINDOW_RECORDS, type ConversationItemRef, type ConversationReadOptions, type ConversationWindowSnapshot } from '@agentmux/core/conversation'
 import { api } from './api'
@@ -57,7 +58,7 @@ export function useSessionConversationWindow(reading: ConversationReading | unde
   const bindingKey = reading?.nativeSourceFacts ? nativeSourceKey(reading.nativeSourceFacts) : ''
   const acceptedBinding = useRef({ key, bindingKey })
   const coverageDemand = useRef({ key, duration: coverageDuration, remaining: 2 })
-  const stalledDirection = useRef<Partial<Record<ReadingDirection, { id: string; revision: number }>>>({})
+  const [directionProgress] = useState(createConversationDirectionProgress)
   const displacedTail = useRef<ConversationWindowSnapshot['window'] | null>(null)
   const protectionReason = useRef<ReadingDiagnosticReason>('unknown')
   const view = useConversationView(reading?.port ?? api.conversation, reading?.reference, reading?.enabled === true, {
@@ -169,9 +170,8 @@ export function useSessionConversationWindow(reading: ConversationReading | unde
   const canReadDirection = (direction: ReadingDirection): boolean => {
     const operation = direction === 'earlier' ? 'older' : 'newer'
     const window = view.snapshot?.window
-    const stalled = stalledDirection.current[direction]
-    return Boolean(reading?.enabled && !view.held && window?.navigation[operation] &&
-      (stalled?.id !== window.id || stalled?.revision !== window.revision) &&
+    return Boolean(reading?.enabled && !view.held && conversationDirectionCursor(view.snapshot, operation) &&
+      !directionProgress.isStalled(direction, window) &&
       !acceptedViewExpired && (view.errorOperation !== operation || coverageFull))
   }
   const coverageLoading = view.loading && view.operation === 'older' && intent.current === 'coverage'
@@ -189,17 +189,7 @@ export function useSessionConversationWindow(reading: ConversationReading | unde
         // still permits the user's explicit navigation beyond the kept head.
         receipt = await view.readDirection('older', original, progress)
       }
-      if (!receipt?.snapshot) return null
-      const accepted = receipt.snapshot
-      if (accepted === original || accepted.window.id !== original.window.id) return null
-      if (!receipt.error) return accepted
-      // A source failure may accompany a successful read from another source.
-      // A new view revision alone does not prove that any earlier row arrived.
-      if ((receipt.error as Error & { code?: string }).code !== 'AGENT_CONVERSATION_SOURCE_READ_UNAVAILABLE') return null
-      const loaded = new Set(original.units.flatMap(unit => unit.records.map(record => record.id)))
-      if (accepted.units.some(unit => unit.records.some(record => !loaded.has(record.id)))) return accepted
-      stalledDirection.current[direction] = { id: accepted.window.id, revision: accepted.window.revision }
-      return null
+      return directionProgress.accept(direction, original, receipt)
     })
   }
   const readEarlier = () => { if (!prepareDirection('earlier')) void navigate('older') }

@@ -1,4 +1,5 @@
 import { readConversationFrame } from './read-conversation-frame.js'
+import { conversationDirectionCursor } from './use-conversation-read-ahead'
 import { createConversationViewCustody } from './conversation-view-custody.js'
 import { readConversationProcessDetail } from './read-conversation-process-detail.js'
 import { projectConversationWindowReading } from './conversation-records.js'
@@ -22,7 +23,7 @@ export type ConversationReadProgress = (sourceRead: ConversationSourceRead | nul
 type LiveSource = NonNullable<ConversationChangesInput['source']>
 type Selection = Pick<ConversationTimelineReadInput, 'nativeSource' | 'record' | 'anchor' | 'limit' | 'preserveCurrent'> & { latestOfAcceptedSource?: true; liveSource?: LiveSource }
 type ReadIntent = { kind: Operation; selection?: Selection | undefined; recoverObservation?: boolean }
-type ViewReadOptions = ConversationReadOptions & { background?: boolean; explicit?: boolean; yieldLiveSource?: true; progress?: ConversationReadProgress; sourceSupplement?: {
+type ViewReadOptions = ConversationReadOptions & { background?: boolean; explicit?: boolean; directional?: boolean; yieldLiveSource?: true; progress?: ConversationReadProgress; sourceSupplement?: {
   source: CurrentSourceObservation; capturedKey: string; recoverNativeCut: boolean; transfer(): void
 } }
 type ObservedConversation = { view: ConversationWindowSnapshot['window']['view']; frame: ReturnType<typeof conversationDiagnosticFrame> }
@@ -474,13 +475,14 @@ export function useConversationView(client: ConversationViewClient | null, refer
       // This consumer assembles a complete bounded frame before committing it.
       // Use the existing wire budget instead of fragmenting it into CLI-sized pages.
       const limit = options.limit ?? 100
+      const direction = kind === 'older' || kind === 'newer' ? kind : undefined
+      const adjacent = direction && (readOptions.directional ? conversationDirectionCursor(prior, direction) : prior?.window.navigation[direction])
       const request: ConversationTimelineReadInput = { ...ref, ...(!selection.record && !selection.anchor && !(kind === 'resume' && prior?.window.anchor) ? { processDetails: 'deferred' as const } : {}), limit, maxBytes: CONVERSATION_MAX_READ_BYTES,
         ...((kind === 'latest' || kind === 'reopen') && inputProjection && !selection.record && !selection.anchor ? { inputProjection } : {}),
         ...wireSelection, ...((kind === 'reopen' || latestOfAcceptedSource) && originalNative?.kind === 'native' ? { nativeSource: { providerId: originalNative.providerId, nativeSessionId: originalNative.nativeSessionId } } : {}),
         ...(openingCursor ? { cursor: openingCursor } : {}),
         ...(kind === 'resume' && prior?.window.view ? { view: prior.window.view } : {}),
-        ...(kind === 'older' && prior?.window.navigation.older ? { cursor: requestRelativeConversationView(prior.window.navigation.older) } : {}),
-        ...(kind === 'newer' && prior?.window.navigation.newer ? { cursor: requestRelativeConversationView(prior.window.navigation.newer) } : {}) }
+        ...(adjacent ? { cursor: requestRelativeConversationView(adjacent) } : {}) }
       const change: ConversationChangesInput | null = kind === 'changes' && prior && !openingCursor ? {
         ...(liveSource ? { source: liveSource } : {}),
         ...ref, ...(prior.processDetails ? { processDetails: prior.processDetails } : {}), checkpoint: prior.window.checkpoint, view: requestRelativeConversationView(prior.window.view!), limit, maxBytes: CONVERSATION_MAX_READ_BYTES
@@ -562,7 +564,6 @@ export function useConversationView(client: ConversationViewClient | null, refer
           let base = prior
           let recovery: 'replay' | 'continue' | undefined
           const replayView = prior?.window.view
-          const direction = kind === 'older' || kind === 'newer' ? kind : undefined
           const recoverBase = (error: unknown) => {
             const code = (error as { code?: string } | null)?.code
             if (recovery || !replayView || !(direction || change || openingCursor) || !isCurrent() ||
@@ -601,7 +602,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
               const replay = result.snapshot
               if (!prior || replay.window.id !== prior.window.id || replay.window.revision <= prior.window.revision || !continuesOriginalScope(prior, replay, true))
                 throw Object.assign(new Error('The original view did not supply a newer frame for this reading position.'), { code: 'AGENT_CONVERSATION_VIEW_EXPIRED' })
-              const next = direction && replay.window.navigation[direction]
+              const next = direction && (readOptions.directional ? conversationDirectionCursor(replay, direction) : replay.window.navigation[direction])
               if (next) {
                 base = replay; request.cursor = requestRelativeConversationView(next)
                 recovery = 'continue'; sourceCursor = undefined
@@ -714,7 +715,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
           if (sourceError) { note({ phase: 'read-failed', attemptId: attempt.id, operation: kind, reason: 'source-unavailable', ...conversationDiagnosticFrame(complete) }); flush('failure') }
           // Resume replays the retained frame. It cannot replace the failed cut's
           // retry intent with another replay of that same unavailable coverage.
-          if (sourceError && kind !== 'resume' && (!liveSource || complete.coverage.some(coverage =>
+          if (sourceError && !(readOptions.directional && prior?.window.navigation.available) && kind !== 'resume' && (!liveSource || complete.coverage.some(coverage =>
             conversationSourceKey(coverage.source) === conversationSourceKey(liveSource) && coverage.current === 'unavailable')))
             retryOperation.current = { client, key, kind, selection }
           setState(value => {
@@ -842,7 +843,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
   }, [])
   const readDirection = useCallback((direction: 'older' | 'newer', displayed: ConversationWindowSnapshot, progress?: ConversationReadProgress) => {
     const current = owner.current
-    if (!current || current.held) return null
+    if (!current || current.held || !conversationDirectionCursor(displayed, direction)) return null
     if (current.inFlight) {
       if (direction !== 'older' || current.snapshot?.window.id !== displayed.window.id ||
         current.attempt?.operation !== 'older' || !current.attempt.background || current.attempt.superseded) return null
@@ -853,7 +854,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
       return settle()
     }
     if (current.snapshot !== displayed) return null
-    const initiated = operation.current(direction, {}, false, progress ? { progress } : {})
+    const initiated = operation.current(direction, {}, false, { directional: true, ...(progress ? { progress } : {}) })
     // A read with no cursor returns immediately without replacing the pending operation.
     return current.inFlight === initiated ? settle() : null
   }, [settle])

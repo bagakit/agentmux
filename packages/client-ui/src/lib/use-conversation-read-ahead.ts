@@ -4,6 +4,35 @@ import { CONVERSATION_MAX_WINDOW_RECORDS, type ConversationWindowSnapshot } from
 type Direction = 'earlier' | 'newer'
 type Demand = { direction: Direction; remaining: number; waiting: boolean; accepted: ConversationWindowSnapshot | null; force: boolean }
 
+export function conversationDirectionCursor(frame: ConversationWindowSnapshot | null | undefined, direction: 'older' | 'newer') {
+  if (!frame) return null
+  const navigation = frame.window.navigation
+  return (navigation.available ?? navigation)[direction]
+}
+
+/** A failed source can share a directional receipt with new originals from another source. */
+export function createConversationDirectionProgress() {
+  const stalled: Partial<Record<Direction, { id: string; revision: number }>> = {}
+  function isStalled(direction: Direction, window: ConversationWindowSnapshot['window'] | undefined) {
+    const previous = stalled[direction]
+    return Boolean(previous && window && previous.id === window.id && previous.revision === window.revision)
+  }
+  function accept(direction: Direction, original: ConversationWindowSnapshot,
+    receipt: { snapshot: ConversationWindowSnapshot | null; error: Error | null } | null) {
+    const accepted = receipt?.snapshot
+    if (!accepted || accepted.window.id !== original.window.id || accepted.window.revision <= original.window.revision) return null
+    if (!receipt.error) return accepted
+    if ((receipt.error as Error & { code?: string }).code !== 'AGENT_CONVERSATION_SOURCE_READ_UNAVAILABLE') return null
+    // Core record IDs include the original source. A changed version of an existing row adds no reading distance.
+    const loaded = new Set<string>()
+    for (const unit of original.units) for (const record of unit.records) loaded.add(record.id)
+    if (accepted.units.some(unit => unit.records.some(record => !loaded.has(record.id)))) return accepted
+    stalled[direction] = { id: accepted.window.id, revision: accepted.window.revision }
+    return null
+  }
+  return { isStalled, accept }
+}
+
 /** A finite presentation demand over the existing Reader, never another window. */
 export function useConversationReadAhead(input: {
   identity: string

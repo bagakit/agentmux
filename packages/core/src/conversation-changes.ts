@@ -65,7 +65,7 @@ export type ConversationWindowBoundary = { record: ConversationItemRef; revision
 export type ConversationReadWindow = { id: string; revision: number; itemCount: number; complete: boolean;
   view: string | null; replay: string; checkpoint: ConversationCheckpoint; anchor?: ConversationVersionedAnchor;
   outside: { older: ConversationWindowBoundary | null; newer: ConversationWindowBoundary | null };
-  navigation: { older: string | null; newer: string | null } }
+  navigation: { older: string | null; newer: string | null; available?: { older: string | null; newer: string | null } } }
 export type AgentConversationReadPage = ConversationRef & { sourceHostId: string; scope: ConversationScope; coverage: readonly ConversationSourceCoverage[];
   order: ConversationTimeline['order'] & { direction: 'newest-first' }; items: readonly ConversationUnitEntry[]; nextCursor: string | null; budgetBytes: number; window: ConversationReadWindow;
   processDetails?: 'deferred'; update?: 'unchanged' | ConversationRelativeUpdate }
@@ -593,8 +593,10 @@ function basePage(value: unknown, input: ConversationTimelineReadInput, changes 
     const point = rpcRecord(value, ['record', 'revision'])
     return { record: itemRef(point.record, source, accepted), revision: revision(point.revision) }
   }
-  const navigation = rpcRecord(w.navigation, ['older', 'newer'])
+  const navigation = rpcRecord(w.navigation, ['older', 'newer', 'available'])
   const navigationCursor = (value: unknown) => value === null ? null : text(value, 131_072)
+  const available = navigation.available === undefined ? undefined : rpcRecord(navigation.available, ['older', 'newer'])
+  if (available && (!w.complete || w.anchor || available.older !== null && navigation.older === null || available.newer !== null && navigation.newer === null)) return bad()
   if (!w.complete && (navigation.older !== null || navigation.newer !== null)) return bad()
   const anchor = w.anchor === undefined ? undefined : parseConversationVersionedAnchor(w.anchor, input)
   if (input.record && (anchor || w.complete && Number(w.itemCount) === items.length && items.every(entry => entry.kind === 'item') &&
@@ -604,7 +606,8 @@ function basePage(value: unknown, input: ConversationTimelineReadInput, changes 
   const window: ConversationReadWindow = { id: text(w.id), revision: integer(w.revision, 1), itemCount: integer(w.itemCount, 0, CONVERSATION_MAX_WINDOW_RECORDS),
     ...(anchor ? { anchor } : {}), complete: w.complete, view: w.view === null ? null : text(w.view, 131_072), replay: text(w.replay, 131_072), checkpoint,
     outside: { older: boundary(outside.older), newer: boundary(outside.newer) },
-    navigation: { older: navigationCursor(navigation.older), newer: navigationCursor(navigation.newer) } }
+    navigation: { older: navigationCursor(navigation.older), newer: navigationCursor(navigation.newer),
+      ...(available ? { available: { older: navigationCursor(available.older), newer: navigationCursor(available.newer) } } : {}) } }
   if (relative && (relative.base.id !== window.id || relative.base.revision >= window.revision || window.anchor)) return bad()
   return { hostId: input.hostId, agentSessionId: input.agentSessionId, ...(input.processDetails ? { processDetails: input.processDetails } : {}), sourceHostId: source.hostId, scope: accepted, coverage: coverage(p.coverage, source, accepted), order: order as AgentConversationReadPage['order'], items, nextCursor: p.nextCursor === null ? null : text(p.nextCursor, 131_072), budgetBytes: Number(p.budgetBytes), window, ...(relative ? { update: relative } : {}) }
 }

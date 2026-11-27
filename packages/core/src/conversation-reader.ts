@@ -45,7 +45,7 @@ type Batch = { index: number; offset: number;
 type HistorySource = 'native' | 'captured'
 type HistoryPages = { native: number; captured: number }
 type Cursor = ConversationRef & { processDetails?: 'deferred'; inputProjection?: 'committed'; version: 1; mode: 'inspect' | 'changes'; scope: ConversationFrontier['scope']; position: Position;
-  opening?: true; through?: ConversationCheckpoint; recover?: ConversationCheckpoint; changeSource?: ConversationSourceRef; batch?: Pick<Batch, 'index' | 'offset'>; checkpoint?: ConversationFrontier; anchor?: ConversationVersionedAnchor; record?: ConversationItemRef; viewId?: string; viewRevision?: number; snapshotId?: string; pageIndex?: number; sourcePages?: HistoryPages; direction?: 'newer'; preserveCurrent?: true; unchanged?: true; ranges?: true }
+  opening?: true; through?: ConversationCheckpoint; recover?: ConversationCheckpoint; changeSource?: ConversationSourceRef; batch?: Pick<Batch, 'index' | 'offset'>; checkpoint?: ConversationFrontier; anchor?: ConversationVersionedAnchor; record?: ConversationItemRef; viewId?: string; viewRevision?: number; snapshotId?: string; pageIndex?: number; sourcePages?: HistoryPages; availableSource?: HistorySource; direction?: 'newer'; preserveCurrent?: true; unchanged?: true; ranges?: true }
 type HistoryPosition = { position: Position; only?: HistorySource; after: Position; checkpoint: ConversationFrontier; limit: number; more: boolean;
   native?: { witness: string; first: string; last: string; count: number; membership?: string; ids?: readonly string[] };
   captured?: { first: number; last: number; count: number; membership?: string };
@@ -471,14 +471,18 @@ async function changesBatch(ref: ConversationRef, port: ConversationReaderPort, 
   acceptedRecord: (id: string) => ConversationSourceRecord | undefined, pendingSupplemental?: Readonly<Record<string, string>>,
   acceptedCoverage?: readonly ConversationSourceCoverage[]): Promise<LoadedBatch> {
   const checkpoint = state.checkpoint!, rows: ConversationSourceRecord[] = [], cuts = [...checkpoint.cuts]
-  const coverage = state.scope.sources.map(source =>
-    (state.changeSource && acceptedCoverage?.find(item => same(item.source, source))) || initialCoverage(source))
+  const coverage = state.scope.sources.map(source => {
+    const previous = acceptedCoverage?.find(item => same(item.source, source))
+    return previous && (state.changeSource || previous.current === 'unavailable') ? previous : initialCoverage(source)
+  })
   let more = false, nativeRecoveryRange: ConversationChangesPage['nativeRecoveryRange']
   let capturedBodyGap: CapturedBodyGap | undefined, newCaptured: CapturedLiveMember[] | undefined
   let supplementalRecords: LoadedBatch['supplementalRecords'], supplementalUpdates: LoadedBatch['supplementalUpdates']
   for (const source of state.scope.sources) {
     if (state.changeSource && !same(state.changeSource, source)) continue
     const at = coverage.findIndex(c => conversationSourceKey(c.source) === conversationSourceKey(source))
+    // An update without an original source cut cannot replace that source's failed page or authorize its retry.
+    if (coverage[at]?.current === 'unavailable' && !cuts.some(cut => cut.kind === source.kind)) continue
     if (source.kind === 'native') {
       const cut = cuts.find(c => c.kind === 'native' && c.checkpoint.source.providerId === source.providerId && c.checkpoint.source.nativeSessionId === source.nativeSessionId)
       if (!cut || cut.kind !== 'native') { coverage[at] = unavailable(source, new AgentMuxError('This frontier has no accepted native changes cut; an explicit new checkpoint is required.', 'AGENT_CONVERSATION_CHANGES_UNSUPPORTED')); continue }
@@ -1030,7 +1034,12 @@ function historyNavigation(rows: readonly ConversationSourceRecord[], history: r
     if (!tail?.more || source && !historyContinues(tail.after, source)) return null
     return history.length
   }
-  if (!present.some(page => page.native?.count || page.captured?.count)) return { older: adjacent(0, 1), newer: null }
+  const unavailable = coverage.some(entry => entry.current === 'unavailable')
+  if (!present.some(page => page.native?.count || page.captured?.count)) {
+    const source = coverage.find(entry => entry.current !== 'unavailable' && (entry.source.kind === 'native' || entry.source.kind === 'captured'))?.source.kind
+    const available: { source: HistorySource; older: number | null; newer: number | null } | null = source === 'native' || source === 'captured' ? { source, older: adjacent(0, 1, source), newer: null } : null
+    return { older: adjacent(0, 1), newer: null, ...(unavailable ? { available } : {}) }
+  }
   const edges = (['native', 'captured'] as const).flatMap(source => {
     if (!present.some(page => page[source])) return []
     const first = present.findIndex(page => page[source]?.count)
@@ -1055,7 +1064,8 @@ function historyNavigation(rows: readonly ConversationSourceRecord[], history: r
     const captured = edges.find(edge => edge.source === 'captured')?.[direction]
     if (native != null && captured != null && native !== captured) return { native, captured }
   }
-  return { ...navigation, ...(edges.length === 2 && coverage.some(source => source.current === 'unavailable')
+  const readable = unavailable ? edges.find(edge => coverage.some(entry => entry.source.kind === edge.source && entry.current !== 'unavailable')) : undefined
+  return { ...navigation, ...(unavailable ? { available: readable ?? null } : {}), ...(edges.length === 2 && unavailable
     ? { olderPages: split('older'), newerPages: split('newer') } : {}) }
 }
 async function read(input: ConversationTimelineReadInput | ConversationChangesInput, port: ConversationReaderPort, mode: Cursor['mode'], record?: ConversationItemRef, locate = false): Promise<AgentConversationReadPage | ConversationChangesPage> {
@@ -1164,7 +1174,7 @@ async function read(input: ConversationTimelineReadInput | ConversationChangesIn
       } finally { if (cancel) signal?.removeEventListener('abort', cancel) }
     }
     const requestKey = hash(JSON.stringify([mode, state.viewRevision ?? view.revision, state.checkpoint, state.through, state.recover, state.changeSource,
-      state.position, state.opening, state.anchor, state.pageIndex, state.sourcePages, state.direction, preserveCurrent, state.processDetails, state.ranges]))
+      state.position, state.opening, state.anchor, state.pageIndex, state.sourcePages, state.availableSource, state.direction, preserveCurrent, state.processDetails, state.ranges]))
     if (!state.snapshotId) {
       const repeated = [...view.snapshots].find(([, snapshot]) => snapshot.requestKey === requestKey)
       if (repeated) { state.snapshotId = repeated[0]; state.batch = { index: 0, offset: 0 } }
@@ -1217,7 +1227,7 @@ async function read(input: ConversationTimelineReadInput | ConversationChangesIn
           if (original.revisions) await replayInspectedRevisions(ref, port, original, loaded, indexAccepted(), retry)
           if (previousPosition?.supplemental) await replaySupplementalUpdates(ref, port, previousPosition, loaded, indexAccepted())
         }
-        if (only && !requested) {
+        if (only && (!requested || state.availableSource)) {
           // This original position was opened by one source. Its neighbour's
           // prior coverage still describes the other source in this view.
           loaded.batch.coverage.push(...view.accepted!.frame.batch.coverage.filter(entry => entry.source.kind !== only))
@@ -1225,6 +1235,7 @@ async function read(input: ConversationTimelineReadInput | ConversationChangesIn
         return loaded
       }
       const inspect = async () => {
+        if (state.availableSource) return inspectPosition(pageIndex, state.availableSource)
         const pages = state.sourcePages
         if (!pages) return inspectPosition(pageIndex)
         const native = await inspectPosition(pages.native, 'native')
@@ -1398,12 +1409,12 @@ async function read(input: ConversationTimelineReadInput | ConversationChangesIn
     const wireCursor = (cursor: Cursor) => ranges && mode === 'inspect'
       ? requestRelativeConversationView(encode(cursor, CONVERSATION_VIEW_RANGE_PREFIX))
       : encode(cursor)
-    const historyCursor = (index: number | null, direction?: 'newer'): string | null => {
+    const historyCursor = (index: number | null, direction?: 'newer', availableSource?: HistorySource): string | null => {
       if (index === null) return null
       const position = snapshot.history[index], tail = snapshot.history.at(-1)
       if (!position && !tail) return null
       const sourcePages = direction === 'newer' ? navigation.newerPages : navigation.olderPages
-      return encode({ ...ref, ...(sourcePages ? { sourcePages } : {}), ...(state.processDetails ? { processDetails: state.processDetails } : {}), ...(state.inputProjection ? { inputProjection: state.inputProjection } : {}), version: 1, mode: 'inspect', scope: snapshot.checkpoint.scope, position: position?.position ?? tail!.after,
+      return encode({ ...ref, ...(availableSource ? { availableSource } : {}), ...(sourcePages ? { sourcePages } : {}), ...(state.processDetails ? { processDetails: state.processDetails } : {}), ...(state.inputProjection ? { inputProjection: state.inputProjection } : {}), version: 1, mode: 'inspect', scope: snapshot.checkpoint.scope, position: position?.position ?? tail!.after,
         checkpoint: position?.checkpoint ?? tail!.checkpoint, viewId: view.id, viewRevision: snapshot.revision, pageIndex: index, ...(direction ? { direction } : {}) }, CONVERSATION_VIEW_RANGE_PREFIX)
     }
     const next = (index: number, offset: number): string | null => {
@@ -1418,7 +1429,11 @@ async function read(input: ConversationTimelineReadInput | ConversationChangesIn
         window: { id: view.id, revision: snapshot.revision, itemCount: snapshot.units.length, complete,
           ...(snapshot.anchor ? { anchor: { ...snapshot.anchor, frontier: checkpoint } } : {}),
           view: complete ? encode({ ...ref, ...(state.processDetails ? { processDetails: state.processDetails } : {}), ...(state.inputProjection ? { inputProjection: state.inputProjection } : {}), version: 1, mode: 'inspect', scope: snapshot.checkpoint.scope, position: {}, viewId: view.id, viewRevision: snapshot.revision }, snapshot.anchor ? '' : CONVERSATION_VIEW_RANGE_PREFIX) : null,
-          replay: wireCursor({ ...state, position: {}, batch: state.batch! }), checkpoint, outside: snapshot.outside, navigation: { older: complete ? historyCursor(navigation.older) : null, newer: complete ? historyCursor(navigation.newer, 'newer') : null } },
+          replay: wireCursor({ ...state, position: {}, batch: state.batch! }), checkpoint, outside: snapshot.outside, navigation: { older: complete ? historyCursor(navigation.older) : null, newer: complete ? historyCursor(navigation.newer, 'newer') : null,
+            ...(complete && !snapshot.anchor && navigation.available !== undefined ? { available: {
+              older: navigation.available ? historyCursor(navigation.available.older, undefined, navigation.available.source) : null,
+              newer: navigation.available ? historyCursor(navigation.available.newer, 'newer', navigation.available.source) : null
+            } } : {}) } },
         ...(mode === 'changes' ? { checkpoint, more: !complete || batch.more, ...(batch.nativeRecoveryRange ? { nativeRecoveryRange: batch.nativeRecoveryRange } : {}) } : {}) }
     }
     // The envelope changes with the cursor; accepted entries do not. Count the
@@ -1588,7 +1603,9 @@ export function forwardConversationPage<T extends AgentConversationReadPage>(pag
   }
   return { ...page, hostId: input.hostId, budgetBytes: input.maxBytes ?? CONVERSATION_DEFAULT_READ_BYTES,
     nextCursor: page.nextCursor === null ? null : wrap(page.nextCursor),
-    window: { ...page.window, ...(page.window.anchor ? { anchor: { ...page.window.anchor, frontier: { ...page.window.anchor.frontier, hostId: input.hostId } } } : {}), view: page.window.view === null ? null : wrap(page.window.view), replay: wrap(page.window.replay), navigation: { older: page.window.navigation.older ? wrap(page.window.navigation.older) : null, newer: page.window.navigation.newer ? wrap(page.window.navigation.newer) : null }, checkpoint: { ...page.window.checkpoint, hostId: input.hostId } },
+    window: { ...page.window, ...(page.window.anchor ? { anchor: { ...page.window.anchor, frontier: { ...page.window.anchor.frontier, hostId: input.hostId } } } : {}), view: page.window.view === null ? null : wrap(page.window.view), replay: wrap(page.window.replay), navigation: { older: page.window.navigation.older ? wrap(page.window.navigation.older) : null, newer: page.window.navigation.newer ? wrap(page.window.navigation.newer) : null,
+        ...(page.window.navigation.available ? { available: { older: page.window.navigation.available.older ? wrap(page.window.navigation.available.older) : null,
+          newer: page.window.navigation.available.newer ? wrap(page.window.navigation.available.newer) : null } } : {}) }, checkpoint: { ...page.window.checkpoint, hostId: input.hostId } },
     coverage: page.coverage.map(source => ({ ...source, gaps: source.gaps.map(gap => gap.continuation ? { ...gap, continuation: wrap(gap.continuation) } : gap) })),
     ...('checkpoint' in page ? { checkpoint: { ...(page as unknown as ConversationChangesPage).checkpoint, hostId: input.hostId } } : {}) }
 }

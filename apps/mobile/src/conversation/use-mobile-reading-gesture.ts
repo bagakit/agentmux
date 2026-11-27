@@ -1,5 +1,5 @@
-import { useRef, type RefObject, type TouchEvent, type WheelEvent } from 'react'
-import { useConversationReadAhead } from '@agentmux/client-ui/use-conversation-read-ahead'
+import { useRef, useState, type RefObject, type TouchEvent, type WheelEvent } from 'react'
+import { conversationDirectionCursor, createConversationDirectionProgress, useConversationReadAhead } from '@agentmux/client-ui/use-conversation-read-ahead'
 import type { useHostedConversation } from './use-hosted-conversation'
 
 type Direction = 'earlier' | 'newer'
@@ -17,9 +17,11 @@ export function useMobileReadingGesture(reading: Reading, identity: string, acti
   feed: RefObject<HTMLDivElement | null>, pauseFollowing: () => void) {
   const touch = useRef<{ x: number; y: number; identity: string } | null>(null)
   const frame = reading.frame
+  const [directionProgress] = useState(createConversationDirectionProgress)
   const canRead = (direction: Direction) => {
     const operation = direction === 'earlier' ? 'older' : 'newer'
-    return !reading.held && reading.failedOperation !== operation && Boolean(frame?.window.navigation[operation])
+    return !reading.held && reading.failedOperation !== operation && Boolean(conversationDirectionCursor(frame, operation)) &&
+      !directionProgress.isStalled(direction, frame?.window)
   }
   const ahead = useConversationReadAhead({
     identity, active, loading: reading.reading, frame,
@@ -30,7 +32,7 @@ export function useMobileReadingGesture(reading: Reading, identity: string, acti
       const next = reading.readDirection(direction === 'earlier' ? 'older' : 'newer', frame)
       if (!next) return null
       pauseFollowing()
-      return next.then(receipt => receipt && !receipt.error && receipt.snapshot !== frame ? receipt.snapshot : null)
+      return next.then(receipt => directionProgress.accept(direction, frame, receipt))
     }
   })
   function move(node: HTMLElement, delta: number) {
