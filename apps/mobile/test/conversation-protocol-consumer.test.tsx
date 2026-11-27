@@ -251,6 +251,37 @@ it('authenticated Mobile keeps compact sends beside distinct native records and 
     sameBodyNativeAndCapturedRetained: true, originalRange: range.toString(), runtimeWrites: f.writes.length })
 }, 15000)
 
+it('quotes the selected message into the original mobile draft from the message menu', async () => {
+  const f = await authenticatedFixture()
+  const text = 'A passage worth keeping'
+  f.setRecent({ agentSessionId: sid, source, nextCursor: null, items: [
+    { id: 'passage-for-draft', kind: 'assistant-message', contentParts: [{ kind: 'text', text }] }
+  ] })
+  const view = await mount(f.surface())
+  await paste(view.element, 'Existing draft')
+  const more = await vi.waitFor(() => {
+    const card = [...view.element.querySelectorAll<HTMLElement>('[data-message-id]')].find(element =>
+      element.querySelector('.log-turn__body')?.textContent === text)
+    const menuButton = card?.querySelector<HTMLButtonElement>('[aria-label="更多消息操作"]')
+    expect(card).toBeDefined()
+    expect(menuButton).not.toBeNull()
+    return menuButton!
+  })
+  await click(more)
+  const menu = await waitForElement<HTMLElement>(document.body, '[role="menu"][aria-label="消息操作"]')
+  const quote = [...menu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(item => item.textContent === '引用到草稿')
+  expect(quote).toBeDefined()
+  await click(quote!)
+  await vi.waitFor(() => {
+    const draft = editor(view.element).textContent
+    expect(draft).toContain('Existing draft')
+    expect(draft).toContain('passage-for-draft')
+    expect(draft).toContain(text)
+  })
+  expect(f.submit).not.toHaveBeenCalled()
+  expect(f.writes).toHaveLength(0)
+})
+
 it('authenticated Mobile keeps captured original speech readable when the native reader is unavailable, without a false empty conversation or input', async () => {
   const f = await authenticatedFixture()
   const item: AgentTimelineItem = { id: 'retained-hook-reply', agentSessionId: sid, kind: 'assistant_message', source: 'native-hook',
