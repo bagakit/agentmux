@@ -18,7 +18,7 @@ export const listFeedbackSources = [surface, components + 'FocusContextCards.tsx
   index, library + 'use-collaboration-reading.ts', css, focusCss]
 export const listFeedbackMutations = [
   { label: 'real-list-active-subscription', file: surface, before: 'useCollaborationActivity(activityScope, visible && documentActive)', after: 'useCollaborationActivity(activityScope, false)' },
-  { label: 'real-card-chain-consumes-activity', file: surface, before: 'goalLinks={goalLinks} identities={contextIdentities} activity={listActivity} onSelect={focusExecutionSession}', after: 'goalLinks={goalLinks} identities={contextIdentities} onSelect={focusExecutionSession}' },
+  { label: 'real-card-chain-consumes-activity', file: surface, before: 'goalLinks, activity: listActivity, interactionTimes, visits: focusVisits', after: 'goalLinks, interactionTimes, visits: focusVisits' },
   { label: 'exact-host-session-key', file: index, before: 'hostId: context.control?.hostId ?? context.hostId', after: "hostId: 'other-host'" },
   { label: 'message-direction-is-not-reversed', file: index, before: "agentSessionId === pulse.sender ? 'sent' : 'received'", after: "agentSessionId === pulse.sender ? 'received' : 'sent'" },
   { label: 'supervision-is-not-a-send', file: index, before: "pulse.kind === 'supervision' ? 'updated'", after: "false ? 'updated'" },
