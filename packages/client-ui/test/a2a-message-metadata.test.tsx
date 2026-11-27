@@ -34,9 +34,9 @@ beforeEach(() => {
 })
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals() })
 async function render(node: ReactNode) { await act(async () => root.render(<ClientUiProvider platform={platform}>{node}</ClientUiProvider>)) }
-function notice(id = 'notice-one') {
+function notice(id = 'notice-one', timeFormatter?: (at: number) => string) {
   return <ConversationMessage speaker={{ role: 'system', id: 'agentmux' }} messageId="captured-notice" a2aNotificationId={id}
-    itemRef={{ ...scope, source: { kind: 'captured', recordId: 'captured-notice' } }} content={wire} createdAt={confirmedAt + 5000} />
+    itemRef={{ ...scope, source: { kind: 'captured', recordId: 'captured-notice' } }} content={wire} createdAt={confirmedAt + 5000} {...(timeFormatter ? { timeFormatter } : {})} />
 }
 async function click(selector: string) {
   const button = host.querySelector<HTMLElement>(selector); expect(button).not.toBeNull()
@@ -49,10 +49,15 @@ it('reads the exact notice through the original card and separates sending from 
   const card = host.querySelector('[data-a2a-original-message-id="original-mid"]')!
   expect(card).not.toBeNull()
   const timing = card.querySelector('.conversation-a2a-timing')!
-  expect(timing.querySelector('summary')!.textContent).toBe(`通知确认${clockText(confirmedAt)}空闲后通知`)
-  expect(timing.textContent).toContain('处理时间未记录')
-  expect(card.querySelector('.conversation-a2a-sent')?.textContent).toBe(`发送 ${clockText(sentAt)}`)
-  expect([...card.querySelectorAll('time')].map(t => t.dateTime)).toEqual([new Date(sentAt).toISOString(), new Date(confirmedAt).toISOString()])
+  expect(timing.querySelector('summary')!.textContent).toBe('通知确认')
+  expect(card.querySelector('.conversation-a2a-sent')?.textContent).toBe(clockText(sentAt).slice(0, 5))
+  expect([...card.querySelectorAll('time')].map(t => t.dateTime)).toEqual([new Date(sentAt).toISOString()])
+  expect(timing.textContent).not.toContain('空闲后通知')
+  await click('.conversation-a2a-notice__details > summary')
+  const facts = timing.querySelector('.conversation-a2a-receipt-facts')!
+  expect(facts.textContent).toContain('处理时间未记录')
+  expect(facts.textContent).toContain('通知确认' + clockText(confirmedAt) + '空闲后通知')
+  expect([...facts.querySelectorAll('time')].map(t => t.dateTime)).toEqual([new Date(sentAt).toISOString(), new Date(confirmedAt).toISOString()])
   expect(card.querySelector('.log-turn__sender-id')?.textContent).toContain('sender')
   expect(card.querySelector('.log-turn__body')?.textContent).toContain('完整原文')
   expect(card.querySelector('.conversation-a2a-metadata')).toBeNull()
@@ -69,12 +74,13 @@ it('does not borrow later manual notification metadata for an older card', async
   const newer = original(); newer.notification = { ...newer.notification!, notificationId: 'notice-two', mode: 'steer' }
   read.mockResolvedValue(newer)
   await render(notice())
-  expect(host.querySelector('.conversation-a2a-timing summary')?.textContent).toBe('通知信息未关联模式未记录')
+  expect(host.querySelector('.conversation-a2a-timing summary')?.textContent).toBe('通知信息未关联')
   expect(host.querySelector('[aria-label="核对通知状态"]')).not.toBeNull()
   expect(host.querySelector('.log-turn__body')?.textContent).toContain('完整原文')
   await render(notice('notice-two'))
   expect(read.mock.calls).toEqual([[scope, 'original-mid', 'notice-one'], [scope, 'original-mid', 'notice-two']])
-  expect(host.querySelector('.conversation-a2a-timing')?.textContent).toContain('立即通知')
+  await click('.conversation-a2a-notice__details > summary')
+  expect(host.querySelector('.conversation-a2a-receipt-facts')?.textContent).toContain('立即通知')
 })
 
 it('does not invent notification timestamps from captured time, message time or the current clock', async () => {
@@ -82,8 +88,10 @@ it('does not invent notification timestamps from captured time, message time or 
   read.mockResolvedValue(message)
   await render(notice())
   const timing = host.querySelector('.conversation-a2a-timing')!
-  expect(timing.querySelector('summary')!.textContent).toBe('通知时间未记录空闲后通知')
+  expect(timing.querySelector('summary')!.textContent).toBe('通知时间未记录')
   expect(timing.querySelectorAll('time')).toHaveLength(0)
+  await click('.conversation-a2a-notice__details > summary')
+  expect([...timing.querySelectorAll('time')].map(t => t.dateTime)).toEqual([new Date(sentAt).toISOString()])
   await click('[data-a2a-original-message-id] .conversation-input-details__toggle')
   expect(host.querySelector('.conversation-a2a-metadata')?.textContent).not.toContain('发送至确认间隔')
 })
@@ -92,8 +100,10 @@ it.each([['pending', '等待通知'], ['unconfirmed', '通知待核实'], ['not-
   'keeps %s separate from confirmed delivery even when a result timestamp exists', async (state, label) => {
     const message = original(); message.notification = { ...message.notification!, state }
     await render(<ConversationA2ATiming message={message} notificationId="notice-one" />)
-    expect(host.textContent).toBe(`${label}空闲后通知处理时间未记录`)
-    expect(host.querySelectorAll('time')).toHaveLength(0)
+    expect(host.querySelector('summary')?.textContent).toBe(label)
+    await click('.conversation-a2a-member-receipt > summary')
+    expect(host.querySelector('.conversation-a2a-receipt-facts')?.textContent).toContain('处理时间未记录')
+    expect(host.querySelector('.conversation-a2a-receipt-facts')?.textContent).not.toContain('通知确认')
   })
 
 it('shows missing association without hiding the original and does not assert reading or acceptance', async () => {
@@ -116,6 +126,8 @@ it('keeps original send intent when a person explicitly notifies later', async (
 it('includes dates across days and does not turn reversed clocks into zero wait', async () => {
   const message = original(); message.notification = { ...message.notification!, resultRecordedAt: sentAt + 86400000 }
   await render(<><ConversationA2ASendTime message={message} notificationId="notice-one" /><ConversationA2ATiming message={message} notificationId="notice-one" /></>)
+  expect(host.querySelector('.conversation-a2a-sent')?.textContent).toBe(datedClockText(sentAt).slice(0, -3))
+  await click('.conversation-a2a-member-receipt > summary')
   expect(host.textContent).toContain(datedClockText(sentAt))
   expect(host.textContent).toContain(datedClockText(sentAt + 86400000))
   message.notification = { ...message.notification!, resultRecordedAt: sentAt - 1 }
@@ -148,7 +160,9 @@ it('rechecks a late notification result without clearing the original body or re
   expect(copy).toHaveBeenLastCalledWith(pending.envelope.body, expect.any(Function))
   await act(async () => finish(original()))
   expect(host.querySelector('[data-a2a-original-message-id] .log-turn__body')).toBe(body)
-  expect(host.querySelector('.conversation-a2a-timing')?.textContent).toContain(`通知确认${clockText(confirmedAt)}`)
+  expect(host.querySelector('.conversation-a2a-timing summary')?.textContent).toBe('通知确认')
+  await click('.conversation-a2a-notice__details > summary')
+  expect(host.querySelector('.conversation-a2a-receipt-facts')?.textContent).toContain('通知确认' + clockText(confirmedAt))
   expect(host.querySelector('[aria-label="核对通知状态"]')).toBeNull()
   expect(read.mock.calls).toEqual([[scope, 'original-mid', 'notice-one'], [scope, 'original-mid', 'notice-one']])
 })
@@ -165,7 +179,9 @@ it('retains verified content and a retry after notification recheck fails', asyn
   await click('[aria-label="核对通知状态"]')
   expect(host.querySelector('[data-a2a-original-message-id] .log-turn__body')).toBe(body)
   expect(host.querySelector('.conversation-a2a-timing__issue')).toBeNull()
-  expect(host.querySelector('.conversation-a2a-timing')?.textContent).toContain(`通知确认${clockText(confirmedAt)}`)
+  expect(host.querySelector('.conversation-a2a-timing summary')?.textContent).toBe('通知确认')
+  await click('.conversation-a2a-notice__details > summary')
+  expect(host.querySelector('.conversation-a2a-receipt-facts')?.textContent).toContain('通知确认' + clockText(confirmedAt))
   expect(read).toHaveBeenCalledTimes(3)
 })
 
@@ -173,17 +189,23 @@ it.each([
   ['delivered', '原信触达', true],
   ['accepted', '已接单', false],
   ['replied', '已回复', false],
-  ['failed', null, true]
+  ['failed', '投递失败', true],
+  ['timed-out', '投递超时', true],
+  ['cancelled', '投递已取消', true]
 ] as const)('separates the exact %s receipt from submission and leaves missing start times unknown', async (state, label, unknown) => {
   const message = { ...original(), delivery: { state, at: confirmedAt + 45_000 } }
   read.mockResolvedValue(message)
   await render(notice())
   const timing = host.querySelector('.conversation-a2a-timing')!
-  expect(timing.querySelector('summary')!.textContent).toContain(clockText(confirmedAt))
-  if (label) expect(timing.textContent).toContain(label + clockText(message.delivery.at))
-  else expect(timing.textContent).not.toContain(clockText(message.delivery.at))
-  expect(timing.textContent?.includes('处理时间未记录')).toBe(unknown)
-  expect(timing.textContent).not.toContain('开始处理')
+  expect(timing.querySelector('summary')!.textContent).toBe(label)
+  expect(host.querySelectorAll('time')).toHaveLength(1)
+  expect(timing.textContent).not.toContain(clockText(confirmedAt))
+  await click('.conversation-a2a-notice__details > summary')
+  const facts = timing.querySelector('.conversation-a2a-receipt-facts')!
+  expect(facts.textContent).toContain(label + clockText(message.delivery.at))
+  expect(facts.textContent).toContain('通知确认' + clockText(confirmedAt))
+  expect(facts.textContent?.includes('处理时间未记录')).toBe(unknown)
+  expect(facts.textContent).not.toContain('开始处理')
 })
 
 it('shares one qualified batch notification after a first member fails and retries only that original', async () => {
@@ -194,7 +216,7 @@ it('shares one qualified batch notification after a first member fails and retri
   await render(<ConversationMessage speaker={{ role: 'system', id: 'agentmux' }} messageId="notice-record" a2aNotificationId="notice-one"
     itemRef={{ ...scope, source: { kind: 'captured', recordId: 'captured-notice' } }} content={content} />)
   const shared = () => host.querySelector('.conversation-a2a-batch__head .conversation-a2a-timing__notice')
-  expect(shared()?.textContent).toContain('通知确认' + clockText(confirmedAt))
+  expect(shared()?.textContent).toBe('通知确认')
   const retained = host.querySelector('[data-a2a-original-message-id="second-mid"] .log-turn__body')!
   expect(retained).not.toBeNull()
   await click('.conversation-a2a-originals__pending button')
@@ -203,7 +225,11 @@ it('shares one qualified batch notification after a first member fails and retri
   expect(host.querySelectorAll('.conversation-a2a-sent')).toHaveLength(2)
   expect(read.mock.calls.map(call => call[1])).toEqual(['original-mid', 'second-mid', 'original-mid'])
   await click('.conversation-a2a-batch__head .conversation-a2a-notice__details > summary')
+  expect(host.querySelector('.conversation-a2a-batch__head .conversation-a2a-receipt-facts')?.textContent).toContain('通知确认' + clockText(confirmedAt))
   expect(host.querySelector('[aria-label="Copy notification protocol"]')).not.toBeNull()
+  await click('[data-a2a-original-message-id] .conversation-a2a-member-receipt > summary')
+  expect(host.querySelector('[data-a2a-original-message-id] .conversation-a2a-receipt-facts')?.textContent).toContain('发送' + clockText(sentAt))
+  expect(host.querySelector('[data-a2a-original-message-id] .conversation-a2a-receipt-facts')?.textContent).not.toContain('通知确认')
 })
 
 it('keeps opened source evidence mounted while the first original finishes reading', async () => {
@@ -225,7 +251,36 @@ it('rechecks the exact original after notification submission and shows a later 
   const body = host.querySelector('[data-a2a-original-message-id] .log-turn__body')
   await click('[data-a2a-original-message-id] .conversation-input-details__toggle')
   await click('[aria-label="核对原信回执"]')
-  expect(host.querySelector('.conversation-a2a-timing')!.textContent).toContain('已回复' + clockText(confirmedAt + 85_000))
+  expect(host.querySelector('.conversation-a2a-timing summary')!.textContent).toBe('已回复')
+  await click('.conversation-a2a-notice__details > summary')
+  expect(host.querySelector('.conversation-a2a-receipt-facts')!.textContent).toContain('已回复' + clockText(confirmedAt + 85_000))
   expect(host.querySelector('[data-a2a-original-message-id] .log-turn__body')).toBe(body)
   expect(read.mock.calls).toEqual([[scope, 'original-mid', 'notice-one'], [scope, 'original-mid', 'notice-one']])
+})
+
+it('uses the supplied original clock on the header and receipt without shortening its display', async () => {
+  await render(notice('notice-one', at => '时刻 ' + at))
+  expect(host.querySelector('.conversation-a2a-sent')?.textContent).toBe('时刻 ' + sentAt)
+  await click('.conversation-a2a-notice__details > summary')
+  expect(host.querySelector('.conversation-a2a-receipt-facts')?.textContent).toContain('通知确认时刻 ' + confirmedAt)
+})
+
+it('keeps a failed member receipt recheck beside its original without duplicating the shared notice', async () => {
+  const first = original(), second = original()
+  second.envelope = { ...second.envelope, messageId: 'another-mid' }
+  read.mockResolvedValueOnce(first).mockResolvedValueOnce(second).mockRejectedValueOnce(new Error('Original unavailable')).mockResolvedValueOnce(first)
+  const content = renderAgentMuxMessageReferences([first, second].map(message => ({ senderSessionId: 'sender', messageId: message.envelope.messageId })))
+  await render(<ConversationMessage speaker={{ role: 'system', id: 'agentmux' }} messageId="notice-record" a2aNotificationId="notice-one"
+    itemRef={{ ...scope, source: { kind: 'captured', recordId: 'captured-notice' } }} content={content} />)
+  const row = '[data-a2a-original-message-id="original-mid"]'
+  const body = host.querySelector(row + ' .log-turn__body')
+  await click(row + ' .conversation-input-details__toggle')
+  await click(row + ' [aria-label="核对原信回执"]')
+  await click(row + ' .conversation-input-details__toggle')
+  expect(host.querySelector(row + ' .conversation-a2a-timing [role="status"]')?.textContent).toContain('Original unavailable')
+  expect(host.querySelector('.conversation-a2a-batch__head')?.textContent).not.toContain('Original unavailable')
+  await click(row + ' .conversation-a2a-timing__refresh')
+  expect(host.querySelector(row + ' .log-turn__body')).toBe(body)
+  expect(host.querySelector(row + ' .conversation-a2a-timing [role="status"]')).toBeNull()
+  expect(read.mock.calls.map(call => call[1])).toEqual(['original-mid', 'another-mid', 'original-mid', 'original-mid'])
 })

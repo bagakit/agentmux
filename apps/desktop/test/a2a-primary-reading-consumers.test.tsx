@@ -10,6 +10,7 @@ import { consumeConversationWindowPage, savedConversationNotificationOrigin, con
 import { ConversationView } from '../../../packages/client-ui/src/components/ConversationView'
 import { projectConversationWindow, projectConversationReading } from '@agentmux/client-ui/conversation-records'
 import { ActivityView } from '../src/renderer/src/components/ActivityView'
+import { createFocusTimeFormatters } from '../src/renderer/src/lib/focus-timeline-ruler'
 import { FocusMessagePreview } from '../src/renderer/src/components/FocusMessagePreview'
 import { MobileConversationSurface } from '../../mobile/src/conversation/MobileConversationSurface'
 import { createBrowserPlatform } from '../../mobile/src/platform/browser'
@@ -307,8 +308,15 @@ it.each(['desktop', 'mobile', 'focus'] as const)('the actual %s reader preserves
       <FocusMessagePreview message={f.projection.records[0]} sender={undefined} recipient={undefined} lane={undefined} hierarchy={undefined}
         interactive anchor={anchor} autoFocus={false} describeSpeaker={speaker => ({ name: speaker.id })} onSelect={() => {}} onClose={() => {}} />)
   }
-  await vi.waitFor(() => expect(originalCard()?.textContent).toContain('空闲后通知'))
+  await vi.waitFor(() => expect(originalCard()?.querySelector('.conversation-a2a-timing summary')?.textContent).toBe('通知确认'))
   const card = originalCard()!
+  const sent = card.querySelector('.conversation-a2a-sent')?.textContent
+  if (surface === 'focus') expect(sent).toBe(createFocusTimeFormatters('system').clock(metadataSentAt))
+  else expect(sent).toMatch(/^\d{2}:\d{2}$/)
+  expect(card.textContent).not.toContain('空闲后通知')
+  expect(card.querySelectorAll('time')).toHaveLength(1)
+  await act(async () => card.querySelector<HTMLElement>('.conversation-a2a-notice__details > summary')!.click())
+  expect(card.querySelector('.conversation-a2a-receipt-facts')?.textContent).toContain('空闲后通知')
   expect(card.textContent).toContain('发送'); expect(card.textContent).toContain('通知确认')
   expect(card.textContent).not.toContain('立即通知')
   expect([...card.querySelectorAll('time')].map(time => time.dateTime)).toEqual(expect.arrayContaining([
@@ -323,7 +331,10 @@ it.each(['steer', 'legacy', 'unconfirmed'] as const)('the actual Desktop reader 
   await desktopReader(); await render(<ActivityView {...activityReadingProps({ control: f.reference })} />)
   await vi.waitFor(() => expect(originalCard()?.textContent).toContain('原始协作消息'))
   const card = originalCard()!
-  if (variant === 'steer') expect(card.textContent).toContain('立即通知')
+  const summary = card.querySelector<HTMLElement>('.conversation-a2a-notice__details > summary')!
+  expect(summary.textContent).toBe(variant === 'legacy' ? '通知时间未记录' : variant === 'unconfirmed' ? '通知待核实' : '通知确认')
+  await act(async () => summary.click())
+  if (variant === 'steer') expect(card.querySelector('.conversation-a2a-receipt-facts')?.textContent).toContain('立即通知')
   if (variant === 'legacy') {
     expect(card.textContent).toContain('通知时间未记录')
     expect([...card.querySelectorAll('time')].map(time => time.dateTime)).not.toContain(new Date(metadataResultAt).toISOString())

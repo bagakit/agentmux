@@ -62,10 +62,15 @@ async function scenario(surface, theme, width, generation) {
   assert.ok(card.scrollWidth <= card.clientWidth + 1, 'Original card fits the actual consumer')
   if (metadata) {
     const timing = await evaluate(`${details}.querySelector('summary').textContent`)
-    assert.ok(await evaluate(`${original}.querySelector('.conversation-a2a-sent').textContent.includes('发送')`))
-    assert.ok(timing.includes(variant === 'steer' ? '立即通知' : '空闲后通知'))
-    assert.ok(timing.includes(variant === 'legacy' ? '通知时间未记录' : variant === 'unconfirmed' ? '通知待核实' : '通知确认'))
-    receipt.operations.push({ kind: 'read-exact-notification-metadata', variant, timing })
+    const sendTime = await evaluate(`${original}.querySelector('.conversation-a2a-sent').textContent`)
+    if (surface === 'focus') assert.ok(sendTime.length > 0 && !sendTime.includes('发送'))
+    else assert.match(sendTime, /^\d{2}:\d{2}$/)
+    assert.equal(timing, variant === 'legacy' ? '通知时间未记录' : variant === 'unconfirmed' ? '通知待核实' : '通知确认')
+    await click(`${details}.querySelector('summary')`)
+    const facts = await evaluate(`${details}.querySelector('.conversation-a2a-receipt-facts').textContent`)
+    assert.ok(facts.includes(variant === 'steer' ? '立即通知' : '空闲后通知'))
+    await click(`${details}.querySelector('summary')`)
+    receipt.operations.push({ kind: 'read-exact-notification-metadata', variant, timing, facts })
   }
   await frame(`${surface}-${theme}-${width}-original`)
   if (metadata && theme === 'dark' && width === 360) {
