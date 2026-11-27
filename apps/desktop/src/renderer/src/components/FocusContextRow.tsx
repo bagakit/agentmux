@@ -1,6 +1,6 @@
 import { FocusTakeoverFeedback } from './FocusTakeoverRecipients'
 import { FocusCommunicationFeedback } from './FocusCommunicationFeedback'
-import type { FocusListActivity } from '../lib/focus-list-activity'
+import { focusListActivityKey } from '../lib/focus-list-activity'
 import { memo, useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import type { FocusContext } from '../lib/focus-context'
 import type { FocusAgentPinGroup } from '../lib/focus-agent-pins'
@@ -43,7 +43,7 @@ function moveTaskFocus(button: HTMLButtonElement, forward: boolean) {
   next?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
 }
 
-export const FocusContextRow = memo(function FocusContextRow({ context, identity, goalLinks, selected, searchActive = false, searchOptionId, compact = false, list = false, visible = true, pinGroup, pinControl, onUnpin, listCreationPorts, resolvePreview, disclosure, onSelect, onOpenWorkface, topic, activity, interactionAt, createdBy, createdAgents, listCreationMark }: { createdBy?: string | undefined; createdAgents?: string | undefined; listCreationMark?: boolean; interactionAt?: number | undefined; context: FocusContext; identity?: FocusContextIdentity | undefined; goalLinks?: GoalLinks | undefined; selected: boolean; searchActive?: boolean; searchOptionId?: string | undefined; compact?: boolean; list?: boolean; visible?: boolean; pinGroup?: FocusAgentPinGroup | undefined; pinControl?: ReactNode; onUnpin?: ((origin: HTMLElement) => void) | undefined; listCreationPorts?: boolean; resolvePreview?: (() => FocusContext) | undefined; disclosure?: { status: number; summary: number } | undefined; onSelect(id: string): void; onOpenWorkface?: ((id: string) => void) | undefined; topic?: FocusTopicHeading | undefined; activity?: FocusListActivity | undefined }) {
+export const FocusContextRow = memo(function FocusContextRow({ context, identity, goalLinks, selected, searchActive = false, searchOptionId, compact = false, list = false, visible = true, pinGroup, pinControl, onUnpin, listCreationPorts, resolvePreview, disclosure, onSelect, onOpenWorkface, topic, interactionAt, createdBy, createdAgents, listCreationMark }: { createdBy?: string | undefined; createdAgents?: string | undefined; listCreationMark?: boolean; interactionAt?: number | undefined; context: FocusContext; identity?: FocusContextIdentity | undefined; goalLinks?: GoalLinks | undefined; selected: boolean; searchActive?: boolean; searchOptionId?: string | undefined; compact?: boolean; list?: boolean; visible?: boolean; pinGroup?: FocusAgentPinGroup | undefined; pinControl?: ReactNode; onUnpin?: ((origin: HTMLElement) => void) | undefined; listCreationPorts?: boolean; resolvePreview?: (() => FocusContext) | undefined; disclosure?: { status: number; summary: number } | undefined; onSelect(id: string): void; onOpenWorkface?: ((id: string) => void) | undefined; topic?: FocusTopicHeading | undefined }) {
   const [menuOpen, setMenuOpen] = useState(false)
   const [rename, setRename] = useState<ReturnType<typeof focusAgentRenameDraft>>(null)
   const [goalOpen, setGoalOpen] = useState(false)
@@ -114,7 +114,7 @@ export const FocusContextRow = memo(function FocusContextRow({ context, identity
       status={<><FocusContextStatus context={context} animate={active && visible} opacity={showFullStatus ? undefined : disclosure?.status} />{recovery}</>}
       metadata={<>{deviceLabel}{rename ? age : null}{context.kind === 'agent' && !context.access ? <AgentWorkModeBadge source={context} embedded /> : null}</>}
       actions={goal || pinControl || createdBy || createdAgents ? <>{goal}{pinControl}<FocusCreationMarks createdBy={createdBy} createdAgents={createdAgents} /></> : null} /> : null}
-    {activity ? <FocusCommunicationFeedback activity={activity} /> : null}
+    {context.kind === 'agent' ? <FocusCommunicationFeedback subject={focusListActivityKey(context)} /> : null}
     {context.kind === 'agent' && (context.access || context.control) ? <FocusTakeoverFeedback context={context} active={active} onOpen={hover.close} onCardDismiss={() => {
       hover.suppressRestoredFocus()
       hover.anchor.current?.focus({ preventScroll: true })

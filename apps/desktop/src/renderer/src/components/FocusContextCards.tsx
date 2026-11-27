@@ -7,7 +7,6 @@ import { focusContextIdentityKey, type FocusContextIdentity } from '../lib/focus
 import { focusGoalCardKey, type FocusGoalLinks } from '../lib/focus-goal-links'
 import { AgentContextAvatar, FocusShortcutHeading } from './AgentContextContent'
 import { FocusContextCardBody } from './FocusContextCardBody'
-import { focusListActivityKey, type FocusListActivity } from '../lib/focus-list-activity'
 import type { FocusReplyLines } from '../../../shared/focus-preferences'
 import type { FocusAgentReveal } from '../lib/focus-agent-navigation'
 import { desktopPresentationCommitted } from '../lib/desktop-presentation'
@@ -88,7 +87,7 @@ function cardScrollport(scrollRef: RefObject<HTMLDivElement | null>, element: HT
 
 /** Slots stay in the natural CSS grid. Actual intersection controls only a
  * body's first creation; visited bodies retain their original React parent. */
-export function FocusContextCards({ contexts, viewport, scrollRef, visible, list = false, pinGroup, pinPlacement, layoutReady = true, replyLines = 2, selectedId, selectedKey, activeSearchKey, activeSearchId, revealRequest, onRevealed, goalLinks, identities, onSelect, topics, sections, visits, activity, interactionTimes,
+export function FocusContextCards({ contexts, viewport, scrollRef, visible, list = false, pinGroup, pinPlacement, layoutReady = true, replyLines = 2, selectedId, selectedKey, activeSearchKey, activeSearchId, revealRequest, onRevealed, goalLinks, identities, onSelect, topics, sections, visits, interactionTimes,
   creation, creationRelatedKeys, creationRows, onToggleCreation, onOpenRelated, deriveSelection, onToggleDerive }: {
   deriveSelection?: ReadonlySet<string>
   onToggleDerive?: (key: string) => void
@@ -98,7 +97,6 @@ export function FocusContextCards({ contexts, viewport, scrollRef, visible, list
   onToggleCreation?: ((key: string) => void) | undefined
   onOpenRelated?: ((context: FocusContext) => void) | undefined
   interactionTimes?: ReadonlyMap<string, number> | undefined
-  activity?: ReadonlyMap<string, FocusListActivity> | undefined
   visits?: ReadonlyMap<string, number>
   contexts: readonly FocusContext[]; viewport: ReturnType<typeof createFocusCardViewport>; scrollRef: RefObject<HTMLDivElement | null>; visible: boolean
   list?: boolean
@@ -294,7 +292,7 @@ export function FocusContextCards({ contexts, viewport, scrollRef, visible, list
         <span className="focus-derive-selection__mark" aria-hidden="true"><SelectedIcon size={11} /></span>
       </label> : null}
       {full ? <FocusContextCardBody context={context} compact={shortcut} list={list} pinGroup={pinGroup} topic={topic} summaryActive={visible} goalLinks={goals}
-        identity={identities.get(focusContextIdentityKey(context.hostId, context.id))} selected={selected} searchActive={isSearchActive} searchOptionId={isSearchActive ? activeSearchId : undefined} activity={activity?.get(focusListActivityKey(context))} interactionAt={interactionAt} createdBy={createdBy} createdAgents={createdAgents} listCreationMark={listCreationMark} listCreationPorts={listCreationPorts}
+        identity={identities.get(focusContextIdentityKey(context.hostId, context.id))} selected={selected} searchActive={isSearchActive} searchOptionId={isSearchActive ? activeSearchId : undefined} interactionAt={interactionAt} createdBy={createdBy} createdAgents={createdAgents} listCreationMark={listCreationMark} listCreationPorts={listCreationPorts}
         pinControl={pinControl} onUnpin={pinPlacement?.onUnpin} onSelect={select} />
         : <button type="button" id={isSearchActive ? activeSearchId : undefined} data-search-active={isSearchActive || undefined} className={`focus-context focus-context--card${shortcut ? ' focus-context--compact' : ''}${list ? ' focus-context--list' : ''}${selected ? ' is-selected' : ''}`}
           data-session-id={context.id} data-state={context.state} data-bucket={context.bucket} data-activity={context.activitySemantic} data-focus-scan-card={!list || undefined}

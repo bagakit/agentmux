@@ -1,12 +1,37 @@
-import { memo, useMemo, type CSSProperties } from 'react'
+import { createContext, memo, useCallback, useContext, useLayoutEffect, useMemo, useRef, useSyncExternalStore, type CSSProperties } from 'react'
 import { SemanticIcon } from '@agentmux/client-ui/icons'
 import { useVisibleWork } from '@agentmux/client-ui/use-visible-work'
 import { useWorkbenchPresentationActive } from '../lib/workbench-presentation'
-import type { FocusListActivity } from '../lib/focus-list-activity'
+import type { createFocusListActivity, FocusListActivity } from '../lib/focus-list-activity'
+import { useCollaborationActivity } from '../lib/use-collaboration-reading'
 
 const activityLabels = { sent: '观察到发送', received: '观察到接收', self: '观察到自发自收', updated: '派发记录更新' }
 
-export const FocusCommunicationFeedback = memo(function FocusCommunicationFeedback({ activity }: { activity: FocusListActivity }) {
+type Activity = ReturnType<typeof createFocusListActivity>
+export const FocusListActivityContext = createContext<Activity | null>(null)
+
+/** Observe the same accepted events outside the card grouping render. */
+export function FocusListActivitySource({ activity, subjects, enabled }: {
+  activity: Activity; subjects: ReadonlySet<string>; enabled: boolean
+}) {
+  const scope = useRef(subjects)
+  useLayoutEffect(() => { scope.current = subjects }, [subjects])
+  const { pulses } = useCollaborationActivity(scope, enabled)
+  useLayoutEffect(() => { activity.publish(pulses) }, [activity, pulses])
+  return null
+}
+
+const releaseEmpty = () => {}
+
+export const FocusCommunicationFeedback = memo(function FocusCommunicationFeedback({ subject }: { subject: string }) {
+  const source = useContext(FocusListActivityContext)
+  const subscribe = useCallback((notify: () => void) => source?.subscribe(subject, notify) ?? releaseEmpty, [source, subject])
+  const read = useCallback(() => source?.read(subject), [source, subject])
+  const activity = useSyncExternalStore(subscribe, read)
+  return activity ? <CommunicationPulse activity={activity} /> : null
+})
+
+function CommunicationPulse({ activity }: { activity: FocusListActivity }) {
   const active = useWorkbenchPresentationActive()
   const { ref, visible } = useVisibleWork<HTMLDivElement>(active)
   const delay = useMemo(() => Math.min(0, activity.pulse.startedAt - Date.now()), [activity.pulse, visible])
@@ -17,4 +42,4 @@ export const FocusCommunicationFeedback = memo(function FocusCommunicationFeedba
       <SemanticIcon name={activity.direction === 'updated' ? 'action.refresh' : activity.direction === 'received' ? 'navigation.back' : 'action.send'} size={12} />
     </span><span>{activityLabels[activity.direction]}</span>
   </div>
-})
+}
