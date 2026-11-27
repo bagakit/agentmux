@@ -1,3 +1,6 @@
+import type { AgentInputNativeAdoption } from './agent-input-wait.js'
+import type { AgentProvider } from './agent-provider.js'
+import type { AgentSessionHistoryDescriptor } from './types.js'
 import { isDeepStrictEqual } from 'node:util'
 import { nativeInputCorrelationKey, nativeInputSourceId } from './native-input-correlation.js'
 import type { ConversationRef } from './conversation.js'
@@ -79,4 +82,27 @@ export async function confirmNativeInputAdoptions(items: readonly AgentSessionHi
     if (!reading) { reading = readClaim(key); claims.set(id, reading) }
     return reading
   }, signal)))
+}
+
+/** Read only the locator recorded by the original dispatch, including after a Run change. */
+export async function inspectOriginalNativeAdoption(record: AgentPromptSubmissionRecord | null,
+  descriptor: () => Promise<AgentSessionHistoryDescriptor>, providerFor: (id: string) => AgentProvider,
+  signal: AbortSignal): Promise<AgentInputNativeAdoption> {
+  const claim = record?.admission, original = record?.nativeSource
+  if (claim?.transport !== 'native' || !original?.nativeHandle.transcriptPath || !claim.intent) return { state: 'unavailable' }
+  const { nativeHandle, actorId } = original, { plan } = claim.native
+  const source = { providerId: nativeHandle.providerId, nativeSessionId: nativeHandle.sessionId }
+  if (!plan.clientCorrelation || actorId !== plan.actorId || nativeInputSourceId(source) !== plan.sourceId || source.nativeSessionId !== plan.threadId ||
+      !isDeepStrictEqual(nativeInputCorrelationKey(plan.clientCorrelation), claim.inputKey)) return { state: 'unconfirmed' }
+  const { hostId, agentSessionId, history } = await descriptor()
+  const provider = providerFor(source.providerId)
+  if (!history || history.providerId !== source.providerId || !provider.readNativeInputCandidates) return { state: 'unavailable' }
+  const candidates = await provider.readNativeInputCandidates({ source, agentSessionId, transcriptPath: original.nativeHandle.transcriptPath,
+    clientCorrelation: plan.clientCorrelation, workspacePath: history.workspacePath, command: provider.executable, args: [], env: {}, limit: 2, signal })
+  if (candidates.length > 1) return { state: 'ambiguous' }
+  const item = candidates[0]
+  if (!item || item.contentParts.length !== 1 || item.contentParts[0]?.kind !== 'text' || item.contentParts[0].text !== claim.intent.prompt) return { state: 'unconfirmed' }
+  const checked = await confirmNativeInputAdoption(item, { hostId, agentSessionId }, source, async key =>
+    isDeepStrictEqual(key, claim.inputKey) ? record : null, signal)
+  return checked.conversation?.adoptedInput ? { state: 'observed', recordId: item.id, ...(item.turnId ? { turnId: item.turnId } : {}) } : { state: 'unconfirmed' }
 }

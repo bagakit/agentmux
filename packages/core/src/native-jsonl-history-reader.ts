@@ -451,7 +451,7 @@ export class NativeJsonlHistoryReader {
   }
 
   /** Latest complete record first. A partial append at EOF is excluded from this snapshot. */
-  async readPrevious(): Promise<NativeJsonlHistoryRecord | null> {
+  async readPrevious(correlation?: string): Promise<NativeJsonlHistoryRecord | null> {
     while (this.position > 0) {
       this.check()
       const end = this.position
@@ -473,6 +473,12 @@ export class NativeJsonlHistoryReader {
       this.position = start
       const recordEnd = terminated ? end - 1 : end
       if (recordEnd === start) continue
+      // Correlations contain only unescaped ASCII identifier characters. Any Unicode
+      // escape or cross-block row goes through the ordinary structured JSON parser.
+      if (correlation && terminated && start >= this.cacheStart && recordEnd <= this.cacheStart + this.cache.length) {
+        const row = this.cache.subarray(start - this.cacheStart, recordEnd - this.cacheStart)
+        if (!row.includes(correlation) && !row.includes('\\u')) continue
+      }
       const value = await this.parseRange(start, recordEnd, !terminated && end === this.cut && this.permitsPartialTail)
       if (value === null) {
         this.discardedTailSize = end

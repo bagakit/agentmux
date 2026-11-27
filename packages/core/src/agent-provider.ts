@@ -266,6 +266,7 @@ export type AgentProvider = {
   assertNativeResumeSource?(context: AgentProviderNativeResumeContext): Promise<void>
   /** Original native recovery cohort; this read grants neither input nor resume authority. */
   recoveryFiles?(context: AgentProviderSessionHistoryContext): Promise<{ files: { id: string; path: string; format: 'file' | 'sqlite' }[]; gaps: string[]; assertCurrent?(): Promise<void> }>
+  readNativeInputCandidates?(context: AgentProviderSessionHistoryContext & { clientCorrelation: string }): Promise<AgentSessionHistoryItem[]>
   readSessionHistoryPage?(context: AgentProviderSessionHistoryContext): Promise<AgentProviderSessionHistoryPage>
   readConversationChanges?(context: ProviderConversationChangesContext): Promise<ProviderConversationChangesPage>
   readSessionHistoryRecord?(context: AgentProviderSessionHistoryRecordContext): Promise<AgentSessionHistoryItem>
@@ -349,6 +350,7 @@ export type AgentProviderDefinition = {
   listNativeSessions?: AgentProvider['listNativeSessions']
   assertNativeResumeSource?: AgentProvider['assertNativeResumeSource']
   recoveryFiles?: AgentProvider['recoveryFiles']
+  readNativeInputCandidates?: AgentProvider['readNativeInputCandidates']
   readSessionHistoryPage?: (context: AgentProviderSessionHistoryContext) => Promise<AgentProviderSessionHistoryPage>
   readConversationChanges?: AgentProvider['readConversationChanges']
   readSessionHistoryRecord?: (context: AgentProviderSessionHistoryRecordContext) => Promise<AgentSessionHistoryItem>
@@ -603,6 +605,7 @@ export function defineAgentProvider(definition: AgentProviderDefinition): AgentP
       const update = projectFollowUpPage({ items: projected.supplementalUpdates }, SESSION_HISTORY_MAX_PAGE_BYTES)
       return { ...projected, supplementalUpdates: update.items }
     } } : {}),
+    ...(definition.readNativeInputCandidates ? { readNativeInputCandidates: definition.readNativeInputCandidates } : {}),
     ...(definition.readSessionHistoryPage ? { async readSessionHistoryPage(context: AgentProviderSessionHistoryContext) {
       return projectFollowUpPage(await definition.readSessionHistoryPage!(context), SESSION_HISTORY_MAX_PAGE_BYTES)
     } } : {}),

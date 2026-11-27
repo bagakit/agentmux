@@ -82,7 +82,7 @@ import type { AgentMuxMessageNotification, AgentMuxMessageNotificationStatus } f
 import { isMessageNotificationInput } from './agent-message-notification.js'
 import { parseTerminalFrontendObservation, type AgentTerminalFrontend } from './agent-terminal-frontend.js'
 import { type AgentMuxAgentRestartIdentity, type AgentMuxAgentRestartInput, type AgentMuxAgentRestartInspection } from './agent-session-recovery/restart-contract.js'
-import { confirmNativeInputAdoption, confirmNativeInputAdoptions } from './native-input-adoption.js'
+import { confirmNativeInputAdoption, confirmNativeInputAdoptions, inspectOriginalNativeAdoption } from './native-input-adoption.js'
 import { parseAgentInputMailboxRead, type AgentInputMailboxRead, type AgentInputMailboxPage, type AgentInputMailboxItem } from './agent-input-mailbox.js'
 import { classifyExecutable, executorUnavailableError, type AgentExecutableProbeContext } from './executable-probe.js'
 import { unconfirmedExecutableObservation } from './executable-observation.js'
@@ -8481,11 +8481,26 @@ export class AgentMuxClient {
         else await this.assertInputWaitingAuthor(saved.intent, caller)
       }
       const receipt = await this.readInputAdmission(saved, persistence, restorationHeld)
+      if ('key' in selector && selector.inspectNativeAdoption === true &&
+          (isDeepStrictEqual(selector.key, receipt.key) || isDeepStrictEqual(selector.key, agentInputDeliveryKey(receipt.control)))) {
+        // Supplementary history follows the same read lifetime as the original conversation.
+        // A busy, retired or unreadable source cannot invalidate an authorized receipt.
+        receipt.nativeAdoption = await this.readInputNativeAdoption(receipt).catch(() => ({ state: 'unavailable' as const }))
+      }
       try {
         const observation = await this.messageQueue.readMoteInputObservation(moteInputObservationId({kind:'prompt',key:saved.intent.key}))
         return observation ? {...receipt,moteObservationId:observation.id} : receipt
       } catch { return receipt } // Original input receipt remains authoritative if supplementary observation is unavailable.
     })
+  }
+
+  private async readInputNativeAdoption(receipt: AgentInputSubmissionReceipt) {
+    const sessionId = receipt.key.agentSessionId
+    const lifetime = this.providerReadLifetime('history', sessionId)
+    try {
+      return await lifetime.read(inspectOriginalNativeAdoption(receipt.admission, () => this.historyDescriptor(sessionId),
+        id => this.providers.get(id), lifetime.controller.signal))
+    } finally { lifetime.close() }
   }
 
   private async readInputAdmission(saved: AgentInputJournalEntry, persistence: AgentInputSubmissionReceipt['persistence'],

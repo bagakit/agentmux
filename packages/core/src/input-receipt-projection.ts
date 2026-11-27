@@ -78,6 +78,12 @@ export function projectInputReceipt(prior: AgentInputSubmissionReceipt | undefin
       new Error('A later waiting generation conflicts with this original input claim or confirmed outcome. Its original receipt is retained.'), { code: 'CONTROL_REQUEST_CONFLICT' })
     return next
   }
+  // Ordinary receipt refreshes carry no native-source inspection. Preserve the last
+  // explicit observation for this same generation; a new explicit read supersedes it.
+  if (prior.nativeAdoption && !next.nativeAdoption) next = { ...next, nativeAdoption: prior.nativeAdoption }
+  if (prior.nativeAdoption?.state === 'observed' && next.nativeAdoption?.state === 'unavailable') {
+    next = { ...next, nativeAdoption: { ...prior.nativeAdoption, refresh: 'unavailable' } }
+  }
   const oldNative = prior.admission?.admission, newNative = next.admission?.admission
   const oldLaunch = oldNative?.transport === 'launch' ? oldNative.launch.receipt : undefined
   const newLaunch = newNative?.transport === 'launch' ? newNative.launch.receipt : undefined

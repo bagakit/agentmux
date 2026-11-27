@@ -18,3 +18,4 @@ const history = createCodexSavedHistory<NativeText, AgentProviderSessionHistoryC
 export const readCodexSavedSessionHistoryPage: NonNullable<AgentProvider['readSessionHistoryPage']> = history.readCodexSavedSessionHistoryPage
 export const readCodexSavedSessionHistoryRecord: NonNullable<AgentProvider['readSessionHistoryRecord']> = history.readCodexSavedSessionHistoryRecord
 export const readCodexSavedConversationChanges: NonNullable<AgentProvider['readConversationChanges']> = history.readCodexSavedConversationChanges
+export const readCodexInputCandidates: NonNullable<AgentProvider['readNativeInputCandidates']> = history.readCodexInputCandidates

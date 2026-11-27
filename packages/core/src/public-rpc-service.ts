@@ -597,7 +597,7 @@ const NATIVE_FIELDS = {
   'agent.automation.inspect': ['agentSessionId', 'expectedRun', 'ownerInstanceId', 'operationId'],
   'browser.input.inspect': ['hostId', 'operationId'],
   'agent.input.resource': ['key', 'index', 'revision', 'maxBytes', 'purpose'],
-  'agent.input.inspect': ['key', 'kind', 'originalControlOperationId', 'activity'],
+  'agent.input.inspect': ['key', 'kind', 'originalControlOperationId', 'activity', 'inspectNativeAdoption'],
   'agent.input.observation': ['agentSessionId','observationId'],
   'agent.input.stop': ['ref', 'cancelOperationId'], 'agent.input.rejoin': ['ref'],
   'agent.send': ['recipientInputEpoch', 'target', 'text', 'messageId', 'threadId', 'correlationId', 'replyTo', 'operationId', 'execution', 'expectedRun', 'sourceChannel', 'admissionIntent', 'application', 'expectedRecipientRuntimeId'],
@@ -4858,7 +4858,9 @@ export class AgentMuxRpcService {
             caller ? { agentSessionId: caller.agentSessionId, capability: caller.capability } : undefined)
           result = { record: input?.admission ?? null, input }; break
         }
-        rpcRecord(p, ['key', 'activity'])
+        rpcRecord(p, ['key', 'activity', 'inspectNativeAdoption'])
+        if (p.inspectNativeAdoption !== undefined && p.inspectNativeAdoption !== true) throw new AgentMuxError('Native adoption inspection must be explicitly enabled.', 'INVALID_CONTROL_REQUEST')
+        const adoption = p.inspectNativeAdoption === true ? { inspectNativeAdoption: true as const } : {}
         if (p.activity !== undefined && p.activity !== true) throw new AgentMuxError('Activity inspection must be explicitly enabled.', 'INVALID_CONTROL_REQUEST')
         const key = validateAgentPromptInputKey(p.key)
         const { client } = await (async () => {
@@ -4877,8 +4879,8 @@ export class AgentMuxRpcService {
           }
         })()
         if (caller && caller.client !== client) throw new AgentMuxError('Input inspection cannot cross semantic owners.', 'CONTROL_PERMISSION_DENIED')
-        if (client.forwardRpc) return await client.forwardRpc('agent.input.inspect', { key, ...(p.activity === true ? { activity: true } : {}) }, context) as AgentMuxRpcResult<M>
-        const observed = await client.inspectAgentInput({ key }, caller ? { agentSessionId: caller.agentSessionId, capability: caller.capability } : undefined)
+        if (client.forwardRpc) return await client.forwardRpc('agent.input.inspect', { key, ...adoption, ...(p.activity === true ? { activity: true } : {}) }, context) as AgentMuxRpcResult<M>
+        const observed = await client.inspectAgentInput({ key, ...adoption }, caller ? { agentSessionId: caller.agentSessionId, capability: caller.capability } : undefined)
         // A physical predecessor remains independently readable after its logical
         // input advances. Do not pair that immutable claim with today's receipt.
         const input = key.attemptId && observed && !isDeepStrictEqual(agentInputDeliveryKey(observed.control), key) ? null : observed

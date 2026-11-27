@@ -20,7 +20,7 @@ import { codexMainNativeRecord } from '@agentmux/providers/codex/native-record-r
 import { observeNativeJsonlHistory } from '../native-history-source-observer.js'
 import { discoverAppServerNativeSession, planCodexQuestionReply, readAppServerSessionHistoryPage,
   readAppServerSessionHistoryRecord } from './app-server.js'
-import { readCodexSavedSessionHistoryPage, readCodexSavedSessionHistoryRecord, readCodexSavedConversationChanges } from './codex-history-reader.js'
+import { readCodexInputCandidates, readCodexSavedSessionHistoryPage, readCodexSavedSessionHistoryRecord, readCodexSavedConversationChanges } from './codex-history-reader.js'
 import { createNumberedTerminalInteractionProtocol } from '../agent-interaction.js'
 import type { AgentProvider, AgentProviderDefinition } from '../agent-provider.js'
 import { formatHookToolOutput } from '../hook-tool-outcome.js'
@@ -64,6 +64,7 @@ export function createCodexProvider(defineAgentProvider: ProviderFactory): Agent
     listNativeSessions: listCodexNativeSessions,
     assertNativeResumeSource: assertCodexNativeResumeSource,
     readConversationChanges: readCodexSavedConversationChanges,
+    readNativeInputCandidates: readCodexInputCandidates,
     readSessionHistoryPage: context => context.transcriptPath ? readCodexSavedSessionHistoryPage(context) : readAppServerSessionHistoryPage(context),
     recoveryFiles: codexRecoveryFiles,
     readSessionHistoryRecord: context => context.transcriptPath ? readCodexSavedSessionHistoryRecord(context) : readAppServerSessionHistoryRecord(context),

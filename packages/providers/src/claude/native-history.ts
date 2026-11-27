@@ -1,3 +1,4 @@
+import { readNativeInputCandidates } from '../jsonl-history-services.js'
 // Native record and role interpretation preserves the upstream conversion and block normalization.
 // Source: Paseo 3c6e4e39 (Apache-2.0, Copyright (c) 2025-present Mohamed Boudra). Modified for bounded, read-only pages,
 // exact ordered content/resources, neutral unknown activities and native UUID identity.
@@ -271,5 +272,14 @@ export function createClaudeNativeHistory<Text extends { length: number }, Conte
     } finally { await reader.close() }
   }
 
-  return { readClaudeSessionHistoryPage, readClaudeSessionHistoryRecord, readClaudeConversationChanges }
+  async function readClaudeInputCandidates(context: Context & { clientCorrelation: string }) {
+    const reader = await NativeJsonlHistoryReader.open(context)
+    return readNativeInputCandidates(reader, context.clientCorrelation, async entry => {
+      if (queuedCorrelation(entry.value) !== context.clientCorrelation) return null
+      const converted = mainRecord(entry.value, entry.start, context.source.nativeSessionId)
+      return converted ? reader.materializeItem(converted) : null
+    })
+  }
+
+  return { readClaudeInputCandidates, readClaudeSessionHistoryPage, readClaudeSessionHistoryRecord, readClaudeConversationChanges }
 }

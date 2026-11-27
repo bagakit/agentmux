@@ -43,7 +43,7 @@ export type AgentRawInputCallContext = Pick<AgentInputCallContext, 'requestSigna
 
 /** Original input identity, waiting generation and stop action are distinct. */
 export type AgentInputWaitRef = { key: AgentPromptInputKey; waitGeneration: number }
-export type AgentInputSelector = { key: AgentPromptInputKey } | { kind: 'message-control'; originalControlOperationId: string }
+export type AgentInputSelector = { key: AgentPromptInputKey; inspectNativeAdoption?: true } | { kind: 'message-control'; originalControlOperationId: string }
 export type AgentInputWaitReason =
   | { phase: 'runtime'; reason: 'runtime-unavailable'; wake: 'runtime-restored'; failure?: import('./delivery-attempt.js').DeliveryFailure }
   | { phase: 'session'; reason: 'session-resume-needed'; wake: 'session-restored'; failure?: import('./delivery-attempt.js').DeliveryFailure }
@@ -140,7 +140,13 @@ export type AgentInputWaitStopReceipt = {
   at: number
 }
 /** Admission is a projection of the original Session owner, never journal outcome. */
+export type AgentInputNativeAdoption =
+  | { state: 'observed'; recordId: string; turnId?: string; refresh?: 'unavailable' }
+  | { state: 'unconfirmed' | 'ambiguous' | 'unavailable' }
+
 export type AgentInputSubmissionReceipt = {
+  /** Read-only result on the frozen native source, independent of dispatch and delivery status. */
+  nativeAdoption?: AgentInputNativeAdoption
   moteObservationId?: string
   key: AgentPromptInputKey
   ref: AgentInputWaitRef

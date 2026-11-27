@@ -1,3 +1,4 @@
+import { readNativeInputCandidates } from '../jsonl-history-services.js'
 import { stat } from 'node:fs/promises'
 import { codexTurnOutcome, codexTurnRecordId } from './turn-outcome.js'
 import type { AgentSessionHistoryQuestionAnswer, AgentSessionHistoryQuestionRequest, createCodexQuestionProtocol } from './question.js'
@@ -245,15 +246,20 @@ export function createCodexSavedHistory<Text extends { length: number }, Context
     return parts
   }
 
+  function isCanonicalUser(record: Record<string, unknown>, payload: Record<string, unknown>, nativeItem: Record<string, unknown>,
+    nativeSessionId: string, paginated: boolean): boolean {
+    return paginated && record.type === 'event_msg' && payload.type === 'item_completed' &&
+      payload.thread_id === nativeSessionId && typeof payload.turn_id === 'string' && payload.turn_id.length > 0 &&
+      nativeItem.type === 'UserMessage' && typeof nativeItem.id === 'string' && nativeItem.id.length > 0 && Array.isArray(nativeItem.content)
+  }
+
   function item(record: Record<string, unknown>, start: number, nativeSessionId: string, paginated: boolean, projectQuestion = true, final?: FinalSpeech<Text>, retainedContext = false): SavedNativeItem<Text> | null {
     const payload = object(record.payload), type = payload.type
     if (record.type === 'session_meta' || record.type === 'turn_context') return null
     const nativeItem = object(payload.item)
     // The declared paginated format records user speech as a completed TurnItem;
     // ResponseItems retain model context. Legacy sources keep their own contract.
-    const canonicalUser = paginated && record.type === 'event_msg' && type === 'item_completed' &&
-      payload.thread_id === nativeSessionId && typeof payload.turn_id === 'string' && payload.turn_id.length > 0 &&
-      nativeItem.type === 'UserMessage' && typeof nativeItem.id === 'string' && nativeItem.id.length > 0 && Array.isArray(nativeItem.content)
+    const canonicalUser = isCanonicalUser(record, payload, nativeItem, nativeSessionId, paginated)
     const mcpParts = paginated && record.type === 'event_msg' && type === 'item_completed' &&
       payload.thread_id === nativeSessionId && typeof payload.turn_id === 'string' && payload.turn_id.length > 0 &&
       nativeItem.type === 'McpToolCall' && typeof nativeItem.id === 'string' && nativeItem.id.length > 0 &&
@@ -557,5 +563,15 @@ export function createCodexSavedHistory<Text extends { length: number }, Context
     finally { await reader.close() }
   }
 
-  return { readCodexSavedSessionHistoryPage, readCodexSavedSessionHistoryRecord, readCodexSavedConversationChanges }
+  async function readCodexInputCandidates(context: Context & { clientCorrelation: string }) {
+    const { reader, paginated } = await open(context)
+    return readNativeInputCandidates(reader, context.clientCorrelation, async entry => {
+      const payload = object(entry.value.payload), user = object(payload.item)
+      if (user.client_id !== context.clientCorrelation || !isCanonicalUser(entry.value, payload, user, context.source.nativeSessionId, paginated)) return null
+      const converted = item(entry.value, entry.start, context.source.nativeSessionId, paginated)
+      return converted?.kind === 'user-message' ? reader.materializeItem(converted) : null
+    })
+  }
+
+  return { readCodexInputCandidates, readCodexSavedSessionHistoryPage, readCodexSavedSessionHistoryRecord, readCodexSavedConversationChanges }
 }
