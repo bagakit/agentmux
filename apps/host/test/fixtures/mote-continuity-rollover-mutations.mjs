@@ -2,6 +2,10 @@ import { createHash } from 'node:crypto'
 const sources = new Set(['packages/core/src/mote/main-period.ts','packages/core/src/public-rpc-service.ts','packages/core/src/mote/dialogue-contract.ts','packages/core/src/spatial-agent-open.ts','packages/core/src/mote/main-setup.ts','packages/core/src/agentmux-cli-commands.ts','apps/host/src/mote-dialogue.ts','apps/host/src/mote-quick-preferences.ts','apps/host/src/spatial-agent-control.ts','apps/host/test/helpers/mote-conversation-start-fixture.ts'])
 const service = 'packages/core/src/public-rpc-service.ts'
 export const mutations = {
+  'thread-skip-setup': [service, 'const result = await settledSetup(true)', 'const result = await settledSetup(false)', '^submits an ordinary Thread'],
+  'thread-retry-retargeted': [service, 'return await settledSetup(Boolean(query && !route))', 'return await settledSetup(false)', '^resumes the same Thread'],
+  'thread-creation-key-shifts': [service, "['main-start', identity.hostId, identity.moteId, operationId]", "['main-start', identity.hostId, identity.moteId, operationId, Math.random()]", '^resumes the same Thread'],
+
   'source-clock-ordered': ['packages/core/src/mote/main-period.ts', '!Number.isSafeInteger(evidence.observedAt)||Number(evidence.observedAt)<0)', '!Number.isSafeInteger(evidence.observedAt)||Number(evidence.observedAt)<0||Number(evidence.observedAt)>Number(p.evaluatedAt))', '^a source Host clock ahead'],
   'unavailable-path-removed': [service, 'if (originalMain && original && (unavailableReceipt ||', 'if (false && originalMain && original && (unavailableReceipt ||', '^the exact unavailable owner'],
   'fault-coupled-to-idle': [service, 'if (originalMain && original && (unavailableReceipt ||', "if (policy?.kind==='idle' && originalMain && original && (unavailableReceipt ||", 'automatic continuation with unconfigured'],

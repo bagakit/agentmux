@@ -1,3 +1,6 @@
+import { parseMoteDialogueResult } from '../../../packages/core/src/mote/dialogue-contract.js'
+import { AgentMuxControlServer } from '../../../packages/core/src/public-rpc-server.js'
+import { connectAgentMuxRpc } from '../../../packages/core/src/public-rpc-client.js'
 import { afterEach, expect, it, vi } from 'vitest'
 import { appendFile } from 'node:fs/promises'
 import { createMoteConversationStartFixture } from './helpers/mote-conversation-start-fixture.js'
@@ -285,4 +288,97 @@ it('a source Host clock ahead does not invalidate the exact unavailable receipt 
   expect(bound.binding, bound.issue ?? '').toBe('confirmed'); expect(bound.deferredInput?.route?.key.submissionId).toBe(query.input.operationId)
   expect(await f.rpc.call('space.mote.dialogue.input.submit', f.old)).toEqual(f.original)
   await facts({ scenario: 'source-clock-domain', sourceTime, decision, binding: bound.binding, reference: bound.reference })
+})
+
+it('submits an ordinary Thread question through the public CLI and converges concurrent questions on one successor', async () => {
+  const f = await fixture('keep-current', false)
+  const starts = f.h.started.length
+  const a = { target: f.target, thread: { operationId: 'thread-question-a', prompt: 'A new question from Desktop' } }
+  const b = { target: f.target, thread: { operationId: 'thread-question-b', prompt: 'A new question from Mobile' } }
+  const args = ['space', 'mote', 'dialogue', 'input', 'submit', '--input', '-']
+  const results = await Promise.all([
+    f.rpc.call('space.mote.dialogue.input.submit', a),
+    f.rpc.call('space.mote.dialogue.input.submit', b)
+  ])
+  const creations = results.filter(result => result.setup?.binding === 'confirmed')
+  expect(creations, JSON.stringify(results)).toHaveLength(1)
+  const result = creations[0]!
+  const winner = result.setup!.queryOperationId === a.thread.operationId ? a : b
+  const successor = result.setup!.reference!.sessionId
+  expect(successor).not.toBe(f.session.agentSessionId)
+  expect(results.every(reading => reading.route?.key.agentSessionId === successor)).toBe(true)
+  const replay = await f.cli(args, winner)
+  expect(replay.code, replay.stderr || replay.stdout).toBe(0)
+  expect(JSON.parse(replay.stdout).result.setup.reference.sessionId).toBe(successor)
+  for (const request of [a, b]) {
+    const inspect = await f.rpc.call('space.mote.dialogue.input.inspect', { target: f.target, thread: true, operationId: request.thread.operationId })
+    expect(inspect.route?.key).toMatchObject({ agentSessionId: successor, submissionId: request.thread.operationId })
+    expect(inspect.record?.agentSessionId).toBe(successor)
+    const seen = inspect.record?.admission?.intent?.message?.userContent
+    if (seen !== undefined) expect(seen).toBe(request.thread.prompt)
+    expect(inspect.input?.key).toEqual(inspect.route?.key)
+  }
+  expect(f.h.started).toHaveLength(starts + 1)
+  const changed = await f.cli(args, { ...winner, thread: { ...winner.thread, prompt: 'Changed bytes' } })
+  expect(changed.code).not.toBe(0)
+  const mixed = await f.cli(args, { ...b, thread: { ...b.thread, agentSessionId: f.session.agentSessionId } })
+  expect(mixed.code).not.toBe(0)
+  const inspected = await f.cli(['space', 'mote', 'dialogue', 'input', 'inspect', '--input', '-'],
+    { target: f.target, thread: true, operationId: winner.thread.operationId })
+  expect(inspected.code, inspected.stderr || inspected.stdout).toBe(0)
+  expect(JSON.parse(inspected.stdout).result.setup.reference.sessionId).toBe(successor)
+  expect((await f.main.readCurrentMoteMain(f.target)).current?.sessionId).toBe(successor)
+  const inspection = { target: f.target, thread: true as const, operationId: winner.thread.operationId }
+  const { result: confirmed } = JSON.parse(inspected.stdout)
+  expect(() => parseMoteDialogueResult('space.mote.dialogue.input.inspect', {
+    ...confirmed, setup: { ...confirmed.setup, target: { ...f.target, spaceId: 'another-mote' } }
+  }, inspection)).toThrow()
+  const inspectCreation = f.h.client.inspectAgentCreation.bind(f.h.client)
+  vi.spyOn(f.h.client, 'inspectAgentCreation').mockImplementation(async id => {
+    if (id === successor) throw new Error('Original creation observation temporarily unavailable')
+    return inspectCreation(id)
+  })
+  const observedWithGap = await f.rpc.call('space.mote.dialogue.input.inspect', inspection)
+  expect(observedWithGap.setup).toMatchObject({ creation: 'unconfirmed', binding: 'confirmed',
+    reference: { sessionId: successor } })
+  expect(observedWithGap.route?.key).toEqual(confirmed.route.key)
+  expect(await f.rpc.call('space.mote.dialogue.input.inspect', { target: f.target, operationId: f.old.input.operationId })).toEqual(f.original)
+  expect(f.h.inner.kernel.stop).not.toHaveBeenCalled()
+  await facts({ scenario: 'public-thread-successor', oldInput: f.original, successor, result, startsBefore: starts, startsAfter: f.h.started.length })
+})
+
+it('resumes the same Thread creation after Host restart between creation and binding', async () => {
+  const f = await fixture('keep-current', false)
+  const starts = f.h.started.length
+  const request = { target: f.target, thread: { operationId: 'thread-restart-cut', prompt: 'Original question across Host restart' } }
+  await f.rpc.dispose()
+  await f.server.stop()
+  let successor: string | undefined
+  const first = new AgentMuxControlServer({ socketPath: f.server.path, ...f.options, spatialAgentControl: async (input, context) => {
+    const result = await f.options.spatialAgentControl(input, context)
+    if (result?.operation === 'agent.open' && result.agent) {
+      successor = result.agent.agentSessionId
+      throw new AgentMuxError('Test loses the Host reply after original creation', 'CONTROL_UNAVAILABLE')
+    }
+    return result
+  } })
+  await first.start(); closes.push(() => first.stop())
+  const client = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: first.path } })
+  closes.push(() => client.dispose())
+  try { await client.call('space.mote.dialogue.input.submit', request) } catch { /* original reply was deliberately lost */ }
+  expect(successor).toBeDefined()
+  expect((await f.main.readCurrentMoteMain(f.target)).current?.sessionId).toBe(f.session.agentSessionId)
+  await client.dispose(); await first.stop()
+  const next = new AgentMuxControlServer({ ...f.options, socketPath: f.server.path })
+  await next.start(); closes.push(() => next.stop())
+  const reconnected = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: next.path } })
+  closes.push(() => reconnected.dispose())
+  const read = await reconnected.call('space.mote.dialogue.input.inspect', { target: f.target, operationId: request.thread.operationId, thread: true })
+  expect(read.setup?.binding).toBe('unconfirmed')
+  expect(read.route).toBeNull()
+  const bound = await reconnected.call('space.mote.dialogue.input.submit', request)
+  expect(bound.setup?.binding).toBe('confirmed')
+  expect(bound.route?.key.agentSessionId).toBe(successor)
+  expect(f.h.started).toHaveLength(starts + 1)
+  expect(await reconnected.call('space.mote.dialogue.input.inspect', { target: f.target, operationId: f.old.input.operationId })).toEqual(f.original)
 })
