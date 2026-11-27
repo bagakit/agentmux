@@ -933,7 +933,7 @@ function resolvedSessionNotices(state: Pick<AppState, 'sessions' | 'notification
 // a semantic resume from silently consuming messages addressed to its predecessor.
 export const MAX_AGENT_STEER_QUEUE_ENTRIES = 100
 // Only asynchronous control lives here; queue contents and delivery reasons stay in Store.
-const agentSteerDrains = new Map<string, { promise: Promise<void>; active: boolean; wake: boolean; explicitSteers: Set<string>; submitted: Set<string>; failures: Map<string, unknown>; waitingForInteraction: Set<string> }>()
+const agentSteerDrains = new Map<string, { promise: Promise<void>; active: boolean; wake: boolean; explicitSteers: Set<string>; submitted: Set<string>; received: Set<string>; failures: Map<string, unknown>; waitingForInteraction: Set<string> }>()
 // This index schedules the existing drain while this producer lives. Original input,
 // authority, and receipts remain in the queue. Reopen never recreates this index.
 const agentInputIntakeRetries = new Map<string, { operationId: string; delay: number; readyAt: number }>()
@@ -1117,6 +1117,16 @@ function manualComposerBinding(sessionId: string, text: string, origin?: 'manual
     { expectedRun: { ...session.control.run }, ...(session.inputEpoch === undefined ? {} : { inputEpoch: session.inputEpoch }), admissionIntent: { kind: 'manual-actor' } }
 }
 
+function directSteerInputKey(sessionId: string, entry: AgentSteerQueueEntry) {
+  const binding = entry.directInputBinding
+  if (!binding) return
+  const member = entry.originalMember?.target, control = entry.directInputControl
+  if (member ? member.expectedRun.runId !== binding.expectedRun.runId
+    : !control || control.agentSessionId !== sessionId || control.run.runId !== binding.expectedRun.runId) return
+  return { kind: 'prompt' as const, agentSessionId: member?.agentSessionId ?? sessionId,
+    expectedRun: binding.expectedRun, submissionId: entry.operationId }
+}
+
 function originalInputRoute(entry: Pick<AgentSteerQueueEntry, 'originalMember' | 'directInputControl'>): AgentSessionControl | AgentInputTarget {
   const member = entry.originalMember
   if (!member) return entry.directInputControl!
@@ -1197,6 +1207,13 @@ function projectInputReceipt(state: AppState, sessionId: string, receipt: AgentI
     if (entry.operationId !== key.submissionId || entry.directInputBinding?.expectedRun.runId !== key.expectedRun.runId ||
         entry.inputReceipt && entry.inputReceipt.ref.waitGeneration > receipt.ref.waitGeneration) continue
     const projected = retainInputReceipt(entry.inputReceipt, receipt)
+    // The active caller can outlive this row. Retain its verified result in the same drain
+    // that returns submission responses, before publishing an archive that evicts the row.
+    const drain = agentSteerDrains.get(sessionId)
+    if (drain && (drain.explicitSteers.has(key.submissionId) || state.agentSteerInFlight[sessionId] === key.submissionId) &&
+        originalInputDeliveryConfirmed(projected) && dequal(directSteerInputKey(sessionId, entry), projected.key)) {
+      drain.submitted.add(key.submissionId)
+    }
     // IPC and direct reads can return the same accepted facts as fresh objects.
     if (dequal(projected, entry.inputReceipt)) continue
     const { preparationWait: _wait, awaitingExplicitSend: _paused, inputIntakeStopped: _stopped, error: _error, errorCode: _code, ...original } = entry
@@ -9050,6 +9067,9 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
         before = records().find(item => item.pendingId === pendingId)
         if (!before) {
           if (!archived) throw controlFailure('CONTROL_REQUEST_CONFLICT', 'This original pending message is no longer available. No new message was created.')
+          if (request.operation === 'message.pending.send') {
+            return { operation: request.operation, agentSessionId: session.id, pendingId, disposition: 'submitted', message: pendingSteerRecord(archived) }
+          }
           if (request.operation === 'message.pending.archive' || request.operation === 'message.pending.restore') {
             if (archived.text !== request.expectedText) throw controlFailure('CONTROL_REQUEST_CONFLICT', 'This original message changed. Read its current text before archiving or restoring it.')
             if (request.operation === 'message.pending.archive') return { operation: request.operation, agentSessionId: session.id, message: pendingSteerRecord(archived), changed: false }
@@ -14650,9 +14670,10 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       set(current => ({ agentSteerQueues: reconcileResumeInputReceipts(current.agentSteerQueues, session) }))
       return 'submitted'
     }
+    if (entry && originalInputDeliveryConfirmed(entry.inputReceipt) &&
+        dequal(directSteerInputKey(sessionId, entry), entry.inputReceipt?.key)) return 'submitted'
     if (entry && get().agentSteerInFlight[sessionId] === operationId) {
-      return confirmedResumeInputDelivery(entry.resumeInputReceipt) || originalInputDeliveryConfirmed(entry.inputReceipt)
-        ? 'submitted' : 'unconfirmed'
+      return confirmedResumeInputDelivery(entry.resumeInputReceipt) ? 'submitted' : 'unconfirmed'
     }
     // A queued intent keeps its original request wait. Fresh Send binds at admission.
     if (session?.kind === 'agent' && !session.pendingInteraction && entry?.freshComposerIntent && !entry.resumeInputIntent &&
@@ -14680,7 +14701,10 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     const attempt: SteerDeliveryAttempt = admission?.stage === 'queue-admission' ? admission : { seed, stage: 'queue-validation' }
     attempt.stage = 'queue-validation'
     try {
-      if (!entry) throw controlFailure('CONTROL_REQUEST_CONFLICT', 'The selected original message is no longer in the pending queue.')
+      if (!entry) {
+        if (session?.kind === 'agent' && await readArchivedInputForSession(sessionId, session.control, operationId)) return 'submitted'
+        throw controlFailure('CONTROL_REQUEST_CONFLICT', 'The selected original message is no longer in the pending queue.')
+      }
       if (entry.archived) throw controlFailure('CONTROL_REQUEST_CONFLICT', 'The selected original message is archived. Restore it before choosing Send.')
 
       if (!entry.directInputBinding && session?.kind !== 'agent') throw controlFailure('UNKNOWN_AGENT_SESSION', 'The original Agent Session is unavailable. No replacement or input was created.')
@@ -14715,20 +14739,36 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       const pending = get().flushAgentSteerQueue(sessionId, operationId)
       const originalDrain = agentSteerDrains.get(sessionId)
       await pending
-      const carrier = get().agentSteerQueues[sessionId]?.find(item => item.operationId === operationId)?.resumeInputReceipt
+      const latest = get().agentSteerQueues[sessionId]?.find(item => item.operationId === operationId)
+      const carrier = latest?.resumeInputReceipt
       if (confirmedResumeInputDelivery(carrier)) return 'submitted'
       if (carrier?.state === 'not-applied') return 'unconfirmed'
       if (originalDrain?.submitted.has(operationId) || !entry.directInputBinding && confirmedSteerDelivery(get().timelines[sessionId], session?.kind === 'agent' ? session.control : undefined, operationId)) return 'submitted'
+      const inputKey = directSteerInputKey(sessionId, entry)
+      const localReceipt = latest?.inputReceipt
+      let receipt = inputKey && localReceipt && dequal(inputKey, localReceipt.key) &&
+        dequal(originalInputRoute(entry), originalInputRoute(latest)) ? localReceipt : undefined
+      // The original event can archive and evict the hot row before this call resumes.
+      // Only the frozen input owner can settle that gap. This read never rejoins or submits.
+      if (inputKey && !receipt && (!latest || originalDrain?.received.has(operationId))) {
+        try {
+          const observed = await api.sessions.inspectInput(originalInputRoute(entry), inputKey)
+          if (observed && dequal(inputKey, observed.key)) receipt = observed
+        } catch (error) {
+          if (!originalDrain?.received.has(operationId)) throw originalDrain?.failures.get(operationId) ?? error
+          get().reportError(error, { kind: 'indeterminate', ...(entry.directInputControl ? { subject: entry.directInputControl } : {}),
+            summary: 'The original input has a Core receipt. Its latest delivery status could not be read.' })
+        }
+      }
+      if (originalInputDeliveryConfirmed(receipt)) return 'submitted'
       if (originalDrain?.failures.has(operationId)) throw originalDrain.failures.get(operationId)
-      const rollover = get().agentSteerQueues[sessionId]?.find(item => item.operationId === operationId)
       // Core explicitly kept this Query off the old Main. The original setup
       // now owns its next step; this normal policy result is not a send failure.
-      if (rollover?.mainRollover?.queryOperationId === operationId && rollover.text === entry.text &&
-        JSON.stringify(rollover.moteMain) === JSON.stringify(entry.moteMain)) return 'unconfirmed'
+      if (latest?.mainRollover?.queryOperationId === operationId && latest.text === entry.text &&
+        JSON.stringify(latest.moteMain) === JSON.stringify(entry.moteMain)) return 'unconfirmed'
       // Core owns accepted waiting after its typed receipt. It is not a failed
       // submission, and another caller must not dispatch it through a second route.
-      const receipt = get().agentSteerQueues[sessionId]?.find(item => item.operationId === operationId)?.inputReceipt
-      if (receipt) return originalInputDeliveryConfirmed(receipt) ? 'submitted' : 'unconfirmed'
+      if (receipt || originalDrain?.received.has(operationId)) return 'unconfirmed'
       if (originalDrain?.waitingForInteraction.has(operationId) ||
           agentInputIntakeRetries.get(sessionId)?.operationId === operationId ||
           originalDrain?.explicitSteers.has(operationId) && agentInputIntakeRetries.has(sessionId)) return 'unconfirmed'
@@ -14829,7 +14869,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     const explicitSteers = new Set(previousDrain?.explicitSteers)
     for (const selected of selectedIds) explicitSteers.add(selected)
     if (requested) explicitSteers.add(requested)
-    const drain = { promise: Promise.resolve(), active: true, wake: false, explicitSteers, submitted: new Set<string>(), failures: new Map<string, unknown>(), waitingForInteraction: new Set<string>() }
+    const drain = { promise: Promise.resolve(), active: true, wake: false, explicitSteers, submitted: new Set<string>(), received: new Set<string>(), failures: new Map<string, unknown>(), waitingForInteraction: new Set<string>() }
     const retainWaitingSelections = (runId: string): void => {
       for (const item of get().agentSteerQueues[sessionId] ?? []) {
         if (!item.archived && !item.awaitingExplicitSend && item.runId === runId &&
@@ -14968,9 +15008,8 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
             // Persisted projection failures keep this original message; never strip its context and send plain text.
             if (entry.browserInput) frozenBrowserInput(entry.browserInput, attemptSessionId, entry.operationId, entry.text, entry.agentMuxNote)
             if (entry.directInputBinding) {
-              const control = entry.directInputControl, expectedAgentSessionId = entry.originalMember?.target.agentSessionId ?? sessionId
-              if (entry.originalMember ? entry.originalMember.target.expectedRun.runId !== entry.directInputBinding.expectedRun.runId
-                : !control || control.agentSessionId !== expectedAgentSessionId || control.run.runId !== entry.directInputBinding.expectedRun.runId) throw controlFailure(
+              const inputKey = directSteerInputKey(sessionId, entry)
+              if (!inputKey) throw controlFailure(
                 'CONTROL_REQUEST_CONFLICT', 'The original manual input control is missing or conflicts with its bound Session and Run. The original key is retained; no current-route replacement was used.')
               const route = originalInputRoute(entry)
               deliveryAttempt.stage = 'core-submit'
@@ -14978,10 +15017,6 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
               // can reach that owner even when its separate receipt reader is unavailable.
               const firstLocalIntake = entry.freshComposerIntent && !entry.inputIntakeStarted &&
                 !entry.inputReceipt && !entry.recoveredSourceInput && !entry.originalMember
-              const inputKey = {
-                kind: 'prompt' as const, agentSessionId: expectedAgentSessionId,
-                expectedRun: entry.directInputBinding.expectedRun, submissionId: entry.operationId
-              }
               const saved = entry.inputReceipt
               const savedKey = saved?.ref.key
               // Rejoin on the retained typed reference. Core rechecks the original key,
@@ -15004,9 +15039,10 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
                   ? await api.sessions.rejoinInputWaiting(route, observed.ref) : observed
                 : await api.sessions.submitPrompt(route, entry.text, entry.operationId, entry.directInputBinding,
                     { execution: 'immediate', ...(retryEntry === entry ? { resumeOriginalSave: true as const } : {}), ...(entry.focusTask ? { focusTask: entry.focusTask } : {}), ...(entry.moteMain ? { moteMain: entry.moteMain } : {}), ...(entry.moteSource ? { moteSource: entry.moteSource } : {}) }, entry.origin === 'manual', entry.agentMuxNote, entry.sourceChannel, undefined, undefined, undefined, entry.browserInput?.capture.reference, entry.inputImages)
-              if (!receipt || 'inputKey' in receipt) throw controlFailure('AGENT_PROMPT_INPUT_UNCONFIRMED', 'The original manual input has no typed receipt. Its text and identity are retained.')
+              if (!receipt || 'inputKey' in receipt || !dequal(inputKey, receipt.key)) throw controlFailure('AGENT_PROMPT_INPUT_UNCONFIRMED', 'The original manual input has no typed receipt. Its text and identity are retained.')
               clearAgentInputIntakeRetry(sessionId, entry.operationId)
               consumeInputReceipt(sessionId, receipt)
+              drain.received.add(entry.operationId)
               if (originalInputDeliveryConfirmed(receipt)) drain.submitted.add(entry.operationId)
               if (!get().agentSteerQueues[sessionId]?.some(item => drain.explicitSteers.has(item.operationId))) return
               continue
@@ -15184,7 +15220,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
               drain.explicitSteers.has(item.operationId))) return
           } catch (error) {
             const receipt = get().agentSteerQueues[sessionId]?.find(item => item.operationId === entry.operationId)?.resumeInputReceipt
-            if (confirmedResumeInputDelivery(receipt)) {
+            if (confirmedResumeInputDelivery(receipt) || drain.submitted.has(entry.operationId)) {
               drain.submitted.add(entry.operationId)
               continue
             }
