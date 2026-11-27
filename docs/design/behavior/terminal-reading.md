@@ -272,6 +272,12 @@ OSC 8 声明链接的恢复边界：可恢复的声明链接须保持对应文�
 
 Mailbox 原生输入阅读的来源更新、有界窗口与观察恢复归[《Message Tools 邮箱》](conversation-input.md#message-tools-邮箱)。
 
+## 跨端终端语义
+
+从相同的可确认初始状态读取同一 Run 的有序字节和尺寸变化，Desktop、Mobile 与无窗口观察应得到一致的文字格、字宽、折行、活动缓冲区和光标。每个检查点都按本端全程连续读取的结果分别验收导入当下与接续原字节后的状态。比较覆盖普通与备用屏、保存和恢复相对坐标及自动换行模式、非空前缀、尺寸变化、末列宽字符和后续组合字符。对默认接入的候选组合同时检查三端连续读取的一致性，以及检查点生产者对两个恢复时点的保真度。用户在历史中的阅读位置由各工作面保留。
+
+`@agentmux/terminal-semantics` 独立于 Core、宿主和 UI，统一维护影响文字格的解析器配套版本、Unicode 字宽及检查点导入顺序。ctxmux 负责检查点的生成、原始输出与几何边界。Core 确认 Run、证据连续性和 Provider 语义，客户端负责呈现与交互。仅有部分历史或种子支持范围不明时，沿原续接合同说明观察缺口并保全已有画面与健康输入。
+
 ## ordered bytes 的公开传输边界
 
 普通 raw Terminal 有独立于 AgentSession 的公共发现、输出读取、原始字节输入、SIGINT／停止及原操作查询。目标固定原执行 Host、持久 Runtime、原 Run 和已确认 owner 代次；不能把 Run ID 当 SID，也不能以当前显示 Workspace、cwd 或名称猜目标。原 Agent 的 active／retired Run 不能借 raw 入口绕过语义输入与权限边界。
