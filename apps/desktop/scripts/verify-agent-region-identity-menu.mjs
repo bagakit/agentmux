@@ -84,7 +84,7 @@ if(process.env.AGENTMUX_AGENT_MENU_SCENE_RECEIPT){
   assert.ok(saved.positioningInputs,'Actual captured Popper/Floating inputs are required')
   assert.deepEqual(saved.positioningInputs,await positioningBinding())
   await productionCallers()
-  const callerFacts=items=>items.map(({symbol,definition,caller,kind,hits})=>({symbol,definition,caller,kind,hits}))
+  const callerFacts=items=>items.map(({sourceSha256,...facts})=>facts)
   assert.ok(saved.callers.length>0);assert.deepEqual(callerFacts(result.callers),callerFacts(saved.callers))
   const directory=join(path,'..'),fixed=JSON.parse(await readFile(join(directory,'fixed/compiled.json'),'utf8'))
   assert.ok(Object.keys(fixed.loadedSourceInputs).length>0&&Object.keys(fixed.compiledFiles).length>0)
@@ -314,6 +314,7 @@ async function mutation(label,file,from,to,probe,message){
   result.mutations.push({label,file,originalSha256:hash(original),mutatedSha256:hash(altered),red,control,restoredExactly:true})
 }
 async function productionCallers(){
+  const workbench='components/WorkspaceWorkbench.tsx'
   const contracts=[
     {symbol:'AgentRegionHeader',definition:'components/AgentRegionHeader.tsx',caller:'components/SessionPane.tsx',kind:'jsx'},
     {symbol:'useRegionMenuEntries',definition:'components/RegionContextMenu.tsx',caller:'components/AgentRegionHeader.tsx',kind:'call'},
@@ -322,19 +323,37 @@ async function productionCallers(){
     {symbol:'useSessionStop',definition:'components/SessionStop.tsx',caller:'components/AgentRegionHeader.tsx',kind:'call'},
     {symbol:'RegionMenuEntryView',definition:'components/RegionContextMenu.tsx',caller:'components/AgentRegionHeader.tsx',kind:'jsx'},
     {symbol:'agentDisplayName',definition:'lib/workbench-tabs.ts',caller:'components/SessionPane.tsx',kind:'call'},
-    {symbol:'closeRegion',definition:'store.ts',caller:'components/WorkspaceWorkbench.tsx',kind:'call'},
-    {symbol:'useWorkbenchRegionLabels',definition:'lib/workbench-session-subscriptions.ts',caller:'components/WorkspaceWorkbench.tsx',kind:'call'},
-    {symbol:'regionSwapMenuEntries',definition:'lib/workbench-tab-actions.ts',caller:'components/WorkspaceWorkbench.tsx',kind:'call'},
-    {symbol:'swapRegions',definition:'store.ts',caller:'components/WorkspaceWorkbench.tsx',kind:'call'}
+    {symbol:'requestRegionClose',definition:workbench,caller:workbench,kind:'call',within:'WorkbenchRegionContent',jsxHandler:{tag:'button',name:'onClick',label:'Close split'},count:1},
+    {symbol:'state.prepareWorkbenchClose',definition:'store.ts',caller:workbench,kind:'call',within:'requestRegionClose',count:2},
+    {symbol:'state.applyWorkbenchClose',definition:'store.ts',caller:workbench,kind:'call',within:'requestRegionClose',count:1},
+    {symbol:'confirmRegionClose',definition:workbench,caller:workbench,kind:'call',within:'WorkbenchRegionContent',jsxHandler:{tag:'ConfirmationDialog',name:'onConfirm'},count:1},
+    {symbol:'useAppStore.getState().applyWorkbenchClose',definition:'store.ts',caller:workbench,kind:'call',within:'confirmRegionClose',count:1},
+    {symbol:'useWorkbenchRegionLabels',definition:'lib/workbench-session-subscriptions.ts',caller:workbench,kind:'call'},
+    {symbol:'regionSwapMenuEntries',definition:'lib/workbench-tab-actions.ts',caller:workbench,kind:'call'},
+    {symbol:'swapRegions',definition:'store.ts',caller:workbench,kind:'call'}
   ]
   for(const contract of contracts){
-    assert.notEqual(contract.definition,contract.caller)
+    assert.ok(contract.definition!==contract.caller||contract.jsxHandler,'Same-file callers require an exact production JSX handler')
     const file=join(desktop,'src/renderer/src',contract.caller),text=await readFile(file,'utf8'),source=ts.createSourceFile(file,text,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX),hits=[]
     const visit=node=>{
-      if(contract.kind==='call'&&ts.isCallExpression(node)&&node.expression.getText(source)===contract.symbol)hits.push(node.getText(source))
-      if(contract.kind==='jsx'&&(ts.isJsxOpeningElement(node)||ts.isJsxSelfClosingElement(node))&&node.tagName.getText(source)===contract.symbol)hits.push(node.getText(source))
       ts.forEachChild(node,visit)
-    };visit(source);assert.ok(hits.length>0,'Non-definition, non-import production caller '+contract.symbol)
+      const call=contract.kind==='call'&&ts.isCallExpression(node)&&node.expression.getText(source)===contract.symbol
+      const jsx=contract.kind==='jsx'&&(ts.isJsxOpeningElement(node)||ts.isJsxSelfClosingElement(node))&&node.tagName.getText(source)===contract.symbol
+      if(!call&&!jsx)return
+      if(contract.within&&ts.findAncestor(node.parent,ts.isFunctionDeclaration)?.name?.text!==contract.within)return
+      if(contract.jsxHandler){
+        const {tag,name,label}=contract.jsxHandler
+        const attribute=ts.findAncestor(node.parent,ts.isJsxAttribute)
+        if(attribute?.name.getText(source)!==name)return
+        const element=attribute.parent.parent
+        if((!ts.isJsxOpeningElement(element)&&!ts.isJsxSelfClosingElement(element))||element.tagName.getText(source)!==tag)return
+        if(label&&!element.attributes.properties.some(item=>ts.isJsxAttribute(item)&&item.name.getText(source)==='aria-label'&&item.initializer&&ts.isStringLiteral(item.initializer)&&item.initializer.text===label))return
+      }
+      hits.push(node.getText(source))
+    };visit(source)
+    const message='Non-definition, non-import production caller '+contract.symbol
+    if(contract.count===undefined)assert.ok(hits.length>0,message)
+    else assert.equal(hits.length,contract.count,message)
     result.callers.push({...contract,hits,sourceSha256:hash(text)})
   }
 }
