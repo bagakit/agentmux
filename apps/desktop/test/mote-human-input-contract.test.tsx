@@ -41,10 +41,10 @@ async function mount(node: ReactNode) {
   await act(async () => root.render(<DesktopClientUiProvider>{node}</DesktopClientUiProvider>))
   return container
 }
-async function originalMain(state: 'idle' | 'working') {
+async function originalMain(state: 'idle' | 'working', thread = false) {
   const f = await createMoteHumanInputFixture(closes, state)
   const workspace = { id: '__scratch__', hostId: 'local', path: f.target.expectedResource.workspacePath, name: 'Private original Mote', kind: 'folder' as const }
-  const topic = { ...moteTopics[0]!, directoryPath: dirname(f.motePath), topicPath: dirname(f.motePath) + '/topic.md',
+  const topic = { ...moteTopics[0]!, identityDirectoryPath: dirname(f.motePath), directoryPath: dirname(f.motePath), topicPath: dirname(f.motePath) + '/topic.md',
     quickMode: { status: 'saved' as const, version: f.snapshot.documentRevision!, defaults: { conversation: f.snapshot.current! } } }
   const projected = desktopWorkbenchFromSpatial((await f.spatial.read())!.graph)
   const session = { ...moteAgent('primary', topic.id), providerId: 'codex', executorId: 'codex', workspacePath: f.root,
@@ -71,8 +71,12 @@ async function originalMain(state: 'idle' | 'working') {
   vi.spyOn(api.sessions, 'inspectInput').mockImplementation(async (_control, key) => (await f.mainRpc.call('agent.input.inspect', { key })).input ?? null)
   const submit = vi.spyOn(api.sessions, 'submitPrompt').mockImplementation(async (control, text, id, condition, choice, human, note, channel) =>
     unwrapSessionInputWriteResult(await sessionInputWriteResult(() => controller.submitPrompt(control, text, id, condition, undefined, choice, human, note, channel))))
+  const threadSubmit = vi.spyOn(api.moteDialogue, 'submitInput').mockImplementation(input =>
+    f.mainRpc.call('space.mote.dialogue.input.submit', input))
+  const occurrence = f.snapshot.current!
   const view = await mount(<MoteWorkface workspaceId={workspace.id} topicId={topic.id} floating visible recoverOnOpen={false} reference={f.snapshot.current!}>
-    <AgentSessionComposer sessionId="primary" visible />
+    <AgentSessionComposer sessionId="primary" visible {...(thread ? { mailboxOrigin: { workspaceId: occurrence.displayWorkspaceId,
+      tabGroupId: occurrence.groupId, tabId: occurrence.tabId, regionId: occurrence.regionId } } : {})} />
   </MoteWorkface>)
   await wait(() => expect(view.querySelector('.mote-composer-surface [data-placeholder]')?.getAttribute('data-placeholder')).toBe('Ask, steer, or paste a command…'))
   const send = async (text: string) => {
@@ -85,10 +89,14 @@ async function originalMain(state: 'idle' | 'working') {
       if (state === 'idle') view.querySelector<HTMLButtonElement>('button[aria-label=Send]')!.click()
       else editor.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true, cancelable: true }))
     })
+    if (thread) {
+      await wait(() => expect(threadSubmit).toHaveBeenCalledOnce())
+      return threadSubmit.mock.calls[0]![0].thread.operationId
+    }
     await wait(() => expect(submit).toHaveBeenCalledOnce())
     return submit.mock.calls[0]![2]
   }
-  return { ...f, view, send, submit, routes, recover, session }
+  return { ...f, view, send, submit, threadSubmit, routes, recover, session }
 }
 
 it.each(['idle', 'working'] as const)('mounted Mote fresh human Send reaches its original ordinary %s TUI without a native actor', async state => {
@@ -159,3 +167,36 @@ it.each(['waiting', 'unknown'] as const)('a new mounted manual Send cannot retyp
   expect(f.byteWrites.join('')).toContain(prompt)
   expect(f.recover).not.toHaveBeenCalled(); expect(f.inner.kernel.stop).not.toHaveBeenCalled()
 }, 30_000)
+
+it('sends an ordinary Main Thread through the mounted Desktop composer and preserves healthy current-terminal input', async () => {
+  const f = await originalMain('idle', true), prompt = 'A fresh Main question from the mounted Desktop'
+  const operationId = await f.send(prompt)
+  expect(f.threadSubmit).toHaveBeenCalledWith(expect.objectContaining({ target: f.target, thread: { operationId, prompt },
+    originalTerminal: expect.objectContaining({ hostId: 'local', agentSessionId: 'primary', expectedRun: { runId: f.run.runId } }) }))
+  await wait(async () => expect((await f.client.inspectAgentInput({ key: f.inputKey(operationId) }))?.status).toBe('terminal-confirmed'))
+  expect(f.submit).not.toHaveBeenCalled()
+  expect(f.nativePreparation).not.toHaveBeenCalled()
+  expect(f.byteWrites.join('')).toContain(prompt)
+  expect((await f.native.status(f.run.runId)).pid).toBe(f.run.pid)
+}, 30_000)
+
+it('upgrades proven unsent legacy Main input on explicit Send and keeps an older attempted input exactly where it was', async () => {
+  const f = await originalMain('idle', true)
+  const { agentInputGuidance } = await import('@agentmux/core/agent-input-submit')
+  const { upgradeUnsentMainQuestion } = await import('../src/renderer/src/store')
+  const base = { origin: 'manual' as const, promptCondition: null, status: 'queued' as const, freshComposerIntent: true as const,
+    awaitingExplicitSend: true as const, moteMain: { target: f.target, expectedRoleRevision: f.snapshot.roleRevision! },
+    moteSource: { spaceId: f.target.spaceId, zoneId: f.target.zoneId, tabId: f.snapshot.current!.tabId, regionId: f.snapshot.current!.regionId },
+    agentMuxNote: agentInputGuidance({ moteGuidance: true })!, runId: f.run.runId }
+  const attempted = { ...base, operationId: 'older-unknown-input', text: 'Original attempted body', inputIntakeStarted: true as const }
+  const physical = { ...base, operationId: 'older-terminal-input', text: 'Exact terminal input',
+    directInputBinding: { expectedRun: { runId: f.run.runId }, admissionIntent: { kind: 'manual-actor' as const } } }
+  const unsent = { ...base, operationId: 'older-unowned-input', text: 'Original unowned Main body' }
+  const { promptCondition: _unknown, ...ambiguous } = unsent
+  for (const item of [attempted, physical, ambiguous]) expect(upgradeUnsentMainQuestion(item)).toBe(item)
+  useAppStore.setState({ agentSteerQueues: { primary: [attempted, physical, unsent] } })
+  await act(async () => { await useAppStore.getState().sendQueuedAgentSteer('primary', unsent.operationId) })
+  expect(f.threadSubmit).toHaveBeenCalledExactlyOnceWith({ target: f.target, thread: { operationId: unsent.operationId, prompt: unsent.text } })
+  expect(useAppStore.getState().agentSteerQueues.primary!.find(item => item.operationId === attempted.operationId)).toEqual(attempted)
+  expect(useAppStore.getState().agentSteerQueues.primary!.find(item => item.operationId === physical.operationId)).toEqual(physical)
+})

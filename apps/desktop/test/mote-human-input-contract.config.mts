@@ -23,17 +23,20 @@ const owners = new Set([
   'packages/core/src/ctxmux-run-adapter.ts'
 ])
 const selected = process.env.AGENTMUX_MOTE_HUMAN_MUTATION
-if (selected && selected !== 'restore-native-only-main') throw Error('Unknown Mote human input mutant: ' + selected)
+if (selected && !['restore-native-only-main', 'upgrade-started-main'].includes(selected)) throw Error('Unknown Mote human input mutant: ' + selected)
 const sha = (source: string | Buffer) => createHash('sha256').update(source).digest('hex')
 export default { ...base, cacheDir: resolve(root, '.cache/mote-human-input-contract'),
   plugins: [...base.plugins ?? [], { name: 'mote-human-input-owner', enforce: 'pre' as const, transform(source: string, id: string) {
     const file = relative(root, id.split('?')[0]!)
     if (id.includes('?') || !owners.has(file)) return
     const applies = selected && file === 'apps/desktop/src/renderer/src/store.ts'
-    const from = "{ expectedRun: { ...session.control.run }, ...(session.inputEpoch === undefined ? {} : { inputEpoch: session.inputEpoch }), admissionIntent: { kind: 'manual-actor' } }"
+    const from = selected === 'upgrade-started-main'
+      ? 'entry.directInputBinding || entry.inputIntakeStarted || entry.inputIntakeStopped'
+      : "{ expectedRun: { ...session.control.run }, ...(session.inputEpoch === undefined ? {} : { inputEpoch: session.inputEpoch }), admissionIntent: { kind: 'manual-actor' } }"
     if (applies && source.split(from).length !== 2) throw Error('Mote human input mutation must match one evaluated producer')
-    const code = applies ? source.replace(from,
-      from.replace("kind: 'manual-actor'", "kind: options?.moteMain ? 'session-conversation' : 'manual-actor'")) : source
+    const mutant = selected === 'upgrade-started-main' ? 'entry.directInputBinding || entry.inputIntakeStopped'
+      : from.replace("kind: 'manual-actor'", "kind: options?.moteMain ? 'session-conversation' : 'manual-actor'")
+    const code = applies ? source.replace(from, mutant) : source
     const trace = process.env.AGENTMUX_MOTE_HUMAN_TRACE
     if (!trace) return applies ? { code, map: null } : undefined
     const fact = { file, fileSHA256: sha(readFileSync(id)), sourceSHA256: sha(source), loadedSHA256: sha(code), mutation: applies ? selected : null }

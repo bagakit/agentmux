@@ -79,7 +79,7 @@ export async function createMoteHumanInputFixture(closes: Array<() => Promise<un
   } })
   const quick = new HostMoteQuickPreferences({ main, files: content.files!, recordMainSource: dialogue.recordMainSource,
     catalog: async () => spatialCatalog((await f.spatial.read())!.graph), executors: async () => [] })
-  const server = new AgentMuxControlServer({ socketPath: join(f.root, 'human-main.sock'), coreClients: f.coreClients, moteDialogue: dialogue, moteQuickPreferences: quick })
+  const server = new AgentMuxControlServer({ socketPath: join(f.root, 'human-main.sock'), coreClients: f.coreClients, spatialState: f.spatial, moteDialogue: dialogue, moteQuickPreferences: quick })
   await server.start(); closes.push(() => server.stop())
   const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: server.path } }); closes.push(() => rpc.dispose())
   const space = (await f.spatial.read())!.graph.spaces[0]!

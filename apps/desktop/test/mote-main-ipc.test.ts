@@ -50,3 +50,22 @@ it('actual schedule resume and inspect bridges retain the resource owner rather 
  expect(call.mock.calls).toEqual([['resource-owner','schedule.resume',resume,{transport:'unix'}],['resource-owner','schedule.inspect',{operationId:resume.operationId},{transport:'unix'}]])
  }finally{await f.dispose()}
 })
+
+it('routes an ordinary Main Thread question and subsequent observation from trusted Desktop to its original resource Host', async () => {
+  const f = await owningBridge()
+  try {
+    const original = { route: null, record: null, input: null }
+    const call = vi.spyOn(f.runtime, 'callOriginalCore').mockResolvedValue(original as never)
+    const request = { target, thread: { operationId: 'same-question', prompt: 'The exact authored question' } }
+    const inspect = { target, operationId: request.thread.operationId, thread: true as const }
+    const submit = bridge.handlers.get('moteDialogue:input:submit')!
+    await expect(async () => submit({ sender: { ...f.sender } }, request)).rejects.toThrow(/Untrusted/)
+    expect(call).not.toHaveBeenCalled()
+    await expect(bridge.api!.moteDialogue.submitInput(request)).resolves.toEqual(original)
+    await expect(bridge.api!.moteDialogue.inspectInput(inspect)).resolves.toEqual(original)
+    expect(call.mock.calls).toEqual([
+      ['resource-owner', 'space.mote.dialogue.input.submit', request, { transport: 'unix' }],
+      ['resource-owner', 'space.mote.dialogue.input.inspect', inspect, { transport: 'unix' }]
+    ])
+  } finally { await f.dispose() }
+})
