@@ -44,6 +44,11 @@
 .composer-completion-popover .composer__suggestion-group[data-completion-layout="list"] { grid-template-columns: minmax(0, 1fr); }
 .composer-completion-popover .composer__suggestion-group[data-completion-layout="list"] > button { min-height: 44px; }
 .composer-completion-popover .composer__suggestion-group[data-completion-layout="list"] .composer__suggestion-label { font-size: var(--fs-meta); }
+.composer-completion-popover .composer__suggestions button[data-accessory] { grid-template-columns: auto minmax(0, 1fr) auto; }
+.composer-completion-popover button[data-accessory] .composer__suggestion-label { grid-column: 2; }
+.composer-completion-popover .composer__suggestions button[data-accessory] small { grid-column: 2 / -1; }
+.composer__suggestion-accessory { display: inline-flex; align-items: center; gap: var(--sp-2); grid-column: 3; grid-row: 1; color: var(--text-3); font-size: var(--fs-micro); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.composer__suggestion-context { color: var(--text-3); font-weight: 400; }
 .composer-completion-popover .composer__suggestion-group + .composer__suggestion-group { margin-top: var(--sp-2); }
 .composer-completion-popover .composer__suggestion-group h4 { display: flex; align-items: center; gap: var(--sp-2); grid-column: 1 / -1; }
 .composer-completion-popover .composer__suggestion-group h4 > span { font-weight: 400; font-variant-numeric: tabular-nums; }

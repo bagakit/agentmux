@@ -29,7 +29,7 @@ export const COMPOSER_KEYBOARD_BINDINGS: readonly ComposerKeyboardBinding[] = [
     chord: { key: 'arrowup', primary: false, shift: false, alt: false } },
   { id: 'message-tool.next', label: 'Next suggestion or newer message', description: 'Navigate suggestions first; otherwise recall newer history or restore your draft from the last line, or continue browsing.', keyClass: 'arrow',
     chord: { key: 'arrowdown', primary: false, shift: false, alt: false } },
-  { id: 'message-tool.expand-prompt', label: 'Expand a Prompt keyword', description: 'Expand the keyword at the caret; otherwise move focus normally.', keyClass: 'named',
+  { id: 'message-tool.expand-prompt', label: 'Choose a reference or expand a Prompt', description: 'Tab accepts a single reference. With several choices, use Tab or Shift+Tab to browse and Enter to insert. On a Prompt keyword, Tab expands it.', keyClass: 'named',
     chord: { key: 'tab', primary: false, shift: false, alt: false }, allowPrimary: true, allowAlt: true },
   { id: 'message-tool.dismiss-suggestions', label: 'Dismiss suggestions', description: 'Close the suggestion list and return focus to the message editor.', keyClass: 'named',
     chord: { key: 'escape', primary: false, shift: false, alt: false } }

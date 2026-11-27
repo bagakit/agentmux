@@ -10,6 +10,9 @@ export type ComposerSuggestion = {
   label?: string
   searchText?: string
   insertText?: string
+  contextLabel?: string
+  accessory?: ReactNode
+  unavailableReason?: string
   icon?: ReactNode
   layout?: 'list'
   /** A directory continues the same query rather than terminating it with a space. */

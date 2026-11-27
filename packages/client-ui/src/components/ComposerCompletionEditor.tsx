@@ -85,14 +85,16 @@ export function ComposerCompletionEditor({ completionConfig, commands = [], skil
     return replaced
   }
   function suggestionKeyDown(event: KeyboardEvent | ReactKeyboardEvent): boolean {
-    if (!open || isImeOwnedKeyboardEvent(event) || event.shiftKey || event.metaKey || event.ctrlKey || event.altKey) return false
+    if (!open || isImeOwnedKeyboardEvent(event) || event.metaKey || event.ctrlKey || event.altKey) return false
+    const referenceTab = queryKind === 'reference' && event.key === 'Tab'
+    if (event.shiftKey && !referenceTab) return false
     const shortcut = matchComposerShortcut(event)
     if (shortcut === 'message-tool.dismiss-suggestions') {
       event.preventDefault(); setDismissed(queryKey); focusEditor(); return true
     }
     const horizontalKey = event.key === 'ArrowLeft' || event.key === 'ArrowRight'
-    if (shortcut !== 'message-tool.next' && shortcut !== 'message-tool.previous' && shortcut !== 'message-tool.send' && !horizontalKey) return false
-    const buttons = [...(panel.current?.querySelectorAll<HTMLButtonElement>('[role="option"]') ?? [])]
+    if (shortcut !== 'message-tool.next' && shortcut !== 'message-tool.previous' && shortcut !== 'message-tool.send' && !horizontalKey && !referenceTab) return false
+    const buttons = [...(panel.current?.querySelectorAll<HTMLButtonElement>('[role="option"]:not(:disabled)') ?? [])]
     if (!buttons.length) return false
     const current = buttons.indexOf(panel.current?.ownerDocument.activeElement as HTMLButtonElement)
     const horizontal = current >= 0 && horizontalKey
@@ -102,10 +104,14 @@ export function ComposerCompletionEditor({ completionConfig, commands = [], skil
       event.preventDefault(); buttons[current]!.click(); return true
     }
     event.preventDefault()
-    const forward = horizontal ? event.key === 'ArrowRight' : shortcut === 'message-tool.next'
+    if (referenceTab && buttons.length === 1 && !event.shiftKey) {
+      buttons[0]!.click()
+      return true
+    }
+    const forward = referenceTab ? !event.shiftKey : horizontal ? event.key === 'ArrowRight' : shortcut === 'message-tool.next'
     let next = current < 0 ? (forward ? 0 : buttons.length - 1)
       : (current + (forward ? 1 : -1) + buttons.length) % buttons.length
-    if (current >= 0 && !horizontal) {
+    if (current >= 0 && !horizontal && !referenceTab) {
       // Follow rendered rows across groups; CSS alone owns the column count.
       const rects = buttons.map(button => button.getBoundingClientRect()), origin = rects[current]!
       const rows = rects.map((rect, index) => ({ rect, index })).filter(({ rect }) =>
@@ -153,9 +159,14 @@ export function ComposerCompletionEditor({ completionConfig, commands = [], skil
       onDismiss={() => setDismissed(queryKey)}><div ref={panel} data-state="open" className="composer-completion-popover" style={{ position: 'fixed', visibility: 'hidden' }}>
     {suggestions.length ? <div className="composer__suggestions" role="listbox" aria-label={suggestionListLabel ?? `Agent ${range!.kind}`} onKeyDown={suggestionKeyDown}>
       {[...groups].map(([group, items]) => {
-        const options = items.map((item, index) => <button type="button" role="option" aria-selected="false" key={item.id ?? `${group}:${index}:${item.text}`} {...composerChoiceReadingProps(`${item.label ?? item.text}\n${item.description}`)}
+        const options = items.map((item, index) => <button type="button" role="option" aria-selected="false" key={item.id ?? `${group}:${index}:${item.text}`}
+          disabled={Boolean(item.unavailableReason)} data-accessory={item.accessory ? '' : undefined}
+          {...composerChoiceReadingProps([item.label ?? item.text, item.contextLabel, item.unavailableReason ?? item.description].filter(Boolean).join('\n'))}
           onClick={() => choose(item)}>{item.icon ? <span className="composer__suggestion-icon">{item.icon}</span> : null}
-          <span className="composer__suggestion-label" data-choice-reading=""><span>{item.label ?? item.text}</span></span>{item.description ? <small data-choice-reading=""><span>{item.description}</span></small> : null}</button>)
+          <span className="composer__suggestion-label" data-choice-reading=""><span>{item.label ?? item.text}{item.contextLabel
+            ? <span className="composer__suggestion-context"> · {item.contextLabel}</span> : null}</span></span>
+          {item.accessory ? <span className="composer__suggestion-accessory">{item.accessory}</span> : null}
+          {item.unavailableReason || item.description ? <small data-choice-reading=""><span>{item.unavailableReason ?? item.description}</span></small> : null}</button>)
         const label = group || ({ command: 'Commands', skill: 'Skills', reference: 'Agents & files', keyword: 'Prompts' }[range!.kind])
         return <div className="composer__suggestion-group" role="group" aria-label={label} key={group}
           data-completion-layout={items.length > 0 && items.every(item => item.layout === 'list') ? 'list' : undefined}>{groups.size > 1 ? <h4>{label}<span>{items.length}</span></h4> : null}{options}</div>
