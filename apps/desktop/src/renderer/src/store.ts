@@ -1003,7 +1003,7 @@ export type AgentSteerOptions = {
   focusTask?: AgentMuxFocusTaskReference | undefined
   mainThread?: true
   /** Reports custody in the existing queue, independently of delivery. */
-  onAdmitted?: (operationId: string) => void
+  onAdmitted?: (operationId: string, owner?: string) => void
   /** Exact foreign execution transport; the canonical queue owner remains execution Runtime + raw SID. */
   originalMember?: SpaceMountMemberTarget
   /** Read-only transport facts for this admission; never inserted into the local Session map. */
@@ -6772,6 +6772,76 @@ function restoredBoolean(candidate: unknown, fallback: boolean): boolean {
 
 
 
+// A transient locator into the existing workbench queue. Rebuild it with the
+// durable rows on hydration. A lookup always checks the current authoritative row.
+type ThreadQueueLocation = { owner: string; operationId: string; offset: number }
+type ThreadQueueLocations = { byId: Map<string, Map<string, ThreadQueueLocation>>; pending: Set<ThreadQueueLocation> }
+const threadQueueLocations = new Map<string, ThreadQueueLocations>()
+function threadQueueAddress(target: MoteMainInputSelection['target']): string {
+  const { hostId, workspaceId, workspacePath } = target.expectedResource
+  return JSON.stringify([hostId, workspaceId, workspacePath, target.spaceId, target.zoneId])
+}
+function threadInputNeedsInspection(entry: AgentSteerQueueEntry): boolean {
+  const receipt = entry.inputReceipt
+  return !entry.archived && entry.inputIntakeStarted === true && (!receipt || receipt.persistence !== 'confirmed' ||
+    receipt.status === 'waiting' || receipt.status === 'unknown')
+}
+function locateThreadInput(owner: string, entry: AgentSteerQueueEntry, offset: number): void {
+  if (!entry.mainThread || !entry.moteMain?.target?.expectedResource) return
+  const address = threadQueueAddress(entry.moteMain.target)
+  let locations = threadQueueLocations.get(address)
+  if (!locations) threadQueueLocations.set(address, locations = { byId: new Map(), pending: new Set() })
+  let owners = locations.byId.get(entry.operationId)
+  if (!owners) locations.byId.set(entry.operationId, owners = new Map())
+  let location = owners.get(owner)
+  if (!location) owners.set(owner, location = { owner, operationId: entry.operationId, offset })
+  location.offset = offset
+  if (threadInputNeedsInspection(entry)) locations.pending.add(location)
+  else locations.pending.delete(location)
+}
+function forgetThreadInput(owner: string, entry: AgentSteerQueueEntry): void {
+  if (!entry.mainThread || !entry.moteMain?.target?.expectedResource) return
+  const address = threadQueueAddress(entry.moteMain.target), locations = threadQueueLocations.get(address)
+  const owners = locations?.byId.get(entry.operationId), location = owners?.get(owner)
+  if (!locations || !owners || !location) return
+  locations.pending.delete(location)
+  owners.delete(owner)
+  if (!owners.size) locations.byId.delete(entry.operationId)
+  if (!locations.byId.size) threadQueueLocations.delete(address)
+}
+/** Reordering and eviction invalidate offsets, never operation identities. */
+export function readThreadQueueEntry(queue: AgentSteerQueueEntry[] | undefined, location: { operationId: string; offset: number }) {
+  if (queue && queue[location.offset]?.operationId !== location.operationId)
+    location.offset = queue.findIndex(item => item.operationId === location.operationId)
+  return queue?.[location.offset]
+}
+function pendingThreadInputs(queues: AppState['agentSteerQueues'], target: MoteMainInputSelection['target'],
+  operationId: string | undefined, text: string, options: AgentSteerOptions) {
+  const matches: { owner: string; entry: AgentSteerQueueEntry }[] = []
+  const address = threadQueueAddress(target), locations = threadQueueLocations.get(address)
+  if (!locations) return matches
+  const candidates = operationId === undefined ? locations.pending : locations.byId.get(operationId)?.values()
+  if (!candidates) return matches
+  for (const location of candidates) {
+    const entry = readThreadQueueEntry(queues[location.owner], location)
+    if (!entry?.mainThread || !dequal(entry.moteMain?.target, target)) continue
+    if (operationId !== undefined || threadInputNeedsInspection(entry) && entry.text === text &&
+        dequal(entry.focusTask, options.focusTask) && entry.sourceChannel === options.sourceChannel)
+      matches.push({ owner: location.owner, entry })
+  }
+  return matches
+}
+
+// An edit in this window proves a new authored draft. A restored draft without
+// its own operation ID must first reconcile any matching retained queue entry.
+const editedThreadDrafts = new WeakMap<object, string | null>()
+export function editedThreadDraftOperation(draft: object | undefined): string | undefined {
+  if (!draft || !editedThreadDrafts.has(draft)) return
+  const operation = editedThreadDrafts.get(draft) ?? mintObjectId()
+  editedThreadDrafts.set(draft, operation)
+  return operation
+}
+
 function admitAgentSteer(sessionId: string, text: string, onRejected?: (error: unknown) => void, operationId: string = mintObjectId(), origin?: 'manual', agentMuxNote?: string, options?: AgentSteerOptions, directInputBinding?: AgentSteerQueueEntry['directInputBinding']): 'admitted' | 'existing' | false {
   if (!text.trim() && !agentMuxNote?.trim()) return false
   const session = options?.originalSession ?? useAppStore.getState().sessions.find((item) => item.id === sessionId)
@@ -6858,7 +6928,11 @@ function admitAgentSteer(sessionId: string, text: string, onRejected?: (error: u
     ...(origin === 'manual' ? { origin: 'manual' } : {}),
     ...(origin === 'manual' && !options?.goalContinuation && !options?.goalPmo && !options?.goalDispatch ? { freshComposerIntent: true as const } : {})
   }
-  setAuthoredWorkbench((state) => ({ agentSteerQueues: { ...state.agentSteerQueues, [sessionId]: [...(state.agentSteerQueues[sessionId] ?? []), entry] } }))
+  setAuthoredWorkbench(state => {
+    const previous = state.agentSteerQueues[sessionId] ?? []
+    locateThreadInput(sessionId, entry, previous.length)
+    return { agentSteerQueues: { ...state.agentSteerQueues, [sessionId]: [...previous, entry] } }
+  })
   return 'admitted'
 }
 
@@ -8218,8 +8292,9 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       } else get().reportWorkbenchSaveFailure(new Error('Core spatial storage API is unavailable. Original work is retained; restore the Host connection to save positions.'))
       // Restored intent is readable evidence. Only an explicit Send can authorize its execution.
       set((state) => state.loading ? ({ agentSteerQueues: Object.fromEntries(Object.entries(state.agentSteerQueues)
-        .map(([sessionId, entries]) => [sessionId, entries.map(original => {
+        .map(([sessionId, entries]) => [sessionId, entries.map((original, index) => {
           const { preparationWait: _wait, ...entry } = upgradeUnsentMainQuestion(original)
+          if (entry.mainThread && !original.mainThread) locateThreadInput(sessionId, entry, index)
           return { ...entry, status: entry.status === 'restoring' ? 'restoring' as const : 'deferred' as const,
             awaitingExplicitSend: true as const }
         })])) }) : state)
@@ -14343,6 +14418,8 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
         if (session?.kind === 'agent') void api.continuousProgress.pauseForInput(session.control).catch(error => get().reportError(error))
       }
       useLauncherState.getState().setDraft(moteDraftKey, 'prompt', text)
+      const edited = useLauncherState.getState().drafts[moteDraftKey]
+      if (text.trim() && edited?.prompt === text && previous !== text) editedThreadDrafts.set(edited, null)
       if (!state.agentComposerHistoryNavigation[owner]) return
     }
     let navigation = state.agentComposerHistoryNavigation
@@ -14661,11 +14738,12 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       result = entry
       if ((entry.archived === true) === archived) return state
       changed = true
-      return { agentSteerQueues: { ...state.agentSteerQueues, [sessionId]: queue!.map(item => {
+      return { agentSteerQueues: { ...state.agentSteerQueues, [sessionId]: queue!.map((item, index) => {
         if (item !== entry) return item
-        if (archived) return (result = { ...item, archived: true as const })
         const { archived: _archive, ...original } = item
-        return (result = { ...original, awaitingExplicitSend: true as const })
+        result = archived ? { ...item, archived: true } : { ...original, awaitingExplicitSend: true }
+        locateThreadInput(sessionId, result, index)
+        return result
       }) } }
     })
     if (changed) {
@@ -14786,7 +14864,11 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       if (entry !== original) {
         const upgraded = entry
         set(state => ({ agentSteerQueues: { ...state.agentSteerQueues,
-          [sessionId]: state.agentSteerQueues[sessionId]!.map(item => item === original ? upgraded : item) } }))
+          [sessionId]: state.agentSteerQueues[sessionId]!.map((item, index) => {
+            if (item !== original) return item
+            locateThreadInput(sessionId, upgraded, index)
+            return upgraded
+          }) } }))
       }
     }
     // A queued intent keeps its original request wait. Fresh Send binds at admission.
@@ -15044,8 +15126,12 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
             const target = entry.moteMain.target
             const observation = { target, operationId: entry.operationId, thread: true as const }
             const update = (patch: (item: AgentSteerQueueEntry) => AgentSteerQueueEntry) => set(current => ({
-              agentSteerQueues: { ...current.agentSteerQueues, [sessionId]: (current.agentSteerQueues[sessionId] ?? []).map(item =>
-                item.operationId === entry.operationId && item.mainThread ? patch(item) : item) }
+              agentSteerQueues: { ...current.agentSteerQueues, [sessionId]: (current.agentSteerQueues[sessionId] ?? []).map((item, index) => {
+                if (item.operationId !== entry.operationId || !item.mainThread) return item
+                const updated = patch(item)
+                locateThreadInput(sessionId, updated, index)
+                return updated
+              }) }
             }))
             set(current => ({ agentSteerInFlight: { ...current.agentSteerInFlight, [sessionId]: entry.operationId } }))
             let requestedInput = Boolean(entry.inputIntakeStarted)
@@ -15522,14 +15608,26 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       })
     }
     if (options?.mainThread && options.moteMain) {
-      const address = options.moteMain.target
-      for (const [owner, entries] of Object.entries(get().agentSteerQueues)) {
-        const pending = entries.find(entry => entry.mainThread && entry.inputIntakeStarted && !entry.archived && entry.moteMain &&
-          dequal(entry.moteMain.target, address) && entry.text === text && dequal(entry.focusTask, options.focusTask) &&
-          entry.sourceChannel === options.sourceChannel)
-        if (!pending) continue
-        void get().sendQueuedAgentSteer(owner, pending.operationId).catch(error => (onRejected ?? get().reportError)(error))
+      const matches = pendingThreadInputs(get().agentSteerQueues, options.moteMain.target, options.operationId, text, options)
+      if (matches.length > 1) {
+        reject(controlFailure('CONTROL_REQUEST_CONFLICT', '多条原消息仍待核对，请在原队列选择要核对的消息。'))
         return false
+      }
+      const original = matches[0]
+      if (original) {
+        const entry = original.entry
+        if (entry.text !== text || !dequal(entry.focusTask, options.focusTask) || entry.sourceChannel !== options.sourceChannel) {
+          reject(controlFailure('CONTROL_REQUEST_CONFLICT', '这个操作已保管另一条原消息，请核对原文。'))
+          return false
+        }
+        if (entry.archived && !originalInputDeliveryConfirmed(entry.inputReceipt)) {
+          reject(controlFailure('CONTROL_REQUEST_CONFLICT', '这条原消息已归档，请先核对原记录。'))
+          return false
+        }
+        if (!originalInputDeliveryConfirmed(entry.inputReceipt)) void get().sendQueuedAgentSteer(original.owner, entry.operationId).catch(error => (onRejected ?? get().reportError)(error))
+        // An identified frozen draft may transfer custody back to its exact original.
+        if (options.operationId) options.onAdmitted?.(entry.operationId, original.owner)
+        return options.operationId !== undefined
       }
     }
     const admission = admitAgentSteer(sessionId, text, reject, operationId, origin, agentMuxNote,
@@ -16496,10 +16594,12 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     state.mountedSpaceObservations = current.mountedSpaceObservations
     state.mountedSpaceSessions = current.mountedSpaceSessions
     if (state.agentSteerQueues) {
+      threadQueueLocations.clear()
       let changed = false
       const queues = Object.entries(state.agentSteerQueues).map(([sessionId, entries]) => {
         if (!Array.isArray(entries)) return [sessionId, entries] as const
-        const projected = entries.map(entry => {
+        const projected = entries.map((entry, index) => {
+          if (entry) locateThreadInput(sessionId, entry, index)
           if (!entry?.inputReceipt) return entry
           const inputReceipt = retainInputReceipt(undefined, entry.inputReceipt)
           return inputReceipt === entry.inputReceipt ? entry : { ...entry, inputReceipt }
@@ -16548,7 +16648,11 @@ if (!__AGENTMUX_WEB_PREVIEW__) desktopUserDocument.subscribeInputQueueEvictions(
     for (const [ownerKey, entries] of byOwner) {
       const current = state.agentSteerQueues[ownerKey]
       if (!current) continue
-      const kept = current.filter(entry => !entries.has(entry))
+      const kept = current.filter(entry => {
+        if (!entries.has(entry)) return true
+        forgetThreadInput(ownerKey, entry)
+        return false
+      })
       if (kept.length === current.length) continue
       queues ??= { ...state.agentSteerQueues }
       if (kept.length) queues[ownerKey] = kept
