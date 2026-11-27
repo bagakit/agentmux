@@ -19,7 +19,7 @@ function receipt(): AgentInputSubmissionReceipt {
 it('does not offer a legacy wake when the Core observation is closed', () => {
   const original = receipt()
   const waiting: AgentInputSubmissionReceipt = { ...original, admission: null, status: 'waiting', observation: 'rejoin-needed',
-    control: { ref: original.ref, state: 'enabled', at: 1, waiting: { phase: 'observer', reason: 'observer-stopped', wake: 'explicit-rejoin' } } }
+    control: { ref: original.ref, state: 'enabled', at: 1, waiting: { phase: 'observer', reason: 'observer-stopped', wake: 'explicit-rejoin', failure: { name: 'Error', message: 'Original observer stopped' } } } }
   expect(originalInputCanRejoin(waiting)).toBe(true)
   expect(originalInputCanRejoin({ ...waiting, observation: 'closed' })).toBe(false)
 })
@@ -74,4 +74,13 @@ it('projects native consumption progress without granting a turn outcome and ret
   const conflicting = structuredClone(consumed)
   conflicting.admission!.terminalPromptSubmission!.payloadConsumption!.receipt!.id = 'another-native-body'
   expect(() => projectInputReceipt(consumed, conflicting)).toThrowError(expect.objectContaining({ code: 'CONTROL_REQUEST_CONFLICT' }))
+})
+
+it('keeps the original native observation through routine reads and identifies a failed explicit refresh', () => {
+  const base = receipt()
+  const observed = { ...base, nativeAdoption: { state: 'observed' as const, recordId: 'native-original' } }
+  expect(projectInputReceipt(observed, base).nativeAdoption).toEqual(observed.nativeAdoption)
+  const offline = projectInputReceipt(observed, { ...base, nativeAdoption: { state: 'unavailable' } })
+  expect(offline).toMatchObject({ status: base.status, nativeAdoption: { ...observed.nativeAdoption, refresh: 'unavailable' } })
+  expect(projectInputReceipt(offline, { ...base, nativeAdoption: { state: 'ambiguous' } }).nativeAdoption).toEqual({ state: 'ambiguous' })
 })

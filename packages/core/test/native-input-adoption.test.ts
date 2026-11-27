@@ -1,8 +1,10 @@
 import { projectConversationTimeline } from '../src/conversation-timeline.js'
 import { afterEach, expect, it, vi } from 'vitest'
-import { appendFile } from 'node:fs/promises'
+import { appendFile, rename, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { settledConversationOpening } from './helpers/settled-conversation-opening.js'
+import { nativeHistoryFixture } from './fixtures/native-history-session.js'
+import type { DurableAgentMuxMessageQueue } from '../src/agent-global-message-queue.js'
 import { paginatedFixture, user, source, turn, jsonl } from './helpers/codex-paginated.js'
 import { createNativeInputCorrelation } from '../src/native-input-correlation.js'
 import { confirmNativeInputAdoption } from '../src/native-input-adoption.js'
@@ -331,7 +333,7 @@ it('real RPC and compiled CLI preserve the Core-native primary, original submiss
   await server.start(); closes.push(() => server.stop())
   const rpc = await core.connectAgentMuxRpc({ endpoint: { transport: 'unix', path: server.path } }); closes.push(() => rpc.dispose())
   const ref = { hostId: 'local', agentSessionId: f.key.agentSessionId }, sdk = await f.read()
-  const page = await rpc.call('agent.conversation.inspect', { ...ref, limit: 100 })
+  const page = await settledConversationOpening(input => rpc.call('agent.conversation.inspect', input), { ...ref, limit: 100 })
   const read = consumeConversationWindowPage(page)
   expect(read.kind).toBe('complete'); if (read.kind !== 'complete') throw Error('Expected small complete public window')
   expect(read.snapshot.units).toEqual(sdk.snapshot.units)
@@ -341,9 +343,13 @@ it('real RPC and compiled CLI preserve the Core-native primary, original submiss
   expect(exact.items[0]).toMatchObject({ kind: 'item', item: { records: [{ revision: native.revision, original: native.original }] } })
   await expect(rpc.call('agent.conversation.inspect', { ...ref, anchor: { ...anchor, record: { ...anchor.record, hostId: 'foreign-host' } } })).rejects.toThrow()
   if (process.env.AGENTMUX_NATIVE_ADOPTION_COMPILED === '1') {
-    const env = objectCliEnvironment(f.root), result = await runCompiledObjectCli(['agent', 'conversation', 'inspect', '--input', '-'], env, JSON.stringify({ ...ref, limit: 100 }))
-    expect(result.code, result.stderr).toBe(0)
-    const cli = consumeConversationWindowPage(JSON.parse(result.stdout).result)
+    const env = objectCliEnvironment(f.root)
+    const page = await settledConversationOpening(async input => {
+      const result = await runCompiledObjectCli(['agent', 'conversation', 'inspect', '--input', '-'], env, JSON.stringify(input))
+      expect(result.code, result.stderr).toBe(0)
+      return JSON.parse(result.stdout).result
+    }, { ...ref, limit: 100 })
+    const cli = consumeConversationWindowPage(page)
     expect(cli.kind).toBe('complete'); if (cli.kind !== 'complete') throw Error('Expected full compiled CLI window')
     expect(cli.snapshot.units).toEqual(sdk.snapshot.units)
   }
@@ -367,4 +373,66 @@ it('adopts a default semantic message only from its complete frozen native plan 
   const refused = await confirmNativeInputAdoption(native.original.item, { hostId: 'local', agentSessionId: f.key.agentSessionId }, source, async () => claim)
   expect(refused.conversation?.adoptedInput).toBeUndefined()
   expect(refused.conversationDiagnostic?.code).toBe('CONVERSATION_INPUT_ADOPTION_UNCONFIRMED')
+})
+
+it.each(['codex', 'claude'] as const)('explicit original input lookup reads only the frozen %s transcript, preserving the unknown ACK', async providerId => {
+  const nativeSessionId = source.nativeSessionId
+  const f = await nativeHistoryFixture(providerId, root => providerId === 'codex'
+    ? jsonl([{ type: 'session_meta', payload: { id: nativeSessionId, cwd: root, history_mode: 'paginated' } }]) : '', { nativeSessionId })
+  closes.push(f.close)
+  const { agentSessionId, run: expectedRun } = f.session
+  const key = { kind: 'prompt' as const, agentSessionId, expectedRun, submissionId: 'original-input' }
+  const prompt = 'Original human input', target = { kind: 'session-conversation' as const, expectedRun }
+  const queue = Reflect.get(f.client, 'messageQueue') as DurableAgentMuxMessageQueue
+  expect(await f.client.readAgentMessageQueuePath()).toBe(join(f.root, 'global-messages.ndjson'))
+  const saved = await queue.savePromptInput({ key, execution: 'immediate', admissionIntent: target, environment: { providerId, executorId: providerId },
+    source: { kind: 'prompt', authorHuman: true, prompt } })
+  await queue.authorizeInputDispatch(saved!.control.ref)
+  const plan = { kind: 'native-rpc' as const, protocolId: 'fixture', actorId: 'original-actor', threadId: nativeSessionId,
+    sourceId: JSON.stringify([providerId, nativeSessionId]), clientCorrelation: createNativeInputCorrelation(key), operation: 'start-or-steer' as const,
+    ...(providerId === 'claude' ? { interactionQueue: true as const } : {}) }
+  const admission: NonNullable<AgentPromptSubmissionRecord['admission']> = { transport: 'native', inputKey: key, operationId: key.submissionId,
+    submissionId: key.submissionId, acknowledged: false, intent: { run: expectedRun, ownerInstanceId: 'original', execution: 'immediate', plan, prompt,
+      message: { authorHuman: true, userContent: prompt }, admissionIntent: target }, native: { plan, outcome: 'claimed' } }
+  const old = { ...f.session, promptCompletionAdmission: admission }
+  await f.store.compareAndSwap(f.session, old)
+  const replacement = join(f.root, 'later.jsonl')
+  await writeFile(replacement, '')
+  const { promptCompletionAdmission: _original, ...next } = old
+  await f.store.compareAndSwap(old, { ...next, run: { runId: 'later-run' },
+    nativeHandle: { kind: 'provider', providerId, sessionId: 'later-thread', transcriptPath: replacement } })
+  const core = await import('../src/index.js'), server = new core.AgentMuxControlServer({ socketPath: join(f.root, 'control.sock'), coreClients: () => [{ hostId: 'local', client: f.client }] })
+  await server.start(); closes.push(() => server.stop())
+  const rpc = await core.connectAgentMuxRpc({ endpoint: { transport: 'unix', path: server.path } }); closes.push(() => rpc.dispose())
+  const read = async () => (await rpc.call('agent.input.inspect', { key, inspectNativeAdoption: true })).input!
+  const before = await f.client.inspectAgentInput({ key })
+  expect(before).toMatchObject({ status: 'unknown', admission: { nativeSource: { actorId: plan.actorId }, admission: { acknowledged: false } } })
+  expect(before?.nativeAdoption).toBeUndefined()
+  expect((await read()).nativeAdoption).toEqual({ state: 'unconfirmed' })
+  const row = (id: string, text = prompt) => providerId === 'claude' ? { type: 'attachment', uuid: id, sessionId: nativeSessionId,
+    attachment: { type: 'queued_command', prompt: text, commandMode: 'prompt', source_uuid: plan.clientCorrelation } } :
+    { type: 'event_msg', payload: { type: 'item_completed', thread_id: nativeSessionId, turn_id: turn,
+      item: { type: 'UserMessage', id, client_id: plan.clientCorrelation, content: [{ type: 'text', text }] } } }
+  const original = (await f.bytes()).native
+  await appendFile(f.path, jsonl([row('edited', 'changed body')]))
+  expect((await read()).nativeAdoption).toEqual({ state: 'unconfirmed' })
+  await writeFile(f.path, original)
+  // A copy of the token in another structured record or another source cannot create ambiguity.
+  await appendFile(f.path, jsonl(providerId === 'codex' ? [{ type: 'response_item', payload: { type: 'message', role: 'user',
+    item: { type: 'UserMessage', client_id: plan.clientCorrelation }, content: [{ type: 'input_text', text: prompt }] } }] :
+    [{ ...row('sidechain'), isSidechain: true }]))
+  // A valid JSON Unicode escape in the correlation must survive the fast physical filter.
+  await appendFile(f.path, jsonl([row('canonical')]).replace(plan.clientCorrelation, '\\u0061' + plan.clientCorrelation.slice(1)))
+  const checked = await read()
+  expect(checked).toMatchObject({ ...before, nativeAdoption: { state: 'observed', recordId: expect.any(String) } })
+  const cli = await runCompiledObjectCli(['--endpoint', 'unix:' + server.path, 'agent', 'input', 'inspect', '--input', '-'],
+    objectCliEnvironment(f.root), JSON.stringify({ key, inspectNativeAdoption: true }))
+  expect(cli.code, cli.stderr).toBe(0)
+  expect(JSON.parse(cli.stdout).result.input).toEqual(checked)
+  await appendFile(f.path, jsonl([row('another-candidate')]))
+  expect((await read()).nativeAdoption).toEqual({ state: 'ambiguous' })
+  await rename(f.path, f.path + '.offline')
+  expect((await read()).nativeAdoption).toEqual({ state: 'unavailable' })
+  expect(await f.client.inspectAgentInput({ key })).toEqual(before)
+  f.controls.forEach(control => expect(control).not.toHaveBeenCalled())
 })

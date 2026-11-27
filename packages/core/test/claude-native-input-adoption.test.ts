@@ -1,3 +1,4 @@
+import { settledConversationOpening } from './helpers/settled-conversation-opening.js'
 import { afterEach, expect, it, vi } from 'vitest'
 import { appendFile } from 'node:fs/promises'
 import { nativeHistoryFixture, jsonl } from './fixtures/native-history-session.js'
@@ -41,7 +42,7 @@ async function fixture() {
   return { ...f, key, plan, admission, captured, correlation, queued, project,
     capture: () => f.store.applyTimelineMutation({ type: 'append', agentSessionId: key.agentSessionId, item: captured }),
     async read(cursor?: string, limit = 100) {
-      let page = await f.client.readAgentConversation({ hostId: 'local', agentSessionId: key.agentSessionId, limit, ...(cursor ? { cursor } : {}) })
+      let page = await settledConversationOpening(input => f.client.readAgentConversation(input), { hostId: 'local', agentSessionId: key.agentSessionId, limit, ...(cursor ? { cursor } : {}) })
       let pending: ConversationWindowAssembly | undefined
       for (;;) {
         const read = consumeConversationWindowPage(page, pending)
