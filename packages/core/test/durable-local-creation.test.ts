@@ -227,12 +227,19 @@ it('reconciles an applied Start with lost ACK by original lifecycle after dispos
   const observation = vi.spyOn(f.inner.kernel, 'inspectPreparedStart').mockResolvedValueOnce(null)
   await expect(f.create()).rejects.toMatchObject({ code: 'AGENT_CREATION_UNCONFIRMED' })
   observation.mockRestore(); f.noReplay('startPrepared')
+  const inspect = { createOperationId: f.request.createOperationId! }
+  const prepared = await f.client.inspectAgentCreation(inspect)
+  expect(prepared).toMatchObject({ kind: 'prepared-agent-creation', agentSessionId: f.sid,
+    observation: { retainedRun: { runId: run?.runId } } })
+  f.noReplay('startPrepared')
   await f.client.dispose()
   const reader = await f.reader()
   const inventory = vi.spyOn(reader.inner.kernel, 'list').mockRejectedValue(new Error('Unrelated inventory unavailable'))
   const recovered = await f.create({}, reader)
   expect(inventory).not.toHaveBeenCalled()
   expect(recovered.session.agentSessionId).toBe(f.sid); expect(recovered.session.run.runId).toBe(run?.runId)
+  expect(await reader.client.inspectAgentCreation(inspect)).toMatchObject({ kind: 'agent',
+    agentSessionId: f.sid, run: recovered.session.run, creation: { initialPrompt: recovered.creation.initialPrompt } })
   expect((await reader.store.readMetadata(f.sid))?.run).toEqual(recovered.session.run)
   f.noReplay('startPrepared'); await f.write(recovered.session, reader, composeAgentLaunchPrompt(f.request.prompt, false).text)
 })
