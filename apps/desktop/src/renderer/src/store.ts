@@ -10281,7 +10281,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
         workbenchSpaceSelection: selectedObject, workbenchNavigationInputPolicy: null, retainedSpatialFocus: null } : {}),
       tabs: { ...state.tabs, [tab.id]: tab },
       ...(initialInputs ? {
-        agentComposerDrafts: { ...state.agentComposerDrafts, [tab.layout.activeRegionId]: initialInputs.prompt },
+        agentComposerDrafts: editComposerDraft(state.agentComposerDrafts, tab.layout.activeRegionId, initialInputs.prompt),
         launcherNameDrafts: { ...state.launcherNameDrafts, [tab.layout.activeRegionId]: initialInputs.names },
         launcherOptionDrafts: { ...state.launcherOptionDrafts, [tab.layout.activeRegionId]: initialInputs.optionsByProvider }
       } : {}),
@@ -10628,7 +10628,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     const nextTab = addWorkbenchRegion(tab, regionId, direction, launcher)
     if (nextTab === tab) return
     set((state) => ({ tabs: { ...state.tabs, [tabId]: nextTab }, ...(initialRequest ? {
-      agentComposerDrafts: { ...state.agentComposerDrafts, [addedRegionId]: initialRequest.prompt },
+      agentComposerDrafts: editComposerDraft(state.agentComposerDrafts, addedRegionId, initialRequest.prompt),
       ...(initialRequest.agentMuxNote === undefined ? {} : { agentComposerNotes: { ...state.agentComposerNotes, [addedRegionId]: initialRequest.agentMuxNote } })
     } : {}) }))
     return addedRegionId
@@ -12232,7 +12232,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
               const previous = currentLayout.groups.find(item => item.id === group.id)
               return previous ? { ...group, activeTabId: previous.activeTabId, recentTabIds: previous.recentTabIds } : group
             }) } },
-          ...(initialRequest ? { agentComposerDrafts: { ...current.agentComposerDrafts, [regionId]: initialRequest.prompt },
+          ...(initialRequest ? { agentComposerDrafts: editComposerDraft(current.agentComposerDrafts, regionId, initialRequest.prompt),
             ...(initialRequest.agentMuxNote === undefined ? {} : { agentComposerNotes: { ...current.agentComposerNotes, [regionId]: initialRequest.agentMuxNote } }) } : {}),
           workspaceFileRevisions: bumpWorkspaceFileRevision(
             current.workspaceFileRevisions,
@@ -12407,7 +12407,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
             workbenchSpaceSelection: { ...address, workspaceId: workspace.id, topicId, tabId: tab.id,
               groupId: layout.activeGroupId, regionId }, retainedSpatialFocus: null, regionCaretFocus: null,
             workbenchNavigationInputPolicy: null } : {}),
-          ...(request ? { agentComposerDrafts: { ...current.agentComposerDrafts, [regionId]: request.prompt },
+          ...(request ? { agentComposerDrafts: editComposerDraft(current.agentComposerDrafts, regionId, request.prompt),
             ...(request.agentMuxNote === undefined ? {} : { agentComposerNotes: { ...current.agentComposerNotes, [regionId]: request.agentMuxNote } }) } : {}),
           workspaceFileRevisions: bumpWorkspaceFileRevision(current.workspaceFileRevisions, workspace.id)
         }
@@ -14264,8 +14264,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       stash: browsing ? navigation.stash : null }, direction, draft)
     if (!result) return null
     if (moteDraftKey) useLauncherState.getState().setDraft(moteDraftKey, 'prompt', result.value)
-    setAuthoredWorkbench({ ...(!moteDraftKey ? { agentComposerDrafts: state.agentComposerDrafts[sessionId] === result.value ? state.agentComposerDrafts
-        : { ...state.agentComposerDrafts, [sessionId]: result.value } } : {}),
+    setAuthoredWorkbench({ ...(!moteDraftKey ? { agentComposerDrafts: editComposerDraft(state.agentComposerDrafts, sessionId, result.value) } : {}),
       agentComposerHistoryNavigation: { ...state.agentComposerHistoryNavigation,
         [owner]: { cursor: result.state.cursor, stash: result.state.stash,
           ...(result.state.cursor < entries.length ? { entries } : {}) } } })
@@ -14274,11 +14273,11 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
   setAgentComposerTask(regionId, prompt, focusTask) {
     const note = focusTask ? focusTaskHandoffNote(parseFocusTaskReference(focusTask)) : undefined
     if (get().agentComposerDrafts[regionId] === prompt && (note === undefined || get().agentComposerNotes[regionId] === note)) return
-    setAuthoredWorkbench(state => ({ agentComposerDrafts: { ...state.agentComposerDrafts, [regionId]: prompt },
+    setAuthoredWorkbench(state => ({ agentComposerDrafts: editComposerDraft(state.agentComposerDrafts, regionId, prompt),
       ...(note === undefined ? {} : { agentComposerNotes: { ...state.agentComposerNotes, [regionId]: note } }) }))
   },
   setAgentComposerDraft(sessionId, text, moteDraftKey) {
-    const state = get(), session = sessionId ? sessionPresentationById(state.sessions).get(sessionId) : undefined
+    const state = get()
     const owner = moteDraftKey ?? sessionId
     if (!owner) return
     const previous = moteDraftKey ? useLauncherState.getState().drafts[moteDraftKey]?.prompt : state.agentComposerDrafts[owner]
@@ -14286,14 +14285,19 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     const clearFocusReference = !moteDraftKey && !text.trim() && note !== undefined && isFocusTaskHandoffNote(note)
     if (previous === text && !clearFocusReference && !state.agentComposerHistoryNavigation[owner]) return
     // Launcher-owned Mote text is outside the Session draft watcher.
-    if (moteDraftKey && !previous?.trim() && text.trim() && session?.kind === 'agent') {
-      void api.continuousProgress.pauseForInput(session.control).catch(error => get().reportError(error))
-    }
     if (moteDraftKey) {
+      if (sessionId && !previous?.trim() && text.trim()) {
+        const session = sessionPresentationById(state.sessions).get(sessionId)
+        if (session?.kind === 'agent') void api.continuousProgress.pauseForInput(session.control).catch(error => get().reportError(error))
+      }
       useLauncherState.getState().setDraft(moteDraftKey, 'prompt', text)
       if (!state.agentComposerHistoryNavigation[owner]) return
     }
-    const { [owner]: _navigation, ...navigation } = state.agentComposerHistoryNavigation
+    let navigation = state.agentComposerHistoryNavigation
+    if (Object.hasOwn(navigation, owner)) {
+      navigation = { ...navigation }
+      delete navigation[owner]
+    }
     const notes = clearFocusReference ? editComposerDraft(state.agentComposerNotes, owner, null) : state.agentComposerNotes
     setAuthoredWorkbench({ ...(!moteDraftKey ? { agentComposerDrafts: editComposerDraft(state.agentComposerDrafts, owner, text) } : {}),
       agentComposerNotes: notes, agentComposerHistoryNavigation: navigation })
@@ -14410,7 +14414,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       optionsByProvider: draft.optionsByProvider ?? EMPTY_LAUNCHER_OPTIONS } : undefined
     if (initialInputs) launcherState.copyUtilityDraft(sourceLauncherId!, warmLauncherId({ tabGroupId: groupId, regionId: targetRegion.regionId }))
     set({ tabs, layouts, ...(initialInputs ? {
-      agentComposerDrafts: { ...state.agentComposerDrafts, [targetRegion.regionId]: initialInputs.prompt },
+      agentComposerDrafts: editComposerDraft(state.agentComposerDrafts, targetRegion.regionId, initialInputs.prompt),
       launcherNameDrafts: { ...state.launcherNameDrafts, [targetRegion.regionId]: initialInputs.names },
       launcherOptionDrafts: { ...state.launcherOptionDrafts, [targetRegion.regionId]: initialInputs.optionsByProvider }
     } : {}), ...(reveal ? { activeWorkspaceId: displayWorkspaceId, mainSurface: 'workbench' as const,
@@ -14558,7 +14562,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       if (entry.archived) return state
       const draft = moteDraftKey ? useLauncherState.getState().drafts[moteDraftKey]?.prompt ?? '' : state.agentComposerDrafts[sessionId] ?? ''
       return {
-        ...(!moteDraftKey ? { agentComposerDrafts: { ...state.agentComposerDrafts, [sessionId]: `${draft}${draft ? '\n\n' : ''}${restoreComposerInput(entry.text, entry.inputImages)}` } } : {}),
+        ...(!moteDraftKey ? { agentComposerDrafts: editComposerDraft(state.agentComposerDrafts, sessionId, `${draft}${draft ? '\n\n' : ''}${restoreComposerInput(entry.text, entry.inputImages)}`) } : {}),
         agentSteerQueues: { ...state.agentSteerQueues, [sessionId]: state.agentSteerQueues[sessionId]!.map(item => item === entry ? { ...item, archived: true as const, movedToDraft: true as const } : item) }
       }
     })

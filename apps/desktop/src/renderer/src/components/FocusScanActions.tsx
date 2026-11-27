@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { IconButton } from '@agentmux/client-ui/components/IconButton'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { useAppStore } from '../store'
+import { hasComposerDrafts } from '../lib/composer-draft-edits'
 import type { FocusProjectOrder } from '../lib/use-focus-project-order'
 import type { WorkbenchProjectionSelection } from '../lib/workbench-projection'
 import * as Menu from './HoverDropdownMenu'
@@ -21,7 +22,7 @@ export function FocusScanActions({ order, onOrderChange, onRefreshCards, onOpenL
   onRefreshCards?: () => void
   onOpenLocation?: ((reference: WorkbenchProjectionSelection) => boolean | void) | undefined
 }) {
-  const hasDraft = useAppStore(state => Object.values(state.agentComposerDrafts).some(Boolean))
+  const hasDraft = useAppStore(state => hasComposerDrafts(state.agentComposerDrafts))
   const [menuOpen, setMenuOpen] = useState(false)
   const [inputsOpen, setInputsOpen] = useState(false)
   const [inputFilter, setInputFilter] = useState<InputHistoryFilter>('all')
