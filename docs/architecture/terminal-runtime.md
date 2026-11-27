@@ -142,7 +142,7 @@ Agent 的 `writeAgent`／`pasteAgent` 与普通 Terminal 的 `writeTerminalBytes
 
 事务边界：
 
-- 程序化的 `writeTerminal` 服务 execution bridge 等可恢复操作，保留 `operationId`、daemon 身份与 `expectedByte`；它是独立的可恢复接口，不是实时按键接口的兼容分支。
+- 程序化的 `writeTerminal` 供 execution bridge 和 Hosted 命令等可恢复操作使用。调用方以准确的 `{runId}` 定位目标，并提交 `operationId`、daemon 身份与 `expectedByte`。实时按键走 `writeTerminalBytes`。
 - Desktop 的按键、粘贴与 Main 发出的原生颜色协议回复，共用 `RuntimeController.write`／`paste` 的 Host 在途 owner；协议回复不另开连接准备。
 - `writeTerminalBytes` 是 SDK／客户端组合方法，由 `runtime.invoke` 与 GUI 的 `sessions:write`／`sessions:paste` 消费，没有单独的 CLI 按键命令。空字节不发送，无法确认的字节范围保持空值。
 - Core 分开表达接纳顺序与尚未完成的交易。raw 接纳只随调用增长；完成集合只保留真实在途项（必要的协议后处理也计入本次完成），回执缺失时不积累已完成历史的 Promise 尾链。
