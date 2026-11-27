@@ -89,6 +89,17 @@ export const AUTHORED_ICON_DEFINITIONS = {
       motion: { kind: "still", animation: "none", description: "The receipt stays still.", trigger: "The original input submission reports admitted." }
     }
   },
+  "receipt-question": {
+    shapes: [
+      ["path", { d: "M8.25 4.5h-4v12L8 20.25h8.5 M4.75 16.5H8v3.25" }],
+      ["path", { d: "M10.75 7.6c.35-1.85 1.8-3.05 3.95-3.05 2.35 0 4.05 1.45 4.05 3.5 0 2.65-4.4 2.85-4.4 4.75" }],
+      ["circle", { cx: "14.35", cy: "16.5", r: "1", fill: "currentColor", stroke: "none" }]
+    ],
+    design: {
+      rest: "A folded receipt corner holds an open question about the delivery outcome.",
+      motion: { kind: "still", animation: "none", description: "The paper edge and question mark stay still.", trigger: "The original delivery stage has no confirmed outcome." }
+    }
+  },
   "composer-send-up": {
     shapes: [["path", {
       d: "M10.9 3.8Q12 2.7 13.1 3.8L19.7 10.4Q20.6 11.3 19.7 12.2" +

@@ -49,6 +49,7 @@ export const SEMANTIC_ICON_CATALOG = {
   'conversation.delivery-waiting': { label: 'Waiting for Agent receipt', glyph: 'clock-3' },
   'conversation.delivery-sending': { label: 'Sending to Agent', glyph: 'workflow-progress' },
   'conversation.delivery-admitted': { label: 'Received by Agent', glyph: 'receipt-tick' },
+  'conversation.delivery-unconfirmed': { label: 'Delivery unconfirmed', glyph: 'receipt-question' },
   'conversation.history-window': { label: 'Conversation history window', glyph: 'clock-3' },
   'action.configure-reconnect': { label: 'Configure original conversation reconnect timing', glyph: 'clock-3' },
   'action.upgrade-host': { label: 'Upgrade Host', glyph: 'arrow-up' },
