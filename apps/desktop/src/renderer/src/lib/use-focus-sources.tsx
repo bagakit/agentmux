@@ -476,8 +476,8 @@ function projectSourceCandidate(candidate: Candidate, ordinary: FocusContext | u
             return
           }
           if (source) {
-            const scope = Object.keys(state.tabs[reference.tabId]!.regions).length > 1 ? 'region' : 'tab'
-            onCloseOriginal({ destination: { hostId: location.source.hostId, reference: location.source.reference },
+            const scope = location.member.tab.regionIds.length === 1 ? 'tab' : 'region'
+            onCloseOriginal({ destination: { hostId: location.source.hostId, reference: location.source.reference }, onlyMember: true,
               member: { tabId: location.tabId, regionId: location.regionId, kind: 'agent', agentSessionId: candidate.sid, scope } },
               location.member.tab.name ?? focusedContext?.name ?? 'Agent workface')
             return
