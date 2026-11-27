@@ -13,7 +13,7 @@ const fixture = import.meta.dirname, root = resolve(fixture, '../../../../..')
 const require = createRequire(join(root, 'apps/desktop/package.json'))
 const { build, loadConfigFromFile } = require('vite'), hash = bytes => createHash('sha256').update(bytes).digest('hex')
 
-export async function captureReadingDensity(evidence, { loading = false, roundtrip = false, retry = false } = {}) {
+export async function captureReadingDensity(evidence, { loading = false, roundtrip = false, retry = false, clipNestedReceipt = false } = {}) {
   const temporary = await mkdtemp(join(tmpdir(), 'amux-conversation-reading-')), compiled = join(temporary, 'compiled')
   const receipt = { passed: false, captureOnly: true, aestheticReview: 'not-performed', sources: {}, frames: [],
     boundary: 'Actual Desktop ActivityView and MobileConversationSurface using shared ConversationView/CSS in private Electron. Nonempty original frames and changes produced by actual Core/Codex/FileStore reader; transport observations controlled. Host draft is a controlled textarea. No model, live Run, physical phone, installed App, input, delivery or recovery claim.' }
@@ -36,6 +36,13 @@ export async function captureReadingDensity(evidence, { loading = false, roundtr
       }, transform(code, id) {
         assert.ok(id.startsWith(root + sep) || id.includes('/node_modules/') || !/\/(?:packages|apps)\/[^/]+\/(?:src|dist)\//u.test(id), 'First-party browser source is outside this exact candidate: ' + id)
         if (id.startsWith(root + sep) && !id.includes('/node_modules/') && !id.includes('?') && /\.([cm]?[jt]sx?|css)$/.test(id)) receipt.sources[relative(root, id)] = hash(readFileSync(id))
+        if (clipNestedReceipt && relative(root, id) === 'packages/client-ui/src/components/ConversationDetailPopover.tsx') {
+          const needle = '...(paneAnchor ? {'
+          assert.equal(code.split(needle).length, 2, 'One owner for the nested dialog boundary')
+          const changed = code.replace(needle, '...(false ? {')
+          receipt.mutation = { name: 'clip-nested-receipt', path: relative(root, id), originalSHA256: hash(code), sha256: hash(changed) }
+          return { code: changed, map: null }
+        }
       }, async generateBundle() {
         for (const file of this.getWatchFiles()) if (file.startsWith(root + sep) && !file.includes('/node_modules/') && file.endsWith('.css')) receipt.sources[relative(root, file)] = hash(await readFile(file))
       } }] })
@@ -76,4 +83,4 @@ export async function captureReadingDensity(evidence, { loading = false, roundtr
   assert.equal(receipt.passed, true, receipt.failure?.message)
   return receipt
 }
-if (process.argv[1] === import.meta.filename) await captureReadingDensity(resolve(process.argv[2] ?? join(root, '.local/conversation-duplication/capture')), { loading: process.argv.includes('--loading'), roundtrip: process.argv.includes('--roundtrip'), retry: process.argv.includes('--retry') })
+if (process.argv[1] === import.meta.filename) await captureReadingDensity(resolve(process.argv[2] ?? join(root, '.local/conversation-duplication/capture')), { loading: process.argv.includes('--loading'), roundtrip: process.argv.includes('--roundtrip'), retry: process.argv.includes('--retry'), clipNestedReceipt: process.argv.includes('--clip-nested-receipt') })

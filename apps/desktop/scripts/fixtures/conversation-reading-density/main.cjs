@@ -98,14 +98,28 @@ app.whenReady().then(async () => {
     window.setContentSize(332, 610); await settle()
     await read(() => window.readingDensityPreview.appearance('dark'))
     await captureReceipt('desktop-linked-receipt-narrow.png')
-    const disclosure = '[data-native-record-id="adopted-input"] [data-linked-native-body] details > summary'
-    await keyboardActivate(disclosure)
-    await until(() => document.querySelector('[data-native-record-id="adopted-input"] [data-linked-native-body] details[open] .log-turn__body'))
-    await frame('desktop-linked-receipt-expanded.png')
+    const receiptGeometry = () => read(() => {
+      const card = document.querySelector('[data-native-record-id="adopted-input"]')
+      const body = card.querySelector(':scope > .log-turn > .log-turn__body')
+      const cardY = card.getBoundingClientRect().top
+      const neighbor = document.querySelector('[data-native-record-id="final-reply"]')
+      return [card.offsetHeight, body.getBoundingClientRect().top - cardY, neighbor.getBoundingClientRect().top - cardY]
+    })
+    const closedReceipt = await receiptGeometry()
     await keyboardActivate('[data-native-record-id="adopted-input"] .conversation-receipt-mark')
-    await until(() => document.querySelector('[role="dialog"][aria-label="投递状态"]'))
+    await until(() => document.querySelector('[role="dialog"][aria-label="投递状态"]:popover-open'))
     await frame('desktop-linked-receipt-status.png')
     await keyboardActivate('.conversation-receipt-panel__original')
+    await until(() => document.querySelector('[role="dialog"][aria-label="原提交"]:popover-open .log-turn__body'))
+    assert.deepEqual(await receiptGeometry(), closedReceipt)
+    await keyboardActivate('[role="dialog"][aria-label="原提交"] .conversation-original-json > summary')
+    await until(() => document.querySelector('[role="dialog"][aria-label="原提交"] .conversation-original-json[open]'))
+    assert.deepEqual(await receiptGeometry(), closedReceipt)
+    await hasNoOverflow()
+    await frame('desktop-linked-receipt-expanded.png')
+    window.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' })
+    window.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' })
+    await until(() => document.activeElement.matches('[data-native-record-id="adopted-input"] .conversation-receipt-mark'))
     await read(() => window.readingDensityPreview.setProfileName(''))
     await until(() => document.querySelector('[data-native-record-id="adopted-input"] .log-turn__sender')?.textContent === 'You')
     await read(() => window.readingDensityPreview.setProfileName(window.readingDensityPreview.profileName))
@@ -182,6 +196,26 @@ app.whenReady().then(async () => {
     await captureReceipt('mobile-linked-receipt.png')
     window.setContentSize(332, 960); await settle()
     await captureReceipt('mobile-linked-receipt-narrow.png')
+    await keyboardActivate('[data-native-record-id="adopted-input"] .conversation-receipt-mark')
+    await keyboardActivate('[role="dialog"][aria-label="投递状态"] .conversation-receipt-panel__original')
+    const originalInfo = '[role="dialog"][aria-label="原提交"] [aria-label="Message details"]'
+    await keyboardActivate(originalInfo)
+    await until(() => document.querySelector('[role="dialog"][aria-label="消息信息"]:popover-open')?.style.visibility === 'visible')
+    const nested = await read(() => {
+      const panel = document.querySelector('[role="dialog"][aria-label="消息信息"]')
+      const close = panel.querySelector('[aria-label="关闭消息信息"]'), bounds = panel.getBoundingClientRect()
+      const target = close.getBoundingClientRect(), x = target.x + target.width / 2, y = target.y + target.height / 2
+      const heading = panel.querySelector('header').getBoundingClientRect().height
+      const row = panel.querySelector('dt').getBoundingClientRect().height
+      return { height: bounds.height, heading, row, x, y, canClose: close.contains(document.elementFromPoint(x, y)) }
+    })
+    assert.ok(nested.row > 0 && nested.height >= nested.heading + nested.row && nested.canClose,
+      'Nested message information needs room for its own heading, content and reachable close button: ' + JSON.stringify(nested))
+    await frame('mobile-linked-original-info.png')
+    await window.webContents.debugger.sendCommand('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: nested.x, y: nested.y }] })
+    await window.webContents.debugger.sendCommand('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+    await until(() => !document.querySelector('[role="dialog"][aria-label="消息信息"]:popover-open') &&
+      document.querySelector('[role="dialog"][aria-label="原提交"]:popover-open'))
     assert.deepEqual(await read(() => window.readingDensityPreview.controls), [])
     result.operations.push({ scene: 'mobile', actualMobileConsumer: true, width: 390, originalCopy: true, keyboardExpand: true, themes: ['dark', 'light'], physicalDevice: false })
     assert.deepEqual(result.errors, []); result.passed = true
