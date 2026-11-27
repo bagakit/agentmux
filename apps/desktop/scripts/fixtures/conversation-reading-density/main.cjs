@@ -39,9 +39,9 @@ app.whenReady().then(async () => {
     await read(() => document.querySelector('[data-native-record-id="adopted-input"]').scrollIntoView({ block: 'center' }))
     assert.equal(await read(() => {
       const card = document.querySelector('[data-native-record-id="adopted-input"]')
-      const toggle = card.querySelector('[data-linked-native-body] details > summary')
+      const toggle = card.querySelector('[data-linked-native-body] .conversation-receipt-mark')
       const rect = toggle.getBoundingClientRect()
-      return !toggle.parentElement.open && rect.width > 0 && rect.width <= 44 && rect.height > 0 &&
+      return toggle.getAttribute('aria-expanded') === 'false' && rect.width > 0 && rect.width <= 44 && rect.height > 0 &&
         card.querySelector('.log-turn__body').textContent.includes('继续核对原记录')
     }), true, 'Collapsed receipt occupies a compact target alongside a readable original')
     if (await read(() => Boolean(document.querySelector('.mobile-app')))) {
@@ -49,7 +49,7 @@ app.whenReady().then(async () => {
         const card = document.querySelector('[data-native-record-id="adopted-input"] .log-turn[data-message-layout="stacked"]')
         const body = card.querySelector(':scope > .log-turn__body').getBoundingClientRect()
         const clock = card.querySelector(':scope > .log-turn__head .log-turn__time').getBoundingClientRect()
-        const toggle = card.querySelector('[data-receipt-tail] summary').getBoundingClientRect()
+        const toggle = card.querySelector('[data-receipt-tail] .conversation-receipt-mark').getBoundingClientRect()
         const center = rect => rect.y + rect.height / 2
         return body.width >= card.clientWidth * 0.8 && Math.abs(center(clock) - center(toggle)) <= 2
       }), true, 'Touch receipt shares the clock row and preserves the width of the words')
@@ -98,7 +98,10 @@ app.whenReady().then(async () => {
     await keyboardActivate(disclosure)
     await until(() => document.querySelector('[data-native-record-id="adopted-input"] [data-linked-native-body] details[open] .log-turn__body'))
     await frame('desktop-linked-receipt-expanded.png')
-    await keyboardActivate(disclosure)
+    await keyboardActivate('[data-native-record-id="adopted-input"] .conversation-receipt-mark')
+    await until(() => document.querySelector('[role="dialog"][aria-label="投递状态"]'))
+    await frame('desktop-linked-receipt-status.png')
+    await keyboardActivate('.conversation-receipt-panel__original')
     await read(() => window.readingDensityPreview.setProfileName(''))
     await until(() => document.querySelector('[data-native-record-id="adopted-input"] .log-turn__sender')?.textContent === 'You')
     await read(() => window.readingDensityPreview.setProfileName(window.readingDensityPreview.profileName))

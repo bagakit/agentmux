@@ -8,7 +8,8 @@ const policy = 'packages/client-ui/src/lib/conversation-send-receipts.ts'
 const component = 'packages/client-ui/src/components/ConversationSubmissionMetadata.tsx'
 const speaker = 'packages/client-ui/src/lib/conversation-speaker.ts'
 const changes: Record<string, [string, string]> = {
-  'drop-accepted-tail': ['const tail = linkedNativeBody && state.compact && !state.attention', 'const tail = false'],
+  'drop-accepted-tail': ['const tail = linkedNativeBody && state.compact', 'const tail = linkedNativeBody && state.compact && !state.attention'],
+  'mislabel-failed-send': ["brief: '未送达', failed: true", "brief: '已接收', failed: false"],
   'drop-human-display-name': ['return speaker.humanName ?? selfLabel', "return 'You'"],
   'guess-native-received': ["const confirmed = status === 'admitted' || nativeAccepted", 'const confirmed = true'],
   'lose-compact': ["const compact = !options.original && (!show || deliveredUnconfirmed || state.confirmed && confirmedMode !== 'keep')", 'const compact = false'],
@@ -25,7 +26,7 @@ export default defineConfig({ ...base, cacheDir: '.cache/conversation-send-recei
     const path = relative(root, id.split('?')[0]!)
     if (path !== policy && path !== component && path !== speaker) return
     const target = mutation === 'drop-human-display-name' ? speaker
-      : ['ignore-document-visibility', 'repeat-adopted-preview', 'drop-accepted-tail'].includes(mutation ?? '') ? component : policy
+      : ['ignore-document-visibility', 'repeat-adopted-preview', 'drop-accepted-tail', 'mislabel-failed-send'].includes(mutation ?? '') ? component : policy
     const replacement = mutation && path === target ? changes[mutation]! : undefined
     if (replacement && source.split(replacement[0]).length !== 2) throw new Error('Send receipt mutation anchor is not unique: ' + mutation)
     const code = replacement ? source.replace(...replacement) : source

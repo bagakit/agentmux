@@ -130,7 +130,36 @@ it('the linked receipt fits a named human bubble and opens the original from its
   await draw(item, {}, { native: page() })
   expect(name()).toBe('You')
   await draw(submission('waiting', true), {}, { native: page() })
-  expect(receipt().hasAttribute('data-receipt-tail')).toBe(false)
+  expect(receipt().hasAttribute('data-receipt-tail')).toBe(true)
+})
+
+it.each([false, true])('waiting and failure update one truthful receipt and open the same original submission (desktop=%s)', async desktop => {
+  const options = { native: page(), desktop }
+  await draw(submission('waiting', true), {}, options)
+  const control = receipt().querySelector<HTMLButtonElement>('.conversation-receipt-mark')!
+  const nativeText = element.querySelector('[data-native-record-id="native-input"] > .log-turn > .log-turn__body')
+  const summary = disclosure().querySelector('summary')!
+  expect(summary.hidden).toBe(true)
+  expect(control.getAttribute('aria-label')).toContain('等待 Agent 接收')
+  expect(control.querySelector(':scope > span')).toBeNull()
+  await act(async () => control.click())
+  const panel = receipt().querySelector<HTMLElement>('[role="dialog"][aria-label="投递状态"]')!
+  expect(panel.textContent).toContain('等待 Agent 接收')
+  expect(panel.textContent).toContain('原生记录已对应')
+  await draw(submission('not-applied', true), {}, options)
+  expect(receipt().querySelector('.conversation-receipt-mark')).toBe(control)
+  expect(control.textContent).toContain('未送达')
+  expect(control.getAttribute('aria-label')).toContain('未送达 Agent')
+  expect(panel.textContent).toContain('未送达 Agent')
+  expect(panel.textContent).not.toContain('等待 Agent 接收')
+  expect(element.querySelector('[data-native-record-id="native-input"] > .log-turn > .log-turn__body')).toBe(nativeText)
+  expect(receipt().querySelector('.log-turn__body')).toBeNull()
+  await act(async () => panel.querySelector<HTMLButtonElement>('.conversation-receipt-panel__original')!.click())
+  expect(disclosure().open).toBe(true)
+  expect(document.activeElement).toBe(summary)
+  expect(message().textContent).toContain('Keep this original final paragraph.')
+  await act(async () => message().querySelector<HTMLButtonElement>('[aria-label="Copy message"]')!.click())
+  expect(base.copyText).toHaveBeenLastCalledWith(original, expect.any(Function))
 })
 
 it('keep leaves the light original card open while hide and off retain the sole readable original', async () => {
@@ -185,7 +214,7 @@ it('an accepted native counterpart keeps the original stale waiting receipt read
 it('a focused compact summary survives Hide without opening its body, then hides after focus leaves', async () => {
   const item = submission('admitted', true)
   await draw(item, {}, { native: page() })
-  const summary = disclosure().querySelector<HTMLElement>('summary')!
+  const summary = receipt().querySelector<HTMLButtonElement>('.conversation-receipt-mark')!
   await act(async () => summary.focus())
   expect(disclosure().open).toBe(false)
   await draw(item, { conversationConfirmedSendReceipt: 'hide' }, { native: page() })

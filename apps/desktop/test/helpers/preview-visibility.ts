@@ -9,6 +9,7 @@ export function previewVisibility(inViewport = true, foreground = true) {
     active = true
     disconnect = vi.fn(() => { this.active = false })
     constructor(public callback: IntersectionObserverCallback) { observers.push(this) }
+    unobserve(target: Element) { if (this.target === target) delete this.target }
     observe(target: Element) { this.target = target; this.callback([{ target, isIntersecting: inViewport } as IntersectionObserverEntry], this as unknown as IntersectionObserver) }
   })
   return {

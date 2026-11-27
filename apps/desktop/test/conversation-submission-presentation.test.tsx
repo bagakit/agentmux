@@ -43,7 +43,7 @@ it.each(['shared', 'desktop'])('uses native primary and each exact submission fa
   expect(paragraphs(body)).toBe(original); expect(metadata).not.toBeNull()
   expect(body.compareDocumentPosition(metadata) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   const entries = metadata.querySelectorAll<HTMLElement>('[data-submission-record]'); expect(entries).toHaveLength(2)
-  expect([...entries].map(entry => Boolean(entry.querySelector('[data-receipt-tail]')))).toEqual([true, false])
+  expect([...entries].map(entry => Boolean(entry.querySelector('[data-receipt-tail]')))).toEqual([true, true])
   for (const entry of entries) {
     expect(entry.dataset.nativeReadable).toBe('true')
     expect(entry.querySelector<HTMLDetailsElement>('details')!.open).toBe(false)
