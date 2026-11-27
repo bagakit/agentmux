@@ -191,6 +191,8 @@ it.each(['waiting', 'unknown', 'stopped', 'terminal-confirmed', 'launch-carried'
 it('keeps an explicit record failure visible with Hide and an exact native counterpart', async () => {
   await draw({ ...submission('admitted', true), status: 'failed' }, { conversationConfirmedSendReceipt: 'hide' }, { native: page() })
   expect(linkedMark().hidden).toBe(false)
+  expect(linkedMark().getAttribute('aria-label')).toContain('Agent 已接收 · 原提交记录失败')
+  expect(linkedMark().querySelector('[data-semantic-icon="conversation.delivery-admitted"]')).not.toBeNull()
 })
 
 it('an admitted receipt survives an interrupted observer even before the native record is loaded', async () => {
