@@ -22,7 +22,7 @@ const renameMutation = process.env.AGENTMUX_FOCUS_RENAME_MUTATION
 assert.ok(!inlineRename || !renameMutation || ['hide-edit-body', 'separate-edit-actions'].includes(renameMutation), 'Known Focus rename mutation')
 const mentions=process.argv[4]==='--agent-mentions'
 const agentPins=process.argv[4]==='--agent-pins', pinMutation=process.env.AGENTMUX_FOCUS_PIN_MUTATION
-assert.ok(!agentPins || !pinMutation || ['unqualified-sid','unscoped-groups','omit-shortcut-menu','discard-pin-mode','identical-pin-glyphs','omit-priority-recap','shrink-priority-rows','shortcuts-first','stack-priority-copy','starve-priority-recap'].includes(pinMutation),'Known Focus Agent pin mutation')
+assert.ok(!agentPins || !pinMutation || ['unqualified-sid','unscoped-groups','omit-shortcut-menu','discard-pin-mode','identical-pin-glyphs','omit-priority-recap','full-width-pin-card','wrap-pin-recap','shortcuts-first','hide-pinned-heading','split-pin-list'].includes(pinMutation),'Known Focus Agent pin mutation')
 assert.ok(!creationRelations || !creationMutation || ['omit-creation', 'ignore-route-obstacles', 'omit-creation-hover', 'same-direction-glyph', 'sideways-arrow-tangent', 'detach-creation-scroll', 'omit-related-paint', 'offset-ring-endpoint'].includes(creationMutation), 'Known Focus creation mutation')
 const layoutMutation=process.env.AGENTMUX_FOCUS_LAYOUT_MUTATION
 assert.ok(!taskLayout || !layoutMutation || ['omit-layout','hide-mandatory','repeat-result-idle','unqualified-subagents','omit-row-summary','expand-known-recovery','omit-detail-motion','ignore-interaction-range'].includes(layoutMutation),'Known Focus task layout mutation')
@@ -204,9 +204,21 @@ try{
       return { contents: code, loader: 'ts' }
     }
     if (agentPins && pinMutation === 'omit-priority-recap' && component === 'FocusTaskListContent.tsx') {
-      const target = ': recap ? <span'
+      const target = '{excerpt ? <span className="focus-agent-pin__summary">'
       assert.equal(source.split(target).length, 2, 'One priority row renders the real recap')
-      const code = source.replace(target, ': !pinnedOnly && recap ? <span')
+      const code = source.replace(target, '{false ? <span className="focus-agent-pin__summary">')
+      transformations.push({ path: relative(root, path), mutation: pinMutation, sourceSHA256: hash(source), loadedSHA256: hash(code) })
+      return { contents: code, loader: 'tsx' }
+    }
+    if (agentPins && ['hide-pinned-heading','shortcuts-first','split-pin-list'].includes(pinMutation) && component === 'FocusPinnedAgents.tsx') {
+      const arrangements = {
+        'hide-pinned-heading': ['label="Pinned"', 'label=""'],
+        'shortcuts-first': ['{priority.map(renderEntry)}{shortcuts.map(renderEntry)}', '{shortcuts.map(renderEntry)}{priority.map(renderEntry)}'],
+        'split-pin-list': ['<ul>{priority.map(renderEntry)}{shortcuts.map(renderEntry)}</ul>', '<ul>{priority.map(renderEntry)}</ul><ul>{shortcuts.map(renderEntry)}</ul>'],
+      }
+      const [target, replacement] = arrangements[pinMutation]
+      assert.equal(source.split(target).length, 2, 'One Pinned section owns its heading and mixed cards')
+      const code = source.replace(target, replacement)
       transformations.push({ path: relative(root, path), mutation: pinMutation, sourceSHA256: hash(source), loadedSHA256: hash(code) })
       return { contents: code, loader: 'tsx' }
     }
@@ -279,21 +291,13 @@ try{
   });builder.onLoad({filter:/\.css$/},async({path})=>{
     if(!path.startsWith(root+'/')||path.includes('/node_modules/'))return
     const source=await readFile(path,'utf8'); inputs.set(path,hash(source))
-    if (agentPins && ['stack-priority-copy','starve-priority-recap'].includes(pinMutation) && path.endsWith('/styles/focus-task-list.css')) {
-      const target = '.focus-task-list__copy { display: flex;'
-      assert.equal(source.split(target).length, 2, 'The shared main line lays out the priority row')
-      const broken = pinMutation === 'stack-priority-copy'
-        ? '.focus-agent-pin__open .focus-task-list__copy { flex-direction: column; }'
-        : 'button.focus-agent-pin__open .focus-task-list__recap { flex: 0 0 2px; }'
-      const code = source.replace(target, broken + '\n' + target)
-      transformations.push({ path: relative(root, path), mutation: pinMutation, sourceSHA256: hash(source), loadedSHA256: hash(code) })
-      return { contents: code, loader: 'css' }
-    }
-    if (agentPins && ['shrink-priority-rows','shortcuts-first'].includes(pinMutation) && path.endsWith('/styles/focus.css')) {
-      const target = '.focus-agent-pins__priority {'
-      assert.equal(source.split(target).length, 2, 'One priority list owns the row track')
-      const style = pinMutation === 'shortcuts-first' ? 'order: 1;' : 'max-inline-size: 244px;'
-      const code = source.replace(target, target + ' ' + style)
+    if (agentPins && ['full-width-pin-card','wrap-pin-recap'].includes(pinMutation) && path.endsWith('/styles/focus.css')) {
+      const target = '.focus-agent-pins > ul > li {'
+      assert.equal(source.split(target).length, 2, 'One card layout serves both pin placements')
+      const broken = pinMutation === 'full-width-pin-card'
+        ? '.focus-agent-pins > ul > li[data-pin-mode="pinned-only"] { flex: 0 0 100%; inline-size: 100%; max-inline-size: none; grid-column: 1 / -1; }'
+        : '.focus-agent-pin__details .focus-agent-pin__summary { flex: 0 1 7em; white-space: normal; }'
+      const code = source + '\n' + broken
       transformations.push({ path: relative(root, path), mutation: pinMutation, sourceSHA256: hash(source), loadedSHA256: hash(code) })
       return { contents: code, loader: 'css' }
     }
