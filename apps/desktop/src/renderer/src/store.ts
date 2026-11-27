@@ -3943,7 +3943,8 @@ let runtimeSubscriptionCount = 0
 let sessionObservationGeneration = 0
 const membershipTimelineReads = new Map<string, { refreshed: Set<string> }>()
 const latestBindingReads = new Map<string | undefined, symbol>()
-let pendingSessionNames: { generation: number; again: boolean } | null = null
+const pendingSessionNames = new Map<string | undefined, { generation: number; again: boolean }>()
+const SESSION_NAMES_READ_STEP = 'Reading saved Session names'
 const startupHistoryReads = new Map<string | undefined, symbol>()
 let startupProviderRead: { cancelDelay: (() => void) | null; recheck: boolean } | null = null
 let startupProviderReceiptRevision = 0
@@ -4025,6 +4026,7 @@ function drainSessionMembershipEvents(entry: SessionMembershipEventBuffer): Buff
 
 function cancelSessionMembershipResync(): void {
   sessionObservationGeneration++
+  pendingSessionNames.clear()
   timelineResyncs.clear()
   sessionTimelineDemand.clearObservations()
   membershipTimelineReads.clear()
@@ -4451,30 +4453,39 @@ function readMembershipTimelines(entry: SessionMembershipResync, snapshot: Runti
   }
 }
 
-function refreshSessionNames(generation: number): void {
-  if (pendingSessionNames?.generation === generation) {
-    pendingSessionNames.again = true
+function refreshSessionNames(hostId: string | undefined, generation: number, restored: boolean): void {
+  const remote = hostId !== undefined && useAppStore.getState().config?.hosts.some(host => host.id === hostId && host.kind === 'ssh') === true
+  const pending = pendingSessionNames.get(hostId)
+  // A restored SSH connection can replace a name read still held by its previous transport.
+  if (pending?.generation === generation && !(remote && restored)) {
+    pending.again = true
     return
   }
   const read = { generation, again: false }
-  pendingSessionNames = read
+  pendingSessionNames.set(hostId, read)
   void (async () => {
     try {
       do {
         read.again = false
-        const result: SessionNameObservation = await api.sessions.nameMetadata().catch(error => ({
+        const result: SessionNameObservation = await api.sessions.nameMetadata(hostId).catch(error => ({
           sessionNameMetadataWarning: { code: 'SESSION_NAME_METADATA_UNAVAILABLE', message: presentError(error),
             recovery: 'Refresh the Session snapshot to retry reading saved names.' }
         }))
-        if (generation !== sessionObservationGeneration) return
-        useAppStore.setState(state => ({
-          sessionNameMetadata: result.sessionNameMetadata === undefined ? state.sessionNameMetadata
-            : sessionNameMetadataRecord(result.sessionNameMetadata, state.sessionNameMetadata),
-          sessionNameMetadataWarning: result.sessionNameMetadataWarning ?? null
-        }))
+        if (generation !== sessionObservationGeneration || pendingSessionNames.get(hostId) !== read) return
+        useAppStore.setState(state => {
+          if (hostId !== undefined && state.config && !state.config.hosts.some(host => host.id === hostId && (host.kind === 'ssh') === remote)) return state
+          const sessionNameMetadata = result.sessionNameMetadata === undefined ? state.sessionNameMetadata
+            : sessionNameMetadataRecord(result.sessionNameMetadata, state.sessionNameMetadata, hostId)
+          if (!remote || hostId === undefined) return { sessionNameMetadata, sessionNameMetadataWarning: result.sessionNameMetadataWarning ?? null }
+          const warning = result.sessionNameMetadataWarning
+          // The existing connection notice owns an unobserved Host. An earlier name read issue stays until its own receipt.
+          if (warning?.availability === 'unverified' && warning.code === 'RUNTIME_UNAVAILABLE') return state
+          return { sessionNameMetadata, runtimeEndpointWarnings: runtimeEndpointWarningsAfterObservation(
+            state.runtimeEndpointWarnings, hostId, warning ? { ...warning, hostId, step: SESSION_NAMES_READ_STEP, scope: 'observation' } : null, SESSION_NAMES_READ_STEP) }
+        })
       } while (read.again)
     } finally {
-      if (pendingSessionNames === read) pendingSessionNames = null
+      if (pendingSessionNames.get(hostId) === read) pendingSessionNames.delete(hostId)
     }
   })()
 }
@@ -4487,8 +4498,11 @@ function startSessionMembershipResync(
   const eventHost = event?.hostId ?? options.restoredHostId
   if (eventHost !== undefined && state.config && !configured.some(host => host.id === eventHost)) return
   const hosts = eventHost !== undefined ? [eventHost] : configured.length ? configured.map(host => host.id) : [undefined]
-  if (hosts.some(hostId => !sessionMembershipResyncs.has(hostId))) refreshSessionNames(sessionObservationGeneration)
-  for (const hostId of hosts) startSessionMembershipRead(hostId, event, options)
+  for (const hostId of hosts) {
+    const restored = hostId !== undefined && options.restoredHostId === hostId
+    if (!sessionMembershipResyncs.has(hostId) || restored) refreshSessionNames(hostId, sessionObservationGeneration, restored)
+    startSessionMembershipRead(hostId, event, options)
+  }
 }
 
 function scopedRuntimeSnapshot(snapshot: RuntimeSnapshot, hostId: string | undefined): RuntimeSnapshot {

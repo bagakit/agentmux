@@ -1318,10 +1318,11 @@ export type AgentSessionNameMetadata = {
 /** Ephemeral original-client channel observation; never persisted or inferred from Host configuration. */
 export type HostTransportSnapshot = import('@agentmux/core').RemoteTransportObservation & { runtimeId?: string }
 
-/** Names are an independent read of the local Core store, scoped to the original execution Host. */
+/** Names are independently observed from the original Core store. */
 export type SessionNameObservation =
   | { sessionNameMetadata: AgentSessionNameMetadata[]; sessionNameMetadataWarning?: never }
-  | { sessionNameMetadata?: never; sessionNameMetadataWarning: { code: string; message: string; recovery: string } }
+  | { sessionNameMetadata?: never; sessionNameMetadataWarning: { code: string; message: string; recovery: string;
+      availability?: NonNullable<RuntimeEndpointWarning['availability']> } }
 
 export type RuntimeSnapshot = {
   hostTransports?: Record<string, HostTransportSnapshot | null>
@@ -2226,7 +2227,7 @@ export type AgentMuxDesktopApi = {
   sessions: {
     /** Observe one configured Host independently, or read the aggregate when no Host is specified. */
     snapshot(hostId?: string): Promise<RuntimeSnapshot>
-    nameMetadata(): Promise<SessionNameObservation>
+    nameMetadata(hostId?: string): Promise<SessionNameObservation>
     syncRuntimeBindings(hostId?: string): Promise<RuntimeEndpointWarning[]>
     /** Current Desktop connection observations; never waits for Session membership. */
     endpointWarnings(): Promise<RuntimeEndpointWarning[]>

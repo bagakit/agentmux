@@ -8,13 +8,14 @@ export function originalSessionNameMetadata(metadata: SessionNameMetadata | unde
 }
 
 /** Snapshot-only reading facts. Reuse unchanged entries so unrelated names do not rerender a Tab. */
-export function sessionNameMetadataRecord(incoming: readonly AgentSessionNameMetadata[], previous: SessionNameMetadata = {}): SessionNameMetadata {
-  const entries = incoming.map(value => {
+export function sessionNameMetadataRecord(incoming: readonly AgentSessionNameMetadata[], previous: SessionNameMetadata = {}, hostId?: string): SessionNameMetadata {
+  const retained = hostId === undefined ? [] : Object.entries(previous).filter(([, value]) => value.hostId !== hostId)
+  const entries = incoming.filter(value => hostId === undefined || value.hostId === hostId).map(value => {
     const key = sessionNameMetadataKey(value.hostId, value.agentSessionId), old = previous[key]
     return [key, old && JSON.stringify(old) === JSON.stringify(value) ? old : value] as const
   })
-  return entries.length === Object.keys(previous).length && entries.every(([key, value]) => previous[key] === value)
-    ? previous : Object.fromEntries(entries)
+  return retained.length + entries.length === Object.keys(previous).length && entries.every(([key, value]) => previous[key] === value)
+    ? previous : Object.fromEntries([...retained, ...entries])
 }
 
 /** Display placement cannot establish execution identity; absent or conflicting Hosts stay unknown. */

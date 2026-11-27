@@ -1064,6 +1064,38 @@ export class RuntimeController {
     }
   }
 
+  async readRemoteSessionNames(config: AppConfig, hostId: string): Promise<SessionNameObservation> {
+    const host = this.hosts.get(hostId)
+    const signature = this.hostSignatures.get(hostId)
+    const owner = host ? runtimeOwner(host.client) : null
+    const current = () => {
+      if (host?.config.kind !== 'ssh' || this.hosts.get(hostId) !== host || this.hostSignatures.get(hostId) !== signature) return false
+      const active = runtimeOwner(host.client)
+      return active?.availability === 'connected' && active.runtimeId === owner?.runtimeId && active.ownerInstanceId === owner?.ownerInstanceId
+    }
+    try {
+      if (!host || owner?.availability !== 'connected' || !current()) {
+        throw new AgentMuxError('The original Host connection is unconfirmed. Saved names are kept.', 'RUNTIME_UNAVAILABLE')
+      }
+      const entries = await host.client.sessionDirectory('local')
+      if (!current()) throw new AgentMuxError('The original Host changed while reading its saved names.', 'RUNTIME_OWNER_MISMATCH')
+      if (entries.some(entry => entry.hostId !== 'local')) {
+        throw new AgentMuxError('Saved Session names belong to another Host.', 'CONTROL_PROTOCOL_ERROR')
+      }
+      return { sessionNameMetadata: entries.map(({ agentSessionId, providerId, executorId, workspacePath, state, promptTitle }) => {
+        const original = { agentSessionId, hostId, providerId, executorId, workspacePath, state }
+        return { ...original, label: agentFallbackLabel(config, original), ...(promptTitle === undefined ? {} : { promptTitle }) }
+      }) }
+    } catch (error) {
+      return { sessionNameMetadataWarning: {
+        code: error instanceof AgentMuxError ? error.code : 'SESSION_NAME_METADATA_UNAVAILABLE',
+        message: `Saved Session names could not be read: ${error instanceof Error ? error.message : String(error)}`,
+        recovery: 'Refresh the original Host to retry reading its saved Session names. Existing Agents remain available.',
+        availability: current() ? 'connected' : 'unverified'
+      } }
+    }
+  }
+
   /** Only dangerous template identity edits consult references; ordinary settings never wait here. */
   async reserveExecutorConfigEdit(current: AppConfig, next: AppConfig): Promise<() => void> {
     const changed = [...new Set([...Object.keys(current.executors), ...Object.keys(next.executors)])].filter((id) =>

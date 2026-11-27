@@ -2021,7 +2021,11 @@ export async function registerIpc(args: {
     return await args.runtime.configureExecutor(hostId, input)
   })
   handle('sessions:endpointWarnings', () => args.runtime.endpointWarningSnapshot())
-  handle('sessions:nameMetadata', () => args.runtime.readSessionNames(config))
+  handle('sessions:nameMetadata', (hostId?: string) => {
+    if (hostId !== undefined && (typeof hostId !== 'string' || !hostId.length)) throw new TypeError('An exact name metadata Host ID is required.')
+    return hostId !== undefined && config.hosts.some(host => host.id === hostId && host.kind === 'ssh')
+      ? args.runtime.readRemoteSessionNames(config, hostId) : args.runtime.readSessionNames(config, hostId)
+  })
   async function syncRuntimeBindings(hostId?: string) {
     if (hostId !== undefined && (typeof hostId !== 'string' || !hostId.length)) throw new TypeError('An exact Runtime Host ID is required.')
     const preparation = { runtimeBindings: args.runtime.runtimeBindings(hostId) }

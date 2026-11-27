@@ -700,7 +700,7 @@ const api: AgentMuxPreloadApi = {
     continueCreation: input => ipcRenderer.invoke('sessions:continueCreation', input),
     resolveCreationSessionId: (hostId, createOperationId) => ipcRenderer.invoke('sessions:resolveCreationSessionId', hostId, createOperationId),
     snapshot: hostId => hostId === undefined ? ipcRenderer.invoke('sessions:snapshot') : ipcRenderer.invoke('sessions:snapshot', hostId),
-    nameMetadata: () => ipcRenderer.invoke('sessions:nameMetadata'),
+    nameMetadata: hostId => hostId === undefined ? ipcRenderer.invoke('sessions:nameMetadata') : ipcRenderer.invoke('sessions:nameMetadata', hostId),
     syncRuntimeBindings: hostId => hostId === undefined ? ipcRenderer.invoke('sessions:syncRuntimeBindings') : ipcRenderer.invoke('sessions:syncRuntimeBindings', hostId),
     endpointWarnings: () => ipcRenderer.invoke('sessions:endpointWarnings'),
     ...createExecutionBindingApi(ipcRenderer),
