@@ -1,7 +1,5 @@
 import { composerCommandCandidates } from '@agentmux/client-ui/composer-command-candidates'
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react'
-import { useShallow } from 'zustand/react/shallow'
-import { formatSessionAddress } from '@agentmux/core/sharing'
 import type { AgentSkill } from '@agentmux/core'
 import type { ComposerSuggestion } from '@agentmux/client-ui/components/AgentComposer'
 import type { ComposerInsertionHandle } from '@agentmux/client-ui/composer-insertion'
@@ -15,8 +13,8 @@ import { ConversationMessageAvatar } from '../components/ConversationMessageAvat
 import { SemanticIcon } from '../components/semantic-icons'
 import { useAppStore } from '../store'
 import { api } from './api'
-import { createConversationSpeakerMetadataReader } from './conversation-sender-details'
-import { createFirstPromptSelector } from './session-presentation'
+import { createFocusAgentDirectorySelector, filterFocusAgentDirectory } from './focus-agent-directory'
+import { formatRelativeAge } from './relative-age'
 
 export type ComposerCandidateQuery = { kind: 'command' | 'skill' | 'reference' | 'keyword'; query: string }
 type Resource<T> = { scope: string; value: T[]; loading: boolean; error: string | null }
@@ -94,41 +92,44 @@ export function useComposerCandidates({ scope: callerScope, active, config, reso
   }, [kind, workspace?.id, fileScope, directory, revision])
   useEffect(() => () => { skillGeneration.current++ }, [scope])
 
-  // Closed/hidden inputs do not observe the whole Agent roster. This is one open consumer, no per-row IO.
-  const nameReaders = useRef(new Map<string, ReturnType<typeof createFirstPromptSelector>>())
-  const rosterFacts = useAppStore(useShallow(state => {
-    if (kind !== 'reference') { nameReaders.current.clear(); return EMPTY }
-    const facts: unknown[] = [state.config?.workspaces, state.config?.hosts, state.scratchTopicSnapshots, state.spaceObjectIcons]
-    const retained = new Set<string>()
-    for (const session of state.sessions) if (session.kind === 'agent') {
-      retained.add(session.id)
-      let readName = nameReaders.current.get(session.id)
-      if (!readName) { readName = createFirstPromptSelector(session.id); nameReaders.current.set(session.id, readName) }
-      facts.push(session.id, session.control.agentSessionId, session.hostId, session.workspacePath, session.providerId,
-        session.label, session.createdAt, state.agentNames[session.id], state.agentNames[session.id] ? null : readName(state))
+  // Keep the directory subscription dormant unless the editor actually requests references.
+  const referenceOpen = kind === 'reference'
+  const readAgents = useMemo(() => referenceOpen ? createFocusAgentDirectorySelector() : null, [referenceOpen])
+  const directoryEntries = useAppStore(state => readAgents?.(state) ?? EMPTY)
+  const agents = useMemo<ComposerSuggestion[]>(() => {
+    const now = Date.now()
+    const matches = filterFocusAgentDirectory(directoryEntries, query?.query ?? '')
+    const names = new Set<string>(), repeatedNames = new Set<string>()
+    const ids = new Set<string>(), repeatedIds = new Set<string>()
+    for (const { name, agentSessionId } of matches) {
+      if (names.has(name)) repeatedNames.add(name)
+      if (ids.has(agentSessionId)) repeatedIds.add(agentSessionId)
+      names.add(name)
+      ids.add(agentSessionId)
     }
-    for (const id of nameReaders.current.keys()) if (!retained.has(id)) nameReaders.current.delete(id)
-    return facts
-  }))
+    return matches.map(entry => {
+      const { agentSessionId, name, pinned, lastActivityAt, recap } = entry
+      const location = [entry.hostLabel, entry.projectName || entry.workspacePath].filter(Boolean).join(' · ')
+      const identity = repeatedIds.has(agentSessionId) ? entry.runtimeId ?? entry.hostId : agentSessionId
+      const qualifier = repeatedNames.has(name) ? identity : null
+      const at = lastActivityAt === null ? null : new Date(lastActivityAt)
+      return {
+        id: JSON.stringify([entry.hostId, entry.runtimeId, agentSessionId]), text: `@${name}`, label: name,
+        ...(qualifier ? { contextLabel: qualifier } : {}), description: recap || location,
+        group: 'Agents', layout: 'list', searchText: entry.searchText,
+        ...(!entry.reference ? { unavailableReason: 'An exact link to this Agent is unavailable.' }
+          : { insertText: encodeSemanticReference({ kind: 'agent', token: `@${name}`, label: name, reference: entry.reference }) }),
+        icon: <span title={`${location} · ${agentSessionId}`}><ConversationMessageAvatar speaker={{ role: 'agent', id: agentSessionId }} name={name} providerId={entry.providerId}
+          project={entry.project} mote={entry.mote} size={18} /></span>,
+        accessory: pinned || at ? <>
+          {pinned ? <span role="img" aria-label="Pinned" title="Pinned"><SemanticIcon name="action.pin" size={12} /></span> : null}
+          {at ? <time dateTime={at.toISOString()} title={at.toLocaleString()} aria-label={`Last activity · ${at.toLocaleString()}`}>{formatRelativeAge(now - at.getTime())}</time> : null}
+        </> : undefined
+      }
+    })
+  }, [directoryEntries, query?.query])
   const references = useMemo<ComposerSuggestion[]>(() => {
-    if (!rosterFacts.length) return []
-    const roster = useAppStore.getState()
-    const readMetadata = createConversationSpeakerMetadataReader({ ...roster, workspaces: roster.config?.workspaces ?? [] })
-    const identities = new Set<string>()
-    const agents: ComposerSuggestion[] = []
-    for (const session of roster.sessions) {
-      if (session.kind !== 'agent' || identities.has(session.control.agentSessionId)) continue
-      identities.add(session.control.agentSessionId)
-      const id = session.control.agentSessionId
-      const details = readMetadata(session.id)
-      const label = details?.mote?.name ?? details?.label ?? session.label
-      const link = formatSessionAddress(id)
-      const location = `${roster.config?.hosts.find(host => host.id === session.hostId)?.label ?? session.hostId} · ${details?.project?.name ?? session.workspacePath} · ${id}`
-      agents.push({ id: `agent:${id}`, text: `@${label}`, label, description: location, group: 'Agents', layout: 'list',
-        searchText: `${label} ${location}`, insertText: encodeSemanticReference({ kind: 'agent', token: `@${label}`, label, reference: link }),
-        icon: <ConversationMessageAvatar speaker={{ role: 'agent', id }} name={label} providerId={session.providerId}
-          project={details?.project} mote={details?.mote} size={18} /> })
-    }
+    if (!referenceOpen) return []
     const entries = files?.scope === fileScope ? files.value : EMPTY
     return [...agents, ...entries.map(entry => ({ id: `file:${workspace?.id}:${entry.path}`, text: `@${entry.path}`, label: entry.name,
       description: entry.path, group: 'Files / Folders', searchText: entry.path,
@@ -136,7 +137,7 @@ export function useComposerCandidates({ scope: callerScope, active, config, reso
         : appendSelectedFileReferences('', [entry.path], workspace?.path).trim(),
       keepOpen: entry.isDirectory,
       icon: <SemanticIcon name={entry.isDirectory ? 'object.folder' : 'object.file'} size={15} /> }))]
-  }, [rosterFacts, files, fileScope, workspace?.id, workspace?.path, inputConfig.reference])
+  }, [referenceOpen, agents, files, fileScope, workspace?.id, workspace?.path, inputConfig.reference])
 
   const candidates = composerCommandCandidates(resolveComposerShortcuts(config), providerId, commands)
   const withIcon = (item: ComposerSuggestion): ComposerSuggestion => ({ ...item, icon: <SemanticIcon name="object.subcommand" size={15} /> })
