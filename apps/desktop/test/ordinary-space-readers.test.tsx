@@ -50,7 +50,7 @@ it('the original Region stays mounted without refreshing for another member of i
   const occurrence = ordinarySpaceMember(document?.graph, primary, 'original-B')
   if (occurrence.kind !== 'foreign') throw Error('The fixture must resolve the actual original Region')
   vi.spyOn(rendererStore, 'ordinaryAgentSpaceMember').mockReturnValue(occurrence)
-  vi.spyOn(mountedTerminal, 'SpaceMemberWorkface').mockImplementation(({ target }) =>
+  const workface = vi.spyOn(mountedTerminal, 'SpaceMemberWorkface').mockImplementation(({ target }) =>
     <output data-run={target.target.expectedRun.runId}>Original terminal</output>)
   const key = spaceMountKey(f.reference)
   useAppStore.setState({ mountedSpaceObservations: { [key]: { snapshot, reading: false } }, mountedSpaceSessions: {},
@@ -69,6 +69,10 @@ it('the original Region stays mounted without refreshing for another member of i
   </Profiler>))
   const original = node.querySelector('output')
   expect(original?.getAttribute('data-run')).toBe(primary.session.run.runId)
+  expect(workface.mock.calls[0]?.[0].readingPlacement).toEqual({
+    tabId: primary.tabId, regionId: primary.regionId, workbenchSessionId: primary.sessionId,
+    runtimeId: f.d.owner.runtimeId
+  })
   render.mockClear()
   const neighbor = { ...occurrence.metadataMember, agentSessionId: secondary.sessionId }
   for (let i = 0; i < 10; i++) {

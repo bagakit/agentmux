@@ -39,6 +39,7 @@ const sources = [
   ...['index', 'client', 'headless-runtime', 'hosted-runtime-service', 'hosted-client', 'public-rpc-client',
     'hosted-value', 'ctxmux-run-adapter', 'terminal-continuation'].map(name => 'packages/core/dist/' + name + '.js'),
   'packages/terminal-semantics/dist/headless.js', 'packages/terminal-semantics/dist/xterm-headless.cjs',
+  'packages/client-ui/package.json', 'packages/client-ui/src/terminal/live-output.ts', 'packages/client-ui/src/terminal/replay.ts',
   'packages/core/vendor/ctxmux/' + process.platform + '-' + process.arch + '/bin/ctxmuxd',
   ...browserTerminalInputs,
   'apps/desktop/scripts/verify-terminal-reconnect-continuity.mjs'
@@ -54,7 +55,7 @@ const receiptPath = join(evidence, 'receipt.json')
 const nativePattern = 'connection restoration|holds the actual first request|cancels a hidden'
 const apiPattern = 'connection restoration|actual Desktop API|keeps resize|routes reader|owns duplicate|takes a current|allows last|delivers remaining|routes nonempty'
 const attempts = reading ? [
-  { name: 'baseline-reading', target: 'reading', pattern: 'live reconnect|cold rebuild rejects' },
+  { name: 'baseline-reading', target: 'reading', pattern: 'live reconnect|cold rebuild rejects|cold rebuild restores|cold rebuild after an early reveal' },
   { name: 'baseline-checkpoint', target: 'checkpoint', pattern: 'retains the existing drain|held reconnect suffix|keeps the canvas on|reports an invalid reconnect' },
   { name: 'baseline-native', target: 'native', pattern: 'live reconnect preserves the original Native' },
   { name: 'baseline-cold-reading', target: 'native', pattern: 'cold rebuild' },
@@ -62,6 +63,8 @@ const attempts = reading ? [
   { name: 'ignore-region-move', target: 'native', mutation: 'ignore-region-move', pattern: 'cold rebuild preserves reading after promotion' },
   { name: 'accept-newer-reading-cut', target: 'reading', mutation: 'accept-newer-reading-cut', pattern: 'cold rebuild rejects identical rows' },
   { name: 'accept-reading-after-gap', target: 'reading', mutation: 'accept-reading-after-gap', pattern: 'cold rebuild rejects reading saved after a byte gap' },
+  { name: 'ignore-source-reading-placement', target: 'reading', mutation: 'ignore-source-reading-placement', pattern: 'cold rebuild restores the original reading through an explicit source' },
+  { name: 'ignore-reading-intent', target: 'reading', mutation: 'ignore-reading-intent', pattern: 'cold rebuild after an early reveal respects new reading intent true' },
   { name: 'restore-cold-reading', target: 'native', pattern: 'cold rebuild preserves' },
   { name: 'replace-reading', target: 'reading', mutation: 'replace-reading', pattern: 'live reconnect keeps the original reading intent' },
   { name: 'restore-replace-reading', target: 'reading', pattern: 'live reconnect keeps the original reading intent' },

@@ -8,7 +8,7 @@ const root = resolve(import.meta.dirname, '../../..')
 const dependencyRepository = resolve(realpathSync(resolve(root, 'node_modules')), '..')
 // The isolated worktree has no shipping dist. Exercise these current public sources explicitly.
 const aliases: Alias[] = []
-for (const name of ['core', 'browser', 'demand', 'git', 'identity', 'layout', 'client-ui', 'relay', 'diagnostic-evidence',
+for (const name of ['core', 'browser', 'demand', 'git', 'identity', 'layout', 'client-ui', 'terminal-semantics', 'relay', 'diagnostic-evidence',
   'conversation', 'providers', 'connectors', 'host']) {
   const directory = resolve(root, name === 'host' ? 'apps' : 'packages', name)
   const manifest = JSON.parse(readFileSync(resolve(directory, 'package.json'), 'utf8'))
@@ -21,11 +21,11 @@ for (const name of ['core', 'browser', 'demand', 'git', 'identity', 'layout', 'c
     const stem = target.replace('./dist/src/', './src/').replace('./dist/', './src/').replace(/\.js$/, '.ts')
     const specifier = `@agentmux/${name}${entry === '.' ? '' : entry.slice(1)}`
     const pattern = specifier.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-    // This export embeds a generated runtime program; it has no source module.
-    // Resolve only the current tree's build, never a dependency-link sibling.
-    if (name === 'identity' && entry === './runtime-source') {
+    // These exports require generated artifacts from the current tree.
+    if ((name === 'identity' && entry === './runtime-source') ||
+        (name === 'terminal-semantics' && entry === './headless')) {
       const generated = resolve(directory, target)
-      if (!existsSync(generated)) throw new Error('Build this tree’s @agentmux/identity runtime source before source-alias tests.')
+      if (!existsSync(generated)) throw new Error(`Build this tree’s ${specifier} before source-alias tests.`)
       aliases.push({ find: new RegExp(`^${pattern}$`), replacement: generated })
       continue
     }

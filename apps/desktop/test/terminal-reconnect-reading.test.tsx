@@ -12,6 +12,8 @@ import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
 import { TerminalView } from '../src/renderer/src/components/TerminalView'
 import { readTerminalViewObservation } from '../src/renderer/src/lib/terminal-view-observation'
 import { rendererPerformance } from '../src/renderer/src/lib/renderer-performance'
+import { createRunServiceProjection } from '../src/renderer/src/lib/run-service-projection'
+import type { TerminalReadingPlacement } from '../src/renderer/src/lib/terminal-region-reading'
 
 // Actual xterm.open/parser/selection and viewport owner; only transport and font/paint are fixture seams.
 const fixture = vi.hoisted(() => ({ terminals: [] as BrowserTerminal[] }))
@@ -68,17 +70,21 @@ async function idle() {
   })
 }
 async function deliver(event: RuntimeEvent) { await act(async () => receive(event)); await idle() }
-async function ready(value: SessionAttachResult) {
+async function ready(value: SessionAttachResult, readingPlacement?: TerminalReadingPlacement) {
   vi.spyOn(api.sessions, 'attach').mockResolvedValue(value)
   const tab = createWorkbenchTab(origin.tabId, { regionId: origin.regionId, kind: 'terminal', phase: 'attached',
-    workspaceId: origin.workspaceId, sessionId: session.id })
+    workspaceId: origin.workspaceId, sessionId: readingPlacement?.workbenchSessionId ?? session.id })
   useAppStore.setState({ config: configuration, sessions: [value.session], tabs: { [tab.id]: tab },
     layouts: { reading: createWorkspaceLayout(origin.tabGroupId, [tab.id]) }, activeWorkspaceId: 'reading',
     runtimeEndpointWarnings: [], regionCaretFocus: null, closingWorkbenchViews: {}, timelines: {} })
+  const sourceProps = readingPlacement ? { readingPlacement, sessionSource: {
+    sessions: api.sessions, services: createRunServiceProjection(), refresh: async () => value.session
+  } } : { linkOrigin: origin }
   await act(async () => root.render(createElement(TerminalView, { session: value.session,
-    interactiveResize: false, visible: true, autoFocus: false, themeId: configuration.appearance.terminalTheme,
-    linkOrigin: origin })))
-  await idle()
+    interactiveResize: false, visible: true, autoFocus: false, themeId: configuration.appearance.terminalTheme, ...sourceProps })))
+  if (readingPlacement) await act(async () => await vi.waitFor(() =>
+    expect(rendererPerformance.snapshot().terminals.find(value => value.runId === session.id)).toMatchObject({ liveReady: true })))
+  else await idle()
   expect(fixture.terminals).toHaveLength(1)
   return fixture.terminals[0]!
 }
@@ -102,6 +108,24 @@ afterEach(async () => {
   document.body.replaceChildren(); vi.restoreAllMocks(); vi.unstubAllGlobals()
 })
 const history = '\x1bc' + Array.from({ length: 800 }, (_, index) => 'ROW' + String(index).padStart(3, '0')).join('\r\n')
+
+it('cold rebuild restores the original reading through an explicit source in a local Region', async () => {
+  const placement = { tabId: origin.tabId, regionId: origin.regionId,
+    workbenchSessionId: 'mounted-session-projection', runtimeId: 'original-runtime' }
+  const original = await ready(attachment(history), placement)
+  await act(async () => { original.scrollToLine(300); original.select(0, 300, 6) })
+  expect(original.getSelection()).toBe('ROW300')
+
+  const disposed = vi.spyOn(original, 'dispose')
+  await act(async () => root.unmount())
+  expect(disposed).toHaveBeenCalledOnce()
+  root = createRoot(container)
+  fixture.terminals.length = 0
+  const replacement = await ready(attachment(history), placement)
+  expect(replacement.buffer.normal.viewportY).toBe(300)
+  expect(replacement.getSelection()).toBe('ROW300')
+  expect(api.sessions.write).not.toHaveBeenCalled()
+})
 
 it('cold rebuild rejects identical rows from a newer checkpoint', async () => {
   const row = 'repeat\r\n'
@@ -143,6 +167,39 @@ it('cold rebuild rejects reading saved after a byte gap', async () => {
   expect(repaired.buffer.normal.getLine(300)?.translateToString(true)).toBe('NEW300')
   expect(repaired.buffer.normal.viewportY).toBe(repaired.buffer.normal.baseY)
   expect(repaired.getSelection()).toBe('')
+})
+
+it.each([false, true])('cold rebuild after an early reveal respects new reading intent %s', async interacted => {
+  const value = attachment(history)
+  const original = await ready(value)
+  await act(async () => { original.scrollToLine(300); original.select(0, 300, 6) })
+  expect(original.getSelection()).toBe('ROW300')
+  await act(async () => root.unmount())
+  root = createRoot(container)
+  fixture.terminals.length = 0
+
+  vi.mocked(api.sessions.attach).mockRejectedValue(new Error('Original observation unavailable'))
+  let release!: (result: SessionAttachResult) => void
+  const delayed = new Promise<SessionAttachResult>(resolve => { release = resolve })
+  vi.spyOn(api.sessions, 'refreshAttachment').mockReturnValue(delayed)
+  let refresh: (() => Promise<void>) | null = null
+  await act(async () => root.render(createElement(TerminalView, { session: value.session,
+    interactiveResize: false, visible: true, autoFocus: false, themeId: configuration.appearance.terminalTheme,
+    linkOrigin: origin, onObservationRefresh: current => { refresh = current }, onRefreshSession: async () => value.session })))
+  await act(async () => await vi.waitFor(() => expect(rendererPerformance.snapshot().terminals.find(terminal => terminal.runId === session.id))
+    .toMatchObject({ revealed: true, liveReady: false })))
+  const replacement = fixture.terminals[0]!
+  if (interacted) {
+    await act(async () => { replacement.element!.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: -80 })) })
+  }
+  await act(async () => {
+    const ongoing = refresh!()
+    release(value)
+    await ongoing
+  })
+  await idle()
+  expect(replacement.buffer.normal.viewportY).toBe(interacted ? replacement.buffer.normal.baseY : 300)
+  expect(replacement.getSelection()).toBe(interacted ? '' : 'ROW300')
 })
 
 it.each(['reading', 'latest'] as const)('live reconnect keeps the original %s intent and real selection without reimporting its seed', async intent => {
