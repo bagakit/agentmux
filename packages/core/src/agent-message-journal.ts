@@ -8,6 +8,7 @@ import { basename, dirname, join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import { pathToFileURL } from 'node:url'
 import type { AgentMuxMessageJournalRecord } from './agent-global-message-queue.js'
+import { verifyJournalRecoveryContent } from './agent-message-journal-recovery-content.js'
 import { matchesOriginalJournalPayloads } from './agent-message-journal-payload.js'
 import { agentInputJournalKey, validateAgentInputDeliveryKey, validateAgentInputWaitRef } from './agent-input-wait.js'
 import type { RecoveryGap, RecoverySourceMember } from './storage-recovery.js'
@@ -41,6 +42,7 @@ export async function prepareMessageJournalRestore(livePath: string, input: Mess
     mutex = new DatabaseSync(input.sourceMutexPath, { readOnly: true })
     if (validateMessageJournalIdentity(journal) !== input.expectedIncarnation || recoveryMutexIdentity(mutex) !== input.expectedIncarnation ||
         [journal,mutex].some(db => db.prepare('PRAGMA quick_check').get()?.quick_check !== 'ok')) invalid()
+    await verifyJournalRecoveryContent(journal)
     await mkdir(input.stagingPath, { mode: 0o700 }); created = true
     await requireRecoverySpace(input.stagingPath, BigInt((await lstat(input.sourcePath)).size + (await lstat(input.sourceMutexPath)).size))
     const file = join(input.stagingPath,'journal.sqlite'), mutexFile = file + '.mutex.sqlite'
@@ -370,6 +372,11 @@ export async function captureMessageJournalRecovery(path: string, directory: str
           try {
             if (verified.prepare('PRAGMA quick_check').get()?.quick_check !== 'ok' ||
                 (id === 'journal' ? validateMessageJournalIdentity(verified) !== incarnation : recoveryMutexIdentity(verified) !== acknowledged)) throw new Error('The original message recovery cut changed its identity.')
+            if (id === 'journal') {
+              // Keep the readable cut, and disclose exactly why it cannot replace complete evidence.
+              try { await verifyJournalRecoveryContent(verified) }
+              catch (error) { unavailable(id, error) }
+            }
           } finally { verified.close() }
           members.push({ id, file, target, kind: 'file', capturedAt: Date.now() })
         } catch (error) { unavailable(id, error) }
@@ -753,6 +760,7 @@ export async function restoreMessageJournalMember(path:string,member:RecoverySou
   try{
     const incarnation=validateMessageJournalIdentity(candidate),hold=messageRestorationHold(candidate)
     if(!hold||hold.operationId!==member.operationId||hold.sourceSHA256!==member.originalSHA256||candidate.prepare('SELECT MAX(sequence) AS n FROM records').get()?.n!==hold.sequence||Number(candidate.prepare('PRAGMA user_version').get()?.user_version)!==2)throw new Error('The prepared journal has no exact original durable input hold.')
+    await verifyJournalRecoveryContent(candidate)
     const mutexPath=path+'.mutex.sqlite',original=await lstat(mutexPath)
     if(!original.isFile()||original.isSymbolicLink())throw new Error('The surviving original message mutex is unconfirmed.')
     publication=path+'.'+mintObjectId()+'.recovery-candidate'
