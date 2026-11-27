@@ -12,6 +12,7 @@ export type ConversationReadIssue = {
   reasons: readonly string[]
   loading: boolean
   retryLabel: string
+  openCurrent?(): void
   retry(): void
 }
 
@@ -47,6 +48,8 @@ export function ConversationReadingFeedback(props: ReadingFeedback) {
         aria-label={issue.retryLabel} onMouseDown={event => event.preventDefault()} onClick={issue.retry}>
         {issue.loading ? 'Retrying…' : issue.retryLabel}
       </Button>
+      {issue.openCurrent ? <Button type="button" disabled={issue.loading || !visible}
+        onMouseDown={event => event.preventDefault()} onClick={issue.openCurrent}>读取当前记录</Button> : null}
     </section>)}
   </div>
   const notices: ServiceNoticeItem[] = issues.map(issue => ({ id: issue.id, cause: issue.id,

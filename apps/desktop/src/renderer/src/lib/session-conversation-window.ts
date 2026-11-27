@@ -37,6 +37,11 @@ function handleSource(handle: AgentNativeSourceFacts['nativeHandle']): AgentSess
 }
 const matchesSource = (a: AgentSessionHistorySource, b?: AgentSessionHistorySource) => !!b && a.providerId === b.providerId && a.nativeSessionId === b.nativeSessionId
 
+function originalVersionUnavailable(code?: string): boolean {
+  return code === 'AGENT_SESSION_HISTORY_SOURCE_CHANGED' || code === 'AGENT_SESSION_HISTORY_REWRITTEN'
+    || code === 'AGENT_CONVERSATION_VERSION_UNAVAILABLE'
+}
+
 function remainingReadLimit(snapshot: ConversationWindowSnapshot | null): number {
   const count = snapshot?.units.reduce((total, unit) => total + unit.records.length, 0) ?? 0
   const sources = snapshot?.scope.sources.filter(source => source.kind === 'native' || source.kind === 'captured').length ?? 1
@@ -162,7 +167,8 @@ export function useSessionConversationWindow(reading: ConversationReading | unde
     intent.current = 'current'; boundary.current = null; cancelCoverage()
     if (source) void view.selectSource(source); else void view.refresh()
   }
-  const readErrorCode = view.errorOperation ? (view.error as (Error & { code?: string }) | null)?.code : undefined
+  const readErrorCode = (view.error as (Error & { code?: string }) | null)?.code
+  const staleWindow = readErrorCode === 'AGENT_CONVERSATION_VIEW_EXPIRED' || readErrorCode === 'AGENT_CONVERSATION_BASE_MISMATCH'
   const coverageFull = view.errorOperation === 'older' && readErrorCode === 'AGENT_CONVERSATION_WINDOW_FULL'
   // A full window is the normal end of background coverage, not a read failure.
   const automaticReadError = intent.current === 'coverage' && view.errorOperation === 'older' && !coverageFull ? view.error : null
@@ -195,6 +201,10 @@ export function useSessionConversationWindow(reading: ConversationReading | unde
   const readEarlier = () => { if (!prepareDirection('earlier')) void navigate('older') }
   const error = (automaticReadError || coverageFull ? null : view.error?.message) ?? view.observationError?.message ?? (bindingChanged ? 'Native source changed. The original window is retained; explicitly open Current source or Previous source.' : null)
   const currentOutside = Boolean(view.snapshot?.window.navigation.newer || view.newerAvailable || view.held)
+  // Only a failed original version or window gives opening a fresh cut a different outcome from Retry.
+  const canOpenFreshCurrent = Boolean(view.snapshot && (staleWindow || originalVersionUnavailable(readErrorCode)
+    || (view.observationError as (Error & { code?: string }) | null)?.code === 'AGENT_SESSION_HISTORY_SOURCE_CHANGED'
+    || view.sourceError && view.snapshot.coverage.some(source => source.current === 'unavailable' && source.gaps.some(gap => originalVersionUnavailable(gap.code)))))
   const expiredHistorical = view.historical && (view.error as { code?: string } | null)?.code === 'AGENT_CONVERSATION_VIEW_EXPIRED'
   const boundaryIndex = nativeMetadata.findIndex(item => item.id === boundary.current)
   const previousRecord = nativeMetadata[boundaryIndex - 1]
@@ -207,7 +217,7 @@ export function useSessionConversationWindow(reading: ConversationReading | unde
     held: view.held, loadingEarlier: view.loading && view.operation === 'older' && intent.current === 'earlier',
     historyBoundary: boundary.current && boundaryIndex > 0 ? { beforeRecordId: boundary.current,
       recordedAt: previousRecord?.completedAt ?? previousRecord?.startedAt } : null,
-    currentOutside, newerOutside: currentOutside, hasNewer: view.hasNewer, hasMore: view.hasMore,
+    canOpenFreshCurrent, currentOutside, newerOutside: currentOutside, hasNewer: view.hasNewer, hasMore: view.hasMore,
     readEarlier, readNewer: () => { cancelCoverage(); void navigate('newer') },
     canReadDirection, prepareDirection, cancelCoverage,
     retryLabel: expiredHistorical ? 'Read current records' : 'Retry',
@@ -224,7 +234,6 @@ export function useSessionConversationWindow(reading: ConversationReading | unde
     showCurrent: () => {
       cancelCoverage()
       markNavigation('latest')
-      const staleWindow = readErrorCode === 'AGENT_CONVERSATION_VIEW_EXPIRED' || readErrorCode === 'AGENT_CONVERSATION_BASE_MISMATCH'
       void (error && (!staleWindow || previousSource || bindingChanged) ? view.refresh() : view.returnToLatest())
     },
     showCurrentSource: () => selectSource(currentSource), showPreviousSource: () => selectSource(handleSource(reading?.nativeSourceFacts?.nativeConfirmation?.previousNativeHandle)) }

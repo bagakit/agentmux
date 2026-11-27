@@ -561,9 +561,10 @@ export function ActivityView({
     setShowJump(shouldShowJumpToLatest(followRef.current))
   }
 
+  const needsCurrentWindow = readingWindow.historical || readingWindow.held || Boolean(readingWindow.error && readingWindow.currentOutside)
   const returnToLatest = (): void => {
     readAhead.cancel()
-    if (readingWindow.historical || readingWindow.held || readingWindow.error) {
+    if (needsCurrentWindow) {
       readingWindow.showCurrent()
     } else jumpToLatest()
   }
@@ -814,7 +815,8 @@ export function ActivityView({
   if (readingWindow.error || !hasReadContent && readingWindow.automaticReadError) readingIssues.push({
     id: 'conversation-records', label: 'Conversation records',
     reasons: [readingWindow.error ?? readingWindow.automaticReadError!.message], loading: readingWindow.loading,
-    retryLabel: readingWindow.retryLabel === 'Retry' ? 'Retry conversation records' : readingWindow.retryLabel, retry: readingWindow.retry
+    retryLabel: readingWindow.retryLabel === 'Retry' ? 'Retry conversation records' : readingWindow.retryLabel, retry: readingWindow.retry,
+    ...(!needsCurrentWindow && readingWindow.canOpenFreshCurrent ? { openCurrent: readingWindow.showCurrent } : {})
   })
   if (needsCurrentAnswers && (answers.error || answers.observationError)) readingIssues.push({
     id: 'question-answers', label: 'Current question answers', reasons: [(answers.error ?? answers.observationError)!.message],
@@ -877,8 +879,8 @@ export function ActivityView({
   // A recent source update can lead the committed window for one render. It is
   // independent of the reader's position and must not flash a scroll affordance.
   const needsReturnToLatest = !emptyInterruption && (showJump && (!atLoadedTail || readingWindow.currentOutside)
-    || readingWindow.historical || readingWindow.held || Boolean(readingWindow.error))
-  const currentActionLabel = readingWindow.error ? '读取当前记录' : '滚动到最新'
+    || needsCurrentWindow)
+  const currentActionLabel = needsCurrentWindow && readingWindow.error ? '读取当前记录' : '滚动到最新'
   const floatingFailure = moteMainService ? null : readFailure
   const readingOverlay = (floatingFailure || needsReturnToLatest) ? (
     <div className="activity-feed__overlay">
