@@ -31,7 +31,12 @@ const sha = (source: string) => createHash('sha256').update(source).digest('hex'
 export default defineConfig({ root, cacheDir: resolve(root, '.tmp/mobile-mote-default-entry', name ?? 'normal'),
   define: { __AGENTMUX_WEB_PREVIEW__: 'true' },
   plugins: [{ name: 'loaded-mobile-mote-default-entry', enforce: 'pre',
-    resolveId(id) { if (id === '@agentmux/identity/runtime-source') return '\0mote-entry-identity'; return workspaceSourceExport(root, id) },
+    resolveId(id) {
+      if (id === '@agentmux/identity/runtime-source') return '\0mote-entry-identity'
+      // Headless uses a packaged CommonJS payload next to its compiled entry.
+      if (id === '@agentmux/terminal-semantics/headless') return resolve(root, 'packages/terminal-semantics/dist/headless.js')
+      return workspaceSourceExport(root, id)
+    },
     load(id) { if (id === '\0mote-entry-identity') return runtime },
     transform(source, id) {
     const file = relative(root, id.split('?')[0]!)
