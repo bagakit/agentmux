@@ -189,9 +189,9 @@ export const ConversationView = memo(function ConversationView({
         {...reading}
         messageDetails={<CapturedToolDetails record={record} />} />
   }
-  function renderOriginals(record: ConversationRecord, primaryId = record.records?.find(source => source.original.item === record.original.item)?.id): ReactNode {
-    if (conversationA2ANotificationId(record)) return null // Notification evidence reads raw contributors inside its one disclosure.
-    const contributors = record.records?.filter(source => source.id !== primaryId).flatMap(source => {
+  function originalContributors(record: ConversationRecord, primaryId = record.records?.find(source => source.original.item === record.original.item)?.id): ConversationRecord[] {
+    if (conversationA2ANotificationId(record)) return [] // Notification evidence reads raw contributors inside its one disclosure.
+    return record.records?.filter(source => source.id !== primaryId).flatMap(source => {
       const original = originals.get(source.id)
       if (!original) return []
       const submission = record.sources?.submissions?.some(item => item.id === source.id)
@@ -199,6 +199,8 @@ export const ConversationView = memo(function ConversationView({
       // explicit open choices; never create a competing original reader here.
       return submission ? [] : [original]
     }) ?? []
+  }
+  function renderOriginals(contributors: readonly ConversationRecord[]): ReactNode {
     return contributors.length ? <ConversationOriginalRecords records={contributors} expandedRecords={expandedOriginals} onOpenChange={setOriginalChoice} renderRecord={renderOriginal} sessionId={sessionId} {...(locatedMessageKey === undefined ? {} : { locatedMessageKey })} /> : null
   }
   function renderSubmissionOriginal(source: ConversationSourceRecord): ReactNode {
@@ -227,7 +229,7 @@ export const ConversationView = memo(function ConversationView({
         }} />
     : record.original.kind === 'native'
     ? renderNativeMessage(record.original.item, record, wrapBody, disclosure)
-    : <div data-conversation-layout-key={record.presentationKey ?? record.id}>{renderCaptured(record, disclosure, true)}{renderOriginals(record)}</div>
+    : <div data-conversation-layout-key={record.presentationKey ?? record.id}>{renderCaptured(record, disclosure, true)}{renderOriginals(originalContributors(record))}</div>
   function renderNativeMessage(item: AgentSessionHistoryItem, record: ConversationRecord, wrapBody?: (body: ReactNode) => ReactNode, disclosure?: ConversationProcessProps['disclosure']): ReactNode {
     // Keep the saved notification face mounted when the same event acquires its native contributor.
     // The canonical anchor and content stay native; the captured item still supplies the saved notification metadata.
@@ -236,7 +238,7 @@ export const ConversationView = memo(function ConversationView({
       const readable = { ...record, original: savedNotice.original, rawId: savedNotice.original.item.id }
       return <div data-conversation-layout-key={record.presentationKey} className="conversation-native-thread__record"
         data-native-source={JSON.stringify([page.source.providerId, page.source.nativeSessionId])} data-native-record-id={item.id}>
-        {renderCaptured(readable, disclosure, true, { source: page.source, recordId: item.id, ...(item.turnId ? { turnId: item.turnId } : {}) })}{renderOriginals(record)}
+        {renderCaptured(readable, disclosure, true, { source: page.source, recordId: item.id, ...(item.turnId ? { turnId: item.turnId } : {}) })}{renderOriginals(originalContributors(record))}
       </div>
     }
     // Choose only among this accepted event's confirmed originals. This changes
@@ -250,7 +252,7 @@ export const ConversationView = memo(function ConversationView({
     const readable: ConversationRecord = { ...contribution.original, ...(record.event ? { event: record.event } : {}),
       ...(record.author ? { author: record.author } : {}), ...(record.speaker ? { speaker: record.speaker } : {}),
       ...(record.records ? { records: record.records } : {}), sources: { ...sources, ...(remaining.length ? { submissions: remaining } : {}) } }
-    return <div data-conversation-layout-key={record.presentationKey ?? record.id}>{renderCaptured(readable, disclosure, true)}{renderOriginals(record, contribution.source.id)}</div>
+    return <div data-conversation-layout-key={record.presentationKey ?? record.id}>{renderCaptured(readable, disclosure, true)}{renderOriginals(originalContributors(record, contribution.source.id))}</div>
   }
   function renderNativeRecord(item: AgentSessionHistoryItem, wrapBody?: (body: ReactNode) => ReactNode, original?: ConversationRecord, canonical?: ConversationRecord, detailPage = page): ReactNode {
       const page = detailPage
@@ -271,7 +273,14 @@ export const ConversationView = memo(function ConversationView({
       const described = speaker && item.kind !== 'system-message' && !a2aNotificationId ? describeSpeaker?.(speaker) : undefined
       const sourceId = record.records?.find(source => source.original.item === item)?.id ?? record.id
       const bodyExpanded = choices.get(sourceId)
+      const contributors = original ? [] : originalContributors(record)
+      // Core keeps the Provider's adoption observation alongside the actual user's words.
+      const receiptRecords = item.kind === 'user-message' ? contributors.filter(source => source.original.kind === 'native' &&
+        source.original.item.kind === 'activity' && source.original.item.conversation?.adoptedInput) : []
+      const revealReceipt = locatedMessageKey && receiptRecords.some(source => conversationMessageSourceKey(sessionId, source.source) === locatedMessageKey)
       const body = <ConversationMessage {...conversationMessageEvidence(record)}
+          {...(receiptRecords.length ? { messageDetails: renderOriginals(receiptRecords),
+            ...(revealReceipt ? { revealDetailsSourceKey: locatedMessageKey! } : {}) } : {})}
           readNativeSubmissionText={record.sources?.submissions?.length ? () => fullNativeSubmissionText(record, item, itemRef) : undefined} sources={record.sources} {...(record.event ? { conversationEvent: record.event } : {})} messageId={messageIdForRecord?.(item) ?? user?.id ?? recordId} conversationSessionId={sessionId}
           expandedContent={Boolean(original)} {...(bodyExpanded === undefined ? {} : { bodyExpanded })} onBodyExpandedChange={open => setOriginalChoice(sourceId, open)}
           expandedOriginals={expandedOriginals} onOriginalExpandedChange={setOriginalChoice} {...(locatedMessageKey ? { locatedSourceKey: locatedMessageKey } : {})}
@@ -314,7 +323,7 @@ export const ConversationView = memo(function ConversationView({
           {...(onQuestionDraftChange && question.turnId ? { onDraftChange: selected => onQuestionDraftChange({ source: question.source, turnId: question.turnId!, recordId: question.recordId }, selected) } : {})}
           {...(onQuestionReply && question.turnId ? { onSend: answers => onQuestionReply({ source: question.source, turnId: question.turnId!, recordId: question.recordId, answers }) } : {})}
           {...(renderQuestionNotice ? { renderNotice: renderQuestionNotice } : {})} /> : null}
-        {!original ? renderOriginals(record) : null}
+        {renderOriginals(receiptRecords.length ? contributors.filter(source => !receiptRecords.includes(source)) : contributors)}
         {item.questionDiagnostic ? renderQuestionNotice ? renderQuestionNotice(item.questionDiagnostic)
           : <p className="agent-interaction__error" role="status">{item.questionDiagnostic.message}</p> : null}
       </div>
