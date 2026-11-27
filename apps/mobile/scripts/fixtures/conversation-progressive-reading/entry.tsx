@@ -90,7 +90,7 @@ async function connect() {
       const page = await Reflect.apply(original, client, args) as Awaited<ReturnType<typeof original>>
       conversationReads.push({ method, started, finished: performance.now(), hostId: page.hostId, agentSessionId: page.agentSessionId,
         requestCursor: input.cursor ?? null, earlierWindow,
-        ...(setup.tiered ? { tier: tierReadingReceipt(input, page) } : {}), olderCursor: page.window.navigation.older ?? null,
+        ...(setup.tiered ? { tier: tierReadingReceipt(input, page, started) } : {}), olderCursor: page.window.navigation.older ?? null,
         windowId: page.window.id, revision: page.window.revision, complete: page.window.complete, anchor: page.window.anchor ?? null, navigation: page.window.navigation,
         nativeCut: page.window.checkpoint.frontier.cuts.find(cut => cut.kind === 'native')?.checkpoint.cursor,
         nativeIds: page.items.flatMap(entry => entry.kind === 'item' ? entry.item.records.flatMap(record =>

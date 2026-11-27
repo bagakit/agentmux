@@ -149,7 +149,7 @@ for (const method of ['readAgentConversation', 'readConversationChanges'] as con
       mark('read-end', { method, input, window: result.window })
       if (released?.pending === pending) released.returned = { id: result.window.id, revision: result.window.revision }
       reads.push({ method, started, ended: performance.now(), input, window: result.window, records: result.items?.length,
-        ...(tierScenes.includes(setup.scene) ? { tier: tierReadingReceipt(input, result) } : {}) })
+        ...(tierScenes.includes(setup.scene) ? { tier: tierReadingReceipt(input, result, started) } : {}) })
       return result
     } finally { pendingCalls.delete(pending) }
   }) as any

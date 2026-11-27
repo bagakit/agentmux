@@ -3,11 +3,12 @@ import { tierOriginal, tierScenes, tierTool } from './scene.mjs'
 export { tierScenes }
 
 /** Sample result shape and serialized weight without retaining full tool output in proof artifacts. */
-export function tierReadingReceipt(input, page) {
+export function tierReadingReceipt(input, page, started) {
+  const responseMs = performance.now() - started
   const wire = JSON.stringify(page)
   return {
     mode: input.processDetails, cursor: input.cursor, anchor: input.anchor?.record.source.recordId,
-    groupPage: page.window.group, older: page.window.navigation.older,
+    responseMs, windowId: page.window.id, groupPage: page.window.group, older: page.window.navigation.older,
     bytes: new TextEncoder().encode(wire).byteLength,
     groups: page.items.flatMap(entry => entry.kind === 'group' ? [entry.group] : []),
     hasTool: wire.includes(tierTool), hasOriginal: wire.includes(tierOriginal),
@@ -23,7 +24,9 @@ export async function exerciseTieredReading({ read, ready, click, shot, scene, f
   const query = selector => 'document.querySelector(' + JSON.stringify(selector) + ')'
   const count = selector => read('document.querySelectorAll(' + JSON.stringify(selector) + ').length')
   const receipt = predicate => ready('(' + reads + ').find(event => event.tier && (' + predicate + '))?.tier')
-  await ready(query(feed + ' [data-native-record-id=' + JSON.stringify(scene + '-answer') + ']') + '?.textContent.includes("原结论先显示")')
+  const answer = query(feed + ' [data-native-record-id=' + JSON.stringify(scene + '-answer') + ']')
+  await ready(answer + '?.textContent.includes("原结论先显示")')
+  await read('window.originalTierAnswer = ' + answer)
   await ready(query(header) + '?.getAttribute("aria-expanded") === "false"')
   check(!(await count(feed + ' [data-deferred-process-id]')), 'A folded process outline never mounts step headers')
   check(!parent.hasTool && !parent.hasOriginal, 'The folded reading response contains no tool names or original payload')
@@ -32,6 +35,7 @@ export async function exerciseTieredReading({ read, ready, click, shot, scene, f
   await click(header)
   const heads = await receipt('event.tier.cursor === ' + JSON.stringify(group.read))
   await ready(query(step) + '?.textContent.includes(' + JSON.stringify(tierTool) + ')')
+  check(heads.windowId !== parent.windowId, 'Group disclosure opens an independent child reading view')
   const headsCount = await count(step)
   check(headsCount > 0 && headsCount <= 24 && heads.hasTool && !heads.hasOriginal, 'An explicit group disclosure yields at most 24 lightweight step headers')
   const firstHeadersMs = await read('performance.now()') - beforeOpen
@@ -59,8 +63,9 @@ export async function exerciseTieredReading({ read, ready, click, shot, scene, f
     await click(earlier)
     next = await receipt('event.tier.cursor === ' + JSON.stringify(heads.older))
     await ready('document.querySelectorAll(' + JSON.stringify(step) + ').length > ' + headsCount)
-    check(next.hasTool && !next.hasOriginal, 'Earlier group pages remain header-only')
+    check(next.windowId === heads.windowId && next.hasTool && !next.hasOriginal, 'Earlier pages retain the same header-only child view')
     check(await read('window.originalTierStep.isConnected'), 'Loading steps preserves the exact opened node')
   }
+  check(await read('window.originalTierAnswer === ' + answer), 'Disclosing details retains the original answer node')
   return { parent, group, foldedNodes, headsCount, heads, original, next, firstHeadersMs, firstBodyMs }
 }
