@@ -82,7 +82,7 @@ function repeatsPlainSubmission(nativeText: string | undefined, item: AgentTimel
 }
 
 /** One disclosure around the same original reader; never a copied body or a second history. */
-export function ConversationSendReceipt({ record, nativeAccepted = false, nativeReadable = false, readNativeText, original = false, active = true,
+export function ConversationSendReceipt({ record, nativeAccepted = false, nativeReadable = false, readNativeText, original = false, active = true, eventHeader = false,
   renderClock, reveal = false, open, onOpenChange, children }: {
   record: ConversationSourceRecord
   nativeAccepted?: boolean
@@ -90,6 +90,7 @@ export function ConversationSendReceipt({ record, nativeAccepted = false, native
   readNativeText?: (() => string | undefined) | undefined
   original?: boolean
   active?: boolean
+  eventHeader?: boolean
   renderClock(time: number): string
   reveal?: boolean
   open?: boolean
@@ -101,7 +102,8 @@ export function ConversationSendReceipt({ record, nativeAccepted = false, native
   const item = record.original.item
   const linkedNativeBody = nativeAccepted && nativeReadable
   const state = conversationSendReceiptPresentation(record, { nativeAccepted, nativeReadable, original,
-    showReceipts: platform.conversationShowSendReceipts, confirmedReceipt: platform.conversationConfirmedSendReceipt })
+    showReceipts: platform.conversationShowSendReceipts, confirmedReceipt: eventHeader && platform.conversationConfirmedSendReceipt === 'keep'
+      ? 'compact' : platform.conversationConfirmedSendReceipt })
   const clock = renderClock(item.createdAt)
   const tail = linkedNativeBody && state.compact
   return <div className="conversation-send-receipt" data-receipt-tail={tail || undefined} data-receipt-mode={state.compact ? 'compact' : 'keep'} data-receipt-confirmed={state.confirmed} data-receipt-attention={state.attention} data-receipt-active={active && state.show}
@@ -180,7 +182,7 @@ export function ConversationSubmissionFacts({ record }: { record: ConversationSo
 }
 
 /** Original facts from one already accepted Core event; this component never associates inputs. */
-export function ConversationSubmissionMetadata({ records, renderClock, nativeReadable, readNativeText, renderOriginal, expandedRecords, onOpenChange, locatedSourceKey }: {
+export function ConversationSubmissionMetadata({ records, renderClock, nativeReadable, readNativeText, renderOriginal, expandedRecords, onOpenChange, locatedSourceKey, eventHeader }: {
   records: readonly ConversationSourceRecord[]; renderClock(time: number): string
   nativeReadable: boolean
   readNativeText?: (() => string | undefined) | undefined
@@ -188,6 +190,7 @@ export function ConversationSubmissionMetadata({ records, renderClock, nativeRea
   expandedRecords?: ReadonlySet<string>
   onOpenChange?(recordId: string, open: boolean): void
   locatedSourceKey?: string
+  eventHeader?: boolean
 }) {
   return <div className="conversation-submissions">{records.map(record => {
     if (record.original.kind !== 'captured') return null
@@ -196,6 +199,7 @@ export function ConversationSubmissionMetadata({ records, renderClock, nativeRea
     return <div key={record.id} className="conversation-submission" data-submission-record={record.id} data-status={item.status} data-native-readable={nativeReadable}
       data-message-source-key={sourceKey} tabIndex={-1}>
       {item.inputRef ? <ConversationSendReceipt record={record} renderClock={renderClock} nativeAccepted nativeReadable={nativeReadable} readNativeText={readNativeText} reveal={Boolean(locatedSourceKey && locatedSourceKey === sourceKey)}
+        {...(eventHeader ? { eventHeader } : {})}
         {...(expandedRecords?.has(record.id) ? { open: true } : {})} onOpenChange={open => onOpenChange?.(record.id, open)}>
         {renderOriginal ? <OriginalSubmission record={record} render={renderOriginal} /> : <SubmissionFactsDisclosure record={record} />}
       </ConversationSendReceipt> : <ConversationMessageDisclosure preview={nativeReadable ? '' : conversationSubmissionPreview(item.content ?? '', 64)} reveal={Boolean(locatedSourceKey && locatedSourceKey === sourceKey)}

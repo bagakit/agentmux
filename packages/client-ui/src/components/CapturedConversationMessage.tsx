@@ -1,4 +1,4 @@
-import { capturedDirectMessage, type ConversationRecord } from '../lib/conversation-records.js'
+import { capturedDirectMessage, conversationAutomaticTrigger, type ConversationRecord } from '../lib/conversation-records.js'
 import { COLLECTED_REPLY_TITLE, describeCapturedConversationSource } from '../lib/conversation-sources.js'
 import { ConversationSourceLabels } from './ConversationSourceLabels.js'
 import type { AgentTimelineItem } from '@agentmux/core'
@@ -41,8 +41,9 @@ export function CapturedConversationMessage({ item, record, inputReadPending = f
   const a2aNotificationId = conversationA2ANotificationId({ original: { kind: 'captured', item } })
   const direct = capturedDirectMessage(item, props.conversationSessionId ?? item.agentSessionId)
   const speaker = props.speaker ?? record?.speaker ?? (!record && direct ? { role: 'agent' as const, id: direct.senderSessionId } : undefined)
-  const primary = !props.expandedContent && sendReceipt && (direct || (item.inputRef?.kind === 'prompt' && speaker?.role === 'human'))
   const input = record?.input ?? item
+  const trigger = conversationAutomaticTrigger(input.declaredTrigger, speaker)
+  const primary = !props.expandedContent && sendReceipt && (direct || trigger || (item.inputRef?.kind === 'prompt' && speaker?.role === 'human'))
   const observation = record?.role === 'observation'
   const eventTitle = !a2aNotificationId && (item.kind === 'system_message' || item.declaredTrigger) ? item.title : undefined
   const message = <ConversationMessage {...(eventTitle ? { recordTitle: eventTitle } : {})} {...props} {...(speaker ? { speaker } : {})}

@@ -45,9 +45,9 @@ export function ConversationRecordContent({ badges, time, actions, feedback, det
 
 /** One timeline event. Only additional original content earns a disclosure. */
 export function ConversationEventCard({ identity, title, icon, summary, fold, reveal, renderBody,
-  badges, time, actions, feedback, details, metadata }: MessageCardSlots & MessageCardBody & {
+  badges, time, receipt, actions, feedback, details, metadata }: MessageCardSlots & MessageCardBody & {
   identity: object; title: string; icon: 'object.notifications' | 'object.schedule' | 'object.automation'
-  summary: string | undefined; fold: boolean; reveal: boolean
+  summary: string | undefined; fold: boolean; reveal: boolean; receipt: ReactNode
 }) {
   const [expanded, setExpanded] = useState<{ identity: object; open: boolean; presented: boolean } | null>(null)
   const open = expanded?.identity === identity && expanded.open
@@ -55,20 +55,23 @@ export function ConversationEventCard({ identity, title, icon, summary, fold, re
   useEffect(() => { if (reveal) setExpanded({ identity, open: true, presented: true }) }, [identity, reveal])
   const contentId = useId()
   return <>
-    <span className="log-turn__node log-turn__event-icon" aria-hidden="true"><SemanticIcon name={icon} size={15} /></span>
+    <div className="log-turn__head">
+      <div className="log-turn__event-label"><span className="log-turn__event-icon" aria-hidden="true"><SemanticIcon name={icon} size={15} /></span>
+        <span className="log-turn__event-title">{title}</span></div>
+      {time || receipt ? <div className="log-turn__event-time">{time}{receipt}</div> : null}
+      {actions || details ? <div className="log-turn__event-actions">{actions}{details}</div> : null}
+      {badges}{feedback}
+    </div>
     <div className="log-turn__event-reading">
       {!open && summary ? <p className="log-turn__system-summary">{summary}</p> : null}
       {fold ? <div id={contentId} className="log-turn__system-body" hidden={!open} inert={!open}>
         {open || expanded?.identity === identity && expanded.presented ? renderBody() : null}
       </div> : renderBody()}
-    </div>
-    <div className="log-turn__head"><div className="log-turn__identity">
-      <span className="log-turn__event-title">{title}</span>{time}{badges}
       {fold ? <button type="button" className="log-turn__system-toggle" aria-expanded={open} aria-controls={contentId}
         onClick={() => setExpanded({ identity, open: !open, presented: true })}>
         {open ? '收起原文' : '展开原文'}<SemanticIcon name="navigation.disclosure" size={11} aria-hidden="true" />
       </button> : null}
-    </div>{actions}{details}{feedback}</div>
+    </div>
     {metadata}
   </>
 }

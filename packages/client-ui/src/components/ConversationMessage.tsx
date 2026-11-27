@@ -452,14 +452,15 @@ export function ConversationMessage({
   const inspector = directOwner && directMessage && itemRef ? { owner: directOwner, direct: directMessage, scope: itemRef,
     message: journal, onRead: setDirectReading, timeFormatter } : undefined
   const submissionMetadata = sources?.submissions?.length ? <ConversationSubmissionMetadata records={sources.submissions} renderClock={renderClock}
+          eventHeader={Boolean(eventFace)}
           readNativeText={!prefix && !inputContext && !declaredTrigger && !hasQuestionAnswers ? readNativeSubmissionText : undefined} nativeReadable={inputSource?.kind === 'native' && hasContent}
           {...(expandedOriginals ? { expandedRecords: expandedOriginals } : {})} {...(onOriginalExpandedChange ? { onOpenChange: onOriginalExpandedChange } : {})}
           {...(locatedSourceKey ? { locatedSourceKey } : {})} {...(renderSubmissionOriginal ? { renderOriginal: renderSubmissionOriginal } : {})} /> : null
-  // In a speech bubble the original submission stays mounted once, next to its native body.
-  const primaryReceipt = primarySubmission && recordedSpeaker?.role === 'human'
+  // Only the original submission or the already-associated native body owns the visible receipt.
+  const primaryReceipt = primarySubmission
     ? <ConversationPrimaryReceipt {...primarySubmission} active={active} renderClock={renderClock} /> : null
   const nativeBubble = inputSource?.kind === 'native' && hasContent && !compact && !embeddedContent && !isTraceOnly &&
-    (speaker?.role === 'human' || speaker?.role === 'external') ? submissionMetadata : null
+    (eventFace || speaker?.role === 'human' || speaker?.role === 'external') ? submissionMetadata : null
   const bubbleSubmissions = primaryReceipt ?? (journal ? <ConversationDirectReceipt message={journal} timeFormatter={timeFormatter} /> : nativeBubble)
   const inlineSubmissions = directEnvelope || nativeBubble ? null : submissionMetadata
   const contextAgentBadge = isPeerAgent && !directEnvelope && contextInDetails && !detailsOnlyMetadata
@@ -487,6 +488,7 @@ export function ConversationMessage({
   const copyAction = hasCopyContent && !copyInParent ? <button type="button" className="log-turn__action conversation-copy-action" onClick={() => { void copyMessage() }} title="Copy message" aria-label={copyState === 'copied' ? 'Message copied' : 'Copy message'}>
     <SemanticIcon name={copyState === 'copied' ? 'action.confirm' : 'action.copy'} size={13} />
   </button> : null
+  const eventActions = Boolean(triggerCard && (messageActions || copyAction))
   const avatar = embeddedContent || nativeCollaboration ? null : described?.channelProfile?.profile?.avatarUrl ? <ChannelProfileAvatar key={JSON.stringify([avatarSpeaker?.id, described.channelProfile.checkedAt])} url={described.channelProfile.profile.avatarUrl}>{platform.renderMessageAvatar({ speaker: avatarSpeaker!, name: displayName })}</ChannelProfileAvatar>
       : avatarSpeaker ? described?.avatar ?? platform.renderMessageAvatar({ speaker: avatarSpeaker, name: recordedUnknown || unverifiedEnvelope ? displayName : agentReference ? senderName : isDeclaredSender ? prefix.sourceLabel : displayName, project: described?.project, providerId: displayProvider }) : platform.renderIcon('neutral', 12)
   const card = {
@@ -502,8 +504,8 @@ export function ConversationMessage({
       {status === 'unverified' ? <span className="log-row__chip log-row__chip--unverified" role="status">{platform.renderIcon('neutral', 12)}{eventFace ? '待确认' : 'Unverified'}</span> : null}
     </>,
     time: embeddedContent ? null : messageHeaderTime ?? (messageTiming ? null : recordedTime),
-    actions: hasCopyContent && !copyInParent || messageActions || headerDeclarations || directEnvelope || eventProtocol || quote ? <span className="log-turn__actions" data-copy-state={copyState}>
-      {hasMessageMenu ? <ConversationActionMenu key={JSON.stringify([recordSourceKey, messageId])} active={active} copied={copyState === 'copied'} onCopy={() => { void copyMessage() }}
+    actions: !eventActions && (copyAction || messageActions) || headerDeclarations || directEnvelope || eventProtocol || quote ? <span className="log-turn__actions" data-copy-state={copyState}>
+      {eventActions ? null : hasMessageMenu ? <ConversationActionMenu key={JSON.stringify([recordSourceKey, messageId])} active={active} copied={copyState === 'copied'} onCopy={() => { void copyMessage() }}
         annotation={canAnnotate && onSelectAnnotation ? { action: selectionAction, messageId, body: bodyRef, selected: selectedText, edit: onSelectAnnotation } : undefined}>{messageActions}{copyAction}</ConversationActionMenu> : <>{messageActions}{copyAction}</>}
       {quote && firstText !== undefined ? <ConversationQuoteSource quote={quote} raw={firstText} /> : null}
       {directEnvelope && firstText !== undefined ? <ConversationProtocolButton identity={directEnvelope}>
@@ -519,7 +521,7 @@ export function ConversationMessage({
       {headerDeclarations ? <ConversationDeclarations contexts={headerDeclarations} /> : null}
     </span> : null,
     feedback: copyState === 'failed' ? <span className="log-turn__copy-error" role="alert">{copyReadError ?? 'Copy failed'} · Retry Copy</span> : null,
-    details: referenceEvidence || isIncoming || speaker?.role === 'agent' || isSystemContext || messageDetails || envelopeDetails || recordedIdentity || detailsOnlyMetadata || sourceLabelsInDetails && sources || nativeCollaboration || processContent && recordedTime
+    details: eventActions || referenceEvidence || isIncoming || speaker?.role === 'agent' || isSystemContext || messageDetails || envelopeDetails || recordedIdentity || detailsOnlyMetadata || sourceLabelsInDetails && sources || nativeCollaboration || processContent && recordedTime
       ? <ConversationInputDetails messageId={messageId} revealSourceKey={revealDetailsSourceKey} source={inputSource} publicContent={publicContent} executionHostId={executionHostId} speaker={recordedSpeaker}
         declaredAgentSessionId={prefix?.declaredAgentSessionId} sourceDeclaration={isDeclaredSender ? prefix.sourceLabel : undefined} describeSpeaker={describeSpeaker} recordedIdentity={Boolean(referenceEvidence) || recordedIdentity} protocolDetails={envelopeDetails && firstText !== undefined ? <ConversationA2AProtocolDetails prefix={envelopeDetails} raw={firstText} placement="message-details" declaredIdentity={unverifiedEnvelope ? senderIdentity : null} /> : null} floating={Boolean(envelopeDetails) || !embeddedContent && (!isSystemContext || Boolean(eventFace)) && !nativeCollaboration}>
         {readingSubmission && person ? <ConversationPersonIdentity avatar={avatar} name={person.name} identified={person.identified} sessionId={person.sessionId} /> : null}
@@ -533,6 +535,7 @@ export function ConversationMessage({
         {eventFace && recordTitle ? <dl className="conversation-input-details__facts"><dt>原记录标题</dt><dd>{recordTitle}</dd></dl> : null}
         {inspector ? <ConversationDirectReceiptInspector key={inspector.owner} {...inspector} /> : null}
         {messageDetails}{directEnvelope ? submissionMetadata : null}{collaborationOriginal}
+        {eventActions ? <div className="conversation-event-details__actions">{messageActions}{copyAction}</div> : null}
       </ConversationInputDetails> : null,
     metadata: <>{capturedAgentSubmission && !directEnvelope ? <ConversationSubmissionSummary record={capturedAgentSubmission} renderClock={renderClock} showTime={false} attentionOnly /> : null}{metadataInDetails && (location || messageStatus || inlineSubmissions) ? <div className="log-turn__meta">{messageStatus}{inlineSubmissions}{location}</div> : null}{!metadataInDetails ? metadata : null}
       {sources && detailsOnlyMetadata && !nativeCollaboration && (!sourceLabelsInDetails || sources.main?.unread) ? <div className="log-turn__meta"><ConversationSourceLabels sources={sources.main} observation={sources.collectedReply} /></div> : null}
@@ -592,13 +595,13 @@ export function ConversationMessage({
         {status === 'streaming' || status === 'failed' || status === 'unverified' ? <div className="conversation-a2a-originals__pending" role="status">通知 · {card.badges}</div> : null}
       </> : nativeCollaboration ? <SubagentReportCard {...card} identity={readingIdentity} collaboration={nativeCollaboration} located={located}
         preview={collaborationPreview} hasResources={collaborationHasResources} emptyText={!collaborationPreview && parts.every(part => part.kind === 'text')} />
-        : eventFace ? <ConversationEventCard {...card} {...eventFace} identity={readingIdentity} summary={eventPreview} fold={foldEvent} reveal={located} />
+        : eventFace ? <ConversationEventCard {...card} {...eventFace} identity={readingIdentity} summary={eventPreview} fold={foldEvent} reveal={located} receipt={bubbleSubmissions} />
         : readingSubmission ? <ConversationRecordContent {...card} time={null} bodyFirst />
         : embeddedContent ? <ConversationRecordContent {...card} bodyFirst={replySnapshot} />
         : <ConversationSpeechCard {...card} bodyFirst={bodyFirst} person={person} senderIdentity={unverifiedEnvelope || detailsOnlyMetadata ? null : senderIdentity} sender={
           bodyFirst && recordedUnknown && !unverifiedEnvelope ? null : <span className="log-turn__who">{unverifiedEnvelope || recordedUnknown ? displayName : agentReference ? senderName : isDeclaredSender ? prefix.packet?.name ?? prefix.sourceLabel : displayName}</span>
         } />}
-      {bubbleSubmissions}
+      {eventFace ? null : bubbleSubmissions}
       {messageTiming}
       {(!primaryNotice || savedNotificationOrigin || moteNotice) && noticeDetails()}
       {questionDiagnostic ? <p className="agent-interaction__error" role="status" data-question-reply-diagnostic={questionDiagnostic.code}>{questionDiagnostic.message}</p> : null}
