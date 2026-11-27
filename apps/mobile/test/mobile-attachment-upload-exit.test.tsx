@@ -45,6 +45,23 @@ afterEach(async () => {
 })
 function render(f: ReturnType<typeof bound>) { return <MobileWebUpdateSafetyProvider verifyConnection={verifyConnection}><Action /><MobileConversationSurface client={f.client} agentSessionId="session-original" connection={connected} platform={platform} /></MobileWebUpdateSafetyProvider> }
 
+it('keeps the original turn interruptible while the draft contains only a pending attachment', async () => {
+  const f = bound(), original = f.sessions.get('session-original')!
+  f.sessions.set(original.agentSessionId, { ...original, semanticStatus: { state: 'working', source: 'native-hook', observedAt: Date.now() } })
+  const view = await mount(render(f))
+  expect(button(view.element, 'Interrupt the current turn')).not.toBeNull()
+  await click(button(view.element, 'Reference files for the Agent to read'))
+  expect(editor(view.element).textContent).toBe('')
+  expect(button(view.element, 'Send')).not.toBeNull()
+  expect(view.element.querySelector('[aria-label="本次仅发送正文"]')).toBeNull()
+  await click(button(view.element, 'Interrupt the current turn'))
+  expect(f.signalAgent).toHaveBeenCalledExactlyOnceWith(original.agentSessionId, original.run, 'SIGINT')
+  expect(f.submit).not.toHaveBeenCalled()
+  expect(button(view.element, '上传并加入 screen.png')).not.toBeNull()
+  await paste(view.element, '先核对这份附件。')
+  expect(button(view.element, '本次仅发送正文').disabled).toBe(false)
+})
+
 it('ends a dispatched original upload, confirms only the local copy discard and never inserts a late Host receipt', async () => {
   const f = bound(), receipt = deferred<any>(), originalForward = f.forward.getMockImplementation()!
   f.forward.mockImplementation(async (method, params) => { const result = await originalForward(method, params); return method === 'file.upload' ? receipt.promise : result })
