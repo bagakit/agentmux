@@ -6,6 +6,10 @@ import original, { conversationSourceAliases } from '../../../vitest.config.ts'
 
 const root = resolve(import.meta.dirname, '../../..')
 const mutations: Record<string, [string, string, string]> = {
+  'capture-order-for-saved-input': ['packages/conversation/src/conversation-stream.ts', 'const capturedStreams = capturedOrderStreams(captured)',
+    'const capturedStreams = [captured]'],
+  'ignore-journal-incarnation': ['packages/conversation/src/conversation-stream.ts', 'origin.queueId, origin.incarnation]', 'origin.queueId]'],
+  'capture-order-within-journal': ['packages/conversation/src/conversation-stream.ts', '.sort((a, b) => a.sequence - b.sequence)', '.slice()'],
   'rehash-original': ['packages/conversation/src/conversation-stream.ts', 'const records = mergeSources(native, captured), byId',
     'const records = mergeSources(native, captured).map(record => ({ ...record, revision: conversationRevision(record.original.item) })), byId'],
   'forget-relation': ['packages/conversation/src/conversation-stream.ts', 'const target = provenance?.sameEvent ?? adopted.targets.get(record.id)', 'const target = undefined'],
