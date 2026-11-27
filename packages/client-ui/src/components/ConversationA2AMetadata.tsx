@@ -1,4 +1,5 @@
 import type { DurableAgentMuxMessage } from '@agentmux/core'
+import { ConversationReceiptDisclosure } from './ConversationReceiptDisclosure.js'
 import { formatClock } from '../lib/conversation-time.js'
 
 type Props = {
@@ -97,10 +98,9 @@ export function ReceiptFacts({ scope = 'letter', ...props }: ReceiptProps) {
 }
 
 export function ConversationA2ATiming(props: ReceiptProps) {
-  return <details className="conversation-a2a-timing conversation-a2a-member-receipt">
-    <summary><ReceiptSummary {...props} /></summary>
-    <ReceiptFacts {...props} />
-  </details>
+  return <ConversationReceiptDisclosure className="conversation-a2a-timing conversation-a2a-member-receipt" title="原信回执" summary={<ReceiptSummary {...props} />}>
+    {() => <ReceiptFacts {...props} />}
+  </ConversationReceiptDisclosure>
 }
 
 export function ConversationA2ADetails(props: Props & { hostId: string; onRefresh?: () => void; refreshing?: boolean | undefined; readIssue?: string | undefined }) {

@@ -4,9 +4,9 @@ import { useLayoutEffect, useRef, type ReactNode } from 'react'
 import { isImeOwnedKeyboardEvent } from '../lib/ime-keyboard-event.js'
 import { SemanticIcon } from '../theme/icons.js'
 
-/** Mounted only for an open inspector. Its DOM stays with the exact message while the native top layer escapes clipping. */
+/** The native top layer escapes clipping while the inspector stays attached to its message. */
 export function ConversationDetailPopover({ anchor, title, id, onClose, initialFocus, children }: {
-  anchor: HTMLButtonElement; title: string; id: string; onClose(): void; children: ReactNode
+  anchor: HTMLElement; title: string; id: string; onClose(): void; children: ReactNode
   initialFocus?(surface: HTMLElement): HTMLElement | null
 }) {
   const panel = useRef<HTMLDivElement>(null)
@@ -56,7 +56,10 @@ export function ConversationDetailPopover({ anchor, title, id, onClose, initialF
       observer.observe(node, { attributes: true, attributeFilter: ['hidden', 'inert', 'aria-hidden', 'style', 'class'], childList: true })
     }
     const stop = autoUpdate(anchor, surface, () => { void place() })
-    return () => { active = false; stop(); observer.disconnect() }
+    return () => {
+      active = false; stop(); observer.disconnect()
+      if (surface.isConnected) surface.hidePopover?.()
+    }
   }, [anchor])
   function closeWithFocus() { onClose(); anchor.focus({ preventScroll: true }) }
   return <DismissableLayer asChild onEscapeKeyDown={event => { event.preventDefault(); if (!isImeOwnedKeyboardEvent(event)) closeWithFocus() }}

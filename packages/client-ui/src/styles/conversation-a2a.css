@@ -53,7 +53,6 @@
 .conversation-a2a-kind small { color: var(--text-3); font-weight: 400; }
 .conversation-a2a-sent { white-space: nowrap; font-size: var(--fs-micro); }
 .conversation-a2a-originals .conversation-a2a-notice__details { margin: 0; padding: 0; }
-.conversation-a2a-originals .conversation-a2a-notice__details[open] { width: 100%; }
 .conversation-a2a-originals .conversation-a2a-notice__details > summary { margin-inline-start: 0; }
 .conversation-a2a-originals[data-mail-batch] {
   margin-inline-start: auto; border-radius: var(--radius-md);
@@ -75,15 +74,26 @@
   margin: 0; padding: 0 var(--sp-4) var(--sp-2);
 }
 
-.conversation-a2a-batch__receipt:has(.conversation-a2a-notice__details[open]) { flex-basis: 100%; }
 .conversation-a2a-notice__facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--sp-1) var(--sp-3); margin: var(--sp-1) 0; }
 .conversation-a2a-notice__facts dd { min-width: 0; margin: 0; color: var(--text-2); overflow-wrap: anywhere; }
 .conversation-a2a-notice__protocol { min-width: 0; max-width: 100%; margin-block: var(--sp-1); }
 .conversation-a2a-notice__protocol > summary { cursor: pointer; width: fit-content; }
 .conversation-a2a-notice__protocol pre { max-width: 100%; overflow-x: auto; }
 
+/* Keep the close control reachable while long protocol originals scroll. */
+:is(.conversation-a2a-notice__details, .conversation-a2a-member-receipt) > .conversation-detail-popover:popover-open {
+  display: grid; grid-template-rows: auto minmax(0, 1fr); overflow: hidden;
+  > .conversation-detail-popover__content { overflow: auto; overscroll-behavior: contain; }
+}
+
 .conversation-a2a-member-receipt { display: block; }
 .conversation-a2a-member-receipt > summary { width: fit-content; cursor: pointer; }
+.conversation-a2a-member-receipt > summary:focus-visible { outline: 1px solid var(--focus-line); outline-offset: 2px; border-radius: var(--radius-sm); }
+@media (pointer: coarse) {
+  :is(.conversation-a2a-notice__details, .conversation-a2a-member-receipt) > .conversation-detail-popover > header button { min-width: 44px; min-height: 44px; }
+  .conversation-a2a-member-receipt > summary,
+  .conversation-a2a-notice__details > summary { min-height: 44px; align-content: center; }
+}
 .conversation-a2a-receipt-facts {
   display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--sp-1) var(--sp-3);
   margin: var(--sp-2) 0; color: var(--text-2);

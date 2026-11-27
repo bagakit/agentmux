@@ -706,7 +706,9 @@ export function ActivityView({
     anchorRef.current = captureReadingAnchor(feedEl, node)
     markProgrammaticReadingScroll(feedEl, 'navigation')
     if (!isCurrent()) return false
-    node.focus({ preventScroll: true })
+    // A native disclosure's summary is its keyboard focus target.
+    const focusTarget = node.querySelector<HTMLElement>(':scope > summary') ?? node
+    focusTarget.focus({ preventScroll: true })
     const r = head.getBoundingClientRect(), viewport = feedEl.getBoundingClientRect()
     const inView = r.width > 0 && r.height > 0 && r.bottom > viewport.top && r.top < viewport.bottom
     if (inView) setLocatedMessageKey(sourceKey)
