@@ -41,6 +41,17 @@ it('returns file and recovery evidence when the original socket is missing, with
   expect(next.original.value.durableRuntimeId.codes).toContain('IDENTITY_SOURCE_UNCONFIRMED')
 })
 
+it('reports a timed-out saved device source and retains completed local observations', async () => {
+  const source = await originalMac()
+  const keepAlive = setInterval(() => {}, 1000)
+  try {
+    const report = JSON.parse(await readMeshLocalDiagnostics({ ...source, savedDevices: () => new Promise(() => {}) }))
+    expect(report.savedDevices).toMatchObject({ state: 'unavailable', codes: ['ETIMEDOUT'] })
+    expect(report.original.value.socket.state).toBe('missing')
+    expect(report.separate.value.directory.state).toBe('missing')
+  } finally { clearInterval(keepAlive) }
+})
+
 it('reports the independent active Host, a real rejected gateway upgrade, original identity loss and the saved unbound device on the same Mac', async () => {
   const source = await originalMac(), scope = await localMeshIdentityNamespace(source.profile)
   const { privateCore } = createRequire(import.meta.url)(resolve('apps/desktop/scripts/fixtures/mesh-settings/private-core.mjs'))
