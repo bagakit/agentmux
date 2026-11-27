@@ -16,7 +16,7 @@ export function conversationDeferredMountKey(record: ConversationRecord): string
 type Placement = { version: string; parent: string | undefined; mount?: string | undefined }
 type LayoutProjection = { sequence: ConversationSequence; placements: Map<string, Placement> }
 type PreparedProjection = { source: string; baseline: ConversationSequence;
-  boundary: string | undefined; positions: string; projection: LayoutProjection }
+  boundary: string | undefined; positions: string; projection: LayoutProjection; preserveAnchor: boolean }
 const version = (record: ConversationRecord): string => JSON.stringify([
   conversationRecordId({ agentSessionId: record.agentSessionId, ...(record.sourceHostId ? { hostId: record.sourceHostId } : {}), source: record.source }),
   record.role, record.event?.revision ?? conversationRevision(record.original.item), record.records?.map(original => [original.id, original.revision])
@@ -151,7 +151,11 @@ export function useConversationRecordLayout<T extends ConversationPresentationFr
   const changedFrame = prior !== null && prior.placements !== incoming
   const document = root.current?.ownerDocument
   const preserve = Boolean(active && prior && Object.is(prior.intent, intent) && !geometry?.following())
-  const reason = prior && active && changedFrame ? protection(root.current, prior.placements, incoming, preserve) : null
+  // A directional page may retire the leading visible row. Carry its admission
+  // through to the DOM, while still checking the live selection and focus.
+  const admission = prepared.get(frame.records)
+  const protectAnchor = preserve && !(admission?.source === sourceKey && admission.baseline === prior?.sequence && !admission.preserveAnchor)
+  const reason = prior && active && changedFrame ? protection(root.current, prior.placements, incoming, protectAnchor) : null
   const held = reason !== null
   const accepted = held && prior ? prior : { source: sourceKey, frame, sequence, placements: incoming, intent }
   useLayoutEffect(() => { bodyWork.connect(root.current, active, geometry) })
@@ -167,8 +171,9 @@ export function useConversationRecordLayout<T extends ConversationPresentationFr
           || record.source.kind === 'native' && record.rawId === options?.beforeRecordId)
         const key = boundary ? conversationPresentationKey(boundary) : undefined
         const projection = preparedLayout(candidate.records, accepted.sequence, key) ?? projectLayout(candidate.records, sourceKey, accepted.sequence, key, anchors)
-        prepared.set(candidate.records, { source: sourceKey, baseline: accepted.sequence, boundary: key, positions: anchorPositions, projection })
-        pendingReason.current = protection(root.current, accepted.placements, projection.placements, options?.preserveAnchor !== false && !geometry?.following())
+        const preserveAnchor = options?.preserveAnchor !== false
+        prepared.set(candidate.records, { source: sourceKey, baseline: accepted.sequence, boundary: key, positions: anchorPositions, projection, preserveAnchor })
+        pendingReason.current = protection(root.current, accepted.placements, projection.placements, preserveAnchor && !geometry?.following())
         return pendingReason.current === null
       }
     }

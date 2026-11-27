@@ -268,9 +268,10 @@ export function ActivityView({
   const [rulerWindow, setRulerWindow] = useState<RulerWindow>('24h')
   const presentation = useRef<ConversationPresentationController | null>(null)
   const readingWindow = useSessionConversationWindow(conversationReading, (frame, intent, beforeRecordId) => {
-    if (intent === 'earlier' || intent === 'newer' || intent === 'record') followRef.current = { ...followRef.current, following: false }
-    const keepAnchor = intent !== 'record' && (intent === 'earlier' || intent === 'newer' || (intent !== 'current' && !followRef.current.following))
-    if (presentation.current?.canPresent(frame, { ...(beforeRecordId ? { beforeRecordId } : {}), preserveAnchor: keepAnchor }) === false) return false
+    const paging = intent === 'earlier' || intent === 'newer'
+    if (paging || intent === 'record') followRef.current = { ...followRef.current, following: false }
+    const keepAnchor = intent !== 'current' && intent !== 'record' && !followRef.current.following
+    if (presentation.current?.canPresent(frame, { ...(beforeRecordId ? { beforeRecordId } : {}), preserveAnchor: keepAnchor && !paging }) === false) return false
     anchorRef.current = keepAnchor && feedEl ? captureReadingAnchor(feedEl) : null
     if (intent === 'current') {
       followRef.current = { ...followRef.current, following: true }

@@ -29,7 +29,9 @@ function sameReading(a: Reading | null, b: Reading) {
 /** Keep the original mounted Reader, rather than copying its pages into a second cache. */
 function MobileConversationReader({ owner, active, changed }: { owner: ReaderOwner; active: boolean; changed(owner: ReaderOwner): void }) {
   const reading = useHostedConversation(owner.client, owner.id, active,
-    frame => owner.presentation.current?.canPresent(frame, { preserveAnchor: !owner.follow.current.following }) !== false)
+    (frame, operation) => owner.presentation.current?.canPresent(frame, {
+      preserveAnchor: !owner.follow.current.following && operation !== 'older' && operation !== 'newer'
+    }) !== false)
   useLayoutEffect(() => {
     if (sameReading(owner.reading, reading)) return
     owner.reading = reading

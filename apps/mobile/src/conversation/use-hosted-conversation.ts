@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { useConversationView } from '@agentmux/client-ui/use-conversation-view'
+import { useConversationView, type ConversationViewOperation } from '@agentmux/client-ui/use-conversation-view'
 import { projectConversationWindow } from '@agentmux/client-ui/conversation-records'
 import { mobileCapability, type MobileConversationClient } from './mobile-conversation-client'
 import type { AgentMuxAgentSession, AgentSessionHistoryPage } from '@agentmux/core'
@@ -22,12 +22,12 @@ const sameSource = (a: AgentSessionHistoryPage, b: AgentSessionHistoryPage) => a
 
 /** Complete accepted public Reader frames; transport loss retains the original view and resource owner. */
 export function useHostedConversation(client: MobileConversationClient | null, id: string | null, active: boolean,
-  beforeCommit?: (frame: ReturnType<typeof projectConversationWindow>) => boolean) {
+  beforeCommit?: (frame: ReturnType<typeof projectConversationWindow>, operation: ConversationViewOperation) => boolean) {
   const [metadata, setMetadata] = useState<Metadata>(() => empty(id, client))
   const selected = metadata.id === id && metadata.owner === client ? metadata : empty(id, client)
   const activityOwner = useMemo(() => ({}), [client, id, active])
   const view = useConversationView(client, id ? { hostId: 'local', agentSessionId: id } : undefined, active, {
-    beforeCommit: snapshot => beforeCommit?.(projectConversationWindow(snapshot)) !== false
+    beforeCommit: (snapshot, operation) => beforeCommit?.(projectConversationWindow(snapshot), operation) !== false
   })
   const reading = view.snapshot ? projectConversationWindow(view.snapshot) : null
   const pageOwner = useRef<{ snapshot: typeof view.snapshot; owner: PageOwner } | null>(null)
