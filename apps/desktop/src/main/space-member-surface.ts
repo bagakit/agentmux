@@ -1,4 +1,5 @@
 import { AgentMuxError, type AgentMuxRuntimeSubject, type AgentCapabilities } from '@agentmux/core'
+import type { AgentConversationReadPage } from '@agentmux/core/conversation'
 import { connectSpaceMember, type SpaceMemberClient } from '@agentmux/core/space-member-client'
 import { projectAgentMuxRuntimeSubjects } from '@agentmux/core/runtime'
 import { mintObjectId } from '@agentmux/core/object-id'
@@ -31,7 +32,7 @@ export async function createSpaceMemberSurface(input: SpaceMountMemberRoute, por
     hostId: JSON.stringify(['space-member', input.hostId, input.target.reference, input.target.runtimeId]) }
   let closed = false, reading: Promise<SessionSnapshot> | undefined, readAgain = false
   const leases = new Set<string>()
-  const views = new Set<string>(), conversationReference = { hostId: 'local', agentSessionId: input.target.agentSessionId }
+  const views = new Map<string, string>(), conversationReference = { hostId: 'local', agentSessionId: input.target.agentSessionId }
   const conversations = new Map<string, Awaited<ReturnType<typeof client.observeConversation>>>()
   const conversationInput = <T extends object>(value: T): T => {
     if (!value || typeof value !== 'object' || Array.isArray(value) || 'hostId' in value || 'agentSessionId' in value) throw new AgentMuxError(
@@ -39,6 +40,21 @@ export async function createSpaceMemberSurface(input: SpaceMountMemberRoute, por
     return value
   }
   const check = () => { signal.throwIfAborted(); ports.assertCurrent(); if (closed) throw new AgentMuxError('This original member view closed. Its Agent remains available.', 'CONTROL_CANCELLED') }
+  // A replay token and every accepted revision release the same original window.
+  const viewCalls = new Map<Promise<unknown>, Set<string> | undefined>()
+  const trackViewCall = <T>(task: Promise<T>, releasedDuringRead?: Set<string>): Promise<T> => {
+    viewCalls.set(task, releasedDuringRead)
+    return task.finally(() => { viewCalls.delete(task) })
+  }
+  const readPage = <T extends AgentConversationReadPage>(task: Promise<T>) => {
+    const releasedDuringRead = new Set<string>()
+    return trackViewCall(task.then(page => {
+      const { id, view, replay } = page.window
+      if (!releasedDuringRead.has(id)) views.set(id, view ?? replay)
+      check()
+      return page
+    }), releasedDuringRead)
+  }
   const project = <T extends TerminalSessionSnapshot>(projected: T): T => {
     if (projected.kind !== 'agent' || projected.control.agentSessionId !== input.target.agentSessionId || projected.control.run.runId !== originalRun().runId) throw new AgentMuxError('This member now refers to another Run. The original input is retained.', 'STALE_AGENT_SESSION_BINDING')
     return { ...projected, id: initial.id, hostId: initial.hostId, control: { kind: 'agent' as const, hostId: initial.hostId, agentSessionId: input.target.agentSessionId, run: originalRun() } }
@@ -141,26 +157,20 @@ export async function createSpaceMemberSurface(input: SpaceMountMemberRoute, por
       if (page.agentSessionId !== input.target.agentSessionId) throw new AgentMuxError('This input journal belongs to another original Agent.', 'SPACE_MEMBER_TARGET_MISMATCH')
       return page
     },
-    conversationRead: async (value, requestSignal) => {
-      const page = await client.readAgentConversation({ ...conversationInput(value.input), ...conversationReference }, requestSignal ? { signal: requestSignal } : {})
-      if (closed) { if (page.window.view) await client.releaseConversationView({ ...conversationReference, view: page.window.view }); check() }
-      if (page.window.view) views.add(page.window.view)
-      check(); return page
-    },
+    conversationRead: (value, requestSignal) => readPage(client.readAgentConversation(
+      { ...conversationInput(value.input), ...conversationReference }, requestSignal ? { signal: requestSignal } : {})),
     conversationCheckpoint: async (value, requestSignal) => {
       const page = await client.conversationCheckpoint({ ...conversationInput(value.input), ...conversationReference }, requestSignal ? { signal: requestSignal } : {})
       check(); return page
     },
-    conversationChanges: async (value, requestSignal) => {
-      const page = await client.readConversationChanges({ ...conversationInput(value.input), ...conversationReference }, requestSignal ? { signal: requestSignal } : {})
-      if (closed) { if (page.window.view) await client.releaseConversationView({ ...conversationReference, view: page.window.view }); check() }
-      if (page.window.view) views.add(page.window.view)
-      check(); return page
-    },
-    conversationRelease: async value => {
-      const result = await client.releaseConversationView({ ...conversationReference, view: value.view })
-      views.delete(value.view); check(); return result
-    },
+    conversationChanges: (value, requestSignal) => readPage(client.readConversationChanges(
+      { ...conversationInput(value.input), ...conversationReference }, requestSignal ? { signal: requestSignal } : {})),
+    conversationRelease: value => trackViewCall(client.releaseConversationView({ ...conversationReference, view: value.view }).then(result => {
+      views.delete(result.viewId)
+      for (const releasedDuringRead of viewCalls.values()) releasedDuringRead?.add(result.viewId)
+      check()
+      return result
+    })),
     conversationWatch: async (value, requestSignal) => {
       const readerId = mintObjectId()
       const opened = await client.observeConversation({ ...value, ...conversationReference }, observation => {
@@ -182,15 +192,18 @@ export async function createSpaceMemberSurface(input: SpaceMountMemberRoute, por
     paste: async value => { check(); await client.pasteAgent({ agentSessionId: input.target.agentSessionId, expectedRun: originalRun(), ...value }) },
     inspectInteraction: async value => { check(); const result = await client.inspectAgentInteractionOperation({ agentSessionId: input.target.agentSessionId, operationId: value.operationId }); check(); return result }
   }
-  const dispose = async () => {
-    if (closed) return
-    closed = true; for (const reader of conversations.values()) reader.dispose(); conversations.clear()
+  const close = async () => {
+    closed = true
+    for (const reader of conversations.values()) reader.dispose(); conversations.clear()
     signal.removeEventListener('abort', abort); unlisten(); leases.clear()
-    const retained = [...views]; views.clear()
+    await Promise.allSettled(viewCalls.keys())
+    const retained = [...views.values()]; views.clear()
     const releases = await Promise.allSettled(retained.map(view => client.releaseConversationView({ ...conversationReference, view })))
     for (const release of releases) if (release.status === 'rejected') console.warn('[space-member] Conversation view release unconfirmed', release.reason)
     await client.dispose()
   }
+  let closing: Promise<void> | undefined
+  const dispose = () => closing ??= close()
   const abort = () => { void dispose().catch(report) }; signal.addEventListener('abort', abort, { once: true })
   if (signal.aborted) { await dispose(); signal.throwIfAborted() }
   return { initial, call: async (method, value, requestSignal) => {
