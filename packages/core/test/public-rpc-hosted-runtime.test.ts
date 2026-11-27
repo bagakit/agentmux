@@ -615,7 +615,7 @@ describe('one public service borrowed by a long-lived Runtime Host', () => {
     const principal = { kind: 'device' as const, id: authority.hostId + ':' + device.deviceId }
     let assertCurrent: (() => Promise<void>) | undefined
     const h = await endpoint({ coreClients: f.coreClients, hostedRuntime: () => f.hosted,
-      http: { host: '127.0.0.1', port: 0, authorize: async () => ({ principal, assertCurrent }) } })
+      http: { host: '127.0.0.1', port: 0, authorize: async () => ({ principal, ...(assertCurrent ? { assertCurrent } : {}) }) } })
     const client = await connectAgentMuxRpc({ endpoint: { transport: 'http', url: h.url(), token: 'controlled-device-request' } }); cleanups.push(() => client.dispose())
     const key = { kind: 'prompt' as const, agentSessionId: 'recipient-agent', expectedRun: { runId: 'run-recipient-agent' }, submissionId: 'missing-device-authority' }
     const submit = () => client.call('runtime.invoke', { fence: f.fence, consumerId: 'unconfirmed-device-consumer', invocation: invocation({ method: 'submitAgentPrompt', args: [{
