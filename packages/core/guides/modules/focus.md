@@ -1,5 +1,5 @@
 ---
-summary: "Read current Focus groups and exact selected members"
+summary: "Find Agent references and read current Focus groups and members"
 roles: "Agents handling a Focus group task or inspecting its current projection"
 when: "Read original Project or Collection membership without navigation or Run control"
 ---
@@ -20,6 +20,17 @@ conversation with `amux agent context --host HOST --session SID`, using
 To inspect a whole group independently, copy its `scope` from `amux focus ls`
 and pass that scope to `amux focus read --group -`. For one JSON page at a time,
 use `--input`. Its schema and cursor rules are in `amux focus read --help`.
+
+Use `amux focus agents` to browse the loaded Agent reference directory. Add
+`--query TEXT` to find a name, Session ID, Host or project. An exact name or ID
+takes priority, followed by prefixes and other matches. Within each tier,
+pinned Agents appear first, then Agents with the most recent known task activity.
+Each row includes its Host and Session, display priority, a bounded conversation
+recap when observed, and its shareable reference when qualified. An ambiguous
+Session ID keeps its separate Host rows. Follow `nextCursor` with the original
+query. If the source or order changes, restart at the first page.
+
+[Find Agents](../../src/agentmux-cli-commands.ts "amux:generated command:focus.agents")
 
 [List groups](../../src/agentmux-cli-commands.ts "amux:generated command:focus.ls")
 
