@@ -121,7 +121,7 @@ export async function openAgentMuxStorageRecovery(options: AgentMuxStorageMainte
     const external = options.recoverySources ?? []
     const recovery = new AgentMuxStorageRecovery(directory, namespace, [sessionRecoverySource(store), legacySessionRecoverySource(store.path),
       semanticRecoverySource(options.stateDirectory, directory, semanticPaths, semanticIdentityValidator(options, namespace)),
-      ...[...enrolled.values()].filter(source => !external.some(owner => owner.id === source.id)), ...external], 5, { admit: input => store.admitRecoveryInputCut(input) })
+      ...[...enrolled.values()].filter(source => !external.some(owner => owner.id === source.id)), ...external], undefined, { admit: input => store.admitRecoveryInputCut(input) })
     let closed = false
     return { recovery, async close() { if (closed) return; closed = true; try { await recovery.dispose() } finally { await lock.close() } } }
   } catch (error) { await lock.close(); throw error }

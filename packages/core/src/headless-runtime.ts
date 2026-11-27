@@ -256,7 +256,7 @@ export async function startHeadlessAgentMux(options: AgentMuxHeadlessRuntimeOpti
       storageRecovery = new AgentMuxStorageRecovery(directory, runtimeId, [sessionRecoverySource(store),
         legacySessionRecoverySource(store.path), semanticRecoverySource(stateDirectory, directory, [identityPath, identityPath + '.original', ...creationAuthority.recoveryPaths(), join(stateDirectory, 'host-executors.json')]), ...client.storageRecoverySources(),
         ...(options.service?.spatialState ? [options.service.spatialState.storageRecoverySource()] : []),
-        ...(options.recoverySources ?? [])], 5, { admit: input => store.admitRecoveryInputCut(input) })
+        ...(options.recoverySources ?? [])], undefined, { admit: input => store.admitRecoveryInputCut(input) })
     }
     server = new AgentMuxControlServer({ ...options.service, socketPath, meshState: { directory: stateDirectory, owner: { runtimeId, ownerInstanceId } }, ...(options.http ? { http: options.http } : {}),
       ...(storageRecovery ? { storageRecovery } : {}),
