@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, useState } from 'react'
+import { useId, useLayoutEffect, useRef, useState, type MouseEvent } from 'react'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import type { FocusCreationEdge } from '../lib/focus-agent-creations'
 import { FOCUS_CREATION_RING_RADIUS, focusCardLinkPath } from '../lib/focus-card-link-path'
@@ -12,6 +12,15 @@ const linkContent = '[data-focus-scan-card] .focus-context__copy, .focus-creatio
 type RingCenter = { x: number; y: number }
 type Connection = FocusCreationEdge & { path: string; outgoing: RingCenter; incoming: RingCenter }
 type ConnectionPreview = { index: number; x: number; y: number; placement: 'right-start' | 'top' }
+
+const openedPlacement = new WeakMap<HTMLElement, WeakRef<HTMLElement>>()
+
+/** A card can open its session without moving keyboard focus, before any edges are mounted. */
+export function rememberFocusCreationPlacement(event: MouseEvent<HTMLElement>) {
+  const card = (event.target as Element).closest('button.focus-context')?.closest<HTMLElement>('[data-focus-card-key]')
+  const port = card?.closest<HTMLElement>('.focus-project-lanes__rows')
+  if (card && port && event.currentTarget.contains(port)) openedPlacement.set(port, new WeakRef(card))
+}
 
 export function FocusCreationMarks({ createdBy, createdAgents }: {
   createdBy?: string | undefined
@@ -34,8 +43,9 @@ function CreationConnectionHint({ edge, x, y, placement }: Omit<ConnectionPrevie
 }
 
 /** Read visible cards and their text bounds while a selected relationship can be drawn. */
-export function FocusCreationConnections({ edges }: {
+export function FocusCreationConnections({ edges, requirePinnedEndpoint = false }: {
   edges: readonly FocusCreationEdge[]
+  requirePinnedEndpoint?: boolean
 }) {
   const svg = useRef<SVGSVGElement>(null)
   const arrow = useId()
@@ -48,9 +58,18 @@ export function FocusCreationConnections({ edges }: {
     const window = port.ownerDocument.defaultView!
     const endpointKeys = new Set(edges.flatMap(edge => [edge.from, edge.to]))
     let nodes = new Map<string, HTMLElement[]>(), frame = 0
+    let inspecting: HTMLElement | null = null
+    const duplicates = new Set<HTMLElement>()
+    const pinnedKeys = new Set<string>()
     const observe = typeof window.ResizeObserver === 'undefined' ? null : new window.ResizeObserver(schedule)
     const intersecting = (box: DOMRect, view: DOMRect) => box.width > 0 && box.height > 0 &&
       box.right > view.left && box.bottom > view.top && box.left < view.right && box.top < view.bottom
+    function selectedOpening() {
+      const opened = port && openedPlacement.get(port)?.deref()
+      if (!opened || !duplicates.has(opened)) return null
+      const sameAgent = nodes.get(opened.dataset.focusCardKey!)
+      return sameAgent?.some(slot => slot.hasAttribute('data-focus-agent-selected')) ? opened : null
+    }
     function measure() {
       if (!port || !layer || !window) return
       frame = 0
@@ -66,22 +85,35 @@ export function FocusCreationConnections({ edges }: {
         boxes.set(node, bounds)
         return bounds
       }
-      const endpoint = (key: string, direction: 'incoming' | 'outgoing') => (nodes.get(key) ?? []).flatMap(node => {
-        const rect = box(node)
-        const mark = node.querySelector(`.focus-creation-marks [data-focus-creation-port="${direction}"]`)
-        if (!mark || !intersecting(rect, view)) return []
-        const markBox = box(mark)
-        const badge = { x: markBox.left + markBox.width / 2, y: markBox.top + markBox.height / 2 }
-        const clearance = FOCUS_CREATION_RING_RADIUS + 1
-        const strip = node.hasAttribute('data-focus-agent-pin') ? node.parentElement : null
-        const clip = strip ? box(strip) : view
-        const fits = badge.x - clearance >= Math.max(view.left, clip.left) && badge.x + clearance <= Math.min(view.right, clip.right) &&
-          badge.y - clearance >= Math.max(view.top, clip.top) && badge.y + clearance <= Math.min(view.bottom, clip.bottom)
-        return fits && markBox.width > 0 && markBox.height > 0 ? [{ rect, badge, lastMark: !mark.nextElementSibling }] : []
-      })
+      const opened = selectedOpening()
+      const endpoint = (key: string, direction: 'incoming' | 'outgoing') => {
+        const slots = nodes.get(key) ?? []
+        const preferred = inspecting && slots.includes(inspecting) ? inspecting
+          : opened && slots.includes(opened) ? opened : null
+        const visible = (preferred ? [preferred] : slots).flatMap(node => {
+          const rect = box(node)
+          const mark = node.querySelector(`.focus-creation-marks [data-focus-creation-port="${direction}"]`)
+          if (!mark || !intersecting(rect, view)) return []
+          const markBox = box(mark)
+          const badge = { x: markBox.left + markBox.width / 2, y: markBox.top + markBox.height / 2 }
+          const clearance = FOCUS_CREATION_RING_RADIUS + 1
+          const pinMode = node.dataset.pinMode
+          const strip = pinMode ? node.parentElement : null
+          const clip = strip ? box(strip) : view
+          const fits = badge.x - clearance >= Math.max(view.left, clip.left) && badge.x + clearance <= Math.min(view.right, clip.right) &&
+            badge.y - clearance >= Math.max(view.top, clip.top) && badge.y + clearance <= Math.min(view.bottom, clip.bottom)
+          return fits && markBox.width > 0 && markBox.height > 0 ? [{ rect, badge, pinMode, lastMark: !mark.nextElementSibling }] : []
+        })
+        if (visible.length <= 1) return visible[0]
+        // Without an explicit occurrence a “both” shortcut defers to its ordinary card.
+        // Multiple independent group placements still have no unique endpoint.
+        const primary = visible.filter(({ pinMode }) => pinMode !== 'both')
+        return primary.length === 1 ? primary[0] : undefined
+      }
       const visible = edges.flatMap(pair => {
+        if (requirePinnedEndpoint && !pinnedKeys.has(pair.from) && !pinnedKeys.has(pair.to)) return []
         const from = endpoint(pair.from, 'outgoing'), to = endpoint(pair.to, 'incoming')
-        return from.length === 1 && to.length === 1 ? [{ pair, from: from[0]!, to: to[0]! }] : []
+        return from && to && (!requirePinnedEndpoint || from.pinMode || to.pinMode) ? [{ pair, from, to }] : []
       })
       const obstacles: DOMRect[] = []
       const content: DOMRect[] = []
@@ -114,21 +146,37 @@ export function FocusCreationConnections({ edges }: {
         }) ? previous : next)
     }
     function schedule() { if (!frame) frame = window.requestAnimationFrame(measure) }
+    function duplicateAt(target: EventTarget | null) {
+      if (!duplicates.size || !(target instanceof window.Element)) return null
+      const slot = target.closest<HTMLElement>('[data-focus-card-key]')
+      return slot && duplicates.has(slot) ? slot : null
+    }
+    function inspect(target: EventTarget | null) {
+      const next = duplicateAt(target)
+      if (next !== inspecting) { inspecting = next; schedule() }
+    }
+    const enter = (event: Event) => inspect(event.target)
+    const leave = (event: PointerEvent | FocusEvent) => inspect(event.relatedTarget)
     function refresh() {
       if (!port) return
       observe?.disconnect()
       observe?.observe(port)
       nodes = new Map()
+      duplicates.clear()
+      pinnedKeys.clear()
       for (const key of endpointKeys) {
         const slots = [...port.querySelectorAll<HTMLElement>(`[data-focus-card-key="${window.CSS.escape(key)}"]`)]
-        const targets = slots.filter(slot => slot.querySelector('button.focus-context, button.focus-agent-pin__open'))
+        const targets = slots.filter(slot => slot.querySelector('button.focus-context'))
         nodes.set(key, targets)
         for (const target of targets) {
+          if (targets.length > 1) duplicates.add(target)
+          if (requirePinnedEndpoint && target.dataset.pinMode) pinnedKeys.add(key)
           observe?.observe(target)
           const group = target.closest('.focus-project-lanes__groups')
           if (group) observe?.observe(group)
         }
       }
+      if (!inspecting || !duplicates.has(inspecting)) inspecting = selectedOpening() ? null : duplicateAt(port.ownerDocument.activeElement)
       schedule()
     }
     const mutations = new window.MutationObserver(records => {
@@ -147,14 +195,24 @@ export function FocusCreationConnections({ edges }: {
     })
     mutations.observe(port, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden', 'data-collapsed', 'data-focus-card-slots', 'style'] })
     port.addEventListener('scroll', schedule, { passive: true, capture: true })
+    port.addEventListener('pointerover', enter)
+    port.addEventListener('pointerout', leave)
+    port.addEventListener('focusin', enter)
+    port.addEventListener('focusout', leave)
+    port.addEventListener('click', enter)
     refresh()
     return () => {
       window.cancelAnimationFrame(frame)
       port.removeEventListener('scroll', schedule, true)
+      port.removeEventListener('pointerover', enter)
+      port.removeEventListener('pointerout', leave)
+      port.removeEventListener('focusin', enter)
+      port.removeEventListener('focusout', leave)
+      port.removeEventListener('click', enter)
       observe?.disconnect()
       mutations.disconnect()
     }
-  }, [edges])
+  }, [edges, requirePinnedEndpoint])
 
   useLayoutEffect(() => {
     const layer = svg.current, port = layer?.parentElement
