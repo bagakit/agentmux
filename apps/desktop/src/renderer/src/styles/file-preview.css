@@ -4,19 +4,26 @@
 /* The reading gutter is computed once on the preview from the Editor pane width and the preview's own ch, so
    descendants (the document tools) read the same length instead of resolving % and ch against themselves. */
 @property --md-gutter { syntax: '<length>'; inherits: true; initial-value: 0px; }
-.file-markdown-preview { --md-gutter:max(var(--sp-7), calc((100cqi - 60ch) / 2)); height:100%; overflow:auto; padding:var(--sp-6) var(--md-gutter); color:var(--text); font-size:var(--fs-prose); line-height:1.65; overflow-wrap:anywhere; }
+.md-document-reader, .file-markdown-preview { --md-gutter:max(var(--sp-7), calc((100cqi - var(--md-column-width, 60ch)) / 2)); font-size:var(--md-reading-size, var(--fs-prose)); }
+.md-document-reader[data-reading-typeface='serif'] { font-family:var(--font-reading-serif); }
+.md-document-reader { display:flex; flex-direction:column; height:100%; min-height:0; }
+.file-markdown-preview { height:100%; overflow:auto; padding:var(--sp-6) var(--md-gutter); color:var(--text); line-height:1.65; overflow-wrap:anywhere; }
+.md-document-reader > .file-markdown-preview { flex:1; min-height:0; }
 .file-markdown-preview > :not(.md-document-tools) { width:100%; max-width:100%; margin-inline:0; }
-/* The whole tool row anchors to the Region edge, independently of the prose width. */
-.file-markdown-preview > .md-document-tools { width:auto; max-width:none; margin-inline:0 calc(var(--sp-5) - var(--md-gutter)); }
-.file-markdown-preview .md-document-tools > .reading-find__trigger { min-width:28px; min-height:26px; background:var(--surface-1); box-shadow:var(--hl), 0 0 0 var(--sp-1) var(--surface-0); }
-.file-markdown-preview .md-document-tools > .reading-find__trigger:hover { background:var(--surface-2); }
+.md-document-gutter { container:markdown-gutter / inline-size; flex:none; align-self:flex-end; display:flex; justify-content:flex-end; width:var(--md-gutter); }
+.md-document-gutter > .md-document-tools { position:relative; top:auto; flex:none; height:auto; margin:var(--sp-5) var(--sp-5) 0 0; }
+/* Only a gutter that fits all three touch targets can host them beside the scrolling text. */
+@container markdown-gutter (min-width:192px) {
+  .md-document-gutter > .md-document-tools { top:var(--sp-6); height:0; margin-top:0; }
+}
+.md-document-gutter .reading-find__trigger { min-width:28px; min-height:26px; background:var(--surface-1); box-shadow:var(--hl), 0 0 0 var(--sp-1) var(--surface-0); }
+.md-document-gutter .reading-find__trigger:hover { background:var(--surface-2); }
 @media (pointer: coarse) {
-  .file-markdown-preview .md-outline__trigger { min-width:44px; min-height:44px; }
+  .md-document-gutter .md-outline__trigger { min-width:44px; min-height:44px; }
 }
 /* ch is the width of "0"; prose averages about 0.77ch per glyph, so 60ch and 80ch hold about 78 and 104 visible Latin characters. */
-.file-markdown-preview[data-reading-width='wide'] { --md-gutter:max(var(--sp-7), calc((100cqi - 80ch) / 2)); padding-inline:var(--md-gutter); }
-.file-markdown-preview[data-reading-width='full'] { --md-gutter:var(--sp-7); padding-inline:var(--md-gutter); }
-.file-markdown-preview[style*='--md-reading-size'] { font-size:var(--md-reading-size); }
+:is(.md-document-reader, .file-markdown-preview)[data-reading-width='wide'] { --md-column-width:80ch; }
+:is(.md-document-reader, .file-markdown-preview)[data-reading-width='full'] { --md-column-width:100cqi; }
 .file-html-preview { height:100%; min-height:0; display:flex; flex-direction:column; background:#fff; }
 .file-html-preview > iframe { flex:1; min-height:0; width:100%; border:0; }
 .file-html-preview__notice { flex:none; padding:var(--sp-3) var(--sp-5); background:var(--surface-2); color:var(--text-2); font-size:var(--fs-micro); }
@@ -41,7 +48,8 @@
 @container (max-width:360px) {
   .editor-header__label { display:none; }
   .editor-header__actions .small-button { width:24px; min-width:24px; padding:0; justify-content:center; }
-  .file-markdown-preview, .file-markdown-preview[data-reading-width] { --md-gutter:var(--sp-5); padding:var(--sp-5); }
+  .md-document-reader, .file-markdown-preview { --md-gutter:var(--sp-5); }
+  .file-markdown-preview { padding-block:var(--sp-5); }
 }
 
 .file-path-label { display:flex; align-items:center; gap:var(--sp-3); min-width:0; overflow:hidden; }

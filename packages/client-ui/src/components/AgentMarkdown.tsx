@@ -411,7 +411,7 @@ type AgentMarkdownProps = {
   primaryMessageBody?: boolean
   /** Document reading layout owned by the Host; only an interactive file document offers it. */
   readingLayout?: MarkdownReadingLayout
-  /** Extra controls for the interactive document's existing toolbar. */
+  /** Extra controls for an interactive reader's toolbar, outside its scrolling document. */
   documentTools?: ReactNode
 }
 
@@ -474,15 +474,19 @@ function AgentMarkdownBody({ content, className, context, parse, readingLayout, 
   const { document, blocks } = parsed!
   const layout = readingLayout?.value
   const tools = Boolean(document?.headings.length || readingLayout || documentTools)
-  return <ConversationImageCollection references={imageReferences} readImage={readPastedImage}><div data-markdown-root="" className={`${className ? className + ' ' : ''}md${documentMode ? ' md-document' : isInput ? ' md-input' : ''}`}
-    {...(layout ? { 'data-reading-width': layout.width, 'data-reading-typeface': layout.typeface, style: { '--md-reading-size': `${layout.fontSize}px` } as CSSProperties } : {})}>
-    {tools ? <div className="md-document-tools" data-reading-find-exclude>
+  const layoutAttributes = layout ? { 'data-reading-width': layout.width, 'data-reading-typeface': layout.typeface, style: { '--md-reading-size': `${layout.fontSize}px` } as CSSProperties } : {}
+  const toolbar = tools ? <div className="md-document-tools" data-reading-find-exclude>
       {readingLayout ? <MarkdownReadingLayoutControl layout={readingLayout} /> : null}
       {document && <MarkdownOutline headings={document.headings} onNavigate={(source, anchor) => navigateWithinMarkdown(source, 'data-md-anchor', anchor)} />}
       {documentTools}
-    </div> : null}
+    </div> : null
+  const body = <div data-markdown-root={documentTools ? undefined : ''} className={`${className ? className + ' ' : ''}md${documentMode ? ' md-document' : isInput ? ' md-input' : ''}`} {...layoutAttributes}>
+    {documentTools ? null : toolbar}
     {blocks.map((block, index) => <Block key={index} node={block} context={context} path={String(index)} topLevel />)}
-  </div></ConversationImageCollection>
+  </div>
+  return <ConversationImageCollection references={imageReferences} readImage={readPastedImage}>{documentTools
+    ? <div className="md-document-reader" data-markdown-root="" {...layoutAttributes}><div className="md-document-gutter">{toolbar}</div>{body}</div>
+    : body}</ConversationImageCollection>
 }
 
 /** Stable text only. Opaque image/math/Host output splits a block instead of joining its sides. */
