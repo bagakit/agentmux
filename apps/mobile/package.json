@@ -14,6 +14,7 @@
     "native:sync": "cap sync"
   },
   "dependencies": {
+    "@agentmux/terminal-semantics": "workspace:*",
     "@agentmux/core": "workspace:*",
     "@agentmux/client-ui": "workspace:*",
     "@agentmux/demand": "workspace:*",
@@ -24,7 +25,7 @@
     "@capacitor/clipboard": "8.0.0",
     "@capacitor/keyboard": "8.0.4",
     "@capawesome/capacitor-file-picker": "8.0.0",
-    "@xterm/xterm": "6.1.0-beta.303",
+    "@xterm/xterm": "catalog:terminal",
     "lucide-react": "^0.468.0",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",

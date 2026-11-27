@@ -1,3 +1,4 @@
+import { applyTerminalCheckpoint } from '@agentmux/terminal-semantics'
 import type { TerminalSessionSnapshot } from '../../../shared/contracts'
 import { observeResolvedTheme } from '@agentmux/client-ui/theme'
 import { TextInput } from '@agentmux/client-ui/input'
@@ -1541,24 +1542,14 @@ function TerminalViewOwner({
             const checkpoint = step.checkpoint
             const policy = terminalCheckpointHistoryPolicy(checkpoint)
             if (policy.status !== 'observed') return false
-            const scrollback = policy.scrollbackRows
-            viewport.acceptOwnerSize(checkpoint.restoreSize)
-            terminal.options.scrollback = Math.max(checkpoint.restoreScrollbackRows ?? scrollback, terminal.buffer.normal.length - terminal.rows)
-            try {
-              await restoreTerminalCheckpoint(step.restoreBytes.subarray(0, checkpoint.resizeAfterRestoreBytes), async (data) => {
+            await applyTerminalCheckpoint(terminal, checkpoint, step.restoreBytes, {
+              scrollbackRows: policy.scrollbackRows,
+              resize: size => viewport.acceptOwnerSize(size),
+              write: bytes => restoreTerminalCheckpoint(bytes, async data => {
                 if (!disposed) await writeTerminal(data, 'checkpoint')
-              })
-              if (disposed) return false
-              terminal.options.scrollback = Math.max(scrollback, terminal.buffer.normal.length - terminal.rows)
-              if (checkpoint.size.cols !== checkpoint.restoreSize.cols || checkpoint.size.rows !== checkpoint.restoreSize.rows) {
-                viewport.acceptOwnerSize(checkpoint.size)
-              }
-              await restoreTerminalCheckpoint(step.restoreBytes.subarray(checkpoint.resizeAfterRestoreBytes), async (data) => {
-                if (!disposed) await writeTerminal(data, 'checkpoint')
-              })
-            } finally {
-              terminal.options.scrollback = Math.max(scrollback, terminal.buffer.normal.length - terminal.rows)
-            }
+              }),
+              isCancelled: () => disposed
+            })
             if (disposed) return false
             cursor = step.checkpoint.throughByte
             resizeRevision = step.checkpoint.resizeRevision

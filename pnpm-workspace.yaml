@@ -2,6 +2,13 @@ packages:
   - packages/*
   - apps/*
 
+# Verified together against the same xterm.js upstream revision (d3e32b344dfe).
+catalogs:
+  terminal:
+    '@xterm/xterm': 6.1.0-beta.303
+    '@xterm/headless': 6.1.0-beta.302
+    '@xterm/addon-unicode11': 0.10.0-beta.300
+
 allowBuilds:
   electron: true
   esbuild: true

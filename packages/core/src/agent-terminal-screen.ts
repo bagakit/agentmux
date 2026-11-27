@@ -1,3 +1,4 @@
+import { activateTerminalUnicodeWidth, applyTerminalCheckpoint, TERMINAL_PARSER_OPTIONS, UNICODE_WIDTH_VERSION } from '@agentmux/terminal-semantics'
 import headless, { type Terminal as HeadlessTerminal } from '@xterm/headless'
 import {
   AGENT_COMPOSER_SCAN_BACK_ROWS,
@@ -30,6 +31,7 @@ function lineText(line: AgentTerminalLine, end?: number): string {
 
 export class AgentTerminalScreen {
   private readonly terminal: HeadlessTerminal
+  readonly unicodeWidthVersion: string
   private nextByte = 0
   private trusted: boolean
   private resizeRevision: number
@@ -42,9 +44,10 @@ export class AgentTerminalScreen {
       cols,
       rows,
       scrollback: AGENT_SCREEN_SCROLLBACK_ROWS,
-      allowProposedApi: true,
+      ...TERMINAL_PARSER_OPTIONS,
       logLevel: 'off'
     })
+    this.unicodeWidthVersion = activateTerminalUnicodeWidth(this.terminal)
     // A retained suffix does not contain the terminal's earlier modes or cursor state.
     // Only a real terminal reset restores that authority; a synchronized update/clear
     // alone is not a full reset. Use xterm's parser so split control sequences work.
@@ -54,7 +57,7 @@ export class AgentTerminalScreen {
     })
   }
 
-  get authoritative(): boolean { return this.trusted }
+  get authoritative(): boolean { return this.trusted && this.unicodeWidthVersion === UNICODE_WIDTH_VERSION }
 
   get geometryRevision(): number { return this.resizeRevision }
 
@@ -67,17 +70,10 @@ export class AgentTerminalScreen {
     assertTerminalCheckpointRestore(checkpoint, restoreBytes)
     const policy = terminalCheckpointHistoryPolicy(checkpoint)
     if (policy.status !== 'observed') throw new AgentMuxError(policy.message, 'TERMINAL_HISTORY_POLICY_UNAVAILABLE')
-    const scrollback = policy.scrollbackRows
-    this.terminal.resize(checkpoint.restoreSize.cols, checkpoint.restoreSize.rows)
-    this.terminal.options.scrollback = Math.max(checkpoint.restoreScrollbackRows ?? scrollback, this.terminal.buffer.normal.length - this.terminal.rows)
-    try {
-      await new Promise<void>((resolve) => this.terminal.write(restoreBytes.subarray(0, checkpoint.resizeAfterRestoreBytes), resolve))
-      this.terminal.options.scrollback = Math.max(scrollback, this.terminal.buffer.normal.length - this.terminal.rows)
-      this.terminal.resize(checkpoint.size.cols, checkpoint.size.rows)
-      await new Promise<void>((resolve) => this.terminal.write(restoreBytes.subarray(checkpoint.resizeAfterRestoreBytes), resolve))
-    } finally {
-      this.terminal.options.scrollback = Math.max(scrollback, this.terminal.buffer.normal.length - this.terminal.rows)
-    }
+    await applyTerminalCheckpoint(this.terminal, checkpoint, restoreBytes, {
+      scrollbackRows: policy.scrollbackRows,
+      write: bytes => new Promise<void>(resolve => this.terminal.write(bytes, resolve))
+    })
     this.nextByte = checkpoint.throughByte
     this.resizeRevision = checkpoint.resizeRevision
     this.trusted = true
@@ -316,6 +312,10 @@ export class AgentTerminalScreenEvidence {
         if (this.failure) return fail(this.failureError(this.failure, options))
         if (this.disposed) return this.disposalReason ? fail(this.disposalReason) : abort()
         if (!replayFlushed) return
+        if (this.screen.unicodeWidthVersion !== UNICODE_WIDTH_VERSION) return fail(new AgentMuxError(
+          'Terminal Unicode width initialization failed; this screen observation is unverified.',
+          'TERMINAL_WIDTH_UNAVAILABLE'
+        ))
         if (!this.screen.authoritative) return fail(new AgentMuxError(
           'Earlier terminal output is no longer retained; the current screen cannot be fully reconstructed yet.',
           'OUTPUT_GAP'

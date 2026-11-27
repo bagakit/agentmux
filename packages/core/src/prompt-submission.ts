@@ -1911,7 +1911,7 @@ export class AgentPromptSubmissionCoordinator {
         !(error instanceof AgentMuxError) ||
         (error.code !== 'OUTPUT_GAP' && error.code !== 'AGENT_PROMPT_RENDER_TIMEOUT' &&
           error.code !== 'AGENT_PROMPT_READINESS_CANCELLED' &&
-          error.code !== 'TERMINAL_SIZE_UNKNOWN' &&
+          error.code !== 'TERMINAL_SIZE_UNKNOWN' && error.code !== 'TERMINAL_WIDTH_UNAVAILABLE' &&
           error.code !== 'TERMINAL_GEOMETRY_CHANGED')
       ) {
         throw error
@@ -1933,7 +1933,7 @@ export class AgentPromptSubmissionCoordinator {
         reason: error.code === 'OUTPUT_GAP' ? 'screen-evidence-gap'
           : error.code === 'AGENT_PROMPT_READINESS_CANCELLED' ||
             error.code === 'TERMINAL_GEOMETRY_CHANGED' ||
-            error.code === 'TERMINAL_SIZE_UNKNOWN'
+            error.code === 'TERMINAL_SIZE_UNKNOWN' || error.code === 'TERMINAL_WIDTH_UNAVAILABLE'
             ? 'screen-evidence-replaced'
           : 'prompt-render-timeout',
         submissionId,

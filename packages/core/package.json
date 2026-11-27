@@ -608,6 +608,7 @@
     "THIRD_PARTY_NOTICES.md"
   ],
   "dependencies": {
+    "@agentmux/terminal-semantics": "workspace:*",
     "@agentmux/cadence": "workspace:*",
     "@agentmux/capsule": "workspace:*",
     "@agentmux/conversation": "workspace:*",
@@ -622,7 +623,7 @@
     "@noble/hashes": "2.4.0",
     "@scure/base": "2.2.0",
     "@xmldom/xmldom": "0.9.12",
-    "@xterm/headless": "5.5.0",
+    "@xterm/headless": "catalog:terminal",
     "dequal": "2.0.3",
     "diff": "9.0.0",
     "fs-native-extensions": "1.5.1",

@@ -1,3 +1,4 @@
+import { applyTerminalCheckpoint } from '@agentmux/terminal-semantics'
 import type { AgentMuxClientEvent, AgentMuxRunAttachment, AgentMuxRunRef } from '@agentmux/core'
 import type { AgentMuxHostedClient } from '@agentmux/core/hosted'
 import { terminalCheckpointHistoryPolicy, terminalContinuationSteps } from '@agentmux/core/terminal-continuation'
@@ -81,21 +82,12 @@ export function createMobileTerminalReader({ client, agentSessionId, canvas, rep
         const checkpoint = step.checkpoint
         const policy = terminalCheckpointHistoryPolicy(checkpoint)
         if (policy.status !== 'observed') return
-        const scrollback = policy.scrollbackRows
         canvas.reset()
-        canvas.resize(checkpoint.restoreSize.cols, checkpoint.restoreSize.rows)
-        canvas.options.scrollback = Math.max(checkpoint.restoreScrollbackRows ?? scrollback, canvas.buffer.normal.length - canvas.rows)
-        try {
-          await restoreTerminalCheckpoint(step.restoreBytes.subarray(0, checkpoint.resizeAfterRestoreBytes), write)
-          if (closed) return
-          canvas.options.scrollback = Math.max(scrollback, canvas.buffer.normal.length - canvas.rows)
-          if (checkpoint.size.cols !== checkpoint.restoreSize.cols || checkpoint.size.rows !== checkpoint.restoreSize.rows) {
-            canvas.resize(checkpoint.size.cols, checkpoint.size.rows)
-          }
-          await restoreTerminalCheckpoint(step.restoreBytes.subarray(checkpoint.resizeAfterRestoreBytes), write)
-        } finally {
-          canvas.options.scrollback = Math.max(scrollback, canvas.buffer.normal.length - canvas.rows)
-        }
+        await applyTerminalCheckpoint(canvas, checkpoint, step.restoreBytes, {
+          scrollbackRows: policy.scrollbackRows,
+          write: bytes => restoreTerminalCheckpoint(bytes, write),
+          isCancelled: () => closed
+        })
         if (closed) return
         cursor = step.checkpoint.throughByte
         resizeRevision = step.checkpoint.resizeRevision

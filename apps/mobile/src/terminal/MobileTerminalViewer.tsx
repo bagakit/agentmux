@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 import * as Dialog from '@agentmux/client-ui/components/Modal'
 import { SemanticIcon } from '@agentmux/client-ui/icons'
 import { Terminal, type ITheme } from '@xterm/xterm'
-import { activateTerminalUnicodeWidth, UNICODE_WIDTH_VERSION } from '@agentmux/client-ui/terminal/unicode'
+import { activateTerminalUnicodeWidth, TERMINAL_PARSER_OPTIONS, UNICODE_WIDTH_VERSION } from '@agentmux/terminal-semantics'
 import { activateTerminalImages } from '@agentmux/client-ui/terminal/images'
 import type { MobileTerminalClient } from '../conversation/mobile-conversation-client'
 import type { ClientUiPlatform } from '@agentmux/client-ui/platform'
@@ -60,7 +60,7 @@ export function MobileTerminalViewer({ client, agentSessionId, connection, platf
       terminal.current?.dispose(); terminal.current = null; setCurrentCanvas(null); canvasSession.current = agentSessionId
     }
     if (!container.current || !agentSessionId || !visible || terminal.current) return
-    const canvas = new Terminal({ cols: 80, rows: 24, scrollback: 10_000, fontSize, lineHeight: 1.15, allowProposedApi: true,
+    const canvas = new Terminal({ cols: 80, rows: 24, scrollback: 10_000, fontSize, lineHeight: 1.15, ...TERMINAL_PARSER_OPTIONS,
       fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', disableStdin: true,
       altClickMovesCursor: false, mouseEventsRequireAlt: true, cursorBlink: false, cursorInactiveStyle: 'none', scrollOnUserInput: false,
       windowOptions: {}, theme: paletteRef.current ?? { background: '#151b1b', foreground: '#dce4e0', selectionBackground: '#bedbba40' } })

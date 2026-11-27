@@ -1,3 +1,4 @@
+import { interleaveTerminalReplay } from '@agentmux/terminal-semantics'
 import { AgentMuxError } from './errors.js'
 import type {
   AgentMuxRun,
@@ -58,8 +59,7 @@ export function assertTerminalCheckpointRestore(checkpoint: AgentMuxTerminalChec
   terminalCheckpointHistoryPolicy(checkpoint)
 }
 
-/** Validate the original Attachment DTO at another client boundary. This owner
- * also supplies the existing byte/resize ordering; it does not recreate a screen. */
+/** Validate the original Attachment DTO at another client boundary. */
 export function parseTerminalContinuation(value: unknown, snapshot: {
   run: Pick<AgentMuxRun, 'runId' | 'latestOutputBytes'>; resizeRevision: number
 }): AgentMuxTerminalContinuation {
@@ -108,42 +108,15 @@ export function* terminalContinuationSteps(snapshot: {
     for (const chunk of snapshot.replay) yield { type: 'data', ...chunk }
     return
   }
-  const invalid = invalidContinuation
-  const checkpoint = terminal.checkpoint
-  const resizes = terminal.resizes
-  if (checkpoint.runId !== snapshot.run.runId) invalid()
-  assertTerminalCheckpointRestore(checkpoint, terminal.restoreBytes)
+  const { checkpoint, resizes } = terminal
   yield { type: 'restore', checkpoint, restoreBytes: terminal.restoreBytes }
-  let cursor = checkpoint.throughByte
   let revision = checkpoint.resizeRevision
-  let resizeIndex = 0
-  function* resizeAtCursor(): Generator<AgentMuxTerminalContinuationStep> {
-    while (resizeIndex < resizes.length) {
-      const resize = resizes[resizeIndex]!
-      if (resize.throughByte < cursor) invalid()
-      if (resize.throughByte !== cursor) break
-      if (resize.resizeRevision !== revision + 1) invalid()
+  const endByte = yield* interleaveTerminalReplay(checkpoint.throughByte, snapshot.replay, resizes, {
+    invalidOrder: invalidContinuation,
+    onResize(resize) {
+      if (resize.resizeRevision !== revision + 1) invalidContinuation()
       revision = resize.resizeRevision
-      resizeIndex += 1
-      yield { type: 'resized', ...resize }
     }
-  }
-  for (const chunk of snapshot.replay) {
-    if (chunk.startByte !== cursor || chunk.endByte - chunk.startByte !== chunk.dataBytes.byteLength) invalid()
-    yield* resizeAtCursor()
-    while (cursor < chunk.endByte) {
-      const nextResize = resizes[resizeIndex]
-      const endByte = nextResize ? Math.min(chunk.endByte, nextResize.throughByte) : chunk.endByte
-      if (endByte <= cursor) invalid()
-      yield {
-        type: 'data', startByte: cursor, endByte,
-        dataBytes: chunk.dataBytes.subarray(cursor - chunk.startByte, endByte - chunk.startByte)
-      }
-      cursor = endByte
-      yield* resizeAtCursor()
-    }
-  }
-  yield* resizeAtCursor()
-  if (resizeIndex !== resizes.length || cursor !== snapshot.run.latestOutputBytes ||
-      revision !== snapshot.resizeRevision) invalid()
+  })
+  if (endByte !== snapshot.run.latestOutputBytes || revision !== snapshot.resizeRevision) invalidContinuation()
 }
