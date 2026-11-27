@@ -1,5 +1,8 @@
+import { renderAgentMuxMessageReferences } from '@agentmux/core/agent-message-render'
+import type { DurableAgentMuxMessage } from '@agentmux/core'
 import { act, useLayoutEffect } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { agentLocationKey } from '../src/navigation/mobile-agent-locations'
 import { useMobileAttentionCatalog } from '../src/navigation/use-mobile-attention-catalog'
 import { MobilePrimaryNavigation } from '../src/navigation/MobilePrimaryNavigation'
 import { MobileApp } from '../src/MobileApp'
@@ -41,15 +44,19 @@ describe('the shell attention reader', () => {
     replacement.client.forwardRpc = vi.fn(() => new Promise(resolve => { confirmReplacement = resolve })) as typeof replacement.client.forwardRpc
     function Reader({ client }: { client: typeof first.client }) {
       const state = useMobileAttentionCatalog(client, true, false)
-      return <MobilePrimaryNavigation current="focus" onSelect={() => {}} needsYou={state.items.length} needsYouUnconfirmed={state.unconfirmed} />
+      return <div data-peer-name={state.names.get(agentLocationKey('local', 'peer'))}>
+        <MobilePrimaryNavigation current="focus" onSelect={() => {}} needsYou={state.items.length} needsYouUnconfirmed={state.unconfirmed} />
+      </div>
     }
     const view = await mount(<Reader client={first.client} />)
     const badge = () => view.element.querySelector('[data-workface="focus"] .mobile-tab-badge')
     expect(badge()?.textContent).toBe('?')
     expect(badge()?.hasAttribute('data-count')).toBe(false)
-    await act(async () => confirmFirst({ catalog: catalog() }))
+    await act(async () => confirmFirst({ catalog: { ...catalog(), agentPresentation: [{ ...row, hostId: 'local' }] } }))
     expect(badge()?.textContent).toBe('1')
+    expect(view.element.querySelector('[data-peer-name]')?.getAttribute('data-peer-name')).toBe(row.name)
     await view.render(<Reader client={replacement.client} />)
+    expect(view.element.querySelector('[data-peer-name]')).toBeNull()
     expect(badge()?.textContent).toBe('?')
     expect(badge()?.hasAttribute('data-count')).toBe(false)
     await act(async () => confirmReplacement({ catalog: { ...catalog(), agentPresentation: [] } }))
@@ -101,6 +108,51 @@ describe('the shell attention reader', () => {
 })
 
 describe('actual MobileApp attention consumers', () => {
+  it('names each original Inbox sender from the same Host directory and keeps foreign or unknown sources distinct', async () => {
+    const f = fixture(), timer = intervals(), recipient = 'peer', hostId = 'local'
+    for (const id of [recipient, 'other']) f.sessions.set(id, { ...f.sessions.get(id)!, hostId })
+    let name = '图标设计'
+    const presentations = () => [row, ...[
+      { hostId, agentSessionId: 'other', name }, { hostId: 'remote-host', agentSessionId: 'other', name: '异地同名' },
+      { hostId, agentSessionId: 'historical', name: '历史发件人' }, { agentSessionId: 'missing', name: '未注明 Host' }
+    ].map(original => ({ ...row, ...original, group: 'idle', state: 'idle', stateMark: 'idle' as const }))]
+    f.client.forwardRpc = vi.fn().mockImplementation(async method => {
+      if (method === 'space.ls') return { catalog: { ...catalog(), agentPresentation: presentations() } }
+      if (method === 'app.snapshot') return { agents: [], workspaces: [], projects: [], executors: [], unavailable: [] }
+      return { goals: [], categories: [], topics: [], unavailable: [] }
+    })
+    const letters = [
+      ['first-letter', 'other', 'original-runtime'], ['foreign-letter', 'other', 'another-runtime'],
+      ['old-letter', 'historical', undefined], ['unknown-letter', 'missing', undefined]
+    ] as const
+    const messages = new Map<string, DurableAgentMuxMessage>(letters.map(([messageId, senderSessionId, runtime], index) => [messageId, {
+      sequence: index + 1, delivery: { state: 'queued', at: 1 }, envelope: { schema: 'agentmux.a2a.v1', messageId, operationId: 'op-' + messageId,
+        sender: { kind: 'agent-session', agentSessionId: senderSessionId }, senderSessionId, senderRunId: 'sender-run', ...(runtime ? { senderRuntimeId: runtime } : {}),
+        recipient: { kind: 'agent-session', agentSessionId: recipient }, recipientSessionId: recipient, recipientRunId: 'run-peer', createdAt: 1,
+        threadId: 'thread', correlationId: 'thread', replyTo: null, workspaceId: null, body: '信件正文 ' + messageId }
+    }]))
+    f.client.readMessage = vi.fn(async ({ messageId }) => messages.get(messageId) ?? null)
+    const submissionId = 'original-notice'
+    f.setTimeline({ agentSessionId: recipient, revision: 1, items: [{ id: 'system-context:' + submissionId, agentSessionId: recipient, kind: 'system_message',
+      source: 'agentmux', status: 'complete', title: 'AgentMux context', content: renderAgentMuxMessageReferences(letters.map(([messageId, senderSessionId]) => ({ messageId, senderSessionId }))),
+      a2aNotificationId: submissionId, inputRef: { kind: 'prompt', agentSessionId: recipient, expectedRun: { runId: 'run-peer' }, submissionId }, createdAt: 1, updatedAt: 1 }] })
+    await getDeviceWorkface().updatePresentation({ selectedSessionId: recipient, hostUrl: '', panel: 'conversation' },
+      { primary: 'focus', showSession: true, showGoalWork: false, identity: null, profile: null })
+    const view = await mount(<MobileApp restoreWorkface client={f.client} connection={connection} platform={createBrowserPlatform()} />)
+    await waitForElement(view.element, '[data-a2a-original-message-id="unknown-letter"] .log-turn__who')
+    const byline = (id: string) => view.element.querySelector(`[data-a2a-original-message-id="${id}"] .log-turn__who`)?.textContent
+    expect(byline('first-letter')).toBe('图标设计')
+    expect(byline('foreign-letter')).toBe('Agent')
+    expect(byline('old-letter')).toBe('历史发件人')
+    expect(byline('unknown-letter')).toBe('Agent')
+    expect(view.element.querySelector('[data-a2a-original-message-id="foreign-letter"] .log-turn__sender-id code')?.textContent).toBe('other')
+    name = '图标复核'
+    await timer.tick(15_000)
+    expect(byline('first-letter')).toBe('图标复核')
+    expect(f.client.readMessage).toHaveBeenCalledTimes(4)
+    expect(f.submit).not.toHaveBeenCalled()
+  })
+
   it.each(['mote', 'space'] as const)('uses just the visible %s directory reader for the root catalog', async home => {
     const f = fixture(), timer = intervals()
     const read = vi.fn()

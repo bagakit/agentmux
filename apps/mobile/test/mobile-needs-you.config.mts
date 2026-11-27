@@ -9,6 +9,8 @@ import { bundleIdentityRuntime } from '../../../packages/identity/scripts/runtim
 const root = resolve(import.meta.dirname, '../../..')
 const mutation = process.env.MOBILE_NEEDS_YOU_MUTATION, report = process.env.MOBILE_NEEDS_YOU_LOADED
 const variants: Record<string, { file: string; before: string; after: string }> = {
+  'ignore-peer-names': { file: 'apps/mobile/src/MobileApp.tsx', before: 'peerNames={conversationClient === client ? attention.names : undefined}', after: 'peerNames={undefined}' },
+  'borrow-foreign-sender': { file: 'apps/mobile/src/conversation/MobileConversationSurface.tsx', before: 'if (runtime && runtime !== client?.runtimeOwnerIdentity?.()?.runtimeId)', after: 'if (false)' },
   'trust-host-label': { file: 'apps/mobile/src/navigation/mobile-member-target.ts', before: 'region.execution.hostId === observedHost', after: 'Boolean(region.execution.hostId)' },
   'answer-replacement': { file: 'apps/mobile/src/conversation/MobileConversationSurface.tsx', before: 'request && requestKey && !focusRequestChanged', after: 'request && requestKey' },
   'answer-source-namesake': { file: 'apps/mobile/src/navigation/MobileSpatialNavigation.tsx', before: "item.reason === 'waiting' && !object.member", after: "item.reason === 'waiting'" },
@@ -26,7 +28,7 @@ const variants: Record<string, { file: string; before: string; after: string }> 
   'omit-mote-source': { file: 'apps/mobile/src/navigation/MobileNeedsYouAnswer.tsx', before: '...(moteSource ? { moteSource } : {})', after: '...{}' },
   'duplicate-directory-reader': { file: 'apps/mobile/src/MobileApp.tsx', before: 'connected && workspaceVisible, directoryVisible)', after: "connected && workspaceVisible, directoryVisible && home === 'focus')" },
   'silent-attention-failure': { file: 'apps/mobile/src/navigation/use-mobile-attention-catalog.ts', before: 'if (!disposed) publish(client, undefined, error instanceof Error ? error.message : String(error))', after: 'void error' },
-  'rerender-identical-attention': { file: 'apps/mobile/src/navigation/use-mobile-attention-catalog.ts', before: 'if (previous.client === source && previous.items === nextItems && previous.confirmed === confirmed && previous.issue === issue) return previous', after: 'if (false) return previous' }
+  'rerender-identical-attention': { file: 'apps/mobile/src/navigation/use-mobile-attention-catalog.ts', before: 'if (previous.client === source && previous.items === nextItems && previous.names === nextNames && previous.confirmed === confirmed && previous.issue === issue) return previous', after: 'if (false) return previous' }
 }
 if (mutation && !variants[mutation]) throw Error('Unknown needs-you mutation')
 const runtime = `export const identityRuntimeSource = ${JSON.stringify((await bundleIdentityRuntime()).source)};\n`
