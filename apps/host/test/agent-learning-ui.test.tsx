@@ -3,7 +3,7 @@ import { webcrypto } from 'node:crypto'
 import { rename } from 'node:fs/promises'
 import { act } from 'react'
 import type { Root } from 'react-dom/client'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest'
 import { learningPublicFixture } from './agent-learning-public-fixture.js'
 import { assertAppDocumentSender } from '../../desktop/src/main/ipc-sender-trust.js'
 import { composerConfig } from '../../desktop/test/helpers/composer-dom-fixture.js'
@@ -18,13 +18,16 @@ vi.mock('electron', () => ({ app: {}, nativeImage: {} }))
 const initial = useAppStore.getState()
 let container: HTMLDivElement, root: Root
 let pending: Set<Promise<unknown>>
+let dispose: (() => void) | undefined
+beforeAll(async () => { dispose = await useAppStore.getState().initialize() })
+afterAll(() => dispose?.())
 beforeEach(() => {
   vi.stubGlobal('crypto', webcrypto); vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
   container = document.createElement('div'); document.body.append(container); root = createClientUiRoot(container)
   pending = new Set()
 })
-afterEach(async () => { await act(async () => root.unmount()); useAppStore.setState(initial, true); document.body.replaceChildren(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
+afterEach(async () => { await act(async () => root.unmount()); useAppStore.setState(initial, true); document.body.replaceChildren(); vi.restoreAllMocks(); vi.unstubAllGlobals(); localStorage.clear() })
 function track<T>(promise: Promise<T>): Promise<T> { pending.add(promise); void promise.then(() => pending.delete(promise), () => pending.delete(promise)); return promise }
 async function settle() { await act(async () => { while (pending.size) await Promise.all([...pending]) }) }
 async function click(node: HTMLElement, wait = true) { await act(async () => node.click()); if (wait) await settle() }
@@ -68,6 +71,7 @@ async function consumer() {
   vi.spyOn(api.agentLearning, 'confirm').mockImplementation(bridge.confirm)
   vi.spyOn(api.topics, 'call').mockImplementation((method, input) => track(f.client.call(method, input)))
   vi.spyOn(api.spatial, 'read').mockImplementation(() => track(f.spatial.read()))
+  vi.spyOn(api.ui, 'requestStorageFlush').mockImplementation(() => track(Promise.resolve()))
   useAppStore.setState({ config, executorDetections: {}, hostExecutorInventories: {}, executeControl: async () => ({ operation: 'space.ls', ...(await track(f.client.call('space.ls', { target: {} }))) }) })
   const close = vi.fn(), render = async (active = true) => { await act(async () => root.render(<SessionLearningSurface source={{ hostId: 'local', agentSessionId: 'source' }} label="Original source work" active={active} onClose={close} />)); await settle() }
   return { ...f, config, frame, contents, invoke, close, render }
@@ -280,14 +284,15 @@ it('retains a known Topic selection and draft through an unavailable observation
   confirmation.focus()
   await click(confirmation); await waitFor(() => expect(container.textContent).toContain('Original result needs attention'))
   expect(document.activeElement).toBe(confirmation)
-  expect(confirmation.textContent).toBe('Result needs attention · Inspect original result')
-  expect(confirmation.getAttribute('aria-label')).toBe(confirmation.textContent)
+  expect(confirmation.textContent).toBe('Inspect original request')
   expect(confirmation.parentElement!.querySelector('[role="status"]')!.textContent).toContain('Original result needs attention')
-  expect(button('Inspect original request')).toBeDefined()
+  expect(button('Inspect original request')).toBe(confirmation)
+  expect([...container.querySelectorAll('button')].filter(node => node.textContent === 'Inspect original request')).toEqual([confirmation])
   vi.spyOn(api.topics, 'call').mockImplementation((method, input) => track(f.client.call(method, input)))
-  await click(button('Check original'))
-  expect(confirmation.getAttribute('aria-label')).toBe('Result needs attention · Inspect original result')
+  await click(confirmation)
+  await waitFor(() => expect(confirmation.textContent).toBe('Confirm & send for learning'))
   expect(container.textContent).toContain('Original result needs attention')
+  expect(container.textContent).toContain('The original Host confirms this operation has no approval')
   const current = (await f.client.call('agent.learning.inspect', { hostId: 'local', operationId: proposed.operationId })).operation!
   expect(current.approved).toBeNull(); expect(current.learner).toBeNull(); expect(current.candidate!.content).toBe(local)
   expect(f.started).toHaveLength(1); expect(f.inner.kernel.stop).not.toHaveBeenCalled()

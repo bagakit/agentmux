@@ -4,7 +4,7 @@ import { rename } from 'node:fs/promises'
 import { join } from 'node:path'
 import { act, StrictMode, useMemo, useRef, useState } from 'react'
 import type { Root } from 'react-dom/client'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest'
 import { createWorkspaceLayout } from '@agentmux/layout'
 import { learningPublicFixture } from '../../host/test/agent-learning-public-fixture'
 import { FocusContextRow } from '../src/renderer/src/components/FocusContextRow'
@@ -13,6 +13,7 @@ import { SessionLearningSurface } from '../src/renderer/src/components/SessionLe
 import { api } from '../src/renderer/src/lib/api'
 import { createFocusProjectionSelector } from '../src/renderer/src/lib/focus-context'
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
+import { WORKBENCH_USER_STATE_KEY } from '../src/renderer/src/lib/workbench-user-storage'
 import { useAppStore } from '../src/renderer/src/store'
 import { createClientUiRoot } from './helpers/client-ui-render'
 import { composerConfig, composerSession } from './helpers/composer-dom-fixture'
@@ -21,6 +22,9 @@ vi.mock('../src/renderer/src/components/TerminalView', () => ({ TerminalView: ()
 
 const initial = useAppStore.getState()
 let host: HTMLDivElement, root: Root
+let dispose: (() => void) | undefined
+beforeAll(async () => { dispose = await useAppStore.getState().initialize() })
+afterAll(() => dispose?.())
 beforeEach(() => {
   vi.stubGlobal('crypto', webcrypto)
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
@@ -35,6 +39,7 @@ afterEach(async () => {
   useAppStore.setState(initial, true)
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
+  localStorage.clear()
 })
 
 async function waitFor(assertion: () => void) {
@@ -66,7 +71,7 @@ async function learningScenario() {
 }
 
 const stage = () => host.querySelector<HTMLElement>('[data-derived-action="pass-on-experience"]')
-const button = (label: string) => host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!
+const button = (label: string) => [...host.querySelectorAll<HTMLButtonElement>('button')].find(node => node.getAttribute('aria-label') === label || node.textContent === label)!
 
 async function choose(label: string, choice: string) {
   const trigger = button(label)
@@ -103,6 +108,105 @@ it('distinguishes same-name Topics through explicit review and records the actua
   expect(operation?.approved?.target).toMatchObject({ topicId: other.topicId, zoneId: other.zoneId })
   expect(operation?.learner?.context).toBe('confirmed')
   expect(f.started).toHaveLength(2)
+})
+
+it.each([false, true])('checks a retained confirmation without resending it after a reply is lost (approved: %s)', async delivered => {
+  const f = await learningScenario()
+  const source = { hostId: 'local', agentSessionId: 'source' }
+  const key = JSON.stringify([source.hostId, source.agentSessionId])
+  let written: string | null = null
+  const confirm = vi.mocked(api.agentLearning.confirm).mockImplementationOnce(async input => {
+    written = localStorage.getItem(WORKBENCH_USER_STATE_KEY)
+    if (delivered) await f.authority.confirm(input)
+    throw new Error('The original confirmation reply was lost.')
+  })
+  const render = () => root.render(<SessionLearningSurface active source={source} label="Original work" onClose={() => {}} />)
+  await act(async () => render())
+  await waitFor(() => expect(stage()?.querySelector('textarea')?.value).toBe(f.operation.candidate!.content))
+  await choose('Learning destination', 'Mote · local')
+  await choose('Learning Executor', 'Original saved Executor')
+  await act(async () => button('Confirm & send for learning').click())
+  await waitFor(() => expect(stage()?.textContent).toContain('The original confirmation reply was lost.'))
+  expect(button('Learning destination').disabled).toBe(true)
+  expect(button('Learning Executor').disabled).toBe(true)
+  expect(stage()?.textContent).not.toContain('Retry exact confirmation')
+  expect(confirm).toHaveBeenCalledOnce()
+  const input = confirm.mock.calls[0]![0]
+  expect(written).not.toBeNull()
+  const saved = JSON.parse(written!).state
+  expect(saved.agentLearningReviewDrafts[key]).toMatchObject({
+    operationId: f.operation.operationId, target: f.targets[0], executorId: input.executorId,
+    confirmation: { attemptId: input.confirmationId, ownerRuntimeId: input.ownerRuntimeId, expectedRevision: f.operation.revision, candidateDigest: input.candidateDigest }
+  })
+
+  const call = vi.mocked(api.agentLearning.call)
+  call.mockClear()
+  let inspectAvailable = false
+  call.mockImplementation((method, params) => {
+    if (method === 'agent.learning.ls') return Promise.reject(new Error('The operation list is unavailable.'))
+    if (method === 'agent.learning.inspect' && !inspectAvailable) return Promise.reject(new Error('The exact operation read is unavailable.'))
+    return f.client.call(method, params)
+  })
+  await act(async () => {
+    root.unmount()
+    const restored = useAppStore.persist.getOptions().merge!(saved, useAppStore.getState())
+    useAppStore.setState(restored, true)
+    root = createClientUiRoot(host)
+    render()
+  })
+  await waitFor(() => expect(stage()?.textContent).toContain('The exact operation read is unavailable.'))
+  expect(useAppStore.getState().agentLearningReviewDrafts[key]).toMatchObject({ confirmation: { attemptId: input.confirmationId }, target: f.targets[0] })
+  expect(confirm).toHaveBeenCalledOnce()
+  inspectAvailable = true
+  const inspect = [...stage()!.querySelectorAll<HTMLButtonElement>('button')].find(node => node.textContent === 'Inspect original request')!
+  await act(async () => inspect.click())
+  await waitFor(() => expect(useAppStore.getState().agentLearningReviewDrafts[key]!.confirmation).toBeUndefined())
+  expect(call.mock.calls.filter(([method]) => method === 'agent.learning.ls')).toEqual([])
+  expect(call.mock.calls.filter(([method]) => method === 'agent.learning.inspect')).toEqual([
+    ['agent.learning.inspect', { hostId: source.hostId, operationId: f.operation.operationId }],
+    ['agent.learning.inspect', { hostId: source.hostId, operationId: f.operation.operationId }]
+  ])
+  expect(confirm).toHaveBeenCalledOnce()
+
+  let operation = (await f.client.call('agent.learning.inspect', { hostId: source.hostId, operationId: f.operation.operationId })).operation!
+  if (delivered) {
+    expect(stage()?.textContent).toContain('Reviewed candidate confirmed')
+    expect(operation.approved?.target).toEqual(f.targets[0])
+  } else {
+    expect(operation.approved).toBeNull()
+    expect(f.started).toHaveLength(1)
+    await choose('Learning destination', 'Topic · local')
+    await act(async () => button('Confirm & send for learning').click())
+    await waitFor(() => expect(stage()?.textContent).toContain('Reviewed candidate confirmed'))
+    operation = (await f.client.call('agent.learning.inspect', { hostId: source.hostId, operationId: f.operation.operationId })).operation!
+    expect(operation.approved?.target).toEqual(f.targets[1])
+    expect(confirm).toHaveBeenCalledTimes(2)
+  }
+  expect(operation.learner?.context).toBe('confirmed')
+  expect(f.started).toHaveLength(2)
+})
+
+it('retains the original choices when confirmation cannot checkpoint and sends only on a new click', async () => {
+  const f = await learningScenario()
+  const source = { hostId: 'local', agentSessionId: 'source' }
+  await act(async () => root.render(<SessionLearningSurface active source={source} label="Original work" onClose={() => {}} />))
+  await waitFor(() => expect(stage()?.querySelector('textarea')?.value).toBe(f.operation.candidate!.content))
+  await choose('Learning destination', 'Mote · local')
+  await choose('Learning Executor', 'Original saved Executor')
+  const flush = vi.spyOn(api.ui, 'requestStorageFlush').mockRejectedValue(new Error('The original review checkpoint was unavailable.'))
+  await act(async () => button('Confirm & send for learning').click())
+  await waitFor(() => expect(stage()?.textContent).toContain('The original review checkpoint was unavailable.'))
+  expect(api.agentLearning.confirm).not.toHaveBeenCalled()
+  expect(useAppStore.getState().agentLearningReviewDrafts[JSON.stringify(['local', 'source'])]).toMatchObject({
+    operationId: f.operation.operationId, target: f.targets[0], executorId: 'saved'
+  })
+  expect(button('Confirm & send for learning').disabled).toBe(false)
+  flush.mockResolvedValue(undefined)
+  await act(async () => button('Confirm & send for learning').click())
+  await waitFor(() => expect(stage()?.textContent).toContain('Reviewed candidate confirmed'))
+  expect(api.agentLearning.confirm).toHaveBeenCalledOnce()
+  const inspected = (await f.client.call('agent.learning.inspect', { hostId: source.hostId, operationId: f.operation.operationId })).operation!
+  expect(inspected.approved?.target).toEqual(f.targets[0])
 })
 
 it.each(['partial topic list', 'missing spatial snapshot', 'failed spatial read'] as const)('keeps only the selected original Topic identifiable after a %s', async unavailable => {
@@ -191,7 +295,7 @@ it.each(['partial topic list', 'missing spatial snapshot', 'failed spatial read'
     await rename(temporarilyRemoved, selected.directoryPath)
   }
   await f.topics.renameTitle(f.workspace, selected.topicId, 'Updated learning destination')
-  await act(async () => refresh().click())
+  await act(async () => (unavailable === 'partial topic list' ? button('Refresh destinations') : refresh()).click())
   if (unavailable === 'partial topic list') await choose('Learning destination', 'Updated learning destination')
   await waitFor(() => expect(chosen.textContent).toContain('Updated learning destination'))
   expect(chosen.dataset.value).toBe(exactValue)
@@ -343,4 +447,60 @@ it('keeps a later adjacent focus when the original experience entry is still eli
   expect(stage()).toBeNull()
   expect(attemptedReturn).not.toHaveBeenCalled()
   expect(document.activeElement).toBe(later)
+})
+
+it.each([false, true])('does not regress a confirmed receipt when another mounted view receives a delayed same-revision read (previous confirmation lost: %s)', async lost => {
+  const f = await learningScenario()
+  const source = { hostId: 'local', agentSessionId: 'source' }
+  const props = { source, label: 'Original work', onClose() {} }
+  function Workfaces({ showSecond }: { showSecond: boolean }) {
+    return <><div data-view="first"><SessionLearningSurface {...props} active={lost || !showSecond} /></div>
+      {showSecond ? <div data-view="second"><SessionLearningSurface {...props} active /></div> : null}</>
+  }
+  const second = () => host.querySelector<HTMLElement>('[data-view="second"]')
+  await act(async () => root.render(<Workfaces showSecond={false} />))
+  await waitFor(() => expect(stage()?.querySelector('textarea')?.value).toBe(f.operation.candidate!.content))
+  await choose('Learning destination', 'Mote · local')
+  await choose('Learning Executor', 'Original saved Executor')
+  let releaseConfirm!: () => void, releaseInspect!: () => void
+  const confirmGate = new Promise<void>(resolve => { releaseConfirm = resolve })
+  const inspectGate = new Promise<void>(resolve => { releaseInspect = resolve })
+  const confirm = vi.mocked(api.agentLearning.confirm).mockImplementationOnce(async input => {
+    if (lost) throw new Error('The first confirmation did not return.')
+    await confirmGate
+    return f.authority.confirm(input)
+  })
+  try {
+    await act(async () => button('Confirm & send for learning').click())
+    await waitFor(() => expect(confirm).toHaveBeenCalledOnce())
+    if (lost) await waitFor(() => expect(stage()?.textContent).toContain('The first confirmation did not return.'))
+    let observed: Awaited<ReturnType<typeof f.client.call<'agent.learning.inspect'>>> | undefined
+    let pending: Promise<unknown> | undefined
+    vi.mocked(api.agentLearning.call).mockImplementation((method, input) => {
+      const response = f.client.call(method, input)
+      if (method !== 'agent.learning.inspect' || pending) return response
+      const held = response.then(async result => {
+        observed = result as typeof observed
+        await inspectGate
+        return result
+      })
+      pending = held
+      return held
+    })
+    await act(async () => root.render(<Workfaces showSecond />))
+    await waitFor(() => expect(observed?.operation).toMatchObject({ revision: f.operation.revision, approved: null }))
+    if (lost) {
+      await act(async () => button('Inspect original request').click())
+      await waitFor(() => expect(stage()?.textContent).toContain('The original Host confirms this operation has no approval'))
+      await act(async () => button('Confirm & send for learning').click())
+    } else await act(async () => releaseConfirm())
+    await waitFor(() => expect(second()?.textContent).toContain('Reviewed candidate confirmed'))
+    const confirmation = await f.client.call('agent.learning.inspect', { hostId: source.hostId, operationId: f.operation.operationId })
+    expect(confirmation.operation).toMatchObject({ revision: f.operation.revision, approved: { target: f.targets[0] } })
+    await act(async () => { releaseInspect(); await pending })
+    expect(second()?.textContent).toContain('Reviewed candidate confirmed')
+    expect(second()?.textContent).not.toContain('The original Host confirms this operation has no approval')
+  } finally {
+    await act(async () => { releaseConfirm(); releaseInspect() })
+  }
 })
