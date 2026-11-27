@@ -19,10 +19,12 @@ import * as core from '../../../packages/core/src/index.js'
 import { AgentMuxHostedRuntimeService } from '../../../packages/core/src/hosted-runtime-service.js'
 import { connectHostedAgentMux } from '../../../packages/core/src/hosted-client.js'
 import { hostedTestOwner } from '../../../packages/core/test/helpers/hosted-runtime-port.js'
+import { settledConversationOpening } from '../../../packages/core/test/helpers/settled-conversation-opening.js'
 import { rpcOwnerFixture } from '../../../packages/core/test/helpers/public-rpc-owner.js'
 import { createWorkspaceLayout } from '../../../packages/core/src/spatial-layout.js'
 import { createConnectionServices } from '../../../packages/connectors/src/connection-services.js'
 import { createPublicationConversationPort } from '../../../packages/connectors/src/core-conversation-port.js'
+import { conversationMessageSourceKey } from '@agentmux/client-ui/conversation-message-location'
 import { composerDOM } from './helpers/composer-dom-fixture'
 import { MobileConversationSurface } from '../../mobile/src/conversation/MobileConversationSurface'
 import { createBrowserPlatform } from '../../mobile/src/platform/browser'
@@ -45,7 +47,9 @@ const nativeSource = { providerId: 'codex', nativeSessionId: 'user-card-native' 
 const nativeRow = (id: string, text: string, phase: 'commentary' | 'final_answer') => JSON.stringify({ type: 'response_item', payload: {
   type: 'message', id, role: 'assistant', phase, content: [{ type: 'output_text', text }]
 } }) + '\n'
-const feishuText = (card: { elements?: Array<{ text?: { content?: string } }> }) => card.elements?.map(element => element.text?.content ?? '').join('\n') ?? ''
+type FeishuColumnCard = { body?: { elements: { columns?: { elements: { tag: string; content?: string }[] }[] }[] } }
+const feishuUserText = (card: FeishuColumnCard) => (card.body?.elements ?? []).flatMap(row => row.columns ?? [])
+  .flatMap(column => column.elements).filter(element => element.tag === 'markdown').map(element => element.content).join('\n')
 const discordText = (card: { components: Array<{ components: Array<{ content?: string }> }> }) => card.components[0]!.components.map(element => element.content ?? '').join('\n')
 
 async function fixture() {
@@ -118,14 +122,19 @@ it('authenticated mounted Mobile saves waiting input into both native User cards
   const receipt = entry.item.receipt
   expect(receipt.status).toBe('waiting'); expect(entry.item.intent.source).toMatchObject({ authorHuman: true, prompt: body })
   expect(f.inner.kernel.input).not.toHaveBeenCalled()
-  await vi.waitFor(() => expect(dom.container.querySelector('.conversation-submission-summary')?.textContent).toContain('已保存 · 等待 Agent'), { timeout: 10_000 })
-  expect(dom.container.querySelectorAll('[data-submission-id]')).toHaveLength(1)
-  expect(dom.container.querySelector('.conversation-submission-summary')?.textContent).not.toContain('未确认')
-  const waitingPage = await client.readAgentConversation({ hostId: 'local', agentSessionId: 'original-agent' })
+  if (receipt.key.kind !== 'prompt') throw Error('The saved Mobile prompt must have its original submission key')
+  const sourceKey = conversationMessageSourceKey(receipt.key.agentSessionId, { kind: 'captured', recordId: 'prompt:' + receipt.key.submissionId })
+  const receipts = () => [...dom.container.querySelectorAll<HTMLElement>('.conversation-send-receipt')].filter(row => row.dataset.messageSourceKey === sourceKey)
+  const summary = (status: string) => receipts()[0]?.querySelector<HTMLElement>(`[data-input-status="${status}"]`)
+  await vi.waitFor(() => expect(summary('waiting')?.textContent).toContain('等待 Agent'), { timeout: 10_000 })
+  expect(receipts()).toHaveLength(1)
+  expect(summary('waiting')!.textContent).not.toContain('未确认')
+  const readOriginal = () => settledConversationOpening(request => client.readAgentConversation(request), { hostId: 'local', agentSessionId: 'original-agent' })
+  const waitingPage = await readOriginal()
   await vi.waitFor(async () => {
     const cards = nativeCards(), bound = (await services.connections.bindings!.list({})).bindings
     const diagnosis = JSON.stringify(bound.map(binding => ({cut: binding.sourceFrontier, operations: services.publication!.store.list(binding), coverage: services.publication!.store.coverage(binding)})))
-    expect(cards.feishu.filter(card => feishuText(card).includes(body)), diagnosis).toHaveLength(1)
+    expect(cards.feishu.filter(card => feishuUserText(card).includes(body)), diagnosis).toHaveLength(1)
     expect(cards.discord.filter(card => discordText(card).includes(body))).toHaveLength(1)
   }, { timeout: 10_000 })
   const bindings = (await services.connections.bindings!.list({})).bindings
@@ -162,10 +171,10 @@ it('authenticated mounted Mobile saves waiting input into both native User cards
   expect(feishu.messageCalls().some(call => call.method === 'PATCH' && call.body.includes(body))).toBe(true)
   expect(discord.calls.some(call => call.method === 'PATCH' && call.body.includes(body))).toBe(true)
   expect(f.inner.kernel.input).toHaveBeenCalledOnce(); expect(f.inner.kernel.stop).not.toHaveBeenCalled()
-  const read = await client.readAgentConversation({ hostId: 'local', agentSessionId: 'original-agent' })
+  const read = await readOriginal()
   const userRecords = read.items.flatMap(value => value.kind === 'item' ? value.item.records : []).filter(record => record.original.kind === 'captured' && record.original.item.kind === 'user_message')
   expect(userRecords).toHaveLength(1)
-  await vi.waitFor(() => expect(dom.container.querySelector('.conversation-submission-summary')?.textContent).toContain('已送入终端 · Agent 接收未确认'), { timeout: 10_000 })
+  await vi.waitFor(() => expect(summary('terminal-confirmed')?.textContent).toContain('Agent 接收待核实'), { timeout: 10_000 })
   if (process.env.SAVED_INPUT_SCENE_DIRECTORY) {
     await mkdir(process.env.SAVED_INPUT_SCENE_DIRECTORY, { recursive: true })
     await writeFile(join(process.env.SAVED_INPUT_SCENE_DIRECTORY, 'waiting-scene.json'), JSON.stringify(waitingPage, null, 2))
@@ -202,7 +211,7 @@ it('a journal-first crash followed by a later native binding cut never publishes
     services.publication!.refresh()
     for (const binding of bindings) expect(services.publication!.store.coverage(binding).gaps.some(gap => gap.reason === 'start-cut-unconfirmed')).toBe(true)
   }, { timeout: 10_000 })
-  expect(nativeCards().feishu.filter(card => feishuText(card).includes(body))).toHaveLength(0)
+  expect(nativeCards().feishu.filter(card => feishuUserText(card).includes(body))).toHaveLength(0)
   expect(nativeCards().discord.filter(card => discordText(card).includes(body))).toHaveLength(0)
   expect((await reader.readAgentInputMailbox({ agentSessionId: 'original-agent' })).items).toHaveLength(1)
   expect(f.inner.kernel.input).toHaveBeenCalledOnce(); expect(f.inner.kernel.stop).not.toHaveBeenCalled()
