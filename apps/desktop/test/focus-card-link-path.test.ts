@@ -6,6 +6,7 @@ const view = box(0, 0, 660, 145)
 const creator = box(456, 42, 643, 124)
 const child = box(10, 42, 197, 124)
 const interveningCard = box(199, 0, 454, 145)
+const ringAnchors = { outgoing: { x: 620, y: 106 }, incoming: { x: 170, y: 106 }, outgoingAtRight: true }
 
 function sampleDirectCurve(path: string | null) {
   expect(path).not.toBeNull()
@@ -19,20 +20,20 @@ function sampleDirectCurve(path: string | null) {
   })
 }
 
-it('bows visibly between facing ports and points from the creator to the child', () => {
-  const path = focusCardLinkPath(creator, child, view, view, [])
+it('bows visibly between the original badge rings and points from the creator to the child', () => {
+  const path = focusCardLinkPath(creator, child, view, view, [], [], ringAnchors)
   const samples = sampleDirectCurve(path)
-  expect(samples[0]?.x).toBe(creator.left)
-  expect(samples.at(-1)).toEqual({ x: child.right, y: 83 })
+  expect(samples[0]).toEqual({ x: 620, y: 113.5 })
+  expect(samples.at(-1)).toEqual({ x: 177.5, y: 106 })
   const [, , , , , , lastControlX, lastControlY] = path!.split(' ').map(Number)
-  expect(lastControlX).toBeGreaterThan(child.right)
-  expect(lastControlY).toBe(83)
+  expect(lastControlX).toBeGreaterThan(177.5)
+  expect(lastControlY).toBe(106)
   expect(path).not.toContain(' L ')
   expect(Math.abs(samples[20]!.y - samples[0]!.y)).toBeGreaterThan(5)
 })
 
 it('keeps a visible curve when every route overlaps the intervening card', () => {
-  const curve = focusCardLinkPath(creator, child, view, view, [interveningCard], [interveningCard])
+  const curve = focusCardLinkPath(creator, child, view, view, [interveningCard], [interveningCard], ringAnchors)
   expect(curve).toContain(' C ')
   const middle = sampleDirectCurve(curve)[20]!
   expect(middle.x).toBeGreaterThan(interveningCard.left)
@@ -42,10 +43,10 @@ it('keeps a visible curve when every route overlaps the intervening card', () =>
 })
 
 it('takes the clearer side of an overlapping card when text occupies the other side', () => {
-  const text = box(199, 85, 454, 125)
-  const curve = focusCardLinkPath(creator, child, view, view, [interveningCard], [text])
+  const text = box(199, 106, 454, 145)
+  const curve = focusCardLinkPath(creator, child, view, view, [interveningCard], [text], ringAnchors)
   const throughCard = sampleDirectCurve(curve).filter(point => point.x > text.left && point.x < text.right)
-  expect(throughCard.length).toBeGreaterThan(20)
+  expect(throughCard.length).toBeGreaterThan(10)
   expect(Math.max(...throughCard.map(point => point.y))).toBeLessThan(text.top)
 })
 

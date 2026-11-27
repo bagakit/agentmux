@@ -8,17 +8,33 @@ import { FocusPlacementScope } from '../src/renderer/src/lib/use-focus-context-p
 
 const edges = [{ from: 'creator', to: 'child', creator: 'Creator', child: 'Child' }]
 let host: HTMLDivElement, root: Root
+let geometryReads: number
+let observed: Set<Element>
+let publishIntersections: () => void
 
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   host = document.createElement('div')
   document.body.append(host)
   root = createRoot(host)
+  geometryReads = 0
+  observed = new Set()
+  vi.stubGlobal('IntersectionObserver', class {
+    constructor(callback: IntersectionObserverCallback) {
+      publishIntersections = () => callback([...observed].map(target =>
+        ({ target, isIntersecting: !target.closest('[data-offscreen]') }) as IntersectionObserverEntry), this as unknown as IntersectionObserver)
+    }
+    observe(target: Element) { observed.add(target) }
+    unobserve(target: Element) { observed.delete(target) }
+    disconnect() { observed.clear() }
+  })
   // happy-dom has no layout. Give each physical occurrence its own glyph position.
   vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+    geometryReads++
     const slot = this.closest<HTMLElement>('[data-focus-card-key]')
     if (!slot) return new DOMRect(0, 0, 600, 400)
     const x = Number(slot.dataset.x)
+    if (slot.hasAttribute('data-offscreen')) return new DOMRect(x, 800, 100, 80)
     if (this.matches('[data-focus-creation-port]')) return new DOMRect(x + 40, 90, 12, 12)
     return new DOMRect(x, 40, 100, 80)
   })
@@ -33,7 +49,7 @@ afterEach(async () => {
   vi.unstubAllGlobals()
 })
 
-function Board({ list = false, anotherGroup = false }) {
+function Board({ list = false, anotherGroup = false, offscreen = 0 }) {
   const [selected, select] = useState<string | null>(null)
   function creator(x: number, pin = false) {
     return <FocusPlacementCard cardKey="creator" data-x={x} data-focus-agent-pin={pin || undefined}
@@ -51,6 +67,7 @@ function Board({ list = false, anotherGroup = false }) {
         </FocusPlacementCard>
       </FocusPlacementScope.Provider>
       {anotherGroup && <FocusPlacementScope.Provider value="second">{creator(320)}</FocusPlacementScope.Provider>}
+      {Array.from({ length: offscreen }, (_, index) => <FocusPlacementCard key={index} cardKey={`irrelevant-${index}`} data-x={320} data-offscreen />)}
     </section>
   </div></div>
 }
@@ -105,4 +122,26 @@ it('uses the ordinary card for a related Agent and leaves multiple independent o
   await ring(null)
   await act(async () => button(320).focus())
   await ring(320)
+})
+
+it('remeasures the same bounded geometry while an unrelated retained lane grows outside the scrollport', async () => {
+  await act(async () => root.render(<Board />))
+  await act(async () => button(210).click())
+  await act(async () => publishIntersections())
+  await ring(210)
+  const readOnScroll = async () => {
+    geometryReads = 0
+    await act(async () => {
+      host.querySelector('.focus-project-lanes__rows')!.dispatchEvent(new Event('scroll'))
+      await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
+    })
+    return geometryReads
+  }
+  const small = await readOnScroll()
+  expect(small).toBeGreaterThan(0)
+  await act(async () => root.render(<Board offscreen={1000} />))
+  await vi.waitFor(() => expect([...observed].some(node => node.getAttribute('data-focus-card-key') === 'irrelevant-999')).toBe(true))
+  await act(async () => publishIntersections())
+  await ring(210)
+  expect(await readOnScroll()).toBe(small)
 })
