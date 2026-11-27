@@ -75,6 +75,9 @@ describe('original Run passive mobile reader', () => {
     h.attach.mockReturnValueOnce(admission.promise); h.reader.setVisible(true)
     await vi.advanceTimersByTimeAsync(6_100)
     expect(h.reports.at(-1)).toMatchObject({ phase: 'pending', notice: expect.stringContaining('终端输出还没返回') })
+    expect(h.reports.at(-1)?.notice).toContain('终端状态未知')
+    await h.reader.retry()
+    expect(h.reports.at(-1)?.notice).toContain('仍在等待原终端的输出回执')
     const notice = h.reports.at(-1)!.notice
     h.emit({ type: 'connection-state', observationOrigin: { kind: 'runtime-connection', boundary: 'consumer-core' }, state: 'restored', evidence: { source: 'user', observedAt: _newTailFixtureEpoch(0, 0, 1) } })
     expect(h.reports.at(-1)?.notice).toBe(notice)
@@ -108,6 +111,38 @@ describe('original Run passive mobile reader', () => {
     expect(h.reader.facts().resizeRevision).toBe(1)
     expect(h.reports.at(-1)?.message).toBe('已读取终端输出。')
     h.output(103, encode('de')); await settle(); expect(h.bytes).toEqual([...encode('synthetic screen seedabcde')])
+    await h.reader.dispose()
+  })
+
+  it.each([false, true])('keeps a recovered resize when the queued event is already covered (newer resize: %s)', async newer => {
+    const h = harness(); h.reader.setVisible(true); await settle()
+    const original = { throughByte: 2, resizeRevision: 1, size: { cols: 61, rows: 19 } }
+    const next = { throughByte: 3, resizeRevision: 2, size: { cols: 132, rows: 24 } }
+    const resizes = newer ? [original, next] : [original]
+    h.replay.mockResolvedValueOnce(snapshot(encode('abcd'), { checkpoint: 0, resizes }))
+    h.emit({ type: 'terminal-resized', run: { runId: 'run-original' }, cols: original.size.cols, rows: original.size.rows,
+      throughByte: original.throughByte, resizeRevision: original.resizeRevision })
+    await settle()
+    expect(h.sizes).toEqual(newer ? [[80, 24], [61, 19], [132, 24]] : [[80, 24], [61, 19]])
+    expect(h.reader.facts()).toMatchObject({ cursor: 4, resizeRevision: newer ? 2 : 1 })
+    expect(h.reports.at(-1)?.notice).toBeNull()
+    h.output(4, encode('e')); await settle()
+    expect(h.bytes).toEqual([...encode('\x1b[0mabcde')])
+    await h.reader.dispose()
+  })
+
+  it('keeps live bytes and the parsed cursor when a manual refresh returns an earlier cut', async () => {
+    const h = harness(snapshot(new Uint8Array(), { checkpoint: 0 }))
+    h.reader.setVisible(true); await settle()
+    const read = deferred<AgentMuxRunAttachment>(); h.replay.mockReturnValueOnce(read.promise)
+    const refresh = h.reader.retry()
+    await vi.waitFor(() => expect(h.replay).toHaveBeenCalledExactlyOnceWith({ runId: 'run-original' }, 0, 'terminal'))
+    h.output(0, encode('ABCDE')); await settle()
+    read.resolve(snapshot(encode('AB'), { checkpoint: 0 }))
+    await refresh; await settle()
+    expect(h.reader.facts()).toMatchObject({ cursor: 5, queuedItems: 0 })
+    expect(new TextDecoder().decode(new Uint8Array(h.bytes))).toMatch(/ABCDE$/u)
+    expect(h.reports.at(-1)?.notice).toBeNull()
     await h.reader.dispose()
   })
 
