@@ -104,6 +104,17 @@ it('finds across inline Markdown in the original Activity body, preserving text 
   expect(viewport.scrollTop).toBe(27)
 })
 
+it('updates a placed trigger and navigates matches without rendering unchanged reading content', async () => {
+  const readingContent = vi.fn((trigger: ReactNode) => <>{trigger}<article className="text">some two some</article></>)
+  await render(<ReadingFind source="stable" label="loaded text" bodySelector=".text" scrollSelector=".text">{readingContent}</ReadingFind>)
+  const trigger = button('Find in loaded text')
+  await click(trigger); expect(trigger.getAttribute('aria-expanded')).toBe('true')
+  await query('some'); expect(count()).toBe('1 / 2')
+  await click(button('Next match')); expect(count()).toBe('2 / 2')
+  await click(button('Close find')); expect(trigger.getAttribute('aria-expanded')).toBe('false')
+  expect(readingContent).toHaveBeenCalledTimes(1)
+})
+
 it('reveals the original match below the sticky reading ruler', async () => {
   await render(activity([item('one', 'one unique match')]))
   const viewport = host.querySelector<HTMLElement>('.activity-feed')!
