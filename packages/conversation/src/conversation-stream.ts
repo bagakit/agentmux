@@ -20,7 +20,9 @@ export type ConversationNativeInputTarget = { turnId: string; queuedSubmissionId
 export type ConversationRecordProvenance = {
   sameEvent?: ConversationItemRef
   /** Canonical Provider item identity; physical recordId remains independent. */
-  nativeInput?: { source: AgentSessionHistorySource; semanticItemId: string; clientCorrelation: string } & ConversationNativeInputTarget
+  nativeInput?: { source: AgentSessionHistorySource; semanticItemId: string; clientCorrelation: string
+    /** Physical user-message record identified by this Provider's typed observation. */
+    userMessageRecordId?: string } & ConversationNativeInputTarget
   /** Core confirmed this native item against the original durable input claim. No sharing/control authority. */
   adoptedInput?: { key: AgentPromptInputKey; purpose?: 'a2a-notification' }
   nativeInvocationScope?: Omit<ConversationInvocation, 'callId'>
@@ -352,7 +354,8 @@ export function conversationNativeInputWitness(record: ConversationInputRecord):
   // Only an exact qualified witness can relate its complete token/source/target to a key.
   const target = fact && (fact.queuedSubmissionId === undefined
     ? (record.original.item.kind === 'user-message' || record.original.item.kind === 'activity' && fact.semanticItemId === record.reference.source.recordId &&
-      (!adopted || adopted.purpose === 'a2a-notification')) &&
+      (!adopted || adopted.purpose === 'a2a-notification' || fact.userMessageRecordId !== undefined &&
+        conversationSameEventTarget(record, fact.source)?.source.recordId === fact.userMessageRecordId)) &&
       record.original.item.turnId === fact.turnId && typeof fact.turnId === 'string'
       ? { turnId: fact.turnId } : undefined
     : fact.turnId === undefined && record.original.item.turnId === undefined && fact.queuedSubmissionId === fact.clientCorrelation

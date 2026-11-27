@@ -12,6 +12,8 @@ export async function confirmNativeInputAdoption(item: AgentSessionHistoryItem, 
   readClaim: (key: AgentPromptInputKey) => Promise<AgentPromptSubmissionRecord | null>, signal?: AbortSignal): Promise<AgentSessionHistoryItem> {
   const native = item.conversation?.nativeInput
   const { adoptedInput: _untrusted, ...conversation } = item.conversation ?? {}
+  // A previously projected user-observation link is qualified again against this read's claim.
+  if (native?.userMessageRecordId !== undefined) delete conversation.sameEvent
   const original = item.conversation ? { ...item, conversation } : item
   if (!native) return original
   const key = nativeInputCorrelationKey(native.clientCorrelation)
@@ -20,7 +22,7 @@ export async function confirmNativeInputAdoption(item: AgentSessionHistoryItem, 
     message: 'The original native input cannot be confirmed against its exact durable claim. Its complete record remains readable; no input is replayed.' } })
   const queued = native.queuedSubmissionId !== undefined
   const observation = !queued && item.kind === 'activity' && native.semanticItemId === item.id
-  if (!key || !ref.hostId || key.agentSessionId !== ref.agentSessionId ||
+  if (!key || !ref.hostId || key.agentSessionId !== ref.agentSessionId || native.userMessageRecordId !== undefined && !observation ||
       (queued ? native.turnId !== undefined || item.turnId !== undefined || native.queuedSubmissionId !== native.clientCorrelation
         : (!observation && item.kind !== 'user-message') || native.turnId !== item.turnId) ||
       !isDeepStrictEqual(native.source, source)) return unconfirmed()
@@ -50,7 +52,8 @@ export async function confirmNativeInputAdoption(item: AgentSessionHistoryItem, 
       (intent.execution ?? 'default') === 'default' && plan.expectedTurnId === undefined &&
       (plan.operation === 'start-or-steer' || questionReply && plan.operation === 'queue-idle' && frozenContent)
     const sessionInput = target?.kind === 'session-conversation' && isDeepStrictEqual(target.expectedRun, key.expectedRun) &&
-      intent.execution === 'immediate' && plan.operation === 'start-or-steer' && plan.expectedTurnId === undefined
+      intent.execution === 'immediate' && plan.expectedTurnId === undefined && (plan.operation === 'start-or-steer' ||
+        observation && native.userMessageRecordId !== undefined && plan.operation === 'queue-idle')
     // Native queue entries can be edited by their original user. Correlation alone
     // cannot turn that edited content back into the frozen platform notification.
     const notification = key.kind === 'prompt' && intent.message?.a2aNotificationId === key.submissionId &&
@@ -59,9 +62,18 @@ export async function confirmNativeInputAdoption(item: AgentSessionHistoryItem, 
       target?.kind === 'exact-condition' && isDeepStrictEqual(target.condition.expectedRun, key.expectedRun) &&
       (intent.execution ?? 'default') === 'default' && plan.operation === 'queue-idle' && plan.expectedTurnId === undefined &&
       frozenContent
-    // A recorded input observation stays an activity. Only a verified platform
-    // notice may use it to read that notice's originals.
-    if (observation && !notification) return intent.message?.a2aNotificationId === undefined ? original : unconfirmed()
+    if (observation && !notification) {
+      const originalId = native.userMessageRecordId
+      if (!originalId) return intent.message?.a2aNotificationId === undefined ? original : unconfirmed()
+      const human = key.kind === 'prompt' && intent.message?.authorHuman === true && intent.message.authorAgentSessionId === undefined &&
+        intent.message.authorExternal === undefined && intent.message.a2aNotificationId === undefined && frozenContent &&
+        (addressed || sessionInput || target?.kind === 'exact-condition' &&
+          isDeepStrictEqual(target.condition.expectedRun, key.expectedRun) && (intent.execution ?? 'default') === 'default' &&
+          plan.expectedTurnId === undefined && (plan.operation === 'queue-idle' || plan.operation === 'start-or-steer'))
+      if (!human || originalId === item.id) return unconfirmed()
+      return { ...original, conversation: { ...conversation, adoptedInput: { key },
+        sameEvent: { ...ref, source: { kind: 'native', ...source, recordId: originalId } } } }
+    }
     const future = key.kind === 'prompt' && claim.futureIntent !== undefined &&
       target?.kind === 'exact-condition' && isDeepStrictEqual(target.condition.expectedRun, key.expectedRun) &&
       (intent.execution ?? 'default') === 'default' && plan.operation === 'queue-idle' && plan.expectedTurnId === undefined && frozenContent
@@ -104,5 +116,7 @@ export async function inspectOriginalNativeAdoption(record: AgentPromptSubmissio
   if (!item || item.contentParts.length !== 1 || item.contentParts[0]?.kind !== 'text' || item.contentParts[0].text !== claim.intent.prompt) return { state: 'unconfirmed' }
   const checked = await confirmNativeInputAdoption(item, { hostId, agentSessionId }, source, async key =>
     isDeepStrictEqual(key, claim.inputKey) ? record : null, signal)
-  return checked.conversation?.adoptedInput ? { state: 'observed', recordId: item.id, ...(item.turnId ? { turnId: item.turnId } : {}) } : { state: 'unconfirmed' }
+  if (!checked.conversation?.adoptedInput) return { state: 'unconfirmed' }
+  const recordId = checked.conversation.nativeInput?.userMessageRecordId ?? item.id
+  return { state: 'observed', recordId, ...(item.turnId ? { turnId: item.turnId } : {}) }
 }

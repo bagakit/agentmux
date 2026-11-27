@@ -105,6 +105,11 @@ export function projectSessionInputs(input: {
       const id = conversationRecordId(candidate.record)
       addKey(id, key)
       admittedRecords.add(id)
+      const original = originals.get(id)?.original
+      if (original?.kind === 'native' && original.item.conversation?.nativeInput?.userMessageRecordId !== undefined) {
+        const target = original.item.conversation.sameEvent
+        if (target?.source.recordId === original.item.conversation.nativeInput.userMessageRecordId) admittedRecords.add(conversationRecordId(target))
+      }
     }
   }
   const groupId = (record: ConversationInputRecord): string => {

@@ -380,18 +380,32 @@ export function createCodexSavedHistory<Text extends { length: number }, Context
       ...(title ? { title } : kind === 'activity' ? { title: String(type ?? record.type) } : {}) }
   }
 
-  // Legacy UserMessage events carry the client ID themselves. Never transfer it
-  // to a nearby model-context message, even when its text is identical.
+  // Codex's legacy user-input producer writes the typed user ResponseItem, then
+  // its UserMessage event carrying the original client correlation. Model context
+  // and nearby matching prose have no authority to link an input.
+  function legacyUserRecord(previous: SavedRecord, event: Record<string, unknown>, nativeSessionId: string) {
+    const message = object(previous.value.payload), metadata = object(message.internal_chat_message_metadata_passthrough)
+    const content = Array.isArray(message.content) && message.content.length === 1 ? object(message.content[0]) : undefined
+    const kinds = metadata.content_item_kinds, provenance = metadata.content_item_metadata
+    if (previous.value.type !== 'response_item' || message.type !== 'message' || message.role !== 'user' ||
+      typeof message.id !== 'string' || !message.id || !sameSource(message, nativeSessionId) ||
+      typeof metadata.turn_id !== 'string' || !metadata.turn_id || message.turn_id !== undefined && message.turn_id !== metadata.turn_id ||
+      event.turn_id !== undefined && event.turn_id !== metadata.turn_id || !Array.isArray(kinds) || kinds.length !== 1 || kinds[0] !== 'user.text' ||
+      !Array.isArray(provenance) || provenance.length !== 1 || object(object(provenance[0]).provenance).type !== 'user' ||
+      content?.type !== 'input_text' || typeof event.message !== 'string' || content.text !== event.message) return
+    return { id: message.id, turn: metadata.turn_id }
+  }
   async function legacyInputObservation(reader: Reader, entry: SavedRecord, payload: Record<string, unknown>, nativeSessionId: string) {
-    if (!sameSource(payload, nativeSessionId) ||
-      typeof payload.client_id !== 'string' || !payload.client_id || payload.client_id.length > 8192 || !isNativeText(payload.message)) return
-    // A flattened message omits attachments and spans. It can witness the
-    // complete frozen text of a notification only for a plain input.
+    if (!sameSource(payload, nativeSessionId) || typeof payload.client_id !== 'string' || !payload.client_id ||
+      payload.client_id.length > 8192 || !isNativeText(payload.message)) return
     if (['images', 'local_images', 'audio', 'local_audio', 'text_elements', 'image_details', 'local_image_details']
       .some(key => payload[key] != null && !(Array.isArray(payload[key]) && payload[key].length === 0))) return
+    let previous = await reader.readBefore(entry.start)
+    const original = previous && legacyUserRecord(previous, payload, nativeSessionId)
+    if (original) return { source: { providerId: 'codex', nativeSessionId }, semanticItemId: codexTurnRecordId(entry.value, entry.start),
+      turnId: original.turn, userMessageRecordId: original.id, clientCorrelation: payload.client_id }
     let turn = payload.turn_id
     if (turn === undefined) {
-      let previous = await reader.readBefore(entry.start)
       if (!previous) return
       const message = object(previous.value.payload)
       const scope = object(message.internal_chat_message_metadata_passthrough).turn_id
@@ -567,6 +581,16 @@ export function createCodexSavedHistory<Text extends { length: number }, Context
     const { reader, paginated } = await open(context)
     return readNativeInputCandidates(reader, context.clientCorrelation, async entry => {
       const payload = object(entry.value.payload), user = object(payload.item)
+      if (!paginated && entry.value.type === 'event_msg' && payload.type === 'user_message' && payload.client_id === context.clientCorrelation) {
+        const native = await legacyInputObservation(reader, entry, payload, context.source.nativeSessionId)
+        if (native?.userMessageRecordId) {
+          const observed = item(entry.value, entry.start, context.source.nativeSessionId, false)
+          if (observed) {
+            const candidate = { ...observed, turnId: native.turnId, conversation: { nativeInput: native } }
+            return reader.materializeItem(candidate)
+          }
+        }
+      }
       if (user.client_id !== context.clientCorrelation || !isCanonicalUser(entry.value, payload, user, context.source.nativeSessionId, paginated)) return null
       const converted = item(entry.value, entry.start, context.source.nativeSessionId, paginated)
       return converted?.kind === 'user-message' ? reader.materializeItem(converted) : null
