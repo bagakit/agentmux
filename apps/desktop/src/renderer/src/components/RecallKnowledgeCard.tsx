@@ -26,8 +26,8 @@ export function RecallCardReference({ label, openLabel, onOpen }: { label: strin
 
 export function RecallCardLinkCopy({ noteId, blockId, resource }: { noteId: string; blockId: string; resource: NoteResource }) {
   const [copied, setCopied] = useState(false)
-  return <button type="button" className="recall-card-link-copy" title={copied ? 'Card link copied' : 'Copy card link'}
-    aria-label={copied ? 'Card link copied' : 'Copy card link'} onClick={() => void copyRecallLink(noteId, blockId, resource).then(setCopied)}>
+  return <button type="button" className="recall-card-link-copy" title={copied ? '已复制卡片链接' : '复制卡片链接'}
+    aria-label={copied ? '已复制卡片链接' : '复制卡片链接'} onClick={() => void copyRecallLink(noteId, blockId, resource).then(setCopied)}>
     <Reference size={14} aria-hidden="true" />
   </button>
 }

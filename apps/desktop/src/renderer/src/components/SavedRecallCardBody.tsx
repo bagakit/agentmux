@@ -16,12 +16,12 @@ export function SavedRecallCardBody({ destination, href }: { destination: Recall
   const ownedDocument = useWorkbenchDocument()
   const sourceName = useNoteSourceTitle()
   const links = useNoteLinkNavigation((target, block) => openRecallCardNote(target, block, ownedDocument))
-  if (!result) return <p role="status">Reading saved content…</p>
-  const retryButton = <button type="button" className="note-text-button" onClick={retry}>Retry saved content</button>
+  if (!result) return <p role="status">正在读取已保存的正文…</p>
+  const retryButton = <button type="button" className="note-text-button" onClick={retry}>重新读取正文</button>
   if ('issue' in result) return <p role="status">{result.issue} {retryButton}</p>
   const occurrence = recallOriginsForNote(result.note).get(blockId)
-  if (!occurrence || recallCardHref(occurrence.card) !== href) return <p role="status">This card could not be confirmed in its original Note. Refresh the Reading Points list. {retryButton}</p>
-  if (!occurrence.body?.length) return <p>Only the source link was saved.</p>
+  if (!occurrence || recallCardHref(occurrence.card) !== href) return <p role="status">暂时无法在原笔记中确认这张卡片。可刷新阅读点列表。 {retryButton}</p>
+  if (!occurrence.body?.length) return <p>已保存原消息链接。</p>
   return <NoteFileContext.Provider value={page.resource}>
     <NoteReferenceScope knowledge={result.knowledge} sourceName={sourceName} onOpenLink={links.openLink}
       onOpen={(source, block) => { void links.openLink({ text: sourceName(source) ?? source.location.path, target: { noteId: source.note.noteId, blockId: block } }) }}>

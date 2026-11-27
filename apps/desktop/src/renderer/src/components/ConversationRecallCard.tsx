@@ -37,11 +37,11 @@ export function ConversationRecallCard({ card, backlinks, inNamedRow = false }: 
     setSaving(pending ? 'check' : 'save')
     try {
       const chosen = destinationId ? library?.pages[destinationId] : null
-      if (destinationId && !chosen) throw new Error('Choose the original Note again. Its selection is unavailable.')
+      if (destinationId && !chosen) throw new Error('原笔记暂不可用，请重新选择。')
       const destination = pending ? await checkRecallCard(card, pending.operationId) : await saveRecallCard(card, chosen ?? null)
       setSaved({ destination, observation: backlinks })
-      if (destination.text === 'link-only') setIssue('Saved the source link. Message text wasn’t available to copy.')
-      else if (destination.text === 'partial') setIssue('Saved the available text. Open the original message for its other content.')
+      if (destination.text === 'link-only') setIssue('已保存原消息链接。正文暂时无法读取。')
+      else if (destination.text === 'partial') setIssue('已保存可读取的正文。其余内容可在原消息中查看。')
     } catch (error) { setIssue(presentError(error)) }
     finally { setSaving(null) }
   }
@@ -50,27 +50,27 @@ export function ConversationRecallCard({ card, backlinks, inNamedRow = false }: 
       const { page, blockId } = destination
       const title = destination.title ?? card.title
       return <RecallKnowledgeCard key={JSON.stringify([href, page.noteId, blockId, page.resource])} title={title} showTitle={!inNamedRow || title !== card.title} reference={<div className="recall-card-reference-actions">
-        <RecallCardReference label={page.title} openLabel={`Open ${page.title}`} onOpen={document => { void openRecallCardNote(page, blockId, document).catch(error => setIssue(presentError(error))) }} />
+        <RecallCardReference label={page.title} openLabel={`打开笔记「${page.title}」`} onOpen={document => { void openRecallCardNote(page, blockId, document).catch(error => setIssue(presentError(error))) }} />
         <RecallCardLinkCopy noteId={page.noteId} blockId={blockId} resource={page.resource} />
       </div>}><SavedRecallCardBody destination={destination} href={href} /></RecallKnowledgeCard>
     })}
     {pending ? <div className="recall-card-capture__save">
       <p>{pending.location.resource.path}</p>
-      <Button type="button" disabled={Boolean(saving)} onClick={() => void capture()}>{saving === 'check' ? 'Checking…' : saving ? 'Saving…' : 'Check original save'}</Button>
+      <Button type="button" disabled={Boolean(saving)} onClick={() => void capture()}>{saving === 'check' ? '正在检查…' : saving ? '正在保存…' : '检查上次保存'}</Button>
     </div> : <>
-    {!links.length ? <Button type="button" disabled={Boolean(saving)} onClick={() => void capture()}>{saving ? 'Saving…' : 'Save to Today’s Daily'}</Button> : null}
+    {!links.length ? <Button type="button" disabled={Boolean(saving)} onClick={() => void capture()}>{saving ? '正在保存…' : '保存到今日日记'}</Button> : null}
     <details className="recall-card-capture__save" onToggle={event => {
       if (event.currentTarget.open) void refreshNotebookLibrary().catch(error => setIssue(presentError(error)))
     }}>
-      <summary><Chevron size={12} aria-hidden="true" />Choose another Note</summary>
+      <summary><Chevron size={12} aria-hidden="true" />保存到其他笔记</summary>
       <form onSubmit={event => { event.preventDefault(); if (!saving && selected) void capture(selected) }}>
-        <label>Destination
+        <label>目标笔记
           <NativeSelect value={selected} onChange={event => setSelected(event.target.value)} disabled={Boolean(saving)}>
-            <option value="">Select a Note</option>
+            <option value="">选择笔记</option>
             {pages.map(page => <option key={page.noteId} value={page.noteId}>{page.title} · {library?.notebooks[page.notebookId]?.name} · {page.resource.path}</option>)}
           </NativeSelect>
         </label>
-        <Button type="submit" disabled={Boolean(saving) || !selected}>{saving ? 'Saving…' : 'Save to Note'}</Button>
+        <Button type="submit" disabled={Boolean(saving) || !selected}>{saving ? '正在保存…' : '保存到笔记'}</Button>
       </form>
     </details></>}
     {issue ? <p role="status">{issue}</p> : null}

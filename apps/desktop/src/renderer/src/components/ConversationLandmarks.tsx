@@ -206,7 +206,7 @@ function LandmarkPopover({ title, trigger, active, onOpen, onClose, primary, lis
       <OpenReadingPoints source={primary.source} />
     </>}</ConversationMenuContribution> : null}
     <Dialog.Trigger asChild><button ref={setAnchor} type="button" className="conversation-landmark__trigger"
-      aria-label={primary?.label ?? title} title={primary ? `${primary.label} · Right-click for reading point options` : title}
+      aria-label={primary?.label ?? title} title={primary ? `${primary.label} · 右键命名阅读点` : title}
       aria-busy={primary?.busy || undefined} data-saved={primary?.saved || undefined}
       {...(primary ? { 'aria-haspopup': false as const, 'aria-keyshortcuts': 'Shift+F10',
         onClick: (event: React.MouseEvent) => { event.preventDefault(); if (!primary.busy) { if (open) changeOpen(false); primary.action() } },
@@ -220,7 +220,7 @@ function LandmarkPopover({ title, trigger, active, onOpen, onClose, primary, lis
         if (target?.isConnected) { event.preventDefault(); target.focus({ preventScroll: true }) }
         returnTo.current = null
       }}>
-      <header><Dialog.Title>{title}</Dialog.Title><Dialog.Close type="button" className="icon-button" aria-label={primary ? '关闭命名阅读点' : `Close ${title}`}><CloseIcon size={13}/></Dialog.Close></header>
+      <header><Dialog.Title>{title}</Dialog.Title><Dialog.Close type="button" className="icon-button" aria-label={`关闭${title}`}><CloseIcon size={13}/></Dialog.Close></header>
       {excerpt ? <button type="button" className="conversation-landmark__excerpt" title="回到这条消息" aria-label={excerpt.text ? '回到原消息：' + excerpt.text : '回到原消息'} onClick={() => {
         returnTo.current = excerpt.record
         changeOpen(false)
@@ -232,10 +232,10 @@ function LandmarkPopover({ title, trigger, active, onOpen, onClose, primary, lis
 }
 function Pending({ state }: { state: ReturnType<typeof useLandmarks> }) {
   return <>{state.issue ? <p className="conversation-landmark__issue" role="status">{state.issue}</p> : null}
-    {state.intent ? <div className="conversation-landmark__pending"><p>Original save intent retained. Availability of its record is checked separately.</p><code className="conversation-landmark__operation">{state.intent.operationId}</code>
-      <Button type="button" disabled={state.busy} onClick={() => { void state.check() }}>Check original save</Button>
-      <Button type="button" disabled={state.busy} onClick={() => { void state.apply(state.intent!.change) }}>{state.observed ? 'Confirm original save' : 'Retry original save'}</Button>
-      {state.conflict ? <Button type="button" disabled={state.busy} onClick={() => { void state.refreshAfterConflict() }}>{state.conflict === 'missing' ? 'Review missing point' : 'Refresh after conflict'}</Button> : null}
+    {state.intent ? <div className="conversation-landmark__pending"><p>上次保存的请求已保留，可检查保存结果。</p><code className="conversation-landmark__operation">{state.intent.operationId}</code>
+      <Button type="button" disabled={state.busy} onClick={() => { void state.check() }}>检查上次保存</Button>
+      <Button type="button" disabled={state.busy} onClick={() => { void state.apply(state.intent!.change) }}>{state.observed ? '确认上次保存' : '重试上次保存'}</Button>
+      {state.conflict ? <Button type="button" disabled={state.busy} onClick={() => { void state.refreshAfterConflict() }}>{state.conflict === 'missing' ? '检查缺失的阅读点' : '刷新保存状态'}</Button> : null}
     </div> : null}</>
 }
 function SaveConversationLandmarkInner({ reference, routeHostId, active = true }: {
@@ -253,7 +253,7 @@ function SaveConversationLandmarkInner({ reference, routeHostId, active = true }
     if (saving.current || !active) return
     saving.current = true
     const now = new Date()
-    setCapture({ phase: 'saving', message: 'Saving to Daily…' })
+    setCapture({ phase: 'saving', message: '正在保存到今日日记…' })
     try {
       const retained = retainedInput(key)
       const page = await api.landmarks.list({ ...catalog, ...(retained ? { operationId: retained.operationId } : {}) })
@@ -264,7 +264,7 @@ function SaveConversationLandmarkInner({ reference, routeHostId, active = true }
         const retainedId = retained.change.kind === 'create' ? retained.change.point.id : null
         point = page.points.find(candidate => candidate.id === retainedId && conversationRecordId(candidate.reference) === recordId)
         if (JSON.stringify(page.recordedOperation?.input) !== JSON.stringify(retained) || !point) {
-          throw new Error('The original reading point save is still unconfirmed. Open bookmark options to check it.')
+          throw new Error('上次保存尚未确认，可在阅读点选项中检查。')
         }
       }
       if (!point) {
@@ -277,18 +277,18 @@ function SaveConversationLandmarkInner({ reference, routeHostId, active = true }
         }
         const receipt = await state.apply({ kind: 'create', point: draft }, page)
         point = receipt?.points.find(candidate => candidate.id === draft.id)
-        if (!point) throw new Error('The reading point could not be confirmed. Open bookmark options for its status.')
+        if (!point) throw new Error('阅读点保存尚未确认，可在阅读点选项中查看。')
       }
       const card = toCard(point)
       const pending = useAppStore.getState().recallCardIntents[recallIntentKey(card)]
       const destination = pending?.phase === 'checking' ? await checkRecallCard(card, pending.operationId) : await saveRecallCard(card, null, now, source)
-      const location = pending ? destination.page.title : 'Daily'
-      setCapture({ phase: 'saved', message: destination.text === 'link-only' ? `Saved the source link to ${location}.` : destination.text === 'partial'
-          ? `Saved the available message text to ${location}.` : `Saved to ${location}.` })
+      const location = destination.page.title
+      setCapture({ phase: 'saved', message: destination.text === 'link-only' ? `已将原消息链接保存到「${location}」。` : destination.text === 'partial'
+          ? `已将可读取的正文保存到「${location}」。` : `已保存到「${location}」。` })
     } catch (error) { setCapture({ phase: 'issue', message: message(error) }) }
     finally { saving.current = false }
   }
-  const captureLabel = capture?.phase === 'saving' ? 'Saving to Daily…' : capture?.phase === 'saved' ? 'Saved to Recall' : 'Save to Today’s Daily'
+  const captureLabel = capture?.phase === 'saving' ? '正在保存到今日日记…' : capture?.phase === 'saved' ? '已收藏' : '保存到今日日记'
   return <><LandmarkPopover title="命名阅读点" trigger={capture?.phase === 'saved' ? <SavedIcon size={12}/> : <BookmarkIcon size={12}/>}
     primary={{ reference, source: catalog, label: captureLabel, action: () => { void saveToday() }, busy: state.busy || capture?.phase === 'saving', saved: capture?.phase === 'saved' }}
     active={active} onOpen={() => { const retained = state.restoreRetained(); if (retained?.change.kind === 'create') { setName(retained.change.point.name); pointId.current = retained.change.point.id } else if (state.beginNewConfirmedIntent()) { setName(''); pointId.current = null } }}>
@@ -368,35 +368,35 @@ function ConversationLandmarkListInner({ reference, reveal, active }: { referenc
     setNavigation(null)
     const result = await reveal(point.reference, point.routeHostId ?? reference.hostId)
     if (generation !== request.current || currentSource.current !== originalSource || !active) return
-    if (result.kind === 'located') setNavigation(`Located ${point.name}.`)
+    if (result.kind === 'located') setNavigation(`已定位到「${point.name}」。`)
     else if (result.kind === 'unavailable') setNavigation(result.message)
-    else setNavigation('Navigation cancelled by your later reading intent. The point is kept.')
+    else setNavigation('已保留阅读点，阅读位置按你最近的操作更新。')
   }
   const count = state.page?.points.length ?? 0
-  const linkMessage = lookingUpLinks ? 'Looking up Recall cards…'
-    : linkStatus === 'partial' ? 'Some Note connections could not be checked.'
-    : linkStatus === 'empty' ? 'No saved Recall cards found for this conversation.'
+  const linkMessage = lookingUpLinks ? '正在查找关联笔记…'
+    : linkStatus === 'partial' ? '部分关联笔记暂时无法确认。'
+    : linkStatus === 'empty' ? '这段对话暂无关联笔记。'
     : linkStatus === 'unavailable' ? (backlinks?.byCard.size
-      ? 'Couldn’t refresh Recall cards. Previously found cards are still available.'
-      : 'Couldn’t look up Recall cards. Refresh points to retry.') : null
-  return <LandmarkPopover title="Reading points" listSource={reference} trigger={<><BookmarkIcon size={13} aria-hidden="true"/>{count > 0 ? <span className="conversation-landmark__count">{count}</span> : null}</>} active={active} onOpen={() => { setOpen(true); void state.refresh() }} onClose={closeList}>
+      ? '暂时无法刷新。已找到的笔记仍可打开。'
+      : '暂时无法查找关联笔记，可刷新阅读点重试。') : null
+  return <LandmarkPopover title="阅读点" listSource={reference} trigger={<><BookmarkIcon size={13} aria-hidden="true"/>{count > 0 ? <span className="conversation-landmark__count">{count}</span> : null}</>} active={active} onOpen={() => { setOpen(true); void state.refresh() }} onClose={closeList}>
     <div className="conversation-landmark__list">
-      {!state.page && !state.issue ? <p role="status">{state.busy ? 'Reading saved points…' : 'Open the list to read saved points.'}</p> : null}
-      {state.page?.points.length === 0 ? <p>No named points in this conversation.</p> : null}
+      {!state.page && !state.issue ? <p role="status">{state.busy ? '正在读取阅读点…' : '打开列表查看阅读点。'}</p> : null}
+      {state.page?.points.length === 0 ? <p>这段对话暂无阅读点。</p> : null}
       {state.page?.points.map(point => <div className="conversation-landmark__row" key={point.id}>
         {edit?.id === point.id ? <form onSubmit={event => { event.preventDefault(); if (edit.name.trim() && !state.intent) void state.apply({ kind: 'rename', id: point.id, name: edit.name }) }} onKeyDown={event => { if (event.key === 'Enter' && isImeOwnedKeyboardEvent(event)) event.preventDefault() }}>
-          <label><span className="sr-only">Reading point name</span><input aria-label="Reading point name" value={edit.name} readOnly={state.busy || !!state.intent} onChange={event => setEdit({ ...edit, name: event.target.value })}/></label>
-          <Button type="submit" disabled={state.busy || !!state.intent || !edit.name.trim()}>Save name</Button>
-          <Button type="button" onClick={() => setEdit(null)}>Cancel</Button>
-        </form> : <><button type="button" className="conversation-landmark__destination" title={point.name} onClick={() => { void openPoint(point) }}><span>{point.name}</span><small>{point.reference.source.kind === 'native' ? `${point.reference.source.providerId} · Native` : 'Captured'}</small></button>
-          <button type="button" className="icon-button" aria-label={`Rename ${point.name}`} disabled={state.busy || !!state.intent} onClick={() => setEdit({ id: point.id, name: point.name })}><EditIcon size={12}/></button>
-          <button type="button" className="icon-button" aria-label={`Remove ${point.name}`} disabled={state.busy || !!state.intent} onClick={() => { void state.apply({ kind: 'remove', id: point.id }) }}><RemoveIcon size={12}/></button></>}
+          <label><span className="sr-only">阅读点名称</span><input aria-label="阅读点名称" value={edit.name} readOnly={state.busy || !!state.intent} onChange={event => setEdit({ ...edit, name: event.target.value })}/></label>
+          <Button type="submit" disabled={state.busy || !!state.intent || !edit.name.trim()}>保存名称</Button>
+          <Button type="button" onClick={() => setEdit(null)}>取消</Button>
+        </form> : <><button type="button" className="conversation-landmark__destination" title={point.reference.source.kind === 'native' ? `${point.name} · ${point.reference.source.providerId} 原生记录` : `${point.name} · 捕获记录`} aria-label={'回到原消息：' + point.name} onClick={() => { void openPoint(point) }}><span>{point.name}</span><small>回到原消息</small></button>
+          <button type="button" className="icon-button" aria-label={`重命名：${point.name}`} disabled={state.busy || !!state.intent} onClick={() => setEdit({ id: point.id, name: point.name })}><EditIcon size={12}/></button>
+          <button type="button" className="icon-button" aria-label={`移除：${point.name}`} disabled={state.busy || !!state.intent} onClick={() => { void state.apply({ kind: 'remove', id: point.id }) }}><RemoveIcon size={12}/></button></>}
       <ConversationRecallCard card={{ id: point.id, title: point.name, reference: point.reference, routeHostId: point.routeHostId ?? reference.hostId }} backlinks={backlinks} inNamedRow/>
       </div>)}
       {linkMessage && hasPoints ? <p role="status">{linkMessage}</p> : null}
     </div>
     <Pending state={state}/><RetainedLandmarkIntents reference={reference} active={active} onAccepted={state.adopt} excludeOperationId={state.intent?.operationId}/>{navigation ? <p role="status">{navigation}</p> : null}
-    <footer><Button type="button" disabled={state.busy} onClick={() => { void state.refresh(); if (hasPoints) findRecallCards() }}>Refresh points</Button></footer>
+    <footer><Button type="button" disabled={state.busy} onClick={() => { void state.refresh(); if (hasPoints) findRecallCards() }}>刷新阅读点</Button></footer>
   </LandmarkPopover>
 }
 
