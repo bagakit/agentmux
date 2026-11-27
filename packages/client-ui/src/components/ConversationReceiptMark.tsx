@@ -1,3 +1,5 @@
+export { a2aDeliveryReceiptMark, a2aNotificationReceiptMark } from '../lib/a2a-receipt-mark.js'
+
 import { SemanticIcon } from '../theme/icons.js'
 import type { SemanticIconId } from '../theme/icon-catalog.js'
 
