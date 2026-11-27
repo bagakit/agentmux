@@ -42,7 +42,7 @@ export function CapturedConversationMessage({ item, record, inputReadPending = f
   const speaker = props.speaker ?? record?.speaker ?? (!record && direct ? { role: 'agent' as const, id: direct.senderSessionId } : undefined)
   const input = record?.input ?? item
   const observation = record?.role === 'observation'
-  const message = <ConversationMessage {...props} speaker={speaker}
+  const message = <ConversationMessage {...props} {...(speaker ? { speaker } : {})}
     {...(direct ? { directMessage: direct, conversationSessionId: props.conversationSessionId ?? item.agentSessionId } : {})} sendReceipt={Boolean(sendReceipt)} {...(record?.executionHostId ? { executionHostId: record.executionHostId } : {})} sources={record?.sources ?? props.sources}
     {...(observation ? { recordedIdentity: true, originalRole: 'observation' as const } : {})} {...(record?.event ? { conversationEvent: record.event } : {})} {...(itemRef ? { itemRef } : {})} {...(record?.input ? { inputSource: record.input.source, publicContent: record.input.publicContent } : {})} messageId={record?.input?.id ?? (record?.source.kind === 'native' && a2aNotificationId ? record.id : item.id)} content={record?.contentParts ?? item.content ?? ''} status={item.inputSubmission ? item.status : record?.input?.deliveryStatus ?? item.status} createdAt={item.createdAt}
     declaredTrigger={item.kind === 'user_message' ? input.declaredTrigger ?? item.declaredTrigger : undefined}
