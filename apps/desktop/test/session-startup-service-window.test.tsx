@@ -2,6 +2,7 @@
 import { act } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { AgentTerminalInitialization } from '@agentmux/core'
+import { fileUploadRevision } from '@agentmux/core/files'
 import { DEFAULT_AGENT_CONTINUITY_POLICY } from '@agentmux/core/agent-session-recovery'
 import type { AgentProviderRegistry } from '../../../packages/core/src/agent-provider'
 import { rpcOwnerFixture } from '../../../packages/core/test/helpers/public-rpc-owner'
@@ -185,6 +186,8 @@ it('keeps the same managed conversation intent before and after terminal attachm
   const captured = useAppStore.getState().agentSteerQueues[session.id]![0]!
   expect(captured.directInputBinding).toEqual({ expectedRun: session.control.run,
     admissionIntent: { kind: 'session-conversation' } })
+  expect(managedComposerConversationBinding(session, '  /compact')).toBeUndefined()
+  expect(managedComposerConversationBinding(session, '  !pwd')).toBeUndefined()
   await act(async () => useAppStore.setState({ sessions: [{ ...session, terminalFrontend: { ...session.terminalFrontend, state: 'attached' } }] }))
   expect(useAppStore.getState().agentSteerQueues[session.id]![0]!.directInputBinding).toEqual(captured.directInputBinding)
   await act(async () => { expect(useAppStore.getState().enqueueAgentSteer(session.id, 'Later native draft', undefined, 'later-draft', 'manual', undefined,
@@ -200,6 +203,35 @@ it('keeps the same managed conversation intent before and after terminal attachm
   ]) expect(managedComposerConversationBinding(changed)).toBeUndefined()
   await act(async () => { expect(useAppStore.getState().enqueueAgentSteer(session.id, 'Not a fresh manual producer', undefined, 'background-message')).toBe(true) })
   expect(useAppStore.getState().agentSteerQueues[session.id]![3]!.directInputBinding).toBeUndefined()
+  noSideEffects()
+})
+
+it('routes a selected image only through a managed conversation that supports the attachment', async () => {
+  vi.spyOn(api.continuousProgress, 'pauseForInput').mockResolvedValue(undefined)
+  const session = startup('ready')
+  session.terminalFrontend.initialization.native = { state: 'confirmed', sessionId: 'original-native' } as never
+  session.nativeHandle = { kind: 'provider', providerId: session.providerId, sessionId: 'original-native' }
+  session.capabilities = { ...session.capabilities, nativeConversationInput: { managedRuns: true, images: true } }
+  await mount({ ...session, terminalFrontend: { ...session.terminalFrontend, state: 'attached' } })
+  const prompt = 'Read the selected image'
+  const revision = fileUploadRevision(new Uint8Array([12]))
+  const inputImages = [{ start: 0, end: prompt.length, bodyRevision: fileUploadRevision(new TextEncoder().encode(prompt)),
+    upload: { hostId: session.control.hostId, agentSessionId: session.control.agentSessionId, expectedRun: session.control.run,
+      operationId: 'selected-image', name: 'selected.png', mimeType: 'image/png', byteLength: 1, revision } }]
+  const enqueue = (body: string, id: string) =>
+    useAppStore.getState().enqueueAgentSteer(session.id, body, undefined, id, 'manual', undefined, { execution: 'immediate', inputImages })
+  await act(async () => { expect(enqueue(prompt, 'supported-image')).toBe(true) })
+  const native = useAppStore.getState().agentSteerQueues[session.id]![0]!
+  expect(native.directInputBinding?.admissionIntent).toEqual({ kind: 'session-conversation' })
+  expect(native.inputImages).toEqual(inputImages)
+  await act(async () => { expect(enqueue('/compact', 'terminal-command')).toBe(true) })
+  expect(useAppStore.getState().agentSteerQueues[session.id]![1]!.directInputBinding?.admissionIntent).toEqual({ kind: 'manual-actor' })
+  await act(async () => useAppStore.setState({ sessions: [{ ...session,
+    capabilities: { ...session.capabilities, nativeConversationInput: { managedRuns: true } } }] }))
+  await act(async () => { expect(enqueue(prompt, 'terminal-image')).toBe(true) })
+  const terminal = useAppStore.getState().agentSteerQueues[session.id]![2]!
+  expect(terminal.directInputBinding?.admissionIntent).toEqual({ kind: 'manual-actor' })
+  expect(terminal.inputImages).toEqual(inputImages)
   noSideEffects()
 })
 
