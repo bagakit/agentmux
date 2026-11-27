@@ -404,9 +404,10 @@ export function ConversationMessage({
         {prefix?.packet && (!isDeclaredSender || !agentReference) ? <span className="log-turn__packet-declaration" title={`Declared profile: ${prefix.packet.profile} · Declared time: ${prefix.packet.time}; recorded authorship and time are unchanged`}>From {prefix.packet.name}</span> : null}
       </div> : null
 
+  const clock = createdAt === undefined ? '' : renderClock(createdAt)
   const recordedTime = createdAt === undefined ? null : <span className="log-turn__time" title={origin === undefined
-    ? renderClock(createdAt) : `${renderClock(createdAt)} · ${formatOffset(createdAt, origin)} from start`}>
-    {renderClock(createdAt)}
+    ? clock : `${clock} · ${formatOffset(createdAt, origin)} from start`}>
+    {renderClock === formatClock ? <>{clock.slice(0, 5)}<span className="log-turn__clock-seconds">{clock.slice(5)}</span></> : clock}
   </span>
   const detailSourceLabels = sourceLabelsInDetails && sources ? <ConversationSourceLabels sources={sources.main} observation={replySnapshot ? undefined : sources.collectedReply} /> : null
   const card = {
@@ -432,7 +433,7 @@ export function ConversationMessage({
       ? <ConversationInputDetails messageId={messageId} source={inputSource} publicContent={publicContent} executionHostId={executionHostId} speaker={recordedSpeaker}
         declaredAgentSessionId={prefix?.declaredAgentSessionId} sourceDeclaration={isDeclaredSender ? prefix.sourceLabel : undefined} describeSpeaker={describeSpeaker} recordedIdentity={recordedIdentity} protocolDetails={inlineA2AProtocol}
         {...(inlineA2AProtocol ? { panelHost: protocolPanelHost } : {})}>
-        {processContent && recordedTime ? <dl className="conversation-input-details__facts"><dt>原记录时间</dt><dd>{recordedTime}</dd></dl> : null}
+        {recordedTime ? <dl className="conversation-input-details__facts"><dt>原记录时间</dt><dd>{recordedTime}</dd></dl> : null}
         {sourceLabelsInDetails && directToolPart && sources?.parts[0] ? <dl className="conversation-input-details__facts"><dt>工具内容来源</dt><dd><ConversationSourceLabels sources={sources.parts[0]} /></dd></dl> : null}
         {detailsOnlyMetadata ? senderIdentity : null}
         {bodyFirst && recordedUnknown && !inputSource ? <dl className="conversation-input-details__facts"><dt>Recorded author</dt><dd>Not recorded</dd></dl> : null}

@@ -187,16 +187,34 @@
 .log-turn__continue:hover { color: var(--green); }
 .log-turn__continue:focus-visible { outline: 2px solid var(--green); outline-offset: 2px; border-radius: var(--radius-sm); }
 
-
-/* Narrow reading keeps the speaker on a real line; time and tools share the next one. */
 @container conversation-reading (max-width: 360px) {
-  .log-turn[data-speaker-role='agent']:not([data-compact='true'], [data-message-layout='stacked'], [data-speaker-relation='other-agent']) > .log-turn__head {
-    grid-template-columns: minmax(0, 1fr) auto auto;
-    & > .log-turn__identity { display: contents; }
-    & .log-turn__title { grid-column: 1 / -1; grid-row: 1; }
-    & .log-turn__identity > .log-turn__time { grid-column: 1; grid-row: 2; }
-    & > .log-turn__actions { grid-column: 2; grid-row: 2; }
-    & > .conversation-input-details > .conversation-input-details__toggle { grid-column: 3; grid-row: 2; }
-    & > .conversation-input-details > .conversation-input-details__body { grid-row: 3; }
+  /* Pointer actions can wrap together before the speaker is squeezed to a few letters. */
+  @media (pointer: fine) {
+    .log-turn[data-speaker-role='agent']:not([data-compact='true'], [data-message-layout='stacked'], [data-speaker-relation='other-agent']) > .log-turn__head:not([data-sender-identity]) {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-start;
+      & > .log-turn__identity { flex: 1 1 16ch; min-width: min(100%, 16ch); }
+      & > .conversation-input-details > .conversation-input-details__body,
+      & > .log-turn__copy-error { flex-basis: 100%; }
+    }
+  }
+  @media (pointer: coarse) {
+    .log-turn[data-speaker-role='agent'] > .log-turn__head,
+    .log-turn[data-speaker-role='agent'] > .log-turn__head > .log-turn__identity { column-gap: var(--sp-1); }
+    .log-turn__identity .log-turn__clock-seconds { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  }
+}
+
+/* Keep the primary identity, clock and Info together on the smallest touch
+   cards. Multiple secondary actions still have their full, adjacent targets. */
+@container conversation-reading (max-width: 300px) {
+  @media (pointer: coarse) {
+    .log-turn[data-speaker-role='agent']:not([data-compact='true'], [data-message-layout='stacked'], [data-speaker-relation='other-agent']) > .log-turn__head:not([data-sender-identity]):has(> .log-turn__actions > :nth-child(2)) {
+      grid-template-columns: minmax(0, 1fr) auto;
+      & > .log-turn__actions { grid-column: 1 / -1; grid-row: 2; justify-self: end; }
+      & > .conversation-input-details > .conversation-input-details__toggle { grid-column: 2; }
+      & > .conversation-input-details > .conversation-input-details__body { grid-row: auto; }
+    }
   }
 }
