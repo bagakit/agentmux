@@ -109,7 +109,7 @@ function MessageHistory({ hostId, mailboxOrigin, items, selectedKey, onOpen, onC
   copyInParent?: boolean
   originalInput?: AgentInputMailboxItem | undefined
   inputFailure?: AgentInputMailboxItem | undefined
-  renderReceiptAction?: (receipt: AgentInputSubmissionReceipt | undefined, hostId: string) => ReactNode
+  renderReceiptAction?: (receipt: AgentInputSubmissionReceipt | null | undefined, hostId: string) => ReactNode
 }) {
   const platform = useClientUiPlatform()
   // Only the current reading page mounts. Rows read bounded prefixes, never full Markdown.
@@ -562,7 +562,7 @@ export function SessionMailbox({ pendingLayout, pendingDeliveryObscured = false,
     const { describeSpeaker: _unqualifiedName, ...originalReading } = reading
     return originalReading
   }, [originalMail, reading])
-  function renderReceiptAction(receipt: AgentInputSubmissionReceipt | undefined, hostId: string) {
+  function renderReceiptAction(receipt: AgentInputSubmissionReceipt | null | undefined, hostId: string) {
     if (!receiptTerminal || receiptTerminal.control.hostId !== hostId || receipt?.status !== 'terminal-confirmed') return null
     const { agentSessionId, expectedRun } = agentInputDeliveryKey(receipt.control)
     if (agentSessionId !== receiptTerminal.control.agentSessionId || expectedRun.runId !== receiptTerminal.control.run.runId) return null
