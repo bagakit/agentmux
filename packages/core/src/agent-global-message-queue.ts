@@ -20,7 +20,8 @@ import { watch, type FSWatcher } from 'node:fs'
 import { basename, dirname, relative, sep } from 'node:path'
 import type { RecoverySource } from './storage-recovery.js'
 import { openMessageJournalMutex, messageRestorationHold, restoreMessageJournalMember, captureMessageJournalRecovery, messageJournalAbsent, hasLegacyMessageJournal,
-  assertMessageJournalMutex, MessageJournalBootstrapPending, MessageJournalPublicationError, encodeAppendedInputRecord, decodeMessageJournalRecord } from './agent-message-journal.js'
+  assertMessageJournalMutex, MessageJournalBootstrapPending, MessageJournalPublicationError } from './agent-message-journal.js'
+import { encodeAppendedInputRecord, decodeMessageJournalRecord } from './agent-message-journal-payload.js'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { DatabaseSync } from 'node:sqlite'
 import { AgentMuxError, storageCapacityFailure, type AgentMuxStorageFailure } from './errors.js'
@@ -1009,14 +1010,15 @@ export class DurableAgentMuxMessageQueue {
   }
 
   private input(key: import('./agent-prompt-condition.js').AgentPromptInputKey): AgentInputJournalEntry | undefined {
-    const row = this.db.prepare(`SELECT original.json AS original, latest.json AS latest FROM input_intents i
+    const row = this.db.prepare(`SELECT original.json AS original,
+      CASE WHEN i.intent_sequence<>i.control_sequence THEN latest.json END AS latest FROM input_intents i
       JOIN records original ON original.sequence=i.intent_sequence JOIN records latest ON latest.sequence=i.control_sequence
       WHERE i.input_id=?`).get(agentInputJournalKey(key))
     if (!row) return undefined
     const original = decodeMessageJournalRecord(this.db, String(row.original)) as Extract<AgentInputWaitJournalRecord, { kind: 'input-intent' | 'input-submission' }>
     if (!isDeepStrictEqual(original.kind === 'input-submission' ? original.key : original.intent.key, key)) throw new AgentMuxError('Another producer owns this original input identity.', 'AGENT_PROMPT_OPERATION_CONFLICT')
     if (original.kind === 'input-submission') return undefined
-    const latest = JSON.parse(String(row.latest)) as Extract<AgentInputWaitJournalRecord, { kind: 'input-intent' | 'input-control' }>
+    const latest = row.latest === null ? original : decodeMessageJournalRecord(this.db, String(row.latest)) as Extract<AgentInputWaitJournalRecord, { kind: 'input-intent' | 'input-control' }>
     return { sequence: original.sequence, recordedAt: original.at, intent: structuredClone(original.intent), control: latest.kind === 'input-intent'
       ? { ref: { key: structuredClone(original.intent.key), waitGeneration: 1 }, state: 'enabled', at: original.at }
       : structuredClone(latest.control) }
@@ -1606,7 +1608,7 @@ export class DurableAgentMuxMessageQueue {
     if (record.kind === 'input-intent' || record.kind === 'input-submission' || record.kind === 'input-control' || record.kind === 'input-stop') {
       this.applyInputRecord(record)
       this.db.prepare('INSERT INTO records VALUES (?, ?)').run(record.sequence,
-        record.kind === 'input-intent' && origin === 'append' ? encodeAppendedInputRecord(this.db, record) : JSON.stringify(record))
+        origin === 'append' ? encodeAppendedInputRecord(this.db, record) : JSON.stringify(record))
       return
     }
     if (record.kind === 'a2a-reference-settled') {

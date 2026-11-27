@@ -8,72 +8,12 @@ import { basename, dirname, join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import { pathToFileURL } from 'node:url'
 import type { AgentMuxMessageJournalRecord } from './agent-global-message-queue.js'
-import type { AgentAuthorProfile } from './author-profile.js'
+import { matchesOriginalJournalPayloads } from './agent-message-journal-payload.js'
 import { agentInputJournalKey, validateAgentInputDeliveryKey, validateAgentInputWaitRef } from './agent-input-wait.js'
 import type { RecoveryGap, RecoverySourceMember } from './storage-recovery.js'
 
 const applicationId = 0x414d514a
 const sqliteHeader = Buffer.from('SQLite format 3\0')
-const MIN_DETACHED_AVATAR_BASE64_LENGTH = 4096
-
-type StoredInputIntent = Extract<AgentMuxMessageJournalRecord, { kind: 'input-intent' }> & {
-  authorAvatar?: NonNullable<AgentAuthorProfile['avatar']>
-}
-
-function avatarRevision(bytes: Uint8Array): string {
-  return 'sha256:' + createHash('sha256').update(bytes).digest('hex')
-}
-
-function hasJournalTable(db: DatabaseSync, name: string): boolean {
-  return Boolean(db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?").get(name))
-}
-
-/** Keep the original producer readable in records.json and store large, identical avatar bytes once. */
-export function encodeAppendedInputRecord(db: DatabaseSync, record: Extract<AgentMuxMessageJournalRecord, { kind: 'input-intent' }>): string {
-  const source = record.intent.source
-  if (source.kind !== 'prompt' || !source.authorProfile?.avatar) return JSON.stringify(record)
-  const { avatar: { dataBase64, ...authorAvatar }, ...authorProfile } = source.authorProfile
-  // Small values can stay inline without allocating a separate SQLite page for the avatar table.
-  if (typeof dataBase64 !== 'string' || dataBase64.length < MIN_DETACHED_AVATAR_BASE64_LENGTH) return JSON.stringify(record)
-  const bytes = Buffer.from(dataBase64, 'base64')
-  if (bytes.byteLength !== authorAvatar.byteLength || bytes.toString('base64') !== dataBase64 || avatarRevision(bytes) !== authorAvatar.revision) {
-    return JSON.stringify(record)
-  }
-  if (!hasJournalTable(db, 'input_author_avatars')) {
-    db.exec('CREATE TABLE IF NOT EXISTS input_author_avatars (revision TEXT PRIMARY KEY, bytes BLOB NOT NULL) WITHOUT ROWID')
-  }
-  const inserted = db.prepare('INSERT INTO input_author_avatars VALUES (?, ?) ON CONFLICT(revision) DO NOTHING').run(authorAvatar.revision, bytes)
-  // A corrupt value under this revision cannot own a later input's original bytes.
-  if (!inserted.changes && !db.prepare('SELECT 1 FROM input_author_avatars WHERE revision=? AND bytes=?').get(authorAvatar.revision, bytes))
-    return JSON.stringify(record)
-  const compact: StoredInputIntent = { ...record, intent: { ...record.intent, source: { ...source, authorProfile } }, authorAvatar }
-  return JSON.stringify(compact)
-}
-
-export function decodeMessageJournalRecord(db: DatabaseSync, json: string): AgentMuxMessageJournalRecord {
-  const stored = JSON.parse(json) as AgentMuxMessageJournalRecord | StoredInputIntent
-  if (stored.kind !== 'input-intent' || !('authorAvatar' in stored)) return stored
-  const { authorAvatar, ...record } = stored
-  const source = record.intent.source
-  if (authorAvatar && source.kind === 'prompt' && source.authorProfile && !Object.hasOwn(source.authorProfile, 'avatar')) {
-    try {
-      const bytes = db.prepare('SELECT bytes FROM input_author_avatars WHERE revision=?').get(authorAvatar.revision)?.bytes
-      if (bytes instanceof Uint8Array && bytes.byteLength === authorAvatar.byteLength && avatarRevision(bytes) === authorAvatar.revision) {
-        const avatar = { ...authorAvatar, dataBase64: Buffer.from(bytes).toString('base64') }
-        return { ...record, intent: { ...record.intent, source: { ...source, authorProfile: { ...source.authorProfile, avatar } } } }
-      }
-    } catch { /* The exact avatar resource reports unavailable; the original input stays readable. */ }
-  }
-  return record
-}
-
-function matchesOriginalJournalAvatars(candidate: DatabaseSync, existing: DatabaseSync): boolean {
-  if (!hasJournalTable(candidate, 'input_author_avatars')) return true
-  const original = candidate.prepare('SELECT revision, bytes FROM input_author_avatars').iterate()
-  const match = hasJournalTable(existing, 'input_author_avatars') && existing.prepare('SELECT 1 FROM input_author_avatars WHERE revision=? AND bytes=?')
-  for (const row of original) if (!match || !match.get(row.revision!, row.bytes!)) return false
-  return true
-}
 
 export type MessageJournalRestorePreparation = {
   sourcePath: string; sourceMutexPath: string; stagingPath: string; operationId: string; expectedIncarnation: string
@@ -833,7 +773,7 @@ export async function restoreMessageJournalMember(path:string,member:RecoverySou
         // New legitimate records may follow the installed hold. Prove the exact original candidate prefix without replacing them.
         const originalRows=candidate.prepare('SELECT sequence,json FROM records ORDER BY sequence').iterate(),read=existing.prepare('SELECT json FROM records WHERE sequence=?')
         for(const row of originalRows)if(read.get(row.sequence!)?.json!==row.json)return 'conflict'
-        if(!matchesOriginalJournalAvatars(candidate,existing))return 'conflict'
+        if(!matchesOriginalJournalPayloads(candidate,existing))return 'conflict'
         outcome='same'
       }finally{existing.close()}
     }
