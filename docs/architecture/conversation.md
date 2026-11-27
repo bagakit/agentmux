@@ -34,6 +34,7 @@
 | 纯语义流 | [`projectConversationStream`](../../packages/conversation/src/conversation-stream.ts) 消费已接受的 `ConversationSourceRecord`，统一事件、作者、关系、版本、覆盖与部分顺序，返回的记录保留原对象与版本。保存输入的事件排名取原队列及代次内的序号，采集序号继续提供原位置和续页证据。包可在浏览器或 Node 运行，数据来源和读取范围由调用方提供。 |
 | 读取协调 | [`conversation-reader`](../../packages/core/src/conversation-reader.ts) 持有来源读取、cut、分页及临时阅读窗，把带版本的源记录直接交给语义流，不从 page／timeline 还原后再造记录或重算版本。scope、frontier 与分页位置的相等比较复用 `conversationValuesEqual` 的 canonical value 语义，不为纯比较生成内容摘要；记录与事件的版本校验、签名续读资格仍在协议边界执行。语义流在原记录对象与完整事件事实一致时复用已确认的事件版本。分页用完整条目的已知 JSON 字节数、固定包装和分隔符计入预算。每份冻结响应只暂存一个正在输送的分片单元编码，读完即释放该编码；最终的完整页仍执行字节预算与严格解析。 |
 | 公共输送 | [`conversation-changes`](../../packages/core/src/conversation-changes.ts) 校验并组装完整的版本化窗口；尚未收齐的 wire fragment 不表示语义节点处于半开状态。来源回执保留在页头；按记录派生的诊断沿事件分片，同一语义包的 `conversationCoverageWithDiagnostics` 供阅读与发布汇总准确来源和目标。 |
+| 过程分组 | [`conversation-outline`](../../packages/core/src/conversation-outline.ts) 从已接纳的原序、来源和事件构建过程组。Reader 持有父窗冻结成员和按需独立读取的子窗，公开行为归[协议](../specs/conversation-protocol.md#process-outline-and-group-pages)。 |
 | 客户端消费 | Desktop、Mobile 与 Connectors 消费同一公共 Reader；`projectConversationWindow` 只适配已接受的事件，不重判关联、作者或顺序。 |
 
 客户端有三个独立的决定：
@@ -106,6 +107,8 @@ captured 历史由 Session Store 持有，当前或近期窗口只是查询，�
 - 读到已退休的正文时，`capturedBodyGaps` 生成一个读取范围内的 `AGENT_CONVERSATION_VERSION_UNAVAILABLE` gap（不为每个退休版本持久化一条 gap）；分页沿版本头前进，使用该 Session 的索引与有界结果，不加载累计历史，也不扫描无关 Session。读者可见的合同见[协议《Ordering and coverage》](../specs/conversation-protocol.md#ordering-and-coverage)。
 
 已有的 captured JSONL 只接管一次（[captured-history-import.ts](../../packages/core/src/captured-history-import.ts) 的 `importCapturedFile`）：沿 writer、事务、source generation 与 durability 边界进行，保留全部完整记录与原文件（`archiveCapturedOriginal` 按内容摘要归档），确认同一个 source witness，之后只有一个活跃的事实 owner，没有双写或 fallback reader。确认结果不确定时，按原事务对账。末尾不完整的记录保留字节与诊断，之前完整的历史照常保留。
+
+过程窄索引与 captured 正文同事务提交，以 Session、epoch、记录身份和写入版本关联。命中可独立解释的步骤时，SQLite 读取该版本的窄头，不把 `item_json` 搬出查询或交给正文解析器。需要完整语义的记录依旧由原版本正文给出。该读窗的过程分组只在 Core 内从当前有界成员得出，折叠后的网络与 DOM 成本按组增长；当前源端挑选和核心投影仍与该页成员数有关。原生历史由 Provider 持有，复用受同一文件见证限定的原始读取范围；未索引冷源首次仍必须读取确定成员与版本所需的原始字节。
 
 读取已接管的 captured 流时，Session Store 从同一 SQLite 只读快照取流状态、切点、原文件见证及有界正文。读取事务结束后，用该见证观察保留的原文件，并将变化作为这次阅读的诊断。普通写入只负责自己的变更和持久确认。同一次对话请求的原生页复用已取得的原来源描述，Provider 读取前后仍核对当前原来源。
 
