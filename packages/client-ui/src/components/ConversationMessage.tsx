@@ -484,7 +484,7 @@ export function ConversationMessage({
     feedback: copyState === 'failed' ? <span className="log-turn__copy-error" role="alert">{copyReadError ?? 'Copy failed'} · Retry Copy</span> : null,
     details: referenceEvidence || isIncoming || speaker?.role === 'agent' || isSystemContext || messageDetails || envelopeDetails || recordedIdentity || detailsOnlyMetadata || sourceLabelsInDetails && sources || nativeCollaboration || processContent && recordedTime
       ? <ConversationInputDetails messageId={messageId} source={inputSource} publicContent={publicContent} executionHostId={executionHostId} speaker={recordedSpeaker}
-        declaredAgentSessionId={prefix?.declaredAgentSessionId} sourceDeclaration={isDeclaredSender ? prefix.sourceLabel : undefined} describeSpeaker={describeSpeaker} recordedIdentity={Boolean(referenceEvidence) || recordedIdentity} protocolDetails={envelopeDetails && firstText !== undefined ? <ConversationA2AProtocolDetails prefix={envelopeDetails} raw={firstText} inMessageDetails declaredIdentity={unverifiedEnvelope ? senderIdentity : null} /> : null} floating={Boolean(envelopeDetails) || !embeddedContent && (!isSystemContext || Boolean(eventFace)) && !nativeCollaboration}>
+        declaredAgentSessionId={prefix?.declaredAgentSessionId} sourceDeclaration={isDeclaredSender ? prefix.sourceLabel : undefined} describeSpeaker={describeSpeaker} recordedIdentity={Boolean(referenceEvidence) || recordedIdentity} protocolDetails={envelopeDetails && firstText !== undefined ? <ConversationA2AProtocolDetails prefix={envelopeDetails} raw={firstText} placement="message-details" declaredIdentity={unverifiedEnvelope ? senderIdentity : null} /> : null} floating={Boolean(envelopeDetails) || !embeddedContent && (!isSystemContext || Boolean(eventFace)) && !nativeCollaboration}>
         {readingSubmission && person ? <ConversationPersonIdentity avatar={avatar} name={person.name} identified={person.identified} sessionId={person.sessionId} /> : null}
         {recordedTime ? <dl className="conversation-input-details__facts"><dt>原记录时间</dt><dd>{recordedTime}</dd></dl> : null}
         {sourceLabelsInDetails && directToolPart && sources?.parts[0] ? <dl className="conversation-input-details__facts"><dt>工具内容来源</dt><dd><ConversationSourceLabels sources={sources.parts[0]} /></dd></dl> : null}
@@ -539,7 +539,7 @@ export function ConversationMessage({
       {referenceEvidence && firstText !== undefined ? <div className="log-turn__head">
         <div className="log-turn__identity"><div className="log-turn__title">
           <ConversationProtocolButton identity={referenceEvidence} inline label="原信引用">
-            <ConversationA2AProtocolDetails prefix={referenceEvidence} raw={firstText} inMessageDetails />
+            <ConversationA2AProtocolDetails prefix={referenceEvidence} raw={firstText} placement="popover" />
           </ConversationProtocolButton>
         </div>{card.time}</div>
         {card.actions}{card.details}{card.feedback}

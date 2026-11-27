@@ -36,25 +36,25 @@ export function ConversationProtocolOriginal({ raw, label = '原始协议', chil
 }
 
 /** The notification and sender owners supply the prefix. This view only presents its declarations. */
-export function ConversationA2AProtocolDetails({ prefix, raw, inMessageDetails = false, declaredIdentity, showReferences = true }: {
+export function ConversationA2AProtocolDetails({ prefix, raw, placement = 'disclosure', declaredIdentity, showReferences = true }: {
   prefix: AgentMuxMessagePrefix
   raw: string
-  inMessageDetails?: boolean
+  placement?: 'disclosure' | 'message-details' | 'popover'
   declaredIdentity?: ReactNode
   showReferences?: boolean
 }) {
   const inspector = <section className="conversation-a2a-protocol-details" aria-label="AMUX protocol details">
-    {inMessageDetails ? <h4 className="conversation-a2a-protocol-details__title">AMUX 协议</h4> : null}
+    {placement === 'message-details' ? <h4 className="conversation-a2a-protocol-details__title">AMUX 协议</h4> : null}
     {prefix.kind === 'content' ? <dl className="conversation-protocol__attributes">
       <div><dt>声明的会话</dt><dd>{declaredIdentity ?? <code>{prefix.declaredAgentSessionId}</code>}</dd></div>
       {prefix.packet?.name ? <div><dt>声明的名字</dt><dd>{prefix.packet.name}</dd></div> : null}
       <div><dt>消息编号</dt><dd><code>{prefix.declaredMessageId}</code></dd></div>
-    </dl> : showReferences ? <section className="log-turn__references" aria-label="A2A message references">
+    </dl> : showReferences ? <section className="log-turn__references" aria-label="原信引用">
       <ul>{prefix.references.map((reference, index) => <li key={index}>
-        <span>Declared source <code>{reference.declaredAgentSessionId}</code></span>
-        <span>Message <code>{reference.declaredMessageId}</code></span>
+        <span>声明的会话 <code>{reference.declaredAgentSessionId}</code></span>
+        <span>消息编号 <code>{reference.declaredMessageId}</code></span>
       </li>)}</ul>
-      <p className="log-turn__references-hint">Read originals via <code>{`"$AGENTMUX_CLI" ${prefix.references[0]!.readVia}`}</code></p>
+      {placement === 'disclosure' ? <p className="log-turn__references-hint">查看原信的命令 <code>{`"$AGENTMUX_CLI" ${prefix.references[0]!.readVia}`}</code></p> : null}
     </section> : null}
     {prefix.reminder ? <section className="log-turn__reminder">
       <h4>协作提醒</h4>
@@ -63,7 +63,7 @@ export function ConversationA2AProtocolDetails({ prefix, raw, inMessageDetails =
     <ConversationProtocolOriginal raw={raw} />
   </section>
   const passiveReference = prefix.kind === 'references' && showReferences
-  return inMessageDetails ? inspector : <details className={'conversation-protocol-disclosure conversation-a2a-protocol-disclosure' +
+  return placement !== 'disclosure' ? inspector : <details className={'conversation-protocol-disclosure conversation-a2a-protocol-disclosure' +
     (passiveReference ? ' conversation-protocol' : '')} data-protocol-kind={passiveReference ? 'a2a-reference' : undefined}>
     <summary><SemanticIcon name="navigation.disclosure" size={12} className="conversation-protocol-disclosure__chevron" aria-hidden="true" />{passiveReference ? `引用 ${prefix.references.length} 封原信 · 来源待核对` : 'Protocol details'}</summary>
     {inspector}
