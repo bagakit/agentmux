@@ -43,7 +43,7 @@ import { AgentSessionComposer } from './AgentSessionComposer'
 import { ConversationProcessSurface, ConversationProcessDockSlot } from './ConversationProcessSurface'
 import type { ConversationAnnotation } from '@agentmux/client-ui/components/ConversationMessage'
 import { ConversationAnnotationNote, type ConversationAnnotationNoteHandle } from './ConversationAnnotationNote'
-import { formatConversationAnnotation } from '../lib/conversation-annotation-delivery'
+import { formatConversationQuote } from '@agentmux/core/conversation-quote'
 import { SessionConnectingSurface } from './SessionConnectingSurface'
 import { ExecutionConnectingSurface, useLegacyExecutionRecovery } from './PendingExecutionRecovery'
 import { SourceCoordinatorRequests } from './SourceCoordinatorRequests'
@@ -651,13 +651,9 @@ export function SessionPane({
   const refreshSession = useAppStore.getState().refreshSession
   const recoverSession = useAppStore.getState().recoverSession
   const respondInteraction = useAppStore.getState().respondInteraction
-  const annotateMessage = (annotation: ConversationAnnotation): void => {
-    // 「把一段引文送进当前草稿」这个决定归 store 的 `appendAgentComposerDraft` 所有——
-    // 浏览器标注那条 dock 动作走的就是它。这里此前手写了一份读-改-写（`getState()` +
-    // `setAgentComposerDraft`），两份实现在尾部空白上**不一致**（实测：草稿是 `'Existing\n'` 时
-    // 手写那份给出 `Existing\n\nREF`、store 给出 `Existing\n\n\nREF`）。同一个产品动作在两个
-    // 表面上给两种结果，而只有其中一份有判据。
-    appendAgentComposerDraft(sessionId, formatConversationAnnotation(annotation, sessionId))
+  const annotateMessage = (annotation: ConversationAnnotation, originalSessionId: string): void => {
+    const sourceSessionId = session?.kind === 'agent' ? session.control.agentSessionId : originalSessionId
+    appendAgentComposerDraft(originalSessionId, formatConversationQuote({ ...annotation, sourceSessionId }))
   }
   // Topic/Mote Terminal and Activity links share the confirmed physical parsing root,
   // independent of the active Workspace or a moved display. The shared opener translates

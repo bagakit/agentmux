@@ -23,6 +23,8 @@ const ThemeNavigationDownIcon = semanticIconComponent('navigation.down')
 const ThemeActionAddToDraftIcon = semanticIconComponent('action.add-to-draft')
 
 
+export type AppendConversationAnnotation = (annotation: ConversationAnnotation, originalSessionId: string) => void
+
 export type ConversationAnnotationNoteHandle = {
   select(target: ConversationAnnotationSelection, sourceSessionId: string): void
 }
@@ -60,7 +62,7 @@ export function ConversationAnnotationNote({ ref, sessionId, regionRef, active, 
   regionRef: RefObject<HTMLElement | null>
   active: boolean
   origin?: OpenHttpLinkOrigin
-  onAnnotate?: (annotation: ConversationAnnotation) => void
+  onAnnotate?: AppendConversationAnnotation
 }) {
   const platform = useClientUiPlatform()
   const [selection, setSelection] = useState<Edit | null>(null)
@@ -221,9 +223,10 @@ export function ConversationAnnotationNote({ ref, sessionId, regionRef, active, 
   }
   const selectionRef = useRef(selection); selectionRef.current = selection
   function accepted(message: string): void { setPending(false); close(); setEdit(null); setNote(''); setError(null); setStatus(message) }
+  const annotation = edit ? { messageId: edit.target.messageId, quote: edit.target.quote, note } : null
   function add(trigger: HTMLButtonElement): void {
-    if (!edit || !available || !note.trim() || !onAnnotate || pending) return
-    try { onAnnotate({ messageId: edit.target.messageId, quote: edit.target.quote, note: note.trim() }) }
+    if (!annotation || edit?.sessionId !== sessionId || !active || !note.trim() || !onAnnotate || pending) return
+    try { onAnnotate(annotation, edit.sessionId) }
     catch (failure) {
       setError(`无法将批注加入回复草稿：${failure instanceof Error ? failure.message : String(failure)}`)
       if (trigger.ownerDocument.activeElement === trigger) inputRef.current?.focus({ preventScroll: true })
@@ -232,7 +235,6 @@ export function ConversationAnnotationNote({ ref, sessionId, regionRef, active, 
     accepted('批注已加入当前回复草稿。')
   }
 
-  const annotation = edit ? { messageId: edit.target.messageId, quote: edit.target.quote, note: note.trim() } : null
   const renderFooter = (send?: ReactNode) => <ComposerEditFooter leading={<Button variant="danger" disabled={pending} onClick={discard}>丢弃批注</Button>}>
     <Button variant={send ? 'secondary' : 'primary'} aria-label="将批注加入回复草稿" disabled={!note.trim() || pending} onClick={event => add(event.currentTarget)}>
       <ThemeActionAddToDraftIcon size={12} aria-hidden="true" />加入草稿

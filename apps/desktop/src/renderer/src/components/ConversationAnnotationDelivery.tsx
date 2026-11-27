@@ -1,3 +1,4 @@
+import { formatConversationQuote } from '@agentmux/core/conversation-quote'
 import { mintObjectId } from '@agentmux/core/object-id'
 import * as Menu from './DropdownMenu'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
@@ -9,7 +10,7 @@ import { useShallow } from 'zustand/react/shallow'
 import type { ConversationAnnotation } from '@agentmux/client-ui/components/ConversationMessage'
 import type { AgentMuxSpaceControlRequest, AgentMuxSpaceMutationReport } from '@agentmux/core/control'
 import type { OpenHttpLinkOrigin } from '../lib/open-destination'
-import { annotationCreationRequest, annotationRecipients, formatConversationAnnotation, type AnnotationRecipient } from '../lib/conversation-annotation-delivery'
+import { annotationCreationRequest, annotationRecipients, type AnnotationRecipient } from '../lib/conversation-annotation-delivery'
 import { executorsForHost } from '../lib/executors'
 import { copyTextToClipboard } from '../lib/clipboard-copy'
 import { useAppStore } from '../store'
@@ -56,7 +57,7 @@ export function ConversationAnnotationDelivery({ sessionId, origin, annotation, 
     if (active || retainedFacts.current === null) retainedFacts.current = recipientFacts(state)
     return retainedFacts.current
   }))
-  const { workspace, recipients } = useMemo(() => annotationRecipients(facts, sessionId), [facts, sessionId])
+  const { workspace, recipients, sourceSessionId } = useMemo(() => annotationRecipients(facts, sessionId), [facts, sessionId])
   const [recipient, setRecipient] = useState<Recipient>({ kind: 'agent', id: sessionId })
   const [executor, setExecutor] = useState<string | null>(null)
   const [request, setRequest] = useState<NewRequest | null>(null)
@@ -89,7 +90,7 @@ export function ConversationAnnotationDelivery({ sessionId, origin, annotation, 
       if (!recipients.some(item => item.id === recipient.id)) { onError('所选 Agent 已不在当前观察中；批注已保留，请重新确认同一接收者。'); return }
       flight.current = true
       try {
-        const admitted = useAppStore.getState().send(recipient.id, formatConversationAnnotation(annotation, sessionId), undefined, 'manual', undefined, { sourceChannel: 'message-tool' })
+        const admitted = useAppStore.getState().send(recipient.id, formatConversationQuote({ ...annotation, sourceSessionId }), undefined, 'manual', undefined, { sourceChannel: 'message-tool' })
         if (!admitted) { onError('批注未进入发送队列，原文和批注已保留。'); return }
         accepted.current = true
         onAccepted('已加入发送队列')

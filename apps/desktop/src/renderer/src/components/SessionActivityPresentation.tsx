@@ -13,8 +13,7 @@ import type { RegionExecutionHost } from '../lib/region-execution-host'
 import { StableWorkbenchView } from './StableWorkbenchView'
 import { SessionRegionHost } from './SessionRegionHost'
 import { OpenDestinationPopover } from './OpenDestinationBar'
-import type { ConversationAnnotation } from '@agentmux/client-ui/components/ConversationMessage'
-import { ConversationAnnotationNote, type ConversationAnnotationNoteHandle } from './ConversationAnnotationNote'
+import { ConversationAnnotationNote, type AppendConversationAnnotation, type ConversationAnnotationNoteHandle } from './ConversationAnnotationNote'
 import { ConversationProcessSurface } from './ConversationProcessSurface'
 
 /** A reading/input presentation, not a Session, Reader, Terminal or lifecycle owner. */
@@ -40,7 +39,7 @@ export function SessionActivityPresentation({ target, regionId, sourceKey, sessi
   readOnly: boolean
   resourceOrigin: OpenHttpLinkOrigin
   renderComposer?: (layout: PendingDeliveryLayout) => ReactNode
-  onAnnotate?: ((annotation: ConversationAnnotation) => void) | undefined
+  onAnnotate?: AppendConversationAnnotation | undefined
   renderFrame: (content: ReactElement<ComponentProps<typeof ActivityView>> | null, target: WorkbenchViewTarget) => ReactNode
   selectRegion: () => void
 }) {

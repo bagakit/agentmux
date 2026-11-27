@@ -1,3 +1,4 @@
+import { formatConversationQuote } from '@agentmux/core/conversation-quote'
 import type { ConversationAnnotation } from '@agentmux/client-ui/components/ConversationMessage'
 import type { AgentMuxSpaceControlRequest } from '@agentmux/core/control'
 import type { OpenHttpLinkOrigin } from './open-destination'
@@ -8,10 +9,6 @@ import { workspaceProjectId } from './workspace-projects'
 import { sessionPresentationById } from './session-presentation'
 import { spatialCatalog } from './space-agent-control'
 import { useAppStore } from '../store'
-
-export function formatConversationAnnotation(annotation: ConversationAnnotation, sourceSessionId: string): string {
-  return `Source Agent Session: ${JSON.stringify(sourceSessionId)}\nRegarding message ${JSON.stringify(annotation.messageId)}:\n> ${annotation.quote.replace(/\n/gu, '\n> ')}\n\n批注： ${annotation.note.trim()}`
-}
 
 type Snapshot = Pick<ReturnType<typeof useAppStore.getState>, 'config' | 'sessions' | 'agentNames' | 'timelines' | 'scratchTopicSnapshots' | 'spaceObjectIcons'>
 export type AnnotationRecipient = { id: string; name: string; group: 'project' | 'mote' | 'other';
@@ -37,7 +34,7 @@ export function annotationRecipients(snapshot: Snapshot, sessionId: string) {
   }
   if (!recipients.some(item => item.id === sessionId)) recipients.unshift({ id: sessionId, name: sessionId, group: 'other', current: true, metadata: undefined })
   recipients.sort((left, right) => Number(right.current) - Number(left.current) || left.name.localeCompare(right.name) || left.id.localeCompare(right.id))
-  return { workspace, recipients }
+  return { workspace, recipients, sourceSessionId: current?.kind === 'agent' ? current.control.agentSessionId : sessionId }
 }
 
 /** One admitted creation intent, routed by exact execution and display identities. */
@@ -61,5 +58,5 @@ export function annotationCreationRequest(sessionId: string, origin: OpenHttpLin
   }
   return { schemaVersion: 5, requestId, operation: 'agent.open', focus: false,
     destination: { zoneId: location.zoneId, displayWorkspaceId: location.displayWorkspaceId, groupId: location.groupId, newTab: true },
-    content: { kind: 'new-agent', executorId, executionWorkspaceId: workspace.id, prompt: formatConversationAnnotation(annotation, sourceId) } }
+    content: { kind: 'new-agent', executorId, executionWorkspaceId: workspace.id, prompt: formatConversationQuote({ ...annotation, sourceSessionId: sourceId }) } }
 }
