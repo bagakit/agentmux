@@ -17,8 +17,9 @@ const focusCss = 'apps/desktop/src/renderer/src/styles/focus.css'
 export const listFeedbackSources = [surface, components + 'FocusContextCards.tsx', components + 'FocusContextCardBody.tsx', components + 'FocusContextRow.tsx', feedback, communication,
   index, library + 'use-collaboration-reading.ts', css, focusCss]
 export const listFeedbackMutations = [
-  { label: 'real-list-active-subscription', file: surface, before: 'useCollaborationActivity(activityScope, visible && documentActive)', after: 'useCollaborationActivity(activityScope, false)' },
-  { label: 'real-card-chain-consumes-activity', file: surface, before: 'goalLinks, activity: listActivity, interactionTimes, visits: focusVisits', after: 'goalLinks, interactionTimes, visits: focusVisits' },
+  { label: 'real-list-active-subscription', file: surface, before: 'subjects={activitySubjects} enabled={visible && documentActive}', after: 'subjects={activitySubjects} enabled={false}' },
+  { label: 'real-card-chain-consumes-activity', file: surface, before: 'FocusListActivityContext.Provider value={listActivity}', after: 'FocusListActivityContext.Provider value={null}' },
+  { label: 'communication-cues-do-not-project-the-board', file: surface, before: '<FocusListActivitySource activity={listActivity} subjects={activitySubjects} enabled={visible && documentActive} />', after: '{FocusListActivitySource({ activity: listActivity, subjects: activitySubjects, enabled: visible && documentActive })}' },
   { label: 'exact-host-session-key', file: index, before: 'hostId: context.control?.hostId ?? context.hostId', after: "hostId: 'other-host'" },
   { label: 'message-direction-is-not-reversed', file: index, before: "agentSessionId === pulse.sender ? 'sent' : 'received'", after: "agentSessionId === pulse.sender ? 'received' : 'sent'" },
   { label: 'supervision-is-not-a-send', file: index, before: "pulse.kind === 'supervision' ? 'updated'", after: "false ? 'updated'" },

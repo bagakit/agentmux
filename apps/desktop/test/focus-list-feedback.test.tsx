@@ -28,7 +28,7 @@ type EventListener = Parameters<typeof api.sessions.onEvent>[0]
 const listeners = new Set<EventListener>()
 const intersections = new Map<Element, (intersecting: boolean) => void>()
 let host: HTMLDivElement, root: Root
-const draws = { surface: 0, activity: 0, rows: new Map<string, number>() }
+const draws = { surface: 0, activity: 0, rows: new Map<string, number>(), cues: new Map<string, number>() }
 const selected = vi.fn()
 const subject = { hostId: 'local', agentSessionId: 'sender' }
 function event(sequence: number, sender = 'sender', recipient = 'receiver', recordKind: 'message' | 'dispatch-open' | 'dispatch-event' = 'message'): Extract<AgentMuxClientEvent, { type: 'agent-message-changed' }> {
@@ -52,11 +52,14 @@ function operation(id = 'original-stop', phase: Operation['phase'] = 'pending'):
 }
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
-  draws.surface = 0; draws.activity = 0; draws.rows.clear(); listeners.clear(); intersections.clear(); selected.mockReset()
+  draws.surface = 0; draws.activity = 0; draws.rows.clear(); draws.cues.clear(); listeners.clear(); intersections.clear(); selected.mockReset()
   vi.stubGlobal('__focusListRender', (kind: string, id?: string) => {
     if (kind === 'surface') draws.surface++
     else if (kind === 'activity') draws.activity++
-    else if (id) draws.rows.set(id, (draws.rows.get(id) ?? 0) + 1)
+    else if (id) {
+      const target = kind === 'cue' ? draws.cues : draws.rows
+      target.set(id, (target.get(id) ?? 0) + 1)
+    }
   })
   vi.stubGlobal('IntersectionObserver', class {
     constructor(private callback: IntersectionObserverCallback) {}
@@ -90,6 +93,7 @@ it('routes original live observations through Global Focus and the real List car
   const controls = [vi.spyOn(api.sessions, 'stop'), vi.spyOn(api.sessions, 'write'), vi.spyOn(api.sessions, 'launchAgent')]
   await render(); card('sender'); card('receiver'); card('neighbor')
   const original = useAppStore.getState(), counts = reads.map(read => read.mock.calls.length)
+  const surfaceRenders = draws.surface, activityRenders = draws.activity
   await emit(event(1))
   expect(feedback('sender')?.dataset.direction).toBe('sent'); expect(feedback('receiver')?.dataset.direction).toBe('received')
   expect(feedback('sender')?.textContent).toContain('观察到发送'); expect(feedback('receiver')?.textContent).toContain('观察到接收')
@@ -98,7 +102,8 @@ it('routes original live observations through Global Focus and the real List car
   expect(useAppStore.getState().sessions).toBe(original.sessions); expect(useAppStore.getState().agentComposerDrafts).toBe(original.agentComposerDrafts)
   expect(reads.map(read => read.mock.calls.length)).toEqual(counts)
   expect(controls.every(control => control.mock.calls.length === 0)).toBe(true)
-  expect(draws.activity).toBe(draws.surface); expect(draws.surface).toBeGreaterThan(0)
+  expect(draws.activity).toBeGreaterThan(activityRenders)
+  expect(draws.surface).toBe(surfaceRenders)
 })
 
 it.each(['dispatch-open', 'dispatch-event'] as const)('keeps %s supervision separate from a message send or successful operation', async kind => {
@@ -122,11 +127,13 @@ it('keeps exact Host scope, historical/duplicate events, and observation gaps in
 it('retains unrelated activity references and real card bodies when another pair receives an event', async () => {
   await render(); await emit(event(1))
   const counts = new Map(draws.rows), sender = feedback('sender')!, mark = sender.querySelector('.focus-communication-feedback__mark')
+  const cues = new Map(draws.cues), surfaceRenders = draws.surface
   await emit(event(2, 'neighbor', 'other'))
   expect(feedback('sender')).toBe(sender); expect(sender.querySelector('.focus-communication-feedback__mark')).toBe(mark)
   expect(draws.rows.get('sender')).toBe(counts.get('sender')); expect(draws.rows.get('receiver')).toBe(counts.get('receiver'))
   expect(feedback('neighbor')?.dataset.direction).toBe('sent'); expect(feedback('other')?.dataset.direction).toBe('received')
-  expect(draws.activity).toBe(draws.surface)
+  expect(draws.cues.get(JSON.stringify(['local', 'sender']))).toBe(cues.get(JSON.stringify(['local', 'sender'])))
+  expect(draws.surface).toBe(surfaceRenders)
 })
 
 it('keeps the original expiry and does not replay historical observations after List hiding and return', async () => {

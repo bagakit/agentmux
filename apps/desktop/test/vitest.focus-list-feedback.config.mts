@@ -52,6 +52,11 @@ export default defineConfig({ ...base, cacheDir: process.env.AGENTMUX_LIST_CACHE
       }
       if (file.endsWith('/GlobalFocusSurface.tsx')) code = code.replace("  const surfaceVisible =", '  ;(globalThis as any).__focusListRender?.("surface")\n  const surfaceVisible =')
       if (file.endsWith('/use-collaboration-reading.ts')) code = code.replace('  const latestScope = useRef(scope)', '  ;(globalThis as any).__focusListRender?.("activity")\n  const latestScope = useRef(scope)')
+      if (file.endsWith('/FocusCommunicationFeedback.tsx')) {
+        const marker = '  const source = useContext(FocusListActivityContext)'
+        if (code.split(marker).length !== 2) throw new Error('The actual activity endpoint must be observed')
+        code = code.replace(marker, '  ;(globalThis as any).__focusListRender?.("cue", subject)\n' + marker)
+      }
       return { code: code + record(file, source, loaded), map: null }
     }
   }],
