@@ -33,6 +33,7 @@ import { SOURCE_AGENT_LOCATIONS_UNSUPPORTED, spaceMountKey } from '../src/shared
 import { originalSourceGroupProjectionId, originalSourceInputOwnerKey, originalSourceRegionProjectionId, originalSourceTabProjectionId, originalSourceWorkspaceId } from '../src/renderer/src/lib/original-space-navigation'
 import { mountedRegionKey, mountedSpaceInput } from '../src/renderer/src/lib/space-mount-view'
 import * as mountedSessions from '../src/renderer/src/lib/space-mount-sessions'
+import { createFocusAgentDirectorySelector, filterFocusAgentDirectory } from '../src/renderer/src/lib/focus-agent-directory'
 import * as sourceModel from '../src/renderer/src/lib/focus-source-model'
 import { DEFAULT_CONFIG } from '../src/main/config-store'
 import { composerDOM, composerSession } from './helpers/composer-dom-fixture'
@@ -494,6 +495,10 @@ it('different original Runtimes with the same raw SID remain separate ordinary c
   expect(remote).not.toBe(local)
   expect(remote.dataset.sessionId).not.toBe(SID)
   await vi.waitFor(async () => { await act(async () => {}); expect(cardWith('真正远端的独立任务').textContent).toContain(foreignRecap) })
+  const select = createFocusAgentDirectorySelector()
+  const mention = filterFocusAgentDirectory(select(useAppStore.getState()), '真正远端的独立任务')
+  expect(mention).toHaveLength(1)
+  expect(mention[0]).toMatchObject({ runtimeId: f.d.owner.runtimeId, agentSessionId: SID, recap: foreignRecap, reference: null })
   expect(remote.textContent).not.toContain(localRecap)
   expect(local.textContent).toContain(localRecap)
   expect(cardWith('真正远端的独立任务').closest('.focus-project-lanes')).not.toBeNull()

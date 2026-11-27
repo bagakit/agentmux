@@ -15,6 +15,9 @@ import { api } from '../src/renderer/src/lib/api'
 import * as metadata from '../src/renderer/src/lib/conversation-sender-details'
 import * as agentTime from '@agentmux/core/agent-time'
 import { createFocusAgentDirectorySelector, filterFocusAgentDirectory } from '../src/renderer/src/lib/focus-agent-directory'
+import { focusSourceMembers, focusSourceReadingKey, mergeFocusSourceReadings } from '../src/renderer/src/lib/focus-source-model'
+import { spaceMountKey } from '../src/shared/space-mount'
+import { installFocusDirectorySource } from './helpers/focus-agent-directory-source'
 import { composerConfig, composerDOM, composerSession } from './helpers/composer-dom-fixture'
 
 composerDOM()
@@ -31,10 +34,8 @@ function roster() {
   return at
 }
 
-it('shares pin, recent task activity, exact name and excerpt ordering with the actual Focus CLI over the original Desktop owner', async () => {
-  const at = roster()
-  const before = useAppStore.getState()
-  const history = vi.spyOn(api.sessions, 'historyPage')
+type ReadDirectory = (...args: string[]) => Promise<FocusResults['focus.agents']>
+async function withDirectoryCLI(verify: (read: ReadDirectory) => Promise<void>) {
   const dir = await mkdtemp(join(tmpdir(), 'focus-agents-'))
   const renderer = { kind: 'bundled' as const, id: 'a'.repeat(64), identity: { shell: 'shell', ctxmux: 'ctxmux' } }
   const read = createFocusObservation({ renderer: () => renderer, generation: () => 1,
@@ -49,6 +50,15 @@ it('shares pin, recent task activity, exact name and excerpt ordering with the a
     const run = async (...args: string[]): Promise<FocusResults['focus.agents']> => JSON.parse((await cli(process.execPath,
       [resolve('packages/core/bin/amux'), '--endpoint', `unix:${server.path}`, 'focus', 'agents', ...args],
       { timeout: 10000, env: { ...process.env, AGENTMUX_ENV: undefined, AGENTMUX_AGENT_SESSION_ID: undefined, AGENTMUX_AGENT_CAPABILITY: undefined } })).stdout).result
+    await verify(run)
+  } finally { await server.stop(); await rm(dir, { recursive: true, force: true }) }
+}
+
+it('shares pin, recent task activity, exact name and excerpt ordering with the actual Focus CLI over the original Desktop owner', async () => {
+  const at = roster()
+  const before = useAppStore.getState()
+  const history = vi.spyOn(api.sessions, 'historyPage')
+  await withDirectoryCLI(async run => {
     const result = await run()
     expect(result.items.map(item => item.agentSessionId)).toEqual(['pinned', 'older', 'exact'])
     expect(result.items[0]).toMatchObject({ pinned: true, priority: 0, lastActivityAt: null, recap: null })
@@ -66,7 +76,7 @@ it('shares pin, recent task activity, exact name and excerpt ordering with the a
     expect(useAppStore.getState().agentComposerDrafts).toBe(before.agentComposerDrafts)
     expect(useAppStore.getState().sessions).toBe(before.sessions)
     expect(history).not.toHaveBeenCalled()
-  } finally { await server.stop(); await rm(dir, { recursive: true, force: true }) }
+  })
 }, 30000)
 
 it('preserves both Host owners of the same SID and scopes recap and recency to the exact loaded timeline', () => {
@@ -119,4 +129,50 @@ it('reuses unaffected entries, their activity reads and the original identity di
   expect(activity.mock.calls.slice(initialTimes).map(([target]) => target.agentSessionId)).toEqual(['exact', 'exact', 'exact'])
   const peer = latest.find(entry => entry.agentSessionId === 'exact')
   expect(peer?.recap).toBe('Reply 3')
+})
+
+
+it('reads previously observed source-only and same-SID Agents over the CLI using exact execution owners and published addresses', async () => {
+  const at = installFocusDirectorySource()
+  const watch = vi.spyOn(api.spaceMounts, 'watch'), sessions = vi.spyOn(api.spaceMounts, 'sessions'), member = vi.spyOn(api.spaceMounts, 'member')
+  await withDirectoryCLI(async run => {
+    const page = await run()
+    expect(page.items[0]).toMatchObject({ name: 'Original investigation', pinned: true, priority: 0, agentSessionId: 'pinned-foreign',
+      runtimeId: 'worker-runtime', projectName: 'Source Project', hostLabel: 'remote-worker', lastActivityAt: at, recap: null,
+      reference: 'amux://host/remote-worker/agent/pinned-foreign?runtime=worker-runtime' })
+    expect((await run('--query', 'same')).items.map(item => [item.runtimeId, item.reference]).sort()).toEqual([
+      ['space-runtime', null], ['worker-runtime', 'amux://host/remote-worker/agent/same?runtime=worker-runtime'] ])
+    expect((await run('--query', 'unpublished')).items).toMatchObject([{ runtimeId: 'unpublished-runtime', reference: null, lastActivityAt: null }])
+    expect(page.items.map(item => item.agentSessionId).sort()).toEqual(['agent-1', 'pinned-foreign', 'same', 'same', 'unpublished'])
+    useAppStore.setState({ meshDeviceLinks: { saved: [], draft: '' } })
+    expect((await run('--query', 'same')).items.map(item => item.reference)).toEqual([null, null])
+  })
+  expect(watch).not.toHaveBeenCalled()
+  expect(sessions).not.toHaveBeenCalled()
+  expect(member).not.toHaveBeenCalled()
+}, 30000)
+
+
+it('keeps exact readings across independent Focus surfaces and releases departed observations without resurrecting a stale reader', () => {
+  installFocusDirectorySource()
+  const state = useAppStore.getState(), observation = Object.values(state.mountedSpaceObservations)[0]!, snapshot = observation.snapshot!
+  const source = spaceMountKey(snapshot.reference)
+  const readings = focusSourceMembers(snapshot, state.mountedSpaceSessions[source]).filter(item => item.runtimeId === 'worker-runtime')
+  expect(readings).toHaveLength(2)
+  const batch = (index: number) => {
+    const row = readings[index]!
+    return new Map([[snapshot, new Map([[focusSourceReadingKey(snapshot, row.member, row.runtimeId!), {
+      name: 'Observed ' + row.sid, recap: 'Original ' + row.sid, lastActivityAt: null }]])]])
+  }
+  const combined = mergeFocusSourceReadings(mergeFocusSourceReadings(new Map(), state.mountedSpaceObservations, batch(0)), state.mountedSpaceObservations, batch(1))
+  useAppStore.setState({ focusSourceDirectoryReadings: combined, mainSurface: 'workbench' })
+  const select = createFocusAgentDirectorySelector()
+  expect(filterFocusAgentDirectory(select(useAppStore.getState()), 'Observed')).toHaveLength(2)
+  expect(mergeFocusSourceReadings(combined, state.mountedSpaceObservations, new Map())).toBe(combined)
+  const target = { hostId: 'local', reference: snapshot.reference, zoneId: 'zone', workspaceId: 'original-project' }
+  state.observeSpaceMount(target, { snapshot: { ...snapshot, revision: 2, scope: { ...snapshot.scope, space: null } }, reading: false })
+  const after = useAppStore.getState()
+  expect(after.focusSourceDirectoryReadings.size).toBe(0)
+  expect(mergeFocusSourceReadings(after.focusSourceDirectoryReadings, after.mountedSpaceObservations, batch(0))).toBe(after.focusSourceDirectoryReadings)
+  expect(select(after).map(row => row.agentSessionId).sort()).toEqual(['agent-1', 'same'])
 })
