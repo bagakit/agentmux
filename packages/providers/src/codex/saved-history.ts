@@ -405,7 +405,7 @@ export function createCodexSavedHistory<Text extends { length: number }, Context
     for (const [i, image] of images.entries()) {
       const part = content[i + 1]!
       if (kinds[i + 1] !== 'user.image' || object(object(provenance[i + 1]).provenance).type !== 'user' ||
-        part.type !== 'input_image' || part.detail != null && part.detail !== 'high' ||
+        part.type !== 'input_image' || part.detail != null && part.detail !== 'high' && part.detail !== 'original' ||
         !isNativeText(image) || !isNativeText(part.image_url)) return
       const original = await reader.inputImageIdentity(part.image_url)
       if (!original) return
