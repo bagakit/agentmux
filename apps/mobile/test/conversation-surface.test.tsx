@@ -548,7 +548,8 @@ describe('mounted mobile consumer of the original hosted Session and shared UI',
     const f = fixture(), original = f.client.agentSession('session-original'), path = fixturePath('workspace/.skills/review/SKILL.md')
     const forward = vi.fn(async () => ({ hostId: 'local', sourceHostId: original.hostId, agentSessionId: original.agentSessionId,
       providerId: original.providerId, workspacePath: original.workspacePath, skills: [
-        { name: 'review-evidence', description: '核对原证据', path, source: 'project' },
+        { name: 'review-evidence', description: '核对原证据', path, source: 'project', version: '1.8.2' },
+        { name: 'review-evidence', description: '历史资料', path: fixturePath('archive/notes/SKILL.md'), source: 'user' },
         { name: 'outline', description: '整理提纲', path: fixturePath('workspace/.skills/outline/SKILL.md'), source: 'project' }
       ] }))
     f.client.forwardRpc = forward as NonNullable<typeof f.client.forwardRpc>
@@ -559,10 +560,16 @@ describe('mounted mobile consumer of the original hosted Session and shared UI',
     await click(button(view.element, '选择 Skill'))
     expect(forward).toHaveBeenCalledExactlyOnceWith('skill.ls', { hostId: 'local', agentSessionId: original.agentSessionId })
     const search = document.querySelector<HTMLInputElement>('input[aria-label="查找 Skills"]')!
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, 'evidence')
+    const searchFor = async (value: string) => await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, value)
       search.dispatchEvent(new Event('input', { bubbles: true }))
     })
+    const names = () => [...document.querySelectorAll('.mobile-command-menu[role="dialog"] button[data-choice] strong')].map(choice => choice.textContent)
+    await searchFor('evidence'); expect(names()).toEqual(['review-evidence', 'review-evidence'])
+    await searchFor('archive/notes'); expect(names()).toEqual(['review-evidence'])
+    expect(button(document.body, 'review-evidence 的用户来源与路径')).toBeDefined()
+    await searchFor('项目'); expect(names()).toEqual(['review-evidence', 'outline'])
+    await searchFor('1.8.2'); expect(names()).toEqual(['review-evidence'])
     const choices = [...document.querySelectorAll<HTMLButtonElement>('.mobile-command-menu[role="dialog"] button[data-choice]')]
     expect(view.element.querySelector('[aria-label="Skills"]')).toBeNull()
     expect(choices.map(choice => choice.querySelector('strong')!.textContent)).toEqual(['review-evidence'])
@@ -573,7 +580,7 @@ describe('mounted mobile consumer of the original hosted Session and shared UI',
     await click(source)
     expect(source.getAttribute('aria-expanded')).toBe('true')
     expect(detail.hidden).toBe(false)
-    expect(detail.textContent).toBe(path)
+    expect(detail.textContent).toBe(`版本 1.8.2${path}`)
     expect(editor(view.element).querySelector('[data-tool-reference]')).toBeNull()
     expect(f.submit).not.toHaveBeenCalled()
     await click(choices[0]!)

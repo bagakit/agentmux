@@ -10,11 +10,16 @@ const repository = resolve(import.meta.dirname, '../../..')
 const tools = 'apps/desktop/src/renderer/src/components/AgentComposerTools.tsx'
 const choice = 'packages/client-ui/src/widgets/search-choice/index.tsx'
 const choiceFocus = 'packages/client-ui/src/lib/choice-focus.ts'
+const commandCandidates = 'packages/client-ui/src/lib/composer-command-candidates.ts'
+const skillCandidates = 'packages/client-ui/src/lib/composer-skill-candidates.ts'
 const candidates = 'apps/desktop/src/renderer/src/lib/use-composer-candidates.tsx'
-const quote = String.fromCharCode(96)
 const mutations = {
-  filter: [tools, 'skills.filter(skill => ' + quote + '\u0024{skill.name} \u0024{skill.description} \u0024{skill.source} \u0024{skill.version ?? \'\'}' + quote + '.toLocaleLowerCase().includes(query))', 'skills'],
-  command: [tools, 'commands.filter(command => ' + quote + '\u0024{command.text} \u0024{command.label ?? \'\'} \u0024{command.description}' + quote + '.toLocaleLowerCase().includes(query))', 'commands'],
+  filter: [tools, 'matchingComposerSkills(skills, query)', 'skills'],
+  'skill-path': [skillCandidates, 'source, skill.path, skill.version', 'source, skill.version'],
+  'skill-version': [skillCandidates, 'source, skill.path, skill.version', 'source, skill.path'],
+  command: [commandCandidates, "return groupComposerSuggestions(matchingComposerSuggestions(commands, { kind: 'command', query }))", 'return groupComposerSuggestions(commands)'],
+  'command-flat': [commandCandidates, "return groupComposerSuggestions(matchingComposerSuggestions(commands, { kind: 'command', query }))",
+    "return new Map([['', matchingComposerSuggestions(commands, { kind: 'command', query })]])"],
   insertion: [tools, 'onChooseSkill(skill)', 'undefined'],
   ime: [choice, 'if (isImeOwnedKeyboardEvent(event)) { event.stopPropagation(); return }', 'if (false) { event.stopPropagation(); return }'],
   eager: [choiceFocus, "if (!vertical && (target === textInput || (key !== 'Home' && key !== 'End'))) return false\n  const choices = readChoices()",
@@ -22,7 +27,7 @@ const mutations = {
   reopen: [choice, "setQuery(''); resumeWithoutFocus.current = false", "resumeWithoutFocus.current = false"],
   stale: [candidates, 'if (!isCurrent()) return []\n      setSkills({ scope, value', 'setSkills({ scope, value'],
   rejection: [candidates, 'if (!isCurrent()) return []\n      setSkills(previous', 'setSkills(previous'],
-  duplicate: [tools, 'if (hasKnownSkills) void loadSkills().catch(() => {})', 'if (hasKnownSkills) void runAction(discoverSkills)'],
+  duplicate: [tools, 'if (hasKnownSkills) void loadSkills().catch(() => {})', "if (hasKnownSkills) void runAction(discoverSkills, 'skills-discovery')"],
   retained: [tools, 'const skills = skillDirectory?.value ?? []', 'const skills = skillDirectory?.loading || skillDirectory?.error ? [] : skillDirectory?.value ?? []'],
   session: ['apps/desktop/src/renderer/src/components/AgentSessionComposer.tsx', '<AgentComposer key={sessionId}', '<AgentComposer key="shared"'],
   hover: ['packages/client-ui/src/components/HoverDropdownMenu.tsx', 'if (!event.defaultPrevented) menu.hover.current = false\n      }}\n      onPointerDownOutside', 'if (false) menu.hover.current = false\n      }}\n      onPointerDownOutside'],

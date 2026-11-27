@@ -13,12 +13,12 @@ import { AgentComposerTools } from '../src/renderer/src/components/AgentComposer
 import { api } from '../src/renderer/src/lib/api'
 import { useAppStore } from '../src/renderer/src/store'
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
-import { composerDOM, composerSession } from './helpers/composer-dom-fixture'
+import { composerConfig, composerDOM, composerSession } from './helpers/composer-dom-fixture'
 
 const dom = composerDOM()
 const skills = [
   { name: 'Review', description: 'Inspect exact changes', source: 'project' as const, path: fixturePath('skills/review/SKILL.md') },
-  { name: 'Explain', description: 'Describe the architecture', source: 'user' as const, path: fixturePath('skills/explain/SKILL.md') }
+  { name: 'Explain', description: 'Describe the architecture', source: 'user' as const, path: fixturePath('skills/standalone-note/SKILL.md'), version: '1.8.2' }
 ]
 const menu = () => document.querySelector<HTMLElement>('.search-choice[role="dialog"]')!
 const query = () => menu().querySelector<HTMLInputElement>('input')!
@@ -39,7 +39,7 @@ async function open(kind = 'skill') { await act(async () => { trigger(kind).focu
 async function session() { await dom.render(<AgentSessionComposer sessionId="agent-1" />); await dom.click('.composer-tool--mode') }
 async function close() { await key(query(), 'Escape'); await vi.waitFor(() => expect(document.querySelector('.search-choice[role="dialog"]')).toBeNull()) }
 
-it('queries real skill descriptions and sources, then inserts the exact original choice', async () => {
+it('queries real skill descriptions, sources, paths and versions, then inserts the exact original choice', async () => {
   const discover = vi.spyOn(api.ui, 'listAgentSkills').mockResolvedValue(skills)
   await session(); const original = dom.draft()
   const originalEditor = dom.container.querySelector<HTMLElement & { editor: Editor }>('.tiptap')!
@@ -47,7 +47,9 @@ it('queries real skill descriptions and sources, then inserts the exact original
   expect(items()).toHaveLength(1); expect(items()[0]!.textContent).toContain('Explain')
   expect(dom.draft()).toBe(original)
   await search('project'); expect(items()).toHaveLength(1); expect(items()[0]!.textContent).toContain('Review')
-  await search('architecture'); await key(query(), 'ArrowDown'); expect(document.activeElement).toBe(items()[0])
+  await search('standalone-note'); expect(items()).toHaveLength(1); expect(items()[0]!.textContent).toContain('Explain')
+  await search('1.8.2'); expect(items()).toHaveLength(1); expect(items()[0]!.textContent).toContain('Explain')
+  await key(query(), 'ArrowDown'); expect(document.activeElement).toBe(items()[0])
   await key(items()[0]!, 'Enter')
   await vi.waitFor(() => expect(document.querySelector('.search-choice[role="dialog"]')).toBeNull())
   expect(discover).toHaveBeenCalledExactlyOnceWith('local', 'agent-1')
@@ -196,14 +198,20 @@ it('Launcher command selection returns to its original editor and inserted caret
   vi.spyOn(useAppStore.getState(), 'releaseWarmTerminal').mockResolvedValue(undefined)
   vi.spyOn(useAppStore.getState(), 'detectExecutors').mockResolvedValue(undefined)
   useAppStore.setState({ tabs: { launcher: createWorkbenchTab('launcher', { regionId: 'region', kind: 'launcher', workspaceId: 'workspace' }) }, activeWorkspaceId: 'workspace', agentComposerDrafts: { region: 'Launch draft' } })
-  useAppStore.setState({ providerCatalogsByHost: { local: [createCodexProvider(defineAgentProvider).catalog] } })
+  useAppStore.setState({ providerCatalogsByHost: { local: [createCodexProvider(defineAgentProvider).catalog] },
+    config: { ...composerConfig, composerShortcuts: [{ id: 'status-prompt', keyword: 'status', label: 'Write a status summary', body: 'Summarize progress in prose.' }] } })
   await dom.render(<NewTabSurface tabGroupId="group" tabId="launcher" regionId="region" />)
   await act(async () => [...dom.container.querySelectorAll<HTMLButtonElement>('.agent-pick')].find(button => button.textContent?.includes('Codex'))!.click())
   const originalEditor = dom.container.querySelector<HTMLElement & { editor: Editor }>('.tiptap')!.editor
   await act(async () => originalEditor.commands.setTextSelection(1))
   const draft = dom.draft('region'); await open('command'); expect(items().length).toBeGreaterThan(1)
-  const target = items().find(item => item.textContent?.includes('/status'))!
+  await search('/status')
+  const groups = [...menu().querySelectorAll('[role="group"]')]
+  expect(groups.map(group => group.querySelector('h4')?.textContent)).toEqual(['Shortcuts', 'Agent commands'])
+  expect(groups[0]?.querySelector('button[data-choice]')?.textContent).toContain('Write a status summary')
+  const target = groups[1]?.querySelector<HTMLElement>('button[data-choice]')!
   expect(target).toBeDefined(); const text = target.querySelector('span')!.firstChild!.textContent!
+  expect(text).toBe('/status')
   const description = target.querySelector('small')!.textContent!
   await search(description); expect(items().some(item => item.textContent?.includes(text))).toBe(true); expect(dom.draft('region')).toBe(draft)
   await search('no matching command'); expect(items()).toHaveLength(0); expect(menu().textContent).toContain('No matching commands.')
