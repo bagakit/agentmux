@@ -63,7 +63,9 @@ describe('shared Markdown document and conversation semantics', () => {
     const openHttpLink = vi.fn(), openWorkspaceFile = vi.fn()
     await render(<AgentMarkdown documentMode workspaceRoot={fixturePath("repo")} sourcePath="docs/guide.md" openHttpLink={openHttpLink}
       openWorkspaceFile={openWorkspaceFile} content={'[First][ReF]\n\n[local `src/main.ts`][local]\n\n[ref]: https://example.com/first\n[REF]: https://example.com/second\n[local]: ../src/main.ts:9:2\n\n[Missing][unknown]'} />)
-    const links = elements<HTMLButtonElement>('button.md-link', 2)
+    const links = elements<HTMLElement>('.md-link', 2)
+    expect(links[0]!.matches('a[role="link"]:not([href])')).toBe(true)
+    expect(links[1]!.matches('button.md-link--file')).toBe(true)
     expect(links.map(link => link.title)).toEqual(['https://example.com/first', 'src/main.ts'])
     expect(links[1]!.querySelector('button')).toBeNull()
     await click(links[0]!)
@@ -119,7 +121,7 @@ describe('shared Markdown document and conversation semantics', () => {
     await render(<AgentMarkdown content={content} documentMode workspaceRoot={fixturePath("repo")} sourcePath="docs/guide.md"
       renderWorkspaceImage={renderWorkspaceImage} openHttpLink={openHttpLink} openWorkspaceFile={openWorkspaceFile} />)
     expect(renderWorkspaceImage).toHaveBeenCalledExactlyOnceWith('assets/status.svg', 'Build status', true)
-    const link = element<HTMLButtonElement>('button.md-link')
+    const link = element<HTMLAnchorElement>('a[role="link"]')
     expect(element<HTMLImageElement>('img', link).alt).toBe('Build status')
     expect(link.querySelector('button')).toBeNull()
     await click(link)
@@ -128,7 +130,7 @@ describe('shared Markdown document and conversation semantics', () => {
     renderWorkspaceImage.mockClear()
     await render(<AgentMarkdown content={content} workspaceRoot={fixturePath("repo")} sourcePath="docs/guide.md" renderWorkspaceImage={renderWorkspaceImage} openHttpLink={openHttpLink} />)
     expect(renderWorkspaceImage).not.toHaveBeenCalled()
-    expect(element('button.md-link').textContent).toBe('Build status')
+    expect(element('a[role="link"]').textContent).toBe('Build status')
     expect(container.querySelector('img')).toBeNull()
   })
 
@@ -137,7 +139,7 @@ describe('shared Markdown document and conversation semantics', () => {
     await render(<AgentMarkdown documentMode openHttpLink={openHttpLink}
       content={'[Read[^a]](https://example.com)\n\n[^a]: A references B[^b] and itself[^a].\n[^b]: B references A[^a].'} />)
     expect(elements('[data-md-footnote]', 2).map(note => note.getAttribute('data-md-footnote'))).toEqual(['1', '2'])
-    const link = element<HTMLButtonElement>('button[title="https://example.com/"]')
+    const link = element<HTMLAnchorElement>('a[role="link"][title="https://example.com/"]')
     expect(link.querySelector('button')).toBeNull()
     expect(element('sup[data-md-footnote-reference="1:1"]', link).textContent).toBe('1')
     await click(link)

@@ -88,7 +88,7 @@ async function settle() { await act(async () => { await new Promise(resolve => s
 async function waitReply() {
   await vi.waitFor(async () => {
     await settle()
-    expect(container.querySelectorAll('.conversation-native-thread button.md-link').length, container.textContent).toBeGreaterThan(0)
+    expect(container.querySelectorAll('.conversation-native-thread .md-link').length, container.textContent).toBeGreaterThan(0)
   })
 }
 async function mount(surface: 'survey' | 'mote', selectedRegionId = reference.regionId) {
@@ -276,7 +276,7 @@ it.each(['survey', 'mote'] as const)('%s HTTP click in an unselected Agent Regio
     viewModes: { ...state.viewModes, [neighborAgent.id]: 'activity' } }))
   const create = vi.spyOn(api.browser, 'create')
   await mount(surface, peerRegion); const before = snapshot()
-  const links = localHost(surface).querySelectorAll<HTMLButtonElement>('button.md-link[title="' + url + '"]')
+  const links = localHost(surface).querySelectorAll<HTMLAnchorElement>('a[role=link][title="' + url + '"]')
   expect(links).toHaveLength(1)
   expect(links[0]!.closest('[hidden], [inert]')).toBeNull()
   await act(async () => links[0]!.click())
@@ -308,7 +308,7 @@ it('Mote HTTP uses its own chooser while background Focus prefers Tab, then sele
   await settle()
   const before = snapshot(), create = vi.spyOn(api.browser, 'create')
   expect(before.main).toBe('agents')
-  const links = localHost('mote').querySelectorAll<HTMLButtonElement>('button.md-link[title="' + url + '"]')
+  const links = localHost('mote').querySelectorAll<HTMLAnchorElement>('a[role=link][title="' + url + '"]')
   expect(links).toHaveLength(1); expect(links[0]!.closest('[hidden], [inert]')).toBeNull()
   await act(async () => links[0]!.click())
   const destinations = document.querySelectorAll<HTMLButtonElement>('[aria-label="Open in a split on the right"]')
@@ -332,7 +332,7 @@ it.each(['file', 'http'] as const)('the actual Mote secondary Activity consumes 
   })
   await settle()
   const before = snapshot(), create = vi.spyOn(api.browser, 'create')
-  const links = localHost('mote').querySelectorAll<HTMLButtonElement>(kind === 'file' ? 'button.md-link--file' : 'button.md-link[title="' + url + '"]')
+  const links = localHost('mote').querySelectorAll<HTMLElement>(kind === 'file' ? 'button.md-link--file' : 'a[role=link][title="' + url + '"]')
   expect(links).toHaveLength(1)
   expect(links[0]!.closest('[data-session-presentation]')).not.toBeNull()
   expect(links[0]!.closest('[hidden], [inert]')).toBeNull()

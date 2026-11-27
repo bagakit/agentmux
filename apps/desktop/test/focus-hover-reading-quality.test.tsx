@@ -295,7 +295,7 @@ it('keeps HTTP, file, image, code, anchor and footnote references selectable wit
         content={'# Section\n\n[网页](https://example.invalid/docs) 与 [文件](src/original.ts)。\n\n[段落](#section) 与注释[^one]。\n\n[^one]: 原注释内容'}
         documentMode workspaceRoot={_hygiene_fixturePath("reading/repo")} openHttpLink={hostHttp} openWorkspaceFile={hostFile}
       />))
-      const http = documentContainer.querySelector<HTMLButtonElement>('button[title="https://example.invalid/docs"]')
+      const http = documentContainer.querySelector<HTMLAnchorElement>('a[role="link"][title="https://example.invalid/docs"]')
       const file = documentContainer.querySelector<HTMLButtonElement>('button.md-link--file')
       const anchor = documentContainer.querySelector<HTMLButtonElement>('button[title="#section"]')
       const footnote = documentContainer.querySelector<HTMLButtonElement>('.md-footnote-reference button')

@@ -71,7 +71,7 @@ describe('local conversation link cards through the actual shared consumer', () 
     const content = `- ${before}${address}${after}`
     await render(message(content))
     const body = host.querySelector('.md-list li')!
-    const links = [...body.querySelectorAll<HTMLButtonElement>('button.md-link')]
+    const links = [...body.querySelectorAll<HTMLAnchorElement>('a[role="link"]')]
     const target = new URL(address.startsWith('www.') ? `http://${address}` : address).href
     expect(body.textContent).toBe(before + address + after)
     expect(links.map(link => [link.textContent, link.title])).toEqual([[address, target]])
@@ -89,12 +89,36 @@ describe('local conversation link cards through the actual shared consumer', () 
     for (const authored of [`[${address}](${address})`, `<${address}>`, `<a href="${address}">${address}</a>`]) {
       open.mockClear()
       await render(message(`- ${authored}，仍是正文`))
-      const links = [...host.querySelectorAll<HTMLButtonElement>('.md-list button.md-link')]
+      const links = [...host.querySelectorAll<HTMLAnchorElement>('.md-list a[role="link"]')]
       expect(links.map(link => [link.textContent, link.title])).toEqual([[address, target]])
       expect(host.querySelector('.md-list li')?.textContent).toBe(address + '，仍是正文')
       await act(async () => links[0]!.click())
       expect(open).toHaveBeenCalledExactlyOnceWith(target, expect.any(Object))
     }
+  })
+  it('keeps a long inline address searchable and routes only pointer or Enter activation to the Host', async () => {
+    const address = 'https://links.example.test/review?record=' + 'original-record-'.repeat(9)
+    const before = '请查看 ', after = '，再核对原记录。'
+    const content = before + '<' + address + '>' + after
+    await render(message(content, 'human'))
+    const link = host.querySelector<HTMLAnchorElement>('a.md-link[role="link"]')!
+    expect(link.getAttribute('href')).toBeNull()
+    expect(link.tabIndex).toBe(0)
+    expect(link.textContent).toBe(address)
+    expect(readingMatches(host, before + address + after, '.log-turn__body').map(range => range.toString())).toEqual([before + address + after])
+
+    await act(async () => {
+      link.dispatchEvent(new MouseEvent('auxclick', { bubbles: true, button: 1 }))
+      link.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Enter', repeat: true }))
+    })
+    expect(open).not.toHaveBeenCalled()
+    await act(async () => link.dispatchEvent(new MouseEvent('click', { bubbles: true, metaKey: true, clientX: 16, clientY: 21 })))
+    expect(open).toHaveBeenCalledExactlyOnceWith(address, { metaKey: true, ctrlKey: false, altKey: false, clientX: 16, clientY: 21 })
+    await act(async () => link.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Enter', ctrlKey: true })))
+    expect(open).toHaveBeenCalledTimes(2)
+    expect(open).toHaveBeenLastCalledWith(address, expect.objectContaining({ ctrlKey: true }))
+    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Copy message"]')!.click())
+    expect(copy).toHaveBeenCalledExactlyOnceWith(content, expect.any(Function))
   })
   it('preserves document, readonly and missing-adapter behavior', async () => {
     for (const props of [{ documentMode: true, openHttpLink: open }, { readOnly: true, openHttpLink: open }, {}]) {
