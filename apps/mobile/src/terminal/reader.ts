@@ -25,7 +25,7 @@ export function createMobileTerminalReader({ client, agentSessionId, canvas, rep
   report(reading: MobileTerminalReading): void; scrollback?: number
 }) {
   let queue = new TerminalLiveOutputQueue()
-  let visible = false, closed = false, ready = false, draining = false
+  let visible = false, closed = false, ready = false
   let visibilityRevision = 0
   let cursor = 0, resizeRevision = 0
   let expected: AgentMuxRunRef | null = null, acquired: AgentMuxRunRef | null = null
@@ -55,6 +55,7 @@ export function createMobileTerminalReader({ client, agentSessionId, canvas, rep
 
   async function applySnapshot(snapshot: AgentMuxRunAttachment) {
     if (!expected || !sameRun(snapshot.run, expected) || snapshot.run.agentSessionId !== agentSessionId) throw new Error('返回的输出不属于这个终端。')
+    if (snapshot.run.latestOutputBytes < cursor || snapshot.resizeRevision < resizeRevision) return
     // Exhaust validation before touching the canvas. A synthetic seed never acknowledges its encoded length.
     const steps = [...terminalContinuationSteps(snapshot)]
     const historyPolicy = snapshot.terminal.type === 'basic-vt' ? terminalCheckpointHistoryPolicy(snapshot.terminal.checkpoint) : null
@@ -141,17 +142,22 @@ export function createMobileTerminalReader({ client, agentSessionId, canvas, rep
   }
 
   function schedule() {
-    if (closed || !visible || !ready || draining || scheduled !== null || !queue.length) return
+    if (closed || !visible || !ready || activeDrain || scheduled !== null || !queue.length) return
     scheduled = setTimeout(() => {
       scheduled = null
-      const operation = drain(); activeDrain = operation
-      void operation.finally(() => { if (activeDrain === operation) activeDrain = null })
+      void runDrain()
     }, 0)
   }
-  async function drain() {
-    if (draining || closed || !visible || !ready) return
-    draining = true
+
+  function runDrain(refresh = false): Promise<void> {
+    activeDrain ??= drain(refresh).finally(() => { activeDrain = null; schedule() })
+    return activeDrain
+  }
+
+  async function drain(refresh: boolean) {
+    if (closed || !visible) return
     try {
+      if (refresh) await recover(cursor)
       while (!closed && visible && ready && queue.length) {
         const item = queue.take()
         if (item.snapshot) {
@@ -168,6 +174,7 @@ export function createMobileTerminalReader({ client, agentSessionId, canvas, rep
           if (resize.resizeRevision <= resizeRevision) continue
           if (resize.throughByte > cursor) await recover(resize.throughByte)
           if (closed) return
+          if (resize.resizeRevision <= resizeRevision) continue
           if (resize.resizeRevision !== resizeRevision + 1 || resize.throughByte !== cursor) {
             omitted = true; geometryKnown = false
             problem('终端尺寸顺序核实', new Error('历史字节或尺寸发生缺口；本机画面只反映已收到的输出。'))
@@ -187,7 +194,6 @@ export function createMobileTerminalReader({ client, agentSessionId, canvas, rep
         await yieldTerminalWork()
       }
     } catch (error) { problem('终端画面恢复', error) }
-    finally { draining = false; schedule() }
   }
   function accept(event: AgentMuxClientEvent) {
     if (closed || !visible || !expected) return
@@ -222,13 +228,13 @@ export function createMobileTerminalReader({ client, agentSessionId, canvas, rep
         await client.releaseRunAttachment(release)
       }
       if (closed || !visible || acquired) return
+      await activeDrain
+      if (closed || !visible) return
       const next = client.agentSession(agentSessionId).run
       if (expected && !sameRun(expected, next)) {
         // Core confirmed a different Run on this same Session. Finish the sole in-flight
         // parser write before resetting; queued bytes and cursors belong only to the old Run.
         ready = false
-        await activeDrain
-        if (closed || !visible) return
         queue = new TerminalLiveOutputQueue()
         pendingRead = null
         cursor = resizeRevision = 0; geometryKnown = omitted = false
@@ -237,7 +243,7 @@ export function createMobileTerminalReader({ client, agentSessionId, canvas, rep
       expected = { ...client.agentSession(agentSessionId).run }
       publish({ phase: 'pending', message: '正在读取终端输出…' })
       const timer = setTimeout(() => {
-        const message = '终端输出还没返回，当前画面保留。Mac 上的终端照常运行。'
+        const message = '终端输出还没返回，当前画面保留，终端状态未知。'
         publish({ message, notice: message })
       }, DEADLINE_MS)
       try {
@@ -269,15 +275,23 @@ export function createMobileTerminalReader({ client, agentSessionId, canvas, rep
       void reconcile()
     },
     async retry() {
-      if (closed || transition || !visible) return
+      if (closed || !visible) return
       try {
+        const replacingRun = pendingRead && acquired && !sameRun(client.agentSession(agentSessionId).run, acquired)
+        if (transition || (pendingRead && !replacingRun)) {
+          const message = '仍在等待原终端的输出回执，当前画面保留。'
+          publish({ message, notice: message })
+          return
+        }
+        await activeDrain
+        if (closed || transition || !visible) return
         if (acquired && !sameRun(client.agentSession(agentSessionId).run, acquired)) {
           const previous = acquired
           await client.releaseRunAttachment(previous)
           acquired = null; ready = false
         }
         if (!acquired) await reconcile()
-        else if (!pendingRead) { await recover(cursor); schedule() }
+        else await runDrain(true)
       } catch (error) { problem('重新读取输出', error) }
     },
     facts: () => ({ cursor, resizeRevision, queuedItems: queue.length, acquired: acquired ? { ...acquired } : null }),
