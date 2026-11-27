@@ -10,6 +10,7 @@ import { readAgentMuxSearch } from '@agentmux/core/search'
 import type { AgentSessionHistoryReadContext, AgentSessionHistoryReadInput, AgentSessionHistoryReadPage } from '@agentmux/core'
 import { api } from '../src/renderer/src/lib/api'
 import { useAppStore } from '../src/renderer/src/store'
+import { sessionNameMetadataRecord } from '../src/renderer/src/lib/session-name-metadata'
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
 import { createWorkspaceLayout } from '@agentmux/layout'
 import { createClientUiRoot } from './helpers/client-ui-render'
@@ -77,6 +78,26 @@ it('queries original captured and native assistant text only on deliberate Enter
  expect(first.querySelector('[data-message-id="captured-reply"]')).not.toBeNull(); expect(useAppStore.getState().tabs).toBe(state.tabs); expect(useAppStore.getState().agentComposerDrafts).toBe(state.agentComposerDrafts)
  expect(api.sessions.readHistory).not.toHaveBeenCalled()
  for (const key of ['launchAgent', 'recover', 'resume', 'stop', 'write', 'interrupt'] as const) expect(api.sessions[key]).not.toHaveBeenCalled()
+})
+it('keeps Focus search identities on the original title as the later or restricted reader window changes', async () => {
+ const original = useAppStore.getState().sessions[0]!
+ if (original.kind !== 'agent') throw Error('Expected an original Agent for the Focus search')
+ const row = { ...reference, providerId: original.providerId, executorId: original.executorId, workspacePath: original.workspacePath,
+  state: 'active' as const, label: original.label, promptTitle: 'Original directory name' }
+ const later = { ...message('later-prompt', 'Later prompt from the current window'), kind: 'user_message' as const }
+ const timeline = { agentSessionId: reference.agentSessionId, sourceHostId: reference.hostId, revision: 203, items: [later] }
+ await act(async () => useAppStore.setState({ timelines: { [original.id]: timeline }, sessionNameMetadata: sessionNameMetadataRecord([row,
+  { ...row, hostId: 'unrelated-host', promptTitle: 'Wrong directory name' }]) }))
+ await query('hidden needle'); await enter(); await settle()
+ const names = () => [...container.querySelectorAll('.focus-history-hit__identity strong')].map(element => element.textContent)
+ expect(names()).toEqual([row.promptTitle, row.promptTitle])
+ const originalReads = history.mock.calls.length
+ await act(async () => useAppStore.setState({ sessionNameMetadata: sessionNameMetadataRecord([{ ...row, hostId: 'unrelated-host' }]),
+  timelines: { [original.id]: { ...timeline, revision: 204, items: [{ ...later, contentEligibility: 'private' }] } } }))
+ expect(names()).toEqual([row.label, row.label])
+ expect(history).toHaveBeenCalledTimes(originalReads)
+ expect(container.textContent).toContain('Captured hidden needle original reply')
+ expect(container.textContent).toContain('Native hidden needle original reply')
 })
 it('keeps zero-hit partial history explicit and continues the original query without repeating earlier pages', async () => {
  items = [message('older-match', 'older needle'), ...Array.from({ length: 1800 }, (_, i) => message('ordinary-' + i, 'Other original reply'))]

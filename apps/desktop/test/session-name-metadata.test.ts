@@ -68,5 +68,5 @@ it('uses an already-derived title for an exact offline presentation without trea
   const facts = workbenchAgentFactsFor([], {}, {}, held)(aliased.sessionId)!
   expect(facts.userName).toBeUndefined()
   expect(agentDisplayName({ ...facts, launchName: 'Launched with this name' })).toBe('Launched with this name')
-  expect(agentDisplayName({ ...facts, firstPrompt: 'Actually opened original prompt' })).toBe('Actually opened original prompt')
+  expect(agentDisplayName({ ...facts, firstPrompt: 'A later prompt in the opened window' })).toBe(promptTitle)
 })
