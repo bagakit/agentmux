@@ -246,7 +246,10 @@ it('shares one qualified batch notification after a first member fails and retri
   expect(host.querySelector('[aria-label="Copy notification protocol"]')).not.toBeNull()
   await click('[data-a2a-original-message-id] .conversation-a2a-member-receipt > summary')
   expect(host.querySelector('[data-a2a-original-message-id] .conversation-a2a-receipt-facts')?.textContent).toContain('发送' + clockText(sentAt))
-  expect(host.querySelector('[data-a2a-original-message-id] .conversation-a2a-receipt-facts')?.textContent).not.toContain('通知确认')
+  const memberFacts = host.querySelector('[data-a2a-original-message-id] .conversation-a2a-receipt-facts')!
+  expect(memberFacts.textContent).toContain('本批通知确认' + clockText(confirmedAt))
+  expect(memberFacts.textContent).toContain('处理时间未记录')
+  expect(memberFacts.textContent).not.toContain('空闲后通知')
 })
 
 it('keeps opened source evidence mounted while the first original finishes reading', async () => {
