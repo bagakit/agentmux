@@ -90,6 +90,7 @@ it('a supplied native image renderer remains the exact resource owner within rea
   const { host } = await render(<AgentMarkdown readOnly readOnlyImages content="![Original](recorded-image) [site](https://example.invalid)"
     openHttpLink={open} renderImage={(href) => href === nativePath ? <ConversationResourceImage part={part} partIndex={2} record={record} readResource={read} interactive={false} /> : undefined} />)
   await reveal(); expect(read).toHaveBeenCalledExactlyOnceWith({ ...request, representation: 'image' }); expect(host.querySelector('img')?.getAttribute('src')).toBe(dataUrl)
+  expect(host.querySelector('p .log-turn__resource--image')?.tagName).toBe('SPAN')
   expect(host.querySelector('button')).toBeNull(); expect(open).not.toHaveBeenCalled()
 })
 it('a mismatched native resource keeps its exact reference and reason without a retry or gallery', async () => {
