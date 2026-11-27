@@ -186,6 +186,23 @@ even if input history is temporarily unavailable. A saved report preserves its
 attribution and source references. Native completion, candidate adoption and independent
 validation need their own evidence.
 
+## Migrate an original arrangement to its Thread
+
+Use `schedule migrate --data FILE|-` with `scheduleId`, `expectedRevision`, and a new
+`operationId`. Choose its confirmed original `mote` or `space` target. Optional
+`prompt` revises future content in the same audited transaction. This keeps the
+same arrangement and time rule, existing pause or terminal state, exact original
+inputs and their native sources. The new Thread first attempts to continue the
+original Session. A confirmed unavailable original Session permits a successor in
+the saved Thread. An unresolved input or write holds the affected arrangement
+at its original operation. Inspect by the same operation ID before retrying.
+
+Use the original authenticated user/device or the confirmed governing Mote Main
+for a Mote migration. An ordinary Space migration requires its authenticated
+user/device. The original history query continues across the migration boundary,
+retaining both journals' separate evidence. New ordinary local Space schedules
+from the Host use the confirmed execution Space's persistent Thread.
+
 ## Manage future occurrences
 
 Read amux schedule create --help for the complete current schema. The first creation of the original
@@ -217,7 +234,8 @@ than treating the schedule as a second preference store. Agent message authority
 or edit standing maintenance.
 
 For a plain direct interval arrangement, the authenticated user/device can use the
-same update with `prompt` in place of `everyMs`. The original creation body remains
+same update with `prompt` in place of `everyMs`. Ordinary Thread arrangements retain
+changes in `threadPromptRevisions` with their original actor and operation. The original creation body remains
 in `schedule.prompt`. The current definition names its immutable replacement body in
 the matching `guidanceAdoptions` receipt. Inspect after an unknown update by its
 operationId. A prepared receipt retains the new body and waits for any prior
