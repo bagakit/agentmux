@@ -76,7 +76,9 @@ it.each(['heartbeat', 'calendar', 'automation'] as const)('reads the original %s
     item={{ ...item, content: body, declaredTrigger: kind }} speaker={{ role: 'unknown' }} onCopy={copy} /></ClientUiProvider>))
   expect(card()?.textContent).toContain(body)
   expect(card()?.querySelector('.conversation-protocol__original')).toBeNull()
-  expect(host.querySelector('.log-turn__who')?.textContent).toBe('自动触发')
+  expect(host.querySelector('[data-automatic-trigger]')?.getAttribute('data-automatic-trigger')).toBe(kind)
+  expect(host.querySelector('.log-turn__event-title')?.textContent).toBe(({ heartbeat: 'Mote 心跳', calendar: '日历安排', automation: '自动继续' })[kind])
+  expect(card()?.querySelector('header')).toBeNull()
   await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Copy message"]')!.click())
   expect(copy).toHaveBeenCalledWith(body)
   await act(async () => root.render(<ClientUiProvider platform={platform}><CapturedConversationMessage

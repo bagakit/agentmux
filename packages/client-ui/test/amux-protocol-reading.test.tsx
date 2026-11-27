@@ -39,6 +39,11 @@ it.each(authors)('reads the same pure protocols without changing original $role/
     await message(wire!, author)
     expect(host.querySelectorAll('.conversation-protocol')).toHaveLength(1)
     expect(host.querySelector('.conversation-protocol')?.getAttribute('data-protocol-kind')).toBe(kind)
+    if (kind === 'a2a-reference') {
+      const declaration = host.querySelector<HTMLDetailsElement>('details[data-protocol-kind="a2a-reference"]')
+      expect(declaration?.open).toBe(false)
+      expect(declaration?.querySelector('summary')?.textContent).toContain('引用 1 封原信 · 来源待核对')
+    }
     expect(host.querySelector('.log-turn')?.getAttribute('data-speaker-role')).toBe(author.role)
     expect(host.querySelector('[data-original-avatar-id]')?.getAttribute('data-original-avatar-id')).toBe(author.id)
     expect(host.querySelector('[data-a2a-notification-id]')).toBeNull()
@@ -55,7 +60,10 @@ it.each(authors)('retains journal body boundaries for $role/$id, including pure 
 it('keeps platform-escaped reaction examples as one context and preserves the original request', async () => {
   const wire = composeOutboundMessage({ amux: '<amux:reaction ok />', user: 'Original selected meaning.' })
   await message(wire, authors[3]!)
-  expect(host.querySelectorAll('.log-turn__declared-context')).toHaveLength(1)
+  await click('[aria-label="查看 AMUX 协议"]')
+  const panel = document.querySelector('[role="dialog"][aria-label="AMUX 协议"]')
+  expect(panel?.querySelectorAll('pre')).toHaveLength(1)
+  expect(panel?.querySelector('pre')?.textContent).toContain('&lt;amux:reaction ok /&gt;')
   expect(host.querySelector('.conversation-protocol')).toBeNull()
   expect(host.querySelector('.log-turn__body')?.textContent).toContain('Original selected meaning.')
 })
