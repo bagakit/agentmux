@@ -17,7 +17,7 @@ import type { AgentMuxRunAttachment, AgentMuxTerminalResize } from '@agentmux/co
 import { observeRead } from '@agentmux/core/observation-read'
 import { terminalCheckpointHistoryPolicy, terminalContinuationSteps } from '@agentmux/core/terminal-continuation'
 import { registerTerminalViewObservation, type TerminalInputGeometry } from '../lib/terminal-view-observation'
-import { readTerminalRegionReading, rememberTerminalRegionReading } from '../lib/terminal-region-reading'
+import { rememberTerminalRegionReading, takeTerminalRegionReading } from '../lib/terminal-region-reading'
 import { FitAddon } from '@xterm/addon-fit'
 import { SearchAddon } from '@xterm/addon-search'
 import type { WebglAddon } from '@xterm/addon-webgl'
@@ -30,7 +30,7 @@ import { TERMINAL_FONT_SIZE_DEFAULT } from '../../../shared/contracts'
 import { api } from '../lib/api'
 import { useWorkbenchDocument } from '../lib/workbench-document'
 import { copyTextToClipboard } from '../lib/clipboard-copy'
-import { workspaceRootForPath } from '../lib/workbench-tabs'
+import { findWorkbenchRegion, workspaceRootForPath } from '../lib/workbench-tabs'
 import { dismissOpenDestinationRequest, type OpenHttpLinkOrigin } from '../lib/open-destination'
 import { parseAmuxObjectLink } from '@agentmux/core/sharing'
 import { useAppStore, currentCoreSpatialGraph } from '../store'
@@ -333,6 +333,7 @@ function TerminalViewOwner({
    * through a ref when the modifier fast-path opens a link from inside the effect closure. */
   const linkOriginRef = useRef(linkOrigin)
   linkOriginRef.current = sessionSource ? undefined : linkOrigin
+  const readingRegionId = sessionSource ? undefined : linkOrigin?.regionId
   const displayOriginRef = useRef(displayOrigin)
   displayOriginRef.current = displayOrigin
   const presentationRef = useRef(presentation)
@@ -1201,12 +1202,16 @@ function TerminalViewOwner({
     }
     inputGeometryRef.current = inputGeometry
     let cursor = 0
+    let readingCutKnown = false
     const readingSource = { hostId: session.control.hostId, sessionId: session.id, runId: session.control.run.runId }
     const readingRegion = (): string | undefined => {
-      const origin = linkOriginRef.current
-      if (origin?.tabId && origin.regionId && useAppStore.getState().tabs[origin.tabId]?.regions[origin.regionId]) {
-        return origin.regionId
-      }
+      if (!readingRegionId) return
+      const tabId = linkOriginRef.current?.tabId
+      const { tabs } = useAppStore.getState()
+      // Promotion changes the Tab before the old xterm retires. Follow the Region's original binding.
+      const surface = (tabId ? tabs[tabId]?.regions[readingRegionId] : undefined)
+        ?? findWorkbenchRegion(tabs, readingRegionId)?.surface
+      if (surface?.kind === session.kind && surface.sessionId === session.id) return readingRegionId
     }
     let resizeRevision = 0
     let liveGapRedrawPending = false
@@ -1493,6 +1498,7 @@ function TerminalViewOwner({
         if (recovered.incomplete) setHistoryReadFailure(true)
         else historyReadIncidentActive = false
         if (recovered.gap) {
+          readingCutKnown = false
           if (!gapIncidentActive) incidents?.capture('terminal-output-gap', 'output-gap')
           gapIncidentActive = true
           setRuntimeHistoryGap(true)
@@ -1542,6 +1548,7 @@ function TerminalViewOwner({
         return false
       }
       replayingContinuation = true
+      if (!preserve) readingCutKnown = false
       try {
         let geometrySteps = 0
         for (let index = 0; index < steps.length; index += 1) {
@@ -1595,6 +1602,7 @@ function TerminalViewOwner({
         }
         resizeRevision = snapshot.resizeRevision
         continuationKnown = snapshot.terminal.type === 'basic-vt'
+        if (!preserve) readingCutKnown = continuationKnown
         if (continuationKnown) {
           historyPolicyPending = false
           if (historyPolicy?.status !== 'unavailable') setHistoryPolicyFailure(null)
@@ -1620,6 +1628,7 @@ function TerminalViewOwner({
     }
 
     const recordContinuationAbsence = (absence: TerminalContinuationAbsence): void => {
+      readingCutKnown = false
       continuationKnown = false
       continuationObservation = absence
       if (recordedContinuationAbsence?.type !== absence.type || recordedContinuationAbsence?.reason !== absence.reason) {
@@ -1697,6 +1706,7 @@ function TerminalViewOwner({
           if (cursor !== beforeRecovery) composed = composeTerminalLiveOutputWrite(taken.batch, cursor)
         }
         if (composed.gap) {
+          readingCutKnown = false
           if (!gapIncidentActive) incidents?.capture('terminal-output-gap', 'output-gap')
           gapIncidentActive = true
           // Recovery either confirmed a Runtime gap or could not read history. Keep that fact
@@ -1924,7 +1934,10 @@ function TerminalViewOwner({
         writeClipboard: (text) => {
           void copyTextToClipboard(text, reportError)
         },
-        clear: () => terminal.clear()
+        clear: () => {
+          terminal.clear()
+          readingCutKnown = false
+        }
       })
     )
 
@@ -2048,17 +2061,12 @@ function TerminalViewOwner({
         refreshHistoryBoundary(terminal)
         const regionId = readingRegion()
         if (continued && !revealed && regionId) {
-          const proof = readTerminalRegionReading(regionId, readingSource, { throughByte: cursor, resizeRevision }, terminal)
-          if (proof) {
-            const reading = await proof
-            if (disposed) return
-            if (reading && !revealed) {
-              viewportMemoryRef.current = reading.viewport
-              restoreRememberedViewport(terminal)
-              if (!visibleRef.current) rememberViewport(terminal)
-              if (reading.selection) terminal.restoreSelection(reading.selection)
-              reading.consume()
-            }
+          const reading = takeTerminalRegionReading(regionId, readingSource, { throughByte: cursor, resizeRevision }, terminal)
+          if (reading) {
+            viewportMemoryRef.current = reading.viewport
+            restoreRememberedViewport(terminal)
+            if (!visibleRef.current) rememberViewport(terminal)
+            if (reading.selection) terminal.restoreSelection(reading.selection)
           }
         }
         // Only the first hidden frame belongs to initial positioning. The reveal deadline may
@@ -2180,7 +2188,7 @@ function TerminalViewOwner({
         try { release() } catch (error) { disposalFailure ??= { error } }
       }
       const regionId = readingRegion()
-      if (regionId && continuationKnown && readyForLiveOutput) cleanup(() => {
+      if (regionId && readingCutKnown && readyForLiveOutput && linkPreviewWrites === 0) cleanup(() => {
         rememberTerminalRegionReading(regionId, readingSource, { throughByte: cursor, resizeRevision }, terminal)
       })
       cleanup(() => focusWindow.cancelAnimationFrame(focusFrame))
@@ -2233,7 +2241,7 @@ function TerminalViewOwner({
       cleanup(() => resourceOwners.release())
       if (disposalFailure) throw disposalFailure.error
     }
-  }, [session.control.run.runId, session.id, sessionSource])
+  }, [session.control.hostId, session.control.run.runId, session.id, sessionSource, readingRegionId])
 
   useEffect(() => {
     const root = rootRef.current
