@@ -128,6 +128,7 @@ it.each(['wire', 'historical'])('reads the comment first and keeps the %s quote 
   expect(body.textContent).not.toContain(annotation.messageId)
   const excerpt = body.querySelector('blockquote')!
   expect(excerpt.textContent).toBe('保留这个选区…')
+  expect(body.textContent).toBe(annotation.note + excerpt.textContent)
   await click('[aria-label="展开完整引文"]')
   expect(excerpt.textContent).toBe(annotation.quote)
   await click('[aria-label="收起引文"]')
