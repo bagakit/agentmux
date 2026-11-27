@@ -98,7 +98,7 @@ import type { ConnectorServiceObservations } from './lib/connector-service-obser
 import { restoredMoteConnectionSaveIntents, type MoteConnectionSaveIntent } from './lib/mote-connection-save-intent'
 import { moteChatHostingKey, restoredMoteChatHosting, restoredMoteChatIntents, type MoteChatIntent } from './lib/mote-chat-intent'
 import { defaultNoteCanvasLayout, mergeNoteCanvasLayout, noteCanvasScopeKey, restoreNoteCanvasLayouts, type NoteCanvasLayout, type NoteCanvasScope } from './lib/note-canvas-state'
-import { originalInputCanRejoin, originalInputDeliveryConfirmed, projectInputReceipt as retainInputReceipt } from '@agentmux/core/input-receipt-projection'
+import { originalInputCanRejoin, originalInputDeliveryConfirmed, originalInputIsInspectionOnly, projectInputReceipt as retainInputReceipt } from '@agentmux/core/input-receipt-projection'
 import { restoredCapsuleQuestionEditors, type CapsuleQuestionEditor } from './lib/capsule-question-editors'
 import { rejectedQuestionReply, restoredQuestionReplies, type DesktopQuestionReplies, type DesktopQuestionReplyAttempt, type DesktopQuestionDrafts } from './lib/conversation-question-intent'
 import { fileWorkbenchIdentity } from './lib/file-workbench-state'
@@ -15066,34 +15066,43 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
               if (!inputKey) throw controlFailure(
                 'CONTROL_REQUEST_CONFLICT', 'The original manual input control is missing or conflicts with its bound Session and Run. The original key is retained; no current-route replacement was used.')
               const route = originalInputRoute(entry)
-              deliveryAttempt.stage = 'core-submit'
+              deliveryAttempt.stage = 'receipt'
               // Core checks the original key as part of intake. A fresh local intent
               // can reach that owner even when its separate receipt reader is unavailable.
               const firstLocalIntake = entry.freshComposerIntent && !entry.inputIntakeStarted &&
                 !entry.inputReceipt && !entry.recoveredSourceInput && !entry.originalMember
               const saved = entry.inputReceipt
-              const savedKey = saved?.ref.key
+              const assertOriginal = (receipt: AgentInputSubmissionReceipt) => {
+                if (!dequal(receipt.key, inputKey) || !dequal(receipt.ref.key, inputKey)) throw controlFailure(
+                  'CONTROL_REQUEST_CONFLICT', 'The receipt belongs to another input. Inspect the original message.')
+              }
+              if (saved) assertOriginal(saved)
               // Rejoin on the retained typed reference. Core rechecks the original key,
               // current generation and authority without sending through the intake path.
-              const savedContinuation = saved && savedKey?.kind === 'prompt' && savedKey.submissionId === inputKey.submissionId &&
-                savedKey.agentSessionId === inputKey.agentSessionId && savedKey.expectedRun.runId === inputKey.expectedRun.runId &&
-                originalInputCanRejoin(saved) ? saved : undefined
+              const savedContinuation = saved && originalInputCanRejoin(saved) ? saved : undefined
               const observed = firstLocalIntake ? null : savedContinuation ?? await api.sessions.inspectInput(route, inputKey)
-              if (!observed && entry.recoveredSourceInput !== undefined && entry.inputIntakeStarted) throw controlFailure(
+              if (observed) assertOriginal(observed)
+              if (!observed && !saved && entry.recoveredSourceInput !== undefined && entry.inputIntakeStarted) throw controlFailure(
                 'AGENT_PROMPT_INPUT_UNCONFIRMED', 'The original saved request may already have been submitted. Its receipt is still unconfirmed; no input was sent again. Keep this request and check its original Core.')
               // An observation attempt is not intake. Freeze effect custody only after
               // the read, immediately before the original submit/rejoin or known receipt.
-              set(current => ({ agentSteerQueues: { ...current.agentSteerQueues,
+              if (!entry.inputIntakeStarted) set(current => ({ agentSteerQueues: { ...current.agentSteerQueues,
                 [sessionId]: (current.agentSteerQueues[sessionId] ?? []).map(item => item.operationId === entry.operationId
                   ? { ...item, inputIntakeStarted: true as const } : item) } }))
-              dispatchStarted = true
-              savingOriginalInput = !observed
-              const receipt = observed
-                ? originalInputCanRejoin(observed) || observed.status === 'stopped' && observed.persistence === 'confirmed'
-                  ? await api.sessions.rejoinInputWaiting(route, observed.ref) : observed
-                : await api.sessions.submitPrompt(route, entry.text, entry.operationId, entry.directInputBinding,
+              savingOriginalInput = !observed && !saved
+              const rejoin = observed && !originalInputIsInspectionOnly(saved) &&
+                (originalInputCanRejoin(observed) || observed.status === 'stopped' && observed.persistence === 'confirmed')
+              dispatchStarted = savingOriginalInput || Boolean(rejoin)
+              if (dispatchStarted) deliveryAttempt.stage = 'core-submit'
+              let receipt: Awaited<ReturnType<typeof api.sessions.submitPrompt>> = observed ?? saved
+              if (rejoin) {
+                receipt = await api.sessions.rejoinInputWaiting(route, observed.ref)
+              } else if (!receipt) {
+                receipt = await api.sessions.submitPrompt(route, entry.text, entry.operationId, entry.directInputBinding,
                     { execution: 'immediate', ...(retryEntry === entry ? { resumeOriginalSave: true as const } : {}), ...(entry.focusTask ? { focusTask: entry.focusTask } : {}), ...(entry.moteMain ? { moteMain: entry.moteMain } : {}), ...(entry.moteSource ? { moteSource: entry.moteSource } : {}) }, entry.origin === 'manual', entry.agentMuxNote, entry.sourceChannel, undefined, undefined, undefined, entry.browserInput?.capture.reference, entry.inputImages)
-              if (!receipt || 'inputKey' in receipt || !dequal(inputKey, receipt.key)) throw controlFailure('AGENT_PROMPT_INPUT_UNCONFIRMED', 'The original manual input has no typed receipt. Its text and identity are retained.')
+              }
+              if (!receipt || 'inputKey' in receipt) throw controlFailure('AGENT_PROMPT_INPUT_UNCONFIRMED', 'The original manual input has no typed receipt. Its text and identity are retained.')
+              assertOriginal(receipt)
               clearAgentInputIntakeRetry(sessionId, entry.operationId)
               consumeInputReceipt(sessionId, receipt)
               drain.received.add(entry.operationId)

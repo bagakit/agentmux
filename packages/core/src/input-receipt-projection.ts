@@ -48,6 +48,11 @@ export function originalInputCanRejoin(receipt: AgentInputSubmissionReceipt): bo
       (receipt.observation === 'rejoin-needed' || receipt.control.waiting?.wake === 'explicit-rejoin'))
 }
 
+/** A dispatched input with no continuation can only be inspected by its original key. */
+export function originalInputIsInspectionOnly(receipt: AgentInputSubmissionReceipt | undefined): boolean {
+  return receipt?.control.state === 'dispatch-authorized' && receipt.status === 'unknown' && !originalInputCanRejoin(receipt)
+}
+
 export function originalInputDeliveryConfirmed(receipt: AgentInputSubmissionReceipt | undefined): boolean {
   return receipt?.persistence === 'confirmed' &&
     (receipt.status === 'admitted' || receipt.status === 'terminal-confirmed' || receipt.status === 'launch-carried')

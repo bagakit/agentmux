@@ -1,7 +1,7 @@
 import type { PromptPreparationRetryProgress } from '../lib/prompt-preparation-retry'
 import type { AgentInputSubmissionReceipt, AgentInputWaitStopReceipt } from '@agentmux/core'
 import { isOriginalInputWaitStopped, presentMessageDeliveryFailure, type MessageDeliveryDiagnostic } from '@agentmux/client-ui/message-delivery-presentation'
-import { originalInputCanRejoin } from '@agentmux/core/input-receipt-projection'
+import { originalInputCanRejoin, originalInputIsInspectionOnly } from '@agentmux/core/input-receipt-projection'
 import { MessageDeliveryDisclosure, MessageDeliveryFailure } from '@agentmux/client-ui/components/MessageDeliveryFailure'
 import { messageDeliveryDiagnostics } from '../lib/message-delivery-diagnostics'
 import { MailboxLocationContext } from './MailboxLocationContext'
@@ -66,6 +66,7 @@ export type ComposerQueuedMessage = {
 
 export function queuedInputContinuationLabel(entry: ComposerQueuedMessage): string | undefined {
   if (entry.recoveryNotSent) return '核对原对话的接续'
+  if (originalInputIsInspectionOnly(entry.inputReceipt)) return '核对原投递'
   if (!entry.inputReceipt || !originalInputCanRejoin(entry.inputReceipt)) return undefined
   if (entry.inputReceipt.continuation === 'continue-handoff') return '继续原投递'
   return '接回原等待'
