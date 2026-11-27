@@ -108,7 +108,7 @@ it('keeps bodies and names unassociated exact notifications without revealing ot
   expect((await f.rpc.call('message.read', { messageId: 'ordinary', notificationId: 'own' })).message?.notification)
     .toEqual({ state: 'unassociated', notificationId: 'own', reason: 'notification-not-associated' })
   await f.append('unassigned')
-  expect((await f.rpc.call('message.read', { messageId: 'unassigned' })).message?.notification).toEqual({ state: 'pending' })
+  expect((await f.rpc.call('message.read', { messageId: 'unassigned' })).message?.notification).toEqual({ state: 'pending', automatic: 'idle-queue' })
   await expect(f.client.readMessage({ messageId: 'readable', notificationId: 'own', caller: { agentSessionId: 'other', capability: f.capability } })).rejects.toMatchObject({ code: 'MESSAGE_PARTICIPANT_MISMATCH' })
   await expect(f.rpc.call('message.read', { messageId: 'readable', notificationId: ' ' })).rejects.toMatchObject({ code: 'MESSAGE_ENVELOPE_INVALID' })
 })
@@ -142,7 +142,7 @@ it('records pre-input retirement time and returns the exact not-applied notifica
   now.mockRestore()
   const message = (await f.rpc.call('message.read', { messageId: 'retired', notificationId: notice.notificationId })).message!
   expect(message.notification).toMatchObject({ state: 'not-applied', mode: 'idle', preparedAt: notice.preparedAt, resultRecordedAt: notice.preparedAt! + 50 })
-  expect((await f.rpc.call('message.read', { messageId: 'retired' })).message?.notification).toEqual({ state: 'pending' })
+  expect((await f.rpc.call('message.read', { messageId: 'retired' })).message?.notification).toEqual({ state: 'pending', automatic: 'idle-queue' })
 })
 
 it('strict public decoding rejects notification substitution, batch metadata leakage and fabricated journal times', async () => {
