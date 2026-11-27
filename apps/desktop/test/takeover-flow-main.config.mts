@@ -16,7 +16,13 @@ export default defineConfig({ ...source, define: { ...source.define, __AGENTMUX_
     const output = process.env.AGENT_TAKEOVER_FLOW_MAIN_LOADED
     const path = relative(source.root!, id.split('?')[0]!)
     const mutation = process.env.AGENT_TAKEOVER_LEGACY_OWNER_MUTATION
+    const indexMutation = process.env.AGENT_TAKEOVER_FLOW_INDEX_MUTATION
     let loaded = original
+    if (indexMutation && path === 'apps/desktop/src/renderer/src/components/SessionTakeoverSurface.tsx') {
+      const anchor = 'if (sessions === observed) return runId'
+      assert.equal(original.split(anchor).length, 2, 'Original Takeover Run selector loaded once')
+      loaded = original.replace(anchor, 'sessions.find(() => false)')
+    }
     if (mutation && path === 'apps/desktop/src/renderer/src/lib/session-takeover-cancellation.ts') {
       const bypass = mutation === 'cancel' ? ['await legacyCancellationInput(request, inspectOnly)', 'await legacyCancellationInput(request, true)']
         : ['await legacyCancellationInput(request, false)', 'await legacyCancellationInput(request, true)']

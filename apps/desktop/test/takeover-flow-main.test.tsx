@@ -154,6 +154,22 @@ it('the actual shared Stage creates one new Agent through api, complete preload/
   await originalPreserved()
 })
 
+it('reads the original Run for ordinary Takeover without scanning unrelated Sessions on Store notifications', async () => {
+  await dom.render(<SessionTakeoverSurface source={source} active onClose={() => {}} />)
+  expect(document.querySelector('.session-takeover__close-source input')).not.toBeNull()
+  const sessions = useAppStore.getState().sessions
+  const fullListFind = vi.spyOn(sessions, 'find')
+  try {
+    await act(async () => {
+      useAppStore.setState(state => ({ agentNames: { ...state.agentNames, 'unrelated-agent': 'Unrelated Agent renamed' } }))
+    })
+    expect(fullListFind).not.toHaveBeenCalled()
+    expect(document.querySelector('.session-takeover__close-source input')).not.toBeNull()
+  } finally {
+    fullListFind.mockRestore()
+  }
+})
+
 it('checked ordinary Takeover closes the exact original through Main and Core only after delivery', async () => {
   await chooseTargetAndAgent(true)
   await vi.waitFor(() => expect(retained().phase).toBe('succeeded'), { timeout: 10000 })
