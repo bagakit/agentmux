@@ -75,6 +75,61 @@ module.exports = async function exerciseRetry({ window, read, until, frame, keyb
     'The only match is readable between the sticky ruler and the bottom of the feed: ' + JSON.stringify(match))
   await frame('split-find-match.png')
   await keyboardActivate('[aria-label="Close find"]')
+  // The offscreen BrowserWindow must deliver keyboard focus just like the active Region.
+  const cdp = window.webContents.debugger
+  cdp.attach()
+  await cdp.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true })
+  // Check the lower obstruction with an actual later record beyond the match.
+  await read(() => window.readingDensityPreview.append())
+  await until(() => document.querySelector('[data-native-record-id="later-progress"]'))
+  await read(() => {
+    const pane = document.querySelector('.reading-density-preview')
+    Object.assign(pane.style, { position: 'absolute', width: '320px', height: '425px', left: '240px', top: '20px', margin: '0' })
+  })
+  const record = '[data-native-record-id="progress-one"]'
+  await keyboardActivate(record + ' [aria-label="Message details"]')
+  await until(() => document.querySelector('.conversation-detail-popover')?.style.visibility === 'visible')
+  assert.equal(await read(() => {
+    const panel = document.querySelector('.conversation-detail-popover').getBoundingClientRect()
+    const pane = document.querySelector('.activity-feed').getBoundingClientRect()
+    return panel.left >= pane.left && panel.right <= pane.right
+  }), true, 'Message information stays inside the original split')
+  await keyboardActivate('.conversation-detail-popover__head button')
+  await keyboardActivate(record + ' .conversation-actions-trigger')
+  await until(() => document.activeElement?.matches('[role="menuitem"]'))
+  window.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' })
+  window.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' })
+  await until(() => document.activeElement?.matches('.conversation-actions-trigger'))
+
+  await keyboardActivate('.reading-find__trigger')
+  const wheel = await read(() => {
+    const feed = document.querySelector('.activity-feed')
+    feed.scrollTop = feed.scrollHeight
+    const box = feed.getBoundingClientRect()
+    return { x: Math.round(box.left + 80), y: Math.round(box.top + box.height / 2) }
+  })
+  await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mouseWheel', ...wheel, deltaY: -2000, deltaX: 0 })
+  await until(() => document.querySelector('.activity-feed__jump') && document.querySelector('.activity-feed').scrollTop < 50)
+  await read(() => { const field = document.querySelector('.reading-find__field input'); field.focus(); field.select() })
+  await window.webContents.insertText('减少重复装饰')
+  await until(() => document.querySelector('.reading-find__count')?.textContent === '1 / 1')
+  await keyboardActivate('[aria-label="Next match"]')
+  const readable = await read(() => {
+    const [, current] = [...CSS.highlights].find(([id]) => id.endsWith('-current'))
+    const [range] = current
+    const glyph = range.cloneRange()
+    for (let i = range.startOffset; i < range.endOffset; i++) {
+      glyph.setStart(range.startContainer, i)
+      glyph.setEnd(range.startContainer, i + 1)
+      const box = glyph.getBoundingClientRect()
+      if (!range.startContainer.parentElement.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2))) return false
+    }
+    return range.toString() === '减少重复装饰' && Boolean(document.querySelector('.activity-feed__jump'))
+  })
+  assert.ok(readable, 'All six matched glyphs remain readable beside the Jump to latest control')
+  await frame('split-find-above-jump.png')
+  await keyboardActivate('[aria-label="Close find"]')
+  cdp.detach()
   await frame('retry-recovered.png')
   return { scene: 'reading-retry', wide, narrow, busy, match }
 }
