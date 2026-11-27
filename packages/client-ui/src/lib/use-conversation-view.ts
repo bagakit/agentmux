@@ -15,6 +15,7 @@ import { createReadingDiagnosticRecorder } from '@agentmux/core/reading-diagnost
 import { conversationDiagnosticFrame, conversationDiagnosticSource, type ConversationDiagnosticEvent, type ConversationViewDiagnostics } from './conversation-reading-diagnostics.js'
 
 export type ConversationViewClient = Pick<AgentMuxClient, 'readAgentConversation' | 'readConversationChanges' | 'observeConversation' | 'releaseConversationView'>
+export type { OpenConversationGroup } from './read-conversation-group.js'
 export type ConversationViewOperation = 'latest' | 'older' | 'newer' | 'changes' | 'resume' | 'reopen'
 export type ConversationProcessDetailReader = (anchor: ConversationVersionedAnchor, signal: AbortSignal) => Promise<ConversationWindowSnapshot>
 type Operation = ConversationViewOperation
