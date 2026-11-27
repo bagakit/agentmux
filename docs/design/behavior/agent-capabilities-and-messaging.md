@@ -121,6 +121,8 @@ Provider 启动项的当前声明唯一见 [launch-options.ts](../../../packages
 
 ## Provider 能力对齐与移植边界
 
+姿态菜单和原生指令读取原执行 Host 的 Provider 目录。姿态选择绑定用户选中时所见的声明、模式和原 Run，Core 核对该声明摘要。声明变化时本次切换被拒绝，重新选择以原 Provider 的当前选项为准。回复丢失时，再次选择同一模式只查询原操作回执。
+
 原 Host 的 Provider 声明须可通过同一个轻量公共目录读取，保留准确来源、能力与模式声明，不执行 probe、安装 Hook、连接 Native 或恢复 Session；不同 Host 的同名 Provider 不能 first-wins 合并。已可读取的声明不因 Runtime 身份观察暂缺而失去可读性，声明、可执行文件可用性与当前运行模式分别表达。
 
 Provider 目录、原生会话索引和当前 Session 状态共用同一能力声明合同。目录中的就绪、Hook、恢复和 ACP 方式按原类型读取。无法解释的声明在本次读取报告协议错误，继续沿设置的同 Host 上次确认值展示，不影响现有 Agent 或 Run。
@@ -142,6 +144,8 @@ AGY 的 ACP 回报明确拒绝、取消或同一请求 ID 的 JSON-RPC 错误时
 ACP 的 Activity 写入在存储提交时核对原 Session 与其当前 Run。同一 Run 的输入回执或其他 Session 元数据更新可以与 Activity 各自完成。切换 Run 后，旧 Run 的到达事件不得改写当前 Activity。
 
 运行中 Provider 模式设置沿原 Core／Provider 的姿态意图 owner，公开准确 Session、预期 Run、原控制／mode 声明与其修订、原 operation。读取复用同一 Provider catalog，不另存模式表；设置由原传输认证的人或设备发起，managed Agent不能自授权限。动作复用 Provider 的原生 plan、Core 输入串行与用户优先边界，不通过 prompt 或客户端硬编码按键模拟。原字节 ACK／派发结果不冒称当前模式已被原生协议确认；没有机器观测时 current mode 明确未知。丢回执沿原 ID 只读查询，不重新输入，不影响同 Session 已有健康能力。
+
+原 Session 和 Run 有已确认、仍待回答的原生询问时，Core 在写入前拒绝本次姿态切换，保留原询问、终端和工作面。普通终端输入和原询问的回答仍沿各自原入口。
 
 - **每个 Provider 的能力闭环分别可验证。** Provider 对照最新参考实现逐家完善，尤其是 Agent 的 Session 分析、对话模式与 trace 观察：原生 Session 身份与记录解析、完整对话与资源顺序、工具与推理等观察事实、恢复与交互能力不能只凭启动成功或 Hook 存在宣称完成。已有参考实现的能力应核验并复用；缺少协议依据时如实保留未知或不支持，不能把观察缺口变成健康 Agent 的阻断。完善任务按 Provider 分开验收，共享协议与展示只有一个 owner。
 - **以成熟产品的交互体验与性能为交付标准。** 实现者须自己实际使用并测试至满意；Provider 完善经实际使用链与独立复核验收，覆盖真实身份接入、重启后原 Session 与工作面、对话阅读、trace 展开与完整复制；测试通过不替代交互验收。阅读与刷新只处理目标 Session 的有界记录，不因其他健康会话增加扫描或轮询工作。竞品比较须在相同输入、数据规模与观测条件下有实测证据，不能将结构更简单或合成测试更快直接称为领先。终端连续阅读及成本底线仍以[《Terminal 连续向上阅读历史》](terminal-reading.md#terminal-连续向上阅读历史)为唯一合同。
