@@ -1,3 +1,4 @@
+import { conversationGroupReader, type OpenConversationGroup } from './read-conversation-group.js'
 import { readConversationFrame } from './read-conversation-frame.js'
 import { conversationDirectionCursor } from './use-conversation-read-ahead.js'
 import { createConversationViewCustody } from './conversation-view-custody.js'
@@ -66,7 +67,7 @@ function diagnosticErrorReason(error: unknown): ReadingDiagnosticReason {
 }
 /** Exact continuation of the other source when the accepted opening has no body. */
 function firstContentCursor(snapshot: ConversationWindowSnapshot | null | undefined) {
-  if (!snapshot || snapshot.units.length) return
+  if (!snapshot || snapshot.window.itemCount) return
   for (const source of snapshot.coverage) {
     const cursor = source.current === 'partial' && source.gaps.find(gap => gap.code === 'AGENT_CONVERSATION_SOURCE_OPENING')?.continuation
     if (cursor) return cursor
@@ -115,16 +116,18 @@ function wouldLoseReadRecords(prior: ConversationWindowSnapshot, next: Conversat
     // real records previously read from that history, not the empty slot.
     const kind = source.kind === 'native-unavailable' ? 'native' : source.kind
     if (!prior.scope.sources.some(original => original.kind === kind)) return false
-    return prior.units.some(unit => unit.records.some(record => record.reference?.source.kind === kind))
+    return Boolean(prior.outline?.some(row => row.kind === 'group' && row.group.sources.some(source => source === kind)))
+      || prior.units.some(unit => unit.records.some(record => record.reference?.source.kind === kind))
   })
 }
 
 /** Presentation lifetime for the original public Reader. The client retains only
  * complete accepted frames and transport assembly; Core owns source pages/joins. */
 export function useConversationView(client: ConversationViewClient | null, reference: ConversationRef | undefined, active: boolean,
-  options: { identity?: string; limit?: number; inputProjection?: ConversationTimelineReadInput['inputProjection']; retainLatest?: true; diagnostics?: ConversationViewDiagnostics; heldReason?(): ReadingDiagnosticReason;
+  options: { identity?: string; processDetails?: 'outline'; limit?: number; inputProjection?: ConversationTimelineReadInput['inputProjection']; retainLatest?: true; diagnostics?: ConversationViewDiagnostics; heldReason?(): ReadingDiagnosticReason;
     beforeCommit?(snapshot: ConversationWindowSnapshot, operation: Operation, displayed: ConversationWindowSnapshot | null, replayingHeldIntent: boolean): boolean } = {}) {
   const key = reference ? JSON.stringify([reference.hostId, reference.agentSessionId, options.identity]) : ''
+  const processDetails = options.processDetails ?? 'deferred'
   const inputProjection = options.inputProjection
   const retainLatest = options.retainLatest
   const [state, setState] = useState<ViewState>(empty)
@@ -481,7 +484,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
       const limit = options.limit ?? 100
       const direction = kind === 'older' || kind === 'newer' ? kind : undefined
       const adjacent = direction && (readOptions.directional ? conversationDirectionCursor(prior, direction) : prior?.window.navigation[direction])
-      const request: ConversationTimelineReadInput = { ...ref, ...(!selection.record && !selection.anchor && !(kind === 'resume' && prior?.window.anchor) ? { processDetails: 'deferred' as const } : {}), limit, maxBytes: CONVERSATION_MAX_READ_BYTES,
+      const request: ConversationTimelineReadInput = { ...ref, ...(!selection.record && !selection.anchor && !(kind === 'resume' && prior?.window.anchor) ? { processDetails } : {}), limit, maxBytes: CONVERSATION_MAX_READ_BYTES,
         ...((kind === 'latest' || kind === 'reopen') && inputProjection && !selection.record && !selection.anchor ? { inputProjection } : {}),
         ...((kind === 'latest' || kind === 'reopen') && retainLatest && !retainedLatest && !selection.record && !selection.anchor ? { retainLatest } : {}),
         ...wireSelection, ...(retainedLatest ? { cursor: retainedLatest } : (kind === 'reopen' || latestOfAcceptedSource) && originalNative?.kind === 'native'
@@ -815,7 +818,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
       current.handle?.dispose()
       if (owner.current === current) owner.current = null
     }
-  }, [client, key, active, custody, holdFrame, replaceRetained, inputProjection, retainLatest])
+  }, [client, key, active, custody, holdFrame, replaceRetained, inputProjection, retainLatest, processDetails])
   useEffect(() => () => {
     const explicit = nextActiveRead.current
     if (explicit?.client === client && explicit.key === key) nextActiveRead.current = null
@@ -825,6 +828,10 @@ export function useConversationView(client: ConversationViewClient | null, refer
     }
   }, [client, key, replaceRetained])
 
+  const openProcessGroup = useCallback<OpenConversationGroup>(() => {
+    if (!client || !reference) throw new Error('The original group reader is unavailable.')
+    return conversationGroupReader(client, reference)
+  }, [client, reference?.hostId, reference?.agentSessionId])
   const readProcessDetail = useCallback<ConversationProcessDetailReader>((anchor, signal) => {
     if (!client || !reference || anchor.frontier.hostId !== reference.hostId || anchor.frontier.agentSessionId !== reference.agentSessionId) return Promise.reject(new Error('The original process detail belongs to another reading scope.'))
     return readConversationProcessDetail(client, anchor, signal)
@@ -911,5 +918,5 @@ export function useConversationView(client: ConversationViewClient | null, refer
   const progress = attempt?.localProgress
   const fullOperation = (state.error as (Error & { code?: string }) | null)?.code === 'AGENT_CONVERSATION_WINDOW_FULL' ? state.errorOperation : null
   const windowFullDirection = fullOperation === 'older' ? 'earlier' as const : fullOperation === 'newer' ? 'newer' as const : null
-  return { ...state, ...progress, windowFullDirection, error: state.error ?? state.sourceError, errorOperation: state.error ? state.errorOperation : null, snapshot, reading, loading: active && (state.loading || Boolean(progress)), explicitReading: active && attempt?.explicit === true, hasMore: Boolean(snapshot?.window.navigation.older), hasNewer: Boolean(snapshot?.window.navigation.newer), readProcessDetail, earlier, newer, readDirection, refresh, returnToLatest, resume, settle, changes, retry, inspect, acceptHeld, selectSource, selectRecord, reveal, noteDiagnostic }
+  return { ...state, ...progress, windowFullDirection, error: state.error ?? state.sourceError, errorOperation: state.error ? state.errorOperation : null, snapshot, reading, loading: active && (state.loading || Boolean(progress)), explicitReading: active && attempt?.explicit === true, hasMore: Boolean(snapshot?.window.navigation.older), hasNewer: Boolean(snapshot?.window.navigation.newer), openProcessGroup, readProcessDetail, earlier, newer, readDirection, refresh, returnToLatest, resume, settle, changes, retry, inspect, acceptHeld, selectSource, selectRecord, reveal, noteDiagnostic }
 }

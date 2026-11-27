@@ -41,7 +41,7 @@ export function ConversationProcessObservation({ process, scope, selected, onSel
   ])))]
   const key = JSON.stringify([scope, process.id])
   const pinned = selected === key
-  const sourceKinds = new Set(process.records.map(record => record.source.kind))
+  const sourceKinds = new Set(process.group?.sources ?? process.records.map(record => record.source.kind))
   const sourceLabel = sourceKinds.size > 1 ? '原生与已捕获记录' : sourceKinds.has('native') ? '原生会话记录' : '已捕获记录'
   const close = () => {
     const returnFocus = placement?.target?.contains(placement.target.ownerDocument.activeElement)
@@ -50,6 +50,11 @@ export function ConversationProcessObservation({ process, scope, selected, onSel
   }
   const reference = process.records[0] && conversationItemRef(process.records[0])
   const locate = async () => {
+    if (process.group) {
+      const head = pin.current?.closest('.wf-observation__header')?.querySelector<HTMLButtonElement>('.wf-head')
+      if (head) { process.disclosure?.onExpandedChange(true); head.scrollIntoView({ block: 'nearest' }); head.focus({ preventScroll: true }) }
+      return
+    }
     if (!reference) return
     setLocateNotice(null)
     process.disclosure?.onExpandedChange(true)
@@ -65,7 +70,7 @@ export function ConversationProcessObservation({ process, scope, selected, onSel
         {observation.status === 'running' ? <span>最近记录：进行中</span> : null}
         {observation.status === 'interrupted' ? <span>记录标记为中断</span> : null}
         {locateNotice ? <span role="status">{locateNotice}</span> : null}</>}
-      action={reference ? <Button type="button" onClick={() => void locate()}>查看过程</Button> : undefined}
+      action={reference || process.group ? <Button type="button" onClick={() => void locate()}>查看过程</Button> : undefined}
       onClose={close} />, placement.target, key)
     : null
   return <>

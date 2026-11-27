@@ -27,7 +27,7 @@ export function useHostedConversation(client: MobileConversationClient | null, i
   const selected = metadata.id === id && metadata.owner === client ? metadata : empty(id, client)
   const activityOwner = useMemo(() => ({}), [client, id, active])
   const view = useConversationView(client, id ? { hostId: 'local', agentSessionId: id } : undefined, active, {
-    retainLatest: true,
+    processDetails: 'outline', retainLatest: true,
     beforeCommit: (snapshot, operation) => beforeCommit?.(projectConversationWindow(snapshot), operation) !== false
   })
   const reading = view.snapshot ? projectConversationWindow(view.snapshot) : null
@@ -144,7 +144,7 @@ export function useHostedConversation(client: MobileConversationClient | null, i
   }, [failedRead, view.retry, failedAnswers, answers.retry])
   const activity = active && selected.activity?.owner === activityOwner &&
     selected.activity.hostId === selected.session?.hostId && selected.activity.runId === selected.session?.run.runId ? selected.activity.observation : null
-  return { id: selected.id, metadataClient: selected.owner, agentIssue: selected.agentIssue, session: selected.session, metadata: selected.metadata, disconnected: selected.disconnected, activity, readProcessDetail: view.readProcessDetail, held: view.held, acceptHeld: view.acceptHeld, page: reading?.historyPage ?? null, timeline: reading?.captured ?? null, projection: reading,
+  return { id: selected.id, metadataClient: selected.owner, agentIssue: selected.agentIssue, session: selected.session, metadata: selected.metadata, disconnected: selected.disconnected, activity, openProcessGroup: view.openProcessGroup, readProcessDetail: view.readProcessDetail, held: view.held, acceptHeld: view.acceptHeld, page: reading?.historyPage ?? null, timeline: reading?.captured ?? null, projection: reading,
     frame: view.snapshot, readDirection: view.readDirection, failedOperation: view.windowFullDirection ? null : view.errorOperation,
     windowFullDirection: view.windowFullDirection, readError, readActivity: { sourceRead: view.sourceRead, loading: view.loading },
     pageOwner: view.snapshot ? pageOwner.current?.owner ?? null : null, answerContext, reading: view.loading, explicitReading: view.explicitReading || answers.explicitReading,

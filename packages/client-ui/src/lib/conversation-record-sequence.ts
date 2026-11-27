@@ -1,7 +1,9 @@
+import type { ConversationProcessGroup } from '@agentmux/core/conversation'
 import { conversationRecordTurnOutcome, type ConversationRecord } from './conversation-records.js'
 
 /** View-only slots never carry another source's conversation records. */
-export type ConversationSequenceInsertion = { key: string; beforeRecordId?: string; role?: 'anchor' }
+export type ConversationOutlinePeer = { after: number; record: ConversationRecord; before: readonly string[]; boundary: boolean }
+export type ConversationSequenceInsertion = { key: string; beforeRecordId?: string; role?: 'anchor'; group?: ConversationProcessGroup; peers?: readonly ConversationOutlinePeer[] }
 export type ConversationSequenceEntry =
   | { kind: 'record'; record: ConversationRecord }
   | { kind: 'anchor'; insertion: ConversationSequenceInsertion }
@@ -47,6 +49,7 @@ export function projectConversationRecordSequence(
   function insert(id?: string): void {
     for (const insertion of before.get(id) ?? []) {
       const entry = { kind: 'anchor' as const, insertion }
+      if (insertion.group) flush()
       if (process.length) process.push(entry); else rows.push(entry)
     }
   }

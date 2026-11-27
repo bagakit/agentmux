@@ -1,3 +1,4 @@
+import type { ConversationOutlineRow } from '@agentmux/core/conversation'
 import { selectedConversationReadingNode } from './conversation-reading-anchor.js'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useClientUiOwnerDocument } from '../overlay-host.js'
@@ -7,7 +8,7 @@ import type { ConversationRecord } from './conversation-records.js'
 import { conversationPresentationKey, projectConversationRecordSequence, type ConversationSequence, type ConversationSequenceInsertion } from './conversation-record-sequence.js'
 import { conversationRangeIntersects, useConversationReadingSelection } from './use-conversation-reading-selection.js'
 
-export type ConversationPresentationFrame = { records: readonly ConversationRecord[]; originalRecords: readonly ConversationRecord[] }
+export type ConversationPresentationFrame = { outline?: readonly ConversationOutlineRow[] | undefined; records: readonly ConversationRecord[]; originalRecords: readonly ConversationRecord[] }
 /** Exact detail state remounts with its original versions; rendering and focus protection share this identity. */
 export function conversationDeferredMountKey(record: ConversationRecord): string | undefined {
   return record.deferred ? JSON.stringify([record.executionHostId, record.sourceHostId,
@@ -26,7 +27,7 @@ function placements(records: ConversationPresentationFrame['records'], sequence:
     const key = conversationPresentationKey(record)
     return [key, { version: version(record), parent: sequence.groups.get(key), mount: conversationDeferredMountKey(record) }] as const
   }))
-  const anchor = (key: string, parent?: string) => result.set(JSON.stringify(['anchor', key]), { version: key, parent })
+  const anchor = (key: string, parent?: string, version = key) => result.set(JSON.stringify(['anchor', key]), { version, parent })
   for (const row of sequence.rows) {
     if (row.kind === 'process') {
       result.set(row.id, { version: JSON.stringify(row.entries.map(entry => entry.kind === 'record'
@@ -35,16 +36,50 @@ function placements(records: ConversationPresentationFrame['records'], sequence:
         if (entry.kind === 'anchor') anchor(entry.insertion.key, row.id)
         else if (entry.kind === 'boundary') anchor('history-boundary', row.id)
       }
-    } else if (row.kind === 'anchor') anchor(row.insertion.key)
+    } else if (row.kind === 'anchor') {
+      anchor(row.insertion.key, undefined, row.insertion.group?.revision)
+      for (const peer of row.insertion.peers ?? []) {
+        result.get(conversationPresentationKey(peer.record))!.parent = row.insertion.key
+        for (const key of peer.before) anchor(key, row.insertion.key)
+        if (peer.boundary) anchor('history-boundary', row.insertion.key)
+      }
+    }
     else if (row.kind === 'boundary') anchor('history-boundary')
   }
   return result
 }
-function projectLayout(records: ConversationPresentationFrame['records'], source: string, baseline: ConversationSequence | undefined,
+function projectLayout(frame: ConversationPresentationFrame, source: string, baseline: ConversationSequence | undefined,
   boundary: string | undefined, anchors: readonly ConversationSequenceInsertion[]): LayoutProjection {
-  const slots = anchors.map(({ key, beforeRecordId, role }) => ({ key, ...(beforeRecordId === undefined ? {} : { beforeRecordId }), ...(role === undefined ? {} : { role }) }))
+  const { records } = frame
+  const groups: ConversationSequenceInsertion[] = []
+  const embedded = new Set<string>()
+  const peerSlots = new Set<string>()
+  if (frame.outline) {
+    for (const row of frame.outline) if (row.kind === 'group') for (const peer of row.group.peers ?? []) embedded.add(peer.eventId)
+    const byEvent = new Map(records.map(record => [record.event?.id, record]))
+    const originalKeys = new Map(records.map(record => [record.event?.id, conversationPresentationKey(record)]))
+    let beforeRecordId: string | undefined
+    for (const row of frame.outline) {
+      if (row.kind === 'unit') {
+        if (!embedded.has(row.unit.event.id)) beforeRecordId = originalKeys.get(row.unit.event.id) ?? beforeRecordId
+      } else {
+        const peers = row.group.peers?.flatMap(peer => {
+          const record = byEvent.get(peer.eventId)
+          if (!record) return []
+          const key = conversationPresentationKey(record)
+          const before = anchors.filter(anchor => anchor.beforeRecordId === key).map(anchor => anchor.key)
+          for (const slot of before) peerSlots.add(slot)
+          return [{ after: peer.after, record, before, boundary: boundary === key }]
+        })
+        groups.push({ key: row.group.id, group: row.group, ...(peers?.length ? { peers } : {}), ...(beforeRecordId ? { beforeRecordId } : {}) })
+      }
+    }
+    groups.reverse()
+  }
+  const slots = anchors.filter(anchor => !peerSlots.has(anchor.key)).map(({ key, beforeRecordId, role }) => ({ key, ...(beforeRecordId === undefined ? {} : { beforeRecordId }), ...(role === undefined ? {} : { role }) }))
   const standalone = new Set(baseline?.rows.flatMap(row => row.kind === 'record' ? [conversationPresentationKey(row.record)] : []))
-  const sequence = projectConversationRecordSequence(records, source, baseline?.groups, boundary, slots, standalone)
+  const outer = embedded.size ? records.filter(record => !record.event || !embedded.has(record.event.id)) : records
+  const sequence = projectConversationRecordSequence(outer, source, baseline?.groups, boundary, [...groups, ...slots], standalone)
   return { sequence, placements: placements(records, sequence) }
 }
 export type ConversationPresentationController = {
@@ -146,8 +181,8 @@ export function useConversationRecordLayout<T extends ConversationPresentationFr
   // Committing this projection changes the retained groups, not its structural input.
   // Reuse it for local disclosure/selection updates; only new records or slots reproject.
   const { sequence, placements: incoming } = useMemo(
-    () => preparedLayout(frame.records, prior?.sequence, beforeRecordId) ?? projectLayout(frame.records, sourceKey, prior?.sequence, beforeRecordId, anchors),
-    [frame.records, sourceKey, beforeRecordId, anchorPositions])
+    () => preparedLayout(frame.records, prior?.sequence, beforeRecordId) ?? projectLayout(frame, sourceKey, prior?.sequence, beforeRecordId, anchors),
+    [frame.records, frame.outline, sourceKey, beforeRecordId, anchorPositions])
   const changedFrame = prior !== null && prior.placements !== incoming
   const document = root.current?.ownerDocument
   const preserve = Boolean(active && prior && Object.is(prior.intent, intent) && !geometry?.following())
@@ -170,7 +205,7 @@ export function useConversationRecordLayout<T extends ConversationPresentationFr
         const boundary = candidate.records.find(record => conversationPresentationKey(record) === options?.beforeRecordId
           || record.source.kind === 'native' && record.rawId === options?.beforeRecordId)
         const key = boundary ? conversationPresentationKey(boundary) : undefined
-        const projection = preparedLayout(candidate.records, accepted.sequence, key) ?? projectLayout(candidate.records, sourceKey, accepted.sequence, key, anchors)
+        const projection = preparedLayout(candidate.records, accepted.sequence, key) ?? projectLayout(candidate, sourceKey, accepted.sequence, key, anchors)
         const preserveAnchor = options?.preserveAnchor !== false
         prepared.set(candidate.records, { source: sourceKey, baseline: accepted.sequence, boundary: key, positions: anchorPositions, projection, preserveAnchor })
         pendingReason.current = protection(root.current, accepted.placements, projection.placements, preserveAnchor && !geometry?.following())

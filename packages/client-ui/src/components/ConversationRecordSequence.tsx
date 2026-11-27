@@ -1,25 +1,21 @@
+import { ConversationOutlineGroup } from './ConversationOutlineGroup.js'
+import type { ConversationGroupTargets, OpenConversationGroup } from '../lib/read-conversation-group.js'
+import type { ConversationProcessGroup } from '@agentmux/core/conversation'
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { conversationPresentationKey, conversationProcessPeer, type ConversationSequence, type ConversationSequenceInsertion } from '../lib/conversation-record-sequence.js'
 import type { ConversationRecord } from '../lib/conversation-records.js'
 import { projectConversationMetrics, type ConversationMetricsObservation } from '../lib/conversation-metrics.js'
 import { ConversationMetrics } from './ConversationMetrics.js'
-import { conversationItemRef, type ConversationItemRef } from '@agentmux/core/conversation'
-
-/** Accepted presentation identity and the exact original records it represents. */
-export type ConversationProcessMember = { id: string; sources: readonly ConversationItemRef[] }
-
-function processMembers(records: readonly ConversationRecord[]): ConversationProcessMember[] {
-  return records.map(record => {
-    const originals = (record.deferred?.records ?? record.records)?.flatMap(source => source.reference ? [source.reference] : [])
-    const primary = conversationItemRef(record)
-    return { id: record.id, sources: originals?.length ? originals : primary ? [primary] : [] }
-  })
-}
+import { processMembers } from '../lib/conversation-process-members.js'
+export type { ConversationProcessMember } from '../lib/conversation-process-members.js'
 
 export type ConversationRecordRenderer = (record: ConversationRecord, wrapBody?: (body: ReactNode) => ReactNode,
   disclosure?: NonNullable<ConversationProcessProps['disclosure']>) => ReactNode
 export type ConversationProcessProps = {
   id: string
+  group?: ConversationProcessGroup
+  hideGroupSummary?: boolean
+  controls?: ReactNode
   /** Explicit host disclosure; record position never implies a live execution state. */
   initiallyExpanded?: boolean
   records: readonly ConversationRecord[]
@@ -44,7 +40,7 @@ export type ConversationRecordInsertion = ConversationSequenceInsertion & { cont
 
 /** Only accepted rows enter this renderer. Disclosure uses one presentation identity. */
 export function ConversationRecordSequence({ records, sequence, sourceKey, renderRecord, renderProcess, recordBoundary,
-  insertions = [], nativeSourceKey, locatedRecordId, isRecordVisible
+  insertions = [], nativeSourceKey, locatedRecordId, isRecordVisible, openProcessGroup, groupTargets, groupVisible, active = true
 }: {
   records: readonly ConversationRecord[]
   sequence: ConversationSequence
@@ -53,6 +49,10 @@ export function ConversationRecordSequence({ records, sequence, sourceKey, rende
   renderProcess?: ConversationProcessRenderer
   recordBoundary?: ConversationRecordBoundary
   insertions?: readonly ConversationRecordInsertion[]
+  groupTargets?: ConversationGroupTargets | undefined
+  openProcessGroup?: OpenConversationGroup | undefined
+  groupVisible?: (id: string) => boolean
+  active?: boolean
   nativeSourceKey?: string
   locatedRecordId?: string | undefined
   isRecordVisible?: (record: ConversationRecord) => boolean
@@ -111,7 +111,11 @@ export function ConversationRecordSequence({ records, sequence, sourceKey, rende
   const renderBoundary = () => <div key={JSON.stringify([sourceKey, 'boundary'])} data-conversation-layout-key={JSON.stringify(['anchor', 'history-boundary'])}>{recordBoundary?.content}</div>
   return <>{sequence.rows.map(row => {
     if (row.kind === 'record') return renderOne(row.record)
-    if (row.kind === 'anchor') return renderAnchor(row.insertion.key)
+    if (row.kind === 'anchor') {
+      const { group, key } = row.insertion
+      return group && renderProcess ? <ConversationOutlineGroup key={key} group={group} openReader={openProcessGroup} active={active} targets={groupTargets} peers={row.insertion.peers} renderAnchor={renderAnchor} renderBoundary={renderBoundary}
+        visible={groupVisible?.(group.id) !== false} renderProcess={renderProcess} renderRecord={renderRecord} isRecordVisible={isRecordVisible} /> : renderAnchor(key)
+    }
     if (row.kind === 'boundary') return renderBoundary()
     const hidden = !row.entries.some(entry => entry.kind !== 'record') && !row.records.some(record => {
       const item = record.original.kind === 'native' ? record.original.item : record.original.kind === 'deferred' && record.original.item.kind === 'native' ? record.original.item.item : undefined

@@ -49,7 +49,8 @@ function originalVersionUnavailable(code?: string): boolean {
 }
 
 function remainingReadLimit(snapshot: ConversationWindowSnapshot | null): number {
-  const count = snapshot?.units.reduce((total, unit) => total + unit.records.length, 0) ?? 0
+  const count = (snapshot?.units.reduce((total, unit) => total + unit.records.length, 0) ?? 0)
+    + (snapshot?.outline?.reduce((total, row) => total + (row.kind === 'group' ? row.group.recordCount : 0), 0) ?? 0)
   const sources = snapshot?.scope.sources.filter(source => source.kind === 'native' || source.kind === 'captured').length ?? 1
   return Math.min(100, Math.floor((CONVERSATION_MAX_WINDOW_RECORDS - count) / Math.max(1, sources)))
 }
@@ -75,7 +76,7 @@ export function useSessionConversationWindow(reading: ConversationReading | unde
   const displacedTail = useRef<ConversationWindowSnapshot['window'] | null>(null)
   const protectionReason = useRef<ReadingDiagnosticReason>('unknown')
   const view = useConversationView(reading?.port ?? api.conversation, reading?.reference, reading?.enabled === true, {
-    retainLatest: true,
+    processDetails: 'outline', retainLatest: true,
     ...(reading ? { identity: reading.identity } : {}),
     // The local bridge and Core ship together. Pinned and routed readers keep
     // their existing input policy until their own Core advertises support.
@@ -231,7 +232,7 @@ export function useSessionConversationWindow(reading: ConversationReading | unde
   const expiredHistorical = view.historical && (view.error as { code?: string } | null)?.code === 'AGENT_CONVERSATION_VIEW_EXPIRED'
   const boundaryIndex = nativeMetadata.findIndex(item => item.id === boundary.current)
   const previousRecord = nativeMetadata[boundaryIndex - 1]
-  return { page, projection, acceptHeld: view.acceptHeld, presentationIntent: presentationIntent.current, snapshot: view.snapshot, readActivity: { sourceRead: view.sourceRead, loading: view.loading }, readProcessDetail: view.readProcessDetail, inspect: view.inspect, noteDiagnostic: view.noteDiagnostic, capturedSnapshot: projection?.captured,
+  return { page, projection, acceptHeld: view.acceptHeld, presentationIntent: presentationIntent.current, snapshot: view.snapshot, readActivity: { sourceRead: view.sourceRead, loading: view.loading }, openProcessGroup: view.openProcessGroup, readProcessDetail: view.readProcessDetail, inspect: view.inspect, noteDiagnostic: view.noteDiagnostic, capturedSnapshot: projection?.captured,
     captured: projection?.captured.items ?? null, capturedLoading: view.loading, capturedHasMore: view.hasMore,
     workingTurnId: acceptedBinding.current.key === key ? reading?.workingTurnId : undefined,
     readCapturedEarlier: readEarlier,

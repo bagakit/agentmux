@@ -24,12 +24,15 @@ export function conversationFrameObservation(snapshot: ConversationWindowSnapsho
     if (!roles.includes(unit.event.role)) roles.push(unit.event.role)
     membership.set(key, roles)
   }
+  const groups = snapshot.outline?.flatMap(row => row.kind === 'group' ? [row.group] : []) ?? []
   return { id: snapshot.window.id, revision: snapshot.window.revision, sourceHostId: snapshot.sourceHostId,
     scope: { sources: [...snapshot.scope.sources] }, checkpoint: snapshot.window.checkpoint,
-    unitCount: snapshot.units.length, recordCount: snapshot.units.reduce((count, unit) => count + unit.records.length, 0),
+    unitCount: snapshot.units.length + groups.reduce((count, group) => count + group.count, 0),
+    recordCount: snapshot.units.reduce((count, unit) => count + unit.records.length, 0) + groups.reduce((count, group) => count + group.recordCount, 0),
     coverage: snapshot.coverage.map(row => ({ source: row.source, current: row.current, readExtent: row.readExtent,
       gaps: row.gaps.map(gap => ({ code: gap.code, ...(gap.record ? { record: gap.record } : {}) })) })),
-    membership: records.map(record => ({ record, present: snapshot.sourceHostId === null ? null : membership.has(conversationRecordId(record)),
+    membership: records.map(record => ({ record, present: snapshot.sourceHostId === null ? null : membership.has(conversationRecordId(record)) ? true
+      : record.hostId === snapshot.sourceHostId && record.agentSessionId === snapshot.agentSessionId && groups.some(group => group.sources.includes(record.source.kind)) ? null : false,
       roles: membership.get(conversationRecordId(record)) ?? [] })) }
 }
 export function conversationRenderedObservation(viewport: HTMLElement | null, sessionId: string, records: readonly ConversationItemRef[] = [], sourceHostId?: string | null): ConversationConsumerSample['rendered'] {

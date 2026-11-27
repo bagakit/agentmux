@@ -44,7 +44,7 @@ export { Ruler } from './ConversationRuler'
 import { RULER_WINDOWS, conversationRulerRecords, type RulerRecord, type RulerWindow } from '../lib/conversation-ruler'
 import { projectAgentActivityHistory } from '@agentmux/core/timeline'
 import type { DescribeSpeaker } from './ConversationAxis'
-import { ConversationView } from '@agentmux/client-ui/components/ConversationView'
+import { ConversationView, type ConversationGroupTargets } from '@agentmux/client-ui/components/ConversationView'
 import { ConversationLatestButton } from '@agentmux/client-ui/components/ConversationLatestButton'
 import type { ConversationProcessMember, ConversationProcessProps } from '@agentmux/client-ui/components/ConversationRecordSequence'
 import { renderConversationQuestionNotice } from './ConversationQuestionNotice'
@@ -707,16 +707,35 @@ export function ActivityView({
       && record.deferred?.records.some(member => member.id === id)
       && conversationMessageSourceKey(record.agentSessionId, record.source) === conversationMessageSourceKey(reference.agentSessionId, reference.source))
   }
+  const [groupTargets] = useState<ConversationGroupTargets>(() => new Map())
+  async function revealOutlineStep(reference: ConversationItemRef, sourceKey: string, signal: AbortSignal, isCurrent: () => boolean): Promise<boolean | 'outside'> {
+    const snapshot = readingWindow.inspect().snapshot
+    if (!snapshot?.window.view || !snapshot.outline?.some(row => row.kind === 'group' && row.group.sources.includes(reference.source.kind))) return 'outside'
+    const child = readingWindow.openProcessGroup()
+    try {
+      const batch = await child.locate(snapshot.window.view, reference, signal)
+      const position = batch.window.group, record = projectConversationWindow(batch).records[0]
+      const parent = position && snapshot.outline.find(row => row.kind === 'group' && row.group.id === position.id)
+      if (signal.aborted || !isCurrent() || !position || parent?.kind !== 'group' || parent.group.revision !== position.revision ||
+        parent.group.count !== position.count || position.offset < 0 || position.offset >= position.count || !record?.deferred ||
+        !record.deferred.records.some(member => member.id === conversationRecordId(reference)) ||
+        !groupTargets.get(position.id)?.(position.revision, position.offset, record)) return false
+      return await revealDeferredStep(record, sourceKey, signal, isCurrent, position.id)
+    } catch (error) {
+      if ((error as { code?: string })?.code === 'AGENT_SESSION_HISTORY_RECORD_UNAVAILABLE') return 'outside'
+      throw error
+    } finally { child.close() }
+  }
   const localReveal = useRef<AbortController | null>(null)
   useEffect(() => () => localReveal.current?.abort(), [feedEl, readingEnabled, executionHostId, sessionId, conversationRecords])
-  function revealDeferredStep(record: ConversationRecord, sourceKey: string, signal: AbortSignal, isCurrent: () => boolean): Promise<boolean> {
+  function revealDeferredStep(record: ConversationRecord, sourceKey: string, signal: AbortSignal, isCurrent: () => boolean, outlineGroup?: string): Promise<boolean> {
     if (!feedEl || signal.aborted || !isCurrent()) return Promise.resolve(false)
     const thread = feedEl.querySelector<HTMLElement>('.conversation-native-thread')
     if (!thread) return Promise.resolve(false)
     const group = [...thread.querySelectorAll<HTMLElement>('[data-conversation-process-members]')].find(node =>
-      (JSON.parse(node.dataset.conversationProcessMembers!) as ConversationProcessMember[]).some(member => member.id === record.id))
+      outlineGroup ? node.dataset.conversationProcessGroup === outlineGroup : (JSON.parse(node.dataset.conversationProcessMembers!) as ConversationProcessMember[]).some(member => member.id === record.id))
     if (!group) return Promise.resolve(locateLoadedRecord(sourceKey, isCurrent))
-    group.querySelector<HTMLButtonElement>('.wf-head[aria-expanded="false"]')?.click()
+    if (!outlineGroup) group.querySelector<HTMLButtonElement>('.wf-head[aria-expanded="false"]')?.click()
     revealSource(sourceKey)
     const scope = group
     return new Promise(resolve => {
@@ -743,14 +762,18 @@ export function ActivityView({
     const sourceKey = conversationMessageSourceKey(reference.agentSessionId, reference.source)
     localReveal.current?.abort()
     const deferred = deferredStep(reference)
-    if (sourceKey && deferred) {
+    const present = originalConversationRecords.some(record => record.sourceHostId === reference.hostId && conversationMessageSourceKey(record.agentSessionId, record.source) === sourceKey)
+    if (sourceKey && (deferred || !present)) {
       const current = new AbortController()
       localReveal.current = current
-      const located = await revealDeferredStep(deferred, sourceKey, current.signal, () => !current.signal.aborted)
-      if (localReveal.current === current) localReveal.current = null
-      return current.signal.aborted ? { kind: 'cancelled' } : located ? { kind: 'located' } : { kind: 'unavailable', message: 'The original process step could not be located in the current reading window.' }
+      try {
+        const located = deferred ? await revealDeferredStep(deferred, sourceKey, current.signal, () => !current.signal.aborted)
+          : await revealOutlineStep(reference, sourceKey, current.signal, () => !current.signal.aborted)
+        return current.signal.aborted ? { kind: 'cancelled' } : located === true ? { kind: 'located' } : { kind: 'unavailable', message: 'The original process step could not be located in the current reading window.' }
+      } catch (error) { return current.signal.aborted ? { kind: 'cancelled' } : { kind: 'unavailable', message: String(error) } }
+      finally { if (localReveal.current === current) localReveal.current = null }
     }
-    if (!originalConversationRecords.some(record => record.sourceHostId === reference.hostId && conversationMessageSourceKey(record.agentSessionId, record.source) === sourceKey)) return { kind: 'unavailable', message: 'The original source Host is unconfirmed or does not match this record. Its reference and content are kept.' }
+    if (!present) return { kind: 'unavailable', message: 'The original source Host is unconfirmed or does not match this record. Its reference and content are kept.' }
     if (sourceKey) { revealSource(sourceKey); await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))) }
     return sourceKey && locateLoadedRecord(sourceKey, () => readingEnabled)
       ? { kind: 'located' } : { kind: 'unavailable', message: 'The exact original record is not in this loaded reading window. The point is kept; read earlier records or reconnect its original source, then try again.' }
@@ -792,8 +815,20 @@ export function ActivityView({
     const loaded = Boolean(deferred) || originalConversationRecords.some(record => record.records?.some(original => original.id === id)
       || record.deferred?.records.some(original => original.id === id))
     if (conversationReading && revealReadGeneration.current !== revealRequest.generation && !loaded) {
-      revealReadGeneration.current = revealRequest.generation
       readAhead.cancel()
+      if (snapshot.outline?.some(row => row.kind === 'group') && !revealRequest.inputId) {
+        if (conversationReading.consumer?.activityShown === false) { if (!revealRequest.present()) revealRequest.complete(false); return }
+        const controller = new AbortController()
+        const signal = AbortSignal.any([controller.signal, revealRequest.signal])
+        void revealOutlineStep(target, revealRequest.sourceKey, signal, revealRequest.isCurrent).then(result => {
+          if (signal.aborted || !revealRequest.isCurrent()) return
+          if (result !== 'outside') { revealRequest.complete(result, undefined); return }
+          revealReadGeneration.current = revealRequest.generation
+          void readingWindow.selectRecord(target, { signal: revealRequest.signal })
+        }).catch(error => { if (!signal.aborted && revealRequest.isCurrent()) revealRequest.complete(false, String(error)) })
+        return () => controller.abort()
+      }
+      revealReadGeneration.current = revealRequest.generation
       void readingWindow.selectRecord(target, { signal: revealRequest.signal })
       return
     }
@@ -883,7 +918,7 @@ export function ActivityView({
     })
   }
 
-  const hasRecords = conversationRecords.length > 0 || Boolean(readingWindow.projection?.inputs.length)
+  const hasRecords = Boolean(readingWindow.snapshot?.outline?.length) || conversationRecords.length > 0 || Boolean(readingWindow.projection?.inputs.length)
     || nativeHistoryPage?.agentSessionId === sessionId && nativeHistoryPage.items.length > 0
   const readPending = readingEnabled && readingWindow.loading
   const initialReadPending = readPending && !hasAcceptedFrame || readingEnabled && conversationAwaitingFirstContent(readingWindow.snapshot)
@@ -1140,7 +1175,7 @@ export function ActivityView({
           intent: readingWindow.presentationIntent }}
         page={nativeHistoryPage}
         readActivity={readingWindow.readActivity}
-        readProcessDetail={readingWindow.readProcessDetail}
+        outline={readingWindow.snapshot?.outline} groupTargets={groupTargets} openProcessGroup={readingWindow.openProcessGroup} readProcessDetail={readingWindow.readProcessDetail}
         records={conversationRecords}
         originalRecords={originalConversationRecords}
         coverage={conversationCoverage}

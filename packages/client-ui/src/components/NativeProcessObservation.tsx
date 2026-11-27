@@ -65,7 +65,7 @@ function groupRecordTime(records: ConversationProcessProps['records']): Workflow
 }
 
 /** Read-only observations over Core records. A native reference is never a Desktop Session. */
-export function NativeProcessObservation({ id, records: sourceRecords, entries, renderRecord, metrics, disclosure, initiallyExpanded, isRecordVisible, compact = false, actions, renderSummary }: ConversationProcessProps & { compact?: boolean; actions?: ReactNode; renderSummary?: (observation: RecordedProcessObservation) => ReactNode }) {
+export function NativeProcessObservation({ id, group, hideGroupSummary, controls, records: sourceRecords, entries, renderRecord, metrics, disclosure, initiallyExpanded, isRecordVisible, compact = false, actions, renderSummary }: ConversationProcessProps & { compact?: boolean; actions?: ReactNode; renderSummary?: (observation: RecordedProcessObservation) => ReactNode }) {
   const processId = useId()
   const [localExpanded, setExpanded] = useState(initiallyExpanded ?? !compact)
   const expanded = disclosure?.expanded ?? localExpanded
@@ -98,12 +98,12 @@ export function NativeProcessObservation({ id, records: sourceRecords, entries, 
         onStepExpandedChange: (_key, expanded) => { for (const key of keys) disclosure.onStepExpandedChange(key, expanded) } } })
   }
   const records = sourceRecords.filter(record => !conversationProcessPeer(record))
-  const noVisibleProcess = !metrics && !entries.some(entry => entry.kind === 'record' && entry.hasMetrics)
+  const noVisibleProcess = hideGroupSummary || !group && !metrics && !entries.some(entry => entry.kind === 'record' && entry.hasMetrics)
     && !records.some(record => isRecordVisible?.(record) !== false)
-  const failureCount = records.filter(record => (record.deferred?.records ?? record.records ?? [record]).some(recordedFailure)).length
+  const failureCount = group?.failureCount ?? records.filter(record => (record.deferred?.records ?? record.records ?? [record]).some(recordedFailure)).length
   const items = records.flatMap(record => record.original.kind === 'native' ? [record.original.item] : record.original.kind === 'deferred' && record.original.item.kind === 'native' ? [{ ...record.original.item.item, ...(record.original.item.collaboration ? { collaboration: record.original.item.collaboration } : {}) }] : [])
   const anchored = layout.some(entry => entry.kind !== 'record' || conversationProcessPeer(entry.record))
-  const nativeOnly = records.every(record => record.source.kind === 'native')
+  const nativeOnly = !group && records.every(record => record.source.kind === 'native')
   const states = items.map(recordedStatus)
   const recordedStepStatus = states.includes('failed') ? 'failed' : states.includes('running') ? 'running'
     : states.includes('interrupted') ? 'interrupted'
@@ -113,15 +113,16 @@ export function NativeProcessObservation({ id, records: sourceRecords, entries, 
     && source?.kind === 'native' && typeof records[0]?.sourceHostId === 'string' && records.every(record => record.sourceHostId === records[0]?.sourceHostId && record.source.kind === 'native'
       && record.source.providerId === source.providerId && record.source.nativeSessionId === source.nativeSessionId)
   const turnOutcome = sameTurn ? items.find(item => item.turnOutcome)?.turnOutcome : undefined
-  const status = nativeOnly ? recordedStepStatus ?? (turnOutcome?.status === 'completed' ? 'complete' : turnOutcome?.status) : undefined
+  const status = group ? group.status : nativeOnly ? recordedStepStatus ?? (turnOutcome?.status === 'completed' ? 'complete' : turnOutcome?.status) : undefined
   const first = items[0]
-  const recordedTime = groupRecordTime(records)
+  const recordedTime = group ? group.startedAt === undefined ? undefined : recordSpan(group.startedAt, group.updatedAt ?? group.startedAt, group.startedAt)
+    : groupRecordTime(records)
   const original = records[0]?.original
   const header = original?.kind === 'deferred' ? original.item : original
   const firstTool = header?.kind === 'native' ? ('parts' in header ? header.parts : header.item.contentParts).find(part => part.kind === 'tool-call') : undefined
   const title = header?.kind === 'captured' ? header.item.toolName ?? header.item.title
     : firstTool?.kind === 'tool-call' ? firstTool.name : header?.item.title
-  const observation: RecordedProcessObservation = { id, label: metrics ? conversationMetricsLabel(metrics) : compact ? '执行过程' : 'Process', stepCount: records.length, countUnit: 'records',
+  const observation: RecordedProcessObservation = { id, label: metrics ? conversationMetricsLabel(metrics) : compact ? '执行过程' : 'Process', stepCount: group?.count ?? records.length, ...(!group ? { countUnit: 'records' as const } : {}),
     ...(title ? { title } : {}),
     ...(metrics ? { metrics: <ConversationMetricsInline observation={metrics} /> } : {}),
     ...(status ? { status } : {}), ...(recordedTime ? { recordedTime } : {}) }
@@ -129,9 +130,10 @@ export function NativeProcessObservation({ id, records: sourceRecords, entries, 
     keepContentVisible={anchored} expanded={expanded} onExpandedChange={open => { if (open) setReadOnce(true); setExpanded(open); disclosure?.onExpandedChange(open) }}
     notice={failureCount > 0 ? <p className="native-process-observation__issue" role="status">
       <SemanticIcon name="status.failed" size={12} />
-      <span>{compact ? `${failureCount} 条已加载记录标记为失败；展开查看原结果。` : `${failureCount} loaded records marked failed. Expand for original details.`}</span>
+      <span>{group ? (compact ? `${failureCount} 个步骤标记为失败，展开可查看原结果。` : `${failureCount} steps marked failed. Expand for original details.`) : compact ? `${failureCount} 条已加载记录标记为失败；展开查看原结果。` : `${failureCount} loaded records marked failed. Expand for original details.`}</span>
     </p> : null}>
     {metrics ? <div className="native-process-observation__metrics" hidden={!expanded}><ConversationMetricsDetails observation={metrics} /></div> : null}
+    {controls}
     {layout.map(entry => {
       if (entry.kind === 'boundary') return <div key="history-boundary">{entry.content}</div>
       if (entry.kind === 'anchor') return <div key={JSON.stringify(['anchor', entry.key])}>{entry.content}</div>

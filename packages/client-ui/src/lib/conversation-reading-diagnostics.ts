@@ -13,7 +13,7 @@ export type ConversationViewDiagnostics = {
 /** Primitive frame metadata only. Never retain a frame, cursor, checkpoint or body. */
 export function conversationDiagnosticFrame(snapshot: ConversationWindowSnapshot): Pick<ReadingDiagnosticEvent, 'windowId' | 'windowRevision' | 'sourceHostId' | 'itemCount'> {
   return { windowId: snapshot.window.id, windowRevision: snapshot.window.revision,
-    sourceHostId: snapshot.sourceHostId, itemCount: snapshot.units.length }
+    sourceHostId: snapshot.sourceHostId, itemCount: snapshot.window.itemCount }
 }
 
 export function conversationDiagnosticSource(source: ConversationSourceRef): Pick<ReadingDiagnosticEvent, 'sourceKind' | 'nativeSource' | 'capturedEpoch'> {
