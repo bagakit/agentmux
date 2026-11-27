@@ -1,6 +1,8 @@
 import { ConversationProgressiveBody } from './ConversationProgressiveBody.js'
 import type { AgentProviderId, AgentSessionHistoryContentPart, AgentSessionHistoryCollaboration, AgentSessionHistoryMessagePhase, AgentSessionHistoryQuestionAnswer, AgentSessionUserMessage, AgentSessionUserMessageSource, AgentTimelineItemStatus } from '@agentmux/core'
 import { AMUX_PROTOCOL_DEFINITIONS } from '@agentmux/core/amux-protocol'
+import { parseConversationQuote } from '@agentmux/core/conversation-quote'
+import { ConversationQuoteExcerpt, ConversationQuoteSource } from './ConversationQuote.js'
 import { parseAgentMuxMessagePrefix, type AgentMuxMessagePrefix } from '@agentmux/core/agent-message-render'
 import { capturedNoticeContribution } from '../lib/conversation-records.js'
 import { savedConversationNotificationOrigin, type ConversationItemRef, type ConversationSourceRecord } from '@agentmux/core/conversation'
@@ -274,11 +276,16 @@ export function ConversationMessage({
     ? conversationFiles(parts, workspaceRoot, homeDir) : [],
   [speaker?.role, replySnapshot, isPeerAgent, compact, messagePhase, status, openWorkspaceFile, content, workspaceRoot, homeDir])
   const firstText = parts[0]?.kind === 'text' ? sessionHistoryTextForReading(parts[0]) : undefined
+  const quoteEligible = parts.length === 1 &&
+    !hasQuestionAnswers && !a2aNotificationId && !referenceEvidence && !declaredTrigger && !nativeCollaboration &&
+    (recordedSpeaker?.role === 'human' || recordedSpeaker?.role === 'unknown' && inputSource?.kind === 'native')
+  const wholeQuoteText = quoteEligible && parts[0]?.kind === 'text' && !parts[0].readingRange ? firstText : undefined
+  const quote = useMemo(() => wholeQuoteText === undefined ? null : parseConversationQuote(wholeQuoteText), [wholeQuoteText])
   const prefix = useMemo(() => {
-    if (contentBoundary !== 'wire' || hasQuestionAnswers || firstText === undefined) return null
+    if (quote || contentBoundary !== 'wire' || hasQuestionAnswers || firstText === undefined) return null
     const parsed = referenceEvidence ?? parseAgentMuxMessagePrefix(firstText)
     return a2aNotificationId && parsed?.kind !== 'references' ? null : parsed
-  }, [contentBoundary, hasQuestionAnswers, a2aNotificationId, firstText, referenceEvidence])
+  }, [quote, contentBoundary, hasQuestionAnswers, a2aNotificationId, firstText, referenceEvidence])
   const moteNotice = useMemo(() => isSystemContext && a2aNotificationId && contentBoundary === 'wire' && firstText !== undefined
     ? parseMoteInputNotice(firstText) : null, [isSystemContext, a2aNotificationId, contentBoundary, firstText])
   const a2aReferenceScope = a2aNotificationId ? itemRef : undefined
@@ -297,7 +304,7 @@ export function ConversationMessage({
   const declarations = messageDeclarations(prefix, declaredTrigger)
   const headerDeclarations = declarations && (prefix?.body.trim() || parts.length > 1 || inputContext || declarations.some(context => context.inputContext)) ? declarations : undefined
   // Eligibility is an original author fact; display's unknown -> You mapping is insufficient.
-  const humanText = recordedSpeaker?.role === 'human' ? parts.flatMap((part, index) => part.kind === 'text' ? [index === 0 && declarations && prefix ? prefix.body : part.text] : []).join('\n\n') : ''
+  const humanText = quote ? quote.note : recordedSpeaker?.role === 'human' ? parts.flatMap((part, index) => part.kind === 'text' ? [index === 0 && declarations && prefix ? prefix.body : part.text] : []).join('\n\n') : ''
   const discloseHuman = !expandedContent && (humanText.length > 1200 || humanText.split('\n').length > 12)
   const discloseBody = (body: ReactNode) => discloseHuman
     ? <ConversationMessageDisclosure key={JSON.stringify([messageId, recordSourceKey, humanText])} preview={humanText.slice(0, 160).trimEnd()} reveal={located}
@@ -480,9 +487,10 @@ export function ConversationMessage({
       {status === 'unverified' ? <span className="log-row__chip log-row__chip--unverified" role="status">{platform.renderIcon('neutral', 12)}{eventFace ? '待确认' : 'Unverified'}</span> : null}
     </>,
     time: embeddedContent ? null : messageHeaderTime ?? (messageTiming ? null : recordedTime),
-    actions: hasCopyContent && !copyInParent || messageActions || headerDeclarations || directEnvelope || eventProtocol ? <span className="log-turn__actions" data-copy-state={copyState}>
+    actions: hasCopyContent && !copyInParent || messageActions || headerDeclarations || directEnvelope || eventProtocol || quote ? <span className="log-turn__actions" data-copy-state={copyState}>
       {hasMessageMenu ? <ConversationActionMenu key={JSON.stringify([recordSourceKey, messageId])} active={active} copied={copyState === 'copied'} onCopy={() => { void copyMessage() }}
         annotation={canAnnotate && onSelectAnnotation ? { action: selectionAction, messageId, body: bodyRef, selected: selectedText, edit: onSelectAnnotation } : undefined}>{messageActions}{copyAction}</ConversationActionMenu> : <>{messageActions}{copyAction}</>}
+      {quote && firstText !== undefined ? <ConversationQuoteSource quote={quote} raw={firstText} /> : null}
       {directEnvelope && firstText !== undefined ? <ConversationProtocolButton identity={directEnvelope}>
         <section className="conversation-input-details__body">
           <dl><dt>发送会话</dt><dd><code>{directEnvelope.declaredAgentSessionId}</code></dd>
@@ -605,7 +613,7 @@ export function ConversationMessage({
               {...(openWorkspaceFile ? { openWorkspaceFile } : {})} {...(readPastedImage ? { readPastedImage } : {})} {...(openHttpLink ? { openHttpLink } : {})} />
             : part.kind === 'text' ? <div key={key} className="log-turn__text" tabIndex={-1}>
               <ConversationInputText visible={active} reveal={located} primaryMessageBody={!processContent}
-                text={sessionHistoryTextForReading(part)} prefix={index === 0 ? prefix : null} declaredTrigger={index === 0 ? declaredTrigger : undefined} moteSender={described?.identifiedMote}
+                text={quote?.note ?? sessionHistoryTextForReading(part)} prefix={index === 0 ? prefix : null} declaredTrigger={index === 0 ? declaredTrigger : undefined} moteSender={described?.identifiedMote}
                 triggerInHeading={index === 0 && Boolean(triggerCard)}
                 directEnvelope={index === 0 && Boolean(directEnvelope)}
                 declarationsInHeader={index === 0 && Boolean(headerDeclarations)}
@@ -618,7 +626,7 @@ export function ConversationMessage({
                 {...(openWorkspaceFile ? { openWorkspaceFile } : {})}
                 {...(readPastedImage ? { readPastedImage } : {})}
                 {...(openHttpLink ? { openHttpLink } : {})}
-              /></div> : part.kind === 'tool-call' || part.kind === 'tool-result' ? directToolPart ? (
+              />{quote ? <ConversationQuoteExcerpt key={quote.quote} text={quote.quote} /> : null}</div> : part.kind === 'tool-call' || part.kind === 'tool-result' ? directToolPart ? (
               <div key={key} className="conversation-tool-trace__payload conversation-tool-trace__payload--direct" data-trace-kind={part.kind}
                 {...(part.kind === 'tool-result' && part.failed ? { 'data-status': 'failed' } : {})} data-call-id={part.callId}>
                 <ConversationToolPayload text={part.kind === 'tool-call' ? part.input : part.output} identity={readingIdentity} sourceIdentity={readingIdentity}
@@ -649,7 +657,7 @@ export function ConversationMessage({
                 {...(openHttpLink ? { openHttpLink } : {})}
               />
             ) : part.resourceType === 'text' && readHistoryResource && nativeResourceRecord ? (
-              <ConversationResourceText sources={sources?.parts[index]} active={active} key={key} part={part} partIndex={index} record={nativeResourceRecord} readResource={readHistoryResource} workspaceRoot={workspaceRoot} homeDir={homeDir} inputMode={inputMarkdown} declaredTrigger={index === 0 ? declaredTrigger : undefined} contentBoundary={hasQuestionAnswers ? 'body' : contentBoundary} {...(a2aNotificationId ? { a2aNotificationId } : {})}
+              <ConversationResourceText sources={sources?.parts[index]} quoteEligible={quoteEligible} active={active} key={key} part={part} partIndex={index} record={nativeResourceRecord} readResource={readHistoryResource} workspaceRoot={workspaceRoot} homeDir={homeDir} inputMode={inputMarkdown} declaredTrigger={index === 0 ? declaredTrigger : undefined} contentBoundary={hasQuestionAnswers ? 'body' : contentBoundary} {...(a2aNotificationId ? { a2aNotificationId } : {})}
                 embedIdentity={messageId ? JSON.stringify([executionHostId, conversationSessionId, recordSourceKey, messageId, index]) : undefined}
                 a2aReferenceScope={a2aReferenceScope} describeSpeaker={describeSpeaker}
                 inputContext={index === contextPartIndex ? inputContext : undefined} inputContextSource={inputContextSource}

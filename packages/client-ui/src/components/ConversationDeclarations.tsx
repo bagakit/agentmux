@@ -23,7 +23,7 @@ export function ConversationDeclarations({ contexts, inline = false }: { context
   </ConversationProtocolButton>
 }
 
-export function ConversationProtocolButton({ identity, inline = false, label = inline ? '附带说明' : '查看 AMUX 协议', children }: { identity: object; inline?: boolean; label?: string; children: ReactNode }) {
+export function ConversationProtocolButton({ identity, inline = false, label = inline ? '附带说明' : '查看 AMUX 协议', title = 'AMUX 协议', children }: { identity: object; inline?: boolean; label?: string; title?: string; children: ReactNode }) {
   const id = useId()
   const [opened, setOpened] = useState<{ identity: object; button: HTMLButtonElement } | null>(null)
   const anchor = opened?.identity === identity ? opened.button : null
@@ -33,7 +33,7 @@ export function ConversationProtocolButton({ identity, inline = false, label = i
       onClick={event => setOpened(anchor ? null : { identity, button: event.currentTarget })}>
       <SemanticIcon name="object.amux-protocols" size={14} aria-hidden="true" />{inline ? label : null}
     </button>
-    {anchor ? <ConversationDetailPopover anchor={anchor} id={id} title="AMUX 协议" onClose={() => setOpened(null)}>
+    {anchor ? <ConversationDetailPopover anchor={anchor} id={id} title={title} onClose={() => setOpened(null)}>
       {children}
     </ConversationDetailPopover> : null}
   </>
