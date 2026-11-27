@@ -278,9 +278,10 @@ const FocusTimeTrack = memo(function FocusTimeTrack({ track, selected, nativeMes
   const gutter = useRef<HTMLSpanElement>(null)
   const originalSource = !!context?.access
   const trackHost = context?.hostId ?? track.inputReference?.hostId ?? identity?.hostId
-  const localIdentity = useAppStore(state => !originalSource && sessionPresentationById(state.sessions).get(sessionId)?.hostId === trackHost && trackHost !== undefined)
+  const localIdentity = useAppStore(state => observing && !originalSource && trackHost !== undefined &&
+    sessionPresentationById(state.sessions).get(sessionId)?.hostId === trackHost)
   const localSession = useAppStore(useShallow(state => {
-    const own = localIdentity && observing ? sessionPresentationById(state.sessions).get(sessionId) : undefined
+    const own = localIdentity ? sessionPresentationById(state.sessions).get(sessionId) : undefined
     // Ordered output bytes are not a timeline identity, activity or name input.
     return own ? { ...own, latestOutputBytes: 0 } : undefined
   }))
@@ -798,8 +799,6 @@ export const RecentFocusTimeline = memo(function RecentFocusTimeline({ entries, 
     const session = inputContext?.access ? inputContext.access.session : inputContext ? sessionPresentationById(state.sessions).get(inputContext.id) : undefined
     return session?.kind === 'agent' ? session.control : undefined
   })
-  const inputTimeline = useAppStore(state => inputContext?.access ? inputContext.access.timeline : inputContext
-    ? focusTimelineForSession(state.timelines[inputContext.id], inputControl?.agentSessionId ?? inputContext.control?.agentSessionId) : undefined)
   const inputReference = inputSource?.reference
   const observedFocusSession = useRef(currentSessionId)
   useEffect(() => {
@@ -844,7 +843,8 @@ export const RecentFocusTimeline = memo(function RecentFocusTimeline({ entries, 
   }, [readSources])
   const projected = useMemo(() => inputReference ? historical
     ? readMessagesByReference.get(JSON.stringify([inputSource?.presentationReference.hostId, inputSource?.presentationReference.agentSessionId])) ?? []
-    : latest.messages : [], [inputReference?.hostId, inputReference?.agentSessionId, inputControl, readingEnabled, historical, readMessagesByReference, inputTimeline, latest.messages])
+    : latest.messages : [], [inputReference?.hostId, inputReference?.agentSessionId, historical, readMessagesByReference, inputSource?.presentationReference.hostId,
+    inputSource?.presentationReference.agentSessionId, latest.messages])
   const inputMessages = useMemo(() => projected.filter(item => item.agentSessionId === inputReference?.agentSessionId), [projected, inputReference?.agentSessionId])
   const messagesByReference = useMemo(() => {
     const result = new Map(readMessagesByReference)
@@ -1160,7 +1160,11 @@ export const RecentFocusTimeline = memo(function RecentFocusTimeline({ entries, 
         onMessage: (message: ConversationRecord) => setPreview(current => current ? { ...current, message } : current),
         onContinue: () => { if (!historical) setEarlier(true); else nativeWindow.continueReading() },
         onRefresh: () => {
-          if (inputContext && !inputContext.access && !inputTimeline) void useAppStore.getState().resyncTimeline(inputContext.id, { observationOnly: true })
+          if (inputContext && !inputContext.access) {
+            const state = useAppStore.getState()
+            const timeline = focusTimelineForSession(state.timelines[inputContext.id], inputControl?.agentSessionId ?? inputContext.control?.agentSessionId)
+            if (!timeline) void state.resyncTimeline(inputContext.id, { observationOnly: true })
+          }
           if (historical) nativeWindow.refresh(); else void latest.refresh()
         }
       } } : {})} /> : null}
