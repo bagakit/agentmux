@@ -1,11 +1,12 @@
-import { useContext, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react'
+import { useContext, useId, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react'
+import { flushSync } from 'react-dom'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { Textarea } from '@agentmux/client-ui/input'
 import { parseAgentDerivedActionFields, resolveAgentDerivedActions, supportsAgentDerivedActionSources, type AgentDerivedAction } from '@agentmux/core/agent-derived-actions'
 import { useAppStore } from '../store'
 import type { RegionExecutionHost } from '../lib/region-execution-host'
-import { DerivePanel } from './DerivePanel'
+import { DerivePanel, DerivePreviewButton } from './DerivePanel'
 import { WorkbenchMenuScope } from './WorkbenchMenuScope'
 import { WorkbenchMenuSubmenu } from './WorkbenchMenuSubmenu'
 
@@ -61,6 +62,7 @@ function AgentMenuDerive({ canControl, onTakeOver, onLearn, onDerived, onCustomi
   const [edits, setEdits] = useState<ReadonlyMap<string, string>>(() => new Map())
   const [editor, setEditor] = useState<{ id: string; text: string; issue?: string } | null>(null)
   const sourceAction = useRef<HTMLElement>(null)
+  const previewRegionId = useId()
   const preview = useRef<HTMLElement>(null)
   const reading = useRef<HTMLDivElement>(null)
   const editorInput = useRef<HTMLTextAreaElement>(null)
@@ -75,8 +77,7 @@ function AgentMenuDerive({ canControl, onTakeOver, onLearn, onDerived, onCustomi
       // The invoking menu handles Escape on the document capture phase.
       event.preventDefault()
       event.stopPropagation()
-      setEditor(null)
-      reading.current?.focus()
+      closeEditor()
     }
     win.addEventListener('keydown', escapeEdit, true)
     return () => win.removeEventListener('keydown', escapeEdit, true)
@@ -105,7 +106,8 @@ function AgentMenuDerive({ canControl, onTakeOver, onLearn, onDerived, onCustomi
   const editing = editor?.id === active.id ? editor : null
 
   function closeEditor() {
-    setEditor(null)
+    // Restore the reading region before handing keyboard focus back to it.
+    flushSync(() => setEditor(null))
     reading.current?.focus()
   }
   function applyEdit(action: AgentDerivedAction, text: string) {
@@ -140,7 +142,7 @@ function AgentMenuDerive({ canControl, onTakeOver, onLearn, onDerived, onCustomi
     <Menu.Group aria-label="Derived actions" className="agent-menu-derive">
       <Menu.Label className="agent-menu-derive__heading"><Derived aria-hidden="true" size={14} />Derive</Menu.Label>
       <DerivePanel actions={<>
-        {entries.map(entry => <div key={entry.id} data-derive-previewing={entry.id === active.id || undefined}
+        {entries.map(entry => <div key={entry.id} className="derive-panel__action-row"
           onPointerEnter={event => { if (event.pointerType === 'mouse' && !editing) setPreviewId(entry.id) }}
           onFocus={event => {
             if (event.target.matches('[role="menuitem"]')) {
@@ -152,16 +154,25 @@ function AgentMenuDerive({ canControl, onTakeOver, onLearn, onDerived, onCustomi
               event.preventDefault()
               event.stopPropagation()
               sourceAction.current = event.target as HTMLElement
-              reading.current?.focus()
+              const target = editorInput.current ?? reading.current
+              target?.focus()
             }
-          }}>{entry.control}</div>)}
+          }}>
+          <div data-derive-previewing={entry.id === active.id || undefined}>{entry.control}</div>
+          <DerivePreviewButton label={entry.label} previewId={previewRegionId} expanded={entry.id === active.id}
+            tabIndex={-1} disabled={Boolean(editing)} onClick={event => {
+              sourceAction.current = event.currentTarget
+              flushSync(() => setPreviewId(entry.id))
+              reading.current?.focus()
+            }} />
+        </div>)}
         {canControl && onCustomize ? <Menu.Item className="tab-context-menu__item tab-context-menu__item--quiet" data-derived-customize="" onSelect={onCustomize}>
           <Customize size={14} /><span>Customize…</span>
         </Menu.Item> : null}
-      </>} preview={<section ref={preview} className="agent-menu-derive__preview" aria-label="Action preview" onKeyDown={previewKey}>
+      </>} preview={<section ref={preview} id={previewRegionId} className="agent-menu-derive__preview" aria-label="Action preview" onKeyDown={previewKey}>
         <strong className="derive-panel__title">{active.label}</strong>
-        <div className="derive-panel__instruction" data-derive-preview-focus="" ref={reading} tabIndex={-1}
-          aria-label={activeAction ? 'Full instruction' : 'Action description'} role="region" key={active.id}>{active.description}</div>
+        {!editing && <div className="derive-panel__instruction" data-derive-preview-focus="" ref={reading} tabIndex={-1}
+          aria-label={activeAction ? 'Full instruction' : 'Action description'} role="region" key={active.id}>{active.description}</div>}
         {editing && activeAction ? <>
           <Textarea aria-label="Instruction for this run" data-derive-preview-focus="" ref={editorInput} value={editing.text}
             aria-invalid={editing.issue ? true : undefined} onChange={event => setEditor({ id: editing.id, text: event.currentTarget.value })} />
