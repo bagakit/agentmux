@@ -25,6 +25,7 @@ it('diagnoses the exact recovery carrier of a creator input after a crash', asyn
   const carrier = launch.launch.receipt.run.runId
   expect(carrier).not.toBe(original.run.runId)
   expect(receipt.key.expectedRun).toEqual(original.run)
+  expect((await f.sdk.call('space.mote.chat.diagnose', { target: f.target })).incoming?.rows[0]?.reply).toEqual({ state: 'not-started' })
   const status = f.inner.kernel.status.bind(f.inner.kernel)
   vi.spyOn(f.inner.kernel, 'status').mockImplementation(async (runId: string) => {
     const run = await status(runId)
@@ -38,7 +39,7 @@ it('diagnoses the exact recovery carrier of a creator input after a crash', asyn
   expect((await originalInspection()).inputReceipt?.key).toEqual(receipt.key)
   expect(f.start).toHaveBeenCalledTimes(2)
   expect(f.inner.kernel.input).not.toHaveBeenCalled()
-  expect(f.feishu!.messageCalls()).toEqual([])
+  expect(f.feishu!.messageCalls().filter(call => call.method === 'POST' && call.path === '/open-apis/im/v1/messages')).toEqual([])
 }, 20_000)
 
 it('reads frozen runtime and one bounded generation publication window through the real CLI without exposing private history', async () => {
@@ -146,6 +147,7 @@ it('diagnoses retained private preparation through authenticated CLI without gra
     await expect(agent.call('space.mote.chat.inspect', { target: f.target })).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
     await expect(agent.call('space.mote.chat.audience', { target: f.target })).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
     await expect(agent.call('space.mote.chat.history', { target: f.target, actor: f.guest })).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
+    expect(await agent.call('space.mote.chat.diagnose', { target: f.target, conversationKind: 'group' })).not.toHaveProperty('unroutedGroupMessages')
     const changed = await agent.call('space.mote.chat.diagnose', { target: { ...f.target, zoneId: 'another-zone' } })
     expect(changed).toMatchObject({ configuration: null, incoming: null, issues: ['target-changed'] })
   } finally { await agent.dispose() }
@@ -192,6 +194,9 @@ it('distinguishes an unconfirmed creation response from present readiness and pr
 
 it('bounds direct-intake diagnosis independently of group traffic and keeps unknown preparation details private', async () => {
   const f = await fixture(0, 60_000, 'headless')
+  const { configuration } = await f.sdk.call('space.mote.chat.inspect', { target: f.target })
+  await f.sdk.call('space.mote.chat.configure', { operationId: 'keep-group-requests-off', target: f.target,
+    expectedRevision: configuration!.revision, expectedConnectionRevision: 1, values: { ...configuration!.values, groupsEnabled: false } })
   f.prepare.mockRejectedValue(new core.AgentMuxError('secret body and file path', 'PRIVATE_ARBITRARY_ERROR'))
   expect(await f.wire.post(f.message('opaque'))).toBe(202)
   await vi.waitFor(async () => expect((await f.records())[0]).toMatchObject({ code: 'INGRESS_PREPARATION_UNAVAILABLE' }))
@@ -207,6 +212,13 @@ it('bounds direct-intake diagnosis independently of group traffic and keeps unkn
   expect(report.incoming?.more).toBe(true)
   expect(report.incoming!.rows).toHaveLength(5)
   expect(report.incoming!.rows.every(row => row.code === 'MOTE_CHAT_QUOTA_EXHAUSTED' && row.preparation === 'not-admitted')).toBe(true)
+  await vi.waitFor(async () => expect((await f.records()).filter(row => row.code === 'INGRESS_BINDING_UNAVAILABLE')).toHaveLength(7))
+  const group = await f.sdk.call('space.mote.chat.diagnose', { target: f.target, conversationKind: 'group' })
+  expect(group.configuration?.enabled).toBe(false)
+  expect(group.incoming).toEqual({ rows: [], more: false })
+  expect(group.unroutedGroupMessages).toEqual({ count: 5, more: true })
+  expect(report).not.toHaveProperty('unroutedGroupMessages')
+  expect(JSON.stringify(group)).not.toContain('unrelated-group')
   expect(f.start).not.toHaveBeenCalled()
   expect(f.inner.kernel.input).not.toHaveBeenCalled()
 })

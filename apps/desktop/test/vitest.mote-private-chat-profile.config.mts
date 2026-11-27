@@ -6,6 +6,7 @@ import original from './mote-settings-robustness.config.mts'
 
 const root = resolve(import.meta.dirname, '../../..'), mutation = process.env.AGENTMUX_MOTE_CHAT_PROFILE_MUTATION
 const connectionMutations: Record<string, { file: string; before: string; after: string }> = {
+  'drop-group-settings-target': { file: 'MotePrivateChat.tsx', before: 'onReviewGroupSettings={() => groupSwitch.current?.focus()}', after: 'onReviewGroupSettings={() => {}}' },
   'borrow-settings-host': { file: 'MotePrivateChat.tsx', before: 'owner = source === undefined ? originalOwner ?? await api.connections.hostingTarget() : await api.connections.hostingTarget(source)', after: 'owner = source === undefined ? useAppStore.getState().manualConnectionSelections.lark ?? originalOwner ?? await api.connections.hostingTarget() : await api.connections.hostingTarget(source)' },
   'discover-retained-owner': { file: 'MotePrivateChat.tsx', before: 'async function read(source?: string, originalDraft?: PolicyDraft) {', after: "async function read(source?: string, originalDraft?: PolicyDraft) { source ??= 'local'" },
   'ignore-explicit-source': { file: 'MotePrivateChat.tsx', before: ': await api.connections.hostingTarget(source)', after: ': await api.connections.hostingTarget()' },

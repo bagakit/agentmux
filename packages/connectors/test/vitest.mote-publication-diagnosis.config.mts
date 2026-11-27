@@ -6,6 +6,7 @@ import native from './vitest.mote-host.config.mts'
 
 const root = native.root!, mutation = process.env.MOTE_PUBLICATION_DIAGNOSIS_MUTANT
 const mutations: Record<string, readonly [string, string]> = {
+  'hide-unrouted-groups': ['report.unroutedGroupMessages = ingress.countUnroutedGroupMessages(ref, report.limit)', 'report.unroutedGroupMessages = { count: 0, more: false }'],
   'drop-publications': ['report.publications = await Promise.all([...generations.values()].map(generation => publication(target, generation.row, generation.intakeKeys, owner.connections)))', 'report.publications = []'],
   'read-prior-run-for-carrier': ['ingress.inspectInputRuntime(record.ingressId, carrier)', 'ingress.inspectInputRuntime(record.ingressId)']
 }

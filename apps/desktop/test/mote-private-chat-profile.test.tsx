@@ -57,13 +57,47 @@ async function seed(limit = 2) {
     values: { ...MOTE_CHAT_DEFAULT_VALUES, enabled: true, connection: { connectionId: 'private-chat-bot', application }, strangerMessageLimit: limit } })
 }
 
+it('keeps account linking beside the original refusal and explains unassociated group intake', async () => {
+  await seed(0)
+  const service = await f.client.call('connection.service.get', {})
+  await f.client.call('connection.service.configure', { operationId: 'enable-original-connector', expectedRevision: service.revision, service: { enabled: true } })
+  for (const kind of ['direct', 'group']) {
+    const saved = await f.connections.ingress!.receive({ connectionId: 'private-chat-bot', transportProof: 'controlled-signed-proof', raw: JSON.stringify({
+      conversationKind: kind, eventId: `event-${kind}`, messageId: `message-${kind}`, externalConversationId: `room-${kind}`,
+      actor: creator, body: 'An original chat message', selection: 'message'
+    }) }, () => {})
+    await f.connections.ingress!.dispatch(saved.ingress.ingressId)
+  }
+  await f.renderMotePanel()
+  const activity = () => chat().querySelector<HTMLElement>('[aria-label="Private chat message activity"]')!
+  await ready(() => expect(activity().textContent).toContain('If you sent this message, link your account'))
+  expect([...activity().querySelectorAll('button')].some(node => node.textContent === 'Link my account')).toBe(true)
+  await button('Link my account')
+  await ready(() => expect(activity().querySelector('select option[value]:not([value=""])')).not.toBeNull())
+  const select = activity().querySelector('select')!
+  await act(async () => {
+    select.value = select.options[1]!.value
+    select.dispatchEvent(new Event('change', { bubbles: true }))
+  })
+  await button('Use my account for Main')
+  await ready(() => expect(activity().textContent).toContain('Account linked'))
+  await act(async () => chat().querySelector<HTMLElement>('[data-mote-group-preferences] > summary')!.click())
+  const group = () => chat().querySelector<HTMLElement>('[aria-label="Group chat message activity"]')!
+  await ready(() => expect(group().textContent).toContain('reached this bot without a route'))
+  expect(group().textContent).toContain('Group requests are off for this Mote.')
+  await button('Review group settings')
+  expect(document.activeElement?.getAttribute('aria-label')).toBe('Enable external group chat')
+  const inspection = await f.client.call('space.mote.chat.inspect', { target: f.target() })
+  expect(inspection.configuration).toMatchObject({ mainIdentity: creator, values: { strangerMessageLimit: 0, groupsEnabled: false } })
+})
+
 it('saves Profile chat policy through trusted IPC and the real public owner without changing group defaults, starting an Agent or enabling global sync', async () => {
   const before = await f.preferences.read({ kind: 'connection', target: f.target() })
   await open(); await chooseAndEnable(); await fill('Guest conversation inactivity in minutes', '45'); await fill('New guest message allowance', '3')
   await button('Save chat settings')
   await ready(() => expect(chat().textContent).toContain('Original chat settings save confirmed.'))
   const current = (await f.client.call('space.mote.chat.inspect', { target: f.target() })).configuration!
-  expect(current.values).toEqual({ enabled: true, connection: { connectionId: 'private-chat-bot', application }, conversationIdleMs: 45 * 60000, strangerMessageLimit: 3 })
+  expect(current.values).toEqual({ enabled: true, groupsEnabled: false, connection: { connectionId: 'private-chat-bot', application }, conversationIdleMs: 45 * 60000, strangerMessageLimit: 3 })
   expect(current.creator).toBeNull()
   expect(f.adapter.profile!.get).not.toHaveBeenCalled()
   expect(f.chatRequests.mock.calls.find(([method]) => method === 'space.mote.chat.configure')![1]).not.toHaveProperty('refreshCreator')
