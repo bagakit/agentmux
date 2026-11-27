@@ -4,6 +4,7 @@ import { useAppStore } from '../store'
 import type { AgentMuxFocusTaskReference } from '@agentmux/core/focus-control'
 
 export type FocusGroupLauncher = { workspaceId: string; groupId: string; tabId: string; regionId: string }
+export class FocusGroupLauncherRefused extends Error {}
 
 /** This operation prepares one original Launcher, never starts or replaces a Run. */
 export function openFocusGroupAgentLauncher(project: Pick<WorkspaceRecord, 'id' | 'hostId' | 'path'>, prompt: string, current: () => boolean,
@@ -13,7 +14,7 @@ export function openFocusGroupAgentLauncher(project: Pick<WorkspaceRecord, 'id' 
   const original = matches.length === 1 ? matches[0] : undefined
   // Reject only this unconfirmed creation target; existing Agents and their workfaces remain available.
   if (!original || original.id === SCRATCH_WORKSPACE_ID || original.hostId !== project.hostId || original.path !== project.path || original.closeout) {
-    throw new Error('The selected project is no longer confirmed. The task and original workfaces are kept; choose its exact project again.')
+    throw new FocusGroupLauncherRefused('The selected project is no longer confirmed. The task and original workfaces are kept; choose its exact project again.')
   }
   const layout = state.prepareWorkbenchLayout(original.id)
   if (!current()) return

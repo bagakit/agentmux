@@ -9,7 +9,3 @@ export function prepareMoteTask(value: MoteTaskPacket): PreparedMoteTask {
   if (typeof value === 'string') return { prompt: value }
   return { prompt: value.prompt, focusTask: parseFocusTaskReference(value.focusTask) }
 }
-
-export function moteTaskPacketKey(prompt: string, focusTask?: AgentMuxFocusTaskReference): string {
-  return JSON.stringify([prompt, focusTask ? parseFocusTaskReference(focusTask) : null])
-}

@@ -1,11 +1,10 @@
-import { useRef, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { supportsAgentDerivedActionSources } from '@agentmux/core/agent-derived-actions'
 import { SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
 import type { FocusContext } from '../lib/focus-context'
 import type { FocusScanLane } from '../lib/focus-collection-lanes'
 import { FOCUS_GROUP_TASKS, focusGroupProjectKey, focusGroupTaskPrompt, focusGroupTaskScopeKey } from '../lib/focus-group-task'
-import { moteTaskPacketKey } from '../lib/mote-task-packet'
-import { openFocusGroupAgentLauncher, type FocusGroupLauncher } from '../lib/focus-group-launcher'
+import { FocusGroupLauncherRefused, openFocusGroupAgentLauncher } from '../lib/focus-group-launcher'
 import { useAppStore } from '../store'
 import { MoteTaskAction, type MoteTaskRecipient } from './MoteTaskAction'
 import { SelectionField } from './SelectionField'
@@ -24,7 +23,6 @@ export function FocusGroupDiscussion({ lane, contexts, selection, active, contai
   const hosts = useAppStore(state => state.config?.hosts)
   const customActions = useAppStore(state => state.config?.agentDerivedActions?.actions)
   const [choice, setChoice] = useState<{ scopeKey: string; projectKey: string } | null>(null)
-  const prepared = useRef(new Map<string, { target: FocusGroupLauncher; projectKey: string }>())
   const original = useRef<{
     active: boolean; restricted: boolean; laneId: string; hostId: string; scopeKey: string;
     project: (NonNullable<typeof workspaces>)[number] | undefined;
@@ -44,13 +42,17 @@ export function FocusGroupDiscussion({ lane, contexts, selection, active, contai
       project: lane.collection ? undefined : projects.find(project => project.id === lane.projectId && project.hostId === lane.hostId) }
   }
   const source = original.current
+  const sourceChanged = useMemo(() => {
+    if (!active || !source) return false
+    if (!source.restricted && source.members.length !== lane.contextRefs.length) return true
+    if (source.members === lane.contextRefs) return false
+    const members = new Set(lane.contextRefs.map(reference => focusContextIdentityKey(reference.hostId, reference.id)))
+    return source.members.some(reference => !members.has(focusContextIdentityKey(reference.hostId, reference.id)))
+  }, [active, source, lane.contextRefs])
   if (!source) return null
   if (!active) source.active = false
   const { scopeKey, project: exactProject } = source
   const sourceCount = source.members.length
-  const currentMembers = active ? new Set(lane.contextRefs.map(reference => focusContextIdentityKey(reference.hostId, reference.id))) : null
-  const sourceChanged = currentMembers !== null && ((!source.restricted && sourceCount !== lane.contextRefs.length) || source.members.some(reference =>
-    !currentMembers.has(focusContextIdentityKey(reference.hostId, reference.id))))
   const selectedKey = exactProject ? focusGroupProjectKey(exactProject) : choice?.scopeKey === scopeKey ? choice.projectKey : ''
   const project = exactProject ?? projects.find(project => focusGroupProjectKey(project) === selectedKey)
   const projectLocation = ({ hostId, path }: typeof projects[number]) => `${hosts?.find(host => host.id === hostId)?.label ?? hostId} · ${path}`
@@ -76,20 +78,27 @@ export function FocusGroupDiscussion({ lane, contexts, selection, active, contai
         onValueChange={projectKey => setChoice({ scopeKey, projectKey })} />}
         <small>The task opens in this project’s Launcher. Choose an Executor there to start.</small></div>,
       onTask(prompt, current, focusTask, executorId) {
-        if (!project) throw new Error('Choose the exact project for this new Agent. Nothing was started; the group and its task are kept.')
-        const target = openFocusGroupAgentLauncher(project, prompt, current, focusTask, executorId)
-        if (target) prepared.current.set(moteTaskPacketKey(prompt, focusTask), { target, projectKey: focusGroupProjectKey(project) })
-      },
-      onOpen(prompt, focusTask) {
-        const original = prepared.current.get(moteTaskPacketKey(prompt, focusTask)), target = original?.target, state = useAppStore.getState()
-        const tab = target ? state.tabs[target.tabId] : undefined
-        const resources = state.config?.workspaces.filter(workspace => workspace.id === target?.workspaceId) ?? []
-        if (!target || !tab?.regions[target.regionId] || tab.workspaceId !== target.workspaceId || resources.length !== 1 || focusGroupProjectKey(resources[0]!) !== original?.projectKey) {
-          state.reportError(new Error('The original project Launcher is no longer open. Its task was not sent again; use the original project to review it.'))
-          return
+        if (!project) return { kind: 'refused', detail: 'Choose the exact project for this new Agent. Nothing was started; the group and its task are kept.' }
+        try {
+          const target = openFocusGroupAgentLauncher(project, prompt, current, focusTask, executorId)
+          if (!target) return
+          const projectKey = focusGroupProjectKey(project)
+          return { kind: 'prepared', open() {
+            const state = useAppStore.getState(), tab = state.tabs[target.tabId]
+            const resources = state.config?.workspaces.filter(workspace => workspace.id === target.workspaceId) ?? []
+            const groups = state.layouts[target.workspaceId]?.groups.filter(group => group.tabOrder.includes(target.tabId)) ?? []
+            const group = groups.find(group => group.id === target.groupId) ?? (groups.length === 1 ? groups[0] : undefined)
+            if (!tab?.regions[target.regionId] || tab.workspaceId !== target.workspaceId || !group || resources.length !== 1 || focusGroupProjectKey(resources[0]!) !== projectKey) {
+              state.reportError(new Error('The original Launcher location could not be confirmed. Review the original project to find its task.'))
+              return
+            }
+            state.focusRegion(target.workspaceId, target.tabId, target.regionId, 'navigation', group.id)
+            state.setMainSurface('workbench')
+          } }
+        } catch (error) {
+          if (error instanceof FocusGroupLauncherRefused) return { kind: 'refused', detail: error.message }
+          throw error
         }
-        state.focusRegion(target.workspaceId, target.tabId, target.regionId, 'navigation', target.groupId)
-        state.setMainSurface('workbench')
       }
     }} />
 }
