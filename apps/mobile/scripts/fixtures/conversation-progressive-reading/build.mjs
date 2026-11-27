@@ -26,7 +26,9 @@ export async function buildMobile({root, output}) {
   }}
   const folder=resolve(output,'mobile');await mkdir(folder,{recursive:true})
   const fixture=dirname(fileURLToPath(import.meta.url))
-  const built=await build({absWorkingDir:root,entryPoints:[resolve(fixture,'entry.tsx')],outdir:folder,bundle:true,format:'esm',platform:'browser',target:'esnext',jsx:'automatic',metafile:true,logLevel:'error',alias:aliases,
+  const built=await build({absWorkingDir:root,entryPoints: { entry: resolve(fixture,'entry.tsx'),
+    // Match the relative module-worker URL used by the shared Reader.
+    'markdown-render.worker': resolve(root,'packages/client-ui/src/lib/markdown-render.worker.ts') },outdir:folder,bundle:true,format:'esm',platform:'browser',target:'esnext',jsx:'automatic',metafile:true,logLevel:'error',alias:aliases,
     plugins:[sourceExports,workers],loader:{'.png':'file','.gif':'file','.svg':'file','.woff':'file','.woff2':'file','.ttf':'file'},define:{'process.env.NODE_ENV':'"production"',__AGENTMUX_WEB_PREVIEW__:'true'}})
   await writeFile(resolve(folder,'index.html'),'<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="entry.css"></head><body><div id="root"></div><script type="module" src="entry.js"></script></body></html>')
   const preload=resolve(folder,'preload.cjs')

@@ -7,10 +7,12 @@ import { getDeviceWorkface } from '@mobile/recovery/device-workface'
 import type { MobileConnection } from '@mobile/conversation/use-hosted-conversation'
 import { AgentMuxError } from '../../../../../packages/core/src/errors'
 import { tierReadingReceipt } from '../../../../desktop/scripts/fixtures/conversation-progressive-reading/tiered-reading.mjs'
+import { mountThemeRuntime } from '@agentmux/client-ui/theme'
 import '@agentmux/client-ui/styles.css'
 import '@mobile/mobile.css'
 
 type Setup = { url: string; token: string; agentSessionId: string; runtimeId: string; tiered?: boolean }
+window.addEventListener('pagehide', mountThemeRuntime(window), { once: true })
 const copies: string[] = []
 const platform = createBrowserPlatform({clipboard:{writeText:async text=>{copies.push(text)}}})
 const bridge = (window as any).originalMobileRpc

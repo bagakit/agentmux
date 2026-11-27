@@ -109,6 +109,11 @@ export async function runMobile({BrowserWindow,setup,evidence,phase,scene,preloa
       result.tiered = await exerciseTieredReading({ read, ready: until, shot: capture, scene,
         click: tap, feed: '.mobile-conversation__reading', reads: 'mobileReading.facts().conversationReads' })
       assert.equal(await read('document.querySelector(".mobile-conversation [contenteditable=true]").textContent'), draft)
+      assert.equal(await read(`(() => {
+        const glyph = document.querySelector('[data-conversation-process-group] .wf-head [data-semantic-icon] use');
+        return Boolean(glyph && document.getElementById(glyph.getAttribute('href').slice(1)));
+      })()`), true, 'The original theme sprite resolves disclosure controls')
+      assert.ok(!result.errors.some(error => error.message.includes('Failed to load module script')), 'Original worker modules must load in the proof artifact')
       result.passed = true
       return result
     }
