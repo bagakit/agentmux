@@ -5,6 +5,7 @@ const edits = {
   'require-runtime-to-probe': ['runtime-controller.ts', "if (input.host.kind === 'local') {", "if (false && input.host.kind === 'local') {"],
   'require-runtime-template-references': ['runtime-controller.ts', 'await loadAgentSessionMetadata(this.agentSessionStore)', "await this.configuredClient('local').sessionHistorySources()"],
   'latch-readback-before-host-preparation': ['config-owner.ts', 'const saved = await this.ports.save(next,', 'this.saveNeedsReadback = true; const saved = await this.ports.save(next,'],
+  'require-typed-recovery-error': ['ipc.ts', 'await args.runtimeIdentityRecovery?.observeAfterStorageFailure()', "if ((error as NodeJS.ErrnoException).code) await args.runtimeIdentityRecovery?.observeAfterStorageFailure()"],
   'use-host-catalog-in-templates': ['AgentSettingsPane.tsx', 'await api.providers.templateCatalog()', 'await api.providers.list()']
 } as const
 const mutant = process.env.AGENTMUX_LOCAL_DEVELOPMENT_MUTANT

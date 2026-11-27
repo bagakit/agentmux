@@ -60,7 +60,7 @@ const roots: string[] = [], exec = promisify(execFile)
 afterEach(async () => { ipc.failurePath = ''; ipc.statBarrier = undefined; vi.restoreAllMocks(); await Promise.all(roots.splice(0).map(path => rm(path, { recursive: true }))) })
 const envelope = { schemaVersion: AGENTMUX_CONTROL_SCHEMA_VERSION, requestId: 'exact-refresh', operation: 'settings.executors.refresh' } as const
 
-async function registered() {
+async function registered(runtimeIdentityRecovery?: Parameters<typeof registerIpc>[0]['runtimeIdentityRecovery']) {
   const root = await mkdtemp(join(tmpdir(), 'amux-refresh-main-')); roots.push(root); ipc.root = root
   await prepareSettingsIpcDirectory(root)
   const executable = join(root, 'executable'), directory = join(root, 'directory'), project = join(root, 'workspace')
@@ -100,7 +100,8 @@ async function registered() {
     async () => { throw new Error('Refresh cannot observe progress input') })
   ipc.handlers.clear(); ipc.execute = undefined
   const dispose = await registerIpc({ workbenchWindows: settingsWorkbenchWindows({ webContents: sender } as unknown as BrowserWindow), workbenchUserState: testWorkbenchUserState(), appDocumentSources: testAppDocumentSources(sender), initialConfig: await store.get(), window: { setBackgroundColor: vi.fn(), isDestroyed: () => false, webContents: sender } as unknown as BrowserWindow,
-    configStore: store, runtime, progressLoops, scratchTopics: { setNameAudit: vi.fn(), normalizeDirectoryIdentities: vi.fn(async () => {}) } as unknown as ScratchTopics })
+    configStore: store, runtime, progressLoops, scratchTopics: { setNameAudit: vi.fn(), normalizeDirectoryIdentities: vi.fn(async () => {}) } as unknown as ScratchTopics,
+    ...(runtimeIdentityRecovery ? { runtimeIdentityRecovery } : {}) })
   expect(ipc.execute).toBeTypeOf('function'); expect(ipc.handlers.get('executors:detect')).toBeTypeOf('function')
   const invoker = { senderFrame: Reflect.get(sender as object, 'mainFrame'), sender } as unknown as IpcMainInvokeEvent
   return {  root, config, executable, directory, clients, runtime, prepare, sender, store, dispose, execute: ipc.execute!,
@@ -177,6 +178,19 @@ describe('Executor Refresh reaches the registered Main configuration owner', () 
       expect(await f.invoke('config:save', local, f.config)).toMatchObject({ ok: true })
       expect(JSON.parse(await f.bytes())).toMatchObject({ hosts: f.config.hosts, executors: { first: { label: 'Local edit' } } })
       expect(readback).not.toHaveBeenCalled()
+    } finally { await f.dispose() }
+  })
+
+  it('observes the original Node after even a transport error without a code', async () => {
+    const { localRuntimeRecovery } = await import('../src/main/local-runtime-recovery.js')
+    const recovery = localRuntimeRecovery({ stateDirectory: '/unneeded-for-protected-observation', storePath: '/unneeded-for-protected-observation/store.json' })
+    const observe = vi.spyOn(recovery, 'observeAfterStorageFailure').mockResolvedValue()
+    const f = await registered(recovery)
+    try {
+      const timeout = new Error('Reading the original backup status is overdue.')
+      vi.spyOn(f.runtime, 'readStorageRecovery').mockRejectedValue(timeout)
+      await expect(f.invoke('ui:readStorageRecovery')).rejects.toBe(timeout)
+      expect(observe).toHaveBeenCalledOnce()
     } finally { await f.dispose() }
   })
 
