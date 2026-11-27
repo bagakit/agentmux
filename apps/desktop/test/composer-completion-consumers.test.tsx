@@ -66,15 +66,14 @@ it('original command tools search the visible prompt label and keep working when
   await dom.render(<AgentSessionComposer sessionId="agent-1" />)
   await text('Original draft', 0)
   await dom.click('.composer-tool--mode')
-  await dom.render(<AgentSessionComposer sessionId="agent-1" visible={false} />)
   const trigger = dom.container.querySelector<HTMLElement>('[aria-label="Choose a command"]')!
-  await act(async () => trigger.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' })))
+  await act(async () => trigger.click())
   const input = document.querySelector<HTMLInputElement>('[aria-label="Find commands"]')!
   await act(async () => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'Write a')
     input.dispatchEvent(new Event('input', { bubbles: true }))
   })
-  const items = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+  const items = [...document.querySelectorAll<HTMLElement>('[role="dialog"] [data-choice]')]
   expect(items).toHaveLength(1)
   expect(items[0]!.textContent).toContain('Write a brief')
   await act(async () => items[0]!.click())
@@ -112,7 +111,7 @@ it('configured command prefix keeps Provider syntax; turning a quick input off p
   await wait(() => expect(options()).toHaveLength(0))
   expect(dom.draft()).toBe('#Review')
   await act(async () => editor().view.dom.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true, cancelable: true })))
-  expect(send).toHaveBeenCalledWith('agent-1', '#Review', expect.any(Function), 'manual', undefined, { inputImages: [] })
+  expect(send).toHaveBeenCalledWith('agent-1', '#Review', expect.any(Function), 'manual', undefined, expect.objectContaining({ inputImages: [], originalSession: expect.objectContaining({ id: 'agent-1' }) }))
 })
 
 it('a failed directory read keeps exact Agent choices and ordinary draft editing; directory selection reads only its original child path', async () => {
@@ -181,4 +180,45 @@ it('an open Agent menu reuses identity projection when unrelated streaming token
   await act(async () => useAppStore.setState(state => ({ agentNames: { ...state.agentNames, 'peer-two': 'Different role' } })))
   await wait(() => expect(options()).toHaveLength(1))
   expect(project.mock.calls.length).toBeGreaterThan(reads)
+})
+
+it('ranks a pinned Agent first and reads its activity and recap before inserting its exact reference', async () => {
+  const subject = JSON.stringify(['host', 'local', 'peer-two'])
+  const at = Date.now() - 120_000
+  useAppStore.setState({ sessions: [composerSession(), composerSession('peer-one'), composerSession('peer-two')],
+    pinnedItems: { 'focus:agents:project': ['pinned-only:' + subject] },
+    timelines: { 'peer-two': { agentSessionId: 'peer-two', sourceHostId: 'local', revision: 1, items: [
+      { id: 'result', agentSessionId: 'peer-two', kind: 'assistant_message', status: 'complete', source: 'native-hook', createdAt: at, content: 'Keyboard navigation is ready for review.' }
+    ] } } })
+  const send = vi.spyOn(useAppStore.getState(), 'send').mockReturnValue(false)
+  await dom.render(<AgentSessionComposer sessionId="agent-1" />)
+  await text('left @Review right', 'left @Review'.length)
+  await wait(() => expect(options()).toHaveLength(2))
+  const top = options()[0]!
+  expect(top.textContent).toContain('Keyboard navigation is ready for review.')
+  expect(top.querySelector('[aria-label="Pinned"]')).not.toBeNull()
+  expect(top.querySelector('time')?.dateTime).toBe(new Date(at).toISOString())
+  expect(options()[1]?.querySelector('time')).toBeNull()
+  await act(async () => editor().view.dom.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true })))
+  expect(document.activeElement).toBe(top)
+  await act(async () => top.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })))
+  expect(expandSemanticReferences(dom.draft()!)).toBe('left amux://agent/peer-two  right')
+  expect(send).not.toHaveBeenCalled()
+})
+
+it('keeps colliding Session IDs readable without choosing an unqualified reference for either Host', async () => {
+  const peers = ['local', 'remote'].map(hostId => {
+    const session = composerSession('peer-' + hostId)
+    return { ...session, hostId, control: { ...session.control, hostId, agentSessionId: 'shared-id' } }
+  })
+  useAppStore.setState({ sessions: [composerSession(), ...peers],
+    agentNames: { 'peer-local': 'Review', 'peer-remote': 'Review' }, pinnedItems: {} })
+  const send = vi.spyOn(useAppStore.getState(), 'send').mockReturnValue(false)
+  await dom.render(<AgentSessionComposer sessionId="agent-1" />)
+  await text('Choose @shared-id')
+  await wait(() => expect(options()).toHaveLength(2))
+  expect(options().every(option => option.disabled && option.textContent?.includes('exact link'))).toBe(true)
+  await act(async () => options()[0]!.click())
+  expect(dom.draft()).toBe('Choose @shared-id')
+  expect(send).not.toHaveBeenCalled()
 })
