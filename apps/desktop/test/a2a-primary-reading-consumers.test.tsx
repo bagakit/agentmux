@@ -313,6 +313,35 @@ it('the actual Mobile Reader uses the receiving Hosted client for the same origi
   await assertPrimary(); expect(read).toHaveBeenCalledExactlyOnceWith({ messageId, notificationId: f.key.submissionId })
 })
 
+it('keeps the original dates, clocks and receipt details in the selected Focus time zone', async () => {
+  const tokyoMidnight = 15 * 60 * 60 * 1_000
+  const sent = tokyoMidnight - 110_000, confirmed = tokyoMidnight + 200_000
+  vi.spyOn(api.sessions, 'readMessage').mockResolvedValue({ hostId: f.reference.hostId, message: { ...f.original,
+    envelope: { ...f.original.envelope, createdAt: sent },
+    notification: { notificationId: f.key.submissionId, state: 'submitted', mode: 'idle', resultRecordedAt: confirmed } } })
+  for (const [zone, crossesMidnight] of [['Asia/Tokyo', true], ['UTC', false]] as const) {
+    const time = createFocusTimeFormatters(zone, 'en-GB')
+    const date = new Intl.DateTimeFormat('en-GB', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit' })
+    const prefix = (at: number) => crossesMidnight ? date.format(at) + ' ' : ''
+    await render(<FocusMessagePreview message={f.projection.records[0]} sender={undefined} recipient={undefined} lane={undefined}
+      hierarchy={undefined} interactive anchor={anchor} autoFocus={false} describeSpeaker={speaker => ({ name: speaker.id })}
+      timeFormatters={time} onSelect={() => {}} onClose={() => {}} />)
+    await vi.waitFor(() => expect(originalCard()?.querySelector('.conversation-a2a-sent time')?.textContent).toBe(prefix(sent) + time.minuteClock(sent)))
+    const card = originalCard()!
+    expect(card.querySelector('time')?.title).toBe(time.detailed(sent))
+    const toggle = card.querySelector<HTMLElement>('.conversation-a2a-notice__details > summary')!
+    await act(async () => toggle.click())
+    const clocks = [...card.querySelectorAll<HTMLTimeElement>('.conversation-a2a-receipt-facts time')]
+    expect(clocks.map(stamp => [stamp.textContent, stamp.dateTime, stamp.title])).toEqual([sent, confirmed].map(at =>
+      [prefix(at) + time.clock(at), new Date(at).toISOString(), time.detailed(at)]))
+    await act(async () => toggle.click())
+    const info = card.querySelector<HTMLElement>('.conversation-input-details__toggle')!
+    await act(async () => info.click())
+    expect(document.querySelector('.conversation-a2a-metadata')?.textContent).toContain(time.detailed(confirmed))
+    await act(async () => info.click())
+  }
+})
+
 it('the actual Focus preview forwards the qualified notification and exact source scope', async () => {
   const read = await desktopReader()
   await render(<FocusMessagePreview message={f.projection.records[0]} sender={undefined} recipient={undefined} lane={undefined}
@@ -383,7 +412,7 @@ it.each(['desktop', 'mobile', 'focus'] as const)('the actual %s reader preserves
   await vi.waitFor(() => expect(originalCard()?.querySelector('.conversation-a2a-timing summary')?.textContent).toBe('通知确认'))
   const card = originalCard()!
   const sent = card.querySelector('.conversation-a2a-sent')?.textContent
-  if (surface === 'focus') expect(sent).toBe(createFocusTimeFormatters('system').clock(metadataSentAt))
+  if (surface === 'focus') expect(sent).toBe(createFocusTimeFormatters('system').minuteClock(metadataSentAt))
   else expect(sent).toMatch(/^\d{2}:\d{2}$/)
   expect(card.textContent).not.toContain('空闲后通知')
   expect(card.querySelectorAll('time')).toHaveLength(1)

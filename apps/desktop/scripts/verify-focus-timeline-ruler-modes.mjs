@@ -93,7 +93,7 @@ try {
     ticks: [paths[1], 'focusRulerTicks('],
     settings: [paths[1], '<FocusTimelineRulerSettings '],
     previewTime: [paths[1], 'timeFormatters={time}'],
-    commonTime: [paths[2], 'timeFormatter={time.clock}'],
+    commonTime: [paths[2], 'timeFormatter={time}'],
     durablePreferences: [paths[1], 'setFocusTimelineRuler']
   }
   receipt.callers = Object.fromEntries(Object.entries(calls).map(([symbol, [path, needle]]) => {
