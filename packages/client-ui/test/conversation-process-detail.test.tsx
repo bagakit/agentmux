@@ -9,6 +9,7 @@ import { consumeConversationWindowPage, type ConversationWindowSnapshot, type Co
 import { conversationMessageSourceKey } from '../src/lib/conversation-message-location.js'
 import { projectConversationWindow } from '../src/lib/conversation-records'
 import { readConversationProcessDetail } from '../src/lib/read-conversation-process-detail'
+import type { ConversationPresentationController } from '../src/lib/use-conversation-record-layout.js'
 import { ConversationView } from '../src/components/ConversationView'
 import { NativeProcessObservation } from '../src/components/NativeProcessObservation'
 import { ConversationToolPayload } from '../src/components/ConversationToolPayload'
@@ -121,11 +122,13 @@ it('opens a process-only outline and reads one page of headers, one exact body a
   } })
   const { host, render } = surface(), read = vi.spyOn(f.client, 'readAgentConversation'), release = vi.spyOn(f.client, 'releaseConversationView')
   const ref = { hostId: 'local', agentSessionId: sid }
+  const presentation = { controller: { current: null as ConversationPresentationController | null }, pending: false, onRelease() {} }
+  let accepted!: ReturnType<typeof projectConversationWindow>
   function Owner() {
     const owner = useConversationView(f.client, ref, true, { processDetails: 'outline', limit: 100 })
     if (!owner.snapshot) return <p>{owner.error?.message}</p>
-    const projection = projectConversationWindow(owner.snapshot)
-    return <ConversationView sessionId={sid} executionHostId="local" records={projection.records} originalRecords={projection.originalRecords}
+    const projection = accepted = projectConversationWindow(owner.snapshot)
+    return <ConversationView presentation={presentation} sessionId={sid} executionHostId="local" records={projection.records} originalRecords={projection.originalRecords}
       page={projection.historyPage} timeline={projection.captured} outline={owner.snapshot.outline} openProcessGroup={owner.openProcessGroup}
       readProcessDetail={owner.readProcessDetail} />
   }
@@ -145,6 +148,13 @@ it('opens a process-only outline and reads one page of headers, one exact body a
   await eventually(() => expect(host.textContent).toContain('original output 30'))
   const exact = host.querySelector('[data-deferred-process-id="original-step-30"] pre')!
   expect(exact).not.toBeNull()
+  const selected = window.getSelection()!, range = document.createRange()
+  range.selectNodeContents(exact); selected.removeAllRanges(); selected.addRange(range)
+  try {
+    expect(presentation.controller.current!.canPresent({ ...accepted, records: [...accepted.records] })).toBe(true)
+    expect(presentation.controller.current!.canPresent({ records: [], originalRecords: [], outline: [] })).toBe(false)
+    expect(selected.toString()).toContain('original output 30')
+  } finally { selected.removeAllRanges() }
   const older = [...host.querySelectorAll('button')].find(button => button.textContent === '读取更早步骤')!
   await act(async () => older.click())
   await eventually(() => expect(headers()).toHaveLength(count))
