@@ -42,6 +42,8 @@
 
 ### 签名身份
 
+普通打包入口在干净 checkout 上先走原签名检查。该检查与辅助模块导入可在 Core 和 Host 编译产物尚未生成时完成。安装阶段按实际操作加载平台 Host 服务，短暂的所有者核对沿被核对 App 的准确 RPC 与路径规则执行。
+
 - 正式签名：把 `AGENTMUX_MACOS_SIGN_IDENTITY` 设为可用 Developer ID Application 证书的准确 SHA1；未设置时读取本机记录 `~/.agentmux/signing/identity.json`。
 - 本机签名身份：先运行一次 `node apps/desktop/scripts/macos-local-signing.mjs --setup` 建立身份，再运行 `--trust`，由本人认证当前用户的代码签名信任策略。
 - 开发打包须显式加 `--ad-hoc`。它与环境变量中的证书互斥，也不能与 `--install` 一起使用（每次构建都会改变隐私授权身份）；不确认授权连续性，并跳过 LaunchServices 检查。
