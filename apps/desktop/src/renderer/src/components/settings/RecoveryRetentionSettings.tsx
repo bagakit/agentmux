@@ -16,14 +16,32 @@ const reasonLabels: Record<KeptPoint['reasons'][number], string> = {
   'source-coverage': 'Keeps a backup source available', 'member-coverage': 'Keeps specific recovery data available'
 }
 
+const sourceNames: Record<string, string> = {
+  'core.sessions': 'Agent sessions', 'core.message-intents': 'Message inputs', 'provider.native': 'Native conversation history'
+}
+
+function retentionDetails(point: KeptPoint): string[] {
+  const sources = point.sources ?? []
+  const otherReasons = point.reasons.filter(reason =>
+    !(reason === 'source-coverage' && sources.some(source => source.latestComplete)) &&
+    !(reason === 'member-coverage' && sources.some(source => source.memberCount)))
+  return [...sources.map(source => {
+    const details = []
+    if (source.latestComplete) details.push('Latest complete backup')
+    if (source.memberCount) details.push(`Latest available backup of ${source.memberCount} ${source.memberCount === 1 ? 'file' : 'files'}`)
+    return (Object.hasOwn(sourceNames, source.sourceId) ? sourceNames[source.sourceId] : source.sourceId) + ' · ' + details.join(' · ')
+  }), ...otherReasons.map(reason => reasonLabels[reason])]
+}
+
 function message(cause: unknown): string { return cause instanceof Error ? cause.message : String(cause) }
 
 function RecoveryPointList({ title, points }: { title: string; points: readonly (RetentionPoint | KeptPoint)[] }) {
   return <div>
     <h3>{title} <small>{points.length}</small></h3>
     {points.length ? <ul>{points.map(point => <li key={point.generationId}>
-      <span>{new Date(point.createdAt).toLocaleString()}</span><code>{point.generationId}</code>
-      {'reasons' in point ? <small>{point.reasons.map(reason => reasonLabels[reason]).join(' · ')}</small> : null}
+      <span>{new Date(point.createdAt).toLocaleString()}{'proposed' in point && point.proposed ? ' · Proposed point' : ''}</span>
+      {'reasons' in point ? retentionDetails(point).map(detail => <small key={detail}>{detail}</small>) : null}
+      <code>{point.generationId}</code>
     </li>)}</ul> : null}
   </div>
 }
@@ -133,7 +151,7 @@ export function RecoveryRetentionSettings({ active }: { active: boolean }) {
         {pending === 'reading-kept' ? 'Checking…' : kept ? 'Hide extra points' : 'Show extra points'}
       </Button>
     </div> : pending === 'reading' ? <p role="status">Reading the saved window…</p> : null}
-    {kept ? <div className="recovery-retention-review"><RecoveryPointList title="Extra recovery points kept" points={kept} /></div> : null}
+    {kept ? <div className="recovery-retention-review"><RecoveryPointList title="Extra points this window would keep" points={kept} /></div> : null}
     {issue ? <div role="status" className="general-settings__retention-status">
       <p>{issue}</p>
       <Button type="button" disabled={!!pending} onClick={() => void read(unconfirmed?.owner)}>{unconfirmed ? 'Check original retention' : 'Refresh retention'}</Button>
@@ -143,13 +161,13 @@ export function RecoveryRetentionSettings({ active }: { active: boolean }) {
       {receipt.removedGenerationIds.length ? ` Removed ${receipt.removedGenerationIds.length} recovery ${receipt.removedGenerationIds.length === 1 ? 'point' : 'points'}.` : ''}
       {receipt.reclaimedObjectCount ? ` Reclaimed ${formatFileBytes(receipt.reclaimedBytes)} of backup files.` : ''}</p> : null}
     <ConfirmationDialog open={active && !!review} title={review && review.plan.ordinaryGenerations >= review.plan.policy.ordinaryGenerations ? 'Remove these recovery points?' : 'Shorten the recovery window?'} returnFocusRef={trigger}
-      description={review ? `Keep ${review.plan.ordinaryGenerations} ordinary recovery ${review.plan.ordinaryGenerations === 1 ? 'point' : 'points'}. You’ll lose the ability to restore from the points below.` : ''}
+      description={review ? `Keep ${review.plan.ordinaryGenerations} ordinary recovery ${review.plan.ordinaryGenerations === 1 ? 'point' : 'points'}. You’ll lose the ability to restore from the points listed under “Recovery points to remove”.` : ''}
       confirmLabel="Save and remove points" busy={pending === 'applying'} dismissWhileBusy cancelLabel={pending === 'applying' ? 'Close' : 'Cancel'} onCancel={() => setReview(null)}
       onConfirm={() => { if (review) void apply(review) }}
       feedback={review ? <div className="recovery-retention-review">
         <p><strong>{formatFileBytes(review.plan.reclaimableBytes)}</strong> in backup files estimated to be reclaimed.</p>
         <RecoveryPointList title="Recovery points to remove" points={review.plan.removeGenerations} />
-        <RecoveryPointList title="Extra recovery points kept" points={review.plan.extraRetainedGenerations} />
+        <RecoveryPointList title="Extra points this window would keep" points={review.plan.extraRetainedGenerations} />
       </div> : null} />
   </section>
 }
