@@ -32,7 +32,7 @@ const dataUrl = (bytes: Buffer) => 'data:image/png;base64,' + bytes.toString('ba
 
 type Fault = 'edited' | 'reordered' | 'not-uploaded' | 'external-path' | 'changed-nonce' | 'wrong-mime' | 'different-response' | 'undeclared-external-image'
 
-async function sample(mode: 'paginated' | 'legacy', fault?: Fault, selected = frames) {
+async function sample(mode: 'paginated' | 'legacy', fault?: Fault, selected = frames, responseDetail = 'high') {
   expect(process.env.AGENTMUX_MESSAGE_QUEUE_PATH).toBeUndefined()
   const f = await paginatedFixture([], mode)
   closes.push(f.close)
@@ -77,11 +77,11 @@ async function sample(mode: 'paginated' | 'legacy', fault?: Fault, selected = fr
     } }
   }] : [{
     type: 'response_item', payload: { type: 'message', role: 'user', id: 'image-message',
-      content: [{ type: 'input_text', text: prompt }, ...prepared.map(image_url => ({ type: 'input_image', image_url, detail: 'high' }))],
-      internal_chat_message_metadata_passthrough: { turn_id: turn, content_item_kinds: ['user.text', 'user.image', 'user.image'],
-        content_item_metadata: Array.from({ length: 3 }, () => ({ provenance: { type: 'user' } })) } }
+      content: [{ type: 'input_text', text: prompt }, ...prepared.map(image_url => ({ type: 'input_image', image_url, detail: responseDetail }))],
+      internal_chat_message_metadata_passthrough: { turn_id: turn, content_item_kinds: ['user.text', ...prepared.map(() => 'user.image')],
+        content_item_metadata: Array.from({ length: 1 + prepared.length }, () => ({ provenance: { type: 'user' } })) } }
   }, {
-    type: 'event_msg', payload: { type: 'user_message', client_id: correlation, message: prompt, images: actual, image_details: ['high', 'high'],
+    type: 'event_msg', payload: { type: 'user_message', client_id: correlation, message: prompt, images: actual, image_details: actual.map(() => 'high'),
       local_images: [], audio: [], local_audio: [], text_elements: [] }
   }]
   await appendFile(f.transcriptPath, jsonl(rows))
@@ -105,6 +105,12 @@ for (const mode of ['legacy', 'paginated'] as const) {
   it.each(['edited', 'reordered', 'not-uploaded', 'external-path', 'changed-nonce', 'wrong-mime', 'undeclared-external-image'] as const)(
     'retains the original without an image receipt for %s in ' + mode, fault => sample(mode, fault))
 }
+
+it('reconciles an original-detail response image with its high-detail input event', () =>
+  sample('legacy', undefined, [png], 'original'))
+
+it('keeps an original-detail response with different image bytes separate', () =>
+  sample('legacy', 'different-response', frames, 'original'))
 
 it.each([
   ['start-or-steer','turn/start'], ['steer','turn/steer'], ['queue-idle','thread/queue/add']
