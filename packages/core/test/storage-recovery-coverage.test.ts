@@ -265,7 +265,8 @@ it('keeps the same Provider cohort through a projected v1 point, releases its un
   expect(plan.extraRetainedGenerations).toContainEqual(expect.objectContaining({ generationId: f.pinned.generationId,
     reasons: expect.arrayContaining(['restore-operation']) }))
   expect(plan.extraRetainedGenerations).toContainEqual(expect.objectContaining({
-    generationId: deriveObjectId('storage-recovery-provider-coverage', f.original.manifestHash), reasons: ['member-coverage'] }))
+    generationId: deriveObjectId('storage-recovery-provider-coverage', f.original.manifestHash), proposed: true, reasons: ['member-coverage'],
+    sources: [{ sourceId: 'provider.native', latestComplete: false, memberCount: 3 }] }))
   expect(plan.reclaimableBytes).toBeGreaterThanOrEqual(f.database.bytes)
   expect((await f.owner.inspect(f.original.generationId)).manifestHash).toBe(f.original.manifestHash)
   const result = await f.owner.retentionApply({ ordinaryGenerations: 2, planHash: plan.planHash })

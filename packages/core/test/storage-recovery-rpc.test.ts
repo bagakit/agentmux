@@ -193,6 +193,38 @@ it('reviews and applies recoverable history through the real source CLI and Unix
   } finally { await client?.dispose(); await server.stop(); await owner.dispose(); await rm(root, { recursive: true, force: true }) }
 }, 40_000)
 
+it('previews which original source or missing files each extra point protects through the CLI', async () => {
+  const root = await mkdtemp('/tmp/amux-extra-source-'), socket = join(root, 'control.sock')
+  let cut = 0
+  const sources = ['notes', 'drafts'].map(id => ({ id, async capture(output: string) {
+    const complete = id === 'notes' ? cut === 0 : cut === 1
+    const names = complete ? ['current', 'previous'] : ['current']
+    const members = await Promise.all(names.map(async name => {
+      const file = join(output, name)
+      await writeFile(file, id + name, { mode: 0o600 })
+      return { id: name, target: join(root, id, name), file, kind: 'file' as const, capturedAt: Date.now() }
+    }))
+    return { revision: String(cut), members, gaps: complete ? [] : [{ sourceId: id, code: 'RECOVERY_SOURCE_UNAVAILABLE' }] }
+  }}))
+  const owner = new AgentMuxStorageRecovery(join(root, 'backups'), 'original-namespace', sources)
+  const server = new AgentMuxControlServer({ socketPath: socket, storageRecovery: owner })
+  try {
+    await server.start()
+    const generations = []
+    for (; cut < 4; cut++) generations.push(await owner.capture())
+    const before = await owner.list()
+    const cli = await runStorageSourceCli(root, socket, ['storage', 'retention', 'preview', '--keep', '2'])
+    expect(cli.code, cli.stderr).toBe(0)
+    const extras = JSON.parse(cli.stdout).result.plan.extraRetainedGenerations
+    expect(extras).toHaveLength(2)
+    for (const [index, sourceId] of ['notes', 'drafts'].entries()) {
+      expect(extras).toContainEqual(expect.objectContaining({ generationId: generations[index]!.generationId,
+        sources: [{ sourceId, latestComplete: true, memberCount: 1 }] }))
+    }
+    expect(await owner.list()).toEqual(before)
+  } finally { await server.stop(); await owner.dispose(); await rm(root, { recursive: true, force: true }) }
+}, 40_000)
+
 it('captures real admitted files through Unix RPC and the source CLI with explicit gaps and no private bytes', async () => {
   const root = await mkdtemp('/tmp/amux-storage-rpc-'), source = join(root, 'original-private.txt'), socket = join(root, 'control.sock')
   for (const name of Object.keys(process.env)) if (/^(AGENTMUX_|CTXMUX_)/u.test(name) && !name.startsWith('AGENTMUX_TEST_')) vi.stubEnv(name, undefined)
