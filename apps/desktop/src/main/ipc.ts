@@ -1839,12 +1839,22 @@ export async function registerIpc(args: {
     if (retry === true) await browserOperationJournal.retryPersistence()
     return browserOperationJournal.persistenceStatus()
   })
-  handleWithEvent('ui:readLocalRuntimeRecovery', () => args.runtimeIdentityRecovery?.check() ?? { state: 'unchanged' })
-  handleWithEvent('ui:restoreLocalRuntimeIdentity', event => args.runtimeIdentityRecovery?.choose(async () => {
-    const choice = await dialog.showOpenDialog(args.window, { title: 'Choose original Runtime identity backup', properties: ['openFile'] })
-    assertAppDocumentSender(event, contents, args.appDocumentSources())
-    return choice.canceled ? null : choice.filePaths[0] ?? null
-  }) ?? { state: 'unchanged' })
+  const runtimeRecovery = args.runtimeIdentityRecovery
+  const openRecoveredRuntime = async (runtimeId: string, signal: AbortSignal) =>
+    (await args.runtime.callOriginalCore('local', 'runtime.owner.identity', { expectedRuntimeId: runtimeId }, { signal })).owner
+  handleWithEvent('ui:readLocalRuntimeRecovery', () => runtimeRecovery?.observe() ?? null)
+  handleWithEvent('ui:retryLocalRuntimeRecovery', async () => {
+    await runtimeRecovery?.check()
+    return await runtimeRecovery?.observe(openRecoveredRuntime) ?? null
+  })
+  handleWithEvent('ui:restoreLocalRuntimeIdentity', async event => {
+    await runtimeRecovery?.choose(async () => {
+      const choice = await dialog.showOpenDialog(args.window, { title: 'Choose original Runtime identity backup', properties: ['openFile'] })
+      assertAppDocumentSender(event, contents, args.appDocumentSources())
+      return choice.canceled ? null : choice.filePaths[0] ?? null
+    })
+    return await runtimeRecovery?.observe(openRecoveredRuntime) ?? null
+  })
   handleWithEvent('ui:prepareMeshIdentity', async (event, runtimeId?: string) => {
     assertAppDocumentSender(event, contents, args.appDocumentSources())
     if (runtimeId !== undefined && (typeof runtimeId !== 'string' || !runtimeId.trim() || runtimeId.length > 200)) throw new Error('The original Mesh identity reference is invalid.')

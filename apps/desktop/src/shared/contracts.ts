@@ -2094,8 +2094,9 @@ export type AgentMuxDesktopApi = {
     readWorkbenchInputArchive(query: import('./workbench-user-state').WorkbenchInputArchiveQuery): Promise<import('./workbench-user-state').WorkbenchInputArchivePage>
     readStorageRecovery(): Promise<import('./storage-recovery').DesktopStorageRecoveryRead>
     readMeshLocalDiagnostics(): Promise<string>
-    readLocalRuntimeRecovery(): Promise<import('@agentmux/core').SemanticIdentityRecoveryResult>
-    restoreLocalRuntimeIdentity(): Promise<import('@agentmux/core').SemanticIdentityRecoveryResult>
+    readLocalRuntimeRecovery(): Promise<LocalRuntimeRecoveryStatus>
+    retryLocalRuntimeRecovery(): Promise<LocalRuntimeRecoveryStatus>
+    restoreLocalRuntimeIdentity(): Promise<LocalRuntimeRecoveryStatus>
     prepareMeshIdentity(runtimeId?: string): Promise<import('@agentmux/core/mesh-network').MeshOwner>
     openMeshDevice(target: import('./mesh-device-link').RemoteViewTarget): Promise<import('./mesh-device-link').RemoteViewOpeningResult | undefined>
     onMeshDeviceConnected(receive: (link: string) => void): () => void
@@ -2559,6 +2560,10 @@ export type AgentMuxDesktopApi = {
     onEvent(listener: (event: BrowserEvent) => void): () => void
   }
 }
+
+export type LocalRuntimeRecoveryStatus = import('@agentmux/core').SemanticIdentityRecoveryResult
+  | { state: 'connecting'; code?: string }
+  | null
 
 export type AgentMuxPreloadApi = Omit<AgentMuxDesktopApi, 'control' | 'sessions' | 'scratch' | 'notebooks' | 'search' | 'browser' | 'hosts' | 'nodePublishing' | 'mesh' | 'hostRoutes' | 'spaceMounts' | 'applications' | 'conversation' | 'landmarks' | 'toolkit' | 'workbenchClose' | 'storageRetention' | 'sourceFiles' | 'moteGroup' | 'topics' | 'spatial'> & {
   storageRetention: import('./ipc-result').IpcResultApi<AgentMuxDesktopApi['storageRetention']>
