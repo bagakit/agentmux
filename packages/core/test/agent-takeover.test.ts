@@ -3,12 +3,17 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { writeFile, mkdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { spawn } from 'node:child_process'
+import { SCRATCH_WORKSPACE_ID, homeZoneId } from '../../../apps/host/src/mote-model.js'
+import { ScratchTopics } from '../../../apps/host/src/mote-resources.js'
+import { topicContentSpaceId } from '../../../apps/host/src/topic-categories.js'
+import { registerKnowledgeTopic, TopicSpatialOwner } from '../../../apps/host/src/topic-spatial-owner.js'
 import { fixtureIso } from '../../../test/fixture-values.mjs'
 import { AgentMuxHostExecutorOwner } from '../src/executor-owner.js'
 import { AgentMuxCreationAuthority } from '../src/agent-creation-authority.js'
 import { creationInputOwner } from './helpers/creation-input-owner.js'
 import { parseAgentMuxCliInvocation } from '../src/agentmux-cli-commands.js'
 import { AgentMuxError } from '../src/errors.js'
+import { mintObjectId } from '../src/object-id.js'
 import { parseAgentTakeoverProvenance, agentTakeoverNature } from '../src/agent-takeover.js'
 import { runSourceObjectCli as originalSourceObjectCli } from './helpers/source-object-cli.js'
 import { objectCliEnvironment } from './helpers/object-cli-rpc.js'
@@ -18,6 +23,29 @@ const runSourceObjectCli: typeof originalSourceObjectCli = (args, env, stdin, ti
 const cleanup: Array<() => unknown | Promise<unknown>> = []
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); vi.restoreAllMocks(); vi.unstubAllEnvs() })
 const fixture = () => createTakeoverOwnerFixture(cleanup)
+
+async function registerLocalMote(f: Awaited<ReturnType<typeof fixture>>) {
+  const workspace = { id: SCRATCH_WORKSPACE_ID, hostId: 'local', path: join(f.root, 'scratch') }
+  const topic = await new ScratchTopics().ensureMote(workspace, mintObjectId())
+  expect(topic.moteArchive?.state).toBe('active')
+  const spaceId = topicContentSpaceId(workspace, topic), zoneId = homeZoneId(spaceId)
+  const category = { categoryId: mintObjectId(), spaceId: 'original-category', title: 'Original category', hostId: 'local',
+    directoryPath: join(f.root, 'category'), revision: null }
+  const { graph, revision } = (await f.spatial.read())!
+  registerKnowledgeTopic(graph, workspace, topic, category)
+  await f.spatial.commit({ expectedRevision: revision, graph })
+  const topology = new TopicSpatialOwner({ state: f.spatial, workspace: () => workspace,
+    topics: async () => [topic], categories: async () => [category], ensureDefaultCategory: async () => category })
+  await topology.promoteTopic(topic, { zoneId, contentIdentity: spaceId })
+  const config = JSON.parse(await readFile(f.configurationPath, 'utf8'))
+  await writeFile(f.configurationPath, JSON.stringify({ ...config, workspaces: [...config.workspaces, workspace] }))
+  return { spaceId, zoneId, categorySpaceId: category.spaceId }
+}
+
+async function setPromotion(configurationPath: string, enabled: boolean) {
+  const config = JSON.parse(await readFile(configurationPath, 'utf8'))
+  await writeFile(configurationPath, JSON.stringify({ ...config, promotion: { ...config.promotion, enabled } }))
+}
 
 it('actual public SDK reaches the original Host creator with an explicit display/group and freezes new identity without touching the source', async () => {
   const f = await fixture(), before = (await f.spatial.read())!.graph
@@ -166,37 +194,32 @@ it.each(['zone', 'region'] as const)('disabled Promotion cannot be bypassed thro
   expect((await f.spatial.read())!.graph.resources['core:agent-open']).toBeUndefined()
 })
 it('a category display selector cannot hide the actual Club membership of its promoted Topic Zone', async () => {
-  const f = await fixture(), state = (await f.spatial.read())!, graph = state.graph
-  const club = graph.spaces.find(space => space.spaceId === f.b.spaceId)!
-  Object.assign(club, { kind: 'mote', topicId: 'original-club', projectId: null })
-  const { topicId: _topic, ...container } = club
-  graph.spaces.push({ ...container, spaceId: 'original-category', kind: 'container' })
-  graph.bindings.push({ spaceId: 'original-category', zoneId: f.b.zoneId })
-  await f.spatial.commit({ expectedRevision: state.revision, graph }); await writeFile(f.configurationPath, JSON.stringify({ promotion: { enabled: false } }))
-  const input = { operationId: 'category-alias', content: { kind: 'takeover-agent' as const, executorId: 'codex', source: { hostId: 'local', agentSessionId: f.source.agentSessionId, organization: { runtimeId: f.owner.runtimeId, spaceId: f.a.spaceId } } }, destination: { spaceId: 'original-category', zoneId: f.b.zoneId, newTab: true }, focus: false }
+  const f = await fixture(), { spaceId, zoneId, categorySpaceId } = await registerLocalMote(f)
+  await setPromotion(f.configurationPath, false)
+  const input = { operationId: 'category-alias', content: { kind: 'takeover-agent' as const, executorId: 'codex', source: { hostId: 'local', agentSessionId: f.source.agentSessionId, organization: { runtimeId: f.owner.runtimeId, spaceId: f.a.spaceId } } }, destination: { spaceId: categorySpaceId, zoneId, newTab: true }, focus: false }
   await expect(f.rpc.call('agent.open', input)).rejects.toMatchObject({ code: 'PROMOTION_DISABLED' })
   expect(f.started).toHaveLength(0)
-  await writeFile(f.configurationPath, JSON.stringify({ promotion: { enabled: true } }))
+  await setPromotion(f.configurationPath, true)
   const result = await f.rpc.call('agent.open', input)
   expect(result.outcome, JSON.stringify(result)).toBe('opened')
-  expect(result.to!.spaceId).toBe('original-category')
-  expect(result.agent!.takeover).toMatchObject({ nature: 'promotion', destination: { organization: { kind: 'mote', reference: { spaceId: f.b.spaceId } } } })
-  expect(await f.spatial.readSpaceAgentMembership({ spaceId: f.b.spaceId, hostId: 'local', agentSessionId: result.agent!.agentSessionId })).toMatchObject({ member: true })
+  expect(result.to!.spaceId).toBe(categorySpaceId)
+  expect(result.agent!.takeover).toMatchObject({ nature: 'promotion', destination: { organization: { kind: 'mote', reference: { spaceId } } } })
+  expect(await f.spatial.readSpaceAgentMembership({ spaceId, hostId: 'local', agentSessionId: result.agent!.agentSessionId })).toMatchObject({ member: true })
   expect(await f.client.readAgentSession(f.source.agentSessionId)).toEqual(f.source)
 })
 it.each(['organization', 'membership', 'title', 'policy'] as const)('the final admission rechecks exact %s facts after asynchronous Executor observation', async change => {
   const f = await fixture(), read = f.client.listHostExecutors.bind(f.client)
-  if (change === 'policy') { const state = (await f.spatial.read())!, graph = state.graph; Object.assign(graph.spaces.find(space => space.spaceId === f.b.spaceId)!, { kind: 'mote', topicId: 'original-club', projectId: null }); await f.spatial.commit({ expectedRevision: state.revision, graph }) }
+  const { spaceId, zoneId } = change === 'policy' ? await registerLocalMote(f) : f.b
   vi.spyOn(f.client, 'listHostExecutors').mockImplementationOnce(async input => {
     const inventory = await read(input), state = (await f.spatial.read())!, graph = state.graph
     if (change === 'organization') Object.assign(graph.spaces.find(space => space.spaceId === f.b.spaceId)!, { kind: 'mote', topicId: 'late-club', projectId: null })
     if (change === 'membership') graph.bindings = graph.bindings.filter(binding => binding.spaceId !== f.a.spaceId)
     if (change === 'title') { graph.spaces.find(space => space.spaceId === f.a.spaceId)!.name = 'Renamed source'; graph.spaces.find(space => space.spaceId === f.b.spaceId)!.name = 'Renamed destination' }
-    if (change === 'policy') await writeFile(f.configurationPath, JSON.stringify({ promotion: { enabled: false } }))
+    if (change === 'policy') await setPromotion(f.configurationPath, false)
     else await f.spatial.commit({ expectedRevision: state.revision, graph })
     return inventory
   })
-  const invoke = () => f.rpc.call('agent.open', { operationId: 'final-' + change, content: { kind: 'takeover-agent', executorId: 'codex', source: { hostId: 'local', agentSessionId: f.source.agentSessionId, organization: { runtimeId: f.owner.runtimeId, spaceId: f.a.spaceId } } }, destination: { spaceId: f.b.spaceId, zoneId: f.b.zoneId, newTab: true }, focus: false })
+  const invoke = () => f.rpc.call('agent.open', { operationId: 'final-' + change, content: { kind: 'takeover-agent', executorId: 'codex', source: { hostId: 'local', agentSessionId: f.source.agentSessionId, organization: { runtimeId: f.owner.runtimeId, spaceId: f.a.spaceId } } }, destination: { spaceId, zoneId, newTab: true }, focus: false })
   if (change === 'title') { expect((await invoke()).outcome).toBe('opened'); expect(f.started).toHaveLength(1) }
   else { await expect(invoke()).rejects.toMatchObject({ code: change === 'membership' ? 'AGENT_TAKEOVER_SOURCE_CHANGED' : change === 'policy' ? 'PROMOTION_DISABLED' : 'SPACE_TARGET_CHANGED' }); expect(f.started).toHaveLength(0) }
   expect(await f.client.readAgentSession(f.source.agentSessionId)).toEqual(f.source)
