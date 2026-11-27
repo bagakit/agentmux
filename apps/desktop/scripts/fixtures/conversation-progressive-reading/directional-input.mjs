@@ -15,11 +15,13 @@ export function directionalPageReceipt(reads, expected, gesture, adoptionAt) {
     read.ended >= request.ended && read.input.preserveCurrent === request.input.preserveCurrent)
   if (!complete) return null
   if (request.input.preserveCurrent) {
-    if (expected.direction !== 'older' || !Number.isFinite(adoptionAt) || request.started > gesture.at ||
+    // The explicit Earlier handler can start a preserve request between capture
+    // and the bubbled acknowledgement, or adopt one that was already running.
+    if (expected.direction !== 'older' || !Number.isFinite(adoptionAt) || request.started > adoptionAt ||
       adoptionAt < gesture.at || complete.ended < adoptionAt) return null
   } else if (request.started < gesture.at) return null
   return { started: request.started, completedAt: complete.ended, windowId: complete.window.id,
-    revision: complete.window.revision, adopted: request.input.preserveCurrent === true }
+    revision: complete.window.revision, adopted: request.input.preserveCurrent === true && request.started < gesture.at }
 }
 
 // Real viewport edges of the existing reader and its retained navigation markers.

@@ -33,6 +33,14 @@ test('an acknowledged Earlier can adopt the in-flight preserve page across its w
   assert.equal(evaluate([first, last, page()], expected, gesture, 21), null)
 })
 
+test('Earlier can start its own preserved page during the trusted gesture', () => {
+  const ready = page({ preserveCurrent: true, started: 21 })
+  assert.deepEqual(directionalPageReceipt([ready], expected, gesture, 22),
+    { started: 21, completedAt: 29, windowId: expected.id, revision: 3, adopted: false })
+  assert.equal(directionalPageReceipt([ready], expected, gesture, 20), null)
+  assert.equal(directionalPageReceipt([ready], expected, gesture, null), null)
+})
+
 test('a different source address, cursor or accepted window cannot provide a direction receipt', () => {
   for (const wrong of [page({ agentSessionId: 'other-session' }), page({ cursor: 'other-cursor' }),
     page({ id: 'replacement-view' }), page({ revision: expected.revision })]) {
