@@ -12,6 +12,7 @@ import { AgentMuxHostedRuntimeService } from '../../../packages/core/src/hosted-
 import { connectHostedAgentMux } from '../../../packages/core/src/hosted-client'
 import { AgentTerminalScreen } from '../../../packages/core/src/agent-terminal-screen'
 import { AgentMuxError } from '../../../packages/core/src/errors'
+import type { AgentInputSubmissionReceipt } from '../../../packages/core/src/agent-input-wait'
 import type { AgentPromptExecutionEvidence } from '../../../packages/core/src/types'
 import type { AgentScreenEvidenceStore } from '../../../packages/core/src/screen-evidence'
 import type { AgentMuxHostedRpcPort } from '../../../packages/core/src/hosted-client-contract'
@@ -105,6 +106,14 @@ async function hostedFixture(protocol: 'ordinary' | 'interrupt' | 'stale-adverti
   })
   vi.spyOn(core, 'connect').mockResolvedValue()
   const submit = vi.spyOn(core, 'submitAgentPrompt')
+  const terminalConfirmation = new Promise<AgentInputSubmissionReceipt>(resolve => {
+    const unsubscribe = core.onEvent(event => {
+      if (event.type === 'agent-input' && event.receipt.persistence === 'confirmed' && event.receipt.status === 'terminal-confirmed') {
+        resolve(event.receipt)
+      }
+    }, { observeMessages: false })
+    disposers.push(async () => unsubscribe())
+  })
   const service = new AgentMuxHostedRuntimeService(core, store.path, () => hostedTestOwner(core))
   const calls: Array<{ method: string; params: unknown }> = []
   const wire = (value: unknown) => JSON.parse(JSON.stringify(value))
@@ -138,13 +147,21 @@ async function hostedFixture(protocol: 'ordinary' | 'interrupt' | 'stale-adverti
     await inner.startupDiagnostics.dispose()
     screen.dispose(); await rm(root, { recursive: true })
   })
-  return { core, client, input, writes, stop, submit, calls, loseAck: () => { lostAck = true } }
+  return { core, client, input, writes, stop, submit, terminalConfirmation, calls, loseAck: () => { lostAck = true } }
 }
 async function originalSurface(f: { client: Awaited<ReturnType<typeof hostedFixture>>['client'] }, id = 'original') {
   return await mount(<MobileConversationSurface client={f.client} agentSessionId={id} connection={connected} platform={platform()} />)
 }
 async function settle(view: Awaited<ReturnType<typeof mount>>, phase: 'confirmed' | 'rejected' | 'unknown', f: Awaited<ReturnType<typeof hostedFixture>>) {
-  await act(async () => { await f.submit.mock.results.at(-1)?.value?.catch(() => {}); await Promise.resolve() })
+  await vi.waitFor(() => expect(f.submit).toHaveBeenCalledOnce())
+  await act(async () => { await f.submit.mock.results[0]!.value.catch(() => {}) })
+  const original = f.submit.mock.calls[0]![0]
+  if (phase === 'confirmed' && original.admissionIntent) {
+    // First save may legitimately return waiting while the original PTY input is still in flight.
+    const confirmed = await f.terminalConfirmation
+    expect(confirmed.key).toMatchObject({ kind: 'prompt', agentSessionId: original.agentSessionId,
+      expectedRun: original.expectedRun, submissionId: original.operationId })
+  }
   await vi.waitFor(() => {
     const record = getDeviceWorkface().snapshot().record.conversation.attempts[0]?.[1]
     expect(record?.phase, JSON.stringify({ message: record?.message, inputReceipt: record?.inputReceipt, writes: f.writes })).toBe(phase)
