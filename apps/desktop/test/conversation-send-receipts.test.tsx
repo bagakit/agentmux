@@ -311,3 +311,13 @@ it.each(['terminal-confirmed', 'launch-carried'] as const)('uses a static unconf
   expect(mark.querySelector('[data-icon-animation]')).toBeNull()
   expect(mark.getAttribute('aria-label')).toContain('Agent 接收未确认')
 })
+
+it('keeps an unconfirmed captured message readable when only the saved record is complete', async () => {
+  const item = submission()
+  delete item.inputSubmission
+  await draw(item, {}, { native: page() })
+  expect(element.querySelectorAll('[data-conversation-event-id]')).toHaveLength(2)
+  expect(linkedMark().getAttribute('aria-label')).toContain('原输入状态未确认')
+  expect(linkedMark().querySelector('[data-semantic-icon="conversation.delivery-unconfirmed"]')).not.toBeNull()
+  expect(linkedMark().querySelector('[data-icon-animation]')).toBeNull()
+})
