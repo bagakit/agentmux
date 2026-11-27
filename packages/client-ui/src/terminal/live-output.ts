@@ -207,17 +207,6 @@ export class TerminalLiveOutputQueue implements Iterable<TerminalLiveItem> {
   }
 }
 
-/**
- * 这一块里 `afterByte` 之后的那截。
- *
- * Runtime offsets refer to the original bytes. Semantic text can be empty when a chunk ends
- * inside UTF-8, or can include a character begun in the preceding chunk; it cannot recreate
- * this payload. The existing xterm parser owns continuation across raw writes.
- */
-function dataAfterByte(chunk: TerminalLiveOutputChunk, afterByte: number): Uint8Array {
-  return afterByte <= chunk.startByte ? chunk.dataBytes : chunk.dataBytes.subarray(Math.max(0, afterByte - chunk.startByte))
-}
-
 /** Borrow a single original span through the parser callback; merge only separate spans. */
 export function joinTerminalByteSpans(parts: readonly Uint8Array[], bytes: number): Uint8Array {
   if (parts.length === 1) return parts[0]!
@@ -247,19 +236,24 @@ export function joinTerminalByteSpans(parts: readonly Uint8Array[], bytes: numbe
  */
 export function composeTerminalLiveOutputWrite(
   batch: readonly TerminalLiveOutputChunk[],
-  cursor: number
+  cursor: number,
+  throughByte = Infinity
 ): { dataBytes: Uint8Array; cursor: number; gap: boolean } {
   const parts: Uint8Array[] = []
   let bytes = 0
   let nextCursor = cursor
   let gap = false
   for (const chunk of batch) {
-    if (chunk.endByte <= nextCursor) continue
+    if (chunk.startByte >= throughByte) break
+    const endByte = Math.min(chunk.endByte, throughByte)
+    if (endByte <= nextCursor) continue
     if (chunk.startByte > nextCursor) gap = true
-    const suffix = dataAfterByte(chunk, nextCursor)
-    parts.push(suffix)
-    bytes += suffix.byteLength
-    nextCursor = chunk.endByte
+    const offset = Math.max(0, nextCursor - chunk.startByte)
+    const data = offset === 0 && endByte === chunk.endByte ? chunk.dataBytes
+      : chunk.dataBytes.subarray(offset, endByte - chunk.startByte)
+    parts.push(data)
+    bytes += data.byteLength
+    nextCursor = endByte
   }
   return { dataBytes: joinTerminalByteSpans(parts, bytes), cursor: nextCursor, gap }
 }

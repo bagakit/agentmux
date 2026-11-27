@@ -101,13 +101,13 @@ export async function hydrateTerminalReplay(
 /** Backfill from the last parsed cursor, leaving queued overlap to the existing byte composer. */
 export async function recoverTerminalRetainedOutput(options: {
   cursor: number
-  /** Latest known queued byte; an empty/short read cannot claim this discontinuity was recovered. */
+  /** Parse through this original byte boundary even when the owner returns a longer suffix. */
   throughByte: number
   read(afterByte: number): Promise<TerminalReplayResult>
   write(data: Uint8Array): Promise<void>
 }): Promise<{ cursor: number; gap: boolean; incomplete: boolean }> {
   const result = await options.read(options.cursor)
-  const composed = composeTerminalLiveOutputWrite(result.replay, options.cursor)
+  const composed = composeTerminalLiveOutputWrite(result.replay, options.cursor, options.throughByte)
   if (composed.gap && !result.gap) throw new Error('Retained history did not provide a continuous byte range.')
   // Use the byte composer's original byte suffix: an overlapping replay must never write
   // already-parsed bytes again. The hydration owner still yields between bounded parser writes.
