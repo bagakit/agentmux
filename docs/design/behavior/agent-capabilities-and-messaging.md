@@ -244,9 +244,9 @@ Derive 把一个或多个准确原 Agent 的资料交给一个明确的 Agent �
 - **用户动作。** 用户可新增自己的派生动作：菜单名、起点（新 Agent 读取原工作，可任选 Agent；或 Provider 原生 Fork 当前对话）、动作自有的指令正文，以及仅对新 Agent 起点有意义的默认 Agent。指令归动作所有，不引用 Prompts：Prompt 是输入框片段且需识别词，派生指令是交给新会话的任务说明。默认 Agent 只决定候选的首位与初始焦点，不跳过选择或自动创建。
 - **来源数。** 自定义指令可用于单个、多个或两种来源。已有指令未配置时沿用单个。Provider 原生 Fork 使用一个准确原对话；Take over、Fork 和 Pass on experience 继续沿各自单来源确认。菜单只显示能处理当前来源的动作。
 - **唯一目录。** 官方动作定义在 Core，不复制进用户列表；用户列表与官方动作的显隐由 Settings 的唯一 owner 保存，缺席即「没有用户动作、官方全部显示」且不回写，显式空列表保持为空。菜单、Settings 与公共 CLI 读取同一解析顺序：显示中的官方动作在前，用户动作按保存顺序在后。
-- **发起与呈现。** 新 Agent 起点沿 Take over 的同一中央选择区域与创建链路，显示「原 Agent → 动作名」、完整指令预览与 Agent 候选，只有明确选择才创建；它是与 Take over 不同的操作身份，并随发起时的指令冻结，晚到回执与重复点击沿该身份核对。新 Agent 的首条输入由 Core 同一组合函数生成：完整原会话上下文读取方式、原任务与诊断，加上用户指令；名称为「原 Agent 名 - 动作名」。Fork 起点沿原 Fork 审阅与目的地选择，指令作为分叉会话的首条消息。只读视图不提供用户动作。
+- **发起与呈现。** 普通 Agent 菜单的新 Agent 起点沿 Take over 的同一中央选择区域与创建链路，显示「原 Agent → 动作名」、完整指令预览与 Agent 候选，只有明确选择才创建；它是与 Take over 不同的操作身份。菜单本次审阅使用打开时的动作、起点与默认 Agent；编辑只改变本次指令。配置变化在下次打开时读取。晚到回执与重复点击沿本次冻结身份核对。新 Agent 的首条输入由 Core 同一组合函数生成：完整原会话上下文读取方式、原任务与诊断，加上用户指令；名称为「原 Agent 名 - 动作名」。Fork 起点沿原 Fork 审阅与目的地选择，指令作为分叉会话的首条消息。只读视图不提供用户动作。
 - **位置。** 有唯一已确认 Region 时，动作在该 Region 中央就地展开；Focus 卡片先导航到该 Region，再交由该 Region 准确消费，Session 或 Run 变化则不打开并说明。无位置或多位置时不猜位置，就地在 Focus 工作区一侧展开并显式选择目的地，不使用独立 Dialog 或全局遮罩。
-- **公共能力。** 定义经 `settings derived-actions ls|inspect|create|update|delete` 发现与编辑，官方动作只读、只接受显隐变更；用户动作经 `agent open --derive ACTION --from-session SID [--executor ID]` 在显式已有目的地执行。Core 在受理前读取同一定义与准确原 Session，展开为普通新 Agent 或原生 Fork 内容，与 App 菜单同一提示组合；托管 Agent 只能从自己的 Session 派生，官方动作沿各自原命令。未知结果沿原 operation id 查询，不另铸新身份重发。
+- **公共能力。** 定义经 `settings derived-actions ls|inspect|create|update|delete` 发现与编辑，官方动作只读、只接受显隐变更。支持单来源的用户动作经 `agent open --derive ACTION --from-session SID [--executor ID]` 在显式已有目的地执行；多来源任务通过 [Focus 原选区](focus-context.md#项目组讨论与建议) 交付，接收方沿 `focus read` 读取。Core 在受理前读取同一定义与准确原 Session，展开为普通新 Agent 或原生 Fork 内容。托管 Agent 只能从自己的 Session 派生，官方动作沿各自原命令。未知结果沿原 operation id 查询，不另铸新身份重发。
 
 ## Agents、队列与 Message Tools
 
