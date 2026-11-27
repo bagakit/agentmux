@@ -90,6 +90,12 @@ export const AMUX_PROTOCOL_DEFINITIONS = {
     "title": "Continue",
     "description": "The recovery workflow's continuation declaration for interrupted work in the same original Session. Reading the declaration leaves execution to that workflow."
   },
+  "conversation-quote": {
+    "tag": "amux:conversation-quote",
+    "form": "envelope",
+    "title": "Conversation annotation",
+    "description": "The author's note followed by the selected passage and original record location. The reference is for reading only."
+  },
   "focus-reference": {
     "tag": "amux:ref",
     "form": "envelope",
@@ -293,6 +299,10 @@ export const AMUX_PROTOCOL_TEMPLATES = {
   },
   "continue": {
     "wire": "<amux:continue />"
+  },
+  "conversation-quote": {
+    "header": "<amux:conversation-quote version=\"1\" source-session=\"{{source}}\" {{location}}>",
+    "wire": "{{note}}\n\n{{header}}\n{{quote}}\n<!-- span={{span}} -->\n</amux:conversation-quote>"
   },
   "focus-reference": {
     "wire": "<amux:ref kind=\"{{kind}}\" read-via=\"{{entry}}\">\n{{body}}\n</amux:ref>",
@@ -633,6 +643,18 @@ export const AMUX_PROTOCOL_PARAMETERS = {
   },
   "continue": {
     "wire": []
+  },
+  "conversation-quote": {
+    "header": [
+      "source",
+      "location"
+    ],
+    "wire": [
+      "note",
+      "header",
+      "quote",
+      "span"
+    ]
   },
   "focus-reference": {
     "wire": [
@@ -1156,6 +1178,18 @@ export const AMUX_PROTOCOL_EXAMPLES = {
       "label": "Continuation declaration",
       "template": "wire",
       "parameters": {}
+    }
+  ],
+  "conversation-quote": [
+    {
+      "label": "A note on a selected passage",
+      "template": "wire",
+      "parameters": {
+        "header": "<amux:conversation-quote version=\"1\" source-session=\"SESSION\" message-id=\"MESSAGE\">",
+        "quote": "The second paragraph.",
+        "note": "Please expand this point.",
+        "span": "105"
+      }
     }
   ],
   "focus-reference": [

@@ -426,6 +426,10 @@
       "types": "./dist/goal-responsibility.d.ts",
       "import": "./dist/goal-responsibility.js"
     },
+    "./conversation-quote": {
+      "types": "./dist/conversation-quote.d.ts",
+      "import": "./dist/conversation-quote.js"
+    },
     "./conversation": {
       "types": "./dist/conversation.d.ts",
       "import": "./dist/conversation.js"

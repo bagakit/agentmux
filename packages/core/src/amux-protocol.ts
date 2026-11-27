@@ -50,3 +50,8 @@ export const AGENTMUX_PROTOCOL_CATALOG: readonly AgentMuxProtocolCatalogEntry[] 
 export function encodeAmuxText(text: string): string {
   return text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('\r', '&#13;')
 }
+
+export function encodeAmuxAttribute(value: string): string {
+  return value.replace(/&/gu, '&amp;').replace(/</gu, '&lt;').replace(/"/gu, '&quot;')
+    .replace(/\t/gu, '&#9;').replace(/\r/gu, '&#13;').replace(/\n/gu, '&#10;')
+}

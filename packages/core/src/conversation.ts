@@ -1,3 +1,4 @@
+import { routedConversationId } from './conversation-record-location.js'
 import type { AgentConversationRecordSource, ConversationItemRef } from '@agentmux/conversation/records'
 export type { AgentConversationRecordSource, ConversationItemRef, ConversationRef } from '@agentmux/conversation/records'
 import { isCompleteConversationRecord, type ConversationProcessHeader, type ConversationDeferredRecord } from './conversation-process-detail.js'
@@ -115,7 +116,7 @@ export function projectConversationWindow(snapshot: import('./conversation-chang
     const deferred = unit.records.filter((record): record is ConversationDeferredRecord => !isCompleteConversationRecord(record))
     const primary = deferred.find(record => record.id === unit.event.anchorId) ?? deferred[0]!
     const header = primary.original.item, reference = primary.reference!
-    return { id: JSON.stringify([snapshot.hostId, unit.event.id]), rawId: reference.source.recordId,
+    return { id: routedConversationId(unit.event.id, snapshot.hostId), rawId: reference.source.recordId,
       agentSessionId: snapshot.agentSessionId, executionHostId: snapshot.hostId, sourceHostId: snapshot.sourceHostId,
       kind: header.kind === 'native' ? header.item.kind : 'activity', source: reference.source,
       content: '', contentParts: [], ...recordedTime(header.kind === 'native' ? header.item.startedAt : header.item.createdAt),
@@ -145,7 +146,7 @@ function createConversationRecordAdapter<Event extends ConversationEventFacts>(i
       : original.item.kind === 'user_message' ? 'user-message' : original.item.kind === 'assistant_message' ? 'assistant-message'
       : original.item.kind === 'system_message' ? 'system-message' : 'activity'
     const originalId = event?.id ?? record.id, routeHostId = input.routeHostId ?? input.executionHostId
-    return { id: input.routeHostId ? JSON.stringify([input.routeHostId, originalId]) : originalId, rawId: item.id, agentSessionId: input.agentSessionId,
+    return { id: routedConversationId(originalId, input.routeHostId), rawId: item.id, agentSessionId: input.agentSessionId,
       ...(routeHostId ? { executionHostId: routeHostId } : {}), sourceHostId: record.reference?.hostId ?? null, kind, source,
       content: user?.content ?? contentParts.flatMap(part => part.kind === 'text' ? [part.text] : []).join('\n'), contentParts,
       ...recordedTime(original.kind === 'native' ? original.item.startedAt : original.item.createdAt),

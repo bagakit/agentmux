@@ -1,4 +1,4 @@
-import { encodeAmuxText, renderAmuxProtocol } from './amux-protocol.js'
+import { encodeAmuxAttribute, encodeAmuxText, renderAmuxProtocol } from './amux-protocol.js'
 import { sameConnectionApplication } from './connections-contract.js'
 import { DOMParser, onWarningStopParsing, type Element } from '@xmldom/xmldom'
 import type { AgentMuxMessageEnvelope } from './agent-message-envelope.js'
@@ -31,11 +31,6 @@ export { AMUX_PROTOCOL_DEFINITIONS, type AmuxTriggerKind, type AmuxProtocolDecla
  * Keeping this pure-string render in its own module lets renderer code depend on the wrapper
  * shape via a specific import path without dragging node:* into its bundle.
  */
-function attributeText(value: string): string {
-  return value.replace(/&/gu, '&amp;').replace(/</gu, '&lt;').replace(/"/gu, '&quot;')
-    .replace(/\t/gu, '&#9;').replace(/\r/gu, '&#13;').replace(/\n/gu, '&#10;')
-}
-
 function reminderText(text: string): string {
   return renderAmuxProtocol('a2a', 'reminder', { text: encodeAmuxText(text) })
 }
@@ -44,8 +39,8 @@ export function renderAgentMuxMessageEnvelope(envelope: Pick<AgentMuxMessageEnve
   if (envelope.sender.kind === 'agent-session' && envelope.senderSessionId !== null) {
     // The authored body is opaque. Only the fixed final reminder is escaped, so
     // tags, code and even complete example envelopes inside the body stay exact.
-    return renderAmuxProtocol('a2a', 'wire', { sender: attributeText(envelope.senderSessionId),
-      mid: attributeText(envelope.messageId), body: envelope.body,
+    return renderAmuxProtocol('a2a', 'wire', { sender: encodeAmuxAttribute(envelope.senderSessionId),
+      mid: encodeAmuxAttribute(envelope.messageId), body: envelope.body,
       reminder: reminderText(AGENTMUX_A2A_REMINDER) })
   }
   if (envelope.sender.kind === 'external') {
@@ -85,7 +80,7 @@ function channelAttributes(channel: Omit<AgentMuxChannelDeclaration, 'raw'>): st
     ...(channel.profile?.name === undefined ? [] : [['name', channel.profile.name]]),
     ...(channel.profile?.avatarUrl === undefined ? [] : [['avatar-url', channel.profile.avatarUrl]]),
     ...(channel.profile === undefined ? [] : [['observed-at', String(channel.profile.observedAt)]]) ]
-  return fields.map(([key, value]) => key + '="' + attributeText(value!) + '"').join(' ')
+  return fields.map(([key, value]) => key + '="' + encodeAmuxAttribute(value!) + '"').join(' ')
 }
 
 /** Parse the producer header only. The complete body, including nested closing tags, stays opaque. */
@@ -156,7 +151,7 @@ export function renderAgentMuxMessageReferences(references: readonly { senderSes
   if (references.length === 0) return ''
   const single = references.length === 1 && reminder === undefined
   const items = references.map(reference => renderAmuxProtocol('a2a-reference', single ? 'wire' : 'row',
-    { sender: attributeText(reference.senderSessionId), mid: attributeText(reference.messageId) }))
+    { sender: encodeAmuxAttribute(reference.senderSessionId), mid: encodeAmuxAttribute(reference.messageId) }))
   if (single) return items[0]!
   if (reminder !== undefined) items.push(reminderText(reminder))
   return renderAmuxProtocol('a2a-reference', 'batch', { items: items.join('\n') })
@@ -283,7 +278,7 @@ function parseA2aMetadata(sender: string, messageId: string): { sender: string; 
     const metadata = new DOMParser({ onError: onWarningStopParsing }).parseFromString(`<a2a from="${sender}" msg-id="${messageId}"/>`, 'text/xml').documentElement
     if (!metadata || !attributes(metadata, ['from', 'msg-id']) || metadata.childNodes.length) return null
     const decodedSender = metadata.getAttribute('from')!, decodedMessageId = metadata.getAttribute('msg-id')!
-    if (attributeText(decodedSender) !== sender || attributeText(decodedMessageId) !== messageId) return null
+    if (encodeAmuxAttribute(decodedSender) !== sender || encodeAmuxAttribute(decodedMessageId) !== messageId) return null
     return { sender: decodedSender, messageId: decodedMessageId }
   } catch { return null }
 }
