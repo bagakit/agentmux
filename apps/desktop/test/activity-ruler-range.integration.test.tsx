@@ -244,6 +244,8 @@ it('gives the guide a real invoker and closes the original passive readout witho
   expect(guide).not.toBeNull(); expect(guide.getAttribute('popover')).toBe('auto')
   expect(guide.getAttribute('role')).toBe('dialog')
   expect(document.getElementById(guide.getAttribute('aria-labelledby')!)?.textContent).toBe('Timeline guide')
+  expect(container.querySelector('.activity-ruler__summary .activity-ruler__count')?.textContent).toBe('5 loaded')
+  expect(guide.textContent).toContain('Each source can have unread records between the times shown.')
   expect(guide.textContent).toContain('Unmarked time is unknown')
   expect(guide.querySelector('[data-key="range"]')?.getAttribute('data-axis')).toBe(scale().axis)
   const body = container.querySelector('#original-body'), draft = container.querySelector('textarea')!

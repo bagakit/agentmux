@@ -1714,7 +1714,7 @@ createInterface({input:process.stdin}).on('line',line=>{const r=JSON.parse(line)
   expect(ids()).toEqual(['record-352', 'record-353'])
   expect(container.querySelector('.activity-feed__reading')).toBeNull()
   expect(container.querySelector('.activity-feed__reading-status')).toBeNull()
-  expect(container.querySelector('.activity-ruler__count')!.textContent).toBe('2 records')
+  expect(container.querySelector('.activity-ruler__count')!.textContent).toBe('2 loaded')
   expect(requests).toHaveLength(3) // The Activity and two input-summary consumers each own one current source cut.
  })
  it('keeps a no-record first read visible in the public loading surface without an invented zero-count slider', async () => {

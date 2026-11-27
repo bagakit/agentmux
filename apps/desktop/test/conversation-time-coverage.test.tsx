@@ -117,7 +117,7 @@ it('actual Activity keeps its first Provider page, pending status and original R
   expect(pending).not.toBeNull()
   expect(pending.getAttribute('role')).toBe('status'); expect(pending.getAttribute('aria-live')).toBe('polite')
   expect(pending.textContent).toBe('Loading earlier…'); expect(earlier.querySelector('[data-semantic-icon="status.loading"]')).not.toBeNull()
-  expect(host.querySelector('.activity-ruler__count')!.textContent?.trim()).toBe('100 records')
+  expect(host.querySelector('.activity-ruler__count')!.textContent?.trim()).toBe('100 loaded')
   expect(host.querySelector('.activity-feed__loading-layer, .activity-feed__empty-reading')).toBeNull()
   await act(async () => f.release())
   await wait(() => { expect(ids()).toHaveLength(300); expect(earlier.getAttribute('aria-busy')).toBeNull() })
