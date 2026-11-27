@@ -13230,7 +13230,7 @@ export class AgentMuxClient {
       }
       const pending = this.requireAgentSession(session.agentSessionId).pendingInteraction
       // Capture once before the side effect. A later ACK cannot modify a new request.
-      const requestId = source === 'user' && !pending?.nativeInput && pending?.request.evidence.source === 'native-hook'
+      const requestId = source === 'user' && inputKind !== 'posture' && !pending?.nativeInput && pending?.request.evidence.source === 'native-hook'
         ? pending.request.id : undefined
       const expectedByte = run.acceptedInputBytes
       if (!dispatch && expectedByte === null) {
@@ -13276,8 +13276,17 @@ export class AgentMuxClient {
             acceptedThroughByte: accepted.appliedByteRange.endByte }
         } else {
           await diagnostic.measure('input-authority', () => this.assertRawInputCurrent(call))
-          if (!sameRun(this.requireAgentSession(session.agentSessionId).run, session.run)) throw new AgentMuxError(
+          const current = this.requireAgentSession(session.agentSessionId)
+          if (!sameRun(current.run, session.run)) throw new AgentMuxError(
             'Agent Session changed before native Input dispatch.', 'STALE_AGENT_SESSION')
+          if (inputKind === 'posture') {
+            // The native request can arrive while the original input authority is being checked.
+            const request = agentInteractionActiveRequest(current.pendingInteraction)
+            if (request?.agentSessionId === current.agentSessionId && request.evidence.source === 'native-hook' &&
+                request.evidence.run?.runId === current.run.runId) throw new AgentMuxError(
+              'Answer the pending Agent interaction in the original Session before changing posture.', 'AGENT_INTERACTION_PENDING',
+              undefined, { disposition: 'not_applied', confirmedInputBytes: 0 })
+          }
           this.assertAgentRun(session, run)
           const ownerInstanceId = this.kernel.identity().daemonInstanceId
           diagnostic.executionOwner(ownerInstanceId)
