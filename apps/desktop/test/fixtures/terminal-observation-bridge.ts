@@ -49,11 +49,15 @@ vi.mock('@agentmux/core', async importOriginal => ({ ...await importOriginal<typ
   AgentMuxControlServer: class { async start() {} async stop() {} }
 }))
 vi.mock('@agentmux/demand', () => ({ openDemandStore: () => ({ subscribe: () => () => {} }) }))
-vi.mock('../../src/main/browser-profile-manager', () => ({ BrowserProfileManager: class { async initialize() {} async dispose() {} onChange() { return () => {} } } }))
+vi.mock('../../src/main/browser-profile-manager', async () => ({
+  BrowserProfileManager: (await import('../helpers/settings-ipc-fixture')).SettingsBrowserProfiles
+}))
 vi.mock('../../../../packages/browser/src/browser-operation-journal.ts', () => ({ BROWSER_OPERATION_JOURNAL_FILE: 'private.json',
   BrowserOperationFileStore: class {}, BrowserOperationJournal: class { async ready() {} } }))
 vi.mock('../../../../packages/browser/src/browser-ref-ledger-store.ts', () => ({ BrowserRefLedgerStore: class {} }))
-vi.mock('../../src/main/browser-view-manager', () => ({ BrowserViewManager: class { setPresentationWindowOwner() {} release() {} dispose() {} } }))
+vi.mock('../../src/main/browser-view-manager', async () => ({
+  BrowserViewManager: (await import('../helpers/settings-ipc-fixture')).SettingsBrowserViews
+}))
 vi.mock('../../src/main/agent-notifier', () => ({ createAgentNotifier: () => ({ dispose() {} }) }))
 import '../../src/preload/index'
 import { registerIpc } from '../../src/main/ipc'

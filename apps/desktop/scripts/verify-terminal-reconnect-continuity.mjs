@@ -22,12 +22,14 @@ const sources = [
   'apps/desktop/test/renderer-session-events.test.ts', 'apps/desktop/test/terminal-initial-observation-recovery.test.tsx',
   'apps/desktop/test/fixtures/terminal-connection-event.ts', 'apps/desktop/test/fixtures/terminal-observation-bridge.ts',
   'apps/desktop/test/fixtures/input-authority-pty.mjs', 'apps/desktop/test/helpers/isolate-core-environment.ts',
+  'apps/desktop/test/helpers/settings-ipc-fixture.ts',
   'apps/desktop/test/tsconfig.terminal-reconnect.json', config,
   'apps/desktop/test/session-continuity-core.config.mts', 'packages/core/test/hook-postcommit-observation.vitest.config.mts',
   'packages/core/test/helpers/headless-runtime-fixture.ts', 'packages/core/test/fixtures/headless-runtime-worker.mjs',
   'packages/core/src/hosted-client.ts', 'packages/core/src/public-rpc-client.ts', 'packages/core/src/hosted-value.ts',
   ...['index', 'client', 'headless-runtime', 'hosted-runtime-service', 'hosted-client', 'public-rpc-client',
     'hosted-value', 'ctxmux-run-adapter', 'terminal-continuation'].map(name => 'packages/core/dist/' + name + '.js'),
+  'packages/terminal-semantics/dist/headless.js', 'packages/terminal-semantics/dist/xterm-headless.cjs',
   'packages/core/vendor/ctxmux/' + process.platform + '-' + process.arch + '/bin/ctxmuxd',
   'apps/desktop/scripts/verify-terminal-reconnect-continuity.mjs'
 ]

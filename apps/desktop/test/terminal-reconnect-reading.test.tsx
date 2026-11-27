@@ -85,8 +85,9 @@ async function ready(value: SessionAttachResult) {
 beforeEach(async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true); vi.stubGlobal('OffscreenCanvas', undefined)
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
-  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(() => ({ font: '',
-    measureText: () => ({ width: 8, actualBoundingBoxDescent: 2, actualBoundingBoxAscent: 10 }) }) as unknown as CanvasRenderingContext2D)
+  const measurement = { font: '', measureText: () => ({ width: 8, actualBoundingBoxDescent: 2, actualBoundingBoxAscent: 10 }) }
+  const getContext = (kind: string) => kind === '2d' ? measurement as unknown as CanvasRenderingContext2D : null
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(getContext as HTMLCanvasElement['getContext'])
   fixture.terminals.length = 0
   vi.spyOn(api.sessions, 'onEvent').mockImplementation(listener => { receive = listener; return () => {} })
   vi.spyOn(api.sessions, 'detach').mockResolvedValue()

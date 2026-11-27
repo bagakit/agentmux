@@ -9,6 +9,10 @@ const workspaceAliases = readdirSync(packages).flatMap(name => {
   return Object.entries(pkg.exports ?? {}).flatMap(([key, value]) => {
     const entry = typeof value === 'string' ? value : (value as { import?: string }).import
     if (!entry?.startsWith('./dist/')) return []
+    // This export loads the generated xterm adapter beside its published entry.
+    if (pkg.name === '@agentmux/terminal-semantics' && key === './headless') {
+      return [{ find: pkg.name + '/headless', replacement: fileURLToPath(new URL(entry, manifest)) }]
+    }
     const source = new URL(entry.replace(/^\.\/dist\/(?:src\/)?/, './src/').replace(/\.js$/, '.ts'), manifest)
     return existsSync(source) ? [{ find: key === '.' ? pkg.name : pkg.name + key.slice(1), replacement: fileURLToPath(source) }] : []
   })
