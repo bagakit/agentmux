@@ -78,6 +78,7 @@ try{
   ['native-session-binding','packages/providers/src/codex/turn-evidence.ts',"if (meta.type !== 'session_meta' || (meta.payload?.session_id ?? meta.payload?.id) !== handle.sessionId) return null","if (meta.type !== 'session_meta') return null"],
   ['checkpoint-screen-attributes','packages/core/src/screen-evidence.ts','else built.accept(step)',"else if (step.type !== 'restore') built.accept(step)"],
   ['checkpoint-frame-proof','packages/core/src/screen-evidence.ts',"built.accept({ type: 'frame-history', chunks: frames.replay, resizeRevision, geometryBoundaryByte: geometryBoundary })",'/* deliberately omit the real frame proof */'],
+  ['one-frame-read-per-run','packages/core/src/screen-evidence.ts',' && !this.frameReads.has(runId)',''],
   ['transport-source-binding','packages/core/src/prompt-submission.ts','provider.verifyPromptExecutionTransport && transportEvidence?.sourceId !== nativeEvidence?.sourceId','false'],
   ['transport-boundary','packages/core/src/prompt-submission.ts','provider.verifyPromptExecutionTransport && !await provider.verifyPromptExecutionTransport({ ...nativeContext,','false && !await provider.verifyPromptExecutionTransport({ ...nativeContext,'],
   ['cold-resize-old-frame','packages/core/src/screen-evidence.ts','frameFence?.resizeRevision === resizeRevision ? frameFence.outputByte : undefined','frameFence?.outputByte'],

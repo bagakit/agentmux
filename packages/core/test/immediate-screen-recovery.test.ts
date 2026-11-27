@@ -81,11 +81,12 @@ it('cold retry accepts only a real closed frame after its durable refresh fence 
 it('keeps a live grid usable during slow frame replay and rejects a late frame from before the live cut', async () => {
  const previousFrame = frame('>', 'placeholder'), cut = previousFrame.length
  const stalled = Promise.withResolvers<unknown>()
+ const replay = vi.fn(() => stalled.promise)
  let deliver!: (event: CtxmuxAdapterObservationEvent) => void
  const store = new AgentScreenEvidenceStore({
   providers: new AgentProviderRegistry(),
   kernel: {
-   replay: () => stalled.promise,
+   replay,
    observeOutput: async (_id: string, _after: number, listener: typeof deliver) => {
     deliver = listener
     return { run: { runId: 'private', cols: 100, rows: 30, latestOutputBytes: cut }, resizeRevision: 5, gap: null, close: vi.fn(async () => {}),
@@ -108,5 +109,13 @@ it('keeps a live grid usable during slow frame replay and rejects a late frame f
   const close = Buffer.from('\x1b[?2026l')
   liveOutput(liveCut, close)
   await expect(store.wait(session, liveCut, true, () => true, options)).resolves.toBe(liveCut + close.length)
+  const pendingAgain = Promise.withResolvers<unknown>()
+  replay.mockReturnValue(pendingAgain.promise)
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+   store.discard(session.agentSessionId)
+   await expect(store.wait(session, cut, false, () => true, { ...options, requireCompleteFrame: false })).resolves.toBe(cut)
+  }
+  expect(replay).toHaveBeenCalledTimes(2)
+  pendingAgain.reject(new Error('Private frame read ended'))
  } finally { store.discardAll() }
 })
