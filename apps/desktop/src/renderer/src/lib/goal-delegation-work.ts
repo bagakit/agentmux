@@ -24,7 +24,7 @@ export function applyGoalDelegationResult(result: GoalDelegationResult, request 
     const { delegationObservationIssue, planState: _previousDerivation, planStateIssue: _previousStateIssue, ...retained } = original
     const demands = { ...state.demands, [result.goalId]: { ...retained, ...(result.goalState ? result.goalState : {}), updatedAt: Math.max(original.updatedAt, result.goalUpdatedAt), delegations: result.delegations,
       delegationReadCut: { goalUpdatedAt: result.goalUpdatedAt, request },
-      delegationObservations: result.observations ?? original.delegationObservations,
+      ...(result.observations ? { delegationObservations: result.observations } : {}),
       ...(result.observations === undefined && delegationObservationIssue ? { delegationObservationIssue } : {}),
       ...(result.dispatches ? { dispatches: result.dispatches } : {}),
       ...(result.progressUpdates ? { progressUpdates: result.progressUpdates } : {}),
