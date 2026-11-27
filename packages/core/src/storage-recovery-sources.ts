@@ -69,6 +69,8 @@ export function sessionRecoverySource(store: AgentMuxFileAgentSessionStore): Rec
     return await store.previewRecoveryPromptAdmission(input)
   }
   return { id: 'core.sessions', ownedPaths: [store.path, store.path + '.sqlite-identity', store.path + '.sqlite-identity.original'], capture: directory => store.captureRecovery(directory),
+    confirmProviderCoverage: (originalDatabase, retainedDatabase, sessionIds) =>
+      store.confirmProviderRecoveryBindings(originalDatabase, retainedDatabase, sessionIds).catch(() => false),
     prepareRestore: async (members, directory) => {
       await mkdir(directory, { mode: 0o700 })
       const database = members.find(member => member.id === 'database')

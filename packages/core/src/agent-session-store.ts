@@ -3516,6 +3516,28 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
     )[0] ?? null, signal, true)
   }
 
+  /** Inspect exact reading bindings in committed SQLite cuts without opening a writer or initializing storage. */
+  async confirmProviderRecoveryBindings(originalFile: string, retainedFile: string, sessionIds: readonly string[]): Promise<boolean> {
+    const read = async (path: string) => {
+      const db = await readCurrentSessionDatabase(path, { readOnly: true })
+      if (!db) return null
+      try {
+        db.exec('BEGIN')
+        const incarnation = db.prepare('SELECT incarnation FROM identity').get()?.incarnation
+        const bindings = sessionIds.map(id => {
+          const source = this.historySource(db, id), history = source?.history
+          if (source?.state === 'deleted' || source?.hostId !== 'local' || history?.nativeHandle?.kind !== 'provider') return null
+          return { id: source.agentSessionId, createdAt: history.createdAt, providerId: history.providerId,
+            workspacePath: history.workspacePath, handle: history.nativeHandle }
+        })
+        return typeof incarnation === 'string' && incarnation && bindings.every(binding => binding !== null)
+          ? { incarnation, bindings } : null
+      } finally { db.close() }
+    }
+    const original = await read(originalFile)
+    return original !== null && isDeepStrictEqual(original, await read(retainedFile)) && isDeepStrictEqual(original, await read(this.path))
+  }
+
   private historySource(db: DatabaseSync, agentSessionId: string): AgentSessionHistoryDescriptor | null {
     const activeRow = db.prepare(activeHistorySourceSql).get(agentSessionId)
     if (activeRow) return activeSessionHistorySource(JSON.parse(String(activeRow.json)), agentSessionId)

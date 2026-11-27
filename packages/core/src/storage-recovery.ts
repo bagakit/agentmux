@@ -9,6 +9,7 @@ import { readProtectedIdentityFile } from './immutable-identity-file.js'
 import { isObjectId, mintObjectId } from './object-id.js'
 import { createRequire } from 'node:module'
 import { StorageRestoreOperations, type RestorePreflight, type RestoreObservation } from './storage-restore.js'
+import { planRecoveryCoverage, retainedProviderCoverageGap, validRetainedProviderCoverage, type RetainedProviderCoverageOrigin } from './storage-recovery-coverage.js'
 
 export type RecoveryGap = { sourceId: string; memberId?: string; code: string }
 export type RecoverySourceMember = { id: string; file: string; target: string; kind: 'file' | 'session-database'; capturedAt: number; revision?: string }
@@ -25,6 +26,8 @@ export type RecoverySource = {
   restoreMissing?(member: RecoveryRestoreMember): Promise<'restored' | 'same' | 'conflict'>
   previewInput?(file: string, selector: RecoveryInputSelector): Promise<{ baselineHash: string; resultHash: string }>
   restoreInput?(file: string, selector: RecoveryInputSelector, baselineHash: string, resultHash: string): Promise<void>
+  /** The original Session Store confirms Provider reading identity across committed cuts. */
+  confirmProviderCoverage?(originalDatabase: string, retainedDatabase: string, sessionIds: readonly string[]): Promise<boolean>
   subscribe?(changed: () => void, unavailable?: (issue: RecoveryGap) => void): () => void
 }
 export type RecoveryRestoreContext = { original(memberId: string): Promise<RecoveryRestoreMember | null>; inputCutSourceSHA256: string }
@@ -38,6 +41,7 @@ export type RecoveryManifest = {
   schema: 'agentmux.recovery-generation.v1'; generationId: string; namespace: string; createdAt: number
   sources: { id: string; revision: string; capturedAt: number; members: RecoveryMember[] }[]
   gaps: RecoveryGap[]
+  retainedProviderCoverage?: RetainedProviderCoverageOrigin
 }
 export type RecoveryGeneration = { generationId: string; namespace: string; createdAt: number; memberCount: number; gaps: RecoveryGap[]; manifestHash: string;
   verification?: 'members' | 'manifest-only'; coverage?: Array<{ sourceId: string; memberId: string; kind: RecoverySourceMember['kind'] }> }
@@ -72,12 +76,14 @@ type RetentionSelection = {
   removed: RecoveryRetentionPoint[]
   extraRetained: RecoveryRetentionPoint[]
   referenced: Set<string>
+  publications: RecoveryManifest[]
   evidence: {
     manifests: Array<{ generationId: string; manifestHash: string }>
     restoreReferences: Array<{ generationId: string; manifestHash: string }>
+    publications: Array<{ generationId: string; manifestHash: string }>
   }
 }
-const retentionPoint = ({ generationId, createdAt }: RecoveryGeneration): RecoveryRetentionPoint => ({ generationId, createdAt })
+const retentionPoint = ({ generationId, createdAt }: RecoveryRetentionPoint): RecoveryRetentionPoint => ({ generationId, createdAt })
 function isOrdinaryGenerationCount(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 1
 }
@@ -331,7 +337,7 @@ export class AgentMuxStorageRecovery {
     for (const source of sources) { if (!source.id || this.sources.has(source.id)) invalid('Recovery source identities must be unique.'); this.sources.set(source.id, source) }
   }
   start(): void {
-    void this.list().then(values => { this.latest ??= values[0] ?? null }).catch(error => { this.failure = issueCode(error) })
+    void this.list().then(values => { this.latest ??= values.find(value => !value.gaps.some(retainedProviderCoverageGap)) ?? null }).catch(error => { this.failure = issueCode(error) })
     for (const source of this.sources.values()) this.attachSource(source)
     this.changed()
   }
@@ -463,7 +469,7 @@ export class AgentMuxStorageRecovery {
     if (!isOrdinaryGenerationCount(ordinaryGenerations)) invalid('Enter a positive whole number of ordinary recovery generations.')
     const generations = await this.listGenerations(true)
     const policy = await this.readRetentionPolicy() ?? this.unsavedRetentionPolicy(generations.length > 0)
-    const selection = await this.planRetention(generations, ordinaryGenerations)
+    const selection = await this.planRetention(generations, ordinaryGenerations, true)
     const objects = await this.unreferencedObjects(selection.referenced)
     const plan: RecoveryRetentionPlan = {
       ordinaryGenerations, policy, removeGenerations: selection.removed, extraRetainedGenerations: selection.extraRetained,
@@ -645,6 +651,7 @@ export class AgentMuxStorageRecovery {
     const bytes = await readFile(path, 'utf8'), manifest = JSON.parse(bytes) as RecoveryManifest
     if (stamp(before) !== stamp(await lstat(path, { bigint: true }))) invalid('The original recovery manifest changed during inspection.')
     if (manifest.schema !== 'agentmux.recovery-generation.v1' || manifest.namespace !== this.namespace || manifest.generationId !== generationId || !Array.isArray(manifest.sources) || !Array.isArray(manifest.gaps)) invalid('The recovery generation belongs to another namespace or is unreadable.')
+    if (!validRetainedProviderCoverage(manifest)) invalid('The retained Provider coverage does not identify its original cut.')
     const keys = new Set<string>()
     for (const source of manifest.sources) for (const member of source.members) {
       const key = JSON.stringify([source.id, member.id]); if (keys.has(key)) invalid('An original recovery source is ambiguous.'); keys.add(key)
@@ -772,7 +779,7 @@ export class AgentMuxStorageRecovery {
     }
     if (removed) await syncPath(join(this.directory, 'objects'))
   }
-  private async planRetention(generations: readonly RecoveryGeneration[], ordinaryGenerations: number): Promise<RetentionSelection> {
+  private async planRetention(generations: readonly RecoveryGeneration[], ordinaryGenerations: number, compactProviderCoverage: boolean): Promise<RetentionSelection> {
     const entries: Array<{ generation: RecoveryGeneration; manifest: RecoveryManifest; hash: string }> = []
     for (const generation of generations) {
       const entry = await this.readManifest(generation.generationId)
@@ -780,7 +787,8 @@ export class AgentMuxStorageRecovery {
       entries.push({ generation, ...entry })
     }
     // Coverage gaps cannot evict the last fully covered generation.
-    const ordinary = new Set(generations.slice(0, ordinaryGenerations).map(value => value.generationId))
+    const fullCuts = entries.filter(entry => !entry.manifest.retainedProviderCoverage)
+    const ordinary = new Set(fullCuts.slice(0, ordinaryGenerations).map(entry => entry.generation.generationId))
     const retained = new Set(ordinary)
     // An admitted recovery operation pins its immutable evidence across captures
     // and owner restarts, including an operation with an unknown apply reply.
@@ -792,32 +800,31 @@ export class AgentMuxStorageRecovery {
       if (manifestHashes.get(generationId) !== manifestHash) invalid('A retained restore reference could not be confirmed.')
       retained.add(generationId)
     }
-    const complete = generations.find(value => value.gaps.length === 0); if (complete) retained.add(complete.generationId)
-    const latestManifest = entries[0]?.manifest
-    const incompleteSources = new Set(latestManifest?.gaps.map(gap => gap.sourceId)), coveredMembers = new Set<string>()
-    const covered = new Set<string>()
-    for (const { generation, manifest } of entries) {
-      for (const source of manifest.sources) {
-        if (incompleteSources.has(source.id)) for (const member of source.members) {
-          const key = JSON.stringify([source.id, member.id])
-          if (!coveredMembers.has(key)) { retained.add(generation.generationId); coveredMembers.add(key) }
-        }
-        if (!source.members.length || covered.has(source.id) || manifest.gaps.some(gap => gap.sourceId === source.id)) continue
-        // An unavailable sibling source does not make this exact original cut
-        // disposable. Keep the newest verified complete cut for each owner.
-        retained.add(generation.generationId); covered.add(source.id)
-      }
-    }
+    const complete = fullCuts.find(entry => entry.manifest.gaps.length === 0)
+    if (complete) retained.add(complete.generation.generationId)
+    const session = this.sources.get('core.sessions'), confirm = session?.confirmProviderCoverage
+    const publications = await planRecoveryCoverage(entries, retained, compactProviderCoverage && confirm ? (original, newer, sessionIds) =>
+      original.target === session.ownedPaths?.[0] ? confirm(this.blobPath(original.sha256), this.blobPath(newer.sha256), sessionIds) : Promise.resolve(false) : undefined)
     const referenced = new Set<string>()
     for (const { generation, manifest } of entries) if (retained.has(generation.generationId))
       for (const source of manifest.sources) for (const member of source.members) referenced.add(member.sha256)
+    for (const manifest of publications) for (const source of manifest.sources) for (const member of source.members) referenced.add(member.sha256)
     return { removed: generations.filter(value => !retained.has(value.generationId)).map(retentionPoint),
-      extraRetained: generations.filter(value => retained.has(value.generationId) && !ordinary.has(value.generationId)).map(retentionPoint),
-      referenced, evidence: { manifests, restoreReferences } }
+      extraRetained: [...generations.filter(value => retained.has(value.generationId) && !ordinary.has(value.generationId)).map(retentionPoint),
+        ...publications.filter(manifest => !manifestHashes.has(manifest.generationId)).map(retentionPoint)],
+      referenced, publications, evidence: { manifests, restoreReferences, publications: publications.map(manifest => ({
+        generationId: manifest.generationId, manifestHash: recoveryDigest(JSON.stringify(manifest) + '\n') })) } }
   }
   private async applyRetentionSelection(selection: RetentionSelection, objects?: RetentionObject[]): Promise<RetentionObject[]> {
     const manifestDirectory = join(this.directory, 'generations')
     const candidates = objects ?? await this.unreferencedObjects(selection.referenced)
+    for (const manifest of selection.publications) {
+      const path = this.manifestPath(manifest.generationId), bytes = JSON.stringify(manifest) + '\n', expectedHash = recoveryDigest(bytes)
+      const existing = await this.readManifest(manifest.generationId).catch(error => { if (absent(error)) return null; throw error })
+      if (!existing) await durableWriteFile(path, bytes, { mode: 0o600, requireDirectorySync: true })
+      if ((existing ?? await this.readManifest(manifest.generationId)).hash !== expectedHash) invalid('The retained Provider coverage changed before publication.')
+      await syncFile(path)
+    }
     for (const point of selection.removed) await unlink(this.manifestPath(point.generationId))
     await this.pruneUnreferencedObjects(candidates, selection.evidence.manifests.length ? manifestDirectory : this.directory)
     if (selection.removed.length && !candidates.length) await syncPath(manifestDirectory)
@@ -826,7 +833,7 @@ export class AgentMuxStorageRecovery {
   private async prune(generationId: string): Promise<void> {
     const generations = await this.listGenerations(true)
     const policy = await this.retentionPolicyAfterPublication(generationId, generations)
-    const selection = await this.planRetention(generations, policy.ordinaryGenerations)
+    const selection = await this.planRetention(generations, policy.ordinaryGenerations, policy.configuration !== 'existing')
     await this.applyRetentionSelection(selection)
   }
 }
