@@ -33,6 +33,16 @@ afterEach(async () => { await act(async () => root.unmount()); host.remove(); ge
 const render = (body: ReactNode) => act(async () => root.render(<ClientUiProvider platform={platform}>{body}</ClientUiProvider>))
 const paragraphs = (node: Element) => [...node.querySelectorAll('p')].map(p => p.textContent).join('\n\n')
 const openDetails = async (node: HTMLDetailsElement) => act(async () => { node.open = true; node.dispatchEvent(new Event('toggle')) })
+async function inspectLinked(entry: HTMLElement) {
+  await act(async () => entry.querySelector<HTMLButtonElement>('.conversation-receipt-mark')!.click())
+  const panel = entry.querySelector<HTMLElement>('[role="dialog"][aria-label="投递状态"]')!
+  expect(panel.textContent).toContain('原生记录已对应')
+  await act(async () => panel.querySelector<HTMLButtonElement>('.conversation-receipt-panel__original')!.click())
+  expect(entry.querySelector('[role="dialog"][aria-label="原提交"]')).toBe(panel)
+  return panel
+}
+const escape = () => act(async () => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })) })
+
 it.each(['shared', 'desktop'])('uses native primary and each exact submission fact in actual %s with full original Copy/details', async surface => {
   const t = snapshot([submission(), submission('failed-attempt', true, 'failed')]), copy = vi.spyOn(platform, 'copyText')
   await render(surface === 'shared' ? <ConversationView sessionId={sid} executionHostId="selected-route" page={page()} timeline={t} />
@@ -46,18 +56,15 @@ it.each(['shared', 'desktop'])('uses native primary and each exact submission fa
   expect([...entries].map(entry => Boolean(entry.querySelector('[data-receipt-tail]')))).toEqual([true, true])
   for (const entry of entries) {
     expect(entry.dataset.nativeReadable).toBe('true')
-    expect(entry.querySelector<HTMLDetailsElement>('details')!.open).toBe(false)
-    const summary = entry.querySelector('summary')!
-    expect(summary.textContent).toContain('原生记录已对应'); expect(summary.querySelector('time')?.textContent).toBe(formatClock(submission().createdAt))
-    expect(summary.textContent).not.toContain('Original device'); expect(summary.textContent).not.toContain('消息工具')
-    expect(summary.textContent).not.toContain('source-owner'); expect(summary.querySelector('.log-turn__body')).toBeNull()
-    expect(summary.querySelector('.message-disclosure__preview')).toBeNull()
-    expect(summary.textContent).toContain('展开原文')
+    const mark = entry.querySelector<HTMLButtonElement>('.conversation-receipt-mark')!
+    expect(mark.getAttribute('aria-expanded')).toBe('false')
+    expect(mark.querySelector('time')?.textContent).toBe(formatClock(submission().createdAt))
+    expect(mark.textContent).not.toContain('Original device')
+    expect(entry.querySelector('.log-turn__body, .message-disclosure__preview, [role="dialog"]')).toBeNull()
   }
-  expect(entries[0]!.querySelector('summary')!.textContent).toContain('原生记录已对应')
-  expect(entries[1]!.dataset.status).toBe('failed'); expect(entries[1]!.querySelector('summary')!.textContent).toContain('送达待核实')
-  expect(entries[1]!.querySelector('summary')!.textContent).not.toContain('已进入对话')
-  await openDetails(entries[0]!.querySelector<HTMLDetailsElement>('details')!)
+  expect(entries[1]!.dataset.status).toBe('failed')
+  expect(entries[1]!.querySelector('.conversation-receipt-mark')?.getAttribute('aria-label')).toContain('原提交记录失败')
+  await inspectLinked(entries[0]!)
   expect(entries[0]!.querySelector('dl.conversation-input-details__facts')).toBeNull()
   expect(paragraphs(entries[0]!.querySelector('.log-turn__body')!)).toBe(original)
   await act(async () => entries[0]!.querySelector<HTMLButtonElement>('[aria-label="Copy message"]')!.click()); expect(copy.mock.calls.at(-1)?.[0]).toBe(original)
@@ -65,20 +72,41 @@ it.each(['shared', 'desktop'])('uses native primary and each exact submission fa
   expect(entries[0]!.textContent).toContain('original-input'); expect(entries[0]!.textContent).toContain('source-owner')
   expect(entries[0]!.textContent).toContain('不是原生接纳或执行完成时间')
   expect(entries[0]!.textContent).toContain('Original device'); expect(entries[0]!.textContent).toContain('消息工具')
-  const raw = [...entries[0]!.querySelectorAll<HTMLDetailsElement>('details')].find(detail => detail.firstElementChild?.textContent === 'Original record JSON')!
+  const raw = [...entries[0]!.querySelectorAll<HTMLDetailsElement>('details')].find(detail => detail.firstElementChild?.textContent === '原始记录 JSON')!
   expect(raw).toBeDefined(); await openDetails(raw)
   expect(JSON.parse(raw.querySelector('pre')!.textContent!)).toEqual(t.items[0])
   await act(async () => raw.querySelector<HTMLButtonElement>('[aria-label="Copy original record"]')!.click())
   expect(JSON.parse(copy.mock.calls.at(-1)![0])).toEqual(t.items[0])
   expect(entries[0]!.dataset.messageSourceKey).toBe(conversationMessageSourceKey(sid, { kind: 'captured', recordId: 'original-input' }))
   expect(host.querySelectorAll('[data-original-contribution]')).toHaveLength(0)
-  await openDetails(entries[1]!.querySelector<HTMLDetailsElement>('details')!); expect(paragraphs(entries[1]!.querySelector('.log-turn__body')!)).toBe(original)
+  await inspectLinked(entries[1]!)
+  expect(paragraphs(entries[1]!.querySelector('[role="dialog"] .log-turn__body')!)).toBe(original)
   expect(host.querySelector('[data-submission-record]')).toBe(entries[0])
 })
+it('annotates the selected captured passage from the original in the receipt dialog', async () => {
+  const annotate = vi.fn(), item = { ...submission('annotated-input'), content: 'First captured paragraph.\n\nFinal captured paragraph.' }
+  await render(<ConversationView sessionId={sid} page={page()} timeline={snapshot([item])} onSelectAnnotation={annotate} />)
+  const entry = host.querySelector<HTMLElement>('[data-submission-record]')!
+  const panel = await inspectLinked(entry)
+  const card = panel.querySelector<HTMLElement>('.log-turn[data-send-receipt]')!
+  await act(async () => card.querySelector<HTMLButtonElement>('[aria-label="更多消息操作"]')!.click())
+  const command = (title: string) => [...card.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(button => button.textContent === title)!
+  await act(async () => command('批注一段文字').click())
+  const choice = command('Final captured paragraph.')
+  expect(choice).toBeDefined()
+  expect(command('Second paragraph.')).toBeUndefined()
+  await act(async () => choice.click())
+  const selection = annotate.mock.calls[0]![0]
+  expect(selection.messageId).toBe(card.dataset.messageId)
+  expect(selection.quote).toBe('Final captured paragraph.')
+  expect(selection.range.toString()).toBe(selection.quote)
+  expect(card.contains(selection.contextElement)).toBe(true)
+})
+
 it('does not turn a streaming submission record into confirmed adoption or success', async () => {
   await render(<ConversationView sessionId={sid} page={page()} timeline={snapshot([submission('unconfirmed-submit', true, 'streaming')])} />)
   const metadata = host.querySelector('[data-submission-record]')!
-  expect(metadata.textContent).toContain('等待 Agent')
+  expect(metadata.querySelector('.conversation-receipt-mark')?.getAttribute('aria-label')).toContain('等待 Agent')
   expect(metadata.textContent).not.toContain('Agent 已接收')
   expect(metadata.textContent).not.toContain('已送入终端')
   expect(metadata.textContent).not.toContain('已采用'); expect(metadata.textContent).not.toContain('已进入对话')
@@ -111,7 +139,7 @@ it.each(['shared', 'desktop'])('uses one original message card when the exactly 
   const native = host.querySelector<HTMLDetailsElement>('[data-original-contribution]')!
   expect(native).not.toBeNull(); expect(native.open).toBe(false)
   await openDetails(native)
-  const raw = [...native.querySelectorAll<HTMLDetailsElement>('details')].find(node => node.firstElementChild?.textContent === 'Original record JSON')!
+  const raw = [...native.querySelectorAll<HTMLDetailsElement>('details')].find(node => node.firstElementChild?.textContent === '原始记录 JSON')!
   await openDetails(raw)
   expect(JSON.parse(raw.querySelector('pre')!.textContent!).contentParts).toEqual([])
 })
@@ -167,12 +195,20 @@ it('a located captured message reads its original body and exact source without 
 
 it('an accurately located submission keeps its original reader open at its captured identity after native adoption', async () => {
   const id = 'located-native-input', located = conversationMessageSourceKey(sid, { kind: 'captured', recordId: id })
-  await render(<ConversationView sessionId={sid} executionHostId="selected-route" page={page()} timeline={snapshot([submission(id)])} locatedMessageKey={located ?? null} />)
+  const originals = snapshot([submission('similar-submit'), submission(id)])
+  const draw = () => render(<ConversationView sessionId={sid} executionHostId="selected-route" page={page()} timeline={originals} locatedMessageKey={located ?? null} />)
+  await draw()
+  expect(host.querySelectorAll('[data-submission-record] [role="dialog"]')).toHaveLength(1)
   expect(host.querySelector('[data-submission-id]')).toBeNull()
-  const originalRecord = host.querySelector<HTMLDetailsElement>('[data-submission-record] details')!
-  expect(originalRecord.open).toBe(true); expect(originalRecord.closest<HTMLElement>('[data-submission-record]')!.dataset.messageSourceKey).toBe(located)
+  const originalRecord = host.querySelector<HTMLElement>('[data-submission-record] [role="dialog"][aria-label="原提交"]')!
+  expect(originalRecord.closest<HTMLElement>('[data-submission-record]')!.dataset.messageSourceKey).toBe(located)
   expect(paragraphs(originalRecord.querySelector('.log-turn__body')!)).toBe(original)
   expect(originalRecord.querySelector('[aria-label="Copy message"]')).not.toBeNull()
+  const mark = originalRecord.closest('[data-submission-record]')!.querySelector<HTMLButtonElement>('.conversation-receipt-mark')!
+  await escape()
+  await draw()
+  expect(document.activeElement).toBe(mark)
+  expect(mark.getAttribute('aria-expanded')).toBe('false')
   expect(host.querySelector('[data-original-contribution]')).toBeNull()
 })
 
@@ -181,20 +217,23 @@ it('retains a located native contribution owner and its Range after the locator 
   const t = snapshot([submission(id)]), nativePage = page()
   const draw = (locatedMessageKey: string | null) => <ConversationView sessionId={sid} executionHostId="selected-route" page={nativePage} timeline={t} locatedMessageKey={locatedMessageKey} />
   await render(draw(located ?? null))
-  const owner = host.querySelector<HTMLDetailsElement>('[data-submission-record] details')!, body = owner.querySelector('.log-turn__body')!
-  expect(owner.open).toBe(true); expect(owner.closest<HTMLElement>('[data-submission-record]')!.dataset.messageSourceKey).toBe(located)
+  const owner = host.querySelector<HTMLElement>('[data-submission-record] [role="dialog"]')!, body = owner.querySelector('.log-turn__body')!
+  const mark = host.querySelector<HTMLButtonElement>('.conversation-receipt-mark')!
+  expect(mark.getAttribute('aria-expanded')).toBe('true'); expect(owner.closest<HTMLElement>('[data-submission-record]')!.dataset.messageSourceKey).toBe(located)
   const text = body.querySelector('p')!.firstChild!, range = document.createRange()
   range.setStart(text, 0); range.setEnd(text, 8); getSelection()!.addRange(range)
   await act(async () => owner.focus())
   await render(draw(null))
-  expect(host.querySelector('[data-submission-record] details')).toBe(owner)
-  expect(owner.querySelector('.log-turn__body')).toBe(body); expect(owner.open).toBe(true)
+  expect(host.querySelector('[data-submission-record] [role="dialog"]')).toBe(owner)
+  expect(owner.querySelector('.log-turn__body')).toBe(body); expect(mark.getAttribute('aria-expanded')).toBe('true')
   expect(getSelection()!.getRangeAt(0)).toBe(range); expect(range.toString()).toBe('Original'); expect(document.activeElement).toBe(owner)
-  await act(async () => { getSelection()!.removeAllRanges(); document.dispatchEvent(new Event('selectionchange')); owner.open = false; owner.dispatchEvent(new Event('toggle')) })
+  await act(async () => { getSelection()!.removeAllRanges(); document.dispatchEvent(new Event('selectionchange')) })
+  await escape()
   await render(draw(null))
-  expect(host.querySelector('[data-submission-record] details')).toBe(owner); expect(owner.open).toBe(false)
-  expect(owner.querySelector('.log-turn__body')).toBe(body); expect(document.activeElement).toBe(owner)
-  expect(owner.open).toBe(false)
+  expect(mark.getAttribute('aria-expanded')).toBe('false')
+  expect(document.activeElement).toBe(mark)
+  await inspectLinked(mark.closest<HTMLElement>('[data-submission-record]')!)
+  expect(owner.querySelector('.log-turn__body')).toBe(body)
 })
 
 
@@ -209,7 +248,7 @@ it.each(['independent', 'native'] as const)('reads the %s attachment only with i
   if (kind === 'native') {
     expect(read).not.toHaveBeenCalled()
     const entry = host.querySelector<HTMLElement>('[data-submission-record]')!
-    await openDetails(entry.querySelector<HTMLDetailsElement>('details')!); card = entry
+    card = await inspectLinked(entry)
   } else {
     expect(read).not.toHaveBeenCalled()
     card = await openCapturedReceipt('resource-input')
@@ -229,19 +268,21 @@ it('keeps an explicitly expanded long original after blur and exact coalescence,
   expect(paragraphs(card.querySelector('.log-turn__body')!)).toBe(content.split('\n\n').map(paragraph => paragraph.trimEnd()).join('\n\n'))
   await act(async () => (document.activeElement as HTMLElement)?.blur()); getSelection()?.removeAllRanges()
   await render(draw(true))
-  const original = host.querySelector<HTMLDetailsElement>('[data-submission-record] details')!
-  expect(original.open).toBe(true)
+  const original = host.querySelector<HTMLElement>('[data-submission-record] [role="dialog"][aria-label="原提交"]')!
+  expect(original).not.toBeNull()
   expect(paragraphs(original.querySelector('.log-turn__body')!)).toBe(content.split('\n\n').map(paragraph => paragraph.trimEnd()).join('\n\n'))
   expect(original.querySelector('.log-turn .message-disclosure')).toBeNull()
-  await act(async () => { original.open = false; original.dispatchEvent(new Event('toggle')) })
-  await render(draw(true)); expect(host.querySelector('[data-submission-record] details')).toBe(original); expect(original.open).toBe(false)
+  await escape()
+  await render(draw(true))
+  expect(host.querySelector('.conversation-receipt-mark')?.getAttribute('aria-expanded')).toBe('false')
 })
 it('opens a related long original without another body fold and keeps exact Copy', async () => {
   const content = 'Original long input.\n\n' + 'Complete original prose remains available. '.repeat(40)
   const input = { ...submission('related-long-input'), content, authorHuman: true }, copy = vi.spyOn(platform, 'copyText')
   await render(<ConversationView sessionId={sid} page={page()} timeline={snapshot([input])} />)
-  const entry = host.querySelector<HTMLElement>('[data-submission-record]')!, detail = entry.querySelector<HTMLDetailsElement>('details')!
-  expect(detail.open).toBe(false); await openDetails(detail)
+  const entry = host.querySelector<HTMLElement>('[data-submission-record]')!
+  expect(entry.querySelector('[role="dialog"]')).toBeNull()
+  await inspectLinked(entry)
   expect(paragraphs(entry.querySelector('.log-turn__body')!)).toBe(content.split('\n\n').map(paragraph => paragraph.trimEnd()).join('\n\n'))
   expect(entry.querySelector('.log-turn .message-disclosure')).toBeNull()
   await act(async () => entry.querySelector<HTMLButtonElement>('[aria-label="Copy message"]')!.click()); expect(copy.mock.calls.at(-1)?.[0]).toBe(content)

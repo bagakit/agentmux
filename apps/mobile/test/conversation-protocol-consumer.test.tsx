@@ -963,7 +963,7 @@ it('authenticated Mobile shows submission activity only for the original exact s
   await act(async () => { acceptedDetail.open = true; acceptedDetail.dispatchEvent(new Event('toggle')) })
   expect(accepted.querySelector('.log-turn__body')?.textContent).toBe(body)
   expect(accepted.querySelector('[aria-label="Copy message"]')).not.toBeNull(); expect(accepted.querySelector('[aria-label="Message details"]')).not.toBeNull()
-  expect([...accepted.querySelectorAll('summary')].some(summary => summary.textContent === 'Original record JSON')).toBe(true)
+  expect([...accepted.querySelectorAll('summary')].some(summary => summary.textContent === '原始记录 JSON')).toBe(true)
   expect(view.element.querySelector('[data-native-record-id="canonical-input"] [data-icon-animation]')).toBeNull()
   expect(native.controls.slice(0, 5).map(control => control.mock.calls.length)).toEqual([0, 0, 0, 0, 0]); expect(f.openTerminal).not.toHaveBeenCalled()
 })

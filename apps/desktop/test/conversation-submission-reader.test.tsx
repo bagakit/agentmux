@@ -25,7 +25,7 @@ it('the actual Reader through IPC renders an unassociated A2A message card and a
   const native = { hostId: 'local', agentSessionId: f.session.agentSessionId, source: { kind: 'native' as const, providerId: 'claude', nativeSessionId: 'native-main', recordId: 'exact-native' } }
   // These are explicit source facts of this private fixture. The UI neither
   // submits the input nor infers the relation from the equal text beside it.
-  for (const [id, content, exact] of [['original-message', body, false], ['exact-message', 'Exact related original body', true]] as const) {
+  for (const [id, content, exact] of [['original-message', body, false], ['exact-message', 'The original submission has its own wording.', true]] as const) {
     await f.store.applyTimelineMutation({ type: 'append', agentSessionId: f.session.agentSessionId, item: {
       id, agentSessionId: f.session.agentSessionId, kind: 'user_message', source: 'user', status: 'complete', title: 'Original submission',
       createdAt: fixtureEpoch(0, 0, 2), updatedAt: fixtureEpoch(0, 0, 2), content, publicContent: 'confirmed', sourceChannel: 'message-tool', authorAgentSessionId: 'original-sender',
@@ -48,9 +48,22 @@ it('the actual Reader through IPC renders an unassociated A2A message card and a
   const nativeCard = host.querySelector('[data-native-record-id="exact-native"]')!
   expect(nativeCard.querySelector('[data-submission-record]')).not.toBeNull()
   expect(nativeCard.querySelectorAll('[data-original-contribution]')).toHaveLength(0)
-  expect(nativeCard.querySelector('[data-submission-record] summary')?.textContent).toContain('原生记录已对应')
-  expect(nativeCard.querySelector('[data-submission-record] details[open]')).toBeNull()
+  const mark = nativeCard.querySelector<HTMLButtonElement>('[data-submission-record] .conversation-receipt-mark')!
+  expect(mark.getAttribute('aria-expanded')).toBe('false')
   expect(host.querySelector('[data-submission-id="exact-message"]')).toBeNull()
+  const primaryBody = nativeCard.querySelector(':scope > .log-turn > .log-turn__body')
+  expect(primaryBody?.textContent).toBe('Exact related original body')
+  await act(async () => mark.click())
+  const panel = nativeCard.querySelector<HTMLElement>('[role="dialog"][aria-label="投递状态"]')!
+  await act(async () => panel.querySelector<HTMLButtonElement>('.conversation-receipt-panel__original')!.click())
+  expect(nativeCard.querySelector('[role="dialog"][aria-label="原提交"]')).toBe(panel)
+  const original = panel.querySelector<HTMLElement>('.log-turn[data-send-receipt]')!
+  expect(original.querySelector('.log-turn__body')?.textContent).toBe('The original submission has its own wording.')
+  await act(async () => original.querySelector<HTMLButtonElement>('[aria-label="Copy message"]')!.click())
+  expect(copied).toHaveBeenLastCalledWith('The original submission has its own wording.')
+  await act(async () => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })) })
+  expect(document.activeElement).toBe(mark)
+  expect(nativeCard.querySelector(':scope > .log-turn > .log-turn__body')).toBe(primaryBody)
   const originalRef = row.dataset.conversationItemRef, originalId = row.dataset.conversationEventId
   expect(row.querySelector('.log-turn__body')?.textContent).toContain('Original ending.')
   await act(async () => row.querySelector<HTMLButtonElement>('[aria-label="Copy message"]')!.click())

@@ -95,8 +95,14 @@ it.each([['empty', false], ['empty', true], ['readable', true]] as const)(
   for (const contribution of entries) {
     expect(contribution.closest('.conversation-input-details__body'), 'Original-input controls must remain reachable without Info').toBeNull()
     expect(contribution.dataset.nativeReadable).toBe(String(native === 'readable'))
-    const detail = contribution.querySelector<HTMLDetailsElement>('details')!
-    await act(async () => { detail.open = true; detail.dispatchEvent(new Event('toggle')) })
+    if (native === 'readable') {
+      await act(async () => contribution.querySelector<HTMLButtonElement>('.conversation-receipt-mark')!.click())
+      await act(async () => contribution.querySelector<HTMLButtonElement>('.conversation-receipt-panel__original')!.click())
+      expect(contribution.querySelector('.log-turn__body')?.closest('[role="dialog"]')?.getAttribute('aria-label')).toBe('原提交')
+    } else {
+      const detail = contribution.querySelector<HTMLDetailsElement>('details')!
+      await act(async () => { detail.open = true; detail.dispatchEvent(new Event('toggle')) })
+    }
     await copyExactContribution(contribution)
     expect(main.dataset.messageSourceKey).toBe(primary)
   }
@@ -110,15 +116,27 @@ it.each(['empty', 'readable'] as const)('locates only the exact original and pre
   const target = contributions()[0]!.dataset.messageSourceKey!
   await renderContributions(native, true, target)
   const contribution = contributions().find(entry => entry.dataset.messageSourceKey === target)!
-  expect(contribution.querySelector<HTMLDetailsElement>('details')!.open).toBe(true)
+  if (native === 'readable') {
+    expect(contribution.querySelector<HTMLElement>('[role="dialog"]')?.getAttribute('aria-label')).toBe('原提交')
+    expect(contributions().filter(entry => entry.querySelector('[role="dialog"]'))).toEqual([contribution])
+  } else expect(contribution.querySelector<HTMLDetailsElement>('details')!.open).toBe(true)
   await copyExactContribution(contribution)
   await renderContributions(native, true)
   expect(contributions().find(entry => entry.dataset.messageSourceKey === target)).toBe(contribution)
-  const detail = contribution.querySelector<HTMLDetailsElement>('details')!
-  expect(detail.open).toBe(true)
-  await act(async () => { detail.open = false; detail.dispatchEvent(new Event('toggle')) })
-  await renderContributions(native, true)
-  expect(detail.open).toBe(false)
+  if (native === 'readable') {
+    const mark = contribution.querySelector<HTMLButtonElement>('.conversation-receipt-mark')!
+    expect(mark.getAttribute('aria-expanded')).toBe('true')
+    await act(async () => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })) })
+    await renderContributions(native, true)
+    expect(mark.getAttribute('aria-expanded')).toBe('false')
+    expect(document.activeElement).toBe(mark)
+  } else {
+    const detail = contribution.querySelector<HTMLDetailsElement>('details')!
+    expect(detail.open).toBe(true)
+    await act(async () => { detail.open = false; detail.dispatchEvent(new Event('toggle')) })
+    await renderContributions(native, true)
+    expect(detail.open).toBe(false)
+  }
 })
 
 it.each([false, true])('keeps original input uncertainty visible outside Info with detailsOnlyMetadata=%s', async detailsOnlyMetadata => {

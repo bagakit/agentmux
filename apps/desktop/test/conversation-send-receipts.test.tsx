@@ -36,6 +36,7 @@ async function draw(item = submission(), preference: Partial<ClientUiPlatform> =
 }
 const receipt = () => element.querySelector<HTMLElement>('.conversation-send-receipt')!
 const disclosure = () => receipt().querySelector<HTMLDetailsElement>(':scope > details')!
+const linkedMark = () => receipt().querySelector<HTMLButtonElement>('.conversation-receipt-mark')!
 const message = () => element.querySelector<HTMLElement>('.log-turn[data-send-receipt]')!
 async function toggle(node: HTMLDetailsElement, open: boolean) { await act(async () => { node.open = open; node.dispatchEvent(new Event('toggle')) }) }
 
@@ -104,13 +105,14 @@ it('terminal confirmation preserves the selected original reader and compacts on
 it('consumes only the accepted exact Core relationship and hides the receipt without hiding the native message', async () => {
   await draw(submission('terminal-confirmed', true), {}, { native: page() })
   expect(element.querySelectorAll('[data-conversation-event-id]')).toHaveLength(1)
-  expect(receipt().dataset.receiptConfirmed).toBe('true'); expect(disclosure().open).toBe(false)
-  expect(receipt().querySelector('summary')?.textContent).toContain('原生记录已对应')
+  expect(receipt().dataset.receiptConfirmed).toBe('true')
+  expect(linkedMark().getAttribute('aria-expanded')).toBe('false')
+  expect(linkedMark().getAttribute('aria-label')).toContain('Agent 接收未确认')
   await draw(submission('terminal-confirmed', true), { conversationConfirmedSendReceipt: 'hide' }, { native: page() })
-  expect(disclosure().hidden).toBe(true)
+  expect(linkedMark().hidden).toBe(true)
   expect(element.querySelector('[data-native-record-id="native-input"] > .log-turn > .log-turn__body')?.textContent).toContain('Keep this original final paragraph.')
   await draw(submission('terminal-confirmed', true), { conversationConfirmedSendReceipt: 'keep', conversationShowSendReceipts: false }, { native: page() })
-  expect(disclosure().hidden).toBe(true)
+  expect(linkedMark().hidden).toBe(true)
 })
 
 it('the linked receipt fits a named human bubble and opens the original from its check', async () => {
@@ -121,10 +123,13 @@ it('the linked receipt fits a named human bubble and opens the original from its
   expect(name()).toBe('Robin')
   expect(receipt().hasAttribute('data-receipt-tail')).toBe(true)
   expect(receipt().closest('.conversation-submissions')?.parentElement).toBe(card())
-  expect(disclosure().querySelector('summary')?.getAttribute('aria-label')).toMatch(/Agent 已接收.*原提交.*展开原文/u)
-  await toggle(disclosure(), true)
+  const mark = receipt().querySelector<HTMLButtonElement>('.conversation-receipt-mark')!
+  expect(mark.getAttribute('aria-label')).toMatch(/Agent 已接收.*原提交/u)
+  await act(async () => mark.click())
+  await act(async () => receipt().querySelector<HTMLButtonElement>('.conversation-receipt-panel__original')!.click())
+  expect(message().closest('[role="dialog"]')?.getAttribute('aria-label')).toBe('原提交')
   expect(message().querySelector('.log-turn__body')?.textContent).toContain(original.split('\n').at(-1))
-  await toggle(disclosure(), false)
+  await act(async () => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })) })
   await draw({ ...item, authorProfile: { name: 'Original author' } }, { conversationSelfName: 'Robin' }, { native: page() })
   expect(name()).toBe('Original author')
   await draw(item, {}, { native: page() })
@@ -134,12 +139,11 @@ it('the linked receipt fits a named human bubble and opens the original from its
 })
 
 it.each([false, true])('waiting and failure update one truthful receipt and open the same original submission (desktop=%s)', async desktop => {
-  const options = { native: page(), desktop }
+  const options = { native: page('The native history has its own words.'), desktop }
   await draw(submission('waiting', true), {}, options)
   const control = receipt().querySelector<HTMLButtonElement>('.conversation-receipt-mark')!
   const nativeText = element.querySelector('[data-native-record-id="native-input"] > .log-turn > .log-turn__body')
-  const summary = disclosure().querySelector('summary')!
-  expect(summary.hidden).toBe(true)
+  const parent = control.closest('[data-submission-record]')
   expect(control.getAttribute('aria-label')).toContain('等待 Agent 接收')
   expect(control.querySelector(':scope > span')).toBeNull()
   await act(async () => control.click())
@@ -155,11 +159,20 @@ it.each([false, true])('waiting and failure update one truthful receipt and open
   expect(element.querySelector('[data-native-record-id="native-input"] > .log-turn > .log-turn__body')).toBe(nativeText)
   expect(receipt().querySelector('.log-turn__body')).toBeNull()
   await act(async () => panel.querySelector<HTMLButtonElement>('.conversation-receipt-panel__original')!.click())
-  expect(disclosure().open).toBe(true)
-  expect(document.activeElement).toBe(summary)
+  const reader = receipt().querySelector<HTMLElement>('[role="dialog"][aria-label="原提交"][popover="manual"]')
+  expect(reader).toBe(panel)
+  expect(control.getAttribute('aria-controls')).toBe(reader!.id)
+  expect(receipt().querySelectorAll('[role="dialog"]')).toHaveLength(1)
+  expect(message().closest('[role="dialog"]')).toBe(reader)
   expect(message().textContent).toContain('Keep this original final paragraph.')
+  expect([...reader!.querySelectorAll('summary')].some(entry => entry.textContent === '原始记录 JSON')).toBe(true)
   await act(async () => message().querySelector<HTMLButtonElement>('[aria-label="Copy message"]')!.click())
   expect(base.copyText).toHaveBeenLastCalledWith(original, expect.any(Function))
+  await act(async () => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })) })
+  expect(control.getAttribute('aria-expanded')).toBe('false')
+  expect(document.activeElement).toBe(control)
+  expect(control.closest('[data-submission-record]')).toBe(parent)
+  expect(element.querySelector('[data-native-record-id="native-input"] > .log-turn > .log-turn__body')).toBe(nativeText)
 })
 
 it('keep leaves the light original card open while hide and off retain the sole readable original', async () => {
@@ -174,7 +187,7 @@ it('keep leaves the light original card open while hide and off retain the sole 
 it('does not suppress a failed or pending receipt even beside an exactly related native message', async () => {
   for (const item of [submission('waiting', true), submission('unknown', true), { ...submission('admitted', true), status: 'failed' as const }]) {
     await draw(item, { conversationConfirmedSendReceipt: 'hide', conversationShowSendReceipts: false }, { native: page() })
-    expect(disclosure().hidden).toBe(false)
+    expect(linkedMark().hidden).toBe(false)
   }
 })
 
@@ -192,7 +205,8 @@ it('keeps exact focus, selected original text and explicit location through comp
   await act(async () => { getSelection()!.removeAllRanges(); document.dispatchEvent(new Event('selectionchange')); copy.blur() })
   const located = conversationMessageSourceKey(sid, { kind: 'captured', recordId: item.id })!
   await draw(item, { conversationConfirmedSendReceipt: 'hide', conversationShowSendReceipts: false }, { native: page(), located })
-  expect(disclosure().hidden).toBe(false); expect(disclosure().open).toBe(true)
+  expect(linkedMark().hidden).toBe(false)
+  expect(message().closest('[role="dialog"]')?.getAttribute('aria-label')).toBe('原提交')
   expect(message().querySelector('.log-turn__body')?.textContent).toContain('Keep this original final paragraph.')
 })
 
@@ -216,11 +230,11 @@ it('a focused compact summary survives Hide without opening its body, then hides
   await draw(item, {}, { native: page() })
   const summary = receipt().querySelector<HTMLButtonElement>('.conversation-receipt-mark')!
   await act(async () => summary.focus())
-  expect(disclosure().open).toBe(false)
+  expect(summary.getAttribute('aria-expanded')).toBe('false')
   await draw(item, { conversationConfirmedSendReceipt: 'hide' }, { native: page() })
-  expect(disclosure().hidden).toBe(false); expect(disclosure().open).toBe(false); expect(document.activeElement).toBe(summary)
+  expect(summary.hidden).toBe(false); expect(summary.getAttribute('aria-expanded')).toBe('false'); expect(document.activeElement).toBe(summary)
   await act(async () => summary.blur())
-  expect(disclosure().hidden).toBe(true)
+  expect(summary.hidden).toBe(true)
 })
 
 it('Off compacts a waiting receipt to a static status line and retains full original access', async () => {
