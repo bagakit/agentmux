@@ -102,7 +102,10 @@ it('continues exact same-author progress identities while final replies, input a
   const continued = host.querySelectorAll('[data-message-continuation="true"]')
   expect(continued).toHaveLength(2)
   expect([...continued].map(node => node.closest('[data-native-record-id]')?.getAttribute('data-native-record-id'))).toEqual(['progress-two', 'unscoped-before'])
-  expect(continued[0]!.closest('[data-native-record-id]')?.getAttribute('data-native-record-id')).toBe('progress-two')
+  for (const id of ['progress-one', 'final']) {
+    expect(host.querySelector(`[data-native-record-id="${id}"] button.conversation-person .log-turn__who`)?.textContent).toBe(sid)
+  }
+  expect(continued[0]!.querySelector('.conversation-person')).toBeNull()
   expect(continued[0]!.querySelector('.log-turn__sender-id code')?.textContent).toBe(sid)
   expect(continued[0]!.querySelector('[aria-label="Copy Agent ID"]')).not.toBeNull()
   expect(continued[0]!.querySelector(':scope > .log-turn__meta')).toBeNull()
