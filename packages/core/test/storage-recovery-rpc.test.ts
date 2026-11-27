@@ -29,7 +29,15 @@ const methods = Object.keys(STORAGE_RECOVERY_METHODS) as StorageRecoveryMethod[]
 const leaseId = '121212121212'
 const exportLease = { captureId: 'original-capture', leaseId }
 const originalMember = { id: 'original-member', file: '/private/original-export/member', target: '/private/original-source', kind: 'file' as const, capturedAt: 1, sha256: 'a'.repeat(64), operationId: 'original-operation' }
+const retentionPolicy = { ordinaryGenerations: 5, defaultOrdinaryGenerations: 2, configuration: 'confirmed' as const }
+const retentionPlan = { ordinaryGenerations: 3, policy: retentionPolicy, planHash: 'b'.repeat(64),
+  removeGenerations: [{ generationId: sample.generationId, createdAt: sample.createdAt }], extraRetainedGenerations: [],
+  reclaimableObjectCount: 1, reclaimableBytes: 128 }
+const retentionReceipt = { policy: { ...retentionPolicy, ordinaryGenerations: retentionPlan.ordinaryGenerations },
+  removedGenerationIds: [sample.generationId], reclaimedObjectCount: 1, reclaimedBytes: 128 }
 const input = (method: StorageRecoveryMethod) => method === 'storage.backup.inspect' ? { generationId: sample.generationId }
+  : method === 'storage.retention.preview' ? { ordinaryGenerations: retentionPlan.ordinaryGenerations }
+  : method === 'storage.retention.apply' ? { ordinaryGenerations: retentionPlan.ordinaryGenerations, planHash: retentionPlan.planHash }
   : method === 'storage.source.prepare' ? { captureId: 'original-capture', members: [originalMember] }
   : method === 'storage.source.restore' ? { member: originalMember }
   : method === 'storage.source.release' ? exportLease
@@ -41,13 +49,16 @@ function exportPort() { return { inspect: vi.fn(async () => ({ revision: 'origin
   members: [{ id: 'original-member', file: '/private/original-export/member', target: '/private/original-source', kind: 'file' as const, capturedAt: 1 }], gaps: [] })), release: vi.fn(async () => ({ released: true })), prepare: vi.fn(async (captureId: string, members: typeof originalMember[]) => ({ captureId, leaseId, result: { state: 'prepared' as const, members } })), restore: vi.fn(async () => 'restored' as const) } }
 const operation = { operationId: 'original-operation', generationId: sample.generationId, manifestHash: sample.manifestHash, state: 'prepared' as const, items: [] }
 function port() { return { restorePreflight: vi.fn(async () => operation), restoreApply: vi.fn(async () => operation), restoreInspect: vi.fn(async () => operation), importSessionBackup: vi.fn(async () => sample), capture: vi.fn(async () => sample), list: vi.fn(async () => [sample]), inspect: vi.fn(async () => sample),
+  retentionInspect: vi.fn(async () => retentionPolicy), retentionPreview: vi.fn(async () => retentionPlan), retentionApply: vi.fn(async () => retentionReceipt),
   status: vi.fn(() => ({ state: 'idle' as const, lastGeneration: sample, pending: false, issue: null })) } }
 
 it.each(methods)('registers %s once with typed params, source CLI discovery and owned guidance', async method => {
   expect(isAgentMuxRpcMethod(method)).toBe(true)
   expect(AGENTMUX_CLI_COMMANDS.filter(value => value.method === method)).toHaveLength(1)
   const data = join(namespace, 'maintenance.json'); await writeFile(data, JSON.stringify(input(method)), { mode: 0o600 })
-  const invocation = await parseAgentMuxCliInvocation([...method.split('.'), ...(method === 'storage.source.prepare' || method === 'storage.source.restore' ? ['--input', data] : []), ...(method === 'storage.restore.preflight' || method === 'storage.backup.import' ? ['--data', data] : method === 'storage.restore.apply' || method === 'storage.restore.inspect' ? ['--operation', 'original-operation'] : []), ...(method === 'storage.backup.inspect' ? ['--generation', sample.generationId] : method === 'storage.source.capture' || method === 'storage.source.release' ? ['--capture', 'original-capture'] : []), ...(method === 'storage.source.release' ? ['--lease', leaseId] : [])])
+  const retentionArgs = method === 'storage.retention.preview' || method === 'storage.retention.apply' ? ['--keep', String(retentionPlan.ordinaryGenerations)] : []
+  if (method === 'storage.retention.apply') retentionArgs.push('--confirm-plan', retentionPlan.planHash)
+  const invocation = await parseAgentMuxCliInvocation([...method.split('.'), ...retentionArgs, ...(method === 'storage.source.prepare' || method === 'storage.source.restore' ? ['--input', data] : []), ...(method === 'storage.restore.preflight' || method === 'storage.backup.import' ? ['--data', data] : method === 'storage.restore.apply' || method === 'storage.restore.inspect' ? ['--operation', 'original-operation'] : []), ...(method === 'storage.backup.inspect' ? ['--generation', sample.generationId] : method === 'storage.source.capture' || method === 'storage.source.release' ? ['--capture', 'original-capture'] : []), ...(method === 'storage.source.release' ? ['--lease', leaseId] : [])])
   expect(invocation.params).toEqual(input(method))
   expect(agentMuxCommandHelp(method)).toContain('amux storage --skill')
   expect(agentMuxCliModuleCatalog().find(value => value.root === 'storage')?.summary).not.toContain('unavailable')
@@ -61,6 +72,7 @@ it.each(methods)('dispatches %s to the exact composed owner and decodes its orig
   expect(parseRpcNativeResult(method, result, input(method))).toEqual(result)
   expect([...Object.values(owner), ...Object.values(exports)].reduce((count, method) => count + method.mock.calls.length, 0)).toBe(1)
   if (method === 'storage.backup.inspect') expect(owner.inspect).toHaveBeenCalledWith(sample.generationId)
+  if (method === 'storage.retention.apply') expect(owner.retentionApply).toHaveBeenCalledExactlyOnceWith(input(method))
 })
 
 it.each(methods)('rejects additional authority, paths and body fields for %s before touching the owner', async method => {
@@ -121,6 +133,65 @@ it('preserves an optional original file revision without manufacturing it or acc
   for (const field of ['sha256', 'acknowledged', 'inputByteRange']) expect(() => parseStorageRecoveryResult('storage.source.capture',
     { ...plain, members: [{ ...member, [field]: 'untrusted-self-claim' }] }, key)).toThrow()
 })
+
+it('rejects a malformed retention confirmation, alternate count or contradictory preview', () => {
+  const request = { ordinaryGenerations: retentionPlan.ordinaryGenerations, planHash: retentionPlan.planHash }
+  for (const ordinaryGenerations of [0, -5, 1.5, '3', Number.MAX_SAFE_INTEGER + 1])
+    expect(() => parseStorageRecoveryParams('storage.retention.apply', { ...request, ordinaryGenerations })).toThrow()
+  expect(() => parseStorageRecoveryParams('storage.retention.apply', { ordinaryGenerations: 3 })).toThrow()
+  expect(() => parseStorageRecoveryResult('storage.retention.preview', { plan: retentionPlan }, { ordinaryGenerations: 4 })).toThrow()
+  expect(() => parseStorageRecoveryResult('storage.retention.preview', {
+    plan: { ...retentionPlan, extraRetainedGenerations: retentionPlan.removeGenerations.map(point => ({ ...point, reasons: ['latest-complete'] })) }
+  }, { ordinaryGenerations: 3 })).toThrow()
+  for (const reasons of [[], ['invented'], ['source-coverage', 'source-coverage']])
+    expect(() => parseStorageRecoveryResult('storage.retention.preview', {
+      plan: { ...retentionPlan, extraRetainedGenerations: [{ generationId: 'protected-point', createdAt: 1, reasons }] }
+    }, { ordinaryGenerations: 3 })).toThrow()
+})
+
+it('reviews and applies recoverable history through the real source CLI and Unix owner', async () => {
+  const root = await mkdtemp('/tmp/amux-retention-rpc-'), source = join(root, 'original'), socket = join(root, 'control.sock')
+  const owner = new AgentMuxStorageRecovery(join(root, 'backups'), 'original-namespace', [{ id: 'original-owner',
+    async capture(output) {
+      const file = join(output, 'snapshot'); await snapshotRecoveryFile(source, file)
+      return { revision: 'revision', gaps: [], members: [{ id: 'original', file, target: source, kind: 'file', capturedAt: Date.now() }] }
+    }
+  }])
+  const server = new AgentMuxControlServer({ socketPath: socket, storageRecovery: owner })
+  let client: Awaited<ReturnType<typeof connectAgentMuxRpc>> | undefined
+  try {
+    await server.start()
+    client = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: socket } })
+    const initial = (await client.call('storage.retention.inspect', {})).policy
+    expect(initial).toMatchObject({ ordinaryGenerations: 2, defaultOrdinaryGenerations: 2 })
+    const cli = (action: string, ...args: string[]) => runStorageSourceCli(root, socket, ['storage', 'retention', action, ...args])
+    const helpCases = [[['--help'], 'storage'], [['storage', '--help'], 'storage retention'],
+      [['storage', 'retention', 'apply', '--help'], '--keep N --confirm-plan SHA256'], [['storage', '--skill'], 'reclamation and a planHash']] as const
+    await Promise.all(helpCases.map(async ([args, text]) => {
+      const help = await runStorageSourceCli(root, socket, args)
+      expect(help.code, help.stderr).toBe(0)
+      expect(help.stdout).toContain(text)
+    }))
+    await writeFile(source, 'first recoverable point', { mode: 0o600 })
+    const first = await owner.capture()
+    await writeFile(source, 'second recoverable point', { mode: 0o600 })
+    const latest = await owner.capture()
+    const previewed = await cli('preview', '--keep', '1')
+    expect(previewed.code, previewed.stderr + previewed.stdout).toBe(0)
+    const { plan } = JSON.parse(previewed.stdout).result
+    expect(plan).toMatchObject({ ordinaryGenerations: 1, removeGenerations: [{ generationId: first.generationId, createdAt: first.createdAt }],
+      reclaimableObjectCount: 1, reclaimableBytes: Buffer.byteLength('first recoverable point') })
+    expect((await client.call('storage.backup.list', {})).generations.map(point => point.generationId)).toEqual([latest.generationId, first.generationId])
+    const stale = await cli('apply', '--keep', '1', '--confirm-plan', 'a'.repeat(64))
+    expect(stale.code).not.toBe(0)
+    expect(stale.stdout + stale.stderr).toContain('RECOVERY_RETENTION_PLAN_STALE')
+    const applied = await cli('apply', '--keep', '1', '--confirm-plan', plan.planHash)
+    expect(applied.code, applied.stderr + applied.stdout).toBe(0)
+    expect(JSON.parse(applied.stdout).result.receipt).toMatchObject({ policy: { ordinaryGenerations: 1 }, removedGenerationIds: [first.generationId] })
+    expect((await client.call('storage.backup.list', {})).generations.map(point => point.generationId)).toEqual([latest.generationId])
+    expect(await readFile(source, 'utf8')).toBe('second recoverable point')
+  } finally { await client?.dispose(); await server.stop(); await owner.dispose(); await rm(root, { recursive: true, force: true }) }
+}, 40_000)
 
 it('captures real admitted files through Unix RPC and the source CLI with explicit gaps and no private bytes', async () => {
   const root = await mkdtemp('/tmp/amux-storage-rpc-'), source = join(root, 'original-private.txt'), socket = join(root, 'control.sock')
