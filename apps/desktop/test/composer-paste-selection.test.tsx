@@ -60,6 +60,31 @@ it('multiline paste replaces only the real selection and preserves both surround
   expect(dom.draft()).toBe('alONE\nTWOega')
 })
 
+it('HTML without an image continues through the original editor paste transaction', async () => {
+  await mount()
+  await select(7)
+  const event = new Event('paste', { bubbles: true, cancelable: true })
+  Object.defineProperty(event, 'clipboardData', { value: { items: [], getData: (kind: string) => kind === 'text/html' ? '<p>new </p>' : '' } })
+  await act(async () => { dom.container.querySelector('.tiptap')!.dispatchEvent(event) })
+  expect(dom.draft()).toMatch(/^alpha new ?omega$/u)
+  expect(dom.container.querySelector('.composer-paste-progress')?.textContent).toBe('')
+  await act(async () => editor().commands.undo())
+  expect(dom.draft()).toBe('alpha omega')
+})
+
+it('a paste during IME composition leaves the active edit and original image handler alone', async () => {
+  const save = vi.spyOn(api.ui, 'savePastedImage')
+  await mount()
+  const input = dom.container.querySelector('.tiptap')!
+  await act(async () => { input.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true, data: '正在输入' })) })
+  expect(editor().view.composing).toBe(true)
+  await paste('', true)
+  expect(dom.draft()).toBe('alpha omega')
+  expect(save).not.toHaveBeenCalled()
+  expect(dom.container.querySelector('.composer-paste-progress')?.textContent).toBe('')
+  await act(async () => { input.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: '' })) })
+})
+
 it('an empty clipboard does not delete the selection', async () => {
   await mount()
   await select(3, 9)
@@ -76,21 +101,25 @@ it('a pasted image reference is an inline preview at the selected position', asy
   expect(dom.container.querySelector('.composer-image')).not.toBeNull()
 })
 
-it('async image bytes replace the mapped selection while preserving edits and the newer caret', async () => {
+it.each([false, true])('async image bytes replace the mapped selection while preserving edits and the newer caret in Agent/Launcher %s', async launcher => {
   let saved!: (path: string) => void
   vi.spyOn(api.ui, 'savePastedImage').mockImplementation(() => new Promise((resolve) => { saved = resolve }))
   vi.spyOn(api.ui, 'readPastedImage').mockResolvedValue(null)
-  await mount()
+  await mount(launcher)
   await select(7, 9)
   await paste('', true)
   await vi.waitFor(() => expect(saved).toBeTypeOf('function'))
+  const id = launcher ? 'region' : 'agent-1'
+  expect(dom.container.querySelector('.composer-paste-progress')?.textContent).toBe('Preparing image attachment…')
+  expect(dom.draft(id)).toBe('alpha omega')
   await act(async () => {
     editor().commands.insertContentAt(1, 'new ')
     editor().commands.setTextSelection(editor().state.doc.content.size - 1)
     editor().commands.insertContent(' tail')
   })
   await act(async () => saved(path))
-  expect(dom.draft()).toBe(`new alpha @${path} ega tail`)
+  expect(dom.draft(id)).toBe(`new alpha @${path} ega tail`)
+  expect(dom.container.querySelector('.composer-paste-progress')?.textContent).toBe('')
   expect(editor().state.selection.from).toBe(editor().state.doc.content.size - 1)
 })
 

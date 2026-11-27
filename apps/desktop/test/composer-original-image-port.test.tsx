@@ -37,17 +37,22 @@ function SharedAttachments({ scope = owner, retainImage, local = false }: { scop
     <InlineComposer value={draft} onValueChange={value => useAppStore.getState().setAgentComposerDraft(scope, value)}
       disabled={false} placeholder="Original input" aria-label="Original input" onKeyDown={() => {}}
       insertionRef={insertion} onPasteImage={attachments.pasteImage} onDropFiles={attachments.dropFiles}
+      preparingImage={attachments.preparingImage}
       readPastedImage={api.ui.readPastedImage} />
     <button onClick={() => void feedback.run(() => attachments.capture())}>Capture original image</button>
     <ComposerFeedback failure={feedback.failure} onDismiss={feedback.dismiss} />
   </div>
 }
 const editor = () => (dom.container.querySelector('.tiptap') as HTMLElement & { editor: Editor }).editor
-async function paste() {
+const preparation = () => dom.container.querySelector('.composer-paste-progress')
+async function paste(data = bytes) {
   const event = new Event('paste', { bubbles: true, cancelable: true })
-  const file = new File([bytes], 'original.png', { type: mimeType })
-  Object.defineProperty(event, 'clipboardData', { value: { items: [{ kind: 'file', type: mimeType, getAsFile: () => file }], getData: () => '' } })
+  const file = new File([data], 'original.png', { type: mimeType })
+  const getAsFile = vi.fn(() => file)
+  const getData = vi.fn((kind: string) => kind === 'text/html' ? '<span>Irrelevant clipboard markup</span>'.repeat(1024) : 'Clipboard text')
+  Object.defineProperty(event, 'clipboardData', { value: { items: [{ kind: 'file', type: mimeType, getAsFile }], getData } })
   await act(async () => dom.container.querySelector('.tiptap')!.dispatchEvent(event))
+  return { event, getAsFile, getData }
 }
 beforeEach(() => {
   useAppStore.setState({ agentComposerDrafts: { [owner]: 'Before selection after', later: 'Later original draft' }, agentSteerQueues: {
@@ -62,10 +67,19 @@ it('pastes through the original image port while preserving the maintained selec
   const local = vi.spyOn(api.ui, 'retainInputImage')
   await dom.render(<SharedAttachments retainImage={retain} />)
   await act(async () => editor().commands.setTextSelection({ from: 8, to: 17 }))
-  await paste(); await vi.waitFor(() => expect(retain).toHaveBeenCalledExactlyOnceWith(bytes, mimeType))
+  const clipboard = await paste()
+  expect(clipboard.event.defaultPrevented).toBe(true)
+  expect(clipboard.getAsFile).toHaveBeenCalledTimes(1)
+  expect(clipboard.getData).not.toHaveBeenCalled()
+  expect(preparation()).toMatchObject({ textContent: 'Preparing image attachment…' })
+  expect(preparation()?.getAttribute('role')).toBe('status')
+  expect(expandComposerInput(dom.draft(owner)!).inputImages).toHaveLength(0)
+  expect(editor().state.selection).toMatchObject({ from: 8, to: 17 })
+  await vi.waitFor(() => expect(retain).toHaveBeenCalledExactlyOnceWith(bytes, mimeType))
   await act(async () => editor().chain().setTextSelection(editor().state.doc.content.size - 1).insertContent(' later').run())
   await act(async () => finish({ upload, observation: 'confirmed' }))
   await vi.waitFor(() => expect(expandComposerInput(dom.draft(owner)!).inputImages).toHaveLength(1))
+  expect(preparation()?.textContent).toBe('')
   const selected = expandComposerInput(dom.draft(owner)!)
   expect(selected.text).toBe('Before [Selected image] after later')
   expect(selected.text).not.toContain(localImage)
@@ -78,6 +92,44 @@ it('pastes through the original image port while preserving the maintained selec
   expect(expandComposerInput(dom.draft(owner)!).inputImages[0]?.upload).toEqual(upload)
   expect(retain).toHaveBeenCalledTimes(1)
   expect(useAppStore.getState().agentSteerQueues[owner]?.[0]?.operationId).toBe('original-unknown-input')
+})
+
+it('keeps two explicit image pastes in gesture order when the second original upload replies first', async () => {
+  const first = Promise.withResolvers<Result>(), second = Promise.withResolvers<Result>()
+  const retain = vi.fn<Retain>().mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
+  const secondUpload = { ...upload, operationId: 'second-explicit-paste', revision: fileUploadRevision(new Uint8Array([4, 5, 6])) }
+  await dom.render(<SharedAttachments retainImage={retain} />)
+  await act(async () => editor().commands.setTextSelection(8))
+  const a = await paste()
+  const b = await paste(new Uint8Array([4, 5, 6]))
+  await vi.waitFor(() => expect(retain).toHaveBeenCalledTimes(2))
+  expect(a.getAsFile).toHaveBeenCalledTimes(1)
+  expect(b.getAsFile).toHaveBeenCalledTimes(1)
+  await act(async () => second.resolve({ upload: secondUpload, observation: 'confirmed' }))
+  expect(preparation()?.textContent).toBe('Preparing image attachment…')
+  expect(expandComposerInput(dom.draft(owner)!).inputImages).toHaveLength(0)
+  await act(async () => first.resolve({ upload, observation: 'confirmed' }))
+  const original = expandComposerInput(dom.draft(owner)!)
+  expect(original.inputImages.map(item => item.upload.operationId)).toEqual([upload.operationId, secondUpload.operationId])
+  expect(preparation()?.textContent).toBe('')
+  await act(async () => editor().commands.undo())
+  expect(expandComposerInput(dom.draft(owner)!).inputImages.map(item => item.upload.operationId)).toEqual([upload.operationId])
+})
+
+it('shows preparation before the original file saves and drops its pending state when the editor changes', async () => {
+  const saved = Promise.withResolvers<string>()
+  vi.mocked(api.ui.savePastedImage).mockReturnValueOnce(saved.promise)
+  const retain = vi.fn<Retain>()
+  await dom.render(<SharedAttachments retainImage={retain} />)
+  await paste()
+  expect(preparation()?.textContent).toBe('Preparing image attachment…')
+  expect(retain).not.toHaveBeenCalled()
+  await dom.render(<SharedAttachments scope="later" retainImage={retain} />)
+  expect(preparation()?.textContent).toBe('')
+  await act(async () => saved.resolve(localImage))
+  expect(dom.draft(owner)).toBe('Before selection after')
+  expect(dom.draft('later')).toBe('Later original draft')
+  expect(retain).not.toHaveBeenCalled()
 })
 
 it.each(['FILE_UPLOAD_HOST_UNAVAILABLE', 'FILE_UPLOAD_FORBIDDEN'])('retains the original image identity and exact %s issue without a new-upload Retry', async code => {
@@ -118,7 +170,17 @@ it.each(['cancelled', 'unreadable'] as const)('keeps a %s local capture from bec
   vi.mocked(api.ui.readPastedImage).mockResolvedValue(null)
   const retain = vi.fn<Retain>()
   await dom.render(<SharedAttachments retainImage={retain} />); await dom.click('button')
-  if (outcome === 'unreadable') await vi.waitFor(() => expect(dom.container.textContent).toContain('original captured image bytes are unavailable'))
+  if (outcome === 'unreadable') {
+    const detail = () => dom.container.querySelector<HTMLDetailsElement>('.message-delivery-failure__details')
+    await vi.waitFor(() => expect(detail()).not.toBeNull())
+    await act(async () => {
+      for (const disclosure of [detail()!, detail()!.querySelector<HTMLDetailsElement>('.message-delivery-failure__original')!]) {
+        disclosure.open = true
+        disclosure.dispatchEvent(new Event('toggle'))
+      }
+    })
+    expect(dom.container.textContent).toContain('original captured image bytes are unavailable')
+  }
   else await vi.waitFor(() => expect(api.ui.captureScreenshot).toHaveBeenCalledOnce())
   expect(dom.draft(owner)).toBe('Before selection after'); expect(retain).not.toHaveBeenCalled()
   if (outcome === 'unreadable') expect(dom.container.textContent).toContain(localImage)
@@ -155,6 +217,7 @@ it('does not move a late original upload acknowledgement into a later editor or 
   await dom.render(<SharedAttachments retainImage={retain} />); await paste()
   await vi.waitFor(() => expect(retain).toHaveBeenCalledOnce())
   await dom.render(<SharedAttachments scope="later" retainImage={retain} />)
+  expect(preparation()?.textContent).toBe('')
   await act(async () => finish({ upload, observation: 'confirmed' }))
   expect(dom.draft(owner)).toBe('Before selection after'); expect(dom.draft('later')).toBe('Later original draft')
   expect(retain).toHaveBeenCalledTimes(1)
@@ -210,8 +273,10 @@ it('the actual Source Composer keeps selection and later typing when its origina
   await dom.render(<AgentSessionComposer sessionId={sourceOwner} source={{ target, retainImage: retain }} />)
   await act(async () => editor().commands.setTextSelection({ from: 8, to: 17 }))
   await paste(); await vi.waitFor(() => expect(retain).toHaveBeenCalledExactlyOnceWith(bytes, mimeType))
+  expect(preparation()?.textContent).toBe('Preparing image attachment…')
   await act(async () => editor().chain().setTextSelection(editor().state.doc.content.size - 1).insertContent(' later').run())
   await act(async () => reject(new Error('The original Run is unconfirmed; no image upload was admitted')))
+  expect(preparation()?.textContent).toBe('')
   expect(dom.draft(sourceOwner)).toBe('Before selection after later')
   const opened = new Event('toggle'); Object.defineProperty(opened, 'newState', { value: 'open' })
   await act(async () => dom.container.querySelector('.composer-mailbox')!.dispatchEvent(opened))
