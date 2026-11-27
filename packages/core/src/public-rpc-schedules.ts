@@ -1,6 +1,7 @@
 import { parseContinuousProgressDefinition, parseContinuousProgressGuidanceAdoptions } from './continuous-progress-definition.js'
 import { parseContinuousProgressOutcome, parseContinuousProgressDelivery, parseContinuousProgressInputReference, parseContinuousProgressInputReading, type ContinuousProgressInputFacts, type ContinuousProgressInputReading } from './continuous-progress-input.js'
 export * from './continuous-progress-input.js'
+export { scheduleDefinitionPrompt } from './continuous-progress-definition.js'
 import { parseAutomaticInputSource, sameAutomaticInputSource, type AutomaticInputSource } from './automatic-input-source.js'
 import { AgentMuxError } from './errors.js'
 import { rpcRecord } from './rpc-data.js'
@@ -166,7 +167,7 @@ export type ScheduleParamsMap = {
   'schedule.history': ScheduleHistoryQuery
   'schedule.create': ScheduleCreate
   'schedule.occurrence.edit': ScheduleOccurrenceEdit
-  'schedule.update': ScheduleMutation & { everyMs: number }
+  'schedule.update': ScheduleMutation & ({ everyMs: number; prompt?: never } | { prompt: string; everyMs?: never })
   'schedule.pause': ScheduleMutation
   'schedule.resume': ScheduleMutation
   'schedule.cancel': ScheduleMutation
@@ -312,7 +313,7 @@ export function parseScheduleRpcParams<M extends ScheduleMethod>(method: M, valu
     return p as ScheduleParamsMap[M]
   }
   const p = rpcRecord(value, method === 'schedule.list' ? ['target','scope','mote','self','limit','cursor'] : method === 'schedule.inspect' ? ['scheduleId','operationId'] :
-    method === 'schedule.create' ? ['inputEpoch','target','mote','calendar','afterMs','everyMs','prompt','operationId','checkIn','managedSource'] : method === 'schedule.update' ? ['scheduleId','expectedRevision','operationId','everyMs'] : ['scheduleId','expectedRevision','operationId'], code)
+    method === 'schedule.create' ? ['inputEpoch','target','mote','calendar','afterMs','everyMs','prompt','operationId','checkIn','managedSource'] : method === 'schedule.update' ? ['scheduleId','expectedRevision','operationId','everyMs','prompt'] : ['scheduleId','expectedRevision','operationId'], code)
   if (method === 'schedule.list') {
     if ([p.target, p.scope, p.mote, p.self].filter(value => value !== undefined).length > 1)
       invalid('Choose self, one exact Agent, one execution directory, or one original Mote.', code)
@@ -336,7 +337,16 @@ export function parseScheduleRpcParams<M extends ScheduleMethod>(method: M, valu
     if (p.managedSource !== undefined) parseAutomaticInputSource(p.managedSource)
     string(p.prompt, code, 64 * 1024); string(p.operationId, code)
     parseAgentScheduleTiming({ calendar: p.calendar, afterMs: p.afterMs, everyMs: p.everyMs, checkIn: p.checkIn }, code)
-  } else { if (method === 'schedule.update') parseAgentScheduleTiming({ everyMs: p.everyMs }); string(p.scheduleId, code); string(p.operationId, code); integer(p.expectedRevision, code, 1) }
+  } else {
+    if (method === 'schedule.update') {
+      if ((p.everyMs === undefined) === (p.prompt === undefined)) invalid('Update exactly one schedule field: interval or prompt.', code)
+      if (p.prompt !== undefined) {
+        string(p.prompt, code, 64 * 1024)
+        if (typeof p.operationId === 'string' && /[\r\n]/u.test(p.operationId)) invalid('Use a single-line prompt update operation identity.', code)
+      } else parseAgentScheduleTiming({ everyMs: p.everyMs })
+    }
+    string(p.scheduleId, code); string(p.operationId, code); integer(p.expectedRevision, code, 1)
+  }
   return p as ScheduleParamsMap[M]
 }
 function occurrenceTime(value: unknown, code: string): asserts value is number {
@@ -569,6 +579,15 @@ export function validateScheduleRpcResult<M extends ScheduleMethod>(method: M, v
         const edit = params as ScheduleOccurrenceEdit
         if (!scheduleMatchesOccurrenceEdit(occurrenceEdit, edit)) invalid('Occurrence change receipt does not match its original request.', code)
       } else {
+        const update = method === 'schedule.update' ? params as ScheduleParamsMap['schedule.update'] : undefined
+        if (update?.prompt !== undefined) {
+          const saved = schedule.guidanceAdoptions?.find(receipt => receipt.operationId === update.operationId)
+          if (schedule.loopId !== update.scheduleId || (schedule.revision ?? 0) <= update.expectedRevision ||
+              saved?.state !== 'adopted' || saved.prompt !== update.prompt || saved.expectedRevision !== update.expectedRevision ||
+              saved.requestDigest !== continuousProgressRequestDigest(update))
+            invalid('Schedule prompt receipt differs from its original update.', code)
+          continue
+        }
         const request = params as ScheduleMutation
         if (schedule.loopId !== request.scheduleId || schedule.revision !== request.expectedRevision + 1 || schedule.lastMutation?.operationId !== request.operationId || schedule.lastMutation.action !== method.slice('schedule.'.length)) invalid('Schedule mutation receipt does not match its original request.', code)
         if (method === 'schedule.update') { if (schedule.everyMs !== (request as ScheduleParamsMap['schedule.update']).everyMs) invalid('Schedule interval receipt differs from its original update.', code); continue }

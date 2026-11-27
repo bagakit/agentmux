@@ -1,4 +1,4 @@
-import type { ScheduleHistoryEntry } from '@agentmux/core/schedule-rpc'
+import { scheduleDefinitionPrompt, type ScheduleHistoryEntry } from '@agentmux/core/schedule-rpc'
 import { isMoteHeartbeatSchedule, motePresenceSourceId } from '@agentmux/core/mote-preferences'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { requestDesktopFocusWorkfaceReveal } from '../lib/desktop-presentation'
@@ -197,7 +197,7 @@ export function MoteCalendar({ scope, reference, active, openRequest, onSelectDi
       if (kind === 'care' && hideHeartbeat) return
       if (kind === 'subscription' && hiddenSubscriptions.has(record.loopId)) return
       if (kind === 'personal' && hidePersonalCalendar) return
-      if (normalizedSearch && ![record.subscription?.definition.title, record.prompt, discussion, kind === 'care' ? 'Heartbeat 心跳' : '']
+      if (normalizedSearch && ![record.subscription?.definition.title, scheduleDefinitionPrompt(record), discussion, kind === 'care' ? 'Heartbeat 心跳' : '']
         .some(text => text?.toLocaleLowerCase().includes(normalizedSearch))) return
       rows.set(record.loopId, { record, discussion })
     })

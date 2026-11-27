@@ -18,7 +18,7 @@ import type { ContinuousProgressDefinitionReference, ContinuousProgressGuidanceA
 import { agentPromptInputId, projectContinuousProgressInput, type ContinuousProgressInputReading } from '@agentmux/core'
 import { scheduledDefinitionOperation } from './scheduled-input-source.js'
 import { motePresenceSourceId, type MotePreferencesTarget } from '@agentmux/core/mote-preferences'
-import { decodeScheduleListCursor, matchesScheduleList, type MoteScheduleScope, scheduleListPageSize, scheduleRequestDigest, SCHEDULE_LIST_PAGE_BYTES, type ScheduleListWindow, type MoteWorkOccurrence, type MoteWorkPublication, type ScheduleCallContext, scheduleMatchesOccurrenceEdit, type ScheduleOccurrenceEdit } from '@agentmux/core/schedule-rpc'
+import { decodeScheduleListCursor, matchesScheduleList, type MoteScheduleScope, scheduleListPageSize, scheduleRequestDigest, SCHEDULE_LIST_PAGE_BYTES, type ScheduleListWindow, type MoteWorkOccurrence, type MoteWorkPublication, type ScheduleCallContext, scheduleDefinitionPrompt, scheduleMatchesOccurrenceEdit, type ScheduleOccurrenceEdit } from '@agentmux/core/schedule-rpc'
 import type { createMoteScheduleThreads } from './mote-schedule-threads.js'
 import type { createHostMoteMainReader } from './mote-dialogue.js'
 import type { MoteInternalSchedule } from '@agentmux/core/schedule-rpc'
@@ -62,6 +62,11 @@ export type FutureProgressInputOwner = {
 export type GoalProgressInputOwner = {
   authorizeFutureIntent(target: ContinuousProgressTarget, context?: AgentMuxRpcCallContext): Promise<void>
 }
+type DefinitionChange = {
+  loopId: string; expectedRevision: number; expectedDefinition: ContinuousProgressDefinitionReference
+  operationId: string; requestDigest: string; actor: ContinuousProgressGuidanceAdoption['actor']
+  guidanceRevision: string; publishedOnly?: true
+} & ({ guidance: string; prompt?: never } | { prompt: string; guidance?: never })
 type LoopMutationFence = { prepare(): Promise<void>; assertCurrent(): void }
 
 // These are original execution/scheduler facts. Human-facing explanations and
@@ -95,15 +100,15 @@ export type MaintenanceSourceDecision = { action: 'continue' } | { action: 'paus
 export const MAINTENANCE_RETRY_MS = 1_000, MAINTENANCE_RETRY_LIMIT_MS = 60_000
 /** Background maintenance runs beside due occurrences. Its owner joins only exact in-flight targets; `now` is the scheduler's own clock. */
 export type MaintenanceSourceOwner = { maintain(now: number, signal: AbortSignal): Promise<void>; qualify(loop: ContinuousProgressLoop): Promise<MaintenanceSourceDecision> }
+function endedScheduleRun(observed: ContinuousProgressObservation): string {
+  return `Original Run ${observed.session.run.runId} is ${observed.observation.process}. Resume Session ${observed.session.agentSessionId} to continue its due schedule.`
+}
+
 const officialSchedulePlugins = createDefaultAgentMuxPluginRegistry()
 const SCHEDULE_CATALOG_REFRESH_MS = 60_000
 
 /** Host owner: scheduler and durable store stay together; renderer only observes results. */
 export class ContinuousProgressLoopManager {
-function endedScheduleRun(observed: ContinuousProgressObservation): string {
-  return `Original Run ${observed.session.run.runId} is ${observed.observation.process}. Resume Session ${observed.session.agentSessionId} to continue its due schedule.`
-}
-
   private schedulePlugins: SchedulePlugins | undefined
   private schedulePluginRefresh: Promise<SchedulePlugins> | undefined
   private schedulePluginsObservedAt = 0
@@ -262,149 +267,146 @@ function endedScheduleRun(observed: ContinuousProgressObservation): string {
   inspectLoop(loopId: string): ContinuousProgressLoop | undefined { return this.scheduler.get(loopId) }
   /** Explicitly replace only an unclaimed future definition. Original inputs and
    * creation identity stay with this same durable loop through every phase. */
-  async adoptGuidance(input: {
-    loopId: string; expectedRevision: number; expectedDefinition: ContinuousProgressDefinitionReference
-    operationId: string; requestDigest: string; actor: ContinuousProgressGuidanceAdoption['actor']
-    guidanceRevision: string; guidance: string
-    publishedOnly?: true
-  }, qualify: (loop: ContinuousProgressLoop) => Promise<void>, context?: AgentMuxRpcCallContext): Promise<ContinuousProgressGuidanceAdoption & { loopId: string }> {
-    return this.serialize(input.loopId, async () => {
-      await this.start()
-      if (context?.caller || !context?.principal || !['user', 'device'].includes(context.principal.kind) ||
-          context.principal.kind !== input.actor.kind || context.principal.id !== input.actor.id)
-        throw new AgentMuxError('Adopting future guidance requires its original authenticated person or device.', 'CONTROL_PERMISSION_DENIED')
-      let loop = this.require(input.loopId)
-      let adoption = loop.guidanceAdoptions?.find(value => value.operationId === input.operationId)
-      if (adoption && (adoption.requestDigest !== input.requestDigest || !isDeepStrictEqual(adoption.actor, input.actor)))
-        throw new AgentMuxError('The original guidance operation belongs to another request or actor.', 'SCHEDULE_OPERATION_CONFLICT')
-      if (input.publishedOnly && adoption?.publishedAt === undefined)
-        throw new AgentMuxError('A new or unpublished guidance adoption needs the complete current File baseline. The original operation is retained.', 'SCHEDULE_REVISION_CONFLICT')
-      const definition = (value: ContinuousProgressLoop) => ({ intentId: value.futureIntentId!, operationId: value.currentDefinition?.operationId ?? value.creationOperationId! })
-      const save = async (next: ContinuousProgressGuidanceAdoption) => {
-        adoption = next
-        const current = this.require(loop.loopId), records = current.guidanceAdoptions ?? []
-        this.patch(loop.loopId, { guidanceAdoptions: [...records.filter(value => value.operationId !== input.operationId), next] })
-        try { await this.persist(loop.loopId) }
-        catch (error) {
-          adoption = { ...next, state: 'unconfirmed', issue: 'Persisting the original guidance operation is unconfirmed: ' + String(error) }
-          this.patch(loop.loopId, { guidanceAdoptions: this.require(loop.loopId).guidanceAdoptions!.map(value => value.operationId === input.operationId ? adoption! : value) })
-          throw error
-        }
+  async adoptGuidance(input: DefinitionChange & { guidance: string }, qualify: (loop: ContinuousProgressLoop) => Promise<void>, context?: AgentMuxRpcCallContext): Promise<ContinuousProgressGuidanceAdoption & { loopId: string }> {
+    return this.serialize(input.loopId, () => this.adoptDefinition(input, qualify, context))
+  }
+  private async adoptDefinition(input: DefinitionChange, qualify: (loop: ContinuousProgressLoop) => Promise<void>, context?: AgentMuxRpcCallContext): Promise<ContinuousProgressGuidanceAdoption & { loopId: string }> {
+    await this.start()
+    if (context?.caller || !context?.principal || !['user', 'device'].includes(context.principal.kind) ||
+        context.principal.kind !== input.actor.kind || context.principal.id !== input.actor.id)
+      throw new AgentMuxError('Editing a future definition requires an authenticated user or device at its original Host.', 'CONTROL_PERMISSION_DENIED')
+    let loop = this.require(input.loopId)
+    let adoption = loop.guidanceAdoptions?.find(value => value.operationId === input.operationId)
+    if (adoption && (adoption.requestDigest !== input.requestDigest || !isDeepStrictEqual(adoption.actor, input.actor)))
+      throw new AgentMuxError('The original guidance operation belongs to another request or actor.', 'SCHEDULE_OPERATION_CONFLICT')
+    if (input.publishedOnly && adoption?.publishedAt === undefined)
+      throw new AgentMuxError('A new or unpublished guidance adoption needs the complete current File baseline. The original operation is retained.', 'SCHEDULE_REVISION_CONFLICT')
+    const definition = (value: ContinuousProgressLoop) => ({ intentId: value.futureIntentId!, operationId: value.currentDefinition?.operationId ?? value.creationOperationId! })
+    const save = async (next: ContinuousProgressGuidanceAdoption) => {
+      adoption = next
+      const current = this.require(loop.loopId), records = current.guidanceAdoptions ?? []
+      this.patch(loop.loopId, { guidanceAdoptions: [...records.filter(value => value.operationId !== input.operationId), next] })
+      try { await this.persist(loop.loopId) }
+      catch (error) {
+        adoption = { ...next, state: 'unconfirmed', issue: 'Persisting the original guidance operation is unconfirmed: ' + String(error) }
+        this.patch(loop.loopId, { guidanceAdoptions: this.require(loop.loopId).guidanceAdoptions!.map(value => value.operationId === input.operationId ? adoption! : value) })
+        throw error
       }
-      if (!adoption) {
-        await qualify(loop)
-        context.signal?.throwIfAborted(); await context.assertCurrent?.()
-        loop = this.require(input.loopId)
-        if (!loop.managedSource || !loop.futureIntentId || !loop.creationOperationId || !loop.everyMs || loop.status === 'stopped' || loop.revision !== input.expectedRevision || !isDeepStrictEqual(definition(loop), input.expectedDefinition))
-          throw new AgentMuxError('The original managed future definition changed. Read this same arrangement before adopting guidance.', 'SCHEDULE_REVISION_CONFLICT')
-        if (loop.creationOperationId === input.operationId || loop.lastMutation?.operationId === input.operationId || loop.pendingCompletion?.operationId === input.operationId || loop.lastTickId === input.operationId)
-          throw new AgentMuxError('This operation already belongs to another original schedule action or input.', 'SCHEDULE_OPERATION_CONFLICT')
-        for (const previous of loop.guidanceAdoptions?.filter(value => value.state !== 'adopted' && value.state !== 'refused') ?? []) {
-          if (previous.publishedAt !== undefined || !this.futureInputs)
-            throw new AgentMuxError('Inspect the original published guidance operation before starting another.', 'SCHEDULE_OPERATION_CONFLICT')
-          // A fresh explicit request can replace an unpublished preparation.
-          // Confirm that exact old intent inactive before retiring its receipt;
-          // an unknown deactivation never becomes permission for a new publish.
-          await this.futureInputs.saveFutureIntent({ ...loop, futureIntentId: previous.newDefinition.intentId, currentDefinition: previous.newDefinition }, false, context)
-          await qualify(this.require(loop.loopId))
-          context.signal?.throwIfAborted(); await context.assertCurrent?.()
-          loop = this.require(loop.loopId)
-          const original = loop.guidanceAdoptions?.find(value => value.operationId === previous.operationId)
-          if (!original || !isDeepStrictEqual(original, previous) || original.publishedAt !== undefined || loop.status === 'stopped' || loop.revision !== input.expectedRevision || !isDeepStrictEqual(definition(loop), input.expectedDefinition))
-            throw new AgentMuxError('The original unpublished preparation changed before replacement.', 'SCHEDULE_REVISION_CONFLICT')
-          this.patch(loop.loopId, { guidanceAdoptions: loop.guidanceAdoptions!.map(value => value.operationId === previous.operationId ? { ...value, state: 'refused' as const, issue: 'This unpublished adoption was superseded by the new explicit guidance operation ' + input.operationId + '. Its original inactive intent is retained.' } : value) })
-          await this.persist(loop.loopId)
-          loop = this.require(loop.loopId)
-        }
-        const intentId = mintObjectId()
-        try {
-          await save({ operationId: input.operationId, requestDigest: input.requestDigest, actor: input.actor,
-            expectedRevision: input.expectedRevision, oldDefinition: definition(loop),
-            newDefinition: { intentId, operationId: intentId + '-definition', baseIntentId: loop.currentDefinition?.baseIntentId ?? loop.futureIntentId!, guidanceRevision: input.guidanceRevision },
-            guidance: input.guidance, preparedAt: this.now(), state: 'prepared', issue: null })
-        } catch (error) {
-          // The Host write itself may have committed before losing its receipt.
-          // Keep these exact IDs for inspection; do not proceed to Core yet.
-          adoption = { ...adoption!, state: 'unconfirmed', issue: 'Preparing the original guidance operation is unconfirmed: ' + String(error) }
-          this.patch(loop.loopId, { guidanceAdoptions: (this.require(loop.loopId).guidanceAdoptions ?? []).map(value => value.operationId === input.operationId ? adoption! : value) })
-          return { ...adoption, loopId: loop.loopId }
-        }
-      }
-      if (adoption!.state === 'adopted' || adoption!.state === 'refused') {
-        // Reading the original terminal receipt is not another persistence or
-        // activation request. Routine disk failures cannot revoke this receipt.
-        return { ...adoption!, loopId: loop.loopId }
-      }
-      this.adoptingDefinitions.add(loop.loopId)
-      try {
-        if (!this.futureInputs) throw new AgentMuxError('The original future-input owner is unavailable.', 'SCHEDULE_INPUT_OWNER_UNAVAILABLE')
+    }
+    if (!adoption) {
+      await qualify(loop)
+      context.signal?.throwIfAborted(); await context.assertCurrent?.()
+      loop = this.require(input.loopId)
+      if ((input.prompt === undefined ? !loop.managedSource : Boolean(loop.managedSource || loop.subscription || loop.moteWork)) || !loop.futureIntentId || !loop.creationOperationId || !loop.everyMs || loop.status === 'stopped' || loop.revision !== input.expectedRevision || !isDeepStrictEqual(definition(loop), input.expectedDefinition))
+        throw new AgentMuxError('The original future definition or revision changed. Inspect this arrangement before updating it.', 'SCHEDULE_REVISION_CONFLICT')
+      if (loop.creationOperationId === input.operationId || loop.lastMutation?.operationId === input.operationId || loop.pendingCompletion?.operationId === input.operationId || loop.lastTickId === input.operationId)
+        throw new AgentMuxError('This operation already belongs to another original schedule action or input.', 'SCHEDULE_OPERATION_CONFLICT')
+      for (const previous of loop.guidanceAdoptions?.filter(value => value.state !== 'adopted' && value.state !== 'refused') ?? []) {
+        if (previous.publishedAt !== undefined || !this.futureInputs)
+          throw new AgentMuxError('Inspect the original published guidance operation before starting another.', 'SCHEDULE_OPERATION_CONFLICT')
+        // A fresh explicit request can replace an unpublished preparation.
+        // Confirm that exact old intent inactive before retiring its receipt;
+        // an unknown deactivation never becomes permission for a new publish.
+        await this.futureInputs.saveFutureIntent({ ...loop, futureIntentId: previous.newDefinition.intentId, currentDefinition: previous.newDefinition }, false, context)
         await qualify(this.require(loop.loopId))
         context.signal?.throwIfAborted(); await context.assertCurrent?.()
-        // A prior publish may have lost its Host durability receipt. Confirm
-        // that same pointer before any later Core activation or settlement.
-        if (adoption!.publishedAt !== undefined) await this.persist(loop.loopId)
-        const candidate = () => ({ ...this.require(loop.loopId), futureIntentId: adoption!.newDefinition.intentId, currentDefinition: adoption!.newDefinition })
-        if (adoption!.publishedAt === undefined) {
-          // Core saves a new immutable, inactive definition. Retrying this exact
-          // ID reconciles a lost receipt without minting another message.
-          await this.futureInputs.saveFutureIntent(candidate(), false, context)
-          this.cancelDelivery(loop.loopId)
-          await this.checks.get(loop.loopId)
-          await qualify(this.require(loop.loopId))
-          context.signal?.throwIfAborted(); await context.assertCurrent?.()
-          loop = this.require(loop.loopId)
-          if (loop.status === 'stopped' || loop.revision !== input.expectedRevision || !isDeepStrictEqual(definition(loop), adoption!.oldDefinition))
-            throw new AgentMuxError('The original arrangement changed during guidance preparation. Its current state is retained.', 'SCHEDULE_REVISION_CONFLICT')
-          if (loop.pendingCompletion) {
-            await save({ ...adoption!, state: 'prepared', issue: 'The original claimed input is retained. Inspect its original operation before adopting this future definition.' })
-            return { ...adoption!, loopId: loop.loopId }
-          }
-          const publishedAt = this.now(), nextCheckAt = loop.nextCheckAt > publishedAt ? loop.nextCheckAt : nextIntervalOccurrence(loop.nextCheckAt, publishedAt, loop.everyMs!)
-          if (nextCheckAt === null || nextCheckAt <= publishedAt) throw new AgentMuxError('A strictly future occurrence is unconfirmed.', 'SCHEDULE_NO_FUTURE_OCCURRENCE')
-          adoption = { ...adoption!, state: 'unconfirmed', publishedAt, issue: 'The future definition is published; Core activation is not yet confirmed.' }
-          this.patch(loop.loopId, { futureIntentId: adoption.newDefinition.intentId, currentDefinition: adoption.newDefinition,
-            revision: input.expectedRevision + 1, nextCheckAt,
-            guidanceAdoptions: (loop.guidanceAdoptions ?? []).map(value => value.operationId === input.operationId ? adoption! : value) })
-          await this.persist(loop.loopId)
-        }
         loop = this.require(loop.loopId)
-        if (!isDeepStrictEqual(definition(loop), { intentId: adoption!.newDefinition.intentId, operationId: adoption!.newDefinition.operationId }))
-          throw new AgentMuxError('The adopted future definition was superseded or cancelled.', 'SCHEDULE_REVISION_CONFLICT')
-        if (loop.status === 'stopped' || loop.revision !== adoption!.expectedRevision + 1) {
-          // A later explicit pause/resume/interval action owns today's state.
-          // Reconcile its exact Core readback without activating on the old grant.
-          const revision = loop.revision, status = loop.status
-          if (!this.futureInputs.inspectFutureIntent) throw new AgentMuxError('The original future definition readback is unavailable.', 'SCHEDULE_INPUT_OWNER_UNAVAILABLE')
-          const observed = await this.futureInputs.inspectFutureIntent(loop)
-          await qualify(this.require(loop.loopId))
-          context.signal?.throwIfAborted(); await context.assertCurrent?.()
-          const current = this.require(loop.loopId)
-          if (current.revision !== revision || current.status !== status || !isDeepStrictEqual(definition(current), definition(loop)) || observed.active !== (status === 'active'))
-            throw new AgentMuxError('The later arrangement state and original Core intent are not yet confirmed together. Inspect that original explicit control.', 'SCHEDULE_REVISION_CONFLICT')
-          await save({ ...adoption!, state: 'adopted', issue: null })
+        const original = loop.guidanceAdoptions?.find(value => value.operationId === previous.operationId)
+        if (!original || !isDeepStrictEqual(original, previous) || original.publishedAt !== undefined || loop.status === 'stopped' || loop.revision !== input.expectedRevision || !isDeepStrictEqual(definition(loop), input.expectedDefinition))
+          throw new AgentMuxError('The original unpublished preparation changed before replacement.', 'SCHEDULE_REVISION_CONFLICT')
+        this.patch(loop.loopId, { guidanceAdoptions: loop.guidanceAdoptions!.map(value => value.operationId === previous.operationId ? { ...value, state: 'refused' as const, issue: 'This unpublished adoption was superseded by the new explicit guidance operation ' + input.operationId + '. Its original inactive intent is retained.' } : value) })
+        await this.persist(loop.loopId)
+        loop = this.require(loop.loopId)
+      }
+      const intentId = mintObjectId()
+      try {
+        await save({ operationId: input.operationId, requestDigest: input.requestDigest, actor: input.actor,
+          expectedRevision: input.expectedRevision, oldDefinition: definition(loop),
+          newDefinition: { intentId, operationId: intentId + '-definition', baseIntentId: loop.currentDefinition?.baseIntentId ?? loop.futureIntentId!, guidanceRevision: input.guidanceRevision },
+          ...(input.prompt === undefined ? { guidance: input.guidance } : { prompt: input.prompt }), preparedAt: this.now(), state: 'prepared', issue: null })
+      } catch (error) {
+        // The Host write itself may have committed before losing its receipt.
+        // Keep these exact IDs for inspection; do not proceed to Core yet.
+        adoption = { ...adoption!, state: 'unconfirmed', issue: 'Preparing the original guidance operation is unconfirmed: ' + String(error) }
+        this.patch(loop.loopId, { guidanceAdoptions: (this.require(loop.loopId).guidanceAdoptions ?? []).map(value => value.operationId === input.operationId ? adoption! : value) })
+        return { ...adoption, loopId: loop.loopId }
+      }
+    }
+    if (adoption!.state === 'adopted' || adoption!.state === 'refused') {
+      // Reading the original terminal receipt is not another persistence or
+      // activation request. Routine disk failures cannot revoke this receipt.
+      return { ...adoption!, loopId: loop.loopId }
+    }
+    this.adoptingDefinitions.add(loop.loopId)
+    try {
+      if (!this.futureInputs) throw new AgentMuxError('The original future-input owner is unavailable.', 'SCHEDULE_INPUT_OWNER_UNAVAILABLE')
+      await qualify(this.require(loop.loopId))
+      context.signal?.throwIfAborted(); await context.assertCurrent?.()
+      // A prior publish may have lost its Host durability receipt. Confirm
+      // that same pointer before any later Core activation or settlement.
+      if (adoption!.publishedAt !== undefined) await this.persist(loop.loopId)
+      const candidate = () => ({ ...this.require(loop.loopId), futureIntentId: adoption!.newDefinition.intentId, currentDefinition: adoption!.newDefinition })
+      if (adoption!.publishedAt === undefined) {
+        // Core saves a new immutable, inactive definition. Retrying this exact
+        // ID reconciles a lost receipt without minting another message.
+        await this.futureInputs.saveFutureIntent(candidate(), false, context)
+        if (!this.activeDeliveries.get(loop.loopId)?.inputStarted) this.cancelDelivery(loop.loopId)
+        await this.checks.get(loop.loopId)
+        await qualify(this.require(loop.loopId))
+        context.signal?.throwIfAborted(); await context.assertCurrent?.()
+        loop = this.require(loop.loopId)
+        if (loop.status === 'stopped' || loop.revision !== input.expectedRevision || !isDeepStrictEqual(definition(loop), adoption!.oldDefinition))
+          throw new AgentMuxError('The original arrangement changed during guidance preparation. Its current state is retained.', 'SCHEDULE_REVISION_CONFLICT')
+        if (loop.pendingCompletion) {
+          await save({ ...adoption!, state: 'prepared', issue: 'The original claimed input is retained. Inspect its original operation before adopting this future definition.' })
           return { ...adoption!, loopId: loop.loopId }
         }
-        const activating = loop.status === 'active', revision = loop.revision, status = loop.status
-        const selected = candidate()
-        await this.futureInputs.saveFutureIntent(selected, activating, context)
-        try {
-          await qualify(this.require(loop.loopId))
-          context.signal?.throwIfAborted(); await context.assertCurrent?.()
-          const current = this.require(loop.loopId)
-          if (current.status !== status || current.revision !== revision || !isDeepStrictEqual(definition(current), definition(selected)))
-            throw new AgentMuxError('The original arrangement changed during activation.', 'SCHEDULE_REVISION_CONFLICT')
-        } catch (error) {
-          // A late Core ACK may never undo a later pause/cancel/role change.
-          await this.futureInputs.saveFutureIntent(selected, false, context)
-          throw error
-        }
+        const publishedAt = this.now(), nextCheckAt = input.prompt !== undefined || loop.nextCheckAt > publishedAt
+          ? loop.nextCheckAt : nextIntervalOccurrence(loop.nextCheckAt, publishedAt, loop.everyMs!)
+        if (nextCheckAt === null || input.prompt === undefined && nextCheckAt <= publishedAt) throw new AgentMuxError('A strictly future occurrence is unconfirmed.', 'SCHEDULE_NO_FUTURE_OCCURRENCE')
+        adoption = { ...adoption!, state: 'unconfirmed', publishedAt, issue: 'The future definition is published; Core activation is not yet confirmed.' }
+        this.patch(loop.loopId, { futureIntentId: adoption.newDefinition.intentId, currentDefinition: adoption.newDefinition,
+          revision: input.expectedRevision + 1, nextCheckAt,
+          guidanceAdoptions: (loop.guidanceAdoptions ?? []).map(value => value.operationId === input.operationId ? adoption! : value) })
+        await this.persist(loop.loopId)
+      }
+      loop = this.require(loop.loopId)
+      if (!isDeepStrictEqual(definition(loop), { intentId: adoption!.newDefinition.intentId, operationId: adoption!.newDefinition.operationId }))
+        throw new AgentMuxError('The adopted future definition was superseded or cancelled.', 'SCHEDULE_REVISION_CONFLICT')
+      if (loop.status === 'stopped' || loop.revision !== adoption!.expectedRevision + 1) {
+        // A later explicit pause/resume/interval action owns today's state.
+        // Reconcile its exact Core readback without activating on the old grant.
+        const revision = loop.revision, status = loop.status
+        if (!this.futureInputs.inspectFutureIntent) throw new AgentMuxError('The original future definition readback is unavailable.', 'SCHEDULE_INPUT_OWNER_UNAVAILABLE')
+        const observed = await this.futureInputs.inspectFutureIntent(loop)
+        await qualify(this.require(loop.loopId))
+        context.signal?.throwIfAborted(); await context.assertCurrent?.()
+        const current = this.require(loop.loopId)
+        if (current.revision !== revision || current.status !== status || !isDeepStrictEqual(definition(current), definition(loop)) || observed.active !== (status === 'active'))
+          throw new AgentMuxError('The later arrangement state and original Core intent are not yet confirmed together. Inspect that original explicit control.', 'SCHEDULE_REVISION_CONFLICT')
         await save({ ...adoption!, state: 'adopted', issue: null })
+        return { ...adoption!, loopId: loop.loopId }
+      }
+      const activating = loop.status === 'active', revision = loop.revision, status = loop.status
+      const selected = candidate()
+      await this.futureInputs.saveFutureIntent(selected, activating, context)
+      try {
+        await qualify(this.require(loop.loopId))
+        context.signal?.throwIfAborted(); await context.assertCurrent?.()
+        const current = this.require(loop.loopId)
+        if (current.status !== status || current.revision !== revision || !isDeepStrictEqual(definition(current), definition(selected)))
+          throw new AgentMuxError('The original arrangement changed during activation.', 'SCHEDULE_REVISION_CONFLICT')
       } catch (error) {
-        try { await save({ ...adoption!, state: 'unconfirmed', issue: String(error) }) }
-        catch { /* The original IDs and uncertainty already remain in memory. */ }
-      } finally { this.adoptingDefinitions.delete(loop.loopId) }
-      return { ...adoption!, loopId: loop.loopId }
-    })
+        // A late Core ACK may never undo a later pause/cancel/role change.
+        await this.futureInputs.saveFutureIntent(selected, false, context)
+        throw error
+      }
+      await save({ ...adoption!, state: 'adopted', issue: null })
+    } catch (error) {
+      try { await save({ ...adoption!, state: 'unconfirmed', issue: String(error) }) }
+      catch { /* The original IDs and uncertainty already remain in memory. */ }
+    } finally { this.adoptingDefinitions.delete(loop.loopId) }
+    return { ...adoption!, loopId: loop.loopId }
   }
   /** Initial Goal input and continuation share this original durable loop, never a second journal. */
   async prepareGoal(input: GoalProgressStart, context?: AgentMuxRpcCallContext): Promise<ContinuousProgressLoop> {
@@ -1043,9 +1045,29 @@ function endedScheduleRun(observed: ContinuousProgressObservation): string {
     }
     if (method === 'schedule.update') {
       const p = params as ScheduleParamsMap['schedule.update'], loop = this.require(p.scheduleId), digest = continuousProgressRequestDigest(p)
+      if (p.prompt !== undefined) {
+        const actor = context?.principal
+        if (context?.caller || !actor || actor.kind !== 'user' && actor.kind !== 'device')
+          throw new AgentMuxError('Editing the original schedule prompt requires an authenticated user or device at its Host.', 'CONTROL_PERMISSION_DENIED')
+        const qualify = async (current: ContinuousProgressLoop) => {
+          if (current.managedSource || current.subscription || current.moteWork || !current.futureIntentId || !current.creationOperationId ||
+              current.everyMs === undefined || current.status === 'stopped')
+            throw new AgentMuxError('Prompt updates require an existing plain direct interval arrangement.', 'SCHEDULE_PROMPT_UPDATE_UNAVAILABLE')
+        }
+        await qualify(loop)
+        const saved = await this.adoptDefinition({ loopId: loop.loopId, expectedRevision: p.expectedRevision,
+          expectedDefinition: { intentId: loop.futureIntentId!, operationId: loop.currentDefinition?.operationId ?? loop.creationOperationId! },
+          operationId: p.operationId, requestDigest: digest, actor: { kind: actor.kind, id: actor.id },
+          guidanceRevision: digest, prompt: p.prompt }, qualify, context)
+        if (saved.state !== 'adopted')
+          throw new AgentMuxError(saved.issue ?? 'The original prompt update is still preparing. Inspect the same operation.', 'SCHEDULE_PROMPT_UPDATE_UNCONFIRMED')
+        return { ...scope, schedule: this.require(loop.loopId), diskDurability: 'confirmed' } as ScheduleResultMap[M]
+      }
       if (loop.managedSource && context?.caller) throw new AgentMuxError('Only the original standing configuration owner can edit this managed arrangement.', 'CONTROL_PERMISSION_DENIED')
       if (!isAgentSchedule(loop) || loop.everyMs === undefined || loop.status === 'stopped') throw new AgentMuxError('Only the original retained repeating arrangement can change interval.', 'SCHEDULE_CANCELLED')
       await this.authorizeCaller(loop, context)
+      if (loop.guidanceAdoptions?.some(change => change.operationId === p.operationId))
+        throw new AgentMuxError('This operation already belongs to an original definition revision.', 'SCHEDULE_OPERATION_CONFLICT')
       if (loop.lastMutation?.operationId === p.operationId) {
         if (loop.lastMutation.action !== 'update' || loop.lastMutation.requestDigest !== digest) throw new AgentMuxError('The interval operation changed content.', 'SCHEDULE_OPERATION_CONFLICT')
       } else {
@@ -1066,6 +1088,8 @@ function endedScheduleRun(observed: ContinuousProgressObservation): string {
     if (!isAgentSchedule(loop)) throw new AgentMuxError('This public operation requires a saved schedule.', 'UNKNOWN_SCHEDULE')
     await this.authorizeCaller(loop, context)
     loop = this.require(p.scheduleId)
+    if (loop.guidanceAdoptions?.some(change => change.operationId === p.operationId))
+      throw new AgentMuxError('This operation already belongs to an original definition revision.', 'SCHEDULE_OPERATION_CONFLICT')
     const original = loop.lastMutation
     if (loop.lastMutation?.operationId === p.operationId) {
       if (loop.lastMutation.action !== action || loop.lastMutation.expectedRevision !== p.expectedRevision) throw new AgentMuxError('Schedule mutation operation conflicts with the original action.', 'SCHEDULE_OPERATION_CONFLICT')
@@ -1446,13 +1470,16 @@ function endedScheduleRun(observed: ContinuousProgressObservation): string {
       const source = await this.goalSource(before)
       if (source.action !== 'continue' || before.initialDelivery?.state !== 'confirmed') { await this.pauseForSource(before, { ...source, ...(source.action === 'continue' ? { pauseReason: 'preparation' as const } : {}) }); throw new AgentMuxError(source.reason || 'Original Goal input receipt is unconfirmed.', 'CONTROL_REQUEST_CONFLICT') }
     }
-    const activating = isAgentSchedule(before) && before.status !== 'active'
+    const unconfirmedDefinition = before.guidanceAdoptions?.some(receipt => receipt.state === 'unconfirmed' &&
+      receipt.publishedAt !== undefined && receipt.newDefinition.intentId === before.futureIntentId)
+    const activating = isAgentSchedule(before) && (before.status !== 'active' || unconfirmedDefinition)
     if (activating) await this.saveFutureIntent(before, true, context)
     try {
       context?.signal?.throwIfAborted(); await context?.assertCurrent?.()
       assertCurrent()
     } catch (error) {
-      if (activating && isDeepStrictEqual(actionBasis(this.require(loopId)), actionBasis(before))) await this.saveFutureIntent(before, false, context)
+      if (activating && before.status !== 'active' && isDeepStrictEqual(actionBasis(this.require(loopId)), actionBasis(before)))
+        await this.saveFutureIntent(before, false, context)
       throw error
     }
     if (!isDeepStrictEqual(actionBasis(this.require(loopId)), actionBasis(before)) || this.require(loopId).revision !== before.revision) {
@@ -1706,7 +1733,10 @@ function endedScheduleRun(observed: ContinuousProgressObservation): string {
           await this.saveBeforeDispatch(loop.loopId, checkAt)
           for (const listener of this.listeners) listener(this.require(loop.loopId))
         }
+        this.deferredChecks.delete(loop.loopId)
+        return
       }
+      this.deferredChecks.delete(loop.loopId)
     }
     // An unclaimed read or an earlier exact-target tick may span many intervals.
     if (now === undefined) { checkAt = Math.max(checkAt, this.now()); refreshLatest() }
@@ -1733,10 +1763,7 @@ function endedScheduleRun(observed: ContinuousProgressObservation): string {
         throw new AgentMuxError(source.reason, 'CONTROL_REQUEST_CONFLICT')
       }
     } } : undefined
-        this.deferredChecks.delete(loop.loopId)
-        return
     let subscriptionDecision: Exclude<MaintenanceSourceDecision, { action: 'continue' }> | undefined
-      this.deferredChecks.delete(loop.loopId)
     const subscriptionAuthority = claim.loop.subscription ? { assertCurrent: async () => {
       const source = await this.subscriptionSource(claim.loop)
       if (!isCurrent()) throw new AgentMuxError('The original subscription occurrence changed.', 'CONTROL_REQUEST_CONFLICT')
@@ -1812,7 +1839,7 @@ function endedScheduleRun(observed: ContinuousProgressObservation): string {
           if (!pending) {
             let prompt = claim.loop.taskSource?.kind === 'goal'
               ? goalLoopPrompt(claim.loop.taskSource, goalContinuation ?? claim.loop.prompt, claim.loop.goalInstruction)
-              : claim.loop.prompt
+              : scheduleDefinitionPrompt(claim.loop)
             if (goalContinuation && this.goals?.workflowGuidance) {
               const guidance = await this.goals.workflowGuidance(claim.loop.loopId).catch(() =>
                 getAmuxProtocolTemplate('goal-task', 'workflow-budget-unknown'))

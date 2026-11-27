@@ -1,7 +1,7 @@
 import { mintObjectId } from '@agentmux/core/object-id'
 import { agentPromptInputId } from '@agentmux/core/prompt-condition'
 import type { ContinuousProgressLoop } from '@agentmux/core/continuous-progress-scheduler'
-import type { MoteWorkPublication } from '@agentmux/core/schedule-rpc'
+import { scheduleDefinitionPrompt, type MoteWorkPublication } from '@agentmux/core/schedule-rpc'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { MoteAssignmentButton } from '@agentmux/client-ui/components/MoteAssignment'
@@ -32,7 +32,7 @@ export function scheduleStateLabel(schedule: ContinuousProgressLoop, now: number
     : schedule.status === 'paused' ? 'Paused' : schedule.nextCheckAt <= now ? 'Due' : 'Active'
 }
 export function scheduleDisplayTitle(schedule: ContinuousProgressLoop): string {
-  return schedule.subscription?.definition.title ?? schedule.prompt.trim().split('\n')[0]!
+  return schedule.subscription?.definition.title ?? scheduleDefinitionPrompt(schedule).trim().split('\n')[0]!
 }
 export function scheduleCalendarLabel(schedule: ContinuousProgressLoop, heartbeat = false): string {
   if (heartbeat) return 'Mote heartbeat'
@@ -63,6 +63,7 @@ export function ScheduleArrangementRow({ schedule, timezone, now, onReceipt, dis
     short: new Intl.DateTimeFormat(undefined, { timeZone: timezone, month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }),
     full: new Intl.DateTimeFormat(undefined, { timeZone: timezone, dateStyle: 'medium', timeStyle: 'short' })
   }), [timezone])
+  const prompt = scheduleDefinitionPrompt(schedule)
   const at = schedule.nextCheckAt
   const work = schedule.moteWork
   const thread = work?.kind === 'internal' ? schedule.lastMotePublication : undefined
@@ -86,9 +87,9 @@ export function ScheduleArrangementRow({ schedule, timezone, now, onReceipt, dis
   return <li className="schedule-arrangement" data-compact={quickActions || undefined} data-calendar-summary={calendarSummary || undefined} data-heartbeat={heartbeat || undefined} data-schedule-id={schedule.loopId}>
     <div className="schedule-arrangement__overview">
       {!calendarSummary ? <>
-        {quickActions ? <p className="schedule-arrangement__message">{schedule.prompt.split('\n')[0]}</p> : null}
+        {quickActions ? <p className="schedule-arrangement__message">{prompt.split('\n')[0]}</p> : null}
         <div className="schedule-arrangement__when"><time dateTime={new Date(at).toISOString()}>{date}</time><span className={quickActions ? 'automation-state' : undefined} data-state={schedule.lastOutcome === 'unknown' ? 'unconfirmed' : schedule.status}>{phase}</span></div>
-        {!quickActions ? <p className="schedule-arrangement__message">{schedule.prompt.split('\n')[0]}</p> : null}
+        {!quickActions ? <p className="schedule-arrangement__message">{prompt.split('\n')[0]}</p> : null}
       </> : <div className="schedule-arrangement__heading">
         <span className="schedule-arrangement__mark"><Icon size={14} aria-hidden /></span>
         <p className="schedule-arrangement__message" title={scheduleDisplayTitle(schedule)}>{scheduleCalendarLabel(schedule, heartbeat)}</p>
@@ -118,7 +119,7 @@ export function ScheduleArrangementRow({ schedule, timezone, now, onReceipt, dis
       {schedule.subscription && schedule.lastInputRef ? <ScheduleResultPanel open={detailsOpen} timezone={timezone}
         agent={discussion ?? schedule.agentSessionId} reference={{ scheduleId: schedule.loopId,
         occurrenceAt: schedule.lastInputRef.futureIntent.occurrenceAt, inputOperationId: agentPromptInputId(schedule.lastInputRef.inputKey) }} /> : null}
-      {calendarSummary || quickActions || schedule.prompt.includes('\n') ? <p className="calendar-schedules__context">{schedule.prompt}</p> : null}
+      {calendarSummary || quickActions || prompt.includes('\n') ? <p className="calendar-schedules__context">{prompt}</p> : null}
       <p>{scheduleRuleLabel(schedule)}</p>
       {!calendarSummary || schedule.status === 'stopped' ? <p>{schedule.status === 'active' ? 'Next due' : 'Original due'} · <time dateTime={new Date(schedule.nextCheckAt).toISOString()}>{formats.full.format(schedule.nextCheckAt)}</time></p> : null}
       {schedule.checkIn ? <><p>Quiet follow-up · {schedule.checkIn.quiet.start}–{schedule.checkIn.quiet.end} quiet · at least {schedule.checkIn.silenceMs / 3600000}h silence · {schedule.checkIn.minIntervalMs / 3600000}h between attempts · {schedule.checkIn.dailyBudget} per local day</p>

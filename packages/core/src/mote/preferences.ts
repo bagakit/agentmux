@@ -180,7 +180,9 @@ export function parseMoteGuidanceReading(value: unknown, code: Code = 'CONTROL_P
 }
 export function parseMoteMaintenanceAdoption(value: unknown, code: Code = 'CONTROL_PROTOCOL_ERROR'): MoteMaintenanceAdoption {
   const { loopId, ...receipt } = rpcRecord(value, undefined, code)
-  return { loopId: id(loopId, code), ...parseContinuousProgressGuidanceAdoption(receipt, code) }
+  const adoption = parseContinuousProgressGuidanceAdoption(receipt, code)
+  if (adoption.guidance === undefined) fail('Mote maintenance requires its original guidance adoption.', code)
+  return { loopId: id(loopId, code), ...adoption }
 }
 export function parseMoteConnectionValues(value: unknown, code: Code = 'INVALID_CONTROL_REQUEST'): MoteConnectionValues {
   const p = fields(value, ['connection'], ['connection'], code)
