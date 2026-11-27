@@ -1,4 +1,4 @@
-import { Fragment, useLayoutEffect, useMemo, useRef, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react'
+import { Fragment, useLayoutEffect, useMemo, useRef, useSyncExternalStore, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
 import { semanticIconComponent } from '../theme/icons.js'
 import { observeResolvedTheme, readResolvedTheme } from '../theme/runtime.js'
 const ThemeFootnoteReferenceIcon = semanticIconComponent('navigation.footnote-reference')
@@ -196,10 +196,18 @@ function Inline({ nodes, context }: { nodes: InlineNode[]; context: InlineContex
     }
     if (target.kind !== 'http') return <Fragment key={key}><Inline nodes={node.children} context={labelContext} /></Fragment>
     const url = target.url
-    // Buttons route to the Host, so an untrusted href cannot navigate the Renderer.
-    return <button key={key} type="button" className="md-link" title={url} onClick={event => context.openHttpLink(url, {
-      metaKey: event.metaKey, ctrlKey: event.ctrlKey, altKey: event.altKey, clientX: event.clientX, clientY: event.clientY
-    })}><Inline nodes={node.children} context={labelContext} /></button>
+    function open(event: MouseEvent<HTMLAnchorElement> | KeyboardEvent<HTMLAnchorElement>) {
+      const point = 'clientX' in event ? { x: event.clientX, y: event.clientY } : event.currentTarget.getBoundingClientRect()
+      context.openHttpLink(url, {
+        metaKey: event.metaKey, ctrlKey: event.ctrlKey, altKey: event.altKey,
+        clientX: point.x, clientY: point.y
+      })
+    }
+    // Stay in the text flow while routing activation exclusively through the Host.
+    return <a key={key} role="link" tabIndex={0} className="md-link" title={url} onClick={open}
+      onKeyDown={event => { if (event.key === 'Enter' && !event.repeat) { event.preventDefault(); open(event) } }}>
+      <Inline nodes={node.children} context={labelContext} />
+    </a>
   })}</>
 }
 
