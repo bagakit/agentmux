@@ -58,12 +58,28 @@
 .mote-task-details pre { max-block-size: min(15rem, 38dvh); margin-block: var(--sp-2); padding: var(--sp-3);
   overflow: auto; overscroll-behavior: contain; border: 1px solid var(--line-soft); border-radius: var(--radius-sm);
   color: var(--text); background: var(--surface-0); white-space: pre-wrap; overflow-wrap: anywhere; }
-.focus-derive-selection { position: absolute; inset-block-start: 3px; inset-inline-start: 3px; z-index: 1; display: grid; place-items: center;
-  inline-size: 21px; block-size: 21px; border-radius: var(--radius-sm); background: var(--surface-1); opacity: 0; pointer-events: none; cursor: pointer; }
-.focus-derive-selection input { inline-size: 13px; block-size: 13px; margin: 0; cursor: pointer; }
+.focus-derive-selection { position: absolute; inset-block-start: 1px; inset-inline-start: 1px; z-index: 1; display: grid; place-items: center;
+  inline-size: 26px; block-size: 26px; opacity: 0; pointer-events: none; }
+.focus-derive-selection > input[type='checkbox'] { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.focus-derive-selection__mark { display: grid; place-items: center; box-sizing: border-box; inline-size: 16px; block-size: 16px;
+  border: 1px solid var(--line); border-radius: 5px; background: var(--surface-1); color: var(--surface-0); pointer-events: none;
+  transition: background-color 120ms ease, border-color 120ms ease; }
+.focus-derive-selection:hover > .focus-derive-selection__mark { border-color: var(--text-3); }
+.focus-derive-selection__mark > svg { opacity: 0; clip-path: inset(0 100% 0 0); }
+.focus-derive-selection input:checked + .focus-derive-selection__mark { border-color: var(--green); background: var(--green); }
+.focus-derive-selection input:checked + .focus-derive-selection__mark > svg { opacity: 1; clip-path: inset(0); transition: clip-path 145ms ease-out; }
+.focus-derive-selection input:focus-visible + .focus-derive-selection__mark { outline: 2px solid var(--focus-line); outline-offset: 2px; }
 .focus-context-card:hover > .focus-derive-selection, .focus-derive-selection:focus-within,
 .focus-derive-selection:has(:checked) { opacity: 1; pointer-events: auto; }
-@media (hover: none) { .focus-derive-selection { opacity: 1; pointer-events: auto; } }
+@media not (any-pointer: coarse) {
+  :is(.focus-context-card:hover > .focus-derive-selection, .focus-derive-selection:focus-within, .focus-derive-selection:has(:checked))
+    ~ :is(.focus-context, .focus-context-card) .focus-context__avatar--compact-content { visibility: hidden; }
+}
+@media (any-pointer: coarse) {
+  .focus-derive-selection { inline-size: 32px; block-size: 32px; opacity: 1; pointer-events: auto; }
+  .focus-derive-selection__mark { inline-size: 19px; block-size: 19px; }
+  .focus-context-card:has(> .focus-derive-selection) .focus-context { padding-inline-start: calc(30px + var(--sp-2)); }
+}
 .focus-derive-selection-clear { display: inline-flex; align-items: center; gap: var(--sp-2); flex: none; padding: 3px var(--sp-2);
   border: 1px solid var(--line-soft); border-radius: var(--radius-sm); background: var(--surface-1); color: var(--text-2); font: inherit; cursor: pointer; }
 .focus-derive-selection-clear:hover, .focus-derive-selection-clear:focus-visible { color: var(--text); border-color: var(--line); }

@@ -25,6 +25,7 @@ import { FocusCardAge } from './FocusInteractionAge'
 import { FocusTaskListContent, focusTaskListDescription } from './FocusTaskListContent'
 
 const DisclosureIcon = semanticIconComponent('navigation.disclosure')
+const SelectedIcon = semanticIconComponent('status.selected')
 const contextKey = (context: FocusContext) => JSON.stringify([context.hostId, context.id])
 
 type CardIntersection = { observedAt: number; enter: () => void }
@@ -290,6 +291,7 @@ export function FocusContextCards({ contexts, viewport, scrollRef, visible, list
       data-focus-creation-related={!selected && creationRelatedKeys?.has(key) || undefined}>
       {primary && context.kind === 'agent' && deriveSelection && onToggleDerive ? <label className="focus-derive-selection">
         <input type="checkbox" aria-label={`Select ${context.name} for Derive`} checked={deriveSelection.has(key)} onChange={() => onToggleDerive(key)} />
+        <span className="focus-derive-selection__mark" aria-hidden="true"><SelectedIcon size={11} /></span>
       </label> : null}
       {full ? <FocusContextCardBody context={context} compact={shortcut} list={list} pinGroup={pinGroup} topic={topic} summaryActive={visible} goalLinks={goals}
         identity={identities.get(focusContextIdentityKey(context.hostId, context.id))} selected={selected} searchActive={isSearchActive} searchOptionId={isSearchActive ? activeSearchId : undefined} activity={activity?.get(focusListActivityKey(context))} interactionAt={interactionAt} createdBy={createdBy} createdAgents={createdAgents} listCreationMark={listCreationMark} listCreationPorts={listCreationPorts}
