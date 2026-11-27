@@ -1,5 +1,6 @@
 import { appendFile, copyFile, lstat, mkdir, mkdtemp, open, readFile, realpath, rename, rm, unlink, writeFile } from 'node:fs/promises'
 import { randomBytes } from 'node:crypto'
+import { execFileSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
@@ -10,7 +11,7 @@ import { AgentMuxClient } from '../src/client.js'
 import { AgentMuxFileAgentSessionStore, normalizeStoredAgentSession } from '../src/agent-session-store.js'
 import { AgentMuxControlServer } from '../src/public-rpc-server.js'
 import { connectAgentMuxRpc } from '../src/public-rpc-client.js'
-import { AgentMuxStorageRecovery, recoveryDirectorySource } from '../src/storage-recovery.js'
+import { AgentMuxStorageRecovery, recoveryDirectorySource, snapshotRecoveryFile } from '../src/storage-recovery.js'
 import { startAgentMuxStorageRecovery } from '../src/storage-recovery-maintenance.js'
 import { sessionRecoverySource } from '../src/storage-recovery-sources.js'
 import { deriveObjectId } from '../src/object-id.js'
@@ -19,10 +20,11 @@ import { grokChunk, grokDone, grokUpdate, grokUser } from './fixtures/grok-updat
 import { runStorageSourceCli } from './helpers/storage-recovery-source-cli.js'
 
 const cleanups: Array<() => Promise<unknown>> = []
-const fault = vi.hoisted(() => ({ directory: '', supplemental: '' }))
+const fault = vi.hoisted(() => ({ directory: '', supplemental: '', beforeOpen: undefined as ((path: string) => void) | undefined }))
 vi.mock('node:fs/promises', async original => {
   const fs = await original<typeof import('node:fs/promises')>()
   return { ...fs, open: async (...args: Parameters<typeof fs.open>) => {
+    fault.beforeOpen?.(String(args[0]))
     const file = await fs.open(...args)
     if (args[0] === fault.directory && fault.supplemental && existsSync(fault.supplemental))
       file.sync = async () => { throw Object.assign(new Error('fixture lost manifest directory ACK'), { code: 'EIO' }) }
@@ -30,9 +32,89 @@ vi.mock('node:fs/promises', async original => {
   } }
 })
 afterEach(async () => {
-  fault.directory = ''; fault.supplemental = ''
+  fault.directory = ''; fault.supplemental = ''; fault.beforeOpen = undefined
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup()
   vi.unstubAllEnvs()
+})
+
+async function flagFixture() {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'amx-clone-flags-')))
+  const original = join(root, 'original'), output = join(root, 'private'), candidate = join(output, 'candidate')
+  const setFlags = (path: string, flags: string) => execFileSync('/usr/bin/chflags', [flags, path])
+  const flags = (path: string) => execFileSync('/usr/bin/stat', ['-f', '%Sf', path], { encoding: 'utf8' }).trim()
+  cleanups.push(async () => {
+    for (const file of [original, candidate]) if (existsSync(file)) setFlags(file, 'nouchg,nouappnd')
+    await rm(root, { recursive: true, force: true })
+  })
+  const bytes = randomBytes(128 * 1024)
+  await writeFile(original, bytes, { mode: 0o640 })
+  return { original, output, candidate, setFlags, flags, bytes }
+}
+
+it.runIf(process.platform === 'darwin').each(['uchg', 'uappnd'])('copies a protected APFS original with %s without inheriting the flag', async flag => {
+  const f = await flagFixture()
+  f.setFlags(f.original, flag)
+  await snapshotRecoveryFile(f.original, f.candidate)
+  expect((await lstat(f.candidate)).mode & 0o777).toBe(0o600)
+  expect(f.flags(f.candidate)).not.toContain(flag)
+  expect(await readFile(f.candidate)).toEqual(f.bytes)
+  await unlink(f.candidate)
+  expect((await lstat(f.original)).mode & 0o777).toBe(0o640)
+  expect(f.flags(f.original)).toContain(flag)
+  expect(await readFile(f.original)).toEqual(f.bytes)
+})
+
+it.runIf(process.platform === 'darwin')('cleans an APFS clone when the source becomes locked during capture', async () => {
+  const f = await flagFixture()
+  fault.beforeOpen = path => {
+    if (path !== f.output) return
+    fault.beforeOpen = undefined
+    f.setFlags(f.original, 'uchg')
+  }
+  await expect(snapshotRecoveryFile(f.original, f.candidate)).rejects.toMatchObject({ code: 'RECOVERY_SOURCE_CHANGED' })
+  await expect(lstat(f.candidate)).rejects.toMatchObject({ code: 'ENOENT' })
+  expect(f.flags(f.original)).toContain('uchg')
+  expect(await readFile(f.original)).toEqual(f.bytes)
+  await snapshotRecoveryFile(f.original, f.candidate)
+  expect(await readFile(f.candidate)).toEqual(f.bytes)
+  expect(f.flags(f.candidate)).not.toContain('uchg')
+})
+
+it.runIf(process.platform === 'darwin')('does not share one original’s APFS extended attributes with another matching body', async () => {
+  const f = await flagFixture(), other = join(f.output, '..', 'other-original')
+  const attribute = 'user.agentmux-fixture', resourceFork = 'com.apple.ResourceFork'
+  const xattr = (...args: string[]) => execFileSync('/usr/bin/xattr', args, { encoding: 'utf8' }).trim()
+  await writeFile(other, f.bytes, { mode: 0o640 })
+  xattr('-w', attribute, 'first original label', f.original)
+  xattr('-w', attribute, 'second original label', other)
+  xattr('-w', resourceFork, 'original resource fork', other)
+  const directory = join(f.output, 'recovery')
+  const source = {
+    id: 'fixture', async capture(output: string) {
+      const file = join(output, 'body'), revision = await snapshotRecoveryFile(target, file)
+      return { revision, members: [{ id: 'body', file, target, kind: 'file' as const, capturedAt: Date.now(), revision }], gaps: [] }
+    }
+  }
+  let target = f.original
+  const owner = new AgentMuxStorageRecovery(directory, 'original-runtime', [source])
+  cleanups.push(() => owner.dispose())
+  const first = await owner.capture()
+  target = other
+  const second = await owner.capture()
+  const members = await Promise.all([first, second].map(async generation => {
+    expect(generation.gaps).toEqual([])
+    const { manifest } = await owner.readManifest(generation.generationId, true)
+    return manifest.sources[0]!.members[0]!
+  }))
+  expect(members.map(member => member.target)).toEqual([f.original, other])
+  expect(members[0]!.sha256).toBe(members[1]!.sha256)
+  const blob = owner.blobPath(members[0]!.sha256)
+  expect(await readFile(blob)).toEqual(f.bytes)
+  expect(xattr(blob)).not.toContain(attribute)
+  expect(xattr(blob)).not.toContain(resourceFork)
+  expect(xattr('-p', attribute, f.original)).toBe('first original label')
+  expect(xattr('-p', attribute, other)).toBe('second original label')
+  expect(xattr('-p', resourceFork, other)).toBe('original resource fork')
 })
 
 it.runIf(process.platform === 'darwin')('shares the original Provider prefix across appended backup generations on APFS', async () => {

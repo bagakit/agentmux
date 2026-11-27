@@ -60,6 +60,11 @@ const changes: Record<string, { file: string; edits: [string, string][] }> = {
   'hold-save-lock': { file: 'agent-session-store.ts', edits: [['finally { await release() }\n    // Do not hold', 'finally {}\n    // Do not hold'], ['finally { db!.close() }', 'finally { db!.close(); await release() }']] },
   'recopy-unrelated': { file: 'storage-recovery.ts', edits: [['if (selected && !selected.has(source.id) && previous && (retainedSource || this.sourceRetries.has(source.id)))', 'if (false)']] },
   'recopy-archive-file': { file: 'storage-recovery.ts', edits: [['const cloned = await cloneRecoveryFile(source, destination)', 'const cloned = undefined']] },
+  'inherit-archive-flags': { file: 'native-file-clone.ts', edits: [
+    ['if ((flags & unsafeCloneFlags) !== 0 || (dataOnly && (flags !== 0 || onlyProvenanceXattr(source) === undefined)))', 'if (false)'],
+    ['await validateDarwinClone(destination, dataOnly)', '/* Leave inherited clone flags in place. */']
+  ] },
+  'inherit-archive-xattrs': { file: 'storage-recovery.ts', edits: [['undefined, { dataOnly: true })', 'undefined, { dataOnly: false })']] },
   'expire-only-member': { file: 'storage-recovery-coverage.ts', edits: [['if (incompleteSources.has(source.id)) for (const member of source.members)', 'if (false) for (const member of source.members)']] },
   'weak-manifest-ack': { file: 'storage-recovery.ts', edits: [["JSON.stringify(manifest) + '\\n', { mode: 0o600, requireDirectorySync: true })\n      const verified", "JSON.stringify(manifest) + '\\n', { mode: 0o600, requireDirectorySync: false })\n      const verified"]] },
   'accept-corrupt-object': { file: 'storage-recovery.ts', edits: [['const path = this.blobPath(member.sha256), before =', 'return; const path = this.blobPath(member.sha256), before =']] },
