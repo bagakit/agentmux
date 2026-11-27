@@ -218,11 +218,14 @@ it.each([
   expect(facts.textContent).not.toContain('开始处理')
 })
 
-it('shares one qualified batch notification after a first member fails and retries only that original', async () => {
-  const second = original()
-  second.envelope = { ...second.envelope, messageId: 'second-mid' }
-  read.mockRejectedValueOnce(new Error('Host unavailable')).mockResolvedValueOnce(second).mockResolvedValueOnce(original())
-  const content = renderAgentMuxMessageReferences(['original-mid', 'second-mid'].map(messageId => ({ senderSessionId: 'sender', messageId })))
+it('shares one qualified notification across four originals and retries only the unread member', async () => {
+  const mids = ['original-mid', 'second-mid', 'third-mid', 'fourth-mid']
+  read.mockRejectedValueOnce(new Error('Host unavailable'))
+  read.mockImplementation(async (_scope, messageId) => {
+    const message = original()
+    return { ...message, envelope: { ...message.envelope, messageId } }
+  })
+  const content = renderAgentMuxMessageReferences(mids.map(messageId => ({ senderSessionId: 'sender', messageId })))
   await render(<ConversationMessage speaker={{ role: 'system', id: 'agentmux' }} messageId="notice-record" a2aNotificationId="notice-one"
     itemRef={{ ...scope, source: { kind: 'captured', recordId: 'captured-notice' } }} content={content} />)
   const shared = () => host.querySelector('.conversation-a2a-batch__head summary.conversation-receipt-mark')
@@ -233,23 +236,52 @@ it('shares one qualified batch notification after a first member fails and retri
   await click('.conversation-a2a-originals__pending button')
   expect(host.querySelector('[data-a2a-original-message-id="second-mid"] .log-turn__body')).toBe(retained)
   expect(host.querySelectorAll('.conversation-a2a-batch__head summary.conversation-receipt-mark')).toHaveLength(1)
-  expect(host.querySelectorAll('.conversation-a2a-sent')).toHaveLength(2)
-  const marks = [...host.querySelectorAll('[data-a2a-original-message-id] .conversation-a2a-member-receipt > summary')]
-  expect(marks).toHaveLength(2)
-  for (const mark of marks) {
-    expect(mark.getAttribute('aria-label')).toBe('本批通知确认 · 本封已入箱')
-    expect(mark.querySelector('[data-semantic-icon="conversation.delivery-admitted"]')).not.toBeNull()
-  }
-  expect(read.mock.calls.map(call => call[1])).toEqual(['original-mid', 'second-mid', 'original-mid'])
+  expect(host.querySelectorAll('.conversation-a2a-sent')).toHaveLength(4)
+  expect(host.querySelectorAll('[data-a2a-original-message-id] .conversation-receipt-mark')).toHaveLength(0)
+  expect(host.querySelectorAll('.conversation-a2a-originals .conversation-receipt-mark')).toHaveLength(1)
+  expect(read.mock.calls.map(call => call[1])).toEqual([...mids, 'original-mid'])
   await click('.conversation-a2a-batch__head .conversation-a2a-notice__details > summary')
   expect(host.querySelector('.conversation-a2a-batch__head .conversation-a2a-receipt-facts')?.textContent).toContain('通知确认' + clockText(confirmedAt))
   expect(host.querySelector('[aria-label="Copy notification protocol"]')).not.toBeNull()
-  await click('[data-a2a-original-message-id] .conversation-a2a-member-receipt > summary')
-  expect(host.querySelector('[data-a2a-original-message-id] .conversation-a2a-receipt-facts')?.textContent).toContain('发送' + clockText(sentAt))
-  const memberFacts = host.querySelector('[data-a2a-original-message-id] .conversation-a2a-receipt-facts')!
-  expect(memberFacts.textContent).toContain('本批通知确认' + clockText(confirmedAt))
-  expect(memberFacts.textContent).toContain('处理时间未记录')
-  expect(memberFacts.textContent).not.toContain('空闲后通知')
+  await click('[data-a2a-original-message-id="original-mid"] [aria-label="Message details"]')
+  const info = host.querySelector('[data-a2a-original-message-id="original-mid"] .conversation-a2a-metadata')!
+  expect(info.textContent).toContain('原消息创建时间')
+  expect(info.textContent).toContain('通知确认')
+  expect(info.textContent).toContain('原信投递已入队')
+  expect(info.textContent).toContain('original-mid')
+  expect(info.querySelector('[aria-label="核对原信回执"]')).not.toBeNull()
+})
+
+it('retains independent delivery and association facts in a mixed batch', async () => {
+  const members = [
+    ['queued', 'regular', ''], ['delivered', 'arrived', '原信触达'], ['accepted', 'accepted', '已接单'],
+    ['replied', 'replied', '已回复'], ['failed', 'failed', '投递失败'], ['timed-out', 'expired', '投递超时'],
+    ['cancelled', 'cancelled', '投递已取消'], ['queued', 'gap', '已入队 · 本封通知关联未确认'],
+    ['accepted', 'wrong-notice', '已接单 · 本封通知关联未确认']
+  ] as const
+  const refs = members.map(([state, messageId]) => {
+    const message = original()
+    message.envelope = { ...message.envelope, messageId }
+    message.delivery = { state, at: confirmedAt + 100 }
+    if (messageId === 'gap') message.notification = { state: 'unassociated', notificationId: 'notice-one' }
+    if (messageId === 'wrong-notice') message.notification = { ...message.notification!, notificationId: 'another-notice' }
+    read.mockResolvedValueOnce(message)
+    return { senderSessionId: 'sender', messageId }
+  })
+  await render(<ConversationMessage speaker={{ role: 'system', id: 'agentmux' }} messageId="notice-record" a2aNotificationId="notice-one"
+    itemRef={{ ...scope, source: { kind: 'captured', recordId: 'captured-notice' } }} content={renderAgentMuxMessageReferences(refs)} />)
+  expect(host.querySelector('.conversation-a2a-batch__head summary')?.getAttribute('aria-label')).toBe('本批通知确认')
+  for (const [, messageId, label] of members) {
+    const card = host.querySelector(`[data-a2a-original-message-id="${messageId}"]`)!
+    expect(card.querySelector('.conversation-a2a-sent')).not.toBeNull()
+    expect(card.querySelector('.conversation-receipt-mark')?.getAttribute('aria-label') ?? '').toBe(label)
+  }
+  await click('[data-a2a-original-message-id="failed"] .conversation-receipt-mark')
+  const failure = host.querySelector('[data-a2a-original-message-id="failed"] .conversation-a2a-receipt-facts')!
+  expect(failure.textContent).toContain('投递失败' + clockText(confirmedAt + 100))
+  expect(failure.textContent).not.toContain('通知确认')
+  await click('[data-a2a-original-message-id="gap"] .conversation-receipt-mark')
+  expect(host.querySelector('[data-a2a-original-message-id="gap"] .conversation-a2a-receipt-facts')?.textContent).toContain('通知关联待核对')
 })
 
 it('keeps opened source evidence mounted while the first original finishes reading', async () => {
