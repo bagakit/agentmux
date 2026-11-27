@@ -1,3 +1,4 @@
+import { originalInputIsInspectionOnly } from '@agentmux/core/input-receipt-projection'
 import { ActionFeedback } from '@agentmux/client-ui/components/ActionFeedback'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { autoUpdate, computePosition, offset, shift, size } from '@floating-ui/dom'
@@ -329,7 +330,10 @@ export function ComposerPendingDelivery({ queued, pendingInteraction, composerRe
                 {hasDetails && !cancel ? null : archive}
                 {!editing && moveToDraft && onMoveToDraft ? <button type="button" className="composer-tool composer-pending__recover" disabled={Boolean(editingId) || state.busy} title="保留原投递记录，将正文追加到当前草稿；不会立即发送" onClick={() => { void onMoveToDraft(entry.id, entry.text) }}>移至草稿</button> : null}
                 {!editing && !moveToDraft && (!hasDetails || canSend) ? <button type="button" className="composer-pending__send" aria-label={continuation ?? (entry.terminalSend ? '将这条待发消息发送至终端' : immediate ? '立即发送这条待发消息' : '发送这条待发消息')} title={canSend ? continuation ?? queuedSendDetail(entry) : !onSend ? '当前显示面只读' : state.detail}
-                  disabled={!canSend} onClick={() => onSend?.(entry.id)}>{continuation ? <ThemeActionRefreshIcon size={14} aria-hidden="true" /> : <ThemeActionSubmitIcon size={14} aria-hidden="true" />}</button> : null}
+                  disabled={!canSend} onClick={() => {
+                    if (originalInputIsInspectionOnly(entry.inputReceipt)) { select(entry.id); setDetailsId(entry.id) }
+                    onSend?.(entry.id)
+                  }}>{continuation ? <ThemeActionRefreshIcon size={14} aria-hidden="true" /> : <ThemeActionSubmitIcon size={14} aria-hidden="true" />}</button> : null}
                 {!hasDetails || editing ? copyOriginal : null}
               </>}
               <button type="button" className="composer-tool composer-pending__more" aria-label="全文 · 在 Outbox 查看这条待发消息" title="在 Mail 查看全文、状态和原操作" disabled={Boolean(editingId)} onClick={() => onMore(entry.id)}>

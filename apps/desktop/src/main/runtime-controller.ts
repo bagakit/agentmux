@@ -2295,9 +2295,9 @@ export class RuntimeController {
   async inspectMoteInput(control: SessionHistoryReference, observationId: string) {
     return await this.configuredClient(control.hostId).inspectMoteInput({agentSessionId:control.agentSessionId,observationId})
   }
-  async inspectInput(control: AgentSessionControl | AgentInputTarget, key: import('@agentmux/core').AgentPromptInputKey) {
+  async inspectInput(control: AgentSessionControl | AgentInputTarget, key: import('@agentmux/core').AgentPromptInputKey, inspectNativeAdoption?: true) {
     const route = this.assertInputControl(control, key)
-    return await this.withAgentInputClient(route, false, async client => await client.inspectAgentInput({ key }))
+    return await this.withAgentInputClient(route, false, async client => await client.inspectAgentInput({ key, ...(inspectNativeAdoption === true ? { inspectNativeAdoption } : {}) }))
   }
   async inspectSubmission(control: AgentSessionControl | AgentInputTarget, key: import('@agentmux/core').AgentPromptInputKey) {
     const route = this.assertInputControl(control, key)

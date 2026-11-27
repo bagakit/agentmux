@@ -94,6 +94,19 @@ function presentDeliveryOutcome(input: MessageDeliveryDiagnostic) {
   if (code === 'AGENT_PROMPT_CONDITION_CHANGED') return { kind: 'condition-changed', title: '发送条件已变化',
     state: '本次尝试未写入输入；原消息此前的投递结果仍需核对。',
     action: '请先查看 Agent 回复。可将原文移至草稿，核对后作为新消息发送；原记录会保留。' }
+  if (status === 'unknown' && receipt?.nativeAdoption) {
+    if (receipt.nativeAdoption.state === 'observed' && receipt.nativeAdoption.refresh === 'unavailable') return {
+      kind: 'unknown', title: '上次已确认接收', state: '上次已在原对话找到这条输入。本次未能重新读取记录，原传输回执仍待核实。',
+      action: '可再次核对原投递。' }
+    const checked = receipt.nativeAdoption.state
+    const title = { observed: '原对话已接收', ambiguous: '找到多条候选记录', unavailable: '原生记录暂不可读',
+      unconfirmed: '已核对，接收仍待确认' }[checked]
+    const state = { observed: '已在原对话找到这条输入，原传输回执仍待核实。',
+      ambiguous: '原对话有多条匹配记录，无法唯一确认这次投递。',
+      unavailable: '本次未能读取原投递的原生证据，原传输回执仍待核实。',
+      unconfirmed: '本次未找到能确认这条原输入的记录，原传输回执仍待核实。' }[checked]
+    return { kind: 'unknown', title, state, action: '可在原对话查看后续回复。' }
+  }
   if (unknown) return { kind: 'unknown', title: '发送结果待核实',
     compactCause: knownCause,
     state: [cause, input.originalDeliveryRunChanged

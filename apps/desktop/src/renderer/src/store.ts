@@ -15017,7 +15017,8 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
           }
           // The set joins active callers; only a known unsubmitted original selection can
           // outlive it. Unknown/historical or boot-paused inputs never gain auto-retry authority.
-          const explicitAttempt = drain.explicitSteers.delete(entry.operationId) ||
+          const explicitlySelected = drain.explicitSteers.delete(entry.operationId)
+          const explicitAttempt = explicitlySelected ||
             entry.promptCondition === null && entry.execution !== undefined
           if (!explicitAttempt && entry.promptCondition === null && session?.kind === 'agent' && session.status.state === 'working') return
           if (!explicitAttempt && entry.promptCondition !== null) {
@@ -15080,7 +15081,9 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
               // Rejoin on the retained typed reference. Core rechecks the original key,
               // current generation and authority without sending through the intake path.
               const savedContinuation = saved && originalInputCanRejoin(saved) ? saved : undefined
-              const observed = firstLocalIntake ? null : savedContinuation ?? await api.sessions.inspectInput(route, inputKey)
+              const checkingOriginal = explicitlySelected && originalInputIsInspectionOnly(saved)
+              const observed = firstLocalIntake ? null : savedContinuation ?? (checkingOriginal
+                ? await api.sessions.inspectInput(route, inputKey, true) : await api.sessions.inspectInput(route, inputKey))
               if (observed) assertOriginal(observed)
               if (!observed && !saved && entry.recoveredSourceInput !== undefined && entry.inputIntakeStarted) throw controlFailure(
                 'AGENT_PROMPT_INPUT_UNCONFIRMED', 'The original saved request may already have been submitted. Its receipt is still unconfirmed; no input was sent again. Keep this request and check its original Core.')
@@ -15095,6 +15098,9 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
               dispatchStarted = savingOriginalInput || Boolean(rejoin)
               if (dispatchStarted) deliveryAttempt.stage = 'core-submit'
               let receipt: Awaited<ReturnType<typeof api.sessions.submitPrompt>> = observed ?? saved
+              if (checkingOriginal && receipt && 'status' in receipt && receipt.status === 'unknown' && !observed?.nativeAdoption) {
+                receipt = { ...receipt, nativeAdoption: { state: 'unavailable' } }
+              }
               if (rejoin) {
                 receipt = await api.sessions.rejoinInputWaiting(route, observed.ref)
               } else if (!receipt) {

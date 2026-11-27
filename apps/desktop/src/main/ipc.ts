@@ -2412,8 +2412,8 @@ export async function registerIpc(args: {
   handleWithEvent('sessions:inspectMoteInput', async (event, session: import('../shared/contracts.js').SessionHistoryReference, observationId: string) => {
     return await args.runtime.inspectMoteInput(session,observationId)
   })
-  handleWithEvent('sessions:inspectInput', async (event, session: AgentSessionControl, key: import('@agentmux/core').AgentPromptInputKey) => sessionInputOperationResult(async () => {
-    return await args.runtime.inspectInput(session, key)
+  handleWithEvent('sessions:inspectInput', async (event, session: AgentSessionControl, key: import('@agentmux/core').AgentPromptInputKey, inspectNativeAdoption?: true) => sessionInputOperationResult(async () => {
+    return await args.runtime.inspectInput(session, key, inspectNativeAdoption)
   }))
   handleWithEvent('sessions:inspectSubmission', async (event, session: AgentSessionControl, key: import('@agentmux/core').AgentPromptInputKey) => sessionInputOperationResult(async () => {
     return await args.runtime.inspectSubmission(session, key)

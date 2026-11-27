@@ -244,7 +244,7 @@
 .composer-pending__disclosure { padding: 0; border: 0; border-radius: 5px; background: transparent; cursor: pointer; touch-action: manipulation; }
 .composer-pending__disclosure:is(:hover, [aria-expanded='true']) { background: var(--surface-3); color: var(--text); }
 .composer-pending__disclosure[data-attention='true'] > svg:first-child { color: var(--amber); }
-.composer-pending__card[data-details-open='true'] { height: auto; row-gap: 4px; }
+.composer-pending__card[data-details-open='true'] { height: auto; row-gap: 4px; background: var(--surface-1); opacity: 1; }
 .composer-pending__details { grid-column: 1 / -1; min-width: 0; max-height: 132px; overflow: auto; overscroll-behavior: contain; padding: 5px 3px 5px 0; border-top: 1px solid var(--line-soft); color: var(--text-2); }
 .composer-pending__details > p { margin: 0; }
 .composer-pending__detail-actions { display: flex; align-items: center; gap: 6px; margin-top: 5px; }

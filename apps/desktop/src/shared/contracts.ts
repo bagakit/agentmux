@@ -2296,7 +2296,7 @@ export type AgentMuxDesktopApi = {
     replyQuestion(session: AgentSessionControl, input: SessionQuestionReplyInput): Promise<AgentSessionQuestionReplyReceipt>
     inputMailbox(session: SessionHistoryReference, options?: Omit<import('@agentmux/core/agent-input-mailbox').AgentInputMailboxRead, 'agentSessionId'>): Promise<import('@agentmux/core/agent-input-mailbox').AgentInputMailboxPage>
     inspectMoteInput(session: SessionHistoryReference, observationId: string): Promise<import('@agentmux/core').MoteInputInspection | null>
-    inspectInput(session: AgentSessionControl | AgentInputTarget, key: import('@agentmux/core').AgentPromptInputKey): Promise<import('@agentmux/core').AgentInputSubmissionReceipt | null>
+    inspectInput(session: AgentSessionControl | AgentInputTarget, key: import('@agentmux/core').AgentPromptInputKey, inspectNativeAdoption?: true): Promise<import('@agentmux/core').AgentInputSubmissionReceipt | null>
     inspectSubmission(session: AgentSessionControl | AgentInputTarget, key: import('@agentmux/core').AgentPromptInputKey): Promise<import('@agentmux/core').AgentPromptSubmissionRecord | null>
     stopInputWaiting(session: AgentSessionControl | AgentInputTarget, ref: import('@agentmux/core').AgentInputWaitRef, cancelOperationId: string): Promise<import('@agentmux/core').AgentInputWaitStopReceipt>
     rejoinInputWaiting(session: AgentSessionControl | AgentInputTarget, ref: import('@agentmux/core').AgentInputWaitRef): Promise<import('@agentmux/core').AgentInputSubmissionReceipt>
