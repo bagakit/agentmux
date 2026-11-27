@@ -254,3 +254,45 @@ it('a local device pin preserves actual Mesh reads and links without gaining set
   await expect(device.call('settings.mesh.configure', { target, expectedRevision: saved.settings.revision, operationId: 'device-pin-no-write', configuration: saved.settings.configuration })).rejects.toHaveProperty('code', 'CONTROL_PERMISSION_DENIED')
   expect((await f.rpc.call('settings.mesh.inspect', {})).revision).toBe(saved.settings.revision)
 })
+
+it('diagnoses through the local Desktop with a missing Core socket and keeps explicit endpoints and callers exact', async () => {
+  const local = await rpcOwnerFixture(['diagnosing-agent'])
+  cleanup.push(local.close)
+  const report = JSON.stringify({ schema: 'agentmux.mesh-local-diagnostics.v1', original: { state: 'unavailable' }, separate: { state: 'available' } })
+  const collect = vi.fn(async () => ({ report }))
+  let hasLocalOwner = false
+  const coreClients = vi.fn((hostId?: string) => hasLocalOwner && hostId === 'local' ? local.coreClients() : [])
+  const desktop = new AgentMuxControlServer({ socketPath: join(local.root, 'control.sock.desktop'), coreClients, meshDiagnostics: collect,
+    http: { host: '127.0.0.1', port: 0, authorize: () => ({ principal: { kind: 'device', id: 'paired-device' } }) } })
+  await desktop.start(); cleanup.push(() => desktop.stop())
+  const read = (args: string[], env: NodeJS.ProcessEnv = {}) => runCompiledObjectCli(args, objectCliEnvironment(local.root, env))
+  const command = ['mesh', 'diagnose']
+  const result = await read(command)
+  expect(result.code, result.stderr).toBe(0)
+  expect(JSON.parse(result.stdout)).toMatchObject({ ok: true, operation: 'mesh.diagnose', result: { report } })
+  expect(coreClients).not.toHaveBeenCalled()
+
+  const claims = { AGENTMUX_AGENT_SESSION_ID: local.credentials.agentSessionId, AGENTMUX_AGENT_CAPABILITY: local.credentials.capability,
+    AGENTMUX_RPC_ENDPOINT: 'unix:' + join(local.root, 'control.sock') }
+  const unverified = await read(command, claims)
+  expect(unverified.code).not.toBe(0)
+  expect(JSON.parse(unverified.stderr).error).toMatchObject({ code: 'AGENT_CALLER_UNAVAILABLE', message: expect.stringContaining('Copy diagnostics') })
+  hasLocalOwner = true
+  const managed = await read(command, claims)
+  expect(managed.code, managed.stderr).toBe(0)
+  expect(JSON.parse(managed.stdout).result.report).toBe(report)
+  const invalid = await read(command, { ...claims, AGENTMUX_AGENT_CAPABILITY: 'unknown-capability' })
+  expect(invalid.code).not.toBe(0)
+  expect(coreClients.mock.calls.every(([hostId]) => hostId === 'local')).toBe(true)
+
+  const exact = await read(['--endpoint', claims.AGENTMUX_RPC_ENDPOINT, ...command], claims)
+  expect(exact.code).not.toBe(0)
+  const routed = await read(['--source-host', 'another-host', ...command])
+  expect(routed.code).not.toBe(0)
+  const remote = await read(['--endpoint', 'http://127.0.0.1:' + desktop.httpAddress!.port, ...command])
+  expect(remote.code).not.toBe(0)
+  const device = await connectAgentMuxRpc({ endpoint: { transport: 'http', url: 'http://127.0.0.1:' + desktop.httpAddress!.port, token: 'fixture-device-token' } })
+  cleanup.push(() => device.dispose())
+  await expect(device.call('mesh.diagnose', {})).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
+  expect(collect).toHaveBeenCalledTimes(2)
+})
