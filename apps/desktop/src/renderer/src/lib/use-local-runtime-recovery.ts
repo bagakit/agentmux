@@ -28,7 +28,7 @@ function problem(result: LocalRuntimeRecoveryStatus) {
 
 function observed(result: LocalRuntimeRecoveryStatus) {
   // A gap in the observation cannot close an existing recovery notice.
-  return (!result || result.state === 'deferred') && problem(snapshot.result) ? snapshot.result : result
+  return result ?? problem(snapshot.result)
 }
 
 function observe() {
