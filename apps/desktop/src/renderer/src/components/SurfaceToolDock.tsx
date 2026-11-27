@@ -67,6 +67,11 @@ const WORKSPACE_TOOL_META: Record<WorkspaceTool, Omit<ToolDefinition<WorkspaceTo
 const AGENT_GROUP_LABELS: Record<FocusBucket, string> = { attention: 'Needs You', working: 'Working', results: 'Results', idle: 'Idle / Unknown' }
 const NO_AGENT_ORDER: readonly string[] = []
 
+function mountAgentList(mounted: { current: boolean }) {
+  mounted.current = true
+  return () => { mounted.current = false }
+}
+
 // Row callbacks outlive a list render; retain only its selection updater.
 function createWorkspaceSelectionToggle(setSelected: Dispatch<SetStateAction<ReadonlySet<string>>>) {
   return (key: string) => setSelected(previous => {
@@ -147,7 +152,7 @@ const WorkspaceAgentListView = memo(function WorkspaceAgentListView({ workspace,
   const [resuming, setResuming] = useState<ReadonlySet<string>>(() => new Set())
   const resumeIntents = useRef(new Map<string, { operationId: string; attempted: boolean }>())
   const mounted = useRef(true)
-  useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
+  useEffect(() => mountAgentList(mounted), [])
   const close = useWorkspaceAgentClose()
   useEffect(() => {
     if (!close.results.length) return

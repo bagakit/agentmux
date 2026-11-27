@@ -19,22 +19,38 @@ export function workspaceAgentOrderEntries(state: WorkspaceAgentScopeState, work
 }
 
 type Reading = { hostId: string; events: readonly AgentMuxMessageEvent[] }
-async function read(subject: { hostId: string; agentSessionId: string }): Promise<Reading> {
+type LinkSubject = { hostId: string; agentSessionId: string }
+type LinkMembers = { keys: readonly string[]; stamp: string; routedHosts: ReadonlyMap<string, string> }
+async function read(subject: LinkSubject): Promise<Reading> {
   const page = await api.sessions.messageEvents(subject, { latest: true, limit: 50 })
   if (page.hostId !== subject.hostId || page.participantSessionId !== subject.agentSessionId) throw new Error('Original communication source is unconfirmed.')
   return { hostId: subject.hostId, events: page.events }
 }
-const subject = (entry: WorkspaceAgentEntry) => ({ hostId: entry.control?.hostId ?? entry.hostId,
-  agentSessionId: entry.control?.kind === 'agent' ? entry.control.agentSessionId : entry.id })
+function linkMembers(entries: readonly WorkspaceAgentEntry[]): LinkMembers {
+  const routedHosts = new Map<string, string>()
+  const keys = entries.map(entry => {
+    const key = workspaceAgentOrderKey(entry)
+    // A terminal presentation may have a distinct routed Host. Keep its existing order key.
+    if (entry.control?.kind === 'terminal' && entry.control.hostId !== entry.hostId) routedHosts.set(key, entry.control.hostId)
+    else routedHosts.delete(key)
+    return key
+  })
+  return { keys, stamp: JSON.stringify([...keys].sort()), routedHosts }
+}
 
 /** Read-only, bounded metadata from this exact member set; never conversation bodies. */
-export async function readWorkspaceAgentLinks(entries: readonly WorkspaceAgentEntry[]) {
-  const readings: Reading[] = [], queue = [...entries]
+export function readWorkspaceAgentLinks(entries: readonly WorkspaceAgentEntry[]) {
+  return readWorkspaceLinkTargets(entries.map(entry => ({ hostId: entry.control?.hostId ?? entry.hostId,
+    agentSessionId: entry.control?.kind === 'agent' ? entry.control.agentSessionId : entry.id })))
+}
+
+async function readWorkspaceLinkTargets(queue: LinkSubject[]) {
+  const readings: Reading[] = []
   let incomplete = false
   async function worker() {
     while (queue.length) {
-      const entry = queue.shift()!
-      try { readings.push(await read(subject(entry))) } catch { incomplete = true }
+      const subject = queue.shift()!
+      try { readings.push(await read(subject)) } catch { incomplete = true }
     }
   }
   await Promise.all(Array.from({ length: Math.min(4, queue.length) }, worker))
@@ -43,16 +59,21 @@ export async function readWorkspaceAgentLinks(entries: readonly WorkspaceAgentEn
 
 /** A mounted reader retains confirmed metadata on observation failure, without a fact Store. */
 export function useWorkspaceAgentLinks(entries: readonly WorkspaceAgentEntry[], enabled: boolean) {
-  const key = JSON.stringify(entries.map(workspaceAgentOrderKey).sort())
+  // Refresh and subscription callbacks can outlive a list render and its Session revisions.
+  return useWorkspaceLinkMembers(useMemo(() => linkMembers(entries), [entries]), enabled)
+}
+
+function useWorkspaceLinkMembers(members: LinkMembers, enabled: boolean) {
+  const key = members.stamp
   const [readings, setReadings] = useState<Record<string, Reading>>({})
   const [issues, setIssues] = useState<Record<string, string>>({})
-  const latest = useRef(entries); latest.current = entries
-  const reader = useRef<{ update(entries: readonly WorkspaceAgentEntry[], refresh?: boolean): void } | null>(null)
+  const latest = useRef(members); latest.current = members
+  const reader = useRef<{ update(members: LinkMembers, refresh?: boolean): void } | null>(null)
   useEffect(() => {
     if (!enabled) return
     let current = true
     let running = 0
-    const subjects = new Map<string, ReturnType<typeof subject>>()
+    const subjects = new Map<string, LinkSubject>()
     const pending = new Set<string>(), dirty = new Set<string>(), queue = new Set<string>()
     function refresh(key: string) {
       if (pending.has(key)) { dirty.add(key); return }
@@ -68,7 +89,7 @@ export function useWorkspaceAgentLinks(entries: readonly WorkspaceAgentEntry[], 
         void load(key, original)
       }
     }
-    async function load(key: string, original: ReturnType<typeof subject>) {
+    async function load(key: string, original: LinkSubject) {
       try {
         const value = await read(original)
         if (current && subjects.get(key) === original) {
@@ -78,11 +99,15 @@ export function useWorkspaceAgentLinks(entries: readonly WorkspaceAgentEntry[], 
       } catch (error) { if (current && subjects.get(key) === original) setIssues(previous => ({ ...previous, [key]: error instanceof Error ? error.message : String(error) })) }
       finally { pending.delete(key); running--; if (current && dirty.delete(key) && subjects.has(key)) queue.add(key); pump() }
     }
-    const owner = { update(entries: readonly WorkspaceAgentEntry[], all = false) {
-      const next = new Map(entries.map(entry => [workspaceAgentOrderKey(entry), subject(entry)]))
+    const owner = { update(members: LinkMembers, all = false) {
+      const next = new Set(members.keys)
       for (const key of subjects.keys()) if (!next.has(key)) { subjects.delete(key); queue.delete(key); dirty.delete(key) }
       const added: string[] = []
-      for (const [key, value] of next) if (!subjects.has(key)) { subjects.set(key, value); added.push(key) }
+      for (const key of next) if (!subjects.has(key)) {
+        const [hostId, agentSessionId] = JSON.parse(key) as [string, string]
+        subjects.set(key, { hostId: members.routedHosts.get(key) ?? hostId, agentSessionId })
+        added.push(key)
+      }
       setReadings(previous => Object.fromEntries(Object.entries(previous).filter(([key]) => next.has(key))))
       setIssues(previous => Object.fromEntries(Object.entries(previous).filter(([key]) => next.has(key))))
       for (const key of all ? subjects.keys() : added) refresh(key)
@@ -96,7 +121,7 @@ export function useWorkspaceAgentLinks(entries: readonly WorkspaceAgentEntry[], 
     })
     return () => { current = false; if (reader.current === owner) reader.current = null; unsubscribe() }
   }, [enabled])
-  useEffect(() => { reader.current?.update(entries) }, [key])
+  useEffect(() => { reader.current?.update(members) }, [key])
   return useMemo(() => {
     const keys: string[] = JSON.parse(key)
     const errors = keys.flatMap(key => issues[key] ? [issues[key]!] : [])
