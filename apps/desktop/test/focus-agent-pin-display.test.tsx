@@ -36,11 +36,6 @@ it.each(['cards', 'list'] as const)('keeps the only task in its group pin, with 
   useAppStore.setState({ focusTaskLayout: layout, pinnedItems: { [group.scope]: [pinKey] } })
   const open = vi.fn()
   await dom.render(<GlobalFocusSurface onSelectContext={open} workspaceOpen={false} />)
-  const recap = 'The original callback is ready for review'
-  await act(async () => useAppStore.setState({ timelines: { [agent.id]: { agentSessionId: agent.id, revision: 1, items: [
-    { id: 'pin-reply', agentSessionId: agent.id, kind: 'assistant_message', title: 'Reply', status: 'complete',
-      source: 'native-hook', content: recap, createdAt: 1, updatedAt: 1 }
-  ] } } }))
   const original = useAppStore.getState()
   const task = () => dom.container.querySelector('.focus-context-group__cards button.focus-context')
   const pin = () => dom.container.querySelector<HTMLButtonElement>('[data-focus-agent-pin] button.focus-agent-pin__open')
@@ -49,8 +44,16 @@ it.each(['cards', 'list'] as const)('keeps the only task in its group pin, with 
   await act(async () => setFocusAgentPinMode(group, pinKey, 'pinned-only'))
   expect(task()).toBeNull()
   expect(pin()?.matches('.focus-context--list')).toBe(true)
-  expect(pin()?.textContent).toContain('Approve the pending edit?')
-  await vi.waitFor(() => expect(pin()?.querySelector('.focus-task-list__recap')?.textContent).toContain(recap))
+  const line = () => pin()?.querySelector('.focus-task-list__line')
+  expect(line()?.querySelector('.focus-task-list__state')?.getAttribute('title')).toContain('Approve the pending edit?')
+  expect(line()?.querySelector('.focus-task-list__summary')?.textContent).toContain('Approve the pending edit?')
+  const recap = 'The original callback is ready for review'
+  await act(async () => useAppStore.setState({ timelines: { [agent.id]: { agentSessionId: agent.id, revision: 1, items: [
+    { id: 'pin-reply', agentSessionId: agent.id, kind: 'assistant_message', title: 'Reply', status: 'complete',
+      source: 'native-hook', content: recap, createdAt: 1, updatedAt: 1 }
+  ] } } }))
+  await vi.waitFor(() => expect(line()?.querySelector('.focus-task-list__recap')?.textContent).toContain(recap))
+  expect(pin()?.getAttribute('aria-description')).toContain('Approve the pending edit?')
   expect(dom.container.querySelector('.focus-project-lanes__status-rail [data-bucket="attention"]')?.getAttribute('aria-label')).toBe('Attention · 1')
 
   const input = dom.container.querySelector<HTMLInputElement>('[aria-label="Search contexts"]')!
