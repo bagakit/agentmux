@@ -110,6 +110,11 @@ it('opens an original Agent identity from its name and keeps its address copy in
   expect(host.querySelector('.conversation-person-profile__address')?.textContent).toBe('peer')
   expect(host.querySelector('button.conversation-person [aria-label="Copy Agent ID"]')).toBeNull()
   expect(host.querySelector('.log-turn__sender-id code')?.textContent).toBe('peer')
+  const addressCopy = [...host.querySelectorAll<HTMLButtonElement>('.conversation-person-profile button')]
+    .find(button => button.textContent === '复制会话 ID')!
+  await act(async () => addressCopy.click())
+  expect(copy).toHaveBeenLastCalledWith('peer', expect.any(Function))
+  expect(addressCopy.textContent).toBe('已复制会话 ID')
 })
 
 const quoteAuthor = { role: 'human', id: 'human' } as const

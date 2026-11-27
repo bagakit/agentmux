@@ -94,6 +94,9 @@ it('the real compact conversation keeps every loaded process collapsed by defaul
   await render(view(f, snapshot))
   expect(groups(host)).toHaveLength(2)
   expect(expanded(host)).toEqual(['false', 'false'])
+  for (const group of groups(host)) {
+    expect(head(group).querySelector('[data-semantic-icon="navigation.down"]')).toBeTruthy()
+  }
   expect(visibleSteps(host)).toHaveLength(0)
   expect(host.textContent).toContain('First original answer remains outside the process.')
   expectNoPayload(f, host)

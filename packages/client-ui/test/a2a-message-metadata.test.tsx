@@ -237,10 +237,17 @@ it('shares one qualified notification across four originals and retries only the
   expect(host.querySelector('[data-a2a-original-message-id="second-mid"] .log-turn__body')).toBe(retained)
   expect(host.querySelectorAll('.conversation-a2a-batch__head summary.conversation-receipt-mark')).toHaveLength(1)
   expect(host.querySelectorAll('.conversation-a2a-sent')).toHaveLength(4)
+  for (const original of host.querySelectorAll('[data-a2a-original-message-id]')) {
+    const heading = original.querySelector('.log-turn__head[data-speech-heading]')
+    expect(heading?.querySelector('.conversation-person .log-turn__who')).toBeTruthy()
+    expect(heading?.querySelector('.conversation-a2a-sent time')).toBeTruthy()
+    expect(heading?.querySelector('.conversation-input-details__toggle')).toBeTruthy()
+  }
   expect(host.querySelectorAll('[data-a2a-original-message-id] .conversation-receipt-mark')).toHaveLength(0)
   expect(host.querySelectorAll('.conversation-a2a-originals .conversation-receipt-mark')).toHaveLength(1)
   expect(read.mock.calls.map(call => call[1])).toEqual([...mids, 'original-mid'])
   await click('.conversation-a2a-batch__head .conversation-a2a-notice__details > summary')
+  expect(host.querySelector('[role="dialog"][aria-label="本批通知确认"]')).toBeTruthy()
   expect(host.querySelector('.conversation-a2a-batch__head .conversation-a2a-receipt-facts')?.textContent).toContain('通知确认' + clockText(confirmedAt))
   expect(host.querySelector('[aria-label="Copy notification protocol"]')).not.toBeNull()
   await click('[data-a2a-original-message-id="original-mid"] [aria-label="Message details"]')
