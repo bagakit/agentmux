@@ -8,6 +8,10 @@ const policy = 'packages/client-ui/src/lib/conversation-send-receipts.ts'
 const component = 'packages/client-ui/src/components/ConversationSubmissionMetadata.tsx'
 const actions = 'packages/client-ui/src/components/ConversationActionMenu.tsx'
 const linked = 'packages/client-ui/src/components/ConversationLinkedReceipt.tsx'
+const native = 'packages/client-ui/src/components/ConversationView.tsx'
+const message = 'packages/client-ui/src/components/ConversationMessage.tsx'
+const raw = 'packages/client-ui/src/components/ConversationOriginalRecords.tsx'
+const popover = 'packages/client-ui/src/components/ConversationDetailPopover.tsx'
 const speaker = 'packages/client-ui/src/lib/conversation-speaker.ts'
 const changes: Record<string, [string, string]> = {
   'drop-accepted-tail': ['const tail = linkedNativeBody && state.compact', 'const tail = linkedNativeBody && state.compact && !state.attention'],
@@ -18,6 +22,11 @@ const changes: Record<string, [string, string]> = {
   'off-keeps-full-card': ["const compact = !options.original && (!show || deliveredUnconfirmed || state.confirmed && confirmedMode !== 'keep')", "const compact = !options.original && state.confirmed && (confirmedMode !== 'keep' || !show)"],
   'lose-unique-original': ['const hidden = !state.attention && options.nativeReadable === true &&', 'const hidden = !state.attention &&'],
   'keep-motion-after-admission': ["const pending = !confirmed && item?.status !== 'failed' && status === 'waiting' && item?.inputSubmission?.observation === 'owned'", "const pending = item?.status !== 'failed'"],
+  'disable-identical-inspection': ["page === 'status' && repeatsBody()", 'false'],
+  'collapse-different-original': ['item.content === nativeText', 'true'],
+  'collapse-partial-native': ['original.readingRange || body.readingRange || ', ''],
+  'mount-original-with-record': ['{recordDetails}', '{recordDetails}{children}'],
+  'remove-original-actions': ['<ConversationRecordContent {...card} time={null} bodyFirst />', '<ConversationRecordContent {...card} actions={null} time={null} bodyFirst />'],
   'repeat-adopted-preview': ['{linkedNativeBody ? <ConversationLinkedReceipt', "{linkedNativeBody ? <span className='message-disclosure__preview'>{item.content}</span> : null}{linkedNativeBody ? <ConversationLinkedReceipt"],
   'inline-linked-original': ['const showInline = !page && (!compact || readingInline)', "const showInline = page === 'original' || !page && (!compact || readingInline)"],
   'discard-dialog-passages': [`!body.contains(node.closest('[role="dialog"]'))`, `!node.closest('[role="dialog"]')`],
@@ -29,11 +38,12 @@ if (mutation && !changes[mutation]) throw new Error('Unknown send receipt mutati
 export default defineConfig({ ...base, cacheDir: '.cache/conversation-send-receipts', plugins: [...base.plugins ?? [], {
   name: 'send-receipt-effective-source', enforce: 'pre', transform(source, id) {
     const path = relative(root, id.split('?')[0]!)
-    if (path !== policy && path !== component && path !== speaker && path !== linked && path !== actions) return
+    if (![policy, component, speaker, linked, actions, native, message, raw, popover].includes(path)) return
     const target = mutation === 'discard-dialog-passages' ? actions
-      : ['inline-linked-original', 'ignore-linked-location'].includes(mutation ?? '') ? linked
+      : ['inline-linked-original', 'ignore-linked-location', 'disable-identical-inspection', 'mount-original-with-record'].includes(mutation ?? '') ? linked
+      : mutation === 'collapse-partial-native' ? native : mutation === 'remove-original-actions' ? message
       : mutation === 'drop-human-display-name' ? speaker
-      : ['ignore-document-visibility', 'repeat-adopted-preview', 'drop-accepted-tail', 'mislabel-failed-send'].includes(mutation ?? '') ? component : policy
+      : ['ignore-document-visibility', 'repeat-adopted-preview', 'drop-accepted-tail', 'mislabel-failed-send', 'collapse-different-original'].includes(mutation ?? '') ? component : policy
     const replacement = mutation && path === target ? changes[mutation]! : undefined
     if (replacement && source.split(replacement[0]).length !== 2) throw new Error('Send receipt mutation anchor is not unique: ' + mutation)
     const code = replacement ? source.replace(...replacement) : source

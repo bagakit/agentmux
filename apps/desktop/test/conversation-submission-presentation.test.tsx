@@ -2,11 +2,12 @@
 import { act, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import type { AgentSessionHistoryPage, AgentTimelineItem } from '@agentmux/core'
+import type { AgentSessionHistoryContentPart, AgentSessionHistoryPage, AgentTimelineItem } from '@agentmux/core'
 import { StaticConversationView as ConversationView } from './helpers/conversation-static-fixture'
 import { ClientUiProvider, type ClientUiPlatform } from '@agentmux/client-ui/platform'
 import { StaticActivityView as ActivityView } from './helpers/conversation-static-fixture'
 import { conversationMessageSourceKey } from '@agentmux/client-ui/conversation-message-location'
+import { fileUploadRevision } from '@agentmux/core/files'
 import { fixturePath } from '../../../test/fixture-values.mjs'
 import { fixtureEpoch as _historyFixtureEpoch } from '../../../test/fixture-values.mjs'
 import { formatClock } from '@agentmux/client-ui/conversation-time'
@@ -36,8 +37,14 @@ const openDetails = async (node: HTMLDetailsElement) => act(async () => { node.o
 async function inspectLinked(entry: HTMLElement) {
   await act(async () => entry.querySelector<HTMLButtonElement>('.conversation-receipt-mark')!.click())
   const panel = entry.querySelector<HTMLElement>('[role="dialog"][aria-label="投递状态"]')!
-  expect(panel.textContent).toContain('原生记录已对应')
+  expect(panel.textContent).toContain('原发送时间')
   await act(async () => panel.querySelector<HTMLButtonElement>('.conversation-receipt-panel__original')!.click())
+  if (panel.getAttribute('aria-label') === '记录详情') {
+    expect(panel.querySelector('.conversation-receipt-record .log-turn__body, .conversation-receipt-record pre')).toBeNull()
+    const full = panel.querySelector<HTMLButtonElement>('.conversation-receipt-record .conversation-receipt-panel__original')!
+    expect(full.textContent).toBe('查看完整原提交')
+    await act(async () => full.click())
+  }
   expect(entry.querySelector('[role="dialog"][aria-label="原提交"]')).toBe(panel)
   return panel
 }
@@ -83,9 +90,11 @@ it.each(['shared', 'desktop'])('uses native primary and each exact submission fa
   expect(paragraphs(entries[1]!.querySelector('[role="dialog"] .log-turn__body')!)).toBe(original)
   expect(host.querySelector('[data-submission-record]')).toBe(entries[0])
 })
-it('annotates the selected captured passage from the original in the receipt dialog', async () => {
+it.each([false, true])('annotates the selected captured passage from the original in the receipt dialog (same body=%s)', async same => {
   const annotate = vi.fn(), item = { ...submission('annotated-input'), content: 'First captured paragraph.\n\nFinal captured paragraph.' }
-  await render(<ConversationView sessionId={sid} page={page()} timeline={snapshot([item])} onSelectAnnotation={annotate} />)
+  const history = page()
+  if (same) history.items[0]!.contentParts = [{ kind: 'text', text: item.content }]
+  await render(<ConversationView sessionId={sid} page={history} timeline={snapshot([item])} onSelectAnnotation={annotate} />)
   const entry = host.querySelector<HTMLElement>('[data-submission-record]')!
   const panel = await inspectLinked(entry)
   const card = panel.querySelector<HTMLElement>('.log-turn[data-send-receipt]')!
@@ -101,6 +110,38 @@ it('annotates the selected captured passage from the original in the receipt dia
   expect(selection.quote).toBe('Final captured paragraph.')
   expect(selection.range.toString()).toBe(selection.quote)
   expect(card.contains(selection.contextElement)).toBe(true)
+})
+
+const nativeTextPart: AgentSessionHistoryContentPart = { kind: 'text', text: original }
+const imageReference: NonNullable<AgentTimelineItem['inputImages']>[number] = {
+  start: 0, end: 8, bodyRevision: fileUploadRevision(new TextEncoder().encode(original)), observation: 'unavailable',
+  upload: { hostId: 'original-host', agentSessionId: sid, expectedRun: { runId: 'original-run' },
+    operationId: 'image-upload', name: 'photo.png', mimeType: 'image/png', byteLength: 64, revision: fileUploadRevision(new Uint8Array(64)) }
+}
+const embeddedImage = '@' + fixturePath('home/.agentmux/pasted/source.png')
+const uniqueOriginals: [string, AgentSessionHistoryContentPart[], Partial<AgentTimelineItem>][] = [
+  ['original whitespace', [nativeTextPart], { content: original + ' ' }],
+  ['native reading range', [{ ...nativeTextPart, readingRange: { start: 0, end: 8 } }], {}],
+  ['native attachment', [nativeTextPart, { kind: 'resource', resourceType: 'file', reference: 'original-file' }], {}],
+  ['captured attachment', [nativeTextPart], { inputImages: [imageReference] }],
+  ['private purpose', [{ ...nativeTextPart, contentEligibility: 'private' }], {}],
+  ['tool purpose', [{ ...nativeTextPart, contentRole: 'tool' }], {}],
+  ['structured Markdown', [{ kind: 'text', text: '**Original emphasis**' }], { content: '**Original emphasis**' }],
+  ['embedded image', [{ kind: 'text', text: embeddedImage }], { content: embeddedImage }],
+]
+it.each(uniqueOriginals)('keeps a direct original reader for %s', async (_reason, parts, captured) => {
+  const history = page(), item = { ...submission(), ...captured }
+  history.items[0]!.contentParts = parts
+  await render(<ConversationView sessionId={sid} page={history} timeline={snapshot([item])} />)
+  const entry = host.querySelector<HTMLElement>('[data-submission-record]')!
+  await act(async () => entry.querySelector<HTMLButtonElement>('.conversation-receipt-mark')!.click())
+  const action = entry.querySelector<HTMLButtonElement>('[aria-label="投递状态"] .conversation-receipt-panel__original')!
+  expect(action.textContent).toBe('查看原提交')
+  await act(async () => action.click())
+  const full = entry.querySelector<HTMLElement>('[aria-label="原提交"] [data-reading-original]')!
+  expect(full.querySelector('.log-turn__body')).not.toBeNull()
+  expect(full.querySelector('.log-turn__head .log-turn__who, .log-turn__head .log-turn__time')).toBeNull()
+  expect(full.querySelector('[aria-label="Copy message"]')).not.toBeNull()
 })
 
 it('does not turn a streaming submission record into confirmed adoption or success', async () => {

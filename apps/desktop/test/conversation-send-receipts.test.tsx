@@ -127,6 +127,9 @@ it('the linked receipt fits a named human bubble and opens the original from its
   expect(mark.getAttribute('aria-label')).toMatch(/Agent 已接收.*原提交/u)
   await act(async () => mark.click())
   await act(async () => receipt().querySelector<HTMLButtonElement>('.conversation-receipt-panel__original')!.click())
+  const full = receipt().querySelector<HTMLButtonElement>('[aria-label="记录详情"] .conversation-receipt-panel__original')!
+  expect(full.textContent).toBe('查看完整原提交')
+  await act(async () => full.click())
   expect(message().closest('[role="dialog"]')?.getAttribute('aria-label')).toBe('原提交')
   expect(message().querySelector('.log-turn__body')?.textContent).toContain(original.split('\n').at(-1))
   await act(async () => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })) })
@@ -149,7 +152,7 @@ it.each([false, true])('waiting and failure update one truthful receipt and open
   await act(async () => control.click())
   const panel = receipt().querySelector<HTMLElement>('[role="dialog"][aria-label="投递状态"]')!
   expect(panel.textContent).toContain('等待 Agent 接收')
-  expect(panel.textContent).toContain('原生记录已对应')
+  expect(panel.textContent).toContain('原发送时间')
   await draw(submission('not-applied', true), {}, options)
   expect(receipt().querySelector('.conversation-receipt-mark')).toBe(control)
   expect(control.textContent).toContain('未送达')
