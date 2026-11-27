@@ -45,6 +45,7 @@ import { focusVisitFacts, focusWorkingFacts, focusLiveFacts, focusGapFacts, type
 import { FocusTimelineRulerSettings, type FocusDateChoice } from './FocusTimelineRulerSettings'
 import { createFocusTimeFormatters, focusDateCandidates, focusRulerLabels, focusRulerTicks, focusUtcOffset, resolvedFocusTimeZone, type FocusTimeFormatters } from '../lib/focus-timeline-ruler'
 import { useFocusHistorySources, type FocusHistoryCatalogue } from '../lib/focus-history-sources'
+import { useSessionTimelineObservation } from '../lib/use-session-timeline-observation'
 import { api } from '../lib/api'
 import type { ConversationReadApi } from '../../../shared/conversation-read'
 import { presentError } from '@agentmux/client-ui/error-presentation'
@@ -290,17 +291,8 @@ const FocusTimeTrack = memo(function FocusTimeTrack({ track, selected, nativeMes
   const canonicalSessionId = sessionControl?.agentSessionId ?? context?.control?.agentSessionId ?? context?.access?.identity.agentSessionId
   const localTimeline = useAppStore(state => localIdentity ? focusTimelineForSession(state.timelines[sessionId], canonicalSessionId) : undefined)
   const timeline = context?.access ? context.access.timeline : localTimeline
-  const resyncTimeline = useAppStore(state => state.resyncTimeline)
-  const requestedHistory = useRef<string | null>(null)
-  const sessionHostId = sessionControl?.hostId
-  useEffect(() => {
-    if (timeline) { requestedHistory.current = null; return }
-    if (originalSource || !observing || context?.kind !== 'agent' || sessionHostId !== context.hostId || canonicalSessionId === undefined) return
-    const key = focusContextIdentityKey(sessionHostId, canonicalSessionId)
-    if (requestedHistory.current === key) return
-    requestedHistory.current = key
-    void resyncTimeline(sessionId, { observationOnly: true })
-  }, [originalSource, observing, context?.kind, context?.hostId, sessionHostId, canonicalSessionId, sessionId, timeline, resyncTimeline])
+  useSessionTimelineObservation(sessionId, sessionControl,
+    !originalSource && observing && context?.kind === 'agent' && sessionControl?.hostId === context.hostId)
   const name = context?.access ? context.name : agentDisplayName({ userName,
     firstPrompt: session?.kind === 'agent' ? firstPromptFromTimeline(timeline) : undefined,
     fallbackLabel: session?.kind === 'agent' ? session.label : context?.name ?? identity?.name ?? sessionId,

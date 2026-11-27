@@ -4,6 +4,7 @@ import type { ReactNode } from 'react'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import type { AgentTimelineItem } from '../../../shared/contracts'
 import { sessionPresentationById } from '../lib/session-presentation'
+import { useSessionTimelineObservation } from '../lib/use-session-timeline-observation'
 import { parseHttpLinkUrl } from '@agentmux/client-ui/link-url'
 import { type OpenHttpLinkOrigin } from '../lib/open-destination'
 import { capturedToolEdit } from '@agentmux/core/conversation'
@@ -63,7 +64,12 @@ export function SessionResultReviewContent({ sessionId, origin, controls, onNavi
   onNavigate?: () => void
 }) {
   const session = useAppStore((state) => sessionPresentationById(state.sessions).get(sessionId))
-  const items = useAppStore(state => state.timelines[sessionId]?.items ?? NO_TIMELINE_ITEMS)
+  const source = session?.kind === 'agent' ? session.control : undefined
+  const history = useSessionTimelineObservation(sessionId, source, session?.status.state === 'done')
+  const items = useAppStore(state => {
+    const timeline = state.timelines[sessionId]
+    return source && timeline?.agentSessionId === source.agentSessionId ? timeline.items : NO_TIMELINE_ITEMS
+  })
   // Preview can publish a new revision of the original timeline array.
   useAppStore(state => state.timelines[sessionId]?.revision)
   const setViewMode = useAppStore((state) => state.setViewMode)
@@ -115,6 +121,10 @@ export function SessionResultReviewContent({ sessionId, origin, controls, onNavi
           {previewUrls.map((previewUrl) => <Button key={previewUrl} type="button" onClick={() => void openHttpLink(origin, previewUrl, 'tab').then(onNavigate).catch(reportError)}><ThemeObjectBrowserIcon size={12} /> <span title={previewUrl}>Preview</span></Button>)}
           <Button type="button" onClick={() => { selectSession(session.id); onNavigate?.() }}><ThemeObjectConversationIcon size={12} /> Continue in Session</Button>
         </div>
+        {history.status === 'loading' ? <span className="session-result-review__hint" role="status">Reading saved review targets…</span> : null}
+        {history.status === 'unavailable' ? <div className="session-result-review__hint" role="status">
+          <span>Saved review targets could not be read. {history.error}</span> <Button type="button" onClick={history.retry}>Retry history</Button>
+        </div> : null}
         {reviewState === 'read-failed' ? <span className="session-result-review__hint">Could not read changes for this workspace: {git.error}</span> : null}
         {reviewState === 'not-a-git-repository' ? <span className="session-result-review__hint">This Session workspace is not a Git repository.</span> : null}
         {reviewState === 'no-changes' ? <span className="session-result-review__hint">No Git changes were found in this Session workspace.</span> : null}

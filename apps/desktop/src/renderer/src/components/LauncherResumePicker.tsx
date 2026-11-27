@@ -31,6 +31,9 @@ import { launcherNativeDiscovery, launcherNativeSourceKey } from '../lib/launche
 import { useLauncherNativeCatalogs } from '../hooks/useLauncherNativeCatalogs'
 import { launcherPreviewKey, useLauncherResumePreviews } from '../hooks/useLauncherResumePreviews'
 import { useFocusHistorySources } from '../lib/focus-history-sources'
+import { focusTimelineForSession } from '../lib/focus-context'
+import { uniqueSessionPresentation } from '../lib/session-presentation'
+import { useSessionTimelineObservation } from '../lib/use-session-timeline-observation'
 
 const ThemeActionResumeSessionIcon = semanticIconComponent('action.resume-session')
 const ThemeActionRefreshIcon = semanticIconComponent('action.refresh')
@@ -153,28 +156,24 @@ export function LauncherResumePicker({ workspace, disabled = false, originalTarg
     previousNativeOperation.request.executorId !== nativeCandidate.executorId)
   const selectedTimeline = useAppStore(state => open && selectedSessionId ? state.timelines[selectedSessionId] : undefined)
   const selectedName = useAppStore(state => open && selectedSessionId ? state.agentNames[selectedSessionId] : undefined)
-  const selectedSessionSelector = useMemo(() => {
-    let previous: SessionSnapshot[] | undefined
-    let value: SessionSnapshot | undefined
-    return (state: ReturnType<typeof useAppStore.getState>) => {
-      if (!open || !selectedSessionId) return undefined
-      if (previous !== state.sessions) { previous = state.sessions; value = state.sessions.find(session => session.id === selectedSessionId) }
-      return value
-    }
-  }, [open, selectedSessionId])
-  const selectedSession = useAppStore(selectedSessionSelector)
-  const savedSession = useMemo(() => facts.sessions.find(session => session.id === selectedSessionId), [facts.sessions, selectedSessionId])
+  const selectedSession = useAppStore(state => {
+    const session = open && selectedSessionId ? uniqueSessionPresentation(state.sessions, selectedSessionId) : undefined
+    return session?.kind === 'agent' && session.control.hostId === selectedHostId ? session : undefined
+  })
+  const selectedControl = selectedSession?.control
+  const savedSession = useMemo(() => facts.sessions.find(session => session.id === selectedSessionId && session.hostId === selectedHostId), [facts.sessions, selectedSessionId, selectedHostId])
+  const recapTimeline = selectedSessionId ? focusTimelineForSession(selectedTimeline ?? facts.timelines[selectedSessionId], selectedControl?.agentSessionId ?? selectedSessionId) : undefined
   const selected = useMemo(() => {
     if (!savedSelection || !selectedSessionId || 'native' in savedSelection.candidate) return savedSelection
     const [detail] = launcherResumeRows({ topics,
       candidates: [savedSelection.candidate], config, workspace,
-      timelines: selectedTimeline ? { [selectedSessionId]: selectedTimeline } : facts.timelines,
+      timelines: recapTimeline ? { [selectedSessionId]: recapTimeline } : {},
       agentNames: selectedName === undefined ? facts.names : { [selectedSessionId]: selectedName },
       sessions: selectedSession ? [selectedSession] : savedSession ? [savedSession] : [],
       nativeRecaps: { [selectedSessionId]: reads[selectedSessionId]?.recap ?? previews[launcherPreviewKey(savedSelection)]?.recap }
     })
     return { ...detail!, time: savedSelection.time }
-  }, [savedSelection, selectedSessionId, config, workspace, selectedTimeline, selectedName, selectedSession, savedSession, facts.timelines, facts.names, reads, previews, topics])
+  }, [savedSelection, selectedSessionId, config, workspace, recapTimeline, selectedName, selectedSession, savedSession, facts.names, reads, previews, topics])
   const selectedRetirement = selected && 'retained' in selected.candidate && selected.candidate.retained?.state === 'retired'
     ? selected.candidate.retained : undefined
   function savedReopen(row: LauncherResumeRow) {
@@ -192,12 +191,14 @@ export function LauncherResumePicker({ workspace, disabled = false, originalTarg
     selectedRetirement.hostId, selectedRetirement.agentSessionId, selectedRetirement.retiredAt, selectedRetirement.history?.nativeHandle
   ]) : undefined)
   const checkingOriginalReopen = Boolean(selectedReopen && (selectedReopen.operationId || selectedReopen.source.pendingReopen))
-  const recapTimeline = selectedSessionId ? selectedTimeline ?? facts.timelines[selectedSessionId] : undefined
   const selectedTimelineRecap = recapTimeline ? launcherTimelineRecap(projectConversationRecords({ agentSessionId: recapTimeline.agentSessionId, timeline: recapTimeline })) : null
+  const capturedRecap = useSessionTimelineObservation(selectedSessionId ?? null, selectedControl, open && !conversationKey)
+  const readingCapturedRecap = Boolean(selectedControl && !recapTimeline && capturedRecap.status !== 'unavailable')
   const projectCount = rows.filter(row => row.inProject).length
   const selectedHostConfigured = Boolean(config?.hosts.some(host => host.id === selectedHostId))
   const selectedNativeRead = selectedKey && nativeReads[selectedKey]?.sourceKey === conversationKey ? nativeReads[selectedKey] : undefined
   const selectedRead = selectedSessionId ? reads[selectedSessionId] : selectedNativeRead
+  const recapError = capturedRecap.error ?? selectedRead?.error
   const selectedProviderLabel = selected ? agentProviderLabel(selected.candidate.providerId) : ''
   const discoveryErrors = [...discovery.errors, ...discoveryPlan.inventoryErrors]
   const discoveryUnconfirmed = retained.loading || retained.error || discovery.pending.length > 0 ||
@@ -280,9 +281,10 @@ export function LauncherResumePicker({ workspace, disabled = false, originalTarg
     const owner = ++requestOwner.current
     let current = true
     setReads(values => ({ ...values, [selectedSessionId]: { state: 'loading', recap: null } }))
-    void api.sessions.historyPage({ hostId: selectedHostId, agentSessionId: selectedSessionId }, { limit: 100 }).then(page => {
+    const agentSessionId = selectedControl?.agentSessionId ?? selectedSessionId
+    void api.sessions.historyPage({ hostId: selectedHostId, agentSessionId }, { limit: 100 }).then(page => {
       if (!current || owner !== requestOwner.current) return
-      if (page.agentSessionId !== selectedSessionId) throw new Error('Conversation read returned another Session identity.')
+      if (page.agentSessionId !== agentSessionId) throw new Error('Conversation read returned another Session identity.')
       const recap = launcherNativeRecap(page)
       setReads(values => ({ ...values, [selectedSessionId]: { state: 'ready', recap } }))
     }).catch(cause => {
@@ -290,7 +292,7 @@ export function LauncherResumePicker({ workspace, disabled = false, originalTarg
       setReads(values => ({ ...values, [selectedSessionId]: { state: 'error', recap: null, error: presentError(cause) } }))
     })
     return () => { current = false }
-  }, [open, selectedSessionId, selectedHostId, selectedTimelineRecap?.text, conversationKey, recapRetry])
+  }, [open, selectedSessionId, selectedHostId, selectedControl?.agentSessionId, selectedTimelineRecap?.text, conversationKey, recapRetry])
 
   function changeOpen(value: boolean) {
     presentationOwner.current += 1
@@ -573,11 +575,11 @@ export function LauncherResumePicker({ workspace, disabled = false, originalTarg
                 <Button type="button" onClick={() => setRecapRetry(value => value + 1)}>Retry conversation</Button></div> : null}
             </div> : <div className="launcher-resume__recap"><h3>Recap</h3>
               {selected.recap ? <><p>{selected.recap.text}</p><small>{selected.recap.source} · {selected.recap.origin === 'native' ? 'Provider conversation' : 'Captured conversation'}</small></>
-                : selectedRead?.state === 'loading' ? <p className="launcher-resume__muted"><ThemeStatusLoadingIcon size={12} animation="spin" /> Reading this Session’s recap…</p>
+                : readingCapturedRecap || selectedRead?.state === 'loading' ? <p className="launcher-resume__muted"><ThemeStatusLoadingIcon size={12} animation="spin" /> Reading this Session’s recap…</p>
                   : <p className="launcher-resume__muted">No recap available. This Session has no readable conversation excerpt.</p>}
-              {!selected.recap && selectedRead?.state === 'error' ? <div className="launcher-resume__recap-notice" role="status">
-                <span>Recap could not be read: {selectedRead.error}. Resume remains available.</span>
-                <Button type="button" onClick={() => setRecapRetry(value => value + 1)}>Retry recap</Button>
+              {!selected.recap && !readingCapturedRecap && recapError ? <div className="launcher-resume__recap-notice" role="status">
+                <span>Recap could not be read: {recapError}. Resume remains available.</span>
+                <Button type="button" onClick={() => { if (capturedRecap.status === 'unavailable') capturedRecap.retry(); setRecapRetry(value => value + 1) }}>Retry recap</Button>
               </div> : null}
             </div>}
             <dl className="launcher-resume__facts">
