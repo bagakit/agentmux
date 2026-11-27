@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { formatConversationQuote } from '@agentmux/core/conversation-quote'
 import { createHash } from 'node:crypto'
 import { fixturePath } from '../../../test/fixture-values.mjs'
 import { act, type ReactNode } from 'react'
@@ -159,4 +160,25 @@ it('the common captured process renderer keeps machine records in one folded pro
  expect(row.querySelector('.wf-native-process__body')?.textContent).toContain('Exact original input')
  expect(row.querySelector('.wf-native-process__body')?.textContent).toContain('Exact original output')
  expect(host.querySelectorAll('.conversation-record-process')).toHaveLength(1)
+})
+
+it('reads a quoted native text resource on demand and preserves its original bytes', async () => {
+ const text = formatConversationQuote({ sourceSessionId: 'quoted-session', messageId: 'quoted-record', quote: '原句', note: '请核对这里。' })
+ const bytes = Buffer.from(JSON.stringify({ kind: 'text', text })), sha256 = createHash('sha256').update(bytes).digest('hex')
+ const part = { kind: 'resource' as const, resourceType: 'text' as const, reference: 'resource:quote',
+  content: { encoding: 'json-utf8' as const, kind: 'text' as const, byteLength: bytes.length, sha256 } }
+ const read = vi.fn(async (req: AgentSessionHistoryResourceRequest) => ({
+  agentSessionId: 'session', sourceHostId: 'local', source, recordId: req.recordId, partIndex: req.partIndex, reference: part.reference,
+  result: { status: 'fragment' as const, encoding: 'json-utf8' as const, dataBase64: bytes.toString('base64'), byteLength: bytes.length,
+   offsetBytes: 0, totalBytes: bytes.length, sha256, nextOffsetBytes: null }
+ }))
+ const { host } = await render(<ConversationView sessionId="session" executionHostId="local" readHistoryResource={read}
+  page={{ ...page(), items: [{ kind: 'user-message', id: 'record', contentParts: [part] }] }} />)
+ expect(read).not.toHaveBeenCalled()
+ const open = host.querySelector<HTMLButtonElement>('.conversation-resource-text__controls button')!
+ await act(async () => open.click())
+ expect(read).toHaveBeenCalledTimes(1)
+ expect(host.querySelector('.conversation-resource-text p')?.textContent).toBe('请核对这里。')
+ expect(host.querySelector('.conversation-quote__excerpt')?.textContent).toBe('原句')
+ expect(host.querySelector('[aria-label="查看引用来源"]')).not.toBeNull()
 })

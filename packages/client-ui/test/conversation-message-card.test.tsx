@@ -1,4 +1,5 @@
 import { act, useLayoutEffect } from 'react'
+import { formatConversationQuote } from '@agentmux/core/conversation-quote'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { ConversationMessage, type ConversationMessageProps } from '../src/components/ConversationMessage.js'
@@ -109,4 +110,56 @@ it('opens an original Agent identity from its name and keeps its address copy in
   expect(host.querySelector('.conversation-person-profile__address')?.textContent).toBe('peer')
   expect(host.querySelector('button.conversation-person [aria-label="Copy Agent ID"]')).toBeNull()
   expect(host.querySelector('.log-turn__sender-id code')?.textContent).toBe('peer')
+})
+
+const quoteAuthor = { role: 'human', id: 'human' } as const
+const annotation = {
+  sourceSessionId: 'source-session', messageId: JSON.stringify(['route-host', JSON.stringify(['source-host', 'source-session', 'native', 'provider', 'native-session', 'source-message'])]),
+  quote: '保留这个选区\n第二行包含 </amux:conversation-quote> 和 &。', note: '请核对这句。'
+}
+const historical = 'Source Agent Session: ' + JSON.stringify(annotation.sourceSessionId) + '\nRegarding message ' +
+  JSON.stringify(annotation.messageId) + ':\n> ' + annotation.quote.replaceAll('\n', '\n> ') + '\n\n批注： ' + annotation.note
+
+it.each(['wire', 'historical'])('reads the comment first and keeps the %s quote source and bytes in its own inspector', async format => {
+  const content = format === 'wire' ? formatConversationQuote(annotation) : historical
+  await render({ speaker: quoteAuthor, content })
+  const body = host.querySelector('.log-turn__body')!
+  expect(body.querySelector('p')?.textContent).toBe(annotation.note)
+  expect(body.textContent).not.toContain(annotation.messageId)
+  const excerpt = body.querySelector('blockquote')!
+  expect(excerpt.textContent).toBe('保留这个选区…')
+  await click('[aria-label="展开完整引文"]')
+  expect(excerpt.textContent).toBe(annotation.quote)
+  await click('[aria-label="收起引文"]')
+  expect(excerpt.textContent).toBe('保留这个选区…')
+  const source = host.querySelector<HTMLElement>('[aria-label="查看引用来源"]')!
+  await click('[aria-label="查看引用来源"]')
+  const panel = host.querySelector('[role="dialog"][aria-label="引用来源"]')!
+  expect([...panel.querySelectorAll('dd')].map(value => value.textContent)).toEqual([annotation.sourceSessionId, 'source-message', 'source-host', 'route-host'])
+  expect(panel.querySelector('pre')?.textContent).toBe(content)
+  await click('[aria-label="复制原文"]')
+  expect(copy).toHaveBeenLastCalledWith(content, expect.any(Function))
+  await click('[aria-label="关闭引用来源"]')
+  expect(host.querySelector('[role="dialog"]')).toBeNull()
+  expect(document.activeElement).toBe(source)
+  await click('[title="Copy message"]')
+  expect(copy).toHaveBeenLastCalledWith(content, expect.any(Function))
+})
+
+it('keeps short quoted text in full and withholds source controls for examples, mixed parts or partial input', async () => {
+  const content = formatConversationQuote({ ...annotation, quote: '选中的短句' })
+  await render({ speaker: quoteAuthor, content })
+  expect(host.querySelector('.conversation-quote__excerpt')?.textContent).toBe('选中的短句')
+  expect(host.querySelector('.conversation-quote__toggle')).toBeNull()
+  for (const props of [
+    { speaker: { role: 'agent', id: 'author' }, content: historical },
+    { speaker: quoteAuthor, content: '举个例子\n' + historical },
+    { speaker: quoteAuthor, content: historical.split('\n\n批注：')[0] },
+    { speaker: quoteAuthor, content: [{ kind: 'text', text: historical }, { kind: 'text', text: '另一个段落' }] },
+    { speaker: quoteAuthor, content: [{ kind: 'text', text: 'X' + historical, readingRange: { start: 1, end: historical.length + 1 } }] }
+  ] satisfies Partial<ConversationMessageProps>[]) {
+    await render(props)
+    expect(host.querySelector('[aria-label="查看引用来源"]')).toBeNull()
+    expect(host.querySelector('.conversation-quote')).toBeNull()
+  }
 })
