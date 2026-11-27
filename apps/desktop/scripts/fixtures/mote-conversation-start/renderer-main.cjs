@@ -13,8 +13,10 @@ app.whenReady().then(async () => {
     const { read, until, settle, click } = nativeRendererInput(win, result.interactions, '')
     const panel = 'document.querySelector("[data-pmo-teams-topic-floating]:popover-open")'
     const readingOnly = process.argv.includes('--reading-only')
+    const rolloverRefusedOnly = process.argv.includes('--rollover-refused-only')
     await win.loadFile(html, { query: { phase: 'seed', retained: '1', zoneSelection: '1', initialUnbound: '1', ...(readingOnly ? { readingHeld: '1' } : {}) } })
-    await until('window.moteStartCapture?.ready && document.querySelector(".mote-start .tiptap")', 'Actual full App welcome and Composer')
+    const welcome = rolloverRefusedOnly ? '.mote-start' : '.mote-start .tiptap'
+    await until(`window.moteStartCapture?.ready && document.querySelector(${JSON.stringify(welcome)})`, 'Actual full App welcome')
     await read('window.__connectionsTrustedEvents=window.moteStartCapture.facts().trustedEvents')
     app.focus({ steal: true }); win.show(); win.focus(); win.webContents.focus(); await settle()
     const before = await read('window.moteStartCapture.facts()')
@@ -95,16 +97,43 @@ app.whenReady().then(async () => {
       await read('window.moteStartCapture.releaseReading()')
       result.passed = true; return
     }
-    if (process.argv.includes('--rollover-later-only')) {
-      await read('void(window.moteRolloverVisual=window.moteStartCapture.rolloverMember())')
+    if (process.argv.includes('--rollover-later-only') || rolloverRefusedOnly) {
+      const refused = rolloverRefusedOnly
+      await read(`void(window.moteRolloverVisual=window.moteStartCapture.rolloverMember(${refused}))`)
       await until(`${panel}.querySelector('[data-mote-section="threads"] .mote-workface__original:not([hidden])')`, 'Later explicit member selection is displayed first')
       await read('window.moteRolloverVisual.arrive()')
       await until(`${panel}.querySelector('[data-mote-section="threads"] .mote-workface__original:not([hidden]) details[open] button')`, 'Single original Query remains reachable in the selected member')
-      await capture('16-member-original-query-continuation')
+      if (!refused) await capture('16-member-original-query-continuation')
       const retained = await read('({queue:window.moteRolloverVisual.operationId,draft:document.querySelector(".mote-workface__original:not([hidden]) .tiptap")?.innerText})')
       await click(`js:${panel}.querySelector('[data-mote-rollover="private-new-query"] button')`)
       await until(`${panel}.querySelector('.mote-start') && window.moteRolloverVisual.requests.length===1`, 'Explicit continuation enters the original pending Main action')
-      await capture('17-explicit-original-query-pending')
+      if (refused) {
+        const first = `${panel}.querySelector('.mote-first-message__status')`
+        const details = `${panel}.querySelector('[data-main-original-request]')`
+        await until(`${first}?.innerText.includes('这次轮转未获接受') && ${details}?.querySelector('summary').innerText.includes('2')`, 'Refusal at the original first message, two retained requests')
+        assert.equal(await read(`${first}.querySelectorAll('button').length`), 1)
+        assert.equal(await read(`${details}.open`), false)
+        assert.ok(await read(`![...document.querySelectorAll('.composer-pending [data-operation-id="private-new-query"]')].some(node=>node.checkVisibility())`), 'The inline first message does not repeat in the floating queue preview')
+        await capture('28-rollover-refused-wide')
+        await click(`js:${first}.querySelector('button')`)
+        await until('window.moteRolloverVisual.checks.at(-1)===window.moteRolloverVisual.creationOperationId', 'Check the first message’s own creation')
+        win.setContentSize(640, 720); await read('window.moteStartCapture.theme(true)'); await settle()
+        await capture('29-rollover-refused-narrow')
+        await click(`js:${details}.querySelector('summary')`)
+        const other = `${details}.querySelector('[aria-label="核对开始请求 earlier-bound-start"]')`
+        await until(`${other}?.checkVisibility()`, 'Earlier request has its own named action')
+        await read(`${other}.closest('[data-mote-start-request]').scrollIntoView({block:'start'})`)
+        assert.ok(await read(`(() => {
+          const rows = [...${details}.querySelectorAll('[data-mote-start-request]')]
+          const viewport = ${details}.closest('.mote-start').getBoundingClientRect()
+          return rows.length === 2 && rows.every(row => {const rect = row.getBoundingClientRect(); return rect.top >= viewport.top - 1 && rect.bottom <= viewport.bottom + 1})
+        })()`), 'Both original request rows are completely readable after scrolling')
+        await capture('30-rollover-original-requests-narrow')
+        await click('js:' + other)
+        await until('window.moteRolloverVisual.checks.at(-1)==="earlier-bound-start"', 'Earlier request check keeps its own identity')
+        assert.equal(await read('window.moteRolloverVisual.requests.length'), 1)
+        assert.ok(await read(`${first}.innerText.includes('这次轮转未获接受')`))
+      } else await capture('17-explicit-original-query-pending')
       result.rollover = { retained, pending: await read('window.moteRolloverVisual.requests'), boundary: 'Controlled original pending request only; real Host creation/input confirmation is covered by the consumer test, not this visual fixture.' }
       result.initial = before; result.final = await read('window.moteStartCapture.facts()')
       assert.deepEqual(result.final.identities, before.identities); result.passed = true; return

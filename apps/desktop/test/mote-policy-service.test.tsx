@@ -146,7 +146,14 @@ it('the original typed unavailable decision reaches the full App new-question su
     evaluatedAt:2,queryOperationId:operationId,creationOperationId:'new-query-creation'}
   const container=await mounted()
   await act(async()=>useAppStore.setState({agentSteerQueues:{[defaultAgent.id]:[old,{...old,operationId,text:'A separately new question',mainRollover}] as any}}))
-  await vi.waitFor(()=>expect(container.textContent).toContain('上一轮无法恢复，这条新消息由新对话接续'))
+  const continueQuery = await vi.waitFor(() => {
+    const action = container.querySelector<HTMLButtonElement>('[data-mote-rollover="separately-new-query"] button')
+    expect(action).toBeTruthy()
+    return action!
+  })
+  await act(async () => continueQuery.click())
+  await vi.waitFor(()=>expect(container.querySelector('.mote-start__notice details')?.textContent ?? '').toContain('上一轮的恢复来源不可用。'))
+  expect(container.textContent).not.toContain('这条新消息由新对话接续')
   expect(container.textContent).not.toContain('空闲策略承接原输入')
   expect(useAppStore.getState().agentSteerQueues[defaultAgent.id]?.[0]).toEqual(old)
   expect(calls.open).not.toHaveBeenCalled();expect(calls.send).not.toHaveBeenCalled()

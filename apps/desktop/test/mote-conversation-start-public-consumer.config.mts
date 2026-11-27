@@ -33,6 +33,8 @@ const mutations: Record<string, { owner: string; from: string; to: string }> = {
     from: 'noteAdmission(ownerKey, operationId)', to: 'void noteAdmission' },
   'rollover-rejected-entry-silent': { owner: 'apps/desktop/src/renderer/src/components/AgentSessionComposer.tsx',
     from: "else feedback.report('这条输入属于原 Mote，当前页面未接纳。原问题和操作已保留；返回所属 Mote 后继续。')", to: '' },
+  'rollover-refusal-mislabeled': { owner: 'apps/desktop/src/renderer/src/components/MoteConversationStart.tsx',
+    from: 'statusText={rolloverRefused ?', to: 'statusText={false && rolloverRefused ?' },
   'rollover-single-continuation-hidden': { owner: 'apps/desktop/src/renderer/src/components/AgentSessionComposer.tsx',
     from: 'rollovers.length > 0 && moteWorkface?.startRollover', to: 'rollovers.length > 1 && moteWorkface?.startRollover' },
   'rollover-multiple-auto-selects': { owner: 'apps/desktop/src/renderer/src/components/AgentSessionComposer.tsx',

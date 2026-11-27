@@ -5,6 +5,7 @@ import { requestPmoTeamsTopicFloatingOpen, requestPmoTeamsTopicFloatingClose } f
 import { PMO_TEAMS_TOPIC_ID, SCRATCH_WORKSPACE_ID, scratchTopicDirectoryName, serializeMoteQuickMode } from '@agentmux/host/mote-model'
 import { directoryIdentity, homeZoneId } from '../../../src/shared/space-addresses'
 import type { MoteDialoguePage, MoteDialogueLink, MoteMainPeriod, MoteMainRolloverDecision } from '@agentmux/core/mote-dialogue'
+import { AGENTMUX_SPATIAL_AGENT_OPEN_RESOURCE, moteMainBindingDefaults, type AgentMuxSpatialAgentOpenRecord } from '@agentmux/core/spatial-graph'
 
 const original = (window as any).moteDiscussionCapture, state = useAppStore.getState()
 const captureAt = original.captureAt as number
@@ -56,7 +57,9 @@ api.moteDialogue.read = async input => {
 }
 api.motePreferences.read = async input => ({ target: input.target, kind: 'quick', status: 'ready',
   source: { resource, result: { status: 'read', document: { path: resource.path, content: serializeMoteQuickMode('', defaults()), revision } } },
-  defaults: defaults(), choices: { executors: [{ id: setup ? 'original-host-executor' : executorId, name: setup ? 'cck3' : '日常搭档', providerId: 'codex' }], conversations: [], destinations: [] },
+  defaults: defaults(), choices: input.includeChoices === false ? null : {
+    executors: input.includeChoices === 'locations' ? null : [{ id: setup ? 'original-host-executor' : executorId, name: setup ? 'cck3' : '日常搭档', providerId: 'codex' }],
+    conversations: input.includeChoices === 'executors' ? null : [], destinations: input.includeChoices === 'executors' ? null : [] },
   main: true, maintenance: { status: 'unbound', schedule: null, issue: null }, issue: null }) as any
 function seed() {
   observations++
@@ -73,18 +76,49 @@ Object.assign(window, { moteStartCapture: { ready: true, facts: original.facts, 
   releaseReading() { const release = releaseReading; reading = null; releaseReading = null; release?.() },
   bindReading() { bound = true; unknown = false; const release = releaseReading; reading = null; releaseReading = null; release?.() },
   longName() { original.longNames() },
-  rolloverMember() {
+  rolloverMember(refused = false) {
     bound = true; unknown = false; history = false; seed()
     requestPmoTeamsTopicFloatingOpen({ targetTopicId: topic.id, reference })
     const prompt = '把原来的问题接到新对话，当前这段工作先保留。'
     const requests: unknown[] = []
+    const checks: string[] = []
+    if (refused) {
+      const earlier = 'earlier-bound-start'
+      const record: AgentMuxSpatialAgentOpenRecord = { requestId: earlier, digest: 'original-creation', agentSessionId: reference.sessionId,
+        address: { spaceId, zoneId, workspaceId: workspace.id, displayWorkspaceId: reference.displayWorkspaceId, groupId: reference.groupId, tabId: reference.tabId, regionId: reference.regionId },
+        execution: { hostId: reference.hostId, workspaceId: workspace.id, workspacePath: workspace.path }, executorId,
+        moteMain: { target, expectedRoleRevision: null, baseline: { resource, documentRevision: revision, defaults: { executorId } },
+          sourceOperationId: earlier + ':source', bindOperationId: earlier + ':bind', deferredInput: { operationId: 'earlier-question', prompt: '上一轮另一条待核对的问题' } } }
+      record.moteMainFollowUps = { bindingObserved: { kind: 'preferences', source: { resource, documentRevision: revision, defaults: moteMainBindingDefaults(record) } } }
+      const readSpatial = api.spatial.read
+      api.spatial.read = async () => {
+        const state = await readSpatial()
+        return state && { ...state, graph: { ...state.graph, resources: { ...state.graph.resources,
+          [AGENTMUX_SPATIAL_AGENT_OPEN_RESOURCE]: { schema: 'agentmux.spatial-agent-open.v1', requests: { [earlier]: record } } } } }
+      }
+      api.moteDialogue.inspectSetup = async ({ creation }) => {
+        checks.push(creation.operationId)
+        return creation.operationId === earlier
+          ? { operationId: earlier, record, reference, creation: 'confirmed', source: 'confirmed', binding: 'confirmed', issue: null } as any
+          : { operationId: creation.operationId, reference: null, creation: 'unconfirmed', source: 'unconfirmed', binding: 'unconfirmed', issue: 'Original start was not observed.' } as any
+      }
+    }
     // The visual fixture observes only a private pending creation, never a user Run.
-    api.spatial.openAgent = async input => { requests.push(input); return await new Promise(() => {}) }
+    api.spatial.openAgent = async input => {
+      requests.push(input)
+      if (refused) throw Object.assign(new Error('The original rollover policy, role or activity changed.'), { code: 'MOTE_MAIN_CHANGED' })
+      return await new Promise(() => {})
+    }
     const arrive = () => useAppStore.setState(current => ({ agentComposerDrafts: { ...current.agentComposerDrafts, [reference.sessionId]: '这里保留给这位 Agent 的下一步草稿。' },
       agentSteerQueues: { ...current.agentSteerQueues, [reference.sessionId]: [{ operationId: decision.queryOperationId, text: prompt,
         enqueuedAt: captureAt, status: 'deferred', origin: 'manual', awaitingExplicitSend: true,
-        mainRollover: { ...decision, expectedRoleRevision: 'original-main-role' },
+        mainRollover: { ...decision, expectedRoleRevision: 'original-main-role', ...(refused ? {
+          policy: { kind: 'continuity-unavailable' }, activity: undefined,
+          queryInputKey: { kind: 'prompt', agentSessionId: reference.sessionId, expectedRun: { runId: 'original-run-mote-primary' }, submissionId: decision.queryOperationId },
+          continuity: { previousRun: { runId: 'original-run-mote-primary' }, reason: 'native-handle-unavailable',
+            evidence: { kind: 'run-ended', state: 'exited', observedAt: captureAt } }
+        } : {}) },
         moteMain: { target, expectedRoleRevision: 'original-main-role' } }] } }))
     return { prompt, operationId: decision.queryOperationId, creationOperationId: decision.creationOperationId,
-      sessionId: reference.sessionId, requests, arrive }
+      sessionId: reference.sessionId, requests, checks, arrive }
   } } })

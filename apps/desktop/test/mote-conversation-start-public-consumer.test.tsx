@@ -221,6 +221,28 @@ async function originalAutomatic(focusTask?: AgentMuxFocusTaskReference, ended =
   return { f, idle, reference, native, session, topic: topic!, operationId, prompt, before, due, node, binding }
 }
 
+it('shows the real Core rollover refusal at the first message and checks that original request once', async () => {
+  const { f, due, session, before, operationId, prompt } = await originalAutomatic(undefined, true)
+  const decision = { ...due.mainRollover!, policyRevision: 'stale-rollover-revision' }
+  const view = await mounted(f.node({ sessionId: session.id, decision, query: { operationId, prompt } }))
+  const first = () => view.element.querySelector<HTMLElement>('.mote-first-message')
+  await wait(() => expect(first()?.textContent).toContain('这次轮转未获接受，原文已保留。送达尚未确认。'))
+  expect(first()?.textContent).toContain(prompt)
+  expect(view.element.textContent).not.toContain('这条新消息由新对话接续')
+  expect(view.element.querySelectorAll('.mote-start__notice details:not([open]) button').length).toBeGreaterThan(0)
+  expect(view.element.querySelectorAll('.mote-first-message__status button')).toHaveLength(1)
+  const inspect = vi.mocked(api.moteDialogue.inspectSetup)
+  inspect.mockClear()
+  await click(view.element, '核对这条消息')
+  await wait(() => expect(inspect).toHaveBeenCalledExactlyOnceWith({ target: f.target, creation: { hostId: 'local', operationId: decision.creationOperationId } }))
+  expect(first()?.textContent).toContain('这次轮转未获接受')
+  expect(f.open).toHaveBeenCalledOnce()
+  expect(f.h.started).toHaveLength(1)
+  expect(f.h.inner.kernel.input.mock.calls).toHaveLength(before)
+  expect(useAppStore.getState().agentSteerQueues[session.id]?.[0]).toMatchObject({ operationId, text: prompt })
+  expect(useAppStore.getState().agentComposerDrafts[session.id]).toBe('Separate original unsent composer draft')
+}, 45_000)
+
 it.each(['native-idle', 'confirmed end'] as const)('actual Desktop queue delivers the explicitly continued Main query exactly once after %s', async cause => {
   const { f, reference, native, session, operationId, prompt, before, due, node } = await originalAutomatic(undefined, cause === 'confirmed end')
   expect(due.mainRollover?.policy.kind).toBe(cause === 'native-idle' ? 'idle' : 'continuity-unavailable')
