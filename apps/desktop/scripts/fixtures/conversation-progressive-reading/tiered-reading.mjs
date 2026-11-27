@@ -46,6 +46,12 @@ export async function exerciseTieredReading({ read, ready, click, shot, scene, f
   await click(step + ' > button')
   const original = await receipt('event.tier.anchor && event.tier.hasOriginal', 'the exact original step response')
   await ready(query(step + ' .wf-native-process__body') + '?.textContent.includes(' + JSON.stringify(tierOriginal) + ')')
+  await ready(`(() => {
+    const viewport = ${query(feed)}.getBoundingClientRect();
+    const title = ${query(step + ' > button')}.getBoundingClientRect();
+    const body = ${query(step + ' .wf-native-process__body')}.getBoundingClientRect();
+    return title.top >= viewport.top - 2 && title.bottom <= viewport.bottom + 2 && body.top < viewport.bottom;
+  })()`, 'the clicked step title and start of its original body are visible together')
   const selected = await read(query(step) + '.dataset.deferredProcessId')
   check(original.anchor === selected, 'The body was read at exactly the selected original identity')
   const firstBodyMs = await read('performance.now()') - beforeBody
