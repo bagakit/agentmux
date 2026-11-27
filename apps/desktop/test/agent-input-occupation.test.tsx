@@ -13,6 +13,7 @@ vi.mock('electron', () => ({
 import '../src/preload/index'
 import { api } from '../src/renderer/src/lib/api'
 import { initializeAgentInputOccupation, useAppStore } from '../src/renderer/src/store'
+import { editComposerDraft } from '../src/renderer/src/lib/composer-draft-edits'
 import { agentInputOccupied, observeAgentInputOccupation } from '../src/renderer/src/lib/continuous-progress-input'
 import * as presentations from '../src/renderer/src/lib/session-presentation'
 import { AgentSessionComposer } from '../src/renderer/src/components/AgentSessionComposer'
@@ -94,6 +95,32 @@ it('does no additional Session-index work for one hundred unrelated Runtime even
   expect(api.sessions.notifyInputOccupation).not.toHaveBeenCalled()
   useAppStore.setState({ agentComposerDrafts: { ...useAppStore.getState().agentComposerDrafts } })
   expect(index).not.toHaveBeenCalled()
+})
+
+it('reads only the edited draft owner while preserving a simultaneous queue occupation', () => {
+  const neighbor = moteAgent('other-draft-owner', null)
+  let enumerations = 0
+  const drafts = new Proxy<Record<string, string>>({}, { ownKeys(target) { enumerations++; return Reflect.ownKeys(target) } })
+  const previous = { ...useAppStore.getState(), sessions: [original, neighbor], agentComposerDrafts: drafts }
+  const next = { ...previous, agentComposerDrafts: editComposerDraft(drafts, original.id, 'New text'),
+    agentSteerQueues: { [neighbor.id]: [{ operationId: 'queued-operation' } as never] } }
+  enumerations = 0
+  const notify = vi.fn(async () => {})
+  observeAgentInputOccupation({ subscribe(listener) { listener(next, previous); return () => {} } }, notify, vi.fn())()
+  expect(enumerations).toBe(0)
+  expect(notify).toHaveBeenCalledTimes(2)
+  expect(notify).toHaveBeenCalledWith(original.control)
+  expect(notify).toHaveBeenCalledWith(neighbor.control)
+})
+
+it('checks the whole replacement when its single edit started from a different snapshot', () => {
+  const neighbor = moteAgent('restored-draft-owner', null)
+  useAppStore.setState({ sessions: [original, neighbor] })
+  const replacement = editComposerDraft({ [neighbor.id]: 'Restored text' }, original.id, 'Edited text')
+  useAppStore.setState({ agentComposerDrafts: replacement })
+  expect(api.sessions.notifyInputOccupation).toHaveBeenCalledTimes(2)
+  expect(api.sessions.notifyInputOccupation).toHaveBeenCalledWith(original.control)
+  expect(api.sessions.notifyInputOccupation).toHaveBeenCalledWith(neighbor.control)
 })
 
 it('requires one exact occupied Session before notifying the Host', () => {

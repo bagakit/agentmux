@@ -4,6 +4,7 @@ import { fixturePath as _hygiene_fixturePath } from "../scripts/lib/fixture-valu
 import { createRequire } from 'node:module'
 import { act, useMemo } from 'react'
 import { createRoot } from 'react-dom/client'
+import { editComposerDraft } from '../src/renderer/src/lib/composer-draft-edits'
 import { useObservedAppStore } from '../src/renderer/src/lib/use-observed-app-store'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { createWorkspaceLayout } from '@agentmux/layout'
@@ -105,6 +106,31 @@ for (const count of [1, 32, 100]) it(`production mounted ${count} retained Pane/
   expect(editors[0]!.textContent).toBe('Fresh hidden draft')
   expect(useAppStore.getState().sessions.find(session => session.id === ids[0])?.control.run.runId).toBe('run-retained-0')
   expect([...dom.container.querySelectorAll('.ProseMirror')]).toEqual(editors)
+})
+
+it('reads only the edited Composer scope and refreshes all changed drafts on full replacement', async () => {
+  let unrelatedReads = 0
+  const drafts = new Proxy<Record<string, string>>({ first: 'First', second: 'Second' }, {
+    get(target, key, receiver) { if (key === 'second') unrelatedReads++; return Reflect.get(target, key, receiver) }
+  })
+  useAppStore.setState({ agentComposerDrafts: drafts })
+  function Draft({ id }: { id: string }) {
+    const scope = useMemo(() => ({ sessionIds: [id], navigation: false }), [id])
+    const text = useObservedAppStore('composer', true, scope, state => state.agentComposerDrafts[id])
+    return <span data-owner={id}>{text}</span>
+  }
+  await dom.render(<><Draft id="first" /><Draft id="second" /></>)
+  const updated = editComposerDraft(drafts, 'first', 'Edited')
+  unrelatedReads = 0
+  await act(async () => useAppStore.setState({ agentComposerDrafts: updated }))
+  expect(unrelatedReads).toBe(0)
+  expect(dom.container.querySelector('[data-owner="first"]')?.textContent).toBe('Edited')
+  expect(dom.container.querySelector('[data-owner="second"]')?.textContent).toBe('Second')
+
+  const replacement = editComposerDraft({ second: 'Restored' }, 'first', 'Replaced')
+  await act(async () => useAppStore.setState({ agentComposerDrafts: replacement }))
+  expect(dom.container.querySelector('[data-owner="first"]')?.textContent).toBe('Replaced')
+  expect(dom.container.querySelector('[data-owner="second"]')?.textContent).toBe('Restored')
 })
 
 it('an unrelated diagnostic preserves original notices without waking retained Composers', async () => {
