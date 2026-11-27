@@ -63,7 +63,7 @@ import { isPermissionOptionKind, isPromptDeliveryDegradedReason, RISK_TIERS } fr
 import { applyNormalizedTimelineMutation } from './session-timeline-reducer.js'
 import { conversationRevision } from './conversation-stream.js'
 import { beginCapturedStream, capturedHistorySchema, capturedStream, capturedBodyGaps, commitCapturedMutation, hasCapturedActivity, readCapturedPage, readRecentCaptured, readyCapturedStream, readCapturedInputProjection, writeCapturedInputProjection,
-  readCommittedCapturedRecord, readCapturedHistoryOpening, readConversationDuringCapturedWrite, readCapturedOpening, type CapturedHistoryOpening } from './captured-history.js'
+  readCapturedProcessPage, readCapturedProcessHistory, readCommittedCapturedRecord, readCapturedHistoryOpening, readConversationDuringCapturedWrite, readCapturedOpening, type CapturedHistoryOpening } from './captured-history.js'
 import { archiveCapturedOriginal, capturedFileWitness, importCapturedFile } from './captured-history-import.js'
 import {
   normalizeAgentTimelineMutation
@@ -3762,7 +3762,7 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
       if (result.recordDeletion!.phase === 'complete') return
       // Only known Session-owned indexed tables. Remaining original rows are the work queue;
       // no count scan, cursor ledger, file action or cross-target rewrite is needed.
-      for (const table of ['captured_record_versions', 'captured_record_heads', 'captured_input_pending',
+      for (const table of ['captured_process_headers', 'captured_record_versions', 'captured_record_heads', 'captured_input_pending',
         'captured_input_projection', 'captured_streams', 'prompt_admissions', 'future_intents']) {
         if (!this.db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?").get(table)) continue
         const deleted = this.db.prepare(`DELETE FROM ${table} WHERE rowid IN (SELECT rowid FROM ${table} WHERE session_id=? LIMIT 128)`).run(id)
@@ -4493,6 +4493,12 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
     return page;
   }
 
+  async [readCapturedProcessHistory](agentSessionId: string, input: AgentCapturedTimelineRead = {}) {
+    const { value: page, gaps } = await this.readPreparedCaptured(agentSessionId, db => readCapturedProcessPage(db, agentSessionId, input))
+    page.stream.gaps.push(...gaps)
+    return page
+  }
+
   /** Optional proof for a saved counterpart. An original writer never holds this read. */
   async [readCommittedCapturedRecord](agentSessionId: string, query: Required<Pick<AgentCapturedTimelineRead, 'epoch' | 'throughSequence' | 'recordId'>>, signal?: AbortSignal) {
     return await this.withReadDatabase(db => {
@@ -4501,8 +4507,8 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
     }, () => undefined, signal, 'observation')
   }
 
-  async [readCapturedHistoryOpening](agentSessionId: string, limit: number): Promise<CapturedHistoryOpening> {
-    const { value: opening, gaps } = await this.readPreparedCaptured(agentSessionId, db => readCapturedOpening(db, agentSessionId, limit));
+  async [readCapturedHistoryOpening](agentSessionId: string, limit: number, processDetails?: 'deferred'): Promise<CapturedHistoryOpening> {
+    const { value: opening, gaps } = await this.readPreparedCaptured(agentSessionId, db => readCapturedOpening(db, agentSessionId, limit, processDetails));
     return this.qualifyCapturedOpening(opening, gaps);
   }
 
@@ -4516,7 +4522,7 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
   }
 
   /** A separate read connection can still see the preceding acknowledged cut before this exact writer commits. */
-  async [readConversationDuringCapturedWrite](agentSessionId: string, limit: number | undefined, signal?: AbortSignal) {
+  async [readConversationDuringCapturedWrite](agentSessionId: string, limit: number | undefined, signal?: AbortSignal, processDetails?: 'deferred') {
     const writer = this.activeCapturedWrite
     if (writer?.agentSessionId !== agentSessionId) return
     const holds = () => this.database === writer.database && writer.database.isTransaction &&
@@ -4544,7 +4550,7 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
           return () => { throw failure }
         }
       }
-      const opening = limit === undefined ? undefined : retainRead(() => readCapturedOpening(db, agentSessionId, limit))
+      const opening = limit === undefined ? undefined : retainRead(() => readCapturedOpening(db, agentSessionId, limit, processDetails))
       const metadata = opening && descriptor.history?.nativeHandle?.kind === 'provider' ? retainRead(() => this.sessionMetadata(db, agentSessionId)) : undefined
       return { descriptor: { ...descriptor, state: descriptor.state }, metadata, opening, witness: stream.source_witness }
     }, () => undefined, signal, 'observation').catch(error => {

@@ -22,11 +22,25 @@ export type ConversationDeferredRecord = Omit<ConversationSourceRecord, 'origina
   summaryRevision: string
 }
 export type ConversationReadRecord = ConversationSourceRecord | ConversationDeferredRecord
+export type CapturedConversationProcessHeader = Extract<ConversationProcessHeader, { kind: 'captured' }>
 export function isCompleteConversationRecord(record: ConversationReadRecord): record is ConversationSourceRecord { return record.original.kind !== 'deferred' }
 
 function pick<T extends object, K extends keyof T>(value: T, keys: readonly K[]): Pick<T, K> {
   return Object.fromEntries(keys.filter(key => value[key] !== undefined).map(key => [key, value[key]])) as Pick<T, K>
 }
+
+/** These captured records are independent process originals in the conversation graph. */
+export function canReadCapturedProcessHeader(item: AgentTimelineItem): boolean {
+  return (item.kind === 'tool_call' || item.kind === 'lifecycle') && !item.conversation?.sameEvent &&
+    !item.conversationDiagnostic && !item.inputRef && !item.inputOrigin && !item.a2aNotificationId
+}
+
+export function capturedConversationProcessHeader(item: AgentTimelineItem): CapturedConversationProcessHeader {
+  return { kind: 'captured', item: pick(item, ['id', 'agentSessionId', 'kind', 'status', 'source', 'createdAt', 'updatedAt', 'title',
+    'toolName', 'eventName', 'activityState', 'turnOutcome', 'conversation', 'authorAgentSessionId', 'authorHuman', 'authorExternal', 'sourceChannel']),
+    fields: (['content', 'toolInput', 'toolOutput'] as const).filter(field => item[field] !== undefined) }
+}
+
 export function deferConversationProcessRecord(record: ConversationSourceRecord): ConversationDeferredRecord {
   const original = record.original
   let header: ConversationProcessHeader
@@ -40,8 +54,7 @@ export function deferConversationProcessRecord(record: ConversationSourceRecord)
       ...(collaboration ? { collaboration: collaboration.kind === 'operation'
         ? (({ prompt: _prompt, ...operation }) => ({ ...operation, agentStates: operation.agentStates.map(({ message: _message, ...state }) => state) }))(collaboration)
         : collaboration } : {}) }
-  } else header = { kind: 'captured', item: pick(original.item, ['id', 'agentSessionId', 'kind', 'status', 'source', 'createdAt', 'updatedAt', 'title', 'toolName', 'eventName', 'activityState', 'turnOutcome', 'conversation', 'authorAgentSessionId', 'authorHuman', 'authorExternal', 'sourceChannel']),
-    fields: (['content', 'toolInput', 'toolOutput'] as const).filter(field => original.item[field] !== undefined) }
+  } else header = capturedConversationProcessHeader(original.item)
   // JSON also drops optional undefined properties from collaboration metadata.
   header = JSON.parse(JSON.stringify(header)) as ConversationProcessHeader
   return { id: record.id, reference: record.reference, revision: record.revision, order: record.order,

@@ -24,7 +24,7 @@ import { parsePostureSet, parsePostureInspect, postureControlDigest, type Postur
 import type { AgentMuxAgentCreateInput, AgentMuxHostAgentCreateInput, AgentMuxTerminalCreateInput, AgentMuxAgentPromptInput, AgentMuxSessionQuestionReplyInput, AgentMuxAgentMessageInput, AgentMuxAgentInteractionInput, AgentMuxAgentPostureInput, AgentMuxAgentRespawnInput, AgentMuxAgentAttachment, AgentMuxClientOptions, AgentMuxAgentRuntimeStatus } from './client-contract.js'
 import { parseScheduledInputRecoverySource, type ScheduledInputRecoverySource } from './continuous-progress-input.js'
 import { agentSessionHasCreationKey, agentSessionRetirementRevision } from './agent-session-store.js'
-import { readCommittedCapturedRecord, readCapturedHistoryOpening, readConversationDuringCapturedWrite } from './captured-history.js'
+import { readCapturedProcessHistory, readCommittedCapturedRecord, readCapturedHistoryOpening, readConversationDuringCapturedWrite } from './captured-history.js'
 import type { AgentCapturedTimelineStream } from './types.js'
 import { nativeSnapshotSigningKey } from './native-snapshot-key.js'
 import { decodeNativeSnapshotCursor } from './native-snapshot-cursor.js'
@@ -3842,7 +3842,7 @@ export class AgentMuxClient {
     const openingStore = this.store instanceof AgentMuxFileAgentSessionStore && !('checkpoint' in input) &&
       !('record' in input && input.record) ? this.store : undefined
     const held = operation === 'inspect' && openingStore && !('nativeSource' in input && input.nativeSource) && input.inputProjection === 'committed' && !('anchor' in input && input.anchor) && !input.view
-      ? await openingStore[readConversationDuringCapturedWrite](input.agentSessionId, input.cursor ? undefined : input.limit ?? 30, options.signal)
+      ? await openingStore[readConversationDuringCapturedWrite](input.agentSessionId, input.cursor ? undefined : input.limit ?? 30, options.signal, input.processDetails)
       : undefined
     const storedDescriptor = held?.descriptor ?? await this.historyDescriptor(input.agentSessionId, options.signal)
     let descriptor = storedDescriptor
@@ -3884,14 +3884,18 @@ export class AgentMuxClient {
         // journal observation, including any uncertainty at that cut.
         const cut = committedInput ? undefined : await readInputCut(signal)
         signal?.throwIfAborted()
-        const page = await this.store.readCapturedHistory(input.agentSessionId, query)
+        const page = fileStore && input.processDetails === 'deferred' && query.recordId === undefined
+          ? await fileStore[readCapturedProcessHistory](input.agentSessionId, query)
+          : await this.store.readCapturedHistory(input.agentSessionId, query)
         signal?.throwIfAborted()
         return { ...page, stream: applyInputCut(page.stream, cut) }
       },
       ...(openingStore ? { capturedOpening: async (limit: number, signal = options.signal) => {
         const cut = committedInput ? undefined : await readInputCut(signal)
         signal?.throwIfAborted()
-        const opening = await (held?.captured ? held.captured() : openingStore[readCapturedHistoryOpening](input.agentSessionId, limit))
+        const opening = await (held?.captured ? held.captured() : input.processDetails
+          ? openingStore[readCapturedHistoryOpening](input.agentSessionId, limit, input.processDetails)
+          : openingStore[readCapturedHistoryOpening](input.agentSessionId, limit))
         signal?.throwIfAborted()
         if ('page' in opening) return { page: { ...opening.page, stream: applyInputCut(opening.page.stream, cut) } }
         return { ...opening, stream: applyInputCut(opening.stream, cut) }

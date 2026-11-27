@@ -4,7 +4,7 @@ import type { ConversationReaderPort } from './conversation-reader.js'
 import { conversationValuesEqual, type ConversationEvent, type ConversationSourceRecord } from './conversation-stream.js'
 import type { AgentTimelineItem } from './types.js'
 
-type OriginalUnit = { event: ConversationEvent; records: readonly ConversationSourceRecord[] }
+type OriginalUnit = { event: ConversationEvent; records: readonly Pick<ConversationSourceRecord, 'revision'>[] }
 
 /** A readable saved notice can precede native adoption by many physical pages.
  * Reuse only affirmative proof at the exact retained cut and native revision. */
@@ -32,8 +32,10 @@ export async function readConversationNoticeOrigins(rows: readonly ConversationS
       try {
         const query = { epoch: cut.epoch, throughSequence: cut.sequence, recordId: id, limit: 1 }
         const page = await (port.capturedRecord ?? port.captured)(query)
-        if (page?.agentSessionId === frontier.agentSessionId && page.stream.epoch === cut.epoch && page.stream.sequence === cut.sequence)
-          item = page.records[0]?.item ?? undefined
+        if (page?.agentSessionId === frontier.agentSessionId && page.stream.epoch === cut.epoch && page.stream.sequence === cut.sequence) {
+          const record = page.records[0]
+          if (record && 'item' in record) item = record.item ?? undefined
+        }
       } catch {
         // A failed optional proof leaves the full native notice in place.
         port.signal?.throwIfAborted()
