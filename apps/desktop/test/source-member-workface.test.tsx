@@ -617,7 +617,7 @@ it('rejects a mismatched attachment and wrong admission without stopping the ori
     return { ...result, run: { ...result.run, runId: 'unrelated-original-run' } }
   })
   const malformed = await f.main.api.member(f.target, () => {})
-  await expect(malformed.call('attach', { afterByte: 0 })).rejects.toMatchObject({ code: 'STALE_AGENT_SESSION_BINDING' })
+  await expect(malformed.call('attach', { afterByte: 0 })).rejects.toMatchObject({ code: 'RUN_KIND_MISMATCH' })
   await malformed.dispose()
   expect((await f.d.core.readRunReplay(f.run, 0, 'raw')).run).toMatchObject({ runId: f.run.runId, pid: f.run.pid, state: 'running' })
   receipt.mockImplementation(attach); receipt.mockClear()
