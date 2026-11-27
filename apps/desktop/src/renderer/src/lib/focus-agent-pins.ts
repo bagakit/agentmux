@@ -20,17 +20,6 @@ export function focusAgentPinKey(context: FocusContext): string | undefined {
   return control ? JSON.stringify(['host', control.hostId, control.agentSessionId]) : undefined
 }
 
-/** Preserve an unobserved preference without deriving an actionable target from saved text. */
-export function focusAgentPinLabel(key: string): string {
-  try {
-    const parts: unknown = JSON.parse(key)
-    if (Array.isArray(parts) && parts.length === 3 && (parts[0] === 'host' || parts[0] === 'runtime') && typeof parts[2] === 'string') {
-      return `Agent · ${parts[2]}`
-    }
-  } catch { /* The saved key is still removable. */ }
-  return 'Saved Agent'
-}
-
 /** The original saved preference can only project into a uniquely confirmed group. */
 export function originalFocusPinGroups(keys: readonly string[], contexts: readonly FocusContext[], lanes: readonly FocusScanLane[]) {
   const resolved = new Map<string, string[]>()
@@ -116,10 +105,10 @@ export function setFocusAgentPinMode(group: FocusAgentPinGroup, key: string, nex
   })
 }
 
-export type FocusLanePinEntry = FocusAgentPin & { context: FocusContext | undefined }
+export type FocusLanePinEntry = FocusAgentPin & { context: FocusContext }
 
 /** Only a unique observed shortcut can take the place of its ordinary row in this group. */
-export function focusLanePinEntries(pins: readonly FocusAgentPin[], contexts: readonly FocusContext[], filtering: boolean) {
+export function focusLanePinEntries(pins: readonly FocusAgentPin[], contexts: readonly FocusContext[]) {
   const entries: FocusLanePinEntry[] = []
   if (!pins.length) return { entries, ordinary: contexts }
   const observed = new Map<string, FocusContext | null | undefined>(pins.map(({ key }) => [key, undefined]))
@@ -130,9 +119,14 @@ export function focusLanePinEntries(pins: readonly FocusAgentPin[], contexts: re
   const shortcuts: FocusLanePinEntry[] = []
   const only = new Set<FocusContext>()
   for (const pin of pins) {
-    const context = observed.get(pin.key) ?? undefined
-    if (context || !filtering) (pin.mode === 'pinned-only' ? entries : shortcuts).push({ ...pin, context })
-    if (context && pin.mode === 'pinned-only') only.add(context)
+    const context = observed.get(pin.key)
+    if (!context) continue
+    if (pin.mode === 'pinned-only') {
+      entries.push({ ...pin, context })
+      only.add(context)
+    } else {
+      shortcuts.push({ ...pin, context })
+    }
   }
   return { entries: entries.concat(shortcuts), ordinary: only.size ? contexts.filter(context => !only.has(context)) : contexts }
 }

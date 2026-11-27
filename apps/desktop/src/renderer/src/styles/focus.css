@@ -689,8 +689,6 @@ button.recent-focus__scope:focus-visible { color: var(--text); background: var(-
 @container focus-pins (max-width: 399px) {
   .focus-agent-pins [data-pin-mode='pinned-only'] { flex-basis: 100%; }
 }
-.focus-agent-pin__unavailable { display: flex; align-items: center; gap: var(--sp-1); padding-inline: var(--sp-2); color: var(--text-3); }
-.focus-agent-pin__unavailable span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .focus-agent-pins .focus-agent-pin__remove { flex: none; width: 22px; height: 22px; min-height: 22px; color: var(--text-3); }
 .focus-agent-pin__remove [data-semantic-icon='action.unpin'] { display: none; }
 .focus-agent-pin__remove:focus-visible [data-focus-pin-mark] { display: none; }

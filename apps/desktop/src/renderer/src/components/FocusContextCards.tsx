@@ -257,7 +257,6 @@ export function FocusContextCards({ contexts, viewport, scrollRef, visible, list
   return <div ref={grid} className="focus-context-group__cards" data-focus-card-layout={list ? 'list' : 'cards'} data-focus-creation-tree={hasTree || undefined}>{(pinPlacement?.entries ?? contexts).map(item => {
     const pin = 'mode' in item ? item : undefined
     const context = 'mode' in item ? item.context : item
-    if (!context) return pin && pinPlacement?.renderPin(pin)
     const shortcut = pin?.mode === 'both'
     const primary = !shortcut
     const select = pinPlacement ? () => pinPlacement.onOpen(context) : onSelect

@@ -915,7 +915,7 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
     const saved = scope ? groupPinPreferences[scope] ?? EMPTY_FOCUS_AGENT_PINS : EMPTY_FOCUS_AGENT_PINS
     const savedPins = pinGroup && (saved.length || pinGroup.originalPins.length) ? resolveFocusAgentPins(saved, pinGroup.originalPins) : []
     const sorted = [...contexts].sort(compareSearchCards)
-    const { entries, ordinary } = focusLanePinEntries(savedPins, sorted, filtering)
+    const { entries, ordinary } = focusLanePinEntries(savedPins, sorted)
     const includesScan = (id: string) => lane.id === id || lane.zones?.some(zone => zone.id === id)
     const searchKey = activeSearchItem?.kind === 'execution' && includesScan(activeSearchItem.scanId) ? activeSearchItem.key : undefined
     const revealHere = !agentReveal || (revealScanId !== undefined && includesScan(revealScanId))
