@@ -423,8 +423,14 @@ it('Mobile reads no unrelated attempts on Main timeline updates and keeps the sa
     const backup = emptyDeviceWorkface()
     backup.conversation.attempts = [[legacyKey, original], ...Array.from({ length: count }, (_, index): typeof backup.conversation.attempts[number] => {
       const id = 'foreign-' + index
-      return [id, { ...original, operationId: id, draft: 'Foreign input ' + index,
-        mainThread: { ...original.mainThread, target: { ...target, spaceId: id } } }]
+      const foreign = { ...original, operationId: id, draft: 'Foreign input ' + index,
+        mainThread: { ...original.mainThread, target: { ...target, spaceId: id } } }
+      if (index % 2 === 0) {
+        const { mainThread: source, ...legacy } = foreign
+        return [id, { ...legacy, runId: session(mainSid).run.runId,
+          moteMain: { ...source, expectedRoleRevision: 'old-role', reference: main } }]
+      }
+      return [id, foreign]
     })]
     await owner.replaceBackup(backup)
     const { view } = await mountStoredMain(f.client)
@@ -508,4 +514,30 @@ it('Mobile never re-addresses a pre-Thread frozen operation when a different Mot
   expect(calls).toHaveLength(1)
   expect(calls[0]?.[1].thread.operationId).not.toBe(operationId)
   expect(owner.snapshot().record.conversation.attempts.find(([saved]) => saved === key)?.[1]).toMatchObject({ operationId, draft: body, inputRequested: true })
+})
+
+it('Mobile protects successor navigation while the final role read crosses a Runtime change', async () => {
+  const f = fixture(), finalRole = deferred<MoteDialoguePage>()
+  let runtimeId = 'original-runtime'
+  f.client.runtimeOwnerIdentity = (() => ({ runtimeId })) as never
+  const forward = vi.fn(async (method: string, input: any) => {
+    if (method === 'space.mote.dialogue.read') return input.limit === 1 ? finalRole.promise : dialogue()
+    if (method === 'space.ls' || method === 'space.inspect') return { catalog: catalog() }
+    if (method === 'space.mote.dialogue.input.submit') return waitingThreadReceipt(input.thread.operationId, true)
+    return { agents: [], workspaces: [], projects: [], executors: [], unavailable: [], goals: [], topics: [], categories: [] }
+  })
+  f.client.forwardRpc = forward as never
+  const { owner, view } = await mountStoredMain(f.client)
+  await wait(() => expect(forward).toHaveBeenCalledWith('space.mote.dialogue.read', expect.objectContaining({ target })))
+  await paste(view.element, 'A question from the original Runtime')
+  await click(button(view.element, 'Send'))
+  await wait(() => expect(forward).toHaveBeenCalledWith('space.mote.dialogue.read', { target, limit: 1 }))
+  runtimeId = 'different-runtime'
+  const page = dialogue()
+  page.main = { ...page.main, current: successor, roleRevision: 'successor-role' }
+  await act(async () => finalRole.resolve(page))
+  expect(owner.snapshot().record.selectedSessionId).toBe(mainSid)
+  expect(owner.snapshot().record.conversation.attempts).toEqual(expect.arrayContaining([
+    [expect.any(String), expect.objectContaining({ draft: 'A question from the original Runtime', phase: 'unknown', originalRuntimeId: 'original-runtime' })]
+  ]))
 })
