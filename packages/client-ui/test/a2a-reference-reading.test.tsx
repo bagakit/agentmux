@@ -132,6 +132,68 @@ it('does not turn ordinary native adoption into a platform notification from its
   expect(host.querySelector('.log-turn__system-toggle')).toBeNull()
 })
 
+it('keeps an unattributed reference in additional records alongside a saved notice without inventing a human or a relation', async () => {
+  const source = { providerId: 'codex', nativeSessionId: 'original-native' }
+  const page: AgentSessionHistoryPage = { agentSessionId: 'recipient', sourceHostId: 'original-host', source, nextCursor: null,
+    items: [{ id: 'native-reference', kind: 'user-message', contentParts: [{ kind: 'text', text: batch, contentEligibility: 'unconfirmed' }] }] }
+  const timeline = { agentSessionId: 'recipient', sourceHostId: 'original-host', revision: 1, items: [notice] }
+  const readMail = vi.fn(async () => null)
+  const projection = projectConversationReading({ agentSessionId: 'recipient', historyPage: page, timeline })
+  expect(projection.records).toHaveLength(2)
+  const original = projection.records.find(row => row.rawId === 'native-reference')!
+  expect(original.event?.author.kind).toBe('unknown')
+  expect(original.event?.relations).toHaveLength(0)
+  const draw = (locatedMessageKey?: string) => act(async () => root.render(<ClientUiProvider platform={{ ...platform, conversationSelfName: 'Person',
+    readA2AMessage: readMail }}><ConversationView sessionId="recipient" page={page} timeline={timeline} records={projection.records} originalRecords={projection.originalRecords}
+    {...(locatedMessageKey ? { locatedMessageKey } : {})} /></ClientUiProvider>))
+  await draw()
+  expect(host.querySelectorAll('[data-a2a-notification-id]')).toHaveLength(1)
+  const evidence = host.querySelector<HTMLElement>('[data-native-record-id="native-reference"] [data-reference-evidence]')!
+  expect(evidence, 'technical source identity remains inspectable').not.toBeNull()
+  expect(evidence.closest('[hidden]')).not.toBeNull()
+  expect(evidence.querySelector('.log-turn__who, .log-turn__avatar, .conversation-a2a-originals')).toBeNull()
+  expect(evidence.hasAttribute('data-message-bubble')).toBe(false)
+  expect(evidence.hasAttribute('data-message-direction')).toBe(false)
+  expect(evidence.hasAttribute('data-a2a-notification-id')).toBe(false)
+  const readCount = readMail.mock.calls.length
+  await click('.conversation-detail-summary button')
+  expect(evidence.closest('[hidden]')).toBeNull()
+  await click('[data-reference-evidence] [aria-label="原信引用"]')
+  expect(evidence.querySelector('[role="dialog"] pre')?.textContent).toBe(batch)
+  expect(readMail.mock.calls).toHaveLength(readCount)
+  await act(async () => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })) })
+  await click('[data-reference-evidence] [aria-label="Copy message"]')
+  expect(copy).toHaveBeenLastCalledWith(batch, expect.any(Function))
+  await act(async () => { (document.activeElement as HTMLElement)?.blur() })
+  await click('.conversation-detail-summary button')
+  await draw(conversationMessageSourceKey('recipient', original.source))
+  expect(host.querySelector('[data-reference-evidence]')).toBe(evidence)
+  expect(evidence.closest('[hidden]')).toBeNull()
+  expect(evidence.dataset.messageSourceKey).toBe(conversationMessageSourceKey('recipient', original.source))
+  expect(evidence.querySelector('[aria-label="Message details"]')).not.toBeNull()
+})
+
+it('preserves authored quotations and extra content when a native record carries the same reference wire', async () => {
+  const source = { providerId: 'codex', nativeSessionId: 'original-native' }, text = 'Please check the second letter.'
+  const page: AgentSessionHistoryPage = { agentSessionId: 'recipient', sourceHostId: 'original-host', source, nextCursor: null,
+    items: [{ id: 'with-note', kind: 'user-message', contentParts: [{ kind: 'text', text: batch }, { kind: 'text', text }] },
+      { id: 'same-part', kind: 'user-message', contentParts: [{ kind: 'text', text: batch + '\n' + text }] },
+      { id: 'authored', kind: 'user-message', contentParts: [{ kind: 'text', text: batch }] }] }
+  const author: AgentTimelineItem = { id: 'human-original', agentSessionId: 'recipient', kind: 'user_message', source: 'user', status: 'complete',
+    title: 'Original', content: batch, authorHuman: true, publicContent: 'confirmed', createdAt: fixtureEpoch(0), updatedAt: fixtureEpoch(0),
+    conversation: { sameEvent: { agentSessionId: 'recipient', hostId: 'original-host', source: { kind: 'native', ...source, recordId: 'authored' } } } }
+  const timeline = { agentSessionId: 'recipient', sourceHostId: 'original-host', revision: 1, items: [author] }
+  const projection = projectConversationReading({ agentSessionId: 'recipient', historyPage: page, timeline })
+  await render(<ConversationView page={page} timeline={timeline} sessionId="recipient" records={projection.records} originalRecords={projection.originalRecords} />)
+  for (const item of page.items) {
+    const row = host.querySelector<HTMLElement>(`[data-native-record-id="${item.id}"]`)!
+    expect(row.closest('[hidden]')).toBeNull()
+    expect(row.querySelector('[data-reference-evidence], [data-a2a-notification-id]')).toBeNull()
+    if (item.id === 'authored') expect(row.querySelector('[data-conversation-author]')?.getAttribute('data-conversation-author')).toBe(JSON.stringify({ kind: 'human' }))
+    else expect(row.textContent).toContain(text)
+  }
+})
+
 it('locates the captured contributor of a native resource notice without opening Info or prefetching its resource', async () => {
   const resource = textResource(), source = resource.record.source
   const page: AgentSessionHistoryPage = { agentSessionId: 'recipient', sourceHostId: 'original-host', source, nextCursor: null,

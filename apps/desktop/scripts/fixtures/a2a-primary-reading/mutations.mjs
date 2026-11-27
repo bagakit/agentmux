@@ -1,4 +1,10 @@
 export const primaryReadingMutations = [
+  { name: 'attribute-independent-reference', path: 'packages/client-ui/src/lib/conversation-records.ts',
+    before: 'const referenceEvidence = nativeReferenceEvidence(record)', after: 'const referenceEvidence = undefined' },
+  { name: 'promote-independent-reference', path: 'packages/client-ui/src/lib/conversation-detail-level.ts',
+    before: "if (record.referenceEvidence) return", after: "if (false && record.referenceEvidence) return" },
+  { name: 'fold-author-written-reference', path: 'packages/client-ui/src/lib/conversation-records.ts',
+    before: "const referenceEvidence = nativeReferenceEvidence(record)", after: "const referenceEvidence = nativeReferenceEvidence({ ...record, author: { kind: 'unknown' }, records: [] })" },
   { name: 'lost-saved-notice-origin', path: 'packages/core/src/conversation-notice-origin.ts',
     before: 'if (loaded.has(id)) continue', after: 'continue' },
   { name: 'wrong-run-notice-origin', path: 'packages/core/src/conversation-notice-origin.ts',
