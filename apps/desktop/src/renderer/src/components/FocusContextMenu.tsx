@@ -17,6 +17,8 @@ import { FocusWorkspaceStage } from './FocusWorkspaceStage'
 import { SessionTakeoverSurface } from './SessionTakeoverSurface'
 import { useAgentCurrentForkControls } from './AgentCurrentForkControls'
 import type { TakeoverSource } from '../lib/session-takeover'
+import { FOCUS_AGENT_PIN_MODES } from '../../../shared/focus-preferences'
+import { FocusAgentPinMark, focusAgentPinLabels } from './FocusAgentPinMark'
 import { FocusAgentWorkspaceMenu } from './FocusAgentWorkspaceMenu'
 import { focusAgentMenuLocation, requireFocusAgentMenuLocation } from '../lib/focus-agent-menu-location'
 import { AgentMenuContent } from './AgentMenuContent'
@@ -64,14 +66,14 @@ function FocusAgentPinItem({ group, pinKey, onUnpin }: { group: FocusAgentPinGro
     setFocusAgentPinned(group, pinKey, true)
   }}><PinInFocus size={14} aria-hidden="true" /><span>Pin in group</span></ContextMenu.Item>
   return <>
-    <WorkbenchMenuSubmenu label="Pin type" icon={<PinInFocus size={14} aria-hidden="true" />}>
+    <WorkbenchMenuSubmenu label="Pin type" icon={<FocusAgentPinMark mode={mode} />}>
       <ContextMenu.RadioGroup value={mode}>
-        {(['both', 'pinned-only'] as const).map(value => <ContextMenu.RadioItem key={value} className="tab-context-menu__item" value={value}
+        {FOCUS_AGENT_PIN_MODES.map(value => <ContextMenu.RadioItem key={value} className="tab-context-menu__item" value={value}
           onSelect={() => {
             if (value === 'pinned-only') restorePinShortcut()
             setFocusAgentPinMode(group, pinKey, value)
           }}>
-          <span>{value === 'both' ? 'Pinned and in list' : 'Pinned only'}</span>
+          <FocusAgentPinMark mode={value} /><span>{focusAgentPinLabels[value]}</span>
           <ContextMenu.ItemIndicator asChild><Selected size={13} aria-hidden="true" /></ContextMenu.ItemIndicator>
         </ContextMenu.RadioItem>)}
       </ContextMenu.RadioGroup>

@@ -1,7 +1,7 @@
-import { useId, useRef, useState } from 'react'
+import { useId, useRef, useState, type ReactNode } from 'react'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { Button } from '@agentmux/client-ui/components/Button'
-import { FOCUS_RECENT_ACTIVITY_HOURS, FOCUS_REPLY_LINES, FOCUS_RECENT_INPUTS, FOCUS_SELECTION_FILL_PERCENT, FOCUS_SELECTION_BORDER_PERCENT, FOCUS_SELECTION_ACCENTS, resolveFocusPreferences, type FocusPreferences } from '../../../../shared/focus-preferences'
+import { FOCUS_AGENT_PIN_MODES, FOCUS_RECENT_ACTIVITY_HOURS, FOCUS_REPLY_LINES, FOCUS_RECENT_INPUTS, FOCUS_SELECTION_FILL_PERCENT, FOCUS_SELECTION_BORDER_PERCENT, FOCUS_SELECTION_ACCENTS, resolveFocusPreferences, type FocusPreferences } from '../../../../shared/focus-preferences'
 import { useAppStore } from '../../store'
 import { FocusTimelineRulerSettings } from '../FocusTimelineRulerSettings'
 import { SettingsSaveBar, useSettingsSave } from './SettingsSaveBar'
@@ -11,6 +11,7 @@ import { useSettingsPreviewReturn } from './use-settings-preview-return'
 import { configValuesEqual } from '../../../../shared/config-edit'
 import { DEFAULT_FOCUS_MAP_PREFERENCES, focusMapPreferencesIssue } from '../../../../shared/focus-map-preferences'
 import { FocusMapSettings } from './FocusMapSettings'
+import { FocusAgentPinMark, focusAgentPinLabels } from '../FocusAgentPinMark'
 import { FocusIntroduction } from './SettingsConceptIntro'
 import '../../styles/settings-focus.css'
 
@@ -24,7 +25,7 @@ function Emphasis({ field, label, value, range, onChange }: { field: string; lab
   </label>
 }
 function Choices<T extends string | number>({ id, legend, value, options, onChange }: {
-  id: string; legend: string; value: T; options: readonly { value: T; label: string; hint?: string }[]; onChange(value: T): void
+  id: string; legend: string; value: T; options: readonly { value: T; label: ReactNode; hint?: string }[]; onChange(value: T): void
 }) {
   return <fieldset className="focus-settings-window" data-settings-field={id} data-settings-preview-label={legend}><legend>{legend}</legend>{options.map(option => <label key={option.value} data-selected={value === option.value}>
     <input type="radio" name={`focus-${id}`} value={option.value} checked={value === option.value} onChange={() => onChange(option.value)} />
@@ -62,7 +63,7 @@ export function FocusSettingsPane({ preferences, active = true, onSave }: {
           <Choices id="recent-activity" legend="Recent activity window" value={draft.value.recentActivityHours} options={FOCUS_RECENT_ACTIVITY_HOURS.map(value => ({ value, label: value === 168 ? '1 week' : `${value}h` }))} onChange={value => change('recentActivityHours', value, 'board')} />
           <p className="focus-settings-description">Used when you choose Arrange by recent activity. Pinned projects keep your order; other positions stay fixed until you arrange them.</p>
           <Choices id="default-agent-pin-mode" legend="Default Agent pin placement" value={draft.value.defaultAgentPinMode}
-            options={[{ value: 'both', label: 'Pinned and in list' }, { value: 'pinned-only', label: 'Pinned only' }]}
+            options={FOCUS_AGENT_PIN_MODES.map(value => ({ value, label: <><FocusAgentPinMark mode={value} />{focusAgentPinLabels[value]}</> }))}
             onChange={value => draft.setField('defaultAgentPinMode', value)} />
           <p className="focus-settings-description">Applies only to newly pinned Agents.</p>
           <Choices id="topic-presentation" legend="Topics in Collections" value={draft.value.topicPresentation} options={[{ value: 'cards', label: 'On Agent cards', hint: 'Keep the Topic beside each task' }, { value: 'sections', label: 'Topic sections', hint: 'Use light headings within each Collection' }]} onChange={value => change('topicPresentation', value, 'board')} />

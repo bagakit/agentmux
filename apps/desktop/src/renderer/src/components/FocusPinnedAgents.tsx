@@ -14,8 +14,8 @@ import { useWorkbenchPresentationActive } from '../lib/workbench-presentation'
 import { FocusAgentNameEdit } from './FocusAgentNameEdit'
 import { FocusContextMenu } from './FocusContextMenu'
 import { FocusContextStateMark } from './FocusContextState'
+import { FocusAgentPinMark, focusAgentPinLabels } from './FocusAgentPinMark'
 
-const Pin = semanticIconComponent('action.pin')
 const Unpin = semanticIconComponent('action.unpin')
 const Unavailable = semanticIconComponent('status.warning')
 
@@ -129,7 +129,6 @@ export function FocusPinnedAgents({ group, name, entries, onOpen, searchRef, pre
     })
   }
   return <section ref={region} className="focus-agent-pins" aria-label={`Pinned Agents · ${name}`} data-focus-pin-group={group.scope}>
-    <Pin className="focus-agent-pins__mark" size={12} aria-hidden="true" />
     <ul>
       {entries.map(({ key, context, mode }) => {
         const label = context?.name ?? focusAgentPinLabel(key)
@@ -137,12 +136,14 @@ export function FocusPinnedAgents({ group, name, entries, onOpen, searchRef, pre
         return <li key={key} data-focus-agent-pin={key} data-focus-card-key={only && context ? focusContextIdentityKey(context.hostId, context.id) : undefined}>
           {context ? <PinnedAgentButton context={context} group={group} only={only} presentation={presentation} onOpen={onOpen} restoreAfterRemoval={restoreAfterRemoval} />
             : <div className="focus-agent-pin__open" title={label}><Unavailable size={13} aria-hidden="true" /><strong>{label}</strong><span>Unavailable</span></div>}
-          <IconButton type="button" className="focus-agent-pin__remove" aria-label={`Unpin ${label} from ${name}`} title="Unpin from group"
+          <IconButton type="button" className="focus-agent-pin__remove" aria-label={`Unpin ${label} from ${name}`} aria-description={focusAgentPinLabels[mode]} title={`${focusAgentPinLabels[mode]} · Unpin from group`}
             onClick={event => {
               const origin = event.currentTarget
               if (origin.ownerDocument.activeElement === origin) restoreAfterRemoval(origin)
               setFocusAgentPinned(group, key, false)
-            }}><Unpin size={13} aria-hidden="true" /></IconButton>
+            }}>
+            <FocusAgentPinMark mode={mode} /><Unpin size={14} aria-hidden="true" />
+          </IconButton>
         </li>
       })}
     </ul>
