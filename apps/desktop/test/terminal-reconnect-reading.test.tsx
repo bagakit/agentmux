@@ -103,6 +103,48 @@ afterEach(async () => {
 })
 const history = '\x1bc' + Array.from({ length: 800 }, (_, index) => 'ROW' + String(index).padStart(3, '0')).join('\r\n')
 
+it('cold rebuild rejects identical rows from a newer checkpoint', async () => {
+  const row = 'repeat\r\n'
+  const repeated = (lines: number, throughByte: number) => {
+    const restored = attachment('\x1bc' + row.repeat(lines), '', throughByte)
+    if (restored.terminal.type === 'basic-vt') restored.terminal.checkpoint.historyPolicy = { status: 'observed', scrollbackRows: 3 }
+    return restored
+  }
+  const original = await ready(repeated(40, fence))
+  expect(original.buffer.normal.baseY).toBe(3)
+  await act(async () => { original.scrollToLine(0); original.select(0, 0, 6) })
+  expect(original.getSelection()).toBe('repeat')
+
+  const dispose = vi.spyOn(original, 'dispose')
+  await act(async () => root.unmount())
+  expect(dispose).toHaveBeenCalledOnce()
+  root = createRoot(container)
+  fixture.terminals.length = 0
+  const next = await ready(repeated(41, fence + row.length))
+  expect(next.buffer.normal.baseY).toBe(3)
+  expect(next.buffer.normal.getLine(0)?.translateToString(true)).toBe('repeat')
+  expect(next.buffer.normal.viewportY).toBe(3)
+  expect(next.getSelection()).toBe('')
+})
+
+it('cold rebuild rejects reading saved after a byte gap', async () => {
+  const terminal = await ready(attachment(history))
+  vi.spyOn(api.sessions, 'replay').mockResolvedValue({ replay: [], gap: null })
+  const lastWrite = '!'
+  const startByte = fence + 10
+  await deliver(output(startByte, lastWrite))
+  await act(async () => { terminal.scrollToLine(300); terminal.select(0, 300, 6) })
+  expect(terminal.getSelection()).toBe('ROW300')
+
+  await act(async () => root.unmount())
+  root = createRoot(container)
+  fixture.terminals.length = 0
+  const repaired = await ready(attachment(history.replace('ROW300', 'NEW300') + lastWrite, '', startByte + lastWrite.length))
+  expect(repaired.buffer.normal.getLine(300)?.translateToString(true)).toBe('NEW300')
+  expect(repaired.buffer.normal.viewportY).toBe(repaired.buffer.normal.baseY)
+  expect(repaired.getSelection()).toBe('')
+})
+
 it.each(['reading', 'latest'] as const)('live reconnect keeps the original %s intent and real selection without reimporting its seed', async intent => {
   const terminal = await ready(attachment(history))
   await act(async () => {

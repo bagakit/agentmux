@@ -2,8 +2,9 @@ import assert from 'node:assert/strict'
 import { spawn, execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { access, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
-import { join, relative, resolve } from 'node:path'
+import { dirname, join, relative, resolve } from 'node:path'
 
 const root = resolve(import.meta.dirname, '../../..')
 assert.ok(process.argv.length === 3 && ['--events', '--reading'].includes(process.argv[2]), 'Choose exactly --events or --reading.')
@@ -14,6 +15,14 @@ const hash = value => createHash('sha256').update(value).digest('hex')
 const json = async file => JSON.parse(await readFile(file, 'utf8'))
 const lines = async file => (await readFile(file, 'utf8')).split('\n').filter(Boolean).map(JSON.parse)
 const config = 'apps/desktop/test/terminal-reconnect-continuity.config.mts'
+const require = createRequire(join(root, 'apps/desktop/package.json'))
+const browserTerminalManifest = require.resolve('@xterm/xterm/package.json')
+const browserTerminal = await json(browserTerminalManifest)
+const browserTerminalInputs = [
+  browserTerminalManifest,
+  ...[browserTerminal.main, browserTerminal.module].filter(Boolean)
+    .map(entry => resolve(dirname(browserTerminalManifest), entry))
+].map(file => relative(root, file))
 const sources = [
   'apps/desktop/src/renderer/src/lib/session-events.ts',
   'apps/desktop/src/renderer/src/lib/api.ts', 'apps/desktop/src/renderer/src/components/TerminalView.tsx',
@@ -23,7 +32,7 @@ const sources = [
   'apps/desktop/test/fixtures/terminal-connection-event.ts', 'apps/desktop/test/fixtures/terminal-observation-bridge.ts',
   'apps/desktop/test/fixtures/input-authority-pty.mjs', 'apps/desktop/test/helpers/isolate-core-environment.ts',
   'apps/desktop/test/helpers/settings-ipc-fixture.ts',
-  'apps/desktop/test/tsconfig.terminal-reconnect.json', config,
+  'apps/desktop/test/tsconfig.terminal-reconnect.json', config, 'vitest.config.ts',
   'apps/desktop/test/session-continuity-core.config.mts', 'packages/core/test/hook-postcommit-observation.vitest.config.mts',
   'packages/core/test/helpers/headless-runtime-fixture.ts', 'packages/core/test/fixtures/headless-runtime-worker.mjs',
   'packages/core/src/hosted-client.ts', 'packages/core/src/public-rpc-client.ts', 'packages/core/src/hosted-value.ts',
@@ -31,6 +40,7 @@ const sources = [
     'hosted-value', 'ctxmux-run-adapter', 'terminal-continuation'].map(name => 'packages/core/dist/' + name + '.js'),
   'packages/terminal-semantics/dist/headless.js', 'packages/terminal-semantics/dist/xterm-headless.cjs',
   'packages/core/vendor/ctxmux/' + process.platform + '-' + process.arch + '/bin/ctxmuxd',
+  ...browserTerminalInputs,
   'apps/desktop/scripts/verify-terminal-reconnect-continuity.mjs'
 ]
 if (reading) sources.push('apps/desktop/test/terminal-reconnect-reading.test.tsx',
@@ -44,11 +54,14 @@ const receiptPath = join(evidence, 'receipt.json')
 const nativePattern = 'connection restoration|holds the actual first request|cancels a hidden'
 const apiPattern = 'connection restoration|actual Desktop API|keeps resize|routes reader|owns duplicate|takes a current|allows last|delivers remaining|routes nonempty'
 const attempts = reading ? [
-  { name: 'baseline-reading', target: 'reading', pattern: 'live reconnect' },
+  { name: 'baseline-reading', target: 'reading', pattern: 'live reconnect|cold rebuild rejects' },
   { name: 'baseline-checkpoint', target: 'checkpoint', pattern: 'retains the existing drain|held reconnect suffix|keeps the canvas on|reports an invalid reconnect' },
   { name: 'baseline-native', target: 'native', pattern: 'live reconnect preserves the original Native' },
   { name: 'baseline-cold-reading', target: 'native', pattern: 'cold rebuild' },
-  { name: 'skip-cold-reading', target: 'native', mutation: 'skip-cold-reading', pattern: 'cold rebuild preserves' },
+  { name: 'skip-cold-reading', target: 'native', mutation: 'skip-cold-reading', pattern: 'cold rebuild preserves the retained reading' },
+  { name: 'ignore-region-move', target: 'native', mutation: 'ignore-region-move', pattern: 'cold rebuild preserves reading after promotion' },
+  { name: 'accept-newer-reading-cut', target: 'reading', mutation: 'accept-newer-reading-cut', pattern: 'cold rebuild rejects identical rows' },
+  { name: 'accept-reading-after-gap', target: 'reading', mutation: 'accept-reading-after-gap', pattern: 'cold rebuild rejects reading saved after a byte gap' },
   { name: 'restore-cold-reading', target: 'native', pattern: 'cold rebuild preserves' },
   { name: 'replace-reading', target: 'reading', mutation: 'replace-reading', pattern: 'live reconnect keeps the original reading intent' },
   { name: 'restore-replace-reading', target: 'reading', pattern: 'live reconnect keeps the original reading intent' },
@@ -139,19 +152,24 @@ for (const attempt of attempts) {
     if (attempt.mutation) {
       assert.equal(code, 1, 'Source mutant must fail')
       assert.ok(consumed.some(row => row.mutation === attempt.mutation && row.loadedSHA256 !== row.sourceSHA256), 'Actual production mutant loaded')
-      const behavior = attempt.mutation === 'skip-cold-reading' ? 'cold rebuild' : reading ? 'live reconnect' : 'connection restoration'
+      const behavior = attempt.pattern.startsWith('cold rebuild') ? attempt.pattern : reading ? 'live reconnect' : 'connection restoration'
       assert.ok(assertions.some(test => test.status === 'failed' && test.fullName.includes(behavior) &&
         test.failureMessages.some(message => /AssertionError|expected/iu.test(message))), 'Named behavior kills the mutant')
     } else {
       assert.equal(code, 0, log); assert.equal(suite.success, true)
-      if (attempt.pattern.startsWith('cold rebuild')) {
+      if (attempt.target === 'native' && attempt.pattern.startsWith('cold rebuild')) {
         const rebuilt = activity.filter(row => row.event === 'reading-rebuilt')
         assert.ok(rebuilt.some(row => row.originalDisposed && row.liveOutput && row.acceptedInputBytes === 0 &&
           row.row === 300 && row.line === 'ORIGINAL299' && row.selection === 'ORIGINAL299'),
         'The original Run preserves the same position and selected cells across actual xterm disposal')
-        if (attempt.name === 'baseline-cold-reading') assert.ok(rebuilt.some(row =>
-          row.scenario === 'leaves replaced history unselected' && row.originalDisposed && row.liveOutput && row.selection === ''),
-        'Replaced history stays readable without an unrelated selection')
+        if (attempt.name === 'baseline-cold-reading') {
+          assert.ok(rebuilt.some(row => row.scenario === 'preserves reading after promotion' &&
+            row.originalDisposed && row.liveOutput && row.row === 300 && row.selection === 'ORIGINAL299'),
+          'The Region carries its reading into the Tab that the actual promotion creates')
+          assert.ok(rebuilt.some(row => row.scenario === 'leaves replaced history unselected' &&
+            row.originalDisposed && row.liveOutput && row.selection === ''),
+          'Replaced history stays readable without an unrelated selection')
+        }
       } else if (attempt.target === 'native') assert.ok(activity.some(row =>
         reading ? row.event === 'reading-reconnected' && row.snapshots > 0 && row.selected === true &&
           row.originalReading === true && row.liveOutput === true && row.acceptedInputBytes === 0

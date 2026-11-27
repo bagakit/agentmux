@@ -168,8 +168,12 @@ async function mount(session: SessionSnapshot, readOnly = false, visible = true)
   useAppStore.setState({ sessions: [session], config, tabs: { [tab.id]: tab },
     layouts: { private: createWorkspaceLayout(origin.tabGroupId, [tab.id]) }, activeWorkspaceId: 'private',
     closingWorkbenchViews: {}, regionCaretFocus: null, timelines: {}, pendingAgentLaunches: {}, recoveryCandidates: [], viewModes: {} })
+  return await renderTerminal(session, origin, readOnly, visible)
+}
+
+async function renderTerminal(session: SessionSnapshot, placement: typeof origin, readOnly = false, visible = true) {
   await act(async () => root.render(createElement(TerminalView, { session, readOnly, interactiveResize: false,
-    visible, autoFocus: false, themeId: config.appearance.terminalTheme, linkOrigin: origin,
+    visible, autoFocus: false, themeId: config.appearance.terminalTheme, linkOrigin: placement,
     onObservationRefresh: value => { refreshObservation = value } })))
   await until(() => fixture.terminals[0]?.textarea, Boolean, 'real mounted xterm textarea')
   return fixture.terminals[0]!
@@ -193,10 +197,10 @@ function releaseTransfer(): void {
 function text(terminal: BrowserTerminal): string {
   return Array.from({ length: terminal.buffer.active.length }, (_, index) => terminal.buffer.active.getLine(index)?.translateToString(true)).join('\n')
 }
-async function originalRunRemains(session: SessionSnapshot) {
+async function originalRunRemains(session: SessionSnapshot, placement = origin) {
   const original = await (owner.client as Awaited<ReturnType<typeof scope.client>>).readRunReplay(session.control.run)
   expect(original.run).toMatchObject({ runId: session.control.run.runId, pid: run.pid, state: 'running', acceptedInputBytes: 0 })
-  expect(useAppStore.getState().tabs[origin.tabId]!.regions[origin.regionId]).toMatchObject({ sessionId: session.id })
+  expect(useAppStore.getState().tabs[placement.tabId]!.regions[placement.regionId]).toMatchObject({ sessionId: session.id })
   expect(bridge.invoke.mock.calls.filter(call => ['sessions:write', 'sessions:paste', 'sessions:submitPrompt', 'sessions:restart', 'sessions:recover', 'sessions:snapshot'].includes(call[0]))).toEqual([])
   resource({ event: 'original-preserved', runId: run.runId, pid: run.pid, acceptedInputBytes: original.run.acceptedInputBytes,
     transferReads: carrier.opened, corruptedTransfers: carrier.corrupted })
@@ -472,9 +476,10 @@ it('live reconnect preserves the original Native Agent history and selection aft
   } finally { releaseEvents() }
 }, 30000)
 
-it.each(['preserves the retained reading', 'leaves replaced history unselected'] as const)(
+it.each(['preserves the retained reading', 'preserves reading after promotion', 'leaves replaced history unselected'] as const)(
   'cold rebuild %s in the original Region', async scenario => {
-    const preserves = scenario === 'preserves the retained reading'
+    const promoted = scenario === 'preserves reading after promotion'
+    const preserves = scenario !== 'leaves replaced history unselected'
     const output = join(scope.root, 'cold-reading-output.txt')
     const session = await create('agent', output)
     const client = owner.client as Awaited<ReturnType<typeof scope.client>>
@@ -502,6 +507,21 @@ it.each(['preserves the retained reading', 'leaves replaced history unselected']
     if (preserves) expect(reading(original)).toEqual({ row: 300, line: 'ORIGINAL299', selection: 'ORIGINAL299' })
     else expect(original.getSelection()).toBe('ORIGINAL799')
 
+    let placement = origin
+    if (promoted) {
+      const tab = useAppStore.getState().tabs[origin.tabId]!
+      const split = addWorkbenchRegion(tab, origin.regionId, 'right', {
+        kind: 'terminal', regionId: 'neighbor-region', workspaceId: origin.workspaceId,
+        phase: 'attached', sessionId: 'neighbor-session'
+      })
+      useAppStore.setState({ tabs: { [tab.id]: split } })
+      await act(async () => useAppStore.getState().promoteRegionToTab(origin.workspaceId, origin.tabId, origin.regionId))
+      const { tabs } = useAppStore.getState()
+      expect(tabs[origin.tabId]?.regions[origin.regionId]).toBeUndefined()
+      const moved = Object.values(tabs).find(candidate => candidate.regions[origin.regionId])
+      expect(moved?.regions[origin.regionId]?.kind).toBe('agent')
+      placement = { ...origin, tabId: moved!.id }
+    }
     const disposed = vi.spyOn(original, 'dispose')
     await act(async () => root.unmount())
     expect(disposed).toHaveBeenCalledOnce()
@@ -509,20 +529,22 @@ it.each(['preserves the retained reading', 'leaves replaced history unselected']
     expect(observation(session)).toBeFalsy()
     root = createRoot(container)
     const whileCold = 'LIVE-WHILE-XTERM-ABSENT'
-    await writeFile(output, (preserves ? '' : '\r\x1b[2KREPLACED799') + '\r\n' + whileCold)
-    await until(() => client.readRunReplay(session.control.run),
-      value => value.replay.map(chunk => chunk.data).join('').includes(whileCold), 'original Run advances with no view')
+    if (!preserves) {
+      await writeFile(output, '\r\x1b[2KREPLACED799\r\n' + whileCold)
+      await until(() => client.readRunReplay(session.control.run),
+        value => value.replay.map(chunk => chunk.data).join('').includes(whileCold), 'original Run advances with no view')
+    }
     expect(fixture.terminals).toEqual([original])
 
     const began = performance.now()
-    await mount(session)
+    await renderTerminal(session, placement)
     await act(async () => await until(() => observation(session)?.liveReady, Boolean, 'rebuilt reader ready'))
     const replacement = fixture.terminals[1]!
     expect(replacement).not.toBe(original)
-    expect(text(replacement)).toContain(whileCold)
     const rebuildMs = performance.now() - began
     if (preserves) expect(reading(replacement)).toEqual({ row: 300, line: 'ORIGINAL299', selection: 'ORIGINAL299' })
     else {
+      expect(text(replacement)).toContain(whileCold)
       expect(text(replacement)).toContain('REPLACED799')
       expect(text(replacement)).not.toContain('ORIGINAL799')
       expect(reading(replacement).row).toBe(replacement.buffer.active.baseY)
@@ -535,7 +557,7 @@ it.each(['preserves the retained reading', 'leaves replaced history unselected']
     if (preserves) expect(afterLive).toEqual({ row: 300, line: 'ORIGINAL299', selection: 'ORIGINAL299' })
     else expect(afterLive).toMatchObject({ row: replacement.buffer.active.baseY, selection: '' })
     expect(scope.nativeProcessId).toBe(nativePid)
-    await originalRunRemains(session)
+    await originalRunRemains(session, placement)
     resource({ event: 'reading-rebuilt', scenario, runId: run.runId, pid: run.pid, nativePid,
       originalDisposed: true, ...afterLive, rebuildMs, liveOutput: true, acceptedInputBytes: 0 })
   }, 40000

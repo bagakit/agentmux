@@ -10,6 +10,7 @@ const root = resolve(import.meta.dirname, '../../..')
 const require = createRequire(resolve(root, 'apps/desktop/package.json'))
 const owner = 'apps/desktop/src/renderer/src/lib/session-events.ts'
 const terminal = 'apps/desktop/src/renderer/src/components/TerminalView.tsx'
+const regionReading = 'apps/desktop/src/renderer/src/lib/terminal-region-reading.ts'
 const kittyInputMode = 'apps/desktop/src/renderer/src/lib/terminal-kitty-keyboard.ts'
 const variants = {
   'missing-connection': { file: owner, from: "core.type === 'connection-state'", to: "false && core.type === 'connection-state'" },
@@ -18,6 +19,9 @@ const variants = {
   'false-recovery': { file: terminal, from: 'if (!continued) continue', to: 'if (!continued) setContinuationAbsence(null)' },
   'clear-history-gap': { file: terminal, from: '// A continuous suffix confirms this canvas', to: 'setRuntimeHistoryGap(false)\n              setReplayGap(false)\n              // A continuous suffix confirms this canvas' },
   'skip-cold-reading': { file: terminal, from: 'if (continued && !revealed && regionId)', to: 'if (continued && revealed && regionId)' },
+  'ignore-region-move': { file: terminal, from: '?? findWorkbenchRegion(tabs, readingRegionId)?.surface', to: '' },
+  'accept-newer-reading-cut': { file: regionReading, from: 'checkpoint.throughByte !== cursor.throughByte', to: 'checkpoint.throughByte > cursor.throughByte' },
+  'accept-reading-after-gap': { file: terminal, from: 'if (composed.gap) {\n          readingCutKnown = false', to: 'if (composed.gap) {' },
   'missing-kitty-parser': { file: terminal, from: 'installTerminalKittyInputMode(terminal)', to: '{ isActive: () => false, dispose: () => {} }' },
   'kitty-unbounded-stack': { file: kittyInputMode, from: 'if (stack.length === KITTY_KEYBOARD_STACK_LIMIT) stack.shift()', to: '' },
   'kitty-evicts-newest': { file: kittyInputMode, from: 'stack.shift()', to: 'stack.pop()' },
@@ -30,7 +34,7 @@ assert.ok(scope === 'events' || scope === 'reading', 'Exact implemented proof sc
 assert.ok(target === 'api' || target === 'native' || target === 'reading' || target === 'checkpoint', 'Exact product consumer target')
 assert.ok(!mutation || Object.hasOwn(variants, mutation), 'Known original-source mutation')
 const chosen = mutation ? variants[mutation] : undefined
-const tracked = new Set([owner, terminal, kittyInputMode,
+const tracked = new Set([owner, terminal, regionReading, kittyInputMode,
   'apps/desktop/src/renderer/src/lib/api.ts',
   'apps/desktop/src/renderer/src/lib/terminal-initial-observation-recovery.ts',
   'apps/desktop/src/main/runtime-controller.ts', 'apps/desktop/src/main/ipc.ts', 'apps/desktop/src/preload/index.ts',
