@@ -68,6 +68,7 @@ import { sameWorkbenchProjectionSelection } from '../lib/workbench-projection'
 import { agentSessionPresentationIndex, sessionPresentationById, uniqueSessionPresentation } from '../lib/session-presentation'
 import { sourceRegionProjectionReference, topicIdForSession, workspaceForSession } from '../lib/workbench-tabs'
 import { useWorkbenchTabRecord, useWorkbenchTabNameMetadata, useWorkbenchTabSessions } from '../lib/workbench-session-subscriptions'
+import { originalSessionNameMetadata } from '../lib/session-name-metadata'
 import { workbenchTabDisplayName } from '../lib/workbench-tab-presentation'
 import type { WorkbenchProjectionSelection } from '../lib/workbench-projection'
 import { scratchTopicsForWorkspace } from '../lib/scratch-topic-snapshots'
@@ -247,7 +248,9 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
       (agentReveal.presentationSessionId === undefined || session.id === agentReveal.presentationSessionId))))
   const finishReveal = useAppStore(state => state.finishFocusAgentReveal)
   const clearReveal = useAppStore(state => state.clearFocusAgentReveal)
-  const revealName = useAppStore(state => agentReveal ? state.agentNames[agentReveal.presentationSessionId ?? agentReveal.agentSessionId] : undefined)
+  const [revealName, revealNameMetadata] = useAppStore(useShallow(state => agentReveal
+    ? [state.agentNames[agentReveal.presentationSessionId ?? agentReveal.agentSessionId], originalSessionNameMetadata(state.sessionNameMetadata, agentReveal)] as const
+    : [undefined, undefined] as const))
   const projection = presentation?.projection ?? null
   const selectedTab = projection?.selection.length === 1 ? tabs[projection.selection[0]!.tabId] ?? null : null
   const activeSurface = projection?.selection[0] && selectedTab?.regions[projection.selection[0].regionId]
@@ -322,12 +325,12 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
       if (context) return { context, lane: 'execution' as const }
       const topics = scratchTopicsForConfig(config, topicSnapshots), workspace = workspaceForSession(config, session, topics)
       const topicId = topicIdForSession(config, session, topics)
-      return { context: agentContextForSession(session, undefined, revealName, workspace, topicId),
+      return { context: agentContextForSession(session, undefined, revealName, workspace, topicId, revealNameMetadata?.promptTitle),
         lane: focusLaneForSession(topicId, scratchTopicsForWorkspace(topicSnapshots, workspace)) }
     }
     const sources = catalogue.sources.filter(source => source.hostId === agentReveal.hostId && source.agentSessionId === agentReveal.agentSessionId)
-    return sources.length === 1 ? { context: retainedFocusContext(sources[0]!, revealName), lane: null } : null
-  }, [agentReveal, revealSessions, executionRows, config, topicSnapshots, catalogue.sources, revealName])
+    return sources.length === 1 ? { context: retainedFocusContext(sources[0]!, revealName, revealNameMetadata), lane: null } : null
+  }, [agentReveal, revealSessions, executionRows, config, topicSnapshots, catalogue.sources, revealName, revealNameMetadata])
   const handledReveal = useRef<string | null>(null)
   useLayoutEffect(() => {
     if (!agentReveal?.pending) return

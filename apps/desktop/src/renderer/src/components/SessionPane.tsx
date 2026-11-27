@@ -17,7 +17,7 @@ import type { ConversationAnnotationSelection } from '@agentmux/client-ui/conver
 import { ConversationMessageAvatar } from './ConversationMessageAvatar'
 import { SemanticIcon, semanticIconComponent } from '@agentmux/client-ui/icons'
 import { cloneElement, memo, useContext, useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode, type ReactElement, type ComponentProps, type RefObject } from 'react'
-import { agentRegionExecution, useAppStore, currentCoreSpatialGraph } from '../store'
+import { agentRegionNameReference, useAppStore, currentCoreSpatialGraph } from '../store'
 import type { AgentDerivedAction } from '@agentmux/core/agent-derived-actions'
 import { sessionNameMetadataFor } from '../lib/session-name-metadata'
 import { useShallow } from 'zustand/react/shallow'
@@ -341,10 +341,13 @@ export function SessionPane({
     return surface?.kind === 'terminal' && surface.phase === 'launching' && surface.sessionId === sessionId
   })
   const recoveryCandidate = useObservedAppStore('sessionPane', observationVisible, consumerScope, (state) => state.recoveryCandidates.find((candidate) => candidate.agentSessionId === sessionId))
-  const nameMetadata = useObservedAppStore('sessionPane', observationVisible, consumerScope, state => sessionNameMetadataFor(state.sessionNameMetadata, sessionId, [
-    linkOrigin.tabId && linkOrigin.regionId ? agentRegionExecution({tabId: linkOrigin.tabId, regionId: linkOrigin.regionId, agentSessionId: sessionId})?.hostId : undefined,
-    session?.hostId, pendingLaunch?.request?.hostId, recoveryCandidate?.hostId
-  ]))
+  const nameMetadata = useObservedAppStore('sessionPane', observationVisible, consumerScope, state => {
+    const reference = linkOrigin.tabId && linkOrigin.regionId ? agentRegionNameReference({ tabId: linkOrigin.tabId, regionId: linkOrigin.regionId, agentSessionId: sessionId }) : undefined
+    if (reference && agentControl && reference.agentSessionId !== agentControl.agentSessionId) return undefined
+    return sessionNameMetadataFor(state.sessionNameMetadata, reference?.agentSessionId ?? agentControl?.agentSessionId ?? sessionId, [
+      reference?.hostId, agentControl?.hostId, pendingLaunch?.request?.hostId, recoveryCandidate?.hostId
+    ])
+  })
   const unobservedIdentity = !session && retainedHistory?.state !== 'retired' && retainedHistory?.state !== 'deleted' && surfaceKind === 'agent' && visible && linkOrigin.tabId && linkOrigin.regionId
     ? { agentSessionId: sessionId, tabId: linkOrigin.tabId, regionId: linkOrigin.regionId, displayWorkspaceId: linkOrigin.workspaceId,
         ...(linkOrigin.tabGroupId ? { groupId: linkOrigin.tabGroupId } : {}) } : null
@@ -602,6 +605,7 @@ export function SessionPane({
     ? agentDisplayName({
         userName,
         firstPrompt,
+        promptTitle: nameMetadata?.promptTitle,
         fallbackLabel: session.label,
         providerLabel: agentProviderLabel(session.providerId)
       })
@@ -1000,7 +1004,8 @@ export function SessionPane({
       : retainedHistory && (retainedHistory.state === 'retired' || retainedHistory.state === 'deleted') ? executionHostProjection(retainedHistory.hostId, retainedHistory.history?.workspacePath, configuredExecutionHost)
         : executionHostProjection(recoveryCandidate?.hostId, recoveryCandidate?.workspacePath, configuredExecutionHost)
   const sessionHeader = ({ name = agentInputIdentity ?? (session?.kind === 'terminal' ? session.label : surfaceKind === 'terminal' ? 'Terminal' : agentDisplayName({ userName,
-    firstPrompt: pendingLaunch?.request?.prompt, fallbackLabel: recoveryCandidate?.label ?? nameMetadata?.label ?? 'Agent · name unconfirmed',
+    firstPrompt: pendingLaunch?.request?.prompt, promptTitle: nameMetadata?.promptTitle,
+    fallbackLabel: recoveryCandidate?.label ?? nameMetadata?.label ?? 'Agent · name unconfirmed',
     providerLabel: connectingExecutor?.label ?? (nameMetadata ? agentProviderLabel(nameMetadata.providerId) : 'Agent') })),
     executorLabel = agentInputExecutor ?? connectingExecutor?.label ?? 'Executor unknown', origin = mailboxOrigin,
     portalTargetId = headerPortalTargetId, displayId = null, onHistory, resultReview }: {
@@ -1102,7 +1107,8 @@ export function SessionPane({
   if (!session && retainedHistory?.state === 'retired' && terminalThemeId) {
     const reference = { hostId: retainedHistory.hostId, agentSessionId: retainedHistory.agentSessionId }
     const metadata = retainedHistory.history
-    const label = userName ?? tabName ?? nameMetadata?.label ?? metadata?.executorId ?? 'Agent · name unconfirmed'
+    const label = agentDisplayName({ userName: userName ?? tabName, promptTitle: nameMetadata?.promptTitle,
+      fallbackLabel: nameMetadata?.label ?? metadata?.executorId ?? 'Agent · name unconfirmed', providerLabel: 'Agent' })
     const providerLabel = metadata ? agentProviderLabel(metadata.providerId) : null
     const executorLabel = metadata ? connectingExecutor?.label ?? metadata.executorId : null
     const identityLabel = providerLabel && executorLabel && providerLabel.toLowerCase() !== executorLabel.toLowerCase()

@@ -1,14 +1,14 @@
 import type { AgentSessionNameMetadata, SessionSnapshot } from '../../../shared/contracts'
 import type { WorkbenchSurface } from './workbench-tabs'
+import { agentDisplayName } from './workbench-tabs'
+import { workbenchAgentFactsFor } from './workbench-tab-presentation'
 import { assertUnreachableSurface } from './workbench-surface-kinds'
 
 /** Region labels and sibling numbering share one derivation for the region switch menu. */
 
 /**
- * 一格的**表面短名**：按种类给一个人能认出的名——文件名（basename）/ 会话 label（Agent 与终端都用
- * `session.label`，即 Provider·Workspace 那条兜底层，不是解析后的显示名；终端另有常量 "Terminal"）/
- * 浏览器标题，无标题时退回完整 URL / "New Tab"。这只是指认用的标签，不进任何寻址 key，所以不必是
- * SSOT 显示名链的产物；与 `tabSurfaceFallback` 取名口径一致即可。同名多格的区分（编号）不在这里，
+ * 一格的表面短名复用该表面的显示事实。Agent 沿统一名称优先级，
+ * 普通 Terminal 使用固定短名。同名多格的区分（编号）不在这里，
  * 由 {@link regionDisplayNames} 统一做——它才看得见兄弟格。
  */
 export function regionSurfaceLabel(
@@ -31,8 +31,8 @@ export function regionSurfaceLabel(
     case 'terminal':
       return 'Terminal'
     case 'agent': {
-      const session = sessions.find((item) => item.id === surface.sessionId)
-      return session?.label ?? metadata[surface.sessionId]?.label ?? 'Agent · name unconfirmed'
+      const facts = workbenchAgentFactsFor(sessions, {}, {}, metadata)(surface.sessionId)
+      return facts ? agentDisplayName(facts) : 'Agent · name unconfirmed'
     }
     default:
       return assertUnreachableSurface(surface)

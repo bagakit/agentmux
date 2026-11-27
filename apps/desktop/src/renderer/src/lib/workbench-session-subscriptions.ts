@@ -1,10 +1,10 @@
 import { useMemo, useRef } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { regionIds } from '@agentmux/layout'
-import { agentRegionExecution, useAppStore } from '../store'
+import { agentRegionNameReference, useAppStore } from '../store'
 import { sessionNamesForReferences } from './session-name-metadata'
 import type { SessionSnapshot, WorkspaceRecord } from '../../../shared/contracts'
-import { createSessionViewModeSelector, sessionPresentationById, sessionPresentationsAtPath } from './session-presentation'
+import { createSessionViewModeSelector, sessionPresentationById, sessionPresentationsAtPath, uniqueSessionPresentation } from './session-presentation'
 import { agentDisplayName, type WorkbenchTab } from './workbench-tabs'
 import { workbenchAgentFactsFor } from './workbench-tab-presentation'
 import { regionSurfaceLabel } from './region-display-name'
@@ -36,10 +36,13 @@ export function useWorkbenchTabSessions(tab: WorkbenchTab | undefined) {
 export function nameMetadataForTab(state: Pick<ReturnType<typeof useAppStore.getState>, 'sessions' | 'sessionNameMetadata' | 'pendingAgentLaunches'>, tab: WorkbenchTab | undefined) {
   return sessionNamesForReferences(state.sessionNameMetadata, tab ? Object.values(tab.regions).flatMap(region => {
     if (region.kind !== 'agent') return []
-    const session = sessionPresentationById(state.sessions).get(region.sessionId)
-    return [{agentSessionId: region.sessionId, hosts: [
-      agentRegionExecution({tabId: tab.id, regionId: region.regionId, agentSessionId: region.sessionId})?.hostId,
-      session?.hostId,
+    const session = uniqueSessionPresentation(state.sessions, region.sessionId)
+    const reference = agentRegionNameReference({ tabId: tab.id, regionId: region.regionId, agentSessionId: region.sessionId })
+    const control = session?.kind === 'agent' ? session.control : undefined
+    if (session === null || reference && control && reference.agentSessionId !== control.agentSessionId) return []
+    return [{ presentationId: region.sessionId, agentSessionId: reference?.agentSessionId ?? control?.agentSessionId ?? region.sessionId, hosts: [
+      reference?.hostId,
+      control?.hostId,
       state.pendingAgentLaunches[region.sessionId]?.request?.hostId
     ]}]
   }) : [])

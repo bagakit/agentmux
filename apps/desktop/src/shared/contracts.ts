@@ -1311,6 +1311,7 @@ export type AgentSessionNameMetadata = {
   executorId: AgentExecutorId
   workspacePath: string
   label: string
+  promptTitle?: string
   state: 'active' | 'retired'
 }
 

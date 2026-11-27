@@ -39,10 +39,17 @@ export function workbenchAgentFactsFor(
   const byId = new Map(sessions.map((session) => [session.id, session]))
   return (sessionId) => {
     const session = byId.get(sessionId)
-    const name = session?.kind === 'agent' ? session : metadata[sessionId]
-    return name || agentNames[sessionId] || firstPromptFromTimeline(timelines[sessionId]) ? {
+    const active = session?.kind === 'agent' ? session : undefined
+    const observed = metadata[sessionId]
+    const nameMetadata = !active || observed?.hostId === active.control.hostId && observed.agentSessionId === active.control.agentSessionId ? observed : undefined
+    const name = active ?? nameMetadata
+    const timeline = timelines[sessionId]
+    const canonicalId = active?.control.agentSessionId ?? nameMetadata?.agentSessionId ?? sessionId
+    const firstPrompt = timeline?.agentSessionId === canonicalId ? firstPromptFromTimeline(timeline) : null
+    return name || agentNames[sessionId] || firstPrompt ? {
       userName: agentNames[sessionId],
-      firstPrompt: firstPromptFromTimeline(timelines[sessionId]),
+      firstPrompt,
+      promptTitle: nameMetadata?.promptTitle,
       fallbackLabel: name?.label ?? 'Agent · name unconfirmed',
       providerLabel: name ? builtInAgentProviderLabel(name.providerId) : 'Agent'
     } : null

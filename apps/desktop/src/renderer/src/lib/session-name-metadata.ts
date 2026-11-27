@@ -1,7 +1,11 @@
-import type { AgentSessionNameMetadata } from '../../../shared/contracts'
+import type { AgentSessionNameMetadata, SessionHistoryReference } from '../../../shared/contracts'
 
 export type SessionNameMetadata = Readonly<Record<string, AgentSessionNameMetadata>>
 export const sessionNameMetadataKey = (hostId: string, agentSessionId: string) => JSON.stringify([hostId, agentSessionId])
+
+export function originalSessionNameMetadata(metadata: SessionNameMetadata | undefined, reference: SessionHistoryReference): AgentSessionNameMetadata | undefined {
+  return metadata?.[sessionNameMetadataKey(reference.hostId, reference.agentSessionId)]
+}
 
 /** Snapshot-only reading facts. Reuse unchanged entries so unrelated names do not rerender a Tab. */
 export function sessionNameMetadataRecord(incoming: readonly AgentSessionNameMetadata[], previous: SessionNameMetadata = {}): SessionNameMetadata {
@@ -21,11 +25,14 @@ export function sessionNameMetadataFor(metadata: SessionNameMetadata, agentSessi
 }
 
 /** A Tab may repeat an ID at different execution Hosts. Only unambiguous references share a name. */
-export function sessionNamesForReferences(metadata: SessionNameMetadata, references: readonly {agentSessionId: string; hosts: readonly (string | null | undefined)[]}[]): Record<string, AgentSessionNameMetadata> {
+export function sessionNamesForReferences(metadata: SessionNameMetadata, references: readonly {
+  agentSessionId: string; presentationId?: string; hosts: readonly (string | null | undefined)[]
+}[]): Record<string, AgentSessionNameMetadata> {
   const resolved = new Map<string, AgentSessionNameMetadata | undefined>()
   for (const reference of references) {
+    const id = reference.presentationId ?? reference.agentSessionId
     const name = sessionNameMetadataFor(metadata, reference.agentSessionId, reference.hosts)
-    resolved.set(reference.agentSessionId, resolved.has(reference.agentSessionId) && resolved.get(reference.agentSessionId) !== name ? undefined : name)
+    resolved.set(id, resolved.has(id) && resolved.get(id) !== name ? undefined : name)
   }
   return Object.fromEntries([...resolved].flatMap(([id, name]) => name ? [[id, name]] : []))
 }

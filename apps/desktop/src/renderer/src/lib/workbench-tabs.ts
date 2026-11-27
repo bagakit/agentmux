@@ -528,6 +528,7 @@ export type AgentNameFacts = {
   launchName?: string | null | undefined
   /** 首条 prompt，用于派生。 */
   firstPrompt?: string | null | undefined
+  promptTitle?: string | null | undefined
   /** Provider·Workspace 派生的兜底串，即 session.label（Main 唯一构建处）。 */
   fallbackLabel: string
   /** Provider 展示标签（如 "Codex"），用于多 Agent 时的家族名。 */
@@ -543,6 +544,7 @@ export function agentDisplayName(facts: AgentNameFacts): string {
     userName: facts.userName,
     launchName: facts.launchName,
     firstPrompt: facts.firstPrompt,
+    promptTitle: facts.promptTitle,
     fallback: facts.fallbackLabel.trim() || facts.providerLabel
   }).name
 }

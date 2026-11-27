@@ -5731,6 +5731,16 @@ export function agentRegionExecution(reference: AgentRegionReference) {
     ? region.execution ?? null : null
 }
 
+/** Names follow the original canonical Session when a retained Region has a presentation alias. */
+export function agentRegionNameReference(reference: AgentRegionReference) {
+  const graph = coreSpatialPersistence?.current?.graph, region = originalAgentRegion(reference)
+  if (!graph || region?.kind !== 'agent') return undefined
+  const alias = desktopAgentPresentationFromSpatial(graph, region)
+  if (region.agentSessionId !== reference.agentSessionId && alias?.sessionId !== reference.agentSessionId) return undefined
+  const hostId = region.execution?.hostId ?? alias?.hostId
+  return hostId ? { hostId, agentSessionId: region.agentSessionId } : undefined
+}
+
 /** An explicit related reader refreshes the original owner, without applying or resaving the graph. */
 export async function rereadAgentRegionExecution(reference: AgentRegionReference) {
   const owner = coreSpatialPersistence

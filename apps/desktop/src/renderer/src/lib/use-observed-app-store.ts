@@ -2,8 +2,10 @@ import { goalDiscussionSessionBindings } from '@agentmux/host/goal-discussion-bi
 import { useCallback, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from 'react'
 import { useAppStore, currentCoreSpatialGraph } from '../store'
 import { rendererPerformance } from './renderer-performance'
-import { onlyAgentActivityTimeChanged, sessionPresentationById } from './session-presentation'
+import { agentSessionPresentationIndex, onlyAgentActivityTimeChanged, sessionPresentationById } from './session-presentation'
 import { workbenchNavigationTabs } from './workbench-navigation-catalog'
+import { desktopAgentPresentationFromSpatial } from './desktop-agent-presentation'
+import { sessionNameMetadataKey } from './session-name-metadata'
 
 type MeasuredConsumerKind = 'composer' | 'sessionPane'
 type ConsumerKind = MeasuredConsumerKind | 'reactions' | 'workbenchTab' | 'avatar' | 'agentOperation'
@@ -48,6 +50,23 @@ let observedGoalGraph: ReturnType<typeof currentCoreSpatialGraph> = null
 // Revisions are notification watermarks, including preview's in-place timeline append.
 // They never replace Store facts or supply selector results.
 const timelineRevisions = new Map<string, number | undefined>()
+const nameAliasesByGraph = new WeakMap<NonNullable<typeof observedGoalGraph>, Map<string, Set<string>>>()
+
+function namePresentationAliases(graph: NonNullable<typeof observedGoalGraph>): Map<string, Set<string>> {
+  const held = nameAliasesByGraph.get(graph)
+  if (held) return held
+  const aliases = new Map<string, Set<string>>()
+  for (const region of graph.regions) {
+    const original = desktopAgentPresentationFromSpatial(graph, region)
+    if (!original || original.sessionId === original.agentSessionId) continue
+    const key = sessionNameMetadataKey(original.hostId, original.agentSessionId)
+    const ids = aliases.get(key)
+    if (ids) ids.add(original.sessionId)
+    else aliases.set(key, new Set([original.sessionId]))
+  }
+  nameAliasesByGraph.set(graph, aliases)
+  return aliases
+}
 
 function notify(current: State, previous: State): void {
   const changed = new Set<RetainedConsumerScope>()
@@ -102,13 +121,19 @@ function notify(current: State, previous: State): void {
     }
   }
   if (current.sessionNameMetadata !== previous.sessionNameMetadata) {
-    // Metadata keys include the Host. Compare their original entries once, then
-    // admit only readers of that Session (including removed/ambiguous names).
+    const active = agentSessionPresentationIndex(current.sessions), retained = graph && namePresentationAliases(graph)
+    const addName = ({ hostId, agentSessionId }: State['sessionNameMetadata'][string]): void => {
+      addSession(agentSessionId)
+      for (const presentation of active.get(agentSessionId) ?? []) {
+        if (presentation.control.hostId === hostId && presentation.control.agentSessionId === agentSessionId) addSession(presentation.id)
+      }
+      for (const id of retained?.get(sessionNameMetadataKey(hostId, agentSessionId)) ?? []) addSession(id)
+    }
     for (const [key, value] of Object.entries(current.sessionNameMetadata)) {
-      if (value !== previous.sessionNameMetadata[key]) addSession(value.agentSessionId)
+      if (value !== previous.sessionNameMetadata[key]) addName(value)
     }
     for (const [key, value] of Object.entries(previous.sessionNameMetadata)) {
-      if (!Object.hasOwn(current.sessionNameMetadata, key)) addSession(value.agentSessionId)
+      if (!Object.hasOwn(current.sessionNameMetadata, key)) addName(value)
     }
   }
   if (current.recoveryCandidates !== previous.recoveryCandidates) {
