@@ -1,9 +1,4 @@
-/**
- * Distance from the bottom, in px, within which the viewport counts as "watching the latest". Roughly
- * two to three of the feed's 24px log rows: wide enough to absorb the fractional-pixel remainder a
- * programmatic pin leaves behind (scrollTop rarely reaches an exact max), and a line or two of
- * overscroll slack, yet narrow enough that a deliberate scroll up of a few rows clearly clears it.
- */
+/** Slack around the tail for nearby loading controls and auxiliary content. */
 export const FOLLOW_THRESHOLD_PX = 64
 
 /**
@@ -57,12 +52,15 @@ export function isNearBottom(geometry: ScrollGeometry): boolean {
   return distanceFromBottom <= FOLLOW_THRESHOLD_PX
 }
 
+export function isAtReadingTail(geometry: ScrollGeometry): boolean {
+  return geometry.scrollHeight - geometry.clientHeight - geometry.scrollTop <= SCROLL_EPSILON_PX
+}
+
 /** Only a reader's movement can resume follow. Restoring an offset only updates its baseline. */
 export function onScroll(state: FollowState, geometry: ScrollGeometry, origin: ReadingScrollOrigin = 'user'): FollowState {
   if (origin !== 'user') return { ...state, following: origin === 'restore' && state.following, lastScrollTop: geometry.scrollTop }
-  const nearBottom = isNearBottom(geometry)
   const movedUp = geometry.scrollTop < state.lastScrollTop - SCROLL_EPSILON_PX
-  const following = state.following ? !(movedUp && !nearBottom) : nearBottom
+  const following = !movedUp && (state.following || isAtReadingTail(geometry))
   return { ...state, following, lastScrollTop: geometry.scrollTop }
 }
 

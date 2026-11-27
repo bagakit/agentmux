@@ -1,4 +1,13 @@
-type ReadingAnchor = { kind: 'record' | 'group' | 'segment' | 'layout'; id: string; offset: number }
+import type { ConversationProcessMember } from '../components/ConversationRecordSequence.js'
+
+type ReadingAnchor = { kind: 'record' | 'segment' | 'layout'; id: string; offset: number }
+  | { kind: 'group'; id: string; offset: number; member?: string }
+
+function processMembers(group: HTMLElement): readonly ConversationProcessMember[] {
+  return JSON.parse(group.dataset.conversationProcessMembers ?? '[]')
+}
+
+const collapsedHead = ':scope > .wf-observation__header > .wf-head[aria-expanded="false"]'
 /** Prefer a visible selected original; endpoint checks never scan the reading window. */
 export function selectedConversationReadingNode(root: HTMLElement, selector: string,
   visible: (node: HTMLElement) => boolean, candidates: () => Iterable<Element>): HTMLElement | null {
@@ -56,22 +65,21 @@ function anchorFromRows(rows: Iterable<HTMLElement>, bounds: DOMRect): ReadingAn
     if (row.dataset.conversationLayoutKey && !row.dataset.conversationProcessKey) return { kind: 'layout', id: row.dataset.conversationLayoutKey, offset: rect.top - bounds.top }
     const head = row.querySelector<HTMLElement>('.wf-card--observation > .wf-observation__header > .wf-head[aria-expanded="false"]')
     const headRect = head?.getBoundingClientRect(), id = head?.closest<HTMLElement>('.wf-card--observation')?.dataset.observationId
-    if (id && headRect && headRect.height > 0 && headRect.bottom > bounds.top && headRect.top < bounds.bottom)
-      return { kind: 'group', id, offset: headRect.top - bounds.top }
+    if (id && headRect && headRect.height > 0 && headRect.bottom > bounds.top && headRect.top < bounds.bottom) {
+      const member = processMembers(row)[0]?.id
+      return { kind: 'group', id, offset: headRect.top - bounds.top, ...(member ? { member } : {}) }
+    }
   }
   return null
 }
 
 export function restoreConversationAnchor(viewport: HTMLElement, anchor: ReadingAnchor): void {
   const id = CSS.escape(anchor.id)
-  const row = anchor.kind === 'segment'
-    ? viewport.querySelector<HTMLElement>(`[data-segment-key='${id}']`)
-    : anchor.kind === 'layout'
-    ? viewport.querySelector<HTMLElement>(`[data-conversation-layout-key='${id}']`)
-    : anchor.kind === 'record'
-    ? viewport.querySelector<HTMLElement>(`[data-native-record-id='${id}']`)
-    : viewport.querySelector<HTMLElement>(`[data-observation-id='${id}']`)
-      ?.querySelector<HTMLElement>(':scope > .wf-observation__header > .wf-head[aria-expanded="false"]')
+  const row = anchor.kind === 'group'
+    ? foldedAnchor(viewport, id, anchor.member)
+    : anchor.kind === 'segment' ? viewport.querySelector<HTMLElement>(`[data-segment-key='${id}']`)
+    : anchor.kind === 'layout' ? viewport.querySelector<HTMLElement>(`[data-conversation-layout-key='${id}']`)
+    : viewport.querySelector<HTMLElement>(`[data-native-record-id='${id}']`)
   if (!row) return
   const bounds = viewport.getBoundingClientRect(), rect = row.getBoundingClientRect()
   if (bounds.height <= 0 || rect.height <= 0) return
@@ -79,4 +87,16 @@ export function restoreConversationAnchor(viewport: HTMLElement, anchor: Reading
   const target = current + rect.top - bounds.top - anchor.offset
   // Native scrolling clamps an unreachable offset to the nearest edge of the content.
   if (target !== current) viewport.scrollTop = target
+}
+
+
+function foldedAnchor(viewport: HTMLElement, escapedId: string, member?: string): HTMLElement | null {
+  const original = viewport.querySelector<HTMLElement>(`[data-observation-id='${escapedId}']`)?.querySelector<HTMLElement>(collapsedHead)
+  if (original || !member) return original ?? null
+  // Prepending originals can give the same folded process a different header ID.
+  for (const group of viewport.querySelectorAll<HTMLElement>('[data-conversation-process-members]')) {
+    if (!processMembers(group).some(record => record.id === member)) continue
+    return group.querySelector<HTMLElement>('.wf-card--observation')?.querySelector<HTMLElement>(collapsedHead) ?? null
+  }
+  return null
 }

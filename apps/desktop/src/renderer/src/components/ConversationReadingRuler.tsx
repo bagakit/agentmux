@@ -12,7 +12,7 @@ export type ConversationVisibleShells = { feed: HTMLDivElement; sessionId: strin
 
 /** Visibility updates belong to the ruler, not to the message rendering owner. */
 export function ConversationReadingRuler({ feedEl, sessionId, readingEnabled, rulerRecords, placed,
-  visibleShells, rulerWindow, onWindow, selectedRecordId, selectRulerRecord, hasMore, pending, activity, describeSpeaker, tools }: {
+  visibleShells, rulerWindow, onWindow, atCurrentTail = false, selectedRecordId, selectRulerRecord, hasMore, pending, activity, describeSpeaker, tools }: {
   feedEl: HTMLDivElement | null
   sessionId: string
   readingEnabled: boolean
@@ -20,6 +20,7 @@ export function ConversationReadingRuler({ feedEl, sessionId, readingEnabled, ru
   placed: readonly { key: string; from: number; to: number }[]
   visibleShells: RefObject<ConversationVisibleShells | null>
   rulerWindow: RulerWindow
+  atCurrentTail?: boolean
   onWindow: (window: RulerWindow) => void
   selectedRecordId: string | null
   selectRulerRecord: (record: RulerRecord) => void
@@ -31,7 +32,7 @@ export function ConversationReadingRuler({ feedEl, sessionId, readingEnabled, ru
 }) {
   const [visible, setVisible] = useState<Set<string>>(new Set())
   const keyframes = useConversationKeyframes(feedEl, sessionId, readingEnabled, rulerRecords)
-  const ruler = useMemo(() => conversationRulerWindow(rulerRecords, rulerWindow, visible), [rulerRecords, rulerWindow, visible])
+  const ruler = useMemo(() => conversationRulerWindow(rulerRecords, rulerWindow, atCurrentTail ? undefined : visible), [rulerRecords, rulerWindow, visible, atCurrentTail])
   const rulerSelectedIndex = ruler.items.findIndex(record => record.id === selectedRecordId)
   const scale = ruler.scale
   const band = useMemo(() => {

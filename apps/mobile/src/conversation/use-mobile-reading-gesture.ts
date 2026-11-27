@@ -5,11 +5,12 @@ import type { useHostedConversation } from './use-hosted-conversation'
 type Direction = 'earlier' | 'newer'
 type Reading = ReturnType<typeof useHostedConversation>
 
-function nearEdge(node: HTMLElement, direction: Direction, screens: number, delta = 0): boolean {
-  if (!node.clientHeight) return false
+function edgeDistance(node: HTMLElement, direction: Direction, delta = 0): number {
   const top = Math.max(0, node.scrollTop + delta)
-  const distance = direction === 'earlier' ? top : node.scrollHeight - node.clientHeight - top
-  return distance <= screens * node.clientHeight
+  return direction === 'earlier' ? top : node.scrollHeight - node.clientHeight - top
+}
+function nearEdge(node: HTMLElement, direction: Direction, screens: number, delta = 0): boolean {
+  return node.clientHeight > 0 && edgeDistance(node, direction, delta) <= screens * node.clientHeight
 }
 
 /** Only real directional input can start a demand. Layout can advance its finite page reserve. */
@@ -26,7 +27,9 @@ export function useMobileReadingGesture(reading: Reading, identity: string, acti
   const ahead = useConversationReadAhead({
     identity, active, loading: reading.reading, frame,
     canRead,
-    nearEdge: direction => Boolean(feed.current && nearEdge(feed.current, direction, 3)),
+    readableReserve: direction => feed.current && feed.current.clientHeight > 0
+      ? { distance: Math.max(0, edgeDistance(feed.current, direction)), target: feed.current.clientHeight * 3 }
+      : null,
     read: direction => {
       if (!frame) return null
       const next = reading.readDirection(direction === 'earlier' ? 'older' : 'newer', frame)
@@ -38,7 +41,7 @@ export function useMobileReadingGesture(reading: Reading, identity: string, acti
   function move(node: HTMLElement, delta: number) {
     if (!delta) return
     const direction = delta < 0 ? 'earlier' : 'newer'
-    if (canRead(direction) && nearEdge(node, direction, 2, delta)) ahead.request(direction, true)
+    if (canRead(direction) && nearEdge(node, direction, 2, delta)) ahead.request(direction, { force: true })
     else ahead.cancel()
   }
   return {

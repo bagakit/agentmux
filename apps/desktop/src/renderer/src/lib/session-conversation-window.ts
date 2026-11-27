@@ -191,16 +191,18 @@ export function useSessionConversationWindow(reading: ConversationReading | unde
       !acceptedViewExpired && (view.errorOperation !== operation || coverageFull))
   }
   const coverageLoading = view.loading && view.operation === 'older' && intent.current === 'coverage'
-  const prepareDirection = (direction: ReadingDirection, progress?: ConversationReadProgress): Promise<ConversationWindowSnapshot | null> | null => {
+  const prepareDirection = (direction: ReadingDirection, progress?: ConversationReadProgress, allowWindowShift = true): Promise<ConversationWindowSnapshot | null> | null => {
     const original = view.snapshot
     cancelCoverage()
     if (!original || !canReadDirection(direction)) return null
     const operation = direction === 'earlier' ? 'older' : 'newer'
-    const pending = view.readDirection(operation, original, progress)
+    const preserveCurrent = direction === 'earlier' && !allowWindowShift
+    if (preserveCurrent && coverageFull) return null
+    const pending = view.readDirection(operation, original, progress, preserveCurrent)
     if (!pending) return null
     markNavigation(operation)
     return pending.then(async receipt => {
-      if (direction === 'earlier' && receipt?.snapshot === original && (receipt.error as Error & { code?: string } | null)?.code === 'AGENT_CONVERSATION_WINDOW_FULL') {
+      if (allowWindowShift && direction === 'earlier' && receipt?.snapshot === original && (receipt.error as Error & { code?: string } | null)?.code === 'AGENT_CONVERSATION_WINDOW_FULL') {
         // Only the optional preservation constraint failed. Its original cursor
         // still permits the user's explicit navigation beyond the kept head.
         receipt = await view.readDirection('older', original, progress)
@@ -236,7 +238,7 @@ export function useSessionConversationWindow(reading: ConversationReading | unde
     historyBoundary: boundary.current && boundaryIndex > 0 ? { beforeRecordId: boundary.current,
       recordedAt: previousRecord?.completedAt ?? previousRecord?.startedAt } : null,
     canOpenFreshCurrent, currentOutside, newerOutside: currentOutside, hasNewer: view.hasNewer, hasMore: view.hasMore,
-    readEarlier, readNewer: () => { cancelCoverage(); void navigate('newer') },
+    earlierWindowFull: coverageFull, readEarlier, readNewer: () => { cancelCoverage(); void navigate('newer') },
     canReadDirection, prepareDirection, cancelCoverage,
     retryLabel: expiredHistorical ? 'Read current records' : 'Retry',
     retry: () => {

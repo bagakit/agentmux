@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useReducer, useRef } from 'react'
-import { CONVERSATION_MAX_WINDOW_RECORDS, type ConversationWindowSnapshot } from '@agentmux/core/conversation'
+import { CONVERSATION_MAX_WINDOW_RECORDS, conversationRecordId, type ConversationWindowSnapshot } from '@agentmux/core/conversation'
 
 type Direction = 'earlier' | 'newer'
-type Demand = { direction: Direction; remaining: number; waiting: boolean; accepted: ConversationWindowSnapshot | null; force: boolean }
+type ReadableReserve = { distance: number; target: number; extent?: number }
+type Demand = { direction: Direction; remaining: number; waiting: boolean; accepted: ConversationWindowSnapshot | null; force: boolean; allowWindowShift: boolean; reserveBefore: ReadableReserve | null }
 
 export function conversationDirectionCursor(frame: ConversationWindowSnapshot | null | undefined, direction: 'older' | 'newer') {
   if (!frame) return null
@@ -40,8 +41,8 @@ export function useConversationReadAhead(input: {
   loading: boolean
   frame: ConversationWindowSnapshot | null
   canRead: (direction: Direction) => boolean
-  nearEdge: (direction: Direction) => boolean
-  read: (direction: Direction, continuation: boolean) => Promise<ConversationWindowSnapshot | null> | null
+  readableReserve: (direction: Direction) => ReadableReserve | null
+  read: (direction: Direction, continuation: boolean, allowWindowShift: boolean) => Promise<ConversationWindowSnapshot | null> | null
 }) {
   const current = useRef(input)
   const demand = useRef<Demand | null>(null)
@@ -58,17 +59,36 @@ export function useConversationReadAhead(input: {
       return
     }
     if (!value.canRead(next.direction)) { demand.current = null; return }
-    if (!next.remaining || !next.force && !value.nearEdge(next.direction)) { demand.current = null; return }
+    const reserve = value.readableReserve(next.direction)
+    // A wholly folded prepend can consume a page without adding readable space.
+    // Another gesture can continue; the completed layout alone cannot.
+    const previous = next.reserveBefore
+    if (next.direction === 'earlier' && !next.allowWindowShift && next.accepted && reserve && previous && reserve.distance <= previous.distance + 1 &&
+        (reserve.extent ?? 0) <= (previous.extent ?? 0) + 1) {
+      demand.current = null
+      return
+    }
+    if (!next.remaining || !next.force && (!reserve || reserve.distance > reserve.target)) { demand.current = null; return }
     // Core may have finished while React still presents the previous frame.
     // Keep the same demand until the Reader can attach it to the accepted page.
-    const read = value.read(next.direction, next.accepted !== null)
+    const frame = value.frame
+    const read = value.read(next.direction, next.accepted !== null, next.allowWindowShift && !next.accepted)
     if (!read) return
     next.force = false
+    next.reserveBefore = reserve
     next.remaining--
     next.waiting = true
     const settle = (accepted: ConversationWindowSnapshot | null) => {
       if (demand.current !== next) return
       if (!accepted) { demand.current = null; return }
+      // Displacing newer records spends the motion the reader supplied. Layout
+      // changes can fill a reserve, but cannot authorize another eviction.
+      const before = frame.window.outside.newer, after = accepted.window.outside.newer
+      if (next.direction === 'earlier' && after && (!before || before.revision !== after.revision ||
+          conversationRecordId(before.record) !== conversationRecordId(after.record))) {
+        demand.current = null
+        return
+      }
       next.waiting = false
       next.accepted = accepted
       receiptArrived()
@@ -78,14 +98,14 @@ export function useConversationReadAhead(input: {
   // Layout is feedback for this exact demand. It cannot create or replenish one.
   useEffect(advance)
   const cancel = useCallback(() => { demand.current = null }, [])
-  const request = useCallback((direction: Direction, force = false) => {
+  const request = useCallback((direction: Direction, { force = false, allowWindowShift = false } = {}) => {
     const value = current.current
     if (!value.active || !value.canRead(direction) || !value.frame) return
     if (demand.current?.direction === direction) return
     // Geometry decides how much is readable. One demand can inspect at most a
     // Core-window worth of 100-record source pages, even if all of them fold flat.
     // The next physical reading action can continue; layout cannot renew this work.
-    demand.current = { direction, remaining: Math.ceil(CONVERSATION_MAX_WINDOW_RECORDS / 100), waiting: false, accepted: null, force }
+    demand.current = { direction, remaining: Math.ceil(CONVERSATION_MAX_WINDOW_RECORDS / 100), waiting: false, accepted: null, force, allowWindowShift, reserveBefore: null }
     advance()
   }, [advance])
   return { request, cancel, hasDemand: () => demand.current !== null }

@@ -843,7 +843,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
     return { snapshot: current.snapshot, error: pending && attempt ? attempt.error : committed.current.state.error ?? committed.current.state.sourceError,
       historical: current.historical }
   }, [])
-  const readDirection = useCallback((direction: 'older' | 'newer', displayed: ConversationWindowSnapshot, progress?: ConversationReadProgress) => {
+  const readDirection = useCallback((direction: 'older' | 'newer', displayed: ConversationWindowSnapshot, progress?: ConversationReadProgress, preserveCurrent = false) => {
     const current = owner.current
     if (!current || current.held || !conversationDirectionCursor(displayed, direction)) return null
     if (current.inFlight) {
@@ -856,7 +856,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
       return settle()
     }
     if (current.snapshot !== displayed) return null
-    const initiated = operation.current(direction, {}, false, { directional: true, ...(progress ? { progress } : {}) })
+    const initiated = operation.current(direction, preserveCurrent ? { preserveCurrent: true } : {}, false, { directional: true, ...(progress ? { progress } : {}) })
     // A read with no cursor returns immediately without replacing the pending operation.
     return current.inFlight === initiated ? settle() : null
   }, [settle])

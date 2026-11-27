@@ -23,7 +23,7 @@ import {
   FOLLOW_THRESHOLD_PX,
   onScroll,
   shouldShowJumpToLatest,
-  isNearBottom,
+  isAtReadingTail,
   type ScrollGeometry
 } from '@agentmux/client-ui/activity-autoscroll'
 import { createRulerScale, describeReadout, describeRulerAxis, describeSpan, describeActivityRecordTime, rulerBand, stepRulerSelection, type RulerReadoutText, type RulerScale } from '../lib/activity-ruler'
@@ -283,14 +283,14 @@ export function ActivityView({
     followRef.current = { ...followRef.current, following: false }
     if (feedEl) anchorRef.current = captureReadingAnchor(feedEl)
     if (!readingWindow.canReadDirection('earlier')) readingWindow.readEarlier()
-    else readAhead.request('earlier', true)
+    else readAhead.request('earlier', { force: true, allowWindowShift: true })
   }
   function readNewerRecords(): void {
     readAhead.cancel()
     followRef.current = { ...followRef.current, following: false }
     if (feedEl) anchorRef.current = captureReadingAnchor(feedEl)
     if (!readingWindow.canReadDirection('newer')) readingWindow.readNewer()
-    else readAhead.request('newer', true)
+    else readAhead.request('newer', { force: true, allowWindowShift: true })
   }
   const handleReadingKey = (event: KeyboardEvent<HTMLDivElement>): void => {
     // Portalled summaries belong to the Composer's DOM surface, not this Reader.
@@ -357,8 +357,11 @@ export function ActivityView({
     },
     frame: readingWindow.snapshot,
     canRead: readingWindow.canReadDirection,
-    nearEdge: direction => Boolean(feedEl && feedEl.clientHeight > 0 && readingEdgeIsNear(direction, feedEl, 0, 3)),
-    read: (direction, continuation) => {
+    readableReserve: direction => feedEl && feedEl.clientHeight > 0
+      ? { distance: Math.max(0, readingEdgeDistance(direction, feedEl)), target: Math.max(80, feedEl.clientHeight * 3),
+        extent: readingContentEnd(feedEl) }
+      : null,
+    read: (direction, continuation, allowWindowShift) => {
       if (feedEl) anchorRef.current = captureReadingAnchor(feedEl)
       followRef.current = { ...followRef.current, following: false }
       const progress: ConversationReadProgress | undefined = continuation && direction === 'earlier' &&
@@ -367,7 +370,7 @@ export function ActivityView({
           if (sourceRead && submissionReadSources.has(conversationReadSourceKey(sourceRead))) return
           return directionProgress.current?.(sourceRead)
         } : undefined
-      return readingWindow.prepareDirection(direction, progress)
+      return readingWindow.prepareDirection(direction, progress, allowWindowShift)
     }
   })
   useLayoutEffect(() => {
@@ -522,9 +525,10 @@ export function ActivityView({
   }, [currentSessionId, readingEnabled])
 
   // The shared reading tail excludes clearance for floating controls.
-  const readingHeight = (el: HTMLElement): number => Math.max(el.clientHeight, readingTailRef.current
+  const readingContentEnd = (el: HTMLElement): number => readingTailRef.current
     ? el.scrollTop + readingTailRef.current.getBoundingClientRect().top - el.getBoundingClientRect().top
-    : el.scrollHeight)
+    : el.scrollHeight
+  const readingHeight = (el: HTMLElement): number => Math.max(el.clientHeight, readingContentEnd(el))
   const feedGeometry = (): ScrollGeometry | null => {
     const el = feedEl ?? logRef.current?.closest('.activity-feed')
     if (!(el instanceof HTMLElement)) return null
@@ -532,7 +536,7 @@ export function ActivityView({
   }
   function syncTailPosition(): void {
     const geometry = feedGeometry()
-    if (geometry) setAtLoadedTail(isNearBottom(geometry))
+    if (geometry) setAtLoadedTail(isAtReadingTail(geometry))
   }
   function syncTailAfterLayout(cause?: 'resize', pinned = false): void {
     // Only a pin in this same layout already sampled the tail. Historical restore can still have follow intent.
@@ -548,7 +552,7 @@ export function ActivityView({
     if (el.scrollTop !== target) el.scrollTop = target
     markProgrammaticReadingScroll(el)
     const geometry = { scrollTop: el.scrollTop, scrollHeight, clientHeight }
-    setAtLoadedTail(isNearBottom(geometry))
+    setAtLoadedTail(isAtReadingTail(geometry))
     return geometry
   }
 
@@ -580,24 +584,26 @@ export function ActivityView({
     if (!readingActive || !direction) return
     readingWindow.cancelCoverage()
     const edge = direction < 0 ? 'earlier' : 'newer'
-    if (!readingWindow.canReadDirection(edge) || !readingEdgeIsNear(edge, el, delta)) {
+    const full = edge === 'earlier' && readingWindow.earlierWindowFull
+    const atEdge = full && readingEdgeDistance(edge, el) <= 1
+    if (!readingWindow.canReadDirection(edge) || (full ? !atEdge : !readingEdgeIsNear(edge, el, delta))) {
       readAhead.cancel(); return
     }
-    // The actual input already qualified its projected edge. Only subsequent
-    // pages wait for the completed layout's readable reserve.
-    readAhead.request(edge, true)
+    readAhead.request(edge, { force: true, allowWindowShift: atEdge })
   }
-  function readingEdgeIsNear(direction: 'earlier' | 'newer', el: HTMLElement, delta = 0, screens = 2): boolean {
+  function readingEdgeIsNear(direction: 'earlier' | 'newer', el: HTMLElement, delta = 0): boolean {
+    return readingEdgeDistance(direction, el, delta) <= Math.max(80, el.clientHeight * 2)
+  }
+  function readingEdgeDistance(direction: 'earlier' | 'newer', el: HTMLElement, delta = 0): number {
     const { clientHeight, scrollTop } = el
-    const distance = Math.max(80, clientHeight * screens)
     const nextTop = Math.max(0, scrollTop + delta)
     if (direction === 'earlier') {
       const boundary = earlierRef.current
       const boundaryTop = boundary ? scrollTop + boundary.getBoundingClientRect().bottom - el.getBoundingClientRect().top : 0
-      return nextTop <= boundaryTop + distance
+      return nextTop - boundaryTop
     }
     const tail = readingHeight(el)
-    return tail - scrollTop >= 0 && tail - clientHeight - nextTop <= distance
+    return tail >= scrollTop ? tail - clientHeight - nextTop : Infinity
   }
 
   // 用户主动往上滚才脱离；内容变长不算——两者都会让"离底部的距离"变大，能区分它们的证据是
@@ -614,7 +620,7 @@ export function ActivityView({
       followRef.current = onScroll(followRef.current, geometry, origin)
       if (geometry.scrollTop > Math.max(0, geometry.scrollHeight - geometry.clientHeight) + FOLLOW_THRESHOLD_PX)
         followRef.current = { ...followRef.current, following: false }
-      setAtLoadedTail(isNearBottom(geometry))
+      setAtLoadedTail(isAtReadingTail(geometry))
       setShowJump(shouldShowJumpToLatest(followRef.current))
       if (origin === 'user' && direction) {
         // Returning to a retained tail cancels further backfill. The in-flight
@@ -625,7 +631,7 @@ export function ActivityView({
     }
     el.addEventListener('scroll', handle, { passive: true })
     return () => el.removeEventListener('scroll', handle)
-  }, [feedEl, readingWindow.historical, readingWindow.loading, readingWindow.hasMore, readingWindow.hasNewer, readingWindow.error, readingWindow.coverageLoading, readingWindow.loadingEarlier, conversationReading?.enabled, readingEnabled])
+  }, [feedEl, readingWindow.historical, readingWindow.loading, readingWindow.hasMore, readingWindow.hasNewer, readingWindow.error, readingWindow.coverageLoading, readingWindow.loadingEarlier, readingWindow.earlierWindowFull, conversationReading?.enabled, readingEnabled])
 
   // The frame's layout effect owns its pin. The shared BodyWork handles later mounted or resized bodies.
   useEffect(() => {
@@ -1046,6 +1052,7 @@ export function ActivityView({
       {renderReadingHeader(tools, rulerRecords.length > 0 ? <ConversationReadingRuler
         feedEl={feedEl} sessionId={sessionId} readingEnabled={readingEnabled} rulerRecords={rulerRecords} placed={placed}
         visibleShells={visibleShells} rulerWindow={rulerWindow} onWindow={setRulerWindow} selectedRecordId={selectedRecordId}
+        atCurrentTail={Boolean(feedEl?.clientHeight && atLoadedTail && !readingWindow.historical && !readingWindow.currentOutside)}
         selectRulerRecord={selectRulerRecord} hasMore={conversationReading ? readingWindow.hasMore : undefined}
         pending={readPending && !earlierReadPending} activity={activity.segments} describeSpeaker={describeSpeaker}
         tools={tools} /> : undefined)}
