@@ -10,6 +10,12 @@ import { moteChatJourneyFixture as fixture } from './fixtures/mote-chat-journey.
 it('diagnoses the exact recovery carrier of a creator input after a crash', async () => {
   const f = await fixture(1, 60_000, 'headless', false, 'grok', undefined, 'bound')
   const original = (await f.client.readAgentSession('original-main'))!
+  const groupInput = { target: f.target, conversationKind: 'group' as const }
+  expect((await f.sdk.call('space.mote.chat.diagnose', groupInput)).unroutedGroupMessages).toEqual({ count: 0, more: false })
+  const agent = await core.connectAgentMuxRpc({ endpoint: { transport: 'unix', path: join(f.root, 'public.sock') }, credentials: f.credentials(0) })
+  try {
+    expect(await agent.call('space.mote.chat.diagnose', groupInput)).not.toHaveProperty('unroutedGroupMessages')
+  } finally { await agent.dispose() }
   const submit = f.client.submitAgentMessage.bind(f.client)
   vi.spyOn(f.client, 'submitAgentMessage').mockImplementationOnce(async (...args) => {
     f.endRun(original.run.runId)
@@ -147,7 +153,6 @@ it('diagnoses retained private preparation through authenticated CLI without gra
     await expect(agent.call('space.mote.chat.inspect', { target: f.target })).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
     await expect(agent.call('space.mote.chat.audience', { target: f.target })).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
     await expect(agent.call('space.mote.chat.history', { target: f.target, actor: f.guest })).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
-    expect(await agent.call('space.mote.chat.diagnose', { target: f.target, conversationKind: 'group' })).not.toHaveProperty('unroutedGroupMessages')
     const changed = await agent.call('space.mote.chat.diagnose', { target: { ...f.target, zoneId: 'another-zone' } })
     expect(changed).toMatchObject({ configuration: null, incoming: null, issues: ['target-changed'] })
   } finally { await agent.dispose() }
