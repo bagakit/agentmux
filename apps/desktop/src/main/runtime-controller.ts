@@ -91,7 +91,7 @@ import type {
   SessionQuestionReplyInput,
   TerminalLaunchInput
 } from '../shared/contracts.js'
-import { CONNECTION_OBSERVATION_SOURCE_STEP, CONTROL_ENDPOINT_PUBLICATION_STEP, RUNTIME_BINDING_SAVE_STEP, ORIGINAL_FILE_HOST_CHANGED, runInterruptionFact, SESSION_EVENT_CHANNEL, terminalEventRunId } from '../shared/contracts.js'
+import { CONNECTION_OBSERVATION_SOURCE_STEP, CONTROL_ENDPOINT_PUBLICATION_STEP, RUNTIME_BINDING_SAVE_STEP, RUNTIME_MEMBERSHIP_READ_STEP, ORIGINAL_FILE_HOST_CHANGED, runInterruptionFact, SESSION_EVENT_CHANNEL, terminalEventRunId } from '../shared/contracts.js'
 import { projectStorageRecoveryRead, type DesktopStorageRecoveryRead } from '../shared/storage-recovery.js'
 import { projectNativeSourceFacts } from '../shared/agent-native-source.js'
 import {
@@ -932,10 +932,20 @@ export class RuntimeController {
     }
   }
 
-  async snapshot(config: AppConfig): Promise<RuntimeSnapshot> {
-    const hosts = [...this.hosts]
+  async snapshot(config: AppConfig, requestedHostId?: string): Promise<RuntimeSnapshot> {
+    const requestedHost = requestedHostId === undefined ? undefined : this.hosts.get(requestedHostId)
+    const hosts = requestedHostId === undefined ? [...this.hosts] : requestedHost ? [[requestedHostId, requestedHost] as const] : []
+    const cuts = hosts.map(([hostId, host]) => {
+      const signature = this.hostSignatures.get(hostId)
+      return { hostId, host, warning: this.endpointWarnings.get(hostId), current: () =>
+        this.hosts.get(hostId) === host && this.hostSignatures.get(hostId) === signature }
+    })
+    const step = RUNTIME_MEMBERSHIP_READ_STEP
     const unobservedWarnings = new Map<string, RuntimeEndpointWarning>()
-    const results = await Promise.allSettled(hosts.map(async ([hostId, { client, config: hostConfig }]) => {
+    const connected = new Set<string>()
+    if (requestedHostId !== undefined && !requestedHost) unobservedWarnings.set(requestedHostId,
+      observationWarning(requestedHostId, step, new AgentMuxError('The original Runtime Host is no longer configured.', 'UNKNOWN_HOST'), false))
+    const results = await Promise.allSettled(cuts.map(async ({ hostId, host: { client, config: hostConfig }, current }) => {
       if (hostConfig.kind === 'ssh' && runtimeOwner(client)?.availability !== 'connected') {
         const warning = this.endpointWarnings.get(hostId) ?? endpointWarning(hostId, 'Connecting to Runtime',
           new AgentMuxError('The endpoint has not completed its trusted Runtime connection. Other endpoints remain available.', 'RUNTIME_UNAVAILABLE'))
@@ -946,19 +956,36 @@ export class RuntimeController {
         throw new AgentMuxError(warning.message, warning.code)
       }
       await this.connectedClient(hostId, 'runtime')
-      if (this.hosts.get(hostId)?.client !== client) throw new Error('Runtime endpoint changed during its observation.')
+      connected.add(hostId)
+      if (!current()) throw new Error('Runtime endpoint changed during its observation.')
+      const owner = runtimeOwner(client)
       const projection = await client.runtimeProjection()
-      return { hostId, client, projection }
+      return { hostId, client, projection, owner }
     }))
     const projections = results.flatMap((result, index) => {
+      const cut = cuts[index]!, { hostId } = cut
+      const key = JSON.stringify([hostId, step])
+      const current = cut.current()
       if (result.status === 'fulfilled') {
-        if (this.hosts.get(result.value.hostId)?.client !== result.value.client) return []
-        this.endpointWarnings.delete(result.value.hostId)
-        return [result.value]
+        const owner = runtimeOwner(result.value.client), observed = result.value.owner
+        const sameOwner = !observed || owner?.runtimeId === observed.runtimeId && owner.ownerInstanceId === observed.ownerInstanceId &&
+          owner.availability === observed.availability && (!observed.ctxmux || owner.ctxmux?.instanceId === observed.ctxmux.instanceId)
+        if (current && sameOwner) {
+          if (this.endpointWarnings.get(hostId) === cut.warning) this.endpointWarnings.delete(hostId)
+          this.observationWarnings.delete(key)
+          return [result.value]
+        }
       }
-      const hostId = hosts[index]![0]
-      if (!unobservedWarnings.has(hostId) && this.hosts.get(hostId)?.client === hosts[index]![1].client) {
-        this.endpointWarnings.set(hostId, endpointWarning(hostId, 'Reading Runtime state', result.reason))
+      if (!unobservedWarnings.has(hostId)) {
+        const reason = result.status === 'rejected' ? result.reason : new Error('Runtime endpoint changed during its observation.')
+        if (current && result.status === 'rejected' && !connected.has(hostId)) {
+          this.endpointWarnings.set(hostId, endpointWarning(hostId, step, reason))
+        } else {
+          const available = current && connected.has(hostId) && (cut.host.config.kind !== 'ssh' || runtimeOwner(cut.host.client)?.availability === 'connected')
+          const warning = observationWarning(hostId, step, reason, available)
+          if (current && result.status === 'rejected') this.observationWarnings.set(key, warning)
+          else unobservedWarnings.set(hostId, warning)
+        }
       }
       return []
     })
@@ -1003,14 +1030,21 @@ export class RuntimeController {
     const runtimeOwnershipWarnings = projections.flatMap(({ hostId, client }) => (
       client.runtimeIdentity().ownership === 'unverified' ? [hostId] : []
     ))
+    const warnings = [...unobservedWarnings.values()]
+    const unobservedConnections = new Set(warnings.filter(warning => warning.scope !== 'observation').map(warning => warning.hostId))
+    const runtimeEndpointWarnings = [...new Map([...this.endpointWarningSnapshot(requestedHostId)
+      .filter(warning => warning.scope === 'observation' || !unobservedConnections.has(warning.hostId)), ...warnings]
+      .map(warning => [JSON.stringify([warning.hostId, warning.step]), warning])).values()]
     return {
-      hostTransports: Object.fromEntries([...this.hosts].map(([hostId, host]) => [hostId, hostTransportSnapshot(host.client)])),
+      hostTransports: Object.fromEntries((requestedHostId === undefined ? [...this.hosts.keys()] : [requestedHostId])
+        .map(hostId => { const host = this.hosts.get(hostId); return [hostId, host ? hostTransportSnapshot(host.client) : null] })),
       hostTransportCut: this.hostTransportSequence,
+      observedHostIds: projections.map(({ hostId }) => hostId),
       sessions, recoveryCandidates,
       ...(runtimeOwnershipWarnings.length > 0 ? { runtimeOwnershipWarnings } : {}),
       // A background connection can finish while another endpoint is being read. This cut still
       // did not observe that endpoint; keep its warning until the restored event's fresh resync.
-      runtimeEndpointWarnings: [...new Map([...this.endpointWarnings, ...unobservedWarnings]).values(), ...this.observationWarnings.values()]
+      runtimeEndpointWarnings
     }
   }
 
@@ -2815,6 +2849,7 @@ export class RuntimeController {
 
   private async connectedClient(hostId: string, scope: 'runtime' | 'session' | 'raw-input' | 'creation' = 'session'): Promise<AgentMuxClient> {
     const client = this.configuredClient(hostId)
+    const signature = this.hostSignatures.get(hostId)
     // Hosted input and creation discover the original control owner and prepare
     // Native in their invocation; the whole-Host event reader is independent.
     // Direct Core clients retain their original connection prerequisites.
@@ -2823,7 +2858,9 @@ export class RuntimeController {
       if (scope === 'runtime' || scope === 'raw-input') await client.connectRuntime()
       else await client.connect()
     } catch (error) {
-      this.endpointWarnings.set(hostId, endpointWarning(hostId, 'Connecting to Runtime', error))
+      if (this.hosts.get(hostId)?.client === client && this.hostSignatures.get(hostId) === signature) {
+        this.endpointWarnings.set(hostId, endpointWarning(hostId, 'Connecting to Runtime', error))
+      }
       throw error
     }
     return client
@@ -3404,16 +3441,18 @@ export class RuntimeController {
     } } : {}
   }
 
-  runtimeBindings(): Map<string, string> {
-    return new Map([...this.hosts].flatMap(([hostId, host]) => {
+  runtimeBindings(hostId?: string): Map<string, string> {
+    const host = hostId === undefined ? undefined : this.hosts.get(hostId)
+    const hosts = hostId === undefined ? [...this.hosts] : host ? [[hostId, host] as const] : []
+    return new Map(hosts.flatMap(([hostId, host]) => {
       const identity = runtimeOwner(host.client)
       return host.config.kind === 'ssh' && identity?.availability === 'connected'
         ? [[hostId, identity.runtimeId] as const] : []
     }))
   }
 
-  endpointWarningSnapshot(): RuntimeEndpointWarning[] {
-    return [...this.endpointWarnings.values(), ...this.observationWarnings.values()]
+  endpointWarningSnapshot(hostId?: string): RuntimeEndpointWarning[] {
+    return [...this.endpointWarnings.values(), ...this.observationWarnings.values()].filter(warning => hostId === undefined || warning.hostId === hostId)
   }
 
   private clearHostObservationWarnings(hostId: string): void {

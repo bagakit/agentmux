@@ -1210,6 +1210,7 @@ export type SessionSnapshot = SessionSnapshotBase & (
 )
 
 export const RUNTIME_BINDING_SAVE_STEP = 'Saving Runtime binding'
+export const RUNTIME_MEMBERSHIP_READ_STEP = 'Reading Runtime state'
 
 export const CONTROL_ENDPOINT_PUBLICATION_STEP = 'Publishing control endpoint'
 
@@ -1323,6 +1324,8 @@ export type SessionNameObservation =
 
 export type RuntimeSnapshot = {
   hostTransports?: Record<string, HostTransportSnapshot | null>
+  /** Hosts whose exact membership read completed in this cut. Omission carries no new proof. */
+  observedHostIds?: readonly string[]
   /** Synchronous current-client metadata cut, after this snapshot’s awaited Runtime reads. */
   hostTransportCut?: number
   /** Connected hosts whose daemon launch provenance could not be verified. */
@@ -2220,9 +2223,10 @@ export type AgentMuxDesktopApi = {
     query(input: import('@agentmux/core/search').AgentMuxSearchInput, context?: { signal?: AbortSignal }): Promise<import('@agentmux/core/search').AgentMuxSearchPage>
   }
   sessions: {
-    snapshot(): Promise<RuntimeSnapshot>
+    /** Observe one configured Host independently, or read the aggregate when no Host is specified. */
+    snapshot(hostId?: string): Promise<RuntimeSnapshot>
     nameMetadata(): Promise<SessionNameObservation>
-    syncRuntimeBindings(): Promise<RuntimeEndpointWarning[]>
+    syncRuntimeBindings(hostId?: string): Promise<RuntimeEndpointWarning[]>
     /** Current Desktop connection observations; never waits for Session membership. */
     endpointWarnings(): Promise<RuntimeEndpointWarning[]>
     executionCoordinatorTarget(): Promise<AgentExecutionRecoveryReference['coordinator']>
