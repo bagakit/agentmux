@@ -14,7 +14,8 @@ const fence = { runtimeId: 'original-runtime', ownerInstanceId: 'original-instan
 const basis: RecoveryRetentionPolicy = { ordinaryGenerations: 5, defaultOrdinaryGenerations: 2, configuration: 'existing' }
 const oldPoint = { generationId: 'remove-original-point', createdAt: 1_800_000_000_000 }
 const protectedPoint: RecoveryRetentionPlan['extraRetainedGenerations'][number] = {
-  generationId: 'keep-protected-point', createdAt: 1_800_000_000_001, reasons: ['restore-operation', 'member-coverage']
+  generationId: 'keep-protected-point', createdAt: 1_800_000_000_001, reasons: ['restore-operation', 'source-coverage', 'member-coverage'],
+  sources: [{ sourceId: 'core.sessions', latestComplete: true, memberCount: 0 }, { sourceId: 'provider.native', latestComplete: false, memberCount: 3 }]
 }
 const planHash = 'a'.repeat(64)
 const field = () => dom.container.querySelector<HTMLElement>('[data-settings-field="recovery-point-retention"]')!
@@ -82,7 +83,8 @@ it('opens the real settings result and confirms only the exact reviewed recovery
     expect(dialog()?.textContent).toContain('16 MB')
     expect(dialog()?.textContent).toContain(oldPoint.generationId)
     expect(dialog()?.textContent).toContain(protectedPoint.generationId)
-    expect(dialog()?.textContent).toContain('Used by a restore operation · Keeps specific recovery data available')
+    expect(dialog()?.textContent).toContain('listed under “Recovery points to remove”')
+    expect(dialog()?.textContent).toContain('Used by a restore operation')
     expect(dialog()?.textContent).toContain(new Date(oldPoint.createdAt).toLocaleString())
     await click(close())
     expect(dialog()).toBeNull()
@@ -120,8 +122,10 @@ it('reads the reasons for extra points in the unchanged window only on request',
     expect(input().value).toBe('5')
     await click(action('Show extra points'))
     expect(f.forward.mock.calls.find(([method]) => method === 'storage.retention.preview')?.[1]).toEqual({ ordinaryGenerations: 5 })
-    expect(field().textContent).toContain('Extra recovery points kept 1')
-    expect(field().textContent).toContain('Used by a restore operation · Keeps specific recovery data available')
+    expect(field().textContent).toContain('Extra points this window would keep 1')
+    expect(field().textContent).toContain('Used by a restore operation')
+    expect(field().textContent).toContain('Agent sessions · Latest complete backup')
+    expect(field().textContent).toContain('Native conversation history · Latest available backup of 3 files')
     expect(f.methods()).not.toContain('storage.retention.apply')
     expect(dialog()).toBeNull()
     await click(action('Hide extra points'))

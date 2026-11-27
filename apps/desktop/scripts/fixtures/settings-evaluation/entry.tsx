@@ -120,7 +120,7 @@ async function prepareRecycledProfiles() {
 
 function prepareRecoveryRetention(longId = false) {
   const owner = { runtimeId: 'fixture-runtime', ownerInstanceId: 'fixture-instance' }
-  const policy = { ordinaryGenerations: 5, defaultOrdinaryGenerations: 2, configuration: 'existing' as const }
+  const policy = { ordinaryGenerations: 2, defaultOrdinaryGenerations: 2, configuration: 'default' as const }
   api.storageRetention.inspect = async () => ({ owner, policy })
   api.storageRetention.preview = async (_owner, { ordinaryGenerations }) => ({ ordinaryGenerations, policy,
     planHash: '1'.repeat(64), reclaimableBytes: 1_367_670_784, reclaimableObjectCount: 5,
@@ -129,7 +129,9 @@ function prepareRecoveryRetention(longId = false) {
       { generationId: '17bf651e55726d91', createdAt: 28_983_840 * 1_000 }
     ], extraRetainedGenerations: [
       { generationId: longId ? '15f1a9b587c1c2e3'.repeat(5) : '15f1a9b587c1c2e3', createdAt: 28_384_200 * 1_000,
-        reasons: ['restore-operation', 'member-coverage'] }
+        reasons: ['restore-operation', 'source-coverage'], sources: [{ sourceId: 'core.message-intents', latestComplete: true, memberCount: 0 }] },
+      { generationId: '2gsQBt5vHe6C', createdAt: 28_113_000 * 1_000, proposed: true,
+        reasons: ['member-coverage'], sources: [{ sourceId: 'provider.native', latestComplete: false, memberCount: 3 }] }
     ]
   })
   api.storageRetention.apply = async () => new Promise(() => {})

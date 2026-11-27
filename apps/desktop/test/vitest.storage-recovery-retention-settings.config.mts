@@ -10,7 +10,7 @@ const edits: Record<string, [string, string, string]> = {
   'bypass-confirmation': ['apps/desktop/src/renderer/src/components/settings/RecoveryRetentionSettings.tsx',
     'if (plan.removeGenerations.length) setReview(reviewed)', 'if (false) setReview(reviewed)'],
   'omit-retention-reasons': ['apps/desktop/src/renderer/src/components/settings/RecoveryRetentionSettings.tsx',
-    "point.reasons.map(reason => reasonLabels[reason]).join(' · ')", "''"],
+    "retentionDetails(point).map(detail", "[].map(detail"],
   'discard-host-fence': ['apps/desktop/src/main/runtime-controller.ts',
     'callOriginalDesktopHost(client, method, input, context, owner)', 'callOriginalDesktopHost(client, method, input, context, undefined)']
 }

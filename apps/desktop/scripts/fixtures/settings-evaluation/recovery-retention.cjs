@@ -26,16 +26,17 @@ async function captureRecoveryRetention({ win, evaluate, out, variants }) {
   for (const variant of variants) {
     win.setContentSize(variant.width, variant.height)
     await evaluate(`settingsEvaluation.appearance(${JSON.stringify(variant.mode)}); settingsEvaluation.show('appearance'); settingsEvaluation.show('general')`)
-    await until(`${field}?.querySelector('input')?.value === '5'`, 'The actual General settings field loads its fixture policy.')
-    if (variant.mode === 'light') {
+    await until(`${field}?.querySelector('input')?.value === '2'`, 'The actual General settings field loads its fixture policy.')
+    {
       await evaluate(`${field}.scrollIntoView({block:'center'}); ${field}.querySelector('[aria-expanded=false]').click()`)
       await until(`${field}.textContent.includes('Used by a restore operation')`, 'The same-window read shows the original reasons.')
+      await evaluate(`${field}.querySelector('.recovery-retention-review').scrollIntoView({block:'center'})`)
       await wait(150)
       await capture(variant, 'extra-points')
       await evaluate(`${field}.querySelector('[aria-expanded=true]').click()`)
     }
     await evaluate(`${field}.scrollIntoView({block:'center'}); ${field}.querySelector('input').focus(); ${field}.querySelector('input').select()`)
-    await win.webContents.insertText('2')
+    await win.webContents.insertText('1')
     await until(`${field}.querySelector('button').textContent === 'Review change' && !${field}.querySelector('button').disabled`, 'The edited value makes the review action available.')
     await wait(300)
     await capture(variant, 'setting')
@@ -60,9 +61,9 @@ async function captureRecoveryRetention({ win, evaluate, out, variants }) {
   win.setContentSize(reduced.width, reduced.height)
   await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] })
   await evaluate('settingsEvaluation.prepareRecoveryRetention(true); settingsEvaluation.appearance("dark"); settingsEvaluation.show("appearance"); settingsEvaluation.show("general")')
-  await until(`${field}?.querySelector('input')?.value === '5'`, 'The short dialog fixture loads.')
+  await until(`${field}?.querySelector('input')?.value === '2'`, 'The short dialog fixture loads.')
   await evaluate(`${field}.querySelector('input').focus(); ${field}.querySelector('input').select()`)
-  await win.webContents.insertText('2')
+  await win.webContents.insertText('1')
   await until(`${field}.querySelector('button').textContent === 'Review change'`, 'The short dialog trigger is ready.')
   await evaluate(`${field}.querySelector('button').click()`)
   await until(`${dialog}?.textContent.includes('15f1a9b587c1c2e3')`, 'The actual short retention confirmation loads.')
