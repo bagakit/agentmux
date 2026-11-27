@@ -110,7 +110,8 @@ function Original({ reference, scope, notificationId, active = true, renderNotic
       <span role="status">回执核对失败 · {receipt.error}</span>
       <button type="button" className="conversation-a2a-timing__refresh" onClick={refresh} aria-busy={receipt.refreshing}>{receipt.refreshing ? '正在核对' : '核对回执'}</button>
     </div>}
-    {publish && metadata && <div className="conversation-a2a-letter__mark"><ConversationA2ATiming {...metadata} scope="member" /></div>}
+    {publish && metadata && (metadata.message.delivery.state !== 'queued' || !originalNotice(metadata)) &&
+      <div className="conversation-a2a-letter__mark"><ConversationA2ATiming {...metadata} scope="member" /></div>}
     {!publish && <div className="conversation-a2a-letter__mark" aria-label="消息通知与处理回执">
       <NoticeReceipt scope="letter" receipt={receipt} notificationId={notificationId} timeFormatter={reading.timeFormatter} renderNoticeDetails={renderNoticeDetails} />
     </div>}
