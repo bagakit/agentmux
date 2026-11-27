@@ -1,3 +1,4 @@
+import { parseAgentMuxMessagePrefix, type AgentMuxMessagePrefix } from '@agentmux/core/agent-message-render'
 import type { AgentConversationRecord, AgentTimelineItem } from '@agentmux/core'
 import type { ConversationProjectionInput, ConversationSourceRecord } from '@agentmux/core/conversation'
 import { conversationA2ANotificationId, projectConversationReading as projectCoreReading, projectConversationWindow as projectCoreWindow, type ConversationWindowSnapshot } from '@agentmux/core/conversation'
@@ -6,7 +7,22 @@ import { conversationInvocationReadingKey, conversationSourcePresenter, type Con
 import { describeConversationInputSource } from './conversation-input-source.js'
 
 export type ConversationRecordSource = AgentConversationRecord['source']
-export type ConversationRecord = AgentConversationRecord & { speaker?: ConversationSpeaker; presentationKey?: string; invocationKey?: string; sources?: ConversationSources; coverage?: import('@agentmux/core/conversation').ConversationTimeline['coverage'] }
+export type ConversationRecord = AgentConversationRecord & { speaker?: ConversationSpeaker; referenceEvidence?: Extract<AgentMuxMessagePrefix, { kind: 'references' }>; presentationKey?: string; invocationKey?: string; sources?: ConversationSources; coverage?: import('@agentmux/core/conversation').ConversationTimeline['coverage'] }
+
+// This classifies an already-loaded reading surface. A reference never associates
+// two records, proves a notification, grants a mail read, or identifies an author.
+function nativeReferenceEvidence(record: AgentConversationRecord) {
+  if (record.original.kind !== 'native' || record.author?.kind !== 'unknown' || record.role !== 'message' ||
+    record.original.item.kind !== 'user-message' || record.original.item.conversation?.adoptedInput ||
+    record.records?.some(source => source.original.kind === 'captured') || record.original.item.collaboration ||
+    record.original.item.questionRequest || record.original.item.questionAnswers?.length || record.original.item.contentParts.length !== 1 ||
+    record.contentParts.length !== 1) return
+  const part = record.original.item.contentParts[0], body = record.contentParts[0]
+  if (part?.kind !== 'text' || body?.kind !== 'text' || part.readingRange || body.readingRange || part.contentRole || body.contentRole ||
+    !(part.text.startsWith('<amux>\n<a2a ') || part.text.startsWith('<amux:a2a ')) || part.text !== body.text) return
+  const prefix = parseAgentMuxMessagePrefix(part.text)
+  return prefix?.kind === 'references' && !prefix.declaredContexts?.length ? prefix : undefined
+}
 
 /** The Core captured producer records both ends and the logical message key.
  * A native reading can inherit these facts only from its accepted event.
@@ -76,6 +92,7 @@ function describeReading(reading: ReturnType<typeof projectCoreReading>) {
   const presentSources = conversationSourcePresenter(reading.timeline)
   const describe = (record: AgentConversationRecord): ConversationRecord => {
     const invocationKey = conversationInvocationReadingKey(record)
+    const referenceEvidence = nativeReferenceEvidence(record)
     const collaboration = record.original.kind === 'native' && record.original.item.collaboration?.kind === 'message'
       ? record.original.item.collaboration : undefined
     const noticeId = record.role === 'notice' ? conversationA2ANotificationId(record) : undefined
@@ -88,7 +105,7 @@ function describeReading(reading: ReturnType<typeof projectCoreReading>) {
       id: JSON.stringify(['native-collaboration', collaboration.source.providerId, collaboration.source.nativeSessionId, collaboration.sender ?? null]), nativeCollaboration: collaboration }
       : record.author?.kind === 'system' ? { role: 'system' as const, id: record.author.providerId ?? 'agentmux' }
       : record.author ? speakerOfUserMessage({ author: record.author, ...(authorProfile ? { authorProfile } : {}) }) : undefined
-    return { ...record, ...(savedNotice ? { presentationKey: savedNotice.id } : {}), ...(invocationKey ? { invocationKey } : {}), ...(sources ? { sources } : {}), coverage: reading.timeline.coverage, ...(speaker ? { speaker } : {}) }
+    return { ...record, ...(referenceEvidence ? { referenceEvidence } : {}), ...(savedNotice ? { presentationKey: savedNotice.id } : {}), ...(invocationKey ? { invocationKey } : {}), ...(sources ? { sources } : {}), coverage: reading.timeline.coverage, ...(speaker ? { speaker } : {}) }
   }
   return { timeline: reading.timeline, records: reading.records.map(describe), originalRecords: reading.originalRecords.map(describe), inputs: reading.inputs }
 }

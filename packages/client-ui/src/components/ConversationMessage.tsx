@@ -1,7 +1,7 @@
 import { ConversationProgressiveBody } from './ConversationProgressiveBody.js'
 import type { AgentProviderId, AgentSessionHistoryContentPart, AgentSessionHistoryCollaboration, AgentSessionHistoryMessagePhase, AgentSessionHistoryQuestionAnswer, AgentSessionUserMessage, AgentSessionUserMessageSource, AgentTimelineItemStatus } from '@agentmux/core'
 import { AMUX_PROTOCOL_DEFINITIONS } from '@agentmux/core/amux-protocol'
-import { parseAgentMuxMessagePrefix } from '@agentmux/core/agent-message-render'
+import { parseAgentMuxMessagePrefix, type AgentMuxMessagePrefix } from '@agentmux/core/agent-message-render'
 import { capturedNoticeContribution } from '../lib/conversation-records.js'
 import { savedConversationNotificationOrigin, type ConversationItemRef, type ConversationSourceRecord } from '@agentmux/core/conversation'
 import { sessionHistoryTextForReading } from '@agentmux/core/session-user-messages'
@@ -127,6 +127,7 @@ export type ConversationMessageProps = {
   /** Original input wire may carry an envelope; an already decoded journal body must not be unwrapped again. */
   contentBoundary?: ConversationContentBoundary
   /** Original Core notice identity, supplied only by the qualified platform record. */
+  referenceEvidence?: Extract<AgentMuxMessagePrefix, { kind: 'references' }> | undefined
   a2aNotificationId?: string | undefined
   notificationRecords?: readonly ConversationSourceRecord[] | undefined
   locatedSourceKey?: string | null | undefined
@@ -221,7 +222,7 @@ function ConversationCollaborationOriginal({ parts, identity, hasResources }: {
  * resolution, timeline ordering, file destinations and continuation; this component owns display. */
 export function ConversationMessage({
   active = true, sendReceipt = false, compact: compactLayout = false, processContent = false, continuation = false, expandedContent = false, bodyExpanded, onBodyExpandedChange, expandedOriginals, onOriginalExpandedChange, detailsOnlyMetadata = false, sourceLabelsInDetails = false, recordTitle, messagePhase, recordedIdentity = false, nativeCollaboration: explicitNativeCollaboration, messageDetails, messageStatus, renderSubmissionOriginal, readNativeSubmissionText, messageActions, located = false, copyText, onCopy, copyInParent = false,
-  speaker: recordedSpeaker, conversationEvent, originalRole, sources, conversationSessionId, itemRef, inputSource, publicContent, declaredTrigger, inputContext, inputContextSource, showInputSource = true, executionHostId, describeSpeaker, name, providerId, content, contentBoundary = 'wire', a2aNotificationId, notificationRecords, locatedSourceKey, messageTiming, messageHeaderTime, messageBadge, directMessage, contextInDetails, questionAnswers, questionDiagnostic, status, createdAt, timeFormatter, origin, workspaceRoot = '', homeDir = '', messageId = '',
+  speaker: recordedSpeaker, conversationEvent, originalRole, sources, conversationSessionId, itemRef, inputSource, publicContent, declaredTrigger, inputContext, inputContextSource, showInputSource = true, executionHostId, describeSpeaker, name, providerId, content, contentBoundary = 'wire', referenceEvidence, a2aNotificationId, notificationRecords, locatedSourceKey, messageTiming, messageHeaderTime, messageBadge, directMessage, contextInDetails, questionAnswers, questionDiagnostic, status, createdAt, timeFormatter, origin, workspaceRoot = '', homeDir = '', messageId = '',
   openWorkspaceFile, readPastedImage, readHistoryResource, nativeResourceRecord, openHttpLink, onContinue, selectionAction = 'annotate', onSelectAnnotation, expandedTraces: controlledTraces, onToggleTrace: controlledToggle, traceDisclosure
 }: ConversationMessageProps) {
   const readingSubmission = useContext(SubmissionPopoverReading) && sendReceipt
@@ -250,7 +251,7 @@ export function ConversationMessage({
   const isTraceOnly = !hasQuestionAnswers && parts.length > 0 && parts.every((part) =>
     part.kind === 'text' ? part.text.trim().length === 0 : !(part.kind === 'resource' && part.resourceType === 'text' && part.content?.kind === 'text'))
   const automaticOrigin = declaredTrigger !== undefined && (!recordedSpeaker || recordedSpeaker.role === 'unknown')
-  const speaker = recordedSpeaker ? recordedIdentity || automaticOrigin ? recordedSpeaker : speakerForDisplay(recordedSpeaker) : undefined
+  const speaker = recordedSpeaker ? recordedIdentity || automaticOrigin || referenceEvidence ? recordedSpeaker : speakerForDisplay(recordedSpeaker) : undefined
   const isPeerAgent = speaker?.role === 'agent' && speaker.id.length > 0 &&
     conversationSessionId !== undefined && conversationSessionId.length > 0 && speaker.id !== conversationSessionId
   const inputOrigin = speaker?.role === 'external' && speaker.external
@@ -270,9 +271,9 @@ export function ConversationMessage({
   const firstText = parts[0]?.kind === 'text' ? sessionHistoryTextForReading(parts[0]) : undefined
   const prefix = useMemo(() => {
     if (contentBoundary !== 'wire' || hasQuestionAnswers || firstText === undefined) return null
-    const parsed = parseAgentMuxMessagePrefix(firstText)
+    const parsed = referenceEvidence ?? parseAgentMuxMessagePrefix(firstText)
     return a2aNotificationId && parsed?.kind !== 'references' ? null : parsed
-  }, [contentBoundary, hasQuestionAnswers, a2aNotificationId, firstText])
+  }, [contentBoundary, hasQuestionAnswers, a2aNotificationId, firstText, referenceEvidence])
   const moteNotice = useMemo(() => isSystemContext && a2aNotificationId && contentBoundary === 'wire' && firstText !== undefined
     ? parseMoteInputNotice(firstText) : null, [isSystemContext, a2aNotificationId, contentBoundary, firstText])
   const a2aReferenceScope = a2aNotificationId ? itemRef : undefined
@@ -481,9 +482,9 @@ export function ConversationMessage({
       {headerDeclarations ? <ConversationDeclarations contexts={headerDeclarations} /> : null}
     </span> : null,
     feedback: copyState === 'failed' ? <span className="log-turn__copy-error" role="alert">{copyReadError ?? 'Copy failed'} · Retry Copy</span> : null,
-    details: isIncoming || speaker?.role === 'agent' || isSystemContext || messageDetails || envelopeDetails || recordedIdentity || detailsOnlyMetadata || sourceLabelsInDetails && sources || nativeCollaboration || processContent && recordedTime
+    details: referenceEvidence || isIncoming || speaker?.role === 'agent' || isSystemContext || messageDetails || envelopeDetails || recordedIdentity || detailsOnlyMetadata || sourceLabelsInDetails && sources || nativeCollaboration || processContent && recordedTime
       ? <ConversationInputDetails messageId={messageId} source={inputSource} publicContent={publicContent} executionHostId={executionHostId} speaker={recordedSpeaker}
-        declaredAgentSessionId={prefix?.declaredAgentSessionId} sourceDeclaration={isDeclaredSender ? prefix.sourceLabel : undefined} describeSpeaker={describeSpeaker} recordedIdentity={recordedIdentity} protocolDetails={envelopeDetails && firstText !== undefined ? <ConversationA2AProtocolDetails prefix={envelopeDetails} raw={firstText} inMessageDetails declaredIdentity={unverifiedEnvelope ? senderIdentity : null} /> : null} floating={Boolean(envelopeDetails) || !embeddedContent && (!isSystemContext || Boolean(eventFace)) && !nativeCollaboration}>
+        declaredAgentSessionId={prefix?.declaredAgentSessionId} sourceDeclaration={isDeclaredSender ? prefix.sourceLabel : undefined} describeSpeaker={describeSpeaker} recordedIdentity={Boolean(referenceEvidence) || recordedIdentity} protocolDetails={envelopeDetails && firstText !== undefined ? <ConversationA2AProtocolDetails prefix={envelopeDetails} raw={firstText} inMessageDetails declaredIdentity={unverifiedEnvelope ? senderIdentity : null} /> : null} floating={Boolean(envelopeDetails) || !embeddedContent && (!isSystemContext || Boolean(eventFace)) && !nativeCollaboration}>
         {readingSubmission && person ? <ConversationPersonIdentity avatar={avatar} name={person.name} identified={person.identified} sessionId={person.sessionId} /> : null}
         {recordedTime ? <dl className="conversation-input-details__facts"><dt>原记录时间</dt><dd>{recordedTime}</dd></dl> : null}
         {sourceLabelsInDetails && directToolPart && sources?.parts[0] ? <dl className="conversation-input-details__facts"><dt>工具内容来源</dt><dd><ConversationSourceLabels sources={sources.parts[0]} /></dd></dl> : null}
@@ -504,6 +505,7 @@ export function ConversationMessage({
   return (
     <ContentCopyIntentContext.Provider value={messageCopy.cancelPreparation}><div
       className={primaryNotice || moteNotice ? "conversation-a2a-notice" : "log-turn"}
+      data-reference-evidence={referenceEvidence ? true : undefined}
       data-compact={compact || undefined}
       data-body-first={bodyFirst || undefined}
       data-send-receipt={sendReceipt || undefined}
@@ -525,7 +527,7 @@ export function ConversationMessage({
       data-speaker-role={unverifiedEnvelope ? recordedSpeaker?.role : speaker?.role}
       data-speaker-relation={isPeerAgent ? 'other-agent' : undefined}
       data-person-identity={person && !embeddedContent && !nativeCollaboration ? true : undefined}
-      data-message-direction={isIncoming ? 'incoming' : 'outgoing'}
+      data-message-direction={referenceEvidence ? undefined : isIncoming ? 'incoming' : 'outgoing'}
       data-conversation-event-kind={eventFace ? triggerCard ?? 'system' : undefined}
       data-automatic-trigger={triggerCard}
       data-declared-source={prefix?.sourceLabel}
@@ -534,7 +536,12 @@ export function ConversationMessage({
       data-message-bubble={!unverifiedEnvelope && messagePhase !== 'progress' && !compact && !isTraceOnly && (speaker?.role === 'agent' || speaker?.role === 'human' || speaker?.role === 'external') ? 'true' : undefined}
       data-message-layout={!unverifiedEnvelope && messageLayout === 'stacked' && messagePhase !== 'progress' && !compact && !isTraceOnly && speaker?.role === 'human' ? 'stacked' : undefined}
     >
-      {moteNotice ? <>
+      {referenceEvidence && firstText !== undefined ? <div className="log-turn__head">
+        <ConversationProtocolButton identity={referenceEvidence} inline label="原信引用">
+          <ConversationA2AProtocolDetails prefix={referenceEvidence} raw={firstText} inMessageDetails />
+        </ConversationProtocolButton>
+        {card.time}{card.actions}{card.details}{card.feedback}
+      </div> : moteNotice ? <>
         <ConversationMoteNotice identity={readingIdentity} notice={moteNotice} scope={a2aReferenceScope} routeHostId={executionHostId} active={active} time={card.time} />
         {parts.length > 1 ? renderBody() : null}
       </> : primaryNotice && savedNotificationOrigin ? null : primaryNotice ? <>

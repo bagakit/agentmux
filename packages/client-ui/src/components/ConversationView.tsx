@@ -271,7 +271,7 @@ export const ConversationView = memo(function ConversationView({
       const described = speaker && item.kind !== 'system-message' && !a2aNotificationId ? describeSpeaker?.(speaker) : undefined
       const sourceId = record.records?.find(source => source.original.item === item)?.id ?? record.id
       const bodyExpanded = choices.get(sourceId)
-      const body = <ConversationMessage directMessage={nativeDirectMessage(record)}
+      const body = <ConversationMessage directMessage={nativeDirectMessage(record)} referenceEvidence={record.referenceEvidence}
           readNativeSubmissionText={record.sources?.submissions?.length ? () => fullNativeSubmissionText(record, item, itemRef) : undefined} sources={record.sources} {...(record.event ? { conversationEvent: record.event } : {})} messageId={messageIdForRecord?.(item) ?? user?.id ?? recordId} conversationSessionId={sessionId}
           expandedContent={Boolean(original)} {...(bodyExpanded === undefined ? {} : { bodyExpanded })} onBodyExpandedChange={open => setOriginalChoice(sourceId, open)}
           expandedOriginals={expandedOriginals} onOriginalExpandedChange={setOriginalChoice} {...(locatedMessageKey ? { locatedSourceKey: locatedMessageKey } : {})}

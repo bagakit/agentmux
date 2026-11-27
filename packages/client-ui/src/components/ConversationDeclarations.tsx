@@ -23,11 +23,10 @@ export function ConversationDeclarations({ contexts, inline = false }: { context
   </ConversationProtocolButton>
 }
 
-export function ConversationProtocolButton({ identity, inline = false, children }: { identity: object; inline?: boolean; children: ReactNode }) {
+export function ConversationProtocolButton({ identity, inline = false, label = inline ? '附带说明' : '查看 AMUX 协议', children }: { identity: object; inline?: boolean; label?: string; children: ReactNode }) {
   const id = useId()
   const [opened, setOpened] = useState<{ identity: object; button: HTMLButtonElement } | null>(null)
   const anchor = opened?.identity === identity ? opened.button : null
-  const label = inline ? '附带说明' : '查看 AMUX 协议'
   return <>
     <button type="button" className={inline ? 'conversation-declaration__toggle' : 'log-turn__action conversation-declaration__icon'}
       title={label} aria-label={label} aria-haspopup="dialog" aria-expanded={Boolean(anchor)} aria-controls={anchor ? id : undefined}
