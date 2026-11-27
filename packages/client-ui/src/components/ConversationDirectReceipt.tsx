@@ -34,7 +34,7 @@ export function ConversationDirectSource(props: InspectorProps) {
   return <><button type="button" className="conversation-a2a-kind" data-direct-message aria-label="直发 · 查看原信回执"
     aria-haspopup="dialog" aria-expanded={Boolean(anchor)} aria-controls={anchor ? id : undefined} title="查看原信回执"
     onClick={event => setAnchor(anchor ? null : event.currentTarget)}>{source}</button>
-    {anchor && <ConversationDetailPopover anchor={anchor} id={id} title="原信回执" onClose={() => setAnchor(null)}>
+    {anchor && <ConversationDetailPopover anchor={anchor} avoidOverlapWith={anchor.closest<HTMLElement>('.log-turn')} id={id} title="原信回执" onClose={() => setAnchor(null)}>
       <ConversationDirectReceiptInspector {...props} inspect />
     </ConversationDetailPopover>}</>
 }
