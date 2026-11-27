@@ -1,4 +1,5 @@
 import type { AgentSessionControl, SessionSnapshot } from '../../../shared/contracts'
+import { composerDraftEditOwner } from './composer-draft-edits'
 import { agentSessionPresentationIndex } from './session-presentation'
 import { pendingSteerInput } from './steer-queue-delivery'
 
@@ -27,7 +28,9 @@ export function observeAgentInputOccupation(store: {
     const changed = new Set<string>()
     for (const key of ['agentComposerDrafts', 'agentSteerQueues', 'agentSteerInFlight'] as const) {
       if (state[key] === previous[key]) continue
-      for (const id of new Set([...Object.keys(previous[key]), ...Object.keys(state[key])])) {
+      const owner = key === 'agentComposerDrafts' ? composerDraftEditOwner(previous[key], state[key]) : undefined
+      const ids = owner === undefined ? new Set([...Object.keys(previous[key]), ...Object.keys(state[key])]) : [owner]
+      for (const id of ids) {
         if (state[key][id] !== previous[key][id]) changed.add(id)
       }
     }

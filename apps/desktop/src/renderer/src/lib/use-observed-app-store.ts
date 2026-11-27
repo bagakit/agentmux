@@ -1,6 +1,7 @@
 import { goalDiscussionSessionBindings } from '@agentmux/host/goal-discussion-bindings'
 import { useCallback, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from 'react'
 import { useAppStore, currentCoreSpatialGraph } from '../store'
+import { composerDraftEditOwner } from './composer-draft-edits'
 import { rendererPerformance } from './renderer-performance'
 import { agentSessionPresentationIndex, onlyAgentActivityTimeChanged, sessionPresentationById } from './session-presentation'
 import { workbenchNavigationTabs } from './workbench-navigation-catalog'
@@ -121,7 +122,9 @@ function notify(current: State, previous: State): void {
   for (const key of sessionFacts) {
     if (current[key] === previous[key]) continue
     const before = previous[key], after = current[key]
-    for (const id of scopesBySession.keys()) {
+    const owner = key === 'agentComposerDrafts' ? composerDraftEditOwner(previous[key], current[key]) : undefined
+    const ids = owner === undefined ? scopesBySession.keys() : [owner]
+    for (const id of ids) {
       if (before?.[id] !== after?.[id] || key === 'timelines' && timelineRevisions.get(id) !== current.timelines[id]?.revision) addSession(id, key)
     }
   }
