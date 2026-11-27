@@ -7,6 +7,7 @@ import { agent, config } from './helpers/workface-control-fixture'
 import { useAppStore } from '../src/renderer/src/store'
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
 import { spatialCatalog } from '../src/renderer/src/lib/space-agent-control'
+import { parseConversationQuote } from '@agentmux/core/conversation-quote'
 import { annotationCreationRequest } from '../src/renderer/src/lib/conversation-annotation-delivery'
 import { executeWorkfaceAgentView } from '../src/renderer/src/lib/workface-agent-view'
 import { SessionPane } from '../src/renderer/src/components/SessionPane'
@@ -66,7 +67,8 @@ it('creates an annotation request from the exact alias Pane using canonical sour
   expect(spatialCatalog(useAppStore.getState(), []).regions.find(region => region.regionId === origin.regionId)?.agentSessionId).toBe(canonical)
   const request = annotationCreationRequest(alias, origin, 'codex', annotation, 'original-annotation')
   expect(request.destination).toMatchObject({ displayWorkspaceId: origin.workspaceId, groupId: origin.tabGroupId, newTab: true })
-  expect(request.content).toMatchObject({ executionWorkspaceId: 'resource', prompt: expect.stringContaining(`Source Agent Session: "${canonical}"`) })
+  expect(request.content).toMatchObject({ kind: 'new-agent', executionWorkspaceId: 'resource' })
+  expect(parseConversationQuote(request.content.kind === 'new-agent' ? request.content.prompt! : '')).toEqual({ ...annotation, sourceSessionId: canonical })
   expect(() => annotationCreationRequest(alias, { ...origin, regionId: 'replaced-region' }, 'codex', annotation, 'original-annotation')).toThrow(/显示位置/)
   expect(useAppStore.getState().agentComposerDrafts[alias]).toBe('Original draft')
 })

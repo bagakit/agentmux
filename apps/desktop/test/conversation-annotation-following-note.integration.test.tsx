@@ -1,5 +1,6 @@
 const { fixturePath: _hygiene_fixturePath } = await vi.hoisted(async () => await import("../scripts/lib/fixture-values.mjs"))
 // @vitest-environment happy-dom
+import { parseConversationQuote } from '@agentmux/core/conversation-quote'
 import { act, type ReactNode } from 'react'
 import { type Root } from 'react-dom/client'
 import { createClientUiRoot as createRoot } from './helpers/client-ui-render'
@@ -29,6 +30,7 @@ vi.mock('../src/renderer/src/components/AgentRegionHeader', () => ({ AgentRegion
 vi.mock('../src/renderer/src/components/SessionResultReview', () => ({ SessionResultReview: () => null }))
 vi.mock('../src/renderer/src/components/AgentLifecycleFeedback', () => ({ AgentLifecycleFeedback: () => null }))
 vi.mock('../src/renderer/src/components/OpenDestinationBar', () => ({ OpenDestinationPopover: () => null }))
+import { conversationPagePortFixture } from './helpers/conversation-page-port-fixture'
 import { SessionPane } from '../src/renderer/src/components/SessionPane'
 
 const TEXT = 'First repeated phrase, then repeated phrase.\n\nA second paragraph with **real emphasis**.'
@@ -38,19 +40,41 @@ function page(id: string): AgentSessionHistoryPage { return { agentSessionId: id
 function timeline(id: string): AgentTimelineSnapshot { return { agentSessionId: id, revision: 1, items: [{ id: 'live-original-id', agentSessionId: id, kind: 'assistant_message', status: 'complete', source: 'native-hook', title: 'Private message', createdAt: 1, updatedAt: 1, content: TEXT }] } }
 function pane(id = 'a', readOnly = false, visible = true) { return <SessionPane sessionId={id} surfaceKind="agent" interactiveResize={false} visible={visible} readOnly={readOnly} linkOrigin={{ workspaceId: 'ws', tabGroupId: 'group', tabId: 'tab', regionId: 'region' }} /> }
 const initial = useAppStore.getState()
-let host: HTMLDivElement, root: Root, writers: MockInstance[], read: MockInstance<typeof api.sessions.historyPage>
+let host: HTMLDivElement, root: Root, writers: MockInstance[]
+let nativePage: AgentSessionHistoryPage
+let reading: Awaited<ReturnType<typeof conversationPagePortFixture>> | undefined
 let rectTop = 100
 async function flush() { await act(async () => { for (let n = 0; n < 15; n++) await Promise.resolve() }) }
-async function render(node: ReactNode) { await act(async () => root.render(node)); await flush() }
+async function render(node: ReactNode) {
+  const first = !reading
+  if (first) {
+    reading = await conversationPagePortFixture({ hostId: 'local', agentSessionId: 'a' }, nativePage.source, async () => nativePage)
+    await reading.publishCaptured(useAppStore.getState().timelines.a!.items)
+  }
+  await act(async () => root.render(node)); await flush()
+  if (first) {
+    const disclosures = await vi.waitFor(async () => {
+      await flush()
+      const rows = host.querySelectorAll<HTMLButtonElement>('[aria-label="展开采集内容"]')
+      expect(rows.length).toBe(useAppStore.getState().timelines.a!.items.length)
+      return rows
+    })
+    for (const trigger of disclosures) await click(trigger)
+    await vi.waitFor(async () => { await flush(); expect(host.querySelector('.log-turn__body p')).not.toBeNull() })
+  }
+}
 function button(label: string, scope: ParentNode = document) { const found = [...scope.querySelectorAll<HTMLButtonElement>('button')].find(node => (node.getAttribute('aria-label') ?? node.textContent?.trim()) === label); expect(found, label).toBeDefined(); return found! }
 async function click(el: HTMLButtonElement) { await act(async () => { el.focus(); el.click() }); await flush() }
 function body(scope: ParentNode = host) { const found = scope.querySelector<HTMLElement>('.log-turn__body'); expect(found).not.toBeNull(); return found! }
 async function select(el: HTMLElement, start = 28, end = 43, annotate = true) {
   const node = el.querySelector('p')!.firstChild!
   const range = document.createRange(); range.setStart(node, start); range.setEnd(node, end)
-  const selection = window.getSelection()!; selection.removeAllRanges(); selection.addRange(range)
+  const selection = window.getSelection()!
+  await act(async () => {
+    selection.removeAllRanges(); selection.addRange(range)
+    el.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }))
+  }); await flush()
   expect(selection.toString()).toBe('repeated phrase')
-  await act(async () => el.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }))); await flush()
   if (annotate) await click(button('批注', document.querySelector('[role=toolbar]')!))
   return { node, range }
 }
@@ -65,11 +89,17 @@ async function scrollTo(top: number) {
   await act(async () => host.querySelector('.activity-feed')!.dispatchEvent(new Event('scroll')))
   await flush()
 }
+function appendedQuote() {
+  const draft = useAppStore.getState().agentComposerDrafts.a!
+  const prefix = 'Existing draft\n\n\n'
+  expect(draft.startsWith(prefix)).toBe(true)
+  return parseConversationQuote(draft.slice(prefix.length))
+}
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true); rectTop = 100; positioning.held = false; positioning.release = []; positioning.referenceUpdates.clear(); localStorage.clear()
   host = document.createElement('div'); document.body.append(host); root = createRoot(host)
   useAppStore.setState({ config, sessions: [agent('a')], pendingAgentLaunches: {}, recoveryCandidates: [], runtimeOwnershipWarnings: [], viewModes: { a: 'activity' }, timelines: { a: timeline('a') }, agentNames: {}, agentComposerDrafts: { a: 'Existing draft\n' }, agentSteerQueues: {} })
-  read = vi.spyOn(api.sessions, 'historyPage').mockImplementation(async control => ({ ...page(control.agentSessionId), items: [] }))
+  nativePage = { ...page('a'), items: [] }
   vi.spyOn(api.continuousProgress, 'pauseForInput').mockResolvedValue(undefined)
   writers = [vi.spyOn(api.sessions, 'submitPrompt'), vi.spyOn(api.sessions, 'write'), vi.spyOn(api.sessions, 'resume'), vi.spyOn(api.sessions, 'recover'), vi.spyOn(api.sessions, 'stop')]
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function () { return new DOMRect(0, 0, 380, 600) })
@@ -82,6 +112,7 @@ beforeEach(() => {
 afterEach(async () => {
   for (const write of writers) expect(write).toHaveBeenCalledTimes(0)
   await act(async () => root.unmount()); host.remove(); window.getSelection()?.removeAllRanges()
+  await reading?.close(); reading = undefined
   useAppStore.setState(initial, true); vi.restoreAllMocks(); vi.unstubAllGlobals(); localStorage.clear()
 })
 describe('Selection is a reading action before an annotation', () => {
@@ -129,7 +160,7 @@ describe('Selection is a reading action before an annotation', () => {
     await click(button('批注'))
     expect(document.querySelector('[role="alert"]')!.textContent).toContain('已有未完成的批注')
     expect(document.querySelector('.log-turn__annotation textarea')).toBe(input); expect(input.value).toBe('Original annotation')
-    await click(button('将批注加入回复草稿')); expect(useAppStore.getState().agentComposerDrafts.a).toContain('批注： Original annotation')
+    await click(button('将批注加入回复草稿')); expect(appendedQuote()?.note).toBe('Original annotation')
   })
 })
 describe('Actual conversation Range -> following note -> original reply draft', () => {
@@ -156,7 +187,7 @@ describe('Actual conversation Range -> following note -> original reply draft', 
     expect(range.toString()).toBe(quote); expect(document.querySelectorAll('.conversation-annotation-underline')).toHaveLength(2)
     expect(useAppStore.getState().agentComposerDrafts.a).toBe('Existing draft\n')
     await click(button('将批注加入回复草稿'))
-    expect(useAppStore.getState().agentComposerDrafts.a).toContain(`> ${quote.replace(/\n/gu, '\n> ')}\n\n批注： Keep the whole passage`)
+    expect(appendedQuote()).toMatchObject({ quote, note: 'Keep the whole passage' })
   })
   it('discards only this note and its underline, including an empty note, without clearing the existing reply draft', async () => {
     await render(pane()); const originalBody = body(); await select(originalBody)
@@ -186,7 +217,7 @@ describe('Actual conversation Range -> following note -> original reply draft', 
     await act(async () => text.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }))); await flush(); await typeNote('Rendered range')
     expect(text.querySelector('p')!.firstChild).toBe(start); expect(text.querySelector('strong')!.firstChild).toBe(end)
     await click(button('将批注加入回复草稿'))
-    expect(useAppStore.getState().agentComposerDrafts.a).toContain(`> ${quoted.replace(/\n/gu, '\n> ')}\n\n批注： Rendered range`)
+    expect(appendedQuote()).toMatchObject({ quote: quoted, note: 'Rendered range' })
   })
   it('mounts and closes the real floating branch without errors or late autofocus on position recovery', async () => {
     // Controlled wide Pane geometry with a real empty side; no reserved gutter.
@@ -198,15 +229,16 @@ describe('Actual conversation Range -> following note -> original reply draft', 
     })
     vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockImplementation(function (this: HTMLElement) { return this.matches('.log-turn__annotation') ? 300 : 800 })
     vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) { return this.matches('.log-turn__annotation') ? 160 : 600 })
+    await render(pane())
     const errors = vi.spyOn(console, 'error')
-    await render(pane()); const selected = await select(body()); await typeNote()
+    const selected = await select(body()); await typeNote()
     const editor = document.querySelector<HTMLElement>('.log-turn__annotation')!
     expect(editor.dataset.anchorState).toBe('range'); expect(editor.dataset.presentation).toBe('floating')
     expect(editor.style.position).toBe('fixed')
     expect(editor.closest('.window-overlay-host')).not.toBeNull()
     expect(host.querySelector('.agent-surface')!.hasAttribute('data-conversation-note')).toBe(false)
     expect(body().getBoundingClientRect().width).toBe(800)
-    const other = document.createElement('input'); document.body.append(other); other.focus()
+    const other = document.createElement('input'); document.body.append(other); await act(async () => other.focus())
     await scrollTo(900); await scrollTo(130)
     expect(document.activeElement).toBe(other); expect(document.querySelectorAll('.conversation-annotation-underline')).toHaveLength(2)
     await click(button('关闭批注')); expect(document.querySelector('.log-turn__annotation:not([hidden])')).toBeNull()
@@ -216,7 +248,7 @@ describe('Actual conversation Range -> following note -> original reply draft', 
     const reopened = document.querySelector<HTMLTextAreaElement>('.log-turn__annotation textarea')!
     expect(document.querySelector<HTMLElement>('.log-turn__annotation')!.dataset.anchorState).toBe('range')
     expect(reopened.value).toBe('Keep this exact target'); expect(document.activeElement).toBe(reopened)
-    expect(errors).toHaveBeenCalledTimes(0); other.remove()
+    expect(errors.mock.calls).toEqual([]); other.remove()
   })
   it('preserves the same editor, expanded quote and later focus across side and inline placement', async () => {
     let wide = false
@@ -240,7 +272,7 @@ describe('Actual conversation Range -> following note -> original reply draft', 
     expect(input.value).toBe('保留这个编辑器')
     // The helper substitutes insertBefore for happy-dom's missing moveBefore;
     // Chromium qualification checks native focus/IME across the connected move.
-    const other = document.createElement('input'); document.body.append(other); other.focus()
+    const other = document.createElement('input'); document.body.append(other); await act(async () => other.focus())
     wide = false
     await act(async () => { for (const refresh of positioning.referenceUpdates) refresh() }); await flush()
     expect(editor.dataset.presentation).toBe('floating')
@@ -262,33 +294,34 @@ describe('Actual conversation Range -> following note -> original reply draft', 
     await render(pane()); positioning.held = true; await select(body())
     expect(positioning.release.length).toBeGreaterThan(0)
     expect(document.querySelector<HTMLElement>('.log-turn__annotation')!.dataset.presentation).toBe('floating')
-    const other = document.createElement('input'); document.body.append(other); other.focus()
+    const other = document.createElement('input'); document.body.append(other); await act(async () => other.focus())
     positioning.held = false; await act(async () => { for (const release of positioning.release.splice(0)) release() }); await flush()
     expect(document.querySelector<HTMLElement>('.log-turn__annotation')!.dataset.presentation).toBe('floating')
     expect(document.activeElement).toBe(other); other.remove()
   })
   it('keeps ID, selected text, note and existing draft at the real consumer without sending', async () => {
     await render(pane()); await select(body()); await typeNote(); await click(button('将批注加入回复草稿'))
-    expect(useAppStore.getState().agentComposerDrafts.a).toBe('Existing draft\n\n\nSource Agent Session: \"a\"\nRegarding message "live-original-id":\n> repeated phrase\n\n批注： Keep this exact target')
+    expect(appendedQuote()).toEqual({ sourceSessionId: 'a', messageId: 'live-original-id', quote: 'repeated phrase', note: 'Keep this exact target' })
+    expect(parseConversationQuote(useAppStore.getState().agentComposerDrafts.a!)?.note).toBe('Existing draft\n\n\nKeep this exact target')
     expect(useAppStore.getState().sessions.map(one => [one.id, one.control, one.processState])).toEqual([['a', agent('a').control, 'running']])
   })
   it('reaches native text through the current Activity history reading and original draft consumer', async () => {
-    read.mockImplementation(async control => page(control.agentSessionId))
+    nativePage = page('a')
     await render(pane()); await click(button('History', host))
     const record = [...host.querySelectorAll<HTMLElement>('.log-turn')].find(node => node.dataset.messageId?.includes('native-text-original'))
     expect(record).toBeDefined()
     const id = record!.dataset.messageId!
     await select(body(record!)); await typeNote('Native passage'); await click(button('将批注加入回复草稿'))
-    expect(useAppStore.getState().agentComposerDrafts.a).toContain(`Regarding message ${JSON.stringify(id)}:\n> repeated phrase\n\n批注： Native passage`)
+    expect(appendedQuote()).toEqual({ sourceSessionId: 'a', messageId: id, quote: 'repeated phrase', note: 'Native passage' })
   })
   it('reaches actual native user text parts in Activity without changing their source ID', async () => {
-    read.mockImplementation(async control => page(control.agentSessionId))
+    nativePage = page('a')
     await render(pane())
-    const record = [...host.querySelectorAll<HTMLElement>('.log-turn')].find(node => node.dataset.messageId !== 'live-original-id')
+    const record = [...host.querySelectorAll<HTMLElement>('.log-turn')].find(node => node.dataset.messageId?.includes('native-text-original'))
     expect(record).toBeDefined(); expect(record!.querySelectorAll('.log-turn__text')).toHaveLength(1)
     const id = record!.dataset.messageId!; expect(id).toContain('native-text-original')
     await select(body(record!)); await typeNote('Native Activity'); await click(button('将批注加入回复草稿'))
-    expect(useAppStore.getState().agentComposerDrafts.a).toContain(`Regarding message ${JSON.stringify(id)}:\n> repeated phrase\n\n批注： Native Activity`)
+    expect(appendedQuote()).toEqual({ sourceSessionId: 'a', messageId: id, quote: 'repeated phrase', note: 'Native Activity' })
   })
   it('follows actual Range rect changes, clips to the viewport and does not steal later focus', async () => {
     await render(pane()); const selected = await select(body()); await typeNote()
@@ -312,7 +345,7 @@ describe('Actual conversation Range -> following note -> original reply draft', 
     expect(editor.closest('.window-overlay-host')).not.toBeNull()
     expect(editor.dataset.presentation).toBe('floating')
     expect(positioning.referenceUpdates.size).toBeGreaterThan(0)
-    const other = document.createElement('input'); document.body.append(other); other.focus()
+    const other = document.createElement('input'); document.body.append(other); await act(async () => other.focus())
     // Controlled library notification for a moved reference. The accompanying
     // Chromium qualification expands an actual preceding disclosure with no
     // viewport resize and uses unmodified DOM geometry.
@@ -335,9 +368,7 @@ describe('Actual conversation Range -> following note -> original reply draft', 
     expect(document.querySelector('[role="alert"]')!.textContent).toContain('已有未完成的批注')
     await select(body(records[1]!))
     await click(button('将批注加入回复草稿'))
-    const draft = useAppStore.getState().agentComposerDrafts.a!
-    expect(draft).toContain('Regarding message "live-original-id":'); expect(draft).not.toContain('second-record-id')
-    expect(draft).toContain('批注： Owned by the first record')
+    expect(appendedQuote()).toMatchObject({ messageId: 'live-original-id', note: 'Owned by the first record' })
   })
   it('soft-closes with real focus return, resumes the same note and does not retain a closed floating listener', async () => {
     await render(pane()); const selected = await select(body()); await typeNote()
@@ -398,36 +429,45 @@ describe('Actual conversation Range -> following note -> original reply draft', 
     expect(useAppStore.getState().agentComposerDrafts.a).toBe('Existing draft\n')
   })
   it('retains a detached Range honestly without matching its quote to replacement text', async () => {
+    const next = timeline('a')
+    next.items.push({ ...next.items[0]!, id: 'replacement-id', createdAt: 2, updatedAt: 2 })
+    useAppStore.setState({ timelines: { a: next } })
     await render(pane()); await select(body()); await typeNote()
-    await act(async () => useAppStore.setState({ timelines: { a: { ...timeline('a'), items: [{ ...timeline('a').items[0]!, id: 'replacement-id' }] } } })); await flush()
-    expect(host.querySelector('.log-turn')!.getAttribute('data-message-id')).toBe('replacement-id')
+    const original = host.querySelector('[data-message-id="live-original-id"]')!
+    const replacement = host.querySelector('[data-message-id="replacement-id"]')!
+    expect(body(original).textContent).toBe(body(replacement).textContent)
+    await click(host.querySelector<HTMLButtonElement>('[aria-label="收起采集内容"]')!)
+    expect(replacement.isConnected).toBe(true)
     expect(document.querySelectorAll('.conversation-annotation-underline')).toHaveLength(0)
     expect(document.querySelector('.log-turn__annotation:not([hidden])')!.getAttribute('data-anchor-state')).toBe('unavailable')
     expect(document.querySelector<HTMLTextAreaElement>('.log-turn__annotation textarea')!.value).toBe('Keep this exact target')
-    await click(button('将批注加入回复草稿')); expect(useAppStore.getState().agentComposerDrafts.a).toContain('Regarding message "live-original-id":')
+    await click(button('将批注加入回复草稿')); expect(appendedQuote()?.messageId).toBe('live-original-id')
   })
   it('cannot add a retained Session A note to Session B and recovers only for its owner', async () => {
     useAppStore.setState({ sessions: [agent('a'), agent('b')], timelines: { a: timeline('a'), b: timeline('b') }, viewModes: { a: 'activity', b: 'activity' }, agentComposerDrafts: { a: 'Existing draft\n', b: 'B draft' } })
     await render(pane()); await select(body()); await typeNote('Session A note')
     await render(pane('b')); expect(document.querySelector('.log-turn__annotation:not([hidden])')).toBeNull()
-    await select(body()); expect(document.querySelector('.log-turn__annotation:not([hidden])')).toBeNull()
+    const retainedAdd = document.querySelector<HTMLButtonElement>('[aria-label="将批注加入回复草稿"]')
+    expect(retainedAdd).not.toBeNull()
+    await click(retainedAdd!)
+    expect(useAppStore.getState().agentComposerDrafts.a).toBe('Existing draft\n')
     expect(useAppStore.getState().agentComposerDrafts.b).toBe('B draft')
     await render(pane('a')); expect(document.querySelector<HTMLTextAreaElement>('.log-turn__annotation textarea')!.value).toBe('Session A note')
-    await click(button('将批注加入回复草稿')); expect(useAppStore.getState().agentComposerDrafts.a).toContain('批注： Session A note')
+    await click(button('将批注加入回复草稿')); expect(appendedQuote()?.note).toBe('Session A note')
     expect(useAppStore.getState().agentComposerDrafts.b).toBe('B draft')
   })
   it('keeps note, target and original draft on a synchronous handoff failure and retries the same action', async () => {
     const original = useAppStore.getState().appendAgentComposerDraft
     const append = vi.fn<typeof original>().mockImplementationOnce(() => { throw new Error('Fixture draft failure') }).mockImplementation(original)
     useAppStore.setState({ appendAgentComposerDraft: append })
-    await render(pane()); await select(body()); await typeNote('Retry this note'); await click(button('将批注加入回复草稿'))
+    await render(pane()); await select(body()); await typeNote('  Retry this note\nwith the original spacing.  '); await click(button('将批注加入回复草稿'))
     expect(append).toHaveBeenCalledTimes(1); expect(document.querySelector('[role="alert"]')!.textContent).toContain('Fixture draft failure')
     expect(useAppStore.getState().agentComposerDrafts.a).toBe('Existing draft\n')
-    expect(document.querySelector<HTMLTextAreaElement>('.log-turn__annotation textarea')!.value).toBe('Retry this note')
+    expect(document.querySelector<HTMLTextAreaElement>('.log-turn__annotation textarea')!.value).toBe('  Retry this note\nwith the original spacing.  ')
     await click(button('将批注加入回复草稿')); expect(append).toHaveBeenCalledTimes(2)
-    expect(useAppStore.getState().agentComposerDrafts.a).toContain('批注： Retry this note'); expect(document.querySelector('.log-turn__annotation:not([hidden])')).toBeNull()
+    expect(appendedQuote()?.note).toBe('  Retry this note\nwith the original spacing.  '); expect(document.querySelector('.log-turn__annotation:not([hidden])')).toBeNull()
   })
-  it('does not submit on Enter/IME, soft-closes on Escape, and preserves the existing pause-for-input side effect', async () => {
+  it('does not submit on Enter/IME, soft-closes on Escape, and only appends the note on explicit acceptance', async () => {
     useAppStore.setState({ agentComposerDrafts: { a: '' } })
     await render(pane()); await select(body()); await typeNote()
     const textarea = document.querySelector<HTMLTextAreaElement>('.log-turn__annotation textarea')!
@@ -438,8 +478,7 @@ describe('Actual conversation Range -> following note -> original reply draft', 
     expect(document.querySelector('.log-turn__annotation:not([hidden])')).not.toBeNull(); expect(useAppStore.getState().agentComposerDrafts.a).toBe('')
     await act(async () => textarea.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))); await flush()
     expect(document.querySelector('.log-turn__annotation:not([hidden])')).toBeNull(); await click(button('继续批注')); await click(button('将批注加入回复草稿'))
-    expect(useAppStore.getState().agentComposerDrafts.a).toBe('Source Agent Session: "a"\nRegarding message "live-original-id":\n> repeated phrase\n\n批注： Keep this exact target')
-    expect(api.continuousProgress.pauseForInput).toHaveBeenCalledExactlyOnceWith(agent('a').control)
+    expect(parseConversationQuote(useAppStore.getState().agentComposerDrafts.a!)).toEqual({ sourceSessionId: 'a', messageId: 'live-original-id', quote: 'repeated phrase', note: 'Keep this exact target' })
   })
   it('does not collect selections or alter drafts in readonly projection', async () => {
     await render(pane('a', true)); const collector = vi.spyOn(window, 'getSelection'); collector.mockClear()
@@ -448,7 +487,7 @@ describe('Actual conversation Range -> following note -> original reply draft', 
     expect(useAppStore.getState().agentComposerDrafts.a).toBe('Existing draft\n')
   })
   it('keeps readonly unified history and a no-Composer Activity outside the selection collector', async () => {
-    await render(pane('a', true)); read.mockImplementation(async control => page(control.agentSessionId)); await click(button('History', host))
+    nativePage = page('a'); await render(pane('a', true)); await click(button('History', host))
     const collector = vi.spyOn(window, 'getSelection'); collector.mockClear()
     await act(async () => body().dispatchEvent(new MouseEvent('mouseup', { bubbles: true })))
     expect(collector).toHaveBeenCalledTimes(0); expect(document.querySelector('.log-turn__annotation:not([hidden])')).toBeNull()

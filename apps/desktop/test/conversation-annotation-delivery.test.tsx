@@ -15,7 +15,8 @@ import { useAppStore, MAX_AGENT_STEER_QUEUE_ENTRIES } from '../src/renderer/src/
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
 import { desktopSpatialGraph } from '../src/renderer/src/lib/desktop-spatial-state'
 import { scratchTopicsScope } from '../src/renderer/src/lib/scratch-topic-snapshots'
-import { annotationRecipients, formatConversationAnnotation } from '../src/renderer/src/lib/conversation-annotation-delivery'
+import { parseConversationQuote } from '@agentmux/core/conversation-quote'
+import { annotationRecipients } from '../src/renderer/src/lib/conversation-annotation-delivery'
 import { ConversationAnnotationDelivery } from '../src/renderer/src/components/ConversationAnnotationDelivery'
 import { SessionPane } from '../src/renderer/src/components/SessionPane'
 import { createClientUiRoot } from './helpers/client-ui-render'
@@ -150,7 +151,7 @@ it('sends exactly to the default current Agent through real queue admission, wit
   await mount(); await click(button('发送批注')); await click(button('发送批注'))
   expect(accepted).toHaveBeenCalledExactlyOnceWith('已加入发送队列')
   const queue = useAppStore.getState().agentSteerQueues.source!
-  expect(queue).toHaveLength(1); expect(queue[0]!.text).toBe(formatConversationAnnotation(annotation, 'source')); expect(queue[0]!.origin).toBe('manual')
+  expect(queue).toHaveLength(1); expect(parseConversationQuote(queue[0]!.text)).toEqual({ ...annotation, sourceSessionId: 'source' }); expect(queue[0]!.origin).toBe('manual')
   expect(queue[0]!.sourceChannel).toBe('message-tool')
   await vi.waitFor(() => expect(submit).toHaveBeenCalledTimes(1))
   expect(submit.mock.calls[0]![0].agentSessionId).toBe('source')
@@ -196,7 +197,7 @@ it('sends a selected actual SessionPane passage through Note and Delivery into t
   await click(annotate)
   const input = document.querySelector<HTMLTextAreaElement>('.log-turn__annotation textarea')!
   expect(input).not.toBeNull()
-  await act(async () => { Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, 'Review the exact selected passage'); input.dispatchEvent(new Event('input', { bubbles: true })) }); await flush()
+  await act(async () => { Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, '  Review the exact selected passage\n  '); input.dispatchEvent(new Event('input', { bubbles: true })) }); await flush()
   await openRecipients()
   expect([...document.querySelectorAll('.conversation-annotation-delivery__group')].map(item => item.textContent)).toEqual(['本项目'])
   await click(document.querySelector<HTMLElement>('[data-annotation-recipient="source"]')!)
@@ -205,8 +206,10 @@ it('sends a selected actual SessionPane passage through Note and Delivery into t
   expect(useAppStore.getState().agentSteerQueues.source, document.querySelector('[role="alert"]')?.textContent ?? 'Actual queue admission').toHaveLength(1)
   await vi.waitFor(() => expect(submit).toHaveBeenCalledTimes(1))
   const queue = useAppStore.getState().agentSteerQueues.source!
-  expect(queue).toHaveLength(1); expect(queue[0]!.text).toContain('Source Agent Session: "source"')
-  expect(queue[0]!.text).toContain('actual-selected-message'); expect(queue[0]!.text).toContain('> Exact quote\n\n批注： Review the exact selected passage')
+  expect(queue).toHaveLength(1)
+  expect(parseConversationQuote(queue[0]!.text)).toEqual({ sourceSessionId: 'source', messageId: 'actual-selected-message',
+    quote: 'Exact quote', note: '  Review the exact selected passage\n  ' })
+  expect(submit.mock.calls[0]![1]).toBe(queue[0]!.text)
   expect(queue[0]!.origin).toBe('manual'); expect(queue[0]!.sourceChannel).toBe('message-tool')
   expect(submit.mock.calls[0]![0].agentSessionId).toBe('source')
   expect(useAppStore.getState().agentComposerDrafts).toEqual({ source: 'Original composer draft', peer: 'Peer composer draft' })
@@ -215,12 +218,11 @@ it('sends a selected actual SessionPane passage through Note and Delivery into t
   for (const writer of writers) expect(writer).not.toHaveBeenCalled()
 })
 it('keeps an exact selected other receiver instead of sending to the current Agent', async () => {
-  useAppStore.setState({ sessions: [source, { ...source, id: 'peer', control: { ...source.control, agentSessionId: 'peer' } }] })
+  useAppStore.setState({ sessions: [{ ...source, control: { ...source.control, agentSessionId: 'original-source-session' } }, { ...source, id: 'peer', control: { ...source.control, agentSessionId: 'peer' } }] })
   vi.spyOn(api.sessions, 'submitPrompt').mockImplementation(holdInput)
   await mount(); await openRecipients(); await click(document.querySelector<HTMLElement>('[data-annotation-recipient="peer"]')!); await click(button('发送批注'))
   expect(useAppStore.getState().agentSteerQueues.source).toBeUndefined()
-  expect(useAppStore.getState().agentSteerQueues.peer?.[0]?.text).toBe(formatConversationAnnotation(annotation, 'source'))
-  expect(useAppStore.getState().agentSteerQueues.peer?.[0]?.text).toContain('Source Agent Session: "source"')
+  expect(parseConversationQuote(useAppStore.getState().agentSteerQueues.peer![0]!.text)).toEqual({ ...annotation, sourceSessionId: 'original-source-session' })
   expect(accepted).toHaveBeenCalledExactlyOnceWith('已加入发送队列')
 })
 it('retains the annotation on real queue refusal, and keeps an empty note unsendable', async () => {
@@ -243,7 +245,7 @@ it('creates one Agent through real Store/control in the execution Project, with 
   expect(launch).toHaveBeenCalledTimes(1)
   const input = launch.mock.calls[0]![0]
   expect(input.hostId).toBe('local'); expect(input.workspacePath).toBe(_hygiene_fixturePath("repo")); expect(input.executorId).toBe('fixture')
-  expect(input.prompt).toBe(formatConversationAnnotation(annotation, 'source')); expect(input.createOperationId).toMatch(/^annotation:/)
+  expect(parseConversationQuote(input.prompt!)).toEqual({ ...annotation, sourceSessionId: 'source' }); expect(input.createOperationId).toMatch(/^annotation:/)
   expect(useAppStore.getState().tabs['source-tab']).toEqual(tabBefore)
   expect(useAppStore.getState().activeWorkspaceId).toBe('display'); expect(useAppStore.getState().layouts.display?.groups[0]?.activeTabId).toBe('source-tab')
   expect(submit).not.toHaveBeenCalled(); expect(useAppStore.getState().agentComposerDrafts.source).toBe('Original composer draft')
