@@ -16,6 +16,18 @@ These commands require the original local Unix user, with no managed Agent calle
 or delegated route. They accept no filesystem path, backup body or replacement
 identity. A missing owner is unavailable; another endpoint is not a substitute.
 
+Use `amux storage retention inspect` to read this device's saved ordinary
+recovery point window and the built-in default. `amux storage retention preview
+--keep N` gives the exact recovery points the change would remove, those kept
+outside the ordinary window and their reasons, the estimated backup object bytes
+eligible for reclamation and a planHash. Use the current count to read the reasons
+for extra points in the current window. Preview leaves backups and policy intact. After
+reviewing the proposed change, use `amux storage retention apply --keep N
+--confirm-plan SHA256` with the same count and the returned digest. A stale plan
+requires a new preview. If the original result is unconfirmed, inspect current
+retention and list the original backups before making another change. The
+estimated bytes describe backup files. The volume's free space can differ.
+
 Each source retains its own revision and capture time. A generation is not an
 atomic checkpoint across owners. Inspect gaps before relying on its coverage.
 Capture and inspection do not restore files, start or stop Runs, grant input
