@@ -21,7 +21,8 @@ import { basename, dirname, relative, sep } from 'node:path'
 import type { RecoverySource } from './storage-recovery.js'
 import { openMessageJournalMutex, messageRestorationHold, restoreMessageJournalMember, captureMessageJournalRecovery, messageJournalAbsent, hasLegacyMessageJournal,
   assertMessageJournalMutex, MessageJournalBootstrapPending, MessageJournalPublicationError } from './agent-message-journal.js'
-import { encodeAppendedInputRecord, decodeMessageJournalRecord } from './agent-message-journal-payload.js'
+import { encodeAppendedInputIntent, decodeMessageJournalRecord } from './agent-message-journal-payload.js'
+import { encodeAppendedWaitingControl } from './agent-message-journal-wait-stacks.js'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { DatabaseSync } from 'node:sqlite'
 import { AgentMuxError, storageCapacityFailure, type AgentMuxStorageFailure } from './errors.js'
@@ -1062,7 +1063,7 @@ export class DurableAgentMuxMessageQueue {
     } else this.db.prepare('DELETE FROM input_waiting WHERE input_id=?').run(agentInputJournalKey(intent.key))
   }
 
-  private applyInputRecord(record: AgentInputWaitJournalRecord): void {
+  private applyInputRecord(record: AgentInputWaitJournalRecord, origin: 'append' | 'import'): string | undefined {
     if (record.kind === 'input-submission') {
       const key = validateAgentPromptInputKey(record.key)
       if (!isDeepStrictEqual(this.inputOwnerKey(key), key)) throw new AgentMuxError(
@@ -1149,8 +1150,10 @@ export class DurableAgentMuxMessageQueue {
         'This delivery already belongs to another original input.', 'AGENT_PROMPT_OPERATION_CONFLICT')
       this.db.prepare('INSERT INTO input_delivery_bindings VALUES (?, ?)').run(deliveryId, ownerId)
     }
+    const encoded = origin === 'append' ? encodeAppendedWaitingControl(this.db, record) : undefined
     this.db.prepare('UPDATE input_intents SET control_sequence=? WHERE input_id=?').run(record.sequence, agentInputJournalKey(ref.key))
     this.updateInputWaitingIndex(current.intent, current.sequence, next.state)
+    return encoded
   }
 
   /** The original journal preserves SDK content and its platform note separately. */
@@ -1606,9 +1609,9 @@ export class DurableAgentMuxMessageQueue {
       return
     }
     if (record.kind === 'input-intent' || record.kind === 'input-submission' || record.kind === 'input-control' || record.kind === 'input-stop') {
-      this.applyInputRecord(record)
+      const encoded = this.applyInputRecord(record, origin)
       this.db.prepare('INSERT INTO records VALUES (?, ?)').run(record.sequence,
-        origin === 'append' ? encodeAppendedInputRecord(this.db, record) : JSON.stringify(record))
+        encoded ?? (record.kind === 'input-intent' && origin === 'append' ? encodeAppendedInputIntent(this.db, record) : JSON.stringify(record)))
       return
     }
     if (record.kind === 'a2a-reference-settled') {
