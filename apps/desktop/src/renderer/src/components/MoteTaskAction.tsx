@@ -47,7 +47,6 @@ export function MoteTaskAction({ scopeKey, active = true, orientation = 'horizon
   const inputIssue = useLauncherState(state => inputReady ? null : state.persistenceIssue)
   const selectMote = useLauncherState(state => state.selectMote)
   const { topics, error } = useScratchTopics(SCRATCH_WORKSPACE_ID, active)
-  const motes = scratchMoteTopics(topics)
   const workspace = useAppStore(state => state.config?.workspaces.find(item => item.id === SCRATCH_WORKSPACE_ID))
   const legacy = input.actions === undefined
   // New-Agent choice belongs only to this discussion; the saved Mote choice stays intact.
@@ -149,6 +148,9 @@ export function MoteTaskAction({ scopeKey, active = true, orientation = 'horizon
       inFlight.current = false; if (live.current) setBusy(false)
     }
   }
+  // Keep the original handoff owner and its receipts mounted without rebuilding a closed preview.
+  if (portalContainer === null) return null
+  const motes = scratchMoteTopics(topics)
   const chooser = <MoteActionChooser active={active} motes={motes} topicId={topicId} pending={busy} {...(portalContainer ? { menuContainer: portalContainer } : {})}
     onSelect={id => { setAgentChoice(null); selectMote(id) }} newAgent={newAgent ? { kind: 'new-agent', key: newAgent.key,
       ...(newAgent.label !== undefined ? { label: newAgent.label } : {}), selected: recipient.kind === 'new-agent', onSelect: () => setAgentChoice(agentKey) } : undefined} />
@@ -232,6 +234,5 @@ export function MoteTaskAction({ scopeKey, active = true, orientation = 'horizon
     {error ? <p role="status">Mote list could not be confirmed. Your saved choice is kept. <Button type="button" onClick={() => void useAppStore.getState().refreshScratchTopics(SCRATCH_WORKSPACE_ID, true)}>Refresh Motes</Button></p> : null}
     {legacy ? <details><summary>Task details</summary><pre>{results[resultKey(actions[0]!)]?.prompt ?? input.preview}</pre></details> : null}
   </div>
-  // The original owner stays mounted when its Popover host goes away, retaining its receipts.
-  return portalContainer === null ? null : portalContainer ? createPortal(content, portalContainer) : content
+  return portalContainer ? createPortal(content, portalContainer) : content
 }

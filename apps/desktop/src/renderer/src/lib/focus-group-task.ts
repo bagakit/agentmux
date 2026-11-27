@@ -1,8 +1,7 @@
 import { getAmuxProtocolTemplate, renderAmuxProtocol } from '@agentmux/core/amux-protocol'
 import type { WorkspaceRecord } from '../../../shared/contracts'
 import type { FocusScanLane } from './focus-collection-lanes'
-import { focusGroupTaskReference, focusGroupReadScope } from './focus-group-reference'
-import type { MoteTaskPacket } from './mote-task-packet'
+import { focusGroupReadScope } from './focus-group-reference'
 
 export type FocusGroupTaskKind = 'organize' | 'analyze' | 'learn'
 export const FOCUS_GROUP_TASKS = [
@@ -22,9 +21,4 @@ export function focusGroupTaskPrompt(kind: FocusGroupTaskKind, recipient: FocusG
   if (kind !== 'learn') return getAmuxProtocolTemplate('focus-task', kind)
   const perspective = getAmuxProtocolTemplate('focus-task', recipient.kind === 'mote' ? 'mote-perspective' : 'project-perspective')
   return renderAmuxProtocol('focus-task', 'learn', { perspective })
-}
-
-/** Capture complete displayed identities, never names, state, excerpts or history. */
-export function focusGroupTask(kind: FocusGroupTaskKind, lane: FocusScanLane, resources: readonly WorkspaceRecord[], recipient: FocusGroupRecipient): MoteTaskPacket {
-  return { prompt: focusGroupTaskPrompt(kind, recipient), focusTask: focusGroupTaskReference(lane, resources) }
 }

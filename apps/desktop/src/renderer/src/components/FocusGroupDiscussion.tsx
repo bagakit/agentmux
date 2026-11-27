@@ -3,7 +3,7 @@ import { supportsAgentDerivedActionSources } from '@agentmux/core/agent-derived-
 import { SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
 import type { FocusContext } from '../lib/focus-context'
 import type { FocusScanLane } from '../lib/focus-collection-lanes'
-import { FOCUS_GROUP_TASKS, focusGroupProjectKey, focusGroupTask, focusGroupTaskPrompt, focusGroupTaskScopeKey } from '../lib/focus-group-task'
+import { FOCUS_GROUP_TASKS, focusGroupProjectKey, focusGroupTaskPrompt, focusGroupTaskScopeKey } from '../lib/focus-group-task'
 import { moteTaskPacketKey } from '../lib/mote-task-packet'
 import { openFocusGroupAgentLauncher, type FocusGroupLauncher } from '../lib/focus-group-launcher'
 import { useAppStore } from '../store'
@@ -23,34 +23,49 @@ export function FocusGroupDiscussion({ lane, contexts, selection, active, contai
   const workspaces = useAppStore(state => state.config?.workspaces)
   const hosts = useAppStore(state => state.config?.hosts)
   const customActions = useAppStore(state => state.config?.agentDerivedActions?.actions)
-  const projects = (workspaces ?? []).filter(project => project.id !== SCRATCH_WORKSPACE_ID && !project.closeout)
-  const exactProject = !lane.collection ? projects.find(project => project.id === lane.projectId && project.hostId === lane.hostId) : undefined
-  const original = useRef<{ active: boolean; restricted: boolean; lane: FocusScanLane; contexts: readonly FocusContext[]; actions: typeof customActions } | null>(null)
-  if (!original.current || active && (!original.current.active || original.current.lane.id !== lane.id || original.current.lane.hostId !== lane.hostId)) {
-    const contextRefs = selection?.size ? lane.contextRefs.filter(reference => selection.has(focusContextIdentityKey(reference.hostId, reference.id))) : lane.contextRefs
-    original.current = { active, restricted: Boolean(selection?.size), lane: contextRefs === lane.contextRefs ? lane : { ...lane, contextRefs }, contexts, actions: customActions }
-  }
-  const source = original.current!
-  if (!active) source.active = false
-  const resources = [...workspaces ?? [], ...source.contexts.flatMap(context => context.workspace ? [context.workspace] : [])]
-  const scopeKey = focusGroupTaskScopeKey(source.lane, resources)
-  const sourceCount = source.lane.contextRefs.length
-  const currentMembers = active ? new Set(lane.contextRefs.map(reference => focusContextIdentityKey(reference.hostId, reference.id))) : null
-  const sourceChanged = currentMembers !== null && ((!source.restricted && sourceCount !== lane.contextRefs.length) || source.lane.contextRefs.some(reference =>
-    !currentMembers.has(focusContextIdentityKey(reference.hostId, reference.id))))
   const [choice, setChoice] = useState<{ scopeKey: string; projectKey: string } | null>(null)
-  const selectedKey = exactProject ? focusGroupProjectKey(exactProject) : choice?.scopeKey === scopeKey ? choice.projectKey : ''
-  const project = projects.find(project => focusGroupProjectKey(project) === selectedKey)
-  const projectLocation = ({ hostId, path }: typeof projects[number]) => `${hosts?.find(host => host.id === hostId)?.label ?? hostId} · ${path}`
   const prepared = useRef(new Map<string, { target: FocusGroupLauncher; projectKey: string }>())
+  const original = useRef<{
+    active: boolean; restricted: boolean; laneId: string; hostId: string; scopeKey: string;
+    project: (NonNullable<typeof workspaces>)[number] | undefined;
+    members: FocusScanLane['contextRefs']; reference: ReturnType<typeof focusGroupTaskReference> | Error;
+    actions: typeof customActions
+  } | null>(null)
+  const projects = active ? (workspaces ?? []).filter(project => project.id !== SCRATCH_WORKSPACE_ID && !project.closeout) : []
+  if (active && (!original.current?.active || original.current.laneId !== lane.id || original.current.hostId !== lane.hostId)) {
+    const contextRefs = selection?.size ? lane.contextRefs.filter(reference => selection.has(focusContextIdentityKey(reference.hostId, reference.id))) : lane.contextRefs
+    const scoped = contextRefs === lane.contextRefs ? lane : { ...lane, contextRefs }
+    const resources = [...workspaces ?? [], ...contexts.flatMap(context => context.workspace ? [context.workspace] : [])]
+    let reference: ReturnType<typeof focusGroupTaskReference> | Error
+    try { reference = focusGroupTaskReference(scoped, resources) }
+    catch (error) { reference = error instanceof Error ? error : new Error(String(error)) }
+    original.current = { active, restricted: Boolean(selection?.size), laneId: lane.id, hostId: lane.hostId,
+      scopeKey: focusGroupTaskScopeKey(scoped, resources), members: contextRefs, reference, actions: customActions,
+      project: lane.collection ? undefined : projects.find(project => project.id === lane.projectId && project.hostId === lane.hostId) }
+  }
+  const source = original.current
+  if (!source) return null
+  if (!active) source.active = false
+  const { scopeKey, project: exactProject } = source
+  const sourceCount = source.members.length
+  const currentMembers = active ? new Set(lane.contextRefs.map(reference => focusContextIdentityKey(reference.hostId, reference.id))) : null
+  const sourceChanged = currentMembers !== null && ((!source.restricted && sourceCount !== lane.contextRefs.length) || source.members.some(reference =>
+    !currentMembers.has(focusContextIdentityKey(reference.hostId, reference.id))))
+  const selectedKey = exactProject ? focusGroupProjectKey(exactProject) : choice?.scopeKey === scopeKey ? choice.projectKey : ''
+  const project = exactProject ?? projects.find(project => focusGroupProjectKey(project) === selectedKey)
+  const projectLocation = ({ hostId, path }: typeof projects[number]) => `${hosts?.find(host => host.id === hostId)?.label ?? hostId} · ${path}`
+  const packet = (prompt: string) => {
+    if (source.reference instanceof Error) throw source.reference
+    return { prompt, focusTask: source.reference }
+  }
   return <MoteTaskAction scopeKey={scopeKey} orientation="vertical" active={active && !sourceChanged} portalContainer={container} sourceCount={sourceCount} sourceChanged={sourceChanged}
-    actions={sourceCount === 0 || sourceChanged ? [] : [...FOCUS_GROUP_TASKS.map(action => ({ ...action, icon: taskIcons[action.id],
+    actions={!active || sourceCount === 0 || sourceChanged ? [] : [...FOCUS_GROUP_TASKS.map(action => ({ ...action, icon: taskIcons[action.id],
       previewPrompt: (recipient: MoteTaskRecipient) => focusGroupTaskPrompt(action.id, recipient),
-      createTask: async (recipient: MoteTaskRecipient) => focusGroupTask(action.id, source.lane, resources, recipient) })),
+      createTask: async (recipient: MoteTaskRecipient) => packet(focusGroupTaskPrompt(action.id, recipient)) })),
       ...(source.actions ?? []).filter(action => action.base === 'new-agent' && supportsAgentDerivedActionSources(action, sourceCount)).map(action => ({
         id: `custom:${action.id}`, label: action.label, icon: 'action.derived-action' as const, executorId: action.executorId,
         previewPrompt: () => action.instruction,
-        createTask: async () => ({ prompt: action.instruction, focusTask: focusGroupTaskReference(source.lane, resources) })
+        createTask: async () => packet(action.instruction)
       }))]}
     newAgent={{ key: selectedKey || JSON.stringify(['unselected-project', scopeKey]), label: '新 Agent',
       details: <div className="focus-group-discussion__project">{exactProject ? <div className="focus-group-discussion__destination" role="group" aria-label="Launcher destination">
