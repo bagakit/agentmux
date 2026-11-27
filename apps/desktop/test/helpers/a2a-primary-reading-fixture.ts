@@ -20,7 +20,7 @@ export const metadataResultAt = metadataPreparedAt + 1_000
 export type MetadataScene = 'idle' | 'steer' | 'legacy' | 'unconfirmed'
 
 /** Real Provider adoption, FileStore and public Reader; no process or model is started. */
-export async function a2aPrimaryReadingFixture(multipleSenders = false, metadata?: MetadataScene) {
+export async function a2aPrimaryReadingFixture(multipleSenders = false, metadata?: MetadataScene, addUnattributedReference = false) {
   // An ambient Agent queue must never become the authority of this explicit private FileStore.
   vi.stubEnv('AGENTMUX_MESSAGE_QUEUE_PATH', undefined)
   const native = await nativeHistoryFixture('codex', root => jsonl([{ type: 'session_meta', payload: {
@@ -54,6 +54,9 @@ export async function a2aPrimaryReadingFixture(multipleSenders = false, metadata
   const nativeInput = user('original-native-notification', [{ type: 'text', text: notificationWire }])
   nativeInput.payload.item.client_id = plan.clientCorrelation
   if (metadata !== 'unconfirmed') await appendFile(f.transcriptPath, jsonl([nativeInput]))
+  if (addUnattributedReference) await appendFile(f.transcriptPath, jsonl([
+    user('unattributed-reference', [{ type: 'text', text: notificationWire }])
+  ]))
   const original: DurableAgentMuxMessage = { sequence: 1, delivery: { state: 'queued', at: 1 }, envelope: {
     schema: 'agentmux.a2a.v1', messageId, operationId: 'original-message-operation', createdAt: metadata ? metadataSentAt : 1,
     sender: { kind: 'agent-session', agentSessionId: senderSessionId }, senderSessionId, senderRunId: 'original-sender-run',
@@ -101,10 +104,11 @@ export async function a2aPrimaryReadingFixture(multipleSenders = false, metadata
   expect(assembled.kind, 'The bounded original notice frame must complete').toBe('complete')
   if (assembled.kind !== 'complete') throw Error('Expected the bounded original notice frame')
   const projection = projectConversationWindow(assembled.snapshot)
-  expect(projection.records).toHaveLength(1)
-  expect(projection.records[0]!.role).toBe('notice')
-  expect(projection.records[0]!.records!.map(record => record.original.kind).sort()).toEqual(metadata === 'unconfirmed' ? ['captured'] : ['captured', 'native'])
-  expect(projection.inputs).toHaveLength(0)
+  expect(projection.records).toHaveLength(addUnattributedReference ? 2 : 1)
+  const confirmed = projection.records.find(row => row.role === 'notice')!
+  expect(confirmed).toBeDefined()
+  expect(confirmed.records!.map(record => record.original.kind).sort()).toEqual(metadata === 'unconfirmed' ? ['captured'] : ['captured', 'native'])
+  expect(projection.inputs).toHaveLength(addUnattributedReference ? 1 : 0)
   await queue.readMessageRoute(undefined, messageId)
   const journal = await queue.readJournal(), transcriptBytes = await readFile(f.transcriptPath)
   return { ...f, reference, key, captured, page, snapshot: assembled.snapshot, projection,

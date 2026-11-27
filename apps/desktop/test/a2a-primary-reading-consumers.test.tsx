@@ -106,6 +106,34 @@ it('the actual Desktop Activity Reader presents one right Agent original with bo
   expect(read).toHaveBeenCalledExactlyOnceWith(f.reference, messageId, f.key.submissionId)
 })
 
+it('the hosted Activity reader shows two original letters once and retains the unattributed native wire at its own location', async () => {
+  f = await a2aPrimaryReadingFixture(true, 'idle', true); closes.push(f.close)
+  const read = await desktopReader()
+  const copied = vi.spyOn(api.ui, 'writeClipboardText').mockResolvedValue(undefined)
+  const props = activityReadingProps({ control: f.reference })
+  await render(<ActivityView {...props} />)
+  await vi.waitFor(() => expect(host.querySelectorAll('[data-a2a-original-message-id]')).toHaveLength(2))
+  await vi.waitFor(() => expect(host.querySelector('[data-reference-evidence]'), JSON.stringify({
+    accepted: f.projection.records.map(record => [record.rawId, record.author, record.referenceEvidence?.kind]),
+    rendered: [...host.querySelectorAll('[data-native-record-id]')].map(node => node.getAttribute('data-native-record-id'))
+  })).not.toBeNull())
+  const row = host.querySelector<HTMLElement>('[data-reference-evidence]')!
+  expect(row.closest('[hidden]')).not.toBeNull()
+  expect(row.getAttribute('data-conversation-author')).toBe(JSON.stringify({ kind: 'unknown' }))
+  expect(row.hasAttribute('data-message-bubble')).toBe(false)
+  const calls = read.mock.calls.length
+  const reveal = host.querySelector<HTMLButtonElement>('.conversation-detail-summary button')!
+  await act(async () => reveal.click())
+  expect(row.closest('[hidden]')).toBeNull()
+  await act(async () => row.querySelector<HTMLButtonElement>('[aria-label="原信引用"]')!.click())
+  expect(row.querySelector('[role="dialog"] pre')?.textContent).toBe(f.wire)
+  await act(async () => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })) })
+  await act(async () => row.querySelector<HTMLButtonElement>('[aria-label="Copy message"]')!.click())
+  expect(copied).toHaveBeenLastCalledWith(f.wire)
+  expect(read.mock.calls).toHaveLength(calls)
+  expect(host.querySelectorAll('[data-a2a-original-message-id]')).toHaveLength(2)
+})
+
 it('keeps an opened saved notice and its exact original body mounted as the native adoption joins', async () => {
   const read = await desktopReader()
   const provider = f.client.providers.get('codex')
