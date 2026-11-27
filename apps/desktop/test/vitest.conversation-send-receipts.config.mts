@@ -25,7 +25,7 @@ const changes: Record<string, [string, string]> = {
   'lose-compact': ["const compact = !options.original && (!show || deliveredUnconfirmed || (state.confirmed || hasNativeCounterpart) && confirmedMode !== 'keep')", 'const compact = false'],
   'off-keeps-full-card': ["const compact = !options.original && (!show || deliveredUnconfirmed || (state.confirmed || hasNativeCounterpart) && confirmedMode !== 'keep')", "const compact = !options.original && state.confirmed && (confirmedMode !== 'keep' || !show)"],
   'lose-unique-original': ['const hidden = !state.attention && options.nativeReadable === true &&', 'const hidden = !state.attention &&'],
-  'keep-motion-after-admission': ["const pending = !confirmed && !failedRecord && status === 'waiting' && item?.inputSubmission?.observation === 'owned'", "const pending = !failedRecord"],
+  'keep-motion-after-admission': ["if (confirmed) return { icon: 'conversation.delivery-admitted', label: inputStatus.admitted }", "if (confirmed) return { icon: 'conversation.delivery-sending', label: inputStatus.admitted, sending: true }"],
   'disable-identical-inspection': ["children == null || repeatsBody?.()", 'children == null'],
   'collapse-different-original': ['item.content === nativeText', 'true'],
   'collapse-partial-native': ['original.readingRange || body.readingRange || ', ''],
@@ -49,7 +49,7 @@ export default defineConfig({ ...base, cacheDir: '.cache/conversation-send-recei
       : ['inline-linked-original', 'ignore-linked-location', 'disable-identical-inspection', 'mount-original-with-record'].includes(mutation ?? '') ? linked
       : mutation === 'collapse-partial-native' ? native : mutation === 'remove-original-actions' ? message
       : mutation === 'drop-human-display-name' ? speaker
-      : ['ignore-native-admission-mark', 'repeat-adopted-preview', 'drop-accepted-tail', 'mislabel-failed-send', 'collapse-different-original'].includes(mutation ?? '') ? component : policy
+      : ['ignore-native-admission-mark', 'repeat-adopted-preview', 'drop-accepted-tail', 'mislabel-failed-send', 'collapse-different-original', 'keep-motion-after-admission'].includes(mutation ?? '') ? component : policy
     const replacement = mutation && path === target ? changes[mutation]! : undefined
     if (replacement && source.split(replacement[0]).length !== 2) throw new Error('Send receipt mutation anchor is not unique: ' + mutation)
     const code = replacement ? source.replace(...replacement) : source
