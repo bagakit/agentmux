@@ -32,7 +32,7 @@ function inputMark(item: AgentTimelineItem, sending = false): ConversationReceip
   if (item.status === 'failed') return { icon: 'status.failed', label: '原提交记录失败', brief: '记录失败', failed: true }
   if (item.inputSubmission?.observation === 'rejoin-needed') return { icon: 'status.info', label: '原输入观察需要重新接入', brief: '待核实' }
   switch (item.inputSubmission?.status) {
-    case 'waiting': return sending ? { icon: 'conversation.delivery-sending', label: '等待 Agent 接收', sending: true } : { icon: 'conversation.delivery-waiting', label: '等待 Agent 接收' }
+    case 'waiting': return sending ? { icon: 'conversation.delivery-sending', label: '发送中 · 等待 Agent 接收', sending: true } : { icon: 'conversation.delivery-waiting', label: '等待 Agent 接收' }
     case 'admitted': return { icon: 'conversation.delivery-admitted', label: inputStatus.admitted }
     case 'stopped': return { icon: 'status.paused', label: inputStatus.stopped, brief: '已停止' }
     default: return { icon: 'status.info', label: item.inputSubmission ? inputStatus[item.inputSubmission.status] : '原输入状态未确认', brief: '待核实' }
