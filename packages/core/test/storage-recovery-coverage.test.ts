@@ -1,5 +1,7 @@
-import { copyFile, lstat, mkdir, mkdtemp, readFile, realpath, rename, rm, unlink, writeFile } from 'node:fs/promises'
+import { appendFile, copyFile, lstat, mkdir, mkdtemp, open, readFile, realpath, rename, rm, unlink, writeFile } from 'node:fs/promises'
+import { randomBytes } from 'node:crypto'
 import { existsSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { gzipSync } from 'node:zlib'
@@ -13,7 +15,7 @@ import { startAgentMuxStorageRecovery } from '../src/storage-recovery-maintenanc
 import { sessionRecoverySource } from '../src/storage-recovery-sources.js'
 import { deriveObjectId } from '../src/object-id.js'
 import type { AgentMuxStoredAgentSession } from '../src/types.js'
-import { grokChunk, grokDone, grokUser } from './fixtures/grok-updates.js'
+import { grokChunk, grokDone, grokUpdate, grokUser } from './fixtures/grok-updates.js'
 import { runStorageSourceCli } from './helpers/storage-recovery-source-cli.js'
 
 const cleanups: Array<() => Promise<unknown>> = []
@@ -31,6 +33,80 @@ afterEach(async () => {
   fault.directory = ''; fault.supplemental = ''
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup()
   vi.unstubAllEnvs()
+})
+
+it.runIf(process.platform === 'darwin')('shares the original Provider prefix across appended backup generations on APFS', async () => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'amx-clone-cov-')))
+  cleanups.push(() => rm(root, { recursive: true, force: true }))
+  vi.stubEnv('AGENTMUX_STATE_DIRECTORY', join(root, 'state'))
+  vi.stubEnv('AGENTMUX_MESSAGE_QUEUE_PATH', join(root, 'queue.ndjson'))
+  const store = new AgentMuxFileAgentSessionStore(join(root, 'sessions.sqlite'))
+  const client = new AgentMuxClient({ store, controlSocketPath: join(root, 'control.sock') })
+  cleanups.push(() => client.dispose())
+  const cohort = join(root, 'native'), target = join(cohort, 'updates.jsonl'), nativeSessionId = 'original-native', agentSessionId = 'original-agent'
+  await mkdir(cohort, { mode: 0o700 })
+  const lines = (records: unknown[]) => records.map(record => JSON.stringify(record)).join('\n') + '\n'
+  const padding = lines(Array.from({ length: 1024 }, () => grokUpdate(nativeSessionId, {
+    sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: randomBytes(3000).toString('base64') }
+  }, 'private-padding')))
+  const original = padding + lines([grokUser(nativeSessionId, 'original question'), grokChunk(nativeSessionId, 'original answer'), grokDone(nativeSessionId)])
+  const appended = lines([grokUser(nativeSessionId, 'later question', 'prompt-2'), grokChunk(nativeSessionId, 'later answer', 'prompt-2'), grokDone(nativeSessionId, 'prompt-2')])
+  await writeFile(target, original, { mode: 0o600 })
+  await writeFile(join(cohort, 'summary.json'), JSON.stringify({ info: { id: nativeSessionId, cwd: root } }), { mode: 0o600 })
+  await store.compareAndSwap(null, normalizeStoredAgentSession({ kind: 'agent', agentSessionId, providerId: 'grok', executorId: 'grok', hostId: 'local',
+    workspacePath: root, run: { runId: 'original-run' }, retiredRuns: [], createdAt: 1, updatedAt: 1, hookBindingId: 'original-binding',
+    hookToken: 'original-token', nativeHandle: { kind: 'provider', providerId: 'grok', sessionId: nativeSessionId, transcriptPath: target } }))
+  const native = client.storageRecoverySources().find(source => source.id === 'provider.native')!
+  const directory = join(root, 'recovery'), namespace = 'original-runtime'
+  const owner = new AgentMuxStorageRecovery(directory, namespace, [native])
+  cleanups.push(() => owner.dispose())
+  const socketPath = join(root, 'backup.sock'), server = new AgentMuxControlServer({ socketPath, storageRecovery: owner })
+  await server.start(); cleanups.push(() => server.stop())
+  const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: socketPath } })
+  cleanups.push(() => rpc.dispose())
+  const capture = async () => {
+    const { generation } = await rpc.call('storage.backup.create', {})
+    expect(generation.gaps).toEqual([])
+    return generation
+  }
+  const first = await capture()
+  await appendFile(target, appended)
+  const second = await capture()
+  const cold = new AgentMuxStorageRecovery(directory, namespace, [native])
+  cleanups.push(() => cold.dispose())
+  const blob = async (generation: typeof first) => {
+    const { manifest, hash } = await cold.readManifest(generation.generationId, true)
+    expect(hash).toBe(generation.manifestHash)
+    const member = manifest.sources.find(source => source.id === native.id)!.members.find(value => value.target === target)!
+    return cold.blobPath(member.sha256)
+  }
+  const [earlier, later] = await Promise.all([blob(first), blob(second)])
+  expect(earlier).not.toBe(later)
+  const koffi = createRequire(import.meta.url)('koffi') as typeof import('koffi')
+  const fcntl = koffi.load('/usr/lib/libSystem.B.dylib').func('int fcntl(int fd, int command, ...)')
+  const deviceOffsets = async (filePath: string) => {
+    const file = await open(filePath, 'r')
+    try {
+      return [0n, 1024n * 1024n, 3n * 1024n * 1024n].map(offset => {
+        // Darwin fcntl(F_LOG2PHYS_EXT) maps a logical offset to its actual APFS device offset.
+        const extent = Buffer.alloc(20)
+        extent.writeBigInt64LE(4096n, 4); extent.writeBigInt64LE(offset, 12)
+        expect(fcntl(file.fd, 65, 'void *', extent)).toBe(0)
+        return extent.readBigInt64LE(12)
+      })
+    } finally { await file.close() }
+  }
+  const originalOffsets = await deviceOffsets(target)
+  expect(await deviceOffsets(earlier)).toEqual(originalOffsets)
+  expect(await deviceOffsets(later)).toEqual(originalOffsets)
+  expect(new Set((await Promise.all([earlier, later, target].map(path => lstat(path)))).map(file => file.ino)).size).toBe(3)
+  expect((await readFile(earlier)).equals(Buffer.from(original))).toBe(true)
+  expect((await readFile(later)).equals(Buffer.from(original + appended))).toBe(true)
+  await unlink(target)
+  await copyFile(later, target)
+  const page = await client.sessionHistoryPage(agentSessionId)
+  expect(page.source.nativeSessionId).toBe(nativeSessionId)
+  expect(JSON.stringify(page.items)).toContain('later answer')
 })
 
 async function coverageFixture() {
