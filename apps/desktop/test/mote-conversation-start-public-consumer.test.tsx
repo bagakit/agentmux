@@ -701,7 +701,8 @@ async function originalPeriods() {
   })
   const latest = vi.spyOn(f.client, 'readAgentConversation'), observe = vi.spyOn(f.client, 'observeConversation')
   const release = vi.spyOn(f.client, 'releaseConversationView')
-  const client = { readConversationChanges: changes, readAgentConversation: latest, observeConversation: observe, releaseConversationView: release }
+  const client = { readConversationChanges: changes, readAgentConversation: latest.bind(f.client),
+    observeConversation: observe.bind(f.client), releaseConversationView: release.bind(f.client) }
   return { ...f, sourceA: source('period-a', after, middle), sourceB: source('period-b', middle, through), changes, pages, client, latest, observe, release }
 }
 
@@ -724,7 +725,12 @@ it('actual shared period reader renders original Core wire frames with fixed aft
   await view.render(<MotePeriodConversation source={f.sourceB} client={f.client} name="Mote" visible />)
   await wait(() => expect(view.element.textContent).toContain('period-b-one'))
   expect(view.element.textContent).not.toContain('period-a-one')
-  expect(f.release).toHaveBeenCalled()
+  expect(new Set(f.pages.slice(0, sourceAPages).map(page => page.window.id))).toEqual(new Set([f.pages[0]!.window.id]))
+  expect(f.release).toHaveBeenCalledOnce()
+  await expect(f.release.mock.results[0]!.value).resolves.toMatchObject({ viewId: f.pages[0]!.window.id, released: true })
+  await view.render(null)
+  expect(f.release).toHaveBeenCalledTimes(2)
+  await expect(f.release.mock.results[1]!.value).resolves.toMatchObject({ viewId: f.pages[sourceAPages]!.window.id, released: true })
   if (!process.env.AGENTMUX_TEST_ROOT_UI_MUTATION) {
     const source = Object.fromEntries(await Promise.all(['packages/core/src/conversation-reader.ts', 'packages/core/src/native-jsonl-history-reader.ts',
       'packages/core/src/providers/claude.ts', 'packages/client-ui/src/components/MotePeriodConversation.tsx'].map(async path => [path, createHash('sha256').update(await readFile(path)).digest('hex')])))
@@ -753,6 +759,27 @@ it('hidden shared periods do not read, and a cancelled opening retries when the 
   await act(async () => release())
   await wait(() => expect(view.element.textContent).toContain('period-b-one'))
   expect(f.changes.mock.calls.length).toBeGreaterThan(1)
+})
+
+it('releases the unfinished original period once when another wire fragment arrives after unmount', async () => {
+  const f = await originalPeriods(), read = f.changes.getMockImplementation()!
+  let resume!: () => void
+  const gate = new Promise<void>(resolve => { resume = resolve })
+  f.changes.mockImplementation(async (...args) => {
+    const page = await read(...args)
+    if (args[0].cursor) await gate
+    return page
+  })
+  const view = await mounted(<MotePeriodConversation source={f.sourceA} client={f.client} name="Mote" visible />)
+  try {
+    await wait(() => expect(f.pages).toHaveLength(2))
+    expect(f.pages[0]!.window).toMatchObject({ id: f.pages[1]!.window.id, complete: false })
+    await view.render(null)
+  } finally {
+    await act(async () => { resume(); await Promise.all(f.changes.mock.results.map(result => result.value)) })
+  }
+  expect(f.release).toHaveBeenCalledOnce()
+  await expect(f.release.mock.results[0]!.value).resolves.toMatchObject({ viewId: f.pages[0]!.window.id, released: true })
 })
 
 it('new logical Main B uses the conversation producer and waits in the original public Core instead of entering native startup', async () => {
