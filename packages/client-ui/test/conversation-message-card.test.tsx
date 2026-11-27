@@ -101,3 +101,12 @@ it('groups a recorded person into one profile target and keeps an unattributed i
   expect(host.querySelector('button.conversation-person')).toBeNull()
   expect(host.querySelector('.conversation-person .log-turn__who')?.textContent).toBe('You')
 })
+
+it('opens an original Agent identity from its name and keeps its address copy independent', async () => {
+  await render({ conversationSessionId: 'peer', speaker: { role: 'agent', id: 'peer' }, name: '项目助手' })
+  await click('button.conversation-person')
+  expect(host.querySelector('.conversation-person-profile__name strong')?.textContent).toBe('项目助手')
+  expect(host.querySelector('.conversation-person-profile__address')?.textContent).toBe('peer')
+  expect(host.querySelector('button.conversation-person [aria-label="Copy Agent ID"]')).toBeNull()
+  expect(host.querySelector('.log-turn__sender-id code')?.textContent).toBe('peer')
+})
