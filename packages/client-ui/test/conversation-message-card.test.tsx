@@ -134,7 +134,11 @@ it.each(['wire', 'historical'])('reads the comment first and keeps the %s quote 
   await click('[aria-label="收起引文"]')
   expect(excerpt.textContent).toBe('保留这个选区…')
   const source = host.querySelector<HTMLElement>('[aria-label="查看引用来源"]')!
+  const bubble = body.closest<HTMLElement>('[data-message-id="message"]')!
+  const measureBubble = vi.spyOn(bubble, 'getBoundingClientRect')
   await click('[aria-label="查看引用来源"]')
+  expect(measureBubble).toHaveBeenCalled()
+  measureBubble.mockRestore()
   const panel = host.querySelector('[role="dialog"][aria-label="引用来源"]')!
   expect([...panel.querySelectorAll('dd')].map(value => value.textContent)).toEqual([annotation.sourceSessionId, 'source-message', 'source-host', 'route-host'])
   expect(panel.querySelector('pre')?.textContent).toBe(content)

@@ -6,6 +6,7 @@ const mutations = {
   'lose-event-receipt': ['ConversationMessage.tsx', 'receipt={bubbleSubmissions}', 'receipt={null}'],
   'split-schedule-glyph': ['conversation-records.ts', "heartbeat: { title: 'Mote 心跳', icon: 'object.schedule' }", "heartbeat: { title: 'Mote 心跳', icon: 'object.heartbeat' }"],
   'expose-quote-wire': ['ConversationMessage.tsx', 'text={quote?.note ?? sessionHistoryTextForReading(part)}', 'text={sessionHistoryTextForReading(part)}'],
+  'ignore-quote-bubble': ['ConversationDeclarations.tsx', "'[data-message-id], [data-conversation-event-kind]'", "'[data-conversation-event-kind]'"],
   'hide-short-content': ['ConversationMessageCard.tsx', '</div> : renderBody()}', '</div> : null}'],
   'omit-disclosure': ['ConversationMessageCard.tsx', '{fold ? <button', '{false && fold ? <button'],
   'invent-trigger': ['conversation-records.ts', "return !speaker || speaker.role === 'unknown' ? trigger : undefined", 'return trigger']
