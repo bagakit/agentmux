@@ -209,7 +209,9 @@
   white-space: pre-wrap;
 }
 /* A single latest action belongs to the reading workface, outside its scroll content. */
-.activity-feed__latest-layer { position: absolute; z-index: 3; inset-inline-end: 12px; bottom: 8px; max-width: calc(100% - 24px); pointer-events: none; }
+.activity-feed-frame { --activity-latest-inset: 8px; }
+.activity-feed:has(+ .activity-feed__latest-layer) { scroll-padding-bottom: calc(var(--activity-latest-inset) + var(--conversation-latest-height)); }
+.activity-feed__latest-layer { position: absolute; z-index: 3; inset-inline-end: 12px; bottom: var(--activity-latest-inset); max-width: calc(100% - 24px); pointer-events: none; }
 /* 「在进行」。一个正在工作的窗格显示成空，比慢更糟——用户会以为没发出去，然后再发一遍。
    动画只是修饰：文字本身就说明了状态，因此 prefers-reduced-motion 下停掉点的跳动不损失信息。 */
 .activity-working {
