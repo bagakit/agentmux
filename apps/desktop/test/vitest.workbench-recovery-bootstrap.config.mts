@@ -9,6 +9,7 @@ const edits: Record<string, [string, string, string]> = {
   'main-load-before-recovery': ['apps/desktop/src/main/index.ts', '    await recoverWorkbench()', '    void recoverWorkbench()'],
   'main-load-before-identity': ['apps/desktop/src/main/index.ts', '    await runtimeIdentityRecovery.check()', '    void runtimeIdentityRecovery.check()'],
   'accept-wrong-runtime-binding': ['packages/core/src/semantic-runtime-identity.ts', 'value.authority !== authority', 'false'],
+  'show-identity-loss-on-unused-profile': ['apps/desktop/src/main/local-runtime-recovery.ts', "priorNamespaceEvidence?.state === 'read' && priorNamespaceEvidence.value", 'true'],
   'show-recovered-without-owner': ['apps/desktop/src/main/local-runtime-recovery.ts', "    if (pending.confirmed) return { state: 'restored' }", "    if (true) return { state: 'restored' }"],
   'keep-stale-healthy-identity': ['apps/desktop/src/main/local-runtime-recovery.ts', 'if (current === result) current = undefined', 'if (false) current = undefined'],
   'require-readable-auxiliary-signer': ['packages/core/src/immutable-identity-file.ts', "await read(path + '.original').catch(() => null)", "await read(path + '.original')"],
