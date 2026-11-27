@@ -104,3 +104,15 @@ it('retains the blocked card on an unavailable check and keeps the independent G
   expect(choose).not.toHaveBeenCalled()
   expect(dom.container.querySelector(card)).toBeNull()
 })
+
+it('offers a single Reconnect action for an intact identity while its Host is stopped', async () => {
+  vi.spyOn(api.ui, 'readLocalRuntimeRecovery').mockResolvedValue({ state: 'connecting' })
+  const retry = vi.spyOn(api.ui, 'retryLocalRuntimeRecovery').mockResolvedValue({ state: 'restored' })
+  const choose = vi.spyOn(api.ui, 'restoreLocalRuntimeIdentity')
+  await dom.render(<SettingsPanel initialSection="network-node" onClose={() => {}} />)
+  await vi.waitFor(() => expect(dom.container.querySelector(card)).not.toBeNull())
+  await click('Reconnect')
+  expect(retry).toHaveBeenCalledOnce()
+  expect(choose).not.toHaveBeenCalled()
+  expect(dom.container.querySelector(card)).toBeNull()
+})

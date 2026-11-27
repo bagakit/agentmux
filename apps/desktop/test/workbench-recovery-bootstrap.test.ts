@@ -152,6 +152,35 @@ it('Desktop boot restores missing identity from its verified backup and the same
   expect(await recovery.observe()).toEqual({ state: 'restored' })
 })
 
+it('reconnects the stopped original Host in one action without asking for identity material', async () => {
+  const f = await backedUpHost(), identity = join(f.directory, 'semantic-runtime.json')
+  const original = await readFile(identity)
+  const { owner: previous } = await f.rpc.call('runtime.owner.identity', {})
+  const recovery = localRuntimeRecovery(f.source)
+  await recovery.check()
+  await recovery.observeAfterStorageFailure()
+  expect(await recovery.observe()).toEqual({ state: 'unchanged' })
+  await f.rpc.dispose(); await f.host.dispose()
+  await recovery.observeAfterStorageFailure()
+  expect(await recovery.observe()).toMatchObject({ state: 'connecting' })
+  expect(await recovery.retry(async runtimeId => {
+    expect(runtimeId).toBe(previous.runtimeId)
+    return { ...previous, runtimeId: 'different-runtime' }
+  })).toEqual({ state: 'connecting', code: 'RUNTIME_OWNER_MISMATCH' })
+  expect(await recovery.retry(async (runtimeId, signal) => {
+    expect(runtimeId).toBe(previous.runtimeId)
+    const host = await startAgentMuxHost({ store: new AgentMuxFileAgentSessionStore(f.source.storePath), socketPath: f.source.socketPath,
+      desktopSocketPath: f.source.desktopSocketPath, mobileBuildDirectory: join(f.root, 'no-mobile-assets'), mobilePort: 0 })
+    cleanups.push(() => host.dispose())
+    const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: f.source.socketPath } })
+    cleanups.push(() => rpc.dispose())
+    const { owner } = await rpc.call('runtime.owner.identity', { expectedRuntimeId: runtimeId }, { signal })
+    expect(owner.ownerInstanceId).not.toBe(previous.ownerInstanceId)
+    return owner
+  })).toEqual({ state: 'restored' })
+  expect(await readFile(identity)).toEqual(original)
+})
+
 it('Desktop uses a verified earlier backup when the newest identity blob is missing and can recover a later confirmed loss', async () => {
   const f = await backedUpHost(), identity = join(f.directory, 'semantic-runtime.json')
   const original = await readFile(identity, 'utf8')

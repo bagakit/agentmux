@@ -6,6 +6,7 @@ import base from './vitest.mote-context.config.mts'
 const root = resolve(import.meta.dirname, '../../..')
 const mutation = process.env.AGENTMUX_BOOTSTRAP_MUTATION
 const edits: Record<string, [string, string, string]> = {
+  'hide-stopped-original-host': ['apps/desktop/src/main/local-runtime-recovery.ts', "else if (liveness === 'dead'", "else if (false && liveness === 'dead'"],
   'main-load-before-recovery': ['apps/desktop/src/main/index.ts', '    await recoverWorkbench()', '    void recoverWorkbench()'],
   'main-load-before-identity': ['apps/desktop/src/main/index.ts', '    await runtimeIdentityRecovery.check()', '    void runtimeIdentityRecovery.check()'],
   'accept-wrong-runtime-binding': ['packages/core/src/semantic-runtime-identity.ts', 'value.authority !== authority', 'false'],
