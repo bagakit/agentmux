@@ -610,8 +610,11 @@ export function useConversationView(client: ConversationViewClient | null, refer
             }
             // A source can open across complete frames. Wire fragments have already been consumed.
             let openingCursor = kind === 'reopen' && prior ? reopenedEpochCursor(prior, result.snapshot) : undefined
-            if (readOptions.sourceSupplement || latestOfAcceptedSource && conversationAwaitingFirstContent(result.snapshot)) {
+            if (readOptions.sourceSupplement) {
               openingCursor = result.snapshot.coverage.flatMap(entry => entry.gaps).find(gap => gap.code === 'AGENT_CONVERSATION_SOURCE_OPENING')?.continuation
+            } else if (kind === 'latest' && (prior || latestOfAcceptedSource)) {
+              // Keep the displayed frame through an empty source opening. A settled empty source can replace it.
+              openingCursor = firstContentCursor(result.snapshot)
             }
             if (openingCursor) { sourceCursor = openingCursor; continue }
             complete = result.snapshot; frameSources.current.set(complete, { client, reference: ref })
