@@ -102,12 +102,14 @@ describe('explicit continuation of the retained original mobile request', () => 
     expect(stored().drafts).toEqual([[key, '新的编辑草稿']])
   })
 
-  it('clears only the unchanged original draft using the existing exact receipt owner', async () => {
+  it('confirms the restored receipt while preserving equal text without an original editor revision', async () => {
     retainOriginal(); const f = fixture(); f.sessions.set('session-original', admitted())
     const view = await mount(<MobileConversationSurface {...props(f)} />)
     await click(retry(view.element)!)
-    expect(editor(view.element).textContent).toBe('')
-    expect(stored().drafts).toEqual([[key, '']])
+    expect(f.submit).toHaveBeenCalledOnce()
+    expect(stored().attempts[0][1]).toMatchObject({ operationId: op, phase: 'confirmed' })
+    expect(editor(view.element).textContent).toContain('原输入')
+    expect(stored().drafts).toEqual([[key, body]])
   })
 
   it('does not dispatch while restoring, refreshing or reconnecting a positive original request', async () => {
