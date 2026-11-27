@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { createContext, useContext, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { literalReadingMatches, readableReadingBody, readingMatchDetails, readingQuery, sameReadingMatch, type ReadingMatch } from '../lib/reading-find.js'
 import { markProgrammaticReadingScroll } from '../lib/reading-scroll.js'
 import { ReadingFindBodies, type ReadingFindBody } from '../lib/reading-find-body.js'
@@ -17,6 +17,12 @@ function sameMatch(a: FindMatch, b: FindMatch): boolean {
   if (a.range && b.range && sameReadingMatch(a.range, b.range)) return true
   return Boolean(a.body && b.body && a.body.node === b.body.node && a.body.version === b.body.version &&
     a.text === b.text && a.offset === b.offset && a.occurrence === b.occurrence)
+}
+
+const FindTrigger = createContext<ReactNode>(null)
+
+function ReadingFindTrigger() {
+  return useContext(FindTrigger)
 }
 
 /** One workface's loaded readable body; the original host still owns content and scrolling. */
@@ -192,6 +198,12 @@ export function ReadingFind({ children, source, active = true, label, bodySelect
     }
   }, [owner, open, query, composing, bodySelector, id, currentId, bodies])
 
+  // The caller owns its content tree. Only the placed trigger follows local Find updates.
+  const readingContent = useMemo(() => {
+    const slot = <ReadingFindTrigger />
+    return typeof children === 'function' ? children(slot) : <><div className="reading-find__floating-trigger">{slot}</div>{children}</>
+  }, [children])
+
   const findTrigger = <button ref={trigger} className="reading-find__trigger" type="button" disabled={!active}
     data-reading-find-exclude aria-label={`Find in ${label}`} title="Find in loaded text (Ctrl/⌘+F)"
     aria-expanded={open} aria-controls={open ? id + '-tools' : undefined}
@@ -219,7 +231,7 @@ export function ReadingFind({ children, source, active = true, label, bodySelect
         <button type="button" aria-label="Close find" title="Close find (Escape)" onClick={close}><SemanticIcon name="action.close" size={13} /></button>
     </div> : null}
     <ReadingFindBodies.Provider value={bodyRegistry}><div ref={content} className="reading-find__content" tabIndex={-1}>
-      {typeof children === 'function' ? children(findTrigger) : <><div className="reading-find__floating-trigger">{findTrigger}</div>{children}</>}
+      <FindTrigger.Provider value={findTrigger}>{readingContent}</FindTrigger.Provider>
     </div></ReadingFindBodies.Provider>
   </div>
 }

@@ -1059,8 +1059,9 @@ export function ActivityView({
   )
   }
 
-  return renderSurface(findTrigger => (
-    <div className="activity-feed" data-workbench-reading-scroll data-initial-reading={initialReadingInFeed || undefined} onKeyDown={handleReadingKey} data-mote-conversation={moteConversation ? 'true' : undefined} ref={setFeedEl}
+  return renderSurface(findTrigger => {
+    const tools = <>{collapseTraces}{findTrigger}{renderReadingTools?.(readingEnabled, revealLoadedRecord)}</>
+    return <div className="activity-feed" data-workbench-reading-scroll data-initial-reading={initialReadingInFeed || undefined} onKeyDown={handleReadingKey} data-mote-conversation={moteConversation ? 'true' : undefined} ref={setFeedEl}
         onWheel={handleReadingWheel}>
       {readNotice}
       {fileReferenceNotice}
@@ -1069,12 +1070,12 @@ export function ActivityView({
           This executor does not provide structured activity. Terminal remains available.
         </div>
       ) : null}
-      {renderReadingHeader(<>{collapseTraces}{findTrigger}{renderReadingTools?.(readingEnabled, revealLoadedRecord)}</>, rulerRecords.length > 0 ? <ConversationReadingRuler
+      {renderReadingHeader(tools, rulerRecords.length > 0 ? <ConversationReadingRuler
         feedEl={feedEl} sessionId={sessionId} readingEnabled={readingEnabled} rulerRecords={rulerRecords} placed={placed}
         visibleShells={visibleShells} rulerWindow={rulerWindow} onWindow={setRulerWindow} selectedRecordId={selectedRecordId}
         selectRulerRecord={selectRulerRecord} hasMore={conversationReading ? readingWindow.hasMore : undefined}
         pending={readPending && !earlierReadPending} activity={activity.segments} describeSpeaker={describeSpeaker}
-        tools={<>{collapseTraces}{findTrigger}{renderReadingTools?.(readingEnabled, revealLoadedRecord)}</>} /> : undefined)}
+        tools={tools} /> : undefined)}
       {renderMoteBody(moteInsertions => (
       <ConversationView detailsOnlyMetadata sourceLabelsInDetails showInputSource={false} coverageSummary="阅读范围与来源"
         readingGeometry={{ viewport: () => feedEl, content: () => logRef.current,
@@ -1139,5 +1140,5 @@ export function ActivityView({
       <div ref={readingTailRef} data-conversation-reading-tail aria-hidden="true" />
       <div ref={readingSpaceRef} data-conversation-reading-space aria-hidden="true" />
     </div>
-  ))
+  })
 }
