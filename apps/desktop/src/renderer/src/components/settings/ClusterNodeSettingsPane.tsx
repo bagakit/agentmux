@@ -5,6 +5,8 @@ import type { AppConfig, HostConfig, WorkspaceRecord } from '../../../../shared/
 import { HostSettingsPane, type HostAddRequest } from './HostSettingsPane'
 import { LocalIncomingConnections } from './LocalIncomingConnections'
 import { MeshNetworkSettings } from './MeshNetworkSettings'
+import { LocalNodeRecovery } from './LocalNodeRecovery'
+import { useLocalRuntimeRecovery } from '../../lib/use-local-runtime-recovery'
 import { MeshLocalDiagnosticsButton } from './MeshLocalDiagnosticsButton'
 import { NetworkNodeSettingsPane } from './NetworkNodeSettingsPane'
 import { saveConfigSlice } from './save-config-slice'
@@ -13,7 +15,7 @@ import { gatewaySettingsField, separateGatewayPrefix, separateNodePublicationPre
 import './cluster-settings.css'
 
 const tabs = [
-  { id: 'publishing', title: 'Identity & access' },
+  { id: 'publishing', title: 'Sharing & access' },
   { id: 'mesh-configuration', title: 'Gateway' },
   { id: 'incoming', title: 'Tailcat' },
   { id: 'mesh-devices', title: 'Connections' },
@@ -35,6 +37,7 @@ async function saveHosts(hosts: HostConfig[], workspaces: WorkspaceRecord[], exp
 
 export function ClusterNodeSettingsPane(props: SettingsPaneProps) {
   const { config, active, onNavigate, navigationRequest, onSubpageChange } = props
+  const recovery = useLocalRuntimeRecovery(active)
   const applied = useRef(navigationRequest)
   const request = active ? navigationRequest : applied.current
   const processedAdd = useRef<SettingsPaneProps['navigationRequest']>(undefined)
@@ -74,6 +77,7 @@ export function ClusterNodeSettingsPane(props: SettingsPaneProps) {
         options={tabs.map(({ id: value, title }) => ({ value, label: title, panelId: `${id}-${value}`, button: { id: `${id}-tab-${value}` } }))} />
       <MeshLocalDiagnosticsButton />
     </div>
+    <LocalNodeRecovery recovery={recovery} />
     {tabs.map(({ id: value }) => {
       const shown = value === selected
       return <section key={value} id={`${id}-${value}`} role="tabpanel" aria-labelledby={`${id}-tab-${value}`} hidden={!shown} inert={!shown}
@@ -81,7 +85,7 @@ export function ClusterNodeSettingsPane(props: SettingsPaneProps) {
         {shown || visited.has(value) ? {
           publishing: <NetworkNodeSettingsPane {...props} active={active && shown} navigationRequest={request} />,
           'mesh-configuration': <div data-settings-field={request?.field?.startsWith(separateGatewayPrefix) ? request.field : 'mesh-separate-gateway'}>
-            <MeshNetworkSettings active={active && shown} operatorRequest={request}
+            <MeshNetworkSettings active={active && shown} operatorRequest={request} recoveryInNode
               onSelectDevice={(hostId, separateRuntimeId) => onNavigate('network-node', gatewaySettingsField(separateRuntimeId), hostId)}
               onConnections={() => onNavigate('network-node', 'mesh-devices')}
               onJoin={() => onNavigate('remote-execution', 'mesh-join')}

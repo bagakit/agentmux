@@ -82,3 +82,11 @@
 .external-browser-connections__targets small { display: block; color: var(--text-3); font-size: var(--fs-micro); }
 .external-browser-connections__targets p { margin: var(--sp-1) 0; color: var(--text-3); font-size: var(--fs-micro); }
 .external-browser-connections__targets button { flex-shrink: 0; }
+.settings-node-recovery-dot {
+  display: inline-block; inline-size: 7px; block-size: 7px; flex: 0 0 7px;
+  border-radius: 50%; background: var(--red-text); margin-inline-start: auto;
+}
+
+.settings-sidebar nav [data-settings-target="network-node"] > .settings-node-recovery-dot {
+  position: absolute; inset-inline-end: var(--sp-3); top: 50%; transform: translateY(-50%);
+}

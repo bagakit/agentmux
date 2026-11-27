@@ -1,70 +1,100 @@
 import { useEffect, useRef, useSyncExternalStore } from 'react'
-import type { SemanticIdentityRecoveryResult } from '@agentmux/core'
+import type { LocalRuntimeRecoveryStatus } from '../../../shared/contracts'
 import { api } from './api'
 import type { ServiceNoticeItem } from './use-service-notices'
 
-type Snapshot = { result: SemanticIdentityRecoveryResult | null; restoring: boolean }
-let snapshot: Snapshot = { result: null, restoring: false }
+type Snapshot = { result: LocalRuntimeRecoveryStatus; action?: 'import' | 'retry'; failed?: boolean }
+let snapshot: Snapshot = { result: null }
 let reading: Promise<void> | undefined
 const listeners = new Set<() => void>()
 const readSnapshot = () => snapshot
 const subscribe = (listener: () => void) => {
   listeners.add(listener)
-  return () => { listeners.delete(listener) }
+  return () => {
+    listeners.delete(listener)
+    // Main retains the recovery result between renderer lifetimes.
+    if (!listeners.size && !snapshot.action) { snapshot = { result: null }; reading = undefined }
+  }
 }
-const publish = (value: Snapshot) => {
+function publish(value: Snapshot) {
   snapshot = value
   for (const listener of listeners) listener()
 }
 
+function problem(result: LocalRuntimeRecoveryStatus) {
+  if (result?.state === 'needs-backup' || result?.state === 'blocked' || result?.state === 'connecting') return result
+  return null
+}
+
+function observed(result: LocalRuntimeRecoveryStatus) {
+  // A gap in the observation cannot close an existing recovery notice.
+  return (!result || result.state === 'deferred') && problem(snapshot.result) ? snapshot.result : result
+}
+
 function observe() {
-  if (reading || snapshot.restoring) return
-  const observed = snapshot
-  reading = api.ui.readLocalRuntimeRecovery().then(
-    result => { if (snapshot === observed) publish({ result, restoring: false }) },
-    () => {}
-  ).finally(() => { reading = undefined })
+  if (snapshot.action || reading) return reading
+  const original = snapshot
+  const request = api.ui.readLocalRuntimeRecovery().then(result => {
+    if (snapshot !== original) return
+    const next = observed(result)
+    publish({ result: next, ...(original.failed && next?.state === original.result?.state ? { failed: true } : {}) })
+  }, () => {}).finally(() => { if (reading === request) reading = undefined })
+  reading = request
+  return request
 }
 
-async function choose() {
-  if (snapshot.restoring) return
-  publish({ ...snapshot, restoring: true })
-  try { publish({ result: await api.ui.restoreLocalRuntimeIdentity(), restoring: false }) }
-  catch { publish({ result: { state: 'blocked', code: 'IDENTITY_RECOVERY_UNCONFIRMED' }, restoring: false }) }
+async function perform(action: 'import' | 'retry') {
+  if (snapshot.action) return
+  publish({ result: snapshot.result, action })
+  try {
+    const result = action === 'import' ? await api.ui.restoreLocalRuntimeIdentity() : await api.ui.retryLocalRuntimeRecovery()
+    publish({ result: observed(result) })
+  } catch { publish({ result: snapshot.result, failed: true }) }
 }
+const retry = () => { void perform('retry') }
+const choose = () => { void perform('import') }
 
-export function useLocalRuntimeRecovery(active: boolean, onRestored?: () => void) {
-  const { result, restoring } = useSyncExternalStore(subscribe, readSnapshot)
+export function useLocalRuntimeRecovery(active: boolean, onRestored?: () => void, follow = false) {
+  const { result, action, failed } = useSyncExternalStore(subscribe, readSnapshot)
   const previous = useRef(result)
-  useEffect(() => { if (active) observe() }, [active])
+  useEffect(() => { if (active) void observe() }, [active])
   useEffect(() => {
-    if (!active || result?.state !== 'deferred') return
-    const retry = setTimeout(observe, 750)
-    return () => clearTimeout(retry)
-  }, [active, result?.state])
+    if (!active || !follow || action || result?.state === 'restored' || result?.state === 'unchanged') return
+    // Follow startup and reconnection while Settings is visible. Each read settles
+    // before the next delay; explicit checks stay available after the window ends.
+    const delays = [750, 1500, 3000, 6000, 12000]
+    let stopped = false, timer: ReturnType<typeof setTimeout>
+    function schedule(index: number) {
+      const delay = delays[index]
+      if (stopped || delay === undefined) return
+      timer = setTimeout(async () => { await observe(); schedule(index + 1) }, delay)
+    }
+    schedule(0)
+    return () => { stopped = true; clearTimeout(timer) }
+  }, [active, follow, result?.state, action])
   useEffect(() => {
     const prior = previous.current
     previous.current = result
-    const restored = result?.state === 'restored' && prior?.state !== 'restored'
-    const foundOriginal = result?.state === 'unchanged' && prior != null && prior.state !== 'unchanged' && prior.state !== 'restored'
-    if (active && (restored || foundOriginal)) onRestored?.()
+    if (active && (result?.state === 'restored' && prior?.state !== 'restored' ||
+        result?.state === 'unchanged' && prior?.state === 'deferred')) onRestored?.()
   }, [active, result, onRestored])
-  if (!active || result?.state !== 'needs-backup' && result?.state !== 'blocked') return { notice: null, restoring, refresh: observe }
-  const blocked = result.state === 'blocked'
-  const guidance = blocked ? 'The current identity records were kept. Check again if they have been restored.'
-    : result.code === 'IDENTITY_BACKUP_UNVERIFIED' ? 'That file couldn’t confirm this Mac’s original identity. Choose another backup.'
-      : 'AgentMux checked its local recovery points. You can import a backup if you already have one.'
-  const notice: ServiceNoticeItem = {
-    id: 'local-runtime-identity', cause: result.code,
+
+  const issue = active ? problem(result) : null
+  const canImport = issue?.state === 'needs-backup'
+  const connecting = issue?.state === 'connecting'
+  const guidance = connecting ? 'The original identity is verified. Waiting for the local Node to respond.'
+    : canImport ? issue?.code === 'IDENTITY_BACKUP_UNVERIFIED'
+      ? 'That backup could not verify this Mac’s original identity. Choose another backup.'
+      : 'Choose this Mac’s original identity backup to reconnect to your saved work.'
+    : 'The local identity records could not be verified. Check them again to reconnect.'
+  const notice: ServiceNoticeItem | null = issue ? {
+    id: 'local-runtime-identity', cause: issue.code ?? issue.state,
     notice: { kind: 'indeterminate', notice: {
-      step: 'Couldn’t verify this Mac’s identity',
-      mode: blocked ? 'The background service needs an identity it can verify. Your saved work is still in place.'
-        : 'The background service needs its original identity to reconnect. Your saved work is still in place.',
-      restore: guidance
+      step: connecting ? 'Reconnecting this Mac’s Node' : 'Couldn’t verify this Mac’s identity',
+      mode: 'Your saved work is still in place.', restore: guidance
     } },
-    detail: result.code,
-    action: blocked ? { label: 'Check again', run: observe }
-      : { label: restoring ? 'Importing…' : 'Import original backup…', run: () => { void choose() } }
-  }
-  return { notice, restoring, refresh: observe, canImport: !blocked }
+    ...(issue.code ? { detail: issue.code } : {}),
+    action: { label: canImport ? 'Import original backup…' : 'Check again', run: canImport ? choose : retry }
+  } : null
+  return { notice, issue, guidance, canImport, action, failed, restoring: Boolean(action), refresh: observe, retry, choose }
 }

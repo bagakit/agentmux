@@ -6,12 +6,12 @@ const title = 'Node'
 export const networkNodeSettingsModule = {
   id: 'network-node', archetype: 'console', group: 'cluster', title,
   wideContent: true,
-  description: 'Manage identity, access and connection settings.',
+  description: 'Manage what this device shares and how other devices connect.',
   keywords: 'node publish identity alias shared resources directories paths access permissions listener relay gateway tailcat ssh host hostname user port key projects trust 节点 发布 权限',
   icon: NodePublicationIcon,
-  savedSummary: () => 'Identity, Gateway, Tailcat and SSH',
+  savedSummary: () => 'Sharing, Gateway, Tailcat and SSH',
   searchTargets: [
-    { id: 'publishing', title: 'Node identity and published folders', kind: 'field' },
+    { id: 'publishing', title: 'Node profile and shared folders', kind: 'field' },
     { id: 'monitoring', title: 'Private service resources', kind: 'info' },
     { id: 'mesh-configuration', title: 'Gateway settings', description: 'Network role, peer trust and Relay addresses.', kind: 'field' },
     { id: 'mesh-link', title: 'Original node access link', description: 'Create a link to an original endpoint.', kind: 'action' },

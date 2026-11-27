@@ -3,6 +3,7 @@ import { mintObjectId } from '@agentmux/core/object-id'
 import { parseNodePublishingPolicy, type NodeSettings, type NodePublishingPolicy } from '@agentmux/core/node-publishing'
 import { Switch, Textarea, TextInput } from '@agentmux/client-ui/input'
 import { FormRow } from '@agentmux/client-ui/components/FormRow'
+import { useLocalRuntimeRecovery } from '../../lib/use-local-runtime-recovery'
 import { api } from '../../lib/api'
 import { useAppStore, updateNodePublicationDraft } from '../../store'
 import { nodePublicationDraftForRuntime, type NodePublicationDraft } from '../../lib/node-publication-draft'
@@ -37,6 +38,7 @@ export function NetworkNodeSettingsPane({ config, active, navigationRequest, onN
   const route = host ? JSON.stringify([selectedMeshRuntime, (({ label: _label, ...value }) => value)(host)]) : ''
   const [identity, setIdentity] = useState<{ route: string; target?: NodeOwnerTarget; error?: string }>()
   const [refresh, setRefresh] = useState(0)
+  const recovery = useLocalRuntimeRecovery(active && host?.kind === 'local' && !selectedMeshRuntime, () => setRefresh(value => value + 1))
   useEffect(() => { if (active && host && !selectedMeshRuntime) publication?.select(nodePublicationTarget(host)) }, [active, route, publication])
   useEffect(() => {
     if (!active || !host) return
@@ -59,13 +61,14 @@ export function NetworkNodeSettingsPane({ config, active, navigationRequest, onN
     return () => controller.abort()
   }, [route, active, refresh, publication])
   const target = identity?.route === route ? identity.target : undefined
+  const showIdentityHint = !target && !recovery.issue
   return <div className="settings-pane-stack network-node-settings" data-settings-host={host?.id} data-settings-field={navigationRequest?.field?.startsWith(separateNodePublicationPrefix) ? navigationRequest.field : undefined}>
-    <label className="network-node-field"><span id={labelId}>Node to manage</span><SelectionField label="Node to manage" labelledBy={labelId} describedBy={hintId} value={selected} missingOptionLabel="Original Node unavailable" missingOptionDescription="Select an original Node." options={[...config.hosts.map(item => ({ value: item.id, label: `${item.label} · ${item.kind === 'local' ? 'This device' : 'Remote Host'} · ${item.id}` })), ...(separateChoice ? [{ value: separateChoice, label: separateLabel }] : [])]} onValueChange={value => {
+    <label className="network-node-field"><span id={labelId}>Node to manage</span><SelectionField label="Node to manage" labelledBy={labelId} describedBy={showIdentityHint ? hintId : undefined} value={selected} missingOptionLabel="Original Node unavailable" missingOptionDescription="Select an original Node." options={[...config.hosts.map(item => ({ value: item.id, label: item.kind === 'local' ? item.label : `${item.label} · ${item.hostname}` })), ...(separateChoice ? [{ value: separateChoice, label: separateLabel }] : [])]} onValueChange={value => {
       setSelected(value)
       if (value === separateChoice) onNavigate('network-node', separateNodePublicationPrefix + separateRuntimeId)
       else onNavigate('network-node', 'publishing', value)
-    }} /><small id={hintId}>{host ? `${selectedMeshRuntime ? 'Separate Mesh identity' : host.id}${target ? ` · Runtime ${target.expectedRuntimeId}` : ' · Identity not confirmed'}` : 'Select an original Node.'}</small></label>
-    {host && target ? <NodePublicationEditor key={route + target.expectedRuntimeId} host={host} target={target} active={active} onMeshName={setMeshName} /> : <section className="network-node-section"><p role="status">{identity?.route === route && identity.error ? identity.error : host ? 'Reading the selected Node identity…' : 'The requested saved Host is unavailable. Original drafts are retained.'}</p><button type="button" className="small-button" onClick={() => setRefresh(value => value + 1)}>Refresh Node identity</button></section>}
+    }} />{showIdentityHint ? <small id={hintId}>{host ? 'Identity not confirmed' : 'Select an original Node.'}</small> : null}</label>
+    {host && target ? <NodePublicationEditor key={route + target.expectedRuntimeId} host={host} target={target} active={active} onMeshName={setMeshName} /> : recovery.issue ? null : <section className="network-node-section"><p role="status">{identity?.route === route && identity.error ? identity.error : host ? 'Reading the selected Node identity…' : 'The requested saved Host is unavailable. Original drafts are retained.'}</p><button type="button" className="small-button" onClick={() => setRefresh(value => value + 1)}>Refresh Node identity</button></section>}
   </div>
 }
 

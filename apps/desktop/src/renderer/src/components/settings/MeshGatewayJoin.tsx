@@ -49,7 +49,7 @@ type ConnectionCheck = { state: 'checking' } | { state: 'checked' | 'unavailable
 export function MeshGatewayJoin({ active, settings, snapshot, networkIssue, peerCode, issue, draftIssue, notice, reading, saving, pending,
   onConnect, onCheck, onCheckConnection, onInspectPeerDial, onCheckSave, onCopy, copyFeedback, onAccess, onManage, onDone, identityRecovery, separate, onPrepareIdentity, preparingIdentity, identitySetupIssue, onOriginalIdentity }: Props) {
   const authored = useAppStore(state => state.meshGatewayCode)
-  const [confirmIdentity, setConfirmIdentity] = useState<'import' | 'new'>()
+  const [confirmIdentity, setConfirmIdentity] = useState(false)
   const [clipboardIssue, setClipboardIssue] = useState('')
   const [pasting, setPasting] = useState(false)
   const [connectionCheck, setConnectionCheck] = useState<ConnectionCheck>()
@@ -173,15 +173,15 @@ export function MeshGatewayJoin({ active, settings, snapshot, networkIssue, peer
     </header>
     {identityIssue ? <section className="mesh-identity-recovery mesh-join-resolution" aria-label="Device identity" aria-busy={preparingIdentity || identityRecovery.restoring}>
       <div className="mesh-join-result" role="status">
-        <strong>{preparingIdentity ? 'Preparing a separate identity' : separate ? 'Check the separate Mesh identity' : recovery ? 'The original Core identity could not be confirmed' : 'This Mac’s Mesh identity couldn’t be verified'}</strong>
+        <strong>{preparingIdentity ? 'Preparing a separate identity' : separate ? 'Check the separate Mesh identity' : identityRecovery.issue?.state === 'connecting' ? 'Reconnecting this Mac’s Node' : recovery ? 'The original Core identity could not be confirmed' : 'This Mac’s Mesh identity couldn’t be verified'}</strong>
         <p>{preparingIdentity ? 'AgentMux is verifying its background service. You can continue here once the identity is ready.'
-          : (recovery ? 'Check this Mac again to read the original Core. If Mesh shows a separate identity, use that connection for existing devices. An original backup can restore the Core identity.' : undefined) ?? (separate ? 'Check its background service, or switch back to the original identity.' : 'Check the original Mesh identity again, or prepare a separate one here.')}</p>
+          : (recovery ? identityRecovery.guidance : undefined) ?? (separate ? 'Check its background service, or switch back to the original identity.' : 'Check the original Mesh identity again, or prepare a separate one here.')}</p>
         <div className="mesh-recovery-actions">
           {identityRecovery.canImport && recovery ? <Button type="button" variant="primary" disabled={identityRecovery.restoring || preparingIdentity}
-            onClick={() => setConfirmIdentity('import')}>Import original backup…</Button> : null}
+            onClick={identityRecovery.choose}>Import original backup…</Button> : null}
           {separate ? <Button type="button" variant="primary" disabled={preparingIdentity} onClick={onPrepareIdentity}>Check this identity</Button> :
             <Button type="button" variant={identityRecovery.canImport && recovery ? 'secondary' : 'primary'}
-              disabled={preparingIdentity || identityRecovery.restoring} onClick={() => setConfirmIdentity('new')}>{identitySetupIssue ? 'Retry new identity…' : 'Create a new identity…'}</Button>}
+              disabled={preparingIdentity || identityRecovery.restoring} onClick={() => setConfirmIdentity(true)}>{identitySetupIssue ? 'Retry new identity…' : 'Create a new identity…'}</Button>}
           {separate ? <Button type="button" disabled={preparingIdentity} onClick={onOriginalIdentity}>Use original identity</Button> :
             <Button type="button" onClick={onCheck} disabled={identityRecovery.restoring || preparingIdentity}>Check this Mac again</Button>}
         </div>
@@ -275,18 +275,10 @@ export function MeshGatewayJoin({ active, settings, snapshot, networkIssue, peer
       {!connected && onAccess ? <Button type="button" onClick={onAccess}>Open a device with an access link</Button> : null}
       {separate && !identityIssue ? <Button type="button" onClick={onOriginalIdentity}>Use original identity</Button> : null}
     </footer> : null}
-    <ConfirmationDialog open={active && identityIssue && !!confirmIdentity} intent="neutral"
-      title={confirmIdentity === 'import' ? 'Import this Mac’s original identity?' : 'Create a separate identity?'}
-      description={confirmIdentity === 'import'
-        ? 'Choose this Mac’s backup in the file picker. AgentMux verifies it before reconnecting to your original work.'
-        : 'AgentMux will verify a separate background identity and continue here. Your original work stays with its current identity.'}
-      confirmLabel={confirmIdentity === 'import' ? 'Choose backup…' : 'Create identity'}
-      onCancel={() => setConfirmIdentity(undefined)}
-      onConfirm={() => {
-        const action = confirmIdentity
-        setConfirmIdentity(undefined)
-        if (action === 'import') recovery?.action?.run()
-        if (action === 'new') onPrepareIdentity()
-      }} />
+    <ConfirmationDialog open={active && identityIssue && confirmIdentity} intent="neutral"
+      title="Create a separate identity?"
+      description="AgentMux will verify a separate background identity and continue here. Your original work stays with its current identity."
+      confirmLabel="Create identity" onCancel={() => setConfirmIdentity(false)}
+      onConfirm={() => { setConfirmIdentity(false); onPrepareIdentity() }} />
   </div>
 }

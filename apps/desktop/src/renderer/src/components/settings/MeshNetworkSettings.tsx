@@ -34,7 +34,7 @@ function confirmMeshDraft(edit: MeshSettingsDraft, confirmed: MeshNetworkSetting
   return retained({ ...edit, pending: undefined, baseline: confirmed, form: later ? edit.form : form })
 }
 
-type EditorProps = { active: boolean; onSelectDevice?: (hostId?: string, separateRuntimeId?: string) => void; onConnections?: () => void; join?: boolean; onAccess?: () => void; onManage?: () => void; onDone?: () => void; onJoin?: () => void; onShare?: () => void; operatorRequest?: SettingsNavigationRequest | undefined }
+type EditorProps = { active: boolean; recoveryInNode?: boolean; onSelectDevice?: (hostId?: string, separateRuntimeId?: string) => void; onConnections?: () => void; join?: boolean; onAccess?: () => void; onManage?: () => void; onDone?: () => void; onJoin?: () => void; onShare?: () => void; operatorRequest?: SettingsNavigationRequest | undefined }
 
 export function MeshNetworkSettings(props: EditorProps) {
   const separateRuntimeId = useAppStore(state => state.meshGatewayRuntimeId) ?? undefined
@@ -55,7 +55,7 @@ export function MeshNetworkSettings(props: EditorProps) {
   }</MeshOperatorTarget>
 }
 
-function MeshNetworkEditor({ active, onConnections, join, onAccess, onManage, onDone, onJoin, onShare, operatorRequest, target, deviceLabel, separateRuntimeId }: EditorProps & { target: MeshOwnerTarget | undefined; deviceLabel: string; separateRuntimeId: string | undefined }) {
+function MeshNetworkEditor({ active, recoveryInNode, onConnections, join, onAccess, onManage, onDone, onJoin, onShare, operatorRequest, target, deviceLabel, separateRuntimeId }: EditorProps & { target: MeshOwnerTarget | undefined; deviceLabel: string; separateRuntimeId: string | undefined }) {
   const [settings, setSettings] = useState<MeshNetworkSettings>(), [networkSnapshot, setSnapshot] = useState<MeshNetworkInspection>()
   const [issue, setIssue] = useState(''), [networkIssue, setNetworkIssue] = useState(''), [notice, setNotice] = useState('')
   const linkSection = useRef<HTMLDivElement>(null)
@@ -220,7 +220,7 @@ function MeshNetworkEditor({ active, onConnections, join, onAccess, onManage, on
   }
   const peerCode = settings && settings.configuration.role !== 'disabled' ? meshPeerCode(settings) : null
   const identityRecovery = useLocalRuntimeRecovery(active && !target && !separateRuntimeId && !settings, () => { void inspect() })
-  const refresh = () => { if (!settings && !target && !separateRuntimeId) identityRecovery.refresh(); void inspect() }
+  const refresh = () => { if (!settings && !target && !separateRuntimeId) identityRecovery.retry(); void inspect() }
   async function prepareIdentity() {
     if (preparing.current) return
     preparing.current = true; setPreparingIdentity(true); setIdentitySetupIssue('')
@@ -261,7 +261,7 @@ function MeshNetworkEditor({ active, onConnections, join, onAccess, onManage, on
       <div className="mesh-connection-intro"><div><h3>{separateRuntimeId ? 'Separate Mesh identity' : `${deviceLabel}’s network`}</h3><p>Add a trusted peer or publish a gateway address for other devices.</p></div></div>
       {settings || !issue ? <button className="small-button" onClick={refresh} disabled={reading || saving}>{reading ? 'Reading…' : 'Refresh'}</button> : null}
     </header> : null}
-    {identityRecovery.notice ? <div className="mesh-identity-recovery">
+    {identityRecovery.notice ? recoveryInNode ? null : <div className="mesh-identity-recovery">
       <ServiceWindowNotice notice={recoveryNotice ?? null}
         actions={<div className="mesh-recovery-actions">
           {onJoin ? <button className="primary-button" type="button" onClick={onJoin}>Open gateway setup</button> : null}

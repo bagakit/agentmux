@@ -13,7 +13,9 @@ import { desktopElementVisible } from '../lib/desktop-presentation'
 import { GoalsPromptDraftProvider } from './settings/GoalsPromptDrafts'
 import { NodePublicationObservation } from './settings/NodePublicationObservation'
 import { SettingsOverviewPane } from './settings/SettingsOverviewPane'
-import { SettingsObservationFrame } from './settings/SettingsObservation'
+import { LocalNodeRecoveryDot } from './settings/LocalNodeRecovery'
+import { useLocalRuntimeRecovery } from '../lib/use-local-runtime-recovery'
+import { SettingsObservationFrame, useSettingsObservationActive } from './settings/SettingsObservation'
 import { SettingsDetailHeadingContext } from './settings/use-settings-detail-heading'
 import { SettingsSearchResults } from './settings/SettingsSearchResults'
 import { SettingsSidebarNavigation } from './settings/SettingsSidebarNavigation'
@@ -73,6 +75,7 @@ function SettingsPanelView({ onClose, visible = true, initialSection = 'overview
   const searchInput = useRef<HTMLInputElement>(null)
   const opener = useRef(typeof document === 'undefined' ? null : document.activeElement)
   const opened = useRef(false)
+  const recovery = useLocalRuntimeRecovery(useSettingsObservationActive(visible), undefined, true)
   const [sectionMenuOpen, setSectionMenuOpen] = useState(false)
   const [visited, setVisited] = useState<SettingsSectionId[]>(normalizedInitialSection === 'overview' ? [] : [normalizedInitialSection])
   const page = useRef<HTMLDivElement>(null)
@@ -349,7 +352,7 @@ function SettingsPanelView({ onClose, visible = true, initialSection = 'overview
           autoFocus={!preserveInput} value={query} onValueChange={updateQuery} placeholder="Search settings" />
         <DropdownMenu.Root modal={false} open={visible && sectionMenuOpen} onOpenChange={setSectionMenuOpen}>
           <DropdownMenu.Trigger asChild>
-            <button type="button" className="settings-section-picker" aria-label="Settings section" disabled={!visibleSections.length}>{visibleSections.length ? subpage?.title ?? section.title : 'No matches'}<ThemeNavigationDownIcon size={13} /></button>
+            <button type="button" className="settings-section-picker" aria-label={recovery.issue ? 'Settings section, this Mac’s Node needs attention' : 'Settings section'} disabled={!visibleSections.length}>{visibleSections.length ? subpage?.title ?? section.title : 'No matches'}{recovery.issue ? <LocalNodeRecoveryDot /> : null}<ThemeNavigationDownIcon size={13} /></button>
           </DropdownMenu.Trigger>
           <DropdownMenu.Portal>
             <DropdownMenu.Content className="settings-section-menu" align="end" sideOffset={6} collisionPadding={{ top: 34, right: 8, bottom: 40, left: 8 }} onEscapeKeyDown={(event) => event.stopPropagation()} onCloseAutoFocus={(event) => {
@@ -369,7 +372,7 @@ function SettingsPanelView({ onClose, visible = true, initialSection = 'overview
                   {group.items.map((item) => {
                     const Icon = item.icon
                     return <Fragment key={item.id}><DropdownMenu.RadioItem value={item.id} className="settings-section-menu__item" data-settings-target={item.id}>
-                      <span><DropdownMenu.ItemIndicator><ThemeStatusSelectedIcon size={13} /></DropdownMenu.ItemIndicator></span><Icon size={15} animation={!showResults && (item as SettingsModule).selectionAnimation && active === item.id ? 'selection' : 'none'} aria-hidden="true" />{item.title}
+                      <span><DropdownMenu.ItemIndicator><ThemeStatusSelectedIcon size={13} /></DropdownMenu.ItemIndicator></span><Icon size={15} animation={!showResults && (item as SettingsModule).selectionAnimation && active === item.id ? 'selection' : 'none'} aria-hidden="true" />{item.title}{item.id === 'network-node' && recovery.issue ? <LocalNodeRecoveryDot /> : null}
                     </DropdownMenu.RadioItem>
                     {!searching ? (item as SettingsModule).subpages?.map(child => <DropdownMenu.RadioItem key={child.field} value={`${item.id}:${child.field}`} className="settings-section-menu__item settings-section-menu__child" data-settings-target={`${item.id}:${child.field}`}>
                       <span><DropdownMenu.ItemIndicator><ThemeStatusSelectedIcon size={13} /></DropdownMenu.ItemIndicator></span>{child.title}
@@ -381,7 +384,7 @@ function SettingsPanelView({ onClose, visible = true, initialSection = 'overview
             </DropdownMenu.Content>
           </DropdownMenu.Portal>
         </DropdownMenu.Root>
-        <SettingsSidebarNavigation groups={navGroups} selected={showResults ? null : navigationSelection} activeGroup={currentSection?.group}
+        <SettingsSidebarNavigation groups={navGroups} nodeAttention={Boolean(recovery.issue)} selected={showResults ? null : navigationSelection} activeGroup={currentSection?.group}
           navigationGroup={settingsModules.find(candidate => candidate.id === normalizedInitialSection)?.group}
           searching={searching} visible={visible} navigationKey={route} onOpen={openNavigation} />
       </aside>
