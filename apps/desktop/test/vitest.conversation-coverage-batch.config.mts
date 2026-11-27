@@ -35,6 +35,7 @@ export default defineConfig({ ...base, cacheDir: '.cache/conversation-coverage-b
       'ignore-shrink': ['coverageDuration < previous.duration ? 0', 'coverageDuration < previous.duration ? previous.remaining'],
       'tiny-frozen-packets': ['...(cursor ? { cursor, limit } : {})', '...(cursor ? { cursor } : {})'],
       'ignore-request-limit': ["limit === undefined ? {} : { limit }", '{}'],
+      'return-latest-through-source': ['const retainedLatest = latestOfAcceptedSource ? prior?.window.navigation.latest : undefined', 'const retainedLatest = undefined'],
       'three-page-read-ahead': ['remaining: Math.ceil(CONVERSATION_MAX_WINDOW_RECORDS / 100)', 'remaining: 3'],
       'ignore-readable-reserve': ['!next.force && (!reserve || reserve.distance > reserve.target)', 'false'],
       'block-full-window': ['!view.hasMore) return false', '!view.hasMore || remainingReadLimit(view.snapshot) <= 0) return false'],
@@ -48,7 +49,7 @@ export default defineConfig({ ...base, cacheDir: '.cache/conversation-coverage-b
     const edit = mutation ? edits[mutation] : undefined
     const target = mutation === 'linear-anchor-scan' ? anchor : ['three-page-read-ahead', 'ignore-flat-reserve', 'ignore-readable-reserve', 'ignore-opposite-demand', 'retain-hidden-demand', 'discard-demand-before-paint'].includes(mutation ?? '') ? ahead
       : ['native-only-demand', 'ignore-coverage-direction', 'shift-with-both-edges-visible'].includes(mutation ?? '') ? 'apps/desktop/src/renderer/src/components/ActivityView.tsx'
-      : ['ignore-request-limit', 'tiny-frozen-packets', 'ignore-direction-priority', 'preempt-on-opening-ready', 'skip-reopened-epoch', 'skip-exact-view-recovery'].includes(mutation ?? '') ? 'packages/client-ui/src/lib/use-conversation-view.ts' : owner
+      : ['ignore-request-limit', 'return-latest-through-source', 'tiny-frozen-packets', 'ignore-direction-priority', 'preempt-on-opening-ready', 'skip-reopened-epoch', 'skip-exact-view-recovery'].includes(mutation ?? '') ? 'packages/client-ui/src/lib/use-conversation-view.ts' : owner
     if (edit && path === target) {
       if (source.split(edit[0]).length !== 2) throw new Error('Coverage batch mutation must match exactly once')
       code = source.replace(edit[0], edit[1])

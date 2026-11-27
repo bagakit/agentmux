@@ -18,6 +18,8 @@ const changes: Record<string, [string, string]> = {
   'delete-parked-view': ['return this.get(cursor.viewId, ref, cursor.scope).scope', 'const view = this.get(cursor.viewId, ref, cursor.scope); this.views.delete(view.id); return view.scope'],
   'lose-newer-position': ["newer: complete ? historyCursor(navigation.newer, 'newer') : null", 'newer: null'],
   'reject-newer-preservation': ['state.pageIndex === undefined || state.batch || state.anchor', 'state.pageIndex === undefined || state.direction || state.batch || state.anchor'],
+  'discard-retained-latest': ['if (view.retainLatest && !snapshot.anchor', 'if (false && view.retainLatest && !snapshot.anchor'],
+  'read-retained-newer-from-source': ['if (retained) {\n          reusedLatest = true', 'if (false && retained) {\n          reusedLatest = true'],
   'follow-anchored-view': ["if (mode === 'changes' && view.anchor)", "if (false && mode === 'changes' && view.anchor)"],
   'block-partial-visited-page': ['if (nativeChanged || capturedChanged) return fail', "if (nativeChanged || capturedChanged || unavailable('native') || unavailable('captured')) return fail"],
   'accept-altered-visited-record': ['membership: hash(JSON.stringify(native.map(row => [row.id, row.revision])))', 'membership: hash(JSON.stringify(native.map(row => row.id)))'],

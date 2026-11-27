@@ -689,6 +689,63 @@ it.each(['none', 'retained selection', 'evicted selection', 'evicted focus'] as 
     }
   })
 
+it.each(['downward wheel', 'latest button'] as const)('returns to the retained current originals through the %s while history IO is stalled', async action => {
+  const f = await fixture({ total: 1300, process: true, messageIndices: [25, 120, 600, 1195, 1295] })
+  const state = () => inspectConversationConsumers(f.reference).consumers[0]!
+  const original = (n: number) => f.host.querySelector<HTMLElement>(`[data-native-record-id="original-${n}"]`)
+  const previous = useAppStore.getState().agentComposerDrafts
+  useAppStore.setState({ agentComposerDrafts: { ...previous, [f.reference.agentSessionId]: 'Original unsent draft' } })
+  closes.push(() => useAppStore.setState({ agentComposerDrafts: previous }))
+  await f.activity()
+  await wait(() => { expect(f.calls).toHaveLength(3); expect(state().loading).toBe(false) })
+  const feed = foldedReadingGeometry(f.host)
+  const earlier = () => act(async () => feed.querySelector<HTMLButtonElement>('.activity-feed__reading-action')!.click())
+  await earlier()
+  await wait(() => { expect(state().accepted?.recordCount).toBe(1200); expect(state().loading).toBe(false) })
+  expect(original(1295)?.textContent).toContain('Original body 1295.')
+  await earlier()
+  await wait(() => { expect(original(25)).not.toBeNull(); expect(original(1295)).toBeNull(); expect(state().loading).toBe(false) })
+  const viewId = state().accepted?.id
+  const physicalReads = f.calls.length
+  f.block(physicalReads)
+  if (action === 'latest button') {
+    const current = f.host.querySelector<HTMLButtonElement>('[data-conversation-current-entry]')!
+    await act(async () => current.click())
+  } else {
+    const tail = feed.querySelector<HTMLElement>('[data-conversation-reading-tail]')!
+    const tailRect = tail.getBoundingClientRect()
+    const head = feed.querySelector<HTMLElement>('.activity-feed__reading')!
+    const headRect = head.getBoundingClientRect()
+    vi.spyOn(head, 'getBoundingClientRect').mockImplementation(() =>
+      ({ ...headRect, top: headRect.top - feed.scrollTop, bottom: headRect.bottom - feed.scrollTop }))
+    let tailTop = 370
+    vi.spyOn(tail, 'getBoundingClientRect').mockImplementation(() => ({ ...tailRect, top: tailTop }))
+    Object.defineProperty(feed, 'scrollHeight', { configurable: true, value: 500 })
+    const wheel = () => act(async () => feed.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: 1 })))
+    feed.scrollTop = 200
+    await wheel()
+    await wait(() => expect(state().error?.code).toBe('AGENT_CONVERSATION_WINDOW_FULL'))
+    expect(original(25)).not.toBeNull()
+    tailTop = 200
+    for (let edge = 0; edge < 3 && state().historical; edge++) {
+      feed.scrollTop = 300
+      await wheel()
+      await wait(() => { expect(f.blocked()).toBe(false); expect(state().loading).toBe(false) })
+    }
+  }
+  await wait(() => {
+    expect(f.blocked(), 'Returning to retained originals must not start a physical history page').toBe(false)
+    expect(original(1295)?.textContent).toContain('Original body 1295.')
+    expect(state().historical).toBe(false)
+  })
+  expect(f.calls).toHaveLength(physicalReads)
+  expect(state().accepted?.id).toBe(viewId)
+  expect(useAppStore.getState().agentComposerDrafts[f.reference.agentSessionId]).toBe('Original unsent draft')
+  f.release()
+  await act(async () => f.appendCaptured('Next original after returning to the retained page'))
+  await wait(() => expect(f.host.textContent).toContain('Next original after returning to the retained page'))
+})
+
 it('a light upward gesture stops when folding adds no readable space and explicit Earlier still reaches the original boundary', async () => {
   const f = await fixture({ total: 1000, process: true })
   await f.activity()

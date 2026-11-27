@@ -156,6 +156,7 @@ it('binds older preservation to the signed wire intent and pending request ident
   const help = await cli.run(['agent', 'conversation', 'inspect', '--help'])
   expect(help.code, help.stderr).toBe(0); expect(help.stdout).toContain('--preserve-current')
   expect(help.stdout).toContain('preserveCurrent:true'); expect(help.stdout).toContain('an original older or newer cursor')
+  expect(help.stdout).toContain('retainLatest:true'); expect(help.stdout).toContain('window.navigation.latest')
   expect(help.stdout).toContain('AGENT_CONVERSATION_WINDOW_FULL')
   await expect(f.remote({ ...f.options, cursor: ordinaryPending.window.replay, preserveCurrent: true })).rejects.toBeDefined()
   const record = initial.units[0]!.records[0]!, modes: Record<string, unknown>[] = [{}, { view: initial.window.view! },

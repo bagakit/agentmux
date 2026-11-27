@@ -81,6 +81,73 @@ it('retains earlier navigation through changes and recovers evicted newer pages 
   expect((await complete(read, { ...ref, view: exact.window.view!, limit: 100 })).window.anchor).toEqual(anchor)
   expect(f.controls.map(control => control.mock.calls.length)).toEqual([0, 0, 0, 0, 0, 0])
 })
+it.each(['newer pages', 'latest action'] as const)('returns to the retained latest through %s with the original sources stalled', async action => {
+  const f = await nativeHistoryFixture('claude', jsonl(rows(1700))); closes.push(f.close)
+  const ref = { hostId: 'local', agentSessionId: f.session.agentSessionId }
+  const server = new AgentMuxControlServer({ socketPath: join(f.root, 'control.sock'), coreClients: () => [{ hostId: 'local', client: f.client }] })
+  await server.start(); closes.push(() => server.stop())
+  const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: server.path } }); closes.push(() => rpc.dispose())
+  const read = (query: ConversationTimelineReadInput) => rpc.call('agent.conversation.inspect', query)
+  const input = { ...ref, limit: 100, maxBytes: 4 * 1024 * 1024 }
+  const originals = (frame: ConversationWindowSnapshot) => projectConversationWindow(frame).records.map(row => row.rawId)
+  const earlier = (frame: ConversationWindowSnapshot) => complete(read, { ...input, cursor: frame.window.navigation.older! })
+  const changes = (frame: ConversationWindowSnapshot) => complete(query => rpc.call('agent.conversation.changes', {
+    ...query, checkpoint: frame.window.checkpoint, view: frame.window.view!
+  }), input)
+  const append = async (index: number) => appendFile(f.path, jsonl([{ ...rows(1)[0], uuid: 'original-' + index }]))
+  let current = await complete(read, { ...input, retainLatest: true })
+  await append(1700)
+  await f.store.applyTimelineMutation({ type: 'append', agentSessionId: ref.agentSessionId, item: {
+    id: 'latest-captured-original', agentSessionId: ref.agentSessionId, kind: 'assistant_message', source: 'native-hook',
+    title: 'Captured reply', content: 'Original captured live reply', status: 'complete',
+    createdAt: _historyFixtureEpoch(0, 0, 1), updatedAt: _historyFixtureEpoch(0, 0, 1)
+  } })
+  current = await changes(current)
+  expect(originals(current).at(-1)).toBe('original-1700')
+  expect(originals(current)).toContain('latest-captured-original')
+  for (let i = 0; i < 10; i++) current = await earlier(current)
+  expect(current.window.navigation.newer).toBeNull()
+  let historical = current
+  for (let i = 0; i < 4; i++) historical = await earlier(historical)
+  expect(originals(historical)).not.toContain('original-1700')
+  expect(historical.window.navigation.latest).toBeTruthy()
+  const source = f.client as unknown as { readSessionHistoryPage: AgentMuxClient['sessionHistoryPage'] }
+  const native = source.readSessionHistoryPage.bind(source)
+  const capture = f.store.readCapturedHistory.bind(f.store)
+  const blocked = Promise.withResolvers<void>()
+  closes.push(async () => blocked.resolve())
+  const attempted = Promise.withResolvers<void>()
+  const beforeSource = async () => { attempted.resolve(); await blocked.promise }
+  const nativeRead = vi.spyOn(source, 'readSessionHistoryPage').mockImplementation(async (...args) => { await beforeSource(); return native(...args) })
+  const capturedRead = vi.spyOn(f.store, 'readCapturedHistory').mockImplementation(async (...args) => { await beforeSource(); return capture(...args) })
+  const restore = (cursor: string) => Promise.race([
+    complete(read, { ...input, cursor }),
+    attempted.promise.then(() => { throw Error('Returning to retained originals attempted physical history IO') })
+  ])
+  try {
+    if (action === 'latest action') {
+      const cursor = historical.window.navigation.latest!
+      await expect(read({ ...input, cursor, preserveCurrent: true })).rejects.toMatchObject({ code: 'AGENT_SESSION_HISTORY_INVALID_CURSOR' })
+      // Its exact original latest intent survives a concurrently accepted adjacent page.
+      await restore(historical.window.navigation.newer!)
+      historical = await restore(cursor)
+      expect(historical.units).toEqual(current.units)
+    } else {
+      for (let i = 0; historical.window.navigation.newer && i < 8; i++)
+        historical = await restore(historical.window.navigation.newer)
+    }
+    expect(originals(historical).at(-1)).toBe('original-1700')
+    expect(originals(historical)).toContain('latest-captured-original')
+    expect(historical.window.navigation.newer).toBeNull()
+    expect(historical.window.id).toBe(current.window.id)
+    expect(historical.window.checkpoint).toEqual(current.window.checkpoint)
+    expect(nativeRead).not.toHaveBeenCalled()
+    expect(capturedRead).not.toHaveBeenCalled()
+  } finally { blocked.resolve(); nativeRead.mockRestore(); capturedRead.mockRestore() }
+  await append(1701)
+  expect(originals(await changes(historical)).slice(-2)).toEqual(['original-1700', 'original-1701'])
+  expect(f.controls.every(control => control.mock.calls.length === 0)).toBe(true)
+}, 20000)
 it.each(['native', 'captured'] as const)('recovers the original %s contribution when only the other source of its mixed page remains', async missing => {
   const originals = missing === 'native' ? rows(2400) : rows(1).map(item => ({ ...item, timestamp: new Date(0).toISOString() }))
   const f = await nativeHistoryFixture('claude', jsonl(originals)); closes.push(f.close)

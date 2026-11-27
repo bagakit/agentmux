@@ -256,7 +256,7 @@ it('mobile bidirectional prefetch keeps a full window until an actual edge gestu
     async function frame(cursor?: string) {
       let assembly: Parameters<typeof consumeConversationWindowPage>[1]
       for (;;) {
-        const packet = await read({ ...reference, ...(cursor ? { cursor } : {}) })
+        const packet = await read({ ...reference, ...(cursor ? { cursor } : { retainLatest: true }) })
         const accepted = consumeConversationWindowPage(packet, assembly)
         if (accepted.kind === 'complete') return accepted.snapshot
         assembly = accepted.pending
@@ -346,6 +346,22 @@ it('mobile bidirectional prefetch keeps a full window until an actual edge gestu
     expect(requests[returnStart + 1]?.preserveCurrent).toBeUndefined()
     expect(completedReads).toBe(completed + 1)
     expect(requests.slice(returnStart + 1).some(input => input.preserveCurrent)).toBe(false)
+    await swipe(130)
+    await wait(() => expect(failures).toHaveLength(3))
+    await swipe(0)
+    await wait(() => expect(view.element.textContent).toContain(olderText))
+    const source = native.client as unknown as { readSessionHistoryPage: typeof native.client.sessionHistoryPage }
+    const originalRead = source.readSessionHistoryPage.bind(source)
+    const stalled = Promise.withResolvers<void>()
+    const physical = vi.spyOn(source, 'readSessionHistoryPage').mockImplementation(async (...args) => {
+      await stalled.promise
+      return originalRead(...args)
+    })
+    try {
+      await click(button(view.element, '滚动到最新'))
+      await wait(() => expect(view.element.textContent).toContain(latestText))
+      expect(physical).not.toHaveBeenCalled()
+    } finally { stalled.resolve(); physical.mockRestore() }
     expect(editor(view.element)).toBe(field)
     expect(field.textContent).toBe('保留原草稿')
     for (const control of native.controls) expect(control).not.toHaveBeenCalled()
