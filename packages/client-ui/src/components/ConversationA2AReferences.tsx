@@ -3,26 +3,29 @@ import type { AgentMuxMessagePrefix } from '@agentmux/core/agent-message-render'
 import type { ConversationRef } from '@agentmux/core/conversation'
 import { useCallback, useEffect, useMemo, useState, type ComponentProps, type ReactNode } from 'react'
 import { useA2AMessageReader } from '../platform.js'
-import { ConversationA2ATiming, ConversationA2ADetails, ConversationA2ASendTime, NotificationTiming, ProcessingTiming, originalNotice } from './ConversationA2AMetadata.js'
+import { ConversationA2ATiming, ConversationA2ADetails, ConversationA2ASendTime, ReceiptFacts, ReceiptSummary, originalNotice } from './ConversationA2AMetadata.js'
 import { SemanticIcon } from '../theme/icons.js'
 import { ConversationMessage } from './ConversationMessage.js'
 
 type Reference = Extract<AgentMuxMessagePrefix, { kind: 'references' }>['references'][number]
 type Reading = Pick<ComponentProps<typeof ConversationMessage>, 'active' | 'describeSpeaker' | 'workspaceRoot' | 'homeDir' | 'openWorkspaceFile' | 'readPastedImage' | 'openHttpLink' | 'timeFormatter'>
 
-type NoticeDetails = (summary: ReactNode) => ReactNode
+type NoticeDetails = (summary: ReactNode, receipt?: ReactNode) => ReactNode
 type Receipt = { message: DurableAgentMuxMessage; refresh(): void; refreshing: boolean; error?: string | undefined }
 
-function NoticeReceipt({ receipt, notificationId, timeFormatter, renderNoticeDetails }: {
-  receipt?: Receipt | undefined; notificationId?: string | undefined; timeFormatter?: Reading['timeFormatter']; renderNoticeDetails?: NoticeDetails | undefined
+function NoticeReceipt({ receipt, notificationId, timeFormatter, renderNoticeDetails, scope }: {
+  receipt?: Receipt | undefined; notificationId?: string | undefined; timeFormatter?: Reading['timeFormatter']; renderNoticeDetails?: NoticeDetails | undefined; scope: 'letter' | 'batch'
 }) {
   const props = receipt && { message: receipt.message, notificationId, timeFormatter }
-  const summary = props ? <NotificationTiming {...props} /> : '查看通知记录'
-  return <>{renderNoticeDetails ? renderNoticeDetails(summary) : props && summary}
-    {receipt && props && (originalNotice(props)?.state !== 'submitted' || receipt.error) &&
-      <button type="button" className="conversation-a2a-timing__refresh" aria-label="核对通知状态" aria-busy={receipt.refreshing}
-        title="只读核对这次通知，不重发消息" onClick={receipt.refresh}>{receipt.refreshing ? '正在核对' : '核对通知'}</button>}
-    {receipt?.error && <span className="conversation-a2a-timing__issue" role="status">通知核对失败 · {receipt.error}</span>}
+  const notice = props && originalNotice(props)
+  const checkNotice = notice?.state !== 'submitted' || notice.resultRecordedAt == null
+  const summary = props ? <ReceiptSummary {...props} scope={scope} /> : '查看通知记录'
+  const facts = props && <ReceiptFacts {...props} scope={scope} />
+  return <>{renderNoticeDetails ? renderNoticeDetails(summary, facts) : props && <ConversationA2ATiming {...props} scope={scope} />}
+    {receipt && props && (checkNotice || scope === 'letter' && receipt.error) &&
+      <button type="button" className="conversation-a2a-timing__refresh" aria-label={checkNotice ? "核对通知状态" : "核对回执"} aria-busy={receipt.refreshing}
+        title={checkNotice ? '重新读取本次通知的记录' : '重新读取本封原信的回执'} onClick={receipt.refresh}>{receipt.refreshing ? '正在核对' : checkNotice ? '核对通知' : '核对回执'}</button>}
+    {scope === 'letter' && receipt?.error && <span className="conversation-a2a-timing__issue" role="status">回执核对失败 · {receipt.error}</span>}
   </>
 }
 
@@ -49,7 +52,7 @@ export function ConversationA2AReferences({ references, scope, renderNoticeDetai
   return <section className="conversation-a2a-originals" data-mail-batch={batch || undefined} aria-label="Original A2A messages">
     {batch && <header className="conversation-a2a-batch__head">
       <span className="conversation-a2a-kind"><SemanticIcon name="object.mail" size={14} aria-hidden="true" />同批来信 <small>{references.length} 封</small></span>
-      <div className="conversation-a2a-batch__receipt"><NoticeReceipt receipt={sample?.owner === owner ? sample.receipt : undefined}
+      <div className="conversation-a2a-batch__receipt"><NoticeReceipt scope="batch" receipt={sample?.owner === owner ? sample.receipt : undefined}
         {...reading} renderNoticeDetails={renderNoticeDetails} /></div>
     </header>}
     {references.map((reference, index) => <Original key={JSON.stringify([reference.declaredMessageId, index])} reference={reference} scope={scope}
@@ -95,16 +98,19 @@ function Original({ reference, scope, notificationId, active = true, renderNotic
       speaker={{ role: 'agent', id: envelope.senderSessionId! }} content={envelope.body} contentBoundary="body" createdAt={envelope.createdAt}
       messageBadge={!publish && <span className="conversation-a2a-kind"><SemanticIcon name="object.mail" size={14} aria-hidden="true" />来信</span>}
       messageHeaderTime={<ConversationA2ASendTime {...metadata} />}
-      messageTiming={publish && <ConversationA2ATiming {...metadata} hideNotification />}
+      messageTiming={publish && <ConversationA2ATiming {...metadata} scope="member" />}
       messageDetails={<ConversationA2ADetails {...metadata} hostId={scope.hostId} onRefresh={refresh} refreshing={receipt?.refreshing} readIssue={current?.error} />} />
     : <div className="conversation-a2a-originals__pending" data-a2a-reference-id={reference.declaredMessageId}>
       <span>引用的发件人 <code>{reference.declaredAgentSessionId}</code> · 原信 <code>{reference.declaredMessageId}</code></span>
       <p role="status">{current?.error ?? (!scope ? '原信 Host 尚未确认。' : read ? '正在读取原信…' : '此客户端的原信读取服务不可用。')}</p>
       {current?.error && read ? <button type="button" className="small-button" onClick={refresh}>重新读取原信</button> : null}
     </div>}
+    {publish && receipt?.error && <div className="conversation-a2a-timing">
+      <span role="status">回执核对失败 · {receipt.error}</span>
+      <button type="button" className="conversation-a2a-timing__refresh" onClick={refresh} aria-busy={receipt.refreshing}>{receipt.refreshing ? '正在核对' : '核对回执'}</button>
+    </div>}
     {!publish && <div className="conversation-a2a-timing" aria-label="消息通知与处理回执">
-      <NoticeReceipt receipt={receipt} notificationId={notificationId} timeFormatter={reading.timeFormatter} renderNoticeDetails={renderNoticeDetails} />
-      {metadata && <ProcessingTiming {...metadata} />}
+      <NoticeReceipt scope="letter" receipt={receipt} notificationId={notificationId} timeFormatter={reading.timeFormatter} renderNoticeDetails={renderNoticeDetails} />
     </div>}
   </div>
 }

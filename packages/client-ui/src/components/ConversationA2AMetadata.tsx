@@ -37,47 +37,70 @@ function RecordedTime({ at, renderClock, withDate = false }: { at: number; rende
   </time>
 }
 
+type ReceiptScope = 'letter' | 'batch' | 'member'
+type ReceiptProps = Props & { scope?: ReceiptScope }
+
+const deliveryLabels = {
+  queued: '已入队', delivered: '原信触达', accepted: '已接单', replied: '已回复',
+  failed: '投递失败', 'timed-out': '投递超时', cancelled: '投递已取消'
+} satisfies Record<DurableAgentMuxMessage['delivery']['state'], string>
+
+const minuteClock = (at: number) => formatClock(at).slice(0, 5)
+
+function receiptCrossesDays(props: Props) {
+  const sentDay = new Date(props.message.envelope.createdAt).toDateString()
+  return [originalNotice(props)?.resultRecordedAt, props.message.delivery.at].some(at => at != null && new Date(at).toDateString() !== sentDay)
+}
+
 export function ConversationA2ASendTime(props: Props) {
-  const notice = originalNotice(props)
   const sentAt = props.message.envelope.createdAt
-  const other = notice?.state === 'submitted' ? notice.resultRecordedAt : null
-  const acrossDays = other != null && new Date(other).toDateString() !== new Date(sentAt).toDateString()
-  return <span className="log-turn__time conversation-a2a-sent" title="原消息创建时间">
-    发送 <RecordedTime at={sentAt} renderClock={props.timeFormatter ?? formatClock} withDate={acrossDays} />
+  return <span className="log-turn__time conversation-a2a-sent" aria-label="原信发送时间">
+    <RecordedTime at={sentAt} renderClock={props.timeFormatter ?? minuteClock} withDate={receiptCrossesDays(props)} />
   </span>
 }
 
-export function NotificationTiming(props: Props) {
-  const notice = originalNotice(props), sentAt = props.message.envelope.createdAt
+export function ReceiptSummary({ scope = 'letter', ...props }: ReceiptProps) {
+  const notice = originalNotice(props), state = props.message.delivery.state
+  const notification = notificationLabel(notice)
+  const exception = notice?.state !== 'submitted' || notice.resultRecordedAt == null
+  const member = state === 'queued' ? '暂无处理回执' : deliveryLabels[state]
+  return <span className={scope === 'member' ? 'conversation-a2a-timing__member' : 'conversation-a2a-timing__notice'} data-notification-state={notice?.state ?? 'unassociated'}>
+    {scope === 'batch' || scope === 'letter' && state === 'queued' ? notification : member}
+    {scope === 'letter' && state !== 'queued' && exception && <span> · {notification}</span>}
+    {scope === 'member' && !notice && <span> · 本封通知关联未确认</span>}
+  </span>
+}
+
+/** Only the original journal's latest delivery observation has a recorded delivery clock. */
+export function ReceiptFacts({ scope = 'letter', ...props }: ReceiptProps) {
+  const notice = originalNotice(props)
   const confirmedAt = notice?.state === 'submitted' ? notice.resultRecordedAt : undefined
-  const acrossDays = confirmedAt != null && new Date(sentAt).toDateString() !== new Date(confirmedAt).toDateString()
-  return <span className="conversation-a2a-timing__notice">
-    <span className="conversation-a2a-timing__stage" data-notification-state={notice?.state ?? 'unassociated'}
-      title="本次引用通知的提交结果">
-      <span>{notificationLabel(notice)}</span>
-      {confirmedAt == null ? null : <RecordedTime at={confirmedAt} renderClock={props.timeFormatter ?? formatClock} withDate={acrossDays} />}
-    </span>
-    <span className="conversation-a2a-timing__mode">{modeLabel(notice)}</span>
-  </span>
+  const sentAt = props.message.envelope.createdAt, delivery = props.message.delivery
+  const renderClock = props.timeFormatter ?? formatClock
+  const acrossDays = receiptCrossesDays(props)
+  return <dl className="conversation-a2a-receipt-facts" aria-label="回执时间">
+    {scope !== 'batch' && <><dt title="原消息创建时间">发送</dt><dd><RecordedTime at={sentAt} renderClock={renderClock} withDate={acrossDays} /></dd></>}
+    {scope !== 'member' && <>
+      <dt>{notificationLabel(notice)}</dt><dd>
+        {confirmedAt == null ? null : <RecordedTime at={confirmedAt} renderClock={renderClock} withDate={acrossDays} />}
+        {(notice?.state === 'unconfirmed' || notice?.state === 'not-applied') && notice.resultRecordedAt != null && <RecordedTime at={notice.resultRecordedAt} renderClock={renderClock} withDate={acrossDays} />}
+        <span className="conversation-a2a-timing__mode">{modeLabel(notice)}</span>
+      </dd>
+      {notice?.reason && <><dt>通知说明</dt><dd>{notice.reason}</dd></>}
+    </>}
+    {scope !== 'batch' && <>
+      {delivery.state !== 'queued' && <><dt>{deliveryLabels[delivery.state]}</dt><dd><RecordedTime at={delivery.at} renderClock={renderClock} withDate={acrossDays} /></dd></>}
+      {delivery.reason && <><dt>投递说明</dt><dd>{delivery.reason}</dd></>}
+      {delivery.state !== 'accepted' && delivery.state !== 'replied' && <><dt>处理时间</dt><dd>未记录</dd></>}
+    </>}
+  </dl>
 }
 
-/** A delivery observation records the latest exact stage, not timestamps for all earlier stages. */
-export function ProcessingTiming({ message, timeFormatter = formatClock }: Props) {
-  const { state, at } = message.delivery
-  const stage = state === 'delivered' ? '原信触达' : state === 'accepted' ? '已接单' : state === 'replied' ? '已回复' : null
-  const acrossDays = new Date(message.envelope.createdAt).toDateString() !== new Date(at).toDateString()
-  return <>
-    {stage && <span className="conversation-a2a-timing__stage">{stage}<RecordedTime at={at} renderClock={timeFormatter} withDate={acrossDays} /></span>}
-    {state !== 'accepted' && state !== 'replied' && <span>处理时间未记录</span>}
-  </>
-}
-
-export function ConversationA2ATiming(props: Props & { hideNotification?: boolean | undefined }) {
-  return <div className="conversation-a2a-timing" aria-label="消息通知与处理回执">
-    {!props.hideNotification && <NotificationTiming {...props} />}
-    {props.hideNotification && !originalNotice(props) && <span>本封通知关联未确认</span>}
-    <ProcessingTiming {...props} />
-  </div>
+export function ConversationA2ATiming(props: ReceiptProps) {
+  return <details className="conversation-a2a-timing conversation-a2a-member-receipt">
+    <summary><ReceiptSummary {...props} /></summary>
+    <ReceiptFacts {...props} />
+  </details>
 }
 
 export function ConversationA2ADetails(props: Props & { hostId: string; onRefresh?: () => void; refreshing?: boolean | undefined; readIssue?: string | undefined }) {
@@ -91,7 +114,7 @@ export function ConversationA2ADetails(props: Props & { hostId: string; onRefres
       <dt>通知准备</dt><dd>{notice?.preparedAt == null ? '未记录' : fullTime(notice.preparedAt)}</dd>
       <dt>通知结果</dt><dd>{notificationLabel(notice)}{notice?.resultRecordedAt == null ? null : <small>结果记录于 {fullTime(notice.resultRecordedAt)}</small>}</dd>
       {notice?.reason ? <><dt>结果说明</dt><dd>{notice.reason}</dd></> : null}
-      <dt>处理记录</dt><dd><ProcessingTiming {...props} /></dd>
+      {message.delivery.state !== 'queued' && <><dt>{deliveryLabels[message.delivery.state]}</dt><dd>{fullTime(message.delivery.at)}</dd></>}
       <dt>开始处理时间</dt><dd>未记录</dd>
       <dt>原消息 ID</dt><dd><code>{message.envelope.messageId}</code></dd>
       <dt>原通知 ID</dt><dd><code>{props.notificationId ?? '未关联'}</code></dd>

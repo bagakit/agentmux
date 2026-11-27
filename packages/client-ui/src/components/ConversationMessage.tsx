@@ -279,7 +279,7 @@ export function ConversationMessage({
           {...(withDetails ? { renderNoticeDetails: noticeDetails } : {})}
           {...(describeSpeaker ? { describeSpeaker } : {})} workspaceRoot={workspaceRoot} homeDir={homeDir}
           {...(openWorkspaceFile ? { openWorkspaceFile } : {})} {...(readPastedImage ? { readPastedImage } : {})}
-          {...(openHttpLink ? { openHttpLink } : {})} timeFormatter={renderClock} /> : null
+          {...(openHttpLink ? { openHttpLink } : {})} {...(timeFormatter ? { timeFormatter } : {})} /> : null
   const directEnvelope = directMessage && recordedSpeaker?.role === 'agent' && recordedSpeaker.id === directMessage.senderSessionId &&
     prefix?.kind === 'content' && prefix.declaredMessageId === directMessage.messageId && prefix.declaredAgentSessionId === directMessage.senderSessionId ? prefix : null
   const inlineA2AProtocol = !directEnvelope && firstText !== undefined && prefix?.kind === 'content' && prefix.declaredMessageId !== undefined
@@ -542,9 +542,9 @@ export function ConversationMessage({
       {onContinue ? <button type="button" className="log-turn__continue" onClick={onContinue}>Continue from here</button> : null}
     </div></ContentCopyIntentContext.Provider>
   )
-  function noticeDetails(summary?: ReactNode) {
+  function noticeDetails(summary?: ReactNode, receipt?: ReactNode) {
     const origin = capturedNoticeContribution(a2aNotificationId, notificationRecords)
-    return a2aNotificationId ? <ConversationNotificationDetails key={JSON.stringify([itemRef?.hostId, itemRef?.agentSessionId, a2aNotificationId, origin?.id ?? recordSourceKey])} summary={summary} notificationId={a2aNotificationId} savedOrigin={savedNotificationOrigin} protocol={firstText}
+    return a2aNotificationId ? <ConversationNotificationDetails key={JSON.stringify([itemRef?.hostId, itemRef?.agentSessionId, a2aNotificationId, origin?.id ?? recordSourceKey])} summary={summary} receipt={receipt} notificationId={a2aNotificationId} savedOrigin={savedNotificationOrigin} protocol={firstText}
         {...(savedNotificationOrigin && primaryNotice ? { renderOriginals: (open: boolean) => originalNoticeMessages(active && open) } : {})}
         records={notificationRecords} locatedSourceKey={locatedSourceKey}>
         {primaryNotice || moteNotice ? <>{createdAt === undefined ? null : <p>通知记录时间 · {renderClock(createdAt)}</p>}{metadata}{messageDetails}{card.actions}{card.feedback}</> : null}
