@@ -689,7 +689,7 @@ it.each(['none', 'retained selection', 'evicted selection', 'evicted focus'] as 
     }
   })
 
-it.each(['downward wheel', 'latest button'] as const)('returns to the retained current originals through the %s while history IO is stalled', async action => {
+it.each(['downward wheel', 'first downward wheel at the edge', 'latest button'] as const)('returns to the retained current originals through the %s while history IO is stalled', async action => {
   const f = await fixture({ total: 1300, process: true, messageIndices: [25, 120, 600, 1195, 1295] })
   const state = () => inspectConversationConsumers(f.reference).consumers[0]!
   const original = (n: number) => f.host.querySelector<HTMLElement>(`[data-native-record-id="original-${n}"]`)
@@ -721,11 +721,22 @@ it.each(['downward wheel', 'latest button'] as const)('returns to the retained c
     let tailTop = 370
     vi.spyOn(tail, 'getBoundingClientRect').mockImplementation(() => ({ ...tailRect, top: tailTop }))
     Object.defineProperty(feed, 'scrollHeight', { configurable: true, value: 500 })
-    const wheel = () => act(async () => feed.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: 1 })))
+    const wheel = (deltaY = 1) => act(async () => feed.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY })))
     feed.scrollTop = 200
-    await wheel()
-    await wait(() => expect(state().error?.code).toBe('AGENT_CONVERSATION_WINDOW_FULL'))
-    expect(original(25)).not.toBeNull()
+    if (action === 'first downward wheel at the edge') {
+      const inspect = vi.mocked(api.conversation.readAgentConversation)
+      const start = inspect.mock.calls.length, revision = state().accepted!.revision
+      await wheel(350)
+      await wait(() => {
+        expect(inspect.mock.calls[start]?.[0]).toBeDefined()
+        expect(inspect.mock.calls[start]?.[0].preserveCurrent).toBeUndefined()
+        expect(state().accepted?.revision).toBeGreaterThan(revision)
+      })
+    } else {
+      await wheel()
+      await wait(() => expect(state().error?.code).toBe('AGENT_CONVERSATION_WINDOW_FULL'))
+      expect(original(25)).not.toBeNull()
+    }
     // The history is folded: both markers remain visible after reaching
     // its actual nonzero lower scroll limit.
     tailTop = 160
