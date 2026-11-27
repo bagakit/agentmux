@@ -1,14 +1,20 @@
-import { mkdtemp, readFile, realpath, rm, unlink, writeFile } from 'node:fs/promises'
+import { chmod, mkdtemp, readFile, realpath, rm, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { AgentMuxStorageRecovery, recoveryDigest, recoveryDirectorySource, type RecoverySource } from '../src/storage-recovery.js'
 import { openAgentMuxStorageRecovery } from '../src/storage-recovery-maintenance.js'
 
-const faults = vi.hoisted(() => ({ policyDirectory: '', afterValue: 0 }))
+const faults = vi.hoisted(() => ({ policyDirectory: '', afterValue: 0, observedManifest: '', manifestReads: 0, unreadableDirectory: '' }))
 vi.mock('node:fs/promises', async original => {
   const fs = await original<typeof import('node:fs/promises')>()
-  return { ...fs, open: async (...args: Parameters<typeof fs.open>) => {
+  return { ...fs, readFile: async (...args: Parameters<typeof fs.readFile>) => {
+    if (args[0] === faults.observedManifest) faults.manifestReads++
+    return await fs.readFile(...args)
+  }, readdir: async (...args: Parameters<typeof fs.readdir>) => {
+    if (args[0] === faults.unreadableDirectory) throw Object.assign(new Error('The generation directory could not be read'), { code: 'EIO' })
+    return await fs.readdir(...args)
+  }, open: async (...args: Parameters<typeof fs.open>) => {
     const file = await fs.open(...args)
     if (args[0] === faults.policyDirectory && args[1] === 'r') {
       const sync = file.sync.bind(file)
@@ -50,6 +56,9 @@ beforeEach(() => {
 })
 afterEach(async () => {
   faults.policyDirectory = ''
+  faults.observedManifest = ''
+  faults.manifestReads = 0
+  faults.unreadableDirectory = ''
   for (const owner of owners.splice(0).reverse()) await owner.dispose()
   for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true })
   vi.restoreAllMocks()
@@ -70,6 +79,32 @@ it('keeps the two newest ordinary points by default and reads that policy in a c
     expect(await maintenance.recovery.retentionInspect()).toEqual({ ordinaryGenerations: 2, defaultOrdinaryGenerations: 2, configuration: 'default' })
     expect((await maintenance.recovery.list()).map(point => point.generationId)).toEqual([third.generationId, second.generationId])
   } finally { await maintenance.close() }
+})
+
+it('reads an inherited window without opening its retained manifests', async () => {
+  const f = await fixture(), generation = await f.capture('existing original')
+  await unlink(f.policyPath)
+  const cold = open(f.directory, [f.source])
+  faults.observedManifest = join(f.directory, 'generations', generation.generationId + '.json')
+  const inherited = { ordinaryGenerations: 5, defaultOrdinaryGenerations: 2, configuration: 'existing' }
+  expect(await cold.retentionInspect()).toEqual(inherited)
+  expect(await cold.retentionInspect()).toEqual(inherited)
+  expect(faults.manifestReads).toBe(0)
+  await cold.retentionPreview({ ordinaryGenerations: 2 })
+  expect(faults.manifestReads).toBeGreaterThan(0)
+})
+
+it('keeps retention policy unknown on unprotected or unreadable directories while exact verified points remain readable', async () => {
+  const f = await fixture(), generation = await f.capture('existing original')
+  await unlink(f.policyPath)
+  const generations = join(f.directory, 'generations')
+  await chmod(generations, 0o755)
+  const cold = open(f.directory, [f.source])
+  await expect(cold.retentionInspect()).rejects.toMatchObject({ code: 'STORAGE_RECOVERY_INVALID' })
+  await chmod(generations, 0o700)
+  faults.unreadableDirectory = generations
+  await expect(cold.retentionInspect()).rejects.toMatchObject({ code: 'EIO' })
+  expect((await cold.inspect(generation.generationId)).manifestHash).toBe(generation.manifestHash)
 })
 
 it('preserves existing history and durably applies a confirmed cleanup while retaining an admitted restore', async () => {
