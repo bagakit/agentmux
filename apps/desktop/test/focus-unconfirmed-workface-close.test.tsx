@@ -181,6 +181,22 @@ it('actual Focus split close retains its neighboring Region and propagates the s
   expect(useAppStore.getState().tabs[f.tabId]?.regions['retained-launcher-region']).toBeDefined()
   expect(useAppStore.getState().agentComposerDrafts[SID]).toBe('Original draft'); expect((await f.b.core.readAgentSession(SID))!.run).toEqual(f.original.run); expect(f.lifecycle).not.toHaveBeenCalled()
 })
+it('a single-region Focus projection requests only its original Region when the Source Tab has a neighbor', async () => {
+  const f = await fixture('none', true, false, false, false, true)
+  const tab = useAppStore.getState().tabs[f.tabId]!, region = tab.regions[f.regionId]!
+  const source = { reference: f.target.reference, zoneId: f.target.zoneId, workspaceId: f.target.workspaceId, tabId: f.tabId }
+  await act(async () => useAppStore.setState(state => ({ tabs: { ...state.tabs, [f.tabId]: {
+    ...tab, source, regions: { [f.regionId]: { ...region, source: { ...source, regionId: f.regionId, agentSessionId: SID } } }
+  } } })))
+  await f.close()
+  const choices = [...document.querySelectorAll<HTMLElement>('.focus-location-choice')]
+  if (choices.length) await act(async () => choices[0]!.click())
+  await vi.waitFor(() => expect(f.sourceCalls.mock.calls.find(([method]) => method === 'closeLocations')?.[1]).toMatchObject({
+    member: { tabId: f.tabId, regionId: f.regionId, scope: 'region' }
+  }))
+  expect(f.lifecycle).not.toHaveBeenCalled()
+})
+
 it('ordinary reference close retains its existing Stop review when Keep was not requested', async () => {
   const f = await fixture(), reference = confirmedOriginalRawLocations(useAppStore.getState(), f.target)[0]!
   await act(async () => requestWorkbenchReferenceClose(reference))
