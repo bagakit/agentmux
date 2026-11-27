@@ -1,4 +1,4 @@
-import type { AgentConversationRecord } from '@agentmux/core'
+import type { AgentConversationRecord, AgentTimelineItem } from '@agentmux/core'
 import type { ConversationProjectionInput, ConversationSourceRecord } from '@agentmux/core/conversation'
 import { conversationA2ANotificationId, projectConversationReading as projectCoreReading, projectConversationWindow as projectCoreWindow, type ConversationWindowSnapshot } from '@agentmux/core/conversation'
 import { speakerOfUserMessage, type ConversationSpeaker } from './conversation-speaker.js'
@@ -7,6 +7,27 @@ import { describeConversationInputSource } from './conversation-input-source.js'
 
 export type ConversationRecordSource = AgentConversationRecord['source']
 export type ConversationRecord = AgentConversationRecord & { speaker?: ConversationSpeaker; presentationKey?: string; invocationKey?: string; sources?: ConversationSources; coverage?: import('@agentmux/core/conversation').ConversationTimeline['coverage'] }
+
+/** The Core captured producer records both ends and the logical message key.
+ * A native reading can inherit these facts only from its accepted event.
+ */
+export function capturedDirectMessage(item: AgentTimelineItem, recipient: string) {
+  const key = item.inputRef
+  if (item.kind === 'user_message' && item.source === 'user' && item.publicContent === 'confirmed' &&
+    item.authorAgentSessionId && key?.kind === 'message' && key.agentSessionId === recipient && item.agentSessionId === recipient) {
+    return { messageId: key.messageId, senderSessionId: item.authorAgentSessionId }
+  }
+}
+
+export function nativeDirectMessage(record: ConversationRecord) {
+  if (record.original.kind !== 'native' || record.original.item.kind !== 'user-message' || record.event?.author.kind !== 'agent') return
+  const sender = record.event.author.agentSessionId
+  for (const source of record.records ?? []) {
+    if (source.original.kind !== 'captured') continue
+    const direct = capturedDirectMessage(source.original.item, record.agentSessionId)
+    if (direct?.senderSessionId === sender) return direct
+  }
+}
 
 /** A notification's saved contributor keeps the same physical identity as its native read opens. */
 export function capturedNoticeContribution(notificationId: string | undefined, records: readonly ConversationSourceRecord[] | undefined) {

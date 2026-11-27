@@ -1,4 +1,4 @@
-import type { ConversationRecord } from '../lib/conversation-records.js'
+import { capturedDirectMessage, type ConversationRecord } from '../lib/conversation-records.js'
 import { COLLECTED_REPLY_TITLE, describeCapturedConversationSource } from '../lib/conversation-sources.js'
 import { ConversationSourceLabels } from './ConversationSourceLabels.js'
 import type { AgentTimelineItem } from '@agentmux/core'
@@ -38,9 +38,12 @@ export function CapturedConversationMessage({ item, record, inputReadPending = f
   const nativeAccepted = Boolean(record?.event && record.records?.some(source => source.id === record.event?.anchorId && source.original.kind === 'native'))
   const confirmed = sendReceipt && conversationSendReceiptState(sendReceipt, nativeAccepted).confirmed
   const a2aNotificationId = conversationA2ANotificationId({ original: { kind: 'captured', item } })
+  const direct = capturedDirectMessage(item, props.conversationSessionId ?? item.agentSessionId)
+  const speaker = props.speaker ?? record?.speaker ?? (!record && direct ? { role: 'agent' as const, id: direct.senderSessionId } : undefined)
   const input = record?.input ?? item
   const observation = record?.role === 'observation'
-  const message = <ConversationMessage {...props} sendReceipt={Boolean(sendReceipt)} {...(record?.executionHostId ? { executionHostId: record.executionHostId } : {})} sources={record?.sources ?? props.sources}
+  const message = <ConversationMessage {...props} speaker={speaker}
+    {...(direct ? { directMessage: direct, conversationSessionId: props.conversationSessionId ?? item.agentSessionId } : {})} sendReceipt={Boolean(sendReceipt)} {...(record?.executionHostId ? { executionHostId: record.executionHostId } : {})} sources={record?.sources ?? props.sources}
     {...(observation ? { recordedIdentity: true, originalRole: 'observation' as const } : {})} {...(record?.event ? { conversationEvent: record.event } : {})} {...(itemRef ? { itemRef } : {})} {...(record?.input ? { inputSource: record.input.source, publicContent: record.input.publicContent } : {})} messageId={record?.input?.id ?? (record?.source.kind === 'native' && a2aNotificationId ? record.id : item.id)} content={record?.contentParts ?? item.content ?? ''} status={item.inputSubmission ? item.status : record?.input?.deliveryStatus ?? item.status} createdAt={item.createdAt}
     declaredTrigger={item.kind === 'user_message' ? input.declaredTrigger ?? item.declaredTrigger : undefined}
     {...(input.inputContext ? { inputContext: input.inputContext, inputContextSource: input.inputContextSource } : {})}

@@ -26,7 +26,7 @@ type MarkdownProps = Omit<ComponentProps<typeof AgentMarkdown>, 'content' | 'cla
  * Full Copy continues to use the original content, independently of this face.
  */
 export function ConversationInputText({ text, prefix, declaredTrigger, inputContext, inputContextSource, a2aReferenceScope, a2aNotificationId, a2aProtocolInMessageDetails = false, triggerInHeading = false, describeSpeaker, moteSender,
-  primaryMessageBody = false, declarationsInHeader = false, ...markdown }: MarkdownProps & {
+  primaryMessageBody = false, declarationsInHeader = false, directEnvelope = false, ...markdown }: MarkdownProps & {
   text: string
   prefix?: AgentMuxMessagePrefix | null
   triggerInHeading?: boolean
@@ -36,6 +36,7 @@ export function ConversationInputText({ text, prefix, declaredTrigger, inputCont
   a2aReferenceScope?: ConversationRef | undefined
   a2aNotificationId?: string | undefined
   a2aProtocolInMessageDetails?: boolean | undefined
+  directEnvelope?: boolean
   declarationsInHeader?: boolean
   describeSpeaker?: DescribeSpeaker | undefined
   moteSender?: true | undefined
@@ -61,7 +62,7 @@ export function ConversationInputText({ text, prefix, declaredTrigger, inputCont
         <Markdown {...markdown} embedIdentity={markdown.embedIdentity ? JSON.stringify([markdown.embedIdentity, 'packet', index]) : undefined} className="log-turn__packet-text" content={part.text} />
       </blockquote>) : body ? <Markdown {...markdown} primaryMessageBody={primaryMessageBody} content={body} /> : null)
   const a2a = prefix?.kind === 'references' || prefix?.declaredMessageId !== undefined
-  const a2aDetails = a2a && !a2aProtocolInMessageDetails ? <ConversationA2AProtocolDetails prefix={prefix} raw={text} showReferences={!originals} /> : null
+  const a2aDetails = a2a && !directEnvelope && !a2aProtocolInMessageDetails ? <ConversationA2AProtocolDetails prefix={prefix} raw={text} showReferences={!originals} /> : null
   const trigger = !a2a && (declaredTrigger ?? prefix?.declaredTrigger)
   const browserImages = { visible: markdown.visible ?? true, readOnly: markdown.readOnly ?? false, readOnlyImages: markdown.readOnlyImages ?? false }
   const declarations = messageDeclarations(prefix, declaredTrigger)
@@ -77,6 +78,7 @@ export function ConversationInputText({ text, prefix, declaredTrigger, inputCont
   return <>
     {originals ? <>{originals}{a2aDetails}</>
       : prefix?.kind === 'references' ? a2aDetails
+      : directEnvelope ? reading
       : a2a ? <ConversationProtocolCard title={moteSender ? 'Mote 来信' : 'Agent 来信'} kind="a2a"
         icon="conversation.incoming">{reading}{a2aDetails}</ConversationProtocolCard>
       : trigger ? <ConversationProtocolCard headerInParent={triggerInHeading} title={triggerAppearance[trigger].title} kind={trigger} icon={triggerAppearance[trigger].icon} raw={prefix?.declaredTrigger ? text : undefined}>
