@@ -137,6 +137,33 @@ it('File original mutation rollback restores a retired eligible body and preserv
  expect(result).toMatchObject({timelineFailure:{code:'AGENT_SESSION_STORE_UNAVAILABLE'}})
  expect((await f.all()).records).toEqual(original.records);expect(f.cut()).toBe(2);expect(await f.store.readMetadata(f.session.agentSessionId)).toEqual(next)
 })
+it('a replacement INSERT failure restores the already retired body within the original Hook savepoint', async () => {
+ const f = await owner()
+ const first = await f.write('eligible body before replacement')
+ const original = await f.all()
+ const db = new DatabaseSync(f.path)
+ try {
+  db.exec(`CREATE TRIGGER reject_reused_body BEFORE INSERT ON captured_record_versions
+    WHEN NEW.record_id='a' AND EXISTS (
+      SELECT 1 FROM captured_record_versions
+      WHERE session_id=NEW.session_id AND epoch=NEW.epoch AND sequence=NEW.sequence-1 AND item_json='null'
+    )
+    BEGIN SELECT RAISE(ABORT,'controlled failure after in-transaction page release'); END`)
+ } finally { db.close() }
+ const next = { ...f.session, updatedAt: 2, hookReceipt: { id: 'retry-exact-replacement', providerId: 'codex',
+  agentSessionId: f.session.agentSessionId, run: f.session.run, eventName: 'PreToolUse', observedAt: 2 } }
+ const mutation = { type: 'upsert' as const, agentSessionId: f.session.agentSessionId, item: f.item('a', 'replacement body') }
+ const result = await f.store.compareAndSwapMetadataWithTimeline(f.session, next, mutation)
+ expect(result, 'captured-rollback-after-release').toMatchObject({ timelineFailure: { code: 'AGENT_SESSION_STORE_UNAVAILABLE' } })
+ expect(await f.all()).toEqual(original)
+ expect(f.cut()).toBe(2)
+ expect(await f.store.readMetadata(f.session.agentSessionId)).toEqual(next)
+ const cleanupDb = new DatabaseSync(f.path)
+ try { cleanupDb.exec('DROP TRIGGER reject_reused_body') } finally { cleanupDb.close() }
+ const retried = await f.store.applyTimelineMutation(mutation)
+ expect(retried.position).toMatchObject({ id: first.position.id, firstSequence: first.position.firstSequence, sequence: first.position.sequence + 1 })
+ expect((await f.all()).records.at(-1)?.item).toEqual(mutation.item)
+})
 it('File cancellation after actual retirement SQL restores the exact original body with its abort reason',async()=>{
  const f=await owner();await f.write('eligible future');const original=await f.all(),controller=new AbortController(),reason=new Error('original G cancellation')
  const prepare=DatabaseSync.prototype.prepare

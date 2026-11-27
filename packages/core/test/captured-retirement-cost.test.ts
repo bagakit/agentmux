@@ -9,6 +9,43 @@ import{commitCapturedMutation}from'../src/captured-history.js'
 import{capturedStorageSession}from'./helpers/captured-history-fixture.js'
 const closes:Array<()=>Promise<void>|void>=[]
 afterEach(async()=>{vi.restoreAllMocks();for(const close of closes.splice(0).reverse())await close()})
+
+it('reuses overflow pages on a committed large replacement while preserving original versions and positions', async () => {
+ const root = await mkdtemp(join(tmpdir(), 'captured-overflow-reuse-'))
+ closes.push(() => rm(root, { recursive: true, force: true }))
+ const store = new AgentMuxFileAgentSessionStore(join(root, 'sessions.sqlite'))
+ const session = capturedStorageSession(root)
+ await store.compareAndSwap(null, session)
+ const item = { id: 'large-tool-result', agentSessionId: session.agentSessionId, kind: 'tool_call' as const,
+  source: 'native-hook' as const, status: 'streaming' as const, title: 'Original tool', createdAt: 1, updatedAt: 1 }
+ const write = (output: string, updatedAt: number) => store.applyTimelineMutation({
+  type: 'upsert', agentSessionId: session.agentSessionId, item: { ...item, toolOutput: output, updatedAt }
+ })
+ const pageCount = () => {
+  const db = new DatabaseSync(store.path, { readOnly: true })
+  try { return Number(db.prepare('PRAGMA page_count').get()!.page_count) }
+  finally { db.close() }
+ }
+ const first = await write('original result\n' + 'a'.repeat(64 * 1024), 1)
+ const pagesBefore = pageCount()
+ const replacement = 'changed result 中🙂\n' + 'b'.repeat(64 * 1024)
+ const latest = await write(replacement, 2)
+ // An index or table leaf can split. A second set of overflow pages cannot fit
+ // in this allowance if the original body is retired after the INSERT.
+ expect(pageCount() - pagesBefore, 'captured-overflow-pages-reused').toBeLessThanOrEqual(2)
+ expect(latest.position).toMatchObject({ id: item.id, firstSequence: 1, sequence: 2 })
+ const reopened = new AgentMuxFileAgentSessionStore(store.path)
+ const exact = (commit: typeof first) => reopened.readCapturedHistory(session.agentSessionId, {
+  epoch: commit.stream.epoch, throughSequence: commit.stream.sequence, recordId: item.id, recordRevision: commit.position.revision
+ })
+ expect((await exact(first)).records).toEqual([{
+  item: null, recordId: item.id, firstSequence: 1, sequence: 1, revision: first.position.revision
+ }])
+ expect((await exact(latest)).records).toEqual([{
+  item: { ...item, toolOutput: replacement, updatedAt: 2 }, firstSequence: 1, sequence: 2, revision: latest.position.revision
+ }])
+})
+
 it('actual retirement and unavailable exact-version seeks remain indexed as retained headers grow while only one eligible head body remains',async()=>{
  const root=await mkdtemp(join(tmpdir(),'captured-g-cost-'));closes.push(()=>rm(root,{recursive:true,force:true}))
  const store=new AgentMuxFileAgentSessionStore(join(root,'sessions.sqlite')),session=capturedStorageSession(root)
