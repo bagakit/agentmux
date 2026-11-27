@@ -1,16 +1,10 @@
-import { testWorkbenchUserState } from './helpers/workbench-user-state-fixture'
-import { testAppDocumentSources } from "./helpers/app-document-fixture"
+import { bridge, owningBridge } from './helpers/first-execution-ipc-bridge'
 import { isolateCoreFixtureEnvironment } from './helpers/isolate-core-environment'
 const { fixtureEpoch: _reshape_fixtureEpoch } = await vi.hoisted(async () => await import("../../../test/fixture-values.mjs"))
 const { fixturePath: _hygiene_fixturePath } = await vi.hoisted(async () => await import("../scripts/lib/fixture-values.mjs"))
 // @vitest-environment happy-dom
-// Install the actual mocked preload before Source UI helpers read its desktop API.
-import '../src/preload/index'
-import { localRuntimeConnector } from './helpers/local-runtime-connector.js'
-import { EventEmitter } from 'node:events'
-import { fileURLToPath } from 'node:url'
-import { dirname, join, resolve } from 'node:path'
-import { mkdir, mkdtemp, rm } from 'node:fs/promises'
+import { join } from 'node:path'
+import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { act } from 'react'
 import { type Root } from 'react-dom/client'
@@ -22,42 +16,9 @@ import { fileUploadRevision } from '@agentmux/core/files'
 import { encodeSelectedImageReference, expandComposerInput } from '@agentmux/client-ui/composer-semantic-reference'
 import { AgentMuxClient, AgentMuxError, AgentMuxMemoryAgentSessionStore, agentPromptCondition, issueAgentCapability, hashAgentCapability,
   type AgentMuxStoredAgentSession } from '@agentmux/core'
-import type { BrowserWindow, IpcMainInvokeEvent } from 'electron'
-import type { AgentMuxPreloadApi, AppConfig } from '../src/shared/contracts'
-import type { ConfigStore } from '../src/main/config-store'
-import type { ScratchTopics } from '../src/main/scratch-topics'
-import type { WorkspaceFiles } from '../src/main/workspace-files'
-import type { ContinuousProgressLoopManager } from '@agentmux/host/continuous-progress-loop-manager'
+import type { AppConfig } from '../src/shared/contracts'
 
 vi.hoisted(() => vi.stubGlobal('__AGENTMUX_WEB_PREVIEW__', false))
-const bridge = vi.hoisted(() => ({ api: null as AgentMuxPreloadApi | null,
-  storageDirectory: _hygiene_fixturePath("private-explicit-steer"), invoke: vi.fn(), handlers: new Map<string, (...args: unknown[]) => unknown>() }))
-// Electron transport and unrelated startup services are isolated. The target's Renderer, Store,
-// preload, registered IPC, RuntimeController and public Core submission all execute below.
-vi.mock('electron', () => ({ nativeTheme: { shouldUseDarkColors: true, on: vi.fn(), off: vi.fn(), removeListener: vi.fn() },
-  contextBridge: { exposeInMainWorld: (name: string, api: AgentMuxPreloadApi) => {
-    bridge.api = api; Object.assign(window, { [name]: api })
-  } },
-  ipcRenderer: { invoke: bridge.invoke, on: vi.fn(), off: vi.fn(), removeListener: vi.fn(), send: vi.fn() },
-  webFrame: { getZoomFactor: () => 1 }, app: {
-    once: vi.fn(), getPath: () => bridge.storageDirectory, getAppPath: () => resolve(dirname(fileURLToPath(import.meta.url)), '..'), isPackaged: false
-  },
-  ipcMain: { handle: (channel: string, handler: (...args: unknown[]) => unknown) => bridge.handlers.set(channel, handler),
-    removeHandler: (channel: string) => bridge.handlers.delete(channel), on: vi.fn(), off: vi.fn(), removeListener: vi.fn() },
-  clipboard: {}, dialog: {}, nativeImage: {}, shell: {}, globalShortcut: { register: () => true, unregister: vi.fn() }
-}))
-vi.mock('@agentmux/core', async importOriginal => ({ ...await importOriginal<typeof import('@agentmux/core')>(),
-  AgentMuxControlServer: class { async start() {} async stop() {} }
-}))
-vi.mock('@agentmux/demand', () => ({ openDemandStore: () => ({}) }))
-vi.mock('../src/main/browser-profile-manager', () => ({ BrowserProfileManager: class { async initialize() {} async dispose() {} } }))
-vi.mock('../../../packages/browser/src/browser-operation-journal.ts', () => ({ BROWSER_OPERATION_JOURNAL_FILE: 'private.json',
-  BrowserOperationFileStore: class {}, BrowserOperationJournal: class { async ready() {} } }))
-vi.mock('../../../packages/browser/src/browser-ref-ledger-store.ts', () => ({ BrowserRefLedgerStore: class {} }))
-vi.mock('../src/main/browser-view-manager', () => ({ BrowserViewManager: class { dispose() {} setPresentationWindowOwner() {} release() {} } }))
-vi.mock('../src/main/agent-notifier', () => ({ createAgentNotifier: () => ({ dispose() {} }) }))
-import { RuntimeController } from '../src/main/runtime-controller'
-import { registerIpc } from '../src/main/ipc'
 import { DEFAULT_CONFIG } from '../src/main/config-store'
 import { useAppStore } from '../src/renderer/src/store'
 import { api } from '../src/renderer/src/lib/api'
@@ -66,7 +27,8 @@ import { composerSession } from './helpers/composer-dom-fixture'
 
 const ID = 'explicit-steer-agent', RUN = `run-${ID}`
 const initial = useAppStore.getState()
-let root: Root, container: HTMLDivElement, client: AgentMuxClient, runtime: RuntimeController
+let root: Root, container: HTMLDivElement, client: AgentMuxClient
+let runtime: Awaited<ReturnType<typeof owningBridge>>['runtime']
 let disposeIpc: (() => Promise<void>) | undefined
 let disposeStore: (() => void) | undefined
 let gates: { resolve(): void }[] = []
@@ -104,9 +66,7 @@ beforeEach(async () => {
   writes = []; holdInput = undefined; loseSubmitAck = false; nativeRunId = RUN; gates = []
   immediateCapability = false
   privateQueueDirectory = await mkdtemp(join(tmpdir(), 'amx-explicit-steer-'))
-  bridge.storageDirectory = privateQueueDirectory
   isolateCoreFixtureEnvironment(privateQueueDirectory)
-  await mkdir(join(privateQueueDirectory, 'Local Storage', 'leveldb'), { recursive: true })
   capability = issueAgentCapability()
   const store = new AgentMuxMemoryAgentSessionStore()
   const durable: AgentMuxStoredAgentSession = {
@@ -128,6 +88,7 @@ beforeEach(async () => {
     workspacePath: durable.workspacePath, pid: 123, state: { type: 'running' }, cols: 80, rows: 24,
     latestOutputBytes: 100, firstAvailableByte: 0, acceptedInputBytes: cursor })
   inner.kernel.isConnected = () => true
+  inner.kernel.connect = vi.fn(async () => {})
   inner.kernel.identity = () => ({ daemonInstanceId: 'synthetic-daemon' })
   inner.kernel.status = async () => nativeRun()
   const accepted = new Map<string, unknown>()
@@ -142,28 +103,19 @@ beforeEach(async () => {
     return receipt
   }
   vi.spyOn(inner.screenEvidence, 'wait').mockResolvedValue(120)
-  runtime = new RuntimeController(store, localRuntimeConnector)
-  runtime.commit({ hosts: [{ id: 'local', client,
-    executionHost: { kind: 'local', dispose: vi.fn() } as never }],
-    removedHostIds: [], reservedHostIds: [], hostSignatures: new Map() })
-  vi.spyOn(runtime, 'prepare').mockResolvedValue({ hosts: [], removedHostIds: [], reservedHostIds: [], hostSignatures: new Map() })
   const config: AppConfig = { ...structuredClone(DEFAULT_CONFIG), executors: {
     codex: { providerId: 'codex', label: 'Private', command: _hygiene_fixturePath("private/codex"), args: [], env: {}, injectAgentMuxGuide: false }
   }, workspaces: [{ id: 'private', name: 'Fixture', hostId: 'local', path: durable.workspacePath, kind: 'folder' }] }
   originalProfileConfig = config
-  const sender = Object.assign(new EventEmitter(), { id: 772, isDestroyed: () => false, send: vi.fn(),
-    session: { getStoragePath: () => privateQueueDirectory, flushStorageData: vi.fn() } })
-  disposeIpc = await registerIpc({ workbenchUserState: testWorkbenchUserState(), appDocumentSources: testAppDocumentSources(sender), workbenchWindows: { setNativeOwner: () => () => {}, windowForDocument: () => null } as never, initialConfig: config, window: { setBackgroundColor: vi.fn(), webContents: sender, isDestroyed: () => false } as unknown as BrowserWindow, runtime,
-    progressLoops: { subscribe: () => () => {}, pauseTarget: async () => {} } as unknown as ContinuousProgressLoopManager,
-    configStore: { get: async () => config, validate: (value: unknown) => value, save: async () => config } as unknown as ConfigStore,
-    scratchTopics: { setNameAudit: vi.fn() } as unknown as ScratchTopics, workspaceFiles: { dispose: async () => {}, listFiles: async () => [] } as unknown as WorkspaceFiles })
+  const owning = await owningBridge({ client, store, config })
+  runtime = owning.runtime
+  disposeIpc = owning.dispose
+  const invoke = bridge.invoke.getMockImplementation()!
   bridge.invoke.mockImplementation(async (channel: string, ...values: unknown[]) => {
-    const handler = bridge.handlers.get(channel)
-    expect(handler).toBeTypeOf('function')
-    if (channel !== 'sessions:submitPrompt') return await handler!({ senderFrame: Reflect.get(sender as object, 'mainFrame'), sender } as unknown as IpcMainInvokeEvent, ...values)
+    if (channel !== 'sessions:submitPrompt') return invoke(channel, ...values)
     try {
       // Electron structured-clones return values but discards custom fields on a rejection.
-      return structuredClone(await handler!({ senderFrame: Reflect.get(sender as object, 'mainFrame'), sender } as unknown as IpcMainInvokeEvent, ...values))
+      return structuredClone(await invoke(channel, ...values))
     } catch (error) {
       throw new Error(`Error invoking remote method '${channel}': ${error instanceof Error ? error.message : String(error)}`)
     }
@@ -197,7 +149,6 @@ afterEach(async () => {
   container?.remove()
   disposeStore?.(); disposeStore = undefined
   await disposeIpc?.(); disposeIpc = undefined
-  await runtime.dispose()
   useAppStore.setState(initial, true)
   bridge.invoke.mockReset(); vi.restoreAllMocks()
   vi.unstubAllEnvs()
