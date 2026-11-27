@@ -49,7 +49,7 @@ describe('one durable mobile workface owner', () => {
       bindings: [{ spaceId: ids.spaceId, zoneId: ids.zoneId }],
       locations: ['first-region', ids.regionId].map(regionId => ({ spaceId: ids.spaceId, zoneId: ids.zoneId,
         workspaceId: 'original-workspace', displayWorkspaceId: 'original-display', groupId: 'original-group', tabId: ids.tabId, regionId })),
-      survey: { items: [{ zoneId: 'first-zone', name: '首个无关研究' }, { zoneId: ids.zoneId, name: '长 ID 原研究' }],
+      survey: { pages: [], profileView: null, items: [{ zoneId: 'first-zone', name: '首个无关研究' }, { zoneId: ids.zoneId, name: '长 ID 原研究' }],
         selection: { zoneId: ids.zoneId, selection: [{ tabId: ids.tabId, regionId: 'first-region' }], active: { tabId: ids.tabId, regionId: 'first-region' } } }
     }
     const receipt = parseAgentMuxControlReceipt({ schemaVersion: 5, requestId: 'long-content-catalog', ok: true, operation: 'space.ls', result: { catalog } })
@@ -318,7 +318,12 @@ describe('one durable mobile workface owner', () => {
       agentPresentation: [{ agentSessionId: 'session-original', name: 'Original Agent', project: '', group: 'working', state: 'working', detail: '', providerId: 'codex' }] } }))
     const view = await mount(<MobileApp client={f.client} connection={{ state: 'connected', message: '原 Mac 已连接' }} platform={createBrowserPlatform()} />)
     await openPrimary(view.element, 'Focus')
-    await click(view.element.querySelector<HTMLButtonElement>('.mobile-session-list button')!)
+    const selected = await vi.waitFor(() => {
+      const row = view.element.querySelector<HTMLButtonElement>('.mobile-focus-facet .mobile-agent-row__open')
+      expect(row).not.toBeNull()
+      return row!
+    })
+    await click(selected)
     await view.render(<MobileApp client={null} connection={{ state: 'disconnected', message: '原 Mac 暂不可达' }} platform={createBrowserPlatform()} />)
     expect(view.element.querySelector('.mobile-conversation-panel')?.hasAttribute('hidden')).toBe(false)
     expect(getDeviceWorkface().parseBackup(getDeviceWorkface().exportBackup()).selectedSessionId).toBe('session-original')
