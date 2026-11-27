@@ -10,7 +10,15 @@ import { DatabaseSync } from 'node:sqlite'
 
 const control = vi.hoisted(() => ({ directoryFailure: '', afterTarget: '', availableBytes: undefined as bigint | (() => bigint) | undefined,
   beforeRecord: undefined as ((path: string) => Promise<void>) | undefined,
+  backupRate: undefined as number | undefined,
+  backupProgress: undefined as ((info: import('node:sqlite').BackupProgressInfo) => void) | undefined,
+  afterBackup: undefined as (() => void) | undefined,
   beforeBackup: undefined as undefined | (() => Promise<void>) }))
+vi.mock('node:fs', async original => {
+  const fs = await original<typeof import('node:fs')>()
+  return { ...fs, statfsSync: (path: string, options: { bigint: true }) => control.availableBytes === undefined ? fs.statfsSync(path, options)
+    : { bavail: typeof control.availableBytes === 'function' ? control.availableBytes() : control.availableBytes, bsize: 1n } }
+})
 vi.mock('node:fs/promises', async original => {
   const fs = await original<typeof import('node:fs/promises')>()
   return { ...fs, statfs: (...args: Parameters<typeof fs.statfs>) => control.availableBytes === undefined ? fs.statfs(...args)
@@ -25,11 +33,19 @@ vi.mock('node:fs/promises', async original => {
 })
 vi.mock('node:sqlite', async original => {
   const sqlite = await original<typeof import('node:sqlite')>()
-  return { ...sqlite, backup: async (...args: any[]) => { await control.beforeBackup?.(); return (sqlite.backup as any)(...args) } }
+  return { ...sqlite, async backup(db: import('node:sqlite').DatabaseSync, path: string, options?: import('node:sqlite').BackupOptions) {
+    await control.beforeBackup?.()
+    const pages = await sqlite.backup(db, path, {
+      ...options, ...(control.backupRate === undefined ? {} : { rate: control.backupRate }),
+      progress(info) { control.backupProgress?.(info); options?.progress?.(info) }
+    })
+    control.afterBackup?.()
+    return pages
+  } }
 })
 
-import { AgentMuxStorageRecovery, snapshotRecoveryFile, restoreMissingRecoveryFile, type RecoverySource } from '../src/storage-recovery.js'
-import { sessionRecoverySource } from '../src/storage-recovery-sources.js'
+import { AgentMuxStorageRecovery, snapshotRecoveryFile, snapshotRecoverySqlite, restoreMissingRecoveryFile, type RecoverySource } from '../src/storage-recovery.js'
+import { recoveryFileSource, sessionRecoverySource } from '../src/storage-recovery-sources.js'
 import { AgentMuxFileAgentSessionStore, normalizeStoredAgentSession } from '../src/agent-session-store.js'
 import { claudeRecoveryFiles } from '../src/providers/claude-native-sources.js'
 import { AgentProviderRegistry } from '../src/agent-provider.js'
@@ -52,8 +68,165 @@ function fileSource(id: string, path: string) {
 }
 afterEach(async () => {
   control.directoryFailure = ''; control.afterTarget = ''; control.availableBytes = undefined; control.beforeBackup = undefined; control.beforeRecord = undefined
+  control.backupRate = undefined; control.backupProgress = undefined; control.afterBackup = undefined
   for (const value of owners.splice(0)) await value.dispose()
   for (const path of roots.splice(0)) await rm(path, { recursive: true, force: true })
+})
+
+const reserve = 64n * 1024n * 1024n
+function walOriginal(path: string) {
+  const writer = new DatabaseSync(path)
+  writer.exec('PRAGMA journal_mode = WAL; CREATE TABLE original (id INTEGER PRIMARY KEY, value INTEGER, payload BLOB)')
+  for (let id = 0; id < 64; id++) writer.prepare('INSERT INTO original VALUES (?,0,zeroblob(8000))').run(id)
+  return writer
+}
+
+it('rechecks actual backup progress against the target volume as the WAL original grows', async () => {
+  const path = await root(), original = join(path, 'original.sqlite'), candidate = join(path, 'candidate.sqlite')
+  const writer = walOriginal(original), neighbor = join(path, 'keep-original')
+  await writeFile(neighbor, 'untouched sibling')
+  try {
+    const originalPages = Number(writer.prepare('PRAGMA page_count').get()?.page_count)
+    const pageSize = Number(writer.prepare('PRAGMA page_size').get()?.page_size)
+    control.availableBytes = reserve + BigInt(originalPages * pageSize)
+    control.beforeBackup = async () => { writer.exec('INSERT INTO original VALUES (64,1,zeroblob(16000))') }
+    const steps: number[] = []
+    control.backupProgress = ({ totalPages }) => { steps.push(totalPages) }
+    await expect(snapshotRecoverySqlite(original, candidate)).rejects.toMatchObject({ code: 'RECOVERY_SPACE_UNAVAILABLE' })
+    expect(steps).toHaveLength(1)
+    expect(steps[0]).toBeGreaterThan(originalPages)
+    expect(await readFile(neighbor, 'utf8')).toBe('untouched sibling')
+    expect((await readdir(path)).filter(name => name.startsWith('candidate'))).toEqual([])
+    expect(writer.prepare('SELECT value FROM original WHERE id=64').get()?.value).toBe(1)
+  } finally { writer.close() }
+})
+
+it('checks the reserve after the unreported final step without debiting the allocated copy twice', async () => {
+  const path = await root(), original = join(path, 'original.sqlite'), candidate = join(path, 'candidate.sqlite')
+  const writer = walOriginal(original)
+  try {
+    let finished = false
+    control.afterBackup = () => { finished = true; control.availableBytes = reserve - 1n }
+    await expect(snapshotRecoverySqlite(original, candidate)).rejects.toMatchObject({ code: 'RECOVERY_SPACE_UNAVAILABLE' })
+    expect(finished).toBe(true)
+    expect((await readdir(path)).filter(name => name.startsWith('candidate'))).toEqual([])
+    control.availableBytes = undefined
+    control.afterBackup = () => { control.availableBytes = reserve }
+    await snapshotRecoverySqlite(original, candidate)
+    const copy = new DatabaseSync(candidate, { readOnly: true })
+    try { expect(copy.prepare('SELECT count(*) AS n FROM original').get()?.n).toBe(64) }
+    finally { copy.close() }
+  } finally { writer.close() }
+})
+
+it('ends a time-expired SQLite copy at its next real native progress callback', async () => {
+  const path = await root(), original = join(path, 'original.sqlite'), candidate = join(path, 'candidate.sqlite')
+  const writer = walOriginal(original), clock = vi.spyOn(performance, 'now').mockReturnValue(0)
+  try {
+    let steps = 0
+    control.backupProgress = () => { steps++; clock.mockReturnValue(120_000) }
+    await expect(snapshotRecoverySqlite(original, candidate)).rejects.toMatchObject({ code: 'RECOVERY_SQLITE_TIMEOUT' })
+    expect(steps).toBe(1)
+    expect((await readdir(path)).filter(name => name.startsWith('candidate'))).toEqual([])
+    expect(writer.prepare('SELECT count(*) AS n FROM original').get()?.n).toBe(64)
+  } finally { clock.mockRestore(); writer.close() }
+})
+
+it('lets a live SQLite writer intermittently restart backup when copied pages reach new highs', async () => {
+  const path = await root(), original = join(path, 'original.sqlite'), candidate = join(path, 'candidate.sqlite')
+  const writer = walOriginal(original)
+  try {
+    const update = writer.prepare('UPDATE original SET value = value + 1 WHERE id=0')
+    control.backupRate = 1
+    let last = 0, rewinds = 0, milestone = 4
+    control.backupProgress = ({ totalPages, remainingPages }) => {
+      const copied = totalPages - remainingPages
+      if (copied < last) rewinds++
+      last = copied
+      if (copied === milestone && milestone < 13) { milestone++; update.run() }
+    }
+    await snapshotRecoverySqlite(original, candidate)
+    expect(rewinds).toBe(9)
+    const copy = new DatabaseSync(candidate, { readOnly: true })
+    try { expect(copy.prepare('SELECT value FROM original WHERE id=0').get()?.value).toBe(9) }
+    finally { copy.close() }
+  } finally { writer.close() }
+})
+
+it('backs off repeatedly stalled SQLite while a newly dirty owner still captures and both restore references survive', async () => {
+  const path = await root(), original = join(path, 'original.sqlite'), independentPath = join(path, 'independent')
+  await mkdir(independentPath, { mode: 0o700 })
+  const pinned = join(independentPath, 'pin'), independent = join(independentPath, 'live')
+  await writeFile(pinned, 'previous original')
+  await writeFile(independent, 'first draft')
+  const writer = walOriginal(original), sqlite = recoveryFileSource('sqlite', original, 'sqlite')
+  const capture = vi.fn(sqlite.capture), sibling = recoveryDirectorySource('independent', independentPath, { restoreInertFiles: true })
+  const recovery = owner(path, [{ ...sqlite, capture }, sibling], 2)
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date', 'performance'] })
+  try {
+    const first = await recovery.capture()
+    const pin = { operationId: 'original-restore-pin', generationId: first.generationId, manifestHash: first.manifestHash,
+      selectors: [{ sourceId: 'independent', memberId: 'pin' }] }
+    await unlink(pinned)
+    await expect(recovery.restorePreflight(pin)).resolves.toMatchObject({ state: 'prepared' })
+    const update = writer.prepare('UPDATE original SET value = value + 1 WHERE id = 0')
+    let writes = 0, totalWrites = 0
+    control.beforeBackup = async () => { writes = 0 }
+    control.backupProgress = () => { if (writes++ < 12) { update.run(); totalWrites++ } }
+    const next = async (delay: number) => {
+      vi.advanceTimersByTime(delay - 1)
+      expect(recovery.status().state).not.toBe('capturing')
+      vi.advanceTimersByTime(1)
+      expect(recovery.status().state).toBe('capturing')
+      return await recovery.capture({ changedOnly: true })
+    }
+    const stalled = async (delay: number) => {
+      const result = await next(delay)
+      expect(result.gaps).toContainEqual({ sourceId: 'sqlite', code: 'RECOVERY_SQLITE_STALLED' })
+      expect(writes).toBe(9)
+      expect(await readdir(join(recovery.directory, 'pending'))).toEqual([])
+    }
+    recovery.changed('sqlite')
+    await stalled(30_000)
+    await stalled(30_000)
+    const stalledCount = capture.mock.calls.length
+    await writeFile(independent, 'draft saved during SQLite backoff')
+    recovery.changed('independent')
+    recovery.changed('sqlite')
+    const healthy = await next(30_000)
+    const healthyManifest = (await recovery.readManifest(healthy.generationId)).manifest
+    const draft = healthyManifest.sources.find(source => source.id === 'independent')!.members.find(member => member.id === 'live')!
+    expect(await readFile(recovery.blobPath(draft.sha256), 'utf8')).toBe('draft saved during SQLite backoff')
+    expect(healthy.gaps).toContainEqual({ sourceId: 'sqlite', code: 'RECOVERY_SQLITE_STALLED' })
+    expect(capture).toHaveBeenCalledTimes(stalledCount)
+    await stalled(30_000)
+    await stalled(120_000)
+    await stalled(240_000)
+    await stalled(300_000)
+    expect(writer.prepare('SELECT value FROM original WHERE id = 0').get()?.value).toBe(totalWrites)
+    await expect(recovery.inspect(first.generationId)).resolves.toMatchObject({ manifestHash: first.manifestHash, verification: 'members' })
+    await expect(recovery.restoreInspect(pin.operationId)).resolves.toMatchObject({ state: 'prepared' })
+    await expect(recovery.restoreApply(pin.operationId)).resolves.toMatchObject({ state: 'complete' })
+    expect(await readFile(pinned, 'utf8')).toBe('previous original')
+    // The latest failed captures reuse the independently verified owner cut.
+    const latest = recovery.status().lastGeneration!
+    const restore = { operationId: 'independent-saved-draft', generationId: latest.generationId, manifestHash: latest.manifestHash,
+      selectors: [{ sourceId: 'independent', memberId: 'live' }] }
+    await unlink(independent)
+    await expect(recovery.restorePreflight(restore)).resolves.toMatchObject({ state: 'prepared' })
+    await expect(recovery.restoreApply(restore.operationId)).resolves.toMatchObject({ state: 'complete' })
+    expect(await readFile(independent, 'utf8')).toBe('draft saved during SQLite backoff')
+    control.backupProgress = undefined
+    const converged = await next(300_000)
+    expect(converged.gaps).toEqual([])
+    expect(recovery.status()).toMatchObject({ state: 'idle', pending: false })
+    const manifest = (await recovery.readManifest(converged.generationId)).manifest
+    const copy = new DatabaseSync(recovery.blobPath(manifest.sources.find(source => source.id === 'sqlite')!.members[0]!.sha256), { readOnly: true })
+    try {
+      expect(copy.prepare('PRAGMA quick_check').get()?.quick_check).toBe('ok')
+      expect(copy.prepare('SELECT value FROM original WHERE id = 0').get()?.value).toBe(totalWrites)
+    } finally { copy.close() }
+  } finally { vi.useRealTimers(); writer.close() }
 })
 
 it('captures the full original physical database including private future tables, incarnation and historical rows', async () => {
@@ -332,7 +505,7 @@ it('reclaims stale staging before backup yields to low headroom and resumes on i
   const stage = join(recovery.directory, 'pending', mintObjectId())
   await mkdir(stage, { mode: 0o700 })
   control.availableBytes = 512n
-  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
   try {
     recovery.start()
     await expect(recovery.capture()).rejects.toMatchObject({ code: 'RECOVERY_SPACE_UNAVAILABLE' })
@@ -421,7 +594,7 @@ it('resumes a capacity-gapped original source while reusing its completed neighb
     return { revision, members: [{ id: 'original', file, target: firstFile, kind: 'file', capturedAt: Date.now(), revision }], gaps: [] }
   })
   const recovery = owner(path, [first, second])
-  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
   try {
     const partial = await recovery.capture()
     expect(partial).toMatchObject({ memberCount: 1, gaps: [{ sourceId: 'second', code: 'RECOVERY_SPACE_UNAVAILABLE' }] })
