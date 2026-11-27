@@ -1,7 +1,16 @@
 /* Original-message metadata stays subordinate to the shared speech card. */
-[data-a2a-original-message-id] > .log-turn > .log-turn__head > .log-turn__identity {
-  grid-template-columns: minmax(0, 1fr) auto;
-  row-gap: var(--sp-1);
+[data-a2a-original-message-id] > .log-turn > .log-turn__head[data-sender-identity] {
+  /* The first line shares the avatar and action row even when the author's name wraps. */
+  --mail-author-line: max(32px, var(--conversation-message-action-size, 24px));
+  grid-template-columns: minmax(0, 1fr) auto auto auto;
+  > .log-turn__identity { display: contents; }
+  > .log-turn__actions { grid-column: 2; }
+  > .conversation-input-details > .conversation-input-details__toggle { grid-column: 3; }
+  .conversation-person { align-items: flex-start; }
+  .conversation-person .log-turn__who { padding-block-start: max(0px, calc((var(--mail-author-line) - 1lh) / 2)); }
+  .conversation-person__face, > .log-turn__actions, > .conversation-input-details > .conversation-input-details__toggle,
+  .conversation-a2a-sent { min-height: var(--mail-author-line); align-items: center; }
+  > .log-turn__identity > .conversation-a2a-sent { display: flex; grid-column: 4; grid-row: 1; justify-self: end; }
 }
 [data-a2a-original-message-id] .log-turn__title {
   align-items: center;
