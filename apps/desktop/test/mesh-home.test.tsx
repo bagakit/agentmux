@@ -4,6 +4,7 @@ import { connectionLinkUrl, connectionOfferUrl } from '@agentmux/relay/offer'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { SettingsPanel } from '../src/renderer/src/components/SettingsPanel'
 import { HostSettingsPane } from '../src/renderer/src/components/settings/HostSettingsPane'
+import { chooseField } from './helpers/selection-field'
 import { composerConfig, composerDOM } from './helpers/composer-dom-fixture'
 import { api } from '../src/renderer/src/lib/api'
 import { useAppStore } from '../src/renderer/src/store'
@@ -160,6 +161,59 @@ async function manageDevice(hostId: string) {
   await dom.click(`[data-manage-connection="${hostId}"]`)
   await nodeReady()
 }
+
+it('keeps the Devices Manage Gateway target on the original separate Runtime, including after a replacement', async () => {
+  const runtimeId = 'separate-mesh-core'
+  const node = { runtimeId, ownerInstanceId: 'separate-instance', alias: '', displayName: 'Separate Node' }
+  const policy = { alias: '', displayName: node.displayName, shareMeshProfile: true, shareResources: false, allowedPaths: [], deniedPaths: [], defaultPath: null }
+  vi.spyOn(api.nodePublishing, 'owner').mockImplementation(async (_target, method) => {
+    if (method !== 'settings.node.inspect') throw new Error('Fixture resources unavailable')
+    return { node, policy, policyRevision: 'revision-1', operation: null } as never
+  })
+  useAppStore.setState({ meshGatewayRuntimeId: runtimeId, nodePublicationDrafts: {} })
+  await dom.render(pane(undefined, 'devices')); await ready()
+  const separateRow = [...dom.container.querySelectorAll('[data-cluster-host]')].find(row =>
+    row.querySelector('.cluster-machine-identity small')?.textContent === 'Separate Mesh identity · This device')
+  expect(separateRow).toBeDefined()
+  await act(async () => separateRow!.querySelector<HTMLButtonElement>('.cluster-machine-manage')!.click())
+  await nodeReady()
+  expect(dom.container.querySelector<HTMLElement>('[aria-label="Node to manage"]')?.dataset.value).toBe('mesh:' + runtimeId)
+  await vi.waitFor(() => expect(dom.container.querySelector('input[name="displayName"]')).toHaveProperty('value', 'Separate Node'))
+  await input(dom.container.querySelector<HTMLInputElement>('input[name="displayName"]')!, 'Unpublished name')
+  const mesh = vi.mocked(api.mesh.call)
+  mesh.mockClear()
+  await dom.click(tab('mesh-configuration'))
+  await vi.waitFor(() => expect(mesh).toHaveBeenCalledWith('settings.mesh.inspect', {}, expect.objectContaining({ separateRuntimeId: runtimeId })))
+  expect(mesh.mock.calls.every(([, , context]) => context?.separateRuntimeId === runtimeId)).toBe(true)
+  await dom.click(tab('publishing'))
+  expect(dom.container.querySelector('input[name="displayName"]')).toHaveProperty('value', 'Unpublished name')
+  expect(dom.container.querySelector('input[name="shareMeshProfile"]')).toHaveProperty('checked', true)
+  await dom.click(tab('mesh-configuration'))
+  mesh.mockClear()
+  await act(async () => useAppStore.setState({ meshGatewayRuntimeId: 'replacement-mesh-core' }))
+  expect(dom.container.textContent).toContain('The separate Mesh identity is unavailable.')
+  expect(mesh).not.toHaveBeenCalled()
+})
+
+it('keeps the Devices Manage Gateway target on the requested Host and follows an explicit switch back to This Mac', async () => {
+  useAppStore.setState({ meshGatewayRuntimeId: 'different-separate-mesh' })
+  await dom.render(pane(undefined, 'devices')); await ready()
+  await manageDevice('neighbor-farm')
+  const mesh = vi.mocked(api.mesh.call)
+  mesh.mockClear()
+  await dom.click(tab('mesh-configuration'))
+  const target = { hostId: 'neighbor-farm', expectedRuntimeId: 'neighbor-original-runtime' }
+  await vi.waitFor(() => expect(mesh).toHaveBeenCalledWith('settings.mesh.inspect', { target }, expect.anything()))
+  expect(mesh.mock.calls.every(([, params, context]) => (params as { target?: typeof target }).target?.hostId === target.hostId && !context?.separateRuntimeId)).toBe(true)
+  await dom.click(tab('publishing'))
+  const picker = dom.container.querySelector<HTMLElement>('[aria-label="Node to manage"]')!
+  expect(picker.dataset.value).toBe('neighbor-farm')
+  await chooseField(picker, 'local')
+  mesh.mockClear()
+  await dom.click(tab('mesh-configuration'))
+  await vi.waitFor(() => expect(mesh).toHaveBeenCalledWith('settings.mesh.inspect', {}, expect.anything()))
+  expect(mesh.mock.calls.every(([, params, context]) => !(params as { target?: unknown }).target && !context?.separateRuntimeId)).toBe(true)
+})
 
 it('the SettingsPanel opens Mesh topology independently and follows its Devices shortcut', async () => {
   const routeReads = vi.spyOn(api.hostRoutes, 'call')

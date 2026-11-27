@@ -155,6 +155,11 @@ app.whenReady().then(async()=>{try{
    await evaluate(`${manage}.click()`)
    await wait("document.querySelector('[data-cluster-page=node] input[name=displayName]')?.value === 'SampleNode'")
    await frame('node-separate-publication')
+   await evaluate("document.querySelector('.cluster-node-tabs [aria-controls$=-mesh-configuration]').click()")
+   await wait("document.querySelector('.mesh-network-heading h3')?.textContent === 'Separate Mesh identity'")
+   await frame('node-separate-gateway-wide')
+   window.setContentSize(430, 780)
+   await frame('node-separate-gateway-narrow')
    receipt.passed = true
    return
  }
