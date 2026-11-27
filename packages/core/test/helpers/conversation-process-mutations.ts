@@ -3,6 +3,8 @@ import { appendFileSync, readFileSync } from 'node:fs'
 import { relative, resolve } from 'node:path'
 const root = resolve(import.meta.dirname, '../../../..')
 export const processDetailMutations: Record<string, { suite: 'core' | 'ui'; path: string; from: string; to: string }> = {
+  'eager-captured-opening': { suite: 'core', path: 'packages/core/src/client.ts', from: 'openingStore[readCapturedHistoryOpening](input.agentSessionId, limit, input.processDetails)', to: 'openingStore[readCapturedHistoryOpening](input.agentSessionId, limit)' },
+  'eager-captured-changes': { suite: 'core', path: 'packages/core/src/client.ts', from: "fileStore && input.processDetails === 'deferred' && query.recordId === undefined", to: 'false' },
   'bypass-deferred': { suite: 'core', path: 'packages/core/src/conversation-reader.ts', from: "unit.event.role === 'process' && unit.records.every", to: 'false && unit.records.every' },
   'cross-source-acceptance': { suite: 'core', path: 'packages/core/src/conversation-changes.ts', from: 'input.anchor && !same(anchor, input.anchor) || anchor &&', to: 'false || anchor &&' },
   'lost-invocation': { suite: 'core', path: 'packages/core/src/conversation-changes.ts', from: "if (!same(relations.filter(relation => relation.kind === 'invocation-member'), records.flatMap(record => conversationInvocationMembers(record))))", to: "if (false && !same(relations.filter(relation => relation.kind === 'invocation-member'), records.flatMap(record => conversationInvocationMembers(record))))" },

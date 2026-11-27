@@ -5,6 +5,7 @@ import { AgentMuxControlServer } from '../src/public-rpc-server.js'
 import { connectAgentMuxRpc } from '../src/public-rpc-client.js'
 import { consumeConversationWindowPage, type AgentConversationReadPage } from '../src/conversation.js'
 import { runCompiledObjectCli, objectCliEnvironment } from './helpers/object-cli-rpc.js'
+import { settledConversationOpening } from './helpers/settled-conversation-opening.js'
 const closes: Array<() => Promise<unknown>> = []
 afterEach(async () => { for (const close of closes.splice(0).reverse()) await close() })
 it('compiled CLI and route-scoped RPC discover and consume the same deferred original/detail contract', async () => {
@@ -17,14 +18,26 @@ it('compiled CLI and route-scoped RPC discover and consume the same deferred ori
   await server.start(); closes.push(() => server.stop())
   const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: socketPath } }); closes.push(() => rpc.dispose())
   const input = { hostId: 'original-route', agentSessionId: f.session.agentSessionId, processDetails: 'deferred' as const }
-  const page = await rpc.call('agent.conversation.inspect', input), result = consumeConversationWindowPage(page)
+  const page = await settledConversationOpening(request => rpc.call('agent.conversation.inspect', request), input)
+  const result = consumeConversationWindowPage(page)
   expect(result.kind).toBe('complete'); expect(page.hostId).toBe('original-route'); expect(page.sourceHostId).toBe('local')
   expect(JSON.stringify(page)).not.toContain(body)
   if (result.kind !== 'complete') throw Error('Expected headers in one public frame')
-  const cli = await runCompiledObjectCli(['agent', 'conversation', 'inspect', '--host', input.hostId, '--session', input.agentSessionId, '--process-details', 'deferred'], objectCliEnvironment(f.root))
-  expect(cli.code, cli.stderr).toBe(0)
-  const cliPage = JSON.parse(cli.stdout).result as AgentConversationReadPage
+  const cliPage = await settledConversationOpening(async request => {
+    const args = ['agent', 'conversation', 'inspect', '--host', input.hostId, '--session', input.agentSessionId, '--process-details', 'deferred']
+    if (request.cursor) args.push('--cursor', request.cursor)
+    const cli = await runCompiledObjectCli(args, objectCliEnvironment(f.root))
+    expect(cli.code, cli.stderr).toBe(0)
+    return JSON.parse(cli.stdout).result as AgentConversationReadPage
+  }, input)
   expect(cliPage.processDetails).toBe('deferred'); expect(JSON.stringify(cliPage)).not.toContain(body)
+  const cliResult = consumeConversationWindowPage(cliPage)
+  expect(cliResult.kind).toBe('complete')
+  if (cliResult.kind !== 'complete') throw Error('Expected complete CLI headers')
+  const states = (records: typeof result.snapshot.units) => records.flatMap(unit => unit.records.map(record => [record.reference?.source.recordId, record.original.kind])).sort()
+  const expected = [['captured-tool', 'deferred'], ['native-tool', 'deferred']]
+  expect(states(result.snapshot.units)).toEqual(expected)
+  expect(states(cliResult.snapshot.units)).toEqual(expected)
   const help = await runCompiledObjectCli(['agent', 'conversation', 'inspect', '--help'], objectCliEnvironment(f.root))
   expect(help.code).toBe(0); expect(help.stdout).toContain('--process-details deferred')
   const guide = await runCompiledObjectCli(['agent', '--skill'], objectCliEnvironment(f.root))

@@ -1,0 +1,168 @@
+import { execFileSync } from 'node:child_process'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import { afterEach, expect, it, vi } from 'vitest'
+import { AgentMuxFileAgentSessionStore } from '../src/agent-session-store.js'
+import { commitCapturedMutation, readCapturedProcessHistory, readCapturedHistoryOpening } from '../src/captured-history.js'
+import { capturedStorageRecords, capturedStorageSession } from './helpers/captured-history-fixture.js'
+import type { AgentTimelineItem } from '../src/types.js'
+
+const cleanup: Array<() => Promise<void> | void> = []
+afterEach(async () => {
+  vi.restoreAllMocks()
+  for (const close of cleanup.splice(0).reverse()) await close()
+})
+
+async function fixture() {
+  const root = await mkdtemp(join(tmpdir(), 'captured-headers-'))
+  cleanup.push(() => rm(root, { recursive: true, force: true }))
+  const path = join(root, 'sessions.sqlite')
+  const store = new AgentMuxFileAgentSessionStore(path)
+  const session = capturedStorageSession(root), id = session.agentSessionId
+  await store.compareAndSwap(null, session)
+  const db = new DatabaseSync(path)
+  cleanup.push(() => db.close())
+  const [message, step, state] = capturedStorageRecords(1, 64 * 1024, id) as [AgentTimelineItem, AgentTimelineItem, AgentTimelineItem]
+  const write = (item: AgentTimelineItem) => store.applyTimelineMutation({ type: 'upsert', agentSessionId: id, item })
+  return { id, path, store, db, write, message, step, state, session }
+}
+
+/** Obtain actual SQL and bindings after execution through the FileStore's read connection. */
+function traceOriginalReads() {
+  const queries: string[] = []
+  const prepare = DatabaseSync.prototype.prepare
+  vi.spyOn(DatabaseSync.prototype, 'prepare').mockImplementation(function (this: DatabaseSync, sql: string) {
+    const stmt = prepare.call(this, sql)
+    if (sql.startsWith('SELECT') && /FROM captured_(?:record|process)/.test(sql)) {
+      for (const method of ['all', 'get'] as const) {
+        const run = stmt[method].bind(stmt)
+        Object.defineProperty(stmt, method, { value: (...args: []) => {
+          const result = run(...args)
+          queries.push(stmt.expandedSQL)
+          return result
+        } })
+      }
+    }
+    return stmt
+  })
+  return queries
+}
+
+/** A new SQLite pager for each operation. The full read is a positive control for overflow pages. */
+function cost(path: string, statements: string[]) {
+  expect(statements.length).toBeGreaterThan(0)
+  const report = execFileSync('sqlite3', ['-batch', '-bail', '-readonly', path], {
+    input: '.mode off\n.stats on\n' + statements.map(sql => sql + ';').join('\n'), encoding: 'utf8'
+  })
+  function total(label: string) {
+    const values = [...report.matchAll(new RegExp('^' + label + ':\\s+(\\d+)', 'gm'))]
+    expect(values).toHaveLength(statements.length)
+    return values.reduce((sum, match) => sum + Number(match[1]), 0)
+  }
+  return { pageMisses: total('Page cache misses'), vmSteps: total('Virtual Machine Steps') }
+}
+
+it('opens and seeks eligible process versions without reading their overflow pages; later history cannot amplify a frozen physical cut', async () => {
+  const f = await fixture()
+  const first = await f.write(f.step)
+  const selected = await f.write({ ...f.step, id: 'second-step' })
+  const trace = traceOriginalReads()
+  const open = await f.store[readCapturedHistoryOpening](f.id, 2, 'deferred')
+  expect(open).toMatchObject({ page: { records: [{ recordId: 'second-step', processHeader: { fields: ['toolInput', 'toolOutput'] } }, { recordId: f.step.id }] } })
+  const initial = cost(f.path, trace.splice(0))
+  expect(initial.pageMisses).toBeLessThan(20)
+  const read = { throughSequence: selected.stream.sequence, epoch: first.stream.epoch, limit: 2 }
+  const originals = await f.store.readCapturedHistory(f.id, read)
+  expect(originals.records).toHaveLength(2)
+  expect(originals.records.every(r => r.item?.toolOutput === f.step.toolOutput)).toBe(true)
+  const full = cost(f.path, trace.splice(0))
+  expect(full.pageMisses).toBeGreaterThan(initial.pageMisses + 20)
+
+  f.db.exec('BEGIN')
+  for (let i = 0; i < 800; i++) {
+    commitCapturedMutation(f.db, { type: 'append', agentSessionId: f.id, item: { ...f.message, id: 'later-' + i, content: 'later' } })
+  }
+  f.db.exec('COMMIT')
+  trace.length = 0
+  const frozen = await f.store[readCapturedProcessHistory](f.id, read)
+  expect(frozen.records.map(record => 'processHeader' in record && record.recordId)).toEqual(['second-step', f.step.id])
+  const later = cost(f.path, trace.splice(0))
+  expect(later.vmSteps).toBeLessThan(initial.vmSteps + 50)
+  expect(later.pageMisses).toBeLessThan(initial.pageMisses + 8)
+  console.info('Captured physical cut', JSON.stringify({ initial, full, after800: later }))
+})
+
+it('keeps mixed reads and older writers faithful to the exact original version, including retirement and damaged or missing projections', async () => {
+  const f = await fixture()
+  const original = await f.write(f.step)
+  await f.write(f.message)
+  await f.write(f.state)
+  const mixed = await f.store[readCapturedProcessHistory](f.id, { afterSequence: 0 })
+  expect(mixed.records).toMatchObject([
+    { recordId: f.step.id, processHeader: { item: { kind: 'tool_call' } } },
+    { item: { id: f.message.id, content: f.message.content } },
+    { recordId: f.state.id, processHeader: { item: { kind: 'lifecycle' } } }
+  ])
+  const ref = { epoch: original.stream.epoch, throughSequence: original.stream.sequence, recordId: f.step.id, recordRevision: original.position.revision }
+  const selected = () => f.store[readCapturedProcessHistory](f.id, ref)
+  // An old writer can retire a body without knowing about the new projection.
+  f.db.prepare("UPDATE captured_record_versions SET item_json='null' WHERE session_id=? AND sequence=1").run(f.id)
+  const retired = await selected()
+  expect(retired.records).toEqual([{ item: null, recordId: f.step.id, firstSequence: 1, sequence: 1, revision: original.position.revision }])
+  expect(retired.stream.gaps).toContainEqual(expect.objectContaining({ code: 'AGENT_CONVERSATION_VERSION_UNAVAILABLE' }))
+  const state = () => f.store[readCapturedProcessHistory](f.id, { recordId: f.state.id })
+  f.db.prepare("UPDATE captured_process_headers SET header_json='{}' WHERE session_id=? AND record_id=?").run(f.id, f.state.id)
+  expect((await state()).records).toMatchObject([{ item: { id: f.state.id, activityState: f.state.activityState } }])
+  f.db.exec('DROP TABLE captured_process_headers')
+  expect((await state()).records).toMatchObject([{ item: { id: f.state.id, activityState: f.state.activityState } }])
+  expect(f.db.prepare("SELECT 1 FROM sqlite_schema WHERE name='captured_process_headers'").get()).toBeUndefined()
+})
+
+it('commits originals on a derived write failure and rolls the projection back with an uncommitted original', async () => {
+  const f = await fixture()
+  const original = await f.write(f.step)
+  f.db.exec("CREATE TRIGGER fail_header BEFORE INSERT ON captured_process_headers BEGIN SELECT RAISE(ABORT,'derived write'); END")
+  const changed = await f.write({ ...f.step, toolOutput: 'changed original', updatedAt: f.step.updatedAt + 1 })
+  const frozen = await f.store[readCapturedProcessHistory](f.id, { throughSequence: original.stream.sequence })
+  expect(frozen.records).toMatchObject([{ item: null, revision: original.position.revision }])
+  const latest = await f.store[readCapturedProcessHistory](f.id, { throughSequence: changed.stream.sequence })
+  expect(latest.records).toMatchObject([{ item: { toolOutput: 'changed original' }, revision: changed.position.revision }])
+  f.db.exec('DROP TRIGGER fail_header; BEGIN')
+  const pending = commitCapturedMutation(f.db, { type: 'append', agentSessionId: f.id, item: f.state })
+  expect(f.db.prepare('SELECT 1 FROM captured_process_headers WHERE session_id=? AND sequence=?').get(f.id, pending.stream.sequence)).toBeDefined()
+  f.db.exec('ROLLBACK')
+  const reopened = new AgentMuxFileAgentSessionStore(f.path)
+  expect((await reopened[readCapturedProcessHistory](f.id, {})).records).toEqual(latest.records)
+  expect(f.db.prepare('SELECT 1 FROM captured_process_headers WHERE session_id=? AND sequence=?').get(f.id, pending.stream.sequence)).toBeUndefined()
+})
+
+
+it('reports loss of the original transaction when a derived SQLite failure rolls it back', async () => {
+  const f = await fixture()
+  await f.write(f.step)
+  f.db.exec("CREATE TRIGGER rollback_original BEFORE INSERT ON captured_process_headers BEGIN SELECT RAISE(ROLLBACK,'lost original transaction'); END")
+  f.db.exec('BEGIN')
+  expect(() => commitCapturedMutation(f.db, { type: 'append', agentSessionId: f.id, item: f.state })).toThrow('lost original transaction')
+  expect(f.db.isTransaction).toBe(false)
+  expect((await f.store.readCapturedHistory(f.id)).records).toHaveLength(1)
+})
+
+it('removes derived versions only with the confirmed deletion of their exact Session', async () => {
+  const f = await fixture()
+  await f.write(f.step)
+  const neighbor = { ...f.session, agentSessionId: 'neighbor', run: { runId: 'neighbor-run' } }
+  await f.store.compareAndSwap(null, neighbor)
+  await f.store.applyTimelineMutation({ type: 'append', agentSessionId: neighbor.agentSessionId,
+    item: { ...f.step, agentSessionId: neighbor.agentSessionId } })
+  const stop = { kind: 'stop' as const, reservationId: 'stop-original', ownerId: 'fixture', ownerPid: process.pid,
+    agentSessionId: f.id, expectedRun: f.session.run, operationId: 'stop-original', expiresAt: Date.now() + 60_000,
+    stopOperation: { daemonInstance: 'isolated', operationKey: 'fixture', runId: f.session.run.runId } }
+  await f.store.reserveLifecycle(stop)
+  const retired = (await f.store.commitLifecycle(stop, null))!
+  let record = (await f.store.deleteRecord(retired, 'delete-original')).retirement
+  for (let i = 0; record.recordDeletion!.phase === 'pending' && i < 20; i++) record = await f.store.cleanRecord(record)
+  expect(record.recordDeletion!.phase).toBe('complete')
+  expect(f.db.prepare('SELECT session_id FROM captured_process_headers').all()).toEqual([{ session_id: neighbor.agentSessionId }])
+})

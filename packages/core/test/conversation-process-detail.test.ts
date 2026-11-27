@@ -1,6 +1,7 @@
 import { appendFileSync } from 'node:fs'
-import { afterEach, expect, it } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
 import { nativeHistoryFixture, jsonl } from './fixtures/native-history-session.js'
+import { readCapturedHistoryOpening, readCapturedProcessHistory } from '../src/captured-history.js'
 import { consumeConversationWindowPage, parseConversationReadPage, conversationRevision, type ConversationTimelineReadInput, type ConversationWindowAssembly } from '../src/conversation.js'
 
 const closes: Array<() => Promise<unknown>> = []
@@ -18,7 +19,10 @@ async function fixture(provider: 'claude' | 'codex' = 'claude') {
   closes.push(f.close)
   await f.store.applyTimelineMutation({ type: 'append', agentSessionId: f.session.agentSessionId, item: { id: 'captured-tool', agentSessionId: f.session.agentSessionId,
     kind: 'tool_call', source: 'native-hook', status: 'failed', title: 'Captured tool', toolName: 'another-tool', toolInput: text, toolOutput: '  original failure output\n',
-    createdAt: 1000, updatedAt: 1001, authorAgentSessionId: f.session.agentSessionId } })
+    createdAt: 1000, updatedAt: 1001, authorAgentSessionId: f.session.agentSessionId,
+    conversation: { observes: { hostId: 'local', agentSessionId: f.session.agentSessionId, source: { kind: 'captured', recordId: 'unread-observation' } },
+      invocations: [{ selector: { kind: 'captured-field', field: 'toolInput' }, invocation: {
+        source: { providerId: provider, nativeSessionId: 'native-main' }, subject: 'main', scope: { kind: 'session' }, callId: 'captured-invocation' } }] } } })
   return f
 }
 async function read(f: Awaited<ReturnType<typeof fixture>>, input: Omit<ConversationTimelineReadInput, 'hostId' | 'agentSessionId'> = {}) {
@@ -30,16 +34,34 @@ async function read(f: Awaited<ReturnType<typeof fixture>>, input: Omit<Conversa
     expect(parseConversationReadPage(page, request)).toEqual(page)
     pages.push(page)
     const result = consumeConversationWindowPage(page, pending)
-    if (result.kind === 'complete') return { snapshot: result.snapshot, pages }
+    if (result.kind === 'complete') {
+      const opening = page.coverage.flatMap(source => source.gaps).find(gap => gap.code === 'AGENT_CONVERSATION_SOURCE_OPENING')
+      if (!opening) return { snapshot: result.snapshot, pages }
+      if (!opening.continuation) throw Error('Opening source lost its continuation')
+      pending = undefined; cursor = opening.continuation; pages.length = 0
+      continue
+    }
     pending = result.pending; cursor = page.nextCursor!
   }
   throw Error('Read did not complete')
 }
 it.each(['claude', 'codex'] as const)('real %s Provider and FileStore return typed headers, retain speech, and read exact native/captured original versions', async provider => {
-  const f = await fixture(provider), full = await read(f), deferred = await read(f, { processDetails: 'deferred' })
+  const f = await fixture(provider), full = await read(f)
+  const openings = vi.spyOn(f.store, readCapturedHistoryOpening)
+  const deferred = await read(f, { processDetails: 'deferred' })
+  const opened = await openings.mock.results[0]!.value
+  if (!('page' in opened)) throw Error('Original FileStore process header page required')
+  expect(Buffer.byteLength(JSON.stringify(opened.page.records))).toBeLessThan(Buffer.byteLength(text) / 10)
+  const captured = opened.page.records.find(version => 'processHeader' in version && version.recordId === 'captured-tool')
+  expect(captured).toBeDefined()
+  expect(JSON.stringify(opened.page.records)).not.toContain(text)
+  expect(deferred.snapshot.units.map(unit => unit.event)).toEqual(full.snapshot.units.map(unit => unit.event))
+  const capturedEvent = deferred.snapshot.units.find(unit => unit.event.reference?.source.kind === 'captured')!.event
+  expect(capturedEvent.relations.map(relation => relation.kind)).toEqual(['observes', 'invocation-member'])
+  expect(capturedEvent.diagnostics?.map(issue => issue.code)).toContain('CONVERSATION_OBSERVED_TARGET_UNREAD')
   const summaries = deferred.snapshot.units.flatMap(unit => unit.records).filter(record => record.original.kind === 'deferred')
   expect(summaries).toHaveLength(2)
-  if (process.env.AGENTMUX_LAZY_COST) appendFileSync(process.env.AGENTMUX_LAZY_COST, JSON.stringify({ provider, originalPayloadBytes: Buffer.byteLength(text), fullWireBytes: Buffer.byteLength(JSON.stringify(full.pages)), deferredWireBytes: Buffer.byteLength(JSON.stringify(deferred.pages)), deferredRecords: summaries.length, nativeSourceBytes: f.before.native.length, sourceIO: 'Initial native scan and captured item_json parse remain; savings are wire and Renderer payload.' }) + '\n')
+  if (process.env.AGENTMUX_LAZY_COST) appendFileSync(process.env.AGENTMUX_LAZY_COST, JSON.stringify({ provider, originalPayloadBytes: Buffer.byteLength(text), fullWireBytes: Buffer.byteLength(JSON.stringify(full.pages)), deferredWireBytes: Buffer.byteLength(JSON.stringify(deferred.pages)), deferredRecords: summaries.length, nativeSourceBytes: f.before.native.length, capturedOpeningBytes: Buffer.byteLength(JSON.stringify(opened.page.records)), sourceIO: 'FileStore returned the captured version header. Native page reading uses full records.' }) + '\n')
   expect(JSON.stringify(deferred.pages)).not.toContain(text)
   expect(Buffer.byteLength(JSON.stringify(deferred.pages))).toBeLessThan(Buffer.byteLength(JSON.stringify(full.pages)) / 10)
   expect(JSON.stringify(deferred.pages)).toContain('keep speech complete')
@@ -48,9 +70,25 @@ it.each(['claude', 'codex'] as const)('real %s Provider and FileStore return typ
     expect(summary.revision).toBe(original.revision)
     expect(summary.reference).toEqual(original.reference)
     const anchor = { record: summary.reference!, revision: summary.revision, frontier: deferred.snapshot.window.checkpoint }
-    if (summary.reference!.source.kind === 'captured') await f.store.applyTimelineMutation({ type: 'update', agentSessionId: f.session.agentSessionId, itemId: 'captured-tool', updatedAt: 1002, toolInput: 'later version' })
     const detail = await read(f, { anchor, maxBytes: 16384 })
     expect(detail.snapshot.units.flatMap(unit => unit.records).map(({ order: _order, ...record }) => record)).toEqual([((({ order: _order, ...record }) => record)(original))])
+    if (summary.reference!.source.kind === 'captured') {
+      await f.store.applyTimelineMutation({ type: 'update', agentSessionId: f.session.agentSessionId, itemId: 'captured-tool', updatedAt: 1002, toolInput: 'later version' })
+      const retired = await read(f, { anchor })
+      expect(retired.snapshot.units).toHaveLength(0)
+      expect(retired.snapshot.coverage.flatMap(source => source.gaps)).toContainEqual(expect.objectContaining({ code: 'AGENT_CONVERSATION_VERSION_UNAVAILABLE', record: anchor.record }))
+      const changes = vi.spyOn(f.store, readCapturedProcessHistory)
+      const fullReads = vi.spyOn(f.store, 'readCapturedHistory')
+      const page = await f.client.readConversationChanges({ hostId: 'local', agentSessionId: f.session.agentSessionId, checkpoint: deferred.snapshot.window.checkpoint,
+        view: deferred.snapshot.window.view!, processDetails: 'deferred', limit: 100 })
+      const changed = await (changes.mock.results[0]?.value ?? fullReads.mock.results[0]?.value)
+      if (!changed || changed.records.length !== 1) throw Error('Expected one original source change')
+      expect(changed.records).toHaveLength(1)
+      expect(changed.records[0]).toHaveProperty('processHeader.item.id', 'captured-tool')
+      const result = consumeConversationWindowPage(page)
+      if (result.kind !== 'complete') throw Error('Updated process header required')
+      expect(result.snapshot.units.flatMap(unit => unit.records)).toContainEqual(expect.objectContaining({ reference: summary.reference, revision: changed.records[0]!.revision, original: expect.objectContaining({ kind: 'deferred' }) }))
+    }
   }
   for (const spy of f.controls) expect(spy).not.toHaveBeenCalled()
 }, 30000)
