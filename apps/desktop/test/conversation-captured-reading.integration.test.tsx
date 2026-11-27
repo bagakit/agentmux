@@ -7,9 +7,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { AgentMuxClient, AgentMuxFileAgentSessionStore, type AgentMuxStoredAgentSession, type AgentSessionHistoryPage } from '@agentmux/core'
 import type { AgentSessionControl, AgentTimelineItem } from '../src/shared/contracts'
+import { inspectConversationConsumers } from '../src/renderer/src/lib/conversation-consumer-observation'
 import { ActivityView } from '../src/renderer/src/components/ActivityView'
 import { desktopConversationReadBridge } from './helpers/conversation-read-bridge'
-import { processNativeRecordIds } from './helpers/conversation-process-members'
+import { threadNativeRecordIds } from './helpers/conversation-process-members'
 import { useAppStore } from '../src/renderer/src/store'
 import { createClientUiRoot } from './helpers/client-ui-render'
 import { fixtureEpoch as _historyFixtureEpoch } from '../../../test/fixture-values.mjs'
@@ -19,6 +20,7 @@ type Provider = 'claude' | 'codex'
 const sid = 'captured-reading-session', native = 'captured-reading-native'
 const control: AgentSessionControl = { kind: 'agent', hostId: 'local', agentSessionId: sid, run: { runId: 'original-run' } }
 const initial = useAppStore.getState(), draft = 'Keep the unsent reading draft.'
+const capturedScrollTop = 1500
 let host: HTMLDivElement, root: Root, directory: string, transcript: string, provider: Provider
 let client: AgentMuxClient, stored: AgentMuxStoredAgentSession, originalStore: Buffer, expectedTranscript: Buffer
 let requests: { cursor?: string; limit?: number }[], pending: Promise<AgentSessionHistoryPage>[]
@@ -45,8 +47,8 @@ function rect(top: number, height: number, width = viewportWidth): DOMRect {
 }
 function viewport() { const feed = host.querySelector<HTMLElement>('.activity-feed')!; expect(feed).not.toBeNull(); return feed }
 function nativeIds() {
-  return [...host.querySelectorAll<HTMLElement>('.conversation-native-thread > [data-native-record-id], .conversation-native-thread > [data-conversation-process-members]')]
-    .flatMap(row => row.dataset.conversationProcessMembers ? processNativeRecordIds(row) : [row.dataset.nativeRecordId!])
+  const thread = host.querySelector('.conversation-native-thread')
+  return thread ? threadNativeRecordIds(thread) : []
 }
 function latest() { const action = host.querySelector<HTMLButtonElement>('[data-message-tool-control="jump-to-latest"]'); expect(action).not.toBeNull(); return action! }
 async function flush() {
@@ -61,10 +63,11 @@ async function render(enabled = true) {
   }
   await act(async () => root.render(<Reading enabled={enabled} />)); await flush()
 }
-async function wheel(nativeInView: boolean, input: 'wheel' | 'key' = 'wheel') {
-  nativeVisible = nativeInView
-  const feed = viewport(); feed.scrollTop = nativeInView ? 100 : 500
-  const segment = host.querySelector<HTMLElement>('[data-segment-key]')!; expect(segment).not.toBeNull()
+async function wheel(nearEarlier: boolean, input: 'wheel' | 'key' = 'wheel', target?: Element) {
+  const feed = viewport(); feed.scrollTop = nearEarlier ? 100 : capturedScrollTop
+  const segment = target ?? host.querySelector<HTMLElement>(nearEarlier ? '[data-native-record-id="record-449"]' : '[data-captured-reply-observation="captured-original"]')!
+  expect(segment).not.toBeNull()
+  nativeVisible = nearEarlier && !segment.closest('[data-captured-reply-observation]')
   await act(async () => input === 'wheel'
     ? segment.dispatchEvent(new WheelEvent('wheel', { deltaY: -60, bubbles: true }))
     : segment.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageUp', bubbles: true })))
@@ -84,19 +87,23 @@ async function fixture(shape: Provider, width = 500) {
   await store.compareAndSwap(null, stored); originalStore = await readFile(join(directory, 'sessions.json'))
   client = new AgentMuxClient({ store }); const kernel = Reflect.get(client, 'kernel')
   controls = ['connect', 'start', 'input', 'resize', 'stop', 'attach', 'status'].map(name => vi.spyOn(kernel, name).mockImplementation(() => { throw Error('Reading cannot control Runtime ' + name) }))
-  const historyPage = client.sessionHistoryPage.bind(client), observeHistory = client.observeSessionHistory.bind(client)
-  vi.spyOn(client, 'sessionHistoryPage').mockImplementation((agentSessionId, options) => {
-    expect(agentSessionId).toBe(sid); requests.push(options ?? {})
-    const read = historyPage(agentSessionId, options); pending.push(read); return read
-  })
+  const historyPage = client['readSessionHistoryPage'].bind(client), observeHistory = client.observeSessionHistory.bind(client)
+  client['readSessionHistoryPage'] = (...args) => {
+    expect(args[0]).toBe(sid); requests.push(args[1])
+    const read = historyPage(...args); pending.push(read); return read
+  }
   vi.spyOn(client, 'observeSessionHistory').mockImplementation((agentSessionId, listener, options) => { observation = listener; return observeHistory(agentSessionId, listener, options) })
   await desktopConversationReadBridge({ root: directory, client }, closes)
   useAppStore.setState({ sessions: [], timelines: {}, agentComposerDrafts: { [sid]: draft } })
-  await render(); await vi.waitFor(async () => { await flush(); expect(nativeIds()).toHaveLength(300) }, { timeout: 10000, interval: 20 })
-  expect(nativeIds().at(-1)).toBe('record-449')
-  const feed = viewport(); Object.defineProperties(feed, { clientHeight: { configurable: true, value: 600 }, scrollHeight: { configurable: true, value: 2200 } })
+  await render()
+  await vi.waitFor(async () => {
+    await flush()
+    expect(nativeIds().at(-1)).toBe('record-449')
+    expect(host.querySelector('[data-captured-reply-observation="captured-original"]')).not.toBeNull()
+  }, { timeout: 10000, interval: 20 })
+  const feed = viewport(); Object.defineProperties(feed, { clientHeight: { configurable: true, value: 600 }, scrollHeight: { configurable: true, value: 4000 } })
   // Deliver the initial completed bottom scroll before simulating an upward gesture.
-  feed.scrollTop = 1600; await act(async () => feed.dispatchEvent(new Event('scroll')))
+  feed.scrollTop = 3400; await act(async () => feed.dispatchEvent(new Event('scroll')))
 }
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
@@ -110,10 +117,10 @@ beforeEach(() => {
     const feed = host.querySelector<HTMLElement>('.activity-feed'), top = feed?.scrollTop ?? 0
     if (this.matches('.activity-feed')) return rect(0, 600)
     if (this.matches('[data-native-record-id], .wf-card--observation > .wf-observation__header > .wf-head')) return rect(nativeVisible ? 20 : -1000, 30)
-    if (this.matches('[data-segment-key]')) return rect(400 - top, 1800)
+    if (this.matches('[data-segment-key]')) return rect(130 - top, 3870)
     if (this.matches('.activity-feed__reading')) return rect(20 - top, 30)
     if (this.matches('[data-conversation-native-tail], .activity-log')) return rect(400 - top, 0)
-    if (this.matches('[data-conversation-reading-tail], [data-conversation-reading-space]')) return rect(2200 - top, 0)
+    if (this.matches('[data-conversation-reading-tail]')) return rect(4000 - top, 0)
     return rect(-1000, 0)
   })
 })
@@ -130,28 +137,51 @@ afterEach(async () => {
 })
 
 it.each([{ provider: 'claude', width: 360 }, { provider: 'claude', width: 1100 },
-  { provider: 'codex', width: 360 }, { provider: 'codex', width: 1100 }] as const)('$provider captured-only reading at width $width does not borrow the native Earlier cursor, while visible native content still pages normally', async shape => {
+  { provider: 'codex', width: 360 }, { provider: 'codex', width: 1100 }] as const)('$provider preserves an expanded captured body away from the reading edge at width $width and pages at the shared earlier edge', async shape => {
   await fixture(shape.provider, shape.width)
+  const initialIds = nativeIds()
+  const earlier = [...host.querySelectorAll<HTMLButtonElement>('.activity-feed__reading button')].find(button => button.textContent?.trim() === 'Earlier')!
+  expect(earlier).toBeDefined()
+  await vi.waitFor(async () => { await flush(); expect(earlier.disabled).toBe(false) })
+  await act(async () => earlier.click())
+  await vi.waitFor(async () => {
+    await flush()
+    expect(nativeIds().length).toBeGreaterThan(initialIds.length)
+    expect(inspectConversationConsumers(control).consumers[0]).toMatchObject({ loading: false, inFlight: false })
+  })
   const before = nativeIds(), count = requests.length, cursors = requests.filter(request => request.cursor).length
   const process = host.querySelector<HTMLButtonElement>('.wf-card--observation > .wf-observation__header > .wf-head')!
   expect(process).not.toBeNull(); await act(async () => process.click()); expect(process.getAttribute('aria-expanded')).toBe('true')
+  const capturedRecord = host.querySelector<HTMLElement>('[data-captured-reply-observation="captured-original"]')!
+  await act(async () => capturedRecord.querySelector<HTMLButtonElement>('.conversation-reply-observation__toggle')!.click())
+  const showBody = capturedRecord.querySelector<HTMLButtonElement>('.conversation-progressive-body__placeholder button')!
+  expect(showBody.textContent).toBe('显示正文')
+  await act(async () => showBody.click())
+  const paragraph = capturedRecord.querySelector('.log-turn__body p')!
+  expect(paragraph.textContent).toBe('Captured content remains readable.')
   const row = host.querySelector('[data-native-record-id="record-449"]')!, body = row.querySelector('.log-turn__body p')!.firstChild!
   const range = document.createRange(); range.selectNodeContents(body); window.getSelection()!.addRange(range)
-  await wheel(false)
-  expect(requests, 'Captured-only wheel must not issue an original-sequence cursor read').toHaveLength(count)
+  await wheel(false, 'wheel', paragraph)
+  expect(requests, 'Reading the expanded body far from the earlier edge must not request another page').toHaveLength(count)
   expect(nativeIds()).toEqual(before); expect(body.isConnected).toBe(true); expect(window.getSelection()!.getRangeAt(0)).toBe(range)
   expect(process.isConnected).toBe(true); expect(process.getAttribute('aria-expanded')).toBe('true')
   window.getSelection()!.removeAllRanges()
-  await wheel(false, 'key'); expect(requests).toHaveLength(count)
+  await wheel(false, 'key', paragraph); expect(requests).toHaveLength(count)
+  const selected = document.createRange()
+  selected.selectNodeContents(paragraph); window.getSelection()!.addRange(selected)
+  expect(inspectConversationConsumers(control).consumers[0]?.historical).toBe(false)
   capturedItems = [...capturedItems, captured('captured-new', 'New captured observation.')]; await render()
+  await vi.waitFor(async () => { await flush(); expect(host.textContent).toContain('New captured observation.') })
   expect(nativeIds()).toEqual(before)
-  expect(host.textContent, 'A historical accepted window does not invent the later captured record').not.toContain('New captured observation.')
-  expect(viewport().scrollTop, 'Captured reading does not force follow when a later observation arrives').toBe(500)
+  expect(capturedRecord.querySelector('.log-turn__body p')).toBe(paragraph)
+  expect(window.getSelection()!.getRangeAt(0)).toBe(selected)
+  expect(window.getSelection()!.toString()).toBe('Captured content remains readable.')
+  expect(viewport().scrollTop, 'Captured reading does not force follow when a later observation arrives').toBe(capturedScrollTop)
   await act(async () => useAppStore.setState({ timelines: { unrelated: { agentSessionId: 'unrelated', revision: 1, items: [] } } }))
   await render(); expect(requests).toHaveLength(count)
+  window.getSelection()!.removeAllRanges()
   await act(async () => latest().click()); await flush()
-  await vi.waitFor(async () => { await flush(); expect(host.textContent).toContain('New captured observation.') }, { timeout: 10000, interval: 20 })
-  await wheel(true)
+  await wheel(true, 'wheel', shape.width === 360 ? paragraph : row)
   expect(requests.filter(request => request.cursor).length).toBeGreaterThan(cursors)
   await vi.waitFor(async () => { await flush(); expect(nativeIds()).toHaveLength(450) }, { timeout: 10000, interval: 20 }); expect(nativeIds().at(-1)).toBe('record-449')
   expect(host.querySelector('[data-native-record-id="record-449"]')).toBe(row)

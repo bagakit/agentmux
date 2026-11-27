@@ -11,12 +11,12 @@ export default defineConfig({ ...base,
     const file = id.split('?')[0]!
     if (file !== resolve(root, 'apps/desktop/src/renderer/src/components/ActivityView.tsx')) return
     const mutation = process.env.AGENTMUX_CAPTURED_READING_MUTATION
-    if (mutation && mutation !== 'remove-visible-native-boundary') throw Error('Unknown captured reading mutation')
+    if (mutation && mutation !== 'ignore-shared-reading-edge') throw Error('Unknown captured reading mutation')
     let code = source
     if (mutation) {
-      const target = 'if (!nativeAnchor) return\n      anchorRef.current = nativeAnchor'
+      const target = '!readingWindow.canReadDirection(edge) || !readingEdgeIsNear(edge, el, delta)'
       if (source.split(target).length !== 2) throw Error('Captured reading mutation target is not unique')
-      code = source.replace(target, 'if (nativeAnchor) anchorRef.current = nativeAnchor')
+      code = source.replace(target, '!readingWindow.canReadDirection(edge)')
     }
     const log = process.env.AGENTMUX_CAPTURED_READING_LOADED
     if (log) appendFileSync(log, JSON.stringify({ file: relative(root, file),
