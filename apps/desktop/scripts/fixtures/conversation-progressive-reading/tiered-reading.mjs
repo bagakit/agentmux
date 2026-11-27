@@ -31,6 +31,8 @@ export async function exerciseTieredReading({ read, ready, click, shot, scene, f
   check(!(await count(feed + ' [data-deferred-process-id]')), 'A folded process outline never mounts step headers')
   check(!parent.hasTool && !parent.hasOriginal, 'The folded reading response contains no tool names or original payload')
   const foldedNodes = await count(feed + ' *')
+  const foldedGroupNodes = await count(outer + ' *')
+  const groupBytes = new TextEncoder().encode(JSON.stringify({ kind: 'group', group })).byteLength
   await shot('current')
   const beforeOpen = await read('performance.now()')
   await click(header)
@@ -80,5 +82,5 @@ export async function exerciseTieredReading({ read, ready, click, shot, scene, f
     check(await read('window.originalTierStep.isConnected'), 'Loading steps preserves the exact opened node')
   }
   check(await read('window.originalTierAnswer === ' + answer), 'Disclosing details retains the original answer node')
-  return { parent, group, foldedNodes, headsCount, heads, original, next, firstHeadersMs, firstBodyMs }
+  return { parent, group, foldedNodes, foldedGroupNodes, groupBytes, headsCount, heads, original, next, firstHeadersMs, firstBodyMs }
 }

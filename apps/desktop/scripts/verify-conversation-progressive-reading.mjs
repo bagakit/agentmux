@@ -260,8 +260,8 @@ try {
       for (const lane of ['desktop', 'mobile']) {
         const first = (lane === 'desktop' ? small : small.mobile).tiered, grown = (lane === 'desktop' ? large : large.mobile).tiered
         assert.ok(grown.group.count > first.group.count * 4, 'The original source input must exercise a meaningful increase in the same group')
-        assert.ok(grown.foldedNodes <= first.foldedNodes + 12, 'Folded DOM stays bounded as steps and payload grow')
-        assert.ok(grown.parent.bytes <= first.parent.bytes + 2048, 'Parent response bytes stay bounded as steps and payload grow')
+        assert.ok(grown.foldedGroupNodes <= first.foldedGroupNodes, 'The same folded group mounts a fixed number of nodes as its steps grow')
+        assert.ok(grown.groupBytes <= first.groupBytes + 128, 'The original group entry stays bounded as its steps and payload grow')
       }
     }
   }
