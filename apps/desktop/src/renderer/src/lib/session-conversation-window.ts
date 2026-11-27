@@ -126,6 +126,8 @@ export function useSessionConversationWindow(reading: ConversationReading | unde
     coverageDemand.current = { key, duration: coverageDuration, remaining: previous.key !== key ? 2
       : coverageDuration > previous.duration ? 3 : coverageDuration < previous.duration ? 0 : previous.remaining }
   }, [key, coverageDuration])
+  // A fast unchanged catch-up can start and settle in one React commit. Its
+  // settlement allows any unspent coverage demand to run at the next paint.
   useEffect(() => {
     if (view.error || view.held || !reading?.enabled || bindingChanged) { coverageDemand.current.remaining = 0; return }
     if (!coverageDemand.current.remaining || view.loading || !page) return
@@ -150,7 +152,7 @@ export function useSessionConversationWindow(reading: ConversationReading | unde
       })
     })
     return () => owner.cancelAnimationFrame(frame)
-  }, [page, nativeMetadata, view.loading, view.held, view.hasMore, view.error, view.snapshot, view.inspect, view.earlier,
+  }, [page, nativeMetadata, view.loading, view.settledReads, view.held, view.hasMore, view.error, view.snapshot, view.inspect, view.earlier,
     reading?.enabled, bindingChanged, coverageDuration, coverageDocument])
   const cancelCoverage = () => { coverageDemand.current.remaining = 0 }
   const selectSource = (source?: AgentSessionHistorySource) => {

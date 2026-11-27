@@ -2,7 +2,7 @@ import { readConversationProcessDetail } from './read-conversation-process-detai
 import { projectConversationWindowReading } from './conversation-records.js'
 import { mintObjectId } from '@agentmux/core/object-id'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { conversationOpeningRefinesScope, consumeConversationWindowPage, conversationFrontierHasSource, conversationSourceKey, conversationRecordId, requestRelativeConversationView, CONVERSATION_MAX_READ_BYTES, type ConversationWindowAssembly,
+import { conversationOpeningRefinesScope, consumeConversationWindowPage, conversationFrontierHasSource, conversationSourceKey, conversationRecordId, requestRelativeConversationView, CONVERSATION_MAX_READ_BYTES, CONVERSATION_SOURCE_OPENING_READY, type ConversationWindowAssembly,
   type ConversationVersionedAnchor, type ConversationWindowSnapshot, type ConversationTimelineReadInput, type ConversationChangesInput,
   type ConversationObservationHandle, type ConversationReadOptions, type ConversationRef } from '@agentmux/core/conversation'
 import type { AgentMuxClient } from '@agentmux/core'
@@ -31,8 +31,8 @@ type CurrentSourceObservation = { ready: Promise<ConversationObservationHandle |
 type ReadAttempt = { id: string; operation: Operation; background: boolean; explicit: boolean; superseded: boolean; error: Error | null; liveSource?: LiveSource;
   localProgress?: { operation: Operation; sourceRead: ConversationSourceRead | null; loading: true } }
 type RetainedFrame = { client: ConversationViewClient; key: string; snapshot: ConversationWindowSnapshot; historical: boolean; pending: PendingFrame | null; releaseView(): void }
-type ViewState = { snapshot: ConversationWindowSnapshot | null; loading: boolean; operation: Operation | null; sourceRead: ConversationSourceRead | null; error: Error | null; errorOperation: Operation | null; sourceError: Error | null; observationError: Error | null; held: boolean; historical: boolean; newerAvailable: boolean }
-const empty = (): ViewState => ({ snapshot: null, loading: false, operation: null, sourceRead: null, error: null, errorOperation: null, sourceError: null, observationError: null, held: false, historical: false, newerAvailable: false })
+type ViewState = { snapshot: ConversationWindowSnapshot | null; loading: boolean; settledReads: number; operation: Operation | null; sourceRead: ConversationSourceRead | null; error: Error | null; errorOperation: Operation | null; sourceError: Error | null; observationError: Error | null; held: boolean; historical: boolean; newerAvailable: boolean }
+const empty = (): ViewState => ({ snapshot: null, loading: false, settledReads: 0, operation: null, sourceRead: null, error: null, errorOperation: null, sourceError: null, observationError: null, held: false, historical: false, newerAvailable: false })
 const errorOf = (error: unknown) => error instanceof Error ? error : new Error(String(error))
 /** Cancellation settles the owned opening even when transport returns its handle later. */
 function awaitObservation(observed: Promise<ConversationObservationHandle>, signal: AbortSignal): Promise<ConversationObservationHandle> {
@@ -316,6 +316,10 @@ export function useConversationView(client: ConversationViewClient | null, refer
             current.unavailable++
             failures.set(conversationSourceKey(observation.source), Object.assign(new Error(observation.message), { code: observation.code }))
             if (!opening) reportObservationError(watchError(failures))
+          } else if (observation.code === CONVERSATION_SOURCE_OPENING_READY) {
+            // The existing view owns this first page. Its next catch-up can join
+            // it after the current read; only a live source change preempts backfill.
+            if (!opening) schedule()
           } else {
             note({ phase: 'invalidation-received', watchId, ...frame, sourceHostId: observation.sourceHostId,
               ...conversationDiagnosticSource(observation.source) })
@@ -795,7 +799,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
           releaseComplete()
           current.inFlight = null
           current.attempt = null
-          setState(value => ({ ...value, loading: false, operation: null, sourceRead: null }))
+          setState(value => ({ ...value, loading: false, settledReads: value.settledReads + 1, operation: null, sourceRead: null }))
           if (resumeAfterYield) void read('resume')
           else if (reopenExpired) void read('reopen', {}, false, { background: true })
           else if (!prior && kind === 'latest' && current.snapshot === complete && firstContentCursor(complete)) void read('changes')

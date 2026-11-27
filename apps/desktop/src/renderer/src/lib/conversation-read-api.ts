@@ -1,4 +1,4 @@
-import { parseConversationReadPageForWindow, parseConversationChangesPageForWindow, parseConversationViewReleaseResult, parseConversationWatchOpening, parseConversationObservation } from '@agentmux/core/conversation'
+import { CONVERSATION_SOURCE_OPENING_READY, conversationSourceKey, parseConversationSource, parseConversationReadPageForWindow, parseConversationChangesPageForWindow, parseConversationViewReleaseResult, parseConversationWatchOpening, parseConversationObservation } from '@agentmux/core/conversation'
 import type { ConversationObservation, ConversationWatchOpening } from '@agentmux/core/conversation'
 import type { ConversationReadPreloadApi, ConversationReadSource, DesktopConversationReadApi } from '../../../shared/conversation-read'
 import { unwrapSessionInputOperationResult } from '../../../shared/session-input-result'
@@ -28,16 +28,20 @@ export function createConversationReadApi(bridge: ConversationReadPreloadApi, so
       options.signal?.throwIfAborted()
       const closed = new AbortController()
       let opening: ConversationWatchOpening | undefined
-      // An invalidation may precede the opening response across IPC. Retain only
-      // the latest notification for each original source, never conversation rows.
-      const pending = new Map<string, ConversationObservation>()
+      // IPC can deliver both the first-page wakeup and a live source update
+      // before its opening response. Keep the latest of each for that source.
+      const pending = new Map<string, { ready?: ConversationObservation; live?: ConversationObservation }>()
       const receive = (value: ConversationObservation) => {
         if (closed.signal.aborted) return
         try {
           if (opening) listener(parseConversationObservation(value, opening))
           else {
-            if (pending.size >= 4) throw new Error('Conversation observation exceeded its original source scope.')
-            pending.set(JSON.stringify(value.source), value)
+            const key = conversationSourceKey(parseConversationSource(value.source))
+            if (!pending.has(key) && pending.size >= 4) throw new Error('Conversation observation exceeded its original source scope.')
+            const notices = pending.get(key) ?? {}
+            if (value.kind === 'invalidated' && value.code === CONVERSATION_SOURCE_OPENING_READY) notices.ready = value
+            else notices.live = value
+            pending.set(key, notices)
           }
         } catch (error) { closed.abort(error) }
       }
@@ -52,7 +56,10 @@ export function createConversationReadApi(bridge: ConversationReadPreloadApi, so
         options.signal?.throwIfAborted()
         closed.signal.throwIfAborted()
         options.signal?.addEventListener('abort', dispose, { once: true })
-        for (const observation of pending.values()) receive(observation)
+        for (const { ready, live } of pending.values()) {
+          if (ready) receive(ready)
+          if (live) receive(live)
+        }
         pending.clear()
         closed.signal.throwIfAborted()
         return { ...opening, closed: closed.signal, dispose }

@@ -93,7 +93,7 @@ import type { AgentSessionHistoryItem } from './types.js'
 import type { AgentConversationReadPage, ConversationRef } from './conversation.js'
 import { readAgentConversation as readUnifiedConversation, conversationCheckpoint as cutUnifiedConversation, readConversationChanges as readUnifiedChanges,
   conversationReadIntent, ConversationReaderState, type ConversationReaderPort } from './conversation-reader.js'
-import { parseConversationRef, parseConversationCheckpointInput, parseConversationChangesInput, parseConversationWatchInput, parseConversationViewReleaseInput, parseConversationWatchOpening, parseConversationObservation, parseConversationFrontier, parseConversationCheckpoint,
+import { CONVERSATION_SOURCE_OPENING_READY, parseConversationRef, parseConversationCheckpointInput, parseConversationChangesInput, parseConversationWatchInput, parseConversationViewReleaseInput, parseConversationWatchOpening, parseConversationObservation, parseConversationFrontier, parseConversationCheckpoint,
   type ConversationTimelineReadInput, type ConversationReadOptions, type ConversationCheckpointInput, type ConversationCheckpointPage, type ConversationChangesInput,
   type ConversationChangesPage, type ConversationObservation, type ConversationObservationHandle, type ConversationWatchInput, type ConversationViewReleaseInput, type ConversationViewReleaseResult } from './conversation-changes.js'
 import { SessionHistoryObservationPool } from './session-history-observation-pool.js'
@@ -3980,9 +3980,9 @@ export class AgentMuxClient {
       diagnostic?.recorder.flush(value.kind === 'unavailable' ? 'failure' : 'progress')
       try { listener(parseConversationObservation({ ...value, hostId: input.hostId }, opening)) } catch { /* Read callbacks cannot gate the original Agent. */ }
     }
-    const invalidate = (kind: 'native' | 'captured') => {
+    const invalidate = (kind: 'native' | 'captured', code?: typeof CONVERSATION_SOURCE_OPENING_READY) => {
       const source = opening?.scope.sources.find(value => value.kind === kind)
-      if (source) emit({ ...ref, sourceHostId: ref.hostId, source, kind: 'invalidated' })
+      if (source) emit({ ...ref, sourceHostId: ref.hostId, source, kind: 'invalidated', ...(code ? { code } : {}) })
     }
     const sourceChanged = (event: AgentMuxClientEvent) => {
       const writerEnded = event.type === 'process-state' || event.type === 'agent-session'
@@ -4061,7 +4061,7 @@ export class AgentMuxClient {
           if (!observationFailureReported) unavailable(error instanceof AgentMuxError ? error.code : 'AGENT_SESSION_HISTORY_OBSERVATION_UNAVAILABLE', error instanceof Error ? error.message : 'Native observation is unavailable; explicit reading remains available.')
         }
       }
-      if (input.view) unbindOpening = this.conversationReadState.observeOpening(input.view, ref, invalidate)
+      if (input.view) unbindOpening = this.conversationReadState.observeOpening(input.view, ref, kind => invalidate(kind, CONVERSATION_SOURCE_OPENING_READY))
       if (pendingCaptured) invalidate('captured')
       if (pendingNativeEnd) invalidate('native')
       controller.signal.throwIfAborted()

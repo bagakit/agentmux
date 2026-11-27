@@ -78,6 +78,8 @@ export type ConversationWatchInput = ConversationRef & { view?: string; inputPro
 export type ConversationViewReleaseInput = ConversationRef & { view: string }
 export type ConversationViewReleaseResult = ConversationRef & { sourceHostId: string; viewId: string; released: boolean }
 export type ConversationWatchOpening = ConversationRef & { sourceHostId: string; scope: ConversationScope; coverage: readonly ConversationSourceCoverage[] }
+/** A view's pending original page can now be joined. This wakeup is independent of later source changes. */
+export const CONVERSATION_SOURCE_OPENING_READY = 'AGENT_CONVERSATION_SOURCE_OPENING_READY'
 export type ConversationObservation = ConversationRef & { sourceHostId: string; source: ConversationSourceRef; kind: 'invalidated' | 'unavailable'; code?: string; message?: string }
 export type ConversationObservationHandle = ConversationWatchOpening & { closed: AbortSignal; dispose(): void }
 /** Cancellation owns this read lease, never the original Agent or its source namespace. */
