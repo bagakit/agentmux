@@ -173,14 +173,33 @@ async function fixture() {
   vi.spyOn(process, 'kill').mockImplementation(() => { throw new Error('Live signals are forbidden') })
   return { home, app, candidate }
 }
-async function install(f: Awaited<ReturnType<typeof fixture>>, intent: 'ui-only' | 'full' = 'ui-only', preparedApplicationPath: string | null = null, selectedSource = f.candidate) {
+async function install(f: Awaited<ReturnType<typeof fixture>>, intent: 'ui-only' | 'full' = 'ui-only', preparedApplicationPath: string | null = null, selectedSource = f.candidate, launch?: () => Promise<number[]>) {
   const { installApplication } = await import('../scripts/package-macos.mjs')
   io.copyTarget = preparedApplicationPath ?? ''
   return installApplication(selectedSource, { intent, homeDirectory: f.home, preparedApplicationPath,
     quit: async (_path: string, admissions: unknown[]) => { expect(io.pid).toBe(201); io.quits++; io.pid = 0; return { wasRunning: true, pids: [201], admissions } },
-    launch: async () => { io.pid = 202; io.cutovers++; expect(JSON.parse(await readFile(join(f.app, 'Contents/Resources/app/package-identity.json'), 'utf8')).sourceCommit).toBe('c'.repeat(40)); return [202] }
+    launch: launch ?? (async () => { io.pid = 202; io.cutovers++; expect(JSON.parse(await readFile(join(f.app, 'Contents/Resources/app/package-identity.json'), 'utf8')).sourceCommit).toBe('c'.repeat(40)); return [202] })
   })
 }
+
+it('keeps both application images when a cold replacement can have written a new Runtime store', async () => {
+  const f = await fixture()
+  io.before!.main.runtimes = []
+  const artifact = `Contents/Resources/app/node_modules/@agentmux/core/vendor/ctxmux/${process.platform}-${process.arch}/manifest.json`
+  await writeFile(join(f.candidate, artifact), 'Different private Native artifact')
+  const state = join(f.home, 'new-state')
+  const launch = vi.fn(async () => {
+    await writeFile(state, 'Candidate may have initialized its store')
+    throw new Error('CANDIDATE_EXITED_AFTER_NATIVE_START')
+  })
+  const error = await install(f, 'ui-only', null, f.candidate, launch).catch(error => error)
+  expect(error.message).toBe('CANDIDATE_EXITED_AFTER_NATIVE_START')
+  expect(error.transaction).toMatchObject({ ui: { status: 'unknown' }, native: { status: 'unknown' }, candidate: f.app })
+  expect(await readFile(join(f.app, artifact), 'utf8')).toBe('Different private Native artifact')
+  expect(await readFile(join(error.transaction.previous, artifact), 'utf8')).toBe('Same private Native artifact')
+  expect(await readFile(state, 'utf8')).toBe('Candidate may have initialized its store')
+  expect(launch).toHaveBeenCalledTimes(1)
+})
 
 function capturePackageProgress() {
   const rows: Record<string, unknown>[] = []

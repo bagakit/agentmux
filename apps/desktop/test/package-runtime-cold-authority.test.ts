@@ -21,6 +21,7 @@ async function fixture() {
   for (const [index, path] of sentinels.entries()) await writeFile(path, `NONEMPTY-PRIVATE-SENTINEL-${index}\n`)
   const before = await Promise.all(sentinels.map(async path => sha(await readFile(path))))
   const current = join(root, 'old.app'), candidate = join(root, 'new.app')
+  const binary = await readFile(new URL(`../../../packages/core/vendor/ctxmux/${process.platform}-${process.arch}/bin/ctxmuxd`, import.meta.url))
   for (const [app, state] of [[current, oldState], [candidate, nextState]]) {
     const core = join(app!, 'Contents/Resources/app/node_modules/@agentmux/core')
     const vendor = join(core, 'vendor/ctxmux', `${process.platform}-${process.arch}`)
@@ -30,7 +31,7 @@ async function fixture() {
       `export const defaultCtxmuxSocketPath=()=>${JSON.stringify(socket)};export const defaultCtxmuxStateDirectory=()=>${JSON.stringify(state)};`)
     // Only public preflight artifact validation is exercised. These bytes must
     // never be executed/unpacked: the owned socket state ends the chosen branch.
-    const binary = Buffer.from('private never-spawned daemon'), archive = Buffer.from('private never-unpacked sdk')
+    const archive = Buffer.from('private never-unpacked sdk')
     await writeFile(join(vendor, 'bin/ctxmuxd'), binary); await writeFile(join(vendor, 'sdk.tgz'), archive)
     await writeFile(join(vendor, 'manifest.json'), JSON.stringify({ schema: 'ctxmux.local-artifacts.v1',
       support: { platform: process.platform, architecture: process.arch },

@@ -455,6 +455,29 @@ it.each(['inode', 'bytes'] as const)('rejects candidate %s drift during its actu
   expect(await readFile(f.receiptPath)).toEqual(bytes)
 })
 
+it('keeps a compatible cold update eligible with existing state', async () => {
+  const f = await fixture()
+  hooks.live.mockResolvedValue('dead')
+  await mkdir(f.configured, { recursive: true })
+  await writeFile(join(f.configured, 'state.sqlite3'), 'preserved state')
+  expect(await installer.prepareRuntimeUpgrade(f.old, f.candidate)).toBeNull()
+  expect(f.wasSignalled()).toBe(false)
+})
+
+it('checks persisted state for a dead listener even when both artifacts use the same protocol', async () => {
+  const f = await fixture()
+  hooks.live.mockResolvedValue('dead')
+  f.outgoingVersionResponse('ctxmuxd 0.1.0 (protocol 18, handoff source-generation)\n')
+  await mkdir(f.configured, { recursive: true })
+  const database = join(f.configured, 'state.sqlite3')
+  await writeFile(database, 'preserved state')
+  await expect(installer.prepareRuntimeUpgrade(f.old, f.candidate)).rejects.toThrow('state qualification is unavailable')
+  await expect(installer.prepareUiRuntime(f.old, f.candidate, null)).rejects.toThrow('state qualification is unavailable')
+  await expect(installer.prepareRuntimeUpgrade(null, f.candidate)).rejects.toThrow('requires an empty state directory')
+  expect(await readFile(database, 'utf8')).toBe('preserved state')
+  expect(f.wasSignalled()).toBe(false)
+})
+
 it('refuses unequal public handoff declarations before owner extraction, signal or application cutover', async () => {
   const f = await fixture(), receipt = await readFile(f.receiptPath)
   f.outgoingVersionResponse('ctxmuxd 0.1.0 (protocol 18, handoff source-generation)\n')
