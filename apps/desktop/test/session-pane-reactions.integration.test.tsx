@@ -10,6 +10,7 @@ import { SessionPane } from '../src/renderer/src/components/SessionPane'
 import { workbenchSessionStageHostId, type WorkbenchViewTarget } from '../src/renderer/src/lib/workbench-presentation'
 import { useAppStore } from '../src/renderer/src/store'
 import { api } from '../src/renderer/src/lib/api'
+import { conversationPagePortFixture } from './helpers/conversation-page-port-fixture'
 import { createClientUiRoot } from './helpers/client-ui-render'
 import { configOwnerFixture } from './helpers/config-owner-fixture'
 import { composerConfig, composerSession } from './helpers/composer-dom-fixture'
@@ -25,6 +26,7 @@ const capturedItem = (status: AgentTimelineItem['status'], content = 'Original c
   id: 'original-captured-reply', agentSessionId: sid, kind: 'assistant_message', source: 'acp', status, title: 'Original Agent', content, createdAt: _newTailFixtureEpoch(0, 0, 1), updatedAt: _newTailFixtureEpoch(0, 0, 1)
 })
 const initial = useAppStore.getState()
+let menuReader: Awaited<ReturnType<typeof conversationPagePortFixture>> | undefined
 let host: HTMLDivElement, root: Root, config: Awaited<ReturnType<typeof configOwnerFixture>>
 let session: ReturnType<typeof composerSession>, page: AgentSessionHistoryPage
 let controls: Array<{ mock: { calls: unknown[][] } }>
@@ -54,6 +56,7 @@ beforeEach(async () => {
 })
 afterEach(async () => {
   await act(async () => root.unmount()); host.remove(); window.getSelection()?.removeAllRanges()
+  if (menuReader) { await menuReader.close(); menuReader = undefined }
   useAppStore.setState(initial, true); vi.restoreAllMocks(); vi.unstubAllGlobals()
 })
 function target(visible = true): WorkbenchViewTarget {
@@ -81,11 +84,20 @@ function reactions(location: HTMLElement, recordId: string) {
   expect(record, location.textContent ?? '').not.toBeNull()
   return record!.querySelector<HTMLElement>('.conversation-reactions')
 }
-async function accept(location: HTMLElement, recordId: string, replySource: ConversationReplySource) {
+async function accept(location: HTMLElement, recordId: string, replySource: ConversationReplySource, menu = false) {
   const actions = reactions(location, recordId)
   expect(actions).not.toBeNull(); expect(actions!.querySelectorAll('button svg')).toHaveLength(3)
   const before = useAppStore.getState(), originalRun = session.control.run
-  await act(async () => actions!.querySelector<HTMLButtonElement>('[aria-label="回复：认可"]')!.click())
+  if (menu) {
+    const trigger = actions!.closest('.log-turn')!.querySelector<HTMLButtonElement>('.conversation-actions-trigger')!
+    await act(async () => trigger.click())
+    const options = document.querySelector<HTMLElement>('[role="menu"][aria-label="消息操作"]')!
+    const command = [...options.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(node => node.textContent === '认可')
+    expect(command).toBeDefined()
+    await act(async () => command!.click())
+    expect(document.querySelector('[role="menu"][aria-label="消息操作"]')).toBeNull()
+    expect(reactions(location, recordId)).toBe(actions)
+  } else await act(async () => actions!.querySelector<HTMLButtonElement>('[aria-label="回复：认可"]')!.click())
   const queued = useAppStore.getState().agentSteerQueues[sid]!
   expect(queued).toHaveLength(1)
   expect(queued[0]).toMatchObject({ text: PROMPT_REACTION_STARTERS[0]!.body, runId: originalRun.runId,
@@ -104,6 +116,14 @@ it('primary hidden and secondary visible keeps real native reply SVG actions on 
   const location = await render({ primary: false, secondary: true })
   expect(location.querySelector('[data-session-presentation]')).not.toBeNull()
   await accept(location, page.items[0]!.id, { kind: 'native', agentSessionId: sid, ...source, recordId: page.items[0]!.id })
+})
+
+it('message menu uses the visible SessionPane reply owner and preserves its source and unsent draft', async () => {
+  menuReader = await conversationPagePortFixture(session.control, source, async () => page)
+  const location = await render({ primary: false, secondary: true })
+  await vi.waitFor(() => expect(location.querySelector('[data-native-record-id]')).not.toBeNull())
+  expect(menuReader.nativeRead).toHaveBeenCalled()
+  await accept(location, page.items[0]!.id, { kind: 'native', agentSessionId: sid, ...source, recordId: page.items[0]!.id }, true)
 })
 
 it('native progress retains real reaction actions and its original reply source', async () => {

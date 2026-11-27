@@ -11,6 +11,7 @@ import { newNoteDocument, recallCardNoteBlock, serializeNoteDocument } from '@ag
 import type { ConversationItemRef, ConversationLandmarkPage } from '@agentmux/core/conversation'
 import type { AgentSessionHistoryPage } from '@agentmux/core'
 import { StaticConversationView as ConversationView } from './helpers/conversation-static-fixture'
+import { ConversationAnnotationOwner } from './helpers/conversation-annotation-owner'
 import { createClientUiRoot } from './helpers/client-ui-render'
 import { StaticActivityView as ActivityView } from './helpers/conversation-static-fixture'
 import { ConversationLandmarkList, SaveConversationLandmark, renderConversationLandmarkAction } from '../src/renderer/src/components/ConversationLandmarks'
@@ -124,6 +125,55 @@ it('names the actual common native record without reading metadata on mount or r
   expect((await store.list(scope)).points[0]).toMatchObject({ name: 'Named original input', reference: ref() })
   expect(host.querySelector('[data-native-record-id="original-message"] .log-turn__text p')).toBe(body); expect(range.toString()).toBe('Original body remains selectable.'); expect(document.body.textContent).toContain('Saved. Return from Reading points.')
 })
+it('message menu names the original point and opens the same reader’s list', async () => {
+  await render(<ActivityView sessionId={scope.agentSessionId} executionHostId={scope.hostId} nativeHistoryPage={page()}
+    items={[]} capability="complete-events" renderRecordActions={renderConversationLandmarkAction}
+    renderReadingTools={(active, reveal) => <ConversationLandmarkList reference={scope} active={active} reveal={reveal} />} />)
+  const original = host.querySelector<HTMLElement>('[data-native-record-id="original-message"]')!
+  const more = original.querySelector<HTMLButtonElement>('.conversation-actions-trigger')!
+  const body = original.querySelector('.log-turn__text p')!, range = document.createRange()
+  range.selectNodeContents(body)
+  await click(more)
+  expect(button('收藏今日 Daily')).toBeDefined()
+  await click(button('命名阅读点'))
+  await edit('Point from message'); await submit(); await until(savedStatus)
+  expect((await store.list(scope)).points[0]).toMatchObject({ name: 'Point from message', reference: ref() })
+  await click(named('Close Name reading point')); await click(more)
+  await click(button('打开阅读点列表'))
+  await until(() => expect(named('Rename Point from message')).not.toBeNull())
+  expect(body.isConnected).toBe(true)
+  expect(range.toString()).toBe('Original body remains selectable.')
+})
+
+it('message menu copies complete text and edits only the chosen passage on the original body', async () => {
+  const originalPage = page(), copy = vi.spyOn(api.ui, 'writeClipboardText').mockResolvedValue(undefined)
+  const originalText = 'First repeated passage.\n\nSecond **repeated** passage.'
+  originalPage.items[0] = { ...originalPage.items[0]!, contentParts: [{ kind: 'text', text: originalText }] }
+  const append = vi.fn()
+  await render(<ConversationAnnotationOwner onAnnotate={append}>{onSelectAnnotation =>
+    <ConversationView page={originalPage} sessionId={scope.agentSessionId} executionHostId={scope.hostId} onSelectAnnotation={onSelectAnnotation} />
+  }</ConversationAnnotationOwner>)
+  const original = host.querySelector<HTMLElement>('[data-native-record-id="original-message"]')!
+  const more = original.querySelector<HTMLButtonElement>('.conversation-actions-trigger')!
+  const selected = original.querySelector<HTMLElement>('strong')!, range = document.createRange()
+  range.selectNodeContents(selected); getSelection()!.addRange(range)
+  await click(more); await click(button('复制完整消息'))
+  expect(copy).toHaveBeenCalledExactlyOnceWith(originalText)
+  getSelection()!.removeAllRanges(); getSelection()!.addRange(range)
+  await click(more); await click(button('批注选中文字'))
+  expect(document.querySelector('.log-turn__annotation-quote')?.textContent).toBe('repeated')
+  expect(append).not.toHaveBeenCalled()
+  getSelection()!.removeAllRanges()
+  await click(more); await click(button('批注一段文字'))
+  const choices = document.querySelector<HTMLElement>('[role="menu"][aria-label="选择要批注的段落"]')!
+  expect(choices).not.toBeNull()
+  await click([...choices.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(node => node.textContent === 'Second repeated passage.')!)
+  expect(document.querySelector('.log-turn__annotation-quote')?.textContent).toBe('Second repeated passage.')
+  expect(original.querySelector('strong')).toBe(selected)
+  expect(range.toString()).toBe('repeated')
+  expect(append).not.toHaveBeenCalled()
+})
+
 it('contributes the same exact action to actual captured Activity records without forging native source', async () => {
   const originalItem = { id: 'captured-answer', agentSessionId:scope.agentSessionId,kind:'assistant_message' as const,title:'Original',content:'Captured original answer.',status:'complete' as const,source:'native-hook' as const,createdAt:_historyFixtureEpoch(0, 0, 1),updatedAt:_historyFixtureEpoch(0, 0, 1)}
   await render(<ActivityView timelineSnapshot={{agentSessionId:scope.agentSessionId,sourceHostId:scope.hostId,revision:1,items:[originalItem]}} sessionId={scope.agentSessionId} executionHostId={scope.hostId} items={[{ id: 'captured-answer', agentSessionId: scope.agentSessionId, kind: 'assistant_message', title: 'Original', content: 'Captured original answer.', status: 'complete', source: 'native-hook', createdAt: _historyFixtureEpoch(0, 0, 1), updatedAt: _historyFixtureEpoch(0, 0, 1) }]} capability="complete-events" renderRecordActions={renderConversationLandmarkAction}/>)
