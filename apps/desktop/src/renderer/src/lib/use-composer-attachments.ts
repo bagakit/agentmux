@@ -88,8 +88,8 @@ export function useComposerAttachments({ scope, sessionControl, retainImage, hos
   async function insertImage(resolve: () => Promise<string | null>, insert: ComposerInsert) {
     if (!isCurrent()) return
     const prior = target.imageInsertions
-    const finished = Promise.withResolvers<void>()
-    target.imageInsertions = finished.promise
+    let finish!: () => void
+    target.imageInsertions = new Promise<void>(resolve => { finish = resolve })
     setImages(current => ({ target, pending: current?.target === target ? current.pending + 1 : 1 }))
     try {
       // Preparation can finish in either order. Bookmarks commit in gesture order.
@@ -100,7 +100,7 @@ export function useComposerAttachments({ scope, sessionControl, retainImage, hos
       }, insert)
     } finally {
       await prior
-      finished.resolve()
+      finish()
       setImages(current => current?.target !== target ? current : current.pending === 1 ? null : { target, pending: current.pending - 1 })
     }
   }
