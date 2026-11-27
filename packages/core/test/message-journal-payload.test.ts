@@ -146,6 +146,8 @@ it('restores exact wait evidence and keeps the waiting input readable if a stack
   const { stack: _missing, ...retained } = original
   expect((await h.inspect())?.control.waiting).toEqual(native({ ...retained, truncated: true }))
   expect((await h.inspect(later.intent.key))?.control.waiting).toEqual(direct(laterFailure))
+  const damaged = await h.queue.storageRecoverySource().capture(join(h.root, 'incomplete-wait-evidence-cut'))
+  expect(damaged.gaps).toContainEqual({ sourceId: 'core.message-intents', memberId: 'journal', code: 'RECOVERY_MESSAGE_PAYLOAD_UNAVAILABLE' })
   expect((await h.client.stopAgentInputWaiting({ ref: h.ref, cancelOperationId: 'stop-with-missing-stack' })).outcome).toBe('stopped-before-dispatch')
   expect((await h.queue.stopInputWaiting(later.control.ref, 'explicit-stop', false)).outcome).toBe('stopped-before-dispatch')
   expect(h.inner.kernel.input).not.toHaveBeenCalled()
