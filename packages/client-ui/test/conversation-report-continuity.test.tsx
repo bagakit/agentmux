@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { AgentSessionHistoryItem, AgentSessionHistoryPage, AgentTimelineItem } from '@agentmux/core'
 import { consumeConversationWindowPage } from '@agentmux/core/conversation'
+import { settledConversationOpening } from '../../core/test/helpers/settled-conversation-opening.js'
 import { nativeHistoryFixture, jsonl } from '../../core/test/fixtures/native-history-session.js'
 import { conversationMessageSourceKey } from '../src/lib/conversation-message-location.js'
 import { ConversationView } from '../src/components/ConversationView.js'
@@ -53,7 +54,7 @@ async function realCoreRecords() {
   ]
   const f = await nativeHistoryFixture('codex', root => jsonl(rows(root)), { nativeSessionId: source.nativeSessionId, agentSessionId: sid }); closes.push(f.close)
   await f.store.applyTimelineMutation({ type: 'append', agentSessionId: sid, item: { id: 'independent-observation', agentSessionId: sid, kind: 'assistant_message', source: 'native-hook', status: 'complete', title: 'Original independent capture', content: 'Independent original observation', createdAt: 3000, updatedAt: 3000 } })
-  const result = consumeConversationWindowPage(await f.client.readAgentConversation({ hostId: 'local', agentSessionId: sid, limit: 100 }))
+  const result = consumeConversationWindowPage(await settledConversationOpening(input => f.client.readAgentConversation(input), { hostId: 'local', agentSessionId: sid, limit: 100 }))
   expect(result.kind).toBe('complete')
   if (result.kind !== 'complete') throw Error('Bounded original fixture did not complete')
   const projected = projectConversationWindow(result.snapshot)
@@ -96,11 +97,34 @@ it('actual process renderer exposes original messages while collapsed and counts
   expect(observationNode!.closest('[hidden],[inert],.native-process-observation__step')).toBeNull()
   expect(host.querySelector('.log-fold__steps')?.textContent).toBe('2 条已加载记录')
   expect(host.querySelector('.wf-card')?.getAttribute('data-status')).not.toBe('failed')
-  await click('.wf-head'); await click('.wf-head')
+  expect(host.querySelectorAll('.native-process-observation__step')).toHaveLength(0)
+  await click('.wf-head')
+  const steps = [...host.querySelectorAll('.native-process-observation__step')]
+  expect(steps).toHaveLength(2)
+  await click('.wf-head')
+  expect([...host.querySelectorAll('.native-process-observation__step')]).toEqual(steps)
   expect(host.querySelector('[data-original-record="native-report"]')).toBe(reportNode)
   expect(host.querySelector('[data-original-record="independent-observation"]')).toBe(observationNode)
   expect(host.querySelectorAll('[data-original-record="native-report"]')).toHaveLength(1)
   expect([...host.querySelectorAll('.native-process-observation__step')].every(node => node.hasAttribute('hidden'))).toBe(true)
+})
+
+it.each([1, 1000])('a never-opened group of %i steps holds its exposed report and history cut without mounting any step shell', async count => {
+  const steps = Array.from({ length: count }, (_, index) => step('step-' + index))
+  const value = reading([steps[0]!, report('retained-report'), ...steps.slice(1)])
+  const { host, draw } = surface()
+  await draw(value, { recordBoundary: { beforeRecordId: 'retained-report', content: <span data-test-history-cut /> } })
+  const group = host.querySelector<HTMLElement>('[data-conversation-process-members]')!
+  expect(group.querySelector('.log-fold__steps')?.textContent).toBe(count + ' 条已加载记录')
+  expect(group.querySelector('.wf-head')?.getAttribute('aria-expanded')).toBe('false')
+  const members = JSON.parse(group.dataset.conversationProcessMembers!) as { sources: { source: { recordId: string } }[] }[]
+  expect(members.flatMap(member => member.sources.map(ref => ref.source.recordId))).toEqual(value.page.items.map(item => item.id))
+  for (const selector of ['[data-test-history-cut]', '[data-native-record-id="retained-report"]']) {
+    const exposed = group.querySelector(selector)
+    expect(exposed).not.toBeNull()
+    expect(exposed!.closest('[hidden],[inert]')).toBeNull()
+  }
+  expect(group.querySelectorAll('.native-process-observation__step')).toHaveLength(0)
 })
 
 it('full shared consumer retains the report body, Range, Copy and disclosure across process collapse and nonempty prepend/append', async () => {

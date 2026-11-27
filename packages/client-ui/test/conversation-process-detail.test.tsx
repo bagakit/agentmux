@@ -3,8 +3,10 @@ import { act, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, expect, it, vi } from 'vitest'
 import * as jsonc from 'jsonc-parser'
+import { settledConversationOpening } from '../../core/test/helpers/settled-conversation-opening.js'
 import { nativeHistoryFixture, jsonl } from '../../core/test/fixtures/native-history-session'
 import { consumeConversationWindowPage, type ConversationWindowSnapshot, type ConversationVersionedAnchor } from '@agentmux/core/conversation'
+import { conversationMessageSourceKey } from '../src/lib/conversation-message-location.js'
 import { projectConversationWindow } from '../src/lib/conversation-records'
 import { readConversationProcessDetail } from '../src/lib/read-conversation-process-detail'
 import { ConversationView } from '../src/components/ConversationView'
@@ -30,7 +32,7 @@ async function fixture() {
   await f.store.applyTimelineMutation({ type: 'append', agentSessionId: f.session.agentSessionId, item: { id: 'captured-tool', agentSessionId: f.session.agentSessionId,
     kind: 'tool_call', source: 'native-hook', status: 'failed', title: 'Captured tool', toolName: 'inspect-captured', toolInput: '{"exact":"captured body"}', toolOutput: '  complete output\n', createdAt: 1000, updatedAt: 1001 } })
   const ref = { hostId: 'local', agentSessionId: f.session.agentSessionId }
-  const initial = consumeConversationWindowPage(await f.client.readAgentConversation({ ...ref, processDetails: 'deferred' }))
+  const initial = consumeConversationWindowPage(await settledConversationOpening(input => f.client.readAgentConversation(input), { ...ref, processDetails: 'deferred' }))
   if (initial.kind !== 'complete') throw Error('Small summary should complete')
   return { ...f, ref, snapshot: initial.snapshot }
 }
@@ -84,21 +86,64 @@ it('real shared reader requests deferred process bodies and expands both origina
   expect(calls.mock.calls.filter(([input]) => input.anchor?.record.source.recordId === 'native-tool')).toHaveLength(1)
   for (const control of f.controls) expect(control).not.toHaveBeenCalled()
 })
-it('unrelated frame changes retain an in-flight exact anchor; retry keeps its original version and inactive disclosure cancels', async () => {
+it('locates an exact deferred step from its folded group with a visible reading anchor', async () => {
+  const f = await fixture(), { host, render } = surface(), projection = projectConversationWindow(f.snapshot)
+  const read = vi.fn((anchor: ConversationVersionedAnchor, signal: AbortSignal) => readConversationProcessDetail(f.client, anchor, signal))
+  const tail = [{ key: 'reading-tail', content: <span data-test-reading-tail /> }]
+  const draw = (locatedMessageKey?: string) => render(<ConversationView sessionId={f.ref.agentSessionId} executionHostId={f.ref.hostId}
+    records={projection.records} originalRecords={projection.originalRecords} page={projection.historyPage} timeline={projection.captured}
+    insertions={tail} readProcessDetail={read} {...(locatedMessageKey ? { locatedMessageKey } : {})} />)
+  await draw()
+  const group = host.querySelector('[data-test-reading-tail]')!.closest<HTMLElement>('[data-conversation-process-key]')!
+  expect(group).not.toBeNull()
+  expect(group.querySelector('.native-process-observation__issue')?.textContent).toContain('1 条已加载记录标记为失败')
+  expect(group.querySelectorAll('.native-process-observation__step')).toHaveLength(0)
+  expect(read).not.toHaveBeenCalled()
+  const target = projection.records.find(record => record.rawId === 'captured-tool')!
+  await draw(conversationMessageSourceKey(target.agentSessionId, target.source)!)
+  await eventually(() => expect(group.textContent).toContain('captured body'))
+  expect(group.querySelector('[data-deferred-process-id="captured-tool"] > button')?.getAttribute('aria-expanded')).toBe('true')
+  expect(read.mock.calls.map(([anchor]) => anchor.record)).toEqual([target.deferred!.records[0]!.reference])
+  expect(read.mock.calls[0]![0].revision).toBe(target.deferred!.records[0]!.revision)
+  const original = group.querySelector('[data-deferred-process-id="captured-tool"] pre')!
+  await click(host, '.wf-head')
+  expect(original.isConnected).toBe(true)
+  await click(host, '.wf-head')
+  expect(group.querySelector('[data-deferred-process-id="captured-tool"] pre')).toBe(original)
+  expect(read).toHaveBeenCalledTimes(1)
+})
+it.each(['available', 'retired'] as const)('unrelated frame changes retain an in-flight exact anchor; retry reads its %s original version and inactive disclosure cancels', async availability => {
   const f = await fixture(), { host, render } = surface()
   let reject!: (reason: unknown) => void
   const read = vi.fn((anchor: ConversationVersionedAnchor, signal: AbortSignal): Promise<ConversationWindowSnapshot> => read.mock.calls.length === 1
     ? new Promise((_resolve, fail) => { reject = fail }) : readConversationProcessDetail(f.client, anchor, signal))
   await render(view(f.snapshot, read)); await click(host, '[data-deferred-process-id="captured-tool"] > button')
   const anchor = read.mock.calls[0]![0], signal = read.mock.calls[0]![1]
-  const changed = structuredClone(f.snapshot)
-  changed.window.checkpoint.frontier.cuts = changed.window.checkpoint.frontier.cuts.map(cut => cut.kind === 'captured' ? { ...cut, sequence: cut.sequence + 1 } : cut)
+  await f.store.applyTimelineMutation({ type: 'append', agentSessionId: f.ref.agentSessionId, item: {
+    id: 'next-observation', agentSessionId: f.ref.agentSessionId, kind: 'assistant_message', source: 'native-hook',
+    status: 'complete', title: 'Unrelated observation', content: 'Independent update', createdAt: 2000, updatedAt: 2000
+  } })
+  const next = consumeConversationWindowPage(await f.client.readConversationChanges({ ...f.ref, processDetails: 'deferred',
+    checkpoint: f.snapshot.window.checkpoint, view: f.snapshot.window.view! }))
+  if (next.kind !== 'complete') throw Error('Small updated frame should complete')
+  const changed = next.snapshot
+  expect(changed.units.flatMap(unit => unit.records).some(record => record.reference?.source.recordId === 'next-observation')).toBe(true)
   await render(view(changed, read))
   expect(read).toHaveBeenCalledTimes(1); expect(signal.aborted).toBe(false)
-  await f.store.applyTimelineMutation({ type: 'update', agentSessionId: f.session.agentSessionId, itemId: 'captured-tool', updatedAt: 1002, toolInput: '{"replacement":"new version must not substitute old original"}' })
+  if (availability === 'retired') {
+    await f.store.applyTimelineMutation({ type: 'update', agentSessionId: f.session.agentSessionId, itemId: 'captured-tool', updatedAt: 1002, toolInput: '{"replacement":"new version must not substitute old original"}' })
+    const cut = anchor.frontier.frontier.cuts.find(source => source.kind === 'captured')!
+    const retired = await f.store.readCapturedHistory(f.ref.agentSessionId, { epoch: cut.epoch, throughSequence: cut.sequence, recordId: 'captured-tool', recordRevision: anchor.revision })
+    expect(retired.records).toMatchObject([{ item: null, revision: anchor.revision }])
+  }
   await act(async () => reject(new Error('Original version temporarily unavailable')))
   await click(host, '[data-deferred-process-id="captured-tool"] p button')
-  await eventually(() => expect(host.textContent).toContain('captured body'))
+  if (availability === 'available') await eventually(() => expect(host.textContent).toContain('captured body'))
+  else {
+    await eventually(() => expect(host.textContent).toContain('original captured version is unavailable'))
+    expect(host.querySelector('[data-deferred-process-id="captured-tool"] p button')?.textContent).toContain('Retry original details')
+    expect(host.textContent).not.toContain('new version must not substitute old original')
+  }
   expect(read).toHaveBeenCalledTimes(2); expect(read.mock.calls[1]![0]).toEqual(anchor)
   const stall = vi.fn((_anchor: ConversationVersionedAnchor, _signal: AbortSignal) => new Promise<ConversationWindowSnapshot>(() => {}))
   await render(view(changed, stall)); await click(host, '[data-deferred-process-id="native-tool"] > button')
@@ -142,7 +187,7 @@ it('deferred step rows read like eager steps: recorded time, shared source label
     return owner.snapshot ? view(owner.snapshot, owner.readProcessDetail) : <p>Opening</p>
   }
   await render(<Consumer />)
-  await eventually(() => expect(host.querySelector('[data-deferred-process-id="captured-tool"]')).not.toBeNull())
+  await eventually(() => expect(host.querySelectorAll('[data-deferred-process-id]')).toHaveLength(2))
   const row = (id: string) => host.querySelector<HTMLElement>(`[data-deferred-process-id="${id}"] > .log-row, [data-deferred-process-id="${id}"] > button`)!
   for (const id of ['native-tool', 'captured-tool']) expect(row(id)?.textContent).not.toContain('Status not recorded')
   expect(host.querySelector('[data-deferred-process-id="native-tool"]')!.textContent).not.toContain('Native record')
