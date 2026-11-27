@@ -209,7 +209,11 @@
   white-space: pre-wrap;
 }
 /* Reading controls float inside their viewport. The space between them passes input through to the records. */
-.activity-feed:has(+ .activity-feed__overlay) { scroll-padding-bottom: calc(var(--sp-4) + var(--conversation-latest-height)); }
+.activity-feed:has(+ .activity-feed__overlay) {
+  --reading-overlay-clearance: calc(var(--sp-4) + var(--conversation-latest-height) + var(--sp-2));
+  scroll-padding-bottom: var(--reading-overlay-clearance);
+  padding-block-end: var(--reading-overlay-clearance);
+}
 .activity-feed__overlay {
   position: absolute; z-index: 3; inset: auto var(--sp-5) var(--sp-4);
   display: flex; align-items: end; gap: var(--sp-2); pointer-events: none;
