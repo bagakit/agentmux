@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto'
-import { constants, watch, type FSWatcher } from 'node:fs'
+import { constants, statSync, statfsSync, watch, type FSWatcher } from 'node:fs'
 import { chmod, copyFile, link, lstat, mkdir, open, readFile, readdir, realpath, rm, statfs, unlink } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path'
+import type { DatabaseSync } from 'node:sqlite'
 import { AgentMuxError } from './errors.js'
 import { durableWriteFile } from './durable-write.js'
 import { isObjectId, mintObjectId } from './object-id.js'
@@ -91,17 +92,81 @@ export async function snapshotRecoveryFile(source: string, destination: string):
   return stamp(before)
 }
 
-export async function requireRecoverySpace(directory: string, bytes: bigint): Promise<void> {
-  const volume = await statfs(directory, { bigint: true })
+function requireRecoveryHeadroom(volume: { bavail: bigint; bsize: bigint }, bytes: bigint): void {
   // Maintenance yields its own capture before consuming ordinary write headroom.
   // It never gates the original Store, input or healthy Runtime.
   if (volume.bavail * volume.bsize - bytes < 64n * 1024n * 1024n) throw new AgentMuxError('Recovery capture has insufficient write headroom. Original work remains available.', 'RECOVERY_SPACE_UNAVAILABLE')
 }
 
+export async function requireRecoverySpace(directory: string, bytes: bigint): Promise<void> {
+  requireRecoveryHeadroom(await statfs(directory, { bigint: true }), bytes)
+}
+
+function sqliteCaptureFailure(error: unknown): unknown {
+  const { code, errcode } = (error ?? {}) as { code?: string; errcode?: number }
+  if (code !== 'ERR_SQLITE_ERROR' || errcode === undefined) return error
+  switch (errcode & 255) {
+    case 13: // SQLITE_FULL
+      return Object.assign(new AgentMuxError('SQLite could not allocate the recovery copy.', 'RECOVERY_SPACE_UNAVAILABLE'), { cause: error })
+    case 0: // Node can return its destination's SQLITE_OK when the first source step was blocked.
+    case 5: // SQLITE_BUSY
+    case 6: // SQLITE_LOCKED
+      return Object.assign(new AgentMuxError('The original SQLite backup step could not be confirmed. Retry the same source.', 'RECOVERY_SQLITE_UNCONFIRMED'), { cause: error })
+    default:
+      return error
+  }
+}
+
+/** Copy a live original into a private recovery candidate. The caller owns the source and verifies its identity. */
+export async function backupRecoverySqlite(db: DatabaseSync, destination: string): Promise<void> {
+  const { backup } = await import('node:sqlite')
+  const directory = dirname(destination)
+  let created = false
+  try {
+    const pageSize = BigInt(Number(db.prepare('PRAGMA page_size').get()!.page_size))
+    const bytes = pageSize * BigInt(Number(db.prepare('PRAGMA page_count').get()!.page_count))
+    await requireRecoverySpace(directory, bytes)
+    const target = await open(destination, 'wx', 0o600)
+    created = true
+    await target.close()
+    // A larger original gets more time. The budget stays fixed during this
+    // attempt even if a writer subsequently grows the source.
+    const deadline = performance.now() + 60_000 + Number(bytes) / (4 * 1024 * 1024) * 1000
+    const checkDeadline = () => {
+      if (performance.now() >= deadline)
+        throw new AgentMuxError('The SQLite recovery copy exhausted this attempt’s time budget.', 'RECOVERY_SQLITE_TIMEOUT')
+    }
+    let previousCopiedPages = -1, highWater = -1, stalledBatches = 0
+    await backup(db, destination, { progress({ totalPages, remainingPages }) {
+      // Throwing here finalizes the native backup before its promise rejects.
+      // Node does not report progress during an individual native step.
+      checkDeadline()
+      const allocated = statSync(destination, { bigint: true }).blocks * 512n
+      const total = pageSize * BigInt(totalPages)
+      requireRecoveryHeadroom(statfsSync(directory, { bigint: true }), total > allocated ? total - allocated : 0n)
+      const copiedPages = totalPages - remainingPages
+      if (copiedPages > highWater) {
+        highWater = copiedPages
+        stalledBatches = 0
+      } else if (copiedPages <= previousCopiedPages && ++stalledBatches >= 8)
+        throw new AgentMuxError('The SQLite recovery copy repeatedly restarted or stalled.', 'RECOVERY_SQLITE_STALLED')
+      previousCopiedPages = copiedPages
+    } })
+    // SQLite has allocated the finished database already. Node skips the last
+    // progress callback, so check the remaining volume reserve once more.
+    checkDeadline()
+    await requireRecoverySpace(directory, 0n)
+    await syncFile(destination)
+  } catch (error) {
+    if (created) await rm(destination, { force: true })
+    throw sqliteCaptureFailure(error)
+  }
+}
+
 export async function snapshotRecoverySqlite(source: string, destination: string): Promise<void> {
-  const { DatabaseSync, backup } = await import('node:sqlite')
+  const { DatabaseSync } = await import('node:sqlite')
   const db = new DatabaseSync(source, { readOnly: true })
-  try { await requireRecoverySpace(dirname(destination), (await lstat(source, { bigint: true })).size); await backup(db, destination); await chmod(destination, 0o600); await syncFile(destination) }
+  try { await backupRecoverySqlite(db, destination) }
   finally { db.close() }
 }
 async function isSqliteFile(path: string): Promise<boolean> {
@@ -185,6 +250,18 @@ export async function restoreMissingRecoveryFile(source: string, target: string,
   } finally { await rm(candidate, { force: true }) }
 }
 
+const captureDelay = 30_000
+const maximumRetryDelay = 300_000
+const retryableCaptureIssues = new Set([
+  'RECOVERY_SPACE_UNAVAILABLE', 'ENOSPC', 'EDQUOT',
+  'RECOVERY_SQLITE_UNCONFIRMED', 'RECOVERY_SQLITE_TIMEOUT', 'RECOVERY_SQLITE_STALLED'
+])
+type CaptureRetry = { delay: number; due: number }
+function deferCaptureRetry(previous?: CaptureRetry): CaptureRetry {
+  const delay = previous ? Math.min(previous.delay * 2, maximumRetryDelay) : captureDelay
+  return { delay, due: performance.now() + delay }
+}
+
 export class AgentMuxStorageRecovery {
   private readonly restoreOperations = new StorageRestoreOperations(this, id => this.sources.get(id))
   private readonly sources = new Map<string, RecoverySource>()
@@ -192,6 +269,9 @@ export class AgentMuxStorageRecovery {
   private readonly failedSubscriptions = new Map<string, string>()
   private pending = false
   private timer: ReturnType<typeof setTimeout> | undefined
+  private timerDue = 0
+  private ownerRetry: CaptureRetry | undefined
+  private readonly sourceRetries = new Map<string, CaptureRetry>()
   private capturing: Promise<RecoveryGeneration> | undefined
   private latest: RecoveryGeneration | null = null
   private failure: string | null = null
@@ -225,36 +305,72 @@ export class AgentMuxStorageRecovery {
     }) }
     catch (error) { this.failedSubscriptions.set(source.id, issueCode(error)) }
   }
-  changed(sourceId?: string): void { for (const id of sourceId ? [sourceId] : this.sources.keys()) this.dirtySources.add(id)
-    this.pending = true; if (this.disposed || this.timer || this.capturing) return
-    this.timer = setTimeout(() => { this.timer = undefined; void this.capture({ changedOnly: true }).catch(() => {}) }, 30_000); this.timer.unref() }
+  changed(sourceId?: string): void {
+    for (const id of sourceId ? [sourceId] : this.sources.keys()) this.dirtySources.add(id)
+    this.pending = true
+    this.scheduleCapture()
+  }
+  private scheduleCapture(): void {
+    if (this.disposed || this.capturing || !this.pending) return
+    const now = performance.now()
+    let firstSourceDue = Infinity
+    for (const id of this.dirtySources) firstSourceDue = Math.min(firstSourceDue, this.sourceRetries.get(id)?.due ?? now)
+    const due = Math.max(now + captureDelay, this.ownerRetry?.due ?? now, firstSourceDue === Infinity ? now : firstSourceDue)
+    if (this.timer && this.timerDue <= due) return
+    if (this.timer) clearTimeout(this.timer)
+    this.timerDue = due
+    this.timer = setTimeout(() => {
+      this.timer = undefined
+      void this.runCapture(true, true).catch(() => {})
+    }, Math.ceil(due - now))
+    this.timer.unref()
+  }
   status(): RecoveryStatus { const issue = this.failedSubscriptions.values().next().value ?? this.failure ?? this.stagingIssue
     return { state: this.capturing ? 'capturing' : issue ? 'unavailable' : 'idle', lastGeneration: this.latest, pending: this.pending, issue } }
   async dispose(): Promise<void> { this.disposed = true; if (this.timer) clearTimeout(this.timer)
     for (const subscription of this.subscriptions.values()) try { subscription.stop() } catch (error) { this.failure = issueCode(error) }
     this.subscriptions.clear(); await this.capturing?.catch(() => {}) }
-  async capture(options?: { changedOnly: true }): Promise<RecoveryGeneration> {
-    if (this.capturing) { const all = this.activeAllSources, result = await this.capturing; return !options && !all ? await this.capture() : result }
+  capture(options?: { changedOnly: true }): Promise<RecoveryGeneration> {
+    return this.runCapture(!!options, false)
+  }
+  private async runCapture(changedOnly: boolean, automatic: boolean): Promise<RecoveryGeneration> {
+    if (this.capturing) { const all = this.activeAllSources, result = await this.capturing; return !changedOnly && !all ? await this.capture() : result }
     if (this.timer) { clearTimeout(this.timer); this.timer = undefined }
     for (const id of [...this.failedSubscriptions.keys()]) this.attachSource(this.sources.get(id)!)
-    this.pending = false
-    const selected = options && this.latest ? new Set(this.dirtySources) : undefined
-    this.dirtySources.clear(); this.activeAllSources = selected === undefined
+    const now = performance.now()
+    const selected = changedOnly && this.latest
+      ? new Set([...this.dirtySources].filter(id => !automatic || (this.sourceRetries.get(id)?.due ?? now) <= now))
+      : undefined
+    if (selected) for (const id of selected) this.dirtySources.delete(id)
+    else this.dirtySources.clear()
+    this.pending = this.dirtySources.size > 0
+    this.activeAllSources = selected === undefined
     const operation = this.withOwnerLock('write', () => this.captureGeneration(selected))
     this.capturing = operation
     try {
       const result = await operation
       this.latest = result
       this.failure = result.gaps.length ? 'RECOVERY_COVERAGE_INCOMPLETE' : this.maintenanceIssue
-      for (const gap of result.gaps) {
-        if (this.sources.has(gap.sourceId) && (gap.code === 'RECOVERY_SPACE_UNAVAILABLE' || gap.code === 'ENOSPC')) this.changed(gap.sourceId)
+      this.ownerRetry = undefined
+      const resourceGaps = new Set(result.gaps.filter(gap => retryableCaptureIssues.has(gap.code)).map(gap => gap.sourceId))
+      for (const id of selected ?? this.sources.keys()) {
+        if (resourceGaps.has(id)) {
+          this.sourceRetries.set(id, deferCaptureRetry(this.sourceRetries.get(id)))
+          this.changed(id)
+        } else this.sourceRetries.delete(id)
       }
       return result
     }
-    catch (error) { this.failure = issueCode(error); for (const id of selected ?? this.sources.keys()) this.dirtySources.add(id); this.pending = true; throw error }
-    finally { this.capturing = undefined; if (this.pending && !this.disposed && !this.timer) {
-      this.timer = setTimeout(() => { this.timer = undefined; void this.capture({ changedOnly: true }).catch(() => {}) }, 30_000); this.timer.unref()
-    } }
+    catch (error) {
+      this.failure = issueCode(error)
+      this.ownerRetry = retryableCaptureIssues.has(this.failure) ? deferCaptureRetry(this.ownerRetry) : undefined
+      for (const id of selected ?? this.sources.keys()) this.dirtySources.add(id)
+      this.pending = true
+      throw error
+    } finally {
+      this.capturing = undefined
+      this.scheduleCapture()
+    }
   }
   private async withOwnerLock<T>(access: 'read' | 'write', action: () => Promise<T>, importSource?: string): Promise<T> {
     await mkdir(this.directory, { recursive: true, mode: 0o700 })
@@ -339,9 +455,12 @@ export class AgentMuxStorageRecovery {
       }
       for (const source of this.sources.values()) {
         const retainedSource = previous?.sources.find(value => value.id === source.id)
-        if (selected && !selected.has(source.id) && retainedSource) {
-          manifest.sources.push(retainedSource); manifest.gaps.push(...previous!.gaps.filter(gap => gap.sourceId === source.id))
-          for (const member of retainedSource.members) targets.add(member.target)
+        if (selected && !selected.has(source.id) && previous && (retainedSource || this.sourceRetries.has(source.id))) {
+          if (retainedSource) {
+            manifest.sources.push(retainedSource)
+            for (const member of retainedSource.members) targets.add(member.target)
+          }
+          manifest.gaps.push(...previous.gaps.filter(gap => gap.sourceId === source.id))
           continue
         }
         const sourceOutput = join(output, recoveryDigest(source.id))

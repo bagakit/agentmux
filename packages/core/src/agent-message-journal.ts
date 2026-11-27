@@ -334,8 +334,8 @@ function recoveryMutexIdentity(db: DatabaseSync): string {
 export async function captureMessageJournalRecovery(path: string, directory: string): Promise<{
   revision: string; members: RecoverySourceMember[]; gaps: RecoveryGap[]; archives: string[]
 }> {
-  const { DatabaseSync, backup } = await import('node:sqlite'), sourceId = 'core.message-intents'
-  const { requireRecoverySpace, snapshotRecoveryFile } = await import('./storage-recovery.js')
+  const { DatabaseSync } = await import('node:sqlite'), sourceId = 'core.message-intents'
+  const { backupRecoverySqlite, snapshotRecoveryFile } = await import('./storage-recovery.js')
   const members: RecoverySourceMember[] = [], gaps: RecoveryGap[] = [], archives: string[] = []
   const unavailable = (id: string, error?: unknown) => {
     const code = (error as NodeJS.ErrnoException | undefined)?.code
@@ -364,10 +364,7 @@ export async function captureMessageJournalRecovery(path: string, directory: str
         const file = join(directory, id + '.sqlite')
         try {
           if (db.isTransaction) throw new Error('Recovery cannot retain a read transaction across backup.')
-          const bytes = BigInt(Number(db.prepare('PRAGMA page_size').get()!.page_size)) * BigInt(Number(db.prepare('PRAGMA page_count').get()!.page_count))
-          await requireRecoverySpace(directory, bytes)
-          await backup(db, file)
-          await chmod(file, 0o600); await syncMessageJournal(file)
+          await backupRecoverySqlite(db, file)
           const verified = new DatabaseSync(file, { readOnly: true })
           try {
             if (verified.prepare('PRAGMA quick_check').get()?.quick_check !== 'ok' ||

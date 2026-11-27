@@ -44,7 +44,7 @@ import { readDatabaseScheduledPromptHistory, readMemoryScheduledPromptHistory,
 import { assertCurrentAgentCapabilityBinding, type AgentCapabilityBinding } from './agent-capability.js'
 import { agentActivityTimelineItem } from './agent-activity-state.js'
 import { createHash } from 'node:crypto'
-import { chmod, lstat, mkdir, open, readFile, unlink } from 'node:fs/promises'
+import { lstat, mkdir, open, readFile, unlink } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
@@ -53,7 +53,7 @@ import { openSessionDatabase, initializeLegacyClosedCreationSchema, promptAdmiss
   hasLegacySessionDatabaseName, logicalSessionDatabasePath, migrateSessionDatabaseFile, sessionDatabaseRestoreFile } from './agent-session-database.js'
 import { defaultAgentMuxStateDirectory } from './runtime-paths.js'
 import { durableWriteFile, DurableWriteError } from './durable-write.js'
-import { requireRecoverySpace, restoreMissingRecoveryFile, type RecoveryGap, type RecoverySourceMember, type RecoveryRestoreMember } from './storage-recovery.js'
+import { backupRecoverySqlite, restoreMissingRecoveryFile, type RecoveryGap, type RecoverySourceMember, type RecoveryRestoreMember } from './storage-recovery.js'
 import { normalizeAgentInteractionResponse } from './agent-interaction.js'
 import { canonicalHookLifecycleEvent, isAgentHookLifecycleEvent } from './agent-hook-event.js'
 import { parseAgentRestartInput, type AgentMuxAgentRestartInput } from './agent-session-recovery/restart-contract.js'
@@ -3274,14 +3274,9 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
     // backup/fsync. SQLite backup steps yield to current writers and restart
     // their own snapshot as needed, without replaying a business mutation.
     try {
-        const { backup } = await import('node:sqlite')
         await mkdir(directory, { recursive: true, mode: 0o700 })
         const file = join(directory, 'database.sqlite')
-        const bytes = BigInt(Number(db!.prepare('PRAGMA page_size').get()!.page_size)) * BigInt(Number(db!.prepare('PRAGMA page_count').get()!.page_count))
-        await requireRecoverySpace(directory, bytes)
-        await backup(db!, file)
-        await chmod(file, 0o600)
-        await syncSessionDatabase(file)
+        await backupRecoverySqlite(db!, file)
         const verified = await readCurrentSessionDatabase(file, { readOnly: true })
         try { if (!verified || verified.prepare('PRAGMA quick_check').get()?.quick_check !== 'ok' || verified.prepare('SELECT incarnation FROM identity').get()?.incarnation !== incarnation)
           throw new Error('The Session recovery snapshot failed its original identity/integrity check.') }
