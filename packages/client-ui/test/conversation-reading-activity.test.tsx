@@ -5,6 +5,8 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { fixturePath } from '../../../test/fixture-values.mjs'
 import { ClientUiProvider, type ClientUiPlatform } from '../src/platform.js'
 import { ConversationMessage, type ConversationMessageProps } from '../src/components/ConversationMessage.js'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 
 const platform: ClientUiPlatform = { copyText: async () => true, overlayContainer: () => document.body,
   bindComposerFocus: () => () => {}, renderMessageAvatar: () => null, renderProjectIcon: () => null,
@@ -24,6 +26,23 @@ async function render(props: Partial<ConversationMessageProps>) {
   await act(async () => root.render(<ClientUiProvider platform={platform}><ConversationMessage messageId="original"
     speaker={{ role: 'agent', id: 'original-agent' }} content="Original body" {...props} /></ClientUiProvider>))
 }
+
+it('lays out a readable thumbnail on its own line between the original text fragments', async () => {
+  const style = document.createElement('style')
+  style.textContent = readFileSync(resolve(import.meta.dirname, '../src/styles/conversation-image.css'), 'utf8')
+  document.head.append(style)
+  const path = fixturePath('.agentmux/pasted/diagram.png')
+  try {
+    await render({ content: `Before. @${path} After.`, readPastedImage: async () => ({ dataUrl: 'data:image/png;base64,image' }) })
+    const thumbnail = host.querySelector<HTMLButtonElement>('.log-turn__text .md-conversation-image')!
+    const paragraph = thumbnail.closest('p')!
+    expect(paragraph.textContent).toMatch(/Before\..*After\./)
+    expect(getComputedStyle(thumbnail).display).toBe('block')
+    const otherSurface = thumbnail.cloneNode(true) as HTMLButtonElement
+    host.append(otherSurface)
+    expect(getComputedStyle(otherSurface).display).toBe('inline-block')
+  } finally { style.remove() }
+})
 
 it.each(['text', 'reasoning', 'answer'] as const)('closes an embedded %s image on inactivity without replacing prose, rereading bytes or stealing later focus', async kind => {
   const text = `Original **selected** body @${path}`
