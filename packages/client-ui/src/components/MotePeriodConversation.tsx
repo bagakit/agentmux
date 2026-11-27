@@ -1,6 +1,7 @@
+import { readConversationFrame } from '../lib/read-conversation-frame.js'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { consumeConversationWindowPage, projectConversationWindow, CONVERSATION_MAX_READ_BYTES,
-  type ConversationCheckpoint, type ConversationWindowAssembly, type ConversationWindowSnapshot } from '@agentmux/core/conversation'
+import { projectConversationWindow, CONVERSATION_MAX_READ_BYTES,
+  type ConversationCheckpoint, type ConversationWindowSnapshot } from '@agentmux/core/conversation'
 import type { MoteDialogueLink } from '@agentmux/core/mote-dialogue'
 import type { ConversationViewClient } from '../lib/use-conversation-view.js'
 import { createConversationViewCustody } from '../lib/conversation-view-custody.js'
@@ -53,11 +54,10 @@ function BoundedPeriod({ source, client, visible, name, geometry, describeSpeake
     if (!client || !visible || current.request || !current.more) return
     const controller = new AbortController(); current.request = controller
     setBusy(true); setIssue(null)
-    let assembly: ConversationWindowAssembly | undefined, cursor: string | undefined
     let heldId = current.snapshot?.window.id
     let release = current.snapshot ? custody(client, reference, current.snapshot.window) : undefined
     try {
-      do {
+      const { page, snapshot } = await readConversationFrame(async cursor => {
         const page = await client.readConversationChanges({ ...reference, checkpoint: current.checkpoint, through,
           ...(current.snapshot?.window.view ? { view: current.snapshot.window.view } : {}), ...(cursor ? { cursor } : {}),
           processDetails: 'deferred', limit: 100, maxBytes: CONVERSATION_MAX_READ_BYTES }, { signal: controller.signal })
@@ -66,18 +66,14 @@ function BoundedPeriod({ source, client, visible, name, geometry, describeSpeake
           release = custody(client, reference, page.window)
           heldId = page.window.id
         }
-        if (!current.alive || controller.signal.aborted) return
-        const consumed = consumeConversationWindowPage(page, assembly)
-        if (consumed.kind === 'complete') {
-          current.release?.()
-          current.release = release; release = undefined
-          current.snapshot = consumed.snapshot; current.checkpoint = page.checkpoint; current.more = page.more; current.initialized = true
-          setSnapshot(consumed.snapshot); setMore(page.more); break
-        }
-        assembly = consumed.pending
-        if (!page.nextCursor || page.nextCursor === cursor) throw new Error('这次原消息读取尚未完整，已保留上一段内容。请重新读取。')
-        cursor = page.nextCursor
-      } while (true)
+        controller.signal.throwIfAborted()
+        return page
+      })
+      if (!current.alive || controller.signal.aborted) return
+      current.release?.()
+      current.release = release; release = undefined
+      current.snapshot = snapshot; current.checkpoint = page.checkpoint; current.more = page.more; current.initialized = true
+      setSnapshot(snapshot); setMore(page.more)
     } catch (error) { if (current.alive && !controller.signal.aborted) setIssue(error instanceof Error ? error.message : String(error)) }
     finally {
       release?.()

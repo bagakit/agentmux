@@ -1,9 +1,10 @@
+import { readConversationFrame } from './read-conversation-frame.js'
 import { createConversationViewCustody } from './conversation-view-custody.js'
 import { readConversationProcessDetail } from './read-conversation-process-detail.js'
 import { projectConversationWindowReading } from './conversation-records.js'
 import { mintObjectId } from '@agentmux/core/object-id'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { conversationOpeningRefinesScope, consumeConversationWindowPage, conversationFrontierHasSource, conversationSourceKey, conversationRecordId, requestRelativeConversationView, CONVERSATION_MAX_READ_BYTES, CONVERSATION_SOURCE_OPENING_READY, type ConversationWindowAssembly,
+import { conversationOpeningRefinesScope, conversationFrontierHasSource, conversationSourceKey, conversationRecordId, requestRelativeConversationView, CONVERSATION_MAX_READ_BYTES, CONVERSATION_SOURCE_OPENING_READY,
   type ConversationVersionedAnchor, type ConversationWindowSnapshot, type ConversationTimelineReadInput, type ConversationChangesInput,
   type ConversationObservationHandle, type ConversationReadOptions, type ConversationRef } from '@agentmux/core/conversation'
 import type { AgentMuxClient } from '@agentmux/core'
@@ -557,7 +558,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
             if (source) request.nativeSource = { providerId: source.providerId, nativeSessionId: source.nativeSessionId }
             if (!isCurrent()) return
           }
-          let assembly: ConversationWindowAssembly | undefined, cursor: string | undefined
+          let sourceCursor: string | undefined
           let base = prior
           let recovery: 'replay' | 'continue' | undefined
           const replayView = prior?.window.view
@@ -568,58 +569,55 @@ export function useConversationView(client: ConversationViewClient | null, refer
               code !== 'AGENT_CONVERSATION_VIEW_EXPIRED' && code !== 'AGENT_CONVERSATION_BASE_MISMATCH') throw error
             // A lost receipt can leave Core ahead of the displayed cut. Ask the
             // same view for its complete frame before spending another cursor.
-            recovery = 'replay'; assembly = undefined; cursor = undefined
+            recovery = 'replay'; sourceCursor = undefined
           }
-          let more = false
-          do {
+          const readFrame = () => readConversationFrame(async cursor => {
             const options = { signal: requestSignal }
-            let page: Awaited<ReturnType<ConversationViewClient['readConversationChanges' | 'readAgentConversation']>>
-            try {
-              page = recovery === 'replay' ? await client.readAgentConversation({ ...ref, view: replayView!, limit, maxBytes: CONVERSATION_MAX_READ_BYTES,
-                ...(prior?.processDetails ? { processDetails: prior.processDetails } : {}), ...(cursor ? { cursor } : {}) }, options)
-                : change ? await client.readConversationChanges({ ...change, ...(cursor ? { cursor } : {}) }, options)
-                : await client.readAgentConversation({ ...request, ...(cursor ? { cursor, limit } : {}) }, options)
-            } catch (error) { recoverBase(error); continue }
-            const unchanged = 'update' in page && page.update === 'unchanged'
-            if (!unchanged) {
+            const page = recovery === 'replay' ? await client.readAgentConversation({ ...ref, view: replayView!, limit, maxBytes: CONVERSATION_MAX_READ_BYTES,
+              ...(prior?.processDetails ? { processDetails: prior.processDetails } : {}), ...(cursor ? { cursor } : {}) }, options)
+              : change ? await client.readConversationChanges({ ...change, ...(cursor ? { cursor } : {}) }, options)
+              : await client.readAgentConversation({ ...request, ...(cursor ? { cursor, limit } : {}) }, options)
+            if (page.update !== 'unchanged') {
               const nextLease = custody(client, ref, page.window)
               releaseResponse?.(); releaseResponse = nextLease
             }
-            if (!isCurrent()) { releaseComplete(); return }
-            let result: ReturnType<typeof consumeConversationWindowPage>
-            try { result = consumeConversationWindowPage(page, assembly, base ?? undefined) }
-            catch (error) { recoverBase(error); continue }
+            requestSignal.throwIfAborted()
+            return page
+          }, { base, cursor: sourceCursor, onAcceptedPage: page => {
             note({ phase: 'read-page', attemptId: attempt.id, operation: kind, sourceHostId: page.sourceHostId, itemCount: page.items.length })
-            if (unchanged) {
+          } })
+          let more = false
+          for (;;) {
+            let result: Awaited<ReturnType<typeof readFrame>>
+            try { result = await readFrame() }
+            catch (error) { recoverBase(error); continue }
+            if (!isCurrent()) return
+            const { page } = result
+            if (page.update === 'unchanged') {
               setState(value => value.errorOperation === kind ? { ...value, error: null, errorOperation: null } : value)
               return
             }
-            if (result.kind === 'complete') {
-              if (recovery === 'replay') {
-                const replay = result.snapshot
-                if (!prior || replay.window.id !== prior.window.id || replay.window.revision <= prior.window.revision || !continuesOriginalScope(prior, replay, true))
-                  throw Object.assign(new Error('The original view did not supply a newer frame for this reading position.'), { code: 'AGENT_CONVERSATION_VIEW_EXPIRED' })
-                const next = direction && replay.window.navigation[direction]
-                if (next) {
-                  base = replay; request.cursor = requestRelativeConversationView(next)
-                  recovery = 'continue'; assembly = undefined; cursor = undefined
-                  continue
-                }
+            if (recovery === 'replay') {
+              const replay = result.snapshot
+              if (!prior || replay.window.id !== prior.window.id || replay.window.revision <= prior.window.revision || !continuesOriginalScope(prior, replay, true))
+                throw Object.assign(new Error('The original view did not supply a newer frame for this reading position.'), { code: 'AGENT_CONVERSATION_VIEW_EXPIRED' })
+              const next = direction && replay.window.navigation[direction]
+              if (next) {
+                base = replay; request.cursor = requestRelativeConversationView(next)
+                recovery = 'continue'; sourceCursor = undefined
+                continue
               }
-              // On return, read to the original content or the saved epoch
-              // needed to verify the reopened window against the displayed one.
-              let openingCursor = kind === 'reopen' && prior ? reopenedEpochCursor(prior, result.snapshot) : undefined
-              if (readOptions.sourceSupplement || latestOfAcceptedSource && conversationAwaitingFirstContent(result.snapshot)) {
-                openingCursor = result.snapshot.coverage.flatMap(entry => entry.gaps).find(gap => gap.code === 'AGENT_CONVERSATION_SOURCE_OPENING')?.continuation
-              }
-              if (openingCursor) { assembly = undefined; cursor = openingCursor; continue }
-              complete = result.snapshot; frameSources.current.set(complete, { client, reference: ref })
-              more = recovery === 'replay' && kind === 'changes' || 'more' in page && Boolean(page.more); break
             }
-            assembly = result.pending
-            if (!page.nextCursor || page.nextCursor === cursor) throw new Error('The original conversation window did not complete. Its displayed records are kept.')
-            cursor = page.nextCursor
-          } while (true)
+            // A source can open across complete frames. Wire fragments have already been consumed.
+            let openingCursor = kind === 'reopen' && prior ? reopenedEpochCursor(prior, result.snapshot) : undefined
+            if (readOptions.sourceSupplement || latestOfAcceptedSource && conversationAwaitingFirstContent(result.snapshot)) {
+              openingCursor = result.snapshot.coverage.flatMap(entry => entry.gaps).find(gap => gap.code === 'AGENT_CONVERSATION_SOURCE_OPENING')?.continuation
+            }
+            if (openingCursor) { sourceCursor = openingCursor; continue }
+            complete = result.snapshot; frameSources.current.set(complete, { client, reference: ref })
+            more = recovery === 'replay' && kind === 'changes' || 'more' in page && Boolean(page.more)
+            break
+          }
           if (!isCurrent() || !complete) return
           const supplement = readOptions.sourceSupplement
           if (supplement && !complete.scope.sources.some(value => conversationSourceKey(value) === supplement.capturedKey)) {
