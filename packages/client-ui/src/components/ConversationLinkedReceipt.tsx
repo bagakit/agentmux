@@ -1,11 +1,9 @@
 import { Activity, createContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { SemanticIcon } from '../theme/icons.js'
-import type { SemanticIconId } from '../theme/icon-catalog.js'
+import { ConversationReceiptMarkContent, conversationReceiptMarkAttributes, type ConversationReceiptMark } from './ConversationReceiptMark.js'
 import { ConversationDetailPopover } from './ConversationDetailPopover.js'
 
 export const SubmissionPopoverReading = createContext(false)
-
-export type SubmissionReceiptMark = { icon: SemanticIconId; label: string; brief?: string; failed?: boolean }
 
 /** An explicit Keep reader stays in place until its existing focus and selection are released. */
 function holdsReading(node: HTMLElement | null) {
@@ -18,7 +16,7 @@ function holdsReading(node: HTMLElement | null) {
 
 /** The receipt and its original share an anchor, one dialog and the exact captured reader. */
 export function ConversationLinkedReceipt({ mark, clock, compact, hide, reveal, repeatsBody, recordDetails, openOriginal, onOpenChange, children }: {
-  mark: SubmissionReceiptMark; clock: string; compact: boolean; hide: boolean; reveal: boolean
+  mark: ConversationReceiptMark; clock: string; compact: boolean; hide: boolean; reveal: boolean
   repeatsBody(): boolean
   recordDetails: ReactNode
   openOriginal?: boolean | undefined
@@ -79,11 +77,10 @@ export function ConversationLinkedReceipt({ mark, clock, compact, hide, reveal, 
   </details>
 
   const title = mark.label + ' · 原提交 ' + clock
-  return <><button ref={trigger} type="button" className="conversation-receipt-mark" hidden={!visible}
-    data-failed={mark.failed || undefined} title={title} aria-label={title} aria-haspopup="dialog"
+  return <><button ref={trigger} type="button" {...conversationReceiptMarkAttributes(mark, title)} hidden={!visible} aria-haspopup="dialog"
     aria-expanded={Boolean(page)} aria-controls={page ? id : undefined} onFocus={refresh} onBlur={refresh}
     onClick={() => page ? close() : setPage('status')}>
-    <SemanticIcon name={mark.icon} size={14} aria-hidden="true" />{mark.brief && <span>{mark.brief}</span>}<time>{clock}</time>
+    <ConversationReceiptMarkContent mark={mark} /><time>{clock}</time>
   </button>{(page || read) && trigger.current && <Activity mode={page ? 'visible' : 'hidden'}>
     <ConversationDetailPopover anchor={trigger.current} id={id} title={page === 'status' ? '投递状态' : page === 'record' ? '记录详情' : '原提交'} onClose={close}
       heading={page === 'status' ? <span className="conversation-receipt-panel__state" data-failed={mark.failed || undefined}><SemanticIcon name={mark.icon} size={14} aria-hidden="true" />{mark.label}</span> : undefined}>

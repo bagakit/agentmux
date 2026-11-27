@@ -8,7 +8,8 @@ import { ConversationOriginalJsonDisclosure } from './ConversationOriginalRecord
 import { ConversationMessageDisclosure } from './ConversationMessageDisclosure.js'
 import { conversationMessageSourceKey } from '../lib/conversation-message-location.js'
 import type { AgentInputSubmissionObservation, AgentTimelineItem } from '@agentmux/core'
-import { ConversationLinkedReceipt, type SubmissionReceiptMark } from './ConversationLinkedReceipt.js'
+import type { ConversationReceiptMark } from './ConversationReceiptMark.js'
+import { ConversationLinkedReceipt } from './ConversationLinkedReceipt.js'
 import { useClientUiPlatform } from '../platform.js'
 import { conversationSendReceiptPresentation, conversationSendReceiptState } from '../lib/conversation-send-receipts.js'
 import { SemanticIcon } from '../theme/icons.js'
@@ -25,7 +26,7 @@ const inputAttention: Record<AgentInputSubmissionObservation['status'], string |
 }
 
 /** The native association identifies the record. Only the input observation describes delivery. */
-function inputMark(item: AgentTimelineItem): SubmissionReceiptMark {
+function inputMark(item: AgentTimelineItem): ConversationReceiptMark {
   if (item.externalInput?.state === 'refused') return { icon: 'status.failed', label: '未提交 Agent · 请求被拒绝', brief: '未提交', failed: true }
   if (item.inputSubmission?.status === 'not-applied') return { icon: 'status.failed', label: inputStatus['not-applied'], brief: '未送达', failed: true }
   if (item.status === 'failed') return { icon: 'status.failed', label: '原提交记录失败', brief: '记录失败', failed: true }

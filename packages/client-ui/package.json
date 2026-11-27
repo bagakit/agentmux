@@ -230,6 +230,11 @@
       "browser": "./src/components/ContentCopyButton.tsx",
       "import": "./dist/components/ContentCopyButton.js"
     },
+    "./components/ConversationReceiptMark": {
+      "types": "./src/components/ConversationReceiptMark.tsx",
+      "browser": "./src/components/ConversationReceiptMark.tsx",
+      "import": "./dist/components/ConversationReceiptMark.js"
+    },
     "./components/ConversationCoverage": {
       "types": "./src/components/ConversationCoverage.tsx",
       "browser": "./src/components/ConversationCoverage.tsx",
