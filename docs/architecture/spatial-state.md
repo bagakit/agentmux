@@ -21,6 +21,10 @@ Core 状态目录中的 `spatial-state.json` 保存同一空间图；`AGENTMUX_S
 
 原文件解码得到当前读取所拥有的 graph，随后沿原拓扑约束验证。公开结果 codec 在既有协议解码边界执行同一验证。需要隔离调用方持有的输入时，原 parser 生成独立副本。目录查询用原 Tab、Region、Group 和绑定缩小候选，再生成名称及位置投影。查询仍按原顺序保留多个展示位置，也能读取没有展示位置的原实体。
 
+### 指定对象的读取
+
+Main Thread 的发送和回查通过 Host 的原角色与文件 owner 读取 `MOTE.md`，沿 [Core 空间文件](../../packages/core/src/spatial-state.ts) 查询指定 Space、Zone、绑定和原创建记录。成员与这些点读共用由已打开文件版本派生的索引。稳定版本重用索引，原子替换后重建。承接创建、原 Region 与接手取消取同一次空间读取，角色资料仍沿文件修订和角色版本独立核对。原图上的写入继续沿单文件 CAS 提交。[主对话的身份与呈现](../design/behavior/motes-and-coordination.md#欢迎输入与主对话流转)沿各自 owner 消费这些事实。
+
 ### 原权威 Space 的公共业务投影
 
 Core 的 `space.snapshot`／`space.watch` 以准确 `{runtimeId,spaceId}` 读取同一原文件 owner，SDK 的 `readSpaceSnapshot`／`observeSpace` 与 CLI 消费同一公共订阅端口。快照 begin／part／complete 和后续实体 delta 复用已有 Hosted 分帧、取消与背压；累计 Space 不受单个传输值预算限制，单条实体仍沿原 Hosted 编码／在途内存边界，失败只结束本次读取并保留源文档；源图 revision 是原 CAS 版本，重新连接明确给全范围快照及 cursor gap，不承诺持久事件日志。来源 Runtime 或 reader instance 不符只拒本次观察，不把原 Run 判为终局。
