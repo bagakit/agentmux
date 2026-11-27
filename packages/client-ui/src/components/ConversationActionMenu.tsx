@@ -27,6 +27,10 @@ export function ConversationMenuCommand({ label, icon, hint, next, disabled, onS
   </button>
 }
 
+function enabledCommands(panel: HTMLElement) {
+  return [...panel.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)')].filter(button => !button.closest('[hidden]'))
+}
+
 function renderedPassages(body: HTMLElement | null) {
   if (!body || body.closest('[hidden], [inert]')) return []
   const nodes = body.querySelectorAll<HTMLElement>('.log-turn__text :is(.md-paragraph, .md p, .md li, .md h1, .md h2, .md h3, .md h4, .md h5, .md h6, .md pre code)')
@@ -57,7 +61,7 @@ export function ConversationActionMenu({ active, children, onCopy, copied, annot
   }
   useLayoutEffect(() => { if (!active) close() }, [active])
   useLayoutEffect(() => {
-    if (keyboard.current && panel) [...panel.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)')].find(button => !button.closest('[hidden]'))?.focus({ preventScroll: true })
+    if (keyboard.current && panel && panel.contains(panel.ownerDocument.activeElement)) enabledCommands(panel)[0]?.focus({ preventScroll: true })
   }, [panel, passages])
   function annotate(node: HTMLElement) {
     const part = node.closest<HTMLElement>('.log-turn__text')
@@ -94,10 +98,11 @@ export function ConversationActionMenu({ active, children, onCopy, copied, annot
           setAnchor(event.currentTarget)
         }
       }}><SemanticIcon name="action.more" size={15} aria-hidden="true" /></button>
-    {active && anchor ? <ConversationDetailPopover anchor={anchor} id={id} title={passages ? passageTitle : '消息操作'} onClose={close}>
+    {active && anchor ? <ConversationDetailPopover anchor={anchor} id={id} title={passages ? passageTitle : '消息操作'} onClose={close}
+      initialFocus={surface => enabledCommands(surface)[0] ?? null}>
       <div className="conversation-commands" role="menu" aria-label={passages ? passageTitle : '消息操作'} ref={setPanel}
         onKeyDown={event => {
-          const buttons = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)')].filter(button => !button.closest('[hidden]'))
+          const buttons = enabledCommands(event.currentTarget)
           if (!buttons.length || !['ArrowDown','ArrowUp','Home','End'].includes(event.key)) return
           const i = buttons.indexOf(event.target as HTMLButtonElement), last = buttons.length - 1
           const next = event.key === 'Home' ? 0 : event.key === 'End' ? last : (i + (event.key === 'ArrowUp' ? -1 : 1) + buttons.length) % buttons.length

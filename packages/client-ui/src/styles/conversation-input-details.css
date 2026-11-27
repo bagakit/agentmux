@@ -78,7 +78,7 @@
 .conversation-command-group--replies:not(:empty)::before { content: '快捷回复'; width: 100%; padding: 2px 7px; font-size: var(--fs-micro); color: var(--text-3); }
 .conversation-command-group--replies .conversation-command { width: auto; flex: 1 1 auto; justify-content: center; }
 .conversation-command--passage { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
-@media (pointer: coarse) { .conversation-command { min-height: 40px; } }
+@media (pointer: coarse) { .conversation-command { min-height: 44px; } }
 @container conversation-reading (max-width: 460px) {
   .log-turn__actions:has(> .conversation-actions-trigger) > .conversation-landmark__trigger,
   .log-turn__actions:has(> .conversation-actions-trigger) > .conversation-copy-action,

@@ -5,17 +5,21 @@ import { isImeOwnedKeyboardEvent } from '../lib/ime-keyboard-event.js'
 import { SemanticIcon } from '../theme/icons.js'
 
 /** Mounted only for an open inspector. Its DOM stays with the exact message while the native top layer escapes clipping. */
-export function ConversationDetailPopover({ anchor, title, id, onClose, children }: {
+export function ConversationDetailPopover({ anchor, title, id, onClose, initialFocus, children }: {
   anchor: HTMLButtonElement; title: string; id: string; onClose(): void; children: ReactNode
+  initialFocus?(surface: HTMLElement): HTMLElement | null
 }) {
   const panel = useRef<HTMLDivElement>(null)
   const dismiss = useRef(onClose); dismiss.current = onClose
+  const focusTarget = useRef(initialFocus); focusTarget.current = initialFocus
   useLayoutEffect(() => {
     const surface = panel.current!
     surface.showPopover?.()
     let active = true, revision = 0
     let placement: Placement = 'top-end', lastAnchor = ''
     let placed = false
+    // The top-layer panel shares the clipping ancestors of its original trigger.
+    const collision = { padding: 8, altBoundary: true }
     const place = async () => {
       const version = ++revision
       const rect = anchor.getBoundingClientRect()
@@ -23,8 +27,8 @@ export function ConversationDetailPopover({ anchor, title, id, onClose, children
       const geometry = [rect.top, rect.bottom, view?.innerHeight, view?.innerWidth].join('/')
       // Long originals scroll on the chosen side. A moved anchor can choose its side again.
       const result = await computePosition(anchor, surface, { placement, strategy: 'fixed',
-        middleware: [offset(5), ...(geometry !== lastAnchor ? [flip({ padding: 8 })] : []), shift({ padding: 8 }),
-          size({ padding: 8, apply({ availableHeight, availableWidth }) {
+        middleware: [offset(5), ...(geometry !== lastAnchor ? [flip(collision)] : []), shift(collision),
+          size({ ...collision, apply({ availableHeight, availableWidth }) {
             if (active && version === revision) {
               surface.style.setProperty('--detail-available-height', Math.max(0, availableHeight) + 'px')
               surface.style.setProperty('--detail-available-width', Math.max(0, availableWidth) + 'px')
@@ -34,7 +38,10 @@ export function ConversationDetailPopover({ anchor, title, id, onClose, children
       if (rect.width && rect.height && result.middlewareData.hide?.referenceHidden) { dismiss.current(); return }
       lastAnchor = geometry; placement = result.placement
       Object.assign(surface.style, { left: result.x + 'px', top: result.y + 'px', visibility: 'visible' })
-      if (!placed && anchor === anchor.ownerDocument.activeElement && anchor.matches(':focus-visible')) surface.focus({ preventScroll: true })
+      if (!placed && anchor === anchor.ownerDocument.activeElement && anchor.matches(':focus-visible')) {
+        const target = focusTarget.current?.(surface) ?? surface
+        target.focus({ preventScroll: true })
+      }
       placed = true
     }
     // A kept-mounted Tab or Region can become inert without moving the button.
@@ -53,7 +60,11 @@ export function ConversationDetailPopover({ anchor, title, id, onClose, children
   }, [anchor])
   function closeWithFocus() { onClose(); anchor.focus({ preventScroll: true }) }
   return <DismissableLayer asChild onEscapeKeyDown={event => { event.preventDefault(); if (!isImeOwnedKeyboardEvent(event)) closeWithFocus() }}
-    onInteractOutside={event => { if (anchor.contains(event.target as Node)) event.preventDefault() }} onDismiss={onClose}>
+    onInteractOutside={event => {
+      // Contributed commands can enter this panel through a React portal.
+      const target = event.target as Node
+      if (anchor.contains(target) || panel.current?.contains(target)) event.preventDefault()
+    }} onDismiss={onClose}>
     <div ref={panel} id={id} popover="manual" role="dialog" aria-label={title} tabIndex={-1} className="conversation-detail-popover">
       <header className="conversation-detail-popover__head"><strong>{title}</strong>
         <button type="button" className="conversation-input-details__toggle" aria-label={'关闭' + title} onClick={closeWithFocus}><SemanticIcon name="action.close" size={13} aria-hidden="true" /></button>
