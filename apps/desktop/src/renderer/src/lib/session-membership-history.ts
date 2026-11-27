@@ -46,7 +46,12 @@ export class SessionTimelineDemand {
   retain(id: string, reference: SessionHistoryReference): () => void {
     const demand = this.presentation(id, this.source(reference))
     demand.readers++
-    return () => { demand.readers-- }
+    let held = true
+    return () => {
+      if (!held) return
+      held = false
+      demand.readers--
+    }
   }
 
   invalidateHost(hostId: string): void {

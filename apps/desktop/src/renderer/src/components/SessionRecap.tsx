@@ -8,8 +8,29 @@ import { useAppStore } from '../store'
 import { formatRelativeAge } from '../lib/relative-age'
 import { uniqueSessionPresentation } from '../lib/session-presentation'
 
-type RecapRead = { key: string; state: 'loading' | 'ready' | 'unavailable'; page: AgentSessionHistoryPage | null }
-type CapturedRecapRead = { key: string; state: 'ready' | 'incomplete' | 'unavailable'; recap: LauncherRecap | null }
+type RecapExcerpt = Pick<LauncherRecap, 'text' | 'source' | 'origin'>
+type NativeRecap = {
+  recap: RecapExcerpt | null
+  sourceSizeBytes: number | undefined
+  records: number
+  earlier: boolean
+  recordedAt: number | undefined
+}
+type RecapRead = { key: string; state: 'loading' | 'ready' | 'unavailable'; summary: NativeRecap | null }
+type CapturedRecapRead = { key: string; state: 'ready' | 'incomplete' | 'unavailable'; recap: RecapExcerpt | null }
+
+function recapExcerpt(recap: LauncherRecap | null): RecapExcerpt | null {
+  return recap && { text: recap.text, source: recap.source, origin: recap.origin }
+}
+
+function summarizeNativeRecap(page: AgentSessionHistoryPage): NativeRecap {
+  let recordedAt: number | undefined
+  for (const item of page.items) for (const at of [item.startedAt, item.completedAt]) {
+    if (at !== undefined && Number.isSafeInteger(at) && at >= 0 && at <= 8.64e15 && (recordedAt === undefined || at > recordedAt)) recordedAt = at
+  }
+  return { recap: recapExcerpt(launcherNativeRecap(page)), sourceSizeBytes: page.sourceSizeBytes, records: page.items.length,
+    earlier: page.nextCursor !== null, recordedAt }
+}
 
 function transcriptSize(bytes: number): string {
   const unit = bytes < 1024 ? 0 : Math.min(3, Math.floor(Math.log(bytes) / Math.log(1024)))
@@ -33,8 +54,8 @@ export function SessionRecap({ session, presentationId, visible, context = false
     return state.timelines[key]
   })
   const captured = useMemo(() => timeline?.agentSessionId === agentSessionId
-    ? launcherTimelineRecap(projectConversationRecords({ agentSessionId, timeline })) : null, [timeline, agentSessionId])
-  const request = useRef<{ key: string; promise: Promise<AgentSessionHistoryPage> } | null>(null)
+    ? recapExcerpt(launcherTimelineRecap(projectConversationRecords({ agentSessionId, timeline }))) : null, [timeline, agentSessionId])
+  const request = useRef<{ key: string; promise: Promise<NativeRecap> } | null>(null)
   const [read, setRead] = useState<RecapRead | null>(null)
   const capturedOnly = Boolean(captured && !context)
 
@@ -46,23 +67,23 @@ export function SessionRecap({ session, presentationId, visible, context = false
       request.current = { key, promise: (async () => {
         const page = await api.sessions.historyPage({ hostId, agentSessionId }, { limit: 6 })
         if (page.agentSessionId !== agentSessionId) throw new Error('Recap belongs to another Session.')
-        return page
+        return summarizeNativeRecap(page)
       })() }
     }
     const observation = request.current.promise
     let current = true
-    setRead({ key, state: 'loading', page: null })
-    void observation.then(page => {
-      if (current) setRead({ key, state: 'ready', page })
+    setRead({ key, state: 'loading', summary: null })
+    void observation.then(summary => {
+      if (current) setRead({ key, state: 'ready', summary })
     }).catch(() => {
-      if (current) setRead({ key, state: 'unavailable', page: null })
+      if (current) setRead({ key, state: 'unavailable', summary: null })
     })
     return () => { current = false }
   }, [visible, identified, hostId, agentSessionId, key, capturedOnly])
 
   const currentRead = read?.key === key ? read : null
-  const page = currentRead?.page
-  const nativeRecap = useMemo(() => page ? launcherNativeRecap(page) : null, [page])
+  const summary = currentRead?.summary
+  const nativeRecap = summary?.recap
   const [capturedRead, setCapturedRead] = useState<CapturedRecapRead | null>(null)
   const capturedResult = capturedRead?.key === key ? capturedRead : null
   const needsCaptured = visible && identified && !captured && !nativeRecap && currentRead !== null && currentRead.state !== 'loading'
@@ -79,26 +100,21 @@ export function SessionRecap({ session, presentationId, visible, context = false
       const complete = items.length === result.items.length
       const recap = complete ? launcherTimelineRecap(projectConversationRecords({ agentSessionId,
         timeline: { agentSessionId, revision: result.capturedStream?.revision ?? 0, items: items.reverse() } })) : null
-      setCapturedRead({ key, state: !recap && (!complete || result.nextCursor !== null || result.capturedStream?.gaps.length) ? 'incomplete' : 'ready', recap })
+      setCapturedRead({ key, state: !recap && (!complete || result.nextCursor !== null || result.capturedStream?.gaps.length) ? 'incomplete' : 'ready', recap: recapExcerpt(recap) })
     }).catch(() => {
       if (!owner.signal.aborted) setCapturedRead({ key, state: 'unavailable', recap: null })
     })
     return () => owner.abort()
   }, [needsCaptured, capturedResult, hostId, agentSessionId, key])
-  const recordedAt = useMemo(() => {
-    const times = page?.items.flatMap(item => [item.startedAt, item.completedAt])
-      .filter((time): time is number => time !== undefined && Number.isSafeInteger(time) && time >= 0 && time <= 8.64e15) ?? []
-    return times.length ? Math.max(...times) : undefined
-  }, [page])
-
   if (!visible) return null
   const recap = captured ?? nativeRecap ?? capturedResult?.recap
   const state = recap ? 'ready' : !identified ? 'unknown' : !capturedResult ? 'loading'
     : currentRead?.state === 'unavailable' || capturedResult.state === 'unavailable' ? 'unavailable' : capturedResult.state
-  const bytes = page?.sourceSizeBytes
+  const bytes = summary?.sourceSizeBytes
   const size = bytes !== undefined && Number.isSafeInteger(bytes) && bytes >= 0 ? transcriptSize(bytes) : null
-  const count = !page ? null : page.items.length === 0 && page.nextCursor !== null ? 'Earlier records available'
-    : `${page.items.length}${page.nextCursor === null ? '' : '+'} saved record${page.items.length === 1 && page.nextCursor === null ? '' : 's'}`
+  const count = !summary ? null : summary.records === 0 && summary.earlier ? 'Earlier records available'
+    : `${summary.records}${summary.earlier ? '+' : ''} saved record${summary.records === 1 && !summary.earlier ? '' : 's'}`
+  const recordedAt = summary?.recordedAt
   const history = [size, count].filter(Boolean).join(' · ') || (currentRead?.state === 'loading' ? 'Reading saved history…' : 'Unconfirmed')
   return <section className="session-recap" aria-label="Session recap" data-recap-state={state}>
     {recap || context ?
@@ -108,7 +124,7 @@ export function SessionRecap({ session, presentationId, visible, context = false
         {context ? <dl className="session-recap__details">
           <dt>Session</dt><dd>{agentSessionId || 'Unconfirmed'}</dd>
           <dt>Host</dt><dd>{hostId || 'Unconfirmed'}</dd>
-          {page ? <><dt>History</dt><dd>{page.nextCursor === null ? 'All available saved records were read.' : 'The newest saved records were read; earlier history remains.'} Records include messages and activities.</dd>
+          {summary ? <><dt>History</dt><dd>{summary.earlier ? 'The newest saved records were read; earlier history remains.' : 'All available saved records were read.'} Records include messages and activities.</dd>
             {size ? <><dt>Transcript</dt><dd>{bytes!.toLocaleString()} bytes in the native transcript snapshot, including provider metadata.</dd></> : null}
           </> : null}
           {recordedAt !== undefined ? <><dt>Record time</dt><dd>{new Date(recordedAt).toLocaleString()} · Most recent dated record in the saved excerpt.</dd></> : null}

@@ -378,7 +378,12 @@ function createFocusProjectionCache() {
         previous = undefined
         // Keep the rendered models. Raw Sessions are comparison inputs,
         // not the retained reading surface, and may contain retired input bodies.
-        for (const entry of cache.values()) entry.session = undefined
+        for (const entry of cache.values()) {
+          entry.session = undefined
+          entry.timeline = undefined
+          entry.stamp = undefined
+          entry.conversation = undefined
+        }
       }
       return result
     }
