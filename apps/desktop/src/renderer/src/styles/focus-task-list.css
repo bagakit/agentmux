@@ -94,17 +94,6 @@
   line-height: 1.4;
   overflow-wrap: anywhere;
 }
-.focus-agent-pin__open .focus-task-list__title:not(:last-child) { max-inline-size: 45%; }
-.focus-agent-pin__open .focus-task-list__summary { flex: 1 1 9ch; }
-.focus-task-list__copy > .focus-task-list__state {
-  min-inline-size: 0;
-  max-inline-size: 30%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--text-2);
-  font-size: var(--fs-micro);
-}
 .focus-task-list__state { font-weight: 600; }
 .focus-context--list[data-bucket='attention'] .focus-task-list__state { color: var(--amber); }
 .focus-context--list[data-state='error'] .focus-task-list__state { color: var(--red); }
@@ -151,7 +140,7 @@
   .focus-task-list__summary--recovery { display: none; }
 }
 @container focus-task-rows (max-width: 559px) {
-  .focus-context--list:not(.focus-agent-pin__open) .focus-task-list__copy:has(.focus-execution-device) {
+  .focus-task-list__copy:has(.focus-execution-device) {
     display: grid;
     grid-template-columns: minmax(0, max-content) minmax(0, 1fr);
     gap: 2px 8px;
@@ -162,15 +151,7 @@
     justify-self: start;
     max-inline-size: 100%;
   }
-  .focus-context--list:not(.focus-agent-pin__open) .focus-task-list__summary--excerpt { display: none; }
-  .focus-agent-pin__open .focus-task-list__clock { inline-size: auto; }
-  .focus-agent-pin__open .focus-execution-device { max-inline-size: 24%; }
-  .focus-agent-pin__open .focus-execution-device:has(.focus-execution-device__status) {
-    max-inline-size: none;
-    flex: none;
-  }
-  .focus-agent-pin__open .focus-execution-device:has(.focus-execution-device__status) .focus-execution-device__name,
-  .focus-agent-pin__open .focus-execution-device__status::before { display: none; }
+  .focus-task-list__summary--excerpt { display: none; }
   .focus-task-list__subagent-states { display: none; }
   .focus-task-list__subagent-count { display: inline; }
 }

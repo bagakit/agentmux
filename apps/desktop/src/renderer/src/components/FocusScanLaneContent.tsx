@@ -3,7 +3,7 @@ import { FOCUS_BUCKETS, groupFocusContexts, focusNeutralGroupSummary, type Focus
 import { focusCollectionTopics, focusTopicContextKey, focusTopicSections, type FocusScanLane, type FocusTopicHeading } from '../lib/focus-collection-lanes'
 import { focusCreationTree, type FocusAgentCreations, type FocusCreationRow } from '../lib/focus-agent-creations'
 import { FocusLaneGroups } from './FocusLaneGroups'
-import { FOCUS_BUCKET_PRESENTATION } from './FocusContextState'
+import { FOCUS_BUCKET_PRESENTATION, FocusGroupLabel } from './FocusContextState'
 import { FocusPlacementScope, useFocusContextPlacements } from '../lib/use-focus-context-placements'
 import type { FocusLaneCounts, FocusLaneMetrics } from '../lib/focus-lane-layout'
 import { resolveFocusTopicPresentation, type FocusReplyLines, type FocusTopicPresentation } from '../../../shared/focus-preferences'
@@ -55,7 +55,7 @@ export function FocusScanLaneContent({ lane, contexts, ordinary = contexts, head
     const neutral = bucket === 'idle' ? focusNeutralGroupSummary(grouped) : null
     const label = neutral?.label ?? meta.label, detail = neutral?.detail ?? `${label} · ${grouped.length}`
     return <header className="focus-context-group__header" data-bucket={bucket} data-visible-state={inline || undefined} data-position-pending={moving || undefined} title={detail} aria-label={detail} key={bucket}>
-      <span className="focus-context-group__bucket"><Icon size={12} aria-hidden="true" /><strong>{label}</strong><span className="focus-context-group__count" aria-hidden="true">{grouped.length > 99 ? '99+' : grouped.length}</span></span>
+      <FocusGroupLabel icon={Icon} label={label} count={grouped.length} />
       {moving ? <span className="focus-context-group__pending" role="status">Position held until interaction ends</span> : null}
     </header>
   }

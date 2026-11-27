@@ -16,6 +16,12 @@ export const FOCUS_BUCKET_PRESENTATION: Record<FocusBucket, { label: string; ico
   idle: { label: 'Idle / Recovery', icon: semanticIconComponent('status.neutral') }
 }
 
+export function FocusGroupLabel({ icon: Icon, label, count }: { icon: SemanticIconComponent; label: string; count: number }) {
+  return <span className="focus-context-group__bucket"><Icon size={12} aria-hidden="true" /><strong>{label}</strong>
+    <span className="focus-context-group__count" aria-hidden="true">{count > 99 ? '99+' : count}</span>
+  </span>
+}
+
 /** Shapes express the original Focus owner facts; both clients share the rendering. */
 export function FocusContextStateMark({ context, animate = false }: { context: FocusContext; animate?: boolean }) {
   const kind = focusStateMarkKind(context)
