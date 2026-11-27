@@ -1,3 +1,4 @@
+import { gatewaySettingsField } from '../SettingsNavigation'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { MeshPathsPane } from './MeshPathsPane'
 import { MeshLocalDiagnosticsButton } from './MeshLocalDiagnosticsButton'
@@ -17,6 +18,6 @@ export function MeshSettingsPane({ config, active, onNavigate }: SettingsPanePro
     <MeshPathsPane key={separateRuntimeId ?? 'original'} separateRuntimeId={separateRuntimeId} active={active}
       hosts={config.hosts} locations={config.meshMapLocations} onDevice={hostId => onNavigate('network-node', 'connection', hostId)}
       onSavedDevice={id => onNavigate('devices', savedDeviceSettingsField(id))}
-      onGateway={() => onNavigate('network-node', separateRuntimeId ? 'mesh-separate-gateway' : 'mesh-configuration')} />
+      onGateway={() => onNavigate('network-node', gatewaySettingsField(separateRuntimeId))} />
   </div>
 }

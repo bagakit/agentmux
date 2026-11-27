@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react'
+import { gatewaySettingsField } from '../../SettingsNavigation'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { SemanticIcon, semanticIconComponent } from '@agentmux/client-ui/icons'
 import meshArt from '@agentmux/client-ui/brand/illustrations/concepts/mesh-relay.jpg'
@@ -91,7 +92,7 @@ export function ClusterQuickSettingsPane(props: SettingsPaneProps) {
     </section> : null}
     <div hidden={!showJoin} inert={!showJoin} className="cluster-panel">
       {showJoin || visited.has('mesh-join') ? <MeshNetworkSettings join active={active && showJoin}
-        onDone={() => onNavigate('hosts')} onAccess={() => onNavigate('devices')} onManage={() => onNavigate('network-node', separateRuntimeId ? 'mesh-separate-gateway' : 'mesh-configuration')} /> : null}
+        onDone={() => onNavigate('hosts')} onAccess={() => onNavigate('devices')} onManage={() => onNavigate('network-node', gatewaySettingsField(separateRuntimeId))} /> : null}
     </div>
     {showShare ? <section className="cluster-panel cluster-task-content" data-settings-field="mesh-share">
       <header className="cluster-landing cluster-landing--compact"><img src={meshArt} width="1100" height="619" alt="" draggable={false} />

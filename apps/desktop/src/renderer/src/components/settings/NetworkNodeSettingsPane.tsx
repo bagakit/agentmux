@@ -11,14 +11,14 @@ import { HostRuntimePanel } from './HostRuntimePanel'
 import { nodePublicationTarget, useNodePublicationReporter } from './NodePublicationObservation'
 import { NodeShareAddress } from './NodeShareAddress'
 import { SelectionField } from '../SelectionField'
-import { separateNodePublicationPrefix } from '../SettingsNavigation'
+import { separateNodePublicationPrefix, separateNodeRuntime } from '../SettingsNavigation'
 import type { HostConfig } from '../../../../shared/contracts'
 import type { NodeOwnerTarget } from '../../../../shared/node-publishing'
 import type { SettingsPaneProps } from './settings-catalog'
 import './network-node.css'
 
 /** Selection is presentation; only the answering original Core supplies its identity. */
-export function NetworkNodeSettingsPane({ config, active, navigationRequest }: SettingsPaneProps) {
+export function NetworkNodeSettingsPane({ config, active, navigationRequest, onNavigate }: SettingsPaneProps) {
   const publication = useNodePublicationReporter()
   const locals = config.hosts.filter(host => host.kind === 'local')
   const local = locals.length === 1 ? locals[0] : undefined
@@ -27,8 +27,7 @@ export function NetworkNodeSettingsPane({ config, active, navigationRequest }: S
   const [meshName, setMeshName] = useState<{ runtimeId: string; displayName?: string }>()
   const separateLabel = meshName?.runtimeId === separateRuntimeId && meshName?.displayName
     ? `${meshName.displayName} · Separate Mesh identity` : 'Separate Mesh identity · This device'
-  const requestedMesh = navigationRequest?.field?.startsWith(separateNodePublicationPrefix)
-    ? navigationRequest.field.slice(separateNodePublicationPrefix.length) : undefined
+  const requestedMesh = separateNodeRuntime(navigationRequest?.field)
   const startingTarget = requestedMesh === undefined ? navigationRequest?.hostId : `mesh:${requestedMesh}`
   const fieldId = useId(), labelId = `node-to-manage-label-${fieldId}`, hintId = `node-to-manage-hint-${fieldId}`
   const [selected, setSelected] = useState(startingTarget ?? local?.id ?? '')
@@ -60,8 +59,12 @@ export function NetworkNodeSettingsPane({ config, active, navigationRequest }: S
     return () => controller.abort()
   }, [route, active, refresh, publication])
   const target = identity?.route === route ? identity.target : undefined
-  return <div className="settings-pane-stack network-node-settings" data-settings-host={host?.id} data-settings-field={requestedMesh === undefined ? undefined : navigationRequest?.field}>
-    <label className="network-node-field"><span id={labelId}>Node to manage</span><SelectionField label="Node to manage" labelledBy={labelId} describedBy={hintId} value={selected} missingOptionLabel="Original Node unavailable" missingOptionDescription="Select an original Node." options={[...config.hosts.map(item => ({ value: item.id, label: `${item.label} · ${item.kind === 'local' ? 'This device' : 'Remote Host'} · ${item.id}` })), ...(separateChoice ? [{ value: separateChoice, label: separateLabel }] : [])]} onValueChange={setSelected} /><small id={hintId}>{host ? `${selectedMeshRuntime ? 'Separate Mesh identity' : host.id}${target ? ` · Runtime ${target.expectedRuntimeId}` : ' · Identity not confirmed'}` : 'Select an original Node.'}</small></label>
+  return <div className="settings-pane-stack network-node-settings" data-settings-host={host?.id} data-settings-field={navigationRequest?.field?.startsWith(separateNodePublicationPrefix) ? navigationRequest.field : undefined}>
+    <label className="network-node-field"><span id={labelId}>Node to manage</span><SelectionField label="Node to manage" labelledBy={labelId} describedBy={hintId} value={selected} missingOptionLabel="Original Node unavailable" missingOptionDescription="Select an original Node." options={[...config.hosts.map(item => ({ value: item.id, label: `${item.label} · ${item.kind === 'local' ? 'This device' : 'Remote Host'} · ${item.id}` })), ...(separateChoice ? [{ value: separateChoice, label: separateLabel }] : [])]} onValueChange={value => {
+      setSelected(value)
+      if (value === separateChoice) onNavigate('network-node', separateNodePublicationPrefix + separateRuntimeId)
+      else onNavigate('network-node', 'publishing', value)
+    }} /><small id={hintId}>{host ? `${selectedMeshRuntime ? 'Separate Mesh identity' : host.id}${target ? ` · Runtime ${target.expectedRuntimeId}` : ' · Identity not confirmed'}` : 'Select an original Node.'}</small></label>
     {host && target ? <NodePublicationEditor key={route + target.expectedRuntimeId} host={host} target={target} active={active} onMeshName={setMeshName} /> : <section className="network-node-section"><p role="status">{identity?.route === route && identity.error ? identity.error : host ? 'Reading the selected Node identity…' : 'The requested saved Host is unavailable. Original drafts are retained.'}</p><button type="button" className="small-button" onClick={() => setRefresh(value => value + 1)}>Refresh Node identity</button></section>}
   </div>
 }

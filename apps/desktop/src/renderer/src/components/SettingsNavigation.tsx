@@ -9,6 +9,17 @@ export type ChannelSettingsOrigin = { hostingTarget?: ConnectionHostingTarget | 
 export type MoteConnectionSettingsOrigin = { hostingTarget?: ConnectionHostingTarget | null; target: MotePreferencesTarget | null; topicId: string; moteName: string; connection?: Pick<ConnectionConfig, 'connectionId' | 'adapterId' | 'application'> | undefined; section?: SettingsPageId | undefined; connect?: true | undefined; setup?: { connectionId: string; source: ConnectionSetupEnrollmentSource } | undefined }
 export type SettingsNavigationRequest = { section: SettingsPageId; field?: string | undefined; executorId?: string | undefined; toolId?: string | undefined; hostId?: string | undefined; publicSectionId?: 'hosts' | undefined; channelOrigin?: ChannelSettingsOrigin | undefined; moteConnectionOrigin?: MoteConnectionSettingsOrigin | undefined }
 export const separateNodePublicationPrefix = 'separate-node-publication:'
+export const separateGatewayPrefix = 'mesh-separate-gateway:'
+
+export function gatewaySettingsField(separateRuntimeId?: string | null) {
+  return separateRuntimeId ? separateGatewayPrefix + separateRuntimeId : 'mesh-configuration'
+}
+
+export function separateNodeRuntime(field?: string) {
+  for (const prefix of [separateNodePublicationPrefix, separateGatewayPrefix]) {
+    if (field?.startsWith(prefix)) return field.slice(prefix.length)
+  }
+}
 
 /** Stable Cluster addresses follow the owner and preserve the exact requested Host. */
 export function normalizeSettingsNavigationRequest(request: SettingsNavigationRequest, hosts: readonly Pick<HostConfig, 'id' | 'kind'>[]): SettingsNavigationRequest {

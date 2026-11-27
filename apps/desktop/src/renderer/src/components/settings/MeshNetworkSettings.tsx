@@ -1,5 +1,5 @@
 import { Button } from '@agentmux/client-ui/components/Button'
-import type { SettingsNavigationRequest } from '../SettingsNavigation'
+import { separateNodeRuntime, type SettingsNavigationRequest } from '../SettingsNavigation'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Switch, Textarea, TextInput } from '@agentmux/client-ui/input'
 import { mintObjectId } from '@agentmux/core/object-id'
@@ -34,21 +34,23 @@ function confirmMeshDraft(edit: MeshSettingsDraft, confirmed: MeshNetworkSetting
   return retained({ ...edit, pending: undefined, baseline: confirmed, form: later ? edit.form : form })
 }
 
-type EditorProps = { active: boolean; onConnections?: () => void; join?: boolean; onAccess?: () => void; onManage?: () => void; onDone?: () => void; onJoin?: () => void; onShare?: () => void; operatorRequest?: SettingsNavigationRequest | undefined }
+type EditorProps = { active: boolean; onSelectDevice?: (hostId?: string, separateRuntimeId?: string) => void; onConnections?: () => void; join?: boolean; onAccess?: () => void; onManage?: () => void; onDone?: () => void; onJoin?: () => void; onShare?: () => void; operatorRequest?: SettingsNavigationRequest | undefined }
 
 export function MeshNetworkSettings(props: EditorProps) {
   const separateRuntimeId = useAppStore(state => state.meshGatewayRuntimeId) ?? undefined
   if (props.join) return <MeshNetworkEditor key={separateRuntimeId ?? "original"} {...props} target={undefined} separateRuntimeId={separateRuntimeId} deviceLabel="This device" />
   const field = props.operatorRequest?.field
-  const separateRequested = !props.operatorRequest?.hostId && (field === 'mesh-separate-gateway' ||
+  const requestedRuntimeId = separateNodeRuntime(field)
+  const separateRequested = !props.operatorRequest?.hostId && (requestedRuntimeId !== undefined || field === 'mesh-separate-gateway' ||
     Boolean(separateRuntimeId && (field === 'mesh-link' || field === 'mesh-device-approval')))
-  if (separateRequested && !separateRuntimeId) return <div className="mesh-availability" role="status">
+  if (separateRequested && (!separateRuntimeId || requestedRuntimeId !== undefined && requestedRuntimeId !== separateRuntimeId)) return <div className="mesh-availability" role="status">
     <h3>The separate Mesh identity is unavailable.</h3>
     <p>Open the connection guide to check its identity and saved gateway.</p>
     {props.onJoin ? <Button type="button" onClick={props.onJoin}>Open gateway guide</Button> : null}
   </div>
   const separate = separateRequested ? separateRuntimeId : undefined
-  return <MeshOperatorTarget label="Device to manage" active={props.active} request={props.operatorRequest} localLabel={separate ? "Separate Mesh identity" : "This device"}>{(target, label) =>
+  return <MeshOperatorTarget label="Device to manage" active={props.active} request={props.operatorRequest}
+    onSelectHost={hostId => props.onSelectDevice?.(hostId, hostId === undefined ? separate : undefined)} localLabel={separate ? "Separate Mesh identity" : "This device"}>{(target, label) =>
     <MeshNetworkEditor key={target?.hostId ?? separate ?? "original"} {...props} target={target} separateRuntimeId={target ? undefined : separate} deviceLabel={label} />
   }</MeshOperatorTarget>
 }

@@ -19,13 +19,17 @@ export function nodePublicationDraftRecord(value: unknown): Record<string, unkno
 
 function policyDraft(value: unknown): NodePublishingPolicy {
   if (!record(value) || typeof value.alias !== 'string' || typeof value.shareResources !== 'boolean' ||
+      (value.displayName !== undefined && typeof value.displayName !== 'string') ||
+      (value.shareMeshProfile !== undefined && typeof value.shareMeshProfile !== 'boolean') ||
       !Array.isArray(value.allowedPaths) || !value.allowedPaths.every(path => typeof path === 'string') ||
       !Array.isArray(value.deniedPaths) || !value.deniedPaths.every(path => typeof path === 'string') ||
       (value.defaultPath !== null && typeof value.defaultPath !== 'string')) return unreadable()
   const map = value.mapLocation
   if (map !== undefined && (!record(map) || typeof map.coordinates !== 'string' || typeof map.label !== 'string' || typeof map.estimatePublicEgress !== 'boolean')) return unreadable()
   // Drafts may be temporarily invalid and paths are literal, including trailing spaces.
-  return { alias: value.alias, shareResources: value.shareResources, allowedPaths: value.allowedPaths,
+  return { alias: value.alias, ...(value.displayName === undefined ? {} : { displayName: value.displayName }),
+    ...(value.shareMeshProfile === undefined ? {} : { shareMeshProfile: value.shareMeshProfile }),
+    shareResources: value.shareResources, allowedPaths: value.allowedPaths,
     deniedPaths: value.deniedPaths, defaultPath: value.defaultPath, ...(map === undefined ? {} : { mapLocation: { label: map.label as string, coordinates: map.coordinates as string, estimatePublicEgress: map.estimatePublicEgress as boolean } }) }
 }
 

@@ -9,7 +9,7 @@ import { MeshLocalDiagnosticsButton } from './MeshLocalDiagnosticsButton'
 import { NetworkNodeSettingsPane } from './NetworkNodeSettingsPane'
 import { saveConfigSlice } from './save-config-slice'
 import type { SettingsPaneProps } from './settings-catalog'
-import { separateNodePublicationPrefix } from '../SettingsNavigation'
+import { gatewaySettingsField, separateGatewayPrefix, separateNodePublicationPrefix } from '../SettingsNavigation'
 import './cluster-settings.css'
 
 const tabs = [
@@ -24,7 +24,7 @@ const gatewayFields = new Set(['mesh-configuration', 'mesh-link', 'mesh-device-a
 
 function nodeTab(field?: string): NodeTab {
   if (!field || field === 'publishing' || field === 'monitoring' || field.startsWith(separateNodePublicationPrefix)) return 'publishing'
-  if (gatewayFields.has(field)) return 'mesh-configuration'
+  if (gatewayFields.has(field) || field.startsWith(separateGatewayPrefix)) return 'mesh-configuration'
   if (field === 'incoming') return 'incoming'
   return 'mesh-devices'
 }
@@ -48,8 +48,6 @@ export function ClusterNodeSettingsPane(props: SettingsPaneProps) {
   const local = locals.length === 1 ? locals[0] : undefined
   const tailcatUnavailable = request?.field === 'incoming' && request.hostId !== undefined && request.hostId !== local?.id
   const sshRequest = nodeTab(request?.field) === 'mesh-devices' ? request : undefined
-  const gatewayRequest = nodeTab(request?.field) === 'mesh-configuration' ? request : undefined
-  const publicationRequest = nodeTab(request?.field) === 'publishing' ? request : undefined
 
   useLayoutEffect(() => {
     if (!active) return
@@ -81,9 +79,10 @@ export function ClusterNodeSettingsPane(props: SettingsPaneProps) {
       return <section key={value} id={`${id}-${value}`} role="tabpanel" aria-labelledby={`${id}-tab-${value}`} hidden={!shown} inert={!shown}
         className="cluster-panel" data-cluster-node-panel={value}>
         {shown || visited.has(value) ? {
-          publishing: <NetworkNodeSettingsPane {...props} active={active && shown} navigationRequest={publicationRequest} />,
-          'mesh-configuration': <div data-settings-field="mesh-separate-gateway">
-            <MeshNetworkSettings active={active && shown} operatorRequest={gatewayRequest}
+          publishing: <NetworkNodeSettingsPane {...props} active={active && shown} navigationRequest={request} />,
+          'mesh-configuration': <div data-settings-field={request?.field?.startsWith(separateGatewayPrefix) ? request.field : 'mesh-separate-gateway'}>
+            <MeshNetworkSettings active={active && shown} operatorRequest={request}
+              onSelectDevice={(hostId, separateRuntimeId) => onNavigate('network-node', gatewaySettingsField(separateRuntimeId), hostId)}
               onConnections={() => onNavigate('network-node', 'mesh-devices')}
               onJoin={() => onNavigate('remote-execution', 'mesh-join')}
               onShare={() => onNavigate('remote-execution', 'mesh-share')} />

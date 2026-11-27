@@ -10,9 +10,10 @@ function routeKey({ label: _label, ...route }: HostConfig) {
 }
 
 /** Resolve only the selected saved Host. Its own Core still authorizes every operator request. */
-export function MeshOperatorTarget({ label, active, initial, request, localLabel = 'This device', children }: {
+export function MeshOperatorTarget({ label, active, initial, request, onSelectHost, localLabel = 'This device', children }: {
   label: string; active: boolean; initial?: MeshOwnerTarget | undefined
   localLabel?: string
+  onSelectHost?: (hostId?: string) => void
   request?: { hostId?: string | undefined } | undefined
   children(target: MeshOwnerTarget | undefined, label: string): ReactNode
 }) {
@@ -55,6 +56,7 @@ export function MeshOperatorTarget({ label, active, initial, request, localLabel
     {remotes.length || selection ? <label className="mesh-form-field"><span>{label}</span><NativeSelect aria-label={label} value={choice} onChange={event => {
       const host = remotes.find(item => option(item) === event.target.value)
       setSelection(host ? routeKey(host) : '')
+      onSelectHost?.(host?.id)
     }}>
       <option value="">{localLabel}</option>
       {selection && !selected ? <option value="unavailable">Previously selected Host unavailable</option> : null}
