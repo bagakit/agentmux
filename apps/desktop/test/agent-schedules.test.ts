@@ -1605,7 +1605,7 @@ describe('due busy schedule pre-observation', () => {
     ports.observe = async () => { throw new Error('original observation unavailable') }
     h.set({ now: created.schedule.nextCheckAt }); await h.manager.check()
     expect(sent).toBe(0)
-    expect(h.manager.list()[0]).toMatchObject({ loopId: created.schedule.loopId, status: 'active', lastOutcome: 'skipped', nextCheckAt: created.schedule.nextCheckAt, lastDecision: 'original observation unavailable' })
+    expect(h.manager.list()[0]).toMatchObject({ loopId: created.schedule.loopId, status: 'active', lastOutcome: 'skipped', nextCheckAt: created.schedule.nextCheckAt, lastDecision: 'Reading the original Session agent failed. Recheck it at Host local. The occurrence remains due. Error: original observation unavailable' })
     expect(await h.reload()).toEqual(h.manager.list())
   })
   it('restores the same due schedule after Host restart and delivers when the Agent is idle', async () => {
