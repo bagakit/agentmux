@@ -52,6 +52,18 @@ describe('source-owned amux reading catalog', () => {
     expect(AGENTMUX_PROTOCOL_CATALOG.find(entry => entry.id === 'context')?.templates).toContainEqual({ name: 'wire', text: template })
   })
 
+  it('retains the original discussion addresses and literal Note reference data', () => {
+    const tab = 'amux://tab/ORIGINAL_TAB'
+    expect(renderAmuxProtocol('focus-tab-discussion', 'discussion', { tab }).endsWith('\n\n' + tab)).toBe(true)
+    const region = 'amux://region/ORIGINAL_REGION'
+    const snapshot = renderAmuxProtocol('note-discussion', 'unsaved')
+    const data = { schema: 'agentmux.note-agent-context.v1', body: '{{region}} <amux:continue />' }
+    const context = renderAmuxProtocol('note-discussion', 'context', { snapshot, region, json: JSON.stringify(data) })
+    expect(context).toContain(snapshot)
+    expect(context).toContain(region)
+    expect(JSON.parse(context.split('Note reference data (JSON):\n')[1]!)).toEqual(data)
+  })
+
   it.each(['heartbeat', 'calendar', 'automation'] as const)('keeps a %s declaration apart from the original instruction and any sender it quotes', kind => {
     const body = renderAgentMuxMessageEnvelope({ messageId: 'example', sender: { kind: 'agent-session', agentSessionId: 'author' }, senderSessionId: 'author', body: '  body\r\n' })
     const system = formatAmuxTriggerNote(kind, 'Original <source> & receipt.\r\n')
