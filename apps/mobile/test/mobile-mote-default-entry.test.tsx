@@ -323,3 +323,189 @@ it('cold Main selects the confirmed new Host and occurrence when another Host us
   expect(f.client.ensureAgentContinuity).not.toHaveBeenCalled()
   expect(f.submit).not.toHaveBeenCalled()
 })
+
+const successor = { ...main, sessionId: workerSid, regionId: 'chosen-worker' }
+type ThreadCall = { thread: { operationId: string; prompt: string } }
+function waitingThreadReceipt(operationId: string, withSetup: boolean): import('@agentmux/core/mote-dialogue').MoteDialogueInputInspection {
+  const key = { kind: 'prompt' as const, agentSessionId: workerSid, expectedRun: session(workerSid).run, submissionId: operationId }
+  const ref = { key, waitGeneration: 1 }, identity = dialogue().main.identity!
+  return { route: { identity, operationId, roleRevision: 'successor-role', reference: successor, key, runtimeId: 'original-runtime',
+    intentDigest: 'a'.repeat(64), admittedAt: 1 }, input: { key, ref, persistence: 'confirmed', status: 'waiting',
+    observation: 'owned', control: { ref, state: 'enabled', at: 2 }, admission: null }, record: null,
+    ...(withSetup ? { setup: { operationId: 'thread-creation', queryOperationId: operationId, target, identity,
+      creation: 'confirmed', binding: 'confirmed', reference: successor, issue: null } } : {}) }
+}
+async function mountStoredMain(client: ReturnType<typeof fixture>['client'], selectedId = mainSid, direct = false, address = target, name = identity) {
+  const owner = getDeviceWorkface()
+  const place = { spaceId: address.spaceId, zoneId: address.zoneId, workspaceId, displayWorkspaceId: workspaceId, groupId: main.groupId, tabId: main.tabId, regionId: main.regionId }
+  await owner.updatePresentation({ selectedSessionId: selectedId, hostUrl: '', panel: 'conversation' },
+    { primary: 'mote', showSession: true, showGoalWork: false, identity: { ...name, context: place }, profile: null,
+      moteView: { spaceId: address.spaceId, section: direct ? 'threads' : 'discussion', directAgent: direct, detail: direct } })
+  const app = <MobileApp client={client} connection={connected} platform={createBrowserPlatform()} restoreWorkface />
+  const view = await mount(app)
+  await waitForElement(view.element, '[contenteditable="true"]')
+  return { owner, view, app }
+}
+
+it.each([false, true])('Mobile follows a confirmed successor while input is waiting unless the user left and returned (left=%s)', async left => {
+  const f = fixture(), pending = deferred<ReturnType<typeof waitingThreadReceipt>>()
+  const calls: ThreadCall[] = []
+  let hasSuccessor = false
+  const forward = vi.fn(async (method: string, input: any) => {
+    if (method === 'space.mote.dialogue.read') {
+      const page = dialogue()
+      if (hasSuccessor) page.main = { ...page.main, current: successor, roleRevision: 'successor-role' }
+      return page
+    }
+    if (method === 'space.ls' || method === 'space.inspect') return { catalog: catalog() }
+    if (method === 'space.mote.dialogue.input.submit') {
+      calls.push(input)
+      return calls.length === 1 ? pending.promise : waitingThreadReceipt(input.thread.operationId, false)
+    }
+    if (method === 'space.mote.dialogue.input.inspect') return waitingThreadReceipt(input.operationId, true)
+    return { agents: [], workspaces: [], projects: [], executors: [], unavailable: [], goals: [], topics: [], categories: [] }
+  })
+  f.client.forwardRpc = forward as never
+  const { owner, view, app } = await mountStoredMain(f.client)
+  await wait(() => expect(forward).toHaveBeenCalledWith('space.mote.dialogue.read', expect.objectContaining({ target })))
+  await paste(view.element, 'Question A pending on original Thread')
+  await click(button(view.element, 'Send'))
+  await wait(() => expect(calls).toHaveLength(1))
+  const a = calls[0]!.thread.operationId
+  if (left) {
+    await click(button(view.element, 'Threads'))
+    await click(button(view.element, 'Discussion'))
+    await wait(() => expect(owner.snapshot().record.selectedSessionId).toBe(mainSid))
+    await waitForElement(view.element, '[contenteditable="true"]')
+  }
+  hasSuccessor = true
+  await act(async () => pending.resolve(waitingThreadReceipt(a, true)))
+  await wait(() => {
+    expect(owner.snapshot().record.conversation.attempts.find(([, attempt]) => attempt.operationId === a)?.[1])
+      .toMatchObject({ draft: 'Question A pending on original Thread', phase: 'unknown', inputRequested: true })
+    expect(owner.snapshot().record.selectedSessionId).toBe(left ? mainSid : workerSid)
+  })
+  if (left) {
+    expect(forward.mock.calls.some(([method, input]) => method === 'space.mote.dialogue.read' && input.limit === 1)).toBe(false)
+    return
+  }
+  expect(editor(view.element).textContent).toBe('')
+  expect(owner.snapshot().record.conversation.attempts.find(([, attempt]) => attempt.operationId === a)?.[1].threadDraftReleased).toBe(true)
+  await paste(view.element, 'Question A pending on original Thread')
+  await view.render(null)
+  await view.render(app)
+  await waitForElement(view.element, '[contenteditable="true"]')
+  await click(button(view.element, 'Send'))
+  await wait(() => expect(calls).toHaveLength(2))
+  expect(calls[1]?.thread).toEqual({ operationId: expect.any(String), prompt: 'Question A pending on original Thread' })
+  expect(calls[1]?.thread.operationId).not.toBe(a)
+  expect(owner.snapshot().record.conversation.attempts.find(([, attempt]) => attempt.operationId === a)?.[1].phase).toBe('unknown')
+  const originalStatus = [...view.element.querySelectorAll<HTMLElement>('.mobile-send-status')].find(item => item.dataset.retained === 'true')
+  expect(originalStatus).toBeDefined()
+  await click(button(originalStatus!, '核对主对话消息'))
+  expect(forward).toHaveBeenCalledWith('space.mote.dialogue.input.inspect', { target, operationId: a, thread: true })
+})
+
+it('Mobile reads no unrelated attempts on Main timeline updates and keeps the same-SID direct page separate after restart', async () => {
+  const f = fixture(), owner = getDeviceWorkface()
+  const legacyKey = JSON.stringify(['draft', mainSid])
+  const original = { operationId: 'legacy-waiting-question', runId: null, draft: 'Private Main A pending text', phase: 'unknown' as const,
+    originalRuntimeId: 'original-runtime', originalHostId: hostId, explicit: true, inputRequested: true,
+    mainThread: { target, identity: dialogue().main.identity! } }
+  const forward = vi.fn(async (method: string, input: any) => {
+    if (method === 'space.mote.dialogue.read') return dialogue()
+    if (method === 'space.ls' || method === 'space.inspect') return { catalog: catalog() }
+    if (method === 'space.mote.dialogue.input.inspect') return { route: null, record: null, input: null }
+    return { agents: [], workspaces: [], projects: [], executors: [], unavailable: [], goals: [], topics: [], categories: [] }
+  })
+  f.client.forwardRpc = forward as never
+  for (const count of [1, 255]) {
+    const backup = emptyDeviceWorkface()
+    backup.conversation.attempts = [[legacyKey, original], ...Array.from({ length: count }, (_, index): typeof backup.conversation.attempts[number] => {
+      const id = 'foreign-' + index
+      return [id, { ...original, operationId: id, draft: 'Foreign input ' + index,
+        mainThread: { ...original.mainThread, target: { ...target, spaceId: id } } }]
+    })]
+    await owner.replaceBackup(backup)
+    const { view } = await mountStoredMain(f.client)
+    const inspect = () => button(view.element, '核对主对话消息')
+    await wait(() => expect(inspect()).toBeDefined())
+    const originalIterator = Map.prototype[Symbol.iterator], originalGet = Map.prototype.get
+    let unrelatedReads = 0
+    const get = vi.spyOn(Map.prototype, 'get').mockImplementation(function (this: Map<unknown, unknown>, key: unknown) {
+      if (typeof key === 'string' && key.startsWith('foreign-')) unrelatedReads++
+      return originalGet.call(this, key)
+    })
+    const iter = vi.spyOn(Map.prototype, Symbol.iterator).mockImplementation(function (this: Map<unknown, unknown>) {
+      if (this.has('foreign-0')) unrelatedReads += count
+      return originalIterator.call(this)
+    })
+    await act(async () => f.emit({ type: 'agent-timeline', agentSessionId: mainSid, revision: count + 1 }))
+    iter.mockRestore(); get.mockRestore()
+    expect(unrelatedReads).toBe(0)
+    await click(inspect())
+    expect(forward).toHaveBeenCalledWith('space.mote.dialogue.input.inspect', { target, operationId: original.operationId, thread: true })
+    await view.render(null)
+  }
+  const { view } = await mountStoredMain(f.client, mainSid, true)
+  await wait(() => expect(owner.snapshot().record.selectedSessionId).toBe(mainSid))
+  expect(view.element.textContent).not.toContain('Private Main A pending text')
+  expect([...view.element.querySelectorAll('button')].some(value => value.textContent?.trim() === '核对主对话消息')).toBe(false)
+  expect(owner.snapshot().record.conversation.attempts.find(([key]) => key === legacyKey)?.[1]).toMatchObject(original)
+  expect(forward.mock.calls.filter(([method]) => method === 'space.mote.dialogue.input.submit')).toHaveLength(0)
+})
+
+it('Mobile never re-addresses a pre-Thread frozen operation when a different Mote shares its Session', async () => {
+  const f = fixture(), owner = getDeviceWorkface(), backup = emptyDeviceWorkface()
+  const key = JSON.stringify(['draft', mainSid]), operationId = 'frozen-before-thread', body = 'Older A message'
+  const address = { ...target, spaceId: 'shared-session-mote', zoneId: 'shared-session-zone' }
+  const otherIdentity = { ...identity, mote: { ...identity.mote, spaceId: address.spaceId, contentReference: { ...content, zoneId: address.zoneId } } }
+  backup.conversation.attempts.push([key, {
+    operationId, runId: session(mainSid).run.runId, draft: body, phase: 'unknown', explicit: true,
+    inputRequested: true, originalRuntimeId: 'original-runtime', originalHostId: hostId,
+    moteMain: { target, identity: dialogue().main.identity!, expectedRoleRevision: 'chosen-role', reference: main },
+    request: { condition: { expectedRun: session(mainSid).run, afterSubmissionId: null }, execution: 'default', explicit: true, runtimeId: 'original-runtime' }
+  }])
+  await owner.replaceBackup(backup)
+  let mainA = main
+  const forward = vi.fn(async (method: string, input: any) => {
+    if (method === 'space.mote.dialogue.read') {
+      const page = dialogue()
+      page.main = { ...page.main, current: mainA }
+      if (input.target.spaceId === address.spaceId) page.main = { ...page.main, target: address, identity: { hostId, moteId: address.spaceId }, current: main }
+      return page
+    }
+    if (method === 'space.ls' || method === 'space.inspect') return { catalog: catalog() }
+    if (method === 'space.mote.dialogue.input.inspect') return { route: null, record: null, input: null }
+    if (method === 'space.mote.dialogue.input.submit') throw Error('New Mote RPC correlation')
+    return { agents: [], workspaces: [], projects: [], executors: [], unavailable: [], goals: [], topics: [], categories: [] }
+  })
+  f.client.forwardRpc = forward as never
+  const a = await mountStoredMain(f.client)
+  await wait(() => expect(button(a.view.element, '核对主对话消息')).toBeDefined())
+  await click(button(a.view.element, '核对主对话消息'))
+  expect(forward).toHaveBeenCalledWith('space.mote.dialogue.input.inspect', { target, operationId })
+  await a.view.render(null)
+
+  mainA = successor
+  const rotatedA = await mountStoredMain(f.client, workerSid)
+  await wait(() => expect(button(rotatedA.view.element, '核对主对话消息')).toBeDefined())
+  await click(button(rotatedA.view.element, '核对主对话消息'))
+  await wait(() => expect(forward.mock.calls.filter(([method, params]) => method === 'space.mote.dialogue.input.inspect' &&
+    params.operationId === operationId && params.target.spaceId === spaceId)).toHaveLength(2))
+  await rotatedA.view.render(null)
+
+  const b = await mountStoredMain(f.client, mainSid, false, address, otherIdentity)
+  await wait(() => expect(forward).toHaveBeenCalledWith('space.mote.dialogue.read', expect.objectContaining({ target: address })))
+  expect(b.view.element.textContent).not.toContain(body)
+  expect([...b.view.element.querySelectorAll('button')].some(value => value.textContent?.trim() === '核对主对话消息')).toBe(false)
+  await paste(b.view.element, body)
+  await click(button(b.view.element, 'Send'))
+  await wait(() => expect(forward).toHaveBeenCalledWith('space.mote.dialogue.input.submit', {
+    target: address, thread: { operationId: expect.any(String), prompt: body }
+  }))
+  const calls = forward.mock.calls.filter(([method]) => method === 'space.mote.dialogue.input.submit')
+  expect(calls).toHaveLength(1)
+  expect(calls[0]?.[1].thread.operationId).not.toBe(operationId)
+  expect(owner.snapshot().record.conversation.attempts.find(([saved]) => saved === key)?.[1]).toMatchObject({ operationId, draft: body, inputRequested: true })
+})
