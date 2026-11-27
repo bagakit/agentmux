@@ -1094,7 +1094,9 @@ function TerminalViewOwner({
       }
       const load = new AbortController()
       webglLoad = load
-      void observeRead(webglModule ??= importWebglAddon(), load.signal).then(Addon => {
+      const opening = webglModule ?? importWebglAddon()
+      webglModule = opening
+      void observeRead(opening, load.signal).then(Addon => {
         if (load.signal.aborted) return
         webglLoad = undefined
         if (Addon) attachWebgl(Addon)
