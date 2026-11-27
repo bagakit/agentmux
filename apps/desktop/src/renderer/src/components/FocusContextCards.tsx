@@ -305,10 +305,10 @@ export function FocusContextCards({ contexts, viewport, scrollRef, visible, list
             const button = reveal(context, event.currentTarget.parentElement as HTMLDivElement)
             button?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: event.clientX, clientY: event.clientY }))
           }}>
-            {shortcut ? <FocusShortcutHeading context={context} /> : list ? <FocusTaskListContent context={context} interactionAt={interactionAt} visible={visible} placeholder
+            {shortcut ? <FocusShortcutHeading context={context} /> : list ? <FocusTaskListContent context={context} interactionAt={interactionAt} visible={false} placeholder
               creationLabel={listCreationMark ? createdBy : undefined} /> : <span className="focus-context__copy">
                 <span className="focus-context__pending-heading"><AgentContextAvatar context={context} placeholder /><strong title={context.name}>{context.name}</strong>
-                  <span className="focus-context__scan-meta"><FocusCardAge activityAt={context.lastActivityAt} interactionAt={interactionAt} active={visible} /></span>
+                  <span className="focus-context__scan-meta"><FocusCardAge activityAt={context.lastActivityAt} interactionAt={interactionAt} active={false} /></span>
                 </span>
               </span>}
           </button>}
