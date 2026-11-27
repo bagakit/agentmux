@@ -8,6 +8,7 @@ import type { SessionSnapshot } from '../src/shared/contracts'
 import { useAppStore, type AgentSteerQueueEntry } from '../src/renderer/src/store'
 import { composerConfig, composerSession } from './helpers/composer-dom-fixture'
 import { createClientUiRoot } from './helpers/client-ui-render'
+import { recoveryInputEvent, recoveryInputMessage } from './helpers/recovery-input-retention-fixture'
 import { SessionPane } from '../src/renderer/src/components/SessionPane'
 
 // Same boundary as T018: the actual Pane/Composer and Store remain mounted.
@@ -27,12 +28,13 @@ vi.mock('../src/renderer/src/components/TerminalView', () => ({
 
 type Observation = { collected: boolean }
 const registry = new FinalizationRegistry<Observation>(observation => { observation.collected = true })
-function seed() {
+function seed(throughWire: boolean) {
   const session = composerSession('pane-retention-original')
   const unrelated = composerSession('pane-retention-current')
   const queueEntry: AgentSteerQueueEntry = { operationId: 'preserved-queued-intent', runId: session.control.run.runId,
     text: 'Original explicitly deferred input', status: 'deferred', awaitingExplicitSend: true, enqueuedAt: 1 }
   const key = { kind: 'message' as const, agentSessionId: session.id, expectedRun: session.control.run, messageId: 'pane-retention-message' }
+  const originalBody = 'Private Pane obsolete frozen composed body'.repeat(throughWire ? 8_000 : 30_000)
   const operation: AgentMuxContinuityOperation = {
     operationId: 'pane-retention-continuity', agentSessionId: session.id, trigger: 'startup',
     policy: { ...DEFAULT_AGENT_CONTINUITY_POLICY }, previousRun: session.control.run,
@@ -41,7 +43,7 @@ function seed() {
     messageInput: { ref: { key, waitGeneration: 1 }, key,
       admissionIntent: { kind: 'session-conversation', expectedRun: session.control.run },
       prompt: 'Private Pane diagnostic input',
-      message: { userContent: 'Private Pane obsolete frozen composed body'.repeat(30_000), authorHuman: true },
+      message: { userContent: originalBody, authorHuman: true },
       lifecycleOperationId: 'pane-retention-lifecycle' }
   }
   const core: AgentMuxAgentSession = {
@@ -53,26 +55,31 @@ function seed() {
     agentNames: {}, agentComposerDrafts: { [session.id]: 'Original private unsent draft 中' },
     agentSteerQueues: { [session.id]: [queueEntry] }, recoveryCandidates: [], viewModes: { [session.id]: 'terminal' },
     pendingAgentLaunches: {}, runtimeEndpointWarnings: [] })
-  useAppStore.getState().applyEvent({ type: 'core', hostId: session.hostId, event: { type: 'agent-session', session: core } })
+  useAppStore.getState().applyEvent({ type: 'core', hostId: session.hostId, event: recoveryInputEvent(core, throughWire, originalBody) })
   const pendingKey = { kind: 'message' as const, agentSessionId: unrelated.id, expectedRun: unrelated.control.run, messageId: 'current-pending-message' }
   const pendingCore: AgentMuxAgentSession = { ...core, agentSessionId: unrelated.id, run: unrelated.control.run,
     continuity: { ...operation, operationId: 'current-pending-continuity', agentSessionId: unrelated.id, previousRun: unrelated.control.run,
       messageInput: { ref: { key: pendingKey, waitGeneration: 1 }, key: pendingKey,
         admissionIntent: { kind: 'session-conversation', expectedRun: unrelated.control.run }, prompt: 'Current pending prompt',
         message: { userContent: 'Current pending input stays usable', authorHuman: true }, lifecycleOperationId: 'current-pending-lifecycle' } } }
-  useAppStore.getState().applyEvent({ type: 'core', hostId: unrelated.hostId, event: { type: 'agent-session', session: pendingCore } })
+  useAppStore.getState().applyEvent({ type: 'core', hostId: unrelated.hostId,
+    event: recoveryInputEvent(pendingCore, throughWire, 'Current pending input stays usable') })
   const owned = useAppStore.getState().sessions[0] as Extract<SessionSnapshot, { kind: 'agent' }>
   const ownedUnrelated = useAppStore.getState().sessions[1] as Extract<SessionSnapshot, { kind: 'agent' }>
   const observation = { collected: false }
-  registry.register(owned.continuity!.messageInput!.message, observation)
+  const input = recoveryInputMessage(owned, throughWire)
+  expect(input.userContent === originalBody, 'Renderer must retain the exact original input').toBe(true)
+  registry.register(input, observation)
   const pendingObservation = { collected: false }
-  registry.register(ownedUnrelated.continuity!.messageInput!.message, pendingObservation)
+  const pendingInput = recoveryInputMessage(ownedUnrelated, throughWire)
+  registry.register(pendingInput, pendingObservation)
   const { continuity: _continuity, ...clear } = core
   return { session, observation, clear: { ...clear, updatedAt: 3 }, unrelatedId: unrelated.id, queueEntry, pendingObservation,
-    unrelated: new WeakRef(ownedUnrelated), pendingMessage: new WeakRef(ownedUnrelated.continuity!.messageInput!.message) }
+    unrelated: new WeakRef(ownedUnrelated), pendingMessage: new WeakRef(pendingInput) }
 }
 
-it('the mounted original Pane and Composer release retired input while preserving current work and original controls', async () => {
+it.each([['synthetic input', false], ['the Desktop wire', true]] as const)(
+  'the mounted original Pane and Composer release retired input while preserving current work and original controls from %s', async (_source, throughWire) => {
   expect(globalThis.gc, 'Only this isolated Node fork may collect').toBeTypeOf('function')
   const initial = useAppStore.getState(), stackTraceLimit = Error.stackTraceLimit
   Error.stackTraceLimit = 0
@@ -80,12 +87,13 @@ it('the mounted original Pane and Composer release retired input while preservin
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} }))
   const host = document.body.appendChild(document.createElement('div')), root = createClientUiRoot(host)
   try {
-    const { session, observation, clear, unrelatedId, queueEntry, pendingObservation, unrelated, pendingMessage } = seed()
+    const { session, observation, clear, unrelatedId, queueEntry, pendingObservation, unrelated, pendingMessage } = seed(throughWire)
     const expectCurrentWork = () => {
       const state = useAppStore.getState(), current = state.sessions.find(item => item.id === unrelatedId)
       expect(current).toBe(unrelated.deref())
-      expect(current?.kind === 'agent' && current.continuity?.messageInput?.message).toBe(pendingMessage.deref())
-      expect(current?.kind === 'agent' && current.continuity?.messageInput?.message.userContent).toBe('Current pending input stays usable')
+      const input = current?.kind === 'agent' ? recoveryInputMessage(current, throughWire) : undefined
+      expect(input).toBe(pendingMessage.deref())
+      expect(input?.userContent).toBe('Current pending input stays usable')
       expect(pendingObservation.collected).toBe(false)
       expect(state.agentSteerQueues[session.id]?.[0]).toBe(queueEntry)
       expect(queueEntry).toMatchObject({ text: 'Original explicitly deferred input', status: 'deferred', awaitingExplicitSend: true })
@@ -97,7 +105,7 @@ it('the mounted original Pane and Composer release retired input while preservin
     expectCurrentWork()
     expect(terminal?.getAttribute('data-original-run')).toBe(session.control.run.runId)
     for (let n = 0; n < 5; n++) await act(async () => useAppStore.getState().applyEvent({ type: 'core', hostId: session.hostId,
-      event: { type: 'agent-session', session: { ...clear, updatedAt: 3 + n } } }))
+      event: recoveryInputEvent({ ...clear, updatedAt: 3 + n }, throughWire) }))
     const current = useAppStore.getState().sessions[0] as Extract<SessionSnapshot, { kind: 'agent' }>
     expect(current.continuity).toBeUndefined(); expect(current.agentSessionUpdatedAt).toBe(7)
     expect(current.control).toEqual(session.control)
@@ -109,7 +117,7 @@ it('the mounted original Pane and Composer release retired input while preservin
     for (let n = 0; n < 40 && !observation.collected; n++) { globalThis.gc?.(); await new Promise(done => setTimeout(done, 15)) }
     expectCurrentWork()
     if (process.env.SESSION_PANE_RETENTION_FACTS) appendFileSync(process.env.SESSION_PANE_RETENTION_FACTS, JSON.stringify({
-      collectedWhileMounted: observation.collected, currentStoreCleared: true, coherentUpdates: 5,
+      throughWire, collectedWhileMounted: observation.collected, currentStoreCleared: true, coherentUpdates: 5,
       originalPaneAndComposerMounted: true, paneRenderedClearedSessionClock: 7, draftAndTerminalDOMPreserved: true, controlPreserved: true,
       unrelatedSessionIdentityPreserved: true, currentPendingInputHeldAndUsable: true, deferredQueueIntentPreserved: true,
       boundary: 'Synthetic input and private Node GC only; no user App access and no installed Renderer heap/RSS inference.'

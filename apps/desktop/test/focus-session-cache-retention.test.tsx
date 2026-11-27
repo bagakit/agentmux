@@ -8,6 +8,7 @@ import { DEFAULT_AGENT_CONTINUITY_POLICY, type AgentMuxContinuityOperation } fro
 import type { SessionSnapshot } from '../src/shared/contracts'
 import { useAppStore } from '../src/renderer/src/store'
 import { composerConfig, composerSession } from './helpers/composer-dom-fixture'
+import { recoveryInputEvent, recoveryInputMessage } from './helpers/recovery-input-retention-fixture'
 
 // Keep both real product consumers; isolate unrelated workface mounting and filesystem IO.
 vi.mock('../src/renderer/src/components/SessionPane', () => ({ SessionPane: () => null }))
@@ -24,9 +25,10 @@ async function collect(observation: CollectionObservation) {
 }
 
 // Return no original operation or body. Only the authoritative Store and its consumers may retain them.
-function seed() {
+function seed(throughWire: boolean) {
   const session = composerSession('mounted-retention')
   const key = { kind: 'message' as const, agentSessionId: session.id, expectedRun: session.control.run, messageId: 'original-message' }
+  const originalBody = 'Original frozen composed body'.repeat(throughWire ? 8_000 : 40_000)
   const operation: AgentMuxContinuityOperation = {
     operationId: 'original-continuity', agentSessionId: session.id, trigger: 'startup',
     policy: { ...DEFAULT_AGENT_CONTINUITY_POLICY }, previousRun: session.control.run,
@@ -36,7 +38,7 @@ function seed() {
       ref: { key, waitGeneration: 1 }, key,
       admissionIntent: { kind: 'session-conversation', expectedRun: session.control.run },
       prompt: 'Original frozen input',
-      message: { userContent: 'Original frozen composed body'.repeat(40_000), authorHuman: true },
+      message: { userContent: originalBody, authorHuman: true },
       lifecycleOperationId: 'original-lifecycle'
     }
   }
@@ -53,15 +55,18 @@ function seed() {
     agentFocus: { execution: { sessionId: null, history: [] }, pmo: { sessionId: null } },
     runtimeEndpointWarnings: [], pendingAgentLaunches: {}
   })
-  useAppStore.getState().applyEvent({ type: 'core', hostId: session.hostId, event: { type: 'agent-session', session: core } })
+  useAppStore.getState().applyEvent({ type: 'core', hostId: session.hostId, event: recoveryInputEvent(core, throughWire, originalBody) })
   const owned = useAppStore.getState().sessions.find(item => item.id === session.id) as AgentSession
   const observation = { collected: false }
-  registry.register(owned.continuity!.messageInput!.message, observation)
+  const input = recoveryInputMessage(owned, throughWire)
+  expect(input.userContent === originalBody, 'Renderer must retain the exact original input').toBe(true)
+  registry.register(input, observation)
   const { continuity: _continuity, ...clear } = core
   return { session, observation, clear: { ...clear, updatedAt: 3 } }
 }
 
-it.each(['Focus', 'Hidden Focus', 'Workspace'])('the mounted %s consumer releases obsolete frozen input after unchanged presentation cache hits', async consumer => {
+it.each(['Focus', 'Hidden Focus', 'Workspace', 'Workspace from the Desktop wire'])(
+  'the mounted %s consumer releases obsolete frozen input after unchanged presentation cache hits', async consumer => {
   expect(globalThis.gc, 'GC belongs only to this private test fork').toBeTypeOf('function')
   const before = useAppStore.getState(), stackTraceLimit = Error.stackTraceLimit
   // Development React retains creation stacks; shipped production does not.
@@ -70,9 +75,11 @@ it.each(['Focus', 'Hidden Focus', 'Workspace'])('the mounted %s consumer release
   const container = document.body.appendChild(document.createElement('div')), root = createRoot(container)
   try {
     let inactiveRetirements = 0
-    vi.stubGlobal('__agentmuxFocusSnapshotRetired', () => inactiveRetirements++)
-    const { session, observation, clear } = seed()
-    await act(async () => root.render(consumer === 'Workspace'
+    if (consumer === 'Hidden Focus') vi.stubGlobal('__agentmuxFocusSnapshotRetired', () => inactiveRetirements++)
+    const throughWire = consumer === 'Workspace from the Desktop wire'
+    const workspace = consumer === 'Workspace' || throughWire
+    const { session, observation, clear } = seed(throughWire)
+    await act(async () => root.render(workspace
       ? <WorkspaceAgentsTool workspace={composerConfig.workspaces[0]!} onOpen={() => {}} /> : <GlobalFocusSurface />))
     const row = container.querySelector(`[data-session-id="${session.id}"]`)
     expect(row).not.toBeNull()
@@ -87,7 +94,7 @@ it.each(['Focus', 'Hidden Focus', 'Workspace'])('the mounted %s consumer release
       await act(async () => root.render(<GlobalFocusSurface visible={false} />))
       expect(inactiveRetirements).toBe(1)
     }
-    if (consumer === 'Workspace') {
+    if (workspace) {
       await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Select Agents"]')!.click())
       selected = container.querySelector<HTMLInputElement>('[aria-label="Select Agent Original mounted card"]')
       expect(selected).not.toBeNull()
@@ -95,7 +102,7 @@ it.each(['Focus', 'Hidden Focus', 'Workspace'])('the mounted %s consumer release
     }
     for (let n = 0; n < 5; n++) await act(async () => useAppStore.getState().applyEvent({
       type: 'core', hostId: session.hostId,
-      event: { type: 'agent-session', session: { ...clear, updatedAt: 3 + n } }
+      event: recoveryInputEvent({ ...clear, updatedAt: 3 + n }, throughWire)
     }))
     const current = useAppStore.getState().sessions.find(item => item.id === session.id) as AgentSession
     expect(current.continuity).toBeUndefined(); expect(current.agentSessionUpdatedAt).toBe(7)
@@ -127,8 +134,8 @@ it.each(['Focus', 'Hidden Focus', 'Workspace'])('the mounted %s consumer release
       window.getSelection()!.removeAllRanges()
     }
     if (process.env.FOCUS_SESSION_CACHE_FACTS) appendFileSync(process.env.FOCUS_SESSION_CACHE_FACTS, JSON.stringify({
-      consumer, collectedWhileMounted: observation.collected, updates: 5, cardDOMPreserved: true,
-      draftAndControlPreserved: true, workspaceSelectionPreserved: consumer === 'Workspace',
+      consumer, throughWire, collectedWhileMounted: observation.collected, updates: 5, cardDOMPreserved: true,
+      draftAndControlPreserved: true, workspaceSelectionPreserved: workspace,
       boundary: 'Actual AppStore.applyEvent and original mounted consumers; private fork GC only. No user Renderer heap/RSS conclusion.'
     }) + '\n')
   } finally {
