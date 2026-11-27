@@ -84,6 +84,16 @@ describe('onScroll — separating a user gesture from content growth', () => {
     expect(next.following).toBe(true)
   })
 
+  it('preserves follow intent through a restored position and detaches after explicit record navigation', () => {
+    const following = { ...initFollowState(), lastScrollTop: 700 }
+    const restored = onScroll(following, { scrollTop: 100, clientHeight: 400, scrollHeight: 1100 }, 'restore')
+    expect(restored).toEqual({ ...following, lastScrollTop: 100 })
+    const navigated = onScroll(restored, atBottom(600), 'navigation')
+    expect(navigated.following).toBe(false)
+    expect(onScroll(navigated, atBottom(600), 'restore').following).toBe(false)
+    expect(onScroll(navigated, atBottom(600), 'user').following).toBe(true)
+  })
+
   it('always records the observed scrollTop as the next baseline', () => {
     const state: FollowState = { following: true, lastScrollTop: 600, lastSignature: sig(0, null, 0) }
     const next = onScroll(state, { scrollTop: 123, scrollHeight: 1000, clientHeight: 400 })

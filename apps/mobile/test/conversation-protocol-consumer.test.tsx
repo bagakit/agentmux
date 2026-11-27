@@ -858,6 +858,34 @@ it('authenticated Mobile preserves detached reading when layout restoration land
   expect(f.authenticated.length).toBeGreaterThan(0); expect(f.writes).toHaveLength(0); expect(f.submit).not.toHaveBeenCalled()
 }, 15000)
 
+it('keeps detached Mobile reading when the browser clamps a shorter viewport before reporting resize', async () => {
+  const f = await authenticatedFixture()
+  const view = await mount(f.surface())
+  await vi.waitFor(() => expect(view.element.querySelector('[data-native-record-id]')).not.toBeNull())
+  const feed = view.element.querySelector<HTMLElement>('.mobile-conversation__reading')!
+  let height = 1100, top = 700
+  Object.defineProperties(feed, {
+    clientHeight: { configurable: true, get: () => 400 },
+    scrollHeight: { configurable: true, get: () => height },
+    scrollTop: { configurable: true, get: () => top, set: value => { top = Math.max(0, Math.min(value, height - 400)) } }
+  })
+  const scroll = async (value: number) => {
+    await act(async () => { feed.scrollTop = value; feed.dispatchEvent(new Event('scroll', { bubbles: true })) })
+  }
+  await scroll(700)
+  await scroll(400)
+  expect(view.element.querySelector('.mobile-reading-latest')).not.toBeNull()
+
+  height = 600
+  await scroll(400)
+  expect(feed.scrollTop).toBe(200)
+  expect(view.element.querySelector('.mobile-reading-latest'), 'A native clamp retains the reading intent').not.toBeNull()
+
+  height = 1100
+  await scroll(700)
+  expect(view.element.querySelector('.mobile-reading-latest'), 'The reader can still return to the latest').toBeNull()
+})
+
 it('authenticated Mobile admits new neighbors around a selected captured version and holds only its replacement body', async () => {
   const f = await authenticatedFixture()
   const original: AgentTimelineItem = { id: 'mobile-selected-captured', agentSessionId: sid, kind: 'assistant_message',
