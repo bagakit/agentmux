@@ -21,8 +21,7 @@ export function conversationSendReceiptState(record: ConversationSourceRecord, n
   const status = item?.inputSubmission?.status
   const confirmed = status === 'admitted' || nativeAccepted
   const attention = item?.status === 'failed' || item?.externalInput?.state === 'refused' || !confirmed
-    || status === 'waiting' || status === 'unknown' || status === 'stopped' || status === 'not-applied'
-    || item?.inputSubmission?.observation === 'rejoin-needed'
+    || status === 'not-applied'
   const pending = !confirmed && item?.status !== 'failed' && status === 'waiting' && item?.inputSubmission?.observation === 'owned'
   return { confirmed, attention, pending }
 }
@@ -45,6 +44,6 @@ export function conversationSendReceiptPresentation(record: ConversationSourceRe
   // Compact terminal receipts make no claim about Agent acceptance.
   const deliveredUnconfirmed = !state.confirmed && (item?.inputSubmission?.status === 'terminal-confirmed' || item?.inputSubmission?.status === 'launch-carried')
   const compact = !options.original && (!show || deliveredUnconfirmed || state.confirmed && confirmedMode !== 'keep')
-  const label = state.confirmed ? item?.inputSubmission?.status === 'admitted' ? 'Agent 已接收' : '原生记录已对应' : '消息输入'
+  const label = state.confirmed ? 'Agent 已接收' : '消息输入'
   return { ...state, show, hidden, compact, label }
 }

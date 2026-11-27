@@ -56,7 +56,7 @@ export type ConversationMessageProps = {
   active?: boolean
   /** A captured input receipt keeps this exact message reader with quieter chrome. */
   sendReceipt?: boolean
-  primarySubmission?: ConversationSourceRecord
+  primarySubmission?: { record: ConversationSourceRecord; nativeAccepted: boolean }
   capturedAgentSubmission?: ConversationSourceRecord
   showInputSource?: boolean
   /** Original record title: system disclosure heading or compact Provider speech context. */
@@ -434,7 +434,7 @@ export function ConversationMessage({
           {...(locatedSourceKey ? { locatedSourceKey } : {})} {...(renderSubmissionOriginal ? { renderOriginal: renderSubmissionOriginal } : {})} /> : null
   // In a speech bubble the original submission stays mounted once, next to its native body.
   const primaryReceipt = primarySubmission && recordedSpeaker?.role === 'human'
-    ? <ConversationPrimaryReceipt record={primarySubmission} active={active} renderClock={renderClock} /> : null
+    ? <ConversationPrimaryReceipt {...primarySubmission} active={active} renderClock={renderClock} /> : null
   const nativeBubble = inputSource?.kind === 'native' && hasContent && !compact && !embeddedContent && !isTraceOnly &&
     (speaker?.role === 'human' || speaker?.role === 'external') ? submissionMetadata : null
   const bubbleSubmissions = primaryReceipt ?? (journal ? <ConversationDirectReceipt message={journal} timeFormatter={timeFormatter} /> : nativeBubble)

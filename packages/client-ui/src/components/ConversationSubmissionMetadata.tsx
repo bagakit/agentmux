@@ -25,15 +25,14 @@ const inputAttention: Record<AgentInputSubmissionObservation['status'], string |
   admitted: null, 'launch-carried': 'Agent 接收待核实', 'not-applied': '未送达 Agent', unknown: '送达待核实'
 }
 
-/** The native association identifies the record. Only the input observation describes delivery. */
-function inputMark(item: AgentTimelineItem, sending = false): ConversationReceiptMark {
+function inputMark(item: AgentTimelineItem, confirmed: boolean, sending = false): ConversationReceiptMark {
   if (item.externalInput?.state === 'refused') return { icon: 'status.failed', label: '未提交 Agent · 请求被拒绝', brief: '未提交', failed: true }
   if (item.inputSubmission?.status === 'not-applied') return { icon: 'status.failed', label: inputStatus['not-applied'], brief: '未送达', failed: true }
   if (item.status === 'failed') return { icon: 'status.failed', label: '原提交记录失败', brief: '记录失败', failed: true }
+  if (confirmed) return { icon: 'conversation.delivery-admitted', label: inputStatus.admitted }
   if (item.inputSubmission?.observation === 'rejoin-needed') return { icon: 'status.info', label: '原输入观察需要重新接入', brief: '待核实' }
   switch (item.inputSubmission?.status) {
     case 'waiting': return sending ? { icon: 'conversation.delivery-sending', label: '发送中 · 等待 Agent 接收', sending: true } : { icon: 'conversation.delivery-waiting', label: '等待 Agent 接收' }
-    case 'admitted': return { icon: 'conversation.delivery-admitted', label: inputStatus.admitted }
     case 'stopped': return { icon: 'status.paused', label: inputStatus.stopped, brief: '已停止' }
     default: return { icon: 'status.info', label: item.inputSubmission ? inputStatus[item.inputSubmission.status] : '原输入状态未确认', brief: '待核实' }
   }
@@ -52,18 +51,18 @@ function SubmissionRecordDetails({ item, clock }: { item: AgentTimelineItem; clo
 }
 
 /** The captured source is already the readable message. Open only its receipt and record details. */
-export function ConversationPrimaryReceipt({ record, active, renderClock }: {
-  record: ConversationSourceRecord; active: boolean; renderClock(time: number): string
+export function ConversationPrimaryReceipt({ record, nativeAccepted, active, renderClock }: {
+  record: ConversationSourceRecord; nativeAccepted: boolean; active: boolean; renderClock(time: number): string
 }) {
   const platform = useClientUiPlatform()
   if (record.original.kind !== 'captured') return null
   const item = record.original.item
-  const state = conversationSendReceiptPresentation(record, { nativeReadable: true,
+  const state = conversationSendReceiptPresentation(record, { nativeAccepted, nativeReadable: true,
     showReceipts: platform.conversationShowSendReceipts, confirmedReceipt: platform.conversationConfirmedSendReceipt })
   const clock = renderClock(item.createdAt)
   return <div className="conversation-submissions"><div className="conversation-submission">
     <div className="conversation-send-receipt" data-receipt-tail data-receipt-confirmed={state.confirmed} data-receipt-active={active && state.show}>
-      <ConversationLinkedReceipt mark={inputMark(item, active && state.show && state.pending)} clock={clock} compact
+      <ConversationLinkedReceipt mark={inputMark(item, state.confirmed, active && state.show && state.pending)} clock={clock} compact
         hide={state.hidden} reveal={false} recordDetails={<SubmissionRecordDetails item={item} clock={clock} />} />
     </div>
   </div></div>
@@ -104,7 +103,7 @@ export function ConversationSendReceipt({ record, nativeAccepted = false, native
   return <div className="conversation-send-receipt" data-receipt-tail={tail || undefined} data-receipt-mode={state.compact ? 'compact' : 'keep'} data-receipt-confirmed={state.confirmed} data-receipt-attention={state.attention} data-receipt-active={active && state.show}
     data-linked-native-body={linkedNativeBody || undefined}
     data-message-source-key={conversationMessageSourceKey(item.agentSessionId, { kind: 'captured', recordId: item.id })} tabIndex={-1}>
-    {linkedNativeBody ? <ConversationLinkedReceipt mark={inputMark(item)} clock={clock} compact={state.compact}
+    {linkedNativeBody ? <ConversationLinkedReceipt mark={inputMark(item, state.confirmed)} clock={clock} compact={state.compact}
       repeatsBody={() => repeatsPlainSubmission(readNativeText?.(), item)}
       recordDetails={<SubmissionRecordDetails item={item} clock={clock} />}
       hide={state.hidden} reveal={reveal} openOriginal={open} onOpenChange={onOpenChange}>{children}</ConversationLinkedReceipt>
