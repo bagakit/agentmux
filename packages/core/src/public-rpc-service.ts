@@ -779,8 +779,11 @@ export class AgentMuxRpcService {
   private async closeTakeoverSource(report: import('./space-control.js').AgentMuxSpaceMutationReport,
     request: import('./agent-takeover.js').AgentTakeoverSource | undefined, context: AgentMuxRpcCallContext): Promise<import('./space-control.js').AgentMuxSpaceMutationReport> {
     const agent = report.agent, source = agent?.takeover?.source
-    if (report.outcome !== 'opened' || !report.to || !agent?.runId || agent.initialPrompt !== 'confirmed' ||
-        agent.createOperationId !== report.requestId || agent.retirement || agent.creationFailure || agent.creationPersistence) return report
+    if (!agent || agent.createOperationId !== report.requestId) return report
+    const canStopSource = report.outcome === 'opened' && report.to && agent.runId && agent.initialPrompt === 'confirmed' &&
+      !agent.retirement && !agent.creationFailure && !agent.creationPersistence
+    const retiredRecipient = report.outcome === 'retired' && Boolean(agent.retirement)
+    if (!canStopSource && !retiredRecipient) return report
     try {
       if (!source?.closeOperationId || !source.agentSessionId || !source.run || source.agentSessionId === agent.agentSessionId ||
           request && (source.closeOperationId !== request.closeOperationId || source.run.runId !== request.expectedRun?.runId ||
@@ -793,7 +796,7 @@ export class AgentMuxRpcService {
         throw new AgentMuxError('The original source Runtime is unavailable.', 'CONTROL_UNAVAILABLE')
       const { agentSessionId, run: expectedRun, closeOperationId: operationId } = source
       const target = { agentSessionId, expectedRun, operationId }
-      // A lost Stop reply may already have retired this exact Run. Read its original record before retry.
+      // The original Stop receipt remains readable after the recipient is retired.
       const observed = await client.inspectAgentStop(target).then(value => parseAgentStopInspection(value, target)).catch(() => undefined)
       if (observed?.phase === 'retired' && observed.operationIdMatched) {
         const sourceStop = parseAgentStopReceipt({ ...target, admission: 'retained', lifecycleOperationId: observed.lifecycleOperationId,
@@ -801,7 +804,7 @@ export class AgentMuxRpcService {
           ...(observed.supersededResume ? { supersededResume: observed.supersededResume } : {}) }, { agentSessionId })
         return { ...report, sourceStop }
       }
-      if (!request) return report
+      if (!request || !canStopSource) return report
       const state = await this.spatial.read()
       if (!state || takeoverCancellationRecord(state.graph, report.requestId))
         throw new AgentMuxError('The original handoff is cancelled or its admission is unavailable.', 'AGENT_TAKEOVER_ADMISSION_UNCONFIRMED')
@@ -814,8 +817,8 @@ export class AgentMuxRpcService {
       return { ...report, sourceStop }
     } catch (cause) {
       return { ...report, issues: [...report.issues, { step: 'source-stop', code: 'TAKEOVER_SOURCE_STOP_UNCONFIRMED',
-        message: 'Handoff delivered. Closing the original session is unconfirmed. ' + (cause instanceof Error ? cause.message : String(cause)),
-        recovery: 'Inspect the original Stop operation on the source Host. The receiving Agent is available.' }] }
+        message: (retiredRecipient ? '' : 'Handoff delivered. ') + 'Closing the original session is unconfirmed. ' + (cause instanceof Error ? cause.message : String(cause)),
+        recovery: 'Inspect the original Stop operation on the source Host.' }] }
     }
   }
 
