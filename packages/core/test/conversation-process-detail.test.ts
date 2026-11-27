@@ -1,7 +1,7 @@
 import { appendFileSync } from 'node:fs'
 import { afterEach, expect, it, vi } from 'vitest'
 import { nativeHistoryFixture, jsonl } from './fixtures/native-history-session.js'
-import { readCapturedHistoryOpening, readCapturedProcessHistory } from '../src/captured-history.js'
+import { readCapturedHistoryOpening, readCapturedProcessHistory, type CapturedHistoryOpening } from '../src/captured-history.js'
 import { consumeConversationWindowPage, parseConversationReadPage, conversationRevision, type ConversationTimelineReadInput, type ConversationWindowAssembly } from '../src/conversation.js'
 
 const closes: Array<() => Promise<unknown>> = []
@@ -49,7 +49,7 @@ it.each(['claude', 'codex'] as const)('real %s Provider and FileStore return typ
   const f = await fixture(provider), full = await read(f)
   const openings = vi.spyOn(f.store, readCapturedHistoryOpening)
   const deferred = await read(f, { processDetails: 'deferred' })
-  const opened = await openings.mock.results[0]!.value
+  const opened: CapturedHistoryOpening = await openings.mock.results[0]!.value
   if (!('page' in opened)) throw Error('Original FileStore process header page required')
   expect(Buffer.byteLength(JSON.stringify(opened.page.records))).toBeLessThan(Buffer.byteLength(text) / 10)
   const captured = opened.page.records.find(version => 'processHeader' in version && version.recordId === 'captured-tool')
@@ -95,7 +95,8 @@ it.each(['claude', 'codex'] as const)('real %s Provider and FileStore return typ
 it('strict public codec rejects unrequested, corrupt and cross-role summaries; view representation cannot change', async () => {
   const f = await fixture(), { pages, snapshot } = await read(f, { processDetails: 'deferred' })
   const input = { hostId: 'local', agentSessionId: f.session.agentSessionId, limit: 100, maxBytes: 1048576, processDetails: 'deferred' as const }
-  expect(() => parseConversationReadPage(pages[0], { ...input, processDetails: undefined } as ConversationTimelineReadInput)).toThrow()
+  const { processDetails: _requested, ...fullInput } = input
+  expect(() => parseConversationReadPage(pages[0], fullInput)).toThrow()
   const malformed = structuredClone(pages[0]!), entry = malformed.items.find(entry => entry.kind === 'item' && entry.item.event.role === 'process')!
   if (entry.kind !== 'item') throw Error('Expected summary')
   entry.item.event.role = 'message'
@@ -108,7 +109,7 @@ it('strict public codec rejects unrequested, corrupt and cross-role summaries; v
   const source = { record: native.reference!, revision: native.revision, frontier: snapshot.window.checkpoint }
   const detail = await read(f, { anchor: source })
   const captured = snapshot.units.flatMap(unit => unit.records).find(record => record.reference?.source.kind === 'captured')!
-  expect(() => parseConversationReadPage(detail.pages[0], { ...input, processDetails: undefined, anchor: { ...source, record: captured.reference!, revision: captured.revision } } as ConversationTimelineReadInput)).toThrow()
+  expect(() => parseConversationReadPage(detail.pages[0], { ...fullInput, anchor: { ...source, record: captured.reference!, revision: captured.revision } })).toThrow()
   const fragment = await f.client.readAgentConversation({ hostId: 'local', agentSessionId: f.session.agentSessionId, anchor: source, maxBytes: 16384 })
   expect(fragment.items.some(entry => entry.kind === 'fragment')).toBe(true)
   expect(() => consumeConversationWindowPage({ ...fragment, window: { ...fragment.window, complete: true, itemCount: 0, view: 'forged-complete-view' } })).toThrow(/incomplete/)
@@ -142,7 +143,7 @@ it('an unavailable Provider does not take away captured process history or its e
   const f = await fixture()
   const provider = f.client.providers.get('claude')
   f.client.providers.unregister('claude')
-  const result = await read(f, { processDetails: 'deferred' })
+  const result = await read(f, { processDetails: 'deferred', inputProjection: 'committed' })
   const captured = result.snapshot.units.flatMap(unit => unit.records).find(record => record.reference?.source.kind === 'captured')!
   expect(captured.original.kind).toBe('deferred')
   const detail = await read(f, { anchor: { record: captured.reference!, revision: captured.revision, frontier: result.snapshot.window.checkpoint } })
@@ -151,6 +152,7 @@ it('an unavailable Provider does not take away captured process history or its e
   if (!missing?.continuation) throw Error('Missing precise retry for the original native source')
   f.client.providers.register(provider)
   const retry = await read(f, { cursor: missing.continuation, processDetails: 'deferred' })
+  expect(retry.snapshot.window.checkpoint.frontier.inputProjection).toBe('committed')
   expect(retry.snapshot.units.flatMap(unit => unit.records)).toContainEqual(expect.objectContaining({
     original: { kind: 'deferred', item: expect.objectContaining({ kind: 'native' }) }
   }))
