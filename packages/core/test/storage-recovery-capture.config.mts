@@ -15,6 +15,14 @@ const changes: Record<string, { file: string; edits: [string, string][] }> = {
   'headless-empty-after-recovery': { file: 'semantic-runtime-identity.ts', edits: [['return await retainedSessionRecovery(stateDirectory, storePath)', 'return false']] },
   'read-unrelated-artifacts': { file: 'storage-recovery.ts', edits: [['if (selected === undefined || selected.has(key)) await this.verifyObject(member, force)', 'await this.verifyObject(member, force)']] },
   'operation-without-lock': { file: 'storage-recovery.ts', edits: [["return await this.withOwnerLock('write', () => this.restoreOperations.preflight(request))", 'return await this.restoreOperations.preflight(request)']] },
+  'backup-default-five': { file: 'storage-recovery.ts', edits: [['const defaultOrdinaryGenerations = 2', 'const defaultOrdinaryGenerations = 5']] },
+  'backup-expire-restore-pin': { file: 'storage-recovery.ts', edits: [['      retained.add(generationId)', '      /* Drop the original pin. */']] },
+  'backup-accept-stale-retention': { file: 'storage-recovery.ts', edits: [['if (input.planHash !== plan.planHash)', 'if (false)']] },
+  'backup-retention-without-lock': { file: 'storage-recovery.ts', edits: [['if (!native.tryLock(handle.fd))', "if (access !== 'retention' && !native.tryLock(handle.fd))"]] },
+  'backup-retention-without-ack': { file: 'storage-recovery.ts', edits: [[
+    "{ mode: 0o600, requireDirectorySync: true })\n  }\n\n  private async retentionPolicyAfterPublication",
+    "{ mode: 0o600, requireDirectorySync: false })\n  }\n\n  private async retentionPolicyAfterPublication"
+  ]] },
   'skip-staging-reclamation': { file: 'storage-recovery.ts', edits: [['await this.reclaimAbandonedCaptures(importSource)', '/* Leave the abandoned captures. */']] },
   'staging-without-lock': { file: 'storage-recovery.ts', edits: [['if (!native.tryLock(handle.fd))', 'if (false)']] },
   'backup-consumes-reserve': { file: 'storage-recovery.ts', edits: [['    await this.requireCaptureSpace()\n    const generationId', '    const generationId']] },

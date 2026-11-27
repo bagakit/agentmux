@@ -1,0 +1,212 @@
+import { mkdtemp, readFile, realpath, rm, unlink, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { AgentMuxStorageRecovery, recoveryDigest, recoveryDirectorySource, type RecoverySource } from '../src/storage-recovery.js'
+import { openAgentMuxStorageRecovery } from '../src/storage-recovery-maintenance.js'
+
+const faults = vi.hoisted(() => ({ policyDirectory: '', afterValue: 0 }))
+vi.mock('node:fs/promises', async original => {
+  const fs = await original<typeof import('node:fs/promises')>()
+  return { ...fs, open: async (...args: Parameters<typeof fs.open>) => {
+    const file = await fs.open(...args)
+    if (args[0] === faults.policyDirectory && args[1] === 'r') {
+      const sync = file.sync.bind(file)
+      file.sync = async () => {
+        const bytes = await fs.readFile(join(faults.policyDirectory, 'retention.json'), 'utf8')
+        if (JSON.parse(bytes).ordinaryGenerations === faults.afterValue)
+          throw Object.assign(new Error('The policy directory ACK was lost'), { code: 'EIO' })
+        await sync()
+      }
+    }
+    return file
+  } }
+})
+
+const namespace = 'original-runtime'
+const roots: string[] = []
+const owners: AgentMuxStorageRecovery[] = []
+function open(directory: string, sources: RecoverySource[], initialCount?: number) {
+  const owner = new AgentMuxStorageRecovery(directory, namespace, sources, initialCount)
+  owners.push(owner)
+  return owner
+}
+async function fixture(initialCount?: number) {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'amux-retention-')))
+  roots.push(root)
+  const original = join(root, 'original'), directory = join(root, 'recovery')
+  const source = recoveryDirectorySource('original-owner', root, { restoreInertFiles: true, exclude: path => path !== root && path !== original })
+  const owner = open(directory, [source], initialCount)
+  const capture = async (value: string, recovery = owner) => {
+    await writeFile(original, value, { mode: 0o600 })
+    return await recovery.capture()
+  }
+  const policyPath = join(directory, 'retention.json')
+  return { root, directory, original, source, owner, capture, policyPath }
+}
+beforeEach(() => {
+  let now = Date.now()
+  vi.spyOn(Date, 'now').mockImplementation(() => ++now)
+})
+afterEach(async () => {
+  faults.policyDirectory = ''
+  for (const owner of owners.splice(0).reverse()) await owner.dispose()
+  for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true })
+  vi.restoreAllMocks()
+})
+
+it('keeps the two newest ordinary points by default and reads that policy in a cold maintenance owner', async () => {
+  const f = await fixture()
+  expect(await f.owner.retentionInspect()).toEqual({ ordinaryGenerations: 2, defaultOrdinaryGenerations: 2, configuration: 'default' })
+  const first = await f.capture('first copy')
+  const second = await f.capture('second copy')
+  const third = await f.capture('third copy')
+  expect((await f.owner.list()).map(point => point.generationId)).toEqual([third.generationId, second.generationId])
+  await expect(f.owner.inspect(first.generationId)).rejects.toMatchObject({ code: 'ENOENT' })
+  await expect(readFile(f.owner.blobPath(recoveryDigest('first copy')))).rejects.toMatchObject({ code: 'ENOENT' })
+  await writeFile(join(f.root, 'semantic-runtime.json'), JSON.stringify({ schema: 'agentmux.semantic-runtime.v1', runtimeId: namespace }), { mode: 0o600 })
+  const maintenance = await openAgentMuxStorageRecovery({ stateDirectory: f.root, storePath: join(f.root, 'agent-sessions.json') })
+  try {
+    expect(await maintenance.recovery.retentionInspect()).toEqual({ ordinaryGenerations: 2, defaultOrdinaryGenerations: 2, configuration: 'default' })
+    expect((await maintenance.recovery.list()).map(point => point.generationId)).toEqual([third.generationId, second.generationId])
+  } finally { await maintenance.close() }
+})
+
+it('preserves existing history and durably applies a confirmed cleanup while retaining an admitted restore', async () => {
+  const f = await fixture(5), first = await f.capture('pinned original')
+  const pin = { operationId: 'original-pin', generationId: first.generationId, manifestHash: first.manifestHash }
+  await unlink(f.original)
+  expect((await f.owner.restorePreflight(pin)).state).toBe('prepared')
+  // A pre-upgrade owner had this original manifest but no retention record.
+  await unlink(f.policyPath)
+  const current = open(f.directory, [f.source])
+  expect(await current.retentionInspect()).toEqual({ ordinaryGenerations: 5, defaultOrdinaryGenerations: 2, configuration: 'existing' })
+  const second = await f.capture('remove second', current)
+  const third = await f.capture('remove third', current)
+  const fourth = await f.capture('retain fourth', current)
+  const fifth = await f.capture('retain fifth', current)
+  const all = [fifth, fourth, third, second, first].map(point => point.generationId)
+  expect((await current.list()).map(point => point.generationId)).toEqual(all)
+
+  const plan = await current.retentionPreview({ ordinaryGenerations: 2 })
+  expect(plan.removeGenerations).toEqual([
+    { generationId: third.generationId, createdAt: third.createdAt },
+    { generationId: second.generationId, createdAt: second.createdAt }
+  ])
+  expect(plan.extraRetainedGenerations).toEqual([{ generationId: first.generationId, createdAt: first.createdAt }])
+  expect(plan.reclaimableObjectCount).toBe(2)
+  expect(plan.reclaimableBytes).toBe(Buffer.byteLength('remove secondremove third'))
+  expect((await current.list()).map(point => point.generationId)).toEqual(all)
+  await expect(readFile(f.policyPath)).rejects.toMatchObject({ code: 'ENOENT' })
+
+  expect(await current.retentionApply(plan)).toEqual({
+    policy: { ordinaryGenerations: 2, defaultOrdinaryGenerations: 2, configuration: 'confirmed' },
+    removedGenerationIds: [third.generationId, second.generationId],
+    reclaimedObjectCount: 2,
+    reclaimedBytes: plan.reclaimableBytes
+  })
+  await expect(readFile(current.blobPath(recoveryDigest('remove second')))).rejects.toMatchObject({ code: 'ENOENT' })
+  const cold = open(f.directory, [f.source])
+  expect(await cold.retentionInspect()).toEqual({ ordinaryGenerations: 2, defaultOrdinaryGenerations: 2, configuration: 'confirmed' })
+  expect((await cold.inspect(first.generationId)).manifestHash).toBe(first.manifestHash)
+  await unlink(f.original)
+  expect((await cold.restoreApply(pin.operationId)).state).toBe('complete')
+  expect(await readFile(f.original, 'utf8')).toBe('pinned original')
+})
+
+it('preserves the most recent complete point when the requested ordinary point has a coverage gap', async () => {
+  const f = await fixture()
+  let available = true
+  const owner = open(f.directory, [f.source, { id: 'second-owner', async capture() {
+    return { revision: 'second-owner-cursor', members: [], gaps: available ? [] : [{ sourceId: 'second-owner', code: 'UNAVAILABLE' }] }
+  } }])
+  const complete = await f.capture('last complete', owner)
+  available = false
+  const partial = await f.capture('new partial', owner)
+  expect(partial.gaps).toEqual([{ sourceId: 'second-owner', code: 'UNAVAILABLE' }])
+  const plan = await owner.retentionPreview({ ordinaryGenerations: 1 })
+  expect(plan.removeGenerations).toEqual([])
+  expect(plan.extraRetainedGenerations).toEqual([{ generationId: complete.generationId, createdAt: complete.createdAt }])
+  expect((await owner.retentionApply(plan)).policy.ordinaryGenerations).toBe(1)
+  expect((await owner.inspect(complete.generationId)).manifestHash).toBe(complete.manifestHash)
+})
+
+it('adopts an increased ordinary window for later captures without removing the currently available point', async () => {
+  const f = await fixture(), first = await f.capture('retained first')
+  const plan = await f.owner.retentionPreview({ ordinaryGenerations: 3 })
+  expect(plan.removeGenerations).toEqual([])
+  expect(await f.owner.retentionApply(plan)).toMatchObject({ policy: { ordinaryGenerations: 3 }, removedGenerationIds: [] })
+  const cold = open(f.directory, [f.source])
+  await f.capture('retained second', cold)
+  await f.capture('retained third', cold)
+  expect(await cold.list()).toHaveLength(3)
+  expect((await cold.inspect(first.generationId)).manifestHash).toBe(first.manifestHash)
+})
+
+it('refuses an outdated confirmation when a new restore pins a previously removable point', async () => {
+  const f = await fixture(5), first = await f.capture('becomes a pinned original')
+  await f.capture('second')
+  await f.capture('latest')
+  const preview = await f.owner.retentionPreview({ ordinaryGenerations: 2 })
+  expect(preview.removeGenerations.map(point => point.generationId)).toEqual([first.generationId])
+  await unlink(f.original)
+  const request = { operationId: 'new-original-pin', generationId: first.generationId, manifestHash: first.manifestHash }
+  expect((await f.owner.restorePreflight(request)).state).toBe('prepared')
+  await expect(f.owner.retentionApply(preview)).rejects.toMatchObject({ code: 'RECOVERY_RETENTION_PLAN_STALE' })
+  expect(await f.owner.retentionInspect()).toMatchObject({ ordinaryGenerations: 5, configuration: 'default' })
+  expect((await f.owner.retentionPreview({ ordinaryGenerations: 2 })).extraRetainedGenerations).toContainEqual({
+    generationId: first.generationId, createdAt: first.createdAt
+  })
+  expect((await f.owner.inspect(first.generationId)).manifestHash).toBe(first.manifestHash)
+})
+
+it('serializes applying a retention plan with a live capture by another owner of the same directory', async () => {
+  const f = await fixture(5)
+  await f.capture('first')
+  const plan = await f.owner.retentionPreview({ ordinaryGenerations: 2 })
+  const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>()
+  const other = open(f.directory, [{ ...f.source, async capture(output) {
+    entered.resolve()
+    await release.promise
+    return await f.source.capture(output)
+  } }])
+  const capture = f.capture('new capture', other)
+  try {
+    await entered.promise
+    await expect(f.owner.retentionApply(plan)).rejects.toMatchObject({ code: 'STORAGE_RECOVERY_BUSY' })
+  } finally { release.resolve(); await capture }
+  await expect(f.owner.retentionApply(plan)).rejects.toMatchObject({ code: 'RECOVERY_RETENTION_PLAN_STALE' })
+  expect(await f.owner.retentionInspect()).toMatchObject({ ordinaryGenerations: 5, configuration: 'default' })
+})
+
+it('preserves the selected history when the new retention policy loses its directory acknowledgment', async () => {
+  const f = await fixture(5), first = await f.capture('original until policy durability')
+  await f.capture('second')
+  await f.capture('latest')
+  const plan = await f.owner.retentionPreview({ ordinaryGenerations: 2 })
+  expect(plan.removeGenerations.map(point => point.generationId)).toEqual([first.generationId])
+  faults.policyDirectory = f.directory
+  faults.afterValue = 2
+  await expect(f.owner.retentionApply(plan)).rejects.toMatchObject({ code: 'RECOVERY_RETENTION_UNCONFIRMED' })
+  expect(f.owner.status().issue).toBe('RECOVERY_RETENTION_UNCONFIRMED')
+  expect((await f.owner.inspect(first.generationId)).manifestHash).toBe(first.manifestHash)
+  await expect(f.owner.retentionInspect()).rejects.toMatchObject({ code: 'RECOVERY_RETENTION_UNCONFIRMED' })
+  faults.policyDirectory = ''
+  const cold = open(f.directory, [f.source])
+  expect(await cold.retentionInspect()).toMatchObject({ ordinaryGenerations: 2, configuration: 'confirmed' })
+  const current = await cold.retentionPreview({ ordinaryGenerations: 2 })
+  expect((await cold.retentionApply(current)).removedGenerationIds).toEqual([first.generationId])
+})
+
+it('keeps capture and restore inspection available while an unreadable retention setting blocks cleanup', async () => {
+  const f = await fixture(), original = await f.capture('protected historical data')
+  await f.capture('second')
+  const corrupt = 'invalid original setting'
+  await writeFile(f.policyPath, corrupt)
+  const current = await f.capture('live owner still capturing')
+  expect(current.gaps).toEqual([])
+  expect(f.owner.status().issue).toBe('RECOVERY_RETENTION_UNCONFIRMED')
+  await expect(f.owner.retentionPreview({ ordinaryGenerations: 2 })).rejects.toMatchObject({ code: 'RECOVERY_RETENTION_UNCONFIRMED' })
+  expect(await readFile(f.policyPath, 'utf8')).toBe(corrupt)
+  expect((await f.owner.inspect(original.generationId)).manifestHash).toBe(original.manifestHash)
+})
