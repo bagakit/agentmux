@@ -2,6 +2,7 @@ import { projectConversationTimeline } from '../src/conversation-timeline.js'
 import { afterEach, expect, it, vi } from 'vitest'
 import { appendFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { settledConversationOpening } from './helpers/settled-conversation-opening.js'
 import { paginatedFixture, user, source, turn, jsonl } from './helpers/codex-paginated.js'
 import { createNativeInputCorrelation } from '../src/native-input-correlation.js'
 import { confirmNativeInputAdoption } from '../src/native-input-adoption.js'
@@ -35,7 +36,7 @@ async function fixture(kind: 'prompt' | 'message' = 'prompt') {
     title: 'Prompt', content: 'Original user content', publicContent: 'confirmed', inputRef: key, authorHuman: true }
   const native = (id = 'canonical-user') => { const row = user(id, [{ type: 'text', text: admission.intent!.prompt }]); row.payload.item.client_id = token; return row }
   return { ...f, key, admission, captured, native, checkpoint, async capture() { await f.store.applyTimelineMutation({ type: 'append', agentSessionId: key.agentSessionId, item: captured }) },
-    async read(cursor?: string, limit = 100) { let page = await f.client.readAgentConversation({ hostId: 'local', agentSessionId: key.agentSessionId, limit, ...(cursor ? { cursor } : {}) }), pending: ConversationWindowAssembly | undefined
+    async read(cursor?: string, limit = 100) { let page = await settledConversationOpening(input => f.client.readAgentConversation(input), { hostId: 'local', agentSessionId: key.agentSessionId, limit, ...(cursor ? { cursor } : {}) }), pending: ConversationWindowAssembly | undefined
       for (;;) { const read = consumeConversationWindowPage(page, pending); if (read.kind === 'complete') return { page, snapshot: read.snapshot }; pending = read.pending
         page = await f.client.readAgentConversation({ hostId: 'local', agentSessionId: key.agentSessionId, cursor: page.nextCursor!, limit }) } } }
 }
@@ -100,6 +101,7 @@ it.each([1, 2])('keeps already accepted unconfirmed canonical candidates when a 
   const before = await f.read(); unavailable.mockRestore()
   expect(before.snapshot.units).toHaveLength(count + 1)
   const candidate = before.snapshot.units.flatMap(unit => unit.records).find(record => record.original.kind === 'native')!
+  if (candidate.original.kind !== 'native') throw Error('Expected the original native input')
   expect(candidate.original.item.conversation?.adoptedInput).toBeUndefined()
   expect(candidate.original.item.conversationDiagnostic?.code).toBe('CONVERSATION_INPUT_ADOPTION_UNCONFIRMED')
   expect(before.snapshot.units.flatMap(unit => unit.event.diagnostics ?? []).map(diagnostic => diagnostic.code)).toContain('CONVERSATION_INPUT_ADOPTION_UNCONFIRMED')
@@ -128,19 +130,27 @@ it.each([true, false])('retains known adoption counterevidence after the origina
   await f.store.applyTimelineMutation({ type: 'append', agentSessionId: f.key.agentSessionId, item: { ...f.captured, id: 'late-original-capture' } })
   const input = { hostId: 'local', agentSessionId: f.key.agentSessionId,
     checkpoint: result.page.window.checkpoint, view: result.page.window.view!, limit: 100, maxBytes: 4 * 1024 * 1024 }
-  let changed = await f.client.readConversationChanges(input), pending: ConversationWindowAssembly | undefined, read = consumeConversationWindowPage(changed)
-  for (let i = 0; read.kind === 'pending' && i < 15; i++) {
-    pending = read.pending; changed = await f.client.readConversationChanges({ ...input, cursor: changed.nextCursor! }); read = consumeConversationWindowPage(changed, pending)
+  let changed = await f.client.readConversationChanges(input), read = consumeConversationWindowPage(changed)
+  for (let i = 0; read.kind === 'pending' || changed.more; i++) {
+    expect(i).toBeLessThan(25)
+    if (read.kind === 'pending') {
+      changed = await f.client.readConversationChanges({ ...input, cursor: changed.nextCursor! })
+      read = consumeConversationWindowPage(changed, read.pending)
+    } else {
+      input.checkpoint = changed.window.checkpoint
+      input.view = changed.window.view!
+      changed = await f.client.readConversationChanges(input)
+      read = consumeConversationWindowPage(changed)
+    }
   }
-  expect(read.kind).toBe('complete'); if (read.kind !== 'complete') throw Error('Expected bounded complete window')
-  const late = read.snapshot.units.find(unit => unit.records.some(record => record.original.item.id === 'late-original-capture'))!
+  const late = read.snapshot.units.find(unit => unit.records.some(record => record.reference?.source.recordId === 'late-original-capture'))!
   expect(late.records).toHaveLength(1); expect(late.event.inputAdoption?.witnesses).toHaveLength(2)
   expect(read.snapshot.units.flatMap(unit => unit.event.diagnostics ?? []).map(diagnostic => diagnostic.code)).toContain('CONVERSATION_INPUT_ADOPTION_AMBIGUOUS')
 })
 
 it('retains two genuine semantic items for one token as ambiguous originals and never picks a page-order winner', async () => {
   const f = await fixture(); await f.capture(); await appendFile(f.transcriptPath, jsonl([f.native('first-native'), f.native('second-native')]))
-  const declared = await f.client.readAgentConversation({ hostId: 'local', agentSessionId: f.key.agentSessionId, limit: 100 })
+  const declared = await settledConversationOpening(input => f.client.readAgentConversation(input), { hostId: 'local', agentSessionId: f.key.agentSessionId, limit: 100 })
   expect(declared.window.itemCount).toBe(3)
   const result = await f.read()
   expect(result.snapshot.units).toHaveLength(3)
@@ -210,10 +220,12 @@ it('does not let an old witness adopt a changed original version, and preserves 
   expect(foreign.events).toHaveLength(2)
   const candidate = structuredClone(raw.items[0]!)
   candidate.id = 'other-physical-original'; delete candidate.conversation!.adoptedInput
-  candidate.conversation!.nativeInput!.semanticItemId = 'other-semantic-original'
+  const nativeInput = candidate.conversation!.nativeInput!
+  if (nativeInput.turnId === undefined) throw Error('Expected the turn-scoped input')
+  nativeInput.semanticItemId = 'other-semantic-original'
   expect(projectConversationTimeline({ ...input, historyPage: { ...raw, items: [candidate] } }).events).toHaveLength(2)
   for (const changed of [
-    { ...candidate, turnId: 'other-turn', conversation: { nativeInput: { ...candidate.conversation!.nativeInput!, turnId: 'other-turn' } } },
+    { ...candidate, turnId: 'other-turn', conversation: { nativeInput: { ...nativeInput, turnId: 'other-turn' } } },
     { ...candidate, conversation: { nativeInput: { ...candidate.conversation!.nativeInput!, clientCorrelation: createNativeInputCorrelation(f.key) } } },
     { ...candidate, conversation: { nativeInput: { ...candidate.conversation!.nativeInput!, source: { ...source, nativeSessionId: 'foreign-native' } } } }
   ]) {
@@ -240,7 +252,7 @@ it('the original Reader preserves exact adoption through normal witness growth a
     nativePage: async (cursor, limit) => { const before = native.length - Number(cursor ?? 0), start = Math.max(0, before - limit)
       return { agentSessionId: f.key.agentSessionId, source, items: native.slice(start, before), nextCursor: start ? String(native.length - start) : null, changesCursor: checkpoint.cursor } } }
   const ref = { hostId: 'local', agentSessionId: f.key.agentSessionId }
-  let page = await readOriginalWindow({ ...ref, limit: 100, maxBytes: 4 * 1024 * 1024 }, port), pending: ConversationWindowAssembly | undefined, last
+  let page = await settledConversationOpening(input => readOriginalWindow(input, port), { ...ref, limit: 100, maxBytes: 4 * 1024 * 1024 }), pending: ConversationWindowAssembly | undefined, last
   for (let count = 0; count < 200; count++) {
     const result = consumeConversationWindowPage(page, pending)
     if (result.kind === 'complete') { last = result.snapshot; pending = undefined } else pending = result.pending
@@ -251,7 +263,7 @@ it('the original Reader preserves exact adoption through normal witness growth a
   expect(last!.units.flatMap(unit => unit.event.diagnostics ?? []).map(diagnostic => diagnostic.code)).not.toContain('CONVERSATION_INPUT_ADOPTION_COVERAGE_UNKNOWN')
   const original = last!.units.find(unit => unit.records.some(record => record.original.kind === 'captured'))!
   expect(original.records).toHaveLength(2); expect(original.event.inputAdoption?.unconfirmed).toBeUndefined()
-  expect(last!.units.flatMap(unit => unit.records).every(record => record.original.kind === 'captured' || record.original.item.contentParts.length > 0)).toBe(true)
+  expect(last!.units.flatMap(unit => unit.records).every(record => record.original.kind === 'captured' || record.original.kind === 'native' && record.original.item.contentParts.length > 0)).toBe(true)
   expect(port.nativeChanges).not.toHaveBeenCalled()
 })
 
