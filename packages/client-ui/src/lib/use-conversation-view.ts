@@ -1,3 +1,4 @@
+import { createConversationViewCustody } from './conversation-view-custody.js'
 import { readConversationProcessDetail } from './read-conversation-process-detail.js'
 import { projectConversationWindowReading } from './conversation-records.js'
 import { mintObjectId } from '@agentmux/core/object-id'
@@ -116,27 +117,6 @@ function wouldLoseReadRecords(prior: ConversationWindowSnapshot, next: Conversat
   })
 }
 
-/** Only resource custody: displayed frames, retained intent and an unfinished read
- * can independently hold the same Core view. Observers own no frame lease. */
-function createViewCustody() {
-  const clients = new Map<ConversationViewClient, Map<string, { token: string; count: number }>>()
-  return (client: ConversationViewClient, reference: ConversationRef, window: Pick<ConversationWindowSnapshot['window'], 'id' | 'view' | 'replay'>) => {
-    const views = clients.get(client) ?? new Map<string, { token: string; count: number }>()
-    clients.set(client, views)
-    const view = views.get(window.id) ?? { token: window.view ?? window.replay, count: 0 }
-    views.set(window.id, view); view.count++
-    let released = false
-    return () => {
-      if (released) return
-      released = true
-      if (--view.count) return
-      views.delete(window.id)
-      if (!views.size) clients.delete(client)
-      void client.releaseConversationView({ ...reference, view: view.token }).catch(() => {})
-    }
-  }
-}
-
 /** Presentation lifetime for the original public Reader. The client retains only
  * complete accepted frames and transport assembly; Core owns source pages/joins. */
 export function useConversationView(client: ConversationViewClient | null, reference: ConversationRef | undefined, active: boolean,
@@ -146,7 +126,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
   const inputProjection = options.inputProjection
   const [state, setState] = useState<ViewState>(empty)
   const snapshot = state.snapshot && reference && state.snapshot.hostId === reference.hostId && state.snapshot.agentSessionId === reference.agentSessionId ? state.snapshot : null
-  const custody = useMemo(createViewCustody, [])
+  const custody = useMemo(createConversationViewCustody, [])
   const frameSources = useRef(new WeakMap<ConversationWindowSnapshot, { client: ConversationViewClient; reference: ConversationRef }>())
   const holdFrame = useCallback((frame: ConversationWindowSnapshot) => {
     // Complete frames are registered at assembly, before they can reach presentation.

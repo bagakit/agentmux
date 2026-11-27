@@ -3,6 +3,7 @@ import { consumeConversationWindowPage, projectConversationWindow, CONVERSATION_
   type ConversationCheckpoint, type ConversationWindowAssembly, type ConversationWindowSnapshot } from '@agentmux/core/conversation'
 import type { MoteDialogueLink } from '@agentmux/core/mote-dialogue'
 import type { ConversationViewClient } from '../lib/use-conversation-view.js'
+import { createConversationViewCustody } from '../lib/conversation-view-custody.js'
 import { readConversationProcessDetail } from '../lib/read-conversation-process-detail.js'
 import { describeConversationWindow } from '../lib/conversation-records.js'
 import { createSpeakerResolver, type DescribeSpeaker } from '../lib/conversation-speaker.js'
@@ -44,28 +45,32 @@ function BoundedPeriod({ source, client, visible, name, geometry, describeSpeake
   const reference = useMemo(() => ({ hostId: source.reference.hostId, agentSessionId: source.reference.sessionId }), [source.reference.hostId, source.reference.sessionId])
   const [snapshot, setSnapshot] = useState<ConversationWindowSnapshot | null>(null), [busy, setBusy] = useState(false)
   const [issue, setIssue] = useState<string | null>(null), [more, setMore] = useState(true)
+  const custody = useMemo(createConversationViewCustody, [])
   const owner = useRef({ alive: true, request: null as AbortController | null, snapshot: null as ConversationWindowSnapshot | null,
-    checkpoint: after, more: true, initialized: false, views: new Set<string>() })
+    checkpoint: after, more: true, initialized: false, release: undefined as (() => void) | undefined })
   const read = useCallback(async () => {
     const current = owner.current
     if (!client || !visible || current.request || !current.more) return
     const controller = new AbortController(); current.request = controller
     setBusy(true); setIssue(null)
     let assembly: ConversationWindowAssembly | undefined, cursor: string | undefined
+    let heldId = current.snapshot?.window.id
+    let release = current.snapshot ? custody(client, reference, current.snapshot.window) : undefined
     try {
       do {
         const page = await client.readConversationChanges({ ...reference, checkpoint: current.checkpoint, through,
           ...(current.snapshot?.window.view ? { view: current.snapshot.window.view } : {}), ...(cursor ? { cursor } : {}),
           processDetails: 'deferred', limit: 100, maxBytes: CONVERSATION_MAX_READ_BYTES }, { signal: controller.signal })
-        const view = page.window.view ?? page.window.replay
-        if (!current.alive) { void client.releaseConversationView({ ...reference, view }).catch(() => {}); return }
-        current.views.add(view)
-        if (controller.signal.aborted) {
-          if (view !== current.snapshot?.window.view) { current.views.delete(view); void client.releaseConversationView({ ...reference, view }).catch(() => {}) }
-          return
+        if (heldId !== page.window.id) {
+          release?.()
+          release = custody(client, reference, page.window)
+          heldId = page.window.id
         }
+        if (!current.alive || controller.signal.aborted) return
         const consumed = consumeConversationWindowPage(page, assembly)
         if (consumed.kind === 'complete') {
+          current.release?.()
+          current.release = release; release = undefined
           current.snapshot = consumed.snapshot; current.checkpoint = page.checkpoint; current.more = page.more; current.initialized = true
           setSnapshot(consumed.snapshot); setMore(page.more); break
         }
@@ -74,8 +79,11 @@ function BoundedPeriod({ source, client, visible, name, geometry, describeSpeake
         cursor = page.nextCursor
       } while (true)
     } catch (error) { if (current.alive && !controller.signal.aborted) setIssue(error instanceof Error ? error.message : String(error)) }
-    finally { if (current.request === controller) { current.request = null; if (current.alive) setBusy(false) } }
-  }, [client, reference, through, visible])
+    finally {
+      release?.()
+      if (current.request === controller) { current.request = null; if (current.alive) setBusy(false) }
+    }
+  }, [client, custody, reference, through, visible])
   useEffect(() => {
     if (visible && !owner.current.initialized) void read()
     return () => {
@@ -87,7 +95,7 @@ function BoundedPeriod({ source, client, visible, name, geometry, describeSpeake
   }, [visible, read])
   useEffect(() => {
     const current = owner.current; current.alive = true
-    return () => { current.alive = false; current.request?.abort(); if (client) for (const view of current.views) void client.releaseConversationView({ ...reference, view }).catch(() => {}) }
+    return () => { current.alive = false; current.request?.abort(); current.release?.(); current.release = undefined }
   }, [client, reference])
   const reading = useMemo(() => snapshot ? describeConversationWindow(projectConversationWindow(snapshot)) : null, [snapshot])
   const describe = useMemo<DescribeSpeaker>(() => {
