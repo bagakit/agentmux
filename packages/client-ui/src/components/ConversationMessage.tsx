@@ -352,7 +352,8 @@ export function ConversationMessage({
     : speaker?.role === 'human' ? conversationHumanName(speaker, selfLabel)
     : described?.name ?? name ?? (isPeerAgent ? speaker.id : isSystemContext ? 'AgentMux' : speaker ? 'Assistant' : 'Activity')
   const speechAgent = recordedSpeaker?.role === 'agent' && agentReference && !agentReference.declared &&
-    !compact && !embeddedContent && !nativeCollaboration && !isTraceOnly && messagePhase !== 'progress' && !continuation
+    !compact && !embeddedContent && !nativeCollaboration && !isTraceOnly && !continuation &&
+    (messagePhase !== 'progress' || !isPeerAgent && !recordedIdentity)
   const person = speechAgent
     ? { name: senderName, identified: true, sessionId: recordedSpeaker.id, key: JSON.stringify([recordSourceKey, messageId, recordedSpeaker.id]) }
     : !bodyFirst && !agentReference && !isDeclaredSender && (speaker?.role === 'human' || speaker?.role === 'external')

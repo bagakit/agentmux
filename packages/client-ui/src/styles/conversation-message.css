@@ -81,10 +81,11 @@
   height: 32px;
   background: transparent;
 }
-/* Ordinary replies from the executing Agent continue on the reading surface. */
-.log-turn[data-message-bubble='true'][data-speaker-role='agent']:not([data-speaker-relation='other-agent'], [data-recorded-identity], [data-process-content], [data-native-collaboration]) {
+/* The executing Agent's public speech shares one reading surface. */
+.log-turn[data-speaker-role='agent']:is([data-message-bubble='true'], [data-message-phase='progress']):not([data-compact='true'], [data-speaker-relation='other-agent'], [data-recorded-identity], [data-process-content], [data-native-collaboration], [data-trace-only]) {
   background: transparent;
   box-shadow: none;
+  margin-inline: 0;
   padding-inline-start: 0;
   --conversation-sender-ink: color-mix(in srgb, var(--green) 34%, var(--text-2));
 }
