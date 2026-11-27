@@ -125,6 +125,48 @@ it('names the actual common native record without reading metadata on mount or r
   expect((await store.list(scope)).points[0]).toMatchObject({ name: 'Named original input', reference: ref() })
   expect(host.querySelector('[data-native-record-id="original-message"] .log-turn__text p')).toBe(body); expect(range.toString()).toBe('Original body remains selectable.'); expect(document.body.textContent).toContain('已保存，可从阅读点列表返回。')
 })
+it('keeps saving and an uncertain result in the original bookmark slot with explicit retry', async () => {
+  let fail!: (error: Error) => void
+  vi.mocked(api.landmarks.list).mockImplementationOnce(() => new Promise((_resolve, reject) => { fail = reject }))
+  await render(<ConversationView page={page()} sessionId={scope.agentSessionId} executionHostId={scope.hostId} renderRecordActions={renderConversationLandmarkAction}/>)
+  const record = host.querySelector('[data-native-record-id="original-message"]')!
+  const body = record.querySelector('.log-turn__body')!
+  const bookmark = record.querySelector<HTMLButtonElement>('.conversation-landmark__trigger')!
+  await click(bookmark)
+  expect(bookmark.getAttribute('aria-busy')).toBe('true')
+  expect(bookmark.querySelector('[data-semantic-icon="status.loading"]')).not.toBeNull()
+  expect(record.querySelector('[role="status"]')?.className).toBe('conversation-landmark__announcement')
+  expect(record.querySelector('.log-turn__body')).toBe(body)
+  await click(bookmark)
+  expect(api.landmarks.list).toHaveBeenCalledTimes(1)
+  await act(async () => fail(new Error('原收藏结果未确认，可核对后重试。')))
+  expect(bookmark.getAttribute('aria-busy')).toBeNull()
+  expect(bookmark.querySelector('[data-semantic-icon="status.info"]')).not.toBeNull()
+  expect(document.querySelector('[data-capture-result]')).toBeNull()
+  await click(bookmark)
+  expect(document.querySelector('[data-capture-result]')?.textContent).toContain('原收藏结果未确认，可核对后重试。')
+  expect(api.landmarks.list).toHaveBeenCalledTimes(1)
+  vi.mocked(api.landmarks.list).mockRejectedValueOnce(new Error('暂时无法读取保存结果。'))
+  await click(button('重试收藏'))
+  expect(api.landmarks.list).toHaveBeenCalledTimes(2)
+  expect(record.querySelector('.conversation-landmark__trigger')).toBe(bookmark)
+  expect(record.querySelector('.log-turn__body')).toBe(body)
+})
+it('keeps save feedback in the panel anchored to More when filing from the message menu', async () => {
+  let fail!: (error: Error) => void
+  vi.mocked(api.landmarks.list).mockImplementationOnce(() => new Promise((_resolve, reject) => { fail = reject }))
+  await render(<ConversationView page={page()} sessionId={scope.agentSessionId} executionHostId={scope.hostId} renderRecordActions={renderConversationLandmarkAction}/>)
+  const more = host.querySelector<HTMLElement>('[data-native-record-id="original-message"] .conversation-actions-trigger')!
+  await click(more)
+  await click(button('收藏今日日记'))
+  const panel = document.querySelector('[data-capture-result]')!
+  expect(panel.textContent).toContain('正在保存…')
+  await act(async () => fail(new Error('笔记服务暂时不可用。')))
+  expect(document.querySelector('[data-capture-result]')).toBe(panel)
+  expect(panel.textContent).toContain('笔记服务暂时不可用。')
+  await click(named('关闭收藏到今日日记'))
+  expect(document.activeElement).toBe(more)
+})
 it('message menu names the original point and opens the same reader’s list', async () => {
   await render(<ActivityView sessionId={scope.agentSessionId} executionHostId={scope.hostId} nativeHistoryPage={page()}
     items={[]} capability="complete-events" renderRecordActions={renderConversationLandmarkAction}
