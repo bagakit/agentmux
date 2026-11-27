@@ -314,6 +314,8 @@ Desktop 与 Mobile 共用 [`CapturedProcessRecord`](../../packages/client-ui/src
 
 聊天页的身份轴 [`ConversationAxis`](../../apps/desktop/src/renderer/src/components/ConversationAxis.tsx)、正文 [`AgentMarkdown`](../../packages/client-ui/src/components/AgentMarkdown.tsx)、请求回答卡 `AgentInteractionCard`、IME 输入框 [`ComposerTextarea`](../../packages/client-ui/src/input/ComposerTextarea.tsx)、状态点 [`StatusDot`](../../apps/desktop/src/renderer/src/components/StatusDot.tsx) 与服务窗 [`ServiceWindowNotice`](../../apps/desktop/src/renderer/src/components/ServiceWindowNotice.tsx) 各自持有对应事实，没有聊天专用的副本；Activity 的标尺是 `ConversationReadingRuler`，Activity 内部目前没有独立的行、Run 或回合组件。
 
+标尺用阅读视口已观测的尾部位置和当前窗口选取记录。滚动、实际布局变化和返回最新沿阅读视口的原入口更新位置，标尺渲染沿用该结果。
+
 #### Workflow 组件与 a11y
 
 正式 Desktop 对话经 `SessionPane`／`SessionActivityPresentation` → `ActivityView` → [`ConversationProcessSurface`](../../apps/desktop/src/renderer/src/components/ConversationProcessSurface.tsx) → [`NativeProcessObservation`](../../packages/client-ui/src/components/NativeProcessObservation.tsx) 消费共同观察组件。`RecordedStepsCard` 与宿主的摘要 slot 使用同一个 `RecordedProcessObservation`；`ObservedProcessDock` 只提供受控摘要外壳，共同几何由 [`workflow-observation.css`](../../packages/client-ui/src/styles/workflow-observation.css) 持有。每个展示工作面通过自己的 React context 提供 `AgentSessionComposer` → `AgentComposer.aboveInput` 的 DOM 放置点，所选过程身份留在该 `ActivityView`，不新增 Reader、事实缓存或持久 Store。范围与阅读行为见[对话行为合同](../design/behavior/conversation-mode.md#可复用对话与-workflow-表面组件)，视觉见[共同组件密度](../design/presentation/conversation-mode.md#可复用对话与-workflow-组件密度)。
