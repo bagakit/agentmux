@@ -82,6 +82,13 @@ export const AUTHORED_ICON_DEFINITIONS = {
       motion: { kind: "still", animation: "none", description: "对象轮廓与连接保持静止，当前活动由独立状态槽表达。", trigger: "原Workflow对象或目的地显示；不表示当前执行、阶段数或进度。" }
     }
   },
+  "receipt-tick": {
+    shapes: [["path", { d: "M4.5 12.5 9.5 16.5 19.5 7.5" }]],
+    design: {
+      rest: "A short downstroke and a longer rising stroke form a shallow tick beside the last line of a message.",
+      motion: { kind: "still", animation: "none", description: "The receipt stays still.", trigger: "The original input submission reports admitted." }
+    }
+  },
   "composer-send-up": {
     shapes: [["path", {
       d: "M10.9 3.8Q12 2.7 13.1 3.8L19.7 10.4Q20.6 11.3 19.7 12.2" +
