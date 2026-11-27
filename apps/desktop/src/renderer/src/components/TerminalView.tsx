@@ -1,4 +1,4 @@
-import { applyTerminalCheckpoint } from '@agentmux/terminal-semantics'
+import { applyTerminalCheckpoint, terminalGridMatches } from '@agentmux/terminal-semantics'
 import type { TerminalSessionSnapshot } from '../../../shared/contracts'
 import { observeResolvedTheme } from '@agentmux/client-ui/theme'
 import { TextInput } from '@agentmux/client-ui/input'
@@ -429,6 +429,7 @@ function TerminalViewOwner({
     return () => { observingHistoryBoundary.current = false }
   }, [refreshHistoryBoundary])
   const [replaySizeUnknown, setReplaySizeUnknown] = useState(false)
+  const [parserIssue, setParserIssue] = useState<'grid' | 'unicode' | null>(null)
   const [continuationAbsence, setContinuationAbsence] = useState<TerminalContinuationAbsence | null>(null)
   const [viewportSyncFailed, setViewportSyncFailed] = useState(false)
   const [searchOpen, setSearchOpen] = useState(false)
@@ -741,6 +742,7 @@ function TerminalViewOwner({
     setHistoryPolicyFailure(null)
     setHistoryBoundary(null)
     setReplaySizeUnknown(false)
+    setParserIssue(null)
     setContinuationAbsence(null)
     setViewportSyncFailed(false)
     setPathActions(null)
@@ -970,10 +972,8 @@ function TerminalViewOwner({
     // 所以这一步紧跟 open()、排在下面 attach 里首个 replay write 之前。返回值就地断言，
     // 把"只 load 没激活"（loadAddon 只登记版本、不改 activeVersion）这种静默失效挡在启动期。
     // 这个 addon 的 dispose 是空操作、不持有任何可泄漏资源，故不计入下方的 addon owner 账。
-    const activeUnicodeVersion = activateTerminalUnicodeWidth(terminal)
-    if (activeUnicodeVersion !== UNICODE_WIDTH_VERSION) {
-      console.warn(`[terminal] Unicode width table did not activate (active=${activeUnicodeVersion})`)
-    }
+    const unicodeMatches = activateTerminalUnicodeWidth(terminal) === UNICODE_WIDTH_VERSION
+    if (!unicodeMatches) setParserIssue('unicode')
 
     // One bounded native-cell window supplies the same bare and declared targets
     // used by the context menu, without reading the filesystem or original history.
@@ -1207,6 +1207,7 @@ function TerminalViewOwner({
     }
     inputGeometryRef.current = inputGeometry
     let cursor = 0
+    let parserAppliedBytes: number | undefined
     let readingCutKnown = false
     let newReadingIntent = false
     const caretAtMount = revealedCaretNonceRef.current
@@ -1246,6 +1247,7 @@ function TerminalViewOwner({
         const buffer = terminal.buffer.active
         return {
           attachmentId, latestOutputBytes: latestObservedOutputBytes, cursorBytes: cursor,
+          ...(parserAppliedBytes === undefined ? {} : { parserAppliedBytes }),
           pendingBytes: pending.length ? pendingBytes : 0, pendingBatches: pending.length,
           liveQueueBytes: liveOutputQueue.byteLength, liveQueueItems: liveOutputQueue.length,
           cols: terminal.cols, rows: terminal.rows, baseY: buffer.baseY, viewportY: buffer.viewportY,
@@ -1505,6 +1507,7 @@ function TerminalViewOwner({
           write: writeHistoricalOutput
         })
         if (disposed) return
+        if (recovered.cursor > cursor) parserAppliedBytes = recovered.cursor
         cursor = recovered.cursor
         if (recovered.incomplete) setHistoryReadFailure(true)
         else historyReadIncidentActive = false
@@ -1532,7 +1535,7 @@ function TerminalViewOwner({
     // Initial attach and reconnect consume the same authoritative ordering. Synthetic bytes
     // bypass original-output inspectors, while input readiness keeps its existing live owner.
     const applyContinuation = async (snapshot: Pick<AgentMuxRunAttachment, 'terminal' | 'replay' | 'resizeRevision'> & { run: Pick<AgentMuxRunAttachment['run'], 'runId' | 'latestOutputBytes'> }, preserve = false): Promise<boolean> => {
-      latestObservedOutputBytes = snapshot.run.latestOutputBytes
+      latestObservedOutputBytes = Math.max(latestObservedOutputBytes, snapshot.run.latestOutputBytes)
       continuationObservation = { type: snapshot.terminal.type,
         ...('reason' in snapshot.terminal ? { reason: snapshot.terminal.reason } : {}) }
       incidents?.mark('replay-started')
@@ -1560,6 +1563,7 @@ function TerminalViewOwner({
       }
       replayingContinuation = true
       if (!preserve) readingCutKnown = false
+      let gridMatches = true
       try {
         let geometrySteps = 0
         for (let index = 0; index < steps.length; index += 1) {
@@ -1569,7 +1573,8 @@ function TerminalViewOwner({
             if (preserve) continue
             const checkpoint = step.checkpoint
             if (historyPolicy?.status !== 'observed') return false
-            await applyTerminalCheckpoint(terminal, checkpoint, step.restoreBytes, {
+            parserAppliedBytes = undefined
+            gridMatches = await applyTerminalCheckpoint(terminal, checkpoint, step.restoreBytes, {
               scrollbackRows: historyPolicy.scrollbackRows,
               resize: size => viewport.acceptOwnerSize(size),
               write: bytes => restoreTerminalCheckpoint(bytes, async data => {
@@ -1579,10 +1584,12 @@ function TerminalViewOwner({
             })
             if (disposed) return false
             cursor = step.checkpoint.throughByte
+            if (gridMatches && unicodeMatches) parserAppliedBytes = cursor
             resizeRevision = step.checkpoint.resizeRevision
           } else if (step.type === 'resized') {
             if (preserve && step.resizeRevision <= resizeRevision) continue
             viewport.acceptOwnerSize(step.size)
+            gridMatches &&= terminalGridMatches(terminal, step.size)
             resizeRevision = step.resizeRevision
             // Metadata can reflow long history too. It gets the same host-task opportunity as bytes.
             if (++geometrySteps >= 16) {
@@ -1604,15 +1611,21 @@ function TerminalViewOwner({
             if (preserve) {
               const composed = composeTerminalLiveOutputWrite(batch, cursor)
               if (composed.gap) throw new Error('Refresh does not cover this Region’s displayed byte cursor.')
-              if (composed.dataBytes.byteLength) await hydrateTerminalReplay([
-                { dataBytes: composed.dataBytes, endByte: composed.cursor }
-              ], data => writeOutput(data, 'history'))
+              if (composed.dataBytes.byteLength) {
+                await hydrateTerminalReplay([{ dataBytes: composed.dataBytes, endByte: composed.cursor }], data => writeOutput(data, 'history'))
+                if (!disposed) parserAppliedBytes = composed.cursor
+              }
               cursor = composed.cursor
-            } else cursor = await hydrateTerminalReplay(batch, data => writeOutput(data, 'history')) ?? cursor
+            } else {
+              const applied = await hydrateTerminalReplay(batch, data => writeOutput(data, 'history'))
+              if (applied !== null && !disposed) parserAppliedBytes = cursor = applied
+            }
           }
         }
         resizeRevision = snapshot.resizeRevision
-        continuationKnown = snapshot.terminal.type === 'basic-vt'
+        const hasCheckpoint = snapshot.terminal.type === 'basic-vt'
+        continuationKnown = hasCheckpoint && gridMatches && unicodeMatches
+        if (hasCheckpoint) setParserIssue(!gridMatches ? 'grid' : unicodeMatches ? null : 'unicode')
         if (!preserve) readingCutKnown = continuationKnown
         if (continuationKnown) {
           historyPolicyPending = false
@@ -1631,7 +1644,9 @@ function TerminalViewOwner({
       cursor = Math.max(cursor, snapshot.run.latestOutputBytes)
       resizeRevision = snapshot.resizeRevision
       if (typeof snapshot.run.cols === 'number' && typeof snapshot.run.rows === 'number') {
-        viewport.acceptOwnerSize({ cols: snapshot.run.cols, rows: snapshot.run.rows })
+        const size = { cols: snapshot.run.cols, rows: snapshot.run.rows }
+        viewport.acceptOwnerSize(size)
+        if (!terminalGridMatches(terminal, size)) setParserIssue('grid')
       }
       liveGapRedrawPending = false
       recordContinuationAbsence(absence)
@@ -1698,6 +1713,10 @@ function TerminalViewOwner({
             recordContinuationAbsence({ type: 'unavailable', reason: 'source_gap' })
           }
           viewport.acceptOwnerSize(resize.size)
+          if (!terminalGridMatches(terminal, resize.size)) {
+            continuationKnown = readingCutKnown = false
+            setParserIssue('grid')
+          }
           resizeRevision = resize.resizeRevision
           if (++geometrySteps >= 16 && liveOutputQueue.length > 0) {
             geometrySteps = 0
@@ -1734,6 +1753,7 @@ function TerminalViewOwner({
         const data = composed.dataBytes
         const nextCursor = composed.cursor
         await writeOutput(data, 'live')
+        if (!disposed) parserAppliedBytes = nextCursor
         cursor = nextCursor
         if (liveOutputQueue.length > 0) await yieldTerminalWork()
       }
@@ -2034,12 +2054,15 @@ function TerminalViewOwner({
           result.session.control.hostId !== session.control.hostId || result.session.control.run.runId !== session.control.run.runId) {
           throw new Error('The attachment observation did not confirm this original Session and Run. The original Region is kept.')
         }
-        latestObservedOutputBytes = result.session.latestOutputBytes
+        latestObservedOutputBytes = Math.max(latestObservedOutputBytes, result.session.latestOutputBytes)
         incidents?.mark('attach-received')
         if (result.terminal.type === 'not-requested') throw new Error('The Runtime did not provide the requested terminal representation.')
         const restored = result.terminal.type === 'basic-vt'
         const hasReplay = restored || result.replay.some((chunk) => chunk.dataBytes.byteLength > 0)
-        if (!preserve && !restored && result.currentSize) viewport.acceptOwnerSize(result.currentSize)
+        if (!preserve && !restored && result.currentSize) {
+          viewport.acceptOwnerSize(result.currentSize)
+          if (!terminalGridMatches(terminal, result.currentSize)) setParserIssue('grid')
+        }
         setReplaySizeUnknown(hasReplay && !restored && result.currentSize === null)
         if (result.terminal.type === 'unknown' || result.terminal.type === 'unavailable') setContinuationAbsence(result.terminal)
         if (result.gap && !restored) {
@@ -2442,7 +2465,7 @@ function TerminalViewOwner({
     )
   )
   const replayGeometryNotice = serviceNoticeToRender(classifyServiceNotice(
-    terminalReplayGeometryOutcome(replaySizeUnknown, session.processState), observationAvailable
+    terminalReplayGeometryOutcome(replaySizeUnknown, session.processState, parserIssue), observationAvailable
   ))
   const viewportSyncNotice = serviceNoticeToRender(classifyServiceNotice(
     terminalViewportSyncOutcome(viewportSyncFailed, session.processState), observationAvailable
@@ -2654,6 +2677,7 @@ function TerminalViewOwner({
                   searchWith(event.target.value, searchToggles)
                 }}
                 onKeyDown={(event) => {
+                  if (isImeOwnedKeyboardEvent(event)) return
                   if (event.key === 'Enter') searchWith(searchQuery, searchToggles, event.shiftKey)
                   if (event.key === 'Escape') closeSearch()
                 }}
@@ -2677,7 +2701,6 @@ function TerminalViewOwner({
                   title={label}
                   aria-label={label}
                   aria-pressed={searchToggles[key]}
-                  if (isImeOwnedKeyboardEvent(event)) return
                   data-active={searchToggles[key] ? '' : undefined}
                   onClick={() => {
                     const next = toggleTerminalSearch(searchToggles, key)

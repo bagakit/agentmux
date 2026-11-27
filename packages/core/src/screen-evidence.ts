@@ -26,7 +26,7 @@ type ScreenInvalidation = {
 }
 
 class ScreenObservationInvalidated extends AgentMuxError {
-  constructor(readonly invalidation: ScreenInvalidation, phase: 'handshake' | 'frame-scan' | 'registered-wait') {
+  constructor(readonly invalidation: ScreenInvalidation, phase: 'handshake' | 'registered-wait') {
     super('Terminal screen observation was invalidated.', 'AGENT_PROMPT_READINESS_CANCELLED',
       JSON.stringify({ ...invalidation, phase }))
   }
@@ -206,14 +206,14 @@ export class AgentScreenEvidenceStore {
       if (evidence) evidence.accept(event)
       else pending.push(event)
     }
-    const invalidationError = (phase: 'handshake' | 'frame-scan'): Error => {
-      // A real terminal failure queued during a superseded handshake/scan must
+    const invalidationError = (): Error => {
+      // A real terminal failure queued during a superseded handshake must
       // not disappear when the same-Run geometry invalidation is continued.
       const failure = pending.find(event => event.type === 'gap' || event.type === 'error' || event.type === 'exit')
       if (failure?.type === 'error') return failure.error
       if (failure?.type === 'gap') return new AgentMuxError('Terminal screen evidence was evicted from CtxMux replay.', 'OUTPUT_GAP')
       if (failure?.type === 'exit') return new AgentMuxError('The observed Agent Run exited.', 'AGENT_PROMPT_RENDER_FAILED')
-      return this.invalidationError(session.agentSessionId, generation, phase)
+      return this.invalidationError(session.agentSessionId, generation, 'handshake')
     }
     const observation = await this.deps.kernel.observeOutput(session.run.runId, startByte, (event) => {
       if (event.type === 'data') {
@@ -237,7 +237,7 @@ export class AgentScreenEvidenceStore {
     // 握手期间被作废了（掉线 / Run 更换）：这条 Attachment 挂在已经死掉的连线上，登记它就是留一具
     // `failed === false` 的尸体给 `ensure()` 复用。关掉它并抛，让调用方走与「观察被取消」相同的出口。
     if ((this.generations.get(session.agentSessionId) ?? 0) !== generation) {
-      const error = invalidationError('handshake')
+      const error = invalidationError()
       await observation.close().catch(() => {})
       throw error
     }
@@ -262,23 +262,6 @@ export class AgentScreenEvidenceStore {
       continuation.type === 'basic-vt' ? continuation.checkpoint.resizeRevision : observation.resizeRevision
     )
     try {
-      if (continuation.type === 'basic-vt' && matcher) {
-        // The seed owns cells/geometry, while real ordered bytes own frame
-        // completion. Bound this one-time scan independently of history length.
-        const fence = continuation.checkpoint.throughByte
-        const frames = await this.deps.kernel.replay(session.run.runId, Math.max(0, fence - FRAME_OBSERVATION_LOOKBACK_BYTES), 'raw')
-        if (frames.gap === null && frames.run.latestOutputBytes >= fence) {
-          const chunks = frames.replay.filter(chunk => chunk.startByte < fence).map(chunk => ({
-            startByte: chunk.startByte, endByte: Math.min(chunk.endByte, fence),
-            dataBytes: chunk.dataBytes.subarray(0, Math.min(chunk.endByte, fence) - chunk.startByte)
-          }))
-          built.seedFrameEvidence(chunks, fence, continuation.checkpoint.resizeRevision === 0 ? 0
-            : frameFence?.resizeRevision === continuation.checkpoint.resizeRevision ? frameFence.outputByte : undefined)
-        }
-      }
-      if ((this.generations.get(session.agentSessionId) ?? 0) !== generation) {
-        throw invalidationError('frame-scan')
-      }
       for (const step of terminalContinuationSteps(observation)) {
         if (step.type === 'resized') built.accept({ ...step, cols: step.size.cols, rows: step.size.rows })
         else built.accept(step)
@@ -305,6 +288,18 @@ export class AgentScreenEvidenceStore {
         void observation.close().catch(() => {})
       }
     })
+    if (continuation.type === 'basic-vt' && matcher && continuation.checkpoint.throughByte > 0) {
+      const { throughByte, resizeRevision } = continuation.checkpoint
+      const runId = session.run.runId
+      const geometryBoundary = resizeRevision === 0 ? 0
+        : frameFence?.resizeRevision === resizeRevision ? frameFence.outputByte : undefined
+      void this.deps.kernel.replay(runId, Math.max(0, throughByte - FRAME_OBSERVATION_LOOKBACK_BYTES), 'raw')
+        .then(frames => {
+          if (frames.gap === null && frames.run.runId === runId && frames.run.latestOutputBytes >= throughByte) {
+            built.accept({ type: 'frame-history', chunks: frames.replay, resizeRevision, geometryBoundaryByte: geometryBoundary })
+          }
+        }, () => { /* The ordered attachment can still observe the next complete frame. */ })
+    }
     return built
   }
 
@@ -328,7 +323,7 @@ export class AgentScreenEvidenceStore {
   }
 
   private invalidationError(agentSessionId: string, generation: number,
-    phase: 'handshake' | 'frame-scan' | 'registered-wait'): ScreenObservationInvalidated {
+    phase: 'handshake' | 'registered-wait'): ScreenObservationInvalidated {
     const invalidation = this.invalidations.get(agentSessionId)
     return new ScreenObservationInvalidated({
       runId: invalidation?.runId ?? null, source: invalidation?.source ?? 'discard',

@@ -1,4 +1,4 @@
-import { applyTerminalCheckpoint } from '@agentmux/terminal-semantics'
+import { applyTerminalCheckpoint, terminalGridMatches } from '@agentmux/terminal-semantics'
 import type { AgentMuxClientEvent, AgentMuxRunAttachment, AgentMuxRunRef } from '@agentmux/core'
 import type { AgentMuxHostedClient } from '@agentmux/core/hosted'
 import { terminalCheckpointHistoryPolicy, terminalContinuationSteps } from '@agentmux/core/terminal-continuation'
@@ -11,6 +11,7 @@ export type MobileTerminalCanvas = {
   reset(): void
   resize(cols: number, rows: number): void
   scrollToLine(line: number): void
+  readonly cols: number
   readonly rows: number
   readonly buffer: { active: { type: 'normal' | 'alternate'; length: number; baseY: number; viewportY: number }; normal: { length: number } }
 }
@@ -83,7 +84,7 @@ export function createMobileTerminalReader({ client, agentSessionId, canvas, rep
         const checkpoint = step.checkpoint
         if (historyPolicy?.status !== 'observed') return
         canvas.reset()
-        await applyTerminalCheckpoint(canvas, checkpoint, step.restoreBytes, {
+        const gridMatches = await applyTerminalCheckpoint(canvas, checkpoint, step.restoreBytes, {
           scrollbackRows: historyPolicy.scrollbackRows,
           write: bytes => restoreTerminalCheckpoint(bytes, write),
           isCancelled: () => closed
@@ -91,11 +92,12 @@ export function createMobileTerminalReader({ client, agentSessionId, canvas, rep
         if (closed) return
         cursor = step.checkpoint.throughByte
         resizeRevision = step.checkpoint.resizeRevision
-        geometryKnown = true
+        geometryKnown = gridMatches
         omitted = false
       } else if (step.type === 'resized') {
         if (preserve && step.resizeRevision <= resizeRevision) continue
         canvas.resize(step.size.cols, step.size.rows)
+        geometryKnown &&= terminalGridMatches(canvas, step.size)
         resizeRevision = step.resizeRevision
       } else {
         const composed = composeTerminalLiveOutputWrite([step], cursor)
@@ -106,7 +108,7 @@ export function createMobileTerminalReader({ client, agentSessionId, canvas, rep
       }
     }
     if (closed) return
-    if (known && distance > 0) canvas.scrollToLine(Math.max(0, canvas.buffer.active.baseY - distance))
+    if (geometryKnown && distance > 0) canvas.scrollToLine(Math.max(0, canvas.buffer.active.baseY - distance))
     ready = true
     if (historyPolicy?.status === 'unavailable') {
       problem('终端历史读取', new Error(historyPolicy.message))
@@ -180,6 +182,10 @@ export function createMobileTerminalReader({ client, agentSessionId, canvas, rep
             problem('终端尺寸顺序核实', new Error('历史字节或尺寸发生缺口；本机画面只反映已收到的输出。'))
           }
           canvas.resize(resize.size.cols, resize.size.rows)
+          if (!terminalGridMatches(canvas, resize.size)) {
+            geometryKnown = false
+            problem('终端尺寸核实', new Error('阅读画布无法使用原终端尺寸，格子位置待确认。'))
+          }
           resizeRevision = resize.resizeRevision
         } else {
           let composed = composeTerminalLiveOutputWrite(item.batch, cursor)

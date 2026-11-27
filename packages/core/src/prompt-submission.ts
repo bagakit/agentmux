@@ -1907,14 +1907,24 @@ export class AgentPromptSubmissionCoordinator {
     try {
       await observeInput(diagnostic, 'render-observation', () => this.waitForRender(session, submission, renderedText, signal))
     } catch (error) {
-      if (
-        !(error instanceof AgentMuxError) ||
-        (error.code !== 'OUTPUT_GAP' && error.code !== 'AGENT_PROMPT_RENDER_TIMEOUT' &&
-          error.code !== 'AGENT_PROMPT_READINESS_CANCELLED' &&
-          error.code !== 'TERMINAL_SIZE_UNKNOWN' && error.code !== 'TERMINAL_WIDTH_UNAVAILABLE' &&
-          error.code !== 'TERMINAL_GEOMETRY_CHANGED')
-      ) {
-        throw error
+      if (!(error instanceof AgentMuxError)) throw error
+      let reason: AgentTerminalPromptDeliveryState['reason']
+      switch (error.code) {
+        case 'OUTPUT_GAP':
+          reason = 'screen-evidence-gap'
+          break
+        case 'AGENT_PROMPT_RENDER_TIMEOUT':
+          reason = 'prompt-render-timeout'
+          break
+        case 'AGENT_PROMPT_READINESS_CANCELLED':
+        case 'TERMINAL_SIZE_UNKNOWN':
+        case 'TERMINAL_WIDTH_UNAVAILABLE':
+        case 'TERMINAL_GEOMETRY_CHANGED':
+        case 'TERMINAL_HISTORY_POLICY_UNAVAILABLE':
+          reason = 'screen-evidence-replaced'
+          break
+        default:
+          throw error
       }
       // 判据是「Agent 还能干活吗」，不是「我们的检查过了吗」。观察开始时的 Run 状态可能已经
       // 过期，向 daemon 要权威状态；Run 真没了就让原始验证错误照常阻断。
@@ -1930,12 +1940,7 @@ export class AgentPromptSubmissionCoordinator {
       await observeInput(diagnostic, 'delivery-notice', () => this.publishDeliveryDegrade(session, {
         state: 'unverified',
         mode: 'degraded',
-        reason: error.code === 'OUTPUT_GAP' ? 'screen-evidence-gap'
-          : error.code === 'AGENT_PROMPT_READINESS_CANCELLED' ||
-            error.code === 'TERMINAL_GEOMETRY_CHANGED' ||
-            error.code === 'TERMINAL_SIZE_UNKNOWN' || error.code === 'TERMINAL_WIDTH_UNAVAILABLE'
-            ? 'screen-evidence-replaced'
-          : 'prompt-render-timeout',
+        reason,
         submissionId,
         run: { ...session.run },
         observedAt: Date.now()

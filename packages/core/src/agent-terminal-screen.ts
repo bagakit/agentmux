@@ -1,4 +1,4 @@
-import { activateTerminalUnicodeWidth, applyTerminalCheckpoint, TERMINAL_PARSER_OPTIONS, UNICODE_WIDTH_VERSION } from '@agentmux/terminal-semantics'
+import { activateTerminalUnicodeWidth, applyTerminalCheckpoint, terminalGridMatches, TERMINAL_PARSER_OPTIONS, UNICODE_WIDTH_VERSION } from '@agentmux/terminal-semantics'
 import { Terminal, type HeadlessTerminal } from '@agentmux/terminal-semantics/headless'
 import {
   AGENT_COMPOSER_SCAN_BACK_ROWS,
@@ -34,11 +34,14 @@ export class AgentTerminalScreen {
   private nextByte = 0
   private trusted: boolean
   private resizeRevision: number
+  private ownerSize: { cols: number; rows: number }
+  private exactGrid: boolean
 
   constructor(cols: number, rows: number, initialByte = 0, authoritative = initialByte === 0, resizeRevision = 0) {
     this.nextByte = initialByte
     this.trusted = authoritative
     this.resizeRevision = resizeRevision
+    this.ownerSize = { cols, rows }
     this.terminal = new Terminal({
       cols,
       rows,
@@ -46,17 +49,21 @@ export class AgentTerminalScreen {
       ...TERMINAL_PARSER_OPTIONS,
       logLevel: 'off'
     })
+    this.exactGrid = terminalGridMatches(this.terminal, this.ownerSize)
     this.unicodeWidthVersion = activateTerminalUnicodeWidth(this.terminal)
     // A retained suffix does not contain the terminal's earlier modes or cursor state.
     // Only a real terminal reset restores that authority; a synchronized update/clear
     // alone is not a full reset. Use xterm's parser so split control sequences work.
     this.terminal.parser.registerEscHandler({ final: 'c' }, () => {
       this.trusted = true
+      this.exactGrid = terminalGridMatches(this.terminal, this.ownerSize)
       return false
     })
   }
 
-  get authoritative(): boolean { return this.trusted && this.unicodeWidthVersion === UNICODE_WIDTH_VERSION }
+  get authoritative(): boolean { return this.trusted && this.exactGrid && this.unicodeWidthVersion === UNICODE_WIDTH_VERSION }
+
+  get geometryKnown(): boolean { return this.exactGrid }
 
   get geometryRevision(): number { return this.resizeRevision }
 
@@ -69,10 +76,11 @@ export class AgentTerminalScreen {
     assertTerminalCheckpointRestore(checkpoint, restoreBytes)
     const policy = terminalCheckpointHistoryPolicy(checkpoint)
     if (policy.status !== 'observed') throw new AgentMuxError(policy.message, 'TERMINAL_HISTORY_POLICY_UNAVAILABLE')
-    await applyTerminalCheckpoint(this.terminal, checkpoint, restoreBytes, {
+    this.exactGrid = await applyTerminalCheckpoint(this.terminal, checkpoint, restoreBytes, {
       scrollbackRows: policy.scrollbackRows,
       write: bytes => new Promise<void>(resolve => this.terminal.write(bytes, resolve))
     })
+    this.ownerSize = checkpoint.size
     this.nextByte = checkpoint.throughByte
     this.resizeRevision = checkpoint.resizeRevision
     this.trusted = true
@@ -83,6 +91,8 @@ export class AgentTerminalScreen {
       throw new AgentMuxError('Terminal geometry did not follow the observed output fence.', 'TERMINAL_GEOMETRY_CHANGED')
     }
     this.terminal.resize(cols, rows)
+    this.ownerSize = { cols, rows }
+    this.exactGrid &&= terminalGridMatches(this.terminal, this.ownerSize)
     this.resizeRevision = resizeRevision
   }
 
@@ -156,6 +166,7 @@ type FrameMarkerBytes = { start: Buffer; end: Buffer }
 
 export type AgentTerminalScreenEvidenceEvent =
   | { type: 'restore'; checkpoint: AgentMuxTerminalCheckpoint; restoreBytes: Uint8Array }
+  | { type: 'frame-history'; chunks: readonly AgentTerminalScreenChunk[]; resizeRevision: number; geometryBoundaryByte: number | undefined }
   | { type: 'data'; startByte: number; endByte: number; dataBytes: Uint8Array }
   | { type: 'gap' }
   | { type: 'exit' }
@@ -222,24 +233,28 @@ export class AgentTerminalScreenEvidence {
     return this.completeFrame
   }
 
-  /** Observe actual pre-checkpoint frame markers without replaying their drawing
-   * into the restored grid. Only a contiguous original suffix at that exact fence
-   * can seed this observation; synthetic restore bytes never prove a native frame.
-   */
-  seedFrameEvidence(chunks: readonly AgentTerminalScreenChunk[], throughByte: number, geometryBoundaryByte?: number): void {
-    if (throughByte !== this.screen.throughByte || chunks.length === 0) return
+  /** Join historical frame metadata only if the original bytes still cover the
+   * current grid at the checkpoint revision. Do not delay the grid or write the
+   * history into it again. A frame already observed live takes precedence. */
+  private seedFrameEvidence({ chunks, resizeRevision, geometryBoundaryByte }: Extract<AgentTerminalScreenEvidenceEvent, { type: 'frame-history' }>): void {
+    if (this.completeFrame || this.screen.geometryRevision !== resizeRevision || !chunks.length) return
+    const throughByte = this.screen.throughByte
+    const prefix: AgentTerminalScreenChunk[] = []
     let cursor = chunks[0]!.startByte
     for (const chunk of chunks) {
-      if (chunk.startByte !== cursor || chunk.endByte - cursor !== chunk.dataBytes.byteLength || chunk.endByte > throughByte) {
-        throw new AgentMuxError('Native frame evidence is not contiguous at the checkpoint fence.', 'OUTPUT_GAP')
-      }
-      this.scanFrames(chunk)
-      cursor = chunk.endByte
+      if (cursor === throughByte) break
+      if (chunk.startByte !== cursor || chunk.endByte - cursor !== chunk.dataBytes.byteLength || cursor > throughByte) return
+      const endByte = Math.min(chunk.endByte, throughByte)
+      prefix.push({ startByte: cursor, endByte, dataBytes: chunk.dataBytes.subarray(0, endByte - cursor) })
+      cursor = endByte
     }
-    if (cursor !== throughByte) throw new AgentMuxError('Native frame evidence did not reach the checkpoint fence.', 'OUTPUT_GAP')
-    // Only the existing refresh receipt (or original geometry) can associate
-    // historical raw drawing with this geometry. Closure alone cannot do so.
+    if (cursor !== throughByte || !prefix.length) return
+    this.frameCarry = Buffer.alloc(0)
+    this.pendingFrameStartByte = null
+    for (const chunk of prefix) this.scanFrames(chunk)
+    // A historical closure alone cannot associate the drawing with this geometry.
     if (geometryBoundaryByte !== undefined) this.geometryOutputBoundary = geometryBoundaryByte
+    this.notify()
   }
 
   subscribe(listener: () => void): () => void {
@@ -265,6 +280,10 @@ export class AgentTerminalScreenEvidence {
         // Keep open/partial markers, but old drawing cannot satisfy a new-frame wait.
         this.geometryOutputBoundary = event.throughByte
         this.notify()
+        return
+      }
+      if (event.type === 'frame-history') {
+        this.seedFrameEvidence(event)
         return
       }
       // 重放与在线事件可能在边界处重叠：完全落在已消费游标之前的块直接跳过；
@@ -314,6 +333,10 @@ export class AgentTerminalScreenEvidence {
         if (this.screen.unicodeWidthVersion !== UNICODE_WIDTH_VERSION) return fail(new AgentMuxError(
           'Terminal Unicode width initialization failed; this screen observation is unverified.',
           'TERMINAL_WIDTH_UNAVAILABLE'
+        ))
+        if (!this.screen.geometryKnown) return fail(new AgentMuxError(
+          'The terminal parser could not represent the original grid; this screen observation is unverified.',
+          'TERMINAL_SIZE_UNKNOWN'
         ))
         if (!this.screen.authoritative) return fail(new AgentMuxError(
           'Earlier terminal output is no longer retained; the current screen cannot be fully reconstructed yet.',

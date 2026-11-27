@@ -28,15 +28,21 @@ export function terminalContinuationOutcome(absence: TerminalContinuationAbsence
   }
 }
 
-export function terminalReplayGeometryOutcome(unknown: boolean, processState: AgentMuxRunState): StepOutcome {
-  if (!unknown) return { completed: true }
+export function terminalReplayGeometryOutcome(unknown: boolean, processState: AgentMuxRunState, parserIssue?: 'grid' | 'unicode' | null): StepOutcome {
+  if (!unknown && !parserIssue) return { completed: true }
+  const detail = parserIssue === 'grid' ? 'The display parser cannot represent the original terminal size. Cell positions are unconfirmed.'
+    : parserIssue === 'unicode' ? 'The configured Unicode width table is unavailable. Cell widths are unconfirmed.'
+    : 'Retained output may have an incorrect layout because its size is unknown.'
+  const restore = parserIssue === 'grid' ? 'Reopen the terminal to restore a checkpoint at a supported size.'
+    : parserIssue === 'unicode' ? 'Reopen the terminal to retry Unicode width initialization.'
+    : 'Viewport synchronization requests a repaint of the current screen. Resize the pane to retry; historical layout cannot be confirmed.'
   return {
     completed: false,
     agentViability: agentViabilityFromProcessState(processState),
     step: {
       label: 'Confirming replay geometry',
-      degradedMode: 'The terminal remains available. Retained output may have an incorrect layout because its size is unknown.',
-      restore: 'Viewport synchronization requests a repaint of the current screen. Resize the pane to retry; historical layout cannot be confirmed.'
+      degradedMode: `The terminal remains available. ${detail}`,
+      restore
     }
   }
 }

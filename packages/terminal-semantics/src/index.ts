@@ -1,6 +1,6 @@
 import { Unicode11Addon } from '@xterm/addon-unicode11'
 
-export { applyTerminalCheckpoint } from './checkpoint.js'
+export { applyTerminalCheckpoint, terminalGridMatches } from './checkpoint.js'
 export { interleaveTerminalReplay } from './replay.js'
 
 export const TERMINAL_PARSER_OPTIONS = { allowProposedApi: true, convertEol: false } as const
