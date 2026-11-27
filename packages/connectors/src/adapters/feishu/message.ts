@@ -62,6 +62,14 @@ export function feishuTextBody(content: string): string {
   return value.text
 }
 
+/** A shared group is a reference in the original conversation, not a new binding. */
+function sharedChatBody(content: string, domain: string): string {
+  const { chat_id: chatId } = object(JSON.parse(content))
+  if (typeof chatId !== 'string' || !/^oc_[A-Za-z0-9_-]{1,256}$/u.test(chatId)) feishuFailure('FEISHU_CONTENT_INVALID')
+  const host = domain === 'open.larksuite.com' ? 'applink.larksuite.com' : 'applink.feishu.cn'
+  return `[转发的飞书群名片：${chatId}](https://${host}/client/chat/open?openChatId=${chatId})`
+}
+
 /** Inbound post at-nodes reference mention keys, not the outbound user-id namespace. Images retain an explicit unread position. */
 function postBody(content: string, mentions: FeishuMessageEvent['event']['message']['mentions'], botOpenId: string): { body: string; mentioned: boolean } {
   const parsed = object(JSON.parse(content))
@@ -110,16 +118,17 @@ function postBody(content: string, mentions: FeishuMessageEvent['event']['messag
 export function projectFeishuMessage(payload: FeishuMessageEvent, application: ConnectionApplication, botOpenId: string): VerifiedIngressEvent {
   const { message, sender } = payload.event
   if (sender.sender_type !== 'user' || !['group', 'p2p'].includes(message.chat_type)) feishuFailure('FEISHU_EVENT_OUTSIDE_SCOPE')
-  let body = '', mentioned = false, unsupported = message.message_type !== 'text' && message.message_type !== 'post' || typeof message.content !== 'string'
-  if (!unsupported) {
-    try {
-      if (message.message_type === 'post') ({ body, mentioned } = postBody(message.content as string, message.mentions, botOpenId))
-      else {
-        body = feishuTextBody(message.content as string)
-        mentioned = message.mentions?.some(mention => mention.id.open_id === botOpenId) ?? false
-      }
-    } catch { unsupported = true }
-  }
+  let body = '', mentioned = false, unsupported = false
+  try {
+    const { message_type: type, content } = message
+    if (typeof content !== 'string') unsupported = true
+    else if (type === 'post') ({ body, mentioned } = postBody(content, message.mentions, botOpenId))
+    else if (type === 'share_chat') body = sharedChatBody(content, application.domain)
+    else if (type === 'text') {
+      body = feishuTextBody(content)
+      mentioned = message.mentions?.some(mention => mention.id.open_id === botOpenId) ?? false
+    } else unsupported = true
+  } catch { unsupported = true }
   return {
     conversationKind: message.chat_type === 'p2p' ? 'direct' : 'group',
     eventId: payload.header.event_id, messageId: message.message_id, externalConversationId: message.chat_id,
