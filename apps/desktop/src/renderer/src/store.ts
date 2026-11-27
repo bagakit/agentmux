@@ -514,6 +514,7 @@ import {
   type WorkbenchTab,
   fileDocumentKey, fileDocumentWorkspace
 } from './lib/workbench-tabs'
+import { pruneTerminalRegionReading } from './lib/terminal-region-reading'
 import { assertUnreachableSurface, isAgentOrLauncherSurface, isSessionSurface, surfaceCloseObligations } from './lib/workbench-surface-kinds'
 import { resolveSpatialCommit } from './lib/control-spatial-commit'
 import {
@@ -2566,16 +2567,17 @@ async function loadRegionDiff(
 }
 
 /**
- * Drop editor-region mode/diff state for Regions no longer on the board. The two maps are keyed by
+ * Drop presentation state for Regions no longer on the board. Editor mode and diff are keyed by
  * regionId, and a file Region's id is deterministic (`region:file:ws:path`), so a closed-then-reopened
  * file would otherwise resurrect its stale `diff` mode and its old diff payload — the opposite of the
  * decision that diff is transient and reopening returns to edit. Called after every close/reconcile that
  * changes the live tab set; a no-op when nothing was pruned so it never forces a spurious render.
  */
-function pruneEditorRegionState(tabs: Readonly<Record<string, WorkbenchTab>>): void {
+function pruneClosedRegionState(tabs: Readonly<Record<string, WorkbenchTab>>): void {
   const live = new Set(
     Object.values(tabs).flatMap((tab) => workbenchSurfaces(tab).map((surface) => surface.regionId))
   )
+  pruneTerminalRegionReading(live)
   for (const regionId of regionDiffRequestIds.keys()) {
     if (!live.has(regionId)) regionDiffRequestIds.delete(regionId)
   }
@@ -10452,7 +10454,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       }
     }
     if (placement || unplacedSave?.diskDurability === 'confirmed' && projection.applied) {
-      pruneEditorRegionState(get().tabs)
+      pruneClosedRegionState(get().tabs)
       await disposeClosedFileOwners(original, get()).catch(error => get().reportError(error))
       if (collectionChanged) void saveSurveyPreferences()
     }
@@ -10677,7 +10679,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     if (!workbenchViewCloseAllowsView(current.closingWorkbenchViews, tabId)) return
     // 合法性（Tab 归属、格在场、只剩一格是 no-op）全由 reducePromoteRegionToTab 自己守；促升不成立时
     // 交回 'unchanged'，这里据此不写回，避免无谓的重渲染。regionId 原样带去新 Tab（不新铸），故 browser
-    // /editor/terminal 的按 regionId 索引的内容不用回收，不像 closeRegion 要 pruneEditorRegionState。
+    // /editor/terminal 的按 regionId 索引的内容不用回收，不像 closeRegion 要 pruneClosedRegionState。
     const result = reducePromoteRegionToTab({
       tabs: current.tabs,
       layouts: current.layouts,

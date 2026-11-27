@@ -17,6 +17,7 @@ import type { AgentMuxRunAttachment, AgentMuxTerminalResize } from '@agentmux/co
 import { observeRead } from '@agentmux/core/observation-read'
 import { terminalCheckpointHistoryPolicy, terminalContinuationSteps } from '@agentmux/core/terminal-continuation'
 import { registerTerminalViewObservation, type TerminalInputGeometry } from '../lib/terminal-view-observation'
+import { readTerminalRegionReading, rememberTerminalRegionReading } from '../lib/terminal-region-reading'
 import { FitAddon } from '@xterm/addon-fit'
 import { SearchAddon } from '@xterm/addon-search'
 import type { WebglAddon } from '@xterm/addon-webgl'
@@ -1200,6 +1201,13 @@ function TerminalViewOwner({
     }
     inputGeometryRef.current = inputGeometry
     let cursor = 0
+    const readingSource = { hostId: session.control.hostId, sessionId: session.id, runId: session.control.run.runId }
+    const readingRegion = (): string | undefined => {
+      const origin = linkOriginRef.current
+      if (origin?.tabId && origin.regionId && useAppStore.getState().tabs[origin.tabId]?.regions[origin.regionId]) {
+        return origin.regionId
+      }
+    }
     let resizeRevision = 0
     let liveGapRedrawPending = false
     let gapIncidentActive = false
@@ -2019,7 +2027,7 @@ function TerminalViewOwner({
         }
         if (hasReplay) observeOutput()
         applyingReplay = true
-        await applyContinuation({
+        const continued = await applyContinuation({
           run: { ...session.control.run, latestOutputBytes: result.session.latestOutputBytes },
           terminal: result.terminal, replay: result.replay, resizeRevision: result.resizeRevision
         }, preserve)
@@ -2038,6 +2046,21 @@ function TerminalViewOwner({
           return
         }
         refreshHistoryBoundary(terminal)
+        const regionId = readingRegion()
+        if (continued && !revealed && regionId) {
+          const proof = readTerminalRegionReading(regionId, readingSource, { throughByte: cursor, resizeRevision }, terminal)
+          if (proof) {
+            const reading = await proof
+            if (disposed) return
+            if (reading && !revealed) {
+              viewportMemoryRef.current = reading.viewport
+              restoreRememberedViewport(terminal)
+              if (!visibleRef.current) rememberViewport(terminal)
+              if (reading.selection) terminal.restoreSelection(reading.selection)
+              reading.consume()
+            }
+          }
+        }
         // Only the first hidden frame belongs to initial positioning. The reveal deadline may
         // already have made this buffer readable; a late replay must preserve the user's scroll.
         if (!revealed && visibleRef.current) restoreRememberedViewport(terminal)
@@ -2156,6 +2179,10 @@ function TerminalViewOwner({
       const cleanup = (release: () => void): void => {
         try { release() } catch (error) { disposalFailure ??= { error } }
       }
+      const regionId = readingRegion()
+      if (regionId && continuationKnown && readyForLiveOutput) cleanup(() => {
+        rememberTerminalRegionReading(regionId, readingSource, { throughByte: cursor, resizeRevision }, terminal)
+      })
       cleanup(() => focusWindow.cancelAnimationFrame(focusFrame))
       cleanup(() => incidents?.mark('observation-unavailable'))
       cleanup(() => initialRecovery.dispose())
