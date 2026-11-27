@@ -260,9 +260,16 @@ it('authenticated Mobile keeps captured original speech readable when the native
   const unavailable = Object.assign(new Error('Original native reader unavailable'), { code: 'AGENT_SESSION_HISTORY_OBSERVATION_UNSUPPORTED' })
   vi.mocked(provider.readSessionHistoryPage!).mockRejectedValue(unavailable)
   vi.mocked(provider.readConversationChanges!).mockRejectedValue(unavailable)
+  const reads = vi.spyOn(f.client, 'readAgentConversation')
+  const changes = vi.spyOn(f.client, 'readConversationChanges')
   const view = await mount(f.surface())
-  await vi.waitFor(() => expect(view.element.textContent).toContain(item.content))
-  await click(view.element.querySelector<HTMLButtonElement>('[data-captured-reply-observation="retained-hook-reply"] .conversation-reply-observation__toggle')!)
+  const toggle = await waitForElement<HTMLButtonElement>(view.element, '[data-captured-reply-observation="retained-hook-reply"] .conversation-reply-observation__toggle')
+  const frames = await Promise.allSettled([...reads.mock.results, ...changes.mock.results].map(call => call.value))
+  expect(frames.some(frame => frame.status === 'fulfilled' && frame.value.sourceHostId === 'local' && frame.value.agentSessionId === sid &&
+    frame.value.items.some(entry => entry.kind === 'item' && entry.item.records.some(record =>
+      record.original.kind === 'captured' && record.original.item.id === item.id && record.original.item.content === item.content)))).toBe(true)
+  expect(view.element.textContent).toContain(item.content)
+  await click(toggle)
   const reply = view.element.querySelector<HTMLElement>('[data-message-id="retained-hook-reply"]')!
   expect(reply.closest('details:not([open]), [hidden], [inert]')).toBeNull()
   expect(view.element.querySelector('[data-native-record-id]')).toBeNull()
