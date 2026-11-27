@@ -377,7 +377,7 @@ async function inspectBatch(ref: ConversationRef, port: ConversationReaderPort, 
       if (state.position.native === undefined) delete after.native; else after.native = state.position.native
       const failure = unavailable(native, error, state.position.native ?? undefined)
       failure.gaps = failure.gaps.map(gap => ({ ...gap, continuation: encode({ ...ref, version: 1, mode: 'inspect', scope: { sources: [native] },
-        ...(state.inputProjection ? { inputProjection: state.inputProjection } : {}),
+        ...(state.processDetails ? { processDetails: state.processDetails } : {}), ...(state.inputProjection ? { inputProjection: state.inputProjection } : {}),
         checkpoint: { ...ref, scope: { sources: [native] }, cuts: state.checkpoint?.cuts.filter(cut => cut.kind === 'native') ?? [] },
         position: { ...(state.position.native === undefined ? {} : { native: state.position.native }), capturedBefore: null } }) }))
       coverage[coverage.findIndex(c => c.source.kind === 'native')] = failure;
@@ -405,7 +405,7 @@ async function inspectBatch(ref: ConversationRef, port: ConversationReaderPort, 
       port.signal?.throwIfAborted()
       const failure = unavailable(captured, error)
       failure.gaps = failure.gaps.map(gap => ({ ...gap, continuation: encode({ ...ref, version: 1, mode: 'inspect', scope: { sources: [captured] },
-        ...(state.inputProjection ? { inputProjection: state.inputProjection } : {}),
+        ...(state.processDetails ? { processDetails: state.processDetails } : {}), ...(state.inputProjection ? { inputProjection: state.inputProjection } : {}),
         checkpoint: { ...ref, scope: { sources: [captured] }, cuts: state.checkpoint?.cuts.filter(cut => cut.kind === 'captured') ?? [] },
         position: { native: null, ...(state.position.capturedCut ? { capturedCut: state.position.capturedCut } : {}), ...(state.position.capturedBefore === undefined ? {} : { capturedBefore: state.position.capturedBefore }) } }) }))
       coverage[coverage.findIndex(value => value.source.kind === 'captured')] = failure
@@ -435,7 +435,7 @@ function joinOpening(ref: ConversationRef, pages: readonly OpeningPage[], pendin
 }
 
 /** An unfinished source keeps its own original read until this view consumes or releases it. */
-async function independentOpening(ref: ConversationRef, port: ConversationReaderPort, limit: number, committed: boolean) {
+async function independentOpening(ref: ConversationRef, port: ConversationReaderPort, limit: number, committed: boolean, processDetails?: 'deferred') {
   const native = nativeSource(port), controller = new AbortController()
   const cancel = () => controller.abort(port.signal?.reason)
   port.signal?.addEventListener('abort', cancel, { once: true })
@@ -446,7 +446,7 @@ async function independentOpening(ref: ConversationRef, port: ConversationReader
     const scope = { sources: [source] }
     const checkpoint: ConversationFrontier = { ...ref, scope, cuts: position.capturedCut ? [{ kind: 'captured', ...position.capturedCut }] : [],
       ...(committed ? { inputProjection: 'committed' } : {}) }
-    const loaded = await inspectBatch(ref, originalPort, { ...ref, version: 1, mode: 'inspect', scope, position, checkpoint, ...(committed ? { inputProjection: 'committed' } : {}) }, limit, undefined, opening)
+    const loaded = await inspectBatch(ref, originalPort, { ...ref, version: 1, mode: 'inspect', scope, position, checkpoint, ...(processDetails ? { processDetails } : {}), ...(committed ? { inputProjection: 'committed' } : {}) }, limit, undefined, opening)
     return { source, position, loaded }
   }
   const results = new Map<HistorySource, OpeningPage>()
@@ -1160,7 +1160,7 @@ async function read(input: ConversationTimelineReadInput | ConversationChangesIn
       ...('recover' in input && input.recover ? { recover: input.recover } : {}), position: {} }
   } else if ('anchor' in input && input.anchor) state = { ...ref, version: 1, mode, scope: input.anchor.frontier.frontier.scope, checkpoint: input.anchor.frontier.frontier, anchor: input.anchor, position: {} }
   else if (!locate && nativeSource(port).kind === 'native') {
-    first = await independentOpening(ref, port, input.limit ?? 30, committedInput)
+    first = await independentOpening(ref, port, input.limit ?? 30, committedInput, input.processDetails)
     state = { ...ref, version: 1, mode, scope: first.scope, position: first.position, checkpoint: first.checkpoint }
   }
   else {
