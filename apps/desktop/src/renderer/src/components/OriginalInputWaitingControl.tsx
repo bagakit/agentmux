@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
 import type { AgentInputSubmissionReceipt, AgentInputWaitRef, AgentInputWaitStopReceipt, AgentPromptInputKey } from '@agentmux/core'
 import { agentPromptInputId } from '@agentmux/core/prompt-condition'
-import { originalInputCanRejoin } from '@agentmux/core/input-receipt-projection'
+import { originalInputAcceptance, originalInputCanRejoin } from '@agentmux/core/input-receipt-projection'
 import { sha256 } from '@noble/hashes/sha2.js'
 import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js'
 import { api } from '../lib/api'
 import { originalInputExplanation } from '../lib/original-input-presentation'
 
-type Props = { hostId: string; receipt: AgentInputSubmissionReceipt; onRefresh?: (() => void | Promise<unknown>) | undefined; showReceipt?: boolean }
+type Props = { hostId: string; receipt: AgentInputSubmissionReceipt; onRefresh?: (() => void | Promise<unknown>) | undefined; showReceipt?: boolean; nativeAdmitted?: boolean | undefined }
 const inputKey = (key: AgentPromptInputKey) => [key.kind, key.agentSessionId, key.expectedRun.runId, agentPromptInputId(key)]
 const referenceKey = (ref: AgentInputWaitRef) => JSON.stringify([...inputKey(ref.key), ref.waitGeneration])
 const stopMessages: Record<AgentInputWaitStopReceipt['outcome'], string> = {
@@ -22,7 +22,7 @@ export function OriginalInputWaitingControl(props: Props) {
   return <OriginalWaiting key={JSON.stringify([props.hostId, ...inputKey(props.receipt.ref.key)])} {...props} />
 }
 
-function OriginalWaiting({ hostId, receipt, onRefresh, showReceipt = false }: Props) {
+function OriginalWaiting({ hostId, receipt, onRefresh, showReceipt = false, nativeAdmitted }: Props) {
   // A newer parent observation cannot retarget an open original action or discard its in-flight ACK.
   const [ref] = useState(() => receipt.ref)
   const [cancelOperationId] = useState(() => `desktop-input-stop-v1:${bytesToHex(sha256(utf8ToBytes(JSON.stringify([hostId, ...inputKey(ref.key), ref.waitGeneration]))))}`)
@@ -36,8 +36,9 @@ function OriginalWaiting({ hostId, receipt, onRefresh, showReceipt = false }: Pr
   useEffect(() => { alive.current = true; return () => { alive.current = false } }, [])
   const observed = checked?.source === receipt ? checked.value ?? receipt : receipt
   const changed = referenceKey(observed.ref) !== referenceKey(ref)
-  const enabled = !changed && observed?.status === 'waiting' && observed.control.state === 'enabled'
-  const needsRejoin = !changed && originalInputCanRejoin(observed)
+  const accepted = originalInputAcceptance(observed.status, nativeAdmitted || observed.nativeAdoption?.state === 'observed')
+  const enabled = !accepted && !changed && observed.status === 'waiting' && observed.control.state === 'enabled'
+  const needsRejoin = !accepted && !changed && originalInputCanRejoin(observed)
   const handoff = observed.continuation === 'continue-handoff'
   const control = { kind: 'agent' as const, hostId, agentSessionId: ref.key.agentSessionId, run: ref.key.expectedRun }
 
@@ -82,7 +83,7 @@ function OriginalWaiting({ hostId, receipt, onRefresh, showReceipt = false }: Pr
   }
 
   if (!showReceipt && !enabled && !needsRejoin && observed.status !== 'launch-carried' && !changed && !ack && !checked && !error && !busy) return null
-  const explanation = showReceipt ? originalInputExplanation(observed.status, observed.control.waiting) : null
+  const explanation = showReceipt ? originalInputExplanation(accepted ? 'admitted' : observed.status, observed.control.waiting) : null
   return <section className="original-input-waiting" aria-label="原输入等待操作" data-original-input-waiting data-show-receipt={showReceipt || undefined}>
     {explanation ? <><strong>{explanation.title}</strong><small>{explanation.detail}</small></> : null}
     <div className="original-input-waiting__actions">
@@ -98,9 +99,9 @@ function OriginalWaiting({ hostId, receipt, onRefresh, showReceipt = false }: Pr
       ? '上方等待状态是此前观测。原输入已结束等待；请检查原输入结果。' : stopMessages[ack.outcome]}</p> : null}
     {changed && ack?.outcome !== 'stale-generation' ? <p role="status" data-input-wait-generation>等待批次已变化；当前操作仍绑定原批次。重新打开详情可查看新的等待。</p> : null}
     {(!showReceipt || checked?.value === null) && (checked || observed.status === 'launch-carried') && !changed ? <p role="status" data-input-wait-observation>{checked?.value === null ? '未读到原输入回执，结果仍未确认。'
+      : accepted ? '原输入已被 Agent 接收。'
       : observed?.status === 'waiting' ? '原输入仍在等待。'
       : observed?.status === 'stopped' ? '原输入已停止等待。'
-      : observed?.status === 'admitted' ? '原输入已被 Agent 接收。'
       : observed?.status === 'launch-carried' ? '恢复启动已携带消息，Agent 是否接收未确认。不会重新发送这条消息。'
       : observed?.status === 'terminal-confirmed' ? '原输入已写入终端；Agent 是否接收仍未确认。'
       : observed?.status === 'not-applied' ? '原输入未应用。' : '原输入结果未确认。'}</p> : null}

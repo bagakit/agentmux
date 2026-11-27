@@ -30,7 +30,7 @@ import { ComposerPendingDelivery } from './ComposerPendingDelivery'
 import { OriginalInputWaitingControl } from './OriginalInputWaitingControl'
 import { useMailboxMotion } from './use-mailbox-motion'
 import type { EditQueuedMessage } from './ComposerQueuedMessageEditor'
-import { ComposerOutbox, type ComposerQueuedMessage, type ArchiveQueuedMessage, type MoveQueuedMessageToDraft } from './ComposerOutbox'
+import { ComposerOutbox, queuedInputAccepted, type ComposerQueuedMessage, type ArchiveQueuedMessage, type MoveQueuedMessageToDraft } from './ComposerOutbox'
 import { useAppStore, type AgentSteerQueueEntry } from '../store'
 import { useWorkbenchInputArchive } from '../lib/use-workbench-input-archive'
 import { archivedInputMatchesSession } from '../lib/workbench-input-archive'
@@ -517,7 +517,7 @@ export function SessionMailbox({ pendingLayout, pendingDeliveryObscured = false,
   const inputProjection = useMemo(() => projectMailboxInputs({ hostId: inputMailboxHost, sourceHostId, groups: inputGroups, queued, retainedLocal: selectedQueue }),
     [inputMailboxHost, sourceHostId, inputGroups, queued, selectedQueue])
   const { pending, pendingIntents } = inputProjection
-  const pendingCount = pendingIntents.filter(item => !item.nativeAdmitted && item.inputReceipt?.nativeAdoption?.state !== 'observed' && item.inputReceipt?.status !== 'admitted').length
+  const pendingCount = pendingIntents.filter(item => !queuedInputAccepted(item)).length
   const hasUserInputs = pending.length + inputProjection.rows.length > 0
   // Re-evaluate priority only on opening. A new arrival never moves the reader's selected folder.
   function openFolder(): Folder {
@@ -618,7 +618,7 @@ export function SessionMailbox({ pendingLayout, pendingDeliveryObscured = false,
       : row.item.kind === 'controlled' ? row.item.receipt : undefined
     const receiptActions = detailOnly && actionReceipt
       ? renderReceiptAction(actionReceipt, inputMailboxHost) ?? (row.local.length === 0
-        ? <OriginalInputWaitingControl hostId={inputMailboxHost} receipt={actionReceipt} onRefresh={inputMailbox.refresh} /> : undefined)
+        ? <OriginalInputWaitingControl hostId={inputMailboxHost} receipt={actionReceipt} nativeAdmitted={row.group.nativeAdmitted} onRefresh={inputMailbox.refresh} /> : undefined)
       : undefined
     return <InputMailboxRecord key={row.key} compact externalSelection expanded={detailOnly} detailOnly={detailOnly}
       hostId={inputMailboxHost} item={row.item} group={row.group} failed={current}

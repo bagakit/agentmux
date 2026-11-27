@@ -1,7 +1,7 @@
 import type { PromptPreparationRetryProgress } from '../lib/prompt-preparation-retry'
 import type { AgentInputSubmissionReceipt, AgentInputWaitStopReceipt } from '@agentmux/core'
 import { isOriginalInputWaitStopped, presentMessageDeliveryFailure, type MessageDeliveryDiagnostic } from '@agentmux/client-ui/message-delivery-presentation'
-import { originalInputCanRejoin, originalInputIsInspectionOnly } from '@agentmux/core/input-receipt-projection'
+import { originalInputAcceptance, originalInputCanRejoin, originalInputIsInspectionOnly } from '@agentmux/core/input-receipt-projection'
 import { MessageDeliveryDisclosure, MessageDeliveryFailure } from '@agentmux/client-ui/components/MessageDeliveryFailure'
 import { messageDeliveryDiagnostics } from '../lib/message-delivery-diagnostics'
 import { MailboxLocationContext } from './MailboxLocationContext'
@@ -66,6 +66,11 @@ export type ComposerQueuedMessage = {
   confirmed?: boolean
 }
 
+export function queuedInputAccepted(entry: ComposerQueuedMessage): boolean {
+  return originalInputAcceptance(entry.inputReceipt?.status,
+    entry.nativeAdmitted || entry.inputReceipt?.nativeAdoption?.state === 'observed') !== undefined
+}
+
 export function queuedInputContinuationLabel(entry: ComposerQueuedMessage): string | undefined {
   if (entry.recoveryNotSent) return '核对原对话的接续'
   if (originalInputIsInspectionOnly(entry.inputReceipt)) return '核对原投递'
@@ -80,9 +85,10 @@ export function queuedSendDetail(entry: ComposerQueuedMessage): string {
 
 /** Labels describe the queue owner's facts, not native CLI rendering or model progress. */
 export function queuedMessageState(entry: ComposerQueuedMessage, pendingInteraction = false) {
-  if (entry.nativeAdmitted || entry.inputReceipt?.nativeAdoption?.state === 'observed') {
-    const outcome = presentMessageDeliveryFailure({ error: null, inputReceipt: entry.inputReceipt, nativeAdmitted: entry.nativeAdmitted })
-    if (outcome.kind === 'native-admitted') return { label: entry.archived ? '已归档 · ' + outcome.title : outcome.title, detail: outcome.state, busy: false }
+  if (queuedInputAccepted(entry)) {
+    const outcome = presentMessageDeliveryFailure({ error: null, inputReceipt: entry.inputReceipt,
+      nativeAdmitted: entry.nativeAdmitted, inputStopReceipt: entry.inputStopReceipt })
+    return { label: entry.archived ? '已归档 · ' + outcome.title : outcome.title, detail: outcome.state, busy: false }
   }
   if (entry.inputReceipt?.persistence === 'observed') return { label: '已读到原输入 · 保存未确认',
     detail: '原记录仍可核对。保存确认和投递结果分别记录。', busy: Boolean(entry.preparing || entry.sending) }
@@ -116,7 +122,6 @@ export function queuedMessageState(entry: ComposerQueuedMessage, pendingInteract
           : '原消息已保存；原生输入环境尚未确认。不会自动重试或新建通道；可查看原原因后继续确认，或停止等待。', busy: Boolean(entry.preparing || entry.sending) }
     }
     if (input.status === 'stopped') return { label: '已停止等待', detail: 'Core 已停止这一代等待，原消息保留。点击发送可重新确认这条消息；不会投递到其他 Run。', busy: false }
-    if (input.status === 'admitted') return { label: '输入已确认', detail: '原消息已由 Native 接纳；这不是 Agent 完成任务的回执。', busy: false }
     if (input.status === 'not-applied') return { label: '原输入未接纳', detail: 'Core 已确认这条原输入未被接纳，原消息与回执保留。需要替换时创建一条明确的新消息。', busy: false }
     return { label: '已保存 · 结果待核实', detail: '原消息已保存，派发或回执仍未确认。这条原操作不会自动重放；可检查原终端与回执。', busy: false }
   }
@@ -153,7 +158,7 @@ export type MoveQueuedMessageToDraft = (id: string, expectedText: string) => Pro
 export type ArchiveQueuedMessage = (id: string, expectedText: string, archive: boolean | 'cancel') => Promise<void>
 
 export function canCancelQueuedSend(entry: ComposerQueuedMessage): boolean {
-  return !entry.archived && entry.cancellable === true && !entry.confirmed && !entry.unconfirmed
+  return !entry.archived && entry.cancellable === true && !entry.confirmed && !entry.unconfirmed && !queuedInputAccepted(entry)
 }
 
 function CopyQueuedMessage({ entry, onCopy }: { entry: ComposerQueuedMessage; onCopy(text: string): Promise<boolean> }) {
@@ -238,15 +243,17 @@ export function ComposerOutbox({ queued, selectedId, onSelect, onCopy, onArchive
         const moveToDraft = entry.errorCode === 'AGENT_PROMPT_CONDITION_CHANGED'
         const launchCarried = entry.inputReceipt?.persistence === 'confirmed' && entry.inputReceipt.status === 'launch-carried'
         const continuation = queuedInputContinuationLabel(entry)
-        const confirmed = entry.confirmed || launchCarried || historyConfirmed
+        const accepted = queuedInputAccepted(entry)
+        const confirmed = accepted || entry.confirmed || launchCarried || historyConfirmed
         const cancel = canCancelQueuedSend(entry)
-        const canSend = !moveToDraft && !launchCarried && !entry.archived && !state.busy && editingId !== entry.id
+        const send = !accepted && !moveToDraft && !launchCarried && !entry.archived ? onSend : undefined
+        const canSend = Boolean(send) && !state.busy && editingId !== entry.id
         const diagnostic = selected ? queuedMessageDiagnostic(entry) : undefined
         const deliveryLabel = diagnostic ? presentMessageDeliveryFailure(diagnostic).title : state.label
         const ownFailure = failure?.id === entry.id && failure.text === entry.text ? failure.message : null
-        const canStop = !isOriginalInputWaitStopped(entry.inputReceipt, entry.inputStopReceipt) &&
+        const canStop = !accepted && !isOriginalInputWaitStopped(entry.inputReceipt, entry.inputStopReceipt) &&
           (entry.storageWait === 'waiting' && !state.busy || entry.preparationWait?.state === 'waiting' || entry.inputReceipt?.status === 'waiting')
-        const moveWaitingActions = selected && !retainedActionsOnly && Boolean(diagnostic) && entry.inputReceipt?.status === 'waiting'
+        const moveWaitingActions = selected && !accepted && !retainedActionsOnly && Boolean(diagnostic) && entry.inputReceipt?.status === 'waiting'
         const waitingActions = moveWaitingActions ? <>
           {continuation && onSend ? <button type="button" disabled={!canSend} onClick={() => onSend(entry.id)}>
             <ThemeActionRefreshIcon size={13} aria-hidden="true" />{continuation}
@@ -254,9 +261,9 @@ export function ComposerOutbox({ queued, selectedId, onSelect, onCopy, onArchive
           {canStop && onCancelPreparation ? <button type="button" onClick={() => onCancelPreparation(entry.id)}>停止等待</button> : null}
         </> : undefined
         const actions = <>
-            {!moveWaitingActions && !moveToDraft && !launchCarried && !entry.archived && onSend ? <button key="send" type="button" className="composer-tool composer-outbox__send" disabled={!canSend}
+            {send && !moveWaitingActions ? <button key="send" type="button" className="composer-tool composer-outbox__send" disabled={!canSend}
               aria-label={continuation ?? (entry.terminalSend ? 'Send queued message to terminal' : (entry.immediateSend ?? sendImmediately) ? 'Send queued message immediately' : 'Send queued message')} title={canSend ? continuation ?? queuedSendDetail(entry) : state.detail}
-              onClick={() => onSend(entry.id)}>{continuation ? <ThemeActionRefreshIcon size={14} aria-hidden="true" /> : <ThemeActionSubmitIcon size={14} aria-hidden="true" />}</button> : null}
+              onClick={() => send(entry.id)}>{continuation ? <ThemeActionRefreshIcon size={14} aria-hidden="true" /> : <ThemeActionSubmitIcon size={14} aria-hidden="true" />}</button> : null}
             {onFill ? <MailboxDraftAction key={`fill:${entry.id}`} value={entry.text} onFill={() => onFill(entry.text)} /> : null}
             {moveToDraft && !entry.archived && onMoveToDraft ? <button type="button" className="composer-tool" disabled={state.busy || Boolean(editingId)} aria-label="移至草稿" title="退出待发队列并追加正文到草稿；保留原投递记录，不会发送" onClick={async () => {
               setFailure(null)

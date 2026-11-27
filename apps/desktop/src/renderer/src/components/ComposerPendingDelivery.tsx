@@ -5,7 +5,7 @@ import { autoUpdate, computePosition, offset, shift, size } from '@floating-ui/d
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject, type ReactNode } from 'react'
 import { isImeOwnedKeyboardEvent } from '@agentmux/client-ui/ime-keyboard-event'
 import { isOriginalInputWaitStopped, presentMessageDeliveryFailure } from '@agentmux/client-ui/message-delivery-presentation'
-import { canCancelQueuedSend, queuedMessageState, queuedMessageDiagnostic, queuedInputContinuationLabel, queuedSendDetail, QueuedDeliveryFailure, type ComposerQueuedMessage, type ArchiveQueuedMessage, type MoveQueuedMessageToDraft } from './ComposerOutbox'
+import { canCancelQueuedSend, queuedInputAccepted, queuedMessageState, queuedMessageDiagnostic, queuedInputContinuationLabel, queuedSendDetail, QueuedDeliveryFailure, type ComposerQueuedMessage, type ArchiveQueuedMessage, type MoveQueuedMessageToDraft } from './ComposerOutbox'
 import { ComposerQueuedMessageEditor, type EditQueuedMessage } from './ComposerQueuedMessageEditor'
 import { WindowOverlayPortal } from './WindowOverlayHost'
 import type { PendingDeliveryLayout } from '../lib/pending-delivery-layout'
@@ -277,9 +277,10 @@ export function ComposerPendingDelivery({ queued, pendingInteraction, composerRe
             const immediate = entry.immediateSend ?? sendImmediately
             const continuation = queuedInputContinuationLabel(entry)
             const moveToDraft = entry.errorCode === 'AGENT_PROMPT_CONDITION_CHANGED'
-            const canSend = !moveToDraft && entry.id !== editingId && !state.busy && Boolean(onSend)
+            const accepted = queuedInputAccepted(entry)
+            const canSend = !accepted && !moveToDraft && entry.id !== editingId && !state.busy && Boolean(onSend)
             const editing = entry.id === editingId && Boolean(onEdit)
-            const storageWaiting = entry.storageWait === 'waiting'
+            const storageWaiting = !accepted && entry.storageWait === 'waiting'
             const diagnostic = queuedMessageDiagnostic(entry)
             const presentation = diagnostic && !entry.archived ? presentMessageDeliveryFailure({ ...diagnostic,
               ...(entry.id === selected?.id && selectedLog ? { log: selectedLog } : {}) }) : undefined
@@ -288,7 +289,7 @@ export function ComposerPendingDelivery({ queued, pendingInteraction, composerRe
             const description = presentation?.state ?? state.detail
             const hasDetails = Boolean(diagnostic) || Boolean(entry.preparationWait || entry.storageWait || entry.recoveryNotSent || entry.status === 'failed' || !entry.deliverable || pendingInteraction)
             const detailsOpen = !editing && hasDetails && detailsId === entry.id
-            const canStop = !isOriginalInputWaitStopped(entry.inputReceipt, entry.inputStopReceipt) &&
+            const canStop = !accepted && !isOriginalInputWaitStopped(entry.inputReceipt, entry.inputStopReceipt) &&
               (entry.inputReceipt ? entry.inputReceipt.status === 'waiting' : entry.preparationWait?.state === 'waiting')
             const confirmed = outcome?.kind === 'native-admitted' || outcome?.kind === 'admitted' || outcome?.kind === 'terminal-confirmed'
             const unknown = outcome ? outcome.kind === 'unknown' : entry.unconfirmed
@@ -329,7 +330,7 @@ export function ComposerPendingDelivery({ queued, pendingInteraction, composerRe
                 }}><span>停止等待</span></button> : <>
                 {hasDetails && !cancel ? null : archive}
                 {!editing && moveToDraft && onMoveToDraft ? <button type="button" className="composer-tool composer-pending__recover" disabled={Boolean(editingId) || state.busy} title="保留原投递记录，将正文追加到当前草稿；不会立即发送" onClick={() => { void onMoveToDraft(entry.id, entry.text) }}>移至草稿</button> : null}
-                {!editing && !moveToDraft && (!hasDetails || canSend) ? <button type="button" className="composer-pending__send" aria-label={continuation ?? (entry.terminalSend ? '将这条待发消息发送至终端' : immediate ? '立即发送这条待发消息' : '发送这条待发消息')} title={canSend ? continuation ?? queuedSendDetail(entry) : !onSend ? '当前显示面只读' : state.detail}
+                {!editing && !accepted && !moveToDraft && (!hasDetails || canSend) ? <button type="button" className="composer-pending__send" aria-label={continuation ?? (entry.terminalSend ? '将这条待发消息发送至终端' : immediate ? '立即发送这条待发消息' : '发送这条待发消息')} title={canSend ? continuation ?? queuedSendDetail(entry) : !onSend ? '当前显示面只读' : state.detail}
                   disabled={!canSend} onClick={() => {
                     if (originalInputIsInspectionOnly(entry.inputReceipt)) { select(entry.id); setDetailsId(entry.id) }
                     onSend?.(entry.id)
