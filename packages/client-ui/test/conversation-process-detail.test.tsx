@@ -112,6 +112,103 @@ it('locates an exact deferred step from its folded group with a visible reading 
   expect(group.querySelector('[data-deferred-process-id="captured-tool"] pre')).toBe(original)
   expect(read).toHaveBeenCalledTimes(1)
 })
+it('opens a process-only outline and reads one page of headers, one exact body and the next page on demand', async () => {
+  const count = 31, sid = 'outline-session'
+  const f = await nativeHistoryFixture('claude', '', { agentSessionId: sid }); closes.push(f.close)
+  for (let i = 0; i < count; i++) await f.store.applyTimelineMutation({ type: 'append', agentSessionId: sid, item: {
+    id: 'original-step-' + i, agentSessionId: sid, kind: 'tool_call', status: i === 0 ? 'failed' : 'complete',
+    source: 'native-hook', title: 'Step ' + i, toolOutput: 'original output ' + i, createdAt: i + 1, updatedAt: i + 1
+  } })
+  const { host, render } = surface(), read = vi.spyOn(f.client, 'readAgentConversation'), release = vi.spyOn(f.client, 'releaseConversationView')
+  const ref = { hostId: 'local', agentSessionId: sid }
+  function Owner() {
+    const owner = useConversationView(f.client, ref, true, { processDetails: 'outline', limit: 100 })
+    if (!owner.snapshot) return <p>{owner.error?.message}</p>
+    const projection = projectConversationWindow(owner.snapshot)
+    return <ConversationView sessionId={sid} executionHostId="local" records={projection.records} originalRecords={projection.originalRecords}
+      page={projection.historyPage} timeline={projection.captured} outline={owner.snapshot.outline} openProcessGroup={owner.openProcessGroup}
+      readProcessDetail={owner.readProcessDetail} />
+  }
+  const headers = () => host.querySelectorAll('[data-deferred-process-id]')
+  const groups = () => read.mock.calls.filter(([input]) => input.processDetails === 'deferred' && input.cursor)
+  await render(<Owner />)
+  await eventually(() => expect(host.querySelector('[data-conversation-process-group] .log-fold__steps')?.textContent).toContain(String(count)))
+  expect(host.querySelectorAll('[data-conversation-process-group]')).toHaveLength(1)
+  expect(host.querySelector('.native-process-observation__issue')?.textContent).toContain('1 个步骤标记为失败')
+  expect(headers()).toHaveLength(0); expect(groups()).toHaveLength(0)
+  expect(host.textContent).not.toContain('original output')
+  await click(host, '[data-conversation-process-group] .wf-head')
+  await eventually(() => expect(headers()).toHaveLength(24))
+  expect(groups()).toHaveLength(1)
+  expect(read.mock.calls.filter(([input]) => input.anchor)).toHaveLength(0)
+  await click(host, '[data-deferred-process-id="original-step-30"] > button')
+  await eventually(() => expect(host.textContent).toContain('original output 30'))
+  const exact = host.querySelector('[data-deferred-process-id="original-step-30"] pre')!
+  expect(exact).not.toBeNull()
+  const older = [...host.querySelectorAll('button')].find(button => button.textContent === '读取更早步骤')!
+  await act(async () => older.click())
+  await eventually(() => expect(headers()).toHaveLength(count))
+  expect(Array.from(headers(), row => row.getAttribute('data-deferred-process-id'))).toEqual(Array.from({ length: count }, (_, i) => 'original-step-' + i))
+  expect(host.querySelector('[data-deferred-process-id="original-step-30"] pre')).toBe(exact)
+  expect(groups()).toHaveLength(2)
+  expect(read.mock.calls.filter(([input]) => input.anchor).map(([input]) => input.anchor!.record.source.recordId)).toEqual(['original-step-30'])
+  await click(host, '[data-conversation-process-group] .wf-head')
+  await click(host, '[data-conversation-process-group] .wf-head')
+  expect(host.querySelector('[data-deferred-process-id="original-step-30"] pre')).toBe(exact)
+  const last = read.mock.calls.findIndex(([input]) => input === groups().at(-1)![0])
+  const child = await read.mock.results[last]!.value
+  await render(null)
+  expect(release.mock.calls.some(([input]) => input.view === child.window.view || input.view === child.window.replay)).toBe(true)
+})
+
+it('retains the original peer and its selected text at the recorded step position when earlier group pages arrive', async () => {
+  const sid = 'outline-peer-session', f = await nativeHistoryFixture('claude', '', { agentSessionId: sid })
+  closes.push(f.close)
+  for (let index = 0; index < 28; index++) {
+    const time = 2 * index
+    await f.store.applyTimelineMutation({ type: 'append', agentSessionId: sid, item: {
+      id: 'step-' + index, agentSessionId: sid, kind: 'tool_call', status: 'complete', source: 'native-hook',
+      title: 'tool', createdAt: time, updatedAt: time
+    } })
+    if (index === 1) await f.store.applyTimelineMutation({ type: 'append', agentSessionId: sid, item: {
+      id: 'report', agentSessionId: sid, kind: 'assistant_message', status: 'complete', source: 'native-hook',
+      title: 'Report', content: 'original report', createdAt: time + 1, updatedAt: time + 1
+    } })
+  }
+  const { host, render } = surface(), ref = { hostId: 'local', agentSessionId: sid }
+  function Owner() {
+    const owner = useConversationView(f.client, ref, true, { processDetails: 'outline', limit: 100 })
+    if (!owner.snapshot) return null
+    const projection = projectConversationWindow(owner.snapshot)
+    return <ConversationView sessionId={sid} executionHostId="local" records={projection.records} originalRecords={projection.originalRecords}
+      page={projection.historyPage} timeline={projection.captured} outline={owner.snapshot.outline} openProcessGroup={owner.openProcessGroup}
+      readProcessDetail={owner.readProcessDetail} />
+  }
+  await render(<Owner />)
+  const id = '[data-captured-reply-observation="report"]'
+  await eventually(() => expect(host.querySelector('[data-conversation-process-group] ' + id)).not.toBeNull())
+  expect(host.querySelectorAll(id)).toHaveLength(1)
+  const peer = host.querySelector(id)!
+  await click(host, id + ' button[aria-expanded]')
+  const body = peer.querySelector('.log-turn__body p')!.firstChild!, range = document.createRange()
+  range.selectNodeContents(body)
+  const selected = window.getSelection()!
+  selected.removeAllRanges(); selected.addRange(range)
+  try {
+    await click(host, '[data-conversation-process-group] .wf-head')
+    await eventually(() => expect(host.querySelectorAll('[data-deferred-process-id]')).toHaveLength(24))
+    const earlier = [...host.querySelectorAll('button')].find(button => button.textContent === '读取更早步骤')!
+    await act(async () => earlier.click())
+    await eventually(() => expect(host.querySelectorAll('[data-deferred-process-id]')).toHaveLength(28))
+    const rows = [...host.querySelectorAll('[data-deferred-process-id], ' + id)]
+    expect(rows.slice(1, 4)).toEqual([host.querySelector('[data-deferred-process-id="step-1"]'), peer, host.querySelector('[data-deferred-process-id="step-2"]')])
+    await click(host, '[data-conversation-process-group] .wf-head')
+    expect(host.querySelector(id)).toBe(peer)
+    expect(peer.closest('[hidden], [inert]')).toBeNull()
+    expect(range.startContainer).toBe(body); expect(selected.toString()).toBe('original report')
+  } finally { selected.removeAllRanges() }
+})
+
 it.each(['available', 'retired'] as const)('unrelated frame changes retain an in-flight exact anchor; retry reads its %s original version and inactive disclosure cancels', async availability => {
   const f = await fixture(), { host, render } = surface()
   let reject!: (reason: unknown) => void

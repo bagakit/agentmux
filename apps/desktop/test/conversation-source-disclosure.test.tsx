@@ -243,7 +243,11 @@ it('exact captured reveal and ruler target the visible body, preserving original
 
 it.each(['external', 'local'] as const)('the %s reveal confirms and focuses the exact deferred captured step in a folded group', async mode => {
   const f = await fixture([raw('adjacent-input', 'Selected original text')], [
-    { ...captured('target-step', ''), kind: 'tool_call', source: 'native-hook', toolName: 'read', toolOutput: 'original result' }
+    { ...captured('target-step', ''), kind: 'tool_call', source: 'native-hook', toolName: 'read', toolOutput: 'original result' },
+    ...Array.from({ length: 25 }, (_, index): AgentTimelineItem => {
+      const step = captured('later-' + index, ''), time = step.createdAt + index + 1
+      return { ...step, kind: 'tool_call', source: 'native-hook', toolName: 'later tool', createdAt: time, updatedAt: time }
+    })
   ])
   const record = { hostId: 'local', agentSessionId: 'private-agent', source: { kind: 'captured' as const, recordId: 'target-step' } }
   let local!: Parameters<NonNullable<ComponentProps<typeof ActivityView>['renderReadingTools']>>[1]
@@ -268,6 +272,7 @@ it.each(['external', 'local'] as const)('the %s reveal confirms and focuses the 
       }
       await vi.waitFor(async () => { await act(async () => {}); expect(complete).toHaveBeenCalledWith(true, undefined) })
       const step = node.querySelector('[data-deferred-process-id="target-step"] > button')!
+      expect(node.querySelectorAll('[data-deferred-process-id]')).toHaveLength(1)
       expect(step.getAttribute('aria-expanded')).toBe('true')
       expect(document.activeElement).toBe(step)
       expect(range.startContainer).toBe(text)
