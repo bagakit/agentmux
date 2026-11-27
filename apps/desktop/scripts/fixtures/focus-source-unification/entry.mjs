@@ -347,6 +347,13 @@ if (agentPinsScene) {
     return {sessions: next}
    })
   },
+  closeReading() {
+   const run = savedReading.control.run
+   useAppStore.getState().applyEvent({ type: 'core', hostId: savedReading.hostId, event: {
+    type: 'run-removed', agentSessionId: savedReading.control.agentSessionId, run,
+    evidence: { source: 'user', observedAt: Date.now(), run }
+   } })
+  },
   async checkpoint() {
    await checkpointAgentOperations()
    return Object.fromEntries(Object.entries(JSON.parse(localStorage.getItem('agentmux-workbench-v1')).state.pinnedItems ?? {}).filter(([key]) => key.startsWith('focus:agents')))

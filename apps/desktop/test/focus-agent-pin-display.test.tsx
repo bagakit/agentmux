@@ -212,11 +212,11 @@ it('removes only a unique confirmed occurrence, preserving ambiguous aliases, ot
   const one = context(), alias = { ...one, id: 'other-presentation' }
   const foreign = { ...one, hostId: 'remote', control: { ...agent.control, hostId: 'remote' } }
   const pins = [{ key: pinKey, mode: 'pinned-only' as const }]
-  expect(focusLanePinEntries(pins, [one, foreign], false)).toMatchObject({ entries: [{ context: one }], ordinary: [foreign] })
-  expect(focusLanePinEntries([], [one], false).ordinary).toEqual([one])
+  expect(focusLanePinEntries(pins, [one, foreign])).toMatchObject({ entries: [{ context: one }], ordinary: [foreign] })
+  expect(focusLanePinEntries([], [one]).ordinary).toEqual([one])
   const ambiguous = [one, alias]
-  const result = focusLanePinEntries(pins, ambiguous, false)
+  const result = focusLanePinEntries(pins, ambiguous)
   expect(result.ordinary).toBe(ambiguous)
-  expect(result.entries).toEqual([{ ...pins[0], context: undefined }])
-  expect(focusLanePinEntries(pins, ambiguous, true).entries).toHaveLength(0)
+  expect(result.entries).toHaveLength(0)
+  expect(focusLanePinEntries(pins, [foreign]).entries).toHaveLength(0)
 })

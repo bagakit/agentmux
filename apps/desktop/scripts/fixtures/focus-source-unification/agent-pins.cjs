@@ -164,9 +164,9 @@ module.exports = async function exerciseAgentPins({ win, read, until, settle, cl
       (!index || item.x >= choices[index - 1].right - 1)), 'Each mode has a painted icon in the same horizontal row')
     const checked = choices.filter(choice => choice.checked === 'true')
     assert.equal(checked.length, 1, 'The menu marks exactly one current placement')
-    assert.ok(checked[0].fillAlpha > 0 && checked[0].shadow !== 'none' &&
+    assert.ok(checked[0].fillAlpha > 0 && /0px 0px 0px 1px inset/.test(checked[0].shadow) &&
       choices.filter(choice => choice.checked === 'false').every(choice => choice.shadow !== checked[0].shadow),
-      `The current mode has a painted fill and its own visible selection indicator: ${JSON.stringify(choices)}`)
+      `The current mode has a painted fill and an even selection outline: ${JSON.stringify(choices)}`)
     await assertPlacementMark(query(modeChoice('both')), 'both')
     await assertPlacementMark(query(modeChoice('pinned-only')), 'pinned-only')
     return Object.keys(pinModes).find(mode => pinModes[mode] === checked[0].name)
@@ -544,26 +544,24 @@ module.exports = async function exerciseAgentPins({ win, read, until, settle, cl
   assert.equal(await taskMenu(task('reading'), true), 'unpinned')
   await choosePin('both')
   await until('a new group pin appears before its observation goes away', async () => (await pinEntries()).length === names.length + 1)
+  const savedBeforeLoss = await read('window.agentPinsProof.checkpoint()')
   await read('window.agentPinsProof.observeReading(false)')
-  await until('temporarily unobserved original pin remains removable', async () =>
-    (await pinEntries()).some(entry => entry.name === 'Agent · reading' && entry.detail.includes('Unavailable') && !entry.actionable))
-  assert.equal(await workfaceDraft(), originalFacts.drafts.working)
-  win.setContentSize(440, 810)
-  await read('window.unifiedFocusProof.theme("light")')
-  const removeUnknown = 'button[aria-label^="Unpin Agent · reading from "]'
-  await settle()
-  const removeBeforeUnknown = pinned + ` button[aria-label^=${JSON.stringify(`Unpin ${foreignName} from `)}]`
-  await read(`${query(removeBeforeUnknown)}.focus()`)
-  await key('Tab', 'Tab', 9)
-  const unknownControl = query(pinned + ' ' + removeUnknown)
-  assert.ok(await read(`document.activeElement === ${unknownControl} && ${unknownControl}.matches(':focus-visible')`),
-    'Tab visibly focuses the unavailable pin’s removal action')
-  await frame('unavailable-pin-440', 'An unobserved pin retains a visible cancellation action and no substitute navigation')
-  await pinControl('Agent · reading', removeUnknown, true)
   await originalPins()
-  await until('removing a focused shortcut preserves keyboard navigation', () => read(`Boolean(document.activeElement?.closest(${JSON.stringify(pinned)})) || document.activeElement?.hasAttribute('data-focus-project-scope-control') || document.activeElement === ${query(search)}`))
+  assert.deepEqual(await read('window.agentPinsProof.checkpoint()'), savedBeforeLoss,
+    'An observation gap hides the shortcut without changing the exact saved preference')
   await read('window.agentPinsProof.observeReading(true)')
-  await until('the original task can be observed after the pin is removed', () => read(`Boolean(${query(task('reading'))})`))
+  await until('the same pin returns when its original Agent is observed', async () => (await pinEntries()).length === names.length + 1)
+  await frame('pin-before-close', 'The original group counts the Agent before it closes')
+  await read('window.agentPinsProof.closeReading()')
+  await until('the original Agent close leaves no pin shortcut or unavailable placeholder', async () =>
+    !(await shown(task('reading'))) && (await pinEntries()).length === names.length)
+  assert.equal(await workfaceDraft(), originalFacts.drafts.working)
+  await frame('pin-after-close', 'The closed Agent has no shortcut or unavailable placeholder')
+  await read('window.agentPinsProof.observeReading(true)')
+  await until('the fixture restores the exact Session for the remaining scenes', async () => (await pinEntries()).length === names.length + 1)
+  assert.equal(await taskMenu(task('reading'), true), 'both')
+  await choosePin('unpinned')
+  await originalPins()
   win.setContentSize(1100, 850)
   await settle()
   assert.equal(await taskMenu(sourcePin, true), 'both')
@@ -709,7 +707,7 @@ module.exports = async function exerciseAgentPins({ win, read, until, settle, cl
 
   result.pins = await checkpoint(exactPins.slice(1))
   result.topology = await graph()
-  result.unavailable = { retained: true, removable: true, reobserved: true, keyboardFocusVisible: true, focusPreserved: true }
+  result.pinVisibility = { closeRemovesShortcut: true, retainedDuringObservationGap: true, reobserved: true, retainedOriginalDraft: true }
   result.filtered = { retainedOriginalPreferences: true, restoredExactShortcuts: true }
   result.layout = 'list'
   result.passed = true
