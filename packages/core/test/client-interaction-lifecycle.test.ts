@@ -377,6 +377,81 @@ describe('Claude terminal takeover completion', () => {
       receiptId, agentSessionId: AGENT_SESSION_ID, providerId: 'claude', runId,
       payload: { session_id: nativeSessionId, hook_event_name: 'PreToolUse', tool_name: 'AskUserQuestion',
         tool_use_id: 'native-question-call', tool_input: questionInput, ...payload } }, new AbortController().signal)
+
+  it.each(['before dispatch', 'during final authority check'])('keeps posture bytes out of a question that arrives %s', async arrival => {
+    const h = await connectedClient(undefined, 'claude', nativeSessionId)
+    const privateRoot = await mkdtemp(join(tmpdir(), 'agentmux-posture-admission-'))
+    const provider = h.client.providers.get('claude')
+    const catalog = Object.getOwnPropertyDescriptor(provider, 'catalog')!
+    const control = { id: 'private-posture', label: 'Private modes', modes: [{ id: 'private-mode', label: 'One' }] }
+    const plan = vi.spyOn(provider, 'planPostureSet').mockReturnValue({ data: '\x1b[Z' })
+    const saved = vi.spyOn(h.store, 'compareAndSwapMetadata')
+    try {
+      Object.defineProperty(provider, 'catalog', { ...catalog, value: { ...provider.catalog, postureControl: control } })
+      Object.assign(h.state.kernel, { stateDirectory: privateRoot, creationRuntimeIdentity: () => ({
+        runtimeId: 'private-runtime', instanceId: 'daemon-1', buildIdentity: 'test', protocolVersion: 1
+      }) })
+      const original = { hostId: 'local' as const, agentSessionId: AGENT_SESSION_ID }
+      const selected = await h.client.inspectAgentPosture({ ...original, expectedRun: { runId: RUN_ID } })
+      if (selected.kind !== 'declaration' || !selected.controlDigest) throw new Error('The fixture posture declaration was unavailable.')
+      expect(h.client.agentSession(AGENT_SESSION_ID).pendingInteraction).toBeUndefined()
+
+      const questionId = 'original-posture-admission-question'
+      if (arrival === 'before dispatch') await questionHook(h.client, questionId)
+      const status = h.state.kernel.status as () => Promise<ReturnType<typeof runProjection>>
+      let observedRun = false
+      let lateQuestion = false
+      h.state.kernel.status = async () => {
+        const run = await status()
+        observedRun = true
+        return run
+      }
+      const operationId = 'original-posture-admission'
+      const input = { target: selected.target, operationId, controlId: control.id, modeId: 'private-mode',
+        expectedControlDigest: selected.controlDigest }
+      const actor = { kind: 'user' as const, id: 'private-user' }
+      const receipt = await h.client.setAgentPosture(input, { actor, assertCurrent: async () => {
+        if (arrival !== 'during final authority check' || !observedRun || lateQuestion) return
+        expect(h.client.agentSession(AGENT_SESSION_ID).pendingInteraction).toBeUndefined()
+        lateQuestion = true
+        await questionHook(h.client, questionId)
+      } })
+      expect(observedRun).toBe(true)
+      expect(lateQuestion).toBe(arrival === 'during final authority check')
+      const current = h.client.agentSession(AGENT_SESSION_ID)
+      expect({ outcome: receipt.outcome, writes: h.writes, nativeInput: current.pendingInteraction?.nativeInput })
+        .toEqual({ outcome: 'not-applied', writes: [], nativeInput: undefined })
+      expect(receipt).toMatchObject({ operationId, target: selected.target, acknowledgement: null })
+      expect(await h.client.inspectAgentPosture({ ...original, operationId })).toMatchObject({ kind: 'operation', operation: receipt })
+      expect(current).toMatchObject({ run: { runId: RUN_ID }, nativeHandle: { sessionId: nativeSessionId },
+        pendingInteraction: { request: { id: questionId, agentSessionId: AGENT_SESSION_ID, kind: 'question',
+          evidence: { source: 'native-hook', run: { runId: RUN_ID } } } } })
+      expect((await loadAgentSessions(h.store))[0]!.pendingInteraction).toEqual(current.pendingInteraction)
+      // A saved temporary marker would disable the typed answer even if it were later removed.
+      expect(saved.mock.calls.some(([, next]) => next?.pendingInteraction?.nativeInput)).toBe(false)
+
+      expect(await h.client.writeAgent(nativeWrite())).toMatchObject({ runId: RUN_ID,
+        appliedByteRange: { startByte: 0, endByte: 1 } })
+      expect(h.writes).toEqual(['\u001b'])
+      expect(h.client.agentSession(AGENT_SESSION_ID).pendingInteraction).toMatchObject({ request: { id: questionId },
+        nativeInput: { delivery: 'accepted' } })
+      expect(saved.mock.calls.some(([, next]) => next?.pendingInteraction?.nativeInput?.delivery === 'accepted')).toBe(true)
+      expect(await h.client.setAgentPosture(input, { actor })).toEqual(receipt)
+      expect(h.writes).toEqual(['\u001b'])
+
+      await questionHook(h.client, 'original-posture-admission-question-completed', { hook_event_name: 'PostToolUse' })
+      expect(h.client.agentSession(AGENT_SESSION_ID).pendingInteraction).toBeUndefined()
+      expect(await h.client.setAgentPosture({ ...input, operationId: 'new-posture-after-completion' }, { actor }))
+        .toMatchObject({ outcome: 'applied', acknowledgement: { runId: RUN_ID, appliedByteRange: { startByte: 1, endByte: 4 } } })
+      expect(h.writes).toEqual(['\u001b', '\x1b[Z'])
+    } finally {
+      plan.mockRestore()
+      Object.defineProperty(provider, 'catalog', catalog)
+      await h.client.dispose()
+      await rm(privateRoot, { recursive: true, force: true })
+    }
+  })
+
   function request(kind: 'permission' | 'question'): AgentMuxInteractionRequest {
     const evidence = { source: 'native-hook' as const, observedAt: 1, run: { runId: RUN_ID }, hookReceiptId: 'original-claude-request' }
     return kind === 'permission'
