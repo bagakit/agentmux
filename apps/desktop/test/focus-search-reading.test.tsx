@@ -174,7 +174,7 @@ it('drafts and queue remain readable and copy-only with unknown keys and origina
  for (const row of rows) await disclose(row.querySelector('details')!)
  expect(draftRow.querySelector('pre')!.textContent).toBe(draft)
  expect(historyButton('Continue writing', draftRow)).toBeUndefined()
- expect(queuedRow.querySelector('[aria-label="Save to Today’s Daily"]')).toBeNull()
+ expect(queuedRow.querySelector('[aria-label="保存到今日日记"]')).toBeNull()
  await click(historyButton('Copy original', draftRow)); expect(copy).toHaveBeenLastCalledWith(draft)
  await click(historyButton('Copy original', queuedRow))
  expect(expandComposerInput(copy.mock.calls.at(-1)![0])).toEqual({ text, inputImages: [image] })

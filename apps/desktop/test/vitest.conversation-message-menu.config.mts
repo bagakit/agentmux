@@ -6,6 +6,7 @@ import base from './vitest.launch-choice-details.config.mts'
 
 const root = resolve(import.meta.dirname, '../../..')
 const mutations = {
+  'discard-note-choice': ['apps/desktop/src/renderer/src/components/ConversationRecallCard.tsx', 'void capture(selected)', 'void capture()'],
   'expose-record-id': ['apps/desktop/src/renderer/src/components/ConversationLandmarks.tsx', '<details className="conversation-landmark__provenance">', '<details open className="conversation-landmark__provenance">'],
   'detach-knowledge': ['packages/client-ui/src/components/ConversationActionMenu.tsx', 'return target ? createPortal(children(), target) : null', "return target && section !== 'knowledge' ? createPortal(children(), target) : null"],
   'retarget-passage': ['packages/client-ui/src/components/ConversationActionMenu.tsx', 'range.selectNodeContents(node)', 'range.selectNodeContents(part)'],

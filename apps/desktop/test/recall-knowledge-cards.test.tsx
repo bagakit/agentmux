@@ -192,7 +192,7 @@ it.each(['Conversation', 'Message menu', 'Input history'])('saves one selected o
     await focusScanAction(container!, 'Input history')
   }
   const bookmark = (surface !== 'Input history' ? container! : document.querySelector('.focus-input-history')!)
-    .querySelector<HTMLButtonElement>('button[aria-label="Save to Today’s Daily"]')!
+    .querySelector<HTMLButtonElement>('button[aria-label="保存到今日日记"]')!
   expect(bookmark).not.toBeNull()
   expect(api.landmarks.list).not.toHaveBeenCalled()
   const daily = recallDailyAddress(new Date())
@@ -220,6 +220,26 @@ it.each(['Conversation', 'Message menu', 'Input history'])('saves one selected o
   expect(api.files.writePublic).not.toHaveBeenCalled()
 })
 
+it('saves the message to the selected note and shows its original name and content', async () => {
+  const source = originalConversation([{ kind: 'text', text: 'The selected note receives this exact excerpt.' }])
+  vi.spyOn(api.conversation, 'readAgentConversation').mockImplementation(source.client.readAgentConversation)
+  vi.spyOn(api.conversation, 'releaseConversationView').mockImplementation(source.client.releaseConversationView)
+  await display(<ConversationRecallCard card={card} />)
+  const details = container!.querySelector<HTMLDetailsElement>('.recall-card-capture details')!
+  expect(details.querySelector('summary')?.textContent).toBe('保存到其他笔记')
+  await act(async () => { details.open = true; details.dispatchEvent(new Event('toggle')) })
+  const select = details.querySelector('select')!
+  expect(select.labels?.[0]?.textContent).toContain('目标笔记')
+  await act(async () => { select.value = 'selected-note'; select.dispatchEvent(new Event('change', { bubbles: true })) })
+  const save = details.querySelector<HTMLButtonElement>('button[type="submit"]')!
+  expect(save.textContent).toBe('保存到笔记')
+  await act(async () => save.click())
+  expect(container!.querySelector('[aria-label="打开笔记「Research note」"]')?.textContent).toBe('Research note')
+  expect(container!.querySelector('[aria-label="复制卡片链接"]')).not.toBeNull()
+  expect(files.get(path)).toContain('The selected note receives this exact excerpt.')
+  expect(api.files.createPublic).not.toHaveBeenCalled()
+})
+
 it('writes the chosen original file and projects one exact card from the Notebook graph into both consumers', async () => {
   const saved = await saveRecallCard(card, catalog.pages['selected-note']!, date)
   expect(saved.page.resource).toEqual(resource(path))
@@ -243,7 +263,7 @@ it('writes the chosen original file and projects one exact card from the Noteboo
       setRecallNotebook: (recallNotebookId, recallNoteId) => workbench.useAppStore.setState({ recallNotebookId, recallNoteId: recallNoteId ?? null }),
       setRecallZoneSelection: recallZoneSelection => workbench.useAppStore.setState({ recallZoneSelection })
     })
-    const link = container!.querySelector<HTMLButtonElement>('button[aria-label="Open Research note"]')!
+    const link = container!.querySelector<HTMLButtonElement>('button[aria-label="打开笔记「Research note」"]')!
     await act(async () => link.click())
     expect(originalRead).not.toHaveBeenCalled()
     expect(openFile).toHaveBeenCalledWith(path, 'notes-group', {
@@ -482,15 +502,15 @@ it('shows a confirmed link-only card and keeps the Note action when its saved bo
   const backlinks = recallBacklinks({ catalog, graph }, { hostId: card.routeHostId, agentSessionId: card.reference.agentSessionId })
   await display(<ConversationRecallCard card={card} backlinks={backlinks} />)
   expect(container!.querySelector('[role="status"]')?.textContent).toContain('Original read unavailable')
-  expect(container!.querySelector('.recall-knowledge-card__reference')?.getAttribute('aria-label')).toBe('Open Research note')
-  const retry = [...container!.querySelectorAll('button')].find(button => button.textContent === 'Retry saved content')!
+  expect(container!.querySelector('.recall-knowledge-card__reference')?.getAttribute('aria-label')).toBe('打开笔记「Research note」')
+  const retry = [...container!.querySelectorAll('button')].find(button => button.textContent === '重新读取正文')!
   await act(async () => retry.click())
-  expect(container!.textContent).toContain('Only the source link was saved.')
+  expect(container!.textContent).toContain('已保存原消息链接。')
   files.set(path, body)
   await display(null)
   await display(<ConversationRecallCard card={card} backlinks={backlinks} />)
-  expect(container!.textContent).toContain('This card could not be confirmed in its original Note.')
-  expect(container!.textContent).not.toContain('Only the source link was saved.')
+  expect(container!.textContent).toContain('暂时无法在原笔记中确认这张卡片。')
+  expect(container!.textContent).not.toContain('已保存原消息链接。')
   expect(content).toHaveBeenCalledTimes(3)
   expect(saved.page.noteId).toBe('selected-note')
 })
@@ -674,10 +694,10 @@ it('keeps the exact pending destination after a lost write reply and checks the 
   })
   await expect(saveRecallCard(card, null, date)).rejects.toThrow('Check the original Recall save')
   await display(<ConversationRecallCard card={card} />)
-  const check = [...container!.querySelectorAll('button')].find(button => button.textContent === 'Check original save')!
+  const check = [...container!.querySelectorAll('button')].find(button => button.textContent === '检查上次保存')!
   await act(async () => check.click())
-  expect(container!.querySelector('[aria-label="Open Research note"]')).not.toBeNull()
-  expect(container!.textContent).toContain('Saved the available text.')
+  expect(container!.querySelector('[aria-label="打开笔记「Research note」"]')).not.toBeNull()
+  expect(container!.textContent).toContain('已保存可读取的正文。')
   expect(history).toHaveBeenCalledTimes(1)
   expect(api.files.writePublic).toHaveBeenCalledTimes(1)
   expect(api.files.createPublic).not.toHaveBeenCalled()

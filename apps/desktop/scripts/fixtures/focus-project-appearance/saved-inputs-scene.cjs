@@ -51,7 +51,7 @@ module.exports = async function captureInputHistory({ win, read, click, key, fra
   await frame('dark-history-wide.png', 'Status distribution, filters and the unified input feed', 'local')
 
   await select('Confirmed')
-  await until('accepted input and original Recall action', () => read(`document.querySelector('${card}')?.textContent.includes('Agent accepted') && Boolean(document.querySelector('${card} [aria-label="Save to Today’s Daily"]'))`))
+  await until('accepted input and original Recall action', () => read(`document.querySelector('${card}')?.textContent.includes('Agent accepted') && Boolean(document.querySelector('${card} [aria-label="保存到今日日记"]'))`))
   const originalContext = await read('window.appearanceProof.knownInputContext()')
   const firstHeader = await read(`(()=>{const row=document.querySelector('${card}');return {
     agent:row.querySelector('.focus-input-history__agent strong')?.textContent,
