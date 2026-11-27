@@ -44,6 +44,21 @@ app.whenReady().then(async () => {
       return toggle.getAttribute('aria-expanded') === 'false' && rect.width > 0 && rect.width <= 44 && rect.height > 0 &&
         card.querySelector('.log-turn__body').textContent.includes('继续核对原记录')
     }), true, 'Collapsed receipt occupies a compact target alongside a readable original')
+    if (name === 'desktop-linked-receipt.png') {
+      const mark = await read(() => {
+        const card = document.querySelector('[data-native-record-id="adopted-input"] > .log-turn')
+        const button = card.querySelector('.conversation-receipt-mark')
+        const ink = button.querySelector('[data-semantic-icon="conversation.delivery-admitted"] use').getBoundingClientRect()
+        const text = card.querySelector(':scope > .log-turn__body p:last-child')
+        const range = document.createRange()
+        range.selectNodeContents(text)
+        const line = [...range.getClientRects()].at(-1)
+        return { width: ink.width, edge: card.getBoundingClientRect().left - ink.right,
+          offset: ink.y + ink.height / 2 - (line.y + line.height / 2), hit: button.getBoundingClientRect().width }
+      })
+      assert.ok(mark.width >= 7 && mark.width <= 9 && mark.edge >= 3 && mark.edge <= 7 &&
+        Math.abs(mark.offset) <= 1.5 && mark.hit >= 40, 'The quiet admitted mark follows the last line beside the bubble: ' + JSON.stringify(mark))
+    }
     if (await read(() => Boolean(document.querySelector('.mobile-app')))) {
       assert.equal(await read(() => {
         const card = document.querySelector('[data-native-record-id="adopted-input"] .log-turn[data-message-layout="stacked"]')
@@ -110,6 +125,9 @@ app.whenReady().then(async () => {
     await until(() => document.querySelector('[role="dialog"][aria-label="投递状态"]:popover-open'))
     await frame('desktop-linked-receipt-status.png')
     await keyboardActivate('.conversation-receipt-panel__original')
+    await until(() => document.querySelector('[role="dialog"][aria-label="记录详情"]:popover-open .conversation-original-json'))
+    assert.equal(await read(() => document.querySelector('.conversation-receipt-record .log-turn, .conversation-receipt-record pre')), null)
+    await keyboardActivate('.conversation-receipt-record .conversation-receipt-panel__original')
     await until(() => document.querySelector('[role="dialog"][aria-label="原提交"]:popover-open .log-turn__body'))
     assert.deepEqual(await receiptGeometry(), closedReceipt)
     await keyboardActivate('[role="dialog"][aria-label="原提交"] .conversation-original-json > summary')
@@ -198,6 +216,9 @@ app.whenReady().then(async () => {
     await captureReceipt('mobile-linked-receipt-narrow.png')
     await keyboardActivate('[data-native-record-id="adopted-input"] .conversation-receipt-mark')
     await keyboardActivate('[role="dialog"][aria-label="投递状态"] .conversation-receipt-panel__original')
+    await until(() => document.querySelector('[role="dialog"][aria-label="记录详情"]:popover-open .conversation-original-json'))
+    assert.equal(await read(() => document.querySelector('.conversation-receipt-record .log-turn, .conversation-receipt-record pre')), null)
+    await keyboardActivate('.conversation-receipt-record .conversation-receipt-panel__original')
     const originalInfo = '[role="dialog"][aria-label="原提交"] [aria-label="Message details"]'
     await keyboardActivate(originalInfo)
     await until(() => document.querySelector('[role="dialog"][aria-label="消息信息"]:popover-open')?.style.visibility === 'visible')
