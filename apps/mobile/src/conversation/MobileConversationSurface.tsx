@@ -131,13 +131,14 @@ export type MobileConversationSurfaceProps = Pick<ConversationMessageProps,
   onRefreshMoteConfiguration?: (() => void) | undefined
   onShowMoteThreads?(): void
   moteThreadClient?: MobileConversationClient | null
+  moteThreadNavigationRevision?: () => number
   onMoteThreadSetup?: (reference: import('@agentmux/core/mote-preferences').MoteDefaultConversation) => void
   onMoteRolloverRequired?: ((query: MobileMoteRolloverQuery) => void) | undefined
   onReturnMoteMain?(reference?: MoteDefaultConversation): void
   attachmentOwner?: AttachmentPageOwner | undefined
 }
 /** A first-party SDK reader and input client. Core owns ordering, authorship and admission. */
-export function MobileConversationSurface({ client, agentSessionId, draftScope, focusRequest, onShowCurrentRequest, onReturnFocus, memberIssue, onRetryMember, moteSource, connection, platform, onStatusChange, onAttach, onShowTerminal, onShowGoals, toolbarTarget, statusTarget, noticeTarget, visible = true, displayName, peerNames, moteMemberName, moteTarget, moteDialogue, moteDirectAgent, moteName, moteAppearance, moteWorkMemberName, onOpenMoteWork, onShowMoteThreads, moteConfigurationIssue, onRefreshMoteConfiguration, onMoteRolloverRequired, moteThreadClient, onMoteThreadSetup, onReturnMoteMain, attachmentOwner: providedAttachmentOwner,
+export function MobileConversationSurface({ client, agentSessionId, draftScope, focusRequest, onShowCurrentRequest, onReturnFocus, memberIssue, onRetryMember, moteSource, connection, platform, onStatusChange, onAttach, onShowTerminal, onShowGoals, toolbarTarget, statusTarget, noticeTarget, visible = true, displayName, peerNames, moteMemberName, moteTarget, moteDialogue, moteDirectAgent, moteName, moteAppearance, moteWorkMemberName, onOpenMoteWork, onShowMoteThreads, moteConfigurationIssue, onRefreshMoteConfiguration, onMoteRolloverRequired, moteThreadClient, moteThreadNavigationRevision, onMoteThreadSetup, onReturnMoteMain, attachmentOwner: providedAttachmentOwner,
   openWorkspaceFile, readPastedImage, openHttpLink }: MobileConversationSurfaceProps) {
   const conversationIoPlatform = useMemo(() => ({ ...platform,
     readA2AMessage: async (reference: { hostId: string; agentSessionId: string }, messageId: string, notificationId?: string) => {
@@ -236,10 +237,10 @@ export function MobileConversationSurface({ client, agentSessionId, draftScope, 
   mainObservation.current = moteMain
   const moteMainIssue = moteDirectAgent ? undefined : mobileMoteMainInputIssue(moteDialogue?.page?.main, moteTarget, agentSessionId, Boolean(moteDialogue?.unavailable))
     ?? ((moteTarget || moteDirectAgent === false) && !moteMain ? '主对话角色还没核对。可以重新核对，或从 Threads 打开之前的 Agent。' : undefined)
-  const { draftKey, textDraftKey, draft, attempt, available, diagnostics, setDraft, submit, sendBodyOnly, confirmedAttachmentPrompt, retryOriginalPrompt, checkOriginalPrompt, stopManualInput, preparing, preparationIssue, preparationDetail,
+  const { draftKey, textDraftKey, draft, attemptKey, attempt, conflicts, available, diagnostics, setDraft, submit, sendBodyOnly, confirmedAttachmentPrompt, retryOriginalPrompt, checkOriginalPrompt, stopManualInput, preparing, preparationIssue, preparationDetail,
     historyLocalEntries, retainedAttempts, sessionAttempts, promptWasRefused, hasAnyPreparation, isDispatchedPrompt, hasPendingAction, cancelPendingAction, cancelPreparation } = useMobilePromptController({ local, textDraft: composer?.text,
       isTextTargetCurrent: composer ? () => composer.sourceCurrent(composerSource) : undefined,
-      client, agentSessionId, draftScope, moteSource, moteMain, ...(moteThreadClient ? { moteThreadClient } : {}), moteMainIssue, moteDirectAgent, onRolloverRequired: onMoteRolloverRequired, ...(onMoteThreadSetup ? { onThreadSetup: onMoteThreadSetup } : {}),
+      client, agentSessionId, draftScope, moteSource, moteMain, ...(moteThreadClient ? { moteThreadClient } : {}), moteMainIssue, moteDirectAgent, onRolloverRequired: onMoteRolloverRequired, threadNavigationRevision: moteThreadNavigationRevision, ...(onMoteThreadSetup ? { onThreadSetup: onMoteThreadSetup } : {}),
       session: conversationStatus.session, sessionState: conversationStatus.metadata.state, timeline: reading.timeline, connection, disconnected: reading.disconnected, visible, refresh: reading.refresh })
   const draftCopyIdentity = useMemo(() => ({ local, textDraftKey, draft }), [local, textDraftKey, draft])
   const draftCopy = useContentCopyAction(draftCopyIdentity, platform.copyText, visible && Boolean(local.notice))
@@ -566,7 +567,7 @@ export function MobileConversationSurface({ client, agentSessionId, draftScope, 
     if (!controlledManual && original.phase !== 'sending' && dismissed.has(signature) && !hasPendingAction(key, 'retry') && !hasPendingAction(key, 'stop')) {
       const summary = original.phase === 'unknown' ? '发送结果未确认 · 草稿已保留' : '尚未发送 · 草稿已保留'
       return <aside className="mobile-send-status mobile-send-status--collapsed" key={key} data-phase={original.phase}
-        data-collapsed="true" data-manual={Boolean(original.manualInput) || undefined} data-retained={key !== draftKey || undefined}
+        data-collapsed="true" data-manual={Boolean(original.manualInput) || undefined} data-retained={key !== attemptKey || undefined}
         data-original-operation={original.operationId} aria-live="polite">
         <span className="mobile-send-status__collapsed-title">{summary}</span>
         <div className="mobile-send-status__actions">
@@ -575,7 +576,7 @@ export function MobileConversationSurface({ client, agentSessionId, draftScope, 
       </aside>
     }
     return <aside
-          className="mobile-send-status" key={key} data-phase={original.phase} data-manual={Boolean(original.manualInput) || undefined} data-retained={key !== draftKey || undefined}
+          className="mobile-send-status" key={key} data-phase={original.phase} data-manual={Boolean(original.manualInput) || undefined} data-retained={key !== attemptKey || undefined}
           data-original-operation={original.operationId} aria-live="polite">
           {(hasPendingAction(key, 'retry') || hasPendingAction(key, 'stop')) && <div className="mobile-send-status__actions">
             {hasPendingAction(key, 'retry') && <button type="button" onClick={() => cancelPendingAction(key, 'retry')}>{checkOnly ? '取消核对' : '取消未发起的重试'}</button>}
@@ -591,7 +592,7 @@ export function MobileConversationSurface({ client, agentSessionId, draftScope, 
                   {canStop ? <button type="button" onClick={() => { void stopManualInput(key, original) }}>
                     {original.manualInput!.stopIntent && !original.manualInput!.stopReceipt ? '重试停止等待' : '停止等待'}</button> : null}
                   {canResend ? <button type="button" onClick={() => { clearDismissedForOperation(); void submit(true, original, key) }}>重新发送</button> : null}
-                  {key !== draftKey ? <button type="button" onClick={() => { void platform.copyText(original.draft, error => setCopyNotice(errorMessage(error))) }}>复制正文</button> : null}
+                  {key !== attemptKey ? <button type="button" onClick={() => { void platform.copyText(original.draft, error => setCopyNotice(errorMessage(error))) }}>复制正文</button> : null}
                   {onShowTerminal ? <button type="button" onClick={onShowTerminal}>终端</button> : null}
                 </>}
                 copyText={text => platform.copyText(text, error => setCopyNotice(errorMessage(error)))} />}
@@ -599,11 +600,11 @@ export function MobileConversationSurface({ client, agentSessionId, draftScope, 
           </> : <>
           <div className="mobile-send-status__summary">
             <span>{original.phase === 'sending' ? '正在发送…' : original.movedToDraft ? '正文已移至草稿 · 原投递待核对'
-              : key !== draftKey
+              : key !== attemptKey
               ? original.phase === 'unknown' ? '之前的消息还没确认送达' : '之前的消息没有发送'
               : original.phase === 'unknown' ? '发送结果未确认 · 草稿已保留' : '尚未发送 · 草稿已保留'}</span>
             {original.phase !== 'sending' ? <div className="mobile-send-status__actions">
-              <button type="button" onClick={() => { clearDismissedForOperation(); void retryOriginalPrompt(key) }}>{original.movedToDraft ? '核对原输入' : (original.moteMain || original.mainThread) ? originalMainQuestionNotStarted(original) ? '发送这条消息' : '核对主对话消息' : promptWasRefused(original) ? '重新发送' : key === draftKey ? '重试发送' : '重试这条消息'}</button>
+              <button type="button" onClick={() => { clearDismissedForOperation(); void retryOriginalPrompt(key) }}>{original.movedToDraft ? '核对原输入' : (original.moteMain || original.mainThread) ? originalMainQuestionNotStarted(original) ? '发送这条消息' : '核对主对话消息' : promptWasRefused(original) ? '重新发送' : key === attemptKey ? '重试发送' : '重试这条消息'}</button>
               <button type="button" onClick={() => { void reading.refresh() }}>刷新</button>
               <button type="button" className="mobile-send-status__dismiss" aria-label="关闭操作说明" title="关闭操作说明" onClick={() => updateDismissed(set => set.add(signature))}>收起</button>
             </div> : null}
@@ -661,8 +662,8 @@ export function MobileConversationSurface({ client, agentSessionId, draftScope, 
             .then(copied => { if (copied) setCopyNotice('已复制本页备份，包含正文和操作记录。') })
         }}>复制本页保全备份</button> : null}
       </MobileNotice> : null}
-      {local.conflicts.filter(item => item.key === draftKey || item.key === textDraftKey).length > 0 && <details className="mobile-conversation__notice"><summary>保全的冲突内容</summary>
-        {local.conflicts.filter(item => item.key === draftKey || item.key === textDraftKey).map((item, index) => {
+      {conflicts.length > 0 && <details className="mobile-conversation__notice"><summary>保全的冲突内容</summary>
+        {conflicts.map((item, index) => {
           const body = typeof item.value === 'string' ? item.value : Array.isArray(item.value) ? item.value.map(answer => answer.answer).join('\n') : 'draft' in item.value ? item.value.draft : 'input' in item.value ? item.value.input.answers.map(answer => answer.answer).join('\n') : '这条答复还没确认送达。'
           return <div key={index}>{typeof item.value !== 'string' && <p>请求记录已保留，可以核对结果。</p>}<pre>{body}</pre><button type="button" onClick={() => { void platform.copyText(body, error => setCopyNotice(errorMessage(error))) }}>复制这份保全内容</button></div>
         })}
@@ -818,7 +819,7 @@ export function MobileConversationSurface({ client, agentSessionId, draftScope, 
         {preparationIssue ? <MobileNotice identity={[agentSessionId,preparationIssue]} role="status" className="mobile-compact-notice">{preparationDetail
           ? <details><summary>{preparationIssue}</summary><p className="mobile-compact-notice__detail">{preparationDetail}</p></details>
           : <p>{preparationIssue}</p>}</MobileNotice> : null}
-        {attempt && showAttempt && !representedByConversation(attempt) ? renderPromptAttempt([draftKey, attempt]) : null}
+        {attempt && showAttempt && !representedByConversation(attempt) ? renderPromptAttempt([attemptKey, attempt]) : null}
         {visibleRetainedAttempts.length ? <details className="mobile-retained-prompts"><summary>保留的消息 ({visibleRetainedAttempts.length})</summary>
           {visibleRetainedAttempts.map(renderPromptAttempt)}
         </details> : null}

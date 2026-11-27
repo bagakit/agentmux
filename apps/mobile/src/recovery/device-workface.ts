@@ -133,6 +133,7 @@ export function parseDraftRecord(value: unknown): DraftRecord {
     if (item && typeof item === 'object' && Object.hasOwn(item, 'moteSource')) keys.push('moteSource')
     if (item && typeof item === 'object' && Object.hasOwn(item, 'agentMuxNote')) keys.push('agentMuxNote')
     if (item && typeof item === 'object' && Object.hasOwn(item, 'mainThread')) keys.push('mainThread')
+    if (item && typeof item === 'object' && Object.hasOwn(item, 'threadDraftReleased')) keys.push('threadDraftReleased')
     if (item && typeof item === 'object' && Object.hasOwn(item, 'moteMain')) keys.push('moteMain')
     if (item && typeof item === 'object' && Object.hasOwn(item, 'textSource')) keys.push('textSource')
     if (item && typeof item === 'object' && Object.hasOwn(item, 'admissionIntent')) keys.push('admissionIntent')
@@ -156,6 +157,7 @@ export function parseDraftRecord(value: unknown): DraftRecord {
           attempt.manualInput !== undefined || attempt.request !== undefined || attempt.moteMain !== undefined ||
           attempt.moteSource !== undefined || attempt.agentMuxNote !== undefined) throw invalid()
     }
+    if (attempt.threadDraftReleased !== undefined && (attempt.threadDraftReleased !== true || !attempt.mainThread)) throw invalid()
     if (attempt.moteSource !== undefined) parseAgentInputMoteSource(attempt.moteSource)
     if (attempt.agentMuxNote !== undefined && !body(attempt.agentMuxNote)) throw invalid()
     if (attempt.moteMain !== undefined) {

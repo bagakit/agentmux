@@ -20,8 +20,9 @@ export type PromptAttempt = {
   agentMuxNote?: string
   /** Frozen before original logical-main intake; old generic operations stay generic. */
   moteMain?: MobileMoteMainInput
-  originalThreadSession?: string | null
   mainThread?: Pick<MobileMoteMainInput, 'target' | 'identity'>
+  /** This attempt took custody of the last edit; identical text can be a later draft. */
+  threadDraftReleased?: true
   phase: 'sending' | 'unknown' | 'rejected' | 'confirmed'
   message: string
   request?: { condition: AgentPromptCondition; execution: 'default' | 'immediate'; explicit: boolean; runtimeId: string | null }
@@ -65,38 +66,116 @@ function restoredMessage(value: PromptAttempt['phase'], interaction = false): st
 
 /** Derived routing only; the original keyed Map remains the device intent owner. */
 class SessionIntents<T> extends Map<string, T> {
-  private readonly sessionKeys = new Map<string, Set<string>>()
-  private sessionId(key: string): string | undefined {
-    try { const parts: unknown = JSON.parse(key); return Array.isArray(parts) && typeof parts[0] === 'string' ? parts[0] : undefined }
-    catch { return undefined }
-  }
+  private readonly keysByScope = new Map<string, Set<string>>()
+  private readonly scopesByKey = new Map<string, readonly string[]>()
+  constructor(private readonly scopesOf: (key: string, attempt: T) => readonly string[] = deviceSessionScopes) { super() }
   override set(key: string, attempt: T): this {
-    const sessionId = this.sessionId(key)
-    if (sessionId !== undefined) {
-      let keys = this.sessionKeys.get(sessionId)
-      if (!keys) this.sessionKeys.set(sessionId, keys = new Set())
-      keys.add(key)
+    const scopes = this.scopesOf(key, attempt), previous = this.scopesByKey.get(key)
+    if (scopes.length !== previous?.length || !scopes.every((scope, index) => scope === previous[index])) {
+      this.unindex(key)
+      if (scopes.length) this.scopesByKey.set(key, scopes)
+      for (const scope of scopes) {
+        let keys = this.keysByScope.get(scope)
+        if (!keys) this.keysByScope.set(scope, keys = new Set())
+        keys.add(key)
+      }
     }
     return super.set(key, attempt)
   }
+  private unindex(key: string): void {
+    for (const scope of this.scopesByKey.get(key) ?? []) {
+      const keys = this.keysByScope.get(scope)
+      keys?.delete(key)
+      if (keys?.size === 0) this.keysByScope.delete(scope)
+    }
+    this.scopesByKey.delete(key)
+  }
   override delete(key: string): boolean {
-    const sessionId = this.sessionId(key), keys = sessionId === undefined ? undefined : this.sessionKeys.get(sessionId)
-    keys?.delete(key)
-    if (keys?.size === 0) this.sessionKeys.delete(sessionId!)
+    this.unindex(key)
     return super.delete(key)
   }
-  override clear(): void { super.clear(); this.sessionKeys.clear() }
-  *forSession(sessionId: string): IterableIterator<[string, T]> {
-    for (const key of this.sessionKeys.get(sessionId) ?? []) {
+  override clear(): void { super.clear(); this.keysByScope.clear(); this.scopesByKey.clear() }
+  *forSession(scope: string): IterableIterator<[string, T]> {
+    for (const key of this.keysByScope.get(scope) ?? []) {
       const attempt = this.get(key)
-      if (attempt) yield [key, attempt]
+      if (attempt !== undefined) yield [key, attempt]
     }
   }
+}
+function deviceSessionScopes(key: string): string[] {
+  try { const parts: unknown = JSON.parse(key); return Array.isArray(parts) && typeof parts[0] === 'string' ? [parts[0]] : [] }
+  catch { return [] }
+}
+export function mobileMainThreadScope(thread: NonNullable<PromptAttempt['mainThread']>, runtimeId: string): string {
+  const { spaceId, zoneId, expectedResource } = thread.target
+  return JSON.stringify(['main-thread', runtimeId, thread.identity.hostId, thread.identity.moteId,
+    spaceId, zoneId, expectedResource.hostId, expectedResource.workspaceId, expectedResource.workspacePath])
+}
+function promptRuntime(attempt: Pick<PromptAttempt, 'originalRuntimeId' | 'request' | 'manualInput'>) {
+  return attempt.manualInput?.runtimeId ?? attempt.request?.runtimeId ?? attempt.originalRuntimeId
+}
+function promptIntentScopes(key: string, attempt: PromptAttempt): string[] {
+  const runtimeId = promptRuntime(attempt)
+  if (attempt.mainThread) return runtimeId ? [mobileMainThreadScope(attempt.mainThread, runtimeId)] : []
+  if (attempt.moteMain && runtimeId) return [
+    mobileMainThreadScope(attempt.moteMain, runtimeId), retainedPromptScope(attempt.moteMain.reference.sessionId)
+  ]
+  try {
+    const parts: unknown = JSON.parse(key)
+    if (Array.isArray(parts) && parts.length === 3 && (parts[0] === 'retained-prompt' || parts[0] === 'refused-prompt')) {
+      return [retainedPromptScope(parts[1])]
+    }
+  } catch { /* A historical opaque key remains readable by exact key. */ }
+  return []
+}
+function retainedPromptScope(sessionId: string | null): string {
+  return JSON.stringify(['session', sessionId])
+}
+type PromptReadScope = {
+  draftKey: string; sessionId: string | null; runtimeId: string | undefined; threadScope: string | undefined
+  memberSource: AgentInputMoteSource | undefined; memberHost: string | undefined
+}
+function exactMainAttemptVisible(attempt: Pick<PromptAttempt, 'moteMain' | 'originalRuntimeId' | 'request' | 'manualInput'>, scope: PromptReadScope): boolean {
+  const main = attempt.moteMain
+  if (!main) return true
+  const runtimeId = promptRuntime(attempt)
+  if (!runtimeId) return false
+  if (scope.threadScope === mobileMainThreadScope(main, runtimeId)) return true
+  const source = scope.memberSource
+  return Boolean(source && runtimeId === scope.runtimeId && main.reference.hostId === scope.memberHost &&
+    main.reference.sessionId === scope.sessionId && main.target.spaceId === source.spaceId && main.target.zoneId === source.zoneId &&
+    main.reference.tabId === source.tabId && main.reference.regionId === source.regionId)
+}
+export function mobilePromptConflictVisible(conflict: ConversationConflict, keys: readonly string[], scope: PromptReadScope): boolean {
+  const value = conflict.value
+  if (conflict.bucket === 'attempts' && typeof value === 'object') {
+    if ('mainThread' in value && value.mainThread) {
+      return Boolean(scope.threadScope && value.originalRuntimeId && mobileMainThreadScope(value.mainThread, value.originalRuntimeId) === scope.threadScope)
+    }
+    if ('moteMain' in value && value.moteMain && !exactMainAttemptVisible(value, scope)) return false
+  }
+  return keys.includes(conflict.key)
+}
+export function visiblePromptAttempts(attempts: SessionIntents<PromptAttempt>, scope: PromptReadScope): Array<[string, PromptAttempt]> {
+  const { draftKey, sessionId, runtimeId, threadScope } = scope
+  const result = new Map<string, PromptAttempt>(threadScope ? attempts.forSession(threadScope) : [])
+  const active = attempts.get(draftKey)
+  if (active && !active.mainThread && exactMainAttemptVisible(active, scope)) result.set(draftKey, active)
+  const scopedSession = draftKey !== JSON.stringify(['draft', sessionId])
+  for (const [key, original] of attempts.forSession(retainedPromptScope(sessionId))) {
+    if (result.has(key)) continue
+    const originalRuntime = promptRuntime(original)
+    if (scopedSession && (!runtimeId || originalRuntime !== runtimeId)) continue
+    if (runtimeId && originalRuntime && originalRuntime !== runtimeId) continue
+    if (!exactMainAttemptVisible(original, scope)) continue
+    result.set(key, original)
+  }
+  return [...result]
 }
 
 /** Device-owned drafts and original intent guards only. No credentials, message log or send queue. */
 export function createLocalDrafts(storage?: () => Pick<Storage, 'getItem' | 'setItem'>) {
-  const drafts = new Map<string, string>(), moteTextSources = new Map<string, string>(), attempts = new Map<string, PromptAttempt>(), responses = new SessionIntents<ResponseAttempt>(), questions = new SessionIntents<MobileQuestionReplyAttempt>(), questionDrafts = new Map<string, AgentSessionHistoryQuestionAnswer[]>()
+  const drafts = new Map<string, string>(), moteTextSources = new Map<string, string>(), attempts = new SessionIntents<PromptAttempt>(promptIntentScopes), responses = new SessionIntents<ResponseAttempt>(), questions = new SessionIntents<MobileQuestionReplyAttempt>(), questionDrafts = new Map<string, AgentSessionHistoryQuestionAnswer[]>()
   const owner = getDeviceWorkface(storage)
   const state = { drafts, moteTextSources, attempts, responses, questions, questionDrafts, conflicts: [] as ConversationConflict[], canSave: true, notice: null as string | null, save, saveText, exportBackup, exportCommittedBackup: () => owner.exportCommittedBackup(exportBackup), unstoredDraftEdits, recordChanged: false,
     get saveIssue() { return owner.snapshotIssue() },
@@ -155,6 +234,7 @@ export function createLocalDrafts(storage?: () => Pick<Storage, 'getItem' | 'set
           ...(intent.moteSource ? { moteSource: structuredClone(intent.moteSource) } : {}),
           ...(intent.agentMuxNote === undefined ? {} : { agentMuxNote: intent.agentMuxNote }),
           ...(intent.mainThread ? { mainThread: structuredClone(intent.mainThread) } : {}),
+          ...(intent.threadDraftReleased ? { threadDraftReleased: true as const } : {}),
           ...(intent.moteMain ? { moteMain: structuredClone(intent.moteMain) } : {}),
           ...(intent.inputRequested !== undefined ? { inputRequested: intent.inputRequested } : {}),
           ...(intent.originalRuntimeId !== undefined ? { originalRuntimeId: intent.originalRuntimeId } : {}),

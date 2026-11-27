@@ -6,10 +6,10 @@ import type { AgentInputMoteSource, AgentInputSubmissionReceipt, AgentMuxAgentSe
 import { randomClientRequestId } from '@agentmux/core/relay-hosted'
 import { agentPromptCondition, agentPromptNotApplied, validateAgentPromptCondition } from '@agentmux/core/prompt-condition'
 import { expandSemanticReferences } from '@agentmux/client-ui/composer-semantic-reference'
-import { originalInputCanRejoin, projectInputReceipt } from '@agentmux/core/input-receipt-projection'
+import { originalInputCanRejoin, originalInputDeliveryConfirmed, projectInputReceipt } from '@agentmux/core/input-receipt-projection'
 import { ClientDeliveryDiagnostics, startDeliveryAttempt, type DeliveryAttemptSeed } from '@agentmux/client-ui/delivery-diagnostics'
 import { deliveryOutcome, errorMessage } from './delivery'
-import { mobileManualInputKey, type createLocalDrafts, type PromptAttempt } from './local-drafts'
+import { mobileMainThreadScope, mobileManualInputKey, mobilePromptConflictVisible, visiblePromptAttempts, type createLocalDrafts, type PromptAttempt } from './local-drafts'
 import type { MobileConnection } from './use-hosted-conversation'
 import { readMobileConversationSession, type MobileConversationMetadata } from './mobile-conversation-session'
 import type { ConfirmedAttachmentPrompt } from './attachments'
@@ -88,24 +88,6 @@ function originalPromptRefused(session: AgentMuxAgentSession | null | undefined,
 function retainedPromptKey(sessionId: string | null, operationId: string): string {
   return JSON.stringify(['retained-prompt', sessionId, operationId])
 }
-/** These keys route existing device intents; they grant no Core input authority. */
-function promptAttemptsForSession(attempts: ReadonlyMap<string, PromptAttempt>, sessionId: string | null, selectedDraftKey?: string, runtimeId?: string, thread?: PromptAttempt['mainThread'], threadRuntimeId?: string) {
-  const active = JSON.stringify(['draft', sessionId])
-  return [...attempts].filter(([key, original]) => {
-    if (original.mainThread) return Boolean(thread && threadRuntimeId && original.originalRuntimeId === threadRuntimeId &&
-      sameMoteDialogue(thread.identity, original.mainThread.identity) && sameMotePreferencesTarget(thread.target, original.mainThread.target))
-    if (key === (selectedDraftKey ?? active)) return true
-    const originalRuntime = original.manualInput?.runtimeId ?? original.request?.runtimeId ?? original.originalRuntimeId
-    if (selectedDraftKey !== undefined && selectedDraftKey !== active && (!runtimeId || originalRuntime !== runtimeId)) return false
-    if (runtimeId && originalRuntime && originalRuntime !== runtimeId) return false
-    try {
-      const value: unknown = JSON.parse(key)
-      return Array.isArray(value) && value.length === 3 &&
-        (value[0] === 'retained-prompt' || value[0] === 'refused-prompt') && value[1] === sessionId
-    } catch { return false }
-  })
-}
-
 type MobilePromptControllerOptions = {
   local: ReturnType<typeof createLocalDrafts>
   textDraft?: MobileTextDraft | undefined
@@ -118,6 +100,7 @@ type MobilePromptControllerOptions = {
   moteMain?: MobileMoteMainInput | undefined
   moteMainIssue?: string | undefined
   moteDirectAgent?: boolean | undefined
+  threadNavigationRevision?: (() => number) | undefined
   onThreadSetup?: (reference: import('@agentmux/core/mote-preferences').MoteDefaultConversation) => void
   onRolloverRequired?: ((query: MobileMoteRolloverQuery) => void) | undefined
   session: AgentMuxAgentSession | null
@@ -139,7 +122,7 @@ export type MobilePromptPreparation = {
 type PendingInputAction = { cancelled: boolean; dispatched: boolean; saving: boolean; allowUpdate: () => void }
 
 /** Coordinates original device intents with Core; local-drafts remains the durable owner. */
-export function useMobilePromptController({ local, textDraft, isTextTargetCurrent, client, agentSessionId, draftScope, moteSource, moteThreadClient, moteMain, moteMainIssue, moteDirectAgent, onRolloverRequired, onThreadSetup, session, sessionState, timeline, connection,
+export function useMobilePromptController({ local, textDraft, isTextTargetCurrent, client, agentSessionId, draftScope, moteSource, moteThreadClient, moteMain, moteMainIssue, moteDirectAgent, onRolloverRequired, onThreadSetup, threadNavigationRevision, session, sessionState, timeline, connection,
   disconnected, visible, refresh }: MobilePromptControllerOptions) {
   const draftKey = JSON.stringify(['draft', draftScope ?? agentSessionId])
   const textDraftKey = textDraft?.key ?? draftKey, textDrafts = textDraft?.local.drafts ?? local.drafts
@@ -158,11 +141,28 @@ export function useMobilePromptController({ local, textDraft, isTextTargetCurren
   const threadClient = moteThreadClient ?? client
   const thread = moteDirectAgent === false && moteMain ? { target: moteMain.target, identity: moteMain.identity } : undefined
   const threadRuntimeId = threadClient?.runtimeOwnerIdentity?.()?.runtimeId
-  const current = useRef({ client, threadClient, agentSessionId, visible, onRolloverRequired, onThreadSetup })
-  current.current = { client, threadClient, agentSessionId, visible, onRolloverRequired, onThreadSetup }
+  const threadScope = thread && threadRuntimeId ? mobileMainThreadScope(thread, threadRuntimeId) : undefined
+  const runtimeId = client?.runtimeOwnerIdentity?.()?.runtimeId
+  const visit = useMemo(() => ({}), [threadClient, threadScope, agentSessionId, visible, local])
+  const current = useRef({ client, threadClient, agentSessionId, visible, onRolloverRequired, onThreadSetup, visit })
+  current.current = { client, threadClient, agentSessionId, visible, onRolloverRequired, onThreadSetup, visit }
+  const captureThreadVisit = () => {
+    const revision = threadNavigationRevision?.(), recordId = getDeviceWorkface().recordIdentity()
+    return () => current.current.visit === visit && current.current.visible &&
+      threadNavigationRevision?.() === revision && getDeviceWorkface().recordIdentity() === recordId
+  }
+  const memberSource = useMemo(() => moteSource, [moteSource?.spaceId, moteSource?.zoneId, moteSource?.tabId, moteSource?.regionId])
+  const scope = { draftKey, sessionId: agentSessionId, runtimeId, threadScope, memberSource, memberHost: session?.hostId }
+  const scopedAttempts = () => visiblePromptAttempts(attempts.current, scope)
+  const scopedAttempt = (key: string) => scopedAttempts().find(([candidate]) => candidate === key)?.[1]
   const ownDraftEdits = useRef(0), draftEdits = textDraft?.edits ?? ownDraftEdits, producers = useRef(new WeakMap<PromptAttempt, { key: string; revision: number }>())
   const draft = textDrafts.get(textDraftKey) ?? ''
-  const attempt = attempts.current.get(draftKey)
+  const allAttempts = scopedAttempts()
+  const draftAttempt = allAttempts.find(([key]) => key === draftKey)
+  const exactAttempt = draftAttempt?.[1]
+  let latestThreadAttempt: [string, PromptAttempt] | undefined
+  for (const entry of allAttempts) if (entry[1].mainThread) latestThreadAttempt = entry
+  const [attemptKey, attempt] = draftAttempt ?? latestThreadAttempt ?? [draftKey, undefined]
   const available = Boolean(client && agentSessionId && connection.state === 'connected' && !disconnected && sessionState !== 'retired' && sessionState !== 'deleted')
   async function readSession(source: MobileConversationClient, id: string) {
     const observed = await readMobileConversationSession(source, id)
@@ -253,13 +253,15 @@ export function useMobilePromptController({ local, textDraft, isTextTargetCurren
       return value.client === originalClient && value.recordId === recordId && value.key === originalKey && dispatchedPromptIdentity(value.original) === identity
     })
   }
-  const clearOriginalText = (key: string, original: PromptAttempt) => {
+  const clearOriginalText = (original: PromptAttempt) => {
     const producer = producers.current.get(original)
     if (!producer || draftEdits.current !== producer.revision) return
     const source = original.textSource, map = source && textDraft?.key === source.key ? textDraft.local.drafts : drafts.current
     if (source && getDeviceWorkface().recordIdentity() !== source.recordId) return
-    const textKey = source?.key ?? key
-    if (map.get(textKey) === original.draft) { map.set(textKey, ''); textDraft?.notify() }
+    const textKey = source?.key ?? producer.key
+    if (map.get(textKey) !== original.draft) return
+    map.set(textKey, ''); textDraft?.notify()
+    return true
   }
   const confirmPrompt = (key: string, original: PromptAttempt) => {
     if (!mounted.current || attempts.current.get(key) !== original) return
@@ -267,7 +269,7 @@ export function useMobilePromptController({ local, textDraft, isTextTargetCurren
     original.message = original.inputReceipt ? '' : 'Core 已确认输入。'
     delete original.logId
     // A receipt belongs to its captured operation, including after navigating elsewhere.
-    clearOriginalText(key, original)
+    clearOriginalText(original)
     local.save()
     if (mounted.current) redraw(value => value + 1)
   }
@@ -309,7 +311,7 @@ export function useMobilePromptController({ local, textDraft, isTextTargetCurren
       hostId: original.originalHostId ?? null, prompt: expandSemanticReferences(original.draft) }), expectedRunId: original.runId, execution: 'immediate' as const })
   }
   async function observeThreadQuestion(source: MobileConversationClient, key: string, original: PromptAttempt, send: boolean,
-    stillCurrent: () => boolean = () => true) {
+    stillCurrent: () => boolean, originalVisit: () => boolean) {
     const address = original.mainThread!
     if (!source.forwardRpc || original.originalRuntimeId && original.originalRuntimeId !== source.runtimeOwnerIdentity?.()?.runtimeId)
       throw new Error('这条主对话消息的原 Mac 连接还没确认。')
@@ -328,16 +330,18 @@ export function useMobilePromptController({ local, textDraft, isTextTargetCurren
       throw new Error('收到的是另一条主对话消息的确认。')
     const receipt = result.input
     if (receipt?.key.kind === 'prompt' && route?.key.submissionId === receipt.key.submissionId) original.inputReceipt = projectInputReceipt(original.inputReceipt, receipt)
-    if (original.inputReceipt?.persistence === 'confirmed' && (original.inputReceipt.status === 'admitted' || original.inputReceipt.status === 'terminal-confirmed')) {
+    if (originalInputDeliveryConfirmed(original.inputReceipt)) {
       confirmPrompt(key, original)
     } else {
       original.phase = original.inputReceipt?.persistence === 'confirmed' && original.inputReceipt.status === 'not-applied' ? 'rejected' : 'unknown'
+      if (original.inputReceipt?.persistence === 'confirmed' && original.inputReceipt.status === 'waiting' &&
+          clearOriginalText(original)) original.threadDraftReleased = true
       original.message = result.setup?.issue ?? (original.inputReceipt ? '' : '原主对话消息仍在核对，正文已保留。')
       await local.save()
       if (mounted.current) redraw(value => value + 1)
     }
-    if (original.phase === 'confirmed' && result.setup?.binding === 'confirmed' && result.setup.reference && stillCurrent() &&
-        current.current.threadClient === source && current.current.agentSessionId === original.originalThreadSession && current.current.visible)
+    if (result.setup?.binding === 'confirmed' && result.setup.reference && stillCurrent() && originalVisit() &&
+        current.current.threadClient === source)
       current.current.onThreadSetup?.(result.setup.reference)
   }
 
@@ -362,7 +366,7 @@ export function useMobilePromptController({ local, textDraft, isTextTargetCurren
           attempts.current.delete(producer.key)
           // The welcome's original custody/receipt clears a shared Mote text slot.
           // A separate ordinary Session slot remains this controller's responsibility.
-          if (!original.textSource && draftEdits.current === producer.revision) clearOriginalText(producer.key, original)
+          if (!original.textSource && draftEdits.current === producer.revision) clearOriginalText(original)
           await local.save(); if (mounted.current) redraw(value => value + 1)
         } })
       }
@@ -431,6 +435,7 @@ export function useMobilePromptController({ local, textDraft, isTextTargetCurren
     } catch (error) { if (!action.cancelled) await retainFailure(original, manualSeed(original), error, 'input-observation', client, key, true) }
   }
   function stopManualInput(key: string, original: PromptAttempt) {
+    if (scopedAttempt(key) !== original) return Promise.resolve()
     return protectPendingAction(key, 'stop', action => stopManualInputOriginal(key, original, action))
   }
   async function stopManualInputOriginal(key: string, original: PromptAttempt, action: PendingInputAction) {
@@ -478,7 +483,7 @@ export function useMobilePromptController({ local, textDraft, isTextTargetCurren
     const inspect = () => {
       if (!client.inspectAgentInput) return
       const currentRuntimeId = client.runtimeOwnerIdentity?.()?.runtimeId
-      for (const [key, original] of promptAttemptsForSession(attempts.current, agentSessionId, draftKey, client?.runtimeOwnerIdentity?.()?.runtimeId, thread, threadRuntimeId)) {
+      for (const [key, original] of scopedAttempts()) {
         if (!original.manualInput || original.manualInput.runtimeId !== null && currentRuntimeId && original.manualInput.runtimeId !== currentRuntimeId) continue
         void Promise.resolve().then(() => inspectOriginalManual(client, original)).then(receipt => {
           if (live && receipt) observeInputReceipt(key, original, receipt)
@@ -490,7 +495,7 @@ export function useMobilePromptController({ local, textDraft, isTextTargetCurren
       if (event.type === 'connection-state' && event.state === 'restored') inspect()
       if (event.type !== 'agent-input' || event.receipt.key.agentSessionId !== agentSessionId) return
       const currentRuntimeId = client.runtimeOwnerIdentity?.()?.runtimeId
-      for (const [key, original] of promptAttemptsForSession(attempts.current, agentSessionId, draftKey, client?.runtimeOwnerIdentity?.()?.runtimeId, thread, threadRuntimeId)) {
+      for (const [key, original] of scopedAttempts()) {
         if (!original.manualInput || original.manualInput.runtimeId !== null && currentRuntimeId && original.manualInput.runtimeId !== currentRuntimeId) continue
         try { observeInputReceipt(key, original, event.receipt) }
         catch (error) { void retainFailure(original, manualSeed(original), error, 'input-observation', client, key, true) }
@@ -498,9 +503,9 @@ export function useMobilePromptController({ local, textDraft, isTextTargetCurren
     })
     inspect()
     return () => { live = false; unlisten?.() }
-  }, [client, agentSessionId, visible, connection.state])
+  }, [client, agentSessionId, draftKey, runtimeId, threadScope, memberSource, session?.hostId, visible, connection.state])
   useEffect(() => {
-    for (const [key, pending] of promptAttemptsForSession(attempts.current, agentSessionId, draftKey, client?.runtimeOwnerIdentity?.()?.runtimeId, thread, threadRuntimeId)) {
+    for (const [key, pending] of scopedAttempts()) {
       if (pending.phase !== 'unknown' || pending.manualInput || pending.moteMain || pending.mainThread) continue
       if (originalPromptRefused(session, agentSessionId, pending, client?.runtimeOwnerIdentity?.()?.runtimeId)) {
         pending.phase = 'rejected'
@@ -513,7 +518,7 @@ export function useMobilePromptController({ local, textDraft, isTextTargetCurren
         && item.id === `prompt:${pending.operationId}` && item.kind === 'user_message' && item.status === 'complete')
       if (receipt) confirmPrompt(key, pending)
     }
-  }, [timeline, session, agentSessionId, draftKey, revision])
+  }, [timeline, session, agentSessionId, draftKey, runtimeId, threadScope, memberSource, revision])
 
   const diagnosticOwner = (originalClient: MobileConversationClient | null): string | null => {
     const identity = originalClient?.runtimeOwnerIdentity?.()
@@ -554,18 +559,31 @@ export function useMobilePromptController({ local, textDraft, isTextTargetCurren
   async function submit(explicit = true, originalBody?: PromptAttempt, selectedKey = draftKey, preparation?: MobilePromptPreparation | null, bodyOnly = false): Promise<void> {
     const frozenMoteSource = originalBody ? originalBody.moteSource : moteSource
     const originalMoteSource = frozenMoteSource ? structuredClone(frozenMoteSource) : undefined
-    const existing = attempts.current.get(selectedKey)
+    const exact = scopedAttempt(selectedKey)
+    const originalVisit = captureThreadVisit()
     const initialBody = originalBody?.draft ?? (selectedKey === draftKey ? textDrafts.get(textDraftKey) : drafts.current.get(selectedKey)) ?? ''
-    if (!originalBody && !moteDirectAgent && moteMainIssue && !(existing?.moteMain && existing.phase === 'unknown' && existing.draft === initialBody)) {
+    if (!originalBody && !moteDirectAgent && moteMainIssue && !(exact?.moteMain && exact.phase === 'unknown' && exact.draft === initialBody)) {
       setPreparationIssue({ client, sessionId: agentSessionId, message: moteMainIssue })
       return
     }
-    const frozenMain = originalBody ? originalBody.moteMain : !moteDirectAgent && existing?.moteMain && existing.draft === initialBody ? existing.moteMain : moteMain
+    const frozenMain = originalBody ? originalBody.moteMain : !moteDirectAgent && exact?.moteMain && exact.draft === initialBody ? exact.moteMain : moteMain
     const originalMain = frozenMain ? structuredClone(frozenMain) : undefined
     const originalAdmission = originalBody ? originalBody.admissionIntent
       : explicit && originalMain ? { kind: 'session-conversation' as const } : undefined
     const logicalQuestion = explicit && !preparation && !bodyOnly && !originalBody && moteDirectAgent === false && originalMain && !moteMainIssue
       ? { target: originalMain.target, identity: originalMain.identity } : undefined
+    if (logicalQuestion && !threadScope) {
+      setPreparationIssue({ client, sessionId: agentSessionId, message: '还没确认这条主对话所在的 Mac，草稿已保留。' })
+      return
+    }
+    const activeKey = logicalQuestion ? latestThreadAttempt?.[0] ?? selectedKey : selectedKey
+    const existing = logicalQuestion ? latestThreadAttempt?.[1] : exact?.mainThread ? undefined : exact
+    const ownsThreadTextEdit = (original: PromptAttempt) => {
+      if (original.threadDraftReleased) return false
+      if (original.textSource && (original.textSource.key !== textDraftKey || original.textSource.recordId !== textDraft?.recordId)) return false
+      const producer = producers.current.get(original)
+      return (producer?.revision ?? 0) === draftEdits.current
+    }
     const originalGuide = originalBody ? originalBody.agentMuxNote : originalMain ? undefined : originalMoteSource ? MOTE_INPUT_GUIDANCE : undefined
     let body = initialBody
     const priorPreparation = preparingKeys.current.get(selectedKey)
@@ -630,7 +648,8 @@ export function useMobilePromptController({ local, textDraft, isTextTargetCurren
       if (originalBody && !refused) return
       // An identical unresolved input keeps its original identity, even after another
       // draft became active. A distinct explicit body is a new intent for Core to qualify.
-      const unresolved = !originalBody && promptAttemptsForSession(attempts.current, agentSessionId, draftKey, client?.runtimeOwnerIdentity?.()?.runtimeId, thread, threadRuntimeId).find(([, value]) =>
+      const unresolved = !originalBody && scopedAttempts().find(([, value]) =>
+        (logicalQuestion ? Boolean(value.mainThread || value.moteMain) && ownsThreadTextEdit(value) : !value.mainThread) &&
         !value.movedToDraft && value.phase === 'unknown' && expandSemanticReferences(value.draft) === expandSemanticReferences(body))
       if (unresolved) {
         if (bodyOnly) { setPreparationIssue({ client, sessionId: agentSessionId, message: '同一正文已有一次还没确认的发送。请先核对那条消息的结果，这次不会重发。' }); return }
@@ -638,8 +657,8 @@ export function useMobilePromptController({ local, textDraft, isTextTargetCurren
         const retry = retryOriginalPrompt(unresolved[0]); allowUpdate()
         await retry; return
       }
-      if (!refused && existing?.phase === 'rejected' && existing.draft === body) {
-        endPreparation(); const retry = retryOriginalPrompt(selectedKey); allowUpdate()
+      if (!refused && existing?.phase === 'rejected' && existing.draft === body && (!logicalQuestion || ownsThreadTextEdit(existing))) {
+        endPreparation(); const retry = retryOriginalPrompt(activeKey); allowUpdate()
         await retry; return
       }
       const originalClient = logicalQuestion ? threadClient : client, originalId = agentSessionId
@@ -649,21 +668,30 @@ export function useMobilePromptController({ local, textDraft, isTextTargetCurren
         ...((originalBody?.textSource ?? textDraft) ? { textSource: originalBody?.textSource ?? { key: textDraft!.key, recordId: textDraft!.recordId } } : {}),
         ...(!logicalQuestion && originalMoteSource ? { moteSource: originalMoteSource } : {}),
         ...(originalGuide === undefined ? {} : { agentMuxNote: originalGuide }),
-        ...(logicalQuestion ? { mainThread: logicalQuestion, originalThreadSession: originalId } : originalMain ? { moteMain: originalMain } : {}),
-        originalRuntimeId: originalClient?.runtimeOwnerIdentity?.()?.runtimeId ?? null,
+        ...(logicalQuestion ? { mainThread: logicalQuestion } : originalMain ? { moteMain: originalMain } : {}),
+        originalRuntimeId: (logicalQuestion ? threadRuntimeId : originalClient?.runtimeOwnerIdentity?.()?.runtimeId) ?? null,
         originalHostId: originalMain?.reference.hostId ?? session?.hostId ?? null, explicit }
       let seed = startDeliveryAttempt({ agentSessionId: originalId, operationId: original.operationId,
         hostId: session?.hostId ?? null, prompt: expandSemanticReferences(body) })
-      const originalKey = originalBody && selectedKey !== draftKey ? retainedPromptKey(originalId, original.operationId) : draftKey
-      if (existing && (refused || existing.phase === 'unknown')) {
-        if (refused) existing.phase = 'rejected'
+      const originalKey = logicalQuestion ? JSON.stringify(['mote-main-prompt', original.operationId])
+        : originalBody && selectedKey !== draftKey ? retainedPromptKey(originalId, original.operationId) : draftKey
+      if (logicalQuestion) {
+        // Completed inputs stay in Core history. Keep device slots for the new
+        // intent and every unresolved operation in this exact Thread.
+        for (const [key, previous] of attempts.current.forSession(threadScope!)) {
+          if (previous.phase === 'confirmed') attempts.current.delete(key)
+        }
+      }
+      const replaced = attempts.current.get(originalKey)
+      if (replaced && (replaced.mainThread || replaced.moteMain || refused || replaced.phase === 'unknown')) {
+        if (refused) replaced.phase = 'rejected'
         // Preserve the complete old intent in the same CAS-backed owner before replacing
         // the active draft slot. No save, navigation or retry dispatches this retained record.
         if (selectedKey === draftKey) attempts.current.set(refused
-          ? JSON.stringify(['refused-prompt', originalId, existing.operationId])
-          : retainedPromptKey(originalId, existing.operationId), existing)
+          ? JSON.stringify(['refused-prompt', originalId, replaced.operationId])
+          : retainedPromptKey(originalId, replaced.operationId), replaced)
       }
-      producers.current.set(original, { key: originalKey, revision: draftEdits.current })
+      producers.current.set(original, { key: selectedKey, revision: draftEdits.current })
       attempts.current.set(originalKey, original)
       let stage = 'client-validation'
       let rpcRequested = false
@@ -673,16 +701,16 @@ export function useMobilePromptController({ local, textDraft, isTextTargetCurren
           `对话当前不能投递：${connection.issue ?? connection.message}${disconnected ? '，对话连接已断开' : ''}。可以再点发送重试。`), { code: 'CONTROL_UNAVAILABLE' })
         if (logicalQuestion) {
           await assertPreparedTarget()
-          if (current.current.threadClient !== originalClient || current.current.agentSessionId !== originalId) throw new Error('原编辑目标已改变，正文已保留。')
+          if (!originalVisit() || current.current.threadClient !== originalClient) throw new Error('原编辑目标已改变，正文已保留。')
           original.inputRequested = true
           if (!await local.save()) throw new Error('这台手机上的工作面已被替换，这次没有发送。')
           await assertPreparedTarget()
-          if (attempts.current.get(originalKey) !== original || current.current.threadClient !== originalClient || current.current.agentSessionId !== originalId)
+          if (attempts.current.get(originalKey) !== original || !originalVisit() || current.current.threadClient !== originalClient)
             throw new Error('原编辑目标已改变，正文已保留。')
           stage = 'core-submit'
           rpcRequested = true
           const pending = observeThreadQuestion(originalClient, originalKey, original, true,
-            () => !preparing.cancelled)
+            () => !preparing.cancelled, originalVisit)
           endPreparation()
           allowUpdate()
           await pending
@@ -752,19 +780,20 @@ export function useMobilePromptController({ local, textDraft, isTextTargetCurren
   }
 
   function checkOriginalPrompt(selectedKey: string): Promise<void> {
-    const original = attempts.current.get(selectedKey)
+    const original = scopedAttempt(selectedKey)
     if (!original?.manualInput || original.phase === 'sending' || original.phase === 'confirmed') return Promise.resolve()
     return protectPendingAction(selectedKey, 'retry', action => retryManualInput(selectedKey, original, action, true))
   }
-  function retryOriginalPrompt(selectedKey = draftKey): Promise<void> {
-    return protectPendingAction(selectedKey, 'retry', action => retryOriginalPromptOriginal(selectedKey, action))
+  function retryOriginalPrompt(selectedKey = attemptKey): Promise<void> {
+    const originalVisit = captureThreadVisit()
+    return protectPendingAction(selectedKey, 'retry', action => retryOriginalPromptOriginal(selectedKey, action, originalVisit))
   }
-  async function retryOriginalPromptOriginal(selectedKey: string, action: PendingInputAction): Promise<void> {
-    let original = attempts.current.get(selectedKey)
+  async function retryOriginalPromptOriginal(selectedKey: string, action: PendingInputAction, originalVisit: () => boolean): Promise<void> {
+    let original = scopedAttempt(selectedKey)
     if (original && !original.mainThread && thread && threadRuntimeId && original.moteMain && originalMainQuestionNotStarted(original) && original.originalRuntimeId === threadRuntimeId && sameMoteDialogue(thread.identity, original.moteMain.identity) &&
         sameMotePreferencesTarget(thread.target, original.moteMain.target)) {
       const { moteMain: _legacyRole, moteSource: _legacyOccurrence, ...saved } = original
-      original = { ...saved, mainThread: thread, originalThreadSession: agentSessionId }
+      original = { ...saved, mainThread: thread }
       attempts.current.set(selectedKey, original)
     }
     if (!original || original.phase === 'sending' || original.phase === 'confirmed') return
@@ -776,18 +805,18 @@ export function useMobilePromptController({ local, textDraft, isTextTargetCurren
         if (send) {
           if (!moteMain || !sameMoteDialogue(moteMain.identity, original.mainThread.identity) ||
               !sameMotePreferencesTarget(moteMain.target, original.mainThread.target) || moteDirectAgent !== false ||
-              !current.current.visible || current.current.threadClient !== threadClient ||
+              !originalVisit() || current.current.threadClient !== threadClient ||
               original.originalRuntimeId && original.originalRuntimeId !== threadClient.runtimeOwnerIdentity?.()?.runtimeId)
             throw new Error('请回到这条消息所属的主对话后继续发送。')
           original.inputRequested = true
           if (!await savePendingAction(action) || action.cancelled || attempts.current.get(selectedKey) !== original ||
-              current.current.threadClient !== threadClient || current.current.agentSessionId !== agentSessionId)
+              current.current.threadClient !== threadClient || !originalVisit())
             throw new Error('原编辑目标已改变，正文已保留。')
           dispatched = true
           action.dispatched = true
           action.allowUpdate()
         }
-        await observeThreadQuestion(threadClient, selectedKey, original, send, () => !action.cancelled)
+        await observeThreadQuestion(threadClient, selectedKey, original, send, () => !action.cancelled, originalVisit)
       } catch (error) {
         if (send && !dispatched) original.inputRequested = false
         if (!action.cancelled && attempts.current.get(selectedKey) === original) {
@@ -800,11 +829,12 @@ export function useMobilePromptController({ local, textDraft, isTextTargetCurren
     }
     if (original.manualInput) { await retryManualInput(selectedKey, original, action, originalPromptNeedsCheck(original)); return }
     if (original.moteMain && original.inputRequested !== false) {
-      const source = client, request = original.request
+      const request = original.request, originalRuntimeId = request?.runtimeId ?? original.originalRuntimeId
+      const source = originalRuntimeId && threadScope === mobileMainThreadScope(original.moteMain, originalRuntimeId) ? threadClient : client
       const seed = startDeliveryAttempt({ agentSessionId: original.moteMain.reference.sessionId, operationId: original.operationId,
         hostId: original.moteMain.reference.hostId, prompt: expandSemanticReferences(original.draft) })
       try {
-        if (!source || !request || request.runtimeId && source.runtimeOwnerIdentity?.()?.runtimeId !== request.runtimeId) throw new Error('主对话的连接还没确认。')
+        if (!source || !request || originalRuntimeId && source.runtimeOwnerIdentity?.()?.runtimeId !== originalRuntimeId) throw new Error('主对话的连接还没确认。')
         const result = await inspectMobileMoteMain(source, original.moteMain, { operationId: original.operationId,
           agentSessionId: original.moteMain.reference.sessionId, expectedRun: request.condition.expectedRun })
         if (action.cancelled || attempts.current.get(selectedKey) !== original) return
@@ -921,15 +951,15 @@ export function useMobilePromptController({ local, textDraft, isTextTargetCurren
     }
   }
 
-  const allAttempts = promptAttemptsForSession(attempts.current, agentSessionId, draftKey, client?.runtimeOwnerIdentity?.()?.runtimeId, thread, threadRuntimeId)
   // Recent device intents remain editable memory; they are never promoted to native history or a delivery receipt.
   const historyLocalEntries = allAttempts
     .filter(([, original]) => original.draft && session?.hostId && original.originalHostId === session.hostId)
     .map(([key, original]) => ({ id: key + ':' + original.operationId, text: original.draft,
       ...(original.manualInput && original.originalHostId ? { inputOrigin: { hostId: original.originalHostId, key: mobileManualInputKey(original.operationId, original.manualInput) } } : {}) }))
-  const retainedAttempts = allAttempts.filter(([key, original]) => key !== draftKey && original.phase !== 'confirmed')
+  const retainedAttempts = allAttempts.filter(([key, original]) => key !== attemptKey && original.phase !== 'confirmed')
   let confirmedAttachmentPrompt: ConfirmedAttachmentPrompt | null = null
-  if (attempt?.phase === 'confirmed') {
+  if (exactAttempt?.phase === 'confirmed' && !exactAttempt.mainThread) {
+    const attempt = exactAttempt
     const runtimeId = attempt.manualInput?.runtimeId ?? attempt.request?.runtimeId ?? attempt.originalRuntimeId
     const hostId = attempt.originalHostId, runId = attempt.manualInput?.expectedRun.runId ?? attempt.request?.condition.expectedRun.runId ?? attempt.runId
     // The draft Map key is the original saved Session route, never today's Session metadata.
@@ -937,7 +967,8 @@ export function useMobilePromptController({ local, textDraft, isTextTargetCurren
     const sessionId = attempt.manualInput?.agentSessionId ?? (Array.isArray(savedKey) && savedKey[0] === 'draft' && typeof savedKey[1] === 'string' ? savedKey[1] : null)
     if (runtimeId && hostId && runId && sessionId) confirmedAttachmentPrompt = { operationId: attempt.operationId, body: attempt.draft, source: { runtimeId, hostId, sessionId, runId } }
   }
-  return { draftKey, textDraftKey, draft, attempt, available, diagnostics, setDraft, submit, retryOriginalPrompt, checkOriginalPrompt, stopManualInput,
+  return { draftKey, textDraftKey, draft, attemptKey, attempt,
+    conflicts: local.conflicts.filter(item => mobilePromptConflictVisible(item, [draftKey, textDraftKey], scope)), available, diagnostics, setDraft, submit, retryOriginalPrompt, checkOriginalPrompt, stopManualInput,
     confirmedAttachmentPrompt,
     sendBodyOnly: () => submit(true, undefined, draftKey, undefined, true),
     preparing: Boolean(preparingKeys.current.get(draftKey) && !preparingKeys.current.get(draftKey)!.cancelled),
