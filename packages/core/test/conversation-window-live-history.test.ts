@@ -98,7 +98,7 @@ it('records evicted from a live window stay reachable through newer navigation',
 it('captured records evicted from a live window stay reachable at their accepted versions', async () => {
   const f = await nativeHistoryFixture('claude', jsonl(rows(0, 1))); closes.push(f.close)
   const store = new AgentMuxMemoryAgentSessionStore(); await store.compareAndSwap(null, f.session)
-  const client = new AgentMuxClient({ store }); closes.push(() => client.dispose())
+  const client = f.createClient(() => new AgentMuxClient({ store })); closes.push(() => client.dispose())
   const ref = { hostId: 'local', agentSessionId: f.session.agentSessionId }, input = { ...ref, limit: 100, maxBytes: 4 * 1024 * 1024 }
   const write = (index: number, content = 'Captured body ' + index) => store.applyTimelineMutation({ type: 'upsert', agentSessionId: ref.agentSessionId,
     item: { id: 'captured-' + index, agentSessionId: ref.agentSessionId, kind: 'user_message', source: 'user', status: 'complete', title: 'Original input', content, createdAt: index + 1, updatedAt: index + 1 } })

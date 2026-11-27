@@ -74,7 +74,7 @@ it.each([4, 24])('an original public %i-unit page does not re-encode each accept
   expect(cost.fragmentDigests, 'Whole entries must not compute fragment digests').toBe(0)
 })
 
-it('public inspect and changes preserve Unicode fragments after an already accepted mixed-source prefix', async () => {
+it('public replay and changes preserve Unicode fragments after an already accepted mixed-source prefix', async () => {
   const body = 'Original 中🙂\\\"\n'.repeat(5000)
   const f = await fixture([row('large-original', 1, body), row('near-original', 2), row('latest-original', 3)])
   await f.store.applyTimelineMutation({ type: 'append', agentSessionId: f.session.agentSessionId, item: {
@@ -82,8 +82,16 @@ it('public inspect and changes preserve Unicode fragments after an already accep
     status: 'complete', title: 'Original captured input', content: 'Original captured contribution',
     createdAt: fixtureEpoch(0, 0, 4), updatedAt: fixtureEpoch(0, 0, 4)
   } })
+  const open = (cursor?: string) => f.rpc.call('agent.conversation.inspect', { ...f.ref, limit: 30,
+    maxBytes: 1024 * 1024, ...(cursor ? { cursor } : {}) })
+  let { snapshot } = await collect(open)
+  const pendingSource = snapshot.coverage.flatMap(source => source.gaps)
+    .find(gap => gap.code === 'AGENT_CONVERSATION_SOURCE_OPENING')?.continuation
+  if (pendingSource) ({ snapshot } = await collect(cursor => open(cursor ?? pendingSource)))
+  expect(snapshot.units.flatMap(unit => unit.records)).toHaveLength(4)
   const firstCost = observe()
-  const first = await collect(cursor => f.rpc.call('agent.conversation.inspect', { ...f.ref, limit: 30, maxBytes: 32768, ...(cursor ? { cursor } : {}) }))
+  const first = await collect(cursor => f.rpc.call('agent.conversation.inspect', { ...f.ref, limit: 30, maxBytes: 32768,
+    ...(cursor ? { cursor } : { view: snapshot.window.view! }) }))
   expect(first.pages[0]!.items.filter(entry => entry.kind === 'item').length).toBeGreaterThanOrEqual(2)
   expect(first.pages[0]!.items.at(-1)!.kind).toBe('fragment')
   expect(first.snapshot.units.flatMap(unit => unit.records)).toHaveLength(4)
