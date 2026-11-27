@@ -175,7 +175,7 @@ beforeEach(async () => {
  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
   const feed = container.querySelector<HTMLElement>('.activity-feed'), top = feed?.scrollTop ?? 0
   if (this.matches('.activity-feed')) return rect(0, viewportHeight)
-  if (this.matches('[data-conversation-native-tail], [data-conversation-reading-tail], [data-conversation-reading-space]')) return rect(extent - top, 0)
+  if (this.matches('[data-conversation-native-tail], [data-conversation-reading-tail]')) return rect(extent - top, 0)
   if (this.matches('[data-native-record-id]')) return rect([...container.querySelectorAll('[data-native-record-id]')].indexOf(this) * 25 - top, 25)
   return rect(0, 0)
  })
@@ -712,10 +712,22 @@ it('hides the affordance when collapsing an expanded trace finishes at the loade
  expect(tailDistance()).toBe(0); expect(details.open).toBe(false); expect(currentButton()).toBeNull()
 })
 
-it('a plain browser layout clamp hides the affordance through its ordinary scroll event', async () => {
+it('a plain browser layout clamp preserves detached reading until the user scrolls back to the tail', async () => {
  await render(); await followAt(900); await followAt(600); expect(currentButton()).not.toBeNull()
+ const before = requests.length
  resizeGeometry(900); await act(async () => viewport().dispatchEvent(new Event('scroll')))
  expect(tailDistance()).toBe(0); expect(currentButton()).toBeNull()
+ expect(viewport().scrollTop).toBe(300); expect(requests).toHaveLength(before)
+ resizeGeometry(1500)
+ await publishReadable(60, 2)
+ expect(viewport().scrollTop).toBe(300); expect(currentButton()).not.toBeNull()
+ expect(requests).toHaveLength(before)
+ await followAt(900)
+ expect(currentButton()).toBeNull()
+ resizeGeometry(1700)
+ await publishReadable(62, 2)
+ expect(viewport().scrollTop).toBe(1100); expect(currentButton()).toBeNull()
+ expect(requests).toHaveLength(before)
 })
 
 it.each([{ name: 'content shrink', extent: 900, viewport: 600 }, { name: 'viewport growth', extent: 1500, viewport: 1200 }])
@@ -743,21 +755,6 @@ it('actual ResizeObserver callbacks hide at the tail without scroll or page chan
  await publishReadable(60, 2)
  expect(ids().at(-1)).toBe('original-61'); expect(viewport().scrollTop, 'geometry updates do not resume the original detached follow intent').toBe(300)
  expect(currentButton()).not.toBeNull()
-})
-
-it('hides the control at the readable tail after resize even with earlier anchor space below it', async () => {
- await render(); await followAt(900); await followAt(300)
- expect(currentButton()).not.toBeNull()
- const tail = viewport().querySelector<HTMLElement>('[data-conversation-reading-tail]')!
- tail.getBoundingClientRect = () => rect(900 - viewport().scrollTop, 0)
- const space = viewport().querySelector<HTMLElement>('[data-conversation-reading-space]')!
- space.style.height = '600px'
- const before = consumerRequests.length
- await resizeReadingViewport()
- expect(viewport().scrollHeight - viewport().scrollTop - viewport().clientHeight).toBe(600)
- expect(tail.getBoundingClientRect().top).toBe(viewport().clientHeight)
- expect(currentButton()).toBeNull()
- expect(consumerRequests).toHaveLength(before)
 })
 
 it('a detached loaded tail accepts the complete append without silently granting follow', async () => {

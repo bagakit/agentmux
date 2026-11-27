@@ -538,6 +538,61 @@ it('uses the original source when the latest button recovers a released reading 
   expect(read.mock.calls[start]?.[0].nativeSource).toEqual(f.source)
 })
 
+it.each([false, true])('an upward wheel fills a short opening with original earlier messages (selection %s)', async selected => {
+  const f = await fixture({ total: 12, pageSize: 3, step: 48 * HOUR })
+  await f.activity()
+  const consumer = () => inspectConversationConsumers(f.reference).consumers[0]
+  const rows = () => [...f.host.querySelectorAll<HTMLElement>('[data-native-record-id]')]
+  await wait(() => { expect(rows()).toHaveLength(3); expect(consumer()?.loading).toBe(false) })
+  const feed = f.host.querySelector<HTMLElement>('.activity-feed')!
+  const tail = feed.querySelector<HTMLElement>('[data-conversation-reading-tail]')!
+  const original = rows()[0]!, text = original.querySelector('.log-turn__body p')!.firstChild!
+  const range = document.createRange()
+  if (selected) { range.selectNodeContents(text); window.getSelection()!.addRange(range) }
+
+  // happy-dom has no layout. Measure the mounted originals in DOM order, including any
+  // explicit flow height below the content, and clamp the scroll as a browser would.
+  const header = 42, rowHeight = 80, height = 700
+  const end = () => header + rowHeight * rows().length
+  const extent = () => {
+    let pixels = end()
+    for (let next = tail.nextElementSibling; next instanceof HTMLElement; next = next.nextElementSibling)
+      pixels += Number.parseFloat(next.style.height) || 0
+    return Math.max(height, pixels)
+  }
+  let top = 0
+  Object.defineProperties(feed, {
+    clientHeight: { configurable: true, value: height }, scrollHeight: { configurable: true, get: extent },
+    scrollTop: { configurable: true, get: () => top, set(value: number) {
+      const next = Math.max(0, Math.min(value, extent() - height))
+      if (top !== next) { top = next; queueMicrotask(() => feed.dispatchEvent(new Event('scroll'))) }
+    } }
+  })
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    if (this === feed) return new DOMRect(0, 0, 900, height)
+    if (this === tail || (tail.compareDocumentPosition(this) & Node.DOCUMENT_POSITION_FOLLOWING) && this.parentElement === feed)
+      return new DOMRect(0, end() - top, 900, Number.parseFloat(this.style.height) || 0)
+    if (this.matches('.activity-feed__reading')) return new DOMRect(0, -top, 900, header)
+    const row = this.closest<HTMLElement>('[data-native-record-id]') ?? this.querySelector<HTMLElement>('[data-native-record-id]')
+    const index = row ? rows().indexOf(row) : -1
+    return new DOMRect(0, index < 0 ? -3000 : header + index * rowHeight - top, 900, index < 0 ? 0 : rowHeight)
+  })
+  expect(end()).toBeLessThan(height / 2)
+  await act(async () => feed.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: -120 })))
+  await wait(() => { expect(consumer()?.accepted?.recordCount).toBe(12); expect(consumer()?.loading).toBe(false) })
+  expect(rows().map(row => row.dataset.nativeRecordId)).toEqual(Array.from({ length: 12 }, (_, n) => 'original-' + n))
+  expect(f.calls).toHaveLength(4)
+  expect(end()).toBeGreaterThan(height)
+  expect(tail.getBoundingClientRect().top).toBeGreaterThanOrEqual(height)
+  expect(rows()[9]).toBe(original)
+  if (selected) {
+    expect(window.getSelection()!.getRangeAt(0)).toBe(range)
+    expect(range.toString()).toBe('Original body 9.')
+    expect(original.getBoundingClientRect().bottom).toBeGreaterThan(0)
+    expect(original.getBoundingClientRect().top).toBeLessThan(height)
+  }
+})
+
 it('one upward demand passes three folded pages and stops at original EOF without renewing on repaint', async () => {
   const f = await fixture({ total: 1000, process: true })
   const read = vi.mocked(api.conversation.readAgentConversation), original = read.getMockImplementation()!

@@ -77,7 +77,7 @@ beforeEach(async () => {
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function(this: HTMLElement) {
     const top = offsets.get(this.closest<HTMLElement>('.activity-feed')!) ?? 0
     if (this.matches('.activity-feed')) return rect(0, 600)
-    if (this.matches('[data-conversation-native-tail], [data-conversation-reading-tail], [data-conversation-reading-space]')) return rect(extent - top, 0)
+    if (this.matches('[data-conversation-native-tail], [data-conversation-reading-tail]')) return rect(extent - top, 0)
     const record = this.closest<HTMLElement>('[data-native-record-id]')
     if (record) return rect(Number(record.dataset.nativeRecordId!.split('-').at(-1)) * 30 - top, 30)
     return rect(0, 0)
