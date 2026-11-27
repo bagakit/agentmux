@@ -537,6 +537,67 @@ it.each(['admitted', 'still waiting', 'different input', 'accepted event before 
     expect(rejoin).not.toHaveBeenCalled()
   })
 
+it.each(['still unknown', 'empty read', 'another input', 'continuation now offered', 'confirmed'] as const)(
+  'checks the original dispatch from the Composer and public pending action without writing (%s)', async outcome => {
+    const { archived, inputReceipt, ...entry } = archiveEntry()
+    const original = { ...inputReceipt!, status: 'unknown' as const }
+    const foreignKey = { ...original.key, submissionId: 'another-submission' }
+    const foreignRef = { key: foreignKey, waitGeneration: 1 }
+    const foreign = { ...original, key: foreignKey, ref: foreignRef, status: 'waiting' as const, observation: 'rejoin-needed' as const,
+      control: { state: 'enabled' as const, at: 21, ref: foreignRef } }
+    const observations = { 'empty read': null, 'another input': foreign, confirmed: inputReceipt!,
+      'still unknown': original, 'continuation now offered': { ...original, continuation: 'continue-handoff' as const } }
+    const observed = observations[outcome]
+    const inspect = vi.spyOn(api.sessions, 'inspectInput').mockResolvedValue(observed)
+    const submit = vi.spyOn(api.sessions, 'submitPrompt'), rejoin = vi.spyOn(api.sessions, 'rejoinInputWaiting')
+    const send = vi.spyOn(useAppStore.getState(), 'sendQueuedAgentSteer')
+    const known = { ...entry, inputReceipt: original, inputIntakeStarted: true as const, origin: 'manual' as const, execution: 'immediate' as const }
+    useAppStore.setState({ sessions: [{ ...agent, control: { ...agent.control, run: { runId: 'later-run' } } }],
+      agentSteerQueues: { [agent.id]: [known] } })
+    await dom.render(<AgentSessionComposer sessionId={agent.id} />)
+    const button = document.querySelector<HTMLButtonElement>('.composer-pending__send')
+    expect(button?.getAttribute('aria-label')).toBe('核对原投递')
+    const disposition = outcome === 'confirmed' ? 'submitted' : 'unconfirmed'
+    await act(async () => {
+      button!.click()
+      const result = send.mock.results[0]!.value
+      if (outcome === 'another input') await expect(result).rejects.toMatchObject({ code: 'CONTROL_REQUEST_CONFLICT' })
+      else await expect(result).resolves.toBe(disposition)
+    })
+    expect(inspect).toHaveBeenCalledExactlyOnceWith(agent.control, original.key)
+    await act(async () => {
+      useAppStore.setState({ agentSteerQueues: { [agent.id]: [known] } })
+      const result = useAppStore.getState().executeControl({ schemaVersion: 5, requestId: 'inspect-original', operation: 'message.pending.send',
+        agentSessionId: agent.id, pendingId: entry.operationId })
+      if (outcome === 'another input') await expect(result).rejects.toMatchObject({ code: 'CONTROL_REQUEST_CONFLICT' })
+      else await expect(result).resolves.toMatchObject({ disposition, pendingId: entry.operationId })
+    })
+    expect(inspect).toHaveBeenCalledTimes(2)
+    expect(inspect).toHaveBeenLastCalledWith(agent.control, original.key)
+    expect(submit).not.toHaveBeenCalled()
+    expect(rejoin).not.toHaveBeenCalled()
+  })
+
+it('keeps another wait from rejoining when a selected input actually permits continuation', async () => {
+  const { archived, inputReceipt, ...entry } = archiveEntry()
+  const ref = inputReceipt!.ref
+  const saved = { ...inputReceipt!, status: 'waiting' as const, observation: 'owned' as const,
+    control: { state: 'enabled' as const, at: 21, ref } }
+  const wrongRef = { ...ref, key: { ...ref.key, submissionId: 'other' } }
+  const inspect = vi.spyOn(api.sessions, 'inspectInput').mockResolvedValue({ ...saved, ref: wrongRef,
+    control: { ...saved.control, ref: wrongRef }, observation: 'rejoin-needed' })
+  const rejoin = vi.spyOn(api.sessions, 'rejoinInputWaiting').mockResolvedValue(saved)
+  const submit = vi.spyOn(api.sessions, 'submitPrompt')
+  useAppStore.setState({ agentSteerQueues: { [agent.id]: [{ ...entry, inputReceipt: saved, inputIntakeStarted: true }] } })
+  const send = () => useAppStore.getState().sendQueuedAgentSteer(agent.id, entry.operationId)
+  await expect(send()).rejects.toMatchObject({ code: 'CONTROL_REQUEST_CONFLICT' })
+  expect(rejoin).not.toHaveBeenCalled()
+  inspect.mockResolvedValue({ ...saved, observation: 'rejoin-needed' })
+  await expect(send()).resolves.toBe('unconfirmed')
+  expect(rejoin).toHaveBeenCalledExactlyOnceWith(agent.control, ref)
+  expect(submit).not.toHaveBeenCalled()
+})
+
 it('a manual archive plus another Run receipt cannot confirm a pending Send', async () => {
   const original = archiveEntry(), { archived, inputReceipt, ...pending } = original
   useAppStore.setState({ agentSteerQueues: { [agent.id]: [pending] } })
@@ -651,6 +712,15 @@ it('compiled CLI and public RPC retain confirmed cold archives and exact operati
     await expect(client.call('message.pending.archive', target)).resolves.toMatchObject({ changed: false, message: { pendingId: operationId, delivery: 'confirmed', text: originalText } })
     await expect(client.call('message.pending.restore', target)).rejects.toThrow('Core confirmed this original input')
     expect(read).toHaveBeenLastCalledWith({ ownerKey: agent.id, operationId, limit: 2 })
+    const { archived, inputReceipt, ...retained } = archiveEntry('dispatch-without-ack')
+    const inspect = vi.spyOn(api.sessions, 'inspectInput').mockResolvedValue(null)
+    useAppStore.setState({ agentSteerQueues: { [agent.id]: [{ ...retained, inputIntakeStarted: true,
+      inputReceipt: { ...inputReceipt!, status: 'unknown' } }] } })
+    const checked = await runCompiledObjectCli(['--endpoint', `unix:${server.path}`, 'message', 'pending', 'send',
+      '--session', agent.id, '--pending-id', retained.operationId], objectCliEnvironment(root))
+    expect(checked.code).toBe(0)
+    expect(JSON.parse(checked.stdout).result).toMatchObject({ disposition: 'unconfirmed', message: { pendingId: retained.operationId, delivery: 'unconfirmed' } })
+    expect(inspect).toHaveBeenCalledExactlyOnceWith(agent.control, inputReceipt!.key)
     expect(submit).not.toHaveBeenCalled()
     expect(stop).not.toHaveBeenCalled()
   } finally {
