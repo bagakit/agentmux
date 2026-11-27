@@ -25,6 +25,8 @@ try {
   const outgoing = await rpc.call('agent.takeover.ls', { expectedRuntimeId: runtimeId, direction: 'outgoing', subject: { runtimeId: creation.takeover.source.runtimeId, agentSessionId: creation.takeover.source.agentSessionId } })
   const known = await rpc.call('space.inspect', { target: { operationId } })
   const unknown = await rpc.call('space.inspect', { target: { operationId: 'unknown-takeover-operation' } })
-  console.log(JSON.stringify({ pid: process.pid, creation, incoming, outgoing, known: known.request, unknown: unknown.request, controls,
+  const source = await rpc.call('agent.context', { hostId: creation.takeover.source.hostId, agentSessionId: creation.takeover.source.agentSessionId })
+  const draft = (await spatial.read()).graph.resources['region:original-region']?.draft
+  console.log(JSON.stringify({ sourceState: source.descriptor.state, draft, pid: process.pid, creation, incoming, outgoing, known: known.request, unknown: unknown.request, controls,
     graphUnchanged: original === await readFile(join(root, 'spatial.json'), 'utf8') }))
 } finally { await rpc?.dispose(); await server.stop(); await hosted.dispose(); await client.dispose() }

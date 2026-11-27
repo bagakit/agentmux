@@ -35,6 +35,83 @@ it('actual public SDK reaches the original Host creator with an explicit display
   expect((await f.rpc.call('agent.open', input)).agent!.agentSessionId).toBe(created!.agentSessionId); expect(f.started).toHaveLength(1)
   await expect(f.rpc.call('agent.open', { ...input, destination: { ...input.destination, zoneId: f.a.zoneId } })).rejects.toMatchObject({ code: 'SPACE_REQUEST_CONFLICT' })
 })
+it('the CLI closes only the opted-in source Run after receiving the handoff and keeps its records readable', async () => {
+  const f = await fixture(), closeOperationId = 'close-original-run'
+  const source = { hostId: 'local', agentSessionId: f.source.agentSessionId, expectedRun: f.source.run,
+    expectedRuntimeId: f.owner.runtimeId, organization: null, closeOperationId }
+  const command = ['--endpoint', 'unix:' + f.endpointPath]
+  const created = await runSourceObjectCli([...command, 'agent', 'open', '--executor', 'codex', '--takeover-source', '-',
+    '--operation-id', 'takeover-and-close', '--zone', f.b.zoneId, '--space', f.b.spaceId,
+    '--new-tab', '--display-workspace', 'project-a', '--group', 'original-group'], takeoverEnvironment(f.root), JSON.stringify(source))
+  expect(created.code, created.stderr + created.stdout).toBe(0)
+  const report = JSON.parse(created.stdout).result
+  expect(report, JSON.stringify(report)).toMatchObject({ outcome: 'opened', agent: { initialPrompt: 'confirmed' },
+    sourceStop: { agentSessionId: f.source.agentSessionId, expectedRun: f.source.run, operationId: closeOperationId } })
+  expect(await f.client.readAgentSession(report.agent.agentSessionId)).toBeTruthy()
+  const read = await runSourceObjectCli([...command, 'agent', 'stop', 'inspect', '--session', source.agentSessionId,
+    '--run', source.expectedRun.runId, '--operation-id', closeOperationId], takeoverEnvironment(f.root))
+  expect(read.code, read.stderr + read.stdout).toBe(0)
+  expect(JSON.parse(read.stdout).result).toMatchObject({ phase: 'retired', operationIdMatched: true })
+  expect((await f.rpc.call('agent.context', { hostId: 'local', agentSessionId: source.agentSessionId })).descriptor.state).toBe('retired')
+  expect((await f.spatial.read())!.graph.resources['region:original-region']).toMatchObject({ draft: 'Keep the unsent original.' })
+})
+
+it.each(['handoff-unconfirmed', 'run-replaced', 'stop-reply-lost'] as const)('an opted-in takeover preserves the original on %s and observation stays read-only', async scenario => {
+  const f = await fixture()
+  const operationId = 'bounded-takeover', closeOperationId = 'close-original'
+  const input = { operationId, content: { kind: 'takeover-agent' as const, executorId: 'codex',
+    source: { hostId: 'local', agentSessionId: f.source.agentSessionId, expectedRuntimeId: f.owner.runtimeId, expectedRun: f.source.run, organization: null, closeOperationId } },
+    destination: { spaceId: f.b.spaceId, zoneId: f.b.zoneId, displayWorkspaceId: 'project-a', groupId: 'original-group', newTab: true }, focus: false }
+  const inspectCreation = f.client.inspectAgentCreation.bind(f.client)
+  const inspect = vi.spyOn(f.client, 'inspectAgentCreation')
+  const stopAgent = f.client.stopAgent.bind(f.client)
+  const stop = vi.spyOn(f.client, 'stopAgent')
+  const native = f.inner.kernel.stop
+  if (scenario === 'handoff-unconfirmed') {
+    inspect.mockImplementation(async target => {
+      const actual = await inspectCreation(target)
+      return actual.kind === 'agent' && actual.creation ? { ...actual, creation: { ...actual.creation, initialPrompt: 'unconfirmed' } } : actual
+    })
+  } else if (scenario === 'run-replaced') {
+    stop.mockImplementationOnce(async (...args) => {
+      const original = (await f.store.readMetadata(f.source.agentSessionId))!
+      await f.store.compareAndSwapMetadata(original, { ...original, run: { runId: 'replacement-run' }, retiredRuns: [original.run], updatedAt: original.updatedAt + 1 })
+      await f.inner.registry.refresh(f.source.agentSessionId)
+      return stopAgent(...args)
+    })
+  } else {
+    stop.mockImplementationOnce(async (...args) => { await stopAgent(...args); throw Error('Lost original Stop reply.') })
+  }
+  const result = await f.rpc.call('agent.open', input)
+  expect(result.agent?.agentSessionId).toBeTruthy()
+  expect(result.sourceStop).toBeUndefined()
+  expect(f.started).toHaveLength(1)
+  if (scenario === 'handoff-unconfirmed') {
+    expect(result.agent?.initialPrompt).toBe('unconfirmed')
+    expect(stop).not.toHaveBeenCalled()
+    expect(await f.client.readAgentSession(f.source.agentSessionId)).toEqual(f.source)
+  } else {
+    expect(result).toMatchObject({ outcome: 'opened', agent: { initialPrompt: 'confirmed' }, issues: [{ step: 'source-stop' }] })
+    expect(stop).toHaveBeenCalledWith(f.source.agentSessionId, f.source.run, { operationId: closeOperationId })
+    if (scenario === 'run-replaced') expect((await f.client.readAgentSession(f.source.agentSessionId))?.run.runId).toBe('replacement-run')
+  }
+  expect(native).toHaveBeenCalledTimes(scenario === 'stop-reply-lost' ? 1 : 0)
+  inspect.mockRestore()
+  const stops = stop.mock.calls.length, submissions = f.submit.mock.calls.length
+  const read = await f.rpc.call('space.inspect', { target: { operationId } })
+  expect(read.request?.report?.agent?.agentSessionId).toBe(result.agent?.agentSessionId)
+  if (scenario === 'stop-reply-lost') expect(read.request?.report?.sourceStop).toMatchObject({ operationId: closeOperationId, admission: 'retained' })
+  else expect(read.request?.report?.sourceStop).toBeUndefined()
+  expect(stop).toHaveBeenCalledTimes(stops)
+  if (scenario !== 'run-replaced') {
+    const retry = await f.rpc.call('agent.open', input)
+    expect(retry.sourceStop, JSON.stringify(retry)).toMatchObject({ agentSessionId: f.source.agentSessionId, expectedRun: f.source.run, operationId: closeOperationId })
+    expect(native).toHaveBeenCalledTimes(1)
+  }
+  expect(f.submit).toHaveBeenCalledTimes(submissions)
+  expect(f.started).toHaveLength(1)
+})
+
 it('the actual CLI parser supplies the same typed source and cannot submit a nature or authored takeover prompt', async () => {
   const f = await fixture(), source = { hostId: 'local', agentSessionId: f.source.agentSessionId, organization: { runtimeId: f.owner.runtimeId, spaceId: f.a.spaceId } }
   const path = join(f.root, 'source.json'); await writeFile(path, JSON.stringify(source))
@@ -126,6 +203,24 @@ it('an exact source Runtime pin rejects a different real Core even when both con
   await expect(f.rpc.call('agent.open', { operationId: 'fenced-source', content: { kind: 'takeover-agent', executorId: 'codex', source: { hostId: 'selected-source-route', expectedRuntimeId: f.owner.runtimeId, agentSessionId: 'source', expectedRun: f.source.run, organization: null } }, destination: { spaceId: f.b.spaceId, zoneId: f.b.zoneId, newTab: true }, focus: false })).rejects.toMatchObject({ code: 'RUNTIME_OWNER_MISMATCH' })
   expect(read).not.toHaveBeenCalled(); expect(f.started).toHaveLength(0); expect(other.started).toHaveLength(0)
   expect(await f.client.readAgentSession('source')).toEqual(f.source); expect(await other.client.readAgentSession('source')).toEqual(source)
+})
+it('a Hosted source closes only on its selected Runtime when another Host has the identical Session and Run', async () => {
+  const f = await fixture()
+  const { hostedTestClient, hostedTestFence } = await import('./helpers/hosted-runtime-port.js')
+  const origin = await createTakeoverOwnerFixture(cleanup, { runtimeId: hostedTestFence.runtimeId })
+  const remote = await hostedTestClient(origin.client)
+  cleanup.push(() => remote.dispose())
+  f.extraClients.push({ hostId: 'selected-peer', client: remote.sdk })
+  expect(origin.source.run).toEqual(f.source.run)
+  expect(origin.source.agentSessionId).toBe(f.source.agentSessionId)
+  const source = { hostId: 'selected-peer', expectedRuntimeId: origin.owner.runtimeId, agentSessionId: origin.source.agentSessionId,
+    expectedRun: origin.source.run, organization: null, closeOperationId: 'close-on-peer' }
+  const report = await f.rpc.call('agent.open', { operationId: 'handoff-from-peer',
+    content: { kind: 'takeover-agent', executorId: 'codex', source }, destination: { spaceId: f.b.spaceId, zoneId: f.b.zoneId, newTab: true }, focus: false })
+  expect(report.sourceStop, JSON.stringify(report)).toMatchObject({ agentSessionId: source.agentSessionId, expectedRun: source.expectedRun, operationId: source.closeOperationId })
+  expect(await origin.client.inspectAgentStop({ agentSessionId: source.agentSessionId, expectedRun: source.expectedRun, operationId: source.closeOperationId }))
+    .toMatchObject({ phase: 'retired', operationIdMatched: true })
+  expect(await f.client.readAgentSession(f.source.agentSessionId)).toEqual(f.source)
 })
 it('an unavailable original organization route preserves a qualified source and the new Agent with a persistent visible diagnosis', async () => {
   const f = await fixture(), before = (await f.spatial.read())!.graph
@@ -282,7 +377,6 @@ it('disabled Promotion still permits an ordinary Project transfer, and original 
   const f = await fixture(); await writeFile(f.configurationPath, JSON.stringify({ promotion: { enabled: false } }))
   const result = await f.rpc.call('agent.open', { operationId: 'ordinary-transfer', content: { kind: 'takeover-agent', executorId: 'codex', source: { hostId: 'local', agentSessionId: f.source.agentSessionId, organization: { runtimeId: f.owner.runtimeId, spaceId: f.a.spaceId } } }, destination: { spaceId: f.b.spaceId, zoneId: f.b.zoneId, newTab: true }, focus: false })
   expect(result.outcome).toBe('opened'); expect(result.agent!.takeover!.nature).toBe('transfer')
-  f.inner.kernel.prepareStop = async (runId: string, operationKey: string) => ({ daemonInstance: 'fixture-runtime', operationKey, runId }); f.inner.kernel.remove = async () => {}
   await f.client.stopAgent(result.agent!.agentSessionId, { runId: result.agent!.runId! }, { operationId: 'retire-takeover-child' })
   const input = { expectedRuntimeId: f.owner.runtimeId, direction: 'outgoing' as const, subject: { runtimeId: f.owner.runtimeId, agentSessionId: f.source.agentSessionId } }
   const retired = await f.rpc.call('agent.takeover.ls', input)
@@ -292,9 +386,9 @@ it('disabled Promotion still permits an ordinary Project transfer, and original 
   expect(unknown.records).toMatchObject([{ phase: 'unconfirmed', issue: 'Temporary execution owner observation gap.', takeover: result.agent!.takeover }])
   expect(f.started).toHaveLength(1); expect(await f.client.readAgentSession('source')).toEqual(f.source)
 })
-it('independent reader processes restore the same original C, creation, source workface and relation pages without launch, input or replay', async () => {
+it.each([false, true])('independent reader processes restore the original workface and evidence with source closing set to %s', async close => {
   const f = await fixture(), operationId = 'durable-takeover'
-  const created = await f.rpc.call('agent.open', { operationId, content: { kind: 'takeover-agent', executorId: 'codex', source: { hostId: 'local', agentSessionId: f.source.agentSessionId, organization: { runtimeId: f.owner.runtimeId, spaceId: f.a.spaceId } } }, destination: { spaceId: f.b.spaceId, zoneId: f.b.zoneId, displayWorkspaceId: 'project-a', groupId: 'original-group', newTab: true }, focus: false })
+  const created = await f.rpc.call('agent.open', { operationId, content: { kind: 'takeover-agent', executorId: 'codex', source: { hostId: 'local', agentSessionId: f.source.agentSessionId, ...(close ? { expectedRun: f.source.run, closeOperationId: 'close-at-handoff' } : {}), organization: { runtimeId: f.owner.runtimeId, spaceId: f.a.spaceId } } }, destination: { spaceId: f.b.spaceId, zoneId: f.b.zoneId, displayWorkspaceId: 'project-a', groupId: 'original-group', newTab: true }, focus: false })
   const graph = await readFile(f.spatial.path, 'utf8'), starts = f.started.length, submissions = f.submit.mock.calls.length
   const read = async () => {
     const registration = `import { register } from 'node:module'; register(${JSON.stringify(sourceLoader.href)}, ${JSON.stringify(import.meta.url)});`
@@ -310,6 +404,9 @@ it('independent reader processes restore the same original C, creation, source w
   const first = await read(), restarted = await read()
   expect(first.pid).not.toBe(restarted.pid)
   for (const value of [first, restarted]) {
+    if (close) expect(value.known.report.sourceStop).toMatchObject({ operationId: 'close-at-handoff', admission: 'retained' })
+    expect(value.sourceState).toBe(close ? 'retired' : 'active')
+    expect(value.draft).toBe('Keep the unsent original.')
     expect(value.creation.takeover).toEqual(created.agent!.takeover)
     expect(value.incoming.records).toMatchObject([{ phase: 'active', agent: { agentSessionId: created.agent!.agentSessionId, run: { runId: created.agent!.runId } }, takeover: created.agent!.takeover }])
     expect(value.outgoing.records[0].takeover).toEqual(created.agent!.takeover)
@@ -317,5 +414,5 @@ it('independent reader processes restore the same original C, creation, source w
     expect(value.controls).toBe(0); expect(value.graphUnchanged).toBe(true)
   }
   expect(await readFile(f.spatial.path, 'utf8')).toBe(graph); expect(f.started).toHaveLength(starts); expect(f.submit).toHaveBeenCalledTimes(submissions)
-  expect(await f.client.readAgentSession('source')).toEqual(f.source)
+  if (!close) expect(await f.client.readAgentSession('source')).toEqual(f.source)
 })

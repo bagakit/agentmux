@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 export const takeoverMutations = {
+  'skip-handoff-close': { path: 'packages/core/src/public-rpc-service.ts', before: 'await this.closeTakeoverSource(report, request.content.source, operationContext)', after: 'report', test: 'the CLI closes only the opted-in' },
   'local-c-never-continues': { path: 'apps/host/src/spatial-agent-control.ts', before: 'await createOriginalLocalTakeover(previous, request)', after: 'void previous', test: 'explicit continuation advances a C-only' },
   'local-c-context-not-frozen': { path: 'apps/host/src/spatial-agent-control.ts', before: 'if (takeover) await prepareContext()', after: 'if (false) await prepareContext()', test: 'real Club freezes its original Profile' },
   'local-c-source-note-unchecked': { path: 'packages/core/src/client.ts', before: 'input.sourceAgentMuxNote !== original.takeoverSourceAgentMuxNote', after: 'false', test: 'trusted original C rejects every changed context' },

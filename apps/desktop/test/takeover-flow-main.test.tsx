@@ -56,6 +56,10 @@ beforeEach(async () => {
     scratchTopics: contents as unknown as NonNullable<Parameters<typeof owningBridge>[0]>['scratchTopics'],
     publicCoreEndpointPath: f.endpointPath, spatialStatePath: f.spatial.path })
   cleanup.push(() => main.dispose())
+  // Each case opens a fresh Main database while this worker retains its Renderer storage adapter.
+  // Establish both draft sections before the adapter can send its next incremental draft write.
+  const baseline = { state: { agentComposerDrafts: {}, agentComposerNotes: {} }, version: 1 }
+  await main.workbenchUserState.write(JSON.stringify(baseline))
 })
 const dom = composerDOM()
 beforeEach(async () => {
@@ -90,8 +94,11 @@ function retained(): Extract<AgentOperationFeedback, { kind: 'takeover' }> {
   expect(operations).toHaveLength(1)
   return operations[0]!
 }
-async function chooseTargetAndAgent() {
+async function chooseTargetAndAgent(closeSource = false) {
   await dom.render(<SessionTakeoverSurface source={source} active onClose={() => {}} />)
+  const checkbox = document.querySelector<HTMLInputElement>('.session-takeover input[type="checkbox"]')!
+  expect(checkbox.checked).toBe(false)
+  if (closeSource) await act(async () => checkbox.click())
   const trigger = document.querySelector<HTMLButtonElement>('[aria-label="Takeover destination"]')!
   expect(trigger).not.toBeNull()
   await act(async () => trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })))
@@ -145,6 +152,20 @@ it('the actual shared Stage creates one new Agent through api, complete preload/
     agentSessionId: f.source.agentSessionId, expectedRun: f.source.run, expectedRuntimeId: f.owner.runtimeId
   } } })
   await originalPreserved()
+})
+
+it('checked ordinary Takeover closes the exact original through Main and Core only after delivery', async () => {
+  await chooseTargetAndAgent(true)
+  await vi.waitFor(() => expect(retained().phase).toBe('succeeded'), { timeout: 10000 })
+  const report = retained().report!
+  expect(report, JSON.stringify(report)).toMatchObject({ agent: { initialPrompt: 'confirmed' },
+    sourceStop: { agentSessionId: f.source.agentSessionId, expectedRun: f.source.run } })
+  const original = report.agent!.takeover!.source
+  expect(original.closeOperationId).toBe(report.sourceStop!.operationId)
+  expect(await f.client.inspectAgentStop({ agentSessionId: f.source.agentSessionId, expectedRun: f.source.run, operationId: original.closeOperationId! }))
+    .toMatchObject({ phase: 'retired', operationIdMatched: true })
+  expect(await f.client.readAgentSession(report.agent!.agentSessionId)).toMatchObject({ creation: { initialPrompt: 'confirmed' } })
+  expect(useAppStore.getState().agentComposerDrafts[f.source.agentSessionId]).toBe('Keep the unsent original Main-chain draft.')
 })
 
 it('lost Main transport receipts keep Check read-only and Continue on the same complete Core request', async () => {

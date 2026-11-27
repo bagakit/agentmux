@@ -1191,7 +1191,8 @@ it('destination menus grow by resource rather than unrelated display combination
   await act(async () => useAppStore.setState({ executorDetections: {} }))
   expect(JSON.parse(trigger.dataset.value!).zoneId).toBe(f.b.zoneId)
   const display = document.querySelector<HTMLButtonElement>('[aria-label="Takeover display location"]')!
-  await act(async () => { display.closest('details')!.open = true; display.click() })
+  expect(display.closest('details')).toBeNull()
+  await act(async () => display.click())
   const place = [...document.querySelectorAll<HTMLElement>('[role="option"][data-value]')]
     .find(item => item.dataset.value === JSON.stringify(['unrelated-0', 'unrelated-0-group']))!
   expect(place).toBeDefined()

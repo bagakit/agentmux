@@ -22,6 +22,9 @@ export async function createTakeoverOwnerFixture(cleanup: Array<() => unknown | 
   h.inner.creationAuthority = new AgentMuxCreationAuthority({ stateDirectory: join(h.root, 'creation-authority'), runtimeId })
   const executors = new AgentMuxHostExecutorOwner({ path: join(h.root, 'executors.json'), runtimeId, catalog: () => h.client.catalog() })
   await executors.configure({ executorId: 'codex', config: { label: 'Original executor', providerId: 'codex', command: 'codex', args: [], env: {}, injectAgentMuxGuide: false } }); h.inner.hostExecutorOwner = executors
+  // The deterministic Native port accepts exact Run Stop commands as well as Starts.
+  h.inner.kernel.prepareStop = async (runId: string, operationKey: string) => ({ daemonInstance: 'fixture-runtime', operationKey, runId })
+  h.inner.kernel.remove = async () => {}
   const spatial = new AgentMuxSpatialStateStore(join(h.root, 'spatial.json'))
   const source = (await h.client.readAgentSession('source'))!, a = await spatial.registerFolder({ id: 'project-a', hostId: 'local', path: source.workspacePath, name: 'A' })
   const directory = join(h.root, 'target-project'); await mkdir(directory)
