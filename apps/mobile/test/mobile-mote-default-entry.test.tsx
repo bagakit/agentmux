@@ -249,3 +249,77 @@ it('retains an explicitly restored member route through discovery instead of aut
   expect(getDeviceWorkface().snapshot().record.presentation?.moteView).toMatchObject({ section: 'threads', directAgent: true })
   expect(ensure).not.toHaveBeenCalled(); expect(f.submit).not.toHaveBeenCalled()
 })
+
+it.each([false, true])('upgrades only the saved Main Discussion address on cold mount (direct=%s)', async directAgent => {
+  const f = fixture(), owner = getDeviceWorkface()
+  const former = 'session-original'
+  f.client.ensureAgentContinuity = vi.fn()
+  f.client.forwardRpc = vi.fn(async (method: string) => {
+    if (method === 'space.mote.dialogue.read') return dialogue()
+    if (method === 'space.ls' || method === 'space.inspect') return { catalog: catalog() }
+    return { agents: [], workspaces: [], projects: [], executors: [], unavailable: [], goals: [], topics: [], categories: [] }
+  }) as never
+  await owner.updatePresentation({ selectedSessionId: former, hostUrl: '', panel: 'conversation' },
+    { primary: 'mote', showSession: true, showGoalWork: false, identity, profile: null,
+      moteView: { spaceId, section: directAgent ? 'threads' : 'discussion', directAgent, detail: directAgent } })
+  await mount(<MobileApp client={f.client} connection={connected} platform={createBrowserPlatform()} restoreWorkface />)
+  await wait(() => expect(f.client.forwardRpc).toHaveBeenCalledWith('space.mote.dialogue.read', expect.objectContaining({ target })))
+  await wait(() => expect(owner.snapshot().record.selectedSessionId).toBe(directAgent ? former : mainSid))
+  expect(f.client.ensureAgentContinuity).not.toHaveBeenCalled()
+  expect(f.submit).not.toHaveBeenCalled()
+})
+
+it('Mobile Main sends a text question as Thread and remount checks the same operation after an unknown ACK', async () => {
+  const f = fixture(), owner = getDeviceWorkface()
+  let original: { target: typeof target; thread: { operationId: string; prompt: string } } | undefined
+  const forward = vi.fn(async (method: string, input: any) => {
+    if (method === 'space.mote.dialogue.read') return dialogue()
+    if (method === 'space.ls' || method === 'space.inspect') return { catalog: catalog() }
+    if (method === 'space.mote.dialogue.input.submit') {
+      original = structuredClone(input)
+      expect(owner.snapshot().record.conversation.attempts.some(([, attempt]) =>
+        attempt.operationId === input.thread.operationId && attempt.inputRequested === true)).toBe(true)
+      throw new Error('lost original ACK')
+    }
+    if (method === 'space.mote.dialogue.input.inspect') return { route: null, record: null, input: null }
+    return { agents: [], workspaces: [], projects: [], executors: [], unavailable: [], goals: [], topics: [], categories: [] }
+  })
+  f.client.forwardRpc = forward as never
+  await owner.updatePresentation({ selectedSessionId: mainSid, hostUrl: '', panel: 'conversation' },
+    { primary: 'mote', showSession: true, showGoalWork: false, identity, profile: null,
+      moteView: { spaceId, section: 'discussion', directAgent: false, detail: false } })
+  const app = <MobileApp client={f.client} connection={connected} platform={createBrowserPlatform()} restoreWorkface />
+  const view = await mount(app)
+  await waitForElement(view.element, '[contenteditable="true"]')
+  await paste(view.element, 'The original Main question')
+  await click(button(view.element, 'Send'))
+  await wait(() => expect(original?.thread).toMatchObject({ operationId: expect.any(String), prompt: 'The original Main question' }))
+  expect(original?.target).toEqual(target)
+  expect(original).not.toHaveProperty('input')
+  expect(f.submit).not.toHaveBeenCalled()
+  await view.render(null)
+  await view.render(app)
+  await click(button(view.element, '核对主对话消息'))
+  expect(forward).toHaveBeenCalledWith('space.mote.dialogue.input.inspect', { target, operationId: original?.thread.operationId, thread: true })
+  expect(forward.mock.calls.filter(([method]) => method === 'space.mote.dialogue.input.submit')).toHaveLength(1)
+})
+
+it('cold Main selects the confirmed new Host and occurrence when another Host used the same SID', async () => {
+  const f = fixture(), owner = getDeviceWorkface()
+  const oldPlace = { spaceId, zoneId, workspaceId, displayWorkspaceId: workspaceId, tabId: 'old-tab', groupId: 'old-group', regionId: 'old-region' }
+  f.client.ensureAgentContinuity = vi.fn()
+  f.client.forwardRpc = vi.fn(async (method: string) => {
+    if (method === 'space.mote.dialogue.read') return dialogue()
+    if (method === 'space.ls' || method === 'space.inspect') return { catalog: catalog() }
+    return { agents: [], workspaces: [], projects: [], executors: [], unavailable: [], goals: [], topics: [], categories: [] }
+  }) as never
+  await owner.updatePresentation({ selectedSessionId: mainSid, hostUrl: '', panel: 'terminal' },
+    { primary: 'mote', showSession: true, showGoalWork: false, identity: { ...identity, context: oldPlace,
+      member: { sourceRuntimeId: 'original-runtime', issue: 'original foreign executor' } }, profile: null,
+      moteView: { spaceId, section: 'discussion', directAgent: false, detail: false } })
+  await mount(<MobileApp client={f.client} connection={connected} platform={createBrowserPlatform()} restoreWorkface />)
+  await wait(() => expect(owner.snapshot().record.presentation?.identity?.context).toMatchObject({ tabId: main.tabId, regionId: main.regionId }))
+  expect(owner.snapshot().record.panel).toBe('terminal')
+  expect(f.client.ensureAgentContinuity).not.toHaveBeenCalled()
+  expect(f.submit).not.toHaveBeenCalled()
+})
