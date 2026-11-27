@@ -86,6 +86,52 @@ it('a snapshot delayed on an old client reads channel metadata from the current 
   await vi.waitFor(() => expect(release).toBeTypeOf('function'))
   controller.commit({ hosts: [{ id: host.id, config: host, client: replacement.client, executionHost: { dispose: async () => {} } as never }], configs: [host], removedHostIds: [], reservedHostIds: [], hostSignatures: new Map() })
   release()
-  expect((await reading).hostTransports).toEqual({ remote: observation('tailcat') })
+  const stale = await reading
+  expect(stale.hostTransports).toEqual({ remote: observation('tailcat') })
+  expect(stale.observedHostIds).toEqual([])
   expect(old.client.remoteTransportObservation).not.toHaveBeenCalled()
+})
+
+it('a scoped failed membership read preserves the confirmed connection and clears only its own warning on success', async () => {
+  const source = originalClient(null), sibling = originalClient(observation('ssh'))
+  const { controller, config } = configured([
+    { config: { id: 'local', kind: 'local', label: 'Original' }, source },
+    { config: { id: 'sibling', kind: 'ssh', label: 'Sibling', hostname: 'sibling.invalid' }, source: sibling }
+  ])
+  vi.mocked(source.client.runtimeProjection).mockRejectedValueOnce(new Error('Private membership observation unavailable'))
+
+  const failed = await controller.snapshot(config, 'local')
+  expect(failed.observedHostIds).toEqual([])
+  expect(failed.hostTransports).toEqual({ local: null })
+  expect(failed.runtimeEndpointWarnings).toEqual([expect.objectContaining({ hostId: 'local', scope: 'observation', availability: 'connected' })])
+  expect(sibling.client.runtimeProjection).not.toHaveBeenCalled()
+  expect(sibling.client.remoteTransportObservation).not.toHaveBeenCalled()
+  expect(source.client.dispose).not.toHaveBeenCalled()
+
+  const fresh = await controller.snapshot(config, 'local')
+  expect(fresh.observedHostIds).toEqual(['local'])
+  expect(fresh.runtimeEndpointWarnings).toEqual([])
+})
+
+it('a scoped response from a replaced semantic connection never confirms membership', async () => {
+  const original = originalClient(observation('ssh'))
+  let instance = 'first-instance'
+  Object.assign(original.client, { runtimeOwnerIdentity: () => ({ availability: 'connected', runtimeId: 'same-runtime', ownerInstanceId: instance }) })
+  const projection = Promise.withResolvers<Awaited<ReturnType<DesktopRuntimeClient['runtimeProjection']>>>()
+  vi.mocked(original.client.runtimeProjection).mockReturnValueOnce(projection.promise)
+  const { controller, config } = configured([
+    { config: { id: 'remote', kind: 'ssh', label: 'Remote', hostname: 'remote.invalid' }, source: original }
+  ])
+  const originalRead = controller.snapshot(config, 'remote')
+  try {
+    await vi.waitFor(() => expect(original.client.runtimeProjection).toHaveBeenCalledOnce())
+    instance = 'next-instance'
+    projection.resolve({ hostId: 'fixture', subjects: [] })
+
+    const stale = await originalRead
+    expect(stale.observedHostIds).toEqual([])
+    expect(stale.runtimeEndpointWarnings).toEqual([expect.objectContaining({ hostId: 'remote', scope: 'observation' })])
+    expect(controller.endpointWarningSnapshot()).toEqual([])
+    expect((await controller.snapshot(config, 'remote')).observedHostIds).toEqual(['remote'])
+  } finally { projection.resolve({ hostId: 'fixture', subjects: [] }); await originalRead }
 })
