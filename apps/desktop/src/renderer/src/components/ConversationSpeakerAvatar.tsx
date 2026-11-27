@@ -10,7 +10,7 @@ import { ChannelProfileAvatar } from '@agentmux/client-ui/components/ChannelProf
 import type { ChannelActorProfileObservation } from '@agentmux/core/connections'
 
 const ThemeObjectUserIcon = semanticIconComponent('object.user')
-const ThemeObjectTerminalIcon = semanticIconComponent('object.terminal')
+const SystemNoticeIcon = semanticIconComponent('object.notifications')
 const ThemeStatusNeutralIcon = semanticIconComponent('status.neutral')
 
 
@@ -118,7 +118,7 @@ export function ConversationSpeakerAvatar({
         humanAvatar ? <img src={humanAvatar} alt="" aria-hidden="true" style={{ width: '100%', height: '100%', objectFit: 'cover', borderRadius: 'inherit' }} />
           : <ThemeObjectUserIcon size={glyphSize} strokeWidth={1.9} aria-hidden="true" />
       ) : speaker.role === 'system' ? (
-        <ThemeObjectTerminalIcon size={glyphSize} strokeWidth={1.9} aria-hidden="true" />
+        <SystemNoticeIcon size={glyphSize} strokeWidth={1.9} aria-hidden="true" />
       ) : (
         <ThemeStatusNeutralIcon size={glyphSize} strokeWidth={1.9} aria-hidden="true" />
       )}

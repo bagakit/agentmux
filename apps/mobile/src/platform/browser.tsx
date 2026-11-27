@@ -73,7 +73,7 @@ export function createBrowserPlatform(options: {
     // Desktop focus owner and never brings up the keyboard on reconnect or foreground.
     bindComposerFocus: () => () => {},
     renderMessageAvatar({ speaker, name }) {
-      const icon = speaker.role === 'agent' ? 'object.agent' : speaker.role === 'system' ? 'object.system' : 'object.user'
+      const icon = speaker.role === 'agent' ? 'object.agent' : speaker.role === 'system' ? 'object.notifications' : 'object.user'
       return <span className={`conversation-avatar conversation-avatar--${speaker.role}`} title={name}
         data-speaker-id={speaker.id}><SemanticIcon name={icon} size={15} aria-hidden="true" /></span>
     },

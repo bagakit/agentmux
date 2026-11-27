@@ -7,17 +7,18 @@ import { useObjectLinkRenderer } from '../platform.js'
 import { objectLinkReference } from '../lib/object-link-reference.js'
 
 /** A reading surface inside the original message. It owns no business actions or author facts. */
-export function ConversationProtocolCard({ title, kind, icon = 'file.code', raw, sourceFacts, children }: {
+export function ConversationProtocolCard({ title, kind, icon = 'file.code', raw, sourceFacts, children, headerInParent = false }: {
   title: string
   kind: string
   icon?: ComponentProps<typeof SemanticIcon>['name']
+  headerInParent?: boolean
   sourceFacts?: ReactNode
   raw?: string | undefined
   children?: ReactNode
 }) {
   return <section className="conversation-protocol" data-protocol-kind={kind} aria-label={title}>
-    <header className="conversation-protocol__header"><SemanticIcon name={icon} size={14} aria-hidden="true" />
-      <span className="conversation-protocol__title">{title}</span></header>
+    {headerInParent ? null : <header className="conversation-protocol__header"><SemanticIcon name={icon} size={14} aria-hidden="true" />
+      <span className="conversation-protocol__title">{title}</span></header>}
     {children}
     {raw === undefined ? null : <ConversationProtocolOriginal raw={raw}>{sourceFacts}</ConversationProtocolOriginal>}
   </section>
@@ -59,8 +60,10 @@ export function ConversationA2AProtocolDetails({ prefix, raw, inMessageDetails =
     </section> : null}
     <ConversationProtocolOriginal raw={raw} />
   </section>
-  return inMessageDetails ? inspector : <details className="conversation-protocol-disclosure conversation-a2a-protocol-disclosure">
-    <summary><SemanticIcon name="navigation.disclosure" size={12} className="conversation-protocol-disclosure__chevron" aria-hidden="true" />Protocol details</summary>
+  const passiveReference = prefix.kind === 'references' && showReferences
+  return inMessageDetails ? inspector : <details className={'conversation-protocol-disclosure conversation-a2a-protocol-disclosure' +
+    (passiveReference ? ' conversation-protocol' : '')} data-protocol-kind={passiveReference ? 'a2a-reference' : undefined}>
+    <summary><SemanticIcon name="navigation.disclosure" size={12} className="conversation-protocol-disclosure__chevron" aria-hidden="true" />{passiveReference ? `引用 ${prefix.references.length} 封原信 · 来源待核对` : 'Protocol details'}</summary>
     {inspector}
   </details>
 }

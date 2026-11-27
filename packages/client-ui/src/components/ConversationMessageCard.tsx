@@ -37,6 +37,14 @@ export function ConversationSpeechCard({ sender, senderIdentity, person, renderB
     heading={author || senderIdentity ? <span className="log-turn__sender">{author}{senderIdentity}</span> : null}>{renderBody()}</MessageCardFrame>
 }
 
+/** A recorded trigger uses the same actions and content as the original input. */
+export function ConversationAutomationCard({ title, icon, renderBody, ...slots }: MessageCardSlots & MessageCardBody & {
+  title: string; icon: 'object.heartbeat' | 'object.schedule' | 'object.automation'
+}) {
+  return <MessageCardFrame {...slots} avatar={<SemanticIcon name={icon} size={14} aria-hidden="true" />}
+    heading={<span className="log-turn__event-title">{title}</span>}>{renderBody()}</MessageCardFrame>
+}
+
 /** The owning disclosure supplies the heading, and the record retains its own actions and provenance. */
 export function ConversationRecordContent({ badges, time, actions, feedback, details, metadata, renderBody, bodyFirst = false }: MessageCardSlots & MessageCardBody & { bodyFirst?: boolean }) {
   const controls = <div className="log-turn__head"><div className="log-turn__identity">{badges}{time}</div>{actions}{details}{feedback}</div>
@@ -53,9 +61,9 @@ export function SystemRecordCard({ identity, title, summary, hasContent, renderB
   return <MessageCardFrame {...slots} heading={<button type="button" className="log-turn__system-toggle"
     aria-label={open ? '收起系统记录' : '展开系统记录'} aria-expanded={open} aria-controls={hasContent ? contentId : undefined}
     disabled={!hasContent} onClick={() => setExpanded({ identity, open: !open, presented: true })}>
-    {hasContent ? <SemanticIcon name="navigation.disclosure" size={12} aria-hidden="true" /> : null}
     <span className="log-turn__system-title">{title}</span>
     {summary ? <span className="log-turn__system-summary">{summary}</span> : null}
+    {hasContent ? <SemanticIcon name="navigation.disclosure" size={12} aria-hidden="true" /> : null}
   </button>}><div id={contentId} className="log-turn__system-body" hidden={!open} inert={!open}>{open || expanded?.identity === identity && expanded.presented ? renderBody() : null}</div></MessageCardFrame>
 }
 
