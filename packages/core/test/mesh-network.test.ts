@@ -114,6 +114,10 @@ it('unknown directory ACK is read back as the same save, without a second config
   const original = await state.inspect(), input = { expectedRevision: original.revision, operationId: 'uncertain-save', configuration: defaultMeshNetworkConfiguration() }
   const result = await state.configure(input, async () => {})
   expect(result.diskDurability).toBe('unknown'); expect(adopted).toEqual([])
+  const writesBeforeRead = [...writes]
+  expect((await state.inspect(undefined, undefined, true)).operation).toMatchObject({ status: 'unknown', operationId: input.operationId })
+  expect(writes).toEqual(writesBeforeRead)
+  expect(adopted).toEqual([])
   const read = await state.inspect(input.operationId)
   expect(read.operation).toMatchObject({ operationId: input.operationId, status: 'confirmed', revision: result.settings.revision })
   expect(adopted).toEqual([result.settings.revision])
