@@ -845,10 +845,13 @@ function MobileAppContent({ client, connection, platform: basePlatform, native =
               if (workface.selectedSessionId === reference.sessionId && conversationStatus?.session?.hostId === reference.hostId &&
                   place?.tabId === reference.tabId && place.regionId === reference.regionId &&
                   place.groupId === reference.groupId && place.displayWorkspaceId === reference.displayWorkspaceId) return
-              const revision = navigationRevision.current
+              const revision = navigationRevision.current, recordId = getDeviceWorkface().recordIdentity()
+              const originalOwner = client.runtimeOwnerIdentity?.()
               void readMoteDialogue({ target: moteTarget, limit: 1 }).then(page => {
-                const next = page.main.current
+                const next = page.main.current, currentOwner = client.runtimeOwnerIdentity?.()
                 if (navigationRevision.current !== revision || originalConnection.current.client !== client ||
+                    !originalConnection.current.connected || getDeviceWorkface().recordIdentity() !== recordId ||
+                    currentOwner?.runtimeId !== originalOwner?.runtimeId || currentOwner?.ownerInstanceId !== originalOwner?.ownerInstanceId ||
                     page.main.status !== 'ready' || !next || !sameMoteDefaultConversation(next, reference)) return
                 openMainAgent(next.sessionId, mainPresentation(objectIdentity, next, moteTarget), next.hostId, { panel: 'conversation' })
               }).catch(() => { /* the owning dialogue reader surfaces its original observation issue */ })

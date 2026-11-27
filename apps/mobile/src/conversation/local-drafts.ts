@@ -95,6 +95,7 @@ class SessionIntents<T> extends Map<string, T> {
     return super.delete(key)
   }
   override clear(): void { super.clear(); this.keysByScope.clear(); this.scopesByKey.clear() }
+  hasScope(key: string): boolean { return this.scopesByKey.has(key) }
   *forSession(scope: string): IterableIterator<[string, T]> {
     for (const key of this.keysByScope.get(scope) ?? []) {
       const attempt = this.get(key)
@@ -114,12 +115,20 @@ export function mobileMainThreadScope(thread: NonNullable<PromptAttempt['mainThr
 function promptRuntime(attempt: Pick<PromptAttempt, 'originalRuntimeId' | 'request' | 'manualInput'>) {
   return attempt.manualInput?.runtimeId ?? attempt.request?.runtimeId ?? attempt.originalRuntimeId
 }
+function exactMemberPromptScope(source: AgentInputMoteSource, hostId: string, sessionId: string, runtimeId: string): string {
+  return JSON.stringify(['mote-member', runtimeId, hostId, sessionId, source.spaceId, source.zoneId, source.tabId, source.regionId])
+}
 function promptIntentScopes(key: string, attempt: PromptAttempt): string[] {
   const runtimeId = promptRuntime(attempt)
-  if (attempt.mainThread) return runtimeId ? [mobileMainThreadScope(attempt.mainThread, runtimeId)] : []
-  if (attempt.moteMain && runtimeId) return [
-    mobileMainThreadScope(attempt.moteMain, runtimeId), retainedPromptScope(attempt.moteMain.reference.sessionId)
-  ]
+  const main = attempt.mainThread ?? attempt.moteMain
+  if (main && !runtimeId) return ['unconfirmed-main']
+  if (attempt.mainThread && runtimeId) return [mobileMainThreadScope(attempt.mainThread, runtimeId)]
+  if (attempt.moteMain && runtimeId) {
+    const { target, reference } = attempt.moteMain
+    const source = { spaceId: target.spaceId, zoneId: target.zoneId, tabId: reference.tabId, regionId: reference.regionId }
+    return [mobileMainThreadScope(attempt.moteMain, runtimeId),
+      exactMemberPromptScope(source, reference.hostId, reference.sessionId, runtimeId)]
+  }
   try {
     const parts: unknown = JSON.parse(key)
     if (Array.isArray(parts) && parts.length === 3 && (parts[0] === 'retained-prompt' || parts[0] === 'refused-prompt')) {
@@ -159,15 +168,21 @@ export function mobilePromptConflictVisible(conflict: ConversationConflict, keys
 export function visiblePromptAttempts(attempts: SessionIntents<PromptAttempt>, scope: PromptReadScope): Array<[string, PromptAttempt]> {
   const { draftKey, sessionId, runtimeId, threadScope } = scope
   const result = new Map<string, PromptAttempt>(threadScope ? attempts.forSession(threadScope) : [])
-  const active = attempts.get(draftKey)
-  if (active && !active.mainThread && exactMainAttemptVisible(active, scope)) result.set(draftKey, active)
+  const { memberSource, memberHost } = scope
+  if (memberSource && memberHost && sessionId && runtimeId) {
+    for (const [key, original] of attempts.forSession(exactMemberPromptScope(memberSource, memberHost, sessionId, runtimeId))) {
+      result.set(key, original)
+    }
+  }
+  if (!attempts.hasScope(draftKey)) {
+    const active = attempts.get(draftKey)
+    if (active) result.set(draftKey, active)
+  }
   const scopedSession = draftKey !== JSON.stringify(['draft', sessionId])
   for (const [key, original] of attempts.forSession(retainedPromptScope(sessionId))) {
-    if (result.has(key)) continue
     const originalRuntime = promptRuntime(original)
     if (scopedSession && (!runtimeId || originalRuntime !== runtimeId)) continue
     if (runtimeId && originalRuntime && originalRuntime !== runtimeId) continue
-    if (!exactMainAttemptVisible(original, scope)) continue
     result.set(key, original)
   }
   return [...result]
