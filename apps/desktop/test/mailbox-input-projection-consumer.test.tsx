@@ -2,6 +2,7 @@
 import { act } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { ingressFixture } from '../../../packages/connectors/test/fixtures/ingress.js'
+import { formatConversationQuote } from '@agentmux/core/conversation-quote'
 import { projectConversationReading } from '@agentmux/core/conversation'
 import { createNativeInputCorrelation } from '../../../packages/core/src/native-input-correlation.js'
 import { SessionMailbox } from '../src/renderer/src/components/SessionMailbox'
@@ -23,9 +24,9 @@ async function open() {
 const wait = (check: () => unknown) => vi.waitFor(async () => {
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)) }); check()
 })
-async function scene() {
+async function scene(text = 'Preserve the original input and operation') {
   const f = await ingressFixture(false); closes.push(f.close)
-  const operationId = 'original-local-input', text = 'Preserve the original input and operation'
+  const operationId = 'original-local-input'
   await f.client.submitAgentPrompt({ agentSessionId: f.session.agentSessionId, expectedRun: f.session.run,
     operationId, prompt: text, admissionIntent: { kind: 'manual-actor' }, execution: 'immediate', authorHuman: true })
   const described = composerSession(f.session.agentSessionId, 'claude')
@@ -182,4 +183,17 @@ it('reads native adoption in the Inputs and Pending cards without promoting anot
   expect(f.original.nativeAdmitted).toBeUndefined()
   expect(f.submit).not.toHaveBeenCalled()
   expect(f.rejoin).not.toHaveBeenCalled()
+})
+
+it.each(['wire', 'historical'])('uses the author’s comment in the %s mailbox preview and reads the selected quotation on open', async format => {
+  const annotation = { sourceSessionId: 'source', messageId: 'source-record', quote: '引用的原句。', note: '看一下这处。' }
+  const text = format === 'wire' ? formatConversationQuote(annotation) :
+    'Source Agent Session: "source"\nRegarding message "source-record":\n> 引用的原句。\n\n批注： 看一下这处。'
+  const f = await scene(text)
+  await dom.render(<SessionMailbox control={f.session.control} system={system} queued={[f.original]} />)
+  await open()
+  const row = '[data-input-mailbox-key] [data-record-key]'
+  await wait(() => expect(dom.container.querySelector(row + ' .composer-mailbox__preview')?.textContent).toBe(annotation.note))
+  await dom.click(row)
+  expect(dom.container.querySelector('.conversation-quote__excerpt')?.textContent).toBe(annotation.quote)
 })
