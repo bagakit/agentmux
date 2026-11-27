@@ -30,6 +30,12 @@ export type ConversationReading = {
 }
 export type ConversationReadingIntent = 'current' | 'record' | 'seed' | 'earlier' | 'newer' | 'coverage' | 'live'
 type ReadingDirection = 'earlier' | 'newer'
+export function conversationObservationKind(error: Error, closed: boolean | null) {
+  if (closed) return 'disconnected' as const
+  if ((error as Error & { code?: string }).code === 'AGENT_INPUT_CONVERSATION_UNCONFIRMED') return 'saved-input' as const
+  return 'updates' as const
+}
+export type ConversationIssueKind = 'read' | 'source' | ReturnType<typeof conversationObservationKind>
 export { conversationReadingAnchor, restoreConversationAnchor } from '@agentmux/client-ui/conversation-reading-anchor'
 
 function handleSource(handle: AgentNativeSourceFacts['nativeHandle']): AgentSessionHistorySource | undefined {
@@ -61,7 +67,9 @@ export function useSessionConversationWindow(reading: ConversationReading | unde
   const key = reading ? JSON.stringify([reading.reference.hostId, reading.reference.agentSessionId, reading.identity]) : ''
   // Confirming the same target changes authority, not the source of this open reading window.
   const bindingKey = reading?.nativeSourceFacts ? nativeSourceKey(reading.nativeSourceFacts) : ''
-  const acceptedBinding = useRef({ key, bindingKey })
+  const requestedBinding = useRef({ key, bindingKey })
+  if (requestedBinding.current.key !== key) requestedBinding.current = { key, bindingKey }
+  const acceptedBinding = useRef(requestedBinding.current)
   const coverageDemand = useRef({ key, duration: coverageDuration, remaining: 2 })
   const [directionProgress] = useState(createConversationDirectionProgress)
   const displacedTail = useRef<ConversationWindowSnapshot['window'] | null>(null)
@@ -93,7 +101,8 @@ export function useSessionConversationWindow(reading: ConversationReading | unde
       // The accepted current page is the first page of this explicit batch.
       if (operation === 'latest') coverageDemand.current.remaining = snapshot.window.anchor ? 0 : 2
       if (operation === 'latest') presentationIntent.current++
-      acceptedBinding.current = { key, bindingKey }
+      // Catch-up and paging continue the accepted source even if a new binding has appeared.
+      if (operation === 'latest') acceptedBinding.current = requestedBinding.current
       return true
     }
   })
@@ -164,6 +173,7 @@ export function useSessionConversationWindow(reading: ConversationReading | unde
     reading?.enabled, bindingChanged, coverageDuration, coverageDocument])
   const cancelCoverage = () => { coverageDemand.current.remaining = 0 }
   const selectSource = (source?: AgentSessionHistorySource) => {
+    requestedBinding.current = { key, bindingKey }
     intent.current = 'current'; boundary.current = null; cancelCoverage()
     if (source) void view.selectSource(source); else void view.refresh()
   }
@@ -199,11 +209,19 @@ export function useSessionConversationWindow(reading: ConversationReading | unde
     })
   }
   const readEarlier = () => { if (!prepareDirection('earlier')) void navigate('older') }
-  const error = (automaticReadError || coverageFull ? null : view.error?.message) ?? view.observationError?.message ?? (bindingChanged ? 'Native source changed. The original window is retained; explicitly open Current source or Previous source.' : null)
+  const readError = !automaticReadError && !coverageFull ? view.error : null
+  const issue = readError ? { kind: 'read' as const, message: readError.message }
+    : bindingChanged ? { kind: 'source' as const, message: 'Native source changed. The original window is retained.' }
+    : view.observationError ? { kind: conversationObservationKind(view.observationError, view.inspect().watch.closed), message: view.observationError.message } : null
+  const error = issue?.message ?? null
+  const issueLoading = issue?.kind === 'source'
+    ? view.loading && view.operation === 'latest' && requestedBinding.current.bindingKey === bindingKey
+    : view.loading
   const currentOutside = Boolean(view.snapshot?.window.navigation.newer || view.newerAvailable || view.held)
   // Only a failed original version or window gives opening a fresh cut a different outcome from Retry.
   const canOpenFreshCurrent = Boolean(view.snapshot && (staleWindow || originalVersionUnavailable(readErrorCode)
-    || (view.observationError as (Error & { code?: string }) | null)?.code === 'AGENT_SESSION_HISTORY_SOURCE_CHANGED'
+    || (view.observationError instanceof AggregateError ? view.observationError.errors : [view.observationError])
+      .some(error => error?.code === 'AGENT_SESSION_HISTORY_SOURCE_CHANGED')
     || view.sourceError && view.snapshot.coverage.some(source => source.current === 'unavailable' && source.gaps.some(gap => originalVersionUnavailable(gap.code)))))
   const expiredHistorical = view.historical && (view.error as { code?: string } | null)?.code === 'AGENT_CONVERSATION_VIEW_EXPIRED'
   const boundaryIndex = nativeMetadata.findIndex(item => item.id === boundary.current)
@@ -213,7 +231,7 @@ export function useSessionConversationWindow(reading: ConversationReading | unde
     workingTurnId: acceptedBinding.current.key === key ? reading?.workingTurnId : undefined,
     readCapturedEarlier: readEarlier,
     historical: view.historical || previousSource || bindingChanged, hasEarlierNavigation: Boolean(boundary.current) || previousSource,
-    previousSource, coverageLoading, loading: view.loading, error, automaticReadError,
+    previousSource, coverageLoading, loading: view.loading, error, issue, issueLoading, automaticReadError,
     held: view.held, loadingEarlier: view.loading && view.operation === 'older' && intent.current === 'earlier',
     historyBoundary: boundary.current && boundaryIndex > 0 ? { beforeRecordId: boundary.current,
       recordedAt: previousRecord?.completedAt ?? previousRecord?.startedAt } : null,
@@ -232,6 +250,7 @@ export function useSessionConversationWindow(reading: ConversationReading | unde
       return view.selectRecord(record, readOptions)
     },
     showCurrent: () => {
+      requestedBinding.current = { key, bindingKey }
       cancelCoverage()
       markNavigation('latest')
       void (error && (!staleWindow || previousSource || bindingChanged) ? view.refresh() : view.returnToLatest())

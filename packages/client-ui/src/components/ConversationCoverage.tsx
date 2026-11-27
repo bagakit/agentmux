@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { conversationRecordId, type ConversationItemRef, type ConversationSourceRef, type ConversationTimeline } from '@agentmux/core/conversation'
 import type { ConversationRecord } from '../lib/conversation-records.js'
 
@@ -13,14 +13,14 @@ function sourceLabel(source: ConversationSourceRef): string {
 }
 
 /** Original Core coverage, once per reading scope; per-record previews show only exact record gaps. */
-export function ConversationCoverage({ coverage, record, summary, onLocate }: {
-  coverage: ConversationTimeline['coverage']; record?: ConversationRecord; summary?: string | undefined; onLocate?: Locate
+export function ConversationCoverage({ coverage, record, summary, onLocate, children }: {
+  coverage: ConversationTimeline['coverage']; record?: ConversationRecord; summary?: string | undefined; onLocate?: Locate; children?: ReactNode
 }) {
   const [feedback, setFeedback] = useState<string | null>(null)
   const keys = record ? new Set([record.event?.anchorId, ...(record.records?.map(source => source.id) ?? [])]) : null
   const rows = coverage.map(row => ({ ...row, gaps: keys ? row.gaps.filter(gap => gap.record && keys.has(conversationRecordId(gap.record))) : row.gaps }))
     .filter(row => keys ? row.gaps.length : row.gaps.length || row.origin !== 'beginning' || row.earlier !== 'complete' || row.current !== 'complete-through-cut')
-  if (!rows.length) return null
+  if (!rows.length && !children) return null
   return <details className="conversation-metrics__notice conversation-coverage" data-conversation-coverage>
     <summary>{summary ?? (record ? 'Original record reading details' : 'Current reading window · source coverage')}</summary>
     {rows.map((row, index) => <div key={index} data-coverage-source={JSON.stringify(row.source)}>
@@ -33,6 +33,7 @@ export function ConversationCoverage({ coverage, record, summary, onLocate }: {
         {gap.continuation ? <code>{gap.continuation}</code> : null}
       </div>)}
     </div>)}
+    {children}
     {feedback ? <p role="status">{feedback}</p> : null}
   </details>
 }

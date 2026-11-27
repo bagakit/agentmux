@@ -256,8 +256,10 @@ export function useConversationView(client: ConversationViewClient | null, refer
       current.retryTimer = setTimeout(() => { current.retryTimer = null; void read('resume') }, current.retryDelay)
       current.retryDelay = Math.min(current.retryDelay * 2, 5000)
     }
-    const watchError = (failures: Map<string, Error>) => failures.size
-      ? Object.assign(new Error([...failures.values()].map(error => error.message).join(' ')), { code: ([...failures.values()][0] as Error & { code?: string }).code }) : null
+    const watchError = (failures: Map<string, Error>) => {
+      const errors = [...failures.values()]
+      return errors.length > 1 ? new AggregateError(errors, errors.map(error => error.message).join(' ')) : errors[0] ?? null
+    }
     const reportSourceNotice = (message: string) => {
       sourceNotice = Object.assign(new Error(message), { code: 'AGENT_SESSION_HISTORY_SOURCE_CHANGED' })
       reportObservationError(watchError(current.failures))

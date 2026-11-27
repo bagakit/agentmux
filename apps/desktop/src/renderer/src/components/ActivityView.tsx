@@ -52,7 +52,7 @@ import type { ConversationAnnotationSelection } from '@agentmux/client-ui/conver
 import { SemanticIcon } from './semantic-icons'
 import { ConversationProcessObservation } from './ConversationProcessSurface'
 import { conversationMessageSourceKey } from '@agentmux/client-ui/conversation-message-location'
-import { conversationReadingAnchor, restoreConversationAnchor, useSessionConversationWindow, type ConversationReading } from '../lib/session-conversation-window'
+import { conversationObservationKind, conversationReadingAnchor, restoreConversationAnchor, useSessionConversationWindow, type ConversationReading } from '../lib/session-conversation-window'
 import type { ConversationRevealRequest, RevealConversationItem } from '../lib/mailbox-message-navigation'
 import { registerConversationConsumer, conversationFrameObservation, conversationRenderedObservation, conversationInspectionError } from '../lib/conversation-consumer-observation'
 import { conversationDiagnosticFrame } from '@agentmux/client-ui/conversation-reading-diagnostics'
@@ -812,15 +812,28 @@ export function ActivityView({
   const earlierReadPending = readingWindow.loadingEarlier || readingWindow.coverageLoading
   const hasReadContent = hasRecords || rulerRecords.length > 0
   const readingIssues: ConversationReadIssue[] = []
-  if (readingWindow.error || !hasReadContent && readingWindow.automaticReadError) readingIssues.push({
-    id: 'conversation-records', label: 'Conversation records',
-    reasons: [readingWindow.error ?? readingWindow.automaticReadError!.message], loading: readingWindow.loading,
-    retryLabel: readingWindow.retryLabel === 'Retry' ? 'Retry conversation records' : readingWindow.retryLabel, retry: readingWindow.retry,
-    ...(!needsCurrentWindow && readingWindow.canOpenFreshCurrent ? { openCurrent: readingWindow.showCurrent } : {})
-  })
+  const savedInputIssue = hasReadContent && readingWindow.issue?.kind === 'saved-input' ? readingWindow.issue : null
+  const coverageDetail = savedInputIssue ? <div>
+    <p>部分已保存的输入待核实。{savedInputIssue.message}</p>
+    <button type="button" className="small-button" disabled={readingWindow.loading || !readingEnabled}
+      onMouseDown={event => event.preventDefault()} onClick={readingWindow.retry}>重新核实已保存的输入</button>
+  </div> : null
+  const coverageSummary = savedInputIssue ? '阅读范围与来源 · 有输入待核实' : '阅读范围与来源'
+  if (!savedInputIssue && (readingWindow.error || !hasReadContent && readingWindow.automaticReadError)) {
+    const kind = readingWindow.issue?.kind ?? 'read'
+    readingIssues.push({
+      id: 'conversation-records', label: 'Conversation records', kind,
+      reasons: [readingWindow.error ?? readingWindow.automaticReadError!.message], loading: readingWindow.issueLoading,
+      ...(kind === 'read' ? { actionLabel: readingWindow.retryLabel === 'Retry' ? 'Retry conversation records' : readingWindow.retryLabel } : {}),
+      onAction: kind === 'source' ? readingWindow.showCurrentSource : readingWindow.retry,
+      ...(kind !== 'source' && !needsCurrentWindow && readingWindow.canOpenFreshCurrent ? { openCurrent: readingWindow.showCurrent } : {})
+    })
+  }
   if (needsCurrentAnswers && (answers.error || answers.observationError)) readingIssues.push({
-    id: 'question-answers', label: 'Current question answers', reasons: [(answers.error ?? answers.observationError)!.message],
-    loading: answers.loading, retryLabel: 'Retry current question answers', retry: answers.retry
+    id: 'question-answers', label: 'Current question answers',
+    kind: answers.error ? 'read' : conversationObservationKind(answers.observationError!, answers.inspect().watch.closed),
+    reasons: [(answers.error ?? answers.observationError)!.message], loading: answers.loading,
+    ...(answers.error ? { actionLabel: 'Retry current question answers' } : {}), onAction: answers.retry
   })
   const readFailure = conversationReading && readingIssues.length > 0 ? <ConversationReadingFeedback phase="interrupted"
     scope={JSON.stringify(['conversation-reading', executionHostId, sessionId, conversationReading.identity])}
@@ -951,7 +964,7 @@ export function ActivityView({
       <div className="activity-feed" data-workbench-reading-scroll data-initial-reading={initialReadingInFeed || undefined} onKeyDown={handleReadingKey} data-mote-conversation={moteConversation ? 'true' : undefined} ref={setFeedEl}
         onWheel={handleReadingWheel}>
         {moteMainService ? null : readingNotice}
-        <ConversationCoverage coverage={conversationCoverage} onLocate={revealLoadedRecord} />
+        <ConversationCoverage coverage={conversationCoverage} summary={savedInputIssue ? coverageSummary : undefined} onLocate={revealLoadedRecord}>{coverageDetail}</ConversationCoverage>
         {fileReferenceNotice}
         {renderReadingHeader(findTrigger)}
         {renderMoteBody(() => emptyBody, true)}
@@ -1037,7 +1050,7 @@ export function ActivityView({
         pending={readPending && !earlierReadPending} activity={activity.segments} describeSpeaker={describeSpeaker}
         tools={tools} /> : undefined)}
       {renderMoteBody(moteInsertions => (
-      <ConversationView detailsOnlyMetadata sourceLabelsInDetails showInputSource={false} coverageSummary="阅读范围与来源"
+      <ConversationView detailsOnlyMetadata sourceLabelsInDetails showInputSource={false} coverageSummary={coverageSummary} coverageDetail={coverageDetail}
         readingGeometry={{ viewport: () => feedEl, content: () => logRef.current,
           following: () => !readingWindow.historical && followRef.current.following, pinToBottom: () => pinToBottom() !== null,
           captureAnchor: () => { if (feedEl) anchorRef.current = captureReadingAnchor(feedEl) },
