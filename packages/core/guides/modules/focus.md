@@ -17,6 +17,10 @@ evidence. For a member whose excerpt leaves a decision open, read its original
 conversation with `amux agent context --host HOST --session SID`, using
 `item.agent.hostId` and `item.agent.agentSessionId` when present.
 
+`items[].pinned` reports the reading Desktop's saved Focus Pin for that exact Agent.
+An omitted field is unknown. Use the exact original selection for decisions and re-read
+the same member before any separately confirmed closeout. A Pin is a user preference.
+
 To inspect a whole group independently, copy its `scope` from `amux focus ls`
 and pass that scope to `amux focus read --group -`. For one JSON page at a time,
 use `--input`. Its schema and cursor rules are in `amux focus read --help`.
