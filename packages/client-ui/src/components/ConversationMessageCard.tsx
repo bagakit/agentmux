@@ -30,9 +30,9 @@ function MessageCardFrame({ avatar, heading, badges, time, actions, feedback, de
 
 export function ConversationSpeechCard({ sender, senderIdentity, person, renderBody, bodyFirst, ...slots }: MessageCardSlots & MessageCardBody & {
   sender: ReactNode; senderIdentity: ReactElement | null; bodyFirst: boolean
-  person?: { name: string; identified: boolean; key: string } | undefined
+  person?: { name: string; identified: boolean; key: string; sessionId?: string | undefined } | undefined
 }) {
-  const author = person ? <ConversationPersonIdentity key={person.key} avatar={slots.avatar} name={person.name} identified={person.identified} /> : sender
+  const author = person ? <ConversationPersonIdentity key={person.key} avatar={slots.avatar} name={person.name} identified={person.identified} sessionId={person.sessionId} /> : sender
   return <MessageCardFrame {...slots} bodyFirst={bodyFirst} personInHeading={Boolean(person)} hasSenderIdentity={senderIdentity !== null}
     heading={author || senderIdentity ? <span className="log-turn__sender">{author}{senderIdentity}</span> : null}>{renderBody()}</MessageCardFrame>
 }

@@ -4,11 +4,12 @@ import { useMarkdownCopyText } from '../platform.js'
 import { SemanticIcon } from '../theme/icons.js'
 import { ConversationDetailPopover } from './ConversationDetailPopover.js'
 
-function PersonProfile({ avatar, name }: { avatar: ReactNode; name: string }) {
+function PersonProfile({ avatar, name, sessionId }: { avatar: ReactNode; name: string; sessionId?: string | undefined }) {
   const writer = useMarkdownCopyText()
   const copy = useContentCopyAction(name, writer)
   return <div className="conversation-person-profile">
     <div className="conversation-person-profile__name"><span aria-hidden="true">{avatar}</span><strong>{name}</strong></div>
+    {sessionId ? <code className="conversation-person-profile__address">{sessionId}</code> : null}
     {writer ? <button type="button" onClick={() => void copy.copy(name)}>
       <SemanticIcon name={copy.state === 'copied' ? 'action.confirm' : 'action.copy'} size={14} aria-hidden="true" />
       <span aria-live="polite">{copy.state === 'copied' ? '已复制姓名' : copy.state === 'failed' ? '复制失败，重试' : '复制姓名'}</span>
@@ -17,7 +18,7 @@ function PersonProfile({ avatar, name }: { avatar: ReactNode; name: string }) {
 }
 
 /** An unattributed input can share the reading layout without acquiring a person's profile. */
-export function ConversationPersonIdentity({ avatar, name, identified }: { avatar: ReactNode; name: string; identified: boolean }) {
+export function ConversationPersonIdentity({ avatar, name, identified, sessionId }: { avatar: ReactNode; name: string; identified: boolean; sessionId?: string | undefined }) {
   const id = useId()
   const [anchor, setAnchor] = useState<HTMLButtonElement | null>(null)
   const identity = <><span className="conversation-person__face" aria-hidden="true">{avatar}</span><span className="log-turn__who">{name}</span></>
@@ -27,7 +28,7 @@ export function ConversationPersonIdentity({ avatar, name, identified }: { avata
       aria-haspopup="dialog" aria-expanded={Boolean(anchor)} aria-controls={anchor ? id : undefined}
       onClick={event => setAnchor(anchor ? null : event.currentTarget)}>{identity}</button>
     {anchor ? <ConversationDetailPopover anchor={anchor} id={id} title="发言人" onClose={() => setAnchor(null)}>
-      <PersonProfile avatar={avatar} name={name} />
+      <PersonProfile avatar={avatar} name={name} sessionId={sessionId} />
     </ConversationDetailPopover> : null}
   </>
 }

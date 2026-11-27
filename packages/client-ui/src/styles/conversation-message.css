@@ -114,11 +114,15 @@
 }
 .log-turn[data-message-bubble='true']:is([data-speaker-role='human'], [data-speaker-role='external'], [data-speaker-relation='other-agent']) > .log-turn__node { grid-row: 1 / span 3; }
 /* A person owns one header target; the words below use the whole bubble width. */
-.log-turn[data-person-identity]:not([data-message-layout='stacked']) {
+.log-turn[data-person-identity]:not([data-message-layout='stacked']):is([data-speaker-role='human'], [data-speaker-role='external'], [data-speaker-relation='other-agent']) {
   grid-template-columns: minmax(0, 1fr);
   > :is(.log-turn__head, .log-turn__meta, .log-turn__body, .message-disclosure, .conversation-a2a-timing, .log-turn__continue) { grid-column: 1; }
 }
-.conversation-person { display: inline-flex; align-items: center; gap: var(--sp-2); min-width: 0; max-width: 100%; padding: 0; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--text-2); font: inherit; text-align: start; }
+.log-turn[data-person-identity][data-speaker-role='agent'] > .log-turn__head { grid-column: 1 / -1; }
+.log-turn[data-person-identity][data-speaker-role='agent'] .conversation-person { gap: var(--sp-3); }
+.log-turn[data-person-identity][data-speaker-role='agent'] .log-turn__title { align-items: center; padding-block-start: 0; }
+.conversation-person-profile__address { min-width: 0; color: var(--text-3); font: var(--fs-micro)/1.4 var(--font-mono); overflow-wrap: anywhere; }
+.conversation-person { display: inline-flex; align-items: center; gap: var(--sp-2); min-width: 0; max-width: 100%; padding: 0; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--conversation-sender-ink, var(--text-2)); font: inherit; text-align: start; }
 .conversation-person__face { display: inline-flex; flex: none; align-items: center; }
 .log-turn .conversation-person .log-turn__who { flex: 0 1 auto; min-width: 0; color: inherit; font-size: var(--fs-meta); font-weight: 560; line-height: 1.35; }
 button.conversation-person { cursor: pointer; }

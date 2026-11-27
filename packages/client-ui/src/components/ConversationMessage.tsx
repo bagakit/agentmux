@@ -306,9 +306,13 @@ export function ConversationMessage({
     : speaker?.role === 'external' ? described?.name ?? externalSpeakerLabel(speaker)
     : speaker?.role === 'human' ? conversationHumanName(speaker, selfLabel)
     : described?.name ?? name ?? (isPeerAgent ? speaker.id : isSystemContext ? 'AgentMux' : speaker ? 'Assistant' : 'Activity')
-  const person = !bodyFirst && !agentReference && !isDeclaredSender && (speaker?.role === 'human' || speaker?.role === 'external')
-    ? { name: displayName, identified: recordedSpeaker?.role === 'human' || recordedSpeaker?.role === 'external',
-      key: JSON.stringify([recordSourceKey, messageId, recordedSpeaker?.role, speaker.id, displayName]) } : undefined
+  const speechAgent = recordedSpeaker?.role === 'agent' && agentReference && !agentReference.declared &&
+    !compact && !embeddedContent && !nativeCollaboration && !isTraceOnly && messagePhase !== 'progress' && !continuation
+  const person = speechAgent
+    ? { name: senderName, identified: true, sessionId: recordedSpeaker.id, key: JSON.stringify([recordSourceKey, messageId, recordedSpeaker.id]) }
+    : !bodyFirst && !agentReference && !isDeclaredSender && (speaker?.role === 'human' || speaker?.role === 'external')
+      ? { name: displayName, identified: recordedSpeaker?.role === 'human' || recordedSpeaker?.role === 'external',
+        key: JSON.stringify([recordSourceKey, messageId, recordedSpeaker?.role, speaker.id, displayName]) } : undefined
   const canAnnotate = onSelectAnnotation !== undefined && messageId.length > 0
   const bodyRef = useRef<HTMLDivElement>(null)
   const platformCopy = useMarkdownCopyText()
