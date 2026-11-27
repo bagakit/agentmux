@@ -100,6 +100,10 @@ const SCHEDULE_CATALOG_REFRESH_MS = 60_000
 
 /** Host owner: scheduler and durable store stay together; renderer only observes results. */
 export class ContinuousProgressLoopManager {
+function endedScheduleRun(observed: ContinuousProgressObservation): string {
+  return `Original Run ${observed.session.run.runId} is ${observed.observation.process}. Resume Session ${observed.session.agentSessionId} to continue its due schedule.`
+}
+
   private schedulePlugins: SchedulePlugins | undefined
   private schedulePluginRefresh: Promise<SchedulePlugins> | undefined
   private schedulePluginsObservedAt = 0
@@ -1672,26 +1676,35 @@ export class ContinuousProgressLoopManager {
       }
     } else refreshLatest()
     if (loop.moteWork) return await this.runMoteWork(this.require(loopId), checkAt, deliveryState)
-    // A read-only probe can avoid a durable claim only for confirmed busy input.
-    // Everything else still follows the original claim and final admission fence.
-    let preflightFailure: unknown, preflightFailed = false
+    // A direct schedule observes before creating an input operation. Core
+    // still qualifies the actual claim against the exact Run and input fence.
     if (isAgentSchedule(loop) && !loop.pendingCompletion && loop.futureIntentId) {
       const candidate = this.require(loop.loopId)
-      let observation: ContinuousProgressObservation | undefined
-      try { observation = await awaitUntilCancelled(() => this.observe(candidate, mintObjectId(), now ?? Date.now(), controller.signal), controller.signal) }
-      catch (error) { preflightFailure = error; preflightFailed = true }
-      const current = this.scheduler.get(loop.loopId)
-      if (!this.running || controller.signal.aborted || !current || !isDeepStrictEqual(current, candidate)) return
-      if (!preflightFailed) {
-        const decision = decideFutureProgress(observation!, { intentId: candidate.futureIntentId!, occurrenceAt: candidate.nextCheckAt })
-        if (decision.kind === 'skip' && ['working', 'stale-working', 'user-input-changed', 'interaction-pending'].includes(decision.reason)) {
-          if (candidate.lastDecision !== decision.reason || candidate.lastOutcome !== 'skipped' || candidate.nextCheckAt !== loop.nextCheckAt) {
-            this.patch(loop.loopId, { lastDecision: decision.reason, lastOutcome: 'skipped', lastTickAt: checkAt })
-            await this.saveBeforeDispatch(loop.loopId, checkAt)
-            for (const listener of this.listeners) listener(this.require(loop.loopId))
-          }
-          this.deferredChecks.delete(loop.loopId)
-          return
+      let reason: string | undefined
+      try {
+        const observed = await awaitUntilCancelled(() => this.observe(candidate, mintObjectId(), now ?? Date.now(), controller.signal), controller.signal)
+        const occurrence = { intentId: loop.futureIntentId, occurrenceAt: candidate.nextCheckAt }
+        const decision = decideFutureProgress(observed, occurrence)
+        if (observed.observation.process !== 'running') {
+          reason = endedScheduleRun(observed)
+        } else if (decision.kind === 'skip') {
+          const intent = observed.session.futurePromptIntents?.[occurrence.intentId]
+          reason = decision.reason === 'unknown-status'
+            ? `Input readiness for running Run ${observed.session.run.runId} is unconfirmed. Inspect Session ${loop.agentSessionId} for its current native activity. The occurrence remains due.`
+            : decision.reason === 'completion-consumed'
+              ? intent?.active ? 'Core already reserved this occurrence. Inspect its original input history.'
+                : 'The original future input definition is inactive or unconfirmed. Inspect this arrangement at its owner.'
+              : decision.reason
+        }
+      } catch (error) {
+        reason = `Reading the original Session ${loop.agentSessionId} failed. Recheck it at Host ${loop.hostId}. The occurrence remains due. ${String(error)}`
+      }
+      if (!this.running || controller.signal.aborted || !isDeepStrictEqual(this.scheduler.get(loop.loopId), candidate)) return
+      if (reason !== undefined) {
+        if (candidate.lastDecision !== reason || candidate.lastOutcome !== 'skipped' || candidate.nextCheckAt !== loop.nextCheckAt) {
+          this.patch(loop.loopId, { lastDecision: reason, lastOutcome: 'skipped', lastTickAt: checkAt })
+          await this.saveBeforeDispatch(loop.loopId, checkAt)
+          for (const listener of this.listeners) listener(this.require(loop.loopId))
         }
       }
     }
@@ -1720,7 +1733,10 @@ export class ContinuousProgressLoopManager {
         throw new AgentMuxError(source.reason, 'CONTROL_REQUEST_CONFLICT')
       }
     } } : undefined
+        this.deferredChecks.delete(loop.loopId)
+        return
     let subscriptionDecision: Exclude<MaintenanceSourceDecision, { action: 'continue' }> | undefined
+      this.deferredChecks.delete(loop.loopId)
     const subscriptionAuthority = claim.loop.subscription ? { assertCurrent: async () => {
       const source = await this.subscriptionSource(claim.loop)
       if (!isCurrent()) throw new AgentMuxError('The original subscription occurrence changed.', 'CONTROL_REQUEST_CONFLICT')
@@ -1762,7 +1778,6 @@ export class ContinuousProgressLoopManager {
           this.patch(claim.loop.loopId, { lastDecision: source.reason, ...(source.action === 'stop' ? { status: 'stopped' as const, lastOutcome: 'skipped' as const } : source.action === 'pause' ? { status: 'paused' as const, lastOutcome: 'skipped' as const } : {}) })
           if (source.action !== 'continue') { await this.persist(claim.loop.loopId); break delivery }
         }
-        if (preflightFailed) throw preflightFailure
         const observation = await awaitUntilCancelled(() => this.observe(claim.loop, claim.tickId, now ?? Date.now(), controller.signal), controller.signal)
         if (!isCurrent()) break delivery
         if(claim.loop.inputEpoch!==observation.session.inputEpoch){outcome='unknown';this.pauseWithReason(claim.loop.loopId,'preparation');this.patch(claim.loop.loopId,{lastOutcome:'unknown',lastDecision:'This original arrangement belongs to an earlier or unconfirmed input storage cut. Its definition and unknown inputs are retained; create a new explicit arrangement for new work.'});await this.persist(claim.loop.loopId);break delivery}
@@ -1775,7 +1790,9 @@ export class ContinuousProgressLoopManager {
         }
         const futureIntent = isAgentSchedule(claim.loop) && claim.loop.futureIntentId ? { intentId: claim.loop.futureIntentId, occurrenceAt: claim.loop.nextCheckAt } : undefined
         const decision = decideAutomationProgress(claim.loop, observation, futureIntent)
-        if (decision.kind === 'skip') this.patch(claim.loop.loopId, { lastDecision: decision.reason })
+        if (decision.kind === 'skip') this.patch(claim.loop.loopId, { lastDecision: futureIntent && observation.observation.process !== 'running'
+          ? endedScheduleRun(observation)
+          : decision.reason })
         if (decision.kind === 'send' && observation.inputByte !== null) {
           const restoredFrom = 'restoredFrom' in decision ? decision.restoredFrom : undefined
           const opportunityId = decision.completionId ?? claim.tickId
