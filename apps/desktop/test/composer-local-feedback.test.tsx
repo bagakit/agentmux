@@ -166,10 +166,15 @@ it('Launcher picker failure is retryable in place; cancellation leaves its promp
 
 it('success from the original Capture button clears the previous error', async () => {
   vi.spyOn(api.ui, 'captureScreenshot').mockRejectedValueOnce(new Error('First capture failed')).mockResolvedValueOnce(_hygiene_fixturePath("repo/capture.png"))
+  const choose = vi.spyOn(api.ui, 'chooseFiles').mockResolvedValueOnce(null)
   await dom.render(<AgentSessionComposer sessionId="agent-1" />)
   await dom.click('.composer-tool--mode')
   await dom.click('[aria-label="Capture a screen region"]')
   expect(failure()?.textContent).toContain('First capture failed')
+  await dom.click('[aria-label="Reference files for the Agent to read"]')
+  expect(choose).toHaveBeenCalledOnce()
+  expect(failure()?.textContent).toContain('First capture failed')
+  expect(document.querySelector(retry)).not.toBeNull()
   await dom.click('[aria-label="Capture a screen region"]')
   expect(failure()).toBeNull()
   expect(dom.draft()).toContain(("@" + _hygiene_fixturePath("repo/capture.png")))
