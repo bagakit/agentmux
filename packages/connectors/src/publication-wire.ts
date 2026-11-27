@@ -13,6 +13,7 @@ export type PreparedPublication = {
   renderVersion: string
   requestKey: string
   address?: PublicationOperation['address']
+  authorPortrait?: 'custom' | 'fallback'
   request: {
     method: 'POST' | 'PUT' | 'PATCH' | 'DELETE'
     path: string
@@ -43,8 +44,9 @@ export function parsePreparedPublication(value: unknown, adapter: PublicationPre
   const invalid = (): never => { throw new AgentMuxError('The adapter could not prepare a bounded original request. No platform effect was dispatched.', 'PUBLICATION_PREPARATION_UNCONFIRMED') }
   const record = (item: unknown): item is Record<string, unknown> => !!item && typeof item === 'object' && !Array.isArray(item) && Object.getPrototypeOf(item) === Object.prototype
   const text = (item: unknown, limit = 16_384): item is string => typeof item === 'string' && item.length > 0 && item.length <= limit && !/[\u0000-\u001f\u007f]/u.test(item)
-  if (!record(value) || Object.keys(value).some(key => !['adapterId', 'renderVersion', 'requestKey', 'request', 'address'].includes(key)) ||
+  if (!record(value) || Object.keys(value).some(key => !['adapterId', 'renderVersion', 'requestKey', 'request', 'address', 'authorPortrait'].includes(key)) ||
       !text(value.adapterId) || !text(value.renderVersion) || !text(value.requestKey) || !record(value.request)) return invalid()
+  if (value.authorPortrait !== undefined && value.authorPortrait !== 'custom' && value.authorPortrait !== 'fallback') return invalid()
   const address = value.address
   if (address !== undefined && (!record(address) || Object.keys(address).some(key => !['replyToMessageId', 'mentionUserId'].includes(key)) ||
       !text(address.replyToMessageId) || address.mentionUserId !== undefined && !text(address.mentionUserId))) return invalid()

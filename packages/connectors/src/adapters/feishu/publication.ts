@@ -241,9 +241,10 @@ export class FeishuPublicationAdapter implements PublicationAdapter {
   }
   readonly cards: PublicationCardAdapter = {
     prepareCreate: operation => {
-      const card = requestCard(this.prepare(operation, true))
+      const prepared = this.prepare(operation, true), card = requestCard(prepared)
       if (card?.schema !== '2.0' || !identityElement(card, identityElementId(operation))) feishuFailure('FEISHU_NATIVE_CARD_UNSUPPORTED')
       return { adapterId: this.adapterId, renderVersion: this.renderVersion, requestKey: operation.operationId,
+        ...(prepared.authorPortrait ? { authorPortrait: prepared.authorPortrait } : {}),
         request: { method: 'POST', path: cardsPath, contentType: 'application/json', body: JSON.stringify({ type: 'card_json', data: JSON.stringify(card) }) } }
     },
     create: async (prepared, target, credential, signal) => {
@@ -360,6 +361,7 @@ export class FeishuPublicationAdapter implements PublicationAdapter {
       return { adapterId: this.adapterId, renderVersion: this.renderVersion, requestKey: operation.operationId, request: { method: 'DELETE', path: `${path}/${encodeURIComponent(mapping.messageId)}` } }
     }
     let card: Record<string, unknown> | undefined
+    let authorPortrait: PreparedPublication['authorPortrait']
     if (operation.payload.kind === 'binding-lifecycle') {
       const payload = operation.payload
       const title = { connected: 'Conversation connected', disconnected: 'Conversation disconnected', paused: 'Conversation paused', resumed: 'Conversation resumed', updated: 'Conversation sharing updated' }[payload.event]
@@ -387,7 +389,9 @@ export class FeishuPublicationAdapter implements PublicationAdapter {
         { tag: 'action', actions: [{ tag: 'button', type: 'default', text: { tag: 'plain_text', content: 'Open conversation' }, url: `amux://agent/${encodeURIComponent(operation.reference.agentSessionId)}` }] }
       ] }
     } else if (operation.payload.kind === 'question') {
-      card = feishuQuestionCard(operation.payload, feishuIdentity(operation.reference.agentSessionId), roleSpeaker(operation, identity))
+      const speaker = roleSpeaker(operation, identity)
+      card = feishuQuestionCard(operation.payload, feishuIdentity(operation.reference.agentSessionId), speaker)
+      authorPortrait = speaker.imageKey ? 'custom' : 'fallback'
     } else if (operation.payload.kind === 'permission') {
       const payload = operation.payload
       const status = { pending: 'Choose one original permission option.', 'response-sent': 'Response returned. Native adoption and completion are not confirmed.', unconfirmed: 'The original response is not confirmed. Check it in amux; it will not be resent.', unavailable: 'Continue in the original amux terminal.' }[payload.status]
@@ -400,6 +404,7 @@ export class FeishuPublicationAdapter implements PublicationAdapter {
       if (!publicationSpeechText(operation.payload)) feishuFailure('FEISHU_PUBLICATION_CONTENT_UNSUPPORTED')
       const speaker = roleSpeaker(operation, identity)
       card = speechCard(operation.payload, speaker, operation.originalMessage, operation.fragment, address?.mentionUserId)
+      authorPortrait = speaker.imageKey ? 'custom' : 'fallback'
     } else if (operation.payload.kind === 'image') {
       const uploaded = operation.uploads?.at(-1)
       if (uploaded?.state !== 'confirmed' || !('imageKey' in uploaded)) feishuFailure('FEISHU_IMAGE_UPLOAD_UNCONFIRMED')
@@ -419,10 +424,13 @@ export class FeishuPublicationAdapter implements PublicationAdapter {
         const { imageKey: _imageKey, ...speaker } = roleSpeaker(operation, identity)
         card = speechCard(operation.payload, speaker, operation.originalMessage, operation.fragment, address?.mentionUserId)
         card.config = { ...object(card.config), summary: { content: cardSummary(card, operation) } }
+        authorPortrait = 'fallback'
         body = encode()
       }
       if (Buffer.byteLength(body) > FEISHU_MESSAGE_BODY_BYTES) feishuFailure('FEISHU_PUBLICATION_REQUEST_TOO_LARGE')
-      return { adapterId: this.adapterId, renderVersion: this.renderVersion, requestKey: operation.operationId, ...(address ? { address } : {}), request: {
+      const selectedPortrait = created ? operation.cardPreparation?.prepared.authorPortrait : authorPortrait
+      return { adapterId: this.adapterId, renderVersion: this.renderVersion, requestKey: operation.operationId, ...(address ? { address } : {}),
+        ...(selectedPortrait ? { authorPortrait: selectedPortrait } : {}), request: {
         method: native ? 'PUT' : mapping ? 'PATCH' : 'POST', path: native ? `${cardsPath}/${encodeURIComponent(native.id)}` : mapping ? `${path}/${encodeURIComponent(mapping.messageId)}` : address ? replyPath(address.replyToMessageId) : path,
         ...(mapping || address ? {} : { query: { receive_id_type: 'chat_id' } }), contentType: 'application/json', body } }
     }

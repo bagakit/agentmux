@@ -174,15 +174,32 @@ export function parseConnectionDelivery(value: unknown): ConnectionDelivery {
   }
   let presentation: ConnectionDelivery['presentation']
   if (p.presentation !== undefined) {
-    const v = object(p.presentation, ['entity', 'portrait'])
+    const v = object(p.presentation, ['entity', 'portrait', 'avatar'])
     const effect = (value: unknown, portrait: boolean) => {
       const e = object(value, ['state', 'reason'])
       if (!(portrait ? ['pending', 'dispatching', 'unknown', 'confirmed', 'not-applied', 'superseded'] : ['dispatching', 'unknown', 'confirmed', 'not-applied']).includes(String(e.state))) fail()
       if (['unknown', 'not-applied'].includes(String(e.state)) ? e.reason === undefined : e.reason !== undefined) fail()
       return { state: e.state, ...(e.reason === undefined ? {} : { reason: reason(e.reason) }) }
     }
-    if (v.entity === undefined && v.portrait === undefined || queryFeedback) fail()
-    presentation = { ...(v.entity === undefined ? {} : { entity: effect(v.entity, false) }), ...(v.portrait === undefined ? {} : { portrait: effect(v.portrait, true) }) } as ConnectionDelivery['presentation']
+    if (v.entity === undefined && v.portrait === undefined && v.avatar === undefined || queryFeedback) fail()
+    let avatar: NonNullable<ConnectionDelivery['presentation']>['avatar']
+    if (v.avatar !== undefined) {
+      const a = object(v.avatar, ['source', 'preparation', 'upload', 'render'])
+      const legal = {
+        source: ['selected', 'changed', 'unavailable', 'unconfirmed'],
+        preparation: ['available', 'unavailable', 'unconfirmed'],
+        upload: ['dispatching', 'unknown', 'confirmed', 'joined', 'reused'],
+        render: ['custom', 'fallback'],
+      }
+      if (p.effect !== 'upsert' || !Object.keys(a).length ||
+        Object.entries(legal).some(([field, values]) => {
+          const state = a[field]
+          return state !== undefined && (typeof state !== 'string' || !values.includes(state))
+        })) fail()
+      avatar = a as typeof avatar
+    }
+    presentation = { ...(v.entity === undefined ? {} : { entity: effect(v.entity, false) }), ...(v.portrait === undefined ? {} : { portrait: effect(v.portrait, true) }),
+      ...(avatar ? { avatar } : {}) } as ConnectionDelivery['presentation']
   }
   const retrySource = p.retrySource === undefined ? undefined : parseConnectionDeliveryRetrySource(p.retrySource)
   if (retrySource && (p.state !== 'not-applied' || (retrySource.kind === 'message' ? receipt?.state !== 'not-applied'

@@ -122,9 +122,24 @@ const parseReceipt = parseConnectionDeliveryReceipt
 export function publicDelivery(operation: PublicationOperation): ConnectionDelivery {
   const { continuations: _continuations, rateLimitScopes: _rateLimitScopes, rateLimit: _rateLimit, payload: _payload, publicationScope: _scope, prepared: _prepared, attempt: _attempt, sourceRecords: _records, sourceProofs: _proofs, originalMessage: _originalMessage, uploads: _uploads, presentationTime: _presentationTime, speaker: _speaker, avatarUploads: _avatarUploads, avatarSource: _avatarSource, queryTurn: _queryTurn, queryCompletion: _queryCompletion, queryPending: _queryPending, inputOnlyFeedback: _inputOnlyFeedback, queryReactionPolicy: _queryReactionPolicy, queryReactionClosedBy: _queryReactionClosedBy, replyQueryIngressId: _replyQueryIngressId, cardPreparation, cardSequence: _cardSequence, portrait, ...delivery } = operation
   const last = operation.uploads?.at(-1)
-  return parseConnectionDelivery({ ...delivery, ...(cardPreparation || portrait ? { presentation: {
+  const originalAvatar = operation.speaker?.avatar
+  const upload = operation.avatarSource ? operation.avatarSource.imageKey ? 'reused' : 'joined' : operation.avatarUploads?.at(-1)?.state
+  const render = operation.prepared?.authorPortrait
+  const avatar: NonNullable<ConnectionDelivery['presentation']>['avatar'] = originalAvatar || upload || render ? {
+    ...(originalAvatar ? {
+      source: originalAvatar.observation === 'changed' ? 'changed' : originalAvatar.target || originalAvatar.input || originalAvatar.revision || originalAvatar.image ? 'selected'
+        : originalAvatar.observation === 'unavailable' ? 'unavailable' : 'unconfirmed',
+      ...(originalAvatar.observation === 'changed' ? {} : {
+        preparation: originalAvatar.observation === 'unavailable' && originalAvatar.input && !originalAvatar.code ? 'unconfirmed' : originalAvatar.observation,
+      }),
+    } : {}),
+    ...(upload ? { upload } : {}),
+    ...(render ? { render } : {}),
+  } : undefined
+  return parseConnectionDelivery({ ...delivery, ...(cardPreparation || portrait || avatar ? { presentation: {
     ...(cardPreparation ? { entity: { state: cardPreparation.receipt.state, ...('reason' in cardPreparation.receipt ? { reason: cardPreparation.receipt.reason } : {}) } } : {}),
-    ...(portrait ? { portrait: { state: portrait.state, ...('receipt' in portrait && portrait.receipt && 'reason' in portrait.receipt ? { reason: portrait.receipt.reason } : {}) } } : {})
+    ...(portrait ? { portrait: { state: portrait.state, ...('receipt' in portrait && portrait.receipt && 'reason' in portrait.receipt ? { reason: portrait.receipt.reason } : {}) } } : {}),
+    ...(avatar ? { avatar } : {}),
   } } : {}), ...((operation.payload.kind === 'image' || operation.payload.kind === 'file') && operation.effect === 'upsert' && !operation.prepared?.request.multipart ? { resourceUpload: { kind: operation.payload.kind, part: operation.payload.part, attempt: operation.uploads?.length ?? 0, state: last?.state ?? 'pending' } } : {}) })
 }
 export type PublicationPageOptions = {
@@ -205,8 +220,8 @@ function fragments(payload: Extract<PublicationPayload, { kind: 'speech' }>, byt
 }
 
 /** One original adapter-owned speech representation, with the same UTF-8 and native cuts as conversation publication. */
-export function publicationSpeechFragments(text: string, target: PublicationTarget, adapter: Pick<import('./publication-adapter.js').PublicationAdapter, 'fragmentBytes' | 'fragmentBytesFor' | 'fragmentText'>, address?: PublicationAddress): Array<Extract<PublicationPayload, { kind: 'speech' }>> {
-  return fragments({ kind: 'speech', text }, adapter.fragmentBytesFor?.(target) ?? adapter.fragmentBytes, adapter.fragmentText ? payload => adapter.fragmentText!(payload, target, undefined, undefined, address) : undefined)
+export function publicationSpeechFragments(text: string, target: PublicationTarget, adapter: Pick<import('./publication-adapter.js').PublicationAdapter, 'fragmentBytes' | 'fragmentBytesFor' | 'fragmentText'>, speaker: PublicationSpeaker, address?: PublicationAddress): Array<Extract<PublicationPayload, { kind: 'speech' }>> {
+  return fragments({ kind: 'speech', text }, adapter.fragmentBytesFor?.(target) ?? adapter.fragmentBytes, adapter.fragmentText ? payload => adapter.fragmentText!(payload, target, speaker, undefined, address) : undefined)
     .flatMap(payload => payload.kind === 'speech' ? [payload] : [])
 }
 type RepresentationPart = { text: string; part?: ConversationContentRef; image?: PublicationImage; file?: PublicationFile; segments?: Array<{ text: string; image?: PublicationImage }> }

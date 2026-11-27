@@ -1600,7 +1600,7 @@ The receipt identifies route=supervisor for new planning requests and route=disc
       return parseConnectionParams('connection.reply', { sourceMessageId: id(f, '--source', true), operationId: id(f, '--operation-id'), ...(body === undefined ? {} : { body }),
         ...(requester ? { mention: { kind: 'requester' } } : userId === undefined ? {} : { mention: { kind: 'user', userId } }) })
     }, 'Use the original input MID. Private reply takes --text and may mention only its requester. In a shared chat, request one optional mention before writing the final response in the Agent conversation. Omit --text there. Inspect with the same MID and operation ID. The delivery address shows the requested native effects; its confirmed mapping shows observed platform effects.'),
-  command('connection.reply.inspect', '--source MID --operation-id ID', 'Read the original external reply and its delivery receipts without resending.',
+  command('connection.reply.inspect', '--source MID --operation-id ID', 'Read the original external reply, including recorded avatar presentation and body delivery, without resending.',
     { '--source': 'data', ...OP }, f => parseConnectionParams('connection.reply.inspect',
       { sourceMessageId: id(f, '--source', true), operationId: id(f, '--operation-id') })),
   command('connection.api.identities', '--session ID', 'Discover native API identities bound to this exact Agent Session; multiple identities require explicit selection.', { '--session': 'data' }, f => parseConnectionParams('connection.api.identities', { agentSessionId: id(f, '--session', true) })),

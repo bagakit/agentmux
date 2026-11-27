@@ -252,9 +252,9 @@ export class MoteChatHost implements MoteChatPort, RoomBindingReadPort {
     if (mentionUserId && mentionUserId !== source.actor.userId) return fail('CONNECTION_REPLY_MENTION_OUTSIDE_AUDIENCE', 'This private reply can mention only the original requester.')
     if (mentionUserId && !adapter.replyAddress?.acceptsMention(mentionUserId)) return fail('CONNECTION_REPLY_MENTION_UNAVAILABLE', 'This Connector cannot mention the requested identity. A reply without a mention remains available.')
     const address = adapter.replyAddress && { replyToMessageId: source.externalMessageId, ...(mentionUserId ? { mentionUserId } : {}) }
-    const binding = this.mainBinding(admission), payloads = publicationSpeechFragments(input.body,
-      { connectionId: binding.connectionId, application: binding.application, externalConversationId: binding.externalConversationId }, adapter, address)
     const details = await publication.speakerDetails({ hostId: source.input.hostId, agentSessionId: source.input.agentSessionId }, context.signal, admission.target)
+    const binding = this.mainBinding(admission), payloads = publicationSpeechFragments(input.body,
+      { connectionId: binding.connectionId, application: binding.application, externalConversationId: binding.externalConversationId }, adapter, { ...details, kind: 'agent' }, address)
     await context.assertCurrent?.()
     const result = this.store.transaction(() => {
       const retained = inspectOriginal()

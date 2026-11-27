@@ -89,6 +89,13 @@ export type ConnectionDelivery = {
   presentation?: {
     entity?: { state: 'dispatching' | 'unknown' | 'confirmed' | 'not-applied'; reason?: ConnectionDeliveryReceiptReason }
     portrait?: { state: 'pending' | 'dispatching' | 'unknown' | 'confirmed' | 'not-applied' | 'superseded'; reason?: ConnectionDeliveryReceiptReason }
+    avatar?: {
+      source?: 'selected' | 'changed' | 'unavailable' | 'unconfirmed'
+      preparation?: 'available' | 'unavailable' | 'unconfirmed'
+      upload?: 'dispatching' | 'unknown' | 'confirmed' | 'joined' | 'reused'
+      /** Avatar in the frozen native message or entity request, independent of platform display. */
+      render?: 'custom' | 'fallback'
+    }
   }
 }
 /** Lane-level source, qualification or effect observation for this Binding scope. Each original delivery receipt owns its specific platform result; this is not Agent health. */
