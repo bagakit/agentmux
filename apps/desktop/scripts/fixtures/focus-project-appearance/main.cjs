@@ -75,10 +75,10 @@ app.whenReady().then(async () => { try {
     await settle()
   }
   const key = async value => {
-    const windowsVirtualKeyCode = { Escape: 27, Tab: 9, Enter: 13, ArrowRight: 39 }[value]
+    const windowsVirtualKeyCode = { Escape: 27, Tab: 9, Enter: 13, ArrowRight: 39, Space: 32 }[value]
     assert.ok(windowsVirtualKeyCode, 'Known native input key ' + value)
     for (const type of ['keyDown', 'keyUp']) await win.webContents.debugger.sendCommand('Input.dispatchKeyEvent', {
-      type, key: value, code: value, windowsVirtualKeyCode,
+      type, key: value === 'Space' ? ' ' : value, code: value, windowsVirtualKeyCode,
       ...(value === 'Enter' && type === 'keyDown' ? { text: '\r', unmodifiedText: '\r' } : {})
     })
     await settle()
