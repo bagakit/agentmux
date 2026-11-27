@@ -319,8 +319,8 @@ export function Ruler({
 
         </span> : <span className="activity-ruler__span">Record order</span>}
         <span className="activity-ruler__record-state">
-          <span className="activity-ruler__count" data-loading={pending ? 'true' : undefined}>
-            {scale.count} records
+          <span className="activity-ruler__count" title="Loaded records on this timeline" data-loading={pending ? 'true' : undefined}>
+            {scale.count} loaded
           </span>
           <span className="activity-ruler__pending" role={pending ? 'status' : undefined} aria-live="polite"
             title={pending ? 'Reading records…' : undefined}>
@@ -339,7 +339,7 @@ export function Ruler({
         aria-labelledby={`${legendId}-title`} style={{ positionAnchor: legendAnchor }}
         onToggle={event => { if (event.target === event.currentTarget) setLegendOpen(event.newState === 'open') }}>
         <h3 id={`${legendId}-title`}>Timeline guide</h3>
-        <p className="activity-ruler__guide-scope">Only loaded records · Not the entire session</p>
+        <p className="activity-ruler__guide-scope">Only loaded records appear here. Each source can have unread records between the times shown.</p>
         {reading?.hasMore ? <p className="activity-ruler__guide-scope">Earlier original records remain unread. The edge has no time width or completion percentage.</p> : null}
         <dl className="activity-ruler__guide-keys">
           <div><dt><span className="activity-ruler__guide-swatch" data-key="range" data-axis={scale.axis} />Reading range</dt><dd>The conversation currently in view</dd></div>
