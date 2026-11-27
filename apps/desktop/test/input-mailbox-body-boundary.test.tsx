@@ -65,7 +65,7 @@ it.each(([
   }
   const turn = dom.container.querySelector('.log-turn')!, text = turn.querySelector('.log-turn__body')!
   expect(turn.getAttribute('data-speaker-role')).toBe('unknown')
-  expect(turn.querySelector('.log-turn__who')?.textContent).toBe('Author unknown')
+  expect(turn.querySelector('.log-turn__who')?.textContent).toBe(boundary === 'body' ? 'Author unknown' : '来源待核对')
   expect(dom.container.querySelector(compact ? '.composer-mailbox__row strong' : '[data-mailbox-author]')?.textContent).toBe('Author unknown')
   if (boundary === 'body') {
     expect(text.textContent).toContain('<amux>AUTHORED CONTEXT SAMPLE</amux>')

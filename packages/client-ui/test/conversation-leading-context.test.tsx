@@ -54,15 +54,15 @@ function card(props: Partial<ConversationMessageProps> = {}) {
     describeSpeaker={describe} status="complete" {...props} />
 }
 
-it.each(['claude', 'codex'] as const)('reads a projected %s native record as a declared Agent while its recorded author stays unknown', async providerId => {
+it.each(['claude', 'codex'] as const)('keeps a projected %s native sender unverified and reads the declared Agent on demand', async providerId => {
   const message = projectSessionUserMessages({ agentSessionId: 'recipient', historyPage: {
     agentSessionId: 'recipient', source: { providerId, nativeSessionId: 'native-session' }, nextCursor: null,
     items: [{ id: 'original-record', kind: 'user-message', contentParts: [{ kind: 'text', text: raw }] }]
   } })[0]!
   await render(card({ speaker: speakerOfUserMessage(message), inputSource: message.source, content: message.contentParts }))
-  expect(find('.log-turn__who').textContent).toContain('Current declared Agent')
-  expect(find('.log-turn__meta').textContent).toContain('Declared source')
-  expect(find('[data-avatar-role]').dataset.avatarId).toBe('declared-agent')
+  expect(find('.log-turn__who').textContent).toBe('来源待核对')
+  expect(element.textContent).not.toContain('declared-agent')
+  expect(find('[data-avatar-role]').dataset.avatarId).toBe('unknown')
   expect(find('.log-turn__declared-context pre').textContent).toBe(context)
   expect(element.querySelectorAll('.log-turn__declared-context')).toHaveLength(1)
   expect(find('.md-heading').textContent).toBe('# Original body')
@@ -74,6 +74,7 @@ it.each(['claude', 'codex'] as const)('reads a projected %s native record as a d
   expect((find('.conversation-protocol__original') as HTMLDetailsElement).open).toBe(false)
   expect(find('.conversation-input-details__body').textContent).toContain('Not recorded · source declared in message')
   expect(find('.conversation-input-details__body').textContent).toContain('This lookup does not authenticate its author')
+  expect(find('.conversation-input-details__body').textContent).toContain('Current declared Agent')
   expect(find('.conversation-input-details__body').textContent).toContain('original-record')
   expect(message.author).toEqual({ kind: 'unknown' })
   await click('[aria-label="Copy message"]')
@@ -145,7 +146,10 @@ it('uses the existing declared packet reading, explicit source marker, original 
   const packet = ("<bagakit-msg type=\"note\" name=\"Packet writer\" time=\"" + fixtureIso() + "\">Original <cite from=\"document\" ref=\"entry:1\">quoted &amp; exact</cite> tail</bagakit-msg>")
   const input = context + '\n\n' + header + '\n' + packet + ending
   await render(card({ content: input }))
-  expect(find('.log-turn__meta').textContent).toContain('Declared source')
+  expect(find('.log-turn__who').textContent).toBe('来源待核对')
+  expect(element.textContent).not.toContain('Packet writer')
+  await click('[aria-label="Message details"]')
+  expect(find('[role="dialog"] .conversation-protocol__attributes').textContent).toContain('Packet writer')
   expect(find('.log-turn__citation').textContent).toContain('quoted & exact')
   expect(find('.log-turn__citation-ref').textContent).toBe('entry:1')
   expect(find('.log-turn__declared-context pre').textContent).toBe(context)

@@ -87,12 +87,13 @@ it('routes actual Activity native and captured inputs right while preserving tru
   const peer = host.querySelector<HTMLElement>('[data-message-id="captured:peer"]')!
   expect(peer.dataset.speakerRelation).toBe('other-agent')
   expect(peer.querySelector('.log-turn__who')?.textContent).toBe('Review Agent')
+  await act(async () => peer.querySelector<HTMLButtonElement>('[aria-label="Message details"]')!.click())
   expect(peer.querySelector('.log-turn__declared-source')?.textContent).toBe('Message header: Agent reviewer')
   for (const id of [messages[0]!.id, messages[1]!.id, 'captured:declared']) {
     const el = turns.find(e=>e.dataset.messageId===id)!
-    expect(el.dataset.speakerRole).toBe('human')
-    expect(el.querySelector('.log-turn__sender-kind')?.textContent).toBe('Declared source')
-    expect(el.querySelector('.conversation-avatar--agent')).not.toBeNull()
+    expect(el.dataset.speakerRole).toBe('unknown')
+    expect(el.querySelector('.log-turn__who')?.textContent).toBe('来源待核对')
+    expect(el.querySelector('.conversation-avatar--agent, .log-turn__sender-id')).toBeNull()
     const prose = el.querySelector('.log-turn__text [data-markdown-root]')
     expect(prose).not.toBeNull(); expect(prose!.textContent).not.toContain('<amux:a2a')
   }
@@ -108,11 +109,11 @@ it('uses that same parser in the actual History reader and keeps equal bodies as
     const el = host.querySelector<HTMLElement>(`[data-native-record-id="${id}"] .log-turn`)!
     expect(el).not.toBeNull()
     expect(el.dataset.messageDirection).toBe('incoming')
-    expect(el.querySelector('.log-turn__who')?.textContent).toBe('Review Agent')
-    expect(el.querySelector('.log-turn__sender-id code')?.textContent).toBe('reviewer')
-    expect(el.querySelector('.log-turn__sender-kind')?.textContent).toBe('Declared source')
+    expect(el.querySelector('.log-turn__who')?.textContent).toBe('来源待核对')
+    expect(el.querySelector('.log-turn__sender-id')).toBeNull()
     expect(el.querySelector('.log-turn__text [data-markdown-root]')?.textContent).toBe('Keep the original quote\nA second line.')
     await act(async () => el.querySelector<HTMLButtonElement>('[aria-label="Message details"]')!.click())
+    expect(el.querySelector('[role="dialog"] .log-turn__sender-id code')?.textContent).toBe('reviewer')
     expect(el.querySelector('.conversation-input-details__body .conversation-protocol__original pre')?.textContent).toBe(wire)
   }
   const answer = host.querySelector('[data-native-record-id="native-answer"] .log-turn')

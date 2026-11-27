@@ -91,7 +91,7 @@ function resolver() {
   } })
 }
 function message(id: string) { const found = [...host.querySelectorAll<HTMLElement>('.log-turn')].find(turn => turn.dataset.messageId === id); expect(found).toBeDefined(); return found! }
-function senderAvatarReads(f: Awaited<ReturnType<typeof fixture>>) {
+function senderAvatarReads() {
   const consumers = [...host.querySelectorAll<HTMLElement>('.conversation-message-avatar[data-project-workspace-id]')].map(avatar => ({
     workspaceId: avatar.dataset.projectWorkspaceId,
     nativeId: avatar.closest<HTMLElement>('[data-native-record-id]')?.dataset.nativeRecordId ?? null,
@@ -99,8 +99,7 @@ function senderAvatarReads(f: Awaited<ReturnType<typeof fixture>>) {
     axisName: avatar.closest<HTMLButtonElement>('button.conversation-axis__mark')?.getAttribute('aria-label') ?? null
   }))
   expect(consumers).toStrictEqual([
-    { workspaceId: 'sender-project', nativeId: null, messageId: null, axisName: 'Current trusted sender' },
-    ...RAW_IDS.map((nativeId, index) => ({ workspaceId: 'sender-project', nativeId, messageId: f.messages[index]!.id, axisName: null }))
+    { workspaceId: 'sender-project', nativeId: null, messageId: 'captured:captured-trusted', axisName: null }
   ])
   return consumers.map(({ workspaceId }) => [workspaceId])
 }
@@ -146,7 +145,7 @@ it('uses a real public Claude native page and the one projector, keeping equal b
     await toggle(turn)
     expect(turn.querySelector('.conversation-input-details__body .conversation-protocol__original pre')?.textContent).toBe(input.content)
   }
-  expect(message(f.messages[0]!.id).querySelector('.log-turn__who')?.textContent).toBe('Current declared sender')
+  expect(message(f.messages[0]!.id).querySelector('.log-turn__who')?.textContent).toBe('来源待核对')
   expect(message('captured:captured-trusted').querySelector('.log-turn__who')?.textContent).toBe('Current trusted sender')
   expect(message('captured:captured-trusted').querySelector('.log-turn__declared-source')?.textContent).toBe('Message header: Agent conflicting-declaration')
 })
@@ -156,7 +155,7 @@ it('routes the same public native page through actual History and preserves its 
   await drawActivity(f)
   const rows = [...host.querySelectorAll<HTMLElement>('.activity-feed [data-native-record-id]')]
   expect(rows.map(row => row.dataset.nativeRecordId)).toEqual([...RAW_IDS])
-  expect(rows.map(row => row.querySelector('.log-turn__who')?.textContent)).toEqual(RAW_IDS.map(() => 'Current declared sender'))
+  expect(rows.map(row => row.querySelector('.log-turn__who')?.textContent)).toEqual(RAW_IDS.map(() => '来源待核对'))
   expect(f.messages.slice(0, 2).map(message => message.author)).toEqual([{ kind: 'unknown' }, { kind: 'unknown' }])
   expect(useAppStore.getState().agentComposerDrafts[RECIPIENT_ID]).toBe('Keep the original unsent reply draft.')
   await settle()
@@ -210,7 +209,7 @@ it('only looks up declared IDs when explicitly opened, missing metadata grants n
   expect(value(turn, 'Source')).toBe('AgentMux recorded message'); expect(value(turn, 'Record')).toBe('captured-unmatched')
   expect(details(turn).querySelector('.conversation-input-details__sender dl')).toBeNull()
   expect(details(turn).textContent).not.toContain('Recipient project'); expect(read).not.toHaveBeenCalled(); expect(appearance).not.toHaveBeenCalled()
-  expect(turn.querySelector('.log-turn__who')?.textContent).toBe('Agent')
+  expect(turn.querySelector('.log-turn__who')?.textContent).toBe('来源待核对')
   expect(turn.querySelector('.log-turn__sender-id code')?.textContent).toBe('missing-sender')
 })
 
@@ -226,7 +225,7 @@ it('unmounts ProjectIcon and performs no added lookup after close or unrelated S
 it('actual SessionPane reads fresh current sender/project/goal metadata on reopen without losing original body, Range, scroll or draft', async () => {
   const f = await fixture(), read = vi.spyOn(senderDetails, 'currentConversationSenderDetails'), appearance = vi.spyOn(api.workspaces, 'appearance').mockResolvedValue({ kind: 'directory', icon: null })
   await drawPane(f); const turn = message(f.messages[0]!.id), body = turn.querySelector('.log-turn__text')!, text = body.querySelector('strong')!.firstChild!, range = document.createRange()
-  const originalAppearance = senderAvatarReads(f); expect(appearance.mock.calls).toEqual(originalAppearance)
+  const originalAppearance = senderAvatarReads(); expect(appearance.mock.calls).toEqual(originalAppearance)
   const feed = host.querySelector<HTMLElement>('.activity-feed')!; expect(feed).not.toBeNull()
   await act(async () => { range.selectNodeContents(text); window.getSelection()!.addRange(range); feed.scrollTop = 219 }); await settle()
   expect(window.getSelection()!.toString()).toBe('One original passage'); expect(read).not.toHaveBeenCalled(); expect(appearance.mock.calls).toEqual(originalAppearance)
@@ -246,7 +245,7 @@ it('actual SessionPane reads fresh current sender/project/goal metadata on reope
 it('actual SessionPane History carries the same native source and precise lazy resolver while preserving the covered Activity body', async () => {
   const f = await fixture(), appearance = vi.spyOn(api.workspaces, 'appearance').mockResolvedValue({ kind: 'directory', icon: null }), read = vi.spyOn(senderDetails, 'currentConversationSenderDetails')
   await drawPane(f); const body = message(f.messages[0]!.id).querySelector('.log-turn__text')!
-  const originalAppearance = senderAvatarReads(f); expect(appearance.mock.calls).toEqual(originalAppearance)
+  const originalAppearance = senderAvatarReads(); expect(appearance.mock.calls).toEqual(originalAppearance)
   await act(async () => host.querySelector<HTMLButtonElement>('[data-leaf="header"] button')!.click()); await settle()
   for (let i = 0; i < 80 && host.querySelectorAll('.activity-feed [data-native-record-id]').length !== 2; i++) await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)) })
   expect([...host.querySelectorAll<HTMLElement>('.activity-feed [data-native-record-id]')].map(row => row.dataset.nativeRecordId)).toEqual([...RAW_IDS])
@@ -273,7 +272,7 @@ it('keeps a retired bracketed header literal without turning its label words int
 it('missing or retired sender metadata remains unknown on reopen without a guessed end time or recipient substitute', async () => {
   const f = await fixture(), appearance = vi.spyOn(api.workspaces, 'appearance').mockResolvedValue({ kind: 'directory', icon: null })
   await drawPane(f); const turn = message(f.messages[0]!.id), body = turn.querySelector('.log-turn__text')!
-  const originalAppearance = senderAvatarReads(f); expect(appearance.mock.calls).toEqual(originalAppearance)
+  const originalAppearance = senderAvatarReads(); expect(appearance.mock.calls).toEqual(originalAppearance)
   await toggle(turn)
   expect(value(turn, 'Session')).toBe(DECLARED_ID); expect(appearance.mock.calls).toEqual([...originalAppearance, ['sender-project']]); await toggle(turn)
   await act(async () => useAppStore.setState(state => ({ sessions: state.sessions.filter(session => session.id !== DECLARED_ID) })))

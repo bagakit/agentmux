@@ -61,7 +61,7 @@ async function expectWireReading() {
   expect(info.getAttribute('aria-expanded')).toBe('false')
   await act(async () => info.click())
   const protocol = row.querySelector('.conversation-input-details__body .conversation-a2a-protocol-details')!
-  expect(protocol.querySelector('.log-turn__reminder > h4')?.textContent).toBe('Collaboration reminder')
+  expect(protocol.querySelector('.log-turn__reminder > h4')?.textContent).toBe('协作提醒')
   expect(protocol.querySelector('dd')?.textContent).toBe('declared-sender')
   const original = protocol.querySelector<HTMLDetailsElement>('.conversation-protocol__original')!
   expect(original).not.toBeNull()
