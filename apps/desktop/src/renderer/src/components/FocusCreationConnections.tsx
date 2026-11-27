@@ -7,7 +7,8 @@ import { useWorkbenchNameTooltip } from './WorkbenchNameTooltip'
 const CreatedByIcon = semanticIconComponent('object.agent-created-by')
 const CreatedOthersIcon = semanticIconComponent('object.agent-created-others')
 const linkObstacles = '[data-focus-card-key], .focus-context-group__bucket, .focus-context-group__count, .focus-context-group__pending, .focus-project-lanes__axis, .focus-project-frame__title > :is(button, span), .focus-topic-section'
-const linkContent = '[data-focus-scan-card] .focus-context__copy, .focus-creation-marks .focus-creation-mark, .focus-context-group__bucket, .focus-project-lanes__axis, .focus-topic-section'
+const linkContent = '.focus-context__copy, .focus-creation-mark, .focus-context-group__bucket, .focus-project-lanes__axis, .focus-topic-section'
+const linkGeometry = `${linkObstacles}, ${linkContent}`
 
 type RingCenter = { x: number; y: number }
 type Connection = FocusCreationEdge & { path: string; outgoing: RingCenter; incoming: RingCenter }
@@ -62,6 +63,17 @@ export function FocusCreationConnections({ edges, requirePinnedEndpoint = false 
     const duplicates = new Set<HTMLElement>()
     const pinnedKeys = new Set<string>()
     const observe = typeof window.ResizeObserver === 'undefined' ? null : new window.ResizeObserver(schedule)
+    const tracked = new Set<Element>()
+    const intersectingGeometry = new Set<Element>()
+    // The slot observer stops on first mount. Routing needs entry and exit
+    // for retained cards and headings in this exact scrollport.
+    const geometry = new window.IntersectionObserver(entries => {
+      for (const { target, isIntersecting } of entries) {
+        if (isIntersecting && tracked.has(target)) intersectingGeometry.add(target)
+        else intersectingGeometry.delete(target)
+      }
+      schedule()
+    }, { root: port })
     const intersecting = (box: DOMRect, view: DOMRect) => box.width > 0 && box.height > 0 &&
       box.right > view.left && box.bottom > view.top && box.left < view.right && box.top < view.bottom
     function selectedOpening() {
@@ -117,17 +129,11 @@ export function FocusCreationConnections({ edges, requirePinnedEndpoint = false 
       })
       const obstacles: DOMRect[] = []
       const content: DOMRect[] = []
-      if (visible.length) for (const lane of port.children) {
-        if (lane === layer || !intersecting(box(lane), view)) continue
-        if (lane.matches(linkObstacles)) obstacles.push(box(lane))
-        for (const element of lane.querySelectorAll(linkObstacles)) {
-          const bounds = box(element)
-          if (intersecting(bounds, view)) obstacles.push(bounds)
-        }
-        for (const element of lane.querySelectorAll(linkContent)) {
-          const bounds = box(element)
-          if (intersecting(bounds, view)) content.push(bounds)
-        }
+      if (visible.length) for (const element of intersectingGeometry) {
+        const bounds = box(element)
+        if (!intersecting(bounds, view)) continue
+        if (element.matches(linkObstacles)) obstacles.push(bounds)
+        if (element.matches(linkContent)) content.push(bounds)
       }
       const relativeCenter = ({ x, y }: RingCenter) => ({ x: x - origin.left, y: y - origin.top })
       const next = visible.flatMap(({ pair, from, to }) => {
@@ -179,9 +185,28 @@ export function FocusCreationConnections({ edges, requirePinnedEndpoint = false 
       if (!inspecting || !duplicates.has(inspecting)) inspecting = selectedOpening() ? null : duplicateAt(port.ownerDocument.activeElement)
       schedule()
     }
+    function track(element: Element) {
+      if (!port!.contains(element) || !element.matches(linkGeometry) || tracked.has(element)) return
+      tracked.add(element)
+      geometry.observe(element)
+    }
+    function untrack(element: Element) {
+      if (port!.contains(element) || !tracked.delete(element)) return
+      intersectingGeometry.delete(element)
+      geometry.unobserve(element)
+    }
+    function visitGeometry(node: Node, visit: (element: Element) => void) {
+      if (!(node instanceof window.Element)) return
+      visit(node)
+      for (const child of node.querySelectorAll(linkGeometry)) visit(child)
+    }
     const mutations = new window.MutationObserver(records => {
       const changes = records.filter(change => !layer.contains(change.target))
       if (!changes.length) return
+      for (const { addedNodes, removedNodes } of changes) {
+        for (const node of removedNodes) visitGeometry(node, untrack)
+        for (const node of addedNodes) visitGeometry(node, track)
+      }
       const targetsChanged = changes.some(change => {
         if (change.type === 'attributes') return change.attributeName === 'hidden' || change.attributeName === 'data-collapsed'
         return [...change.addedNodes, ...change.removedNodes].some(node => {
@@ -193,6 +218,7 @@ export function FocusCreationConnections({ edges, requirePinnedEndpoint = false 
       if (targetsChanged) refresh()
       else schedule()
     })
+    for (const element of port.querySelectorAll(linkGeometry)) track(element)
     mutations.observe(port, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden', 'data-collapsed', 'data-focus-card-slots', 'style'] })
     port.addEventListener('scroll', schedule, { passive: true, capture: true })
     port.addEventListener('pointerover', enter)
@@ -210,6 +236,7 @@ export function FocusCreationConnections({ edges, requirePinnedEndpoint = false 
       port.removeEventListener('focusout', leave)
       port.removeEventListener('click', enter)
       observe?.disconnect()
+      geometry.disconnect()
       mutations.disconnect()
     }
   }, [edges, requirePinnedEndpoint])

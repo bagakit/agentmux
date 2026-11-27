@@ -14,22 +14,6 @@ const clamp = (value: number, start: number, end: number) => Math.max(start, Mat
 const mix = (a: Point, b: Point, fraction: number): Point => ({ x: a.x + (b.x - a.x) * fraction, y: a.y + (b.y - a.y) * fraction })
 const outward = ({ tip, normal }: Port, reach: number): Point => ({ x: tip.x + normal.x * reach, y: tip.y + normal.y * reach })
 
-function connectionPorts(box: Box, other: Box, view: Box): Port[] {
-  const across = (start: number, end: number, center: number) => {
-    const inset = Math.min(9, (end - start) / 2)
-    return clamp(center, start + inset, end - inset)
-  }
-  const x = across(Math.max(box.left, view.left), Math.min(box.right, view.right), (other.left + other.right) / 2)
-  const y = across(Math.max(box.top, view.top), Math.min(box.bottom, view.bottom), (other.top + other.bottom) / 2)
-  const ports = [
-    { tip: { x: box.left, y }, normal: { x: -1, y: 0 } },
-    { tip: { x: box.right, y }, normal: { x: 1, y: 0 } },
-    { tip: { x, y: box.top }, normal: { x: 0, y: -1 } },
-    { tip: { x, y: box.bottom }, normal: { x: 0, y: 1 } },
-  ]
-  return ports.filter(port => contains(view, outward(port, 1)))
-}
-
 function arrowFits({ tip, normal }: Port, view: Box) {
   const tail = outward({ tip, normal }, 4.5)
   return contains(view, { x: tail.x - 2.5 * normal.y, y: tail.y - 2.5 * normal.x }) &&
@@ -104,17 +88,15 @@ function roundTurns(points: readonly Point[], arrival: Arrival): Segment[] | nul
 }
 
 /** Prefer space around the cards, with stronger protection for the text than for the card edges. */
-export function focusCardLinkPath(from: Box, to: Box, origin: Box, view: Box, obstacles: readonly Box[], textObstacles: readonly Box[] = [],
-  anchors?: CreationAnchors): string | null {
+export function focusCardLinkPath(from: Box, to: Box, origin: Box, view: Box, obstacles: readonly Box[], textObstacles: readonly Box[],
+  anchors: CreationAnchors): string | null {
   // Keep rail centres inside the visible stroke area, including when a longer approach is clipped.
   const inView = (point: Point) => ({
     x: clamp(point.x, view.left + 1, view.right - 1),
     y: clamp(point.y, view.top + 1, view.bottom - 1)
   })
-  const starts = anchors
-    ? [badgePort(anchors.outgoing, 'bottom'), ...(anchors.outgoingAtRight ? [badgePort(anchors.outgoing, 'right')] : [])]
-      .filter(port => contains(view, outward(port, 1)))
-    : connectionPorts(from, to, view)
+  const starts = [badgePort(anchors.outgoing, 'bottom'), ...(anchors.outgoingAtRight ? [badgePort(anchors.outgoing, 'right')] : [])]
+    .filter(port => contains(view, outward(port, 1)))
   const surfaces = [...new Set([from, to, ...obstacles])]
   const arrival = (port: Port): Arrival => {
     const approach = inView(outward(port, arrowClearance))
@@ -124,17 +106,8 @@ export function focusCardLinkPath(from: Box, to: Box, origin: Box, view: Box, ob
     return { ...port, approach, approachLength, approachCost: (arrowClearance - approachLength) * 3 + overlap * 3,
       control: reach => inView(outward(port, reach)) }
   }
-  const centered = anchors ? [] : connectionPorts(to, to, view)
-  const destinations = (anchors ? [badgePort(anchors.incoming, 'right'), badgePort(anchors.incoming, 'bottom')]
-    : connectionPorts(to, from, view)).filter(port => arrowFits(port, view))
-  const ends = destinations.flatMap(port => {
-    const projected = arrival(port)
-    // Keep the same edge available when its nearest landing point sits behind a heading.
-    if (!textObstacles.some(box => insideFraction(projected.approach, port.tip, box) > 0)) return [projected]
-    const alternate = centered.find(entry => entry.normal.x === port.normal.x && entry.normal.y === port.normal.y)
-    return alternate && distance(alternate.tip, port.tip) > 1 && arrowFits(alternate, view)
-      ? [projected, arrival(alternate)] : [projected]
-  })
+  const ends = [badgePort(anchors.incoming, 'right'), badgePort(anchors.incoming, 'bottom')]
+    .filter(port => arrowFits(port, view)).map(arrival)
   let best: { start: Point; segments: Segment[]; clearCurve: boolean } | undefined, bestScore = Infinity
   const consider = (start: Point, end: Arrival, segments: Segment[], detourCost = 0) => {
     const { tip, approachCost } = end
@@ -187,7 +160,7 @@ export function focusCardLinkPath(from: Box, to: Box, origin: Box, view: Box, ob
       (from.left + from.right + to.left + to.right) / 4, view.left + 1, view.right - 1]
     const yRails = [from.top - 14, from.bottom + 14, to.top - 14, to.bottom + 14,
       (from.top + from.bottom + to.top + to.bottom) / 4, view.top + 1, view.bottom - 1]
-    for (const start of starts) for (const end of ends) for (const reach of anchors ? [5.5, end.approachLength, end.approachLength * 1.6] : [end.approachLength * 1.6]) {
+    for (const start of starts) for (const end of ends) for (const reach of [5.5, end.approachLength, end.approachLength * 1.6]) {
       const a = outward(start, 1), b = inView(outward(end, reach))
       const via = (turns: Point[]) => {
         const segments = roundTurns([start.tip, a, ...turns, b, end.tip], end)
@@ -197,12 +170,12 @@ export function focusCardLinkPath(from: Box, to: Box, origin: Box, view: Box, ob
       via([{ x: b.x, y: a.y }])
       for (const x of xRails) via([{ x, y: a.y }, { x, y: b.y }])
       for (const y of yRails) via([{ x: a.x, y }, { x: b.x, y }])
-      if (anchors && end.normal.x) {
+      if (end.normal.x) {
         // A right-side badge can also be reached along the footer gutter below its card.
         const y = to.bottom + 1
         for (const x of xRails) via([{ x, y: a.y }, { x, y }, { x: b.x, y }])
       }
-      if (anchors && end.normal.y) {
+      if (end.normal.y) {
         // Stay between rows until the final turn when the scrollbar covers the side gutter.
         const x = to.left - 1, y = to.bottom + 1, turn = b.x - 6
         via([{ x, y: a.y }, { x, y }, { x: turn, y }, { x: turn, y: b.y }])
