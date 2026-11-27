@@ -124,7 +124,9 @@ async function actualApp(policy: 'idle' | 'executor-change' = 'idle', observatio
 async function pendingQuery(policy: 'idle' | 'executor-change' = 'idle') {
   const f = await actualApp(policy), prompt = 'Continue this original Q after my later choice'
   const editor = f.composer()!.querySelector<HTMLElement>('[aria-label="Message Agent"]')!
-  await moteType(editor, prompt); await moteClick(button(f.composer()!, 'Send'))
+  await moteType(editor, prompt)
+  await wait(() => expect(button(f.composer()!, 'Send')?.disabled).toBe(false))
+  await moteClick(button(f.composer()!, 'Send'))
   await wait(() => expect(f.submit).toHaveBeenCalledOnce())
   await wait(() => expect(f.decisionReady()).toBe(true))
   const original = useAppStore.getState().agentSteerQueues[f.session.id]![0]!
