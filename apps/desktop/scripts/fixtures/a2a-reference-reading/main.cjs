@@ -63,7 +63,7 @@ async function conversation(theme, width) {
     ...(edge ? [{ kind: 'message', reference: source.reference, messageId: source.messageId, notificationId: source.notificationId }] : [])])
   assert.equal(await evaluate(`${details}.open`), false)
   assert.equal(await evaluate(`${notice}.querySelector(':scope > .log-turn__head,.log-turn__system-toggle')`), null)
-  const cards = await evaluate(`Array.from(${originals}).map(o=>{const c=o.querySelector('.log-turn'),r=c.getBoundingClientRect(),rect=n=>{const b=n.getBoundingClientRect();return{left:b.left,right:b.right,top:b.top,bottom:b.bottom}};return{role:c.dataset.speakerRole,relation:c.dataset.speakerRelation,bubble:c.dataset.messageBubble,left:r.left,right:r.right,scrollWidth:c.scrollWidth,clientWidth:c.clientWidth,text:c.textContent,sender:rect(c.querySelector('.log-turn__sender-id')),timing:rect(c.querySelector('.conversation-a2a-timing'))}})`)
+  const cards = await evaluate(`Array.from(${originals}).map(o=>{const c=o.querySelector('.log-turn'),r=c.getBoundingClientRect(),rect=n=>{const b=n.getBoundingClientRect();return{left:b.left,right:b.right,top:b.top,bottom:b.bottom}};return{role:c.dataset.speakerRole,relation:c.dataset.speakerRelation,bubble:c.dataset.messageBubble,left:r.left,right:r.right,scrollWidth:c.scrollWidth,clientWidth:c.clientWidth,text:c.textContent,sender:rect(c.querySelector('.log-turn__sender-id')),timing:rect(o.querySelector('.conversation-a2a-member-receipt > summary'))}})`)
   for (const card of cards) {
     assert.equal(card.role, 'agent'); assert.equal(card.relation, 'other-agent'); assert.equal(card.bubble, 'true'); assert.ok(card.left >= 0 && card.right <= width + 1); assert.ok(card.scrollWidth <= card.clientWidth + 1)
     assert.ok(card.sender.bottom <= card.timing.top + 1 || card.timing.bottom <= card.sender.top + 1 || card.sender.right <= card.timing.left + 1 || card.timing.right <= card.sender.left + 1,
@@ -71,11 +71,18 @@ async function conversation(theme, width) {
   }
   await frame(`reference-conversation-${theme}-${width}`)
   if (edge) {
-    for (const message of source.messages) await copy(`document.querySelector('[data-a2a-original-message-id="${message.messageId}"] [aria-label="Copy message"]')`, message.body)
+    for (const message of source.messages) {
+      const more = `document.querySelector('[data-a2a-original-message-id="${message.messageId}"] [aria-label="更多消息操作"]')`
+      await click(more)
+      const dialogId = await evaluate(`${more}.getAttribute('aria-controls')`)
+      const menu = `document.getElementById(${JSON.stringify(dialogId)})`
+      await copy(`Array.from(${menu}.querySelectorAll('[role="menuitem"]')).find(item => item.textContent === '复制完整消息')`, message.body)
+    }
     await evaluate(`${details}.querySelector('summary').focus()`)
     for (const input of [{ type: 'keyDown', keyCode: 'Enter' }, { type: 'char', keyCode: '\r' }, { type: 'keyUp', keyCode: 'Enter' }]) win.webContents.sendInputEvent(input)
     await waitFor(`${details}.open`)
     const protocol = `${details}.querySelector('.conversation-a2a-notice__protocol')`
+    await waitFor(protocol)
     assert.equal(await evaluate(`${protocol}.open`), false)
     await click(`${details}.querySelector('.conversation-a2a-notice__protocol > summary')`)
     await waitFor(`${protocol}.open`)
