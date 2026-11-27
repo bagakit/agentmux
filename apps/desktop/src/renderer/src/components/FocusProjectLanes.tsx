@@ -14,8 +14,7 @@ import { SpaceObjectIcon } from './SpaceObjectIcon'
 import { useAppStore } from '../store'
 import { FocusProjectLauncherButton } from './FocusProjectLauncher'
 import { usePathDisplay } from '../hooks/usePathDisplay'
-import { FocusInteractionAge } from './FocusInteractionAge'
-import { formatRelativeAge } from '../lib/relative-age'
+import { FocusAgeText, FocusInteractionAge } from './FocusInteractionAge'
 import type { FocusLaneOrigin } from '../lib/focus-lane-origin'
 import { FocusSavedTaskRow } from './FocusSavedTaskRow'
 import { focusCollectionTopicCount, focusScanPreferenceKey, focusScanProjectKey, type FocusScanLane } from '../lib/focus-collection-lanes'
@@ -148,13 +147,6 @@ export function FocusProjectLanes({ lanes, selectedProjectKey, currentLaneId, re
   function toggleProject(key: string, compact: boolean) {
     void saveProjectChange({ kind: 'visibility', key, collapsed: !compact }, preferences ?? [])
   }
-  const [now, setNow] = useState(Date.now)
-  useEffect(() => {
-    if (!visible) return
-    setNow(Date.now())
-    const timer = setInterval(() => setNow(Date.now()), 60_000)
-    return () => clearInterval(timer)
-  }, [visible])
   // A stable frame is a project presentation, never the first checkout's identity.
   const frames: Array<{ key: string; project: boolean; lanes: FocusScanLane[] }> = []
   const projects = new Map<string, typeof frames[number]>()
@@ -245,7 +237,7 @@ export function FocusProjectLanes({ lanes, selectedProjectKey, currentLaneId, re
             {frame.lanes.length === 1 ? <>{origins?.get(first.id)?.kind === 'unknown' ? <FocusProjectOrigin origin={origins?.get(first.id)} /> : null}
               {first.summary ? <span className="focus-project-lanes__summary" title={first.summary}>{first.summary}</span> : null}
               {first.recovery ? <span className="focus-project-lanes__recovery">{first.recovery === 'removed' ? 'Worktree removed' : 'Workspace unregistered'}</span> : null}</> : null}
-            <FocusProjectActivity at={activityAt} now={now} interactionAt={interactionTimes ? interactionAt(frame.lanes) : undefined} />
+            <FocusProjectActivity at={activityAt} active={visible} interactionAt={interactionTimes ? interactionAt(frame.lanes) : undefined} />
             {onLaunch ? <FocusProjectLauncherButton project={{ key, name }} onOpen={onLaunch} /> : null}
             {resourceMenus ? <><FocusZoneLayoutToggle containerKey={containerKey} name={name} presentation={mode} defaultPresentation={focusZonePresentation(null, 'project', undefined)} />
               {groupPreferences}</> : null}
@@ -292,7 +284,7 @@ export function FocusProjectLanes({ lanes, selectedProjectKey, currentLaneId, re
             {!frame.project ? <HostBadge context="Host" compact host={hostIdentityProjection(lane.hostId, hosts?.find(host => host.id === lane.hostId))} /> : null}
           </button></FocusLaneHeadingMenu> : null}
           {lane.summary ? <span id={descriptionId + lane.id} className="focus-project-lanes__summary">{lane.summary}</span> : null}</>}
-          {!frame.project || lane.labels.length > 1 ? <FocusProjectActivity at={lane.lastActivityAt ?? null} now={now} interactionAt={interactionTimes ? interactionAt([lane]) : undefined} /> : null}
+          {!frame.project || lane.labels.length > 1 ? <FocusProjectActivity at={lane.lastActivityAt ?? null} active={visible} interactionAt={interactionTimes ? interactionAt([lane]) : undefined} /> : null}
           {lane.locationUnconfirmed && lane.projectId !== 'unconfirmed-project' ? <span className="focus-project-lanes__recovery">Location unconfirmed</span> : null}
           {lane.recovery ? <span className="focus-project-lanes__recovery">{lane.recovery === 'removed' ? 'Worktree removed' : 'Workspace unregistered'}</span> : null}
           {lane.collection && resourceMenus ? <><FocusZoneLayoutToggle containerKey={containerKey} name={lane.name} presentation={mode} defaultPresentation={focusZonePresentation(null, 'collection', undefined, authoredTopicPresentation)}
@@ -339,12 +331,12 @@ function FocusProjectOrigin({ origin }: { origin: FocusLaneOrigin | undefined })
   </span>
 }
 
-function FocusProjectActivity({ at, now, interactionAt }: { at: number | null; now: number; interactionAt?: number | undefined }) {
+function FocusProjectActivity({ at, active, interactionAt }: { at: number | null; active: boolean; interactionAt?: number | undefined }) {
   const zone = useAppStore(state => state.focusTimelineRuler.timeZone)
   const time = useMemo(() => createFocusTimeFormatters(zone), [zone])
-  if (interactionAt !== undefined) return interactionAt > 0 ? <FocusInteractionAge at={interactionAt} /> : null
+  if (interactionAt !== undefined) return interactionAt > 0 ? <FocusInteractionAge at={interactionAt} active={active} /> : null
   return <span className="focus-project-lanes__activity" title={at === null ? 'Project task activity not recorded' : `Latest task activity across project Sessions · ${time.detailed(at)}`}>
-    {at === null ? 'Activity unknown' : <>Active <time dateTime={new Date(at).toISOString()}>{formatRelativeAge(Math.max(now, Date.now()) - at, ' ago')}</time></>}
+    {at === null ? 'Activity unknown' : <>Active <time dateTime={new Date(at).toISOString()}><FocusAgeText at={at} suffix=" ago" active={active} /></time></>}
   </span>
 }
 
