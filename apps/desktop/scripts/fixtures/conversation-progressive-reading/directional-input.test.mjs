@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'vitest'
 import { runInNewContext } from 'node:vm'
-import { directionEdge, directionalPageReceipt, withDirectionWitness } from './directional-input.mjs'
+import { adjacentOriginalReply, directionEdge, directionalPageReceipt, withDirectionWitness } from './directional-input.mjs'
 
 const expected = { hostId: 'local', agentSessionId: 'original-session', id: 'original-view', revision: 2, readIndex: 0,
   direction: 'older', cursors: ['original-older-cursor', 'relative:original-older-cursor'] }
@@ -49,6 +49,17 @@ test('a different source address, cursor or accepted window cannot provide a dir
   const first = page({ preserveCurrent: true, complete: false, started: 19 })
   const different = page({ cursor: 'other-completion', preserveCurrent: true, revision: 4 })
   assert.equal(directionalPageReceipt([first, different], expected, gesture, 21), null)
+})
+
+test('each direction exposes its adjacent original when one gesture admits several pages', () => {
+  const replies = (...turns) => turns.map(turn => 'dense-answer-' + turn)
+  const before = replies(8, 9, 10)
+  assert.equal(adjacentOriginalReply('dense', 'older', before, replies(4, 5, 6, 7, 8, 9)), 'dense-answer-7')
+  assert.equal(adjacentOriginalReply('dense', 'newer', before, replies(9, 10, 11, 12, 13)), 'dense-answer-11')
+  for (const [direction, skipped, wrongSide] of [['older', 6, 11], ['newer', 12, 7]]) {
+    assert.throws(() => adjacentOriginalReply('dense', direction, before, replies(skipped, 8, 9, 10)), /adjacent original/)
+    assert.throws(() => adjacentOriginalReply('dense', direction, before, replies(8, 9, 10, wrongSide)), /adjacent original/)
+  }
 })
 
 test('the edge witness measures the viewport at the trusted input, including a moved longbody anchor', () => {

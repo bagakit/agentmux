@@ -24,6 +24,17 @@ export function directionalPageReceipt(reads, expected, gesture, adoptionAt) {
     revision: complete.window.revision, adopted: request.input.preserveCurrent === true && request.started < gesture.at }
 }
 
+// Dense and longbody seed one original answer per consecutive turn.
+export function adjacentOriginalReply(scene, direction, before, after) {
+  assert.ok(before.length, 'The original reading window must contain a seeded reply')
+  const prefix = `${scene}-answer-`
+  const turns = before.map(id => Number(id.slice(prefix.length)))
+  const next = direction === 'older' ? Math.min(...turns) - 1 : Math.max(...turns) + 1
+  const expected = prefix + next
+  assert.ok(after.includes(expected), `The ${direction} page must include the adjacent original ${expected}`)
+  return expected
+}
+
 // Real viewport edges of the existing reader and its retained navigation markers.
 export function directionEdge(viewport, direction) {
   if (!viewport?.clientHeight) return null
@@ -126,11 +137,10 @@ export async function exerciseDirectionalInput({ read, ready, shot, scene, phase
     const after = await ready(`(() => { const value = readingProof.directionState();
       return value?.id === ${JSON.stringify(before.id)} && value.revision >= ${page.revision} && value;
     })()`)
-    const prior = new Set(before.originals), added = after.originals.filter(id => !prior.has(id))
-    assert.ok(added.length, 'A settled gesture must mount at least one additional original')
-    const nearby = direction === 'older' ? [...added].reverse() : added
-    const readable = await ready(`${JSON.stringify(nearby)}.map(id => readingProof.nativeReadingWitness(id, false)).find(Boolean)`)
-    assert.equal(readable.windowId, before.id, 'The additional original body must be readable in the same view')
+    const adjacent = adjacentOriginalReply(scene, direction, before.originals, after.originals)
+    const readable = await ready(`readingProof.nativeReadingWitness(${JSON.stringify(adjacent)}, false)`)
+    assert.equal(readable.windowId, before.id, 'The adjacent original body must be readable in the same view')
+    assert.equal(readable.cut, original.cut, 'The adjacent reply must belong to the original native cut')
     assert.ok(readable.revision >= page.revision, 'The exposed original is from the accepted direction page or its continuation')
     assert.ok(after.count <= CONVERSATION_MAX_WINDOW_RECORDS, 'The accepted window remains bounded during both directions')
     return { gesture, edge: witness.actualEdge, request: page, readable, after }
