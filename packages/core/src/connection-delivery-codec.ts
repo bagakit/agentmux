@@ -238,7 +238,11 @@ export function parseConnectionDeliveryParams<M extends ConnectionDeliveryMethod
     return { connectionId: text(p.connectionId), bindingId: text(p.bindingId), bindingRevision: integer(p.bindingRevision, 1), ...(p.review === undefined ? {} : { review: parseConnectionSourceReviewAction(p.review) }) } as ConnectionDeliveryParamsMap[M]
   }
   if (method === 'connection.delivery.retry') { const p = object(value, ['operationId', 'source']); return { operationId: text(p.operationId), source: parseConnectionDeliveryRetrySource(p.source) } as ConnectionDeliveryParamsMap[M] }
-  if (method === 'connection.delivery.inspect') { const p = object(value, ['operationId']); return { operationId: text(p.operationId) } as ConnectionDeliveryParamsMap[M] }
+  if (method === 'connection.delivery.inspect') {
+    const p = object(value, ['operationId', 'includePresentation'])
+    if (p.includePresentation !== undefined && p.includePresentation !== true) fail()
+    return { operationId: text(p.operationId), ...(p.includePresentation === true ? { includePresentation: true } : {}) } as ConnectionDeliveryParamsMap[M]
+  }
   const p = object(value, ['connectionId', 'bindingId', 'bindingRevision', 'after', 'afterContent', 'limit', 'order', 'includeSourceReadEvidence'])
   const limit = p.limit === undefined ? undefined : integer(p.limit, 1); if (limit !== undefined && limit > 100) fail()
   if (p.includeSourceReadEvidence !== undefined && typeof p.includeSourceReadEvidence !== 'boolean') fail()

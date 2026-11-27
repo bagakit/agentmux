@@ -62,7 +62,7 @@ export type ConnectionMethod = keyof ConnectionParamsMap
 export type ConnectionParamsMap = import('./connection-receiver-contract.js').ConnectionReceiverParamsMap & import('./connection-api-contract.js').ConnectionApiParamsMap & import('./connection-application-access-contract.js').ConnectionApplicationAccessParamsMap & import('./connection-credential-contract.js').ConnectionCredentialParamsMap & import('./channel-metadata-contract.js').ChannelMetadataParamsMap & import('./connection-deletion-contract.js').ConnectionDeletionParamsMap & import('./connection-setup-contract.js').ConnectionSetupParamsMap & import('./connection-service-contract.js').ConnectionServiceParamsMap & import('./connection-profile-contract.js').ConnectionProfileParamsMap & import('./connection-enrollment-contract.js').ConnectionEnrollmentParamsMap & import('./room-discovery-contract.js').RoomDiscoveryParamsMap & import('./room-provisioning-contract.js').RoomProvisioningParamsMap & import('./room-binding-contract.js').RoomBindingParamsMap & import('./connection-delivery-contract.js').ConnectionDeliveryParamsMap & import('./ingress-contract.js').ConnectionIngressParamsMap & import('./connection-diagnosis-contract.js').ConnectionDiagnosisParamsMap & {
   'connection.link-preview': import('./connection-link-preview.js').LinkPreviewInput
   'connection.reply': import('./connection-reply.js').ConnectionReplyInput
-  'connection.reply.inspect': import('./connection-reply.js').ConnectionReplyReference
+  'connection.reply.inspect': import('./connection-reply.js').ConnectionReplyInspect
   'connection.owner.inspect': Record<string, never>
   'connection.ls': Record<string, never>
   'connection.inspect': ConnectionInspectInput

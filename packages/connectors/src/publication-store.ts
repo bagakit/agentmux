@@ -119,13 +119,13 @@ export type PublicationOperation = Omit<ConnectionDelivery, 'retrySource' | 'las
 }
 /** Reuse the original public receipt codec without accepting private request or body fields. */
 const parseReceipt = parseConnectionDeliveryReceipt
-export function publicDelivery(operation: PublicationOperation): ConnectionDelivery {
+export function publicDelivery(operation: PublicationOperation, includePresentation = false): ConnectionDelivery {
   const { continuations: _continuations, rateLimitScopes: _rateLimitScopes, rateLimit: _rateLimit, payload: _payload, publicationScope: _scope, prepared: _prepared, attempt: _attempt, sourceRecords: _records, sourceProofs: _proofs, originalMessage: _originalMessage, uploads: _uploads, presentationTime: _presentationTime, speaker: _speaker, avatarUploads: _avatarUploads, avatarSource: _avatarSource, queryTurn: _queryTurn, queryCompletion: _queryCompletion, queryPending: _queryPending, inputOnlyFeedback: _inputOnlyFeedback, queryReactionPolicy: _queryReactionPolicy, queryReactionClosedBy: _queryReactionClosedBy, replyQueryIngressId: _replyQueryIngressId, cardPreparation, cardSequence: _cardSequence, portrait, ...delivery } = operation
   const last = operation.uploads?.at(-1)
   const originalAvatar = operation.speaker?.avatar
   const upload = operation.avatarSource ? operation.avatarSource.imageKey ? 'reused' : 'joined' : operation.avatarUploads?.at(-1)?.state
-  const render = operation.prepared?.authorPortrait
-  const avatar: NonNullable<ConnectionDelivery['presentation']>['avatar'] = originalAvatar || upload || render ? {
+  const render = operation.prepared ? operation.speaker?.renderedPortrait : undefined
+  const avatar: NonNullable<ConnectionDelivery['presentation']>['avatar'] = includePresentation && (originalAvatar || upload || render) ? {
     ...(originalAvatar ? {
       source: originalAvatar.observation === 'changed' ? 'changed' : originalAvatar.target || originalAvatar.input || originalAvatar.revision || originalAvatar.image ? 'selected'
         : originalAvatar.observation === 'unavailable' ? 'unavailable' : 'unconfirmed',
@@ -478,13 +478,13 @@ export class PublicationStore {
     if (source && !this.continuations(original).some(edge => same(edge.source, source))) return parseConnectionDeliveryRetrySource(source)
   }
   /** Safe public observation from this original Store, not a client eligibility copy. */
-  delivery(original: PublicationOperation): ConnectionDelivery {
+  delivery(original: PublicationOperation, includePresentation = false): ConnectionDelivery {
     const retrySource = this.retrySource(original), last = this.continuations(original).at(-1)
     const currentRate = original.rateLimit?.source.attempt === original.attempt && (original.state === 'pending' || retrySource?.kind === 'message' && original.reason === 'rate-limited')
       ? original.rateLimit : undefined
     const cooling = original.state === 'pending' || currentRate ? this.rateLimitCooling(original.rateLimitScopes) : undefined
     const waiting = cooling && cooling.notBefore > Date.now() && (!currentRate || cooling.notBefore > currentRate.notBefore) ? cooling : currentRate
-    return parseConnectionDelivery({ ...publicDelivery(original), ...(retrySource ? { retrySource } : {}),
+    return parseConnectionDelivery({ ...publicDelivery(original, includePresentation), ...(retrySource ? { retrySource } : {}),
       ...(last ? { lastContinuation: { source: last.source, acceptedAt: last.acceptedAt } } : {}),
       ...(waiting ? { wait: { reason: 'rate-limit', notBefore: waiting.notBefore, basis: waiting.basis } } : {}) })
   }
@@ -1831,7 +1831,10 @@ export class PublicationStore {
       let prepared: PreparedPublication
       try { prepared = parsePreparedPublication(adapter.cards.prepareCreate(original), adapter) }
       catch { return null /* Unsupported optional presentation leaves the original body preparation available. */ }
-      const claimed: PublicationOperation = { ...original, cardPreparation: { prepared, receipt: { state: 'dispatching' }, sequence: 0 } }
+      const { authorPortrait, ...wire } = prepared
+      const claimed: PublicationOperation = { ...original, cardPreparation: {
+        prepared: wire, receipt: { state: 'dispatching' }, sequence: 0, ...(authorPortrait ? { authorPortrait } : {}),
+      } }
       this.write(claimed); return claimed
     })
   }
@@ -1955,7 +1958,7 @@ export class PublicationStore {
         try { candidate = adapter.prepare(JSON.parse(encode(original))) }
         catch { throw new AgentMuxError('The adapter could not prepare the original request. No platform effect was dispatched.', 'PUBLICATION_PREPARATION_UNCONFIRMED') }
       }
-      const prepared = parsePreparedPublication(candidate, adapter)
+      const { authorPortrait, ...prepared } = parsePreparedPublication(candidate, adapter)
       if (!original.prepared && prepared.renderVersion !== adapter.renderVersion)
         throw new AgentMuxError('The adapter must prepare its declared current render version.', 'PUBLICATION_PREPARATION_UNCONFIRMED')
       if (!same(prepared.address, !original.mapping && original.effect === 'upsert' ? original.address : undefined))
@@ -1963,6 +1966,10 @@ export class PublicationStore {
       if (!authorized()) return null
       const scopes = publicationRateLimitScopes(original.rateLimitScopes) ?? publicationRateLimitScopes(adapter.rateLimitScopes?.(prepared, original.target))
       const retained = { ...original, prepared, ...(scopes ? { rateLimitScopes: scopes } : {}) }
+      if (!original.prepared && original.speaker) {
+        const { renderedPortrait: _earlier, ...speaker } = original.speaker
+        retained.speaker = { ...speaker, ...(authorPortrait ? { renderedPortrait: authorPortrait } : {}) }
+      }
       if ((this.rateLimitCooling(scopes)?.notBefore ?? 0) > Date.now()) {
         // Freeze once without an effect claim. Subsequent selection skips this
         // native scope through its index instead of preparing every message on every tick.

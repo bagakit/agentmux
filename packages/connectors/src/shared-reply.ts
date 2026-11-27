@@ -23,7 +23,8 @@ export function sharedReplyPort(connections: ConnectionHost, routing: RoomBindin
       if (!saved || saved.operationId !== operationId) throw new AgentMuxError('This shared reply operation is not retained for the original request.', 'CONTROL_PERMISSION_DENIED')
       const delivery = saved.deliveryOperationId && store.inspect(saved.deliveryOperationId)
       return { sourceMessageId, operationId, deliveryOperationIds: saved.deliveryOperationId ? [saved.deliveryOperationId] : [],
-        deliveries: delivery ? [store.delivery(delivery)] : [], publication: saved.deliveryOperationId ? 'attached' : saved.missed ? 'not-attached' : 'awaiting-final' }
+        deliveries: delivery ? [store.delivery(delivery, 'includePresentation' in input && input.includePresentation === true)] : [],
+        publication: saved.deliveryOperationId ? 'attached' : saved.missed ? 'not-attached' : 'awaiting-final' }
     }
     if (method === 'connection.reply.inspect') return receipt(retained)
     if ('body' in input && input.body !== undefined || !('mention' in input) || !input.mention)

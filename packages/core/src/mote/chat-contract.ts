@@ -80,7 +80,8 @@ export type MoteChatOperation =
   | MoteChatReplyOperation
   | { operationId: string; action: 'configure'; configuration: MoteChatConfiguration }
   | { operationId: string; action: 'allocate'; configuration: MoteChatConfiguration; person: MoteChatPerson }
-export type MoteChatInspect = { target: MoteChatTarget; operationId?: never } | { operationId: string; target?: never; sourceMessageId?: string }
+export type MoteChatInspect = { target: MoteChatTarget; operationId?: never } |
+  { operationId: string; target?: never; sourceMessageId?: string; includePresentation?: true }
 export type MoteChatInspection = { configuration: MoteChatConfiguration | null; operation: MoteChatOperation | null; deliveries?: ConnectionDelivery[] }
 export type MoteChatGeneration = {
   generationId: string

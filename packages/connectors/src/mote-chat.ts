@@ -168,7 +168,8 @@ export class MoteChatHost implements MoteChatPort, RoomBindingReadPort {
     const originalTarget = operation?.action === 'reply' ? operation.target : operation?.configuration.target
     const current = context?.actor.kind === 'agent' ? null : input.target ? this.exact(input.target) : originalTarget ? this.store.configuration(originalTarget.spaceId) : null
     const configuration = originalTarget && current && !sameMotePreferencesTarget(current.target, originalTarget) ? null : current
-    return parseMoteChatResult('space.mote.chat.inspect', { configuration, operation, ...(operation?.action === 'reply' ? { deliveries: this.replyDeliveries(operation) } : {}) }, input)
+    return parseMoteChatResult('space.mote.chat.inspect', { configuration, operation, ...(operation?.action === 'reply'
+      ? { deliveries: this.replyDeliveries(operation, 'includePresentation' in input && input.includePresentation === true) } : {}) }, input)
   }
   private replySource(record: ConnectionIngressMessage | null): MoteChatReplySource {
     const input = record?.input, admission = record && this.store.admissionByIngress(record.ingressId)
@@ -191,9 +192,9 @@ export class MoteChatHost implements MoteChatPort, RoomBindingReadPort {
       sending && !context.agentSourceRuns?.includes(source.input.expectedRun.runId))
       fail('CONTROL_PERMISSION_DENIED', 'Only the original recipient Session or its confirmed native recovery may reply to this exact private input. Other work remains available.')
   }
-  private replyDeliveries(operation: MoteChatReplyOperation) {
+  private replyDeliveries(operation: MoteChatReplyOperation, includePresentation = false) {
     const outbox = this.options.publication?.()?.store
-    return operation.deliveryOperationIds.flatMap(id => { const effect = outbox?.inspect(id); return effect ? [outbox!.delivery(effect)] : [] })
+    return operation.deliveryOperationIds.flatMap(id => { const effect = outbox?.inspect(id); return effect ? [outbox!.delivery(effect, includePresentation)] : [] })
   }
   private replyStatus(target: MoteChatTarget, ingressId: string): MoteChatDiagnosisReply {
     const operation = this.store.latestReplyOperation(ingressId)

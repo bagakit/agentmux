@@ -139,7 +139,7 @@ import { createAgentMuxSearchReader, type AgentMuxSearchReadContext } from './se
 import { createAgentMuxSearchObservationOwner } from './search-observation.js'
 import { parseAgentMuxSearchInput } from './search-codec.js'
 import { isConnectionMethod, parseConnectionParams, parseConnectionResult } from './connections-codec.js'
-import { isConnectionReplyMethod, type ConnectionReplyInput, type ConnectionReplyMethod, type ConnectionReplyReference, type ConnectionReplyReceipt } from './connection-reply.js'
+import { isConnectionReplyMethod, type ConnectionReplyInput, type ConnectionReplyMethod, type ConnectionReplyInspect, type ConnectionReplyReceipt } from './connection-reply.js'
 import type { ConnectionMethod, ConnectionPort } from './connections-contract.js'
 import { isGoalDelegationMethod, parseGoalDelegationParams, parseGoalDelegationRpcResult, type GoalDelegationsOwner } from './goal-delegation.js'
 import { isMoteAvatarWriteMethod, parseMoteAvatarWriteParams, parseMoteAvatarWriteResult, type AgentMuxRpcMoteAvatarsOwner, type MoteAvatarWriteMethod } from './mote/avatar-write.js'
@@ -1156,7 +1156,7 @@ export class AgentMuxRpcService {
   }
 
   private async callOriginalMoteReply(method: 'space.mote.chat.reply' | 'space.mote.chat.inspect',
-    original: Omit<MoteChatReplyInput, 'sourceMessageId'> | { operationId: string },
+    original: Omit<MoteChatReplyInput, 'sourceMessageId'> | { operationId: string; includePresentation?: true },
     context: AgentMuxRpcCallContext, { ingress, remote, remoteCaller, mismatch }: Awaited<ReturnType<AgentMuxRpcService['originalConnectorReplySource']>>) {
     if (ingress.conversationKind !== 'direct') throw mismatch()
     if ('ingressId' in original) {
@@ -1169,7 +1169,7 @@ export class AgentMuxRpcService {
     return result
   }
 
-  private async connectionReply(method: ConnectionReplyMethod, input: ConnectionReplyReference | ConnectionReplyInput,
+  private async connectionReply(method: ConnectionReplyMethod, input: ConnectionReplyInspect | ConnectionReplyInput,
     context: AgentMuxRpcCallContext, authenticated: Awaited<ReturnType<AgentMuxRpcService['authenticated']>>): Promise<ConnectionReplyReceipt> {
     if (input.ingressId) {
       const owner = this.ports.connections?.sharedReply
@@ -1191,7 +1191,8 @@ export class AgentMuxRpcService {
     }
     if (method === 'connection.reply' && (!('body' in input) || input.body === undefined)) throw new AgentMuxError('An explicit private reply requires its text.', 'INVALID_CONTROL_REQUEST')
     const result = await this.callOriginalMoteReply(method === 'connection.reply' ? 'space.mote.chat.reply' : 'space.mote.chat.inspect',
-      'body' in input && input.body !== undefined ? { operationId: input.operationId, ingressId: source.ingress.ingressId, body: input.body, ...(input.mention ? { mention: input.mention } : {}) } : { operationId: input.operationId },
+      'body' in input && input.body !== undefined ? { operationId: input.operationId, ingressId: source.ingress.ingressId, body: input.body, ...(input.mention ? { mention: input.mention } : {}) }
+        : { operationId: input.operationId, ...('includePresentation' in input && input.includePresentation ? { includePresentation: true } : {}) },
       context, source)
     if (result.operation?.action !== 'reply') throw source.mismatch()
     return { operationId: input.operationId, sourceMessageId: input.sourceMessageId,
@@ -1973,7 +1974,7 @@ export class AgentMuxRpcService {
       const input = parseConnectionParams(method, params)
       await this.assertRuntimeFence(context)
       if (isConnectionReplyMethod(method)) {
-        const result = await this.connectionReply(method, input as ConnectionReplyInput | ConnectionReplyReference, context, caller)
+        const result = await this.connectionReply(method, input as ConnectionReplyInput | ConnectionReplyInspect, context, caller)
         return parseConnectionResult(method, result, input) as unknown as AgentMuxRpcResult<M>
       }
       if (method === 'connection.owner.inspect') {

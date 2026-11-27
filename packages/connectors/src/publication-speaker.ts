@@ -11,6 +11,8 @@ export type PublicationSpeaker = {
   nameRevision?: number
   reference?: ConversationRef
   mote?: MoteChatTarget
+  /** Author representation captured when this operation freezes its native message. */
+  renderedPortrait?: 'custom' | 'fallback'
   avatar?: {
     /** Exact original resource: human Input, Mote target, or Agent artwork reference. */
     input?: import('@agentmux/core').AgentPromptInputKey

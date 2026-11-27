@@ -1125,7 +1125,7 @@ export class PublicationHost implements ConnectionDeliveryPort {
   }
   async inspect(value: ConnectionDeliveryOperationInput) {
     const input = parseConnectionDeliveryParams('connection.delivery.inspect', value), original = this.store.inspect(input.operationId)
-    return { delivery: original ? this.store.delivery(original) : null }
+    return { delivery: original ? this.store.delivery(original, input.includePresentation === true) : null }
   }
   async list(value: ConnectionDeliveryListInput) {
     const input = parseConnectionDeliveryParams('connection.delivery.ls', value), binding = this.options.bindings.readExact(input.bindingId, input.bindingRevision)

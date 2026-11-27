@@ -7,6 +7,7 @@ export type PortraitReceipt = { state: 'confirmed' } | { state: 'unknown' | 'not
 /** Optional native effects stay inside their original publication operation. */
 export type PublicationCardPreparation = {
   prepared: PreparedPublication
+  authorPortrait?: PreparedPublication['authorPortrait']
   receipt: { state: 'dispatching' } | CardCreateReceipt
   sequence: number
   useForMessage?: true

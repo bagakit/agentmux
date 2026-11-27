@@ -13,6 +13,7 @@ export type PreparedPublication = {
   renderVersion: string
   requestKey: string
   address?: PublicationOperation['address']
+  /** Adapter observation retained beside the frozen request, outside its stored wire. */
   authorPortrait?: 'custom' | 'fallback'
   request: {
     method: 'POST' | 'PUT' | 'PATCH' | 'DELETE'

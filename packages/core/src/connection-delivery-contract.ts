@@ -103,7 +103,7 @@ export type ConnectionDeliveryObservation = {
   state: 'unknown' | 'ready' | 'unavailable' | 'disabled'
   reason?: 'not-started' | 'access-unconfirmed' | 'source-unconfirmed' | 'source-gap' | 'content-unconfirmed' | 'storage-unconfirmed' | 'adapter-unavailable' | 'credential-missing' | 'credential-format-unsupported' | 'credential-unavailable' | 'effect-unconfirmed'
 }
-export type ConnectionDeliveryOperationInput = { operationId: string }
+export type ConnectionDeliveryOperationInput = { operationId: string; includePresentation?: true }
 /** One original owner observation and its exact cut; null never authorizes a replacement. */
 export type ConnectionDeliverySourceReadEvidence = {
   observation: ConnectionDeliverySourceObservation | null

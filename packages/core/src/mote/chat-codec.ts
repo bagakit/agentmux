@@ -174,9 +174,11 @@ export function parseMoteChatParams<M extends MoteChatMethod>(method: M, value: 
       ...(hasMainIdentity ? { mainIdentity } : {}) } as MoteChatParamsMap[M]
   }
   if (method === 'space.mote.chat.inspect') {
-    const p = fields(value, ['target', 'operationId', 'sourceMessageId'], [], code)
-    if (Object.hasOwn(p, 'target') === Object.hasOwn(p, 'operationId') || p.target !== undefined && p.sourceMessageId !== undefined) fail(code)
-    return (p.target === undefined ? { operationId: text(p.operationId, code), ...(p.sourceMessageId === undefined ? {} : { sourceMessageId: text(p.sourceMessageId, code) }) } : { target: target(p.target, code) }) as MoteChatParamsMap[M]
+    const p = fields(value, ['target', 'operationId', 'sourceMessageId', 'includePresentation'], [], code)
+    if (Object.hasOwn(p, 'target') === Object.hasOwn(p, 'operationId') || p.target !== undefined && (p.sourceMessageId !== undefined || p.includePresentation !== undefined) ||
+      p.includePresentation !== undefined && p.includePresentation !== true) fail(code)
+    return (p.target === undefined ? { operationId: text(p.operationId, code), ...(p.sourceMessageId === undefined ? {} : { sourceMessageId: text(p.sourceMessageId, code) }),
+      ...(p.includePresentation === true ? { includePresentation: true } : {}) } : { target: target(p.target, code) }) as MoteChatParamsMap[M]
   }
   if (method === 'space.mote.chat.allocate') {
     const keys = ['operationId', 'target', 'expectedConfigurationRevision', 'actor', 'expectedPersonRevision', 'total'], p = fields(value, keys, keys, code)

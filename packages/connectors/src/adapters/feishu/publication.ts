@@ -428,7 +428,7 @@ export class FeishuPublicationAdapter implements PublicationAdapter {
         body = encode()
       }
       if (Buffer.byteLength(body) > FEISHU_MESSAGE_BODY_BYTES) feishuFailure('FEISHU_PUBLICATION_REQUEST_TOO_LARGE')
-      const selectedPortrait = created ? operation.cardPreparation?.prepared.authorPortrait : authorPortrait
+      const selectedPortrait = created ? operation.cardPreparation?.authorPortrait : authorPortrait
       return { adapterId: this.adapterId, renderVersion: this.renderVersion, requestKey: operation.operationId, ...(address ? { address } : {}),
         ...(selectedPortrait ? { authorPortrait: selectedPortrait } : {}), request: {
         method: native ? 'PUT' : mapping ? 'PATCH' : 'POST', path: native ? `${cardsPath}/${encodeURIComponent(native.id)}` : mapping ? `${path}/${encodeURIComponent(mapping.messageId)}` : address ? replyPath(address.replyToMessageId) : path,

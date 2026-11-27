@@ -5,6 +5,7 @@ import { AgentMuxError } from './errors.js'
 import { rpcRecord } from './rpc-data.js'
 
 export type ConnectionReplyReference = { sourceMessageId: string; operationId: string; ingressId?: string }
+export type ConnectionReplyInspect = ConnectionReplyReference & { includePresentation?: true }
 export type ConnectionReplyMention = { kind: 'requester' } | { kind: 'user'; userId: string }
 export type ConnectionReplyInput = ConnectionReplyReference & ({ body: string; mention?: ConnectionReplyMention } | { body?: never; mention: ConnectionReplyMention })
 export type ConnectionReplyReceipt = ConnectionReplyReference & {
@@ -14,7 +15,7 @@ export type ConnectionReplyReceipt = ConnectionReplyReference & {
   publication?: 'awaiting-final' | 'attached' | 'not-attached'
 }
 export interface ConnectionSharedReplyPort {
-  call(method: ConnectionReplyMethod, input: ConnectionReplyReference | ConnectionReplyInput,
+  call(method: ConnectionReplyMethod, input: ConnectionReplyInspect | ConnectionReplyInput,
     context: { agentSessionId: string; agentHostId: string; agentRuntimeId: string; agentSourceRuns: readonly string[]; assertCurrent(): Promise<void>; signal?: AbortSignal }): Promise<ConnectionReplyReceipt>
 }
 
@@ -35,21 +36,22 @@ export function parseConnectionReplyMention(value: unknown, code = 'INVALID_CONT
   throw new AgentMuxError('Select the original requester or one exact platform user.', code)
 }
 export function parseConnectionReplyInput(method: 'connection.reply', value: unknown): ConnectionReplyInput
-export function parseConnectionReplyInput(method: 'connection.reply.inspect', value: unknown): ConnectionReplyReference
-export function parseConnectionReplyInput(method: ConnectionReplyMethod, value: unknown): ConnectionReplyInput | ConnectionReplyReference
-export function parseConnectionReplyInput(method: ConnectionReplyMethod, value: unknown): ConnectionReplyInput | ConnectionReplyReference {
+export function parseConnectionReplyInput(method: 'connection.reply.inspect', value: unknown): ConnectionReplyInspect
+export function parseConnectionReplyInput(method: ConnectionReplyMethod, value: unknown): ConnectionReplyInput | ConnectionReplyInspect
+export function parseConnectionReplyInput(method: ConnectionReplyMethod, value: unknown): ConnectionReplyInput | ConnectionReplyInspect {
   const send = method === 'connection.reply'
-  const p = rpcRecord(value, send ? [...REFERENCE, 'ingressId', 'body', 'mention'] : [...REFERENCE, 'ingressId'], 'INVALID_CONTROL_REQUEST')
+  const p = rpcRecord(value, send ? [...REFERENCE, 'ingressId', 'body', 'mention'] : [...REFERENCE, 'ingressId', 'includePresentation'], 'INVALID_CONTROL_REQUEST')
   // Reply operations retain the original owner's literal IDs, including those
   // already saved through the old command.
   if (!exactId(p.sourceMessageId) || typeof p.operationId !== 'string' || !p.operationId.trim() ||
     /[\u0000-\u001f\u007f]/u.test(p.operationId) || p.ingressId !== undefined && !exactId(p.ingressId) ||
+    p.includePresentation !== undefined && p.includePresentation !== true ||
     send && (p.body === undefined ? p.mention === undefined : typeof p.body !== 'string' || !p.body.trim())) {
     throw new AgentMuxError(send ? 'Use the original MID and operation ID, with private reply text or a shared mention selection.'
       : 'Use the original MID and operation ID to inspect this reply.', 'INVALID_CONTROL_REQUEST')
   }
   const reference = { sourceMessageId: p.sourceMessageId, operationId: p.operationId, ...(typeof p.ingressId === 'string' ? { ingressId: p.ingressId } : {}) }
-  if (!send) return reference
+  if (!send) return { ...reference, ...(p.includePresentation === true ? { includePresentation: true } : {}) }
   const mention = p.mention === undefined ? undefined : parseConnectionReplyMention(p.mention)
   return typeof p.body === 'string' ? { ...reference, body: p.body, ...(mention ? { mention } : {}) } : { ...reference, mention: mention! }
 }
