@@ -147,7 +147,8 @@ it('rechecks a previously read Session on reveal after its Host reconnected whil
   await vi.waitFor(() => expect(reconciled).toHaveBeenCalledOnce())
   expect(histories).not.toHaveBeenCalled()
   expect(read).not.toHaveBeenCalled()
-  expect(useAppStore.getState().timelines[original.id]).toBeUndefined()
+  expect(useAppStore.getState().timelines[original.id]).toMatchObject({ bodyAvailable: false })
+  expect(useAppStore.getState().timelines[original.id]?.items[0]?.content).toBeUndefined()
 
   observe(original)
   await vi.waitFor(() => expect(useAppStore.getState().timelines[original.id]).toEqual(reopened))

@@ -9,6 +9,7 @@ import { SessionPane } from '../src/renderer/src/components/SessionPane'
 import { SessionRecap } from '../src/renderer/src/components/SessionRecap'
 import { SessionResultReview } from '../src/renderer/src/components/SessionResultReview'
 import { api } from '../src/renderer/src/lib/api'
+import { agentContextForSession } from '../src/renderer/src/lib/focus-context'
 import { useAppStore } from '../src/renderer/src/store'
 
 vi.mock('../src/renderer/src/components/TerminalView', () => ({ TerminalView: () => null }))
@@ -89,6 +90,10 @@ it('releases a captured Review window after its last reader and reopens the upda
   })
   const reviewDetails = () => h.element.querySelectorAll('.session-result-review__details')
   const observedHistory = () => useAppStore.getState().timelines[id]
+  const expectSummaryOnly = () => {
+    expect(observedHistory()?.bodyAvailable).toBe(false)
+    expect(observedHistory()?.items.every(item => item.content === undefined)).toBe(true)
+  }
   await render(true, true)
   await open(0)
   await h.wait(() => expect(h.element.querySelector(`[title="${URL}"]`)).not.toBeNull())
@@ -98,34 +103,93 @@ it('releases a captured Review window after its last reader and reopens the upda
   await render(false, true)
   expect(observedHistory()?.items).not.toHaveLength(0)
   expect(reviewDetails()).toHaveLength(1)
+  const operationId = 'original-late-input'
+  const prompt = 'Original submitted input'
+  useAppStore.setState({ agentSteerQueues: { [id]: [{ operationId, text: prompt, status: 'deferred',
+    awaitingExplicitSend: true, promptCondition: { expectedRun: control.run, afterSubmissionId: null } }] } })
   await render(false, false)
-  expect(observedHistory()).toBeUndefined()
+  expect(observedHistory()?.items.find(item => item.id === 'saved-result')?.content).toContain(URL)
+
+  const receipt = await h.store.applyTimelineMutation({ type: 'append', agentSessionId: control.agentSessionId, item: {
+    id: `prompt:${operationId}`, agentSessionId: id, kind: 'user_message', status: 'complete', source: 'user',
+    title: 'Original input', content: prompt, createdAt: NOW + 1, updatedAt: NOW + 1
+  } })
+  await act(async () => useAppStore.getState().applyEvent({ type: 'core', hostId: control.hostId, event: {
+    type: 'agent-timeline', agentSessionId: id, sourceHostId: control.hostId, revision: receipt.revision,
+    stream: receipt.stream, position: receipt.position, mutation: receipt.mutation,
+    evidence: { source: 'native-hook', observedAt: NOW + 1, run: control.run }
+  } }))
+  await h.wait(() => expect(observedHistory()?.revision).toBe(receipt.revision))
+  expect(observedHistory()?.items.map(item => item.id)).toContain(`prompt:${operationId}`)
+  expect(useAppStore.getState().agentSteerQueues[id]).toBeUndefined()
+  expectSummaryOnly()
+  const readsAfterReceipt = h.calls.timeline.mock.calls.length
 
   // An original committed update arriving when nobody reads must not hydrate this
   // closed presentation. The next explicit open reads that update from Core.
   const nextUrl = 'https://updated-review.example.test/'
   const commit = await h.store.applyTimelineMutation({ type: 'update', agentSessionId: control.agentSessionId,
-    itemId: 'saved-result', updatedAt: NOW + 1, content: `Updated original result ${nextUrl}` })
+    itemId: 'saved-result', updatedAt: NOW + 2, content: `Updated original result ${nextUrl}` })
   await act(async () => useAppStore.getState().applyEvent({ type: 'core', hostId: control.hostId, event: {
     type: 'agent-timeline', agentSessionId: control.agentSessionId, sourceHostId: control.hostId, revision: commit.revision,
     stream: commit.stream, position: commit.position, mutation: commit.mutation,
-    evidence: { source: 'native-hook', observedAt: NOW + 1, run: control.run }
+    evidence: { source: 'native-hook', observedAt: NOW + 2, run: control.run }
   } }))
-  expect(observedHistory()).toBeUndefined()
-  expect(h.calls.timeline).toHaveBeenCalledTimes(1)
+  expectSummaryOnly()
+  expect(h.calls.timeline).toHaveBeenCalledTimes(readsAfterReceipt)
 
+  const closedHistory = observedHistory()
   const late = Promise.withResolvers<Awaited<ReturnType<typeof api.sessions.timeline>>>()
   h.calls.timeline.mockReturnValueOnce(late.promise)
   await render(true, false)
   await open()
   await render(false, false)
   await act(async () => late.resolve(await h.store.loadTimeline(control.agentSessionId)))
-  expect(observedHistory()).toBeUndefined()
+  expect(observedHistory()).toBe(closedHistory)
 
   await render(true, false)
   await open()
   await h.wait(() => expect(h.element.querySelector(`[title="${nextUrl}"]`)).not.toBeNull())
-  expect(h.calls.timeline.mock.calls).toEqual([[control], [control], [control]])
+  expect(h.calls.timeline.mock.calls).toEqual(Array.from({ length: readsAfterReceipt + 2 }, () => [control]))
+  expect(useAppStore.getState().sessions[0]?.control).toBe(control)
+  expect(useAppStore.getState().agentComposerDrafts[id]).toBe(DRAFT)
+})
+
+it('holds no original bodies from an unopened live source and reads its exact saved result upon Review', async () => {
+  const h = await fixture([], 2, { native: false, retire: false, sourceHostId: 'local' })
+  const { hostId } = h.reference, id = 'archived-1', run = { runId: `not-controlled-${id}` }
+  const control = { kind: 'agent' as const, hostId, agentSessionId: id, run }
+  const workspace = { id: 'incoming-original-workspace', name: 'Workspace', hostId, path: h.directory, kind: 'folder' as const }
+  const session = { ...composerSession(id, 'claude'), hostId, control, workspacePath: h.directory,
+    status: { state: 'done' as const, source: 'native-hook' as const, observedAt: NOW } }
+  useAppStore.setState(state => ({ sessions: [session], timelines: {}, agentSteerQueues: {}, agentComposerDrafts: { [id]: DRAFT },
+    config: { ...state.config!, workspaces: [workspace] } }))
+  const text = 'Original private load fixture '.repeat(4300)
+  const bodies = Array.from({ length: 12 }, (_, index) => `${text}${index} ${index === 11 ? URL : ''}`)
+  for (const [index, content] of bodies.entries()) {
+    const at = NOW + index
+    const commit = await h.store.applyTimelineMutation({ type: 'append', agentSessionId: id, item: {
+      id: `result-${index}`, agentSessionId: id, kind: 'assistant_message', status: 'complete', source: 'native-hook',
+      title: 'Result', content, createdAt: at, updatedAt: at
+    } })
+    useAppStore.getState().applyEvent({ type: 'core', hostId, event: {
+      type: 'agent-timeline', agentSessionId: id, sourceHostId: hostId, revision: commit.revision,
+      stream: commit.stream, position: commit.position, mutation: commit.mutation,
+      evidence: { source: 'native-hook', observedAt: at, run }
+    } })
+  }
+  const closed = useAppStore.getState().timelines[id]
+  expect(closed?.items).toHaveLength(12)
+  expect(closed?.items.reduce((bytes, item) => bytes + Buffer.byteLength(item.content ?? ''), 0)).toBe(0)
+  expect(agentContextForSession(session, closed, undefined, workspace, null).recap?.text).toContain('Original private load fixture')
+  expect(h.calls.timeline).not.toHaveBeenCalled()
+
+  await act(async () => h.root.render(<SessionResultReview sessionId={id} origin={{ workspaceId: workspace.id, tabGroupId: 'incoming-group' }}
+    surfaceAnchor="--incoming" visible />))
+  await h.button('Review')
+  await h.wait(() => expect(h.element.querySelector(`[title="${URL}"]`)).not.toBeNull())
+  expect(useAppStore.getState().timelines[id]?.items.map(item => item.content)).toEqual(bodies)
+  expect(h.calls.timeline).toHaveBeenCalledExactlyOnceWith(control)
   expect(useAppStore.getState().sessions[0]?.control).toBe(control)
   expect(useAppStore.getState().agentComposerDrafts[id]).toBe(DRAFT)
 })
