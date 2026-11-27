@@ -18,7 +18,8 @@ import { describeConversationInputSource } from '../lib/conversation-input-sourc
 import { ConversationInputDetails } from './ConversationInputDetails.js'
 import type { LinkClickModifiers, OpenWorkspaceFile } from './AgentMarkdown.js'
 import type { ReadPastedImage } from './ConversationImage.js'
-import { ConversationResourceImage, type ConversationHistoryResourceReader, type ConversationNativeResourceRecord } from './ConversationResourceImage.js'
+import { conversationAdoptedImages } from '../lib/conversation-adopted-images.js'
+import { ConversationResourceImage, readConversationResourceImage, type ConversationHistoryResourceReader, type ConversationNativeResourceRecord } from './ConversationResourceImage.js'
 import { ConversationResourceText } from './ConversationResourceText.js'
 import { ConversationA2AReferences } from './ConversationA2AReferences.js'
 import { ConversationA2AProtocolDetails, ConversationProtocolOriginal } from './ConversationAmuxProtocol.js'
@@ -150,6 +151,7 @@ export type ConversationMessageProps = {
   workspaceRoot?: string
   homeDir?: string
   openWorkspaceFile?: OpenWorkspaceFile
+  adoptedImageRecords?: readonly ConversationSourceRecord[] | undefined
   readPastedImage?: ReadPastedImage
   readHistoryResource?: ConversationHistoryResourceReader
   nativeResourceRecord?: ConversationNativeResourceRecord
@@ -230,7 +232,7 @@ function ConversationCollaborationOriginal({ parts, identity, hasResources }: {
 export function ConversationMessage({
   active = true, sendReceipt = false, primarySubmission, capturedAgentSubmission, compact: compactLayout = false, processContent = false, continuation = false, expandedContent = false, bodyExpanded, onBodyExpandedChange, expandedOriginals, onOriginalExpandedChange, detailsOnlyMetadata = false, sourceLabelsInDetails = false, recordTitle, messagePhase, recordedIdentity = false, nativeCollaboration: explicitNativeCollaboration, revealDetailsSourceKey, messageDetails, messageStatus, renderSubmissionOriginal, readNativeSubmissionText, messageActions, located = false, copyText, onCopy, copyInParent = false,
   speaker: recordedSpeaker, conversationEvent, originalRole, sources, conversationSessionId, itemRef, inputSource, publicContent, declaredTrigger, inputContext, inputContextSource, showInputSource = true, executionHostId, describeSpeaker, name, providerId, content, contentBoundary = 'wire', referenceEvidence, a2aNotificationId, notificationRecords, locatedSourceKey, messageTiming, messageHeaderTime, messageBadge, directMessage, contextInDetails, questionAnswers, questionDiagnostic, status, createdAt, timeFormatter, origin, workspaceRoot = '', homeDir = '', messageId = '',
-  openWorkspaceFile, readPastedImage, readHistoryResource, nativeResourceRecord, openHttpLink, onContinue, selectionAction = 'annotate', onSelectAnnotation, expandedTraces: controlledTraces, onToggleTrace: controlledToggle, traceDisclosure
+  openWorkspaceFile, readPastedImage, adoptedImageRecords, readHistoryResource, nativeResourceRecord, openHttpLink, onContinue, selectionAction = 'annotate', onSelectAnnotation, expandedTraces: controlledTraces, onToggleTrace: controlledToggle, traceDisclosure
 }: ConversationMessageProps) {
   const readingSubmission = useContext(SubmissionPopoverReading) && sendReceipt
   const compact = Boolean(compactLayout)
@@ -296,6 +298,18 @@ export function ConversationMessage({
           {...(describeSpeaker ? { describeSpeaker } : {})} workspaceRoot={workspaceRoot} homeDir={homeDir}
           {...(openWorkspaceFile ? { openWorkspaceFile } : {})} {...(readPastedImage ? { readPastedImage } : {})}
           {...(openHttpLink ? { openHttpLink } : {})} {...(timeFormatter ? { timeFormatter } : {})} /> : null
+  const inlineAdoptedImages = useMemo(() => {
+    if (prefix || !adoptedImageRecords?.length || !readHistoryResource || !nativeResourceRecord || typeof content === 'string') return
+    const images = conversationAdoptedImages(adoptedImageRecords, nativeResourceRecord.recordId, content)
+    if (!images) return
+    const read: ReadPastedImage = async path => {
+      const hit = images.get(path)
+      return hit ? readConversationResourceImage(readHistoryResource, nativeResourceRecord, hit.index, hit.part.reference)
+        : readPastedImage?.(path) ?? null
+    }
+    return { read, indices: new Set(Array.from(images.values(), image => image.index)) }
+  }, [Boolean(prefix), adoptedImageRecords, readHistoryResource, nativeResourceRecord?.recordId, nativeResourceRecord?.turnId,
+    nativeResourceRecord?.source.providerId, nativeResourceRecord?.source.nativeSessionId, content, readPastedImage])
   const directEnvelope = directMessage && recordedSpeaker?.role === 'agent' && recordedSpeaker.id === directMessage.senderSessionId &&
     prefix?.kind === 'content' && prefix.declaredMessageId === directMessage.messageId && prefix.declaredAgentSessionId === directMessage.senderSessionId ? prefix : null
   const envelopeDetails = !directEnvelope && firstText !== undefined && prefix?.kind === 'content' && prefix.declaredMessageId !== undefined
@@ -624,7 +638,7 @@ export function ConversationMessage({
                 inputContext={index === contextPartIndex ? inputContext : undefined} inputContextSource={inputContextSource}
                 inputMode={inputMarkdown} workspaceRoot={workspaceRoot} homeDir={homeDir}
                 {...(openWorkspaceFile ? { openWorkspaceFile } : {})}
-                {...(readPastedImage ? { readPastedImage } : {})}
+                {...(inlineAdoptedImages ? { readPastedImage: inlineAdoptedImages.read } : readPastedImage ? { readPastedImage } : {})}
                 {...(openHttpLink ? { openHttpLink } : {})}
               />{quote ? <ConversationQuoteExcerpt key={quote.quote} text={quote.quote} /> : null}</div> : part.kind === 'tool-call' || part.kind === 'tool-result' ? directToolPart ? (
               <div key={key} className="conversation-tool-trace__payload conversation-tool-trace__payload--direct" data-trace-kind={part.kind}
@@ -662,7 +676,7 @@ export function ConversationMessage({
                 a2aReferenceScope={a2aReferenceScope} describeSpeaker={describeSpeaker}
                 inputContext={index === contextPartIndex ? inputContext : undefined} inputContextSource={inputContextSource}
                 {...(openWorkspaceFile ? { openWorkspaceFile } : {})} {...(readPastedImage ? { readPastedImage } : {})} {...(openHttpLink ? { openHttpLink } : {})} />
-            ) : part.resourceType === 'image' && readHistoryResource && nativeResourceRecord ? (
+            ) : inlineAdoptedImages?.indices.has(index) ? null : part.resourceType === 'image' && readHistoryResource && nativeResourceRecord ? (
               <ConversationProgressiveBody key={key} heavy reveal={located}><ConversationResourceImage active={active} part={part} partIndex={index} record={nativeResourceRecord} readResource={readHistoryResource} /></ConversationProgressiveBody>
             ) : part.resourceType === 'file' ? (
               <ConversationResourceFile active={active} key={key} part={part} partIndex={index} record={nativeResourceRecord} readResource={readHistoryResource} />
