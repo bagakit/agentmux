@@ -2,6 +2,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { join, resolve } from 'node:path'
 import { appendFile, mkdir, writeFile } from 'node:fs/promises'
 import * as core from '../src/index.js'
+import { settledConversationOpening } from './helpers/settled-conversation-opening.js'
 import { jsonl, nativeHistoryFixture } from './fixtures/native-history-session.js'
 import { fixtureEpoch } from '../../../test/fixture-values.mjs'
 import { rpcOwnerFixture } from './helpers/public-rpc-owner.js'
@@ -148,9 +149,10 @@ it('committed conversation reads deliver native history and live changes while o
   const captureCut = (page: core.AgentConversationReadPage) => page.window.checkpoint.frontier.cuts.find(cut => cut.kind === 'captured')!
   const originalIds = (page: core.AgentConversationReadPage) => records(page).map(record => record.original.item.id)
   const committed = { ...ref, inputProjection: 'committed' as const }
+  const readBoth = () => settledConversationOpening(request => rpc.call('agent.conversation.inspect', request), committed)
 
   try {
-    const seed = await settleBeforeRelease(start(rpc.call('agent.conversation.inspect', committed)), 'The committed view can seed independently')
+    const seed = await settleBeforeRelease(start(readBoth()), 'The committed view can seed independently')
     expect(projectionRead).not.toHaveBeenCalled()
     const observed = vi.fn()
     const watch = await settleBeforeRelease(start(rpc.subscribe('agent.conversation.watch', { ...ref, view: seed.window.view! }, observed)),
@@ -171,10 +173,10 @@ it('committed conversation reads deliver native history and live changes while o
       readExtent: { through: expect.any(String) } })
     await current.dispose()
 
-    const synchronized = start(rpc.call('agent.conversation.inspect', ref))
+    const synchronized = start(settledConversationOpening(request => rpc.call('agent.conversation.inspect', request), ref))
     const frozen = start(rpc.call('agent.conversation.checkpoint', ref))
-    const opening = start(rpc.call('agent.conversation.inspect', committed))
-    const direct = start(f.client.readAgentConversation(committed))
+    const opening = start(readBoth())
+    const direct = start(settledConversationOpening(request => f.client.readAgentConversation(request), committed))
     const opened = await settleBeforeRelease(opening, 'The public committed page is readable while original input projection is held')
     const directPage = await settleBeforeRelease(direct, 'The local SDK uses the same committed source policy')
     for (const page of [opened, directPage]) {
@@ -249,7 +251,8 @@ it('an input projection failure preserves unrelated captured reading and never t
   expect(f.inner.kernel.stop).not.toHaveBeenCalled()
 })
 
-it('current Send and stop do not recover historical inputs, and unchanged public reads do not manufacture revisions', async () => {
+// This fixture commits 260 original inputs to disk; the cost assertions count actual reads and writes.
+it('current Send and stop do not recover historical inputs, and unchanged public reads do not manufacture revisions', { timeout: 120_000 }, async () => {
   const f = await owner(), queue = Reflect.get(f.client, 'messageQueue') as core.DurableAgentMuxMessageQueue
   const older = Array.from({ length: 260 }, (_, i) => 'older-' + (i % 2 ? 'a' : 'A') + Math.floor(i / 2))
   for (const [i, id] of older.entries()) await queue.savePromptInput({ key: key(id), admissionIntent: { kind: 'manual-actor', expectedRun: { runId: 'run-recipient' } },
@@ -266,7 +269,10 @@ it('current Send and stop do not recover historical inputs, and unchanged public
   expect(recovery.mock.calls.length).toBeGreaterThan(1)
   const recovered = (await f.store.readCapturedHistory('recipient')).stream.revision
   const writes = mutations.mock.calls.length
+  recovery.mockClear()
   await f.client.readAgentConversation(reference)
+  expect(recovery).toHaveBeenCalledOnce()
+  expect((await recovery.mock.results[0]!.value).items).toHaveLength(0)
   expect((await f.store.readCapturedHistory('recipient')).stream.revision).toBe(recovered)
   expect(mutations).toHaveBeenCalledTimes(writes)
   const memory = new core.AgentMuxMemoryAgentSessionStore()
@@ -376,4 +382,108 @@ it('a generic content mutation cannot corrupt the saved original input across Fi
   expect(inputs(recovered)[0]!.original.item).toMatchObject({ content: input('immutable-original').prompt,
     inputSubmission: { status: 'terminal-confirmed', observation: 'closed' } })
   expect(f.inner.kernel.input).toHaveBeenCalledOnce(); expect(f.inner.kernel.stop).not.toHaveBeenCalled()
+})
+
+it('retains unqualified historical prompt keys and projects independent later inputs through the original watch', async () => {
+  const f = await owner()
+  const write = vi.spyOn(f.store, 'applyTimelineMutation').mockRejectedValue(new Error('Captured writer was offline'))
+  for (const id of ['before-gap', 'missing-key', 'foreign-run', 'after-gap']) await f.client.submitAgentPrompt(input(id))
+  write.mockRestore()
+  for (const id of ['missing-key', 'foreign-run']) await f.store.applyTimelineMutation({ type: 'append', agentSessionId: 'recipient', item: {
+    id: 'prompt:' + id, agentSessionId: 'recipient', kind: 'user_message', source: 'user', status: 'complete',
+    authorHuman: true, content: input(id).prompt, title: 'Saved human input', createdAt: 1, updatedAt: 1,
+    ...(id === 'foreign-run' ? { publicContent: 'confirmed', inputRef: { ...key(id), expectedRun: { runId: 'other-original-run' } } } : {})
+  } })
+  const original = (await f.store.readCapturedHistory('recipient')).records
+  const queue = Reflect.get(f.client, 'messageQueue') as core.DurableAgentMuxMessageQueue
+  const inspected = vi.spyOn(queue, 'inspectInput'), pages = vi.spyOn(queue, 'readConversationInputPage')
+  const timeline = vi.spyOn(f.store, 'applyTimelineMutation')
+  const open = async (reason = 'no saved Run reference') => {
+    const frame = await f.client.readAgentConversation({ ...reference, inputProjection: 'committed' })
+    const events: core.ConversationObservation[] = []
+    const observer = await f.client.observeConversation({ ...reference, view: frame.window.view! }, event => events.push(event))
+    try {
+      await vi.waitFor(() => expect(events).toContainEqual(expect.objectContaining({ kind: 'unavailable',
+        code: 'AGENT_INPUT_CONVERSATION_UNCONFIRMED', message: expect.stringContaining(reason) })))
+    } finally {
+      observer.dispose()
+      await f.client.releaseConversationView({ ...reference, view: frame.window.view! })
+    }
+  }
+  await open()
+  const rows = (await f.store.readCapturedHistory('recipient')).records
+  for (const item of original) expect(rows.find(row => row.item.id === item.item.id)).toEqual(item)
+  expect(rows.map(row => row.item.id)).toEqual(expect.arrayContaining(['prompt:before-gap', 'prompt:after-gap']))
+  const before = await queue.inspectInput({ key: key('before-gap') })
+  expect((await f.store.readInputConversationProjection('recipient')).cut?.sequence).toBe(before!.sequence)
+  inspected.mockClear(); pages.mockClear(); timeline.mockClear()
+  await open()
+  expect(inspected.mock.calls.map(([ref]) => ref.key)).toEqual([key('missing-key'), key('foreign-run')])
+  expect(pages).toHaveBeenCalledOnce()
+  expect((await pages.mock.results[0]!.value).items).toHaveLength(0)
+  expect(timeline).not.toHaveBeenCalled()
+
+  // Independent authoritative evidence repairs only the first gap in this private store.
+  const missing = original.find(row => row.item.id === 'prompt:missing-key')!.item
+  await f.store.applyTimelineMutation({ type: 'upsert', agentSessionId: 'recipient',
+    item: { ...missing, publicContent: 'confirmed', inputRef: key('missing-key') } })
+  await open('conflicts with its original public conversation record')
+  expect((await f.store.readInputConversationProjection('recipient')).cut?.sequence)
+    .toBe((await queue.inspectInput({ key: key('missing-key') }))!.sequence)
+  expect(f.inner.kernel.input).not.toHaveBeenCalled()
+})
+
+it('a missing pending original keeps its cut while independent new input is projected on reopening', async () => {
+  const f = await owner()
+  await f.client.submitAgentPrompt(input('pending-original'))
+  await f.client.readAgentConversation(reference)
+  const original = await f.store.readInputConversationProjection('recipient')
+  expect(original.pending.map(entry => entry.key)).toEqual([key('pending-original')])
+  const store = new core.AgentMuxFileAgentSessionStore(f.store.path), reader = new core.AgentMuxClient({ store })
+  cleanup.push(() => reader.dispose())
+  const queue = Reflect.get(reader, 'messageQueue') as core.DurableAgentMuxMessageQueue
+  await queue.savePromptInput({ key: key('new-behind-pending'), execution: 'immediate', environment: { providerId: 'codex', executorId: 'codex' },
+    source: { kind: 'prompt', authorHuman: true, prompt: 'Independently saved input' }, admissionIntent: { kind: 'manual-actor', expectedRun: key('new-behind-pending').expectedRun } })
+  const read = queue.inspectInput.bind(queue)
+  const pending = vi.spyOn(queue, 'inspectInput').mockImplementation(request =>
+    request.key.kind === 'prompt' && request.key.submissionId === 'pending-original' ? Promise.resolve(null) : read(request))
+  const page = await reader.readAgentConversation(reference)
+  expect(page.coverage.flatMap(source => source.gaps).map(gap => gap.code)).toContain('AGENT_INPUT_CONVERSATION_UNCONFIRMED')
+  expect((await store.readCapturedHistory('recipient')).records.map(row => row.item.id)).toContain('prompt:new-behind-pending')
+  expect((await store.readInputConversationProjection('recipient')).cut).toEqual(original.cut)
+  pending.mockRestore()
+  await reader.readAgentConversation(reference)
+  expect((await store.readInputConversationProjection('recipient')).cut).toEqual(await queue.readConversationInputCut('recipient'))
+})
+
+it('an external Run mismatch leaves that input unconfirmed while a journal I/O failure stops the scan', async () => {
+  const f = await owner(), queue = Reflect.get(f.client, 'messageQueue') as core.DurableAgentMuxMessageQueue
+  const sender: core.AgentExternalMessageAuthor = { kind: 'external', connectionId: 'connection',
+    actor: { application: { domain: 'chat.example', appId: 'app' }, idType: 'user_id', userId: 'author' },
+    externalConversationId: 'room', externalMessageId: 'external-message', bindingId: 'binding', bindingRevision: 1, grantId: 'grant', grantRevision: 1 }
+  const expectedRun = { runId: 'run-recipient' }, environment = { providerId: 'codex', executorId: 'codex' }
+  const admissionIntent = { kind: 'manual-actor' as const, expectedRun }
+  await queue.append({ operationId: 'original-message', messageId: 'external-id', sender, createdAt: Date.now(),
+    recipient: { kind: 'agent-session', agentSessionId: 'recipient' }, recipientSessionId: 'recipient', recipientRunId: expectedRun.runId,
+    senderSessionId: null, senderRunId: null, threadId: 'thread', correlationId: 'correlation', replyTo: null, workspaceId: null,
+    body: 'Original external input', execution: 'immediate', admissionIntent }, { inputEnvironment: environment })
+  const message = (await queue.readByOperationId('original-message'))!
+  await queue.savePromptInput({ key: key('after-external'), execution: 'immediate', environment, admissionIntent,
+    source: { kind: 'prompt', authorHuman: true, prompt: 'Independent later input' } })
+  const read = vi.spyOn(queue, 'readByOperationId').mockRejectedValue(new Error('Journal storage unavailable'))
+  const gaps = async () => (await f.client.readAgentConversation(reference)).coverage.flatMap(source => source.gaps)
+  expect(await gaps()).toContainEqual(expect.objectContaining({ message: 'Journal storage unavailable' }))
+  expect((await f.store.readCapturedHistory('recipient')).records).toHaveLength(0)
+  read.mockResolvedValue({ ...message, envelope: { ...message.envelope, recipientRunId: 'other-run' } })
+  expect(await gaps()).toContainEqual(expect.objectContaining({ message: 'The original external input journal does not match its message.' }))
+  expect((await f.store.readCapturedHistory('recipient')).records.map(row => row.item.id)).toEqual(['prompt:after-external'])
+  expect((await f.store.readInputConversationProjection('recipient')).cut).toBeNull()
+  read.mockRestore()
+  expect(await gaps()).not.toContainEqual(expect.objectContaining({ code: 'AGENT_INPUT_CONVERSATION_UNCONFIRMED' }))
+  const rows = (await f.store.readCapturedHistory('recipient')).records
+  expect(rows).toHaveLength(2)
+  expect(rows.map(row => row.item)).toContainEqual(expect.objectContaining({ content: message.envelope.body,
+    inputRef: { kind: 'message', agentSessionId: 'recipient', messageId: 'external-id', expectedRun } }))
+  expect((await f.store.readInputConversationProjection('recipient')).cut).toEqual(await queue.readConversationInputCut('recipient'))
+  expect(f.inner.kernel.input).not.toHaveBeenCalled()
 })

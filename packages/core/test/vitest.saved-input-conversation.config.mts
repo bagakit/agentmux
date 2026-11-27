@@ -8,6 +8,10 @@ const root = resolve(import.meta.dirname, '../../..'), mutant = process.env.AGEN
 const marker = process.env.AGENTMUX_SAVED_INPUT_LOADED
 const dependency = createRequire(resolve(root, 'packages/connectors/package.json'))
 const mutations: Record<string, [string, string, string]> = {
+  'stop-on-external-key-conflict': ['packages/core/src/client.ts', " || error.code === 'EXTERNAL_RECORD_CONFLICT')", ')'],
+  'stop-after-first-key-gap': ['packages/core/src/client.ts', '          failure ??= error\n          unresolved.push', '          throw error\n          unresolved.push'],
+  'claim-cut-across-key-gap': ['packages/core/src/client.ts', 'unresolved.length ? { ...page.cut, sequence: unresolved[0]!.preceding } : page.cut', 'page.cut'],
+  'rescan-confirmed-suffix': ['packages/core/src/client.ts', 'previousScan?.scanned ?? position.cut ?? undefined', 'position.cut ?? undefined'],
   'disconnect-original-record': ['packages/core/src/client.ts', "await this.persistAndPublishTimeline({ type: 'upsert', agentSessionId: key.agentSessionId, item },", "return; await this.persistAndPublishTimeline({ type: 'upsert', agentSessionId: key.agentSessionId, item },"],
   'replace-original-key': ['packages/core/src/client.ts', 'const recordId = `prompt:${key.submissionId}`, original =', 'const recordId = `prompt:${key.submissionId}:${receipt.status}`, original ='],
   'pretend-native-admission': ['packages/core/src/client.ts', 'inputSubmission: { status: receipt.status, observation: receipt.observation },', "inputSubmission: { status: 'admitted', observation: receipt.observation },"],
