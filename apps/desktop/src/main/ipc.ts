@@ -1830,7 +1830,16 @@ export async function registerIpc(args: {
   handleWithEvent('ui:readWorkbenchState', () => workbenchUserState.read())
   handleWithEvent('ui:readWorkbenchInputArchive', (_event, query: unknown) => ipcResult(() =>
     workbenchUserState.readInputArchive(parseWorkbenchInputArchiveQuery(query))))
-  handleWithEvent('ui:readStorageRecovery', () => args.runtime.readStorageRecovery())
+  handleWithEvent('ui:readStorageRecovery', async () => {
+    try { return await args.runtime.readStorageRecovery() }
+    catch (error) {
+      const code = (error as NodeJS.ErrnoException | undefined)?.code
+      if (code && ['CONTROL_UNAVAILABLE', 'HOST_SERVICE_UNCONFIRMED', 'IDENTITY_SOURCE_MISSING',
+        'IDENTITY_SOURCE_UNCONFIRMED', 'RUNTIME_AUTHORITY_MISMATCH'].includes(code))
+        await args.runtimeIdentityRecovery?.observeAfterStorageFailure()
+      throw error
+    }
+  })
   const retention = args.runtime.storageRetention
   handleWithEvent('storageRetention:inspect', (_event, ...input: Parameters<typeof retention.inspect>) => ipcResult(() => retention.inspect(...input)))
   handleWithEvent('storageRetention:preview', (_event, ...input: Parameters<typeof retention.preview>) => ipcResult(() => retention.preview(...input)))

@@ -1,4 +1,4 @@
-import { AgentMuxError, connectAgentMuxRpc, defaultAgentMuxControlSocketPath, inspectSemanticRuntimeIdentity,
+import { AgentMuxError, connectAgentMuxRpc, defaultAgentMuxControlSocketPath, inspectLocalRuntimeFiles, inspectSemanticRuntimeIdentity,
   localDiagnosticFailure, restoreMissingSemanticIdentity, type AgentMuxRuntimeOwnerIdentity, type SemanticIdentityRecoveryResult } from '@agentmux/core'
 import type { LocalRuntimeRecoveryStatus } from '../shared/contracts.js'
 
@@ -10,6 +10,7 @@ export function localRuntimeRecovery(location: { storePath: string; stateDirecto
   let selecting: Promise<SemanticIdentityRecoveryResult> | undefined
   let lastCheck: { observedAt: number; result: SemanticIdentityRecoveryResult } | null = null
   let unresolved: Extract<SemanticIdentityRecoveryResult, { code: string }> | null = null
+  let identityObservation: Promise<void> | undefined
   let reconnect: { runtimeId?: string; confirmed?: true; observation?: Promise<LocalRuntimeRecoveryStatus> } | undefined
   const report = (error: unknown, picked = false): SemanticIdentityRecoveryResult => {
     const detail = (error as NodeJS.ErrnoException)?.code
@@ -24,7 +25,7 @@ export function localRuntimeRecovery(location: { storePath: string; stateDirecto
       if (value.state === 'needs-backup' || value.state === 'blocked') {
         unresolved = value
         reconnect = undefined
-      } else if (value.state === 'restored' || value.state === 'unchanged' && unresolved) {
+      } else if (value.state === 'restored' || (value.state === 'unchanged' && unresolved)) {
         unresolved = null
         reconnect = {}
       }
@@ -48,6 +49,26 @@ export function localRuntimeRecovery(location: { storePath: string; stateDirecto
     }
     return selecting
   }
+  // A failed original Host read may reveal identity loss after launch. The
+  // same Core file observation used by diagnostics proves the loss passively.
+  async function observeAfterStorageFailure() {
+    if (current || unresolved) return
+    const observedCheck = lastCheck
+    identityObservation ??= (async () => {
+      const { durableRuntimeId, priorNamespaceEvidence } = await inspectLocalRuntimeFiles(location, undefined, AbortSignal.timeout(750))
+      if (current || lastCheck !== observedCheck) return
+      if (durableRuntimeId.state === 'read' && durableRuntimeId.value === null &&
+        priorNamespaceEvidence?.state === 'read' && priorNamespaceEvidence.value) {
+        unresolved = { state: 'needs-backup', code: 'IDENTITY_SOURCE_MISSING' }
+      } else if (durableRuntimeId.state === 'unavailable' && durableRuntimeId.codes.some(code =>
+        ['IDENTITY_SOURCE_UNCONFIRMED', 'IDENTITY_SOURCE_CONFLICT', 'RUNTIME_AUTHORITY_MISMATCH'].includes(code))) {
+        unresolved = { state: 'blocked', code: 'IDENTITY_TARGET_UNCONFIRMED' }
+      }
+      if (unresolved) reconnect = undefined
+    })().finally(() => { identityObservation = undefined })
+    await identityObservation
+  }
+
   const readExistingOwner: ReadOwner = async (expectedRuntimeId, signal) => {
     const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: location.socketPath ?? defaultAgentMuxControlSocketPath() } })
     try { return (await rpc.call('runtime.owner.identity', { expectedRuntimeId }, { signal })).owner }
@@ -67,6 +88,7 @@ export function localRuntimeRecovery(location: { storePath: string; stateDirecto
         const runtimeId = await inspectSemanticRuntimeIdentity(location)
         if (!runtimeId || pending.runtimeId && runtimeId !== pending.runtimeId) throw new AgentMuxError(
           'The original Runtime identity could not be confirmed after recovery.', 'RUNTIME_OWNER_MISMATCH')
+        if (reconnect !== pending) return await observe()
         pending.runtimeId = runtimeId
         const owner = await read(runtimeId, AbortSignal.timeout(3000))
         if (owner.runtimeId !== runtimeId) throw new AgentMuxError('The original Runtime owner has changed.', 'RUNTIME_OWNER_MISMATCH')
@@ -82,5 +104,5 @@ export function localRuntimeRecovery(location: { storePath: string; stateDirecto
     const result = await pending.observation
     return reconnect === pending ? result : await observe()
   }
-  return { check, choose, observe, lastCheck: () => lastCheck }
+  return { check, choose, observe, observeAfterStorageFailure, lastCheck: () => lastCheck }
 }
