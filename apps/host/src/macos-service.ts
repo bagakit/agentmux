@@ -174,14 +174,16 @@ async function mappedHostImage(pid: number, executable: string, signal: AbortSig
 }
 
 /** Reopen an already-replaced App through the same Host endpoint and lifecycle owner. */
-export async function reloadReplacedMacosHost(service: MacosHostService): Promise<void> {
+export async function reloadReplacedMacosHost(service: MacosHostService, expectedRuntimeId?: string): Promise<void> {
   const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: service.socketPath } })
   const signal = AbortSignal.timeout(10_000)
   // This observation only authorizes the exact maintenance action. Desktop can
   // still connect normally when the owner, executable or compatibility is unknown.
   try {
-    const { owner } = await rpc.call('runtime.owner.identity', {}, { signal })
+    const { owner } = await rpc.call('runtime.owner.identity', expectedRuntimeId ? { expectedRuntimeId } : {}, { signal })
     const { processId: pid, runtimeId, ownerInstanceId } = owner
+    if (expectedRuntimeId !== undefined && runtimeId !== expectedRuntimeId) throw failure(
+      'The responding Host is not the saved Runtime. Its original connection was retained.', 'RUNTIME_OWNER_MISMATCH')
     const imageAtPath = async (): Promise<ExecutableImage> => {
       const image = await lstat(service.executable, { bigint: true })
       if (!image.isFile()) throw failure('The installed App image is unconfirmed.')
@@ -199,10 +201,13 @@ export async function reloadReplacedMacosHost(service: MacosHostService): Promis
       stdout.trim() !== `${service.executable} ${service.entrypoint} --store ${service.storePath}` || registration && registration.pid !== pid)
       throw failure('The responding Host is not confirmed for this installation and Store.')
 
-    const native = await inspectCompatibleAgentMuxRuntime(signal)
-    if (owner.ctxmux && (!native || owner.ctxmux.instanceId !== native.daemonInstanceId || owner.ctxmux.buildIdentity !== native.buildId))
+    // Lack of a scoped Native witness ends only maintenance. The original Host
+    // and its working operations keep serving even if this check is unavailable.
+    const native = await inspectCompatibleAgentMuxRuntime(signal, service.environment)
+    if (!owner.ctxmux || !native || owner.ctxmux.instanceId !== native.daemonInstanceId || owner.ctxmux.buildIdentity !== native.buildId)
       throw failure('The original CtxMux Runtime could not be confirmed for the installed App.')
-    if (await inspectSemanticRuntimeIdentity({ stateDirectory: dirname(service.storePath), storePath: service.storePath }, { requirePrimary: true }) !== runtimeId)
+    if (await inspectSemanticRuntimeIdentity({ stateDirectory: dirname(service.storePath), storePath: service.storePath },
+      { requirePrimary: true, environment: service.environment }) !== runtimeId)
       throw failure('The replacement cannot yet read the original Runtime identity. The working Host was retained.', 'IDENTITY_SOURCE_MISSING')
     if ((await inspectMacosHostProcess(pid))?.birth !== before.birth || !sameImage(installed, await imageAtPath()))
       throw failure('The original Host or installed App changed while preparing the reload.')

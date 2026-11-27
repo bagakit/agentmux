@@ -560,8 +560,9 @@ export function assertAgentMuxRuntimeCompatibility(runtime: AgentMuxRuntimeCompa
 }
 
 /** Inspect the current listener without borrowing its activation or Run authority. */
-export async function inspectCompatibleAgentMuxRuntime(signal: AbortSignal): Promise<RuntimeIdentity | null> {
-  const socketPath = defaultCtxmuxSocketPath()
+export async function inspectCompatibleAgentMuxRuntime(signal: AbortSignal,
+  environment?: Readonly<Record<string, string | undefined>>): Promise<RuntimeIdentity | null> {
+  const socketPath = defaultCtxmuxSocketPath(environment)
   let runtime: RuntimeIdentity
   try { runtime = await new CtxmuxClient({ socketPath }).runtimeInfo(signal) }
   catch (error) {

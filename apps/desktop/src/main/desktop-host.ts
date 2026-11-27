@@ -76,12 +76,19 @@ function hostService(storePath: string, socketPath: string, executable: string, 
     ...(configuration ? { configuration } : {}), ...(configuration?.environment ? { environment: configuration.environment } : {}) })
 }
 
-async function checkInstalledDesktopHost(storePath: string, socketPath: string, configuration?: HostConfiguration): Promise<void> {
+export async function checkInstalledDesktopHost(storePath: string, socketPath: string, configuration?: HostConfiguration,
+  expectedRuntimeId?: string): Promise<void> {
   const installed = configuration?.installedHost
   if (installed) {
     installed.check ??= (async () => {
-      if (await probeSocketLiveness(socketPath) !== 'alive') return
-      await reloadReplacedMacosHost(hostService(storePath, socketPath, installed.executable, configuration))
+      if (await probeSocketLiveness(socketPath) !== 'alive') {
+        // No Host was observed or changed. A later normal or explicit opening
+        // can check the original namespace once its Host becomes available.
+        delete installed.check
+        return
+      }
+      const service = hostService(storePath, socketPath, installed.executable, configuration)
+      await reloadReplacedMacosHost(service, expectedRuntimeId)
     })().catch(error => {
       installed.issue = error instanceof Error ? error.message : String(error)
       console.warn('The installed App could not confirm its Host update. The original connection remains available.', error)
@@ -90,8 +97,9 @@ async function checkInstalledDesktopHost(storePath: string, socketPath: string, 
   }
 }
 
-export async function ensureDesktopHost(storePath: string, socketPath: string, configuration?: HostConfiguration): Promise<void> {
-  await checkInstalledDesktopHost(storePath, socketPath, configuration)
+export async function ensureDesktopHost(storePath: string, socketPath: string, configuration?: HostConfiguration,
+  expectedRuntimeId?: string): Promise<void> {
+  await checkInstalledDesktopHost(storePath, socketPath, configuration, expectedRuntimeId)
   const liveness = await probeSocketLiveness(socketPath)
   if (liveness !== 'dead') return
   let launching = launches.get(socketPath)
@@ -177,11 +185,16 @@ async function connectOriginalDesktopHost(config: HostConfig, store: AgentMuxAge
 }
 
 export const connectDesktopAgentMuxHost: DesktopRuntimeConnector = (config, store, options) => connectOriginalDesktopHost(config, store, undefined, options?.connectOnDemand)
-export function configuredDesktopAgentMuxHost(configurationPath: string, connectorDirectory: string, installed = false) {
+export function desktopHostConfiguration(path: string, connectorDirectory: string, installed: boolean,
+  environment?: HostConfiguration['environment']): HostConfiguration {
   const executable = process.execPath
   const expected = [join('/Applications', 'AgentMux.app/Contents/MacOS/AgentMux'), join(homedir(), 'Applications', 'AgentMux.app/Contents/MacOS/AgentMux')]
-  const configuration: HostConfiguration = { path: configurationPath, connectorDirectory,
+  return { path, connectorDirectory, ...(environment ? { environment } : {}),
     ...(installed && expected.includes(executable) ? { installedHost: { executable } } : {}) }
+}
+
+export function configuredDesktopAgentMuxHost(configurationPath: string, connectorDirectory: string, installed = false) {
+  const configuration = desktopHostConfiguration(configurationPath, connectorDirectory, installed)
   const connect: DesktopRuntimeConnector = (config, store, options) => connectOriginalDesktopHost(config, store, configuration, options?.connectOnDemand)
   return Object.assign(connect, {
     async confirmInstalledForRecovery(storePath: string, socketPath: string): Promise<void> {

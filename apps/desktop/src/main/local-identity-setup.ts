@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path'
 import { setTimeout as wait } from 'node:timers/promises'
 import { AgentMuxError, connectAgentMuxRpc, inspectSemanticRuntimeIdentity, type AgentMuxRpcParams } from '@agentmux/core'
 import { parseMeshNetworkResult, type MeshNetworkMethod, type MeshNetworkParams, type MeshOwner } from '@agentmux/core/mesh-network'
-import { ensureDesktopHost } from './desktop-host.js'
+import { checkInstalledDesktopHost, desktopHostConfiguration, ensureDesktopHost } from './desktop-host.js'
 import type { NodeOwnerMethod } from '../shared/node-publishing.js'
 
 async function ensurePrivateDirectory(path: string): Promise<void> {
@@ -16,8 +16,19 @@ async function ensurePrivateDirectory(path: string): Promise<void> {
 }
 
 /** One existing Host namespace for the separate Mesh identity. The App and its original Host stay bound. */
-export function localMeshIdentity(originalUserData: string) {
+export function localMeshIdentity(originalUserData: string, installed = false) {
   let preparing: Promise<MeshOwner> | undefined
+  let prepared: { socketPath: string; runtimeId: string | null; configuration: ReturnType<typeof desktopHostConfiguration> } | undefined
+  function configuration(scope: Awaited<ReturnType<typeof localMeshIdentityNamespace>>, runtimeId: string | null, retry = false) {
+    if (!prepared || prepared.socketPath !== scope.socketPath || prepared.runtimeId !== runtimeId ||
+      (retry && prepared.configuration.installedHost?.issue !== undefined)) {
+      prepared = { socketPath: scope.socketPath, runtimeId, configuration: desktopHostConfiguration(
+        join(scope.profile, 'agentmux.config.json'), join(scope.profile, 'connectors'), installed, scope.environment
+      ) }
+    }
+    return prepared.configuration
+  }
+
   async function start(expectedRuntimeId?: string) {
     const scope = await localMeshIdentityNamespace(originalUserData)
     const source = { storePath: scope.storePath, stateDirectory: dirname(scope.storePath) }
@@ -26,9 +37,7 @@ export function localMeshIdentity(originalUserData: string) {
     if (expectedRuntimeId && expectedRuntimeId !== previous) throw new AgentMuxError(
       'This Mac could not verify the previously selected Mesh identity. Restore that identity or use the original identity.', 'RUNTIME_OWNER_MISMATCH')
     for (const path of [scope.profile, scope.runtime, scope.state]) await ensurePrivateDirectory(path)
-    await ensureDesktopHost(scope.storePath, scope.socketPath, {
-      path: join(scope.profile, 'agentmux.config.json'), connectorDirectory: join(scope.profile, 'connectors'), environment: scope.environment
-    })
+    await ensureDesktopHost(scope.storePath, scope.socketPath, configuration(scope, previous, true), previous ?? undefined)
 
     const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: scope.socketPath } })
     const signal = AbortSignal.timeout(10_000)
@@ -51,6 +60,12 @@ export function localMeshIdentity(originalUserData: string) {
   }
 
   return {
+    /** Application startup maintenance is limited to a saved, already serving namespace. */
+    async maintainSelected(runtimeId: string) {
+      if (!installed) return
+      const scope = await localMeshIdentityNamespace(originalUserData)
+      await checkInstalledDesktopHost(scope.storePath, scope.socketPath, configuration(scope, runtimeId), runtimeId)
+    },
     async prepare(expectedRuntimeId?: string): Promise<MeshOwner> {
       preparing ??= start(expectedRuntimeId).finally(() => { preparing = undefined })
       const owner = await preparing

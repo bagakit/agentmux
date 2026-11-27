@@ -99,7 +99,7 @@ if (instanceRoleFromLock(app.requestSingleInstanceLock()).role === 'secondary') 
  * 都不会构造。运行时 owner、窗口、IPC、崩溃后的清理全在这个闭包里，第二实例一样都碰不到。
  */
 function startPrimaryInstance(): void {
-  const meshIdentity = localMeshIdentity(app.getPath('userData'))
+  const meshIdentity = localMeshIdentity(app.getPath('userData'), app.isPackaged)
   const spatialLinks = new SpatialLinkIngress(), webLinks = new WebUrlIngress(), webFiles = new WebFileIngress()
   registerSystemWebFileEvents(app, webFiles, () => { void app.whenReady().then(async () => {
     const window = workbenchWindow
@@ -572,6 +572,9 @@ function startPrimaryInstance(): void {
       recoverInterface: () => { void recoverInterface?.() }
     })))
     await createWindow(appReadyAtMs)
+    if (app.isPackaged) void workbenchUserState.readSavedMeshRuntimeId().then(runtimeId =>
+      runtimeId ? meshIdentity.maintainSelected(runtimeId) : undefined
+    ).catch(error => console.warn('The saved Mesh Host could not be checked after installation. Its original connection remains available.', error))
     if (workbenchWindow) void offerSessionDatabaseMigration(workbenchWindow, dialog, sessionStore).catch(error => {
       console.warn('Session database filename inspection was unavailable.', error)
     })

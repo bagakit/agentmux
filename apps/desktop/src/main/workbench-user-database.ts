@@ -336,19 +336,30 @@ export class WorkbenchUserDatabase {
     })
   }
 
-  /** Read the two saved Cluster settings without loading drafts, migrating a legacy file or opening a writer. */
-  async meshDiagnosticSettings() {
+  /** Read the requested Cluster settings without loading drafts or opening a writer. */
+  private async readSavedMeshFields(names: readonly ('meshGatewayRuntimeId' | 'meshDeviceLinks')[]) {
     const presence = await this.presence()
     let fields: JsonObject = {}
     if (presence === 'database') {
       fields = await this.use(db => Object.fromEntries(db.prepare(
-        "SELECT name, body FROM document_rows WHERE scope = 'state' AND name IN ('meshGatewayRuntimeId', 'meshDeviceLinks')"
-      ).all().map(row => [String(row.name), JSON.parse(String(row.body))])), true)
+        `SELECT name, body FROM document_rows WHERE scope = 'state' AND name IN (${names.map(() => '?').join(', ')})`
+      ).all(...names).map(row => [String(row.name), JSON.parse(String(row.body))])), true)
     } else if (presence === 'legacy') {
       if ((await lstat(this.legacyPath)).size > 4 * 1024 * 1024)
         throw issue('The legacy workbench exceeds the local diagnostic read budget.', 'DIAGNOSTIC_LEGACY_READ_LIMIT')
       fields = decodeWorkbenchUserState(await readFile(this.legacyPath, 'utf8')).state
     }
+    return { presence, fields }
+  }
+
+  async readSavedMeshRuntimeId(): Promise<string | null> {
+    const { fields: { meshGatewayRuntimeId } } = await this.readSavedMeshFields(['meshGatewayRuntimeId'])
+    if (meshGatewayRuntimeId != null && typeof meshGatewayRuntimeId !== 'string') throw invalid()
+    return meshGatewayRuntimeId ?? null
+  }
+
+  async meshDiagnosticSettings() {
+    const { presence, fields } = await this.readSavedMeshFields(['meshGatewayRuntimeId', 'meshDeviceLinks'])
     const selected = fields.meshGatewayRuntimeId, links = fields.meshDeviceLinks
     if (selected != null && typeof selected !== 'string' || links != null &&
         (!object(links) || !Array.isArray(links.saved) || links.bindings != null && !object(links.bindings))) throw invalid()
