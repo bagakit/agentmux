@@ -182,7 +182,7 @@ export function GlobalBoardSurface() {
     if (acknowledgementFailed(demand.id) || !demand.closureBasis ||
         action !== 'handoff') return null
     return <GoalCloseoutHandoff goalId={demand.id} delivery={demand.closeoutHandoff?.delivery} pending={Boolean(motePending[demand.id])}
-      error={moteErrors[demand.id]?.mode === 'closeout' ? moteErrors[demand.id]?.message : undefined} compact={compact} tone={tone}
+      error={moteErrors[demand.id]?.mode === 'closeout' ? moteErrors[demand.id]?.message : undefined} compact={compact} {...(tone ? { tone } : {})}
       onHandoff={() => void openMote(demand.id, 'closeout')} onOpen={() => void openMote(demand.id)} />
   }
   function rowAction(demand: DemandProjection, fact: GoalNextStepFact, compact = false) {
