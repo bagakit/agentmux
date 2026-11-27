@@ -96,18 +96,77 @@
         {
           "output": "G1s/N2wbWzRHQeeVjA==",
           "buffer": "normal",
-          "cursor": { "row": 0, "column": 3 },
+          "cursor": { "row": 0, "column": 4 },
           "cells": [
             { "row": 0, "column": 3, "chars": "A", "width": 1 }
           ]
         },
         {
-          "output": "zIFC",
+          "output": "zIE=",
           "buffer": "normal",
           "cursor": { "row": 0, "column": 4 },
           "cells": [
-            { "row": 0, "column": 2, "chars": "́", "width": 2 },
+            { "row": 0, "column": 2, "chars": "", "width": 1 },
+            { "row": 0, "column": 3, "chars": "Á", "width": 1 }
+          ]
+        },
+        {
+          "output": "Qg==",
+          "buffer": "normal",
+          "cursor": { "row": 0, "column": 4 },
+          "cells": [
+            { "row": 0, "column": 2, "chars": "", "width": 1 },
             { "row": 0, "column": 3, "chars": "B", "width": 1 }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "adjacent-wide-then-rejected",
+      "size": { "cols": 4, "rows": 3 },
+      "steps": [
+        {
+          "output": "G1s/N2wbWzJH55WMQeiqnsyI",
+          "buffer": "normal",
+          "cursor": { "row": 0, "column": 4 },
+          "cells": [
+            { "row": 0, "column": 1, "chars": "界", "width": 2 },
+            { "row": 0, "column": 2, "chars": "", "width": 0 },
+            { "row": 0, "column": 3, "chars": "Ä", "width": 1 }
+          ]
+        },
+        {
+          "output": "Qg==",
+          "buffer": "normal",
+          "cursor": { "row": 0, "column": 4 },
+          "cells": [
+            { "row": 0, "column": 1, "chars": "界", "width": 2 },
+            { "row": 0, "column": 2, "chars": "", "width": 0 },
+            { "row": 0, "column": 3, "chars": "B", "width": 1 }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "overwrite-wide-trailer",
+      "size": { "cols": 4, "rows": 3 },
+      "steps": [
+        {
+          "output": "G1s/N2wbWzJH55WMzIE=",
+          "buffer": "normal",
+          "cursor": { "row": 0, "column": 3 },
+          "cells": [
+            { "row": 0, "column": 1, "chars": "界́", "width": 2 },
+            { "row": 0, "column": 2, "chars": "", "width": 0 }
+          ]
+        },
+        {
+          "output": "G1szR1g=",
+          "buffer": "normal",
+          "cursor": { "row": 0, "column": 3 },
+          "cells": [
+            { "row": 0, "column": 1, "chars": "", "width": 1 },
+            { "row": 0, "column": 2, "chars": "X", "width": 1 }
           ]
         }
       ]

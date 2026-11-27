@@ -11,21 +11,29 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
-    "./conformance.json": "./conformance.json"
+    "./conformance.json": "./conformance.json",
+    "./headless": {
+      "types": "./dist/headless.d.ts",
+      "import": "./dist/headless.js"
+    }
   },
   "files": [
     "dist",
-    "conformance.json"
+    "conformance.json",
+    "LICENSE.xterm"
   ],
   "scripts": {
-    "build": "node ../../scripts/package-build-identity.mjs tsc -p tsconfig.json",
+    "build": "node ../../scripts/package-build-identity.mjs pnpm run build:artifacts",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "prepack": "pnpm build"
+    "prepack": "pnpm build",
+    "build:artifacts": "tsc -p tsconfig.json && node src/copy-headless.mjs"
   },
   "dependencies": {
-    "@xterm/addon-unicode11": "catalog:terminal"
+    "@xterm/addon-unicode11": "catalog:terminal",
+    "@xterm/headless": "catalog:terminal"
   },
   "devDependencies": {
-    "typescript": "^5.9.0"
+    "typescript": "^5.9.0",
+    "@types/node": "^24.0.0"
   }
 }

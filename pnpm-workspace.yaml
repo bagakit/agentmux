@@ -48,3 +48,4 @@ patchedDependencies:
   '@larksuiteoapi/node-sdk@1.76.0': patches/@larksuiteoapi__node-sdk@1.76.0.patch
   '@xterm/addon-image@0.10.0-beta.300': patches/@xterm__addon-image@0.10.0-beta.300.patch
   '@xterm/addon-search@0.17.0-beta.300': patches/@xterm__addon-search@0.17.0-beta.300.patch
+  '@xterm/headless@6.1.0-beta.302': patches/@xterm__headless@6.1.0-beta.302.patch

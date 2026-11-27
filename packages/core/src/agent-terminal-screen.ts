@@ -1,5 +1,5 @@
 import { activateTerminalUnicodeWidth, applyTerminalCheckpoint, TERMINAL_PARSER_OPTIONS, UNICODE_WIDTH_VERSION } from '@agentmux/terminal-semantics'
-import headless, { type Terminal as HeadlessTerminal } from '@xterm/headless'
+import { Terminal, type HeadlessTerminal } from '@agentmux/terminal-semantics/headless'
 import {
   AGENT_COMPOSER_SCAN_BACK_ROWS,
   AGENT_SCREEN_SCROLLBACK_ROWS
@@ -8,7 +8,6 @@ import { AgentMuxError, agentMuxCancellationError } from './errors.js'
 import { assertTerminalCheckpointRestore, terminalCheckpointHistoryPolicy } from './terminal-continuation.js'
 import type { AgentMuxTerminalCheckpoint, AgentTerminalScreenSnapshot } from './types.js'
 
-const { Terminal } = headless
 
 export type AgentTerminalScreenChunk = {
   startByte: number
