@@ -33,29 +33,74 @@ function cursor(value: string | undefined): Cursor | null {
   } catch { return null }
 }
 
-/** One bounded read of already loaded owners. No card, Reader, request, subscription or navigation mounts here. */
-export function readFocusGroups<M extends Exclude<FocusMethod, 'focus.agents'>>(state: AppState, input: { method: M; params: FocusParams[M] }, source: AgentMuxFocusSource,
-  locations: FocusReadLocations = unknownLocations): FocusResults[M] {
-  const params = parseFocusParams(input.method, input.params)
-  source = parseFocusSource(source)
-  const now = Date.now(), catalog = workbenchSelectionCatalog(state)
-  const projection = createFocusProjectionSelector()(state, true, 'metadata', true)
+type FocusReadReference = readonly [key: string, reference: { hostId: string; contextId: string }]
+type FocusReadGroup = {
+  scope: AgentMuxFocusScope; name: string; identityStatus: 'confirmed' | 'unconfirmed'
+  references: Set<string>; topicWorkspaces: Set<string>
+}
+const selectFocusReadContexts = createFocusProjectionSelector()
+
+function projectFocusReadDirectory(state: AppState, locations: FocusReadLocations, now: number,
+  projection: ReturnType<typeof selectFocusReadContexts>, catalog: ReturnType<typeof workbenchSelectionCatalog>,
+  tabs: ReturnType<typeof workbenchNavigationTabs>) {
   const contexts = [...projection.contexts, ...projection.coordinationContexts]
-  const identities = createFocusContextIdentitySelector()(catalog, workbenchNavigationTabs(state.tabs), contexts,
+  const identities = createFocusContextIdentitySelector()(catalog, tabs, contexts,
     state.config, state.layouts, locations.executionFor, locations.known, locations.originalGraph)
   const raw = deriveFocusProjectLanes([...projection.laneContexts, ...projection.coordinationContexts], state.config, undefined, identities, now, state.scratchTopicSnapshots)
   const lanes = deriveFocusCollectionLanes(raw, catalog, { bindings: state.spaceZoneBindings, categories: state.topicCategories })
   const resources = [...state.config?.workspaces ?? [], ...contexts.flatMap(context => context.workspace ? [context.workspace] : [])]
-  const groups = new Map<string, { scope: AgentMuxFocusScope; name: string; identityStatus: 'confirmed' | 'unconfirmed'; references: Set<string> }>()
+  const groups = new Map<string, FocusReadGroup>()
   for (const lane of lanes) {
     const scope = focusGroupReadScope(lane, resources)
     if (!scope) continue
     const key = JSON.stringify(scope), prior = groups.get(key)
     const group = prior ?? { scope, name: lane.collection ? lane.name : resources.find(resource => resource.hostId === lane.hostId && resource.id === lane.projectWorkspaceId)?.name ?? lane.labels[0] ?? lane.name,
-      identityStatus: lane.collection && !lane.collection.confirmed || lane.locationUnconfirmed ? 'unconfirmed' as const : 'confirmed' as const, references: new Set<string>() }
+      identityStatus: lane.collection && !lane.collection.confirmed || lane.locationUnconfirmed ? 'unconfirmed' as const : 'confirmed' as const,
+      references: new Set<string>(), topicWorkspaces: new Set<string>() }
     for (const ref of lane.contextRefs) group.references.add(focusContextIdentityKey(ref.hostId, ref.id))
+    for (const topic of lane.collection?.topics ?? []) group.topicWorkspaces.add(topic.workspaceId)
     groups.set(key, group)
   }
+  const byReference = new Set(contexts.map(context => focusContextIdentityKey(context.hostId, context.id)))
+  const directory = [...groups].sort(([a], [b]) => compare(a, b))
+  const byScope = new Map(directory.map(([key, group]) => {
+    const keys = [...group.references].sort(compare)
+    const members: FocusReadReference[] = keys.map(key => {
+      const [hostId, contextId] = JSON.parse(key) as [string, string]
+      return [key, { hostId, contextId }]
+    })
+    return [key, { group, keys, members, positions: new Map(keys.map((key, index) => [key, index])),
+      membership: hash([keys, keys.map(key => [key, true, byReference.has(key)])]),
+      memberUnknown: keys.some(key => !byReference.has(key)) }] as const
+  }))
+  const directoryMembership = hash([...byScope].map(([key, scope]) => [key, scope.keys]))
+  return { byScope, byReference, directory, directoryMembership, identities,
+    positions: new Map(directory.map(([key], index) => [key, index])),
+    sessions: new Map(state.sessions.map(session => [focusContextIdentityKey(session.hostId, session.id), session])) }
+}
+
+let previousDirectory: { facts: readonly unknown[]; directory: ReturnType<typeof projectFocusReadDirectory> } | undefined
+
+/** Pagination retains only the index of unchanged accepted facts, never a stale page. */
+function focusReadDirectory(state: AppState, locations: FocusReadLocations, now: number) {
+  const projection = selectFocusReadContexts(state, true, 'metadata', true)
+  const catalog = workbenchSelectionCatalog(state), tabs = workbenchNavigationTabs(state.tabs)
+  const facts = [projection, catalog, tabs, state.sessions, state.config, state.layouts, state.scratchTopicSnapshots,
+    state.spaceZoneBindings, state.topicCategories, locations.known, locations.executionFor, locations.originalGraph]
+  const previous = previousDirectory
+  if (previous && facts.every((fact, index) => fact === previous.facts[index])) return previous.directory
+  const directory = projectFocusReadDirectory(state, locations, now, projection, catalog, tabs)
+  previousDirectory = { facts, directory }
+  return directory
+}
+
+/** One bounded read of already loaded owners. No card, Reader, request, subscription or navigation mounts here. */
+export function readFocusGroups<M extends Exclude<FocusMethod, 'focus.agents'>>(state: AppState, input: { method: M; params: FocusParams[M] }, source: AgentMuxFocusSource,
+  locations: FocusReadLocations = unknownLocations): FocusResults[M] {
+  const params = parseFocusParams(input.method, input.params)
+  source = parseFocusSource(source)
+  const now = Date.now()
+  const { byScope, byReference, directory, directoryMembership, identities, positions, sessions } = focusReadDirectory(state, locations, now)
   const sourceStatuses: Array<{ source: string; status: 'observed' | 'unconfirmed' | 'unavailable' }> = [
     { source: 'loaded-sessions', status: state.loading ? 'unconfirmed' : 'observed' },
     { source: 'original-spatial-document', status: locations.known ? 'observed' : 'unconfirmed' }
@@ -64,7 +109,6 @@ export function readFocusGroups<M extends Exclude<FocusMethod, 'focus.agents'>>(
   // Never borrow local SID facts for those references or cause a fresh read to improve coverage.
   const issues: Array<{ code: string; message: string }> = []
   const pageSize = params.limit ?? FOCUS_PAGE_DEFAULT
-  const directory = [...groups].sort(([a], [b]) => compare(a, b))
   const read = input.method === 'focus.read' ? params as FocusParams['focus.read'] : null
   for (const [key, observation] of Object.entries(state.mountedSpaceObservations)) {
     let relevant = !read
@@ -79,34 +123,46 @@ export function readFocusGroups<M extends Exclude<FocusMethod, 'focus.agents'>>(
     }
     if (relevant) sourceStatuses.push({ source: 'mounted-space:' + key, status: observation.error ? 'unavailable' : 'unconfirmed' })
   }
-  const group = read ? groups.get(JSON.stringify(read.scope)) : undefined
-  const topicSources = read ? new Set(lanes.filter(lane => lane.collection && JSON.stringify(focusGroupReadScope(lane, resources)) === JSON.stringify(read.scope))
-    .flatMap(lane => lane.collection!.topics.map(topic => topic.workspaceId))) : new Set(Object.keys(state.scratchTopicSnapshots))
+  const originalScope = read ? byScope.get(JSON.stringify(read.scope)) : undefined
+  const group = originalScope?.group
+  const topicSources = read ? group?.topicWorkspaces ?? [] : Object.keys(state.scratchTopicSnapshots)
   for (const workspaceId of topicSources) {
     const snapshot = state.scratchTopicSnapshots[workspaceId], confirmed = Boolean(snapshot && snapshot.topics !== null && !snapshot.error && !snapshot.discoveryError && !snapshot.reading)
     sourceStatuses.push({ source: 'topic-directory:' + workspaceId, status: confirmed ? 'observed' : 'unconfirmed' })
     if (!confirmed) issues.push({ code: 'FOCUS_METADATA_UNCONFIRMED', message: 'The original Topic directory metadata update is unconfirmed. Cached members and their original references remain readable.' })
   }
-  const byReference = new Map(contexts.map(context => [focusContextIdentityKey(context.hostId, context.id), context]))
-  const selected = read ? read.selection.kind === 'members' ? read.selection.references.map(reference => [focusContextReferenceKey(reference), reference] as const)
-    : [...group?.references ?? []].sort(compare).map(key => { const [hostId, contextId] = JSON.parse(key) as [string, string]; return [key, { hostId, contextId }] as const }) : []
+  const selection = read?.selection
+  const explicitSelection = selection?.kind === 'members'
+  const selected: readonly FocusReadReference[] = explicitSelection ? selection.references.map(reference => [focusContextReferenceKey(reference), reference])
+    : originalScope?.members ?? []
   const all = read ? selected : directory
-  const membership = hash(read ? [[...group?.references ?? []].sort(compare), selected.map(([key]) => [key, group?.references.has(key) ?? false, byReference.has(key)])]
-    : directory.map(([key, item]) => [key, [...item.references].sort(compare)]))
+  const membership = !read ? directoryMembership : explicitSelection
+    ? hash([originalScope?.keys ?? [], selected.map(([key]) => [key, group?.references.has(key) ?? false, byReference.has(key)])])
+    : originalScope?.membership ?? hash([[], []])
   const request = hash(read ? { scope: read.scope, selection: read.selection } : { method: input.method })
   const prior = cursor(params.cursor)
-  const changed = Boolean(params.cursor && (!prior || JSON.stringify(prior.source) !== JSON.stringify(source) || prior.request !== request || prior.membership !== membership || !all.some(([key]) => key === prior.after)))
+  const after = prior ? !read ? positions.get(prior.after) ?? -1 : explicitSelection
+    ? selected.findIndex(([key]) => key === prior.after) : originalScope?.positions.get(prior.after) ?? -1 : -1
+  const changed = Boolean(params.cursor && (!prior || JSON.stringify(prior.source) !== JSON.stringify(source) || prior.request !== request || prior.membership !== membership || after < 0))
   if (changed) issues.push({ code: 'FOCUS_CONTINUATION_CHANGED', message: 'The original Focus source or membership changed. Read the first page again; these pages are not a complete snapshot.' })
   if (read && !group) issues.push({ code: 'FOCUS_GROUP_UNCONFIRMED', message: 'The original Focus group is not currently confirmed. Its exact references are retained; no other group was substituted.' })
   else if (group?.identityStatus === 'unconfirmed') issues.push({ code: 'FOCUS_GROUP_UNCONFIRMED', message: 'This is the original unconfirmed Focus group bucket, not a confirmed Category identity.' })
-  const offset = prior && !changed ? all.findIndex(([key]) => key === prior.after) + 1 : 0
+  const offset = changed ? 0 : after + 1
   const slice = changed ? [] : all.slice(offset, offset + pageSize)
-  const memberChanged = Boolean(read && selected.some(([key]) => !group?.references.has(key) && byReference.has(key)))
-  const memberUnknown = Boolean(read && selected.some(([key]) => !byReference.has(key)))
+  const memberChanged = explicitSelection && selected.some(([key]) => !group?.references.has(key) && byReference.has(key))
+  const memberUnknown = explicitSelection ? selected.some(([key]) => !byReference.has(key)) : originalScope?.memberUnknown ?? false
   const pinKeys = read ? savedFocusAgentPinKeys(state.pinnedItems) : undefined
   const runtimeByHost = pinKeys?.size ? focusAgentSourceRoutes(state).runtimeByHost : undefined
+  // Activity and its excerpt can age even as membership stays fixed. Run the
+  // same live projection only for the returned members.
+  const pageSessions = read ? slice.flatMap(([key]) => {
+    const session = sessions.get(key)
+    return session ? [session] : []
+  }) : []
+  const page = pageSessions.length ? createFocusProjectionSelector()({ ...state, sessions: pageSessions }, true, 'metadata', true) : null
+  const pageContexts = new Map([...page?.contexts ?? [], ...page?.coordinationContexts ?? []].map(context => [focusContextIdentityKey(context.hostId, context.id), context]))
   const items = read ? slice.map(([key, value]): AgentMuxFocusMember => {
-    const reference = value as { hostId: string; contextId: string }, context = byReference.get(key)
+    const reference = value as { hostId: string; contextId: string }, context = pageContexts.get(key)
     const observed = Boolean(context && group?.references.has(key)), availability = observed ? 'observed' : context ? 'changed' : 'unconfirmed'
     const identity = context ? identities.get(key) : undefined
     const pinKey = context && focusAgentPinKey(context)
