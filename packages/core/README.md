@@ -99,40 +99,65 @@ Run 的身份就是 `{ runId }`，关闭 Client 不会停止 Run。
 
 ### 创建与首个 Prompt
 
-```ts
-await client.connect() // Load Session and Provider observation on the same Runtime.
-const session = await client.createAgent({
-  providerId: 'codex',
-  executorId: 'codex',
-  workspacePath: process.cwd(),
-  injectAgentMuxGuide: true,
-  prompt: 'Inspect the failing test'
-})
-const status = await client.statusAgent(session.agentSessionId)
-const nativeHandle = status.session.nativeHandle
-if (nativeHandle?.kind !== 'provider') throw new Error('Codex native session is not ready')
-const byNative = client.resolveAgentSession({
-  kind: 'provider-native',
-  providerId: nativeHandle.providerId,
-  sessionId: nativeHandle.sessionId
-})
-```
-
-需要报告首个 Prompt 的投递结果时，使用同一次创建的公开 API：
+将下面的示例保存为 `create-agent.ts`。在已安装并登录 Codex 的 Node 24 环境中，将 `AGENTMUX_RUNTIME_DIRECTORY` 和 `AGENTMUX_STATE_DIRECTORY` 设为同一本机 owner 使用的绝对路径。在自己的私有目录选一个尚未使用的意图文件，运行 `node create-agent.ts create /absolute/private/intent.json`。结果不确定时，使用相同的目录配置和文件运行 `node create-agent.ts inspect /absolute/private/intent.json`。
 
 ```ts
-const { session, creation } = await client.createAgentWithDelivery({
-  providerId: 'codex',
-  executorId: 'codex',
-  workspacePath: process.cwd(),
-  injectAgentMuxGuide: true,
-  createOperationId: mintObjectId(),
-  prompt: 'Inspect the failing test'
-})
-console.log(session.agentSessionId, creation.initialPrompt)
+import { open, readFile } from 'node:fs/promises'
+import { dirname, isAbsolute } from 'node:path'
+import { connectLocalAgentMux, mintObjectId, type AgentMuxAgentCreateInput } from '@agentmux/core'
+
+const [action, path] = process.argv.slice(2)
+const runtimeDirectory = process.env.AGENTMUX_RUNTIME_DIRECTORY ?? ''
+const stateDirectory = process.env.AGENTMUX_STATE_DIRECTORY ?? ''
+if ((action !== 'create' && action !== 'inspect') || !path ||
+    ![path, runtimeDirectory, stateDirectory].every(isAbsolute)) {
+  throw new Error('Choose create or inspect and supply absolute intent, Runtime and state paths.')
+}
+const owner = { runtimeDirectory, stateDirectory }
+type Intent = { owner: typeof owner; request: AgentMuxAgentCreateInput & { createOperationId: string } }
+let intent: Intent
+if (action === 'create') {
+  intent = { owner, request: { createOperationId: mintObjectId(), providerId: 'codex', executorId: 'codex',
+    workspacePath: process.cwd(), injectAgentMuxGuide: true, prompt: 'Inspect the failing test' } }
+  const file = await open(path, 'wx', 0o600)
+  try {
+    await file.writeFile(JSON.stringify(intent), 'utf8')
+    await file.sync()
+  } finally {
+    await file.close()
+  }
+  const directory = await open(dirname(path), 'r')
+  try { await directory.sync() } finally { await directory.close() }
+} else {
+  intent = JSON.parse(await readFile(path, 'utf8')) as Intent
+  if (intent.owner.runtimeDirectory !== runtimeDirectory || intent.owner.stateDirectory !== stateDirectory) {
+    throw new Error('Inspect the intent using its original Runtime and state directories.')
+  }
+}
+
+const client = await connectLocalAgentMux()
+try {
+  if (action === 'create') {
+    const { session, creation } = await client.createAgentWithDelivery(intent.request)
+    console.log(session.agentSessionId, session.run.runId, creation.initialPrompt)
+  } else {
+    const original = await client.inspectAgentCreation({ createOperationId: intent.request.createOperationId })
+    if (original.kind === 'prepared-agent-creation' || original.kind === 'closed-agent-creation') {
+      console.log(original.kind, original.agentSessionId, original.observation?.retainedRun.runId ?? 'Run unconfirmed')
+    } else if (original.kind === 'agent') {
+      console.log(original.kind, original.agentSessionId, original.run.runId, original.creation?.initialPrompt ?? 'unknown')
+    } else {
+      console.log(original.kind, original.agentSessionId)
+    }
+  }
+} finally {
+  await client.dispose()
+}
 ```
 
-`createAgent` 返回同一次创建的 Session；`createAgentWithDelivery` 另外返回 `promptConfirmed` 和 `creation`。`creation.createOperationId` 是关联标识，不能凭它盲目重试创建。`initialPrompt` 取值 `not-requested`、`confirmed`、`unconfirmed` 或 `unknown`，不说明任务是否被接受或执行。Agent 已启动但保存投递结果失败时，这次调用仍返回实际回执、发出明确提醒并保留健康 Run；之后的持久查询如实保留 `unknown`，不会据此自动重发。
+`inspectAgentCreation` 只读原操作。准备记录可能已有 Native 确认的原 Run，此时仍要区分正式 Session 记录和首句投递回执。查询失败或回执未知时保留原意图文件，以原 ID 继续核对。`createAgent` 返回同一次创建的 Session，`createAgentWithDelivery` 还返回 `promptConfirmed` 和 `creation`。`initialPrompt` 取值 `not-requested`、`confirmed`、`unconfirmed` 或 `unknown`，任务是否被接受或执行由各自的原回执表达。Agent 已启动但保存投递结果失败时，这次调用仍返回实际回执、发出明确提醒并保留健康 Run，之后的持久查询如实保留 `unknown`。
+
+创建确认后，用 `statusAgent(session.agentSessionId)` 查看原 Session 与 Provider handle。也可以把已确认的原生标识传给 `resolveAgentSession({ kind: 'provider-native', providerId, sessionId })` 查找同一 Agent。
 
 声明了初始化控制的受管启动，先确认原生对象再连接终端；初始输入在启动前持久保存，并通过同一个输入 owner 提交。`terminalFrontend.initialization` 分别报告准备、创建、就绪、失败和未知；后台进程仍在运行不等于这些步骤成功。用 `creation.initialInputKey` 调用 `inspectAgentPromptSubmission(key)` 核对回执。投递未知时保留原操作。公开 Session 保留初始输入的回执与意图摘要。正文读取边界见「初始输入与公共消费」（仓库 `docs/architecture/agent-session-recovery.md`）。
 

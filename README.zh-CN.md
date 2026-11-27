@@ -323,30 +323,9 @@ amux settings set appearance.appIcon huihuan   # qingzhuan · huihuan · zheyu �
 
 ## 接入 Core
 
-在已安装 `@agentmux/core`、本机已安装并登录 Codex 的 Node 宿主中：
+在已安装 `@agentmux/core`、本机已安装并登录 Codex 的 Node 宿主中，按 [SDK 快速开始](packages/core/README.md#创建与首个-prompt) 创建 Agent。示例在派发前保存原请求，回复丢失后可以用同一操作核对创建和首个 Prompt 回执。
 
-```ts
-import { connectLocalAgentMux, mintObjectId } from '@agentmux/core'
-
-const client = await connectLocalAgentMux()
-try {
-  const { session, creation } = await client.createAgentWithDelivery({
-    providerId: 'codex',
-    executorId: 'codex',                 // 默认 Executor 的 id 与 Provider id 相同
-    workspacePath: process.cwd(),
-    injectAgentMuxGuide: true,
-    createOperationId: mintObjectId(),   // 保留它：结果不确定时用它核对这次创建
-    prompt: '检查仓库，说明当前结构和需要验证的内容'
-  })
-  console.log(session.agentSessionId, creation.initialPrompt)
-} finally {
-  await client.dispose()                 // 只释放这个 client，不停止 Run
-}
-```
-
-- `creation.initialPrompt` 记录首个 Prompt 是否送达：`confirmed`、`unconfirmed`、`unknown` 或 `not-requested`。它不说明任务是否完成。
-- 保留 `createOperationId`。结果不确定时，按 [Core 接入说明](packages/core/README.md#agent-调用与输入) 用它核对这次创建，同一个 ID 不会启动第二个 Agent；不要换新 ID 重建。
-- 只需要终端时，用 `connectLocalAgentMuxRuntime()`：它只连接物理 Runtime，不等待 Session 与 Provider 观察。
+只需要终端时，用 `connectLocalAgentMuxRuntime()` 连接物理 Runtime，无需等待 Session 与 Provider 观察。
 
 会话接回、后续 Prompt、结构化回答、Terminal、Attachment 与可恢复输入，见 [Core 接入说明](packages/core/README.md#agent-调用与输入)。
 

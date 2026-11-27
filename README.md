@@ -323,30 +323,9 @@ amux settings set appearance.appIcon huihuan   # qingzhuan · huihuan · zheyu �
 
 ## Use the Core
 
-In a Node host with `@agentmux/core` installed and Codex installed and signed in:
+In a Node host with `@agentmux/core` installed and Codex installed and signed in, follow the [SDK quickstart](packages/core/README.md#创建与首个-prompt). It saves the original creation request before starting the Agent and shows how to check the same operation and first-prompt receipt if the reply is lost.
 
-```ts
-import { connectLocalAgentMux, mintObjectId } from '@agentmux/core'
-
-const client = await connectLocalAgentMux()
-try {
-  const { session, creation } = await client.createAgentWithDelivery({
-    providerId: 'codex',
-    executorId: 'codex',                 // the default Executor id equals the Provider id
-    workspacePath: process.cwd(),
-    injectAgentMuxGuide: true,
-    createOperationId: mintObjectId(),   // keep it: it identifies this creation if the result is unclear
-    prompt: 'Inspect the repository and explain its structure and what needs verifying'
-  })
-  console.log(session.agentSessionId, creation.initialPrompt)
-} finally {
-  await client.dispose()                 // releases this client only; Runs keep going
-}
-```
-
-- `creation.initialPrompt` records whether the first prompt was delivered: `confirmed`, `unconfirmed`, `unknown` or `not-requested`. It says nothing about whether the task is done.
-- Keep the `createOperationId`. If the result is unclear, check this creation with it as the [Core guide](packages/core/README.md#agent-调用与输入) describes; the same ID never starts a second agent. Don't create again with a new ID.
-- For terminals only, use `connectLocalAgentMuxRuntime()`. It connects to the physical runtime without waiting for session and Provider observation.
+For terminals only, use `connectLocalAgentMuxRuntime()`. It connects to the physical runtime without waiting for session and Provider observation.
 
 Reattaching, follow-up prompts, structured answers, terminals, attachments and recoverable input are covered in the [Core guide](packages/core/README.md#agent-调用与输入).
 
