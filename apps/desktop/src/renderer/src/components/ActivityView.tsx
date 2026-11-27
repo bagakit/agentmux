@@ -684,11 +684,23 @@ export function ActivityView({
     if (inView) setLocatedMessageKey(sourceKey)
     return inView
   }
+  function revealSource(sourceKey: string) {
+    setLocatedMessageKey(sourceKey)
+    if (sourceKey !== locatedMessageKey || !feedEl) return
+    // The same target may have been closed while its position is still highlighted.
+    // Reopen its retained native disclosures before measuring and focusing the original.
+    const originals = Array.from(feedEl.querySelectorAll<HTMLDetailsElement>('details[data-original-contribution]'))
+      .filter(node => node.dataset.messageSourceKey === sourceKey)
+    const original = originals.length === 1 ? originals[0] : undefined
+    for (let detail: HTMLDetailsElement | null | undefined = original; detail && feedEl.contains(detail); detail = detail.parentElement?.closest('details')) {
+      if (!detail.open) detail.open = true
+    }
+  }
   const revealLoadedRecord: RevealConversationItem = async (reference, routeHostId = executionHostId) => {
     if (routeHostId !== executionHostId || reference.agentSessionId !== sessionId) return { kind: 'unavailable', message: 'This point belongs to another original conversation. Its reference is kept.' }
     const sourceKey = conversationMessageSourceKey(reference.agentSessionId, reference.source)
     if (!originalConversationRecords.some(record => record.sourceHostId === reference.hostId && conversationMessageSourceKey(record.agentSessionId, record.source) === sourceKey)) return { kind: 'unavailable', message: 'The original source Host is unconfirmed or does not match this record. Its reference and content are kept.' }
-    if (sourceKey) { setLocatedMessageKey(sourceKey); await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))) }
+    if (sourceKey) { revealSource(sourceKey); await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))) }
     return sourceKey && locateLoadedRecord(sourceKey, () => readingEnabled)
       ? { kind: 'located' } : { kind: 'unavailable', message: 'The exact original record is not in this loaded reading window. The point is kept; read earlier records or reconnect its original source, then try again.' }
   }
@@ -738,7 +750,7 @@ export function ActivityView({
       if (!revealRequest.present()) revealRequest.complete(false)
       return
     }
-    setLocatedMessageKey(revealRequest.sourceKey)
+    revealSource(revealRequest.sourceKey)
     const frame = requestAnimationFrame(() => {
       if (!revealRequest.isCurrent() || !feedEl.isConnected) { revealRequest.complete(false); return }
       const current = readingWindow.inspect()
