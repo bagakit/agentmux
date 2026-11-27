@@ -27,7 +27,7 @@ export async function configOwnerFixture(overrides: Partial<AppConfig> = {}) {
   const save = vi.fn(async (next: AppConfig) => await saveRuntimeConfig({
     runtime, configWriter: store, next: store.validate(next)
   }))
-  const owner = new ConfigOwner({ read: () => current, save, publish,
+  const owner = new ConfigOwner({ read: () => current, save: (next, writeAttempted) => { writeAttempted(); return save(next) }, publish,
     recoverSaved: async () => await confirmRuntimeConfig({ runtime, configWriter: store, saved: await store.readSaved() }) })
   return { owner, store, save, publish, runtime, bytes: () => readFile(store.filePath, 'utf8'),
     disk: async () => JSON.parse(await readFile(store.filePath, 'utf8')) as AppConfig }

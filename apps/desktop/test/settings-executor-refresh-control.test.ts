@@ -1,5 +1,5 @@
 import { executorEnvironmentRevision } from '../src/shared/executor-probe-context.js'
-import { settingsWorkbenchWindows, settingsWorkspaceFiles, prepareSettingsIpcDirectory } from './helpers/settings-ipc-fixture.js'
+import { settingsWorkbenchWindows, prepareSettingsIpcDirectory } from './helpers/settings-ipc-fixture.js'
 import { testWorkbenchUserState } from './helpers/workbench-user-state-fixture'
 import { testAppDocumentSources } from "./helpers/app-document-fixture"
 import { localRuntimeConnector } from './helpers/local-runtime-connector.js'
@@ -16,13 +16,14 @@ import type { AppConfig } from '../src/shared/contracts.js'
 import type { RuntimePreparation } from '../src/main/runtime-controller.js'
 import type { ScratchTopics } from '../src/main/scratch-topics.js'
 
-const ipc = vi.hoisted(() => ({ root: '', failurePath: '',
+const ipc = vi.hoisted(() => ({ root: '', failurePath: '', statBarrier: undefined as Promise<void> | undefined,
   handlers: new Map<string, (event: IpcMainInvokeEvent, ...values: unknown[]) => unknown>(),
   execute: undefined as ((request: AgentMuxControlRequest) => Promise<AgentMuxControlResult>) | undefined
 }))
 vi.mock('node:fs/promises', async original => {
   const actual = await original<typeof import('node:fs/promises')>()
   return { ...actual, stat: async (...args: Parameters<typeof actual.stat>) => {
+    if (ipc.statBarrier && String(args[0]) === join(ipc.root, 'executable')) await ipc.statBarrier
     if (ipc.failurePath && String(args[0]) === ipc.failurePath) throw Object.assign(new Error('controlled executable I/O failure'), { code: 'EIO' })
     return await actual.stat(...args)
   } }
@@ -56,26 +57,31 @@ import { ContinuousProgressLoopManager } from '@agentmux/host/continuous-progres
 import { ContinuousProgressLoopStore } from '@agentmux/host/continuous-progress-loop-store'
 
 const roots: string[] = [], exec = promisify(execFile)
-afterEach(async () => { ipc.failurePath = ''; vi.restoreAllMocks(); await Promise.all(roots.splice(0).map(path => rm(path, { recursive: true }))) })
+afterEach(async () => { ipc.failurePath = ''; ipc.statBarrier = undefined; vi.restoreAllMocks(); await Promise.all(roots.splice(0).map(path => rm(path, { recursive: true }))) })
 const envelope = { schemaVersion: AGENTMUX_CONTROL_SCHEMA_VERSION, requestId: 'exact-refresh', operation: 'settings.executors.refresh' } as const
 
 async function registered() {
   const root = await mkdtemp(join(tmpdir(), 'amux-refresh-main-')); roots.push(root); ipc.root = root
   await prepareSettingsIpcDirectory(root)
-  const executable = join(root, 'executable'), directory = join(root, 'directory')
+  const executable = join(root, 'executable'), directory = join(root, 'directory'), project = join(root, 'workspace')
   await writeFile(executable, '#!/bin/sh\n'); await chmod(executable, 0o755); await mkdir(directory)
+  await mkdir(project)
+  await exec('git', ['init', '-q', project])
+  await writeFile(join(project, 'draft.txt'), 'Local work survives the Host outage.\n')
   const store = new ConfigStore(join(root, 'config.json'))
   const config = await store.save({ ...structuredClone(DEFAULT_CONFIG), hosts: [DEFAULT_CONFIG.hosts[0]!,
     { id: '--help', kind: 'ssh', label: 'Remote label', hostname: 'literal.invalid', user: 'saved', port: 2202 }],
     executors: { first: { label: 'Saved label', providerId: 'codex', command: executable, args: [], env: { PRIVATE_VALUE: 'do-not-expose' }, injectAgentMuxGuide: true },
       second: { label: 'Second label', providerId: 'claude', command: directory, args: [], env: {}, injectAgentMuxGuide: true } },
-    workspaces: [{ id: '__scratch__', name: 'Private Topics', path: join(root, 'topics'), hostId: 'local', kind: 'folder' }] })
+    workspaces: [{ id: '__scratch__', name: 'Private Topics', path: join(root, 'topics'), hostId: 'local', kind: 'folder' },
+      { id: 'workspace', name: 'Local development', path: project, hostId: 'local', kind: 'folder' }] })
   // Actual Core classifier and RuntimeController owner; connection lifecycle ports are controlled.
   // The remote client below is not a real SSH Runtime and cannot establish SSH support.
   const clients = config.hosts.map(() => {
     const client = new AgentMuxClient({ store: new AgentMuxMemoryAgentSessionStore() })
     vi.spyOn(client, 'connect').mockRejectedValue(new Error('Runtime unavailable during pure executable observation')); vi.spyOn(client, 'dispose').mockResolvedValue()
-    vi.spyOn(client, 'probeExecutorAvailability')
+    vi.spyOn(client, 'probeExecutorAvailability').mockRejectedValue(Object.assign(new Error('The semantic Host socket is unavailable.'), { code: 'CONTROL_CONNECTION_FAILED' }))
+    vi.spyOn(client, 'sessionHistorySources').mockRejectedValue(Object.assign(new Error('The semantic Host socket is unavailable.'), { code: 'CONTROL_CONNECTION_FAILED' }))
     return client
   })
   const runtime = new RuntimeController(new AgentMuxMemoryAgentSessionStore(), localRuntimeConnector)
@@ -94,11 +100,12 @@ async function registered() {
     async () => { throw new Error('Refresh cannot observe progress input') })
   ipc.handlers.clear(); ipc.execute = undefined
   const dispose = await registerIpc({ workbenchWindows: settingsWorkbenchWindows({ webContents: sender } as unknown as BrowserWindow), workbenchUserState: testWorkbenchUserState(), appDocumentSources: testAppDocumentSources(sender), initialConfig: await store.get(), window: { setBackgroundColor: vi.fn(), isDestroyed: () => false, webContents: sender } as unknown as BrowserWindow,
-    configStore: store, runtime, progressLoops, scratchTopics: { setNameAudit: vi.fn(), normalizeDirectoryIdentities: vi.fn(async () => {}) } as unknown as ScratchTopics,
-    workspaceFiles: settingsWorkspaceFiles() })
+    configStore: store, runtime, progressLoops, scratchTopics: { setNameAudit: vi.fn(), normalizeDirectoryIdentities: vi.fn(async () => {}) } as unknown as ScratchTopics })
   expect(ipc.execute).toBeTypeOf('function'); expect(ipc.handlers.get('executors:detect')).toBeTypeOf('function')
-  return {  root, config, executable, directory, clients, runtime, prepare, sender, dispose, execute: ipc.execute!,
-    native: (executorId: unknown, hostId: unknown) => ipc.handlers.get('executors:detect')!({ senderFrame: Reflect.get(sender as object, 'mainFrame'), sender } as unknown as IpcMainInvokeEvent, executorId, hostId),
+  const invoker = { senderFrame: Reflect.get(sender as object, 'mainFrame'), sender } as unknown as IpcMainInvokeEvent
+  return {  root, config, executable, directory, clients, runtime, prepare, sender, store, dispose, execute: ipc.execute!,
+    invoke: (channel: string, ...args: unknown[]) => ipc.handlers.get(channel)!(invoker, ...args),
+    native: (executorId: unknown, hostId: unknown) => ipc.handlers.get('executors:detect')!(invoker, executorId, hostId),
     bytes: () => readFile(store.filePath, 'utf8') }
 }
 
@@ -115,7 +122,7 @@ describe('Executor Refresh reaches the registered Main configuration owner', () 
         { timeout: 5_000, env: { ...process.env, AGENTMUX_RUNTIME_DIRECTORY: f.root, AGENTMUX_ENV: undefined, AGENTMUX_AGENT_SESSION_ID: undefined, AGENTMUX_AGENT_CAPABILITY: undefined } })
       expect(JSON.parse(result.stdout).result).toEqual({ input: { executorId: 'first', providerId: 'codex', command: f.executable, environmentRevision: executorEnvironmentRevision(f.config.executors.first!.env), host: f.config.hosts[0] },
         executable: f.executable, availability: 'available' })
-      expect(f.clients[0]!.probeExecutorAvailability).toHaveBeenCalledExactlyOnceWith('codex', f.executable, { env: f.config.executors.first!.env })
+      expect(f.clients[0]!.probeExecutorAvailability).not.toHaveBeenCalled()
       expect(f.clients[0]!.connect).not.toHaveBeenCalled()
       f.sender.isDestroyed.mockReturnValue(false)
       const directory = await f.native('second', 'local')
@@ -130,6 +137,47 @@ describe('Executor Refresh reaches the registered Main configuration owner', () 
       expect(await f.bytes()).toBe(before); expect(f.prepare).toHaveBeenCalledTimes(preparations)
       expect(f.sender.send.mock.calls.filter(([channel]) => channel === 'agentmux:config-changed')).toHaveLength(publications)
     } finally { await rpc.dispose(); await server.stop(); await f.dispose() }
+  })
+
+  it('reads built-in Provider choices and saves a fresh template while the semantic Host cannot be called', async () => {
+    const f = await registered()
+    try {
+      expect(await f.invoke('providers:templateCatalog')).toEqual(new (await import('@agentmux/core')).AgentProviderRegistry().catalog())
+      const catalog = await f.invoke('providers:templateCatalog') as import('@agentmux/core').AgentCatalogEntry[]
+      const provider = catalog.find(entry => entry.id === 'claude')!
+      const newExecutor = { ...f.config.executors.first!, providerId: provider.id, label: 'My local template' }
+      const changed = { ...f.config, executors: { ...f.config.executors, 'new-local': newExecutor } }
+      await f.invoke('config:save', changed, f.config)
+      expect(JSON.parse(await f.bytes()).executors['new-local']).toEqual(newExecutor)
+      expect(await f.native('new-local', 'local')).toMatchObject({
+        input: { executorId: 'new-local', providerId: provider.id, host: f.config.hosts[0] }, availability: 'available'
+      })
+      expect(await f.invoke('files:read', 'workspace', join(f.root, 'workspace', 'draft.txt'))).toMatchObject({
+        status: 'read', document: { content: 'Local work survives the Host outage.\n' }
+      })
+      expect(await f.invoke('git:status', 'workspace')).toMatchObject({ kind: 'git-repository', hostId: 'local',
+        changes: [expect.objectContaining({ path: 'draft.txt', untracked: true })] })
+      for (const client of f.clients) {
+        expect(client.connect).not.toHaveBeenCalled()
+        expect(client.sessionHistorySources).not.toHaveBeenCalled()
+        expect(client.probeExecutorAvailability).not.toHaveBeenCalled()
+      }
+    } finally { await f.dispose() }
+  })
+
+  it('a Host route refused before writing cannot delay the next local template edit with readback', async () => {
+    const f = await registered()
+    try {
+      const before = await f.bytes(), readback = vi.spyOn(f.store, 'readSaved')
+      f.prepare.mockRejectedValueOnce(Object.assign(new Error('The selected Host route could not be verified.'), { code: 'RUNTIME_OWNER_MISMATCH' }))
+      const proposed = { ...f.config, hosts: f.config.hosts.map(host => host.kind === 'ssh' ? { ...host, hostname: 'unverified.invalid' } : host) }
+      expect(await f.invoke('config:save', proposed, f.config)).toMatchObject({ ok: false })
+      expect(await f.bytes()).toBe(before)
+      const local = { ...f.config, executors: { ...f.config.executors, first: { ...f.config.executors.first!, label: 'Local edit' } } }
+      expect(await f.invoke('config:save', local, f.config)).toMatchObject({ ok: true })
+      expect(JSON.parse(await f.bytes())).toMatchObject({ hosts: f.config.hosts, executors: { first: { label: 'Local edit' } } })
+      expect(readback).not.toHaveBeenCalled()
+    } finally { await f.dispose() }
   })
 
   it('preserves actual Core unknown I/O cause and missing facts without configuration publication', async () => {
@@ -147,11 +195,9 @@ describe('Executor Refresh reaches the registered Main configuration owner', () 
 
   it('captures committed command before an await and takes later commands from the sole current owner', async () => {
     const f = await registered()
-    const probe = vi.mocked(f.clients[0]!.probeExecutorAvailability), original = AgentMuxClient.prototype.probeExecutorAvailability
-    expect(original).toBeTypeOf('function')
     let release!: () => void
     const held = new Promise<void>(done => { release = done })
-    probe.mockImplementationOnce(async (providerId, command, env) => { await held; return await original.call(f.clients[0]!, providerId, command, env) })
+    ipc.statBarrier = held
     const pending = f.execute({ ...envelope, executorId: 'first', hostId: 'local' })
     try {
       const changed: AppConfig = { ...f.config, executors: { ...f.config.executors, first: { ...f.config.executors.first!, command: f.directory } } }
@@ -161,7 +207,7 @@ describe('Executor Refresh reaches the registered Main configuration owner', () 
       expect(observed, JSON.stringify(observed)).toMatchObject({ input: { executorId: 'first', command: f.executable }, executable: f.executable, availability: 'available' })
       expect(await f.execute({ ...envelope, executorId: 'first', hostId: 'local' })).toMatchObject({ input: { executorId: 'first', command: f.directory },
         executable: f.directory, availability: 'missing', cause: { code: 'EXECUTABLE_NOT_FILE' } })
-      expect(probe).toHaveBeenNthCalledWith(1, 'codex', f.executable, { env: f.config.executors.first!.env }); expect(probe).toHaveBeenNthCalledWith(2, 'codex', f.directory, { env: f.config.executors.first!.env })
+      expect(f.clients[0]!.probeExecutorAvailability).not.toHaveBeenCalled()
     } finally { release(); await pending; await f.dispose() }
   })
 

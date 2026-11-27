@@ -12,7 +12,7 @@ const dom = composerDOM()
 let config: AppConfig, catalog: AgentCatalogEntry[]
 beforeEach(async () => {
   config = await api.config.get()
-  catalog = await api.providers.list()
+  catalog = await api.providers.templateCatalog()
   expect(catalog.length).toBeGreaterThan(1)
   useAppStore.setState({ config, providerCatalog: catalog, executorDetections: {}, detectExecutors: vi.fn(async () => {}) })
 })
@@ -39,13 +39,13 @@ async function render(onSave: (next: Record<string, AgentExecutorConfig>, expect
 
 it('entry: an unknown catalog keeps creation reachable and shows an actual failed lookup', async () => {
   useAppStore.setState({ providerCatalog: [] })
-  const lookup = vi.spyOn(api.providers, 'list').mockRejectedValue(new Error('Original Host lookup unavailable'))
+  const lookup = vi.spyOn(api.providers, 'templateCatalog').mockRejectedValue(new Error('Template catalog read unavailable'))
   await render()
   expect(button('Add executor').disabled, 'Unknown Provider lookup must keep the creation entry operable').toBe(false)
   await click('Add executor')
   expect(lookup).toHaveBeenCalledTimes(2)
   expect(dom.container.querySelector('[aria-label="Provider catalog"]')).not.toBeNull()
-  expect(dom.container.querySelector('[role="alert"]')!.textContent).toContain('Original Host lookup unavailable')
+  expect(dom.container.querySelector('[role="alert"]')!.textContent).toContain('Template catalog read unavailable')
   expect(dom.container.textContent).not.toContain('No providers registered')
   expect(dom.container.querySelector('.settings-resource-count')!.textContent, 'Unknown Provider lookup cannot be presented as a confirmed zero').toContain('global templates')
   expect(dom.container.querySelector('.settings-provider-catalog__empty')).toBeNull()
@@ -56,11 +56,11 @@ it('entry: an unknown catalog keeps creation reachable and shows an actual faile
 
 it('publication: retry publishes the confirmed catalog and creates the exact chosen Provider', async () => {
   useAppStore.setState({ providerCatalog: [] })
-  const lookup = vi.spyOn(api.providers, 'list').mockRejectedValueOnce(new Error('Retry this read')).mockResolvedValueOnce(catalog)
+  const lookup = vi.spyOn(api.providers, 'templateCatalog').mockRejectedValueOnce(new Error('Retry this read')).mockResolvedValueOnce(catalog)
   const save = vi.fn(async (_next: Record<string, AgentExecutorConfig>, _expected: Record<string, AgentExecutorConfig>) => {})
   await render(save); await click('Retry providers')
   expect(lookup).toHaveBeenCalledTimes(2)
-  expect(useAppStore.getState().providerCatalog, 'Confirmed Provider catalog is published for creation').toEqual(catalog)
+  expect(useAppStore.getState().providerCatalog, 'Template declarations do not replace Host observations').toEqual([])
   expect(dom.container.querySelectorAll('[aria-label="Providers"] [data-resource-row]')).toHaveLength(catalog.length + 1)
   const selected = catalog[1]!
   await dom.click(`[aria-label="Providers"] [data-resource-row="provider:${selected.id}"]`)
@@ -75,7 +75,7 @@ it('publication: retry publishes the confirmed catalog and creates the exact cho
 
 it('distinguishes a confirmed empty catalog from the unknown initial projection', async () => {
   useAppStore.setState({ providerCatalog: [] })
-  vi.spyOn(api.providers, 'list').mockResolvedValue([])
+  vi.spyOn(api.providers, 'templateCatalog').mockResolvedValue([])
   await render(); await click('Add executor')
   expect(dom.container.textContent).toContain('No providers registered')
   expect(dom.container.textContent).toContain('returned an empty provider catalog')
@@ -85,7 +85,7 @@ it('distinguishes a confirmed empty catalog from the unknown initial projection'
 })
 
 it('browses all actual catalog identities without probing or claiming installed commands', async () => {
-  const lookup = vi.spyOn(api.providers, 'list')
+  const lookup = vi.spyOn(api.providers, 'list').mockRejectedValue(new Error('Host unavailable'))
   await render(); await openProviders()
   expect(lookup).not.toHaveBeenCalled()
   for (const provider of catalog) {
@@ -101,8 +101,8 @@ it('browses all actual catalog identities without probing or claiming installed 
 })
 
 it('a failed refresh preserves the exact last catalog and the authored Executor draft', async () => {
-  vi.spyOn(api.providers, 'list').mockRejectedValue(new Error('Read failed after earlier success'))
   await render(); await fill(name(), 'Keep this authored name'); await openProviders()
+  vi.spyOn(api.providers, 'templateCatalog').mockRejectedValue(new Error('Read failed after earlier success'))
   await click('Refresh providers')
   expect(useAppStore.getState().providerCatalog).toBe(catalog)
   expect(dom.container.querySelectorAll('[aria-label="Providers"] [data-resource-row]')).toHaveLength(catalog.length + 1)
@@ -259,9 +259,8 @@ it('retains the exact unsaved Provider option after a confirmed catalog change',
   await render(); await click('Add executor')
   const id = editor().dataset.resourceEditor!, selected = providerSelect().value, command = field('Executable').value
   await fill(name(), 'Keep my unsaved adapter')
-  vi.spyOn(api.providers, 'list').mockResolvedValue([])
-  await act(async () => { useAppStore.setState({ providerCatalog: [] }) })
-  expect(useAppStore.getState().providerCatalog).toEqual([])
+  vi.spyOn(api.providers, 'templateCatalog').mockResolvedValue([])
+  await click('Refresh providers')
   expect(editor().dataset.resourceEditor).toBe(id)
   expect(providerSelect().value).toBe(selected)
   expect([...providerSelect().options].some(option => option.value === selected)).toBe(true)

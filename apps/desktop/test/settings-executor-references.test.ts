@@ -144,14 +144,17 @@ describe('Executor identity edits use retained Core facts and bounded launch adm
       executable: primary.executable, capabilities: primary.catalog.capabilities })
     vi.spyOn(kernel, 'isConnected').mockReturnValue(true)
     vi.spyOn(kernel, 'identity').mockReturnValue({ daemonInstanceId: 'private-reference', buildIdentity: 'fixture', protocolVersion: 18 })
+    vi.spyOn(kernel, 'creationRuntimeIdentity').mockReturnValue({
+      runtimeId: 'private-runtime', instanceId: 'private-reference', buildIdentity: 'fixture', protocolVersion: 18
+    })
     vi.spyOn(kernel, 'list').mockImplementation(async () => [...runs.values()])
     vi.spyOn(kernel, 'status').mockImplementation(async id => {
       const value = runs.get(id)
       if (!value) throw new AgentMuxError('Private Run absent.', 'CTXMUX_run_not_found')
       return value
     })
-    vi.spyOn(kernel, 'start').mockImplementation(async input => {
-      const value = { ...run(`created-${runs.size}`), lifecycleOperationId: input.operationKey,
+    vi.spyOn(kernel, 'startPrepared').mockImplementation(async (input, operationKey) => {
+      const value = { ...run(`created-${runs.size}`), lifecycleOperationId: operationKey,
         program: input.program, args: input.args, workspacePath: input.cwd }
       runs.set(value.runId, value)
       return value
@@ -260,10 +263,9 @@ describe('Executor identity edits use retained Core facts and bounded launch adm
     expect((await loadAgentSessions(store)).map(value => value.agentSessionId)).toEqual(['retained', 'orphan', 'explicit-restored-launch'])
   })
 
-  it.each(['transport', 'malformed'])('rejects %s reference unknowns while ordinary fields bypass reference loading entirely', async failure => {
-    // Main consumes the Core's typed history-source authority, including its original read failures.
-    const read = vi.spyOn(core, 'sessionHistorySources')
-    if (failure === 'transport') read.mockRejectedValueOnce(new Error('Private Store observation unavailable.'))
+  it.each(['storage unavailable', 'malformed'])('rejects %s reference unknowns while ordinary fields bypass reference loading entirely', async failure => {
+    const read = vi.spyOn(store, 'loadMetadata')
+    if (failure === 'storage unavailable') read.mockRejectedValueOnce(new Error('Private Store observation unavailable.'))
     else read.mockRejectedValueOnce(new AgentMuxError('Original saved Session descriptor is malformed.', 'AGENT_SESSION_STORE_INVALID'))
     await expect(runtime.reserveExecutorConfigEdit(config, without('spare'))).rejects.toMatchObject({ code: 'SETTING_RESOURCE_REFERENCES_UNKNOWN' })
     expect(read).toHaveBeenCalledOnce()
@@ -282,9 +284,9 @@ describe('Executor identity edits use retained Core facts and bounded launch adm
   })
 
   it('holds only new launches for a pending dangerous identity edit; same Executor input and History continue', async () => {
-    const sources = await core.sessionHistorySources()
+    const sources = await store.loadMetadata()
     const read = deferred<typeof sources>()
-    vi.spyOn(core, 'sessionHistorySources').mockImplementationOnce(() => read.promise)
+    vi.spyOn(store, 'loadMetadata').mockImplementationOnce(() => read.promise)
     const edit = runtime.reserveExecutorConfigEdit(config, without('kept'))
     const settled = edit.then(value => ({ value }), error => ({ error }))
     try {
@@ -309,7 +311,7 @@ describe('Executor identity edits use retained Core facts and bounded launch adm
     const deletionSettled = deletion.then(release => ({ release }), error => ({ error }))
     try {
       await vi.waitFor(() => expect(connect).toHaveBeenCalledOnce())
-      expect(kernel.start).not.toHaveBeenCalled()
+      expect(kernel.startPrepared).not.toHaveBeenCalled()
       expect(await loadAgentSessions(store)).toEqual([retained])
       await expect(deletion).rejects.toMatchObject({ code: 'SETTING_RESOURCE_IN_USE' })
       await assertHealthyPaths()
@@ -326,12 +328,15 @@ describe('Executor identity edits use retained Core facts and bounded launch adm
     expect(await loadAgentSessions(store)).toEqual([retained])
   })
 
-  it('releases successful launch admission after Core persistence, retaining protection until explicit semantic retirement', async () => {
+  it('releases successful launch admission after Core persists its own frozen invocation', async () => {
     const result = await runtime.launchAgent({ executorId: 'spare', hostId: 'local', workspacePath: root,
       agentSessionId: 'created-spare' }, config)
     expect(result.created).toMatchObject({ agentSessionId: 'created-spare', executorId: 'spare' })
-    expect(await loadAgentSessions(store)).toHaveLength(2)
-    await expect(runtime.reserveExecutorConfigEdit(config, without('spare'))).rejects.toMatchObject({ code: 'SETTING_RESOURCE_IN_USE' })
+    const stored = await loadAgentSessions(store)
+    expect(stored).toHaveLength(2)
+    expect(stored.find(session => session.agentSessionId === 'created-spare')?.creation?.executorInvocationDigest).toMatch(/^[a-f0-9]{64}$/u)
+    const releasePinned = await runtime.reserveExecutorConfigEdit(config, without('spare'))
+    releasePinned()
     await assertHealthyPaths()
     // Public Runtime -> Core stop retires this private synthetic Session, not the healthy retained one.
     await runtime.stopSession({ kind: 'agent', hostId: 'local', agentSessionId: result.created.agentSessionId, run: result.created.run })
@@ -357,7 +362,7 @@ describe('Executor identity edits use retained Core facts and bounded launch adm
       async () => 'unknown', undefined, async () => { throw new Error('No automatic loop is admitted in the Executor reference fixture') })
     ipc.handlers.clear()
     const dispose = await registerIpc({ workbenchWindows: settingsWorkbenchWindows({ webContents: sender } as unknown as BrowserWindow), workbenchUserState: testWorkbenchUserState(), appDocumentSources: testAppDocumentSources(sender), initialConfig: await disk.get(), window: { setBackgroundColor: vi.fn(), isDestroyed: () => false, webContents: sender } as unknown as BrowserWindow,
-      configStore: disk, runtime, progressLoops, scratchTopics: { setNameAudit: vi.fn() } as unknown as ScratchTopics,
+      configStore: disk, runtime, progressLoops, scratchTopics: { setNameAudit: vi.fn(), normalizeDirectoryIdentities: vi.fn(async () => {}) } as unknown as ScratchTopics,
       workspaceFiles: settingsWorkspaceFiles() })
     const invoke = async (channel: string, ...values: unknown[]) => {
       const handler = ipc.handlers.get(channel)
@@ -409,7 +414,7 @@ describe('Executor identity edits use retained Core facts and bounded launch adm
       const saved = JSON.parse(await readFile(disk.filePath, 'utf8')) as AppConfig
       expect(saved.executors).toEqual(releasedWith[0]!.executors)
       expect(await loadAgentSessions(store)).toEqual([retained])
-      expect(kernel.start).not.toHaveBeenCalled()
+      expect(kernel.startPrepared).not.toHaveBeenCalled()
       await assertHealthyPaths()
     } finally { await dispose(); await progressLoops.stop() }
   })
