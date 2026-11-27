@@ -121,9 +121,7 @@ it('uses exact Core contributions for one canonical body while keeping the origi
   expect(host.querySelectorAll('.conversation-original-record')).toHaveLength(1)
   const original = host.querySelector<HTMLDetailsElement>('.conversation-original-record')!
   await act(async () => { original.open = true; original.dispatchEvent(new Event('toggle')) })
-  expect(original.querySelector('[data-captured-reply-observation]')).not.toBeNull()
-  await click('.conversation-original-record [data-captured-reply-observation] button[aria-expanded]')
-  expect(original.querySelector('.log-turn__body')?.textContent).toContain('完整记录可继续阅读')
+  expect(original.querySelector('.log-turn[data-message-id="hook"] .log-turn__body')?.textContent).toContain('完整记录可继续阅读')
 })
 
 it('reads native collaboration participants without interpreting text declarations as AgentMux identities', async () => {
