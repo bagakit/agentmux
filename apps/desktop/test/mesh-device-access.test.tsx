@@ -50,7 +50,7 @@ it('resolves a direct link only when opened and saves its exact original offer',
   useAppStore.setState({ meshDeviceLinks: { saved: [], draft: pin } })
   const resolve = vi.spyOn(api.ui, 'resolveMeshDeviceLink').mockResolvedValue(link(original))
   const open = vi.spyOn(api.ui, 'openMeshDevice').mockResolvedValue(undefined)
-  await dom.render(<MeshDeviceAccess embedded />)
+  await dom.render(<MeshDeviceAccess />)
   expect(resolve).not.toHaveBeenCalled()
   expect(dom.container.querySelector('.mesh-network-note')?.textContent).toContain('localhost:4123')
   await dom.click('.mesh-recovery-actions button')
@@ -69,14 +69,14 @@ it('opens the chosen path and requires explicit pairing before using a replaceme
   }
   try {
     await dom.render(<MeshDeviceAccess />)
-    await click('Open device workspace')
+    await click('Add and open Remote View')
     expect(open).not.toHaveBeenCalled()
     expect(useAppStore.getState().meshDeviceLinks.draft).toBe(link(newKey))
     await click('Pair as a separate identity')
     expect(open).toHaveBeenCalledWith(link(newKey))
     expect(useAppStore.getState().meshDeviceLinks.saved).toEqual([link(original), link(newKey)])
     await act(async () => useAppStore.setState({ meshDeviceLinks: { saved: [link(original)], draft: link(secondPath) } }))
-    await click('Open device workspace')
+    await click('Add and open Remote View')
     expect(open).toHaveBeenLastCalledWith(link(secondPath))
     expect(useAppStore.getState().meshDeviceLinks).toEqual({ saved: [link(original), link(secondPath)], draft: '' })
   } finally { open.mockRestore() }
