@@ -67,7 +67,7 @@ async function fixture() {
 it.each([false, true])('retains the complete legacy final across bookkeeping and owner reopen (multipart: %s)', async multipart => {
   const f = await fixture()
   const before = await f.client.sessionHistoryCheckpoint(f.reference.agentSessionId)
-  const parts = multipart ? ['The retained ', 'conclusion.'] : ['The retained conclusion.']
+  const parts = multipart ? ['', 'The retained ', '', 'conclusion.', ''] : ['The retained conclusion.']
   const finalRows = parts.map(legacy).join(usage)
   await appendFile(f.transcript, finalRows)
   const waiting = await f.client.readSessionHistoryChanges(f.reference.agentSessionId, { checkpoint: before })
@@ -95,6 +95,22 @@ it.each([false, true])('retains the complete legacy final across bookkeeping and
   await vi.waitFor(() => expect(third.observation(f.binding.bindingId, f.binding.revision).state).toBe('ready'), { timeout: 10_000 })
   expect(f.observed(third)).toMatchObject([{ operationId: saved!.operationId, mapping: saved!.mapping }])
   expect(f.sent).toEqual([{ key: saved!.operationId, text: 'The retained conclusion.' }])
+})
+
+it('does not publish a legacy final that contains only empty fragments', async () => {
+  const f = await fixture()
+  const before = await f.client.sessionHistoryCheckpoint(f.reference.agentSessionId)
+  await appendFile(f.transcript, legacy('') + usage + legacy(''))
+  expect(await f.client.readSessionHistoryChanges(f.reference.agentSessionId, { checkpoint: before })).toMatchObject({ items: [], checkpoint: before })
+
+  await f.observeWriterEnd()
+  const owner = f.start()
+  await vi.waitFor(() => expect(owner.observation(f.binding.bindingId, f.binding.revision).state).toBe('ready'), { timeout: 10_000 })
+  const history = await f.client.readSessionHistoryChanges(f.reference.agentSessionId, { checkpoint: before })
+  expect(history.checkpoint).not.toEqual(before)
+  expect(history.items.filter(item => item.kind === 'assistant-message')).toEqual([])
+  expect(f.observed(owner)).toEqual([])
+  expect(f.sent).toEqual([])
 })
 
 it.each(['absent', 'with-id', 'without-id'] as const)('publishes one paginated final in the original room (structured copy: %s)', async copy => {
