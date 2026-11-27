@@ -866,8 +866,7 @@ export function ActivityView({
   const emptyInterruption = Boolean(readFailure && !hasReadContent)
   const initialReading = !hasReadContent && !readFailure && !earlierReadPending && initialReadPending
   const initialReadingInFeed = initialReading && (!moteConversation || !moteMainService)
-  const emptyReadStatus = initialReading ? <ConversationReadingFeedback phase="opening" visible={readingActive} />
-    : emptyInterruption && !moteConversation ? readFailure : null
+  const emptyReadStatus = initialReading ? <ConversationReadingFeedback phase="opening" visible={readingActive} /> : null
   const hasEarlier = emptyInterruption ? !readingWindow.loading && readingWindow.canReadDirection('earlier')
     : Boolean(readingWindow.hasMore || readingWindow.automaticReadError)
   const hasNewer = emptyInterruption ? !readingWindow.loading && readingWindow.canReadDirection('newer') : readingWindow.hasNewer
@@ -894,11 +893,6 @@ export function ActivityView({
       </div>
     </div>
   ) : null
-  const originalReadNotice = <>
-    {readingNotice}
-    {!emptyInterruption || moteConversation ? readFailure : null}
-  </>
-  const readNotice = moteMainService ? null : originalReadNotice
   const collapseTraces = (nativeHistoryPage?.items.some(item => item.contentParts.some(part =>
     part.kind === 'reasoning' || part.kind === 'tool-call' || part.kind === 'tool-result')) || conversationRecords.some(record =>
     record.original.kind === 'deferred' && record.original.item.kind === 'native' && record.original.item.parts.some(part =>
@@ -925,20 +919,22 @@ export function ActivityView({
   const needsReturnToLatest = !emptyInterruption && (showJump && (!atLoadedTail || readingWindow.currentOutside)
     || readingWindow.historical || readingWindow.held || Boolean(readingWindow.error))
   const currentActionLabel = readingWindow.error ? '读取当前记录' : '滚动到最新'
-  const latestControl = needsReturnToLatest ? (
-    <div className="activity-feed__latest-layer" data-conversation-current-entry>
-
-      <ConversationLatestButton className="activity-feed__jump" label={currentActionLabel} disabled={!readingEnabled}
+  const floatingFailure = moteMainService ? null : readFailure
+  const readingOverlay = (floatingFailure || needsReturnToLatest) ? (
+    <div className="activity-feed__overlay">
+      {floatingFailure}
+      {needsReturnToLatest ? <ConversationLatestButton className="activity-feed__jump" data-conversation-current-entry
+        label={currentActionLabel} disabled={!readingEnabled}
         title={readingWindow.held ? '原阅读位置和选区已保留，取消选择或移开当前阅读位置后可滚动到最新' : currentActionLabel}
-        onClick={returnToLatest} />
+        onClick={returnToLatest} /> : null}
     </div>
   ) : null
 
   const renderReadingHeader = (tools: ReactNode, rulerContent?: ReactNode): JSX.Element => {
     const moteInitialReading = moteConversation && initialReading
     const header = <div key="reading-header" className="activity-feed__reading-header" data-has-ruler={rulerContent ? 'true' : undefined}
-      data-initial-reading={initialReading && !moteConversation || undefined} data-reading-interrupted={emptyInterruption || undefined}>
-      {moteMainService ? originalReadNotice : null}
+      data-initial-reading={initialReading && !moteConversation || undefined}>
+      {moteMainService ? <>{readingNotice}{readFailure}</> : null}
       {rulerContent ?? (moteInitialReading ? null : emptyReadStatus)}
       {readingEntry}
       {!rulerContent ? <div className="reading-find__floating-trigger">{tools}</div> : null}
@@ -954,7 +950,7 @@ export function ActivityView({
       followRef.current = { ...followRef.current, following: false }
       if (feedEl) anchorRef.current = captureReadingAnchor(feedEl)
     }}>
-    {findTrigger => <>{content(findTrigger)}{latestControl}</>}
+    {findTrigger => <>{content(findTrigger)}{readingOverlay}</>}
   </ReadingFind></ConversationLandmarkScope>
   }
 
@@ -992,7 +988,7 @@ export function ActivityView({
     return renderSurface(findTrigger => (
       <div className="activity-feed" data-workbench-reading-scroll data-initial-reading={initialReadingInFeed || undefined} onKeyDown={handleReadingKey} data-mote-conversation={moteConversation ? 'true' : undefined} ref={setFeedEl}
         onWheel={handleReadingWheel}>
-        {readNotice}
+        {moteMainService ? null : readingNotice}
         <ConversationCoverage coverage={conversationCoverage} onLocate={revealLoadedRecord} />
         {fileReferenceNotice}
         {renderReadingHeader(findTrigger)}
@@ -1065,7 +1061,7 @@ export function ActivityView({
     const tools = <>{collapseTraces}{findTrigger}{renderReadingTools?.(readingEnabled, revealLoadedRecord)}</>
     return <div className="activity-feed" data-workbench-reading-scroll data-initial-reading={initialReadingInFeed || undefined} onKeyDown={handleReadingKey} data-mote-conversation={moteConversation ? 'true' : undefined} ref={setFeedEl}
         onWheel={handleReadingWheel}>
-      {readNotice}
+      {moteMainService ? null : readingNotice}
       {fileReferenceNotice}
       {capability === 'unavailable' ? (
         <div className="activity-feed__empty" role="status">

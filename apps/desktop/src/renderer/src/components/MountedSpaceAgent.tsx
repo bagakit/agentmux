@@ -207,9 +207,9 @@ export function SpaceMemberWorkface({ target, visible, active, interactiveResize
           conversationReading={{ reference: { hostId: 'local', agentSessionId: target.target.agentSessionId }, identity: conversationIdentity, port: conversation,
             enabled: visible && mode === 'activity', readCaptured: true,
             consumer: { regionId: target.target.regionId, visible, activityShown: mode === 'activity', viewMode: mode } }} />
-          : conversationIssue ? <ConversationReadingFeedback phase="interrupted" scope={readingKey} hasContent={false} visible={visible && mode === 'activity'}
+          : conversationIssue ? <div className="activity-feed__overlay"><ConversationReadingFeedback phase="interrupted" scope={readingKey} hasContent={false} visible={visible && mode === 'activity'}
             issues={[{ id: 'original-conversation', label: 'Original conversation source', reasons: [conversationIssue], loading: false,
-              retryLabel: 'Retry original reading', retry: () => retryReading(value => value + 1) }]} />
+              retryLabel: 'Retry original reading', retry: () => retryReading(value => value + 1) }]} /></div>
             : <FullPageLoadingSurface scope="region" visible={visible && mode === 'activity'} phase="loading"
               title="Reading the original conversation" detail="Reading this Agent’s original records independently of terminal observation." />}
 

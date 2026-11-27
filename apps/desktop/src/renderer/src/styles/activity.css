@@ -208,10 +208,22 @@
   line-height: 1.55;
   white-space: pre-wrap;
 }
-/* A single latest action belongs to the reading workface, outside its scroll content. */
-.activity-feed-frame { --activity-latest-inset: 8px; }
-.activity-feed:has(+ .activity-feed__latest-layer) { scroll-padding-bottom: calc(var(--activity-latest-inset) + var(--conversation-latest-height)); }
-.activity-feed__latest-layer { position: absolute; z-index: 3; inset-inline-end: 12px; bottom: var(--activity-latest-inset); max-width: calc(100% - 24px); pointer-events: none; }
+/* Reading controls float inside their viewport. The space between them passes input through to the records. */
+.activity-feed:has(+ .activity-feed__overlay) { scroll-padding-bottom: calc(var(--sp-4) + var(--conversation-latest-height)); }
+.activity-feed__overlay {
+  position: absolute; z-index: 3; inset: auto var(--sp-5) var(--sp-4);
+  display: flex; align-items: end; gap: var(--sp-2); pointer-events: none;
+}
+.activity-feed__overlay > .activity-feed__reading-service {
+  min-width: 0; max-width: 100%; padding-inline: var(--sp-1);
+  border: 1px solid var(--line-soft); border-radius: var(--radius); color: var(--text-2);
+  background: var(--surface-1); box-shadow: var(--elev-1); pointer-events: auto;
+}
+.activity-feed__overlay > .activity-feed__jump { flex: none; margin-inline-start: auto; }
+@media (pointer: coarse) {
+  .activity-feed__overlay .service-disclosure__trigger,
+  .activity-feed__overlay .conversation-reading-retry { height: 44px; }
+}
 /* 「在进行」。一个正在工作的窗格显示成空，比慢更糟——用户会以为没发出去，然后再发一遍。
    动画只是修饰：文字本身就说明了状态，因此 prefers-reduced-motion 下停掉点的跳动不损失信息。 */
 .activity-working {
@@ -265,8 +277,6 @@
 .activity-feed__reading-header:not([data-has-ruler]) > .activity-feed__empty-reading { grid-column: 1; min-width: 0; padding: var(--sp-6) var(--sp-4); }
 .activity-feed__reading-header:not([data-has-ruler]) > .activity-feed__reading { grid-column: 1; min-width: 0; }
 .activity-feed__reading-header:not([data-has-ruler]) > .reading-find__floating-trigger { position: static; grid-column: 2; grid-row: 1; display: flex; align-items: center; gap: var(--sp-1); }
-.activity-feed__reading-header:not([data-has-ruler])[data-reading-interrupted] { align-items: center; padding-block: var(--sp-1); }
-.activity-feed__reading-header[data-reading-interrupted] > .activity-feed__reading-service { grid-column: 1; grid-row: 1; padding-inline: 0; }
 
 /* The original read owns the shared Region surface. While it is pending the scene is a
    transparent field over the whole reading area; the original tools stay above it in
