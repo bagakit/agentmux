@@ -20,6 +20,8 @@ export const sourceAliases = packages.flatMap(([directory, name]) => {
     const entry = typeof value === 'string' ? value : value.types ?? value.import
     if (!entry) return []
     if (key === './runtime-source' && name === '@agentmux/identity') return [{ find: name + '/runtime-source', replacement: resolve(repositoryRoot, directory, value.import) }]
+    // The published headless export loads the xterm bundle beside it in dist.
+    if (key === './headless' && name === '@agentmux/terminal-semantics') return []
     const source = entry.startsWith('./dist/src/') ? './src/' + entry.slice(11) : entry.replace(/^\.\/dist\//u, './src/')
     const file = resolve(repositoryRoot, directory, source.replace(/\.d\.ts$/u, '.ts').replace(/\.js$/u, '.ts'))
     return key.includes('*') || existsSync(file) ? [{ find: key === '.' ? name : name + '/' + key.slice(2), replacement: file }] : []
