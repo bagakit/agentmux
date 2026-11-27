@@ -27,6 +27,12 @@ import { moveReadingHost } from '../lib/move-reading-host'
 
 const ThemeActionMoreIcon = semanticIconComponent('action.more')
 
+function createRegionHeaderCleanup(host: HTMLDivElement | null, surface: HTMLElement | null | undefined) {
+  return () => {
+    host?.remove()
+    surface?.removeAttribute('data-agent-header-placement')
+  }
+}
 
 /** SessionPane owns identity/reading; layout and address actions arrive already bound to the Region. */
 export function AgentRegionHeader({ name, executorLabel, sessionId, sessionKind, executionHost, regionId, readOnly, onHistory, onTakeOver, onPromotion, onLearn, onDerived, onRefreshObservation, refreshing = false, portalTargetId = null, resultReview, recordDetails, nativeSession, currentConversationActions, forkAction }: {
@@ -114,13 +120,7 @@ export function AgentRegionHeader({ name, executorLabel, sessionId, sessionKind,
     observer.observe(document.body, { childList: true, subtree: true })
     return () => observer.disconnect()
   }, [host, targetId])
-  useLayoutEffect(() => {
-    const surface = home.current?.parentElement
-    return () => {
-      host?.remove()
-      surface?.removeAttribute('data-agent-header-placement')
-    }
-  }, [host])
+  useLayoutEffect(() => createRegionHeaderCleanup(host, home.current?.parentElement), [host])
   const content = (Menu: typeof ContextMenu | typeof DropdownMenu, contextual?: RegionContextContribution | null) => <AgentMenuContent
     name={name} executorLabel={executorLabel} sessionId={nativeSession?.control.agentSessionId ?? sessionId}
     sessionKind={sessionKind} executionHost={executionHost} readOnly={readOnly}

@@ -33,7 +33,7 @@ import { sessionExitPresentation, sessionFrontendPresentation, sessionRecoveryCl
 import { AgentCloseAction } from './AgentCloseAction'
 import { currentContinuitySupervision } from '../lib/continuity-supervision'
 import { workspaceRootForPath } from '../lib/workbench-tabs'
-import { createSessionProjectFileContextSelector } from '../lib/session-project-file-context'
+import { createSessionProjectFileContextSelector, type SessionProjectFileContext } from '../lib/session-project-file-context'
 import { api } from '../lib/api'
 import { useConversationSelfLabel } from '@agentmux/client-ui/platform'
 import { createSpeakerResolver } from '@agentmux/client-ui/conversation-speaker'
@@ -162,6 +162,24 @@ function createAnnotationSelection(note: RefObject<ConversationAnnotationNoteHan
   return (selection: ConversationAnnotationSelection) => { note.current?.select(selection, sessionId) }
 }
 
+type ReadingSpeakers = { source: string; readers: Map<string, readonly string[]> }
+
+function createReadingSpeakersReporter(activitySourceKey: string, currentSourceKey: RefObject<string>,
+  setReadingSpeakers: (update: (state: ReadingSpeakers) => ReadingSpeakers) => void) {
+  return (owner: string, ids: readonly string[] | null) => {
+    if (currentSourceKey.current !== activitySourceKey) return
+    setReadingSpeakers(previous => {
+      const readers = previous.source === activitySourceKey ? previous.readers : new Map<string, readonly string[]>()
+      const current = readers.get(owner)
+      if (ids === null ? !current : current?.length === ids.length && current.every((id, index) => id === ids[index])) return previous
+      const next = new Map(readers)
+      if (ids === null) next.delete(owner)
+      else next.set(owner, ids)
+      return { source: activitySourceKey, readers: next }
+    })
+  }
+}
+
 function createHistoryClose(resources: {
   surface: RefObject<HTMLElement | null>; returnFocus: RefObject<HTMLButtonElement | null>;
   returnContext: RefObject<string>; visible: RefObject<boolean>; historyOpen: RefObject<boolean>;
@@ -196,6 +214,19 @@ function navigationCleanup(navigation: RefObject<{ cancel: (() => void) | null }
 }
 function observationCleanup(active: RefObject<boolean>) {
   return () => { active.current = false }
+}
+
+function createProjectFileOpener(selectFileContext: ReturnType<typeof createSessionProjectFileContextSelector>,
+  fileContext: SessionProjectFileContext,
+  activateFile: ReturnType<typeof useSessionLinkOpening>['activateFile'], setFileLinkIssue: (issue: string) => void) {
+  return (path: string, location?: { line: number; column?: number }, event?: LinkClickModifiers) => {
+    // Freeze the rendered scope and exact display occurrence. Never resolve again from focus.
+    if (selectFileContext(useAppStore.getState()) !== fileContext || fileContext.kind === 'unconfirmed') {
+      setFileLinkIssue('The rendered file context changed before this click could be confirmed.')
+      return
+    }
+    activateFile(path, location, event)
+  }
 }
 
 function createHistoryResourceReader(hostId: string | undefined, agentSessionId: string) {
@@ -494,19 +525,8 @@ export function SessionPane({
   // One fact/observation owner, with demand from every actually visible reading stage.
   const activityDemand = canReadConversation &&
     (visible && (viewMode !== 'terminal' || historyOpen) || presentations.some(target => target.visible !== false && (viewMode !== 'terminal' || presentationHistory?.displayId === workbenchSessionStageHostId(target, linkOrigin.regionId!))))
-  const [readingSpeakers, setReadingSpeakers] = useState<{ source: string; readers: Map<string, readonly string[]> }>(() => ({ source: activitySourceKey, readers: new Map() }))
-  const onReadingSpeakers = useCallback((owner: string, ids: readonly string[] | null) => {
-    if (currentSourceKey.current !== activitySourceKey) return
-    setReadingSpeakers(previous => {
-      const readers = previous.source === activitySourceKey ? previous.readers : new Map<string, readonly string[]>()
-      const current = readers.get(owner)
-      if (ids === null ? !current : current?.length === ids.length && current.every((id, index) => id === ids[index])) return previous
-      const next = new Map(readers)
-      if (ids === null) next.delete(owner)
-      else next.set(owner, ids)
-      return { source: activitySourceKey, readers: next }
-    })
-  }, [activitySourceKey])
+  const [readingSpeakers, setReadingSpeakers] = useState<ReadingSpeakers>(() => ({ source: activitySourceKey, readers: new Map() }))
+  const onReadingSpeakers = useMemo(() => createReadingSpeakersReporter(activitySourceKey, currentSourceKey, setReadingSpeakers), [activitySourceKey])
   const revealConversationItem = useCallback((itemRef: ConversationItemRef, presentation?: WorkbenchViewTarget, mailboxInputId?: string, isIntentCurrent?: () => boolean, routeHostId = itemRef.hostId): Promise<MailboxMessageNavigationResult> => {
     navigation.current.cancel?.()
     const generation = ++navigation.current.generation
@@ -655,14 +675,8 @@ export function SessionPane({
   const fileOrigin = useMemo(() => ({ ...mailboxOrigin, sessionId }), [mailboxOrigin.workspaceId, mailboxOrigin.tabGroupId, mailboxOrigin.tabId, mailboxOrigin.regionId, sessionId])
   const linkOpening = useSessionLinkOpening(fileOrigin, setFileLinkIssue, selectOwnRegion)
   const activateFile = linkOpening.activateFile
-  const openProjectFile = useCallback((path: string, location?: { line: number; column?: number }, event?: LinkClickModifiers) => {
-    // Freeze the rendered scope and exact display occurrence. Never resolve again from focus.
-    if (selectFileContext(useAppStore.getState()) !== fileContext || fileContext.kind === 'unconfirmed') {
-      setFileLinkIssue('The rendered file context changed before this click could be confirmed.')
-      return
-    }
-    activateFile(path, location, event)
-  }, [fileContext, selectFileContext, activateFile])
+  const openProjectFile = useMemo(() => createProjectFileOpener(selectFileContext, fileContext, activateFile, setFileLinkIssue),
+    [fileContext, selectFileContext, activateFile])
   const fileReferenceNotice = fileContext.kind !== 'session' || fileLinkIssue ? <>
     {fileContext.kind === 'goal' ? <div className="activity-feed__read-notice" data-file-reference-scope="current-goal">
       <span>File links use current Goal project: {fileContext.project!.name}.{!fileContext.homeDir ? ' Home paths are unconfirmed for this Host; ~/ references stay as written.' : ''} Earlier messages may have another origin.</span>
