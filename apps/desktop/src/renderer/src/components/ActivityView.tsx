@@ -666,22 +666,23 @@ export function ActivityView({
   // This same exact rendered-record owner also serves closed Sessions with no Run.
   function locateLoadedRecord(sourceKey: string, isCurrent: () => boolean): boolean {
     if (!readingEnabled || !feedEl?.isConnected || !isCurrent()) return false
-    const matches = Array.from(feedEl.querySelectorAll<HTMLElement>('.log-turn[data-message-source-key], .conversation-a2a-notice[data-message-source-key], .conversation-reply-observation[data-message-source-key], .conversation-original-record[data-message-source-key], [data-conversation-process-source-key]'))
+    const matches = Array.from(feedEl.querySelectorAll<HTMLElement>('.log-turn[data-message-source-key], .conversation-a2a-notice[data-message-source-key], .conversation-reply-observation[data-message-source-key], .conversation-original-record[data-message-source-key], [data-conversation-process-source-key], [data-deferred-process-id][data-message-source-key], [data-turn-failure-record-id][data-message-source-key]'))
       .filter(node => node.dataset.messageSourceKey === sourceKey && (node.matches('.conversation-reply-observation') || !node.closest('.conversation-reply-observation')))
     const owners = matches.filter(node => !matches.some(parent => parent !== node && parent.contains(node)))
     if (owners.length !== 1) return false
     const node = owners[0]!
     if (node.closest('[hidden], [inert], [aria-hidden="true"]')) return false
-    const head = node.matches('.conversation-reply-observation')
+    const head = node.matches('.conversation-reply-observation, [data-deferred-process-id]')
       ? node.querySelector<HTMLElement>('[data-observation-step-id]') ?? node
       : node.querySelector<HTMLElement>('.log-turn__head, .wf-tool-row') ?? node
+    if (head.closest('[hidden], [inert], [aria-hidden="true"]')) return false
     followRef.current = { ...followRef.current, following: false }
     head.scrollIntoView({ block: 'center', behavior: 'instant' })
     anchorRef.current = captureReadingAnchor(feedEl, node)
     markProgrammaticReadingScroll(feedEl, 'navigation')
     if (!isCurrent()) return false
     // A native disclosure's summary is its keyboard focus target.
-    const focusTarget = node.querySelector<HTMLElement>(':scope > summary') ?? node
+    const focusTarget = node.hasAttribute('data-deferred-process-id') ? head : node.querySelector<HTMLElement>(':scope > summary, :scope > .conversation-turn-failure__details > summary') ?? node
     focusTarget.focus({ preventScroll: true })
     const r = head.getBoundingClientRect(), viewport = feedEl.getBoundingClientRect()
     const inView = r.width > 0 && r.height > 0 && r.bottom > viewport.top && r.top < viewport.bottom
@@ -700,9 +701,55 @@ export function ActivityView({
       if (!detail.open) detail.open = true
     }
   }
+  function deferredStep(reference: ConversationItemRef) {
+    const id = conversationRecordId(reference)
+    return conversationRecords.find(record => record.original.kind === 'deferred' && record.sourceHostId === reference.hostId
+      && record.deferred?.records.some(member => member.id === id)
+      && conversationMessageSourceKey(record.agentSessionId, record.source) === conversationMessageSourceKey(reference.agentSessionId, reference.source))
+  }
+  const localReveal = useRef<AbortController | null>(null)
+  useEffect(() => () => localReveal.current?.abort(), [feedEl, readingEnabled, executionHostId, sessionId, conversationRecords])
+  function revealDeferredStep(record: ConversationRecord, sourceKey: string, signal: AbortSignal, isCurrent: () => boolean): Promise<boolean> {
+    if (!feedEl || signal.aborted || !isCurrent()) return Promise.resolve(false)
+    const thread = feedEl.querySelector<HTMLElement>('.conversation-native-thread')
+    if (!thread) return Promise.resolve(false)
+    const group = [...thread.querySelectorAll<HTMLElement>('[data-conversation-process-members]')].find(node =>
+      (JSON.parse(node.dataset.conversationProcessMembers!) as ConversationProcessMember[]).some(member => member.id === record.id))
+    if (!group) return Promise.resolve(locateLoadedRecord(sourceKey, isCurrent))
+    group.querySelector<HTMLButtonElement>('.wf-head[aria-expanded="false"]')?.click()
+    revealSource(sourceKey)
+    const scope = group
+    return new Promise(resolve => {
+      const observer = new MutationObserver(check)
+      const cancel = () => finish(false)
+      function finish(located: boolean) {
+        observer.disconnect()
+        signal.removeEventListener('abort', cancel)
+        resolve(located)
+      }
+      function check() {
+        if (signal.aborted || !isCurrent() || !scope.isConnected) { finish(false); return }
+        const step = [...scope.querySelectorAll<HTMLElement>('[data-deferred-process-id]')].find(node => node.dataset.messageSourceKey === sourceKey)
+        const button = step?.querySelector('[data-observation-step-id][aria-expanded="true"]')
+        if (button) finish(locateLoadedRecord(sourceKey, isCurrent))
+      }
+      observer.observe(scope, { childList: true, subtree: true, attributes: true, attributeFilter: ['aria-expanded', 'hidden', 'inert'] })
+      signal.addEventListener('abort', cancel, { once: true })
+      check()
+    })
+  }
   const revealLoadedRecord: RevealConversationItem = async (reference, routeHostId = executionHostId) => {
     if (routeHostId !== executionHostId || reference.agentSessionId !== sessionId) return { kind: 'unavailable', message: 'This point belongs to another original conversation. Its reference is kept.' }
     const sourceKey = conversationMessageSourceKey(reference.agentSessionId, reference.source)
+    localReveal.current?.abort()
+    const deferred = deferredStep(reference)
+    if (sourceKey && deferred) {
+      const current = new AbortController()
+      localReveal.current = current
+      const located = await revealDeferredStep(deferred, sourceKey, current.signal, () => !current.signal.aborted)
+      if (localReveal.current === current) localReveal.current = null
+      return current.signal.aborted ? { kind: 'cancelled' } : located ? { kind: 'located' } : { kind: 'unavailable', message: 'The original process step could not be located in the current reading window.' }
+    }
     if (!originalConversationRecords.some(record => record.sourceHostId === reference.hostId && conversationMessageSourceKey(record.agentSessionId, record.source) === sourceKey)) return { kind: 'unavailable', message: 'The original source Host is unconfirmed or does not match this record. Its reference and content are kept.' }
     if (sourceKey) { revealSource(sourceKey); await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))) }
     return sourceKey && locateLoadedRecord(sourceKey, () => readingEnabled)
@@ -723,7 +770,8 @@ export function ActivityView({
       revealRequest.complete(false, '原生来源已变化，当前阅读窗口保留；请刷新来源后再定位。'); return
     }
     const snapshot = reading.snapshot
-    const present = originalConversationRecords.some(record => record.sourceHostId === target.hostId &&
+    const deferred = !revealRequest.inputId && deferredStep(target)
+    const present = Boolean(deferred) || originalConversationRecords.some(record => record.sourceHostId === target.hostId &&
       (!revealRequest.inputId || record.input?.id === revealRequest.inputId) &&
       conversationMessageSourceKey(record.agentSessionId, record.source) === revealRequest.sourceKey)
     const targetCoverage = snapshot?.coverage.filter(coverage => coverage.source.kind === source.kind &&
@@ -741,7 +789,7 @@ export function ActivityView({
       revealRequest.complete(false, '记录关系未确认，无法定位。'); return
     }
     const id = conversationRecordId(target)
-    const loaded = originalConversationRecords.some(record => record.records?.some(original => original.id === id)
+    const loaded = Boolean(deferred) || originalConversationRecords.some(record => record.records?.some(original => original.id === id)
       || record.deferred?.records.some(original => original.id === id))
     if (conversationReading && revealReadGeneration.current !== revealRequest.generation && !loaded) {
       revealReadGeneration.current = revealRequest.generation
@@ -753,6 +801,14 @@ export function ActivityView({
     if (conversationReading?.consumer?.activityShown === false) {
       if (!revealRequest.present()) revealRequest.complete(false)
       return
+    }
+    if (deferred) {
+      const controller = new AbortController()
+      const signal = AbortSignal.any([controller.signal, revealRequest.signal])
+      void revealDeferredStep(deferred, revealRequest.sourceKey, signal, revealRequest.isCurrent).then(located => {
+        if (!signal.aborted && revealRequest.isCurrent()) revealRequest.complete(located, undefined)
+      })
+      return () => controller.abort()
     }
     revealSource(revealRequest.sourceKey)
     const frame = requestAnimationFrame(() => {
