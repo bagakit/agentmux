@@ -14,6 +14,8 @@ const text = 'Review the selected passage and retain the exact original.'
 const interveningReply = { type: 'response_item', payload: { type: 'message', role: 'assistant', id: 'previous-turn-reply',
   phase: 'commentary', content: [{ type: 'output_text', text: 'Finishing up the previous turn.' }],
   internal_chat_message_metadata_passthrough: { turn_id: 'previous-turn' } } }
+const interveningTool = { type: 'response_item', payload: { type: 'function_call', id: 'previous-turn-tool',
+  call_id: 'original-call', name: 'read', arguments: '{}', turn_id: 'previous-turn' } }
 const closes: Array<() => Promise<void>> = []
 beforeEach(() => vi.stubEnv('AGENTMUX_MESSAGE_QUEUE_PATH', undefined))
 afterEach(async () => {
@@ -123,10 +125,10 @@ it.each(['foreign-client', 'provider-only-after-output', 'different-nonce', 'edi
     expect(units.every(unit => unit.records.length === 1)).toBe(true)
   })
 
-it.each([false, true])('reconciles the original prompt across change reads with intervening output=%s', async withOutput => {
+it.each(['none', 'reply', 'process'] as const)('reconciles the original prompt across change reads with intervening output=%s', async output => {
   const f = await fixture()
   const before = await f.read()
-  const earlier = withOutput ? [interveningReply] : []
+  const earlier = output === 'reply' ? [interveningReply] : output === 'process' ? [interveningTool] : []
   await appendFile(f.transcriptPath, jsonl([...earlier, f.response]))
   const interim = await f.client.readConversationChanges({ ...f.ref, checkpoint: before.page.window.checkpoint, view: before.page.window.view!, limit: 30 })
   const awaiting = consumeConversationWindowPage(interim)
@@ -141,15 +143,15 @@ it.each([false, true])('reconciles the original prompt across change reads with 
   expect(joined?.records.find(record => record.id === joined.event.anchorId)?.reference?.source.recordId).toBe(f.response.payload.id)
   const full = await f.read()
   const messages = full.units.filter(unit => unit.event.role === 'message')
-  expect(messages).toHaveLength(1 + earlier.length)
+  expect(messages).toHaveLength(output === 'reply' ? 2 : 1)
   expect(messages.filter(unit => unit.event.author.kind !== 'agent').map(unit => unit.event.id)).toEqual([joined!.event.id])
-  if (withOutput) {
-    const reply = (units: typeof full.units) => units.find(unit => unit.records.some(record =>
-      record.reference?.source.recordId === interveningReply.payload.id))
-    const previous = reply(awaiting.snapshot.units)
-    expect(previous?.event.author.kind).toBe('agent')
-    expect(reply(update.snapshot.units)?.event.id).toBe(previous?.event.id)
-    expect(reply(full.units)?.event.id).toBe(previous?.event.id)
+  if (earlier.length) {
+    const intervening = (units: typeof full.units) => units.find(unit => unit.records.some(record =>
+      record.reference?.source.recordId === earlier[0]!.payload.id))
+    const previous = intervening(awaiting.snapshot.units)
+    expect(previous?.event.role).toBe(output === 'reply' ? 'message' : 'process')
+    expect(intervening(update.snapshot.units)?.event.id).toBe(previous?.event.id)
+    expect(intervening(full.units)?.event.id).toBe(previous?.event.id)
   }
 })
 
