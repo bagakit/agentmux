@@ -1,5 +1,5 @@
 import { AgentMuxError, parseAgentInputJournalCut, forwardConversationInput, readRoutedConversation, type AgentMuxClient } from '@agentmux/core'
-import { parseConversationChangesPageForWindow, parseConversationCheckpointPage, parseConversationReadPageForWindow } from '@agentmux/core/conversation'
+import { parseConversationCheckpointPage } from '@agentmux/core/conversation'
 import type { PublicationConversationPort } from './publication-host.js'
 
 type Reader = Pick<AgentMuxClient, 'readAgentConversation' | 'conversationCheckpoint' | 'readConversationChanges' | 'observeConversation' | 'sessionHistoryResource' | 'inspectMessageNotification' | 'readMessage' | 'readAgentInputResource' | 'releaseConversationView'>
@@ -31,12 +31,14 @@ export function createPublicationConversationPort(clients: () => readonly { host
     },
     release: async input => { const forwarded = forwardConversationInput(input); await original(input.hostId).releaseConversationView(forwarded.input) },
     changes: async (input, signal) => {
-      const client = original(input.hostId), forwarded = forwardConversationInput(input)
-      return parseConversationChangesPageForWindow(await readRoutedConversation(input, (maxBytes, replay) => client.readConversationChanges({ ...forwarded.input, maxBytes, ...(replay ? { cursor: replay } : {}) }, { signal }), forwarded.sourceHostId), input)
+      const client = original(input.hostId)
+      return await readRoutedConversation(input, request => client.readConversationChanges(request, { signal }),
+        view => client.releaseConversationView({ hostId: 'local', agentSessionId: input.agentSessionId, view }))
     },
     inspect: async (input, signal) => {
-      const client = original(input.hostId), forwarded = forwardConversationInput(input)
-      return parseConversationReadPageForWindow(await readRoutedConversation(input, (maxBytes, replay) => client.readAgentConversation({ ...forwarded.input, maxBytes, ...(replay ? { cursor: replay } : {}) }, { signal }), forwarded.sourceHostId), input)
+      const client = original(input.hostId)
+      return await readRoutedConversation(input, request => client.readAgentConversation(request, { signal }),
+        view => client.releaseConversationView({ hostId: 'local', agentSessionId: input.agentSessionId, view }))
     },
     observe: async (reference, listener, signal) => {
       const forwarded = forwardConversationInput(reference)

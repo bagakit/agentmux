@@ -1693,7 +1693,7 @@ export async function readConversationChanges(input: ConversationChangesInput, p
   return await read(parseConversationChangesInput(input), port, 'changes') as ConversationChangesPage
 }
 
-type RouteCursor = { version: 'conversation-route.v1'; routeHostId: string; agentSessionId: string; sourceHostId: string; cursor: string }
+type RouteCursor = { version: 'conversation-route.v1'; routeHostId: string; agentSessionId: string; sourceHostId: string; cursor: string; opensGroup?: true }
 function routeCursor(value: RouteCursor): string {
   const body = (conversationViewUpdatePrefix(value.cursor) ?? '') + Buffer.from(JSON.stringify(value)).toString('base64url')
   return body + '.' + createHmac('sha256', key).update('conversation-route\0').update(body).digest('base64url')
@@ -1704,7 +1704,7 @@ function originalRouteCursor(cursor: string, input: ConversationRef): RouteCurso
     const expected = createHmac('sha256', key).update('conversation-route\0').update(body).digest(), actual = Buffer.from(signature, 'base64url')
     if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) throw Error()
     const encoded = body.slice(conversationViewUpdatePrefix(body)?.length ?? 0)
-    const p = rpcRecord(JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8')), ['version', 'routeHostId', 'agentSessionId', 'sourceHostId', 'cursor'])
+    const p = rpcRecord(JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8')), ['version', 'routeHostId', 'agentSessionId', 'sourceHostId', 'cursor', 'opensGroup'])
     if (p.version !== 'conversation-route.v1' || p.routeHostId !== input.hostId || p.agentSessionId !== input.agentSessionId ||
       typeof p.sourceHostId !== 'string' || !p.sourceHostId || typeof p.cursor !== 'string' || !p.cursor) throw Error()
     return p as RouteCursor
@@ -1712,7 +1712,7 @@ function originalRouteCursor(cursor: string, input: ConversationRef): RouteCurso
 }
 /** The selected route owner unwraps only its own envelope. Original source bytes,
  * frontier refs, anchors and opaque source cursors are never relabelled. */
-export function forwardConversationInput<T extends ConversationTimelineReadInput | ConversationChangesInput>(input: T): { input: T; sourceHostId?: string } {
+export function forwardConversationInput<T extends ConversationTimelineReadInput | ConversationChangesInput>(input: T): { input: T; sourceHostId?: string; opensGroup?: true } {
   const unwrap = (token: string) => {
     const relative = originalRelativeConversationView(token)
     const position = originalRouteCursor(relative ?? token, input)
@@ -1727,19 +1727,19 @@ export function forwardConversationInput<T extends ConversationTimelineReadInput
   return { input: { ...input, hostId: 'local', ...(continuation ? { cursor: continuation.cursor } : {}), ...(view ? { view: view.cursor } : {}),
     ...('checkpoint' in input ? { checkpoint: { ...input.checkpoint, hostId: 'local' }, ...(input.through?{through:{...input.through,hostId:'local'}}:{}), ...(input.recover?{recover:{...input.recover,hostId:'local'}}:{}) } : {}),
     ...('anchor' in input && input.anchor ? { anchor: { ...input.anchor, frontier: { ...input.anchor.frontier, hostId: 'local' } } } : {}) },
-    ...(sourceHostId ? { sourceHostId } : {}) }
+    ...(sourceHostId ? { sourceHostId } : {}), ...(continuation?.opensGroup ? { opensGroup: true } : {}) }
 }
 export function forwardConversationPage<T extends AgentConversationReadPage>(page: T, input: ConversationTimelineReadInput, expectedSourceHostId?: string): T {
   if (page.hostId !== 'local' || page.agentSessionId !== input.agentSessionId || expectedSourceHostId !== undefined && expectedSourceHostId !== page.sourceHostId) return fail('The selected original route returned another conversation source.')
-  const wrap = (cursor: string) => {
+  const wrap = (cursor: string, opensGroup?: true) => {
     const relative = originalRelativeConversationView(cursor)
     const wrapped = routeCursor({ version: 'conversation-route.v1', routeHostId: input.hostId, agentSessionId: input.agentSessionId,
-      sourceHostId: page.sourceHostId, cursor: relative ?? cursor })
+      sourceHostId: page.sourceHostId, cursor: relative ?? cursor, ...(opensGroup ? { opensGroup } : {}) })
     return relative ? requestRelativeConversationView(wrapped) : wrapped
   }
   return { ...page, ...(page.items.some(entry => entry.kind === 'group' || entry.kind === 'fragment' && entry.groupRead) ? {
-    items: page.items.map(entry => entry.kind === 'group' ? { ...entry, group: { ...entry.group, read: wrap(entry.group.read) } }
-      : entry.kind === 'fragment' && entry.groupRead ? { ...entry, groupRead: wrap(entry.groupRead) } : entry)
+    items: page.items.map(entry => entry.kind === 'group' ? { ...entry, group: { ...entry.group, read: wrap(entry.group.read, true) } }
+      : entry.kind === 'fragment' && entry.groupRead ? { ...entry, groupRead: wrap(entry.groupRead, true) } : entry)
   } : {}), hostId: input.hostId, budgetBytes: input.maxBytes ?? CONVERSATION_DEFAULT_READ_BYTES,
     nextCursor: page.nextCursor === null ? null : wrap(page.nextCursor),
     window: { ...page.window, ...(page.window.anchor ? { anchor: { ...page.window.anchor, frontier: { ...page.window.anchor.frontier, hostId: input.hostId } } } : {}), view: page.window.view === null ? null : wrap(page.window.view), replay: wrap(page.window.replay), navigation: { older: page.window.navigation.older ? wrap(page.window.navigation.older) : null, newer: page.window.navigation.newer ? wrap(page.window.navigation.newer) : null,
@@ -1751,17 +1751,25 @@ export function forwardConversationPage<T extends AgentConversationReadPage>(pag
 }
 /** The same original read is reduced to fit its exact final route envelope. No
  * fragments are reassembled, re-encoded or acknowledged by this transport step. */
-export async function readRoutedConversation<T extends AgentConversationReadPage>(input: ConversationTimelineReadInput,
-  readOriginal: (maxBytes: number, replay?: string) => Promise<T>, expectedSourceHostId?: string,
-  releaseOriginal?: (view: string) => Promise<ConversationViewReleaseResult>): Promise<T> {
+export async function readRoutedConversation<I extends ConversationTimelineReadInput | ConversationChangesInput, T extends AgentConversationReadPage>(input: I,
+  readOriginal: (request: I) => Promise<T>, releaseOriginal: (view: string) => Promise<ConversationViewReleaseResult>): Promise<T> {
+  const forwarded = forwardConversationInput(input)
+  const locatesGroup = 'record' in input && input.record !== undefined && input.view !== undefined
+  const opensView = locatesGroup || forwarded.opensGroup || !input.cursor && !input.view
   const budget = input.maxBytes ?? CONVERSATION_DEFAULT_READ_BYTES
   let sourceBudget = budget, replay: string | undefined, unreturnedView: string | undefined
   try {
     for (let attempt = 0; attempt < 4; attempt++) {
       if (sourceBudget < 4096) break
-      const page = await readOriginal(sourceBudget, replay)
-      const result = forwardConversationPage(page, input, expectedSourceHostId)
-      if (!input.cursor && !input.view) unreturnedView ??= page.window.view ?? page.window.replay
+      const request = { ...forwarded.input, maxBytes: sourceBudget, ...(replay ? { cursor: replay } : {}) }
+      if (replay && locatesGroup && 'record' in request) {
+        // The replay already owns the located child and its exact offset.
+        delete request.view
+        delete request.record
+      }
+      const page = await readOriginal(request)
+      const result = forwardConversationPage(page, input, forwarded.sourceHostId)
+      if (opensView) unreturnedView ??= page.window.view ?? page.window.replay
       const overflow = Buffer.byteLength(JSON.stringify(result)) - budget
       if (overflow <= 0) return parseRoutedConversationPage(page, result, input) as T
       // Whole entries can leave unused bytes below the requested ceiling. Shrink the actual envelope so a retry makes progress.
@@ -1769,7 +1777,7 @@ export async function readRoutedConversation<T extends AgentConversationReadPage
     }
     return fail('The original source unit and complete route envelope cannot fit this byte budget. Increase maxBytes; its original input and cut remain valid.', 'AGENT_SESSION_HISTORY_BUDGET')
   } catch (error) {
-    if (unreturnedView && releaseOriginal) {
+    if (unreturnedView) {
       try { await releaseOriginal(unreturnedView) }
       catch (cleanupError) {
         throw new AgentMuxError(error instanceof Error ? error.message : String(error),
