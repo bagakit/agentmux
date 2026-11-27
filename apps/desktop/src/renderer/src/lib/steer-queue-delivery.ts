@@ -35,12 +35,17 @@ function isCapturedPromptDelivery(item: AgentTimelineItem, agentSessionId: strin
 }
 
 type QueuedInput = {
-  operationId: string; archived?: true; directInputBinding?: AgentPromptInputBinding; resumeInputIntent?: unknown;
+  operationId: string; archived?: true; mainThread?: true; directInputBinding?: AgentPromptInputBinding; resumeInputIntent?: unknown;
   goalDispatch?: { goalId: string; operationId: string }; goalPmo?: { creationOperationId?: string }
 }
 
+/** Thread inputs and Run-controlled inputs have their own typed receipt owner. */
+export function usesCapturedSteerDelivery(entry: Pick<QueuedInput, 'mainThread' | 'directInputBinding'>): boolean {
+  return !entry.mainThread && entry.directInputBinding === undefined
+}
+
 export function needsCapturedDelivery(entry: QueuedInput): boolean {
-  return !entry.archived && entry.directInputBinding === undefined && entry.resumeInputIntent === undefined &&
+  return !entry.archived && usesCapturedSteerDelivery(entry) && entry.resumeInputIntent === undefined &&
     entry.goalDispatch === undefined && entry.goalPmo?.creationOperationId === undefined
 }
 

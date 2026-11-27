@@ -55,7 +55,7 @@ import { createSessionServiceNoticeSelector } from '../lib/session-service-notic
 import { useRunService } from '../lib/run-service-projection'
 import { SessionMailbox } from './SessionMailbox'
 import { useComposerInputHistory, type ComposerInputReading } from '../lib/use-composer-input-history'
-import { confirmedResumeInputDelivery, confirmedSteerDelivery } from '../lib/steer-queue-delivery'
+import { confirmedResumeInputDelivery, confirmedSteerDelivery, usesCapturedSteerDelivery } from '../lib/steer-queue-delivery'
 import type { ConversationReadingProps } from '@agentmux/client-ui/components/ConversationMessage'
 import type { OpenHttpLinkOrigin } from '../lib/open-destination'
 import type { RevealMailboxMessage } from '../lib/mailbox-message-navigation'
@@ -447,8 +447,8 @@ export function AgentSessionComposer({
     const original = readDraft()
     if (!submitMode.canSubmit || !original.text.trim() || !acceptsMoteMainInput()) return
     const { text: value, inputImages } = expandComposerInput(original.text)
-    if (lastSubmitBySession.isDuplicate(ownerKey, value)) return
     const operationId = !inputImages?.length && moteMain && moteComposer?.active ? editedThreadDraftOperation(original.record) : undefined
+    if (!operationId && lastSubmitBySession.isDuplicate(ownerKey, value)) return
     if (!send(value, { inputImages, ...(operationId ? { operationId } : {}),
       ...(original.record?.focusTask ? { focusTask: original.record.focusTask } : {}) })) return
     feedback.dismiss()
@@ -562,8 +562,8 @@ export function AgentSessionComposer({
       } } : {}),
       text: entry.text,
       ...(entry.archived ? { archived: true as const } : {}),
-      inputControlled: Boolean(entry.directInputBinding || entry.resumeInputIntent),
-      confirmed: confirmedResumeInputDelivery(entry.resumeInputReceipt) || originalInputDeliveryConfirmed(entry.inputReceipt) || !entry.directInputBinding && Boolean(confirmedSteerDelivery(timeline, control, entry.operationId)),
+      inputControlled: Boolean(entry.mainThread || entry.directInputBinding || entry.resumeInputIntent),
+      confirmed: confirmedResumeInputDelivery(entry.resumeInputReceipt) || originalInputDeliveryConfirmed(entry.inputReceipt) || usesCapturedSteerDelivery(entry) && Boolean(confirmedSteerDelivery(timeline, control, entry.operationId)),
       ...(entry.inputReceipt ? { inputReceipt: entry.inputReceipt } : {}),
       ...(entry.resumeInputReceipt ? { resumeInputReceipt: entry.resumeInputReceipt } : {}),
       ...(entry.inputStopReceipt ? { inputStopReceipt: entry.inputStopReceipt } : {}),

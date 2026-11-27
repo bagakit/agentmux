@@ -213,7 +213,7 @@ import { clampFocusTimelineNameWidth, FOCUS_TIMELINE_NAME_WIDTH_DEFAULT } from '
 import { DEFAULT_FOCUS_RULER, restoreFocusRuler, sameFocusRuler, type FocusRulerPreferences } from './lib/focus-timeline-ruler'
 import { readTerminalViewObservation } from './lib/terminal-view-observation'
 import type { GitCommitSnapshot, GitHistoryResult, GitCommitDetailsResult } from '../../shared/git-contracts'
-import { confirmedResumeInputDelivery, confirmedSteerDelivery, needsCapturedDelivery, reconcileDeliveredSteers } from './lib/steer-queue-delivery'
+import { confirmedResumeInputDelivery, confirmedSteerDelivery, needsCapturedDelivery, reconcileDeliveredSteers, usesCapturedSteerDelivery } from './lib/steer-queue-delivery'
 import { membershipHistoryBatches, savedAgentExecutionKey, SessionTimelineDemand, type MembershipHistoryRequests } from './lib/session-membership-history'
 import { compactCapturedTimeline } from './lib/captured-timeline-presentation'
 import { archivedInputMatchesSession, readArchivedInputForSession, readWorkbenchInputArchive } from './lib/workbench-input-archive'
@@ -4370,7 +4370,7 @@ function missingSavedRuntimeFactsNotice(count: number): string {
 
 function needsCapturedTimelineReceipt(state: AppState, id: string): boolean {
   return state.agentSteerQueues[id]?.some(item => item.promptCondition !== null && !item.preparationInputNotApplied &&
-    (needsCapturedDelivery(item) || !item.archived && !item.directInputBinding && !item.resumeInputIntent &&
+    (needsCapturedDelivery(item) || !item.archived && usesCapturedSteerDelivery(item) && !item.resumeInputIntent &&
       (item.goalDispatch !== undefined || item.goalPmo?.creationOperationId !== undefined))) === true
 }
 
@@ -9164,7 +9164,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
         const current = reconcileDeliveredSteers(state, owner)
         return (current.agentSteerQueues[owner] ?? []).map(entry =>
           pendingSteerRecord(entry, state.agentSteerInFlight[owner], state.agentSteerInFlightPhase[owner],
-            !entry.directInputBinding && Boolean(confirmedSteerDelivery(state.timelines[session.id], session.control, entry.operationId)), owner))
+            usesCapturedSteerDelivery(entry) && Boolean(confirmedSteerDelivery(state.timelines[session.id], session.control, entry.operationId)), owner))
       }
       if (request.operation === 'message.pending.ls') {
         if (request.closeoutRunId !== undefined) {
@@ -9256,7 +9256,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
         // Capture the successful mutation itself. A later delivery event can remove restored
         // Pending before a reader inspects it; that event cannot erase this business result.
         const facts = { agentSessionId: session.id, message: pendingSteerRecord(result.entry, undefined, undefined,
-          !result.entry.directInputBinding && Boolean(confirmedSteerDelivery(get().timelines[session.id], session.control, result.entry.operationId))), changed: result.changed }
+          usesCapturedSteerDelivery(result.entry) && Boolean(confirmedSteerDelivery(get().timelines[session.id], session.control, result.entry.operationId))), changed: result.changed }
         if (request.operation === 'message.pending.archive') return { operation: request.operation, ...facts }
         return { operation: request.operation, ...facts }
       }
@@ -14674,7 +14674,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
         throw controlFailure('STALE_AGENT_SESSION', 'The original Session or Run binding changed. Its message and current draft are kept.')
       }
       if (state.agentSteerInFlight[sessionId] === operationId) throw controlFailure('AGENT_PROMPT_SUBMISSION_BUSY', 'This original call is still active. Its message and draft are kept.')
-      if (originalInputDeliveryConfirmed(entry.inputReceipt) || !entry.directInputBinding && confirmedSteerDelivery(state.timelines[sessionId], session.control, operationId)) {
+      if (originalInputDeliveryConfirmed(entry.inputReceipt) || usesCapturedSteerDelivery(entry) && confirmedSteerDelivery(state.timelines[sessionId], session.control, operationId)) {
         throw controlFailure('CONTROL_REQUEST_CONFLICT', 'Core confirmed this original input. Read its History before composing another message.')
       }
       return { entry, session }
@@ -14725,11 +14725,11 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       if (!entry) throw controlFailure('CONTROL_REQUEST_CONFLICT', 'This original message is no longer available. No replacement was created.')
       if (entry.text !== expectedText) throw controlFailure('CONTROL_REQUEST_CONFLICT', 'This original message changed. Read its current text before archiving or restoring it.')
       if (cancelOnly && !entry.archived && (!agentSteerCanCancel(entry, state.agentSteerInFlight[sessionId], sessionId) ||
-          confirmedSteerDelivery(state.timelines[sessionId], state.sessions.find((item): item is Extract<SessionSnapshot, { kind: 'agent' }> => item.kind === 'agent' && item.id === sessionId)?.control, operationId))) {
+          !entry.mainThread && confirmedSteerDelivery(state.timelines[sessionId], state.sessions.find((item): item is Extract<SessionSnapshot, { kind: 'agent' }> => item.kind === 'agent' && item.id === sessionId)?.control, operationId))) {
         throw controlFailure('AGENT_PROMPT_INPUT_UNCONFIRMED', '这条消息可能已经提交。请查看原投递状态。')
       }
       if (state.agentSteerInFlight[sessionId] === operationId) throw controlFailure('AGENT_PROMPT_SUBMISSION_BUSY', 'This original call is preparing or submitting. Archiving cannot recall Provider input; its original facts are kept.')
-      if (!archived && (originalInputDeliveryConfirmed(entry.inputReceipt) || !entry.directInputBinding && confirmedSteerDelivery(state.timelines[sessionId], state.sessions.find((item): item is Extract<SessionSnapshot, { kind: 'agent' }> => item.kind === 'agent' && item.id === sessionId)?.control, operationId))) {
+      if (!archived && (originalInputDeliveryConfirmed(entry.inputReceipt) || usesCapturedSteerDelivery(entry) && confirmedSteerDelivery(state.timelines[sessionId], state.sessions.find((item): item is Extract<SessionSnapshot, { kind: 'agent' }> => item.kind === 'agent' && item.id === sessionId)?.control, operationId))) {
         throw controlFailure('CONTROL_REQUEST_CONFLICT', 'Core confirmed this original input. Its archived record is kept; read the confirmed History instead of restoring it to Pending.')
       }
       if (!archived && entry.archived && entry.recoveredSourceInput === undefined && queue!.filter(item => !item.archived && item.recoveredSourceInput === undefined).length >= MAX_AGENT_STEER_QUEUE_ENTRIES) {
@@ -14939,7 +14939,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       const carrier = latest?.resumeInputReceipt
       if (confirmedResumeInputDelivery(carrier)) return 'submitted'
       if (carrier?.state === 'not-applied') return 'unconfirmed'
-      if (originalDrain?.submitted.has(operationId) || !entry.mainThread && !entry.directInputBinding && confirmedSteerDelivery(get().timelines[sessionId], session?.kind === 'agent' ? session.control : undefined, operationId)) return 'submitted'
+      if (originalDrain?.submitted.has(operationId) || usesCapturedSteerDelivery(entry) && confirmedSteerDelivery(get().timelines[sessionId], session?.kind === 'agent' ? session.control : undefined, operationId)) return 'submitted'
       const inputKey = directSteerInputKey(sessionId, entry)
       const localReceipt = latest?.inputReceipt
       if (entry.mainThread && !originalDrain?.failures.has(operationId)) return 'unconfirmed'
