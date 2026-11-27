@@ -164,7 +164,7 @@
 .mobile-app .mobile-conversation .log-turn[data-message-layout='stacked'] .log-turn__actions { margin-inline-start: auto; }
 /* Keep the protocol and Info touch targets together when the author line runs out of room. */
 .mobile-app .mobile-conversation .log-turn[data-message-layout='stacked'] > .log-turn__head:has(.conversation-declaration__icon) {
-  display: grid; grid-template-columns: minmax(0, 1fr) auto auto; column-gap: 0; margin-inline: calc(-1 * var(--sp-1));
+  display: grid; grid-column: 1 / -1; grid-template-columns: minmax(0, 1fr) auto auto; column-gap: 0; margin-inline: calc(-1 * var(--sp-1));
 }
 .mobile-app .mobile-conversation .log-turn[data-message-layout='stacked'] > .log-turn__head:has(.conversation-declaration__icon) > .log-turn__identity {
   column-gap: var(--sp-1);
