@@ -12,7 +12,7 @@ import { resolveFocusTopicPresentation, type FocusReplyLines, type FocusTopicPre
 export function FocusScanLaneContent({ lane, contexts, ordinary = contexts, heading, pins, metrics, replyLines = 2, topicPresentation = resolveFocusTopicPresentation(undefined), renderCards, list = false, compact = false, creation, visibleKeys, revealKey }: {
   list?: boolean
   ordinary?: readonly FocusContext[]
-  pins?: ReactNode
+  pins?: ((topics?: ReadonlyMap<string, FocusTopicHeading>) => ReactNode) | undefined
   creation?: FocusAgentCreations | undefined
   visibleKeys?: ReadonlySet<string> | undefined
   revealKey?: string | undefined
@@ -65,7 +65,7 @@ export function FocusScanLaneContent({ lane, contexts, ordinary = contexts, head
       const meta = FOCUS_BUCKET_PRESENTATION[bucket], Icon = meta.icon
       return <span className="focus-context-group__header" data-bucket={bucket} title={`${meta.label} · 0`} aria-label={`${meta.label} · 0`} key={bucket}><Icon size={12} aria-hidden="true" /></span>
     })}
-  </div></div>{pins}{ordinary.length > 0 ? <FocusPlacementScope.Provider value={scope}><FocusLaneGroups list={list} counts={counts} metrics={metrics} replyLines={replyLines} groupsRef={groupsRef}>{layout =>
+  </div></div>{pins?.(organized ? topics : undefined)}{ordinary.length > 0 ? <FocusPlacementScope.Provider value={scope}><FocusLaneGroups list={list} counts={counts} metrics={metrics} replyLines={replyLines} groupsRef={groupsRef}>{layout =>
     FOCUS_BUCKETS.map((bucket, index) => {
       const grouped = displayed[bucket]
       if (!grouped.length) return null

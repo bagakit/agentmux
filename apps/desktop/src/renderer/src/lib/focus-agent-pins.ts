@@ -124,3 +124,24 @@ export function setFocusAgentPinMode(group: FocusAgentPinGroup, key: string, mod
 export function setFocusAgentPinned(group: FocusAgentPinGroup, key: string, wanted: boolean): void {
   writePin(group, key, wanted ? resolveFocusAgentPinMode(useAppStore.getState().config?.focus?.defaultAgentPinMode) : null, wanted)
 }
+
+export type FocusLanePinEntry = FocusAgentPin & { context: FocusContext | undefined }
+
+/** Only a unique observed shortcut can take the place of its ordinary row in this group. */
+export function focusLanePinEntries(pins: readonly FocusAgentPin[], contexts: readonly FocusContext[], filtering: boolean) {
+  const entries: FocusLanePinEntry[] = []
+  if (!pins.length) return { entries, ordinary: contexts }
+  const observed = new Map<string, FocusContext | null | undefined>(pins.map(({ key }) => [key, undefined]))
+  for (const context of contexts) {
+    const key = focusAgentPinKey(context)
+    if (key && observed.has(key)) observed.set(key, observed.get(key) === undefined ? context : null)
+  }
+  const shortcuts: FocusLanePinEntry[] = []
+  const only = new Set<FocusContext>()
+  for (const pin of pins) {
+    const context = observed.get(pin.key) ?? undefined
+    if (context || !filtering) (pin.mode === 'pinned-only' ? entries : shortcuts).push({ ...pin, context })
+    if (context && pin.mode === 'pinned-only') only.add(context)
+  }
+  return { entries: entries.concat(shortcuts), ordinary: only.size ? contexts.filter(context => !only.has(context)) : contexts }
+}

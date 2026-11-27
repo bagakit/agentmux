@@ -672,71 +672,10 @@ button.recent-focus__scope:focus-visible { color: var(--text); background: var(-
 
 .focus-agent-pins { min-width: 0; padding: var(--sp-1); }
 .focus-agent-pins > h3 { margin: 0 0 var(--sp-1); color: var(--text-2); }
-.focus-agent-pins > ul {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  gap: var(--sp-1);
-  min-width: 0;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-.focus-agent-pins > ul > li {
-  display: flex;
-  align-items: flex-start;
-  min-width: 0;
-  max-inline-size: min(100%, 260px);
-  border: 1px solid var(--line-soft);
-  border-radius: var(--radius-sm);
-  background: var(--surface-1);
-}
-.focus-agent-pins li[data-pin-mode='pinned-only'] { inline-size: min(100%, 248px); }
-.focus-agent-pins li:is(:hover, :focus-within), .focus-agent-pins li:has([data-focus-agent-selected='true']) { background: var(--surface-2); }
-.focus-agent-pin__body { min-width: 0; flex: 1; }
-.focus-agent-pins .focus-agent-pin__open {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  align-items: stretch;
-  justify-content: center;
-  gap: 1px;
-  width: 100%;
-  min-width: 0;
-  min-height: 26px;
-  padding: 3px 5px 3px 6px;
-  border: 0;
-  border-radius: calc(var(--radius-sm) - 1px);
-  background: transparent;
-  color: var(--text);
-  text-align: start;
-  font-size: var(--fs-meta);
-}
-button.focus-agent-pin__open { cursor: pointer; }
-.focus-agent-pin__heading, .focus-agent-pin__details { display: flex; align-items: center; gap: 5px; min-width: 0; }
-.focus-agent-pin__heading { min-height: 20px; }
-.focus-agent-pin__heading > .focus-state-mark, .focus-agent-pin__heading > span:first-child { flex: none; }
-.focus-agent-pin__heading .focus-state-mark { width: 14px; height: 14px; background: transparent; }
-.focus-agent-pin__heading .focus-task-list__clock { width: auto; }
-.focus-agent-pin__heading .focus-task-list__subagent-states { display: none; }
-.focus-agent-pin__heading .focus-task-list__subagent-count { display: inline; }
-.focus-agent-pin__title, .focus-agent-pin__summary, .focus-agent-pin__details .focus-task-list__state {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.focus-agent-pin__title { flex: 1; font-weight: 550; }
-.focus-agent-pin__title:has(.focus-context__rename-line) { overflow: visible; }
-.focus-agent-pins li[data-pin-mode='both']:has(.focus-context--renaming) { min-inline-size: min(100%, 196px); }
-.focus-agent-pin__details { padding-inline-start: 19px; padding-block-end: 2px; font-size: var(--fs-micro); color: var(--text-2); }
-.focus-agent-pin__summary { flex: 1; }
-.focus-agent-pin__details .focus-task-list__state { max-inline-size: 48%; }
-.focus-agent-pin__details .focus-execution-device { align-self: center; max-inline-size: 46%; }
-.focus-agent-pin__details .focus-execution-device__name, .focus-agent-pin__details .focus-execution-device__status::before { display: none; }
-.focus-agent-pin__open:focus-visible, .focus-agent-pins .focus-agent-pin__remove:focus-visible { outline: 1px solid var(--focus-line); outline-offset: -1px; }
-.focus-agent-pin__open[data-search-active='true'] { outline: 2px solid var(--focus-line); outline-offset: -2px; }
-.focus-agent-pins .focus-agent-pin__remove { flex: none; width: 24px; min-height: 24px; margin: 1px; color: var(--text-3); }
+.focus-agent-pins .focus-context-group__cards { grid-template-columns: repeat(auto-fill, minmax(min(100%, 200px), 1fr)); }
+.focus-agent-pin__unavailable { display: flex; align-items: center; gap: var(--sp-1); padding-inline: var(--sp-2); color: var(--text-3); }
+.focus-agent-pin__unavailable span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.focus-agent-pins .focus-agent-pin__remove { flex: none; width: 22px; height: 22px; min-height: 22px; color: var(--text-3); }
 .focus-agent-pin__remove [data-semantic-icon='action.unpin'] { display: none; }
 .focus-agent-pin__remove:focus-visible [data-focus-pin-mark] { display: none; }
 .focus-agent-pin__remove:focus-visible [data-semantic-icon='action.unpin'] { display: block; }

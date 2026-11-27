@@ -57,7 +57,7 @@ function FocusAgentPinItem({ group, pinKey, onUnpin }: { group: FocusAgentPinGro
     const doc = menuItem.current?.ownerDocument
     doc?.defaultView?.requestAnimationFrame(() => {
       if (doc.activeElement !== doc.body) return
-      const selector = `[data-focus-pin-group="${CSS.escape(group.scope)}"] [data-focus-agent-pin="${CSS.escape(pinKey)}"] button.focus-agent-pin__open`
+      const selector = `[data-focus-pin-group="${CSS.escape(group.scope)}"] [data-focus-agent-pin="${CSS.escape(pinKey)}"] button.focus-context`
       doc.querySelector<HTMLButtonElement>(selector)?.focus({ preventScroll: true })
     })
   }

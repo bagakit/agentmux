@@ -10,7 +10,7 @@ import { useWorkbenchPresentationActive } from '../lib/workbench-presentation'
  * detail remain the projection owner's facts, including unconfirmed Mote scope. */
 export const FocusContextCardBody = memo(function FocusContextCardBody({ summaryActive = true, ...props }: ComponentProps<typeof FocusContextRow> & { summaryActive?: boolean }) {
   const { context } = props
-  const presentationActive = useWorkbenchPresentationActive(), active = summaryActive && presentationActive && (!props.list || Boolean(props.pinnedOnly))
+  const presentationActive = useWorkbenchPresentationActive(), active = summaryActive && presentationActive && !props.list
   useEffect(() => { if (active && context.access?.readConversation) void context.access.readConversation().catch(error => useAppStore.getState().reportError(error)) }, [active, context.access?.readConversation])
   const summary = !props.disclosure || props.disclosure.summary > 0
   const facts = useAppStore(useShallow(state => {

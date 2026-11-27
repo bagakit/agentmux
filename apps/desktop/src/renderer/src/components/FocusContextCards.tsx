@@ -1,8 +1,8 @@
 import { AgentWorkModeBadge } from './AgentWorkModeBadge'
-import { Fragment, useCallback, useLayoutEffect, useReducer, useRef, type ComponentPropsWithoutRef, type CSSProperties, type RefObject } from 'react'
+import { Fragment, useCallback, useLayoutEffect, useReducer, useRef, type ComponentPropsWithoutRef, type CSSProperties, type ReactNode, type RefObject } from 'react'
 import { flushSync } from 'react-dom'
 import type { FocusContext } from '../lib/focus-context'
-import type { FocusAgentPinGroup } from '../lib/focus-agent-pins'
+import type { FocusAgentPinGroup, FocusLanePinEntry } from '../lib/focus-agent-pins'
 import { focusContextIdentityKey, type FocusContextIdentity } from '../lib/focus-context-identity'
 import { focusGoalCardKey, type FocusGoalLinks } from '../lib/focus-goal-links'
 import { FocusContextCardBody } from './FocusContextCardBody'
@@ -86,7 +86,7 @@ function cardScrollport(scrollRef: RefObject<HTMLDivElement | null>, element: HT
 
 /** Slots stay in the natural CSS grid. Actual intersection controls only a
  * body's first creation; visited bodies retain their original React parent. */
-export function FocusContextCards({ contexts, viewport, scrollRef, visible, list = false, pinGroup, layoutReady = true, replyLines = 2, selectedId, selectedKey, activeSearchKey, activeSearchId, revealRequest, onRevealed, goalLinks, identities, onSelect, topics, sections, visits, activity, interactionTimes,
+export function FocusContextCards({ contexts, viewport, scrollRef, visible, list = false, pinGroup, pinPlacement, layoutReady = true, replyLines = 2, selectedId, selectedKey, activeSearchKey, activeSearchId, revealRequest, onRevealed, goalLinks, identities, onSelect, topics, sections, visits, activity, interactionTimes,
   creation, creationRelatedKeys, creationRows, onToggleCreation, onOpenRelated }: {
   creation?: FocusAgentCreations | undefined
   creationRelatedKeys?: ReadonlySet<string> | undefined
@@ -99,6 +99,12 @@ export function FocusContextCards({ contexts, viewport, scrollRef, visible, list
   contexts: readonly FocusContext[]; viewport: ReturnType<typeof createFocusCardViewport>; scrollRef: RefObject<HTMLDivElement | null>; visible: boolean
   list?: boolean
   pinGroup?: FocusAgentPinGroup | undefined
+  pinPlacement?: {
+    entries: readonly FocusLanePinEntry[]
+    renderPin(entry: FocusLanePinEntry): ReactNode
+    onOpen(context: FocusContext): void
+    onUnpin(origin: HTMLElement): void
+  }
   layoutReady?: boolean
   replyLines?: FocusReplyLines
   selectedKey?: string | undefined
@@ -219,7 +225,8 @@ export function FocusContextCards({ contexts, viewport, scrollRef, visible, list
   const revealed = useRef<string | null>(null)
   useLayoutEffect(() => {
     if (!visible || !layoutReady || !revealRequest?.pending || revealed.current === revealRequest.requestId) return
-    const target = contexts.find(context => (context.control?.hostId ?? context.hostId) === revealRequest.hostId &&
+    const candidates = pinPlacement ? pinPlacement.entries.flatMap(entry => entry.mode === 'pinned-only' && entry.context ? [entry.context] : []) : contexts
+    const target = candidates.find(context => (context.control?.hostId ?? context.hostId) === revealRequest.hostId &&
       (context.control?.agentSessionId ?? context.id) === revealRequest.agentSessionId &&
       (revealRequest.presentationSessionId === undefined || context.id === revealRequest.presentationSessionId))
     if (!target) return
@@ -234,7 +241,7 @@ export function FocusContextCards({ contexts, viewport, scrollRef, visible, list
     mount(contextKey(target)); revealed.current = revealRequest.requestId
     onRevealed?.(revealRequest.requestId)
     desktopPresentationCommitted()
-  }, [visible, layoutReady, revealRequest, contexts, onRevealed, scrollRef])
+  }, [visible, layoutReady, revealRequest, contexts, pinPlacement, onRevealed, scrollRef])
   function reveal(context: FocusContext, slot: HTMLDivElement) {
     flushSync(() => { mount(contextKey(context)); render() })
     const button = slot.querySelector<HTMLButtonElement>('button.focus-context[data-session-id]')
@@ -246,38 +253,45 @@ export function FocusContextCards({ contexts, viewport, scrollRef, visible, list
     const row = creationRows?.get(contextKey(context))
     return row && (row.depth > 0 || row.childCount > 0)
   })
-  return <div ref={grid} className="focus-context-group__cards" data-focus-creation-tree={hasTree || undefined}>{contexts.map(context => {
+  return <div ref={grid} className="focus-context-group__cards" data-focus-card-layout={list ? 'list' : 'cards'} data-focus-creation-tree={hasTree || undefined}>{(pinPlacement?.entries ?? contexts).map(item => {
+    const pin = 'mode' in item ? item : undefined
+    const context = 'mode' in item ? item.context : item
+    if (!context) return pin && pinPlacement?.renderPin(pin)
+    const primary = pin?.mode !== 'both'
+    const select = pinPlacement ? () => pinPlacement.onOpen(context) : onSelect
     const key = contextKey(context)
-    const requested = revealRequest?.pending && (context.control?.hostId ?? context.hostId) === revealRequest.hostId && (context.control?.agentSessionId ?? context.id) === revealRequest.agentSessionId &&
+    const requested = primary && revealRequest?.pending && (context.control?.hostId ?? context.hostId) === revealRequest.hostId && (context.control?.agentSessionId ?? context.id) === revealRequest.agentSessionId &&
       (revealRequest.presentationSessionId === undefined || revealRequest.presentationSessionId === context.id)
     const full = visited.current.has(key) || requested
     const goals = goalLinks.get(focusGoalCardKey(context.hostId, context.id))
     const selected = selectedKey === undefined ? selectedId === context.id : selectedKey === key
     const sourceKey = focusTopicContextKey(context.hostId, context.id), topic = topics?.get(sourceKey), section = sections?.get(sourceKey)
-    const isSearchActive = Boolean(activeSearchKey && activeSearchKey === sourceKey)
+    const isSearchActive = Boolean(primary && activeSearchKey && activeSearchKey === sourceKey)
     const interactionAt = interactionTimes?.get(sourceKey)
     const branch = creationRows?.get(key)
     const parent = creation?.parents.get(key), created = creation?.children.get(key)?.length
     const createdBy = parent && `Created by ${parent.creatorName}`
     const createdAgents = created ? `Created ${created} ${created === 1 ? 'Agent' : 'Agents'}` : undefined
-    const listCreationMark = Boolean(createdBy && !branch?.depth && !branch?.childCount)
+    const listCreationPorts = list && Boolean(creationRelatedKeys?.has(key) || (selected && creationRelatedKeys?.size))
+    const listCreationMark = listCreationPorts || Boolean(createdBy && !branch?.depth && !branch?.childCount)
     const branchStyle = list ? { minHeight: cardHeight, '--focus-creation-depth': Math.min(branch?.depth ?? 0, 4) } as CSSProperties
       : { display: 'flex', flexDirection: 'column', minHeight: `var(--focus-card-min-height, ${cardHeight}px)` } as CSSProperties
     return <Fragment key={key}>{section ? <div className="focus-topic-section" data-focus-topic-section={section.kind === 'worktree' ? undefined : section.id} aria-label={`${section.kind === 'worktree' ? 'Zone' : 'Topic'} · ${section.name}`} data-focus-zone-section={section.kind === 'worktree' ? section.id : undefined}>{section.content ?? <FocusTopicLabel topic={section} />}</div> : null}
-    <FocusCardSlot cardKey={key} register={register} className="focus-context-card" style={branchStyle}
-      data-search-active={isSearchActive || undefined}
+    <FocusCardSlot cardKey={key} register={register} className={selected ? 'focus-context-card is-selected' : 'focus-context-card'} style={branchStyle}
+      data-focus-agent-pin={pin?.key} data-pin-mode={pin?.mode} data-search-active={isSearchActive || undefined}
       data-focus-creation-depth={branch?.depth ? branch.depth : undefined} data-focus-creation-parent={branch?.childCount ? true : undefined}
       data-focus-card-body={full ? 'mounted' : 'pending'} data-focus-heat={focusContextHeat(context, visits ? focusContextVisit(context, visits) : undefined, Date.now())}
       data-focus-agent-host={context.control?.hostId ?? context.hostId} data-focus-agent-session={context.control?.agentSessionId ?? context.id}
-      data-focus-presentation-session={context.id} data-focus-agent-selected={selected ? 'true' : undefined}
+      data-focus-presentation-session={context.id} data-focus-agent-selected={primary && selected ? 'true' : undefined}
       data-focus-creation-related={!selected && creationRelatedKeys?.has(key) || undefined}>
       {full ? <FocusContextCardBody context={context} list={list} pinGroup={pinGroup} topic={topic} summaryActive={visible} goalLinks={goals}
-        identity={identities.get(focusContextIdentityKey(context.hostId, context.id))} selected={selected} searchActive={isSearchActive} searchOptionId={isSearchActive ? activeSearchId : undefined} activity={activity?.get(focusListActivityKey(context))} interactionAt={interactionAt} createdBy={createdBy} createdAgents={createdAgents} listCreationMark={listCreationMark} onSelect={onSelect} />
+        identity={identities.get(focusContextIdentityKey(context.hostId, context.id))} selected={selected} searchActive={isSearchActive} searchOptionId={isSearchActive ? activeSearchId : undefined} activity={activity?.get(focusListActivityKey(context))} interactionAt={interactionAt} createdBy={createdBy} createdAgents={createdAgents} listCreationMark={listCreationMark} listCreationPorts={listCreationPorts}
+        pinControl={pin && pinPlacement?.renderPin(pin)} onUnpin={pinPlacement?.onUnpin} onSelect={select} />
         : <button type="button" id={isSearchActive ? activeSearchId : undefined} data-search-active={isSearchActive || undefined} className={`focus-context focus-context--card${list ? ' focus-context--list' : ''}${selected ? ' is-selected' : ''}`}
           data-session-id={context.id} data-state={context.state} data-bucket={context.bucket} data-activity={context.activitySemantic} data-focus-scan-card={!list || undefined}
           data-focus-list-goal={list && Boolean(goals) || undefined} aria-pressed={selected} aria-label={`${context.name} · ${context.stateLabel}${!list && context.detailKind === 'service' ? ` · ${context.detail}` : ''}${topic ? ` · ${topic.kind === 'worktree' ? 'Zone' : 'Topic'} · ${topic.name}` : ''}`} aria-description={[list ? focusTaskListDescription(context) : context.originAddress, createdBy, createdAgents].filter(Boolean).join(' · ') || undefined}
           onMouseDown={event => { if (event.button === 0) event.preventDefault() }}
-          onClick={() => onSelect(context.id)}
+          onClick={() => select(context.id)}
           onFocus={event => { reveal(context, event.currentTarget.parentElement as HTMLDivElement) }}
           onContextMenu={event => {
             event.preventDefault(); event.stopPropagation()
@@ -297,7 +311,7 @@ export function FocusContextCards({ contexts, viewport, scrollRef, visible, list
       </div> : null}
       {topic?.notice ? <div className="focus-zone-notices" data-focus-zone-notices="" role="status">{topic.notice}</div> : null}
       {list || !full ? <FocusZoneFooter zone={topic} card={!list}
-        metadata={!list ? <FocusCreationMarks createdBy={createdBy} createdAgents={createdAgents} /> : undefined} /> : null}
+        metadata={!list ? <>{pin && pinPlacement?.renderPin(pin)}<FocusCreationMarks createdBy={createdBy} createdAgents={createdAgents} /></> : undefined} /> : null}
     </FocusCardSlot></Fragment>
   })}</div>
 }

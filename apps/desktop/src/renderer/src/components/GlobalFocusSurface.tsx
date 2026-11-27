@@ -19,7 +19,7 @@ import { shallow } from 'zustand/shallow'
 import { createFocusProjectionSelector, agentContextForSession, retainedFocusContext, type FocusContext } from '../lib/focus-context'
 import { copyTextToClipboard } from '../lib/clipboard-copy'
 import { focusAgentCreations, focusSelectedCreations } from '../lib/focus-agent-creations'
-import { FocusCreationConnections } from './FocusCreationConnections'
+import { FocusCreationConnections, rememberFocusCreationPlacement } from './FocusCreationConnections'
 import { createFocusCardViewport, FocusContextCards } from './FocusContextCards'
 import { useFocusHierarchy } from '../lib/use-focus-hierarchy'
 import { deriveFocusProjectLanes, deriveRetainedFocusProjects, focusWorkspaceProject, focusProjectKey, focusLaneProjectKey, focusLanesByContext, type FocusProjectLane } from '../lib/focus-project-lanes'
@@ -51,8 +51,8 @@ import { focusCardTrackHeight, type FocusLaneMetrics } from '../lib/focus-lane-l
 import { resolveFocusReplyLines, resolveFocusTopicPresentation } from '../../../shared/focus-preferences'
 import { focusSelectionStyle } from '../lib/focus-selection-style'
 import { FocusToolbar } from './FocusToolbar'
-import { FocusPinnedAgents, focusLanePinEntries } from './FocusPinnedAgents'
-import { EMPTY_FOCUS_AGENT_PINS, FOCUS_AGENT_PIN_SCOPE, focusAgentPinScope, originalFocusPinGroups, resolveFocusAgentPins, type FocusAgentPinGroup } from '../lib/focus-agent-pins'
+import { FocusPinnedAgents } from './FocusPinnedAgents'
+import { EMPTY_FOCUS_AGENT_PINS, FOCUS_AGENT_PIN_SCOPE, focusLanePinEntries, focusAgentPinScope, originalFocusPinGroups, resolveFocusAgentPins, type FocusAgentPinGroup } from '../lib/focus-agent-pins'
 import { FocusHistorySearch } from './FocusHistorySearch'
 import { useFocusHistorySearch } from '../lib/use-focus-history-search'
 import { createFocusGoalLinksSelector } from '../lib/focus-goal-links'
@@ -581,8 +581,9 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
     ? focusContextAtRegion(executionRows.filter(row => row.id === shownSessionId), projection.selection[0], agentRegionExecution) ?? undefined : undefined)
   const mapContext = revealedContext?.context ?? selected
   const selectedCreationKey = mapContext ? focusTopicContextKey(mapContext.hostId, mapContext.id) : undefined
-  const cardRelations = useMemo(() => !list && selectedCreationKey ? focusSelectedCreations(creation, selectedCreationKey) : undefined,
-    [list, creation, selectedCreationKey])
+  const showCardRelations = !list || Object.values(groupPinPreferences).some(pins => pins.length > 0)
+  const cardRelations = useMemo(() => showCardRelations && selectedCreationKey ? focusSelectedCreations(creation, selectedCreationKey) : undefined,
+    [showCardRelations, creation, selectedCreationKey])
   const selectedContextKey = sourceSelection ? focusContextIdentityKey(sourceSelection.context.hostId, sourceSelection.context.id) : agentReveal && revealedContext ? JSON.stringify([revealedContext.context.hostId, revealedContext.context.id]) : undefined
   const filteredIds = new Set(filtered.map(row => focusTopicContextKey(row.hostId, row.id)))
   const collectedLanes = useFocusCollectionLanes(allLanes, navigationCatalog, originContent, boardRowsRef, scanInteraction, taskScanVisible)
@@ -921,15 +922,21 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
     const selectedKey = revealHere ? selectedContextKey : undefined
     const selectedId = revealHere ? shownSessionId : null
     const revealRequest = revealHere ? agentReveal : null
+    const sharedCards = {
+      viewport: cardViewport, scrollRef: boardRowsRef, visible: !compact && taskScanVisible && documentActive,
+      identities: contextIdentities, goalLinks, activity: listActivity, interactionTimes, visits: focusVisits,
+      selectedKey, selectedId, activeSearchKey: searchKey, activeSearchId: activeSearchOptionId,
+      creation, creationRelatedKeys: cardRelations?.relatedKeys, revealRequest, onRevealed: finishReveal,
+      replyLines, pinGroup, onSelect: focusExecutionSession
+    }
     return <FocusScanLaneContent list={list} lane={lane} compact={compact}
     contexts={sorted} ordinary={ordinary} heading={heading} metrics={laneMetrics} replyLines={replyLines} topicPresentation={topicPresentation}
-    pins={pinGroup && entries.length ? <FocusPinnedAgents group={pinGroup} name={lane.collection ? lane.name : lane.labels[0] ?? lane.name} entries={entries} onOpen={openPinnedAgent} searchRef={searchRef}
-      presentation={{ viewport: cardViewport, visible: !compact && taskScanVisible && documentActive, identities: contextIdentities, goalLinks, activity: listActivity, interactionTimes, selectedKey, selectedId, activeSearchKey: searchKey, activeSearchId: activeSearchOptionId, creation, relatedKeys: cardRelations?.relatedKeys, revealRequest, onRevealed: finishReveal }} /> : null}
+    pins={pinGroup && entries.length ? topics => <FocusPinnedAgents group={pinGroup} name={lane.collection ? lane.name : lane.labels[0] ?? lane.name}
+      entries={entries} onOpen={openPinnedAgent} searchRef={searchRef} cards={{ ...sharedCards, topics }} /> : undefined}
     creation={creation} visibleKeys={filteredIds} revealKey={agentReveal?.pending ? selectedCreationKey : undefined}
-    renderCards={(grouped, _columns, topics, sections, creationRows, toggleCreation) => <FocusContextCards list={list} pinGroup={pinGroup} contexts={grouped} viewport={cardViewport} layoutReady={list || laneMetrics.measured}
-      replyLines={replyLines} topics={topics} sections={sections} creation={creation} creationRows={creationRows} onToggleCreation={toggleCreation} onOpenRelated={selectTimelineContext} visits={focusVisits} interactionTimes={interactionTimes} scrollRef={boardRowsRef} visible={!compact && taskScanVisible && documentActive}
-      selectedId={selectedId} selectedKey={selectedKey} activeSearchKey={searchKey} activeSearchId={activeSearchOptionId} creationRelatedKeys={cardRelations?.relatedKeys} revealRequest={revealRequest} onRevealed={finishReveal}
-      goalLinks={goalLinks} identities={contextIdentities} activity={listActivity} onSelect={focusExecutionSession} />} />
+    renderCards={(grouped, _columns, topics, sections, creationRows, toggleCreation) => <FocusContextCards {...sharedCards}
+      list={list} contexts={grouped} layoutReady={list || laneMetrics.measured} topics={topics} sections={sections}
+      creationRows={creationRows} onToggleCreation={toggleCreation} onOpenRelated={selectTimelineContext} />} />
   }
   const leadingResults = sortedCoordination.length || moteChoices ? <>
       {sortedCoordination.length ? <section className="focus-coordination-results" aria-label="Matching Mote coordination contexts" data-collapsed={moteCollapsed || undefined}>
@@ -1076,10 +1083,10 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
       {!workfaceScan && !filtering && pmoAttention.length ? <button type="button" className="focus-pmo-attention" onClick={() => openMoteContext(pmoAttention[0]!)}><span className="focus-pmo-attention__identity"><SpaceObjectIcon kind="mote" name={moteIdentity.name} manualIcon={moteIdentity.icon} avatarWorkspaceId={moteIdentity.avatarWorkspaceId} avatarTopicId={moteIdentity.avatarTopicId} avatarObjectKey={moteIdentity.avatarObjectKey} /><span>Mote</span><strong>{moteIdentity.name}</strong><span>· {pmoAttention.length} to review</span></span><span>Open context</span></button> : null}
       {executionRows.length === 0 && retainedProjects.length === 0 && coordinationContexts.length === 0 && !moteChoices ? (!workfaceScan && (!trimmedQuery || activeSearchSegment === 'contexts') && <div className="global-agents-empty" role="status"><ThemeObjectTeamIcon size={20} /><strong>No execution contexts yet</strong><span>Open an Agent from a Workspace to make it appear here.</span></div>) : <div className="global-board-columns" aria-label="Filtered Focus contexts" hidden={workfaceScan || (Boolean(trimmedQuery) && activeSearchSegment !== 'contexts')}>
         <FocusSavedHistory catalogue={catalogue} visible={taskScanVisible && documentActive}><div className="focus-project-board">
-          <WorkbenchPresentationContext.Provider value={cardPresentation}><div className="focus-project-board__live" data-empty={!hasBoardLanes && !leadingResults || undefined}>
+          <WorkbenchPresentationContext.Provider value={cardPresentation}><div className="focus-project-board__live" onClickCapture={rememberFocusCreationPlacement} data-empty={!hasBoardLanes && !leadingResults || undefined}>
             {hasBoardLanes || leadingResults ? <FocusProjectLanes interactionTimes={interactionTimes} resourceMenus onLaunch={openProjectLauncher} renderDiscussion={(lane, slot) => <FocusGroupDiscussion lane={lane} contexts={filterContexts} active={slot.active && visible && documentActive} container={slot.container} />} quietLanes={quietLanes} protectedLanes={protectedLanes} forceExpanded={filtering} revealedLaneIds={revealedLaneIds} leading={leadingResults} visible={visible && documentActive} origins={laneOrigins} lanes={boardLanes} boardHistory={boardHistory} revealHistory={Boolean(trimmedQuery)} onRead={readProjectHistory} selectedProjectKey={filters.projects.length === 1 ? filters.projects[0]!.id : 'all'} currentLaneId={displayedCurrentLaneId} revealRequestId={agentReveal?.pending ? agentReveal.requestId : undefined} onSelect={key => setFilters(value => ({ ...value, projects: [{ id: key, name: projectOptions.find(option => option.id === key)?.name ?? key }] }))} renderLane={laneRows} rowsRef={boardRowsRef}
               rowsOverlay={taskScanVisible && documentActive && cardRelations?.edges.length
-                ? <FocusCreationConnections edges={cardRelations.edges} /> : null} /> : null}
+                ? <FocusCreationConnections edges={cardRelations.edges} requirePinnedEndpoint={list} /> : null} /> : null}
             {filtered.length === 0 && filteredRetainedProjects.length === 0 && sortedCoordination.length === 0 ? <p className="focus-project-lanes__empty">
               <span>No contexts match these local filters.</span>
               {trimmedQuery && locationsMatchCount > 0 ? <button type="button" className="focus-project-lanes__switch" onClick={() => setManualSegment('locations')}>View {locationsMatchCount} {locationsMatchCount === 1 ? 'location' : 'locations'}</button> : null}

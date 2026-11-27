@@ -64,7 +64,7 @@ export function MoteConversationBrowser({ choices, active, heading, footer, empt
   return <div ref={root} className="mote-conversation-browser" data-layout={split ? 'split' : 'stack'} data-list-first={listFirst || undefined} data-detail-open={detailOpen || undefined}>
     <div className="mote-conversation-browser__list" ref={list} data-task-layout="list" hidden={!split && detailOpen} role="region" tabIndex={-1} aria-label="对话列表">
       {heading}
-      <ol className="focus-context-group__cards">{listed.map(choice => <li key={choice.id} data-focus-card-key={choice.id}>
+      <ol className="focus-context-group__cards" data-focus-card-layout="list">{listed.map(choice => <li key={choice.id} data-focus-card-key={choice.id}>
         <button type="button" className="mote-conversation-browser__choice focus-context focus-context--card focus-context--list" data-mote-conversation-choice={choice.id}
           aria-label={`阅读 ${choice.title}`} aria-current={choice.id === current ? 'page' : undefined} aria-controls={detailId} onClick={() => open(choice.id)}>{choice.row}</button>
       </li>)}</ol>
