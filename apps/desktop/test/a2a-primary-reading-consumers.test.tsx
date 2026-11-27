@@ -60,12 +60,16 @@ async function assertPrimary() {
   expect(originalCard()!.querySelector('[data-compact="true"]')).toBeNull()
   expect(originalCard()!.querySelector('[data-speaker-role="agent"]')?.querySelector('.log-turn__sender-id')?.textContent).toBe(senderSessionId)
   expect(document.querySelectorAll('[data-a2a-original-message-id]')).toHaveLength(1)
-  const source = notice.querySelector<HTMLDetailsElement>(':scope > details.conversation-a2a-notice__details')!
+  const source = notice.querySelector<HTMLDetailsElement>('details.conversation-a2a-notice__details')!
   expect(source).not.toBeNull(); expect(source.open).toBe(false)
   await act(async () => { source.open = true; source.dispatchEvent(new Event('toggle')) })
-  expect(source.querySelector('[aria-label="Copy notification protocol"]')).not.toBeNull()
+  const protocol = source.querySelector<HTMLDetailsElement>('.conversation-a2a-notice__protocol')!
+  expect(protocol.open).toBe(false)
+  await act(async () => protocol.querySelector('summary')!.click())
+  expect(protocol.open).toBe(true)
+  expect(protocol.querySelector('[aria-label="Copy notification protocol"]')).not.toBeNull()
   expect(source.textContent).toContain(wire)
-  const originals = [...source.querySelectorAll<HTMLDetailsElement>('details')]
+  const originals = [...source.querySelectorAll<HTMLDetailsElement>('[data-original-contribution]')]
   expect(originals, 'Both original contributors remain inspectable').toHaveLength(2)
   await act(async () => { for (const detail of originals) { detail.open = true; detail.dispatchEvent(new Event('toggle')) } })
   expect(source.querySelectorAll('pre')).toHaveLength(3)

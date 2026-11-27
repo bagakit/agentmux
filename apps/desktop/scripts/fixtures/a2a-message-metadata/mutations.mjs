@@ -27,6 +27,10 @@ export const messageMetadataMutations = [
     before: 'return client.readMessage({ messageId, ...(notificationId === undefined ? {} : { notificationId }) })', after: 'return client.readMessage({ messageId })' },
   { name: 'preload-drops-exact-notice', path: 'apps/desktop/src/preload/index.ts', tests: bridge,
     before: "ipcRenderer.invoke('sessions:message', session, messageId, notificationId)", after: "ipcRenderer.invoke('sessions:message', session, messageId)" },
+  { name: 'card-uses-submit-clock-for-processing', path: 'packages/client-ui/src/components/ConversationA2AMetadata.tsx', tests: shared,
+    before: '<RecordedTime at={at} renderClock={timeFormatter} withDate={acrossDays}', after: '<RecordedTime at={message.notification?.resultRecordedAt ?? at} renderClock={timeFormatter} withDate={acrossDays}' },
+  { name: 'batch-repeats-notice-per-member', path: 'packages/client-ui/src/components/ConversationA2AReferences.tsx', tests: shared,
+    before: '...metadata} hideNotification />', after: '...metadata} hideNotification={false} />' },
   { name: 'cached-unknown-never-reconciles', path: 'packages/client-ui/src/components/ConversationA2AReferences.tsx', tests: shared,
     before: 'current?.message && current.attempt === attempt', after: 'current?.message' }
 ]

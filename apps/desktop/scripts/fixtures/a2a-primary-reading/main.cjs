@@ -10,7 +10,7 @@ const delay = ms => new Promise(resolve => setTimeout(resolve, ms))
 const notice = `document.querySelector('.conversation-a2a-notice[data-a2a-notification-id]')`
 const original = `document.querySelector('[data-a2a-original-message-id]')`
 const retry = `${notice}.querySelector('.conversation-a2a-originals__pending button')`
-const details = `${notice}.querySelector(':scope > .conversation-a2a-notice__details')`
+const details = `${notice}.querySelector('.conversation-a2a-notice__details')`
 async function waitFor(expression) {
   for (let i = 0; i < 240; i++) { try { if (await evaluate(expression)) return } catch {} await delay(25) }
   assert.fail('Expected actual Renderer fact: ' + expression)
@@ -61,8 +61,8 @@ async function scenario(surface, theme, width, generation) {
   assert.ok(card.text.includes('原始协作消息')); assert.ok(card.left >= 0 && card.right <= width + 1 && card.width > 100)
   assert.ok(card.scrollWidth <= card.clientWidth + 1, 'Original card fits the actual consumer')
   if (metadata) {
-    const timing = await evaluate(`${original}.querySelector('.conversation-a2a-timing').textContent`)
-    assert.ok(timing.includes('发送'))
+    const timing = await evaluate(`${details}.querySelector('summary').textContent`)
+    assert.ok(await evaluate(`${original}.querySelector('.conversation-a2a-sent').textContent.includes('发送')`))
     assert.ok(timing.includes(variant === 'steer' ? '立即通知' : '空闲后通知'))
     assert.ok(timing.includes(variant === 'legacy' ? '通知时间未记录' : variant === 'unconfirmed' ? '通知待核实' : '通知确认'))
     receipt.operations.push({ kind: 'read-exact-notification-metadata', variant, timing })
@@ -91,6 +91,10 @@ async function scenario(surface, theme, width, generation) {
     }
     await painted()
     await waitFor(`${details}.open`)
+    const protocol = `${details}.querySelector('.conversation-a2a-notice__protocol')`
+    assert.equal(await evaluate(`${protocol}.open`), false)
+    await click(`${details}.querySelector('.conversation-a2a-notice__protocol > summary')`)
+    await waitFor(`${protocol}.open`)
     await click(`${details}.querySelector('[aria-label="Copy notification protocol"]')`)
     await waitFor(`a2aPrimaryReading.facts().copied.at(-1)===${JSON.stringify(source.wire)}`)
     const summaries = await evaluate(`${details}.querySelectorAll('.conversation-original-record > summary').length`)

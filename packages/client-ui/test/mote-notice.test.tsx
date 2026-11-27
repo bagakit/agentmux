@@ -63,6 +63,8 @@ it('actual captured notification is readable without JSON or eager original IO',
   await click('.conversation-a2a-notice__details > summary')
   expect(element.querySelectorAll('.conversation-mote-notice')).toHaveLength(1)
   expect(element.textContent).toContain(moteInputNoticeWire(observation(), 'input'))
+  expect(element.querySelector<HTMLDetailsElement>('.conversation-a2a-notice__protocol')?.open).toBe(false)
+  await click('.conversation-a2a-notice__protocol > summary')
   await click('[aria-label="Copy notification protocol"]')
   expect(copy).toHaveBeenLastCalledWith(moteInputNoticeWire(observation(), 'input'), expect.any(Function))
   expect(read).not.toHaveBeenCalled()

@@ -13,7 +13,7 @@ const notice = `document.querySelector('[data-a2a-notification-id="notice-origin
 const unqualified = `document.querySelector('[data-message-id="probe-unqualified-record"]')`
 const draft = `document.querySelector('[aria-label="Unsent draft"]')`
 const original = `document.querySelector('[data-a2a-original-message-id="probe-mid"]')`
-const retry = `Array.from(${notice}.querySelectorAll('button')).find(button=>button.textContent==='Retry original message')`
+const retry = `Array.from(${notice}.querySelectorAll('button')).find(button=>button.textContent==='重新读取原信')`
 async function waitFor(expression) {
   for (let i = 0; i < 240; i++) { try { if (await evaluate(expression)) return } catch {} await delay(25) }
   assert.fail('Expected actual Renderer fact: ' + expression)
@@ -100,7 +100,7 @@ async function scenario(width, theme, generation) {
   assert.equal(await evaluate('a2aOriginalReading.facts().draftFocused'), true, 'Asynchronous read failure preserves the existing host input focus')
   assert.equal(await evaluate('a2aOriginalReading.facts().draft'), source.draft)
   const failedGeometry = await bounded(`document.querySelector('.conversation-a2a-originals')`, 'Failed original reference and Retry action')
-  await bounded(retry, 'Retry original message button')
+  await bounded(retry, '重新读取原信 button')
   await frame(`${theme}-${width}-failure`)
   receipt.stage.action = 'retry-original'
   await click(retry)

@@ -41,6 +41,12 @@ async function click(selector: string) {
   await act(async () => button!.click())
 }
 async function openNoticeDetails() { await click('.conversation-a2a-notice__details > summary') }
+async function openProtocol() {
+  const protocol = host.querySelector<HTMLDetailsElement>('.conversation-a2a-notice__protocol')!
+  expect(protocol.open).toBe(false)
+  await click('.conversation-a2a-notice__protocol > summary')
+  expect(protocol.open).toBe(true)
+}
 
 it.each([wire, '<amux>\n<a2a from="sender" msg-id="original-mid" read-via="message --skill" />\n</amux>'])(
   'reads a visible typed notice as one full Agent card and keeps notification protocol and body Copies separate', async content => {
@@ -58,6 +64,7 @@ it.each([wire, '<amux>\n<a2a from="sender" msg-id="original-mid" read-via="messa
     await click('[data-a2a-original-message-id] [aria-label="Copy message"]')
     expect(copy).toHaveBeenLastCalledWith(body, expect.any(Function))
     await openNoticeDetails()
+    await openProtocol()
     await click('[aria-label="Copy notification protocol"]')
     expect(copy).toHaveBeenLastCalledWith(content, expect.any(Function))
     await render(notice({ content, status: 'streaming' }))
@@ -99,7 +106,7 @@ it.each(['missing', 'failure', 'mid', 'sender', 'recipient'])(
     await render(notice())
     expect(host.querySelector('[data-a2a-original-message-id]')).toBeNull()
     expect(host.querySelector('[data-a2a-reference-id]')?.textContent).toContain('original-mid')
-    expect(host.querySelector('[role="status"]')?.textContent).toMatch(/retained|unavailable/u)
+    expect(host.querySelector('[role="status"]')?.textContent).toContain(failure === 'missing' ? '查不到这封信' : failure === 'failure' ? 'unavailable' : '与引用身份不符')
     await click('.conversation-a2a-originals__pending button')
     expect(read.mock.calls).toEqual([[scope, 'original-mid', 'original-notice'], [scope, 'original-mid', 'original-notice']])
     expect(host.querySelector('[data-a2a-original-message-id]')?.textContent).toContain('这是原信正文。')
@@ -120,6 +127,7 @@ it('keeps notification evidence and additional parts readable when every origina
   expect(host.textContent).toContain('Additional recorded context is retained.')
   expect(host.querySelector('.conversation-a2a-notice__details')).not.toBeNull()
   await openNoticeDetails()
+  await openProtocol()
   const payload = host.querySelector('.conversation-a2a-notice__details pre')!
   expect(payload.textContent).toBe(wire)
   await click('[aria-label="Copy notification protocol"]')
@@ -133,8 +141,9 @@ it('preserves the notice group and evidence without a client reader or original 
   const { readA2AMessage: _reader, ...withoutReader } = platform
   await render(<ClientUiProvider platform={withoutReader}>{notice()}</ClientUiProvider>)
   expect(host.querySelector('.conversation-a2a-notice')).not.toBeNull()
-  expect(host.querySelector('[role="status"]')?.textContent).toContain('unavailable')
+  expect(host.querySelector('[role="status"]')?.textContent).toContain('读取服务不可用')
   await openNoticeDetails()
+  await openProtocol()
   expect(host.querySelector('.conversation-a2a-notice__details pre')?.textContent).toBe(wire)
   expect(read).not.toHaveBeenCalled()
   await render(notice({ itemRef: undefined }))

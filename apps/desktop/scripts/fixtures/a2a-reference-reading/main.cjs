@@ -9,7 +9,7 @@ const evaluate = expression => win.webContents.executeJavaScript(expression)
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms))
 const notice = `document.querySelector('.conversation-a2a-notice[data-a2a-notification-id]')`
 const originals = `document.querySelectorAll('[data-a2a-original-message-id]')`
-const details = `${notice}.querySelector(':scope > .conversation-a2a-notice__details')`
+const details = `${notice}.querySelector('.conversation-a2a-notice__details')`
 async function waitFor(expression) {
   for (let i = 0; i < 240; i++) { try { if (await evaluate(expression)) return } catch {} await delay(25) }
   assert.fail('Expected actual Renderer fact: ' + expression)
@@ -75,6 +75,10 @@ async function conversation(theme, width) {
     await evaluate(`${details}.querySelector('summary').focus()`)
     for (const input of [{ type: 'keyDown', keyCode: 'Enter' }, { type: 'char', keyCode: '\r' }, { type: 'keyUp', keyCode: 'Enter' }]) win.webContents.sendInputEvent(input)
     await waitFor(`${details}.open`)
+    const protocol = `${details}.querySelector('.conversation-a2a-notice__protocol')`
+    assert.equal(await evaluate(`${protocol}.open`), false)
+    await click(`${details}.querySelector('.conversation-a2a-notice__protocol > summary')`)
+    await waitFor(`${protocol}.open`)
     await copy(`${details}.querySelector('[aria-label="Copy notification protocol"]')`, source.wire)
     const records = []
     for (let i = 0; i < source.originalRecords.length; i++) {
