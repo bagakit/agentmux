@@ -452,6 +452,10 @@ export function ActivityView({
   }, [conversationReading?.opened, conversationReading?.identity])
   const { records: conversationRecords, originalRecords: originalConversationRecords, coverage: conversationCoverage, nativeTailBeforeRecordId, unifiedItems, segments } = useMemo(
     () => buildActivityEntries(readingWindow.projection), [readingWindow.projection])
+  const nativeHandle = conversationReading?.nativeSourceFacts?.nativeHandle
+  const showWorking = useMemo(() => !readingWindow.historical &&
+    showWorkingIndicator(displayState, conversationRecords, readingWindow.workingTurnId, nativeHandle),
+    [readingWindow.historical, displayState, conversationRecords, readingWindow.workingTurnId, nativeHandle])
   const submissionReadSources = useMemo(() => {
     const sources = new Set<string>()
     for (const records of [conversationRecords, originalConversationRecords]) for (const record of records) {
@@ -1131,7 +1135,7 @@ export function ActivityView({
         ))}
       {/* The working signal is part of the readable extent: following pins to the tail
           marker, so the indicator sits above it and stays visible at the bottom. */}
-      {!readingWindow.historical && showWorkingIndicator(displayState, items) ? <WorkingIndicator active={activitySemantic === 'active'} /> : null}
+      {showWorking ? <WorkingIndicator active={activitySemantic === 'active'} /> : null}
       <div ref={readingTailRef} data-conversation-reading-tail aria-hidden="true" />
       <div ref={readingSpaceRef} data-conversation-reading-space aria-hidden="true" />
     </div>

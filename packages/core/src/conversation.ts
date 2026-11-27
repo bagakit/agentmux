@@ -2,7 +2,8 @@ import type { AgentConversationRecordSource, ConversationItemRef } from '@agentm
 export type { AgentConversationRecordSource, ConversationItemRef, ConversationRef } from '@agentmux/conversation/records'
 import { isCompleteConversationRecord, type ConversationProcessHeader, type ConversationDeferredRecord } from './conversation-process-detail.js'
 import type { AgentSessionHistoryContentPart, AgentSessionHistoryItem, AgentSessionHistoryPage, AgentSessionHistorySource, AgentSessionUserMessage, AgentTimelineItem, AgentTimelineSnapshot } from './types.js'
-import { projectSessionUserMessages } from './session-user-messages.js'
+import { projectSessionUserMessages, sessionHistoryTextForReading } from './session-user-messages.js'
+import { isPublicReplyText } from './agent-follow-up-prompts.js'
 import { projectConversationTimeline, projectConversationEventFacts, type ConversationProjectionInput } from './conversation-timeline.js'
 import { conversationCoverageWithDiagnostics, conversationRecordId, conversationRecordRole, conversationRecordAuthor, conversationEventPrimary, type ConversationAuthor, type ConversationEvent, type ConversationSourceRecord, type ConversationTimeline } from './conversation-stream.js'
 export { projectSessionInputs, sessionInputMailboxAuthor, type SessionInputGroup } from './session-inputs.js'
@@ -231,6 +232,15 @@ export { conversationValuesEqual, conversationRevision, conversationContentRevis
   projectConversationStream, conversationCoverageWithDiagnostics } from './conversation-stream.js'
 export { projectConversationTimeline } from './conversation-timeline.js'
 export * from './conversation-author.js'
+
+/** Visible prose from the main speaker of this exact native turn, including public progress. */
+export function isReadableMainTurnReply(record: AgentConversationRecord, source: AgentSessionHistorySource, turnId: string): boolean {
+  return record.source.kind === 'native' && record.source.providerId === source.providerId &&
+    record.source.nativeSessionId === source.nativeSessionId && record.original.kind === 'native' &&
+    record.original.item.turnId === turnId && record.kind === 'assistant-message' &&
+    record.role === 'message' && record.author?.kind === 'agent' && record.author.agentSessionId === record.agentSessionId &&
+    !record.original.item.collaboration && record.contentParts.some(part => isPublicReplyText(part) && /\S/u.test(sessionHistoryTextForReading(part)))
+}
 
 /** Only original Provider final/completed facts qualify a completed native reply. */
 export function completedNativeReply(item: AgentSessionHistoryItem): boolean {

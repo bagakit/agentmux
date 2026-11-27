@@ -22,6 +22,8 @@ export type ConversationReading = {
   returnLabel?: string
   /** Core-confirmed sources; a new binding does not replace an open reading window. */
   nativeSourceFacts?: AgentNativeSourceFacts
+  /** Original active main turn for reply presentation in this Run. */
+  workingTurnId?: string
   /** Presentation facts supplied by the existing host; absent facts remain unknown. */
   consumer?: { runId?: string; regionId?: string; presentationId?: string; visible: boolean; activityShown: boolean; viewMode: string }
 }
@@ -208,6 +210,7 @@ export function useSessionConversationWindow(reading: ConversationReading | unde
   const previousRecord = nativeMetadata[boundaryIndex - 1]
   return { page, projection, acceptHeld: view.acceptHeld, presentationIntent: presentationIntent.current, snapshot: view.snapshot, readActivity: { sourceRead: view.sourceRead, loading: view.loading }, readProcessDetail: view.readProcessDetail, inspect: view.inspect, noteDiagnostic: view.noteDiagnostic, capturedSnapshot: projection?.captured,
     captured: projection?.captured.items ?? null, capturedLoading: view.loading, capturedHasMore: view.hasMore,
+    workingTurnId: acceptedBinding.current.key === key ? reading?.workingTurnId : undefined,
     readCapturedEarlier: readEarlier,
     historical: view.historical || previousSource || bindingChanged, hasEarlierNavigation: Boolean(boundary.current) || previousSource,
     previousSource, coverageLoading, loading: view.loading, error, automaticReadError,

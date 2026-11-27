@@ -1311,8 +1311,12 @@ export function SessionPane({
   const hasAgentComposer = projectionPolicy.allowsRecovery && surfaceKind === 'agent' && session.kind === 'agent'
   const activityShown = historyOpen || inlineHistory || viewMode !== 'terminal' && canReadConversation
   const activityRevealPending = revealRequest?.displayId === null
+  const activityObservation = session.kind === 'agent' ? observeAgentSession(session, Date.now()) : undefined
+  const mainActivity = activityObservation?.mainSession
   const conversationReading = session.kind === 'agent' ? {
     reference: session.control, identity: activitySourceKey, nativeSourceFacts, enabled: visible && (activityShown || activityRevealPending),
+    ...(mainActivity?.semantic === 'active' && mainActivity.nativeTurnId && !session.runUnobserved && !nativeSourceUnconfirmed(session)
+      ? { workingTurnId: mainActivity.nativeTurnId } : {}),
     consumer: { runId: session.control.run.runId, ...(linkOrigin.regionId ? { regionId: linkOrigin.regionId } : {}),
       visible, activityShown, viewMode },
     opened: historyOpen || inlineHistory,
@@ -1325,7 +1329,7 @@ export function SessionPane({
     ...(!restorePresentation && recoverableFrontendNotice ? { readingNotice: <div className="activity-feed__read-notice" role="status"><strong>{recoverableFrontendNotice.title}</strong><span>{recoverableFrontendNotice.detail}</span></div> } : {}),
     ...(pendingAgentRestore || recoverableFrontendNotice ? { readingAction: agentRecoveryAction } : {}),
     capability: session.kind === 'agent' ? activityCapability(session) : 'unavailable',
-    displayState: session.status.state, activitySemantic: session.kind === 'agent' ? observeAgentSession(session, Date.now()).semantic : 'unsupported',
+    displayState: session.status.state, activitySemantic: activityObservation?.semantic ?? 'unsupported',
     workspaceRoot: fileContext.workspaceRoot, homeDir: fileContext.homeDir,
     fileReferenceNotice,
     ...(fileContext.kind !== 'unconfirmed' && fileContext.kind !== 'unassigned' ? { openWorkspaceFile: openProjectFile } : {}),
