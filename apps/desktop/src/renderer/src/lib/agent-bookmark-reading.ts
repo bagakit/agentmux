@@ -5,7 +5,7 @@ import { useAppStore } from '../store'
 import { agentBookmarks } from './agent-bookmarks'
 import { agentContextForSession } from './focus-context'
 import { createFocusGoalLinksSelector, focusGoalCardKey } from './focus-goal-links'
-import type { AgentInformationPreview } from './agent-information-preview'
+import { savedAgentBookmarkRecap, type AgentInformationPreview } from './agent-information-preview'
 import { workspaceForSession } from './workbench-tabs'
 
 let indexedSessions: readonly SessionSnapshot[] | undefined
@@ -35,15 +35,22 @@ export function useAgentBookmarkReading(opening: AgentInformationPreview, visibl
   const name = useAppStore(state => session ? state.agentNames[session.id] : undefined)
   const config = useAppStore(state => session && visible ? state.config : null)
   const links = useAppStore(state => bookmark && session && visible ? goals(state).get(focusGoalCardKey(session.hostId, session.id)) : undefined)
-  const context = useMemo(() => session ? agentContextForSession(session, timeline, name, workspaceForSession(config, session), opening.context.topicId) : opening.context,
-    [session, timeline, name, config, opening.context])
+  const liveContext = useMemo(() => session ? agentContextForSession(session, timeline, name, workspaceForSession(config, session), opening.context.topicId) : null,
+    [session, timeline, name, config, opening.context.topicId])
+  const savedExcerpt = bookmark?.excerpt, savedTruncated = bookmark?.excerptTruncated, bookmarkKey = bookmark?.key
+  const context = useMemo(() => !liveContext ? opening.context : liveContext.recap || !savedExcerpt ? liveContext
+    : { ...liveContext, recap: savedAgentBookmarkRecap(savedExcerpt) }, [liveContext, opening.context, savedExcerpt])
   const lastObserved = useRef(context)
   if (session && visible) lastObserved.current = context
   const observedContext = bookmark && !session ? lastObserved.current : context
+  const label = liveContext?.name, workspaceName = liveContext?.workspaceName
+  const excerpt = liveContext?.recap?.reading?.text ?? liveContext?.recap?.text
+  const excerptTruncated = excerpt === undefined ? savedTruncated : liveContext?.recap?.reading?.truncated
   useEffect(() => {
-    if (bookmark && session && visible) agentBookmarks.updateSnapshot(bookmark.key, { label: context.name, workspaceName: context.workspaceName,
-      excerpt: context.recap?.reading?.text ?? context.recap?.text })
-  }, [bookmark?.key, visible, Boolean(session), context.name, context.workspaceName, context.recap?.reading?.text, context.recap?.text])
+    if (bookmarkKey && visible && label !== undefined && workspaceName !== undefined) {
+      agentBookmarks.updateSnapshot(bookmarkKey, { label, workspaceName, excerpt: excerpt ?? savedExcerpt, excerptTruncated })
+    }
+  }, [bookmarkKey, visible, label, workspaceName, excerpt, savedExcerpt, excerptTruncated])
   return useMemo(() => !bookmark || bookmark.sourceRuntimeId !== undefined ? opening : { ...opening, context: observedContext, session, control: session?.control,
     sourceKey: session ? nativeBindingKey(session) : undefined, goalLinks: links,
     openWorkface() { if (session) useAppStore.getState().selectSession(session.id) } }, [opening, bookmark, observedContext, session, links])

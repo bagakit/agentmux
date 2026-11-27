@@ -44,11 +44,14 @@ function sourceBookmarkMatches(bookmark: AgentBookmark | undefined, context: Foc
   return Boolean(bookmark && context.access && bookmark.sourceRuntimeId !== undefined && bookmark.sourceRuntimeId === context.access.identity.runtimeId &&
     bookmark.agentSessionId === context.access.identity.agentSessionId && bookmark.presentationId === context.id)
 }
+export function savedAgentBookmarkRecap(excerpt: string | undefined): FocusContext['recap'] {
+  return excerpt ? { text: excerpt, reading: { text: excerpt, truncated: true }, source: 'Saved conversation excerpt', origin: 'timeline' } : null
+}
 function restoredContext(bookmark: AgentBookmark): FocusContext {
   return { id: bookmark.presentationId, hostId: bookmark.hostId, name: bookmark.label, workspaceName: bookmark.workspaceName, workspaceId: '', workspacePath: '', workspace: undefined,
     kind: 'agent', providerId: null, topicId: null, state: 'disconnected', stateLabel: 'Reading snapshot', processState: 'interrupted', bucket: 'idle', runId: '',
     liveAgent: false, actionable: false, lastActivityAt: null, workingEnteredAt: null, detail: 'Saved bookmark · Original Agent observation pending', detailIsRecap: false, detailKind: 'service',
-    recap: bookmark.excerpt ? { text: bookmark.excerpt, reading: { text: bookmark.excerpt, truncated: true }, source: 'Saved conversation excerpt', origin: 'timeline' } : null }
+    recap: savedAgentBookmarkRecap(bookmark.excerpt) }
 }
 
 /** Idempotent promotion shared by explicit Pin and the first deliberate drag. */
