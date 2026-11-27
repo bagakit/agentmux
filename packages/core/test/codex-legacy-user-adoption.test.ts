@@ -10,6 +10,9 @@ import { settledConversationOpening } from './helpers/settled-conversation-openi
 import { jsonl, paginatedFixture, source, turn } from './helpers/codex-paginated.js'
 
 const text = 'Review the selected passage and retain the exact original.'
+const interveningReply = { type: 'response_item', payload: { type: 'message', role: 'assistant', id: 'previous-turn-reply',
+  phase: 'commentary', content: [{ type: 'output_text', text: 'Finishing up the previous turn.' }],
+  internal_chat_message_metadata_passthrough: { turn_id: 'previous-turn' } } }
 const closes: Array<() => Promise<void>> = []
 beforeEach(() => vi.stubEnv('AGENTMUX_MESSAGE_QUEUE_PATH', undefined))
 afterEach(async () => {
@@ -73,10 +76,11 @@ it.each(['start-or-steer', 'queue-idle'] as const)('joins legacy user speech adm
   expect(groups[0]).toMatchObject({ nativeAdmitted: true, author: { kind: 'human' }, mailbox: [{ key: f.key }] })
   expect(groups[0]!.messages).toHaveLength(2)
 })
-it.each(['foreign-client', 'different-nonce', 'edited-original', 'other-turn', 'platform-context', 'different-provenance', 'attachment', 'different-content'] as const)(
+it.each(['foreign-client', 'provider-only-after-output', 'different-nonce', 'edited-original', 'other-turn', 'platform-context', 'different-provenance', 'attachment', 'different-content'] as const)(
   'does not associate nearby equal speech with %s evidence', async variant => {
     const f = await fixture()
     if (variant === 'foreign-client') f.observed.payload.client_id = createNativeInputCorrelation({ ...f.key, submissionId: 'another-submission' })
+    if (variant === 'provider-only-after-output') f.observed.payload.client_id = 'provider-assigned-client-id'
     if (variant === 'different-nonce') f.observed.payload.client_id = createNativeInputCorrelation(f.key)
     if (variant === 'edited-original') f.observed.payload.message = f.response.payload.content[0]!.text = text + ' edited'
     if (variant === 'other-turn') Object.assign(f.observed.payload, { turn_id: 'other-turn' })
@@ -84,16 +88,22 @@ it.each(['foreign-client', 'different-nonce', 'edited-original', 'other-turn', '
     if (variant === 'different-provenance') f.response.payload.internal_chat_message_metadata_passthrough.content_item_metadata[0]!.provenance.type = 'injected'
     if (variant === 'attachment') Object.assign(f.observed.payload, { images: ['attachment'] })
     if (variant === 'different-content') f.observed.payload.message = text + ' edited'
-    await appendFile(f.transcriptPath, jsonl([f.response, f.observed]))
+    const earlier = variant === 'provider-only-after-output' ? [interveningReply] : []
+    await appendFile(f.transcriptPath, jsonl([...earlier, f.response, f.observed]))
     const { units } = await f.read()
-    expect(units.filter(unit => unit.event.role === 'message')).toHaveLength(2)
+    const messages = units.filter(unit => unit.event.role === 'message')
+    expect(messages).toHaveLength(2 + earlier.length)
+    expect(messages.filter(unit => unit.event.author.kind !== 'agent')).toHaveLength(2)
+    if (variant === 'provider-only-after-output') expect(units.some(unit =>
+      unit.records.some(record => record.reference?.source.recordId === interveningReply.payload.id))).toBe(true)
     expect(units.every(unit => unit.records.length === 1)).toBe(true)
   })
 
-it('reconciles a saved prompt when its legacy user record and correlated event arrive in separate change reads', async () => {
+it.each([false, true])('reconciles the original prompt across change reads with intervening output=%s', async withOutput => {
   const f = await fixture()
   const before = await f.read()
-  await appendFile(f.transcriptPath, jsonl([f.response]))
+  const earlier = withOutput ? [interveningReply] : []
+  await appendFile(f.transcriptPath, jsonl([...earlier, f.response]))
   const interim = await f.client.readConversationChanges({ ...f.ref, checkpoint: before.page.window.checkpoint, view: before.page.window.view!, limit: 30 })
   const awaiting = consumeConversationWindowPage(interim)
   if (awaiting.kind !== 'complete') throw Error('Expected the intermediate window')
@@ -106,7 +116,17 @@ it('reconciles a saved prompt when its legacy user record and correlated event a
   expect(joined?.records).toHaveLength(3)
   expect(joined?.records.find(record => record.id === joined.event.anchorId)?.reference?.source.recordId).toBe(f.response.payload.id)
   const full = await f.read()
-  expect(full.units.filter(unit => unit.event.role === 'message').map(unit => unit.event.id)).toEqual([joined!.event.id])
+  const messages = full.units.filter(unit => unit.event.role === 'message')
+  expect(messages).toHaveLength(1 + earlier.length)
+  expect(messages.filter(unit => unit.event.author.kind !== 'agent').map(unit => unit.event.id)).toEqual([joined!.event.id])
+  if (withOutput) {
+    const reply = (units: typeof full.units) => units.find(unit => unit.records.some(record =>
+      record.reference?.source.recordId === interveningReply.payload.id))
+    const previous = reply(awaiting.snapshot.units)
+    expect(previous?.event.author.kind).toBe('agent')
+    expect(reply(update.snapshot.units)?.event.id).toBe(previous?.event.id)
+    expect(reply(full.units)?.event.id).toBe(previous?.event.id)
+  }
 })
 
 it('keeps two independent submissions of identical text distinct even in one native turn', async () => {
