@@ -322,6 +322,17 @@ it('the Region opens a custom action from its menu in place and preselects its d
   const editor = menu.querySelector<HTMLTextAreaElement>('[aria-label="Instruction for this run"]')!
   expect(document.activeElement).toBe(editor)
   expect(editor.value).toBe(action.instruction)
+  const changedNew = { ...action, label: 'Use another executor', instruction: 'A different saved instruction.', executorId: 'first' }
+  await act(async () => useAppStore.setState(state => ({
+    config: { ...state.config!, agentDerivedActions: { actions: [changedNew] } }
+  })))
+  expect(reading.textContent).toBe(action.instruction)
+  const changedFork = { id: action.id, label: 'Try a fork instead', base: 'fork' as const, instruction: 'The newly saved fork instruction.' }
+  await act(async () => useAppStore.setState(state => ({
+    config: { ...state.config!, agentDerivedActions: { actions: [changedFork] } }
+  })))
+  expect(document.activeElement).toBe(editor)
+  expect(reading.textContent).toBe(action.instruction)
   await act(async () => {
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(editor, edited)
     editor.dispatchEvent(new Event('input', { bubbles: true }))
@@ -329,7 +340,7 @@ it('the Region opens a custom action from its menu in place and preselects its d
   await act(async () => [...menu.querySelectorAll('button')].find(button => button.textContent === 'Use edits')!.click())
   expect(reading.textContent).toBe(edited)
   expect(launch).not.toHaveBeenCalled()
-  expect(useAppStore.getState().config?.agentDerivedActions?.actions).toEqual([action])
+  expect(useAppStore.getState().config?.agentDerivedActions?.actions).toEqual([changedFork])
   await act(async () => item.click())
   const surface = document.querySelector<HTMLElement>('.session-takeover[data-derived-action="review"]')!
   expect(surface).not.toBeNull(); expect(document.querySelector('[role="dialog"]')).toBeNull()
@@ -342,8 +353,48 @@ it('the Region opens a custom action from its menu in place and preselects its d
   await vi.waitFor(() => expect(launch).toHaveBeenCalledOnce())
   expect(launch.mock.calls[0]![0].prompt).toContain(edited)
   expect(launch.mock.calls[0]![0].prompt).toContain('Original Agent Session: original')
+  expect(Object.values(useAppStore.getState().agentOperations)).toContainEqual(expect.objectContaining({
+    kind: 'takeover', takeoverSource: expect.objectContaining({ expectedControl: original.control })
+  }))
   const createdId = launch.mock.calls[0]![0].agentSessionId!
   await vi.waitFor(() => expect(useAppStore.getState().agentNames[createdId]).toContain(action.label))
+  expect(useAppStore.getState().agentComposerDrafts.original).toBe('Unsent draft stays with the original.')
+  await act(async () => { trigger.focus(); trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })) })
+  const forkItem = await vi.waitFor(() => {
+    const current = document.querySelector<HTMLElement>('.agent-region-menu [data-derived-action="review"]')
+    expect(current?.textContent).toBe('Try a fork instead…')
+    return current!
+  })
+  await act(async () => forkItem.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' })))
+  expect(document.querySelector('.agent-region-menu [aria-label="Full instruction"]')?.textContent).toBe(changedFork.instruction)
+})
+
+it.each(['Run', 'canonical Session'] as const)('the Region derived creation rejects an original %s change during asynchronous confirmation', async changed => {
+  const launch = launchBoundary()
+  const executeControl = vi.spyOn(useAppStore.getState(), 'executeControl')
+  const digest = webcrypto.subtle.digest.bind(webcrypto.subtle)
+  let enter!: () => void
+  let release!: () => void
+  const entered = new Promise<void>(done => { enter = done })
+  const waiting = new Promise<void>(done => { release = done })
+  vi.spyOn(webcrypto.subtle, 'digest').mockImplementationOnce(async (...args) => {
+    enter()
+    await waiting
+    return await digest(...args)
+  })
+  const frozen: TakeoverSource = { kind: 'region', agentSessionId: original.id, expectedControl: original.control,
+    hostId: source.hostId, cwd: source.cwd, label: source.label, executorId: source.executorId, diagnostic: source.diagnostic, origin: source.origin,
+    derived: { id: 'review', label: 'Review this work', instruction: 'Review the original work.' } }
+  const pending = takeOverSession(frozen, 'fixture', () => true)
+  await entered
+  const control = changed === 'Run' ? { ...original.control, run: { runId: 'replaced-run' } }
+    : { ...original.control, agentSessionId: 'replaced-canonical-session' }
+  useAppStore.setState({ sessions: [{ ...original, control }] })
+  release()
+  await expect(pending).rejects.toThrow('The original execution identity changed.')
+  expect(executeControl).not.toHaveBeenCalled()
+  expect(launch).not.toHaveBeenCalled()
+  expect(useAppStore.getState().sessions[0]?.control).toEqual(control)
   expect(useAppStore.getState().agentComposerDrafts.original).toBe('Unsent draft stays with the original.')
 })
 
