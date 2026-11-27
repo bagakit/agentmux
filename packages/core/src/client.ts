@@ -3842,7 +3842,7 @@ export class AgentMuxClient {
     const openingStore = this.store instanceof AgentMuxFileAgentSessionStore && !('checkpoint' in input) &&
       !('record' in input && input.record) ? this.store : undefined
     const held = operation === 'inspect' && openingStore && !('nativeSource' in input && input.nativeSource) && input.inputProjection === 'committed' && !('anchor' in input && input.anchor) && !input.view
-      ? await openingStore[readConversationDuringCapturedWrite](input.agentSessionId, input.cursor ? undefined : input.limit ?? 30, options.signal, input.processDetails)
+      ? await openingStore[readConversationDuringCapturedWrite](input.agentSessionId, input.cursor ? undefined : input.limit ?? 30, options.signal, input.processDetails && 'deferred')
       : undefined
     const storedDescriptor = held?.descriptor ?? await this.historyDescriptor(input.agentSessionId, options.signal)
     let descriptor = storedDescriptor
@@ -3884,7 +3884,7 @@ export class AgentMuxClient {
         // journal observation, including any uncertainty at that cut.
         const cut = committedInput ? undefined : await readInputCut(signal)
         signal?.throwIfAborted()
-        const page = fileStore && input.processDetails === 'deferred' && query.recordId === undefined
+        const page = fileStore && input.processDetails !== undefined && query.recordId === undefined
           ? await fileStore[readCapturedProcessHistory](input.agentSessionId, query)
           : await this.store.readCapturedHistory(input.agentSessionId, query)
         signal?.throwIfAborted()
@@ -3894,7 +3894,7 @@ export class AgentMuxClient {
         const cut = committedInput ? undefined : await readInputCut(signal)
         signal?.throwIfAborted()
         const opening = await (held?.captured ? held.captured() : input.processDetails
-          ? openingStore[readCapturedHistoryOpening](input.agentSessionId, limit, input.processDetails)
+          ? openingStore[readCapturedHistoryOpening](input.agentSessionId, limit, 'deferred')
           : openingStore[readCapturedHistoryOpening](input.agentSessionId, limit))
         signal?.throwIfAborted()
         if ('page' in opening) return { page: { ...opening.page, stream: applyInputCut(opening.page.stream, cut) } }

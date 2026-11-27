@@ -123,7 +123,7 @@ export function projectConversationWindow(snapshot: import('./conversation-chang
       author: unit.event.author, role: unit.event.role, event: unit.event, records: [], original: primary.original,
       deferred: { records: deferred, frontier: snapshot.window.checkpoint } }
   })
-  return { ...complete, records: projected, historyPage, captured }
+  return { ...complete, records: projected, historyPage, captured, ...(snapshot.outline ? { outline: snapshot.outline } : {}) }
 
 }
 
@@ -259,3 +259,5 @@ export function completedNativeReply(item: AgentSessionHistoryItem): boolean {
 }
 
 export { isCompleteConversationRecord } from './conversation-process-detail.js'
+
+export type { ConversationProcessGroup, ConversationGroupEntry, ConversationOutlineRow } from './conversation-outline.js'

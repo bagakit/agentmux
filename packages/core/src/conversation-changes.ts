@@ -1,3 +1,4 @@
+import { isConversationOutlinePeer, type ConversationGroupEntry, type ConversationOutlineRow } from './conversation-outline.js'
 import { conversationProcessWitness, deferConversationProcessRecord, isCompleteConversationRecord, type ConversationDeferredRecord, type ConversationReadRecord } from './conversation-process-detail.js'
 export { isCompleteConversationRecord } from './conversation-process-detail.js'
 export type { ConversationProcessPart, ConversationProcessHeader, ConversationDeferredRecord, ConversationReadRecord } from './conversation-process-detail.js'
@@ -55,24 +56,24 @@ export function conversationFrontierHasSource(frontier: ConversationFrontier, so
 export type ConversationVersionedAnchor = { record: ConversationItemRef; revision: string; frontier: ConversationCheckpoint }
 export type ConversationTimelineReadInput = ConversationRef & { limit?: number; cursor?: string; maxBytes?: number; record?: ConversationItemRef; anchor?: ConversationVersionedAnchor; view?: string; nativeSource?: { providerId: string; nativeSessionId: string };
   /** An adjacent expansion must retain every accepted contribution or leave the original view unchanged. */
-  preserveCurrent?: boolean; retainLatest?: true; processDetails?: 'deferred'; inputProjection?: 'committed' }
+  preserveCurrent?: boolean; retainLatest?: true; processDetails?: 'deferred' | 'outline'; inputProjection?: 'committed' }
 export type ConversationUnit = { event: ConversationEvent; records: readonly ConversationReadRecord[] }
 export type ConversationBaseRange = { kind: 'base'; from: number; count: number }
-export type ConversationUnitEntry = JsonReadEntry<ConversationUnit> | ConversationBaseRange
+export type ConversationUnitEntry = JsonReadEntry<ConversationUnit> | ConversationBaseRange | ConversationGroupEntry
 export type ConversationRelativeUpdate = { kind: 'relative'; base: { id: string; revision: number } }
 export type ConversationWindowBoundary = { record: ConversationItemRef; revision: string }
 /** One backend-owned window transaction. Relative entries reconstruct its complete replacement. */
 export type ConversationReadWindow = { id: string; revision: number; itemCount: number; complete: boolean;
-  view: string | null; replay: string; checkpoint: ConversationCheckpoint; anchor?: ConversationVersionedAnchor;
+  view: string | null; replay: string; checkpoint: ConversationCheckpoint; group?: { id: string; revision: string; count: number; offset: number }; anchor?: ConversationVersionedAnchor;
   outside: { older: ConversationWindowBoundary | null; newer: ConversationWindowBoundary | null };
   navigation: { older: string | null; newer: string | null; latest?: string; available?: { older: string | null; newer: string | null } } }
 export type AgentConversationReadPage = ConversationRef & { sourceHostId: string; scope: ConversationScope; coverage: readonly ConversationSourceCoverage[];
   order: ConversationTimeline['order'] & { direction: 'newest-first' }; items: readonly ConversationUnitEntry[]; nextCursor: string | null; budgetBytes: number; window: ConversationReadWindow;
-  processDetails?: 'deferred'; update?: 'unchanged' | ConversationRelativeUpdate }
+  processDetails?: 'deferred' | 'outline'; update?: 'unchanged' | ConversationRelativeUpdate }
 export type ConversationCheckpointPage = ConversationRef & { sourceHostId: string; scope: ConversationScope; checkpoint: ConversationCheckpoint; coverage: readonly ConversationSourceCoverage[] }
 /** Native position only; captured sources retain their current independent cut. Reading grants no sharing authority. */
 export type ConversationCheckpointInput = ConversationRef & { nativePosition?: 'beginning'; nativeSnapshot?: 'scope' | 'range'; nativeSource?: { providerId: string; nativeSessionId: string } }
-export type ConversationChangesInput = ConversationRef & { checkpoint: ConversationCheckpoint; through?: ConversationCheckpoint; recover?: ConversationCheckpoint; source?: ConversationSourceRef; limit?: number; maxBytes?: number; cursor?: string; view?: string; processDetails?: 'deferred'; inputProjection?: 'committed' }
+export type ConversationChangesInput = ConversationRef & { checkpoint: ConversationCheckpoint; through?: ConversationCheckpoint; recover?: ConversationCheckpoint; source?: ConversationSourceRef; limit?: number; maxBytes?: number; cursor?: string; view?: string; processDetails?: 'deferred' | 'outline'; inputProjection?: 'committed' }
 export type ConversationChangesPage = AgentConversationReadPage & { checkpoint: ConversationCheckpoint; more: boolean; nativeRecoveryRange?: { from: NativeConversationCheckpoint; through: NativeConversationCheckpoint } }
 export type ConversationWatchInput = ConversationRef & { view?: string; inputProjection?: 'committed' }
 export type ConversationViewReleaseInput = ConversationRef & { view: string }
@@ -84,9 +85,9 @@ export type ConversationObservation = ConversationRef & { sourceHostId: string; 
 export type ConversationObservationHandle = ConversationWatchOpening & { closed: AbortSignal; dispose(): void }
 /** Cancellation owns this read lease, never the original Agent or its source namespace. */
 export type ConversationReadOptions = { signal?: AbortSignal }
-export type ConversationWindowSnapshot = Omit<AgentConversationReadPage, 'items' | 'update'> & { units: readonly ConversationUnit[] }
+export type ConversationWindowSnapshot = Omit<AgentConversationReadPage, 'items' | 'update'> & { units: readonly ConversationUnit[]; outline?: readonly ConversationOutlineRow[] }
 export type ConversationWindowAssembly = { scopeKey: string; windowId: string; revision: number; itemCount: number;
-  units: readonly ConversationUnit[]; bytes: number; eventIds: ReadonlySet<string>; recordIds: ReadonlySet<string>; fragment?: JsonReadAssembly }
+  units: readonly ConversationUnit[]; outline?: readonly ConversationOutlineRow[]; bytes: number; eventIds: ReadonlySet<string>; recordIds: ReadonlySet<string>; fragment?: JsonReadAssembly }
 
 // Exact immutable responses own their validation without retaining pages or
 // adding wire-visible properties. Copies and completed fragments remain strict.
@@ -132,6 +133,7 @@ export function consumeConversationWindowPage(page: AgentConversationReadPage, p
       return bad('The unchanged conversation receipt does not match the accepted window.')
     return { kind: 'complete', snapshot: base }
   }
+  const acceptedScope = page.scope
   const validated = ownsParsedPage(page)
   const relative = typeof page.update === 'object' ? page.update : undefined
   if (relative && (!base || !acceptedSnapshots.has(base) || page.window.id !== base.window.id || relative.base.id !== base.window.id ||
@@ -141,27 +143,42 @@ export function consumeConversationWindowPage(page: AgentConversationReadPage, p
         !(same(page.scope, page.window.checkpoint.frontier.scope) &&
           conversationOpeningRefinesScope(base.window.checkpoint.frontier, page.window.checkpoint.frontier, page.window.complete))))
     return bad('Relative conversation data requires its exact accepted window. Read the complete original window to recover.', 'AGENT_CONVERSATION_BASE_MISMATCH')
-  const scopeKey = JSON.stringify([page.hostId, page.sourceHostId, page.agentSessionId, page.scope, page.window.anchor, page.processDetails, relative])
+  const scopeKey = JSON.stringify([page.hostId, page.sourceHostId, page.agentSessionId, page.scope, page.window.anchor, page.window.group, page.processDetails, relative])
   if (pending && (pending.scopeKey !== scopeKey || pending.windowId !== page.window.id || pending.revision !== page.window.revision || pending.itemCount !== page.window.itemCount)) return bad('A window fragment belongs to another original scope or revision.')
   const units = [...(pending?.units ?? [])]
+  const outline = page.processDetails === 'outline' ? [...pending?.outline ?? []] : undefined
+  const groupIds = new Set(outline?.flatMap(row => row.kind === 'group' ? [row.group.id] : []))
+  let hiddenRecords = outline?.reduce((n, row) => n + (row.kind === 'group' ? row.group.recordCount : 0), 0) ?? 0
   const eventIds = new Set(pending?.eventIds), recordIds = new Set(pending?.recordIds)
   let fragment = pending?.fragment, length = pending?.bytes ?? 0
   const append = (unit: ConversationUnit, size: number) => {
     if (eventIds.has(unit.event.id) || unit.records.some(record => recordIds.has(record.id))) return bad('The replacement window repeats an event or original contribution.')
     eventIds.add(unit.event.id)
     for (const record of unit.records) recordIds.add(record.id)
-    units.push(unit)
+    units.push(unit); outline?.push({ kind: 'unit', unit })
     length += size
-    if (recordIds.size > CONVERSATION_MAX_WINDOW_RECORDS || length > CONVERSATION_MAX_UNIT_BYTES || units.length > page.window.itemCount)
+    if (recordIds.size + hiddenRecords > CONVERSATION_MAX_WINDOW_RECORDS || length > CONVERSATION_MAX_UNIT_BYTES || (outline ?? units).length > page.window.itemCount)
       return bad('The replacement window exceeds its original bounded inventory.')
   }
+  const appendGroup = (entry: ConversationGroupEntry) => {
+    if (!outline || fragment || groupIds.has(entry.group.id)) return bad('Unexpected or repeated conversation group.')
+    groupIds.add(entry.group.id); hiddenRecords += entry.group.recordCount; length += bytes(entry)
+    if (hiddenRecords + recordIds.size > CONVERSATION_MAX_WINDOW_RECORDS || length > CONVERSATION_MAX_UNIT_BYTES || outline.length >= page.window.itemCount) return bad()
+    outline.push(entry)
+  }
   for (const entry of page.items) {
+    if (entry.kind === 'group') {
+      appendGroup(validated ? entry : immutablePageValue(parseGroupEntry(entry, acceptedScope)))
+      continue
+    }
     if (entry.kind === 'base') {
       const { from, count } = entry
       if (!relative || !base || fragment || !Number.isSafeInteger(from) || !Number.isSafeInteger(count) ||
-          from < 0 || count < 1 || from + count > base.units.length) return bad('The base range exceeds its accepted window.')
+          from < 0 || count < 1 || from + count > (base.outline ?? base.units).length) return bad('The base range exceeds its accepted window.')
       for (let index = from; index < from + count; index++) {
-        const unit = base.units[index]!
+        const row = base.outline?.[index]
+        if (row?.kind === 'group') { appendGroup(row); continue }
+        const unit = row?.unit ?? base.units[index]!
         append(unit, unitSizes.get(unit)!)
       }
       continue
@@ -170,7 +187,7 @@ export function consumeConversationWindowPage(page: AgentConversationReadPage, p
     if (consumed.kind === 'pending') { fragment = consumed.pending; continue }
     const unit = validated && entry.kind === 'item' ? entry.item
       : immutablePageValue(parseConversationUnit(consumed.value, { hostId: page.sourceHostId, agentSessionId: page.agentSessionId }, page.scope))
-    if (page.processDetails !== 'deferred' && unit.records.some(record => !isCompleteConversationRecord(record))) return bad('Deferred process body was not requested.')
+    if (page.processDetails === undefined && unit.records.some(record => !isCompleteConversationRecord(record))) return bad('Deferred process body was not requested.')
     if (entry.kind === 'fragment' && entry.itemId !== unit.event.id) return bad('The original event fragment changed identity.')
     const size = bytes(unit)
     unitSizes.set(unit, size)
@@ -179,10 +196,23 @@ export function consumeConversationWindowPage(page: AgentConversationReadPage, p
   }
   if (!page.window.complete) {
     if (!page.nextCursor) return bad('An incomplete window has no exact continuation.')
-    return { kind: 'pending', pending: { scopeKey, windowId: page.window.id, revision: page.window.revision, itemCount: page.window.itemCount, units, bytes: length, eventIds, recordIds, ...(fragment ? { fragment } : {}) } }
+    return { kind: 'pending', pending: { scopeKey, windowId: page.window.id, revision: page.window.revision, itemCount: page.window.itemCount, units, ...(outline ? { outline } : {}), bytes: length, eventIds, recordIds, ...(fragment ? { fragment } : {}) } }
   }
-  if (fragment || units.length !== page.window.itemCount || !page.window.view) return bad('The replacement window is incomplete.')
+  if (fragment || (outline ?? units).length !== page.window.itemCount || !page.window.view) return bad('The replacement window is incomplete.')
+  if (page.window.group && units.some(unit => unit.event.role !== 'process' || unit.records.length !== 1 || unit.records[0]!.original.kind !== 'deferred'))
+    return bad('The group page contains different originals from its selected steps.')
   if (page.window.anchor && units.flatMap(unit => unit.records).some(record => !same(record.reference, page.window.anchor!.record) || record.revision !== page.window.anchor!.revision)) return bad('The exact-anchor window contains another original record or version.')
+  if (outline) {
+    for (let i = 0; i < outline.length; i++) {
+      const row = outline[i]!
+      if (row.kind !== 'group') continue
+      for (const [index, peer] of (row.group.peers ?? []).entries()) {
+        const position = outline[i - index - 1]
+        if (position?.kind !== 'unit' || position.unit.event.id !== peer.eventId || !isConversationOutlinePeer(position.unit))
+          return bad('A group placement does not match its visible original event.')
+      }
+    }
+  }
   const originals = units.flatMap(unit => unit.records).filter(isCompleteConversationRecord)
   const adoption = conversationInputAdoptionEdges(originals, mergeConversationInputAdoptionContexts(units.map(unit => ({ records: unit.records.filter(isCompleteConversationRecord), context: unit.event.inputAdoption }))))
   for (const unit of units) for (const record of unit.records) if (isCompleteConversationRecord(record) && record.original.kind === 'captured' && conversationInputKey(record) && !record.original.item.conversation?.sameEvent) {
@@ -190,7 +220,7 @@ export function consumeConversationWindowPage(page: AgentConversationReadPage, p
     if (target ? !actual || actual.kind !== 'same-event' || !same(target, actual.to) : actual !== undefined) return bad('Native adoption contradicts the complete accepted window or its retained counterevidence.')
   }
   const { items: _items, update: _update, ...envelope } = page
-  const snapshot = Object.freeze({ ...(validated ? envelope : immutablePageValue(envelope)), units: Object.freeze(units) })
+  const snapshot = Object.freeze({ ...(validated ? envelope : immutablePageValue(envelope)), units: Object.freeze(units), ...(outline ? { outline: Object.freeze(outline.map(row => Object.freeze(row))) } : {}) })
   acceptedSnapshots.add(snapshot)
   return { kind: 'complete', snapshot }
 }
@@ -290,9 +320,9 @@ export function parseConversationVersionedAnchor(value: unknown, ref: Conversati
   if (!/^[a-f0-9]{64}$/u.test(revision)) return bad()
   return { record: itemRef(p.record, frontier.frontier, frontier.frontier.scope), revision, frontier }
 }
-function options(value: Record<string, unknown>): { limit?: number; maxBytes?: number; cursor?: string; view?: string; processDetails?: 'deferred' } {
-  if (value.processDetails !== undefined && value.processDetails !== 'deferred') return bad('Unknown process detail representation.', 'INVALID_CONTROL_REQUEST')
-  return { ...(value.processDetails === undefined ? {} : { processDetails: 'deferred' as const }), ...optionValues(value) }
+function options(value: Record<string, unknown>): { limit?: number; maxBytes?: number; cursor?: string; view?: string; processDetails?: 'deferred' | 'outline' } {
+  if (value.processDetails !== undefined && value.processDetails !== 'deferred' && value.processDetails !== 'outline') return bad('Unknown process detail representation.', 'INVALID_CONTROL_REQUEST')
+  return { ...(value.processDetails === undefined ? {} : { processDetails: value.processDetails }), ...optionValues(value) }
 }
 function optionValues(value: Record<string, unknown>) {
   return { ...(value.limit === undefined ? {} : { limit: integer(value.limit, 1, 100) }),
@@ -307,10 +337,11 @@ export function parseConversationTimelineReadInput(value: unknown): Conversation
   if (relative !== undefined && (conversationViewUpdatePrefix(relative) !== CONVERSATION_VIEW_RANGE_PREFIX ||
       p.record !== undefined || p.anchor !== undefined || p.view !== undefined || p.nativeSource !== undefined))
     return bad('Relative navigation requires an advertised original adjacent cursor.', 'INVALID_CONTROL_REQUEST')
-  if (p.processDetails !== undefined && (p.record !== undefined || p.anchor !== undefined)) return bad('Exact original detail reads require complete records.')
-  if (p.inputProjection !== undefined && (p.inputProjection !== 'committed' || p.record !== undefined || p.anchor !== undefined))
+  const groupLocation = p.record !== undefined && p.view !== undefined && p.processDetails === 'deferred' && p.cursor === undefined
+  if (p.processDetails !== undefined && !groupLocation && (p.record !== undefined || p.anchor !== undefined)) return bad('Exact original detail reads require complete records.')
+  if (p.inputProjection !== undefined && (p.inputProjection !== 'committed' || p.record !== undefined && !groupLocation || p.anchor !== undefined))
     return bad('Committed input projection is available only to ordinary reading views.', 'INVALID_CONTROL_REQUEST')
-  if (p.record !== undefined && (p.anchor !== undefined || p.view !== undefined || p.nativeSource !== undefined)) return bad('An exact current record cannot be combined with another read mode.')
+  if (p.record !== undefined && (p.anchor !== undefined || p.view !== undefined && !groupLocation || p.nativeSource !== undefined)) return bad('An exact current record cannot be combined with another read mode.')
   if (p.preserveCurrent !== undefined && typeof p.preserveCurrent !== 'boolean') return bad('Window preservation must be a boolean.')
   if (p.preserveCurrent && (p.cursor === undefined || p.record !== undefined || p.anchor !== undefined || p.view !== undefined || p.nativeSource !== undefined)) return bad('Window preservation requires an original adjacent cursor and its wire continuations.')
   if (p.retainLatest !== undefined && (p.retainLatest !== true || p.anchor !== undefined || p.record !== undefined))
@@ -550,6 +581,22 @@ function parseCompleteConversationUnit(value: unknown, ref: ConversationRef, acc
   if (conversationRevision({ policy: 1, versions: records.map(record => [record.id, record.revision]), event }) !== version) return bad('Conversation event version changed.')
   return { event: { ...event, revision: version }, records }
 }
+function parseGroupEntry(value: unknown, accepted: ConversationScope): ConversationGroupEntry {
+  const e = rpcRecord(value, ['kind', 'group']), g = rpcRecord(e.group, ['id', 'revision', 'count', 'recordCount', 'failureCount', 'startedAt', 'updatedAt', 'systemOnly', 'sources', 'read', 'peers', 'status'])
+  const count = integer(g.count, 1, CONVERSATION_MAX_WINDOW_RECORDS), recordCount = integer(g.recordCount, count, CONVERSATION_MAX_WINDOW_RECORDS)
+  if (e.kind !== 'group' || typeof g.systemOnly !== 'boolean' || !Array.isArray(g.sources) || !g.sources.length || g.sources.length > 2 ||
+      new Set(g.sources).size !== g.sources.length || g.sources.some(kind => !['native', 'captured'].includes(kind) || !accepted.sources.some(source => source.kind === kind))) return bad()
+  const time = (v: unknown) => typeof v === 'number' && Number.isFinite(v) ? v : bad()
+  if (g.status !== undefined && g.status !== 'complete' && g.status !== 'failed' && g.status !== 'interrupted' && g.status !== 'running') return bad()
+  const peers = g.peers === undefined ? undefined : Array.isArray(g.peers) && g.peers.length <= CONVERSATION_MAX_WINDOW_RECORDS ? g.peers.map(value => {
+    const p = rpcRecord(value, ['eventId', 'after'])
+    return { eventId: text(p.eventId, 131_072), after: integer(p.after, 1, count) }
+  }) : bad()
+  if (peers?.some((p, i) => i > 0 && p.after < peers[i - 1]!.after) || g.systemOnly && Number(g.failureCount)) return bad()
+  return { kind: 'group', group: { ...(g.status ? { status: g.status } : {}), ...(peers?.length ? { peers } : {}), id: text(g.id), revision: revision(g.revision), count, recordCount, failureCount: integer(g.failureCount, 0, count),
+    ...(g.startedAt === undefined ? {} : { startedAt: time(g.startedAt) }), ...(g.updatedAt === undefined ? {} : { updatedAt: time(g.updatedAt) }),
+    sources: g.sources as ('native' | 'captured')[], systemOnly: g.systemOnly, read: text(g.read, 131_072) } }
+}
 function basePage(value: unknown, input: ConversationTimelineReadInput, changes = false, original?: AgentConversationReadPage): AgentConversationReadPage {
   const p = rpcRecord(value, ['hostId', 'agentSessionId', 'sourceHostId', 'scope', 'coverage', 'order', 'items', 'nextCursor', 'budgetBytes', 'window', 'processDetails', 'update', ...(changes ? ['checkpoint', 'more', 'nativeRecoveryRange'] : [])], 'CONTROL_PROTOCOL_ERROR')
   if (p.hostId !== input.hostId || p.agentSessionId !== input.agentSessionId || p.budgetBytes !== (input.maxBytes ?? CONVERSATION_DEFAULT_READ_BYTES) || bytes(value) > Number(p.budgetBytes) || !Array.isArray(p.items) || p.items.length > (input.limit ?? 30)) return bad()
@@ -572,6 +619,7 @@ function basePage(value: unknown, input: ConversationTimelineReadInput, changes 
     source.hostId === original.sourceHostId && input.agentSessionId === original.agentSessionId &&
     p.processDetails === original.processDetails && Object.hasOwn(original, 'checkpoint') === changes && same(accepted, original.scope)
   const items = reusable ? original.items : p.items.map(value => {
+    if (p.processDetails === 'outline' && rpcRecord(value).kind === 'group') return parseGroupEntry(value, accepted)
     if (relative && rpcRecord(value).kind === 'base') {
       const range = rpcRecord(value, ['kind', 'from', 'count'], 'CONTROL_PROTOCOL_ERROR')
       const from = integer(range.from, 0, CONVERSATION_MAX_WINDOW_RECORDS - 1), count = integer(range.count, 1, CONVERSATION_MAX_WINDOW_RECORDS)
@@ -586,8 +634,8 @@ function basePage(value: unknown, input: ConversationTimelineReadInput, changes 
     if (offsetBytes >= totalBytes) return bad()
     return { kind: 'fragment' as const, itemId: text(entry.itemId, 131_072), encoding: 'json-utf8-base64' as const, sha256: revision(entry.sha256), offsetBytes, totalBytes, dataBase64: entry.dataBase64 }
   })
-  if (p.processDetails !== 'deferred' && items.some(entry => entry.kind === 'item' && entry.item.records.some(record => !isCompleteConversationRecord(record)))) return bad('Deferred process body was not requested.')
-  const w = rpcRecord(p.window, ['id', 'revision', 'itemCount', 'complete', 'view', 'replay', 'checkpoint', 'outside', 'navigation', 'anchor'], 'CONTROL_PROTOCOL_ERROR')
+  if (p.processDetails === undefined && items.some(entry => entry.kind === 'item' && entry.item.records.some(record => !isCompleteConversationRecord(record)))) return bad('Deferred process body was not requested.')
+  const w = rpcRecord(p.window, ['id', 'revision', 'itemCount', 'complete', 'view', 'replay', 'checkpoint', 'outside', 'navigation', 'anchor', 'group'], 'CONTROL_PROTOCOL_ERROR')
   const checkpoint = parseConversationCheckpoint(w.checkpoint, input)
   if (typeof w.complete !== 'boolean' || (w.complete ? typeof w.view !== 'string' : w.view !== null) ||
       checkpoint.sourceHostId !== source.hostId || !same(checkpoint.frontier.scope, accepted)) return bad()
@@ -607,7 +655,17 @@ function basePage(value: unknown, input: ConversationTimelineReadInput, changes 
       !items.some(entry => entry.kind === 'item' && entry.item.records.some(record => same(record.reference, input.record))))) return bad('The current record location does not include its requested original.')
   if (input.anchor && !same(anchor, input.anchor) || anchor && (changes || !same(anchor.frontier, checkpoint) || Number(w.itemCount) > 1 ||
       navigation.older !== null || navigation.newer !== null || outside.older !== null || outside.newer !== null)) return bad('The exact-anchor window changed its original read intent.')
-  const window: ConversationReadWindow = { id: text(w.id), revision: integer(w.revision, 1), itemCount: integer(w.itemCount, 0, CONVERSATION_MAX_WINDOW_RECORDS),
+  let group: ConversationReadWindow['group']
+  if (w.group !== undefined) {
+    const g = rpcRecord(w.group, ['id', 'revision', 'offset', 'count']), count = integer(g.count, 1, CONVERSATION_MAX_WINDOW_RECORDS)
+    const offset = integer(g.offset, 0, count - 1)
+    const end = offset + Number(w.itemCount)
+    if (p.processDetails !== 'deferred' || changes || anchor || end > count || Number(w.itemCount) < 1 || navigation.newer !== null ||
+        outside.older !== null || outside.newer !== null || w.complete && (navigation.older !== null) !== (end < count)) return bad()
+    group = { id: text(g.id), revision: revision(g.revision), count, offset }
+  }
+  if (input.view && input.record && !group) return bad('The scoped location did not return its original group.')
+  const window: ConversationReadWindow = { ...(group ? { group } : {}), id: text(w.id), revision: integer(w.revision, 1), itemCount: integer(w.itemCount, 0, CONVERSATION_MAX_WINDOW_RECORDS),
     ...(anchor ? { anchor } : {}), complete: w.complete, view: w.view === null ? null : text(w.view, 131_072), replay: text(w.replay, 131_072), checkpoint,
     outside: { older: boundary(outside.older), newer: boundary(outside.newer) },
     navigation: { older: navigationCursor(navigation.older), newer: navigationCursor(navigation.newer),
