@@ -107,7 +107,7 @@ export function ConversationInputDetails({ messageId, source, publicContent, exe
     <button ref={trigger} type="button" aria-haspopup={floating ? "dialog" : undefined} className="conversation-input-details__toggle" title="消息信息" aria-label="Message details"
       aria-expanded={open} aria-controls={contentId} onClick={toggle}><SemanticIcon name="status.info" size={14} aria-hidden="true" /></button>
     {floating ? panel && trigger.current && <ConversationDetailPopover anchor={trigger.current}
-      avoidOverlapWith={trigger.current.closest<HTMLElement>('[data-conversation-event-kind]')}
+      avoidOverlapWith={trigger.current.closest<HTMLElement>('[data-a2a-original-message-id], [data-conversation-event-kind]')}
       title="消息信息" id={contentId} onClose={() => setOpened(null)}>{panel}</ConversationDetailPopover> : panel}
   </div>
 }
