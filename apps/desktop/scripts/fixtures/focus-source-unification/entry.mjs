@@ -224,7 +224,7 @@ useAppStore.setState({loading:false,initialize:async()=>()=>{},config:{...config
  tabs:restoreWorkbench?{}:Object.fromEntries(originalTabs.map(item => [item.id,item])),
  layouts:restoreWorkbench?{}:Object.fromEntries(workspaces.map((item,index) => [item.id,createWorkspaceLayout(index ? item.id+'-group' : 'ordinary-group',[...originalTabs.filter(tab => tab.workspaceId === item.id).map(tab => tab.id), ...(window.__focusWorkfaceScene && item.id===secondary.id ? ['fixture-file-tab'] : [])])])),
  activeWorkspaceId:workspace.id,mainSurface:'agents',focusView:'list',toolsOpen:false,projectRailOpen:false,agentFocus:{execution:{sessionId:null,history:projectVisits},pmo:{sessionId:null}},agentComposerDrafts:restoreWorkbench?{}:{working:'原未发送草稿',...(window.__taskLayoutScene ? {'region-branch-api':'核对 API 灰度回执的草稿'} : {})},mountedSpaceInputs:{[key]:{target,drafts:{}}},mountedSpaceObservations:{},mountedSpaceSessions:{},selectedSpaceMount:null})
-if(localTaskScene || agentPinsScene){
+if(localTaskScene || agentPinsScene || window.__agentMentionsScene){
 
  api.ui.requestStorageFlush=async()=>{}
  await useAppStore.persist.rehydrate()
@@ -335,6 +335,19 @@ if (window.__focusWorkfaceScene) window.focusWorkfaceProof = {
  },
  restored: restoreLayout,
  async checkpoint() { await checkpointAgentOperations() }
+}
+if (window.__agentMentionsScene) {
+ const at = Date.now() - 6 * 60_000, recap = '已核对发布清单，正在复查回滚步骤。'
+ const state = useAppStore.getState(), key = JSON.stringify(['host', 'local', 'reading'])
+ useAppStore.setState({
+  agentNames: {...state.agentNames, reading:'发布核查', interrupted:'发布核查'},
+  sessions:state.sessions.map(agent => ['reading', 'interrupted'].includes(agent.id) ? {...agent, label:'发布核查', semanticStatus:undefined} : agent),
+  timelines: {...state.timelines, interrupted: {agentSessionId:'interrupted', revision:1, items:[]},
+   reading: {agentSessionId:'reading', sourceHostId:'local', revision:1, items:[{id:'reading-recap', agentSessionId:'reading',
+    kind:'assistant_message', source:'native-hook', status:'complete', createdAt:at, updatedAt:at, content:recap}]}},
+  pinnedItems:{['focus:agents:' + JSON.stringify(['local', workspace.id])]:[key]}
+ })
+ window.agentMentionsProof = {at, recap, drafts:() => useAppStore.getState().agentComposerDrafts}
 }
 if(window.__inlineRenameScene)prepareInlineRename({api,useAppStore})
 if(window.__sourceConnectionScene)prepareSourceConnection({api,snapshot,opening,useAppStore})
