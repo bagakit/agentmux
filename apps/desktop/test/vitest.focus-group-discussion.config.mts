@@ -8,6 +8,8 @@ const mutations = {
   'no-task': ['renderer/src/lib/focus-group-task.ts', "if (kind !== 'learn') return getAmuxProtocolTemplate('focus-task', kind)", "if (kind !== 'learn') return 'Read the original Focus selection.'"],
   'wrong-project': ['renderer/src/components/FocusGroupDiscussion.tsx', 'openFocusGroupAgentLauncher(project, prompt, current, focusTask, executorId)', 'openFocusGroupAgentLauncher(useAppStore.getState().config!.workspaces.find(p => p.id === useAppStore.getState().activeWorkspaceId)!, prompt, current, focusTask, executorId)'],
   'include-unselected': ['renderer/src/components/FocusGroupDiscussion.tsx', 'selection?.size ? lane.contextRefs.filter(reference => selection.has(focusContextIdentityKey(reference.hostId, reference.id))) : lane.contextRefs', 'lane.contextRefs'],
+  'live-project': ['renderer/src/components/FocusGroupDiscussion.tsx', 'const { scopeKey, project: exactProject } = source', 'const { scopeKey } = source; const exactProject = lane.collection ? undefined : projects.find(project => project.id === lane.projectId && project.hostId === lane.hostId)'],
+  'read-closed-directory': ['renderer/src/components/FocusGroupDiscussion.tsx', 'if (!active) source.active = false', 'if (!active) { source.active = false; contexts.flatMap(context => context.workspace ? [context.workspace] : []) }'],
   'fixed-project-select': ['renderer/src/components/FocusGroupDiscussion.tsx', 'className="focus-group-discussion__project">{exactProject ?', 'className="focus-group-discussion__project">{false ?'],
   'stale-launcher-reference': ['renderer/src/store.ts', 'if (clearFocusReference) delete notes[owner]', 'if (false) delete notes[owner]']
 } as const
