@@ -1,4 +1,4 @@
-import { autoUpdate, computePosition, flip, hide, offset, shift, size, type Placement } from '@floating-ui/dom'
+import { autoPlacement, autoUpdate, computePosition, hide, offset, shift, size, type Placement } from '@floating-ui/dom'
 import { Root as DismissableLayer } from '@radix-ui/react-dismissable-layer'
 import { useLayoutEffect, useRef, type ReactNode } from 'react'
 import { isImeOwnedKeyboardEvent } from '../lib/ime-keyboard-event.js'
@@ -27,7 +27,7 @@ export function ConversationDetailPopover({ anchor, title, id, onClose, initialF
       const geometry = [rect.top, rect.bottom, view?.innerHeight, view?.innerWidth].join('/')
       // Long originals scroll on the chosen side. A moved anchor can choose its side again.
       const result = await computePosition(anchor, surface, { placement, strategy: 'fixed',
-        middleware: [offset(5), ...(geometry !== lastAnchor ? [flip(collision)] : []), shift(collision),
+        middleware: [offset(5), ...(geometry !== lastAnchor ? [autoPlacement({ ...collision, alignment: 'end', allowedPlacements: ['top-end', 'bottom-end'] })] : []), shift(collision),
           size({ ...collision, apply({ availableHeight, availableWidth }) {
             if (active && version === revision) {
               surface.style.setProperty('--detail-available-height', Math.max(0, availableHeight) + 'px')
