@@ -74,6 +74,22 @@ describe('window overlay host ownership', () => {
     } finally { await act(async () => root.unmount()) }
   })
 
+  it('keeps native child popovers and their nested controls above a shown window surface', async () => {
+    const host = getWindowOverlayHost()!, popover = observePopover(host)
+    const parent = document.createElement('div'); parent.setAttribute('role', 'dialog'); host.append(parent)
+    await mutationsDelivered()
+    const native = document.createElement('div')
+    native.setAttribute('popover', 'manual'); native.setAttribute('role', 'dialog'); parent.append(native)
+    await mutationsDelivered()
+    const list = document.createElement('div'); list.setAttribute('role', 'listbox'); native.append(list)
+    await mutationsDelivered()
+    expect(popover.show).toHaveBeenCalledOnce()
+    expect(popover.hide).not.toHaveBeenCalled()
+    native.remove(); parent.remove()
+    await mutationsDelivered()
+    expect(popover.hide).toHaveBeenCalledOnce()
+  })
+
   it('a standalone tooltip still shows while newer menus and dialogs retain top layer promotion', async () => {
     const host = getWindowOverlayHost()!, popover = observePopover(host)
     const tooltip = document.createElement('div'); tooltip.setAttribute('role', 'tooltip'); host.append(tooltip)
