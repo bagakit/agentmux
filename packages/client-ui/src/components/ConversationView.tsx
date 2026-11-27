@@ -156,7 +156,7 @@ export const ConversationView = memo(function ConversationView({
     return showAdditional || !additionalKeys.has(key) || protectedRecords.has(key)
   }
   const readingSource = reading.active !== false && readActivity?.loading && readActivity.sourceRead ? conversationReadSourceKey(readActivity.sourceRead) : undefined
-  function renderCaptured(record: ConversationRecord, canonicalDisclosure?: ConversationProcessProps['disclosure'], feed = false): ReactNode {
+  function renderCaptured(record: ConversationRecord, canonicalDisclosure?: ConversationProcessProps['disclosure'], feed = false, nativeResourceRecord?: ConversationMessageProps['nativeResourceRecord']): ReactNode {
     // Process disclosures keep the original record's source-qualified key.
     const key = record.presentationKey ?? record.id
     const value = canonicalDisclosure?.steps.get(key)
@@ -169,6 +169,7 @@ export const ConversationView = memo(function ConversationView({
     const sourceId = record.records?.find(source => source.original.item === record.original.item)?.id ?? record.id
     const bodyExpanded = choices.get(sourceId)
     const presentation: CapturedMessagePresentation = {
+      ...(nativeResourceRecord ? { nativeResourceRecord, ...(reading.readHistoryResource ? { readHistoryResource: reading.readHistoryResource } : {}) } : {}),
       ...(reading.detailsOnlyMetadata === undefined ? {} : { detailsOnlyMetadata: reading.detailsOnlyMetadata }),
       ...(reading.sourceLabelsInDetails === undefined ? {} : { sourceLabelsInDetails: reading.sourceLabelsInDetails }),
       ...(reading.showInputSource === undefined ? {} : { showInputSource: reading.showInputSource }),
@@ -227,6 +228,16 @@ export const ConversationView = memo(function ConversationView({
     ? renderNativeMessage(record.original.item, record, wrapBody, disclosure)
     : <div data-conversation-layout-key={record.presentationKey ?? record.id}>{renderCaptured(record, disclosure, true)}{renderOriginals(record)}</div>
   function renderNativeMessage(item: AgentSessionHistoryItem, record: ConversationRecord, wrapBody?: (body: ReactNode) => ReactNode, disclosure?: ConversationProcessProps['disclosure']): ReactNode {
+    // Keep the saved notification face mounted when the same event acquires its native contributor.
+    // The canonical anchor and content stay native; the captured item still supplies the saved notification metadata.
+    const savedNotice = record.role === 'notice' ? record.records?.find(source => source.id === record.presentationKey && source.original.kind === 'captured') : undefined
+    if (savedNotice?.original.kind === 'captured' && page) {
+      const readable = { ...record, original: savedNotice.original, rawId: savedNotice.original.item.id }
+      return <div data-conversation-layout-key={record.presentationKey} className="conversation-native-thread__record"
+        data-native-source={JSON.stringify([page.source.providerId, page.source.nativeSessionId])} data-native-record-id={item.id}>
+        {renderCaptured(readable, disclosure, true, { source: page.source, recordId: item.id, ...(item.turnId ? { turnId: item.turnId } : {}) })}{renderOriginals(record)}
+      </div>
+    }
     // Choose only among this accepted event's confirmed originals. This changes
     // its reading face, never Core membership, adoption or the original body target.
     const contribution = item.kind === 'user-message' && !conversationMessageHasContent(record.contentParts, item.questionAnswers)

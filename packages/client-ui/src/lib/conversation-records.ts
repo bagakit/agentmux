@@ -1,12 +1,17 @@
 import type { AgentConversationRecord } from '@agentmux/core'
-import type { ConversationProjectionInput } from '@agentmux/core/conversation'
-import { projectConversationReading as projectCoreReading, projectConversationWindow as projectCoreWindow, type ConversationWindowSnapshot } from '@agentmux/core/conversation'
+import type { ConversationProjectionInput, ConversationSourceRecord } from '@agentmux/core/conversation'
+import { conversationA2ANotificationId, projectConversationReading as projectCoreReading, projectConversationWindow as projectCoreWindow, type ConversationWindowSnapshot } from '@agentmux/core/conversation'
 import { speakerOfUserMessage, type ConversationSpeaker } from './conversation-speaker.js'
 import { conversationInvocationReadingKey, conversationSourcePresenter, type ConversationSources } from './conversation-sources.js'
 import { describeConversationInputSource } from './conversation-input-source.js'
 
 export type ConversationRecordSource = AgentConversationRecord['source']
 export type ConversationRecord = AgentConversationRecord & { speaker?: ConversationSpeaker; presentationKey?: string; invocationKey?: string; sources?: ConversationSources; coverage?: import('@agentmux/core/conversation').ConversationTimeline['coverage'] }
+
+/** A notification's saved contributor keeps the same physical identity as its native read opens. */
+export function capturedNoticeContribution(notificationId: string | undefined, records: readonly ConversationSourceRecord[] | undefined) {
+  return notificationId ? records?.find(owner => owner.original.kind === 'captured' && conversationA2ANotificationId(owner) === notificationId) : undefined
+}
 
 /** Reading the accepted outcome never interprets recorded prose or current Session state. */
 export function conversationRecordTurnOutcome(record: ConversationRecord) {
@@ -52,6 +57,8 @@ function describeReading(reading: ReturnType<typeof projectCoreReading>) {
     const invocationKey = conversationInvocationReadingKey(record)
     const collaboration = record.original.kind === 'native' && record.original.item.collaboration?.kind === 'message'
       ? record.original.item.collaboration : undefined
+    const noticeId = record.role === 'notice' ? conversationA2ANotificationId(record) : undefined
+    const savedNotice = capturedNoticeContribution(noticeId, record.records)
     const sources = record.original.kind === 'deferred' ? undefined : presentSources(record)
     // The native anchor can borrow the public name of its sole accepted human submission.
     const submission = sources?.submissions?.length === 1 ? sources.submissions[0]!.original : undefined
@@ -60,7 +67,7 @@ function describeReading(reading: ReturnType<typeof projectCoreReading>) {
       id: JSON.stringify(['native-collaboration', collaboration.source.providerId, collaboration.source.nativeSessionId, collaboration.sender ?? null]), nativeCollaboration: collaboration }
       : record.author?.kind === 'system' ? { role: 'system' as const, id: record.author.providerId ?? 'agentmux' }
       : record.author ? speakerOfUserMessage({ author: record.author, ...(authorProfile ? { authorProfile } : {}) }) : undefined
-    return { ...record, ...(invocationKey ? { invocationKey } : {}), ...(sources ? { sources } : {}), coverage: reading.timeline.coverage, ...(speaker ? { speaker } : {}) }
+    return { ...record, ...(savedNotice ? { presentationKey: savedNotice.id } : {}), ...(invocationKey ? { invocationKey } : {}), ...(sources ? { sources } : {}), coverage: reading.timeline.coverage, ...(speaker ? { speaker } : {}) }
   }
   return { timeline: reading.timeline, records: reading.records.map(describe), originalRecords: reading.originalRecords.map(describe), inputs: reading.inputs }
 }

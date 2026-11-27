@@ -2,6 +2,7 @@ import { ConversationProgressiveBody } from './ConversationProgressiveBody.js'
 import type { AgentProviderId, AgentSessionHistoryContentPart, AgentSessionHistoryCollaboration, AgentSessionHistoryMessagePhase, AgentSessionHistoryQuestionAnswer, AgentSessionUserMessage, AgentSessionUserMessageSource, AgentTimelineItemStatus } from '@agentmux/core'
 import { AMUX_PROTOCOL_DEFINITIONS } from '@agentmux/core/amux-protocol'
 import { parseAgentMuxMessagePrefix } from '@agentmux/core/agent-message-render'
+import { capturedNoticeContribution } from '../lib/conversation-records.js'
 import { savedConversationNotificationOrigin, type ConversationItemRef, type ConversationSourceRecord } from '@agentmux/core/conversation'
 import { sessionHistoryTextForReading } from '@agentmux/core/session-user-messages'
 import { readSessionHistoryTextResource } from '@agentmux/core/session-history-content'
@@ -522,7 +523,8 @@ export function ConversationMessage({
     </div></ContentCopyIntentContext.Provider>
   )
   function noticeDetails(summary?: ReactNode) {
-    return a2aNotificationId ? <ConversationNotificationDetails key={JSON.stringify([recordSourceKey, a2aNotificationId])} summary={summary} notificationId={a2aNotificationId} savedOrigin={savedNotificationOrigin} protocol={firstText}
+    const origin = capturedNoticeContribution(a2aNotificationId, notificationRecords)
+    return a2aNotificationId ? <ConversationNotificationDetails key={JSON.stringify([itemRef?.hostId, itemRef?.agentSessionId, a2aNotificationId, origin?.id ?? recordSourceKey])} summary={summary} notificationId={a2aNotificationId} savedOrigin={savedNotificationOrigin} protocol={firstText}
         {...(savedNotificationOrigin && primaryNotice ? { renderOriginals: (open: boolean) => originalNoticeMessages(active && open) } : {})}
         records={notificationRecords} locatedSourceKey={locatedSourceKey}>
         {primaryNotice || moteNotice ? <>{createdAt === undefined ? null : <p>通知记录时间 · {renderClock(createdAt)}</p>}{metadata}{messageDetails}{card.actions}{card.feedback}</> : null}

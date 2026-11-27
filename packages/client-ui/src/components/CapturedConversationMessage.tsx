@@ -13,7 +13,7 @@ import { ConversationSendReceipt, ConversationSubmissionFacts, ConversationSubmi
 import { useClientUiPlatform } from '../platform.js'
 import { conversationSendReceiptState, resolveConversationShowSendReceipts } from '../lib/conversation-send-receipts.js'
 import { conversationInputTextBoundary } from '../lib/conversation-input-source.js'
-export type CapturedMessagePresentation = Pick<ConversationMessageProps, 'detailsOnlyMetadata' | 'sourceLabelsInDetails' | 'showInputSource'> & {
+export type CapturedMessagePresentation = Pick<ConversationMessageProps, 'detailsOnlyMetadata' | 'sourceLabelsInDetails' | 'showInputSource' | 'nativeResourceRecord' | 'readHistoryResource'> & {
   expandedContent: boolean
   inputReadPending: boolean
   renderSubmissionOriginal: NonNullable<ConversationMessageProps['renderSubmissionOriginal']>
@@ -41,7 +41,7 @@ export function CapturedConversationMessage({ item, record, inputReadPending = f
   const input = record?.input ?? item
   const observation = record?.role === 'observation'
   const message = <ConversationMessage {...props} sendReceipt={Boolean(sendReceipt)} {...(record?.executionHostId ? { executionHostId: record.executionHostId } : {})} sources={record?.sources ?? props.sources}
-    {...(observation ? { recordedIdentity: true, originalRole: 'observation' as const } : {})} {...(record?.event ? { conversationEvent: record.event } : {})} {...(itemRef ? { itemRef } : {})} {...(record?.input ? { inputSource: record.input.source, publicContent: record.input.publicContent } : {})} messageId={record?.input?.id ?? item.id} content={record?.contentParts ?? item.content ?? ''} status={item.inputSubmission ? item.status : record?.input?.deliveryStatus ?? item.status} createdAt={item.createdAt}
+    {...(observation ? { recordedIdentity: true, originalRole: 'observation' as const } : {})} {...(record?.event ? { conversationEvent: record.event } : {})} {...(itemRef ? { itemRef } : {})} {...(record?.input ? { inputSource: record.input.source, publicContent: record.input.publicContent } : {})} messageId={record?.input?.id ?? (record?.source.kind === 'native' && a2aNotificationId ? record.id : item.id)} content={record?.contentParts ?? item.content ?? ''} status={item.inputSubmission ? item.status : record?.input?.deliveryStatus ?? item.status} createdAt={item.createdAt}
     declaredTrigger={item.kind === 'user_message' ? input.declaredTrigger ?? item.declaredTrigger : undefined}
     {...(input.inputContext ? { inputContext: input.inputContext, inputContextSource: input.inputContextSource } : {})}
     a2aNotificationId={a2aNotificationId} notificationRecords={record?.records} contentBoundary={a2aNotificationId ? 'wire'
