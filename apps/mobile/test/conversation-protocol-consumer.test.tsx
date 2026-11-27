@@ -27,7 +27,7 @@ import { createLocalDrafts } from '../src/conversation/local-drafts'
 import { questionReplyKey } from '@agentmux/client-ui/conversation-question-reply'
 import { createBrowserPlatform } from '../src/platform/browser'
 import { getDeviceWorkface, emptyDeviceWorkface, DEVICE_WORKFACE_KEY } from '../src/recovery/device-workface'
-import { button, click, deferred, editor, mount, mounted, paste } from './conversation-fixture'
+import { button, click, deferred, editor, mount, mounted, paste, waitForElement } from './conversation-fixture'
 import { nativeHistoryFixture, jsonl } from '../../../packages/core/test/fixtures/native-history-session'
 import { fixtureEpoch as _historyTailFixtureEpoch } from '../../../test/fixture-values.mjs'
 
@@ -670,14 +670,18 @@ it('authenticated Mobile pages the original captured stream beyond the recent wi
   for (const item of items) await f.store.applyTimelineMutation({ type: 'append', agentSessionId: sid, item })
   const raw = vi.spyOn(f.store, 'readCapturedHistory')
   const onStatusChange = vi.fn()
+  const read = f.client.readAgentConversation.bind(f.client)
+  const reads = vi.spyOn(f.client, 'readAgentConversation')
   const view = await mount(f.surface(onStatusChange))
-  await vi.waitFor(() => expect(view.element.textContent).toContain('Complete retained 719'))
+  await vi.waitFor(() => expect(reads).toHaveBeenCalled())
+  expect(await reads.mock.results[0]!.value).toMatchObject({ sourceHostId: 'local', agentSessionId: sid })
+  const latest = await waitForElement(view.element, '[data-message-id="captured:retained-mobile:719"] .log-turn__body')
+  expect(latest.textContent).toBe('Complete retained 719')
   await paste(view.element, 'Original retained draft')
   const originalIds = [...view.element.querySelectorAll<HTMLElement>('[data-message-id^="captured:retained-mobile:"]')].map(node => node.dataset.messageId?.slice(9))
-  const read = f.client.readAgentConversation.bind(f.client)
   let foreignSource = true
-  vi.spyOn(f.client, 'readAgentConversation').mockImplementation(async input => {
-    const result = await read(input)
+  reads.mockImplementation(async (...args) => {
+    const result = await read(...args)
     return foreignSource ? { ...result, sourceHostId: 'foreign-source' } : result
   })
   await vi.waitFor(() => expect(button(view.element, '更早消息').disabled).toBe(false))
