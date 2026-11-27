@@ -239,6 +239,88 @@ it('mobile reading navigation shows sliding history in both directions after tou
   expect(input.textContent).toBe('回翻时保留输入')
 })
 
+it('mobile earlier prefetch keeps a full window until an actual edge gesture', { timeout: 60000 }, async () => {
+  const { nativeHistoryFixture, jsonl } = await import('../../../packages/core/test/fixtures/native-history-session')
+  const { consumeConversationWindowPage } = await import('@agentmux/core/conversation')
+  const olderText = '更早的原始答复'
+  const latestText = '当前可见的最新回复'
+  const native = await nativeHistoryFixture('claude', jsonl(Array.from({ length: 1400 }, (_, index) => {
+    const text = index === 130 ? olderText : index === 1399 ? latestText : null
+    return { type: 'assistant', uuid: 'native-step-' + index, sessionId: 'native-main',
+      message: { role: 'assistant', content: [text ? { type: 'text', text } : { type: 'thinking', thinking: 'Original process' }] } }
+  })), { agentSessionId: sid })
+  try {
+    const f = fixture()
+    const reference = { hostId: 'local', agentSessionId: sid, processDetails: 'deferred' as const, maxBytes: 4 * 1024 * 1024, limit: 100 }
+    const read = native.client.readAgentConversation.bind(native.client)
+    async function frame(cursor?: string) {
+      let assembly: Parameters<typeof consumeConversationWindowPage>[1]
+      for (;;) {
+        const packet = await read({ ...reference, ...(cursor ? { cursor } : {}) })
+        const accepted = consumeConversationWindowPage(packet, assembly)
+        if (accepted.kind === 'complete') return accepted.snapshot
+        assembly = accepted.pending
+        cursor = packet.nextCursor!
+      }
+    }
+    let full = await frame()
+    const opening = full.coverage.flatMap(source => source.gaps).find(gap => gap.code === 'AGENT_CONVERSATION_SOURCE_OPENING')
+    if (opening?.continuation) full = await frame(opening.continuation)
+    for (let page = 1; page < 12; page++) full = await frame(full.window.navigation.older!)
+    expect(full.units.reduce((count, unit) => count + unit.records.length, 0)).toBe(1200)
+
+    let openingView = full.window.view
+    const requests: Array<Parameters<typeof read>[0]> = []
+    const failures: unknown[] = []
+    const mountedRead: typeof read = async (input, options) => {
+      const view = openingView
+      openingView = null
+      requests.push(input)
+      try { return await read({ ...input, ...(view ? { view } : {}) }, options) }
+      catch (error) { failures.push(error); throw error }
+    }
+    Object.assign(f.client, { readAgentConversation: mountedRead,
+      readConversationChanges: native.client.readConversationChanges.bind(native.client),
+      observeConversation: native.client.observeConversation.bind(native.client),
+      releaseConversationView: native.client.releaseConversationView.bind(native.client) })
+    const view = await mount(<MobileConversationSurface client={f.client} agentSessionId={sid} platform={createBrowserPlatform()}
+      connection={{ state: 'connected', message: '原 Host 已连接' }} />)
+    await wait(() => expect(view.element.textContent).toContain(latestText))
+    await paste(view.element, '保留原草稿')
+    const field = editor(view.element)
+    const latest = view.element.querySelector('[data-native-record-id="native-step-1399"]')!
+    const feed = view.element.querySelector<HTMLElement>('.mobile-conversation__reading')!
+    Object.defineProperties(feed, { scrollHeight: { value: 6000 }, clientHeight: { value: 300 } })
+    const swipe = async (top: number) => {
+      feed.scrollTop = top
+      await act(async () => {
+        for (const [kind, y] of [['touchstart', 80], ['touchmove', 100]] as const) {
+          const event = new Event(kind, { bubbles: true })
+          Object.defineProperty(event, 'touches', { value: [{ clientX: 80, clientY: y }] })
+          feed.dispatchEvent(event)
+        }
+      })
+    }
+
+    const before = requests.length
+    await swipe(130)
+    await wait(() => expect(requests[before]).toMatchObject({ preserveCurrent: true }))
+    await wait(() => expect(failures).toContainEqual(expect.objectContaining({ code: 'AGENT_CONVERSATION_WINDOW_FULL' })))
+    expect(view.element.querySelector('[data-native-record-id="native-step-1399"]')).toBe(latest)
+    expect(view.element.textContent).not.toContain('读取失败')
+    expect(view.element.textContent).not.toContain(olderText)
+    await wait(() => expect(view.element.querySelector('[aria-busy="true"]')).toBeNull())
+    await swipe(110)
+    expect(requests).toHaveLength(before + 1)
+    await swipe(0)
+    await wait(() => expect(view.element.textContent).toContain(olderText))
+    expect(requests[before + 1]?.preserveCurrent).toBeUndefined()
+    expect(editor(view.element)).toBe(field)
+    expect(field.textContent).toBe('保留原草稿')
+    for (const control of native.controls) expect(control).not.toHaveBeenCalled()
+  } finally { await native.close() }
+})
+
 it('keeps an observed Discussion role after its current Main becomes unknown, freezing the original public input instead of generic input', async () => {
   const f = fixture(), options = props(f), owner = getDeviceWorkface()
   const rpc = vi.fn(async (method: string, input: any) => {
