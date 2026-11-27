@@ -27,7 +27,11 @@ takes priority, followed by prefixes and other matches. Within each tier,
 pinned Agents appear first, then Agents with the most recent known task activity.
 Each row includes its Host and Session, display priority, a bounded conversation
 recap when observed, and its shareable reference when qualified. An ambiguous
-Session ID keeps its separate Host rows. Follow `nextCursor` with the original
+Session ID keeps its separate Host rows. Previously observed Focus Sources can
+supply Agents that have no ordinary Desktop Session row. For these Agents,
+`hostId` identifies the Source presentation, and `runtimeId` identifies the
+confirmed execution Runtime. Use `reference` for insertion or navigation. It
+is null when the Desktop lacks a qualified address. Follow `nextCursor` with the original
 query. If the source or order changes, restart at the first page.
 
 [Find Agents](../../src/agentmux-cli-commands.ts "amux:generated command:focus.agents")
