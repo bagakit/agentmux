@@ -6,7 +6,7 @@ import { ConversationMessage, type ConversationMessageProps } from './Conversati
 import { conversationA2ANotificationId, conversationItemRef } from '@agentmux/core/conversation'
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import { conversationReplyPreview } from '../lib/conversation-reply-preview.js'
-import { formatClock } from '../lib/conversation-time.js'
+import { conversationTimeFormatters, formatClock } from '../lib/conversation-time.js'
 import { SemanticIcon } from '../theme/icons.js'
 import { conversationMessageSourceKey } from '../lib/conversation-message-location.js'
 import { ConversationSendReceipt, ConversationSubmissionFacts, ConversationSubmissionSummary } from './ConversationSubmissionMetadata.js'
@@ -29,6 +29,7 @@ export function CapturedConversationMessage({ item, record, inputReadPending = f
   /** A read of the already-qualified exact source, never a delivery or adoption fact. */
   inputReadPending?: boolean
 }) {
+  const renderClock = conversationTimeFormatters(props.timeFormatter).clock
   const showSendReceipts = resolveConversationShowSendReceipts(useClientUiPlatform().conversationShowSendReceipts)
   const source = describeCapturedConversationSource(item.source)
   const itemRef = record ? conversationItemRef(record) : conversationItemRef({ agentSessionId: item.agentSessionId, ...(props.executionHostId ? { executionHostId: props.executionHostId } : {}), source: { kind: 'captured', recordId: item.id } })
@@ -50,7 +51,7 @@ export function CapturedConversationMessage({ item, record, inputReadPending = f
     {...(input.inputContext ? { inputContext: input.inputContext, inputContextSource: input.inputContextSource } : {})}
     a2aNotificationId={a2aNotificationId} notificationRecords={record?.records} contentBoundary={a2aNotificationId ? 'wire'
       : conversationInputTextBoundary(input.inputRef, item.kind === 'user_message' && input.publicContent === 'confirmed', item.authorExternal !== undefined, props.contentBoundary)}
-    {...(originalSubmission ? { messageStatus: <><ConversationSubmissionSummary record={originalSubmission} renderClock={props.timeFormatter ?? formatClock} showTime={false} attentionOnly={props.detailsOnlyMetadata} active={showSendReceipts && props.active !== false && !confirmed && !props.expandedContent} />{showSendReceipts && inputReadPending && props.active !== false && !confirmed && !props.expandedContent ? <span role="status" aria-label="正在读取对应来源"><SemanticIcon name="status.loading" animation="spin" size={12} aria-hidden="true" /></span> : null}{props.messageStatus}</> } : {})}
+    {...(originalSubmission ? { messageStatus: <><ConversationSubmissionSummary record={originalSubmission} renderClock={renderClock} showTime={false} attentionOnly={props.detailsOnlyMetadata} active={showSendReceipts && props.active !== false && !confirmed && !props.expandedContent} />{showSendReceipts && inputReadPending && props.active !== false && !confirmed && !props.expandedContent ? <span role="status" aria-label="正在读取对应来源"><SemanticIcon name="status.loading" animation="spin" size={12} aria-hidden="true" /></span> : null}{props.messageStatus}</> } : {})}
     messageDetails={<>{originalSubmission ? <ConversationSubmissionFacts record={originalSubmission} /> : <dl className="conversation-input-details__facts">
       <dt>记录方式</dt><dd>{source.label}</dd>
       <dt>来源说明</dt><dd>{source.description}</dd>
@@ -61,7 +62,7 @@ export function CapturedConversationMessage({ item, record, inputReadPending = f
       {item.eventName ? <><dt>原事件</dt><dd>{item.eventName}</dd></> : null}
     </dl>}{props.messageDetails}</>} />
   const presented = sendReceipt && !props.expandedContent ? <ConversationSendReceipt record={sendReceipt} nativeAccepted={nativeAccepted}
-    active={props.active !== false} renderClock={props.timeFormatter ?? formatClock} reveal={props.located === true}
+    active={props.active !== false} renderClock={renderClock} reveal={props.located === true}
     {...(props.bodyExpanded === undefined ? {} : { open: props.bodyExpanded })}
     {...(props.onBodyExpandedChange ? { onOpenChange: props.onBodyExpandedChange } : {})}>{message}</ConversationSendReceipt> : message
   // A source already contained by its original-record disclosure can show its body directly.

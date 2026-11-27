@@ -8,7 +8,7 @@ import { sessionHistoryTextForReading } from '@agentmux/core/session-user-messag
 import { readSessionHistoryTextResource } from '@agentmux/core/session-history-content'
 import { SemanticIcon } from '../theme/icons.js'
 import { useContext, useLayoutEffect, useMemo, useRef, type ReactNode } from 'react'
-import { formatClock, formatOffset } from '../lib/conversation-time.js'
+import { conversationTimeFormatters, formatClock, formatOffset, type ConversationTimeFormatter } from '../lib/conversation-time.js'
 import { useContentCopyAction, ContentCopyIntentContext } from '../lib/use-content-copy-action.js'
 import { useClientUiPlatform, useConversationSelfLabel, useMarkdownCopyText, useMessageLayout } from '../platform.js'
 import { conversationHumanName, externalSpeakerLabel, conversationAgentReference, speakerForDisplay, type ConversationSpeaker, type DescribeSpeaker } from '../lib/conversation-speaker.js'
@@ -138,7 +138,7 @@ export type ConversationMessageProps = {
   status?: AgentTimelineItemStatus | 'unverified'
   createdAt?: number
   /** Host-selected clock display; the recorded instant remains unchanged. */
-  timeFormatter?: (timestamp: number) => string
+  timeFormatter?: ConversationTimeFormatter
   origin?: number
   workspaceRoot?: string
   homeDir?: string
@@ -231,7 +231,7 @@ export function ConversationMessage({
   const platform = useClientUiPlatform()
   const selfLabel = useConversationSelfLabel()
   const messageLayout = useMessageLayout()
-  const renderClock = timeFormatter ?? formatClock
+  const renderClock = conversationTimeFormatters(timeFormatter).clock
   const isStringContent = typeof content === 'string'
   const parts: readonly AgentSessionHistoryContentPart[] = isStringContent
     ? [{ kind: 'text', text: content }]

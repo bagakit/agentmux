@@ -180,7 +180,7 @@ export const FocusSavedTaskRow = memo(function FocusSavedTaskRow({ entry, time, 
   const now = Date.now()
   const dated = Number.isSafeInteger(entry.focusedAt) && entry.focusedAt > 0 && entry.focusedAt <= now
   const shortTime = dated ? time.dateInput(entry.focusedAt).slice(0, 10) === time.dateInput(now).slice(0, 10)
-    ? time.ruler(entry.focusedAt) : time.shortDate(entry.focusedAt) : null
+    ? time.minuteClock(entry.focusedAt) : time.shortDate(entry.focusedAt) : null
   const location = [identity.branch, identity.topicId].filter(Boolean).join(' / ')
   const detail = [`Saved observation · ${entry.sessionId}`, identity.hostId, displayPath(identity.workspacePath, identity.hostId),
     location, dated ? `Last focused · ${time.detailed(entry.focusedAt)}` : 'Focus time not recorded'].filter(Boolean).join('\n')

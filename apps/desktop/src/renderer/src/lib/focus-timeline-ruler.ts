@@ -98,7 +98,8 @@ export function focusRulerLabels(ticks: readonly FocusRulerTick[], window: Focus
 export type FocusTimeFormatters = {
   zone: string
   clock(instant: number): string
-  ruler(instant: number): string
+  minuteClock(instant: number): string
+  calendarDate(instant: number): string
   shortDate(instant: number): string
   dateClock(instant: number): string
   detailed(instant: number): string
@@ -112,14 +113,16 @@ export function createFocusTimeFormatters(timeZone: string, locale?: string): Fo
   const existing = formatterSets.get(key)
   if (existing) return existing
   const clock = new Intl.DateTimeFormat(locale, { timeZone: zone, hour: '2-digit', minute: '2-digit', second: '2-digit' })
-  const ruler = new Intl.DateTimeFormat(locale, { timeZone: zone, hour: '2-digit', minute: '2-digit' })
+  const calendarDate = new Intl.DateTimeFormat(locale, { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit' })
+  const minuteClock = new Intl.DateTimeFormat(locale, { timeZone: zone, hour: '2-digit', minute: '2-digit' })
   const shortDate = new Intl.DateTimeFormat(locale, { timeZone: zone, month: 'short', day: 'numeric' })
   const dateClock = new Intl.DateTimeFormat(locale, { timeZone: zone, month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
   const detailed = new Intl.DateTimeFormat(locale, { timeZone: zone, year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', timeZoneName: 'shortOffset' })
   const result: FocusTimeFormatters = {
     zone,
     clock: (instant: number) => clock.format(instant),
-    ruler: (instant: number) => ruler.format(instant),
+    minuteClock: instant => minuteClock.format(instant),
+    calendarDate: instant => calendarDate.format(instant),
     shortDate: (instant: number) => shortDate.format(instant),
     dateClock: (instant: number) => dateClock.format(instant),
     detailed: (instant: number) => detailed.format(instant),

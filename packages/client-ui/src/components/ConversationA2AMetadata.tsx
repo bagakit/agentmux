@@ -1,16 +1,14 @@
 import type { DurableAgentMuxMessage } from '@agentmux/core'
 import { ConversationReceiptDisclosure } from './ConversationReceiptDisclosure.js'
-import { formatClock } from '../lib/conversation-time.js'
+import { conversationTimeFormatters, type ConversationTimeFormatter, type ConversationTimeFormatters } from '../lib/conversation-time.js'
 
 type Props = {
   message: DurableAgentMuxMessage
   notificationId?: string | undefined
-  timeFormatter?: ((timestamp: number) => string) | undefined
+  timeFormatter?: ConversationTimeFormatter | undefined
 }
 
 const validTime = (at: number) => Number.isFinite(new Date(at).getTime())
-const fullTime = (at: number) => !validTime(at) ? `时间值无法显示（${at}）` : new Date(at).toLocaleString(undefined, { year: 'numeric', month: '2-digit', day: '2-digit',
-  hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false, timeZoneName: 'short' })
 
 /** A historical card never borrows the message's later notification. */
 export function originalNotice({ message, notificationId }: Props) {
@@ -30,11 +28,12 @@ function notificationLabel(notice: ReturnType<typeof originalNotice>) {
   return '等待通知'
 }
 
-function RecordedTime({ at, renderClock, withDate = false }: { at: number; renderClock: (at: number) => string; withDate?: boolean }) {
-  const date = new Date(at)
+function RecordedTime({ at, time, withDate, minutes = false }: {
+  at: number; time: ConversationTimeFormatters; withDate: boolean; minutes?: boolean
+}) {
   if (!validTime(at)) return <span title={String(at)}>时间值无法显示</span>
-  return <time dateTime={date.toISOString()} title={fullTime(at)}>
-    {withDate ? `${date.getFullYear()}/${date.getMonth() + 1}/${date.getDate()} ` : ''}{renderClock(at)}
+  return <time dateTime={new Date(at).toISOString()} title={time.detailed(at)}>
+    {withDate && time.calendarDate(at) + ' '}{minutes ? time.minuteClock(at) : time.clock(at)}
   </time>
 }
 
@@ -46,17 +45,19 @@ const deliveryLabels = {
   failed: '投递失败', 'timed-out': '投递超时', cancelled: '投递已取消'
 } satisfies Record<DurableAgentMuxMessage['delivery']['state'], string>
 
-const minuteClock = (at: number) => formatClock(at).slice(0, 5)
-
-function receiptCrossesDays(props: Props) {
-  const sentDay = new Date(props.message.envelope.createdAt).toDateString()
-  return [originalNotice(props)?.resultRecordedAt, props.message.delivery.at].some(at => at != null && new Date(at).toDateString() !== sentDay)
+function receiptCrossesDays(props: Props, time: ConversationTimeFormatters) {
+  const { envelope, delivery } = props.message
+  if (!validTime(envelope.createdAt)) return false
+  const sentDay = time.calendarDate(envelope.createdAt)
+  const receivedAt = delivery.state === 'queued' ? undefined : delivery.at
+  return [originalNotice(props)?.resultRecordedAt, receivedAt].some(at =>
+    at != null && validTime(at) && time.calendarDate(at) !== sentDay)
 }
 
 export function ConversationA2ASendTime(props: Props) {
-  const sentAt = props.message.envelope.createdAt
+  const time = conversationTimeFormatters(props.timeFormatter)
   return <span className="log-turn__time conversation-a2a-sent" aria-label="原信发送时间">
-    <RecordedTime at={sentAt} renderClock={props.timeFormatter ?? minuteClock} withDate={receiptCrossesDays(props)} />
+    <RecordedTime at={props.message.envelope.createdAt} time={time} minutes withDate={receiptCrossesDays(props, time)} />
   </span>
 }
 
@@ -77,20 +78,20 @@ export function ReceiptFacts({ scope = 'letter', ...props }: ReceiptProps) {
   const notice = originalNotice(props)
   const confirmedAt = notice?.state === 'submitted' ? notice.resultRecordedAt : undefined
   const sentAt = props.message.envelope.createdAt, delivery = props.message.delivery
-  const renderClock = props.timeFormatter ?? formatClock
-  const acrossDays = receiptCrossesDays(props)
+  const time = conversationTimeFormatters(props.timeFormatter)
+  const acrossDays = receiptCrossesDays(props, time)
   return <dl className="conversation-a2a-receipt-facts" aria-label="回执时间">
-    {scope !== 'batch' && <><dt title="原消息创建时间">发送</dt><dd><RecordedTime at={sentAt} renderClock={renderClock} withDate={acrossDays} /></dd></>}
+    {scope !== 'batch' && <><dt title="原消息创建时间">发送</dt><dd><RecordedTime at={sentAt} time={time} withDate={acrossDays} /></dd></>}
     {scope !== 'member' && <>
       <dt>{notificationLabel(notice)}</dt><dd>
-        {confirmedAt == null ? null : <RecordedTime at={confirmedAt} renderClock={renderClock} withDate={acrossDays} />}
-        {(notice?.state === 'unconfirmed' || notice?.state === 'not-applied') && notice.resultRecordedAt != null && <RecordedTime at={notice.resultRecordedAt} renderClock={renderClock} withDate={acrossDays} />}
+        {confirmedAt == null ? null : <RecordedTime at={confirmedAt} time={time} withDate={acrossDays} />}
+        {(notice?.state === 'unconfirmed' || notice?.state === 'not-applied') && notice.resultRecordedAt != null && <RecordedTime at={notice.resultRecordedAt} time={time} withDate={acrossDays} />}
         <span className="conversation-a2a-timing__mode">{modeLabel(notice)}</span>
       </dd>
       {notice?.reason && <><dt>通知说明</dt><dd>{notice.reason}</dd></>}
     </>}
     {scope !== 'batch' && <>
-      {delivery.state !== 'queued' && <><dt>{deliveryLabels[delivery.state]}</dt><dd><RecordedTime at={delivery.at} renderClock={renderClock} withDate={acrossDays} /></dd></>}
+      {delivery.state !== 'queued' && <><dt>{deliveryLabels[delivery.state]}</dt><dd><RecordedTime at={delivery.at} time={time} withDate={acrossDays} /></dd></>}
       {delivery.reason && <><dt>投递说明</dt><dd>{delivery.reason}</dd></>}
       {delivery.state !== 'accepted' && delivery.state !== 'replied' && <><dt>处理时间</dt><dd>未记录</dd></>}
     </>}
@@ -105,6 +106,8 @@ export function ConversationA2ATiming(props: ReceiptProps) {
 
 export function ConversationA2ADetails(props: Props & { hostId: string; onRefresh?: () => void; refreshing?: boolean | undefined; readIssue?: string | undefined }) {
   const notice = originalNotice(props), message = props.message
+  const time = conversationTimeFormatters(props.timeFormatter)
+  const fullTime = (at: number) => validTime(at) ? time.detailed(at) : `时间值无法显示（${at}）`
   const execution = message.execution === 'default' ? '默认发送' : message.execution === 'immediate' ? '立即执行请求' : '未记录'
   return <section className="conversation-a2a-metadata" aria-label="原消息与通知记录">
     <dl>

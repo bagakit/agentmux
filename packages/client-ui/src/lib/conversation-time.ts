@@ -53,3 +53,28 @@ export function formatClock(at: number): string {
   const pad = (value: number): string => String(value).padStart(2, '0')
   return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
 }
+
+/** A reading surface's clocks and dates must describe the same instant in the same zone. */
+export interface ConversationTimeFormatters {
+  clock(at: number): string
+  minuteClock(at: number): string
+  calendarDate(at: number): string
+  detailed(at: number): string
+}
+
+const localTime: ConversationTimeFormatters = {
+  clock: formatClock,
+  minuteClock: at => formatClock(at).slice(0, 5),
+  calendarDate(at) {
+    const date = new Date(at)
+    return `${date.getFullYear()}/${date.getMonth() + 1}/${date.getDate()}`
+  },
+  detailed: at => new Date(at).toLocaleString(undefined, { year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false, timeZoneName: 'short' })
+}
+
+export type ConversationTimeFormatter = ConversationTimeFormatters | ((at: number) => string)
+
+export function conversationTimeFormatters(formatter?: ConversationTimeFormatter): ConversationTimeFormatters {
+  return typeof formatter === 'function' ? { ...localTime, clock: formatter, minuteClock: formatter } : formatter ?? localTime
+}
