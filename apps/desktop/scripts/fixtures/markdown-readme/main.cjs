@@ -13,6 +13,7 @@ const evaluate = code => win.webContents.executeJavaScript(code, true)
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 async function wait(code, ms = 15000) { const until = Date.now() + ms; while (Date.now() < until) { if (await evaluate(code)) return; await sleep(60) } assert.fail('Missing actual Renderer fact: ' + code) }
 async function paint() { await evaluate('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))'); await sleep(120) }
+const reader = `filePreviewProbe.activeRegion()?.querySelector('[data-markdown-root]')`
 const preview = `filePreviewProbe.activeRegion()?.querySelector('.file-markdown-preview')`
 async function frame(name, extra = {}) {
   await paint()
@@ -88,11 +89,11 @@ app.whenReady().then(async () => { try {
   // Reading layout: serif, wide, larger text applied in place on the same document.
   await evaluate(`filePreviewProbe.open('README.md')`); await wait(`Boolean(${preview})`)
   await evaluate(`filePreviewProbe.theme('dark')`)
-  await evaluate(`${preview}.querySelector('button[aria-label="Reading layout"]').click()`); await wait(`Boolean(document.querySelector('.md-reading__popover'))`)
+  await evaluate(`${reader}.querySelector('button[aria-label="Reading layout"]').click()`); await wait(`Boolean(document.querySelector('.md-reading__popover'))`)
   await scrollTo('h2'); await frame('readme-reading-layout-popover-dark', { theme: 'dark' })
   for (const option of ['serif', 'wide']) { await evaluate(`document.querySelector('[role="radio"][data-option="${option}"]').click()`); await paint() }
   await evaluate(`document.querySelector('button[aria-label="Larger text"]').click()`); await paint()
-  await wait(`${preview}.getAttribute('data-reading-typeface')==='serif' && ${preview}.getAttribute('data-reading-width')==='wide'`)
+  await wait(`${reader}.getAttribute('data-reading-typeface')==='serif' && ${reader}.getAttribute('data-reading-width')==='wide'`)
   await evaluate(`document.querySelector('button[aria-label="Close reading layout"]').click()`)
   await scrollTo('h2'); await frame('readme-serif-wide-dark', { theme: 'dark' })
   win.setContentSize(760, 900); await paint(); await scrollTo('.md-html-table--layout', 80); await frame('readme-cards-narrow-dark', { theme: 'dark' })
@@ -101,14 +102,14 @@ app.whenReady().then(async () => { try {
   await scrollTo('h2', 24); await frame('readme-zh-serif-narrow-dark', { theme: 'dark' })
   await evaluate(`filePreviewProbe.theme('light')`); await paint()
   for (const [option, label] of [['sans', 'radio'], ['standard', 'radio']]) {
-    await evaluate(`${preview}.querySelector('button[aria-label="Reading layout"]').click()`); await wait(`Boolean(document.querySelector('.md-reading__popover'))`)
+    await evaluate(`${reader}.querySelector('button[aria-label="Reading layout"]').click()`); await wait(`Boolean(document.querySelector('.md-reading__popover'))`)
     await evaluate(`document.querySelector('[role="${label}"][data-option="${option}"]').click()`); await paint()
     await evaluate(`document.querySelector('button[aria-label="Close reading layout"]').click()`); await paint()
   }
-  await evaluate(`${preview}.querySelector('button[aria-label="Reading layout"]').click()`); await wait(`Boolean(document.querySelector('.md-reading__popover'))`)
+  await evaluate(`${reader}.querySelector('button[aria-label="Reading layout"]').click()`); await wait(`Boolean(document.querySelector('.md-reading__popover'))`)
   await evaluate(`document.querySelector('button[title="Reset text size"]').click()`); await paint()
   await evaluate(`document.querySelector('button[aria-label="Close reading layout"]').click()`); await paint()
-  await wait(`${preview}.getAttribute('data-reading-typeface')==='sans' && ${preview}.getAttribute('data-reading-width')==='standard'`)
+  await wait(`${reader}.getAttribute('data-reading-typeface')==='sans' && ${reader}.getAttribute('data-reading-width')==='standard'`)
   await scrollTo('.md-html-table--layout', 80); await frame('readme-zh-cards-narrow-light', { theme: 'light' })
   win.setContentSize(1280, 900); await paint()
   // Constructs the root READMEs do not use: other alert types, details, inline marks, a 40/60 card and a failing badge.

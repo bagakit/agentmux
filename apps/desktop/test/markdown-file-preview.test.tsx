@@ -79,7 +79,7 @@ it('projects the saved reading layout and saves each Aa choice through the Confi
   useAppStore.setState({ config: config({ readingWidth: 'wide', readingTypeface: 'serif', readingFontSize: 15 }) })
   const save = vi.spyOn(api.config, 'save').mockImplementation(async next => next)
   await render('# Title\n\nBody text')
-  const document = host.querySelector<HTMLElement>('.file-markdown-preview')!
+  const document = host.querySelector<HTMLElement>('[data-markdown-root]')!
   expect(document.getAttribute('data-reading-width')).toBe('wide')
   expect(document.getAttribute('data-reading-typeface')).toBe('serif')
   expect(document.style.getPropertyValue('--md-reading-size')).toBe('15px')
@@ -90,7 +90,7 @@ it('projects the saved reading layout and saves each Aa choice through the Confi
   const [next, expected] = save.mock.calls[0]!
   expect(next.markdown).toEqual({ readingWidth: 'full', readingTypeface: 'serif', readingFontSize: 15 })
   expect(expected.markdown).toEqual({ readingWidth: 'wide', readingTypeface: 'serif', readingFontSize: 15 })
-  expect(host.querySelector('.file-markdown-preview')!.getAttribute('data-reading-width')).toBe('full')
+  expect(host.querySelector('[data-markdown-root]')!.getAttribute('data-reading-width')).toBe('full')
   expect(parse).not.toHaveBeenCalled()
 })
 
@@ -119,5 +119,5 @@ it('keeps the current layout and reports a failed save instead of claiming it', 
   await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Reading layout"]')!.click()); await tick()
   await act(async () => host.ownerDocument.querySelector<HTMLButtonElement>('button[aria-label="Larger text"]')!.click()); await tick()
   await vi.waitFor(() => expect(report).toHaveBeenCalledWith('Disk is read-only'))
-  expect(host.querySelector('.file-markdown-preview')!.style.getPropertyValue('--md-reading-size')).toBe('13px')
+  expect(host.querySelector<HTMLElement>('[data-markdown-root]')!.style.getPropertyValue('--md-reading-size')).toBe('13px')
 })
