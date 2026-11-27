@@ -85,7 +85,7 @@ export function RecordedStepsCard({ observation, compact = false, keepContentVis
   return <article className="wf-card wf-card--observation" data-observation-id={observation.id} data-status={status}
     data-user-disclosure={userDisclosure === true && expanded || undefined} data-content-anchored={keepContentVisible || undefined}>
     <div className="wf-observation__header">
-    <button type="button" className="log-fold wf-head" data-open={expanded ? '' : undefined}
+    <button type="button" className="log-fold wf-head" data-conversation-reading-action="" data-open={expanded ? '' : undefined}
       aria-expanded={expanded} aria-controls={contentId}
       title={description || undefined}
       aria-description={description || undefined}
@@ -158,7 +158,7 @@ export function RecordedToolRow({ observation, className, icon, expanded, onTogg
     </span>
   </>
   const rowClass = `${className} wf-tool-row wf-tool-row--observation`
-  return onToggle ? <button ref={node => { row.current = node }} type="button" hidden={concealed} inert={concealed} className={rowClass} data-recorded-time={Boolean(recordedTime)} data-observation-step-id={observation.id}
+  return onToggle ? <button ref={node => { row.current = node }} type="button" hidden={concealed} inert={concealed} className={rowClass} data-conversation-reading-action="" data-recorded-time={Boolean(recordedTime)} data-observation-step-id={observation.id}
     data-status={status} data-open={expanded ? '' : undefined} data-user-disclosure={userDisclosure === true && expanded || undefined} data-expandable="" aria-expanded={expanded} aria-controls={controls} aria-description={recordedTime?.offset}
     onClick={() => { setUserDisclosure(!expanded); onToggle() }}>{content}</button>
     : <div ref={node => { row.current = node }} hidden={concealed} inert={concealed} className={rowClass} data-recorded-time={Boolean(recordedTime)} data-observation-step-id={observation.id} data-status={status}>{content}</div>
