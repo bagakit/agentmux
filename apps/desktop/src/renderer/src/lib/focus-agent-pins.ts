@@ -1,3 +1,4 @@
+import { resolveFocusAgentPinMode, type FocusAgentPinMode } from '../../../shared/focus-preferences'
 import type { FocusContext } from './focus-context'
 import { focusScanPreferenceKey, type FocusScanLane } from './focus-collection-lanes'
 import { focusContextIdentityKey } from './focus-context-identity'
@@ -59,9 +60,67 @@ export function originalFocusPinGroups(keys: readonly string[], contexts: readon
   return resolved
 }
 
+export type FocusAgentPin = { key: string; mode: FocusAgentPinMode }
+
+// Plain identity keys are the original on-disk representation. Only the second
+// display mode needs a tag. Identity tuples always start with an opening bracket.
+const ONLY = 'pinned-only:'
+
+function readPin(entry: string): FocusAgentPin {
+  return entry.startsWith(ONLY) ? { key: entry.slice(ONLY.length), mode: 'pinned-only' } : { key: entry, mode: 'both' }
+}
+
+function storePin({ key, mode }: FocusAgentPin): string {
+  return mode === 'pinned-only' ? ONLY + key : key
+}
+
+export function resolveFocusAgentPins(saved: readonly string[], originalPins: readonly string[]): FocusAgentPin[] {
+  const ordered = new Map<string, FocusAgentPin>()
+  for (const key of originalPins) ordered.set(key, { key, mode: 'both' })
+  for (const entry of saved) {
+    const pin = readPin(entry)
+    ordered.set(pin.key, pin)
+  }
+  return Array.from(ordered.values())
+}
+
+function writePin(group: FocusAgentPinGroup, key: string, next: FocusAgentPinMode | null, newPinOnly = false): void {
+  useAppStore.setState(state => {
+    const items = state.pinnedItems
+    const saved = items[group.scope] ?? EMPTY_FOCUS_AGENT_PINS
+    const original = items[FOCUS_AGENT_PIN_SCOPE] ?? EMPTY_FOCUS_AGENT_PINS
+    const inherited = group.originalPins.filter(id => original.includes(id))
+    const pins = resolveFocusAgentPins(saved, inherited)
+    const current = pins.find(pin => pin.key === key)
+    if (next === null && !current) return state
+    if (current && (newPinOnly || current.mode === next)) return state
+
+    const pinnedItems = { ...items }
+    // On editing an inherited pin, freeze its uniquely observed group in one
+    // write. Keeping the group together preserves its original visible order.
+    const wasInherited = inherited.includes(key)
+    const scoped = wasInherited ? pins : resolveFocusAgentPins(saved, [])
+    const updated = scoped.filter(pin => next !== null || pin.key !== key)
+    if (next) {
+      const pin = updated.find(pin => pin.key === key)
+      if (pin) pin.mode = next
+      else updated.push({ key, mode: next })
+    }
+    if (updated.length) pinnedItems[group.scope] = updated.map(storePin)
+    else delete pinnedItems[group.scope]
+    if (wasInherited) {
+      const remaining = original.filter(id => !inherited.includes(id))
+      if (remaining.length) pinnedItems[FOCUS_AGENT_PIN_SCOPE] = remaining
+      else delete pinnedItems[FOCUS_AGENT_PIN_SCOPE]
+    }
+    return { pinnedItems }
+  })
+}
+
+export function setFocusAgentPinMode(group: FocusAgentPinGroup, key: string, mode: FocusAgentPinMode): void {
+  writePin(group, key, mode)
+}
+
 export function setFocusAgentPinned(group: FocusAgentPinGroup, key: string, wanted: boolean): void {
-  const state = useAppStore.getState()
-  const pinned = state.pinnedItems[group.scope]?.includes(key) === true
-  if (pinned !== wanted) state.togglePinnedItem(group.scope, key)
-  if (!wanted && group.originalPins.includes(key) && state.pinnedItems[FOCUS_AGENT_PIN_SCOPE]?.includes(key)) state.togglePinnedItem(FOCUS_AGENT_PIN_SCOPE, key)
+  writePin(group, key, wanted ? resolveFocusAgentPinMode(useAppStore.getState().config?.focus?.defaultAgentPinMode) : null, wanted)
 }

@@ -8,7 +8,7 @@ import type { FocusContext } from '../lib/focus-context'
 import { agentRosterMenuActions } from '../lib/agent-roster-menu'
 import { copyTextToClipboard } from '../lib/clipboard-copy'
 import { useAppStore } from '../store'
-import { focusAgentPinKey, setFocusAgentPinned, type FocusAgentPinGroup } from '../lib/focus-agent-pins'
+import { focusAgentPinKey, resolveFocusAgentPins, setFocusAgentPinMode, setFocusAgentPinned, type FocusAgentPinGroup } from '../lib/focus-agent-pins'
 import { AgentMenuIdentityActions } from './AgentMenuIdentityActions'
 import { createRegionCopyModel, regionCopyLinkActions, RegionMenuEntryView } from './RegionContextMenu'
 import { AgentSessionReadingSurface } from './AgentSessionReadingSurface'
@@ -20,6 +20,7 @@ import type { TakeoverSource } from '../lib/session-takeover'
 import { FocusAgentWorkspaceMenu } from './FocusAgentWorkspaceMenu'
 import { focusAgentMenuLocation, requireFocusAgentMenuLocation } from '../lib/focus-agent-menu-location'
 import { AgentMenuContent } from './AgentMenuContent'
+import { WorkbenchMenuSubmenu } from './WorkbenchMenuSubmenu'
 import { WorkbenchMenuScope, WorkbenchMenuSubmit } from './WorkbenchMenuScope'
 import { useAgentNativeSourceControls } from './AgentNativeSourceControls'
 import { agentMenuRunMatches, agentMenuSession } from '../lib/agent-menu-target'
@@ -44,17 +45,42 @@ export function FocusContextMenu(props: Parameters<typeof LocalFocusContextMenu>
 }
 
 const PinInFocus = semanticIconComponent('action.pin')
+const Selected = semanticIconComponent('status.selected')
 const UnpinFromFocus = semanticIconComponent('action.unpin')
 
 function FocusAgentPinItem({ group, pinKey, onUnpin }: { group: FocusAgentPinGroup; pinKey: string; onUnpin?: (() => void) | undefined }) {
-  const pinned = useAppStore(state => state.pinnedItems[group.scope]?.includes(pinKey) === true) || group.originalPins.includes(pinKey)
-  const Icon = pinned ? UnpinFromFocus : PinInFocus
-  return <ContextMenu.Item className="tab-context-menu__item" onSelect={() => {
-    setFocusAgentPinned(group, pinKey, !pinned)
-    if (pinned) onUnpin?.()
-  }}>
-    <Icon size={14} aria-hidden="true" /><span>{pinned ? 'Unpin from group' : 'Pin in group'}</span>
-  </ContextMenu.Item>
+  const mode = useAppStore(state => resolveFocusAgentPins(state.pinnedItems[group.scope] ?? [], group.originalPins).find(pin => pin.key === pinKey)?.mode)
+  const menuItem = useRef<HTMLDivElement>(null)
+  function restorePinShortcut() {
+    const doc = menuItem.current?.ownerDocument
+    doc?.defaultView?.requestAnimationFrame(() => {
+      if (doc.activeElement !== doc.body) return
+      const selector = `[data-focus-pin-group="${CSS.escape(group.scope)}"] [data-focus-agent-pin="${CSS.escape(pinKey)}"] button.focus-agent-pin__open`
+      doc.querySelector<HTMLButtonElement>(selector)?.focus({ preventScroll: true })
+    })
+  }
+  if (!mode) return <ContextMenu.Item ref={menuItem} className="tab-context-menu__item" onSelect={() => {
+    if (useAppStore.getState().config?.focus?.defaultAgentPinMode === 'pinned-only') restorePinShortcut()
+    setFocusAgentPinned(group, pinKey, true)
+  }}><PinInFocus size={14} aria-hidden="true" /><span>Pin in group</span></ContextMenu.Item>
+  return <>
+    <WorkbenchMenuSubmenu label="Pin type" icon={<PinInFocus size={14} aria-hidden="true" />}>
+      <ContextMenu.RadioGroup value={mode}>
+        {(['both', 'pinned-only'] as const).map(value => <ContextMenu.RadioItem key={value} className="tab-context-menu__item" value={value}
+          onSelect={() => {
+            if (value === 'pinned-only') restorePinShortcut()
+            setFocusAgentPinMode(group, pinKey, value)
+          }}>
+          <span>{value === 'both' ? 'Pinned and in list' : 'Pinned only'}</span>
+          <ContextMenu.ItemIndicator asChild><Selected size={13} aria-hidden="true" /></ContextMenu.ItemIndicator>
+        </ContextMenu.RadioItem>)}
+      </ContextMenu.RadioGroup>
+    </WorkbenchMenuSubmenu>
+    <ContextMenu.Item ref={menuItem} className="tab-context-menu__item" onSelect={() => {
+      setFocusAgentPinned(group, pinKey, false)
+      onUnpin?.()
+    }}><UnpinFromFocus size={14} aria-hidden="true" /><span>Unpin from group</span></ContextMenu.Item>
+  </>
 }
 
 function LocalFocusContextMenu({ open, context, children, onOpenChange, onRename, onRestoreFocus, pinGroup, onUnpin }: {
