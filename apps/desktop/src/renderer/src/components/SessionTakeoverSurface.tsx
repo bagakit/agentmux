@@ -334,7 +334,12 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
     if (report.outcome === 'retired') {
       setClosedRequest(report.requestId)
       setUnconfirmed(false)
-      setIssue('The takeover Agent was created and later closed. Your original session and work are kept. Choose an Executor to start a new takeover Agent.')
+      const originalStatus = report.sourceStop
+        ? 'The original Run was closed after handoff. You can reopen its conversation from Resume.'
+        : report.agent?.takeover?.source.closeOperationId
+          ? 'Closing the original Run is unconfirmed. Check its original Stop receipt.'
+          : 'Your original session and work are kept.'
+      setIssue('The takeover Agent was created and later closed. ' + originalStatus + ' Choose an Executor to start a new takeover Agent.')
       return
     }
     setClosedRequest(null)
