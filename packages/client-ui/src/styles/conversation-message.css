@@ -101,8 +101,12 @@
 .log-turn[data-message-bubble='true']:is([data-speaker-role='human'], [data-speaker-role='external']) {
   border: 0;
   border-radius: var(--radius-lg) var(--radius-lg) var(--radius-sm) var(--radius-lg);
-  background: color-mix(in srgb, var(--blue) 9%, var(--surface-1));
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--blue) 10%, transparent);
+  background: color-mix(in srgb, var(--blue) var(--conversation-input-bubble-tint, 9%), var(--surface-1));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--blue) var(--conversation-input-bubble-border, 10%), transparent);
+}
+.log-turn[data-message-bubble='true']:has(> .conversation-submissions > .conversation-submission > [data-receipt-tail] > .conversation-receipt-mark[data-unconfirmed]:not([hidden])) {
+  --conversation-input-bubble-tint: 2%;
+  --conversation-input-bubble-border: 5%;
 }
 .log-turn:not([data-compact='true']):is([data-speaker-role='human'], [data-speaker-role='external'], [data-speaker-relation='other-agent']) > .log-turn__head,
 .log-turn:not([data-compact='true']):is([data-speaker-role='human'], [data-speaker-role='external'], [data-speaker-relation='other-agent']) > .log-turn__meta,

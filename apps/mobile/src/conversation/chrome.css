@@ -151,7 +151,7 @@
 .mobile-app .mobile-conversation .log-turn[data-message-bubble='true']:is([data-speaker-role='human'], [data-speaker-role='external']):where(:not(.conversation-submission-reader *)) {
   max-width: calc(100% - var(--sp-4)); margin-inline: auto 0; padding: var(--sp-2) var(--sp-4);
   border-radius: var(--mobile-radius-group) var(--mobile-radius-group) var(--mobile-radius-sm) var(--mobile-radius-group);
-  background: color-mix(in srgb, var(--blue) 8%, var(--mobile-group)); box-shadow: none; }
+  background: color-mix(in srgb, var(--blue) var(--conversation-input-bubble-tint, 8%), var(--mobile-group)); box-shadow: none; }
 .mobile-app .mobile-conversation .log-turn[data-message-bubble='true']:is([data-speaker-role='human'], [data-speaker-role='external']) > .log-turn__body { line-height: 1.55; }
 /* The words span the bubble. The following compact line holds the person, clock and actions. */
 .mobile-app .mobile-conversation .log-turn[data-message-layout='stacked'] > .log-turn__head {

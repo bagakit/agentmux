@@ -6,10 +6,10 @@ import type { SemanticIconId } from '../theme/icon-catalog.js'
 
 /** The source owner determines the status. Both ordinary buttons and native
  * disclosure summaries use the same visible glyph and accessible label. */
-export type ConversationReceiptMark = { icon: SemanticIconId; label: string; brief?: string; failed?: boolean; sending?: boolean }
+export type ConversationReceiptMark = { icon: SemanticIconId; label: string; brief?: string; failed?: boolean; sending?: boolean; unconfirmed?: boolean }
 
 export function conversationReceiptMarkAttributes(mark: ConversationReceiptMark, accessibleLabel = mark.label) {
-  return { className: 'conversation-receipt-mark', title: accessibleLabel, 'aria-label': accessibleLabel, 'data-failed': mark.failed || undefined }
+  return { className: 'conversation-receipt-mark', title: accessibleLabel, 'aria-label': accessibleLabel, 'data-failed': mark.failed || undefined, 'data-unconfirmed': mark.unconfirmed || undefined }
 }
 
 export function ConversationReceiptMarkContent({ mark }: { mark: ConversationReceiptMark }) {

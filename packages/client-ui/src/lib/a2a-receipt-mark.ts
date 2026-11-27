@@ -22,7 +22,7 @@ export function a2aNotificationReceiptMark(notice: DurableAgentMuxMessage['notif
       : { icon: 'conversation.delivery-admitted', label: '通知确认' }
     case 'pending': return { icon: 'conversation.delivery-waiting', label: '等待通知' }
     case 'not-applied': return { icon: 'status.failed', label: '本次未通知', brief: '未通知', failed: true }
-    case 'unconfirmed': return { icon: 'status.info', label: '通知待核实', brief: '通知待核实' }
+    case 'unconfirmed': return { icon: 'conversation.delivery-unconfirmed', label: '通知待核实', brief: '通知待核实', unconfirmed: true }
     case 'inbox-only': return { icon: 'object.inbox', label: '仅入收件箱' }
     case 'automatic-settled': return { icon: 'status.info', label: '自动提醒已停止', brief: '提醒已停止' }
     case 'unassociated': case undefined: return { icon: 'status.info', label: '通知信息未关联', brief: '关联待核对' }
