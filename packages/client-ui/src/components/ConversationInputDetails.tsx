@@ -1,22 +1,19 @@
 import type { AgentSessionUserMessage, AgentSessionUserMessageSource } from '@agentmux/core'
 import { ConversationDetailPopover } from './ConversationDetailPopover.js'
-import { createPortal } from 'react-dom'
 import { SemanticIcon } from '../theme/icons.js'
-import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from 'react'
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import type { ConversationSenderDetails, ConversationSpeaker, DescribeSpeaker } from '../lib/conversation-speaker.js'
 import { useClientUiPlatform } from '../platform.js'
 import { describeConversationInputSource } from '../lib/conversation-input-source.js'
 
 /** Opening this disclosure never changes the message's author. */
-export function ConversationInputDetails({ messageId, source, publicContent, executionHostId, speaker, declaredAgentSessionId, sourceDeclaration, describeSpeaker, recordedIdentity = false, revealSourceKey, protocolDetails, panelHost, floating = false, children }: {
+export function ConversationInputDetails({ messageId, source, publicContent, executionHostId, speaker, declaredAgentSessionId, sourceDeclaration, describeSpeaker, recordedIdentity = false, revealSourceKey, protocolDetails, floating = false, children }: {
   recordedIdentity?: boolean
   /** An exact original contribution was located inside this disclosure. */
   revealSourceKey?: string | undefined
   floating?: boolean
   children?: ReactNode
   protocolDetails?: ReactNode
-  /** Optional in-flow host after this same message's body. The Info control continues to own the disclosure. */
-  panelHost?: RefObject<HTMLDivElement | null>
   messageId: string
   source?: AgentSessionUserMessageSource | undefined
   publicContent?: AgentSessionUserMessage['publicContent'] | undefined
@@ -109,6 +106,6 @@ export function ConversationInputDetails({ messageId, source, publicContent, exe
   return <div className="conversation-input-details">
     <button ref={trigger} type="button" aria-haspopup={floating ? "dialog" : undefined} className="conversation-input-details__toggle" title="消息信息" aria-label="Message details"
       aria-expanded={open} aria-controls={contentId} onClick={toggle}><SemanticIcon name="status.info" size={14} aria-hidden="true" /></button>
-    {panel && floating && trigger.current ? <ConversationDetailPopover anchor={trigger.current} title="消息信息" id={contentId} onClose={() => setOpened(null)}>{panel}</ConversationDetailPopover> : panel && panelHost?.current ? createPortal(panel, panelHost.current) : panel}
+    {floating ? panel && trigger.current && <ConversationDetailPopover anchor={trigger.current} title="消息信息" id={contentId} onClose={() => setOpened(null)}>{panel}</ConversationDetailPopover> : panel}
   </div>
 }

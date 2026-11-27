@@ -281,7 +281,7 @@ export function ConversationMessage({
           {...(openHttpLink ? { openHttpLink } : {})} {...(timeFormatter ? { timeFormatter } : {})} /> : null
   const directEnvelope = directMessage && recordedSpeaker?.role === 'agent' && recordedSpeaker.id === directMessage.senderSessionId &&
     prefix?.kind === 'content' && prefix.declaredMessageId === directMessage.messageId && prefix.declaredAgentSessionId === directMessage.senderSessionId ? prefix : null
-  const inlineA2AProtocol = !directEnvelope && firstText !== undefined && prefix?.kind === 'content' && prefix.declaredMessageId !== undefined
+  const envelopeDetails = !directEnvelope && firstText !== undefined && prefix?.kind === 'content' && prefix.declaredMessageId !== undefined
     ? <ConversationA2AProtocolDetails prefix={prefix} raw={firstText} inMessageDetails /> : null
   const declarations = messageDeclarations(prefix, declaredTrigger)
   const headerDeclarations = declarations && (prefix?.body.trim() || parts.length > 1 || inputContext || declarations.some(context => context.inputContext)) ? declarations : undefined
@@ -292,7 +292,6 @@ export function ConversationMessage({
     ? <ConversationMessageDisclosure key={JSON.stringify([messageId, recordSourceKey, humanText])} preview={humanText.slice(0, 160).trimEnd()} reveal={located}
       {...(bodyExpanded === undefined ? {} : { open: bodyExpanded })} {...(onBodyExpandedChange ? { onOpenChange: onBodyExpandedChange } : {})}>{body}</ConversationMessageDisclosure>
     : body
-  const protocolPanelHost = useRef<HTMLDivElement>(null)
   const eventFace = triggerCard ? triggerAppearance[triggerCard] : isSystemContext && !primaryNotice && !moteNotice
     ? { title: '系统通知', icon: 'object.notifications' as const } : undefined
   const eventProtocol = triggerCard && prefix?.declaredTrigger === triggerCard ? prefix : undefined
@@ -475,15 +474,14 @@ export function ConversationMessage({
       {headerDeclarations ? <ConversationDeclarations contexts={headerDeclarations} /> : null}
     </span> : null,
     feedback: copyState === 'failed' ? <span className="log-turn__copy-error" role="alert">{copyReadError ?? 'Copy failed'} · Retry Copy</span> : null,
-    details: isIncoming || speaker?.role === 'agent' || isSystemContext || messageDetails || inlineA2AProtocol || recordedIdentity || detailsOnlyMetadata || sourceLabelsInDetails && sources || nativeCollaboration || processContent && recordedTime
+    details: isIncoming || speaker?.role === 'agent' || isSystemContext || messageDetails || envelopeDetails || recordedIdentity || detailsOnlyMetadata || sourceLabelsInDetails && sources || nativeCollaboration || processContent && recordedTime
       ? <ConversationInputDetails messageId={messageId} source={inputSource} publicContent={publicContent} executionHostId={executionHostId} speaker={recordedSpeaker}
-        declaredAgentSessionId={prefix?.declaredAgentSessionId} sourceDeclaration={isDeclaredSender ? prefix.sourceLabel : undefined} describeSpeaker={describeSpeaker} recordedIdentity={recordedIdentity} protocolDetails={inlineA2AProtocol} floating={!inlineA2AProtocol && !embeddedContent && (!isSystemContext || Boolean(eventFace)) && !nativeCollaboration}
-        {...(inlineA2AProtocol ? { panelHost: protocolPanelHost } : {})}>
+        declaredAgentSessionId={prefix?.declaredAgentSessionId} sourceDeclaration={isDeclaredSender ? prefix.sourceLabel : undefined} describeSpeaker={describeSpeaker} recordedIdentity={recordedIdentity} protocolDetails={envelopeDetails} floating={Boolean(envelopeDetails) || !embeddedContent && (!isSystemContext || Boolean(eventFace)) && !nativeCollaboration}>
         {recordedTime ? <dl className="conversation-input-details__facts"><dt>原记录时间</dt><dd>{recordedTime}</dd></dl> : null}
         {sourceLabelsInDetails && directToolPart && sources?.parts[0] ? <dl className="conversation-input-details__facts"><dt>工具内容来源</dt><dd><ConversationSourceLabels sources={sources.parts[0]} /></dd></dl> : null}
         {detailsOnlyMetadata ? senderIdentity : null}
         {bodyFirst && recordedUnknown && !inputSource ? <dl className="conversation-input-details__facts"><dt>Recorded author</dt><dd>Not recorded</dd></dl> : null}
-        {inlineA2AProtocol && metadataInDetails && metadata && detailSourceLabels
+        {envelopeDetails && metadataInDetails && metadata && detailSourceLabels
           ? <div className="conversation-input-details__sources">{metadata}{detailSourceLabels}</div>
           : <>{metadataInDetails ? metadata : null}{detailSourceLabels}</>}
         {eventFace && recordTitle ? <dl className="conversation-input-details__facts"><dt>原记录标题</dt><dd>{recordTitle}</dd></dl> : null}
@@ -546,7 +544,6 @@ export function ConversationMessage({
         } />}
       {bubbleSubmissions}
       {messageTiming}
-      {inlineA2AProtocol ? <div ref={protocolPanelHost} className="conversation-a2a-panel-slot" /> : null}
       {(!primaryNotice || savedNotificationOrigin || moteNotice) && noticeDetails()}
       {questionDiagnostic ? <p className="agent-interaction__error" role="status" data-question-reply-diagnostic={questionDiagnostic.code}>{questionDiagnostic.message}</p> : null}
       {onContinue ? <button type="button" className="log-turn__continue" onClick={onContinue}>Continue from here</button> : null}
@@ -579,7 +576,7 @@ export function ConversationMessage({
                 triggerInHeading={index === 0 && Boolean(triggerCard)}
                 directEnvelope={index === 0 && Boolean(directEnvelope)}
                 declarationsInHeader={index === 0 && Boolean(headerDeclarations)}
-                a2aProtocolInMessageDetails={index === 0 && Boolean(inlineA2AProtocol)}
+                a2aProtocolInMessageDetails={index === 0 && Boolean(envelopeDetails)}
                 embedIdentity={messageId && (conversationSessionId || itemRef || nativeResourceRecord) ? JSON.stringify([executionHostId, conversationSessionId, recordSourceKey, messageId, index]) : undefined}
                 a2aReferenceScope={a2aReferenceScope} a2aNotificationId={a2aNotificationId} describeSpeaker={describeSpeaker}
                 inputContext={index === contextPartIndex ? inputContext : undefined} inputContextSource={inputContextSource}
