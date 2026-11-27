@@ -393,7 +393,8 @@ it('Focus blocks the same submitted phrase across pages and persists an explicit
   const read = vi.spyOn(api.ui, 'readWorkbenchState').mockImplementation(() => owner.read())
   const write = vi.spyOn(api.ui, 'writeWorkbenchState').mockImplementation(value => owner.write(value))
   vi.spyOn(api.config, 'get').mockResolvedValue(composerConfig)
-  vi.spyOn(api.sessions, 'snapshot').mockResolvedValue({ sessions: [agent], timelines: {}, recoveryCandidates: [] })
+  const snapshot = await api.sessions.snapshot()
+  vi.spyOn(api.sessions, 'snapshot').mockResolvedValue({ ...snapshot, sessions: [agent] })
   let dispose: (() => void) | undefined
   const currentRule = async () => JSON.parse((await owner.read())!).state.inputHistoryBlockedPhrases
   try {
@@ -537,7 +538,7 @@ it.each(['admitted', 'still waiting', 'different input', 'accepted event before 
     expect(rejoin).not.toHaveBeenCalled()
   })
 
-it.each(['still unknown', 'empty read', 'another input', 'continuation now offered', 'confirmed'] as const)(
+it.each(['native adopted', 'still unknown', 'empty read', 'another input', 'continuation now offered', 'confirmed'] as const)(
   'checks the original dispatch from the Composer and public pending action without writing (%s)', async outcome => {
     const { archived, inputReceipt, ...entry } = archiveEntry()
     const original = { ...inputReceipt!, status: 'unknown' as const }
@@ -546,7 +547,8 @@ it.each(['still unknown', 'empty read', 'another input', 'continuation now offer
     const foreign = { ...original, key: foreignKey, ref: foreignRef, status: 'waiting' as const, observation: 'rejoin-needed' as const,
       control: { state: 'enabled' as const, at: 21, ref: foreignRef } }
     const observations = { 'empty read': null, 'another input': foreign, confirmed: inputReceipt!,
-      'still unknown': original, 'continuation now offered': { ...original, continuation: 'continue-handoff' as const } }
+      'native adopted': { ...original, nativeAdoption: { state: 'observed' as const, recordId: 'native-message' } },
+      'still unknown': { ...original, nativeAdoption: { state: 'unconfirmed' as const } }, 'continuation now offered': { ...original, continuation: 'continue-handoff' as const } }
     const observed = observations[outcome]
     const inspect = vi.spyOn(api.sessions, 'inspectInput').mockResolvedValue(observed)
     const submit = vi.spyOn(api.sessions, 'submitPrompt'), rejoin = vi.spyOn(api.sessions, 'rejoinInputWaiting')
@@ -564,7 +566,13 @@ it.each(['still unknown', 'empty read', 'another input', 'continuation now offer
       if (outcome === 'another input') await expect(result).rejects.toMatchObject({ code: 'CONTROL_REQUEST_CONFLICT' })
       else await expect(result).resolves.toBe(disposition)
     })
-    expect(inspect).toHaveBeenCalledExactlyOnceWith(agent.control, original.key)
+    expect(inspect).toHaveBeenCalledExactlyOnceWith(agent.control, original.key, true)
+    if (outcome === 'native adopted' || outcome === 'still unknown' || outcome === 'empty read') {
+      const details = document.querySelector('.composer-pending__details')
+      expect(details?.textContent).toContain(outcome === 'native adopted' ? '已在原对话找到这条输入' :
+        outcome === 'still unknown' ? '本次未找到能确认这条原输入的记录' : '本次未能读取原投递的原生证据')
+      expect(details?.textContent).toContain('原传输回执仍待核实')
+    }
     await act(async () => {
       useAppStore.setState({ agentSteerQueues: { [agent.id]: [known] } })
       const result = useAppStore.getState().executeControl({ schemaVersion: 5, requestId: 'inspect-original', operation: 'message.pending.send',
@@ -573,7 +581,7 @@ it.each(['still unknown', 'empty read', 'another input', 'continuation now offer
       else await expect(result).resolves.toMatchObject({ disposition, pendingId: entry.operationId })
     })
     expect(inspect).toHaveBeenCalledTimes(2)
-    expect(inspect).toHaveBeenLastCalledWith(agent.control, original.key)
+    expect(inspect).toHaveBeenLastCalledWith(agent.control, original.key, true)
     expect(submit).not.toHaveBeenCalled()
     expect(rejoin).not.toHaveBeenCalled()
   })
@@ -720,7 +728,7 @@ it('compiled CLI and public RPC retain confirmed cold archives and exact operati
       '--session', agent.id, '--pending-id', retained.operationId], objectCliEnvironment(root))
     expect(checked.code).toBe(0)
     expect(JSON.parse(checked.stdout).result).toMatchObject({ disposition: 'unconfirmed', message: { pendingId: retained.operationId, delivery: 'unconfirmed' } })
-    expect(inspect).toHaveBeenCalledExactlyOnceWith(agent.control, inputReceipt!.key)
+    expect(inspect).toHaveBeenCalledExactlyOnceWith(agent.control, inputReceipt!.key, true)
     expect(submit).not.toHaveBeenCalled()
     expect(stop).not.toHaveBeenCalled()
   } finally {
