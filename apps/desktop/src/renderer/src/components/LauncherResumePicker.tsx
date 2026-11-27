@@ -34,6 +34,7 @@ import { useFocusHistorySources } from '../lib/focus-history-sources'
 import { focusTimelineForSession } from '../lib/focus-context'
 import { uniqueSessionPresentation } from '../lib/session-presentation'
 import { useSessionTimelineObservation } from '../lib/use-session-timeline-observation'
+import { timelineSummaryItems } from '../lib/captured-timeline-presentation'
 
 const ThemeActionResumeSessionIcon = semanticIconComponent('action.resume-session')
 const ThemeActionRefreshIcon = semanticIconComponent('action.refresh')
@@ -191,7 +192,8 @@ export function LauncherResumePicker({ workspace, disabled = false, originalTarg
     selectedRetirement.hostId, selectedRetirement.agentSessionId, selectedRetirement.retiredAt, selectedRetirement.history?.nativeHandle
   ]) : undefined)
   const checkingOriginalReopen = Boolean(selectedReopen && (selectedReopen.operationId || selectedReopen.source.pendingReopen))
-  const selectedTimelineRecap = recapTimeline ? launcherTimelineRecap(projectConversationRecords({ agentSessionId: recapTimeline.agentSessionId, timeline: recapTimeline })) : null
+  const selectedTimelineRecap = recapTimeline ? launcherTimelineRecap(projectConversationRecords({ agentSessionId: recapTimeline.agentSessionId,
+    timeline: { ...recapTimeline, items: timelineSummaryItems(recapTimeline) ?? [] } })) : null
   const capturedRecap = useSessionTimelineObservation(selectedSessionId ?? null, selectedControl, open && !conversationKey)
   const readingCapturedRecap = Boolean(selectedControl && !recapTimeline && capturedRecap.status !== 'unavailable')
   const projectCount = rows.filter(row => row.inProject).length

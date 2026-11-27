@@ -113,7 +113,9 @@ export function resolveTabName(input: {
 }
 
 /** Reads only the Core owner's accepted bounded conversation projection. */
-export function firstPromptFromTimeline(timeline: AgentTimelineSnapshot | undefined): string | null {
+export function firstPromptFromTimeline(timeline: {
+  items: readonly (AgentTimelineSnapshot['items'][number] & { displayPrompt?: string })[]
+} | undefined): string | null {
   const first = timeline?.items.find(item => item.kind === 'user_message')
-  return directoryPromptText(first)
+  return first?.displayPrompt ?? directoryPromptText(first)
 }

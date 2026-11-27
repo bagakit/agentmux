@@ -213,6 +213,7 @@ import { readTerminalViewObservation } from './lib/terminal-view-observation'
 import type { GitCommitSnapshot, GitHistoryResult, GitCommitDetailsResult } from '../../shared/git-contracts'
 import { confirmedResumeInputDelivery, confirmedSteerDelivery, needsCapturedDelivery, reconcileDeliveredSteers } from './lib/steer-queue-delivery'
 import { membershipHistoryBatches, savedAgentExecutionKey, SessionTimelineDemand, type MembershipHistoryRequests } from './lib/session-membership-history'
+import { compactCapturedTimeline } from './lib/captured-timeline-presentation'
 import { archivedInputMatchesSession, readArchivedInputForSession, readWorkbenchInputArchive } from './lib/workbench-input-archive'
 import { browserOperatorForSession } from './lib/browser-operator-identity'
 import { clampProjectRailWidth, PROJECT_RAIL_DEFAULT_WIDTH } from './lib/project-rail-width'
@@ -2503,6 +2504,7 @@ type TimelineResync = {
 const timelineResyncs = new Map<string, TimelineResync>()
 const sessionTimelineDemand = new SessionTimelineDemand()
 const readingTimelines = new WeakMap<RendererAgentTimelineSnapshot, string>()
+const releaseAfterTimelineReceipt = new Map<string, SessionHistoryReference>()
 
 function pendingTimelineResync(sessionId: string, { hostId, agentSessionId }: TimelineResync['source']): TimelineResync | undefined {
   const entry = timelineResyncs.get(sessionId)
@@ -4342,20 +4344,31 @@ function needsCapturedTimelineReceipt(state: AppState, id: string): boolean {
       (item.goalDispatch !== undefined || item.goalPmo?.creationOperationId !== undefined))) === true
 }
 
+function shouldObserveTimelineBody(state: AppState, session: MembershipAgent): boolean {
+  return sessionTimelineDemand.hasReaders(session.id, session.control) || needsCapturedTimelineReceipt(state, session.id)
+}
+
 function releaseTimelineReading(state: AppState, id: string, source: SessionHistoryReference): AppState | Pick<AppState, 'timelines'> {
   const timeline = state.timelines[id]
   if (!timeline || readingTimelines.get(timeline) !== savedAgentExecutionKey(source.hostId, source.agentSessionId) ||
-      sessionTimelineDemand.hasReaders(id, source) || needsCapturedTimelineReceipt(state, id)) return state
-  const timelines = { ...state.timelines }
-  delete timelines[id]
-  return { timelines }
+      sessionTimelineDemand.hasReaders(id, source)) return state
+  const session = uniqueSessionPresentation(state.sessions, id)
+  if (session?.kind !== 'agent' || session.control.hostId !== source.hostId || session.control.agentSessionId !== source.agentSessionId) return state
+  if (needsCapturedTimelineReceipt(state, id)) { releaseAfterTimelineReceipt.set(id, source); return state }
+  releaseAfterTimelineReceipt.delete(id)
+  return { timelines: { ...state.timelines, [id]: compactCapturedTimeline(timeline, session.workspacePath) } }
 }
 
-function keepTimelineReading(previous: RendererAgentTimelineSnapshot | undefined,
-  current: RendererAgentTimelineSnapshot | undefined, source: SessionHistoryReference, readerOwned = false): void {
-  if (!current || current === previous || (previous ? !readingTimelines.has(previous) : !readerOwned)) return
+function keepTimelineReading(state: AppState, id: string, current: RendererAgentTimelineSnapshot | undefined,
+  source: SessionHistoryReference, previous = state.timelines[id]): void {
+  if (!current || current === previous || current.bodyAvailable === false) return
   const key = savedAgentExecutionKey(source.hostId, source.agentSessionId)
-  if (previous ? readingTimelines.get(previous) === key : readerOwned) readingTimelines.set(current, key)
+  if (sessionTimelineDemand.hasReaders(id, source) || previous && readingTimelines.get(previous) === key) {
+    readingTimelines.set(current, key)
+  } else if (needsCapturedTimelineReceipt(state, id)) {
+    readingTimelines.set(current, key)
+    releaseAfterTimelineReceipt.set(id, source)
+  }
 }
 
 function requestTimelineRepair(sessionId: string): void {
@@ -4435,7 +4448,7 @@ async function readMembershipHostTimelines(sessions: MembershipAgent[], generati
       }
       const projected = reduceTimelineSnapshots(runtimeEventProjection(state), histories)
       for (const { sessionId, control } of histories) {
-        keepTimelineReading(state.timelines[sessionId], projected.timelines[sessionId], control, readerOwned.has(sessionId))
+        keepTimelineReading(state, sessionId, projected.timelines[sessionId], control)
       }
       const sessionsWithIssues = issues.size ? projected.sessions.map(session => {
         const issue = issues.get(session.id)
@@ -4485,7 +4498,8 @@ function readMembershipTimelines(entry: SessionMembershipResync, snapshot: Runti
   timelineGaps: ReadonlySet<string>): void {
   const state = useAppStore.getState()
   const batches = membershipHistoryBatches(entry.timelineRequests, snapshot, cut, state.sessions,
-    session => sessionTimelineDemand.needsRead(session.id, session.control, state.timelines[session.id]?.agentSessionId === session.control.agentSessionId,
+    session => sessionTimelineDemand.needsRead(session.id, session.control, state.timelines[session.id]?.agentSessionId === session.control.agentSessionId &&
+      state.timelines[session.id]?.bodyAvailable !== false,
       session.timelineObservation?.run.runId === session.control.run.runId),
     id => needsCapturedTimelineReceipt(state, id))
   for (const batch of batches) {
@@ -4703,10 +4717,11 @@ function startSessionMembershipRead(
             ) {
               continue
             }
-            const reduced = projectRuntimeEvent(projected, pending.event)
+            const reduced = projectRuntimeEvent(projected, pending.event, session => shouldObserveTimelineBody(state, session))
             if (reduced.state.timelines !== projected.timelines) {
               const related = runtimeEventSession(projected.sessions, pending.event)
-              if (related?.kind === 'agent') keepTimelineReading(projected.timelines[related.id], reduced.state.timelines[related.id], related.control)
+              if (related?.kind === 'agent') keepTimelineReading(state, related.id, reduced.state.timelines[related.id],
+                related.control, projected.timelines[related.id])
             }
             if (pending.event.event.type === 'run-removed') recordClosedWorkbenchEntities(projected.tabs, reduced.state.tabs)
             projected = reduced.state
@@ -15973,10 +15988,13 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
   observeTimeline(sessionId, source) {
     const release = sessionTimelineDemand.retain(sessionId, source)
     const current = get(), session = uniqueSessionPresentation(current.sessions, sessionId)
-    if (session?.kind === 'agent' && session.control.hostId === source.hostId && session.control.agentSessionId === source.agentSessionId &&
-      sessionTimelineDemand.needsRead(sessionId, source, current.timelines[sessionId]?.agentSessionId === source.agentSessionId,
-        session.timelineObservation?.run.runId === session.control.run.runId)) {
-      void current.resyncTimeline(sessionId, { observationOnly: true })
+    if (session?.kind === 'agent' && session.control.hostId === source.hostId && session.control.agentSessionId === source.agentSessionId) {
+      const held = current.timelines[sessionId]
+      const available = held?.agentSessionId === source.agentSessionId && held.bodyAvailable !== false
+      if (available) readingTimelines.set(held, savedAgentExecutionKey(source.hostId, source.agentSessionId))
+      if (sessionTimelineDemand.needsRead(sessionId, source, available, session.timelineObservation?.run.runId === session.control.run.runId)) {
+        void current.resyncTimeline(sessionId, { observationOnly: true })
+      }
     }
     return () => {
       release()
@@ -16021,7 +16039,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
             publishRuntimeObservation(state => {
               if (entry.readingOnly && !sessionTimelineDemand.hasReaders(sessionId, target.control) && !needsCapturedTimelineReceipt(state, sessionId)) return state
               const projected = reduceTimelineSnapshot(runtimeEventProjection(state), snapshot, sessionId, target.control)
-              keepTimelineReading(state.timelines[sessionId], projected.timelines[sessionId], target.control, entry.readingOnly)
+              keepTimelineReading(state, sessionId, projected.timelines[sessionId], target.control)
               if (!reconcile || active.control.run.runId !== target.control.run.runId) return projected
               const next = reconcileDeliveredSteers({ ...projected, agentSteerQueues: state.agentSteerQueues }, sessionId)
               const queue = next.agentSteerQueues[sessionId]
@@ -16149,16 +16167,16 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     let timelineGapSessionId: string | undefined
     let sessionMembershipGap = false
     publishRuntimeObservation((state) => {
-      const reduced = projectRuntimeEvent(runtimeEventProjection(state), event)
+      const reduced = projectRuntimeEvent(runtimeEventProjection(state), event, session => shouldObserveTimelineBody(state, session))
       if (eventSource?.kind === 'agent') {
-        keepTimelineReading(state.timelines[eventSource.id], reduced.state.timelines[eventSource.id], eventSource.control)
+        keepTimelineReading(state, eventSource.id, reduced.state.timelines[eventSource.id], eventSource.control)
       }
       if (core.type === 'run-removed') recordClosedWorkbenchEntities(state.tabs, reduced.state.tabs)
       timelineGapSessionId = reduced.timelineGapSessionId
       sessionMembershipGap = reduced.sessionMembershipGap === true
       const projected = reduced.state.sessions === state.sessions ? reduced.state
         : { ...reduced.state, sessions: projectRuntimeEndpointSessions(reduced.state.sessions, state.runtimeEndpointWarnings) }
-      const next = core.type === 'agent-timeline' && eventSourceId
+      const next = core.type === 'agent-timeline' && eventSourceId && projected.timelines[eventSourceId]?.bodyAvailable !== false
         ? reconcileDeliveredSteers({ ...projected, agentSteerQueues: state.agentSteerQueues }, eventSourceId)
         : projected
       return core.type === 'agent-session' ? { ...next,
@@ -16388,6 +16406,14 @@ if (!__AGENTMUX_WEB_PREVIEW__) desktopUserDocument.subscribeInputQueueEvictions(
 })
 
 let projectingNativeBrowsers = false
+useAppStore.subscribe((state, previous) => {
+  if (!releaseAfterTimelineReceipt.size || state.agentSteerQueues === previous.agentSteerQueues) return
+  for (const [id, source] of releaseAfterTimelineReceipt) {
+    if (state.agentSteerQueues[id] === previous.agentSteerQueues[id] || needsCapturedTimelineReceipt(state, id)) continue
+    releaseAfterTimelineReceipt.delete(id)
+    queueMicrotask(() => useAppStore.setState(current => releaseTimelineReading(current, id, source)))
+  }
+})
 useAppStore.subscribe((state, previous) => {
   if (!pendingNativeBrowsers.size || projectingNativeBrowsers || !nativeBrowserContainerChanged(state, previous)) return
   projectingNativeBrowsers = true

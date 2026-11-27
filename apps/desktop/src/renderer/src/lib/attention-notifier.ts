@@ -1,6 +1,7 @@
 import type { AgentDisplayState, AgentTimelineSnapshot } from '@agentmux/core'
 import type { AgentAttentionNotifyInput, NotificationModeId, SessionSnapshot } from '../../../shared/contracts'
 import { composeAttentionBody } from '../../../shared/notification-presentation'
+import { timelineSummaryItems } from './captured-timeline-presentation'
 import { attentionEventFor, type AttentionEvent } from './attention-event'
 import { agentSessionPresentationIndex } from './session-presentation'
 
@@ -79,7 +80,7 @@ export function createAttentionNotifier(ports: AttentionNotifierPorts): Attentio
         if (current.mode === 'off' || !session || session.status.state !== transition.state || baseline.get(key) !== transition || isVisible(current, session)) continue
         attempted.push({ ...event, sessionId: session.id, label: session.label })
         await ports.notify({ sessionId: session.id, title: TITLES[event.category],
-          body: composeAttentionBody({ label: session.label, state: session.status.state, items: current.timelines[session.id]?.items }),
+          body: composeAttentionBody({ label: session.label, state: session.status.state, items: timelineSummaryItems(current.timelines[session.id]) }),
           mode: current.mode, sound: current.sound })
       }
       return attempted

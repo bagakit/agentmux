@@ -10,6 +10,7 @@ export function createCapturedInputSelector() {
     items: AgentTimelineItem[]; versions: Array<string | undefined>; messages: AgentSessionUserMessage[]
   } | undefined
   return (sessionId: string | undefined, timeline: AgentTimelineSnapshot | undefined, executionHostId?: string): readonly AgentSessionUserMessage[] => {
+    if (timeline && 'bodyAvailable' in timeline && timeline.bodyAvailable === false) timeline = undefined
     const items = timeline?.items.filter(item => item.agentSessionId === sessionId && item.kind === 'user_message') ?? []
     const positions = new Map(timeline?.stream?.positions.map(position => [position.id, position.revision]))
     const versions = items.map(item => positions.get(item.id))

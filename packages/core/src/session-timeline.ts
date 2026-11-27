@@ -15,6 +15,7 @@ import { AgentMuxError } from './errors.js'
 import { browserInputContextFields } from './browser-input-context.js'
 import { isAgentActivityStatusSource, semanticStatusStale } from './agent-status-freshness.js'
 import { applyNormalizedTimelineMutation, MAX_TIMELINE_ITEMS_PER_WINDOW, TIMELINE_ACTIVITY_STATE_KIND, timelineItemKinds } from './session-timeline-reducer.js'
+export { retainTimelineWindows as retainAgentTimelineWindows } from './session-timeline-reducer.js'
 import type {
   AgentActivityState,
   AgentDisplayState,
@@ -311,12 +312,20 @@ export function applyAgentTimelineMutation(
   return applyNormalizedTimelineMutation(items, mutation)
 }
 
-/** Apply only an exact committed captured delta; an observation gap never replaces the old reading. */
-export function applyAgentTimelineEvent(snapshot: AgentTimelineSnapshot,
-  event: Extract<AgentMuxClientEvent, { type: 'agent-timeline' }>): { snapshot: AgentTimelineSnapshot; gap: boolean } {
-  const gap = () => ({ snapshot, gap: true })
-  if (snapshot.agentSessionId !== event.agentSessionId) return gap()
-  if (event.revision <= snapshot.revision) return { snapshot, gap: false }
+type TimelineDeltaAdmission = { kind: 'gap' | 'stale' } | {
+  kind: 'committed'
+  mutation: AgentTimelineMutation
+  stream: NonNullable<AgentTimelineSnapshot['stream']>
+  position: NonNullable<AgentTimelineSnapshot['stream']>['positions'][number]
+  sourceHostId: string
+}
+
+/** Confirm the original ordered commit header. Applying its original body still
+ * requires the caller's complete prior record and the commit's content witness. */
+export function admitAgentTimelineEvent(snapshot: AgentTimelineSnapshot,
+  event: Extract<AgentMuxClientEvent, { type: 'agent-timeline' }>): TimelineDeltaAdmission {
+  if (snapshot.agentSessionId !== event.agentSessionId) return { kind: 'gap' }
+  if (event.revision <= snapshot.revision) return { kind: 'stale' }
   const stream = event.stream, position = event.position
   if (!stream || !position || typeof event.sourceHostId !== 'string' || !event.sourceHostId ||
     snapshot.sourceHostId !== undefined && snapshot.sourceHostId !== event.sourceHostId ||
@@ -325,25 +334,38 @@ export function applyAgentTimelineEvent(snapshot: AgentTimelineSnapshot,
     !Number.isSafeInteger(stream.sequence) || stream.sequence < 1 || !Number.isSafeInteger(stream.revision) ||
     stream.revision !== event.revision || event.revision !== snapshot.revision + 1 ||
     position.sequence !== stream.sequence || !Number.isSafeInteger(position.firstSequence) || position.firstSequence < 1 ||
-    position.firstSequence > position.sequence || typeof position.revision !== 'string') return gap()
+    position.firstSequence > position.sequence || typeof position.revision !== 'string') return { kind: 'gap' }
   const previous = snapshot.stream
   if (previous ? previous.epoch !== stream.epoch || stream.sequence !== previous.sequence + 1
-    : snapshot.items.length !== 0 || snapshot.revision !== 0 || stream.sequence !== 1) return gap()
+    : snapshot.items.length !== 0 || snapshot.revision !== 0 || stream.sequence !== 1) return { kind: 'gap' }
   try {
     const mutation = normalizeAgentTimelineMutation(event.mutation)
     const id = mutation.type === 'update' ? mutation.itemId : mutation.item.id
-    if (mutation.agentSessionId !== snapshot.agentSessionId || position.id !== id) return gap()
+    if (mutation.agentSessionId !== snapshot.agentSessionId || position.id !== id) return { kind: 'gap' }
     const original = previous?.positions.find(row => row.id === id)
-    if (original && original.firstSequence !== position.firstSequence || !original && position.firstSequence < position.sequence) return gap()
+    if (original && original.firstSequence !== position.firstSequence || !original && position.firstSequence < position.sequence) return { kind: 'gap' }
+    return { kind: 'committed', mutation, position, sourceHostId: event.sourceHostId,
+      stream: { ...stream, gaps: stream.gaps.map(row => ({ ...row })), positions: previous?.positions ?? [] } }
+  } catch { return { kind: 'gap' } }
+}
+
+/** Apply only an exact committed captured delta; an observation gap never replaces the old reading. */
+export function applyAgentTimelineEvent(snapshot: AgentTimelineSnapshot,
+  event: Extract<AgentMuxClientEvent, { type: 'agent-timeline' }>): { snapshot: AgentTimelineSnapshot; gap: boolean } {
+  const delta = admitAgentTimelineEvent(snapshot, event)
+  if (delta.kind !== 'committed') return { snapshot, gap: delta.kind === 'gap' }
+  const { stream, position, mutation } = delta
+  const id = position.id
+  try {
     const items = applyNormalizedTimelineMutation(snapshot.items, mutation), changed = items.find(item => item.id === id)
-    if (!changed || conversationRevision(changed) !== position.revision) return gap()
+    if (!changed || conversationRevision(changed) !== position.revision) return { snapshot, gap: true }
     const retained = new Set(items.map(item => item.id))
-    const positions = (previous?.positions ?? []).filter(row => retained.has(row.id))
+    const positions = stream.positions.filter(row => retained.has(row.id))
       .map(row => row.id === id ? { ...position } : row)
-    if (!original) positions.push({ ...position })
-    return { snapshot: { ...snapshot, sourceHostId: event.sourceHostId, revision: event.revision, items,
-      stream: { ...stream, gaps: stream.gaps.map(row => ({ ...row })), positions } }, gap: false }
-  } catch { return gap() }
+    if (!positions.some(row => row.id === id)) positions.push({ ...position })
+    return { snapshot: { ...snapshot, sourceHostId: delta.sourceHostId, revision: event.revision, items,
+      stream: { ...stream, positions } }, gap: false }
+  } catch { return { snapshot, gap: true } }
 }
 
 export function normalizeAgentTimeline(

@@ -36,6 +36,7 @@ import {
 import { isSessionSurface } from './workbench-surface-kinds'
 import { agentSessionPresentationIndex, replaceSessionPresentation, retainAgentPresentationPositions, uniqueSessionPresentation } from './session-presentation'
 import { shallow } from 'zustand/shallow'
+import { applyCapturedTimelinePresentation, compactCapturedTimeline, type CapturedTimelinePresentation } from './captured-timeline-presentation'
 
 export type SessionViewMode = 'terminal' | 'activity'
 
@@ -86,7 +87,7 @@ function copyContinuitySubtree<T>(previous: unknown, source: T, copies: WeakMap<
 }
 
 /** Renderer-only live provenance on the original timeline slot. Never persisted or transported by Core. */
-export type RendererAgentTimelineSnapshot = AgentTimelineSnapshot & {
+export type RendererAgentTimelineSnapshot = CapturedTimelinePresentation & {
   liveTool?: { itemId: string; hostId: string; runId: string; epoch: number; observedAt: number; startedAt: number }
 }
 
@@ -856,7 +857,8 @@ export const CONNECTION_UNRECOVERABLE_DETAIL =
 
 export function projectRuntimeEvent(
   state: SessionProjectionState,
-  event: RuntimeEvent
+  event: RuntimeEvent,
+  readTimelineBody: (session: Extract<SessionSnapshot, { kind: 'agent' }>) => boolean = () => true
 ): RuntimeEventReduction {
   const core = event.event
   if (core.type === 'terminal-output' || core.type === 'run-service') return { state }
@@ -1110,16 +1112,13 @@ export function projectRuntimeEvent(
   // Only the authoritative agent-session record chooses the current answerable request.
   if (core.type === 'agent-timeline') {
     const session = existingEventSession
-    if (!session) return { state }
+    if (session?.kind !== 'agent') return { state }
     const previous = state.timelines[session.id]
-    const applied = applyTimelineEvent(
-      state.timelines[session.id] ?? {
-        agentSessionId: core.agentSessionId,
-        revision: 0,
-        items: []
-      },
-      core
-    )
+    const retained = previous ?? { agentSessionId: core.agentSessionId, revision: 0, items: [] }
+    const wantsBody = readTimelineBody(session)
+    const source = wantsBody ? retained : compactCapturedTimeline(retained, session.workspacePath)
+    const applied = source.bodyAvailable !== false ? applyTimelineEvent(source, core) :
+      applyCapturedTimelinePresentation(source, core, session.workspacePath)
     if (applied.gap) {
       // Any admitted current-round gap could conceal completion, even when this event is readable history.
       // Foreign/old-Run/old-epoch events retain the current tool; history, gap repair and healthy input stay unchanged.
@@ -1129,12 +1128,12 @@ export function projectRuntimeEvent(
       return { state: currentGap ? { ...state, timelines: clearLiveTool(state.timelines, session.id) } : state,
         timelineGapSessionId: session.id }
     }
-    if (applied.snapshot === state.timelines[session.id]) return { state }
+    if (applied.snapshot === source) return { state }
     const liveTool = projectLiveTool(previous, session, event as AgentTimelineRuntimeEvent)
     const updatedAt = Math.max(session.updatedAt, core.evidence.observedAt)
     const sessions = updatedAt === session.updatedAt ? state.sessions
       : replaceSessionPresentation(state.sessions, session, { ...session, updatedAt })
-    return { state: {
+    return { ...(wantsBody && retained.bodyAvailable === false ? { timelineGapSessionId: session.id } : {}), state: {
       ...state,
       sessions,
       timelines: {

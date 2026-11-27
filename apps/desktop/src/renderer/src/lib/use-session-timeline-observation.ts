@@ -22,7 +22,7 @@ export function useSessionTimelineObservation(
     const issue = session.timelineObservation
     const endpoint = state.runtimeEndpointWarnings?.find(warning => warning.hostId === hostId && warning.scope !== 'observation' && warning.availability !== 'connected')
     return { error: issue?.run.runId === session.control.run.runId ? issue.message : endpoint?.message ?? null,
-      ready: state.timelines[presentationId]?.agentSessionId === agentSessionId }
+      ready: state.timelines[presentationId]?.agentSessionId === agentSessionId && state.timelines[presentationId]?.bodyAvailable !== false }
   }))
   useEffect(() => {
     if (active && presentationId !== null && hostId !== undefined && agentSessionId !== undefined) {

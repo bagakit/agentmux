@@ -15,6 +15,7 @@ import { clampStep } from '@agentmux/client-ui/activity-step-summary'
 import { sessionRecentActivity } from './session-recency'
 import { agentStateEnteredAt } from './agent-state-time'
 import { launcherTimelineRecap, type LauncherRecap } from '@agentmux/client-ui/conversation-recap'
+import { timelineSummaryItems } from './captured-timeline-presentation'
 import { observedNativeSubagents, observeAgentSession } from './agent-observation'
 import { focusNativeSubagents, type FocusNativeSubagents } from './focus-native-subagents'
 import { agentTaskStateTime, projectAgentTimelineTimes } from '@agentmux/core/agent-time'
@@ -197,7 +198,9 @@ function focusConversationFacts(timeline: AgentTimelineSnapshot | undefined, pre
       break
     }
   }
-  const records = timeline ? projectConversationSummary({ agentSessionId: timeline.agentSessionId, timeline }) : []
+  const display = timelineSummaryItems(timeline)
+  const records = timeline ? projectConversationSummary({ agentSessionId: timeline.agentSessionId, timeline:
+    display === timeline.items ? timeline : { ...timeline, items: display ?? [] } }) : []
   const { recap, latest } = focusRecordFacts(records, latestId)
   const firstPrompt = firstPromptFromTimeline(timeline)
   const facts: FocusConversationFacts = { items, stream: timeline?.stream, revision: timeline?.revision, sourceHostId: timeline?.sourceHostId, agentSessionId: timeline?.agentSessionId, streamEpoch: timeline?.stream?.epoch,

@@ -7,6 +7,7 @@ import { launcherNativeRecap, launcherTimelineRecap, type LauncherRecap } from '
 import { useAppStore } from '../store'
 import { formatRelativeAge } from '../lib/relative-age'
 import { uniqueSessionPresentation } from '../lib/session-presentation'
+import { timelineSummaryItems } from '../lib/captured-timeline-presentation'
 
 type RecapExcerpt = Pick<LauncherRecap, 'text' | 'source' | 'origin'>
 type NativeRecap = {
@@ -54,7 +55,9 @@ export function SessionRecap({ session, presentationId, visible, context = false
     return state.timelines[key]
   })
   const captured = useMemo(() => timeline?.agentSessionId === agentSessionId
-    ? recapExcerpt(launcherTimelineRecap(projectConversationRecords({ agentSessionId, timeline }))) : null, [timeline, agentSessionId])
+    ? recapExcerpt(launcherTimelineRecap(projectConversationRecords({ agentSessionId, timeline: {
+      ...timeline, items: timelineSummaryItems(timeline) ?? []
+    } }))) : null, [timeline, agentSessionId])
   const request = useRef<{ key: string; promise: Promise<NativeRecap> } | null>(null)
   const [read, setRead] = useState<RecapRead | null>(null)
   const capturedOnly = Boolean(captured && !context)

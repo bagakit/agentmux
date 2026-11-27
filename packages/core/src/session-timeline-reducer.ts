@@ -21,11 +21,11 @@ function sameItemSemantics(left: AgentTimelineItem, right: AgentTimelineItem): b
 }
 
 // Inputs and activity share one ordered durable history, but cannot evict each other.
-function retainTimelineWindows(items: AgentTimelineItem[]): AgentTimelineItem[] {
+export function retainTimelineWindows<T extends Pick<AgentTimelineItem, 'activityState' | 'kind'>>(items: T[]): T[] {
   let inputs = 0
   let activity = 0
   let states = 0
-  const retained: AgentTimelineItem[] = []
+  const retained: T[] = []
   for (let index = items.length - 1; index >= 0; index -= 1) {
     const item = items[index]!
     const count = item.activityState ? ++states : item.kind === 'user_message' ? ++inputs : ++activity

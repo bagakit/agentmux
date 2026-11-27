@@ -25,7 +25,8 @@ export function pendingSteerInput(entry: {
 
 export function confirmedSteerDelivery(timeline: AgentTimelineSnapshot | undefined, control: AgentSessionControl | undefined, operationId: string): boolean {
   const agentSessionId = control?.agentSessionId
-  return agentSessionId !== undefined && timeline?.agentSessionId === agentSessionId && timeline.items.some(item =>
+  return agentSessionId !== undefined && timeline?.agentSessionId === agentSessionId &&
+    !('bodyAvailable' in timeline && timeline.bodyAvailable === false) && timeline.items.some(item =>
     item.id === `prompt:${operationId}` && isCapturedPromptDelivery(item, agentSessionId))
 }
 
@@ -53,7 +54,7 @@ export function reconcileDeliveredSteers<State extends {
   const queue = state.agentSteerQueues[sessionId]
   if (!queue?.some(needsCapturedDelivery)) return state
   const timeline = state.timelines[sessionId]
-  if (!timeline) return state
+  if (!timeline || 'bodyAvailable' in timeline && timeline.bodyAvailable === false) return state
   const source = uniqueSessionPresentation(state.sessions, sessionId)
   const agentSessionId = source?.kind === 'agent' ? source.control.agentSessionId : undefined
   if (agentSessionId === undefined || timeline.agentSessionId !== agentSessionId) return state
