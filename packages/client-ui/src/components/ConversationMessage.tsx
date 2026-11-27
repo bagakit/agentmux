@@ -23,6 +23,7 @@ import { ConversationNotificationDetails } from './ConversationNotificationDetai
 import { ConversationMoteNotice } from './ConversationMoteNotice.js'
 import { parseMoteInputNotice } from '@agentmux/core/mote-input-notice'
 import { ConversationInputText } from './ConversationInputText.js'
+import { ConversationDeclarations, messageDeclarations } from './ConversationDeclarations.js'
 import { ConversationResourceFile } from './ConversationResourceFile.js'
 import { ConversationToolTrace } from './ConversationToolTrace.js'
 import { ConversationReasoningTrace } from './ConversationReasoningTrace.js'
@@ -226,13 +227,6 @@ export function ConversationMessage({
   const recordSourceKey = conversationMessageSourceKey(itemRef?.agentSessionId ?? conversationSessionId, itemRef?.source ?? inputSource)
     ?? JSON.stringify([conversationSessionId, nativeResourceRecord?.source.providerId, nativeResourceRecord?.source.nativeSessionId, nativeResourceRecord?.recordId, nativeResourceRecord?.turnId])
   const readingIdentity = useMemo(() => ({}), [messageId, recordSourceKey])
-  // Eligibility is an original author fact; display's unknown -> You mapping is insufficient.
-  const humanText = recordedSpeaker?.role === 'human' ? parts.filter(part => part.kind === 'text').map(part => part.text).join('\n\n') : ''
-  const discloseHuman = !expandedContent && (humanText.length > 1200 || humanText.split('\n').length > 12)
-  const discloseBody = (body: ReactNode) => discloseHuman
-    ? <ConversationMessageDisclosure key={JSON.stringify([messageId, recordSourceKey, humanText])} preview={humanText.slice(0, 160).trimEnd()} reveal={located}
-      {...(bodyExpanded === undefined ? {} : { open: bodyExpanded })} {...(onBodyExpandedChange ? { onOpenChange: onBodyExpandedChange } : {})}>{body}</ConversationMessageDisclosure>
-    : body
   const collaborationPreview = useMemo(() => nativeCollaboration ? conversationReplyPreview(parts.flatMap(part => part.kind === 'text'
     ? [sessionHistoryTextForReading(part)] : []).join('\n\n')).slice(0, 180) : '', [content, Boolean(nativeCollaboration)])
   const collaborationHasResources = nativeCollaboration ? parts.some(part => part.kind === 'resource') : false
@@ -279,6 +273,15 @@ export function ConversationMessage({
           {...(openHttpLink ? { openHttpLink } : {})} timeFormatter={renderClock} /> : null
   const inlineA2AProtocol = firstText !== undefined && prefix?.kind === 'content' && prefix.declaredMessageId !== undefined
     ? <ConversationA2AProtocolDetails prefix={prefix} raw={firstText} inMessageDetails /> : null
+  const declarations = messageDeclarations(prefix, declaredTrigger)
+  const headerDeclarations = declarations && (prefix?.body.trim() || parts.length > 1 || inputContext || declarations.some(context => context.inputContext)) ? declarations : undefined
+  // Eligibility is an original author fact; display's unknown -> You mapping is insufficient.
+  const humanText = recordedSpeaker?.role === 'human' ? parts.flatMap((part, index) => part.kind === 'text' ? [index === 0 && declarations && prefix ? prefix.body : part.text] : []).join('\n\n') : ''
+  const discloseHuman = !expandedContent && (humanText.length > 1200 || humanText.split('\n').length > 12)
+  const discloseBody = (body: ReactNode) => discloseHuman
+    ? <ConversationMessageDisclosure key={JSON.stringify([messageId, recordSourceKey, humanText])} preview={humanText.slice(0, 160).trimEnd()} reveal={located}
+      {...(bodyExpanded === undefined ? {} : { open: bodyExpanded })} {...(onBodyExpandedChange ? { onOpenChange: onBodyExpandedChange } : {})}>{body}</ConversationMessageDisclosure>
+    : body
   const protocolPanelHost = useRef<HTMLDivElement>(null)
   const systemSummary = prefix?.kind === 'references' ? `${prefix.references.length} A2A Inbox reference${prefix.references.length === 1 ? '' : 's'}`
     : prefix?.protocol ? `${prefix.protocol.id ? AMUX_PROTOCOL_DEFINITIONS[prefix.protocol.id].title : 'Protocol declaration'} · ${prefix.protocol.tag}`
@@ -425,16 +428,17 @@ export function ConversationMessage({
       {status === 'unverified' ? <span className="log-row__chip log-row__chip--unverified" role="status">{platform.renderIcon('neutral', 12)}Unverified</span> : null}
     </>,
     time: embeddedContent || messageTiming ? null : recordedTime,
-    actions: hasCopyContent && !copyInParent || messageActions ? <span className="log-turn__actions" data-copy-state={copyState}>
+    actions: hasCopyContent && !copyInParent || messageActions || headerDeclarations ? <span className="log-turn__actions" data-copy-state={copyState}>
       {messageActions}
       {hasCopyContent && !copyInParent ? <button type="button" className="log-turn__action" onClick={() => { void copyMessage() }} title="Copy message" aria-label={copyState === 'copied' ? 'Message copied' : 'Copy message'}>
         <SemanticIcon name={copyState === 'copied' ? 'action.confirm' : 'action.copy'} size={13} />
       </button> : null}
+      {headerDeclarations ? <ConversationDeclarations contexts={headerDeclarations} /> : null}
     </span> : null,
     feedback: copyState === 'failed' ? <span className="log-turn__copy-error" role="alert">{copyReadError ?? 'Copy failed'} · Retry Copy</span> : null,
     details: isIncoming || speaker?.role === 'agent' || isSystemContext || messageDetails || inlineA2AProtocol || recordedIdentity || detailsOnlyMetadata || sourceLabelsInDetails && sources || nativeCollaboration || processContent && recordedTime
       ? <ConversationInputDetails messageId={messageId} source={inputSource} publicContent={publicContent} executionHostId={executionHostId} speaker={recordedSpeaker}
-        declaredAgentSessionId={prefix?.declaredAgentSessionId} sourceDeclaration={isDeclaredSender ? prefix.sourceLabel : undefined} describeSpeaker={describeSpeaker} recordedIdentity={recordedIdentity} protocolDetails={inlineA2AProtocol}
+        declaredAgentSessionId={prefix?.declaredAgentSessionId} sourceDeclaration={isDeclaredSender ? prefix.sourceLabel : undefined} describeSpeaker={describeSpeaker} recordedIdentity={recordedIdentity} protocolDetails={inlineA2AProtocol} floating={!inlineA2AProtocol && !embeddedContent && !isSystemContext && !nativeCollaboration}
         {...(inlineA2AProtocol ? { panelHost: protocolPanelHost } : {})}>
         {recordedTime ? <dl className="conversation-input-details__facts"><dt>原记录时间</dt><dd>{recordedTime}</dd></dl> : null}
         {sourceLabelsInDetails && directToolPart && sources?.parts[0] ? <dl className="conversation-input-details__facts"><dt>工具内容来源</dt><dd><ConversationSourceLabels sources={sources.parts[0]} /></dd></dl> : null}
@@ -526,6 +530,7 @@ export function ConversationMessage({
             : part.kind === 'text' ? <div key={key} className="log-turn__text" tabIndex={-1}>
               <ConversationInputText visible={active} reveal={located} primaryMessageBody={!processContent}
                 text={sessionHistoryTextForReading(part)} prefix={index === 0 ? prefix : null} declaredTrigger={index === 0 ? declaredTrigger : undefined} moteSender={described?.identifiedMote}
+                declarationsInHeader={index === 0 && Boolean(headerDeclarations)}
                 a2aProtocolInMessageDetails={index === 0 && Boolean(inlineA2AProtocol)}
                 embedIdentity={messageId && (conversationSessionId || itemRef || nativeResourceRecord) ? JSON.stringify([executionHostId, conversationSessionId, recordSourceKey, messageId, index]) : undefined}
                 a2aReferenceScope={a2aReferenceScope} a2aNotificationId={a2aNotificationId} describeSpeaker={describeSpeaker}

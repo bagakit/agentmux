@@ -1,0 +1,35 @@
+import { useId, useState } from 'react'
+import type { AgentMuxMessagePrefix, AmuxTriggerKind } from '@agentmux/core/agent-message-render'
+import { SemanticIcon } from '../theme/icons.js'
+import { ConversationDetailPopover } from './ConversationDetailPopover.js'
+
+type Contexts = NonNullable<AgentMuxMessagePrefix['declaredContexts']>
+
+/** Other envelope types have their own readable object, trigger or original-letter inspector. */
+export function messageDeclarations(prefix: AgentMuxMessagePrefix | null | undefined, trigger?: AmuxTriggerKind): Contexts | undefined {
+  return prefix?.kind === 'content' && !trigger && !prefix.declaredTrigger && !prefix.protocol && !prefix.packet &&
+    !prefix.declaredChannelQuote && !prefix.sourceLabel && prefix.declaredContexts?.length ? prefix.declaredContexts : undefined
+}
+
+export function ConversationDeclarations({ contexts, inline = false }: { contexts: Contexts; inline?: boolean }) {
+  const id = useId()
+  const [opened, setOpened] = useState<{ contexts: Contexts; button: HTMLButtonElement } | null>(null)
+  const anchor = opened?.contexts === contexts ? opened.button : null
+  const label = inline ? '附带说明' : '查看 AMUX 协议'
+  return <>
+    <button type="button" className={inline ? 'conversation-declaration__toggle' : 'log-turn__action conversation-declaration__icon'}
+      title={label} aria-label={label} aria-haspopup="dialog" aria-expanded={Boolean(anchor)} aria-controls={anchor ? id : undefined}
+      onClick={event => setOpened(anchor ? null : { contexts, button: event.currentTarget })}>
+      <SemanticIcon name="object.amux-protocols" size={14} aria-hidden="true" />{inline ? label : null}
+    </button>
+    {anchor ? <ConversationDetailPopover anchor={anchor} id={id} title="AMUX 协议" onClose={() => setOpened(null)}>
+      <div className="conversation-declarations"><p>{contexts.length === 1 ? '随消息附带的说明' : '随消息附带的 ' + contexts.length + ' 段说明'}</p>
+        {contexts.map((context, index) => <details key={index} className="log-turn__declared-context conversation-protocol-disclosure">
+          <summary><SemanticIcon name="navigation.disclosure" size={12} className="conversation-protocol-disclosure__chevron" aria-hidden="true" />
+            {context.inputContext ? '网页上下文原文' : '查看原文'}{contexts.length > 1 ? ' ' + (index + 1) : ''}</summary>
+          <pre>{context.raw}</pre>
+        </details>)}
+      </div>
+    </ConversationDetailPopover> : null}
+  </>
+}

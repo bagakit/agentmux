@@ -1,16 +1,18 @@
 import type { AgentSessionUserMessage, AgentSessionUserMessageSource } from '@agentmux/core'
+import { ConversationDetailPopover } from './ConversationDetailPopover.js'
 import { createPortal } from 'react-dom'
 import { SemanticIcon } from '../theme/icons.js'
-import { useEffect, useId, useState, type ReactNode, type RefObject } from 'react'
+import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from 'react'
 import type { ConversationSenderDetails, ConversationSpeaker, DescribeSpeaker } from '../lib/conversation-speaker.js'
 import { useClientUiPlatform } from '../platform.js'
 import { describeConversationInputSource } from '../lib/conversation-input-source.js'
 
 /** Opening this disclosure never changes the message's author. */
-export function ConversationInputDetails({ messageId, source, publicContent, executionHostId, speaker, declaredAgentSessionId, sourceDeclaration, describeSpeaker, recordedIdentity = false, revealSourceKey, protocolDetails, panelHost, children }: {
+export function ConversationInputDetails({ messageId, source, publicContent, executionHostId, speaker, declaredAgentSessionId, sourceDeclaration, describeSpeaker, recordedIdentity = false, revealSourceKey, protocolDetails, panelHost, floating = false, children }: {
   recordedIdentity?: boolean
   /** An exact original contribution was located inside this disclosure. */
   revealSourceKey?: string | undefined
+  floating?: boolean
   children?: ReactNode
   protocolDetails?: ReactNode
   /** Optional in-flow host after this same message's body. The Info control continues to own the disclosure. */
@@ -33,6 +35,7 @@ export function ConversationInputDetails({ messageId, source, publicContent, exe
   const origin = source ? describeConversationInputSource(source) : undefined
   const [opened, setOpened] = useState<{ identity: string; details?: ConversationSenderDetails } | null>(null)
   const contentId = useId()
+  const trigger = useRef<HTMLButtonElement>(null)
   const open = opened?.identity === identity
   function readDetails() {
     const details = senderId ? describeSpeaker?.({ role: 'agent', id: senderId }, undefined, declared ? 'declared' : undefined).readDetails?.() : undefined
@@ -50,14 +53,13 @@ export function ConversationInputDetails({ messageId, source, publicContent, exe
   const details = open ? opened.details : undefined
   const channelRead = open && speaker?.external ? describeSpeaker?.(speaker) : undefined
   const channel = channelRead?.channelProfile
-  const panel = open ? <section id={contentId} className="conversation-input-details__body" data-amux-protocol={protocolDetails ? true : undefined} aria-label="Message details">
-      {protocolDetails}
+  const recordFacts = open && (source || speaker?.external) ? <>
       {source ? <dl className="conversation-input-details__facts">
         <dt>Source</dt><dd>{source.kind === 'native' ? `Provider native input · ${source.providerId}` : 'AgentMux recorded message'}</dd>
         <dt>Record</dt><dd><code>{source.kind === 'native' ? source.recordId : source.submissionId}</code></dd>
         {source.kind === 'native' ? <><dt>Native session</dt><dd><code>{source.nativeSessionId}</code></dd></> : null}
-        <dt>输入渠道</dt><dd>{origin!.channelLabel}</dd>
-        <dt>发送设备</dt><dd>{origin!.device?.name ?? '未记录'}</dd>
+        {!floating ? <><dt>输入渠道</dt><dd>{origin!.channelLabel}</dd></> : null}
+        {!floating || !origin!.device?.name ? <><dt>发送设备</dt><dd>{origin!.device?.name ?? '未记录'}</dd></> : null}
         <dt>设备 ID</dt><dd><code>{origin!.device?.deviceId ?? '未记录'}</code></dd>
         <dt>来源 Host</dt><dd><code>{origin!.device?.hostId ?? '未记录'}</code></dd>
         <dt>当前执行 Host</dt><dd><code>{executionHostId ?? '未知'}</code></dd>
@@ -77,7 +79,16 @@ export function ConversationInputDetails({ messageId, source, publicContent, exe
         <dt>Original binding</dt><dd>{speaker.external.bindingId} · {speaker.external.bindingRevision}</dd>
         {'grantId' in speaker.external ? <><dt>Original grant</dt><dd>{speaker.external.grantId} · {speaker.external.grantRevision}</dd></> : <><dt>Processing permission</dt><dd>Recorded separately from message attribution</dd></>}
       </dl> : null}
+  </> : null
+  const panel = open ? <section id={floating ? undefined : contentId} className="conversation-input-details__body" data-amux-protocol={protocolDetails ? true : undefined} aria-label="Message details">
+      {protocolDetails}
+      {floating && origin ? <dl><dt>输入渠道</dt><dd>{origin.channelLabel}</dd>
+        {origin.device?.name ? <><dt>发送设备</dt><dd>{origin.device.name}</dd></> : null}
+      </dl> : null}
+      {floating ? null : recordFacts}
       {children}
+      {floating && recordFacts ? <details className="conversation-input-details__records conversation-protocol-disclosure"><summary>
+        <SemanticIcon name="navigation.disclosure" size={12} className="conversation-protocol-disclosure__chevron" aria-hidden="true" />来源与原始记录</summary>{recordFacts}</details> : null}
       {senderId ? <div className="conversation-input-details__sender">
         <h4>{declared ? 'Current details from message header' : 'Current sender'}</h4>
         {details ? <>
@@ -96,8 +107,8 @@ export function ConversationInputDetails({ messageId, source, publicContent, exe
       </div> : null}
   </section> : null
   return <div className="conversation-input-details">
-    <button type="button" className="conversation-input-details__toggle" title="Message details" aria-label="Message details"
+    <button ref={trigger} type="button" aria-haspopup={floating ? "dialog" : undefined} className="conversation-input-details__toggle" title="消息信息" aria-label="Message details"
       aria-expanded={open} aria-controls={contentId} onClick={toggle}><SemanticIcon name="status.info" size={14} aria-hidden="true" /></button>
-    {panel && panelHost?.current ? createPortal(panel, panelHost.current) : panel}
+    {panel && floating && trigger.current ? <ConversationDetailPopover anchor={trigger.current} title="消息信息" id={contentId} onClose={() => setOpened(null)}>{panel}</ConversationDetailPopover> : panel && panelHost?.current ? createPortal(panel, panelHost.current) : panel}
   </div>
 }

@@ -1,6 +1,7 @@
 import { AMUX_PROTOCOL_DEFINITIONS } from '@agentmux/core/amux-protocol'
 import type { AgentMuxMessagePrefix, AmuxTriggerKind } from '@agentmux/core/agent-message-render'
 import { browserInputContextJson, type BrowserInputContext, type BrowserInputContextSource } from '@agentmux/core/browser-input-context'
+import { ConversationDeclarations, messageDeclarations } from './ConversationDeclarations.js'
 import { memo, type ComponentProps } from 'react'
 import { SemanticIcon } from '../theme/icons.js'
 import { AgentMarkdown } from './AgentMarkdown.js'
@@ -25,7 +26,7 @@ type MarkdownProps = Omit<ComponentProps<typeof AgentMarkdown>, 'content' | 'cla
  * Full Copy continues to use the original content, independently of this face.
  */
 export function ConversationInputText({ text, prefix, declaredTrigger, inputContext, inputContextSource, a2aReferenceScope, a2aNotificationId, a2aProtocolInMessageDetails = false, describeSpeaker, moteSender,
-  primaryMessageBody = false, ...markdown }: MarkdownProps & {
+  primaryMessageBody = false, declarationsInHeader = false, ...markdown }: MarkdownProps & {
   text: string
   prefix?: AgentMuxMessagePrefix | null
   declaredTrigger?: AmuxTriggerKind | undefined
@@ -34,6 +35,7 @@ export function ConversationInputText({ text, prefix, declaredTrigger, inputCont
   a2aReferenceScope?: ConversationRef | undefined
   a2aNotificationId?: string | undefined
   a2aProtocolInMessageDetails?: boolean | undefined
+  declarationsInHeader?: boolean
   describeSpeaker?: DescribeSpeaker | undefined
   moteSender?: true | undefined
 }) {
@@ -62,11 +64,12 @@ export function ConversationInputText({ text, prefix, declaredTrigger, inputCont
   const a2aDetails = a2a && !a2aProtocolInMessageDetails ? <ConversationA2AProtocolDetails prefix={prefix} raw={text} showReferences={!originals} /> : null
   const trigger = !a2a && (declaredTrigger ?? prefix?.declaredTrigger)
   const browserImages = { visible: markdown.visible ?? true, readOnly: markdown.readOnly ?? false, readOnlyImages: markdown.readOnlyImages ?? false }
+  const declarations = messageDeclarations(prefix, declaredTrigger)
   const contexts = <>
     {inputContext && matching < 0 ? <ConversationBrowserContext {...browserImages} context={inputContext} source={inputContextSource} /> : null}
     {prefix?.declaredContexts?.map((context, index) => context.inputContext
       ? <ConversationBrowserContext {...browserImages} key={index} context={context.inputContext} source={index === matching ? inputContextSource ?? 'caller-declared' : 'caller-declared'} raw={context.raw} />
-      : trigger ? null : <details key={index} className="log-turn__declared-context conversation-protocol-disclosure">
+      : trigger || declarations ? null : <details key={index} className="log-turn__declared-context conversation-protocol-disclosure">
       <summary><SemanticIcon name="navigation.disclosure" size={12} className="conversation-protocol-disclosure__chevron" aria-hidden="true" />{AMUX_PROTOCOL_DEFINITIONS.context.title}{prefix.declaredContexts!.length > 1 ? ` ${index + 1}` : ''}</summary>
       <pre>{context.raw}</pre>
     </details>)}
@@ -79,6 +82,7 @@ export function ConversationInputText({ text, prefix, declaredTrigger, inputCont
         {reading}
       </ConversationProtocolCard> : reading}
     {contexts}
+    {declarations && !declarationsInHeader ? <ConversationDeclarations contexts={declarations} inline /> : null}
     {prefix?.declaredChannelQuote ? <ConversationChannelQuote quote={prefix.declaredChannelQuote.quote} raw={prefix.declaredChannelQuote.raw} /> : null}
   </>
 }

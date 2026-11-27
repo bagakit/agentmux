@@ -12,6 +12,7 @@ import { ConversationToolTrace } from './ConversationToolTrace.js'
 import { ConversationReasoningTrace } from './ConversationReasoningTrace.js'
 import { ConversationResourceImage, type ConversationHistoryResourceReader, type ConversationNativeResourceRecord } from './ConversationResourceImage.js'
 import { ConversationResourceFile } from './ConversationResourceFile.js'
+import { ConversationDeclarations, messageDeclarations } from './ConversationDeclarations.js'
 import { ConversationInputText } from './ConversationInputText.js'
 import type { ConversationContentBoundary } from './ConversationMessage.js'
 import type { ConversationRef } from '@agentmux/core/conversation'
@@ -66,6 +67,8 @@ export function ConversationResourceText({ sources, active = true, part, partInd
     const parsed = parseAgentMuxMessagePrefix(text)
     return a2aNotificationId && parsed?.kind !== 'references' ? null : parsed
   }, [contentBoundary, a2aNotificationId, partIndex, content, text])
+  const declarations = messageDeclarations(prefix, declaredTrigger)
+  const headerDeclarations = declarations && (prefix?.body.trim() || inputContext || declarations.some(context => context.inputContext)) ? declarations : undefined
   return <div className="conversation-resource-text">
     <div className="conversation-resource-text__controls">
       {!content ? <button type="button" onClick={() => { void load() }} disabled={loading}>
@@ -73,12 +76,13 @@ export function ConversationResourceText({ sources, active = true, part, partInd
         {loading ? 'Reading complete content…' : error ? 'Retry complete content' : 'Read complete content'}
         <span>{Math.ceil((part.content?.byteLength ?? 0) / 1024).toLocaleString()} KiB</span>
       </button> : copyableText ? <ContentCopyButton text={copyableText} identity={owner} label="Copy complete content" /> : null}
+      {headerDeclarations ? <ConversationDeclarations contexts={headerDeclarations} /> : null}
       {content ? <button type="button" onClick={() => { if (!mounted.current || latestOwner.current !== owner) return; pending.current?.abort(); setLoaded(null) }}>Close content</button> : null}
     </div>
     {error ? <p className="conversation-resource-text__error" role="alert">{error}</p> : null}
     {content?.kind === 'text' ? <div className="log-turn__text">
       {prefix?.sourceLabel ? <span className="log-turn__declared-source">Message header: {prefix.sourceLabel}</span> : null}
-      <ConversationInputText visible={active} text={text} prefix={prefix} declaredTrigger={declaredTrigger} inputMode={inputMode} workspaceRoot={workspaceRoot} homeDir={homeDir}
+      <ConversationInputText declarationsInHeader={Boolean(headerDeclarations)} visible={active} text={text} prefix={prefix} declaredTrigger={declaredTrigger} inputMode={inputMode} workspaceRoot={workspaceRoot} homeDir={homeDir}
         embedIdentity={embedIdentity}
         a2aReferenceScope={a2aReferenceScope} a2aNotificationId={a2aNotificationId} describeSpeaker={describeSpeaker}
         inputContext={inputContext} inputContextSource={inputContextSource}
