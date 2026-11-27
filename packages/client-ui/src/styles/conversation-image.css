@@ -16,6 +16,14 @@
   overflow: hidden;
 }
 .md-conversation-image:hover { border-color: var(--line); }
+.md-conversation-image__readonly { display: inline-block; max-width: 100%; }
+/* A thumbnail between two sentences occupies its own line in message prose. */
+.log-turn__text .md-conversation-image,
+.log-turn__text .md-conversation-image__readonly[data-preview] {
+  display: block;
+  width: fit-content;
+  margin-block: var(--sp-1);
+}
 .md-conversation-image__thumb {
   display: block;
   max-width: 100%;

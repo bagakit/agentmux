@@ -93,7 +93,7 @@ export function ConversationImage({
     : <span className="md-conversation-image__reference">{text}</span>
   const fallback = <>{reference}{failure ? <small className="md-conversation-image__failure" role="status">{failure}{interactive ? <button type="button" className="md-conversation-image__retry" aria-label="Retry image" title="Retry image" onClick={() => setAttempt(value => value + 1)}><SemanticIcon name="action.retry" size={12} aria-hidden="true" /></button> : null}</small> : null}</>
   const decodeFailed = () => { if (currentImage.current === loaded) setFailed(loaded) }
-  if (!interactive) return <span ref={viewport.ref} style={{ display: 'inline-block', maxWidth: '100%' }}>
+  if (!interactive) return <span ref={viewport.ref} className="md-conversation-image__readonly" data-preview={image ? true : undefined}>
     {image ? <img className="md-conversation-image__thumb" src={image.dataUrl} alt={label ?? path} title={label ?? path} onError={decodeFailed} /> : fallback}
   </span>
   if (!image) return fallback
