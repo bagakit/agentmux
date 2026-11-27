@@ -24,8 +24,16 @@
 .log-turn[data-message-located] { background: var(--surface-2) !important; outline: 1px solid var(--focus-line); outline-offset: 3px; }
 .log-turn__location { color: var(--text-2); font-size: var(--fs-meta); font-weight: 500; }
 
+/* Size the visible surface to its contents; the surrounding timeline keeps its full lane. */
+:where(.log-turn[data-message-bubble='true'], .log-turn[data-automatic-trigger], .log-turn[data-message-phase='progress'],
+  .log-turn[data-speaker-role='system'], .conversation-a2a-originals[data-mail-batch],
+  .conversation-a2a-originals:not([data-mail-batch]) > [data-a2a-original-message-id]) {
+  width: fit-content;
+  max-width: min(calc(100% - var(--sp-6)), 72ch);
+}
+
 /* Public progress keeps the shared reading body, with a quiet conversational face. */
-.log-turn[data-message-phase='progress'] { grid-template-columns: 32px minmax(0, 1fr); column-gap: var(--sp-3); width: min(calc(100% - var(--sp-4)), 760px); padding: var(--sp-2) var(--sp-4); margin: var(--sp-1) var(--sp-2); border: 0; border-radius: var(--radius-sm); background: color-mix(in srgb, var(--surface-1) 45%, transparent); }
+.log-turn[data-message-phase='progress'] { grid-template-columns: 32px minmax(0, 1fr); column-gap: var(--sp-3); padding: var(--sp-2) var(--sp-4); margin: var(--sp-1) var(--sp-2); border: 0; border-radius: var(--radius-sm); background: color-mix(in srgb, var(--surface-1) 45%, transparent); }
 .log-turn[data-message-phase='progress'] > .log-turn__node { --conversation-message-avatar-size: 32px; width: 32px; height: 32px; background: transparent; }
 .log-turn[data-message-phase='progress'] > .log-turn__body,
 .log-turn[data-message-phase='progress'] > .message-disclosure > .message-disclosure__body > .log-turn__body,
@@ -45,7 +53,6 @@
 
 /* Shared message shells retain their identity and direction. */
 .log-turn[data-message-bubble='true'] {
-  width: min(calc(100% - var(--sp-4)), 760px);
   margin: var(--sp-2) 0;
   padding: var(--sp-2) var(--sp-4);
   border: 0;
@@ -90,11 +97,8 @@
   grid-template-columns: minmax(0, 1fr) 32px;
   background: var(--surface-1);
 }
-/* Incoming user text keeps a natural measure; Agent surfaces retain their own layout. */
+/* A quiet, cool fill identifies the user’s speech. */
 .log-turn[data-message-bubble='true']:is([data-speaker-role='human'], [data-speaker-role='external']) {
-  width: fit-content;
-  max-width: min(calc(100% - var(--sp-4)), 72ch);
-  height: auto;
   border: 0;
   border-radius: var(--radius-lg) var(--radius-lg) var(--radius-sm) var(--radius-lg);
   background: color-mix(in srgb, var(--blue) 9%, var(--surface-1));
@@ -154,7 +158,6 @@ button.conversation-person:focus-visible, .conversation-person-profile button:fo
 .log-turn[data-automatic-trigger] {
   grid-template-columns: 18px minmax(0, 1fr);
   gap: var(--sp-1) var(--sp-2);
-  width: min(calc(100% - var(--sp-4)), 760px);
   margin: var(--sp-2);
   padding: var(--sp-2) var(--sp-3);
   border: 0;
