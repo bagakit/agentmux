@@ -22,7 +22,10 @@ export type PublicationSpeaker = {
   }
 }
 export type PublicationSpeakerDetails = Pick<PublicationSpeaker, 'name' | 'nameRevision' | 'mote' | 'avatar'>
-export type PublicationSpeakerReader = (reference: ConversationRef, signal: AbortSignal, mote?: MoteChatTarget) => Promise<PublicationSpeakerDetails>
+export type PublicationSpeakerReader = (reference: ConversationRef, signal: AbortSignal, mote?: MoteChatTarget) =>
+  Promise<PublicationSpeakerDetails & {
+    portrait?: { key: string; read(): Promise<PublicationSpeakerDetails> }
+  }>
 
 /** The accepted Core author selects a role. Text, recipient, profile and current focus never do. */
 export function publicationSpeaker(unit: ConversationUnit, reference: ConversationRef): PublicationSpeaker {

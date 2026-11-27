@@ -254,7 +254,7 @@ export class MoteChatHost implements MoteChatPort, RoomBindingReadPort {
     const address = adapter.replyAddress && { replyToMessageId: source.externalMessageId, ...(mentionUserId ? { mentionUserId } : {}) }
     const binding = this.mainBinding(admission), payloads = publicationSpeechFragments(input.body,
       { connectionId: binding.connectionId, application: binding.application, externalConversationId: binding.externalConversationId }, adapter, address)
-    const details = await publication.speakerDetails({ hostId: source.input.hostId, agentSessionId: source.input.agentSessionId }, context.signal)
+    const details = await publication.speakerDetails({ hostId: source.input.hostId, agentSessionId: source.input.agentSessionId }, context.signal, admission.target)
     await context.assertCurrent?.()
     const result = this.store.transaction(() => {
       const retained = inspectOriginal()

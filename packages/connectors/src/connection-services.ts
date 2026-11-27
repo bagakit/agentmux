@@ -164,9 +164,9 @@ export async function createConnectionServices(options: { directory: string | un
           inspect: input => ingress!.inspect(input),
           authorized: (query, binding) => ingress!.queryAuthorized(query) && (query.conversationKind !== 'direct' || moteChat?.hasAdmission(query.ingressId, query.input?.author.bindingId ?? binding.bindingId, query.actor) === true)
         } } : {}),
-          ...(options.speaker ? { speaker: async (reference, signal) => {
-            const generation = moteChat?.store.generationBySession(reference.agentSessionId)?.generation
-            const target = generation?.executionHostId === reference.hostId ? generation.target : undefined
+          ...(options.speaker ? { speaker: async (reference, signal, mote) => {
+            const generation = mote ? undefined : moteChat?.store.generationBySession(reference.agentSessionId)?.generation
+            const target = mote ?? (generation?.executionHostId === reference.hostId ? generation.target : undefined)
             return options.speaker!(reference, signal, target)
           } } : {}) }) : undefined
         if (publication) connections.delivery = publication

@@ -1,4 +1,5 @@
 import { sameConnectionApplication } from '@agentmux/core/connections'
+import type { MoteChatTarget } from '@agentmux/core/mote-chat'
 import { isDeepStrictEqual } from 'node:util'
 import { sourceReviewItems } from './publication-source-review.js'
 import { PublicationQueryInputObserver, type PublicationQueryInputPort } from './publication-query-input.js'
@@ -54,7 +55,7 @@ export class PublicationHost implements ConnectionDeliveryPort {
   private readonly lanes = new Map<string, Lane>()
   private readonly notices = new Map<string, Lane>()
   private readonly resourcePreparations = new Map<string, Promise<unknown>>()
-  private readonly speakerPreparations = new Map<string, Promise<PublicationSpeakerDetails>>()
+  private readonly portraitReads = new Map<string, Promise<PublicationSpeakerDetails>>()
   private readonly speakerLifetime = new AbortController()
   private closed = false
   private readonly timer: ReturnType<typeof setInterval>
@@ -522,22 +523,24 @@ export class PublicationHost implements ConnectionDeliveryPort {
     }
     return originals
   }
-  /** Share the real optional read; one lane ending its observation cannot cancel another. */
-  async speakerDetails(reference: ConversationRef, signal: AbortSignal = this.speakerLifetime.signal): Promise<PublicationSpeakerDetails> {
+  /** Read names afresh while sharing the exact portrait read across related requests. */
+  async speakerDetails(reference: ConversationRef, signal: AbortSignal = this.speakerLifetime.signal, mote?: MoteChatTarget): Promise<PublicationSpeakerDetails> {
     signal.throwIfAborted()
     if (!this.options.speaker) return {}
-    const key = JSON.stringify([reference.hostId, reference.agentSessionId])
-    let reading = this.speakerPreparations.get(key)
-    if (!reading) {
-      reading = Promise.resolve().then(() => {
-        this.speakerLifetime.signal.throwIfAborted()
-        return this.options.speaker!(reference, this.speakerLifetime.signal)
-      })
-        .finally(() => { this.speakerPreparations.delete(key) })
-      this.speakerPreparations.set(key, reading)
-    }
-    try { return await this.until(reading, AbortSignal.any([signal, AbortSignal.timeout(OPTIONAL_DISPLAY_WAIT_MS)])) }
-    catch { signal.throwIfAborted(); return {} }
+    const budget = AbortSignal.any([signal, AbortSignal.timeout(OPTIONAL_DISPLAY_WAIT_MS)])
+    let observed: PublicationSpeakerDetails = {}
+    try {
+      const { portrait, ...details } = await this.until(this.options.speaker(reference, this.speakerLifetime.signal, mote), budget)
+      observed = details
+      if (!portrait) return observed
+      const key = JSON.stringify([reference.hostId, reference.agentSessionId, portrait.key])
+      let reading = this.portraitReads.get(key)
+      if (!reading) {
+        reading = portrait.read().finally(() => { this.portraitReads.delete(key) })
+        this.portraitReads.set(key, reading)
+      }
+      return { ...await this.until(reading, budget), ...observed }
+    } catch { signal.throwIfAborted(); return observed }
   }
   private async speakers(reference: ConversationRef, units: readonly ConversationUnit[], signal: AbortSignal): Promise<Map<string, PublicationSpeaker>> {
     const result = new Map<string, PublicationSpeaker>(), details = new Map<string, Promise<PublicationSpeakerDetails>>()
@@ -1143,7 +1146,7 @@ export class PublicationHost implements ConnectionDeliveryPort {
   close(): void {
     if (this.closed) return
     this.closed = true; clearInterval(this.timer)
-    this.speakerLifetime.abort(); this.speakerPreparations.clear()
+    this.speakerLifetime.abort(); this.portraitReads.clear()
     for (const lane of this.lanes.values()) this.stopLane(lane)
     this.lanes.clear()
     for (const lane of this.notices.values()) lane.abort.abort()
