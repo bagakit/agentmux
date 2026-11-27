@@ -445,7 +445,7 @@ it('an unsupported SSH directory stays visible without disabling a local Takeove
   expect(dom.draft(original.id)).toBe('Keep the unsent original.')
 })
 
-it('the original Host pre-admission refusal survives IPC and permits an in-place destination change', async () => {
+it.each(['destination', 'Executor'] as const)('the original Host pre-admission refusal survives IPC and permits an in-place %s change', async change => {
   const ownerState = (await f.spatial.read())!, graph = ownerState.graph
   graph.zones.find(zone => zone.zoneId === f.b.zoneId)!.hostId = 'new-ssh-target'
   await f.spatial.commit({ expectedRevision: ownerState.revision, graph })
@@ -462,27 +462,111 @@ it('the original Host pre-admission refusal survives IPC and permits an in-place
   await vi.waitFor(() => expect(retained().phase).toBe('failed'))
   expect(originalRefusal).toMatchObject({ ok: false, error: { creationFailure: { operationId: retained().operationId, disposition: 'not_applied' } } })
   expect(document.querySelector<HTMLButtonElement>('[aria-label="Takeover destination"]')?.disabled).toBe(false)
+  expect(document.querySelector('.session-takeover__issue')?.textContent).not.toContain('Check again')
   expect(f.started).toHaveLength(0)
-  await chooseDestination(f.a.spaceId)
-  await act(async () => document.querySelector<HTMLButtonElement>('button.agent-pick[data-executor-id="codex"]')!.click())
+  let nextExecutor = 'codex'
+  if (change === 'Executor') {
+    const repaired = (await f.spatial.read())!
+    repaired.graph.zones.find(zone => zone.zoneId === f.b.zoneId)!.hostId = 'local'
+    await f.spatial.commit({ expectedRevision: repaired.revision, graph: repaired.graph })
+    nextExecutor = 'alternate'
+    const alternate = { ...useAppStore.getState().config!.executors.codex!, label: 'Alternate Executor' }
+    await f.inner.hostExecutorOwner!.configure({ executorId: nextExecutor, config: alternate })
+    await act(async () => useAppStore.setState(state => ({
+      config: { ...state.config!, executors: { ...state.config!.executors, [nextExecutor]: alternate } }
+    })))
+  } else {
+    await chooseDestination(f.a.spaceId)
+  }
+  await act(async () => document.querySelector<HTMLButtonElement>(`button.agent-pick[data-executor-id="${nextExecutor}"]`)!.click())
   await vi.waitFor(() => expect(retainedOperations().map(item => item.phase).sort()).toEqual(['failed', 'succeeded']), { timeout: 5000 })
+  expect(vi.mocked(api.spatial.openAgent).mock.lastCall?.[0]).toMatchObject({ content: { executorId: nextExecutor },
+    destination: { spaceId: change === 'Executor' ? f.b.spaceId : f.a.spaceId } })
   expect(f.started).toHaveLength(1)
   expect(dom.draft(original.id)).toBe('Keep the unsent original.')
 })
 
-it('a refusal naming another creation cannot release the exact frozen Takeover', async () => {
-  vi.mocked(api.spatial.openAgent).mockImplementationOnce(async () => {
-    throw Object.assign(new Error('A refusal arrived for another request.'), {
-      creationFailure: { operationId: 'another-operation', disposition: 'not_applied' }
-    })
+it.each(['another creation', 'invalid receipt', 'unknown disposition', 'local save error'] as const)('a refusal with %s cannot release the exact frozen Takeover', async mode => {
+  vi.mocked(api.spatial.openAgent).mockImplementationOnce(async input => {
+    const creationFailure = { operationId: mode === 'another creation' ? 'another-operation' : input.operationId,
+      disposition: mode === 'unknown disposition' ? 'unknown' : 'not_applied', ...(mode === 'invalid receipt' ? { extra: true } : {}) }
+    const error = Object.assign(new Error('The original creation is unconfirmed.'), { creationFailure })
+    return unwrapIpcResult(structuredClone(await ipcResult(() => { throw error })))
   })
+  if (mode === 'local save error') {
+    vi.mocked(storeModule.checkpointAgentOperations).mockImplementationOnce(async () => {
+      const request = retained().takeoverSource.coreRequest!
+      throw Object.assign(new Error('The local save did not complete.'), {
+        creationFailure: { operationId: request.operationId, disposition: 'not_applied' }
+      })
+    })
+  }
   await dom.render(<SessionTakeoverSurface source={source} active onClose={() => {}} />)
   await chooseDestination(f.b.spaceId)
   await act(async () => document.querySelector<HTMLButtonElement>('button.agent-pick[data-executor-id="codex"]')!.click())
   await vi.waitFor(() => expect(retained().phase).toBe('unconfirmed'))
   expect(document.querySelector<HTMLButtonElement>('[aria-label="Takeover destination"]')?.disabled).toBe(true)
   expect(retained().takeoverSource.coreRequest?.destination.spaceId).toBe(f.b.spaceId)
+  if (mode === 'local save error') expect(api.spatial.openAgent).not.toHaveBeenCalled()
   expect(f.started).toHaveLength(0)
+  expect(dom.draft(original.id)).toBe('Keep the unsent original.')
+})
+
+it('restores only the exact refusal and clears it when the same choice has a new unknown dispatch', async () => {
+  const state = useAppStore.getState()
+  const originalTarget = agentNewTabDestinations(spatialCatalog(state, []), state.layouts)
+    .find(item => item.destination.spaceId === f.a.spaceId)!.destination
+  vi.mocked(api.spatial.openAgent).mockImplementationOnce(async input => {
+    await f.rpc.call('agent.open', input)
+    throw Error('The independent original request lost its reply.')
+  })
+  await expect(takeOverSession({ ...source, destination: originalTarget }, 'codex', () => true)).rejects.toThrow('independent original request')
+  const unrelated = retained()
+  const ownerState = (await f.spatial.read())!, graph = ownerState.graph
+  graph.zones.find(zone => zone.zoneId === f.b.zoneId)!.hostId = 'changed-route'
+  await f.spatial.commit({ expectedRevision: ownerState.revision, graph })
+  vi.mocked(api.spatial.openAgent).mockImplementationOnce(async input => {
+    return unwrapIpcResult(structuredClone(await ipcResult(() => f.rpc.call('agent.open', input))))
+  })
+  await dom.render(<SessionTakeoverSurface key="first" source={source} active onClose={() => {}} />)
+  await chooseDestination(f.b.spaceId)
+  await act(async () => document.querySelector<HTMLButtonElement>('button.agent-pick[data-executor-id="codex"]')!.click())
+  const readRefused = () => retainedOperations().find(item => item.operationId !== unrelated.operationId)
+  await vi.waitFor(() => expect(readRefused()?.phase).toBe('failed'))
+  const refused = readRefused()!
+  expect(refused.creationFailure).toEqual({ operationId: refused.operationId, disposition: 'not_applied' })
+  expect(refused.takeoverSource.coreRequest).toMatchObject({ destination: { spaceId: f.b.spaceId }, content: { executorId: 'codex' } })
+  const { creationFailure: _missingInOldRecord, ...legacyFailure } = refused
+  expect(restoredAgentOperations({ legacyFailure }).legacyFailure?.phase).toBe('unconfirmed')
+
+  await act(async () => useAppStore.setState({ agentOperations: restoredAgentOperations(JSON.parse(JSON.stringify(persistedAgentOperations(useAppStore.getState().agentOperations)))) }))
+  await dom.render(<SessionTakeoverSurface key="restored" source={source} active onClose={() => {}} />)
+  expect(readRefused()?.phase).toBe('failed')
+  expect(dom.container.querySelector('.session-takeover__retained summary')?.textContent).toContain('· 1')
+  const otherAfterRestoration = retainedOperations().find(item => item.operationId === unrelated.operationId)
+  expect(otherAfterRestoration?.takeoverSource.coreRequest).toEqual(unrelated.takeoverSource.coreRequest)
+  const { inspectAgentOperation } = await import('../src/renderer/src/lib/agent-operation-feedback')
+  await act(async () => { await inspectAgentOperation(refused) })
+  expect(readRefused()).toMatchObject({ phase: 'failed', creationFailure: refused.creationFailure })
+
+  const repaired = (await f.spatial.read())!
+  repaired.graph.zones.find(zone => zone.zoneId === f.b.zoneId)!.hostId = 'local'
+  await f.spatial.commit({ expectedRevision: repaired.revision, graph: repaired.graph })
+  vi.mocked(api.spatial.openAgent).mockImplementationOnce(async input => {
+    expect(readRefused()?.creationFailure).toBeUndefined()
+    await f.rpc.call('agent.open', input)
+    throw Error('This later attempt was admitted but its reply was lost.')
+  })
+  await chooseDestination(f.b.spaceId)
+  await act(async () => document.querySelector<HTMLButtonElement>('button.agent-pick[data-executor-id="codex"]')!.click())
+  await vi.waitFor(() => expect(readRefused()?.phase).toBe('unconfirmed'))
+  expect(readRefused()?.creationFailure).toBeUndefined()
+  expect(readRefused()?.canContinue).toBeUndefined()
+  expect(document.querySelector('.session-takeover__issue')?.textContent).toContain('Check again')
+  expect(vi.mocked(api.spatial.openAgent).mock.lastCall?.[0]).toEqual(refused.takeoverSource.coreRequest)
+  expect(retainedOperations().find(item => item.operationId === unrelated.operationId)).toBe(otherAfterRestoration)
+  expect(document.querySelector<HTMLButtonElement>('[aria-label="Takeover destination"]')?.disabled).toBe(true)
+  expect(f.started).toHaveLength(2)
   expect(dom.draft(original.id)).toBe('Keep the unsent original.')
 })
 it.each(['left', 'up'] as const)('uses visual Group order after a %s split, searches same-named locations, and keeps the chosen resource', async direction => {
@@ -1113,6 +1197,18 @@ it('destination menus grow by resource rather than unrelated display combination
   expect(place).toBeDefined()
   await act(async () => place.click())
   expect(JSON.parse(trigger.dataset.value!)).toMatchObject({ zoneId: f.b.zoneId, displayWorkspaceId: 'unrelated-0', groupId: 'unrelated-0-group' })
+  const config = useAppStore.getState().config!, retainedValue = trigger.dataset.value
+  await act(async () => useAppStore.setState({ config: { ...config, workspaces: config.workspaces.filter(workspace => workspace.id !== 'project-b') } }))
+  expect(trigger.textContent).toContain('Selected destination unavailable')
+  expect(trigger.dataset.value).toBe(retainedValue)
+  await act(async () => useAppStore.setState({ config }))
+  expect(trigger.dataset.value).toBe(retainedValue)
+  expect(trigger.textContent).toContain('Target Project')
+  await act(async () => trigger.click())
+  const clear = document.querySelector<HTMLButtonElement>('.selection-field__menu [role="option"][data-value=""]')!
+  await act(async () => clear.click())
+  expect(trigger.hasAttribute('data-value')).toBe(false)
+  expect(trigger.textContent).toContain('Choose a destination')
   expect(f.started).toHaveLength(0)
 })
 
@@ -1129,15 +1225,3 @@ it('Resume fills its local default when the original spatial facts arrive after 
     zoneId: f.a.zoneId, displayWorkspaceId: 'project-a', groupId: 'original-group' })
   expect(document.querySelector('button.agent-pick[data-executor-id="codex"]')).not.toBeNull()
 })
-  const config = useAppStore.getState().config!, retainedValue = trigger.dataset.value
-  await act(async () => useAppStore.setState({ config: { ...config, workspaces: config.workspaces.filter(workspace => workspace.id !== 'project-b') } }))
-  expect(trigger.textContent).toContain('Selected destination unavailable')
-  expect(trigger.dataset.value).toBe(retainedValue)
-  await act(async () => useAppStore.setState({ config }))
-  expect(trigger.dataset.value).toBe(retainedValue)
-  expect(trigger.textContent).toContain('Target Project')
-  await act(async () => trigger.click())
-  const clear = document.querySelector<HTMLButtonElement>('.selection-field__menu [role="option"][data-value=""]')!
-  await act(async () => clear.click())
-  expect(trigger.hasAttribute('data-value')).toBe(false)
-  expect(trigger.textContent).toContain('Choose a destination')
