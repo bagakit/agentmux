@@ -189,6 +189,8 @@ export type ConversationCapturedItem = {
   content?: string
   /** Original saved or submitted Input identity; attribution or opaque IDs never reconstruct it. */
   inputRef?: AgentPromptInputKey
+  /** Original journal membership, independent of when the captured record was materialized. */
+  inputOrigin?: { queueId: string; incarnation: string; sequence: number }
   toolInput?: string
   /** The capture owner bounds this text and marks truncation. Absence represents an unobserved result. */
   toolOutput?: string

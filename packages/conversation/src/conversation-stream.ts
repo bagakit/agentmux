@@ -245,15 +245,40 @@ export function conversationTailComesAfter(a: ConversationSourceRecord, b: Conve
   return at !== undefined && bt !== undefined && at !== bt ? at > bt : sourceKey(sourceOf(a)) > sourceKey(sourceOf(b))
 }
 /** Prefix extension cannot reorder an already accepted suffix, even with backward clocks. */
-function mergeSources<Record extends ConversationSourceRecord>(native: Record[], captured: Record[]): Record[] {
+function mergeSources<Record extends ConversationSourceRecord>(left: Record[], right: Record[]): Record[] {
   const reversed: Record[] = []
-  let n = native.length - 1, c = captured.length - 1
-  while (n >= 0 || c >= 0) {
-    if (n < 0) { reversed.push(captured[c--]!); continue }
-    if (c < 0) { reversed.push(native[n--]!); continue }
-    reversed.push(conversationTailComesAfter(native[n]!, captured[c]!) ? native[n--]! : captured[c--]!)
+  let a = left.length - 1, b = right.length - 1
+  while (a >= 0 || b >= 0) {
+    if (a < 0) { reversed.push(right[b--]!); continue }
+    if (b < 0) { reversed.push(left[a--]!); continue }
+    reversed.push(conversationTailComesAfter(left[a]!, right[b]!) ? left[a--]! : right[b--]!)
   }
   return reversed.reverse()
+}
+
+/** Journal-backed records have a saved position independent of the capture that carries them. */
+function capturedOrderStreams<Record extends ConversationSourceRecord>(captured: Record[]): Record[][] {
+  if (!captured.some(record => record.original.kind === 'captured' && record.original.item.inputOrigin)) return [captured]
+  const observations: Record[] = []
+  const journals = new Map<string, { sequence: number; record: Record }[]>()
+  for (const record of captured) {
+    const origin = record.original.kind === 'captured' ? record.original.item.inputOrigin : undefined
+    if (!origin) { observations.push(record); continue }
+    const key = JSON.stringify([record.reference?.hostId ?? null, origin.queueId, origin.incarnation])
+    const members = journals.get(key) ?? []
+    members.push({ sequence: origin.sequence, record })
+    journals.set(key, members)
+  }
+  // A stable source tie-break is useful even if two journal clocks agree.
+  return [observations, ...[...journals.keys()].sort().map(key => journals.get(key)!
+    .sort((a, b) => a.sequence - b.sequence).map(member => member.record))]
+}
+
+/** Merging pairs consumes O(records × log(streams)) even across many journal incarnations. */
+function mergeOrderStreams<Record extends ConversationSourceRecord>(streams: Record[][]): Record[] {
+  if (streams.length === 1) return streams[0]!
+  const middle = Math.ceil(streams.length / 2)
+  return mergeSources(mergeOrderStreams(streams.slice(0, middle)), mergeOrderStreams(streams.slice(middle)))
 }
 function validSelector(record: ConversationSourceRecord, selector: ConversationSelector): boolean {
   return record.original.kind === 'native' ? selector.kind === 'native-part' && Number.isSafeInteger(selector.partIndex) && selector.partIndex >= 0 && selector.partIndex < record.original.item.contentParts.length
@@ -478,6 +503,10 @@ function projectConversationGraph<Record extends ConversationSourceRecord, Event
   const conflictingHosts = input.sourceHostConflict === true || new Set(input.records.flatMap(record => record.reference ? [record.reference.hostId] : [])).size > 1
   const reference = conflictingHosts ? null : input.reference
   const records = mergeSources(native, captured), byId = new Map(records.map(record => [record.id, record]))
+  const capturedStreams = capturedOrderStreams(captured)
+  const streams = [native, ...capturedStreams].filter(stream => stream.length > 0)
+  // Retain original capture order in records and its witnesses; rank only the main events here.
+  const rankedRecords = capturedStreams.length === 1 ? records : mergeOrderStreams(streams)
   const sources = [...new Map(records.map(record => [sourceKey(sourceOf(record)), sourceOf(record)])).values()]
   const sourceSet = new Set(sources.map(sourceKey))
   for (const source of input.scope.sources) if (!sourceSet.has(sourceKey(source))) { sourceSet.add(sourceKey(source)); sources.push(source) }
@@ -542,7 +571,7 @@ function projectConversationGraph<Record extends ConversationSourceRecord, Event
   const forward = new Map<string, Set<string>>(), incoming = new Map([...groups.keys()].map(id => [id, 0]))
   const anchored = new Map(records.map(record => [record.id, anchor(record)]))
   // Source order constrains event placement even when an earlier observation points at a later native record.
-  for (const stream of [native, captured]) {
+  for (const stream of streams) {
     let before: string | undefined
     for (const record of stream) {
       const id = anchored.get(record.id)!
@@ -554,7 +583,7 @@ function projectConversationGraph<Record extends ConversationSourceRecord, Event
       before = id
     }
   }
-  const rank = new Map(records.map((record, at) => [record.id, at]))
+  const rank = new Map(rankedRecords.map((record, at) => [record.id, at]))
   const priority = new Map([...groups].map(([id, group]) => [id, rank.get(id) ?? rank.get(group[0]!.id)!]))
   const ready: string[] = [], ordered: string[] = []
   const less = (a: string, b: string) => priority.get(a)! < priority.get(b)!
@@ -585,7 +614,7 @@ function projectConversationGraph<Record extends ConversationSourceRecord, Event
     }
   }
   orderAvailable()
-  const retained = input.previousEventOrder?.length && native.length && captured.length
+  const retained = input.previousEventOrder?.length && streams.length > 1
     ? retainedEventChain(ordered, input.previousEventOrder, forward) : undefined
   if (retained) {
     for (let index = 1; index < retained.length; index++) {
@@ -642,7 +671,7 @@ function projectConversationGraph<Record extends ConversationSourceRecord, Event
     return materializeEvent(event, group)
   })
   return { reference, agentSessionId, scope: { sources }, records, events, coverage,
-    order: { basis: 'source-and-relations', crossSource: sources.length > 1 ? 'partial' : 'confirmed' } }
+    order: { basis: 'source-and-relations', crossSource: sources.length > 1 || streams.length > 1 ? 'partial' : 'confirmed' } }
 }
 
 /**
