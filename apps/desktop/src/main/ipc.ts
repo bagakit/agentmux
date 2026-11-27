@@ -1834,7 +1834,7 @@ export async function registerIpc(args: {
     try { return await args.runtime.readStorageRecovery() }
     catch (error) {
       const code = (error as NodeJS.ErrnoException | undefined)?.code
-      if (code && ['CONTROL_UNAVAILABLE', 'HOST_SERVICE_UNCONFIRMED', 'IDENTITY_SOURCE_MISSING',
+      if (code && ['CONTROL_UNAVAILABLE', 'CONTROL_CONNECTION_FAILED', 'HOST_SERVICE_UNCONFIRMED', 'IDENTITY_SOURCE_MISSING',
         'IDENTITY_SOURCE_UNCONFIRMED', 'RUNTIME_AUTHORITY_MISMATCH'].includes(code))
         await args.runtimeIdentityRecovery?.observeAfterStorageFailure()
       throw error
@@ -1852,10 +1852,7 @@ export async function registerIpc(args: {
   const openRecoveredRuntime = async (runtimeId: string, signal: AbortSignal) =>
     (await args.runtime.callOriginalCore('local', 'runtime.owner.identity', { expectedRuntimeId: runtimeId }, { signal })).owner
   handleWithEvent('ui:readLocalRuntimeRecovery', () => runtimeRecovery?.observe() ?? null)
-  handleWithEvent('ui:retryLocalRuntimeRecovery', async () => {
-    await runtimeRecovery?.check()
-    return await runtimeRecovery?.observe(openRecoveredRuntime) ?? null
-  })
+  handleWithEvent('ui:retryLocalRuntimeRecovery', async () => await runtimeRecovery?.retry(openRecoveredRuntime) ?? null)
   handleWithEvent('ui:restoreLocalRuntimeIdentity', async event => {
     await runtimeRecovery?.choose(async () => {
       const choice = await dialog.showOpenDialog(args.window, { title: 'Choose original Runtime identity backup', properties: ['openFile'] })

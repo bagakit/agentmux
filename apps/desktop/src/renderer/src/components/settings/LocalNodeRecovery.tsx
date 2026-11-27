@@ -19,7 +19,9 @@ export function LocalNodeRecovery({ recovery }: { recovery: ReturnType<typeof us
       </div>
       <div className="local-node-recovery__actions" aria-busy={recovery.restoring}>
         {recovery.canImport ? <Button variant="primary" onClick={recovery.choose} disabled={recovery.restoring}>{recovery.action === 'import' ? 'Opening backup…' : 'Import original backup…'}</Button> : null}
-        <Button variant={recovery.canImport ? 'secondary' : 'primary'} onClick={recovery.retry} disabled={recovery.restoring}>{recovery.action === 'retry' ? 'Checking…' : 'Check again'}</Button>
+        <Button variant={recovery.canImport ? 'secondary' : 'primary'} onClick={recovery.retry} disabled={recovery.restoring}>
+          {recovery.action === 'retry' ? (connecting ? 'Reconnecting…' : 'Checking…') : connecting ? 'Reconnect' : 'Check again'}
+        </Button>
       </div>
       {recovery.failed ? <p role="alert">Couldn’t complete the recovery check. Try again.</p> : null}
       {issue.code ? <details>

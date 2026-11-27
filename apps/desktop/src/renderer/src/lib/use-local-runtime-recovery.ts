@@ -94,7 +94,7 @@ export function useLocalRuntimeRecovery(active: boolean, onRestored?: () => void
       mode: 'Your saved work is still in place.', restore: guidance
     } },
     ...(issue.code ? { detail: issue.code } : {}),
-    action: { label: canImport ? 'Import original backup…' : 'Check again', run: canImport ? choose : retry }
+    action: { label: canImport ? 'Import original backup…' : connecting ? 'Reconnect' : 'Check again', run: canImport ? choose : retry }
   } : null
   return { notice, issue, guidance, canImport, action, failed, restoring: Boolean(action), refresh: observe, retry, choose }
 }

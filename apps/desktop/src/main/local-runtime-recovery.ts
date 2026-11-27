@@ -1,5 +1,5 @@
 import { AgentMuxError, connectAgentMuxRpc, defaultAgentMuxControlSocketPath, inspectLocalRuntimeFiles, inspectSemanticRuntimeIdentity,
-  localDiagnosticFailure, restoreMissingSemanticIdentity, type AgentMuxRuntimeOwnerIdentity, type SemanticIdentityRecoveryResult } from '@agentmux/core'
+  localDiagnosticFailure, probeSocketLiveness, restoreMissingSemanticIdentity, type AgentMuxRuntimeOwnerIdentity, type SemanticIdentityRecoveryResult } from '@agentmux/core'
 import type { LocalRuntimeRecoveryStatus } from '../shared/contracts.js'
 
 type ReadOwner = (runtimeId: string, signal: AbortSignal) => Promise<AgentMuxRuntimeOwnerIdentity>
@@ -12,6 +12,7 @@ export function localRuntimeRecovery(location: { storePath: string; stateDirecto
   let unresolved: Extract<SemanticIdentityRecoveryResult, { code: string }> | null = null
   let identityObservation: Promise<void> | undefined
   let reconnect: { runtimeId?: string; confirmed?: true; observation?: Promise<LocalRuntimeRecoveryStatus> } | undefined
+  const socketPath = location.socketPath ?? defaultAgentMuxControlSocketPath()
   const report = (error: unknown, picked = false): SemanticIdentityRecoveryResult => {
     const detail = (error as NodeJS.ErrnoException)?.code
     const code = typeof detail === 'string' && /^[A-Z0-9_-]+$/u.test(detail) ? detail : 'IDENTITY_RECOVERY_UNCONFIRMED'
@@ -49,14 +50,18 @@ export function localRuntimeRecovery(location: { storePath: string; stateDirecto
     }
     return selecting
   }
-  // A failed original Host read may reveal identity loss after launch. The
-  // same Core file observation used by diagnostics proves the loss passively.
+  // Only original disk and transport facts can turn a failed read into a recovery action.
   async function observeAfterStorageFailure() {
     if (current || unresolved) return
     const observedCheck = lastCheck
+    const observedReconnect = reconnect
     identityObservation ??= (async () => {
-      const { durableRuntimeId, priorNamespaceEvidence } = await inspectLocalRuntimeFiles(location, undefined, AbortSignal.timeout(750))
-      if (current || lastCheck !== observedCheck) return
+      const signal = AbortSignal.timeout(750)
+      const [{ durableRuntimeId, priorNamespaceEvidence }, liveness] = await Promise.all([
+        inspectLocalRuntimeFiles(location, undefined, signal),
+        probeSocketLiveness(socketPath, signal)
+      ])
+      if (current || lastCheck !== observedCheck || reconnect !== observedReconnect) return
       if (durableRuntimeId.state === 'read' && durableRuntimeId.value === null &&
         priorNamespaceEvidence?.state === 'read' && priorNamespaceEvidence.value) {
         unresolved = { state: 'needs-backup', code: 'IDENTITY_SOURCE_MISSING' }
@@ -65,12 +70,14 @@ export function localRuntimeRecovery(location: { storePath: string; stateDirecto
         unresolved = { state: 'blocked', code: 'IDENTITY_TARGET_UNCONFIRMED' }
       }
       if (unresolved) reconnect = undefined
+      else if (liveness === 'dead' && durableRuntimeId.state === 'read' && durableRuntimeId.value &&
+        (!reconnect || reconnect.confirmed)) reconnect = { runtimeId: durableRuntimeId.value }
     })().finally(() => { identityObservation = undefined })
     await identityObservation
   }
 
   const readExistingOwner: ReadOwner = async (expectedRuntimeId, signal) => {
-    const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: location.socketPath ?? defaultAgentMuxControlSocketPath() } })
+    const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: socketPath } })
     try { return (await rpc.call('runtime.owner.identity', { expectedRuntimeId }, { signal })).owner }
     finally { await rpc.dispose() }
   }
@@ -104,5 +111,9 @@ export function localRuntimeRecovery(location: { storePath: string; stateDirecto
     const result = await pending.observation
     return reconnect === pending ? result : await observe()
   }
-  return { check, choose, observe, observeAfterStorageFailure, lastCheck: () => lastCheck }
+  async function retry(openOriginal: ReadOwner) {
+    await check()
+    return await observe(openOriginal)
+  }
+  return { check, choose, observe, retry, observeAfterStorageFailure, lastCheck: () => lastCheck }
 }
