@@ -9,6 +9,12 @@
 .wf-observation__header > .wf-head > .log-fold__label { display: flex; flex: 1; flex-wrap: wrap; align-items: center; min-width: 0; gap: var(--sp-1) var(--sp-3); color: var(--text-3); font-size: var(--fs-meta); }
 .wf-observation__header .log-fold__chevron { flex: none; transition: transform var(--dur-fast) ease; }
 .wf-observation__header [aria-expanded='true'] .log-fold__chevron { transform: rotate(90deg); }
+.wf-observation__header > .wf-head[data-compact] {
+  .log-fold__label { column-gap: var(--sp-2); }
+  .log-fold__steps { font-size: var(--fs-micro); font-variant-numeric: tabular-nums; }
+  &:not(:hover, :focus-visible) .log-fold__chevron { opacity: .7; }
+  &[aria-expanded='true'] .log-fold__chevron { transform: rotate(180deg); }
+}
 .wf-observation__header .log-fold__time { display: inline-flex; flex-wrap: wrap; gap: var(--sp-1); font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
 .wf-observation__header :is(.log-fold__steps, .log-fold__time > span) { white-space: nowrap; }
 .wf-observation__header .log-fold__elapsed { color: var(--text-3); font: var(--fs-micro)/1.45 var(--font-mono); font-variant-numeric: tabular-nums; }

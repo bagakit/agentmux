@@ -85,12 +85,12 @@ export function RecordedStepsCard({ observation, compact = false, keepContentVis
   return <article className="wf-card wf-card--observation" data-observation-id={observation.id} data-status={status}
     data-user-disclosure={userDisclosure === true && expanded || undefined} data-content-anchored={keepContentVisible || undefined}>
     <div className="wf-observation__header">
-    <button type="button" className="log-fold wf-head" data-conversation-reading-action="" data-open={expanded ? '' : undefined}
+    <button type="button" className="log-fold wf-head" data-conversation-reading-action="" data-compact={compact || undefined} data-open={expanded ? '' : undefined}
       aria-expanded={expanded} aria-controls={contentId}
       title={description || undefined}
       aria-description={description || undefined}
       onClick={() => { setUserDisclosure(!expanded); onExpandedChange(!expanded) }}>
-      <span className="log-fold__node"><SemanticIcon name="navigation.disclosure" size={12} className="wf-chev log-fold__chevron" /></span>
+      <span className="log-fold__node" aria-hidden="true"><SemanticIcon name={compact ? 'navigation.down' : 'navigation.disclosure'} size={compact ? 10 : 12} className="wf-chev log-fold__chevron" /></span>
       <span className="log-fold__label">
         {observation.label ? <span className="wf-observation__label">{observation.label}</span> : null}
         {recordedTime && !compact ? <span className="log-fold__time" title={recordedTime.offset}>
