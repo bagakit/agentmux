@@ -194,7 +194,7 @@
 @container conversation-reading (max-width: 360px) {
   /* Pointer actions can wrap together before the speaker is squeezed to a few letters. */
   @media (pointer: fine) {
-    .log-turn[data-speaker-role='agent']:not([data-compact='true'], [data-message-layout='stacked'], [data-speaker-relation='other-agent']) > .log-turn__head:not([data-sender-identity]) {
+    .log-turn[data-speaker-role='agent']:not([data-compact='true'], [data-message-layout='stacked'], [data-speaker-relation='other-agent']) > .log-turn__head:not([data-sender-identity], [data-speech-heading]) {
       display: flex;
       flex-wrap: wrap;
       align-items: flex-start;
@@ -214,7 +214,7 @@
    actual width here, including when all secondary commands share one trigger. */
 @container conversation-reading (max-width: 300px) {
   @media (pointer: coarse) {
-    .log-turn[data-speaker-role='agent']:not([data-compact='true'], [data-message-layout='stacked'], [data-speaker-relation='other-agent']) > .log-turn__head:not([data-sender-identity]) {
+    .log-turn[data-speaker-role='agent']:not([data-compact='true'], [data-message-layout='stacked'], [data-speaker-relation='other-agent']) > .log-turn__head:not([data-sender-identity], [data-speech-heading]) {
       display: flex;
       flex-wrap: wrap;
       align-items: flex-start;

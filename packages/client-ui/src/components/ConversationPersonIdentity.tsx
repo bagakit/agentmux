@@ -5,16 +5,21 @@ import { SemanticIcon } from '../theme/icons.js'
 import { ConversationDetailPopover } from './ConversationDetailPopover.js'
 
 function PersonProfile({ avatar, name, sessionId }: { avatar: ReactNode; name: string; sessionId?: string | undefined }) {
-  const writer = useMarkdownCopyText()
-  const copy = useContentCopyAction(name, writer)
   return <div className="conversation-person-profile">
     <div className="conversation-person-profile__name"><span aria-hidden="true">{avatar}</span><strong>{name}</strong></div>
     {sessionId ? <code className="conversation-person-profile__address">{sessionId}</code> : null}
-    {writer ? <button type="button" onClick={() => void copy.copy(name)}>
-      <SemanticIcon name={copy.state === 'copied' ? 'action.confirm' : 'action.copy'} size={14} aria-hidden="true" />
-      <span aria-live="polite">{copy.state === 'copied' ? '已复制姓名' : copy.state === 'failed' ? '复制失败，重试' : '复制姓名'}</span>
-    </button> : null}
+    <ProfileCopy value={name} label="姓名" />
+    {sessionId ? <ProfileCopy value={sessionId} label="会话 ID" /> : null}
   </div>
+}
+
+function ProfileCopy({ value, label }: { value: string; label: string }) {
+  const writer = useMarkdownCopyText()
+  const copy = useContentCopyAction(value, writer)
+  return writer ? <button type="button" onClick={() => void copy.copy(value)}>
+    <SemanticIcon name={copy.state === 'copied' ? 'action.confirm' : 'action.copy'} size={14} aria-hidden="true" />
+    <span aria-live="polite">{copy.state === 'copied' ? `已复制${label}` : copy.state === 'failed' ? `复制${label}失败，重试` : `复制${label}`}</span>
+  </button> : null
 }
 
 /** An unattributed input can share the reading layout without acquiring a person's profile. */

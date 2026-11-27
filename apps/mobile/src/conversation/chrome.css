@@ -153,22 +153,8 @@
   border-radius: var(--mobile-radius-group) var(--mobile-radius-group) var(--mobile-radius-sm) var(--mobile-radius-group);
   background: color-mix(in srgb, var(--blue) var(--conversation-input-bubble-tint, 8%), var(--mobile-group)); box-shadow: none; }
 .mobile-app .mobile-conversation .log-turn[data-message-bubble='true']:is([data-speaker-role='human'], [data-speaker-role='external']) > .log-turn__body { line-height: 1.55; }
-/* The words span the bubble. The following compact line holds the person, clock and actions. */
-.mobile-app .mobile-conversation .log-turn[data-message-layout='stacked'] > .log-turn__head {
-  display: flex; flex-wrap: wrap; align-items: center; column-gap: var(--sp-1); row-gap: 0;
-}
-.mobile-app .mobile-conversation .log-turn[data-message-layout='stacked'] > .log-turn__head > .log-turn__identity {
-  display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--sp-2); flex: 1 1 auto;
-}
-.mobile-app .mobile-conversation .log-turn[data-message-layout='stacked'] .log-turn__title { padding: 0; min-height: 0; align-items: center; }
-.mobile-app .mobile-conversation .log-turn[data-message-layout='stacked'] .log-turn__actions { margin-inline-start: auto; }
-/* Keep the protocol and Info touch targets together when the author line runs out of room. */
-.mobile-app .mobile-conversation .log-turn[data-message-layout='stacked'] > .log-turn__head:has(.conversation-declaration__icon) {
-  display: grid; grid-column: 1 / -1; grid-template-columns: minmax(0, 1fr) auto auto; column-gap: 0; margin-inline: calc(-1 * var(--sp-1));
-}
-.mobile-app .mobile-conversation .log-turn[data-message-layout='stacked'] > .log-turn__head:has(.conversation-declaration__icon) > .log-turn__identity {
-  column-gap: var(--sp-1);
-}
+/* The identity profile carries the exact address when touch targets need the header width. */
+.mobile-app .mobile-conversation .log-turn__head[data-speech-heading] .conversation-person ~ .log-turn__sender-id { display: none; }
 /* Touch has no hover: copy and details leave the reading until the message is tapped, reached by
  * keyboard at its header, has its details open or is showing a copy result. A body control gaining
  * focus and pointer focus on a visible header button must not move a control before its click. Hidden controls stay in the tab order. */

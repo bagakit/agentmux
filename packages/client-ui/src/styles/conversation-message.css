@@ -84,6 +84,8 @@
 /* The executing Agent's public speech shares one reading surface. */
 .log-turn[data-speaker-role='agent']:is([data-message-bubble='true'], [data-message-phase='progress']):not([data-compact='true'], [data-speaker-relation='other-agent'], [data-recorded-identity], [data-process-content], [data-native-collaboration], [data-trace-only]) {
   grid-template-columns: var(--conversation-agent-avatar-size, 32px) minmax(0, 1fr);
+  width: 100%;
+  max-width: 72ch;
   background: transparent;
   box-shadow: none;
   margin-inline: 0;
@@ -135,7 +137,23 @@
 }
 .log-turn[data-person-identity][data-speaker-role='agent'] > .log-turn__head { grid-column: 1 / -1; }
 .log-turn[data-person-identity][data-speaker-role='agent'] .conversation-person { gap: var(--sp-3); }
-.log-turn[data-person-identity][data-speaker-role='agent'] .log-turn__title { align-items: center; padding-block-start: 0; }
+.log-turn:where(:not([data-compact='true'])) > .log-turn__head[data-speech-heading] {
+  --speech-heading-line: max(var(--speech-avatar-line, 24px), var(--conversation-message-action-size, 24px));
+  grid-template-columns: minmax(0, 1fr) auto auto auto;
+  > .log-turn__identity { display: contents; }
+  .log-turn__title { align-content: start; align-items: center; min-height: var(--speech-heading-line); padding-block-start: 0; }
+  .conversation-person { align-items: start; }
+  .log-turn__sender > .log-turn__who,
+  .conversation-person .log-turn__who {
+    padding-block-start: max(0px, calc((var(--speech-heading-line) - 1lh) / 2));
+    overflow-wrap: anywhere;
+  }
+  .log-turn__sender > .log-turn__who { font-size: var(--fs-meta); line-height: 1.35; }
+  .conversation-person__face, > .log-turn__actions, > .conversation-input-details > .conversation-input-details__toggle,
+  > .log-turn__identity > .log-turn__time { min-height: var(--speech-heading-line); align-items: center; }
+  > .log-turn__identity > .log-turn__time { grid-column: 4; display: flex; justify-self: end; }
+}
+.log-turn[data-person-identity][data-speaker-role='agent'] > .log-turn__head[data-speech-heading] { --speech-avatar-line: 32px; }
 .conversation-person-profile__address { min-width: 0; color: var(--text-3); font: var(--fs-micro)/1.4 var(--font-mono); overflow-wrap: anywhere; }
 .conversation-person { display: inline-flex; align-items: center; gap: var(--sp-2); min-width: 0; max-width: 100%; padding: 0; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--conversation-sender-ink, var(--text-2)); font: inherit; text-align: start; }
 .conversation-person__face { display: inline-flex; flex: none; align-items: center; }
@@ -267,14 +285,14 @@ button.conversation-person:focus-visible, .conversation-person-profile button:fo
 .log-turn__id-copy-error { position: absolute; z-index: 1; inset-inline-start: 0; top: 100%; padding: 2px var(--sp-2); white-space: nowrap; color: var(--red-text); background: var(--surface-2); border-radius: var(--radius-sm); font-size: var(--fs-micro); }
 /* A narrow card gives its exact address the full heading width, beside its own Copy. */
 @container conversation-reading (max-width: 440px) {
-  .log-turn > .log-turn__head[data-sender-identity] { grid-template-columns: minmax(0, 1fr) auto auto auto; }
+  .log-turn > .log-turn__head[data-sender-identity]:not([data-speech-heading]) { grid-template-columns: minmax(0, 1fr) auto auto auto; }
   .log-turn > .log-turn__head[data-sender-identity] > .log-turn__identity,
   .log-turn > .log-turn__head[data-sender-identity] .log-turn__title { display: contents; }
-  .log-turn > .log-turn__head[data-sender-identity] .log-turn__who { grid-column: 1; grid-row: 1; align-self: start; padding-block-start: var(--sp-1); line-height: 20px; }
+  .log-turn > .log-turn__head[data-sender-identity] :is(.conversation-person, .log-turn__sender > .log-turn__who) { grid-column: 1; grid-row: 1; align-self: start; }
   .log-turn__sender-id { grid-column: 1 / -1; grid-row: 2; justify-self: start; width: fit-content; flex-wrap: nowrap; align-items: flex-start; }
-  .log-turn > .log-turn__head[data-sender-identity] .log-turn__identity > .log-turn__time { grid-column: 2; grid-row: 1; }
-  .log-turn > .log-turn__head[data-sender-identity] > .log-turn__actions { grid-column: 3; }
-  .log-turn > .log-turn__head[data-sender-identity] > .conversation-input-details > .conversation-input-details__toggle { grid-column: 4; }
+  .log-turn > .log-turn__head[data-sender-identity]:not([data-speech-heading]) .log-turn__identity > .log-turn__time { grid-column: 2; }
+  .log-turn > .log-turn__head[data-sender-identity]:not([data-speech-heading]) > .log-turn__actions { grid-column: 3; }
+  .log-turn > .log-turn__head[data-sender-identity]:not([data-speech-heading]) > .conversation-input-details > .conversation-input-details__toggle { grid-column: 4; }
   .log-turn > .log-turn__head[data-sender-identity] .log-turn__title > :not(.log-turn__sender) { justify-self: start; }
   .log-turn > .log-turn__head[data-sender-identity] .log-turn__title > :not(.log-turn__sender),
   .log-turn > .log-turn__head[data-sender-identity] > .conversation-input-details > .conversation-input-details__body { grid-column: 1 / -1; grid-row: auto; }

@@ -20,7 +20,7 @@ function MessageCardFrame({ avatar, heading, badges, time, actions, feedback, de
 }) {
   return <>
     {bodyFirst ? <>{children}{metadata}</> : personInHeading ? null : <span className="log-turn__node" aria-hidden="true">{avatar}</span>}
-    <div className="log-turn__head" data-sender-identity={hasSenderIdentity || undefined}>
+    <div className="log-turn__head" data-speech-heading={!bodyFirst || undefined} data-sender-identity={hasSenderIdentity || undefined}>
       <div className="log-turn__identity"><div className="log-turn__title">{heading}{badges}</div>{time}</div>
       {actions}{details}{feedback}
     </div>
