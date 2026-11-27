@@ -199,10 +199,33 @@ api.spaceMounts.call=async(method,input)=>{
  if(method==='memberNameChange')throw Error('Capture does not mutate original names')
  throw Error('Unsupported original preview read '+method)
 }
+const foreignRegion = sourceRegions[3]
+function originalConversationCall(member, method, request) {
+ if (member.runtimeId !== foreignRegion.execution.runtimeId || member.agentSessionId !== foreignRegion.agentSessionId ||
+     member.regionId !== foreignRegion.regionId || member.reference.runtimeId !== reference.runtimeId || member.reference.spaceId !== reference.spaceId) {
+  throw Error('The fixture has no conversation for this Source member')
+ }
+ memberCalls.push({method,runtimeId:member.runtimeId,agentSessionId:member.agentSessionId})
+ const page = window.__originalForeignConversation
+ if (method === 'conversationRead') return structuredClone(page)
+ if (method === 'conversationWatch') return {hostId:'local',agentSessionId:member.agentSessionId,sourceHostId:'local',scope:page.scope,coverage:page.coverage,readerId:'original-preview-reader'}
+ if (method === 'conversationUnwatch') return
+ if (method === 'conversationRelease') return {hostId:'local',agentSessionId:member.agentSessionId,sourceHostId:'local',viewId:request.view,released:true}
+ throw Error('Original bounded conversation preview is not configured: '+method)
+}
+api.spaceMounts.reading=async({target:member})=>{
+ if (member.kind !== 'conversation' || member.expectedAdmission?.kind !== 'creation' ||
+     member.expectedAdmission.operationId !== foreignRegion.creationOperationId) throw Error('This original conversation is unavailable')
+ return {initial:{id:JSON.stringify(['original-member',member.runtimeId,member.agentSessionId]),hostId:JSON.stringify(['original-member',member.runtimeId])},
+  dispose(){},async call(method,request){return originalConversationCall(member,method,request)}}
+}
 api.spaceMounts.member=async(input,_listener)=>{
  const hostId=JSON.stringify(['original-member',input.target.runtimeId]),id=JSON.stringify(['original-member',input.target.runtimeId,input.target.agentSessionId])
  const session={...sessions[0],id,hostId,label:'Original foreign fallback',creation:{createOperationId:'source-create-3',initialPrompt:'unknown'},control:{kind:'agent',hostId,agentSessionId:input.target.agentSessionId,run:input.target.expectedRun}}
- return{initial:{id,hostId},dispose(){},async call(method,request){memberCalls.push({method,runtimeId:input.target.runtimeId,agentSessionId:input.target.agentSessionId});if(method==='read')return session;if(method==='conversationRead')return structuredClone(window.__originalForeignConversation);if(method==='conversationWatch')return {hostId:'local',agentSessionId:input.target.agentSessionId,sourceHostId:'local',scope:window.__originalForeignConversation.scope,coverage:window.__originalForeignConversation.coverage,readerId:'original-preview-reader'};if(method==='conversationUnwatch')return;if(method==='conversationRelease')return {hostId:'local',agentSessionId:input.target.agentSessionId,sourceHostId:'local',viewId:window.__originalForeignConversation.window.id,released:true};throw Error('Original bounded conversation preview is not configured: '+method)}}
+ return{initial:{id,hostId},dispose(){},async call(method,request){
+  if(method==='read'){memberCalls.push({method,runtimeId:input.target.runtimeId,agentSessionId:input.target.agentSessionId});return session}
+  return originalConversationCall(input.target,method,request)
+ }}
 }
 const restoreLayout = (window.__taskLayoutScene || agentPinsScene) && localStorage.getItem('agentmux-workbench-v1') !== null
 const restoreWorkbench = window.__feedbackRestoreSerialized || restoreLayout

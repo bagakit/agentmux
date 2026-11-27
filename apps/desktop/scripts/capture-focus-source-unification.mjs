@@ -20,7 +20,7 @@ assert.ok(!cardRecency || !recencyMutation || ['source-order', 'timeline-update-
 const taskLayout=process.argv[4]==='--task-layout'||creationRelations||cardRecency||workfaces,inlineRename=process.argv[4]==='--inline-rename'
 const mentions=process.argv[4]==='--agent-mentions'
 const agentPins=process.argv[4]==='--agent-pins', pinMutation=process.env.AGENTMUX_FOCUS_PIN_MUTATION
-assert.ok(!agentPins || !pinMutation || ['unqualified-sid','unscoped-groups','omit-shortcut-menu','discard-pin-mode','identical-pin-glyphs'].includes(pinMutation),'Known Focus Agent pin mutation')
+assert.ok(!agentPins || !pinMutation || ['unqualified-sid','unscoped-groups','omit-shortcut-menu','discard-pin-mode','identical-pin-glyphs','omit-priority-recap','shrink-priority-rows','shortcuts-first'].includes(pinMutation),'Known Focus Agent pin mutation')
 assert.ok(!creationRelations || !creationMutation || ['omit-creation', 'ignore-route-obstacles', 'omit-creation-hover', 'same-direction-glyph', 'sideways-arrow-tangent', 'detach-creation-scroll', 'omit-related-paint', 'offset-ring-endpoint'].includes(creationMutation), 'Known Focus creation mutation')
 const layoutMutation=process.env.AGENTMUX_FOCUS_LAYOUT_MUTATION
 assert.ok(!taskLayout || !layoutMutation || ['omit-layout','hide-mandatory','repeat-result-idle','unqualified-subagents','omit-row-summary','expand-known-recovery','omit-detail-motion','ignore-interaction-range'].includes(layoutMutation),'Known Focus task layout mutation')
@@ -194,10 +194,17 @@ try{
       transformations.push({path:relative(root,path),mutation:pinMutation,sourceSHA256:hash(source),loadedSHA256:hash(code)})
       return {contents:code,loader:'ts'}
     }
-    if (agentPins && pinMutation === 'identical-pin-glyphs' && component === 'FocusAgentPinMark.tsx') {
-      const target = "mode === 'pinned-only' ? 'currentColor' : 'none'"
-      assert.equal(source.split(target).length, 2, 'One placement mark supplies both pin shapes')
-      const code = source.replace(target, "'none'")
+    if (agentPins && pinMutation === 'identical-pin-glyphs' && component === 'icon-catalog.ts') {
+      const target = "glyph: 'coiled-dragon-pin'"
+      assert.equal(source.split(target).length, 2, 'The original pin-only glyph has one catalog mapping')
+      const code = source.replace(target, "glyph: 'pin'")
+      transformations.push({ path: relative(root, path), mutation: pinMutation, sourceSHA256: hash(source), loadedSHA256: hash(code) })
+      return { contents: code, loader: 'ts' }
+    }
+    if (agentPins && pinMutation === 'omit-priority-recap' && component === 'FocusTaskListContent.tsx') {
+      const target = '{pinnedOnly && recap ?'
+      assert.equal(source.split(target).length, 2, 'One priority row renders the real recap')
+      const code = source.replace(target, '{false && recap ?')
       transformations.push({ path: relative(root, path), mutation: pinMutation, sourceSHA256: hash(source), loadedSHA256: hash(code) })
       return { contents: code, loader: 'tsx' }
     }
@@ -270,6 +277,14 @@ try{
   });builder.onLoad({filter:/\.css$/},async({path})=>{
     if(!path.startsWith(root+'/')||path.includes('/node_modules/'))return
     const source=await readFile(path,'utf8'); inputs.set(path,hash(source))
+    if (agentPins && ['shrink-priority-rows','shortcuts-first'].includes(pinMutation) && path.endsWith('/styles/focus.css')) {
+      const target = '.focus-agent-pins__priority {'
+      assert.equal(source.split(target).length, 2, 'One priority list owns the row track')
+      const style = pinMutation === 'shortcuts-first' ? 'order: 1;' : 'max-inline-size: 244px;'
+      const code = source.replace(target, target + ' ' + style)
+      transformations.push({ path: relative(root, path), mutation: pinMutation, sourceSHA256: hash(source), loadedSHA256: hash(code) })
+      return { contents: code, loader: 'css' }
+    }
     if(creationRelations && creationMutation==='detach-creation-scroll' && path.endsWith('/styles/focus-context.css')){
       const target='.focus-project-lanes__rows { position: relative;'
       assert.equal(source.split(target).length,2,'One creation scroll coordinate owner')
