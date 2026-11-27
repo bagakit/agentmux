@@ -131,7 +131,7 @@
 }
 .log-turn[data-message-bubble='true']:is([data-speaker-role='human'], [data-speaker-role='external'], [data-speaker-relation='other-agent']) > .log-turn__node { grid-row: 1 / span 3; }
 /* A person owns one header target; the words below use the whole bubble width. */
-.log-turn[data-person-identity]:not([data-message-layout='stacked']):is([data-speaker-role='human'], [data-speaker-role='external'], [data-speaker-relation='other-agent']) {
+.log-turn[data-person-identity]:is([data-speaker-role='human'], [data-speaker-role='external'], [data-speaker-relation='other-agent']) {
   grid-template-columns: minmax(0, 1fr);
   > :is(.log-turn__head, .log-turn__meta, .log-turn__body, .message-disclosure, .conversation-a2a-timing, .log-turn__continue) { grid-column: 1; }
 }
