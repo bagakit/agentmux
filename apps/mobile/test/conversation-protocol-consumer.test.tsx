@@ -765,7 +765,12 @@ it('authenticated Mobile explicitly refreshes captured history when native histo
 
   const reads = vi.spyOn(f.client, 'readAgentConversation')
   await act(async () => { await status.mock.lastCall![0].refresh() })
-  expect(reads).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ hostId: 'local', agentSessionId: sid }), expect.anything())
+  const [initial, ...continuations] = reads.mock.calls.map(([input]) => input)
+  expect(initial).toMatchObject({ hostId: 'local', agentSessionId: sid })
+  expect(initial?.cursor).toBeUndefined()
+  const firstPage = await reads.mock.results[0]!.value
+  const opening = firstPage.coverage.flatMap(row => row.gaps).find(gap => gap.code === 'AGENT_CONVERSATION_SOURCE_OPENING')?.continuation
+  expect(continuations.map(input => [input.hostId, input.agentSessionId, input.cursor])).toEqual(opening ? [['local', sid, opening]] : [])
   await vi.waitFor(() => expect(view.element.textContent).toContain('Original captured Mobile history'))
   expect(view.element.textContent).toContain('New captured Mobile history')
   expect(status.mock.lastCall![0].readingIssue).toContain('Native history is still unavailable')
