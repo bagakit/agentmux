@@ -7,19 +7,20 @@ import { AgentMuxControlServer } from '../src/public-rpc-server.js'
 import { connectAgentMuxRpc } from '../src/public-rpc-client.js'
 import { consumeConversationWindowPage, type AgentConversationReadPage, type ConversationWindowAssembly } from '../src/conversation.js'
 import { conversationReaderCli } from './helpers/conversation-reader-cli.js'
+import { settledConversationOpening } from './helpers/settled-conversation-opening.js'
 import { ConversationReaderState } from '../src/conversation-reader.js'
 import type { AgentMuxClient } from '../src/client.js'
 
 const closes: Array<() => unknown | Promise<unknown>> = []
 afterEach(async () => { for (const close of closes.splice(0).reverse()) await close(); vi.restoreAllMocks() })
 const native = (id: string, body: string) => ({ type: 'user', uuid: id, sessionId: 'native-main', message: { role: 'user', content: body } })
-async function fixture(body = 'Original complete body', earlier?: string) {
+async function fixture(body = 'Original complete body', earlier?: string, hostId = 'local') {
   const f = await nativeHistoryFixture('claude', jsonl([...(earlier ? [native('earlier', earlier)] : []), native('original', body)]))
   closes.push(f.close)
-  const server = new AgentMuxControlServer({ socketPath: join(f.root, 'control.sock'), coreClients: () => [{ hostId: 'local', client: f.client }] })
+  const server = new AgentMuxControlServer({ socketPath: join(f.root, 'control.sock'), coreClients: () => [{ hostId, client: f.client }] })
   await server.start(); closes.push(() => server.stop())
   const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: server.path } }); closes.push(() => rpc.dispose())
-  return { ...f, rpc, ref: { hostId: 'local', agentSessionId: f.session.agentSessionId } }
+  return { ...f, rpc, ref: { hostId, agentSessionId: f.session.agentSessionId } }
 }
 type Fixture = Awaited<ReturnType<typeof fixture>>
 function holdPages(f: Fixture) {
@@ -116,9 +117,17 @@ it('releases an independent changes fragment through its replay token', async ()
 })
 
 it('releases an unreturned routed response without releasing a borrowed view', async () => {
-  const f = await fixture('Original body '.repeat(2200)), release = vi.spyOn(f.client, 'releaseConversationView')
-  const input = { ...f.ref, maxBytes: 4096, limit: 1 }
+  const f = await fixture(undefined, undefined, 'selected-route-'.repeat(160))
+  const session = await f.store.readMetadata(f.ref.agentSessionId)
+  await f.store.compareAndSwap(session!, { ...session!, nativeHandle: undefined })
+  await f.store.applyTimelineMutation({ type: 'append', agentSessionId: f.ref.agentSessionId, item: {
+    id: 'original-body', agentSessionId: f.ref.agentSessionId, kind: 'assistant_message', source: 'agentmux', status: 'complete', title: 'Reply',
+    content: 'Original body '.repeat(2200), createdAt: 100, updatedAt: 100
+  } })
+  const inspect = vi.spyOn(f.client, 'readAgentConversation'), release = vi.spyOn(f.client, 'releaseConversationView')
+  const input = { ...f.ref, maxBytes: 8 * 1024, limit: 1 }
   await expect(f.rpc.call('agent.conversation.inspect', input)).rejects.toMatchObject({ code: 'AGENT_SESSION_HISTORY_BUDGET' })
+  await expect(inspect.mock.results[0]?.value).resolves.toMatchObject({ window: { complete: false } })
   expect(release).toHaveBeenCalledOnce()
   await expect(release.mock.results[0]?.value).resolves.toMatchObject({ released: true })
   const owned = await f.rpc.call('agent.conversation.inspect', { ...f.ref, maxBytes: 256 * 1024 })
@@ -132,7 +141,7 @@ it('a first public response remains resumable and observable while sixteen other
   const f = await fixture(), hold = holdPages(f), requests: Promise<AgentConversationReadPage>[] = []
   for (let i = 0; i < 17; i++) { requests.push(hold.start()); await hold.wait(i + 1) }
   hold.gates[0]!.resolve()
-  const first = await requests[0]!
+  const first = await settledConversationOpening(input => input.cursor ? f.rpc.call('agent.conversation.inspect', input) : requests[0]!, f.ref)
   expect(first.window.complete).toBe(true); expect(first.window.itemCount).toBe(1)
   const repeated = await resume(f, first.window.view!)
   expect(repeated.window).toMatchObject({ id: first.window.id, revision: first.window.revision, checkpoint: first.window.checkpoint, complete: true }); expect(repeated.items).toEqual(first.items)
@@ -161,7 +170,8 @@ it('every original parked window survives unrelated completed reads until its ex
 })
 
 it('cancelled and failed original reads return their qualification and explicit release never resurrects an in-flight view', async () => {
-  const f = await fixture(), page = await f.client.readAgentConversation(f.ref)
+  const f = await fixture()
+  const page = await settledConversationOpening(input => f.client.readAgentConversation(input), f.ref)
   const controller = new AbortController()
   const reader = f.client as unknown as { nativeHistoryChangesPage: AgentMuxClient['readSessionHistoryChanges'] }
   const native = reader.nativeHistoryChangesPage.bind(f.client)
@@ -187,7 +197,7 @@ it('cancelled and failed original reads return their qualification and explicit 
   for (let i = 0; i < 17; i++) await f.client.readAgentConversation(f.ref)
   expect((await f.client.readAgentConversation({ ...f.ref, view: failed.window.view! })).window.id).toBe(failed.window.id)
 
-  const released = await f.client.readAgentConversation(f.ref)
+  const released = await settledConversationOpening(input => f.client.readAgentConversation(input), f.ref)
   let ready = false, releaseRead!: () => void
   const source = vi.spyOn(reader, 'nativeHistoryChangesPage').mockImplementation(async (...args: Parameters<typeof native>) => {
     const result = await native(...args); ready = true
@@ -211,7 +221,8 @@ it('fragment replay and exact release preserve the original frame without revivi
   const body = 'Original fragmented Unicode 中🙂. '.repeat(1800), f = await fixture(body)
   const input = { ...f.ref, maxBytes: 16 * 1024, limit: 1 }, hold = holdPages(f), requests: Promise<AgentConversationReadPage>[] = []
   for (let i = 0; i < 17; i++) { requests.push(hold.start(input)); await hold.wait(i + 1) }
-  hold.gates[0]!.resolve(); const first = await requests[0]!
+  hold.gates[0]!.resolve()
+  const first = await settledConversationOpening(query => query.cursor ? f.rpc.call('agent.conversation.inspect', query) : requests[0]!, input)
 
   expect(first.window.complete).toBe(false); expect(first.items).toHaveLength(1); expect(first.items[0]!.kind).toBe('fragment')
   const replay = await f.rpc.call('agent.conversation.inspect', { ...input, cursor: first.window.replay })

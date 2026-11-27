@@ -5,13 +5,17 @@ import { defineConfig } from 'vitest/config'
 import original from '../../../vitest.config.ts'
 
 const root = resolve(import.meta.dirname, '../../..')
+const serviceInspect = 'const page = await readRoutedConversation(request, original => client.readAgentConversation(original, options), releaseUnreturned)'
+const serviceChanges = 'const page = await readRoutedConversation(request, original => client.readConversationChanges(original, options), releaseUnreturned)'
 const mutations: Record<string, [string, string, string]> = {
-  'service-inspect-reparse': ['packages/core/src/public-rpc-service.ts', 'parseConversationReadPageForWindow(page, request)', "(await import('./conversation-changes.js')).parseConversationReadPage(page, request)"],
-  'service-changes-reparse': ['packages/core/src/public-rpc-service.ts', 'parseConversationChangesPageForWindow(page, request)', "(await import('./conversation-changes.js')).parseConversationChangesPage(page, request)"],
+  'service-inspect-reparse': ['packages/core/src/public-rpc-service.ts', serviceInspect, `${serviceInspect}\n        await (await import('./conversation-changes.js')).parseConversationReadPageForWindow(page, request)`],
+  'service-changes-reparse': ['packages/core/src/public-rpc-service.ts', serviceChanges, `${serviceChanges}\n      await (await import('./conversation-changes.js')).parseConversationChangesPageForWindow(page, request)`],
   'reader-copy': ['packages/core/src/conversation-reader.ts', 'delivered = true\n    return parsed', 'delivered = true\n    return structuredClone(parsed)'],
   'copy-items': ['packages/core/src/conversation-changes.ts', "key === 'items' && retainItems ? value : immutablePageValue(value)", 'immutablePageValue(value)'],
   'borrow-source': ['packages/core/src/conversation-changes.ts', 'source.hostId === original.sourceHostId && ', ''],
   'borrow-scope': ['packages/core/src/conversation-changes.ts', ' && same(accepted, original.scope)', ''],
+  'forget-group-view-custody': ['packages/core/src/conversation-reader.ts', 'if (opensView) unreturnedView', 'if (!input.cursor && !input.view) unreturnedView'],
+  'replay-parent-location': ['packages/core/src/conversation-reader.ts', "if (replay && locatesGroup && 'record' in request)", "if (false && replay && locatesGroup && 'record' in request)"],
   'premature-budget': ['packages/core/src/conversation-reader.ts', 'const overflow = Buffer.byteLength(JSON.stringify(result)) - budget', 'parseRoutedConversationPage(page, result, input)\n    const overflow = Buffer.byteLength(JSON.stringify(result)) - budget']
 }
 export default defineConfig({ ...original, root, cacheDir: resolve(root, '.cache/conversation-route-owner'),

@@ -2,7 +2,7 @@ import { afterEach, expect, it } from 'vitest'
 import { AgentMuxClient } from '../src/client.js'
 import { AgentMuxMemoryAgentSessionStore } from '../src/agent-session-store.js'
 import { mintObjectId } from '../src/object-id.js'
-import { forwardConversationInput, forwardConversationPage, readRoutedConversation } from '../src/conversation-reader.js'
+import { forwardConversationPage, readRoutedConversation } from '../src/conversation-reader.js'
 import { consumeConversationWindowPage, parseConversationReadPage, requestRelativeConversationView, type ConversationWindowSnapshot, type ConversationOutlineRow, type ConversationTimelineReadInput } from '../src/conversation.js'
 import { nativeHistoryFixture } from './fixtures/native-history-session.js'
 import { settledConversationOpening } from './helpers/settled-conversation-opening.js'
@@ -123,10 +123,8 @@ it('replays every visible peer and unrelated message at the default route budget
     snapshot = received.snapshot
   }
   const scoped = { ...request, hostId: 'original-host-route' }
-  const route = (input: ConversationTimelineReadInput) => {
-    const origin = forwardConversationInput(input)
-    return readRoutedConversation(input, (maxBytes, replay) => client.readAgentConversation({ ...origin.input, maxBytes, ...(replay ? { cursor: replay } : {}) }), origin.sourceHostId)
-  }
+  const route = (input: ConversationTimelineReadInput) => readRoutedConversation(input, request => client.readAgentConversation(request),
+    view => client.releaseConversationView({ ...ref, view }))
   const first = await route({ ...scoped, view: forwardConversationPage(page, scoped).window.view! })
   page = first
   let fragments = 0, rejectedForeign = false
