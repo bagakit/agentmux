@@ -1,3 +1,4 @@
+import { conversationQuotePreview } from '@agentmux/core/conversation-quote'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { MoteInputReceipt } from './MoteInputReceipt'
 import type { PendingDeliveryLayout } from '../lib/pending-delivery-layout'
@@ -185,13 +186,17 @@ function MessageHistory({ hostId, mailboxOrigin, items, selectedKey, onOpen, onC
     </MessageDeliveryDisclosure> : (inputFailure || state(selected) !== 'complete') && selected.message.source.kind !== 'native'
       ? <p className="composer-mailbox__risk">Original delivery receipt is unavailable. The message is retained.</p> : null}
   </article>}</MailboxLocationContext>
-  const records = recent.map(item => <li key={messageKey(item)}><MailboxRecordRow recordKey={messageKey(item)} label={authorLabel(item)} text={item.message.content}
+  const records = recent.map(item => {
+    const quotePreview = identity(item).speaker.role === 'human' ? conversationQuotePreview(item.message.content, 240) : null
+    return <li key={messageKey(item)}><MailboxRecordRow recordKey={messageKey(item)} label={authorLabel(item)} text={item.message.content}
+    {...(quotePreview === null ? {} : { bodyPreview: quotePreview })}
     avatar={identity(item).avatar} source={<span title={describeConversationInputSource(item.message.source).title}>{describeConversationInputSource(item.message.source).caption}</span>}
     context={identity(item).speaker.external ? <InputChannelSummary speaker={identity(item).speaker} described={identity(item).described} inputs={item.group?.mailbox} /> : null}
     metadata={time(item) === undefined ? null : <MailboxTime value={time(item)} />}
     status={submission(item) ? <span>{submission(item)!.title}</span>
       : state(item) !== 'complete' && item.message.source.kind !== 'native' ? <span className="composer-mailbox__risk">Delivery not confirmed</span> : null}
-    actions={renderNavigation(item)} onOpen={onOpen} /></li>)
+    actions={renderNavigation(item)} onOpen={onOpen} /></li>
+  })
   return rowsOnly ? records : records.length ? <ol className="composer-mailbox__messages" aria-label="Recorded input history">{records}</ol>
     : <MailboxEmpty title="No recorded messages" />
 }

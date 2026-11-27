@@ -1,3 +1,4 @@
+import { conversationQuotePreview } from '@agentmux/core/conversation-quote'
 import { useId, useState, type MouseEvent, type ReactNode } from 'react'
 import type { AgentInputMailboxItem } from '@agentmux/core/agent-input-mailbox'
 import { agentPromptLogicalInputId } from '@agentmux/core/prompt-condition'
@@ -66,8 +67,11 @@ export function InputMailboxRecord({ item, hostId, failed, reading, onCopy, comp
   const label = described?.name || author
   const channelContext = <InputChannelSummary speaker={view.speaker} described={described} inputs={[item]} />
   const previewText = view.previewText ?? view.text ?? group?.primary?.content ?? null
-  const prefix = compact ? previewText?.slice(0,240) ?? '' : ''
-  const preview = compact && view.text !== null && view.contentBoundary === 'wire' ? parseAgentMuxMessagePrefix(prefix)?.body?.trim() || prefix : prefix
+  const limit = compact ? 240 : 320
+  const quotePreview = view.speaker.role === 'human' && previewText ? conversationQuotePreview(previewText, limit) : null
+  const excerpt = quotePreview ?? previewText?.slice(0, limit)
+  const prefix = compact ? excerpt ?? '' : ''
+  const preview = quotePreview === null && compact && view.text !== null && view.contentBoundary === 'wire' ? parseAgentMuxMessagePrefix(prefix)?.body?.trim() || prefix : prefix
   const detailId = `${id}-${encodeURIComponent(key)}`
   const observed = new Date(item.recordedAt)
   const readFailure = inputMailboxReadFailure(failed ?? item)
@@ -119,7 +123,7 @@ export function InputMailboxRecord({ item, hostId, failed, reading, onCopy, comp
       {externalSelection ? null : <div id={detailId} className="composer-mailbox__detail" hidden={!expanded}>{detail}</div>}
     </> : <>
     <div className="input-history__meta"><span data-mailbox-author>{author}</span>{view.speaker.role === 'external' && view.source === view.speaker.external?.actor.application.domain ? null : <span>{view.source}</span>}<span>{retained ? '此前已读 · ' : ''}{view.state}</span><time>{observed.toLocaleString()}</time></div>
-    <p className="input-history__excerpt">{previewText?.slice(0,320) ?? '原正文未随本条观察返回'}</p>
+    <p className="input-history__excerpt">{excerpt ?? '原正文未随本条观察返回'}</p>
     {readFailure ? <p className="input-history__notice" role="status" data-input-read-failure={readFailure}>{readFailureLabel}</p> : null}
     <details open={expanded} onToggle={event => onExpand?.(event.currentTarget.open)}><summary>查看原输入</summary>
       {detail}
