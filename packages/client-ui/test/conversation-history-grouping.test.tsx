@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { AgentSessionHistoryItem, AgentSessionHistoryPage } from '@agentmux/core'
 import { consumeConversationWindowPage } from '@agentmux/core/conversation'
 import { nativeHistoryFixture, jsonl } from '../../core/test/fixtures/native-history-session.js'
+import { settledConversationOpening } from '../../core/test/helpers/settled-conversation-opening.js'
 import { ClientUiProvider, type ClientUiPlatform } from '../src/platform.js'
 import { ConversationView } from '../src/components/ConversationView.js'
 import { ConversationRecordSequence } from '../src/components/ConversationRecordSequence.js'
@@ -96,7 +97,7 @@ it('keeps original per-record usage visible when its raw system record is hidden
   ]), { agentSessionId: sid }); closes.push(f.close)
   await f.store.applyTimelineMutation({ type: 'append', agentSessionId: sid, item: { id: 'original-observation', agentSessionId: sid, kind: 'assistant_message', source: 'native-hook',
     status: 'complete', title: 'Original observation', content: 'Original recorded reply remains readable.', createdAt: 2500, updatedAt: 2500 } })
-  const read = consumeConversationWindowPage(await f.client.readAgentConversation({ hostId: 'local', agentSessionId: sid }))
+  const read = consumeConversationWindowPage(await settledConversationOpening(input => f.client.readAgentConversation(input), { hostId: 'local', agentSessionId: sid }))
   expect(read.kind).toBe('complete'); if (read.kind !== 'complete') throw Error('Original private read must finish')
   const value = projectConversationWindow(read.snapshot)
   expect(value.records.map(record => record.rawId)).toEqual(['before', 'usage', 'original-observation', 'after'])
