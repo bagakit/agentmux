@@ -9,6 +9,7 @@ import { grokChunk, grokDone, grokUpdate, grokUser } from '../../core/test/fixtu
 import { AgentMuxControlServer } from '../../core/src/public-rpc-server.js'
 import { connectAgentMuxRpc } from '../../core/src/public-rpc-client.js'
 import { objectCliEnvironment, runCompiledObjectCli } from '../../core/test/helpers/object-cli-rpc.js'
+import { settledConversationOpening } from '../../core/test/helpers/settled-conversation-opening.js'
 import { consumeConversationWindowPage, type ConversationWindowSnapshot } from '../../core/src/conversation-changes.js'
 import { ConversationView } from '../src/components/ConversationView.js'
 import { NativeProcessObservation } from '../src/components/NativeProcessObservation.js'
@@ -75,7 +76,7 @@ it.each(['claude', 'grok', 'codex'] as const)('%s public progress survives actua
     return reading
   }
   try {
-    const opened = await rpc.call('agent.conversation.inspect', { ...ref, limit: 100 })
+    const opened = await settledConversationOpening(input => rpc.call('agent.conversation.inspect', input), { ...ref, limit: 100 })
     const accepted = consumeConversationWindowPage(opened)
     expect(accepted.kind).toBe('complete')
     if (accepted.kind !== 'complete') throw Error('Small native fixture requires a complete original window')
@@ -88,13 +89,18 @@ it.each(['claude', 'grok', 'codex'] as const)('%s public progress survives actua
     expect(visible.closest('[hidden], [inert]')).toBeNull()
     expect(element.querySelector('.native-process-observation .wf-head[aria-expanded="false"]')).not.toBeNull()
     expect(element.textContent).not.toContain(privateThought)
-    let cli!: Awaited<ReturnType<typeof runCompiledObjectCli>>
-    await act(async () => {
-      cli = await runCompiledObjectCli(['--endpoint', `unix:${socketPath}`, 'agent', 'conversation', 'inspect', '--host', 'local',
-        '--session', ref.agentSessionId, '--limit', '100'], objectCliEnvironment(f.root), '', 30_000)
-    })
-    expect(cli.code, cli.stderr).toBe(0)
-    const cliAccepted = consumeConversationWindowPage(JSON.parse(cli.stdout).result)
+    const cliPage = await settledConversationOpening(async ({ cursor }) => {
+      let cli!: Awaited<ReturnType<typeof runCompiledObjectCli>>
+      await act(async () => {
+        cli = await runCompiledObjectCli(['--endpoint', `unix:${socketPath}`, 'agent', 'conversation', 'inspect', '--host', 'local',
+          '--session', ref.agentSessionId, '--limit', '100', ...(cursor ? ['--cursor', cursor] : [])],
+        objectCliEnvironment(f.root), '', 30_000)
+      })
+      expect(cli.code, cli.stderr).toBe(0)
+      return JSON.parse(cli.stdout).result
+    }, { ...ref, limit: 100 })
+    expect(cliPage.coverage.flatMap(source => source.gaps)).toEqual([])
+    const cliAccepted = consumeConversationWindowPage(cliPage)
     expect(cliAccepted.kind).toBe('complete')
     if (cliAccepted.kind !== 'complete') throw Error('CLI must carry the complete source window')
     expect(projectConversationWindow(cliAccepted.snapshot).records.filter(record => record.original.kind === 'native' && record.original.item.messagePhase === 'progress')
@@ -114,7 +120,10 @@ it.each(['claude', 'grok', 'codex'] as const)('%s public progress survives actua
     expect(element.querySelectorAll('[data-message-phase="final"]')).toHaveLength(1)
     expect(element.querySelector('[data-message-phase="final"]')!.textContent).toContain(final)
     expect(element.textContent).not.toContain(privateThought)
-    const exact = await rpc.call('agent.conversation.inspect', { ...ref, record: messages[0]!.records![0]!.reference! })
+    const originalProgress = speech[0]!.records![0]!
+    const exact = await rpc.call('agent.conversation.inspect', { ...ref, anchor: {
+      record: originalProgress.reference!, revision: originalProgress.revision, frontier: changed.window.checkpoint
+    } })
     const detail = consumeConversationWindowPage(exact)
     expect(detail.kind).toBe('complete')
     if (detail.kind !== 'complete') throw Error('Original progress detail must remain readable')
