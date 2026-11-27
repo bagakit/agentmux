@@ -20,7 +20,7 @@ export default defineConfig({ ...base, cacheDir: '.cache/conversation-coverage-b
       'preempt-on-opening-ready': ['else if (observation.code === CONVERSATION_SOURCE_OPENING_READY)', 'else if (false)'],
       'ignore-batched-settlement': ['view.loading, view.settledReads, view.held', 'view.loading, view.held'],
       'skip-reopened-epoch': ['? reopenedEpochCursor(prior, result.snapshot) : undefined', '? undefined : undefined'],
-      'skip-exact-view-recovery': ["recovery = 'replay'; assembly = undefined; cursor = undefined", 'throw error'],
+      'skip-exact-view-recovery': ["recovery = 'replay'; sourceCursor = undefined", 'throw error'],
       'ignore-coverage-direction': ['readingWindow.cancelCoverage()', 'void 0'],
       'stop-on-coverage-budget': ["receipt = await view.readDirection('older', original, progress)", 'return null'],
       'rely-on-rendered-coverage-budget': ["if (direction === 'earlier' && receipt?.snapshot === original &&", "if (coverageLoading && direction === 'earlier' && receipt?.snapshot === original &&"],
