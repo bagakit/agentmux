@@ -8,6 +8,7 @@ import { checkpointAgentOperations, restorePersistedUiState, useAppStore } from 
 import { restorePersistedWorkbench } from '../../../src/renderer/src/lib/workbench-persistence'
 import { addWorkbenchRegion, createWorkbenchTab } from '../../../src/renderer/src/lib/workbench-tabs'
 import { desktopSpatialGraph } from '../../../src/renderer/src/lib/desktop-spatial-state'
+import { readFocusAgentPresentation } from '../../../src/renderer/src/lib/desktop-presentation'
 import { workbenchSelectionCatalog } from '../../../src/renderer/src/lib/desktop-focus-navigation'
 import { spaceMountKey } from '../../../src/shared/space-mount'
 import '../../../src/renderer/src/styles/index.css'
@@ -277,17 +278,19 @@ if(localTaskScene || agentPinsScene || window.__agentMentionsScene){
  dispose()
  useAppStore.setState(arranged,true)
  globalThis.__taskLayoutAdmitWriter()
- if (window.__focusCreationScene) {
+ if (window.__focusCreationScene || agentPinsScene) {
   const historySources = api.sessions.historySources
-  const subjects = [
+  const originalRelations = agentPinsScene ? [['working','working',{kind:'runtime',runtimeId:foreignRegion.execution.runtimeId}]] : [
    ['coverage', 'working', {kind:'local'}], ['reviews', 'working', {kind:'local'}], ['audit', 'coverage', {kind:'local'}],
    ['mobile', 'working', {kind:'local'}], ['permission', 'working', {kind:'local'}],
    ['summary', 'working', {kind:'runtime',runtimeId:'unconfirmed-creator-device'}],
-  ].map(([id, parent, owner]) => {
+  ]
+  const subjects = originalRelations.map(([id, parent, owner]) => {
    const session = sessions.find(row => row.id === id)
+   const runId = owner.kind === 'runtime' && owner.runtimeId === foreignRegion.execution.runtimeId ? foreignRegion.runId : 'original-run-'+parent
    return {agentSessionId:id,hostId:'local',state:'active',history:{
     providerId: session.providerId,executorId: session.executorId,workspacePath: session.workspacePath,createdAt:now,
-    creation:{createOperationId:'original-creation-'+id,initialPrompt:'not-requested',createdBy:{agentSessionId:parent,owner,run:{runId:'original-run-'+parent}}}
+    creation:{createOperationId:'original-creation-'+id,initialPrompt:'not-requested',createdBy:{agentSessionId:parent,owner,run:{runId}}}
    }}
   })
   api.sessions.historySources = async options => {
@@ -321,6 +324,14 @@ if (agentPinsScene) {
  const savedReading = sessions[readingIndex]
  window.agentPinsProof = {
   restored: restoreLayout,
+  reveal(hostId, agentSessionId) {
+   useAppStore.getState().revealFocusAgent({hostId, agentSessionId})
+  },
+  revealObservation() {
+   const { focusAgentReveal } = useAppStore.getState()
+   return {pending: focusAgentReveal?.pending, observation: readFocusAgentPresentation(focusAgentReveal)}
+  },
+  clearReveal() { useAppStore.getState().clearFocusAgentReveal() },
   readGraph() {
    const state = useAppStore.getState()
    return {tabs: state.tabs, layouts: state.layouts, drafts: state.agentComposerDrafts}

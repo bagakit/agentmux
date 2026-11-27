@@ -2,7 +2,8 @@ const assert = require('node:assert/strict')
 const { focus, taskLayoutControls } = require('./task-layout-controls.cjs')
 
 const pinned = focus + ' section[data-focus-pin-group]'
-const ordinary = '.focus-context-group__cards button.focus-context[data-session-id]'
+const cardButton = 'button.focus-context[data-session-id]'
+const ordinary = 'section[data-bucket] .focus-context-group__cards ' + cardButton
 const task = id => focus + ` ${ordinary}[data-session-id=${JSON.stringify(id)}]`
 const projectTask = (project, id) => focus + ` [data-project-group-key='${JSON.stringify(['local', project])}'] ${ordinary}[data-session-id=${JSON.stringify(id)}]`
 const workface = '.global-session-workspace'
@@ -16,7 +17,7 @@ const exactPins = [
 
 // Runs in Chromium. Text ranges follow the original Agent's copy through both layouts.
 function measureCard(button, name, recap) {
-  const card = button.closest('li'), group = card.closest('[data-focus-pin-group]'), list = card.closest('ul')
+  const card = button.closest('.focus-context-card[data-focus-agent-pin]'), group = card.closest('[data-focus-pin-group]'), list = card.closest('.focus-context-group__cards')
   const project = group.closest('[data-lane-id]')
   const box = node => {
     if (!node?.getClientRects().length) return null
@@ -55,18 +56,23 @@ function measureCard(button, name, recap) {
   }
   const header = Array.from(group.querySelectorAll('header, h1, h2, h3, h4, h5, h6, [role="heading"]'))
     .find(node => /Pinned/.test(node.innerText) && box(node)?.height > 0)
-  const device = button.querySelector('[data-focus-device]')
+  const device = card.querySelector('[data-focus-device]')
   const peer = project.querySelector('section[data-bucket] :is(header,h2,h3,h4,[role="heading"])')
-  const siblings = Array.from(group.querySelectorAll('li[data-focus-agent-pin]'), pin => ({
-    key: pin.dataset.focusAgentPin, sameList: pin.closest('ul') === list, ...box(pin),
-    openText: pin.querySelector('button[aria-label^="Open "]')?.innerText,
+  const siblings = Array.from(group.querySelectorAll('[data-focus-agent-pin]'), pin => ({
+    key: pin.dataset.focusAgentPin, mode: pin.dataset.pinMode, sameList: pin.parentElement === list, ...box(pin),
   }))
   const remove = card.querySelector('button[aria-label^="Unpin "]')
   const mark = button.querySelector('[data-focus-state-icon]')
-  return {box: box(card), open: box(button), remove: box(remove), group: box(group), heading: header?.innerText,
+  const removeRect = box(remove)
+  const target = removeRect && document.elementFromPoint(removeRect.left + removeRect.width / 2, removeRect.top + removeRect.height / 2)
+  return {native: button.hasAttribute('data-focus-scan-card') && !button.matches('.focus-context--list') &&
+      Boolean(button.querySelector('.focus-context__identity strong') && button.querySelector('.focus-context__scan-meta') &&
+        button.querySelector('.focus-context__recap') && card.querySelector('[data-focus-card-footer]')),
+    host: card.dataset.focusAgentHost, session: card.dataset.focusAgentSession, presentation: card.dataset.focusPresentationSession,
+    removeHit: remove?.contains(target), box: box(card), open: box(button), remove: box(remove), group: box(group), heading: header?.innerText,
     headingBox: box(header), peer: box(peer), list: box(list), siblings, title: visibleText(button, name),
     recap: visibleText(button, recap), state: mark?.dataset.focusStateIcon, stateBox: box(mark),
-    interruption: visibleText(button, 'Interrupted'), device: device && {id: device.dataset.focusDevice, label: device.title, box: box(device)},
+    interruption: box(card.querySelector('.focus-context__recovery-route')), device: device && {id: device.dataset.focusDevice, label: device.title, box: box(device)},
     description: [button.getAttribute('aria-label'), button.getAttribute('aria-description')].filter(Boolean).join(' · ')}
 }
 
@@ -74,11 +80,11 @@ module.exports = async function exerciseAgentPins({ win, read, until, settle, cl
   const renderer = win.webContents.debugger
   const layouts = taskLayoutControls({ read, until, click })
   const query = selector => `document.querySelector(${JSON.stringify(selector)})`
-  const shortcut = key => pinned + ` li[data-focus-agent-pin=${JSON.stringify(key)}] button[aria-label^="Open "]`
+  const shortcut = key => pinned + ` .focus-context-card[data-focus-agent-pin=${JSON.stringify(key)}] ${cardButton}`
   const pinEntries = () => read(`Array.from(document.querySelectorAll(${JSON.stringify(pinned + ' [data-focus-agent-pin]')})).map(entry => {
-    const open = entry.querySelector('button[aria-label^="Open "]') ?? entry.firstElementChild
-    const name = open.getAttribute('aria-label')?.slice(5).split(' · ')[0] ?? open.title
-    return {name, detail: open.innerText, actionable: open.tagName === 'BUTTON',
+    const open = entry.querySelector(${JSON.stringify(cardButton)})
+    const name = open?.querySelector('strong')?.textContent ?? entry.querySelector('button[aria-label^="Unpin "]')?.getAttribute('aria-label').slice(6).split(' from ')[0]
+    return {name, detail: entry.innerText, actionable: Boolean(open),
       scope: entry.closest('[data-focus-pin-group]').dataset.focusPinGroup, inGroup: Boolean(entry.closest('.focus-project-lanes__track'))}
   })`)
   const workfaceDraft = () => read(`${query(workface + ' [data-owner-tab="ordinary-tab"][data-owner-region="ordinary-region"] textarea')}?.value`)
@@ -225,6 +231,29 @@ module.exports = async function exerciseAgentPins({ win, read, until, settle, cl
     await settle()
   }
 
+  async function assertSearchOption(selector) {
+    await key('ArrowDown', 'ArrowDown', 40)
+    await until('keyboard search resolves one exact visible presentation', () => read(`(() => {
+      const id = ${query(search)}.getAttribute('aria-activedescendant')
+      if (!id) return false
+      const matches = document.querySelectorAll('#' + CSS.escape(id))
+      return matches.length === 1 && matches[0] === ${query(selector)} && matches[0].dataset.searchActive === 'true'
+    })()`))
+  }
+
+  async function assertLocalReveal(selector) {
+    const expected = {hostId: 'local', agentSessionId: 'working', presentationSessionId: 'working'}
+    await read("window.agentPinsProof.reveal('local', 'working')")
+    await until('the Desktop observes the single original visible Agent after reveal', async () => {
+      const {pending, observation} = await read('window.agentPinsProof.revealObservation()')
+      return pending === false && observation?.state === 'visible' && observation.hostId === expected.hostId &&
+        observation.agentSessionId === expected.agentSessionId && observation.presentationSessionId === expected.presentationSessionId
+    })
+    assert.ok(await read(`${query(selector)}.closest('[data-focus-agent-selected="true"]') !== null`))
+    await read('window.agentPinsProof.clearReveal()')
+    await settle()
+  }
+
   await until('the local and Source Agents are visible', () => read(`window.agentPinsProof && !!${query(task('working'))} && Array.from(document.querySelectorAll(${JSON.stringify(focus + ' strong')})).some(name => name.textContent === window.unifiedFocusProof.foreignName)`))
   const { localName, foreignName } = await read('({localName:window.unifiedFocusProof.localName, foreignName:window.unifiedFocusProof.foreignName})')
   const archiveTask = projectTask('original-archive', 'interrupted')
@@ -234,36 +263,57 @@ module.exports = async function exerciseAgentPins({ win, read, until, settle, cl
   const names = [localName, foreignName, otherProjectName]
   const foreignTask = task(await read("JSON.stringify(['source-agent', window.unifiedFocusProof.foreignRuntime, 'working'])"))
   const [localPin, sourcePin, archivePin] = exactPins.map(shortcut)
-  const [foreignReply, foreignInput] = await read('[window.unifiedFocusProof.foreignReply, window.unifiedFocusProof.foreignInput]')
+  const [foreignReply, foreignInput, localReply] = await read('[window.unifiedFocusProof.foreignReply, window.unifiedFocusProof.foreignInput, window.unifiedFocusProof.localReply]')
   const archiveReply = '原始分析内容与恢复位置仍然保留。'
-  async function priorityCard(selector, name, recap) {
+  function originalCard(button) {
+    const slot = button.closest('[data-focus-card-key]')
+    const header = button.querySelector('.focus-context__identity')
+    const detail = button.querySelector('.focus-context__detail')
+    const metrics = node => {
+      const css = getComputedStyle(node)
+      return [css.fontSize, css.lineHeight]
+    }
+    return {session:button.dataset.sessionId, state:button.dataset.state, bucket:button.dataset.bucket,
+      name:header.querySelector('strong').textContent, stateIcon:header.querySelector('[data-focus-state-icon]').dataset.focusStateIcon,
+      recap:detail.querySelector('.focus-context__recap').textContent, titleStyle:metrics(header.querySelector('strong')), recapStyle:metrics(detail),
+      replyLines:getComputedStyle(detail.querySelector('.markdown-excerpt')).webkitLineClamp,
+      footer:Boolean(slot.querySelector('[data-focus-card-footer]'))}
+  }
+  async function pinnedCard(selector, name, recap) {
     const button = query(selector)
-    await read(`${button}.closest('li').scrollIntoView({block:'center'})`)
+    await read(`${button}.closest('[data-focus-agent-pin]').scrollIntoView({block:'center'})`)
     await until('the pinned card renders its original recap', () => read(`${button}.innerText.includes(${JSON.stringify(recap)})`))
     const facts = await read(`(${measureCard})(${button}, ${JSON.stringify(name)}, ${JSON.stringify(recap)})`)
     assert.match(facts.heading ?? '', /^Pinned\s*\d+$/, 'Pinned has its own visible section heading and count')
     assert.equal(Number(facts.heading.match(/\d+/)[0]), facts.siblings.length, 'Pinned counts the cards in this group')
     assert.ok(facts.headingBox.bottom <= facts.list.top + 1, 'The Pinned heading sits above its cards')
     assert.ok(facts.siblings.every(item => item.sameList), 'Both placements share the same card list')
-    assert.ok(facts.remove?.width && facts.remove.height && facts.open.right <= facts.remove.left + 1 &&
-      facts.remove.right <= facts.box.right + 1, 'Unpin has an independent hit area within the card')
+    assert.ok(facts.native, 'Both pin modes render the original scan card, metadata, recap and footer')
+    assert.ok(facts.remove?.width && facts.remove.height && facts.removeHit && facts.remove.right <= facts.box.right + 1,
+      `The separate unpin button receives its center hit inside the card: ${JSON.stringify(facts)}`)
     assert.ok(facts.stateBox?.width > 0 && facts.stateBox.height > 0, 'The card retains its state mark')
     for (const [part, measurement] of Object.entries({title:facts.title, recap:facts.recap})) {
-      assert.ok(measurement?.lines === 1 && measurement.visibleWidth >= measurement.prefixWidth,
-        `The original ${part} occupies one legible line: ${JSON.stringify(measurement)}`)
+      assert.ok(measurement?.visibleWidth >= measurement?.prefixWidth && measurement.prefixWidth > 0,
+        `The original ${part} remains legible: ${JSON.stringify(measurement)}`)
     }
-    assert.ok(facts.recap.top > facts.title.top + 4, 'The one-line recap sits below the card title')
+    assert.ok(facts.recap.top > facts.title.top + 4, 'The original recap sits below the card title')
     assert.ok(facts.recap.bottom <= facts.box.bottom + 1, 'The recap fits within the card')
     return facts
   }
   async function assertMixedPriority(size) {
-    const card = await priorityCard(sourcePin, foreignName, foreignReply)
+    const card = await pinnedCard(sourcePin, foreignName, foreignReply)
     assert.deepEqual(card.siblings.map(item => item.key), [exactPins[1], exactPins[0]], 'Priority cards precede ordinary pins')
     assert.equal(card.device?.id, 'analysis-device', 'The original Source execution device remains identifiable')
     assert.ok(card.device.box?.width > 0)
     assert.match(card.device.label, /Analysis workstation.*Connection unconfirmed/, 'The original device name and connection remain discoverable')
     const [priority, ordinary] = card.siblings
-    assert.equal(ordinary.openText.trim(), localName, 'The ordinary pin shows only the original title')
+    assert.deepEqual([priority.mode, ordinary.mode], ['pinned-only', 'both'])
+    const local = await pinnedCard(localPin, localName, localReply)
+    assert.equal(local.session, 'working')
+    assert.equal(local.host, 'local')
+    assert.notEqual(local.presentation, card.presentation, 'Source and local same-SID cards retain their own presentation')
+    const delta = Math.abs(ordinary.width - priority.width)
+    assert.ok(delta <= 1, `Both placement modes use equal grid tracks: ${delta}`)
     assert.ok(card.peer?.height > 0 && card.headingBox.top < card.peer.top &&
       Math.abs(card.headingBox.left - card.peer.left) <= 12, 'Pinned precedes the task buckets at the same indentation')
     if (size === 'wide') {
@@ -273,8 +323,40 @@ module.exports = async function exerciseAgentPins({ win, read, until, settle, cl
       assert.ok(ordinary.top >= priority.bottom - 1 && Math.abs(ordinary.left - priority.left) <= 2,
         `Narrow projects wrap the entire next pin: ${JSON.stringify(card.siblings)}`)
     }
-    if (size === 'wide') assert.ok(card.box.width < card.group.width - ordinary.width, 'The priority card leaves space for its neighbor')
+    await read(`${query(sourcePin)}.closest('[data-focus-pin-group]').scrollIntoView({block:'nearest'})`)
     return card
+  }
+  // Compare painted SVG ring centers with the two *specific* interactive copies.
+  async function measureConnection(from, to) {
+    return read(`(() => {
+      const endpoints = [${query(from)}, ${query(to)}].map((button, index) => {
+        const slot = button.closest('[data-focus-card-key]')
+        const direction = index === 0 ? 'outgoing' : 'incoming'
+        const key = slot.dataset.focusCardKey
+        const mark = slot.querySelector('[data-focus-creation-port="' + direction + '"]')
+        const ring = document.querySelector('[data-focus-creation-ring-card=' + CSS.escape(key) + '][data-focus-creation-ring="' + direction + '"]')
+        const badge = mark?.getBoundingClientRect(), svg = ring?.ownerSVGElement.getBoundingClientRect()
+        const distance = badge && svg ? Math.hypot(badge.x + badge.width / 2 - svg.x - ring.cx.baseVal.value,
+          badge.y + badge.height / 2 - svg.y - ring.cy.baseVal.value) : null
+        return {key, direction, pin: slot.dataset.pinMode ?? null, mark: badge?.toJSON(), distance}
+      })
+      const lines = [...document.querySelectorAll('.focus-creation-line')].filter(line => line.dataset.focusCreationFrom === endpoints[0].key &&
+        line.dataset.focusCreationTo === endpoints[1].key && line.getTotalLength() > 0)
+      return {endpoints, lines: lines.length}
+    })()`)
+  }
+  async function assertConnection(layout, placement, local) {
+    let facts
+    try {
+      await until('one painted relationship connects the selected visible card and original Source', async () => {
+        facts = await measureConnection(sourcePin, local)
+        return facts.lines === 1 && facts.endpoints.every(end => end.distance !== null && end.distance <= 1)
+      })
+    } catch (error) {
+      throw new Error(`${error.message} (${layout}, ${placement}): ${JSON.stringify(facts)}`)
+    }
+    result.pinConnections.push({layout, placement, ...facts})
+    await frame(`connected-${layout}-${placement}`, `The Source creator connects to the selected ${placement} copy of its local child in ${layout}`)
   }
   const assertFinalPlacements = async () => {
     await originalPins()
@@ -283,7 +365,7 @@ module.exports = async function exerciseAgentPins({ win, read, until, settle, cl
     assert.equal(await shown(archiveTask), false, 'The archived project keeps its explicit only placement')
     assert.ok(await shown(siblingTask), 'The same Agent in the other group keeps its original list row')
     for (const [entry, mode] of [[localPin, 'both'], [sourcePin, 'pinned-only'], [archivePin, 'pinned-only']]) {
-      await assertPlacementMark(`${query(entry)}.closest('li')`, mode)
+      await assertPlacementMark(`${query(entry)}.closest('[data-focus-agent-pin]')`, mode)
     }
     return { local: 'both', source: 'pinned-only', archive: 'pinned-only', siblingListed: true }
   }
@@ -335,6 +417,11 @@ module.exports = async function exerciseAgentPins({ win, read, until, settle, cl
   await frame('pin-menu-cards', 'The original Cards menu exposes the specific Agent pin action')
   await chooseMenuAction()
   await until('pin appears without replacing a task', async () => (await pinEntries()).length === 1)
+  await until('ordinary and pinned cards both carry the original local response', () => read(
+    `[${query(localPin)}, ${query(task('working'))}].every(button => button?.innerText.includes(window.unifiedFocusProof.localReply))`))
+  const originalCardFacts = await read(`(${originalCard})(${query(task('working'))})`)
+  assert.deepEqual(await read(`(${originalCard})(${query(localPin)})`), originalCardFacts,
+    'The pinned copy has the ordinary Working card’s original content, header, footer, typography and reply preference')
   assert.deepEqual(await selected(), localSelection, 'Pinning does not select a new workface')
   assert.equal(await rowCount(), originalRowCount, 'Pinning leaves the original Task rows intact')
 
@@ -353,7 +440,9 @@ module.exports = async function exerciseAgentPins({ win, read, until, settle, cl
   await chooseMenuAction('Rename Agent')
   const editor = pinned + ' input[aria-label^="Rename Agent"]'
   await until('the pinned Agent opens the shared original name editor', () => read(`document.activeElement === ${query(editor)} && ${query(editor)}?.value === window.unifiedFocusProof.localName`))
-  await frame('pinned-agent-rename', 'The pinned shortcut uses the original Agent name editor')
+  assert.ok(await read(`${query(editor)}.closest('[data-focus-scan-card]')?.querySelector('.focus-context__recap')?.textContent.includes(window.unifiedFocusProof.localReply)`),
+    'Renaming in place retains the original card and its recap')
+  await frame('pinned-agent-rename', 'The original Agent card retains its recap while editing its name')
   await key('Escape', 'Escape', 27)
   assert.ok(await read(`document.activeElement === ${query(localPin)}`), 'Cancelling rename restores the pinned shortcut')
   assert.equal(await taskMenu(sourcePin, true), 'Unpin from group')
@@ -372,19 +461,26 @@ module.exports = async function exerciseAgentPins({ win, read, until, settle, cl
     const entries = await pinEntries()
     return entries.length === 1 && entries[0].name === foreignName
   })
-  await frame('pins-filtered', 'The original Focus search narrows the shortcuts without deleting preferences')
+  await assertSearchOption(foreignTask)
+  await frame('pins-filtered', 'One keyboard result selects the ordinary Source card while its pin remains visible')
   await checkpoint()
   await filter('')
   await originalPins()
+  await assertLocalReveal(task('working'))
+  await pinMode(localPin, {current:'both', next:'pinned-only', keyboard:true})
+  assert.equal(await shown(task('working')), false, 'A local pin-only reveal must use the original pinned card')
+  await assertLocalReveal(localPin)
+  await pinMode(localPin, {current:'pinned-only', next:'both', keyboard:true})
+  await until('the original row returns after verifying its pin-only reveal', () => shown(task('working')))
 
-  await pinControl(foreignName, 'button[aria-label^="Open "]')
+  await pinControl(foreignName, cardButton)
   const exactSourceRegions = ['source-region-3', 'source-region-5'].map(regionId =>
     JSON.stringify(['original-local-runtime', 'original-project-space', 'source-tab-3', regionId]))
   const shownSourceRegions = () => read(`Array.from(document.querySelectorAll(${JSON.stringify(workface + ' [data-source-region]')})).map(region => region.dataset.sourceRegion).sort()`)
   await until('Source pin opens both original Regions in its original mixed Tab', async () =>
     JSON.stringify(await shownSourceRegions()) === JSON.stringify(exactSourceRegions))
   await frame('pin-source-workface', 'The Source shortcut opens its original mixed workface')
-  await pinControl(localName, 'button[aria-label^="Open "]')
+  await pinControl(localName, cardButton)
   await until('local pin returns to the original local Region and unsent draft', async () => await workfaceDraft() === originalFacts.drafts.working)
   assert.deepEqual(await selected(), localSelection)
   result.navigation = {sourceTab: 'source-tab-3', sourceRegions: exactSourceRegions, localTab: 'ordinary-tab', localRegion: 'ordinary-region', originalDraft: true}
@@ -434,18 +530,18 @@ module.exports = async function exerciseAgentPins({ win, read, until, settle, cl
   await read('window.unifiedFocusProof.theme("dark")')
   await pinMode(archiveTask, {current:'both', next:'pinned-only', screenshot:'pin-type-pointer-dark'})
   await until('Cards suppresses only the ordinary Archive row', async () => !await shown(archiveTask) && await shown(archivePin) && await shown(siblingTask))
-  await assertPlacementMark(`${query(archivePin)}.closest('li')`, 'pinned-only')
+  await assertPlacementMark(`${query(archivePin)}.closest('[data-focus-agent-pin]')`, 'pinned-only')
   win.setContentSize(1760, 900)
   await settle()
-  const interrupted = await priorityCard(archivePin, otherProjectName, archiveReply)
-  assert.ok(interrupted.interruption?.visibleWidth >= interrupted.interruption?.prefixWidth, 'The interrupted card shows its short status')
+  const interrupted = await pinnedCard(archivePin, otherProjectName, archiveReply)
+  assert.ok(interrupted.interruption?.width > 0, 'The interrupted card exposes its recovery action in the original footer')
   assert.match(interrupted.description, /interrupted/i, 'The card identifies the original interruption')
   assert.match(interrupted.description, /cause unknown/i, 'The card exposes the original unconfirmed cause')
   await frame('only-cards-dark', 'The Archive pin carries its state while the same Agent retains its ordinary row in the other project')
   win.setContentSize(440, 810)
   await settle()
   await read(`${query(archivePin)}.scrollIntoView({block:'nearest'}); ${query(archivePin)}.focus()`)
-  const narrowInterrupted = await priorityCard(archivePin, otherProjectName, archiveReply)
+  const narrowInterrupted = await pinnedCard(archivePin, otherProjectName, archiveReply)
   assert.equal(narrowInterrupted.state, interrupted.state)
   assert.equal(narrowInterrupted.description, interrupted.description)
   await frame('only-cards-narrow-dark', 'A narrow pane keeps the original interrupted Agent, its state and its removal action together')
@@ -461,12 +557,12 @@ module.exports = async function exerciseAgentPins({ win, read, until, settle, cl
   await until('closing the interrupted Agent returns focus to its card', () => read(`document.activeElement === ${query(archivePin)} && !${query(archiveReader)}`))
   await layouts.choose('list')
   await read('window.unifiedFocusProof.theme("light")')
-  const listInterruptedNarrow = await priorityCard(archivePin, otherProjectName, archiveReply)
-  await frame('only-list-narrow-light', 'The compact card shows the original interruption, its one-line recap and Unpin in narrow List mode')
+  const listInterruptedNarrow = await pinnedCard(archivePin, otherProjectName, archiveReply)
+  await frame('only-list-narrow-light', 'The original Agent card shows recovery, recap and Unpin in narrow List mode')
   win.setContentSize(1760, 900)
   await settle()
-  const listInterruptedWide = await priorityCard(archivePin, otherProjectName, archiveReply)
-  await frame('only-list-wide-light', 'The same compact card and original recap remain in wide List mode')
+  const listInterruptedWide = await pinnedCard(archivePin, otherProjectName, archiveReply)
+  await frame('only-list-wide-light', 'The same Agent card and original recap remain in wide List mode')
   win.setContentSize(1100, 850)
   await settle()
   assert.equal(await shown(archiveTask), false, 'Compact list honors the same placement')
@@ -475,18 +571,26 @@ module.exports = async function exerciseAgentPins({ win, read, until, settle, cl
   await until('switching back restores its original ordinary row', () => shown(archiveTask))
   await pinMode(sourcePin, {current:'both', next:'pinned-only', keyboard:true})
   result.priority = {layouts: {}, interrupted: {cards: {wide: interrupted, narrow: narrowInterrupted}, list: {wide: listInterruptedWide, narrow: listInterruptedNarrow}}}
+  result.pinConnections = []
   for (const [layout, theme] of [['list', 'light'], ['cards', 'dark']]) {
     win.setContentSize(1760, 900)
     await settle()
     if (layout === 'cards') await layouts.choose(layout)
     await read(`window.unifiedFocusProof.theme(${JSON.stringify(theme)})`)
     const wide = await assertMixedPriority('wide')
-    await frame(`priority-${layout}-wide-${theme}`, 'Pinned groups the compact Source and ordinary cards under the same heading')
+    assert.deepEqual(await read(`(${originalCard})(${query(localPin)})`), originalCardFacts, 'Both layouts retain the original Working scan card')
+    await frame(`priority-${layout}-wide-${theme}`, 'Pinned groups the original Source and local Agent cards under the same heading')
+    await click(localPin)
+    await assertConnection(layout, 'pinned', localPin)
+    const localTask = task('working')
+    await read(`${query(localTask)}.focus()`)
+    await key('Enter', 'Enter', 13)
+    await assertConnection(layout, 'ordinary', localTask)
     win.setContentSize(360, 810)
     await settle()
     const narrow = await assertMixedPriority('narrow')
     assert.ok(wide.group.width >= 600 && narrow.group.width <= 360, 'The actual project surface is measured in wide and narrow layouts')
-    await frame(`priority-${layout}-narrow-${theme}`, 'The narrow Pinned section wraps whole cards while the original recap stays on one line')
+    await frame(`priority-${layout}-narrow-${theme}`, 'The narrow Pinned section wraps the original Agent cards and their recaps')
     win.setContentSize(1100, 850)
     await settle()
     await read(`${query(sourcePin)}.focus()`)
@@ -502,7 +606,7 @@ module.exports = async function exerciseAgentPins({ win, read, until, settle, cl
     assert.equal(await taskMenu(sourcePin, layout === 'list'), 'Unpin from group')
     assert.ok(await read(`${query('.focus-context-menu')}.innerText.includes(window.unifiedFocusProof.foreignName)`))
     await key('Escape', 'Escape', 27)
-    await pinControl(localName, 'button[aria-label^="Open "]')
+    await pinControl(localName, cardButton)
     await until('the original local draft returns from the priority Source', async () => await workfaceDraft() === originalFacts.drafts.working)
     result.priority.layouts[layout] = {wide, narrow, read: {name: foreignName, reply: foreignReply, input: foreignInput}, opened: exactSourceRegions}
   }
@@ -511,10 +615,9 @@ module.exports = async function exerciseAgentPins({ win, read, until, settle, cl
   await read('window.unifiedFocusProof.theme("light")')
   await filter(foreignName)
   await until('only the matching Source shortcut remains', async () => (await pinEntries()).length === 1 && await shown(sourcePin) && !await shown(foreignTask))
-  await key('ArrowDown', 'ArrowDown', 40)
-  await until('the keyboard search result identifies the visible fixed-only shortcut', () => read(`document.getElementById(${query(search)}.getAttribute('aria-activedescendant')) === ${query(sourcePin)}`))
+  await assertSearchOption(sourcePin)
   assert.ok(await read(`(() => {
-    const button = ${query(sourcePin)}, entry = button.closest('li'), list = entry.closest('ul').getBoundingClientRect()
+    const button = ${query(sourcePin)}, entry = button.closest('[data-focus-agent-pin]'), list = entry.closest('.focus-context-group__cards').getBoundingClientRect()
     return [button, entry.querySelector('button[aria-label^="Unpin "]')].every(control => {
       const rect = control.getBoundingClientRect()
       return rect.top >= list.top - 1 && rect.bottom <= list.bottom + 1 && rect.height > 0
@@ -524,7 +627,7 @@ module.exports = async function exerciseAgentPins({ win, read, until, settle, cl
   await key('Enter', 'Enter', 13)
   await until('search opens the original Source Regions', async () => JSON.stringify(await shownSourceRegions()) === JSON.stringify(exactSourceRegions))
   await filter('')
-  await pinControl(localName, 'button[aria-label^="Open "]')
+  await pinControl(localName, cardButton)
   await until('the original local workface returns from the searched Source', async () => await workfaceDraft() === originalFacts.drafts.working)
   assert.equal(await taskMenu(sourcePin, true), 'Unpin from group')
   await chooseMenuAction()
@@ -539,7 +642,7 @@ module.exports = async function exerciseAgentPins({ win, read, until, settle, cl
   await frame('placements-after-settings-light', 'The changed default applies to the newly pinned Source, while both older choices retain their placement')
   await read(`${query(sourcePin)}.focus()`)
   await key('Tab', 'Tab', 9)
-  assert.ok(await read(`document.activeElement === ${query(sourcePin)}.closest('li').querySelector('button[aria-label^="Unpin "]')`))
+  assert.ok(await read(`document.activeElement === ${query(sourcePin)}.closest('[data-focus-agent-pin]').querySelector('button[aria-label^="Unpin "]')`))
   assert.ok(await read(`Boolean(document.activeElement.querySelector('[data-semantic-icon="action.unpin"]').getClientRects().length)`))
   assert.equal(await read(`document.activeElement.getAttribute('aria-description')`), 'Pinned only')
   await frame('unpin-keyboard-light', 'Keyboard focus exposes the removal action on the same original Source pin')

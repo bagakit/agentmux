@@ -22,7 +22,7 @@ const renameMutation = process.env.AGENTMUX_FOCUS_RENAME_MUTATION
 assert.ok(!inlineRename || !renameMutation || ['hide-edit-body', 'separate-edit-actions'].includes(renameMutation), 'Known Focus rename mutation')
 const mentions=process.argv[4]==='--agent-mentions'
 const agentPins=process.argv[4]==='--agent-pins', pinMutation=process.env.AGENTMUX_FOCUS_PIN_MUTATION
-assert.ok(!agentPins || !pinMutation || ['unqualified-sid','unscoped-groups','omit-shortcut-menu','discard-pin-mode','identical-pin-glyphs','omit-priority-recap','full-width-pin-card','wrap-pin-recap','shortcuts-first','hide-pinned-heading','split-pin-list'].includes(pinMutation),'Known Focus Agent pin mutation')
+assert.ok(!agentPins || !pinMutation || ['unqualified-sid','unscoped-groups','omit-pin-menu','discard-pin-mode','identical-pin-glyphs','omit-both-recap','omit-priority-recap','full-width-pin-card','shortcuts-first','hide-pinned-heading','use-list-rows','duplicate-search-target'].includes(pinMutation),'Known Focus Agent pin mutation')
 assert.ok(!creationRelations || !creationMutation || ['omit-creation', 'ignore-route-obstacles', 'omit-creation-hover', 'same-direction-glyph', 'sideways-arrow-tangent', 'detach-creation-scroll', 'omit-related-paint', 'offset-ring-endpoint'].includes(creationMutation), 'Known Focus creation mutation')
 const layoutMutation=process.env.AGENTMUX_FOCUS_LAYOUT_MUTATION
 assert.ok(!taskLayout || !layoutMutation || ['omit-layout','hide-mandatory','repeat-result-idle','unqualified-subagents','omit-row-summary','expand-known-recovery','omit-detail-motion','ignore-interaction-range'].includes(layoutMutation),'Known Focus task layout mutation')
@@ -203,22 +203,22 @@ try{
       transformations.push({ path: relative(root, path), mutation: pinMutation, sourceSHA256: hash(source), loadedSHA256: hash(code) })
       return { contents: code, loader: 'ts' }
     }
-    if (agentPins && pinMutation === 'omit-priority-recap' && component === 'FocusTaskListContent.tsx') {
-      const target = '{excerpt ? <span className="focus-agent-pin__summary">'
-      assert.equal(source.split(target).length, 2, 'One priority row renders the real recap')
-      const code = source.replace(target, '{false ? <span className="focus-agent-pin__summary">')
+    if (agentPins && ['hide-pinned-heading','shortcuts-first','use-list-rows'].includes(pinMutation) && component === 'FocusPinnedAgents.tsx') {
+      const variants = {
+        'hide-pinned-heading': ['label="Pinned"', 'label=""'],
+        'shortcuts-first': ['entries.concat(shortcuts)', 'shortcuts.concat(entries)'],
+        'use-list-rows': ['<FocusContextCards {...cards}', '<FocusContextCards {...cards} list'],
+      }
+      const [target, replacement] = variants[pinMutation]
+      assert.equal(source.split(target).length, 2, 'The mutation reaches the shared Pinned card projection')
+      const code = source.replace(target, replacement)
       transformations.push({ path: relative(root, path), mutation: pinMutation, sourceSHA256: hash(source), loadedSHA256: hash(code) })
       return { contents: code, loader: 'tsx' }
     }
-    if (agentPins && ['hide-pinned-heading','shortcuts-first','split-pin-list'].includes(pinMutation) && component === 'FocusPinnedAgents.tsx') {
-      const arrangements = {
-        'hide-pinned-heading': ['label="Pinned"', 'label=""'],
-        'shortcuts-first': ['{priority.map(renderEntry)}{shortcuts.map(renderEntry)}', '{shortcuts.map(renderEntry)}{priority.map(renderEntry)}'],
-        'split-pin-list': ['<ul>{priority.map(renderEntry)}{shortcuts.map(renderEntry)}</ul>', '<ul>{priority.map(renderEntry)}</ul><ul>{shortcuts.map(renderEntry)}</ul>'],
-      }
-      const [target, replacement] = arrangements[pinMutation]
-      assert.equal(source.split(target).length, 2, 'One Pinned section owns its heading and mixed cards')
-      const code = source.replace(target, replacement)
+    if (agentPins && pinMutation === 'duplicate-search-target' && component === 'FocusContextCards.tsx') {
+      const target = "const primary = pin?.mode !== 'both'"
+      assert.equal(source.split(target).length, 2, 'One owner assigns the primary search and reveal occurrence')
+      const code = source.replace(target, 'const primary = true')
       transformations.push({ path: relative(root, path), mutation: pinMutation, sourceSHA256: hash(source), loadedSHA256: hash(code) })
       return { contents: code, loader: 'tsx' }
     }
@@ -229,10 +229,10 @@ try{
       transformations.push({ path: relative(root, path), mutation: pinMutation, sourceSHA256: hash(source), loadedSHA256: hash(code) })
       return { contents: code, loader: 'ts' }
     }
-    if(agentPins && pinMutation==='omit-shortcut-menu' && component==='FocusPinnedAgents.tsx'){
+    if(agentPins && pinMutation==='omit-pin-menu' && component==='FocusContextRow.tsx'){
       const target='onOpenChange={setMenuOpen}'
       assert.equal(source.split(target).length,2,'One pinned Agent menu opener')
-      const code=source.replace(target,'onOpenChange={() => {}}')
+      const code=source.replace(target,'onOpenChange={pinControl ? () => {} : setMenuOpen}')
       transformations.push({path:relative(root,path),mutation:pinMutation,sourceSHA256:hash(source),loadedSHA256:hash(code)})
       return {contents:code,loader:'tsx'}
     }
@@ -291,12 +291,10 @@ try{
   });builder.onLoad({filter:/\.css$/},async({path})=>{
     if(!path.startsWith(root+'/')||path.includes('/node_modules/'))return
     const source=await readFile(path,'utf8'); inputs.set(path,hash(source))
-    if (agentPins && ['full-width-pin-card','wrap-pin-recap'].includes(pinMutation) && path.endsWith('/styles/focus.css')) {
-      const target = '.focus-agent-pins > ul > li {'
-      assert.equal(source.split(target).length, 2, 'One card layout serves both pin placements')
+    if (agentPins && ['full-width-pin-card','omit-both-recap','omit-priority-recap'].includes(pinMutation) && path.endsWith('/styles/focus.css')) {
       const broken = pinMutation === 'full-width-pin-card'
-        ? '.focus-agent-pins > ul > li[data-pin-mode="pinned-only"] { flex: 0 0 100%; inline-size: 100%; max-inline-size: none; grid-column: 1 / -1; }'
-        : '.focus-agent-pin__details .focus-agent-pin__summary { flex: 0 1 7em; white-space: normal; }'
+        ? '.focus-agent-pins .focus-context-card[data-pin-mode="pinned-only"] { grid-column: 1 / -1; }'
+        : `.focus-agent-pins [data-pin-mode="${pinMutation === 'omit-both-recap' ? 'both' : 'pinned-only'}"] .focus-context__recap { display: none; }`
       const code = source + '\n' + broken
       transformations.push({ path: relative(root, path), mutation: pinMutation, sourceSHA256: hash(source), loadedSHA256: hash(code) })
       return { contents: code, loader: 'css' }
@@ -344,7 +342,8 @@ try{
   if(workfaces)for(const suffix of ['FocusWorkfaces.tsx','focus-workfaces.ts'])assert.ok([...inputs.keys()].some(path=>path.endsWith('/'+suffix)),'Actual workface consumer loaded '+suffix)
   if(cardRecency)for(const suffix of ['agent-time.ts','use-focus-card-order.ts'])assert.ok([...inputs.keys()].some(path=>path.endsWith('/'+suffix)),'Actual recency consumer loaded '+suffix)
   if(mentions)for(const suffix of ['AgentSessionComposer.tsx','NewTabSurface.tsx','ComposerCompletionEditor.tsx','focus-agent-directory.ts','use-composer-candidates.tsx'])assert.ok([...inputs.keys()].some(path=>path.endsWith('/'+suffix)),'Actual mention consumer loaded '+suffix)
-  if(agentPins)for(const suffix of ['FocusContextMenu.tsx','FocusPinnedAgents.tsx','focus-agent-pins.ts'])assert.ok([...inputs.keys()].some(path=>path.endsWith('/'+suffix)),'Actual pin consumer loaded '+suffix)
+  if (agentPins && pinMutation) assert.equal(transformations.filter(change => change.mutation === pinMutation).length, 1, 'The requested pin mutation was loaded exactly once')
+  if(agentPins)for(const suffix of ['FocusContextCards.tsx','FocusContextCardBody.tsx','FocusContextRow.tsx','AgentContextContent.tsx','FocusContextMenu.tsx','FocusPinnedAgents.tsx','focus-agent-pins.ts'])assert.ok([...inputs.keys()].some(path=>path.endsWith('/'+suffix)),'Actual pin consumer loaded '+suffix)
   if(takeoverFeedback)for(const suffix of ['AgentOperationFeedback.tsx','AgentRegionHeader.tsx','session-takeover-cancellation.ts','agent-operation.ts'])assert.ok([...inputs.keys()].some(path=>path.endsWith('/'+suffix)),'Actual cancellation consumer loaded '+suffix)
   if(sourceRecovery)for(const suffix of ['FocusContextMenu.tsx','AgentMenuContent.tsx','AgentInformationReader.tsx','use-focus-sources.tsx'])assert.ok([...inputs.keys()].some(path=>path.endsWith('/'+suffix)),'Actual recovery consumer loaded '+suffix)
   const html=join(out,'index.html');await writeFile(html,'<!doctype html><html><meta charset="utf-8"><link rel="stylesheet" href="./app.css"><div id="root"></div><script>window.__taskLayoutScene='+JSON.stringify(taskLayout)+';window.__focusWorkfaceScene='+JSON.stringify(workfaces)+';window.__focusCardRecencyScene='+JSON.stringify(cardRecency)+';window.__focusCreationScene='+JSON.stringify(creationRelations)+';window.__inlineRenameScene='+JSON.stringify(inlineRename)+';window.__agentMentionsScene='+JSON.stringify(mentions)+';window.__agentPinsScene='+JSON.stringify(agentPins)+';window.__sourceConnectionScene='+JSON.stringify(sourceConnection)+';window.__takeoverFeedbackScene='+JSON.stringify(takeoverFeedback)+';window.__unconfirmedScene='+JSON.stringify(unconfirmed)+';window.__memberStateScene='+JSON.stringify(memberState)+';window.__originalForeignConversation='+JSON.stringify(originalConversationPage)+';window.__originalForeignBody='+JSON.stringify(foreignBody)+';window.__originalForeignInput='+JSON.stringify(foreignInput)+'</script><script type="module" src="./app.js"></script></html>')
