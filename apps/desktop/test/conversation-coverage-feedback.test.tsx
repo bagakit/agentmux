@@ -5,6 +5,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { fixtureIso } from '../scripts/lib/fixture-values.mjs'
 import { nativeHistoryFixture, jsonl } from '../../../packages/core/test/fixtures/native-history-session'
 import type { AgentConversationReadPage, ConversationChangesPage } from '@agentmux/core'
+import { requestRelativeConversationView } from '@agentmux/core/conversation'
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
 import { useAppStore } from '../src/renderer/src/store'
 import { inspectConversationConsumers } from '../src/renderer/src/lib/conversation-consumer-observation'
@@ -46,8 +47,10 @@ async function fixture(count: number, step = 3_600_000, role: 'assistant' | 'use
   const location = focusReadingLocation
   const tab = createWorkbenchTab(location.tabId, { regionId: location.regionId, workspaceId: location.displayWorkspaceId, kind: 'agent', phase: 'attached', sessionId: agent.id })
   const layout = { root: { type: 'leaf' as const, groupId: location.groupId }, groups: [{ id: location.groupId, tabOrder: [tab.id], activeTabId: tab.id, recentTabIds: [tab.id] }], activeGroupId: location.groupId }
+  // Focus has its own captured timeline. Hydrate it before counting any legacy reads by the conversation.
+  const timeline = await f.client.sessionTimeline(agent.id)
   useAppStore.setState({ config: { ...composerConfig, workspaces: [{ id: location.displayWorkspaceId, name: 'Reading project', hostId: 'local', path: f.root, kind: 'folder' }] },
-    sessions: [agent], timelines: {}, tabs: { [tab.id]: tab }, layouts: { [location.displayWorkspaceId]: layout },
+    sessions: [agent], timelines: { [agent.id]: timeline }, tabs: { [tab.id]: tab }, layouts: { [location.displayWorkspaceId]: layout },
     mainSurface: 'agents', activeWorkspaceId: location.displayWorkspaceId, viewModes: { [agent.id]: 'activity' },
     agentNames: { [agent.id]: 'Reading conversation' }, agentComposerDrafts: { [agent.id]: 'Original unsent draft', [location.regionId]: 'Original Region draft' },
     pendingAgentLaunches: {}, recoveryCandidates: [], runtimeOwnershipWarnings: [], providerCatalog: [], scratchTopicSnapshots: {},
@@ -55,7 +58,7 @@ async function fixture(count: number, step = 3_600_000, role: 'assistant' | 'use
     focusTimelineHeight: 96, notificationEvents: [], error: null })
   const pages: AgentConversationReadPage[] = [], originalRead = f.client.readAgentConversation.bind(f.client)
   const reads = vi.spyOn(f.client, 'readAgentConversation').mockImplementation(async (...args) => { const page = await originalRead(...args); pages.push(page); return page })
-  const sourceReads = vi.spyOn(f.client, 'sessionHistoryPage')
+  const sourceReads = vi.spyOn(f.client as unknown as { readSessionHistoryPage: typeof f.client['readSessionHistoryPage'] }, 'readSessionHistoryPage')
   const changePages: ConversationChangesPage[] = [], originalChanges = f.client.readConversationChanges.bind(f.client)
   vi.spyOn(f.client, 'readConversationChanges').mockImplementation(async (...args) => { const page = await originalChanges(...args); changePages.push(page); return page })
   const frontendReads = vi.spyOn(api.conversation, 'readAgentConversation')
@@ -116,40 +119,65 @@ it('actual Focus stops automatic fill at its unchanged count bound and Core outs
   await h.unchanged()
 })
 
-it('actual automatic rejection stays in the original Earlier button with its full cause and retries its original continuation once while retaining body, Range and focus', async () => {
-  const h = await fixture(180, 1000)
-  const cause = 'The original native continuation is temporarily unavailable; retain its displayed records and retry this operation.'
-  let failure = true, blocked = false, release!: () => void
+it('actual automatic rejection discloses its full cause separately and retries its original continuation once while retaining body, Range and focus', async () => {
+  const h = await fixture(180)
+  const cause = 'The original native continuation is temporarily unavailable.\nSource receipt: ' + 'original-page-'.repeat(64)
+  const clipboard = vi.spyOn(api.ui, 'writeClipboardText').mockResolvedValue(undefined)
+  let blocked = false, release!: () => void
   const gate = new Promise<void>(resolve => { release = resolve }); closes.push(() => release())
   h.reads.mockImplementation(async (...args) => {
-    if (args[0].cursor && !blocked) { blocked = true; await gate; if (failure) throw Object.assign(Error(cause), { code: 'CONTROL_UNAVAILABLE' }) }
+    if (args[0].cursor && args[0].preserveCurrent && !blocked) {
+      blocked = true; await gate
+      throw Object.assign(Error(cause), { code: 'CONTROL_UNAVAILABLE' })
+    }
     const page = await h.originalRead(...args); h.pages.push(page); return page
   })
   await h.render()
+  await wait(() => {
+    const reader = h.sample()
+    expect(reader).toMatchObject({ accepted: { recordCount: 100 }, watch: { bound: true }, inFlight: false })
+    expect(reader?.accepted?.checkpoint.frontier.cuts.map(cut => cut.kind).sort()).toEqual(['captured', 'native'])
+  })
+  await chooseRange(h.feed(), 'all')
   await wait(() => { expect(blocked).toBe(true); expect(h.feed().querySelector('[data-native-record-id="answer-179"] strong')).not.toBeNull() })
   const button = h.earlier(), body = h.feed().querySelector('[data-native-record-id="answer-179"] strong')!, range = document.createRange()
   range.selectNodeContents(body); getSelection()!.addRange(range)
   const control = h.host.querySelector<HTMLButtonElement>('.global-session-workspace .agent-region-header__more, .global-session-workspace button')!; control.focus()
   const retained = () => { expect(body.isConnected).toBe(true); expect(getSelection()!.getRangeAt(0)).toBe(range); expect(range.toString()).toBe('selected words'); expect(document.activeElement).toBe(control) }
-  expect(button.getAttribute('aria-busy')).toBe('true'); retained()
+  await wait(() => expect(button.getAttribute('aria-busy')).toBe('true')); retained()
   await act(async () => release())
-  await wait(() => { const sample = h.sample(); expect(Math.max(sample?.accepted?.revision ?? 0, sample?.pending?.revision ?? 0)).toBeGreaterThanOrEqual(2); expect(sample?.loading).toBe(false); expect(sample?.inFlight).toBe(false) })
+  await wait(() => expect(h.sample()).toMatchObject({ error: { message: cause }, loading: false, inFlight: false }))
   expect(h.changes.mock.calls.length).toBeGreaterThan(0)
-  expect(h.sample()?.error?.message).toBe(cause)
   expect(h.earlier().getAttribute('data-read-error')).toBe('true')
-  expect(h.earlier()).toBe(button); expect(button.textContent).toContain('Retry loading earlier'); expect(button.textContent).toContain(cause); expect(button.disabled).toBe(false)
+  expect(h.earlier()).toBe(button); expect(button.textContent).toBe('Retry loading earlier'); expect(button.disabled).toBe(false)
+  expect(h.feed().textContent).not.toContain(cause)
   expect(h.feed().querySelector('.activity-feed__read-notice')).toBeNull()
   expect([...h.feed().querySelectorAll('button')].filter(node => /Retry/.test(node.textContent ?? ''))).toEqual([button])
   retained()
   const failed = h.frontendReads.mock.calls.at(-1)![0], calls = h.frontendReads.mock.calls.length, sourceCalls = h.sourceReads.mock.calls.length
+  const details = h.feed().querySelector<HTMLButtonElement>('button[aria-label="Earlier read details"]')!
+  const panel = document.getElementById(details.getAttribute('popovertarget')!)!
+  expect(details.getAttribute('aria-expanded')).toBe('false')
+  expect(panel.getAttribute('popover')).toBe('auto')
+  // happy-dom exposes the invoker attributes but does not perform the browser's popup toggle.
+  const toggle = (newState: 'open' | 'closed') => act(async () => panel.dispatchEvent(Object.assign(new Event('toggle'), { newState })))
+  await toggle('open')
+  expect(details.getAttribute('aria-expanded')).toBe('true')
+  const reason = panel.querySelector('pre')!
+  expect(reason.tabIndex).toBe(0); expect(reason.textContent).toBe(cause)
+  await act(async () => panel.querySelector<HTMLButtonElement>('button[aria-label="Copy earlier read error"]')!.click())
+  expect(clipboard).toHaveBeenCalledExactlyOnceWith(cause)
+  await toggle('closed')
+  expect(panel.textContent).toBe(''); expect(h.frontendReads).toHaveBeenCalledTimes(calls)
   const nativeCursor = (await h.sourceReads.mock.results[0]!.value).nextCursor
   const currentPage = (await Promise.all(h.changes.mock.results.map(row => row.value))).filter(page => page.window.id === h.sample()?.watch.windowId && page.window.complete).at(-1)!
   expect(currentPage).toBeDefined(); expect(currentPage.window.navigation.older).not.toBeNull()
   await pause(140); expect(h.frontendReads).toHaveBeenCalledTimes(calls)
-  failure = false; await act(async () => button.click())
+  await act(async () => button.click())
   await wait(() => { expect(h.sample()?.loading).toBe(false); expect(h.sourceReads).toHaveBeenCalledTimes(sourceCalls + 1) })
   expect(h.sourceReads).toHaveBeenCalledTimes(sourceCalls + 1)
-  expect(h.frontendReads.mock.calls[calls]![0]).toEqual({ ...failed, cursor: currentPage.window.navigation.older })
+  expect(h.frontendReads.mock.calls[calls]![0]).toEqual(failed)
+  expect(failed.cursor).toBe(requestRelativeConversationView(currentPage.window.navigation.older!))
   expect(h.sourceReads.mock.calls[sourceCalls]![1]?.cursor).toBe(nativeCursor)
   expect(h.frontendReads.mock.calls.slice(calls).every(call => Boolean(call[0].cursor))).toBe(true)
   expect(h.earlier()?.getAttribute('data-read-error') ?? null).toBeNull()

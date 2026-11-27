@@ -9,6 +9,11 @@ export default defineConfig({ ...base, cacheDir: '.cache/conversation-coverage-f
     if (!path.startsWith('apps/desktop/src/') && !path.startsWith('packages/client-ui/src/') && !path.startsWith('packages/core/src/')) return
     let code = source
     const mutation = process.env.AGENTMUX_COVERAGE_FEEDBACK_MUTATION
+    if (mutation === 'inline-earlier-cause' && path === 'apps/desktop/src/renderer/src/components/ActivityView.tsx') {
+      const needle = "busy ? 'Loading earlier…' : 'Retry loading earlier'"
+      if (source.split(needle).length !== 2) throw Error('Nonunique Earlier cause mutation')
+      code = source.replace(needle, "busy ? 'Loading earlier…' : error")
+    }
     if (mutation && ['invent-boundary-error', 'drop-automatic-error'].includes(mutation) && path === 'apps/desktop/src/renderer/src/lib/session-conversation-window.ts') {
       const replacements: Record<string, [string, string]> = {
         'invent-boundary-error': ["const automaticReadError = intent.current === 'coverage' && view.errorOperation === 'older' ? view.error : null", "const automaticReadError = intent.current === 'coverage' ? view.error ?? (view.snapshot?.units.reduce((total, unit) => total + unit.records.length, 0) === 1200 || view.snapshot?.window.outside.newer ? Error('The selected time range exceeds this bounded reading window. Scroll earlier to continue.') : null) : null"],

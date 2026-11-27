@@ -157,13 +157,14 @@ it('a failed automatic page retains its prefix and original Retry without restar
   let reject = true
   vi.spyOn(f.client, 'readAgentConversation').mockImplementation((input, options) => {
     requests.push(input)
-    if (reject && requests.length === 2) throw new AgentMuxError('The original automatic transport page failed', 'CONTROL_UNAVAILABLE')
+    if (reject && input.cursor && input.preserveCurrent) throw new AgentMuxError('The original automatic transport page failed', 'CONTROL_UNAVAILABLE')
     return read(input, options)
   })
   const pageRequests = () => requests.filter(input => !input.view)
   await f.activity()
   const retry = () => f.host.querySelector<HTMLButtonElement>('.activity-feed__reading-action[data-read-error="true"]')
-  await wait(() => { expect(retry()?.textContent).toContain('original automatic transport page failed'); expect(retry()?.disabled).toBe(false) })
+  await wait(() => { expect(retry()?.textContent).toBe('Retry loading earlier'); expect(retry()?.disabled).toBe(false) })
+  expect(f.host.querySelector('button[aria-label="Earlier read details"]')).not.toBeNull()
   expect(pageRequests()).toHaveLength(2); expect(f.host.querySelectorAll('[data-native-record-id]')).toHaveLength(100)
   const row = f.host.querySelector('[data-native-record-id="original-999"]')!
   await f.activity(); await pause(); expect(pageRequests()).toHaveLength(2)
