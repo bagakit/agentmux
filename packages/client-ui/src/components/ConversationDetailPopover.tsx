@@ -7,8 +7,8 @@ import { SemanticIcon } from '../theme/icons.js'
 const ReadingPaneAnchor = createContext<HTMLElement | null>(null)
 
 /** The native top layer escapes clipping while the inspector stays attached to its message. */
-export function ConversationDetailPopover({ anchor, title, id, onClose, initialFocus, children }: {
-  anchor: HTMLElement; title: string; id: string; onClose(): void; children: ReactNode
+export function ConversationDetailPopover({ anchor, title, heading, id, onClose, initialFocus, children }: {
+  anchor: HTMLElement; title: string; heading?: ReactNode; id: string; onClose(): void; children: ReactNode
   initialFocus?(surface: HTMLElement): HTMLElement | null
 }) {
   const paneAnchor = useContext(ReadingPaneAnchor)
@@ -75,7 +75,7 @@ export function ConversationDetailPopover({ anchor, title, id, onClose, initialF
       if (anchor.contains(target) || panel.current?.contains(target)) event.preventDefault()
     }} onDismiss={onClose}>
     <div ref={panel} id={id} popover="manual" role="dialog" aria-label={title} tabIndex={-1} className="conversation-detail-popover">
-      <header className="conversation-detail-popover__head"><strong>{title}</strong>
+      <header className="conversation-detail-popover__head"><strong>{heading ?? title}</strong>
         <button type="button" className="conversation-input-details__toggle" aria-label={'关闭' + title} onClick={closeWithFocus}><SemanticIcon name="action.close" size={13} aria-hidden="true" /></button>
       </header>
       <div className="conversation-detail-popover__content"><ReadingPaneAnchor.Provider value={paneAnchor ?? anchor}>{children}</ReadingPaneAnchor.Provider></div>

@@ -32,7 +32,7 @@ import { projectConversationQuestions } from '@agentmux/core/conversation'
 import type { ConversationSourceRead } from '../lib/use-conversation-view.js'
 import { conversationReadSourceKey, unreadSubmissionReadSource } from '../lib/conversation-sources.js'
 import { completedNativeReply } from '../lib/conversation-files.js'
-import { conversationA2ANotificationId, conversationItemRef, type ConversationItemRef, type ConversationSourceRecord } from '@agentmux/core/conversation'
+import { conversationA2ANotificationId, conversationItemRef, conversationRecordId, type ConversationItemRef, type ConversationSourceRecord } from '@agentmux/core/conversation'
 
 type ReadingProps = Pick<ConversationMessageProps,
   'sourceLabelsInDetails' | 'detailsOnlyMetadata' | 'active' | 'showInputSource' | 'executionHostId' | 'workspaceRoot' | 'homeDir' | 'openWorkspaceFile' | 'readPastedImage' | 'readHistoryResource' | 'openHttpLink' | 'selectionAction' | 'onSelectAnnotation' | 'expandedTraces' | 'onToggleTrace' | 'traceDisclosure'>
@@ -270,7 +270,8 @@ export const ConversationView = memo(function ConversationView({
       const described = speaker && item.kind !== 'system-message' && !a2aNotificationId ? describeSpeaker?.(speaker) : undefined
       const sourceId = record.records?.find(source => source.original.item === item)?.id ?? record.id
       const bodyExpanded = choices.get(sourceId)
-      const body = <ConversationMessage directMessage={nativeDirectMessage(record)} sources={record.sources} {...(record.event ? { conversationEvent: record.event } : {})} messageId={messageIdForRecord?.(item) ?? user?.id ?? recordId} conversationSessionId={sessionId}
+      const body = <ConversationMessage directMessage={nativeDirectMessage(record)}
+          readNativeSubmissionText={record.sources?.submissions?.length ? () => fullNativeSubmissionText(record, item, itemRef) : undefined} sources={record.sources} {...(record.event ? { conversationEvent: record.event } : {})} messageId={messageIdForRecord?.(item) ?? user?.id ?? recordId} conversationSessionId={sessionId}
           expandedContent={Boolean(original)} {...(bodyExpanded === undefined ? {} : { bodyExpanded })} onBodyExpandedChange={open => setOriginalChoice(sourceId, open)}
           expandedOriginals={expandedOriginals} onOriginalExpandedChange={setOriginalChoice} {...(locatedMessageKey ? { locatedSourceKey: locatedMessageKey } : {})}
           {...(collaboration ? { compact: true, recordedIdentity: true, nativeCollaboration: collaboration,
@@ -345,6 +346,20 @@ export const ConversationView = memo(function ConversationView({
       renderRecord={renderRecord} renderProcess={renderProcess ?? (props => <NativeProcessObservation {...props} compact />)} {...(recordBoundary ? { recordBoundary } : {})} />
   </section></ConversationReadingCommit></ConversationBodyWorkContext.Provider>
 })
+
+// Inspect the two exact, already-loaded bodies only when the receipt opens. A native slot
+// names its original part across transport; contentEligibility describes sharing, not reading.
+function fullNativeSubmissionText(record: ConversationRecord, item: AgentSessionHistoryItem, reference: ConversationItemRef | null): string | undefined {
+  if (!reference || record.sources?.main.unread || item.kind !== 'user-message' || item.questionAnswers?.length ||
+    item.questionRequest || item.collaboration || item.conversationDiagnostic || item.contentParts.length !== 1 || record.contentParts.length !== 1) return
+  const original = item.contentParts[0], body = record.contentParts[0]
+  if (original?.kind !== 'text' || body?.kind !== 'text' || original.readingRange || body.readingRange || original.contentRole || body.contentRole ||
+    original.contentEligibility === 'private' || body.contentEligibility === 'private' || body.text !== original.text) return
+  const sourceId = conversationRecordId(reference)
+  const source = record.records?.find(member => member.id === sourceId)
+  return source && record.event?.content.some(slot => slot.placement === 'body' && slot.recordId === sourceId && slot.recordRevision === source.revision &&
+    slot.selector.kind === 'native-part' && slot.selector.partIndex === 0) ? body.text : undefined
+}
 
 function recordTitle(item: AgentSessionHistoryItem): string {
   return item.title ?? 'Recorded activity'

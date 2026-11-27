@@ -7,7 +7,7 @@ import { savedConversationNotificationOrigin, type ConversationItemRef, type Con
 import { sessionHistoryTextForReading } from '@agentmux/core/session-user-messages'
 import { readSessionHistoryTextResource } from '@agentmux/core/session-history-content'
 import { SemanticIcon } from '../theme/icons.js'
-import { useLayoutEffect, useMemo, useRef, type ReactNode } from 'react'
+import { useContext, useLayoutEffect, useMemo, useRef, type ReactNode } from 'react'
 import { formatClock, formatOffset } from '../lib/conversation-time.js'
 import { useContentCopyAction, ContentCopyIntentContext } from '../lib/use-content-copy-action.js'
 import { useClientUiPlatform, useConversationSelfLabel, useMarkdownCopyText, useMessageLayout } from '../platform.js'
@@ -42,6 +42,8 @@ import { ConversationMessageDisclosure } from './ConversationMessageDisclosure.j
 import { ChannelProfileAvatar } from './ChannelProfileAvatar.js'
 import type { ConversationTraceDisclosure } from '../lib/conversation-trace-disclosure.js'
 
+import { SubmissionPopoverReading } from './ConversationLinkedReceipt.js'
+import { ConversationPersonIdentity } from './ConversationPersonIdentity.js'
 import { ConversationSubmissionMetadata } from './ConversationSubmissionMetadata.js'
 import { ConversationSourceLabels } from './ConversationSourceLabels.js'
 import type { ConversationSources } from '../lib/conversation-sources.js'
@@ -89,6 +91,7 @@ export type ConversationMessageProps = {
   contextInDetails?: boolean
   /** The owning conversation supplies the same original reader for an exact submission contribution. */
   renderSubmissionOriginal?(record: ConversationSourceRecord): ReactNode
+  readNativeSubmissionText?: (() => string | undefined) | undefined
   /** Independent host actions; the shared reader remains the only message body. */
   messageActions?: ReactNode
   located?: boolean
@@ -217,10 +220,11 @@ function ConversationCollaborationOriginal({ parts, identity, hasResources }: {
 /** A readable message, shared by Activity, native history and Gallery. The host owns identity
  * resolution, timeline ordering, file destinations and continuation; this component owns display. */
 export function ConversationMessage({
-  active = true, sendReceipt = false, compact: compactLayout = false, processContent = false, continuation = false, expandedContent = false, bodyExpanded, onBodyExpandedChange, expandedOriginals, onOriginalExpandedChange, detailsOnlyMetadata = false, sourceLabelsInDetails = false, recordTitle, messagePhase, recordedIdentity = false, nativeCollaboration: explicitNativeCollaboration, messageDetails, messageStatus, renderSubmissionOriginal, messageActions, located = false, copyText, onCopy, copyInParent = false,
+  active = true, sendReceipt = false, compact: compactLayout = false, processContent = false, continuation = false, expandedContent = false, bodyExpanded, onBodyExpandedChange, expandedOriginals, onOriginalExpandedChange, detailsOnlyMetadata = false, sourceLabelsInDetails = false, recordTitle, messagePhase, recordedIdentity = false, nativeCollaboration: explicitNativeCollaboration, messageDetails, messageStatus, renderSubmissionOriginal, readNativeSubmissionText, messageActions, located = false, copyText, onCopy, copyInParent = false,
   speaker: recordedSpeaker, conversationEvent, originalRole, sources, conversationSessionId, itemRef, inputSource, publicContent, declaredTrigger, inputContext, inputContextSource, showInputSource = true, executionHostId, describeSpeaker, name, providerId, content, contentBoundary = 'wire', a2aNotificationId, notificationRecords, locatedSourceKey, messageTiming, messageHeaderTime, messageBadge, directMessage, contextInDetails, questionAnswers, questionDiagnostic, status, createdAt, timeFormatter, origin, workspaceRoot = '', homeDir = '', messageId = '',
   openWorkspaceFile, readPastedImage, readHistoryResource, nativeResourceRecord, openHttpLink, onContinue, selectionAction = 'annotate', onSelectAnnotation, expandedTraces: controlledTraces, onToggleTrace: controlledToggle, traceDisclosure
 }: ConversationMessageProps) {
+  const readingSubmission = useContext(SubmissionPopoverReading) && sendReceipt
   const compact = Boolean(compactLayout)
   const nativeCollaboration = explicitNativeCollaboration ?? recordedSpeaker?.nativeCollaboration
   const platform = useClientUiPlatform()
@@ -413,7 +417,8 @@ export function ConversationMessage({
               {idCopyState === 'failed' ? <span className="log-turn__id-copy-error" role="alert">Copy failed · retry</span> : null}
             </span> : null
   const metadataInDetails = unverifiedEnvelope || Boolean(eventFace) || detailsOnlyMetadata || contextInDetails || continuation || Boolean(nativeCollaboration && !sources?.submissions?.length && !located)
-  const submissionMetadata = sources?.submissions?.length ? <ConversationSubmissionMetadata records={sources.submissions} renderClock={renderClock} nativeReadable={inputSource?.kind === 'native' && hasContent}
+  const submissionMetadata = sources?.submissions?.length ? <ConversationSubmissionMetadata records={sources.submissions} renderClock={renderClock}
+          readNativeText={!prefix && !inputContext && !declaredTrigger && !hasQuestionAnswers ? readNativeSubmissionText : undefined} nativeReadable={inputSource?.kind === 'native' && hasContent}
           {...(expandedOriginals ? { expandedRecords: expandedOriginals } : {})} {...(onOriginalExpandedChange ? { onOpenChange: onOriginalExpandedChange } : {})}
           {...(locatedSourceKey ? { locatedSourceKey } : {})} {...(renderSubmissionOriginal ? { renderOriginal: renderSubmissionOriginal } : {})} /> : null
   // In a speech bubble the original submission stays mounted once, next to its native body.
@@ -445,9 +450,10 @@ export function ConversationMessage({
   const copyAction = hasCopyContent && !copyInParent ? <button type="button" className="log-turn__action conversation-copy-action" onClick={() => { void copyMessage() }} title="Copy message" aria-label={copyState === 'copied' ? 'Message copied' : 'Copy message'}>
     <SemanticIcon name={copyState === 'copied' ? 'action.confirm' : 'action.copy'} size={13} />
   </button> : null
+  const avatar = embeddedContent || nativeCollaboration ? null : described?.channelProfile?.profile?.avatarUrl ? <ChannelProfileAvatar key={JSON.stringify([avatarSpeaker?.id, described.channelProfile.checkedAt])} url={described.channelProfile.profile.avatarUrl}>{platform.renderMessageAvatar({ speaker: avatarSpeaker!, name: displayName })}</ChannelProfileAvatar>
+      : avatarSpeaker ? described?.avatar ?? platform.renderMessageAvatar({ speaker: avatarSpeaker, name: recordedUnknown || unverifiedEnvelope ? displayName : agentReference ? senderName : isDeclaredSender ? prefix.sourceLabel : displayName, project: described?.project, providerId: displayProvider }) : platform.renderIcon('neutral', 12)
   const card = {
-    avatar: embeddedContent || nativeCollaboration ? null : described?.channelProfile?.profile?.avatarUrl ? <ChannelProfileAvatar key={JSON.stringify([avatarSpeaker?.id, described.channelProfile.checkedAt])} url={described.channelProfile.profile.avatarUrl}>{platform.renderMessageAvatar({ speaker: avatarSpeaker!, name: displayName })}</ChannelProfileAvatar>
-      : avatarSpeaker ? described?.avatar ?? platform.renderMessageAvatar({ speaker: avatarSpeaker, name: recordedUnknown || unverifiedEnvelope ? displayName : agentReference ? senderName : isDeclaredSender ? prefix.sourceLabel : displayName, project: described?.project, providerId: displayProvider }) : platform.renderIcon('neutral', 12),
+    avatar,
     badges: <>
       {messageBadge}
       {directEnvelope ? <span className="conversation-a2a-kind" data-direct-message><SemanticIcon name="conversation.incoming" size={14} aria-hidden="true" />直发</span> : null}
@@ -478,6 +484,7 @@ export function ConversationMessage({
     details: isIncoming || speaker?.role === 'agent' || isSystemContext || messageDetails || envelopeDetails || recordedIdentity || detailsOnlyMetadata || sourceLabelsInDetails && sources || nativeCollaboration || processContent && recordedTime
       ? <ConversationInputDetails messageId={messageId} source={inputSource} publicContent={publicContent} executionHostId={executionHostId} speaker={recordedSpeaker}
         declaredAgentSessionId={prefix?.declaredAgentSessionId} sourceDeclaration={isDeclaredSender ? prefix.sourceLabel : undefined} describeSpeaker={describeSpeaker} recordedIdentity={recordedIdentity} protocolDetails={envelopeDetails && firstText !== undefined ? <ConversationA2AProtocolDetails prefix={envelopeDetails} raw={firstText} inMessageDetails declaredIdentity={unverifiedEnvelope ? senderIdentity : null} /> : null} floating={Boolean(envelopeDetails) || !embeddedContent && (!isSystemContext || Boolean(eventFace)) && !nativeCollaboration}>
+        {readingSubmission && person ? <ConversationPersonIdentity avatar={avatar} name={person.name} identified={person.identified} sessionId={person.sessionId} /> : null}
         {recordedTime ? <dl className="conversation-input-details__facts"><dt>原记录时间</dt><dd>{recordedTime}</dd></dl> : null}
         {sourceLabelsInDetails && directToolPart && sources?.parts[0] ? <dl className="conversation-input-details__facts"><dt>工具内容来源</dt><dd><ConversationSourceLabels sources={sources.parts[0]} /></dd></dl> : null}
         {detailsOnlyMetadata && !unverifiedEnvelope ? senderIdentity : null}
@@ -539,6 +546,7 @@ export function ConversationMessage({
       </> : nativeCollaboration ? <SubagentReportCard {...card} identity={readingIdentity} collaboration={nativeCollaboration} located={located}
         preview={collaborationPreview} hasResources={collaborationHasResources} emptyText={!collaborationPreview && parts.every(part => part.kind === 'text')} />
         : eventFace ? <ConversationEventCard {...card} {...eventFace} identity={readingIdentity} summary={eventPreview} fold={foldEvent} reveal={located} />
+        : readingSubmission ? <ConversationRecordContent {...card} time={null} bodyFirst />
         : embeddedContent ? <ConversationRecordContent {...card} bodyFirst={replySnapshot} />
         : <ConversationSpeechCard {...card} bodyFirst={bodyFirst} person={person} senderIdentity={unverifiedEnvelope || detailsOnlyMetadata ? null : senderIdentity} sender={
           bodyFirst && recordedUnknown && !unverifiedEnvelope ? null : <span className="log-turn__who">{unverifiedEnvelope || recordedUnknown ? displayName : agentReference ? senderName : isDeclaredSender ? prefix.packet?.name ?? prefix.sourceLabel : displayName}</span>

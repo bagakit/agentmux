@@ -27,10 +27,14 @@ function Original({ record, sessionId, locatedMessageKey, renderRecord, expanded
 
 /** Used only inside an opened original disclosure; full reading and raw facts keep one owner. */
 export function ConversationOriginalRecordContent({ record, renderRecord }: { record: ConversationRecord; renderRecord(record: ConversationRecord): ReactNode }) {
-  return <>{renderRecord(record)}<ConversationRetainedDetails className="conversation-original-json" summary={<>
+  return <>{renderRecord(record)}<ConversationOriginalJsonDisclosure item={record.original.item} /></>
+}
+
+export function ConversationOriginalJsonDisclosure({ item }: { item: ConversationRecord['original']['item'] }) {
+  return <ConversationRetainedDetails className="conversation-original-json" summary={<>
     <SemanticIcon name="navigation.disclosure" size={12} aria-hidden="true" />原始记录 JSON</>}>
-    {() => <OriginalRecordJson item={record.original.item} />}
-  </ConversationRetainedDetails></>
+    {() => <OriginalRecordJson item={item} />}
+  </ConversationRetainedDetails>
 }
 
 function OriginalRecordJson({ item }: { item: ConversationRecord['original']['item'] }) {

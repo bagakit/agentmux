@@ -1,6 +1,10 @@
 import type { ConversationSourceRecord } from '@agentmux/core/conversation'
 import type { ReactNode } from 'react'
 import { describeConversationInputSource } from '../lib/conversation-input-source.js'
+import { looksLikeMarkdown } from '../lib/agent-markdown.js'
+import { splitPastedImageReferences } from '../lib/pasted-image-reference.js'
+import { splitObjectLinkReferences } from '../lib/object-link-reference.js'
+import { ConversationOriginalJsonDisclosure } from './ConversationOriginalRecords.js'
 import { ConversationMessageDisclosure } from './ConversationMessageDisclosure.js'
 import { conversationMessageSourceKey } from '../lib/conversation-message-location.js'
 import type { AgentInputSubmissionObservation, AgentTimelineItem } from '@agentmux/core'
@@ -28,7 +32,7 @@ function inputMark(item: AgentTimelineItem): SubmissionReceiptMark {
   if (item.inputSubmission?.observation === 'rejoin-needed') return { icon: 'status.info', label: '原输入观察需要重新接入', brief: '待核实' }
   switch (item.inputSubmission?.status) {
     case 'waiting': return { icon: 'conversation.delivery-waiting', label: '等待 Agent 接收' }
-    case 'admitted': return { icon: 'action.confirm', label: inputStatus.admitted }
+    case 'admitted': return { icon: 'conversation.delivery-admitted', label: inputStatus.admitted }
     case 'stopped': return { icon: 'status.paused', label: inputStatus.stopped, brief: '已停止' }
     default: return { icon: 'status.info', label: item.inputSubmission ? inputStatus[item.inputSubmission.status] : '原输入状态未确认', brief: '待核实' }
   }
@@ -37,12 +41,31 @@ function inputMark(item: AgentTimelineItem): SubmissionReceiptMark {
 /** Bound work to the preview; the original reader retains the complete content. */
 export const conversationSubmissionPreview = (text: string, limit = 160) => text.slice(0, limit).replace(/\s+/gu, ' ').trim()
 
+function SubmissionRecordDetails({ item, clock }: { item: AgentTimelineItem; clock: string }) {
+  const origin = describeConversationInputSource({ kind: 'captured', submissionId: item.id,
+    ...(item.sourceChannel ? { channel: item.sourceChannel } : {}), ...(item.sourceDevice ? { device: item.sourceDevice } : {}) })
+  const source = [item.sourceChannel && origin.channelLabel, origin.device?.name].filter(Boolean).join(' · ')
+  return <><dl className="conversation-receipt-panel__facts"><dt>原发送时间</dt><dd>{clock}</dd>
+    {source ? <><dt>发送来源</dt><dd>{source}</dd></> : null}</dl>
+    <ConversationOriginalJsonDisclosure item={item} /></>
+}
+
+/** Called on inspection after Core assigned the two records to the same event. */
+function repeatsPlainSubmission(nativeText: string | undefined, item: AgentTimelineItem): boolean {
+  return nativeText !== undefined && item.content === nativeText && nativeText.trim().length > 0 &&
+    !item.inputImages?.length && !item.inputContext && !item.declaredTrigger && !item.conversationDiagnostic &&
+    !item.a2aNotificationId && !item.toolInput && !item.toolOutput && item.contentEligibility !== 'private' &&
+    !looksLikeMarkdown(nativeText) && !splitPastedImageReferences(nativeText).some(part => part.kind === 'image') &&
+    !splitObjectLinkReferences(nativeText).some(part => part.kind === 'object')
+}
+
 /** One disclosure around the same original reader; never a copied body or a second history. */
-export function ConversationSendReceipt({ record, nativeAccepted = false, nativeReadable = false, original = false, active = true,
+export function ConversationSendReceipt({ record, nativeAccepted = false, nativeReadable = false, readNativeText, original = false, active = true,
   renderClock, reveal = false, open, onOpenChange, children }: {
   record: ConversationSourceRecord
   nativeAccepted?: boolean
   nativeReadable?: boolean
+  readNativeText?: (() => string | undefined) | undefined
   original?: boolean
   active?: boolean
   renderClock(time: number): string
@@ -57,11 +80,14 @@ export function ConversationSendReceipt({ record, nativeAccepted = false, native
   const linkedNativeBody = nativeAccepted && nativeReadable
   const state = conversationSendReceiptPresentation(record, { nativeAccepted, nativeReadable, original,
     showReceipts: platform.conversationShowSendReceipts, confirmedReceipt: platform.conversationConfirmedSendReceipt })
+  const clock = renderClock(item.createdAt)
   const tail = linkedNativeBody && state.compact
   return <div className="conversation-send-receipt" data-receipt-tail={tail || undefined} data-receipt-mode={state.compact ? 'compact' : 'keep'} data-receipt-confirmed={state.confirmed} data-receipt-attention={state.attention} data-receipt-active={active && state.show}
     data-linked-native-body={linkedNativeBody || undefined}
     data-message-source-key={conversationMessageSourceKey(item.agentSessionId, { kind: 'captured', recordId: item.id })} tabIndex={-1}>
-    {linkedNativeBody ? <ConversationLinkedReceipt mark={inputMark(item)} clock={renderClock(item.createdAt)} compact={state.compact}
+    {linkedNativeBody ? <ConversationLinkedReceipt mark={inputMark(item)} clock={clock} compact={state.compact}
+      repeatsBody={() => repeatsPlainSubmission(readNativeText?.(), item)}
+      recordDetails={<SubmissionRecordDetails item={item} clock={clock} />}
       hide={state.hidden} reveal={reveal} openOriginal={open} onOpenChange={onOpenChange}>{children}</ConversationLinkedReceipt>
     : <ConversationMessageDisclosure preview={conversationSubmissionPreview(item.content ?? '', 96)} reveal={reveal}
       hidden={state.hidden} expanded={!state.compact} {...(!state.compact ? { open: true } : open === undefined ? {} : { open })} {...(onOpenChange ? { onOpenChange } : {})}
@@ -132,9 +158,10 @@ export function ConversationSubmissionFacts({ record }: { record: ConversationSo
 }
 
 /** Original facts from one already accepted Core event; this component never associates inputs. */
-export function ConversationSubmissionMetadata({ records, renderClock, nativeReadable, renderOriginal, expandedRecords, onOpenChange, locatedSourceKey }: {
+export function ConversationSubmissionMetadata({ records, renderClock, nativeReadable, readNativeText, renderOriginal, expandedRecords, onOpenChange, locatedSourceKey }: {
   records: readonly ConversationSourceRecord[]; renderClock(time: number): string
   nativeReadable: boolean
+  readNativeText?: (() => string | undefined) | undefined
   renderOriginal?(record: ConversationSourceRecord): ReactNode
   expandedRecords?: ReadonlySet<string>
   onOpenChange?(recordId: string, open: boolean): void
@@ -146,7 +173,7 @@ export function ConversationSubmissionMetadata({ records, renderClock, nativeRea
     const sourceKey = conversationMessageSourceKey(item.agentSessionId, { kind: 'captured', recordId: item.id })
     return <div key={record.id} className="conversation-submission" data-submission-record={record.id} data-status={item.status} data-native-readable={nativeReadable}
       data-message-source-key={sourceKey} tabIndex={-1}>
-      {item.inputRef ? <ConversationSendReceipt record={record} renderClock={renderClock} nativeAccepted nativeReadable={nativeReadable} reveal={Boolean(locatedSourceKey && locatedSourceKey === sourceKey)}
+      {item.inputRef ? <ConversationSendReceipt record={record} renderClock={renderClock} nativeAccepted nativeReadable={nativeReadable} readNativeText={readNativeText} reveal={Boolean(locatedSourceKey && locatedSourceKey === sourceKey)}
         {...(expandedRecords?.has(record.id) ? { open: true } : {})} onOpenChange={open => onOpenChange?.(record.id, open)}>
         {renderOriginal ? <OriginalSubmission record={record} render={renderOriginal} /> : <SubmissionFactsDisclosure record={record} />}
       </ConversationSendReceipt> : <ConversationMessageDisclosure preview={nativeReadable ? '' : conversationSubmissionPreview(item.content ?? '', 64)} reveal={Boolean(locatedSourceKey && locatedSourceKey === sourceKey)}

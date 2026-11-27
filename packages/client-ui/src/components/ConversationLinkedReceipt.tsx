@@ -1,7 +1,9 @@
-import { Activity, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { Activity, createContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { SemanticIcon } from '../theme/icons.js'
 import type { SemanticIconId } from '../theme/icon-catalog.js'
 import { ConversationDetailPopover } from './ConversationDetailPopover.js'
+
+export const SubmissionPopoverReading = createContext(false)
 
 export type SubmissionReceiptMark = { icon: SemanticIconId; label: string; brief?: string; failed?: boolean }
 
@@ -15,8 +17,10 @@ function holdsReading(node: HTMLElement | null) {
 }
 
 /** The receipt and its original share an anchor, one dialog and the exact captured reader. */
-export function ConversationLinkedReceipt({ mark, clock, compact, hide, reveal, openOriginal, onOpenChange, children }: {
+export function ConversationLinkedReceipt({ mark, clock, compact, hide, reveal, repeatsBody, recordDetails, openOriginal, onOpenChange, children }: {
   mark: SubmissionReceiptMark; clock: string; compact: boolean; hide: boolean; reveal: boolean
+  repeatsBody(): boolean
+  recordDetails: ReactNode
   openOriginal?: boolean | undefined
   onOpenChange?: ((open: boolean) => void) | undefined
   children: ReactNode
@@ -24,13 +28,14 @@ export function ConversationLinkedReceipt({ mark, clock, compact, hide, reveal, 
   const id = useId()
   const trigger = useRef<HTMLButtonElement>(null)
   const inline = useRef<HTMLDetailsElement>(null)
-  const [page, setPage] = useState<'status' | 'original' | null>(null)
+  const [page, setPage] = useState<'status' | 'record' | 'original' | null>(null)
   const [read, setRead] = useState(false)
   const [, refreshFocus] = useState(0)
   const refresh = () => refreshFocus(previous => previous + 1)
   const readingInline = holdsReading(inline.current)
   const showInline = !page && (!compact || readingInline)
   const visible = !hide || Boolean(page || reveal || openOriginal) || holdsReading(trigger.current)
+  const showRecordLink = page === 'status' && repeatsBody()
   const previousPage = useRef(page)
   useEffect(() => {
     const doc = inline.current?.ownerDocument
@@ -53,7 +58,7 @@ export function ConversationLinkedReceipt({ mark, clock, compact, hide, reveal, 
     }
   }, [openOriginal, showInline])
   useLayoutEffect(() => {
-    if (page === 'original' && previousPage.current === 'status') {
+    if (page && previousPage.current && page !== previousPage.current) {
       trigger.current?.ownerDocument.getElementById(id)?.focus({ preventScroll: true })
     }
     previousPage.current = page
@@ -80,14 +85,19 @@ export function ConversationLinkedReceipt({ mark, clock, compact, hide, reveal, 
     onClick={() => page ? close() : setPage('status')}>
     <SemanticIcon name={mark.icon} size={14} aria-hidden="true" />{mark.brief && <span>{mark.brief}</span>}<time>{clock}</time>
   </button>{(page || read) && trigger.current && <Activity mode={page ? 'visible' : 'hidden'}>
-    <ConversationDetailPopover anchor={trigger.current} id={id} title={page === 'status' ? '投递状态' : '原提交'} onClose={close}>
-      {page === 'status' && <>
-        <p className="conversation-receipt-panel__state" data-failed={mark.failed || undefined}><SemanticIcon name={mark.icon} size={15} aria-hidden="true" />{mark.label}</p>
-        <dl className="conversation-receipt-panel__facts"><dt>原提交时间</dt><dd>{clock}</dd><dt>原生记录</dt><dd>已对应</dd></dl>
+    <ConversationDetailPopover anchor={trigger.current} id={id} title={page === 'status' ? '投递状态' : page === 'record' ? '记录详情' : '原提交'} onClose={close}
+      heading={page === 'status' ? <span className="conversation-receipt-panel__state" data-failed={mark.failed || undefined}><SemanticIcon name={mark.icon} size={14} aria-hidden="true" />{mark.label}</span> : undefined}>
+      {page === 'status' && <div className="conversation-receipt-panel__footer">
+        <dl className="conversation-receipt-panel__facts"><dt>原发送时间</dt><dd>{clock}</dd></dl>
+        <button type="button" className="conversation-receipt-panel__original" onClick={showRecordLink ? () => setPage('record') : readOriginal}>
+          {showRecordLink ? '记录详情' : '查看原提交'}<SemanticIcon name="navigation.disclosure" size={12} aria-hidden="true" /></button>
+      </div>}
+      {page === 'record' && <section className="conversation-receipt-record">
+        {recordDetails}
         <button type="button" className="conversation-receipt-panel__original" onClick={readOriginal}>
-          查看原提交<SemanticIcon name="navigation.disclosure" size={12} aria-hidden="true" /></button>
-      </>}
-      {read && <Activity mode={page === 'original' ? 'visible' : 'hidden'}><div className="conversation-submission-reader" data-reading-original={page === 'original' || undefined}>{children}</div></Activity>}
+          查看完整原提交<SemanticIcon name="navigation.disclosure" size={12} aria-hidden="true" /></button>
+      </section>}
+      {read && <Activity mode={page === 'original' ? 'visible' : 'hidden'}><div className="conversation-submission-reader" data-reading-original={page === 'original' || undefined}><SubmissionPopoverReading.Provider value>{children}</SubmissionPopoverReading.Provider></div></Activity>}
     </ConversationDetailPopover>
   </Activity>}</>
 }
