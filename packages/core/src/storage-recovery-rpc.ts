@@ -2,12 +2,14 @@ import { AgentMuxError } from './errors.js'
 import { rpcRecord } from './rpc-data.js'
 import { isAbsolute } from 'node:path'
 import { isObjectId } from './object-id.js'
-import type { AgentMuxStorageRecovery, RecoveryGeneration, RecoveryGap, RecoveryStatus, RecoverySourceMember, RecoveryRestoreMember, RecoveryPreparation } from './storage-recovery.js'
+import type { AgentMuxStorageRecovery, RecoveryGeneration, RecoveryGap, RecoveryStatus, RecoverySourceMember, RecoveryRestoreMember, RecoveryPreparation,
+  RecoveryRetentionPlan, RecoveryRetentionPolicy, RecoveryRetentionResult } from './storage-recovery.js'
 import type { RestorePreflight, RestoreObservation } from './storage-restore.js'
 
 export const STORAGE_RECOVERY_METHODS = {
   'storage.backup.create': 'long', 'storage.backup.list': 'long',
   'storage.backup.inspect': 'long', 'storage.recovery.status': 'short',
+  'storage.retention.inspect': 'long', 'storage.retention.preview': 'long', 'storage.retention.apply': 'long',
   'storage.source.capture': 'long', 'storage.source.release': 'long', 'storage.source.inspect': 'short',
   'storage.source.prepare': 'long', 'storage.source.restore': 'long',
   'storage.restore.preflight': 'long', 'storage.restore.apply': 'long', 'storage.restore.inspect': 'long', 'storage.backup.import': 'long'
@@ -18,6 +20,9 @@ export type StorageRecoveryParamsMap = {
   'storage.backup.list': Record<string, never>
   'storage.backup.inspect': { generationId: string }
   'storage.recovery.status': Record<string, never>
+  'storage.retention.inspect': Record<string, never>
+  'storage.retention.preview': { ordinaryGenerations: number }
+  'storage.retention.apply': { ordinaryGenerations: number; planHash: string }
   'storage.source.capture': { captureId: string }
   'storage.source.release': StorageRecoveryLease
   'storage.source.inspect': Record<string, never>
@@ -33,6 +38,9 @@ export type StorageRecoveryResultMap = {
   'storage.backup.list': { generations: RecoveryGeneration[] }
   'storage.backup.inspect': { generation: RecoveryGeneration }
   'storage.recovery.status': { status: RecoveryStatus }
+  'storage.retention.inspect': { policy: RecoveryRetentionPolicy }
+  'storage.retention.preview': { plan: RecoveryRetentionPlan }
+  'storage.retention.apply': { receipt: RecoveryRetentionResult }
   'storage.source.capture': StorageRecoveryExport
   'storage.source.release': { released: boolean }
   'storage.source.inspect': { revision: string }
@@ -44,7 +52,8 @@ export type StorageRecoveryResultMap = {
   'storage.backup.import': { generation: RecoveryGeneration }
 }
 /** Borrow the original owner; no public path, source, manifest or signing material is accepted. */
-export type StorageRecoveryPort = Pick<AgentMuxStorageRecovery, 'capture' | 'list' | 'inspect' | 'status' | 'restorePreflight' | 'restoreApply' | 'restoreInspect' | 'importSessionBackup'>
+export type StorageRecoveryPort = Pick<AgentMuxStorageRecovery, 'capture' | 'list' | 'inspect' | 'status' | 'restorePreflight' | 'restoreApply' | 'restoreInspect' | 'importSessionBackup' |
+  'retentionInspect' | 'retentionPreview' | 'retentionApply'>
 /** Private local source bridge only; these paths never enter public backup metadata. */
 export type StorageRecoveryLease = { captureId: string; leaseId: string }
 export type StorageRecoveryExport = StorageRecoveryLease & { revision: string; members: RecoverySourceMember[]; gaps: RecoveryGap[] }
@@ -67,7 +76,20 @@ function lease(value: Record<string, unknown>, code = 'CONTROL_PROTOCOL_ERROR'):
 }
 function string(value: unknown): string { if (typeof value !== 'string' || !value || value.includes('\0')) return invalid(); return value }
 function count(value: unknown): number { if (!Number.isSafeInteger(value) || (value as number) < 0) return invalid(); return value as number }
+function retentionCount(value: unknown, code = 'CONTROL_PROTOCOL_ERROR'): number {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 1) throw new AgentMuxError('The recovery point window must be a positive whole number.', code)
+  return value
+}
+function retentionHash(value: unknown, code = 'CONTROL_PROTOCOL_ERROR'): string {
+  if (typeof value !== 'string' || !/^[a-f0-9]{64}$/u.test(value)) throw new AgentMuxError('An exact recovery retention preview digest is required.', code)
+  return value
+}
 export function parseStorageRecoveryParams<M extends StorageRecoveryMethod>(method: M, value: unknown): StorageRecoveryParamsMap[M] {
+  if (method === 'storage.retention.preview' || method === 'storage.retention.apply') {
+    const p = rpcRecord(value, method === 'storage.retention.apply' ? ['ordinaryGenerations', 'planHash'] : ['ordinaryGenerations'])
+    const input = { ordinaryGenerations: retentionCount(p.ordinaryGenerations, 'INVALID_CONTROL_REQUEST') }
+    return (method === 'storage.retention.apply' ? { ...input, planHash: retentionHash(p.planHash, 'INVALID_CONTROL_REQUEST') } : input) as StorageRecoveryParamsMap[M]
+  }
   if (method === 'storage.source.release') return lease(rpcRecord(value, ['captureId', 'leaseId']), 'INVALID_CONTROL_REQUEST') as StorageRecoveryParamsMap[M]
   if (method === 'storage.source.prepare') {
     const p = rpcRecord(value, ['captureId', 'members'])
@@ -160,7 +182,54 @@ function status(value: unknown): RecoveryStatus {
   if (!['idle', 'capturing', 'unavailable'].includes(p.state as string) || typeof p.pending !== 'boolean' || p.issue !== null && typeof p.issue !== 'string') return invalid()
   return { state: p.state as RecoveryStatus['state'], lastGeneration: p.lastGeneration === null ? null : generation(p.lastGeneration), pending: p.pending, issue: p.issue as string | null }
 }
+function retentionPolicy(value: unknown): RecoveryRetentionPolicy {
+  const policy = rpcRecord(value, ['ordinaryGenerations', 'defaultOrdinaryGenerations', 'configuration'], 'CONTROL_PROTOCOL_ERROR')
+  const { configuration } = policy
+  if (configuration !== 'default' && configuration !== 'confirmed' && configuration !== 'existing') return invalid()
+  const ordinaryGenerations = retentionCount(policy.ordinaryGenerations)
+  const defaultOrdinaryGenerations = retentionCount(policy.defaultOrdinaryGenerations)
+  if (configuration === 'default' && ordinaryGenerations !== defaultOrdinaryGenerations) return invalid()
+  return { ordinaryGenerations, defaultOrdinaryGenerations, configuration }
+}
+function retentionPoint(point: Record<string, unknown>) {
+  return { generationId: identifier(point.generationId), createdAt: count(point.createdAt) }
+}
 export function parseStorageRecoveryResult<M extends StorageRecoveryMethod>(method: M, value: unknown, params: StorageRecoveryParamsMap[M]): StorageRecoveryResultMap[M] {
+  if (method === 'storage.retention.inspect') {
+    const result = rpcRecord(value, ['policy'], 'CONTROL_PROTOCOL_ERROR')
+    return { policy: retentionPolicy(result.policy) } as StorageRecoveryResultMap[M]
+  }
+  if (method === 'storage.retention.preview') {
+    const result = rpcRecord(value, ['plan'], 'CONTROL_PROTOCOL_ERROR')
+    const p = rpcRecord(result.plan, ['ordinaryGenerations', 'planHash', 'policy', 'removeGenerations', 'extraRetainedGenerations', 'reclaimableObjectCount', 'reclaimableBytes'], 'CONTROL_PROTOCOL_ERROR')
+    const { ordinaryGenerations } = params as StorageRecoveryParamsMap['storage.retention.preview']
+    if (p.ordinaryGenerations !== ordinaryGenerations) return invalid()
+    if (!Array.isArray(p.removeGenerations) || !Array.isArray(p.extraRetainedGenerations)) return invalid()
+    const removeGenerations = p.removeGenerations.map(raw => retentionPoint(rpcRecord(raw, ['generationId', 'createdAt'], 'CONTROL_PROTOCOL_ERROR')))
+    const extraRetainedGenerations = p.extraRetainedGenerations.map(raw => {
+      const point = rpcRecord(raw, ['generationId', 'createdAt', 'reasons'], 'CONTROL_PROTOCOL_ERROR')
+      if (!Array.isArray(point.reasons) || !point.reasons.length || new Set(point.reasons).size !== point.reasons.length) return invalid()
+      const reasons = point.reasons.map(reason => {
+        if (reason === 'restore-operation' || reason === 'latest-complete' || reason === 'source-coverage' || reason === 'member-coverage') return reason
+        return invalid()
+      })
+      return { ...retentionPoint(point), reasons }
+    })
+    const ids = [...removeGenerations, ...extraRetainedGenerations].map(point => point.generationId)
+    if (new Set(ids).size !== ids.length) return invalid()
+    return { plan: { ordinaryGenerations, planHash: retentionHash(p.planHash), policy: retentionPolicy(p.policy),
+      removeGenerations, extraRetainedGenerations, reclaimableObjectCount: count(p.reclaimableObjectCount),
+      reclaimableBytes: count(p.reclaimableBytes) } } as StorageRecoveryResultMap[M]
+  }
+  if (method === 'storage.retention.apply') {
+    const result = rpcRecord(value, ['receipt'], 'CONTROL_PROTOCOL_ERROR')
+    const r = rpcRecord(result.receipt, ['policy', 'removedGenerationIds', 'reclaimedObjectCount', 'reclaimedBytes'], 'CONTROL_PROTOCOL_ERROR')
+    const policy = retentionPolicy(r.policy)
+    if (policy.ordinaryGenerations !== (params as StorageRecoveryParamsMap['storage.retention.apply']).ordinaryGenerations || !Array.isArray(r.removedGenerationIds)) return invalid()
+    const removedGenerationIds = r.removedGenerationIds.map(id => identifier(id))
+    if (new Set(removedGenerationIds).size !== removedGenerationIds.length) return invalid()
+    return { receipt: { policy, removedGenerationIds, reclaimedObjectCount: count(r.reclaimedObjectCount), reclaimedBytes: count(r.reclaimedBytes) } } as StorageRecoveryResultMap[M]
+  }
   if (method === 'storage.source.prepare') {
     const p = rpcRecord(value, ['captureId', 'leaseId', 'result'], 'CONTROL_PROTOCOL_ERROR'), input = params as StorageRecoveryParamsMap['storage.source.prepare']
     if (p.captureId !== input.captureId) return invalid()

@@ -324,6 +324,13 @@ export const AGENTMUX_CLI_COMMANDS: readonly AgentMuxCliCommand[] = [
   command('storage.backup.inspect', '--generation ID', 'Verify one exact retained generation without restoring it. Accepts no source path, target path or backup body.',
     { '--generation': 'data' }, f => parseStorageRecoveryParams('storage.backup.inspect', { generationId: id(f, '--generation', true) })),
   empty('storage.recovery.status', 'Read this original storage recovery owner state and coverage gap without preparing a restore or touching an Agent.'),
+  empty('storage.retention.inspect', 'Read the effective and built-in ordinary recovery point windows from the original local Unix owner.'),
+  command('storage.retention.preview', '--keep N', 'Preview the exact recovery points that would be removed, the backup bytes eligible for reclamation, and why points are kept outside the proposed window. Requires the original local Unix user.',
+    { '--keep': 'data' }, f => parseStorageRecoveryParams('storage.retention.preview', { ordinaryGenerations: Number(id(f, '--keep')) })),
+  command('storage.retention.apply', '--keep N --confirm-plan SHA256', 'Apply the reviewed retention plan as the original local Unix user. Copy the digest returned by preview after reviewing its impact. A stale plan requires a fresh preview.',
+    { '--keep': 'data', '--confirm-plan': 'data' }, f => parseStorageRecoveryParams('storage.retention.apply',
+      { ordinaryGenerations: Number(id(f, '--keep')), planHash: id(f, '--confirm-plan', true) }),
+    'If the result is unconfirmed, inspect retention and list the original backups before requesting another change.'),
   ...(['storage.restore.preflight', 'storage.backup.import'] as const).map(method => ({ method, usage: '--data FILE',
     summary: method === 'storage.backup.import' ? 'Admit one exact offline original SQLite file by SHA256 through the local user recovery owner. No caller-authored receipt is accepted.' : 'Preflight the exact generation, manifest hash and original selectors under one operation ID. Retains current files and pauses restored old input.',
     flags: { '--data': 'data' as const }, parse: async (args: readonly string[]) => {

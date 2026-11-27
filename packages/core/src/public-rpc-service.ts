@@ -1360,6 +1360,9 @@ export class AgentMuxRpcService {
         : method === 'storage.backup.import' ? { generation: await owner.importSessionBackup(input as { sourcePath: string; sha256: string }) }
         : method === 'storage.backup.list' ? { generations: await owner.list() }
         : method === 'storage.backup.inspect' ? { generation: await owner.inspect((input as { generationId: string }).generationId) }
+        : method === 'storage.retention.inspect' ? { policy: await owner.retentionInspect() }
+        : method === 'storage.retention.preview' ? { plan: await owner.retentionPreview(input as StorageRecoveryParamsMap['storage.retention.preview']) }
+        : method === 'storage.retention.apply' ? { receipt: await owner.retentionApply(input as StorageRecoveryParamsMap['storage.retention.apply']) }
         : method === 'storage.restore.preflight' ? { operation: await owner.restorePreflight(input as import('./storage-restore.js').RestorePreflight) }
         : method === 'storage.restore.apply' ? { operation: await owner.restoreApply((input as { operationId: string }).operationId) }
         : method === 'storage.restore.inspect' ? { operation: await owner.restoreInspect((input as { operationId: string }).operationId) }
