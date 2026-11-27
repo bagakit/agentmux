@@ -24,7 +24,7 @@ import { useShallow } from 'zustand/react/shallow'
 import { retainActivityControls } from '../lib/retained-activity'
 import { createFirstPromptSelector, createSessionViewModeSelector, createSessionWorkfaceSelector, effectiveSessionViewMode, sessionPresentationById } from '../lib/session-presentation'
 import type { AgentMuxRunExitReason, AgentSessionUserMessage } from '@agentmux/core'
-import { TERMINAL_FONT_SIZE_DEFAULT } from '../../../shared/contracts'
+import { TERMINAL_FONT_SIZE_DEFAULT, type AgentSessionControl } from '../../../shared/contracts'
 import type { OpenHttpLinkOrigin } from '../lib/open-destination'
 import { nativeSourceUnconfirmed, projectNativeSourceFacts } from '../../../shared/agent-native-source'
 import { CONNECTION_UNRECOVERABLE_DETAIL, pendingAgentLaunchResourceDiagnostic } from '../lib/session-state'
@@ -327,7 +327,8 @@ export function SessionPane({
     timeline: observationVisible, sessionActivityTime: observationVisible, displayNames: observationVisible }), [sessionId, visible, readOnly, observationVisible])
   const projectionPolicy = sessionRegionProjectionPolicy(readOnly)
   type DerivedAction = 'take-over' | 'mote-promotion' | 'pass-on-experience' | AgentDerivedAction
-  const [derivedSelection, setDerivedSelection] = useState<{ action: DerivedAction; key: string; displayId: string | null; origin: OpenHttpLinkOrigin; trigger: HTMLElement | null } | null>(null)
+  const [derivedSelection, setDerivedSelection] = useState<{ action: DerivedAction; key: string; displayId: string | null; origin: OpenHttpLinkOrigin;
+    trigger: HTMLElement | null; expectedControl: AgentSessionControl | undefined } | null>(null)
   const primaryPresentation = useWorkbenchBrowserPresentation()
   const primaryReference = primaryPresentation.reference
   const mailboxOrigin = useMemo(() => primaryReference ? { ...linkOrigin, workspaceId: primaryReference.displayWorkspaceId,
@@ -770,13 +771,14 @@ export function SessionPane({
   // original Executor. A neutral, final fact; not a failure and not a second notice.
   const startNew = continuityNotice?.remedy.kind === 'start-new' && session?.status.continuityReason === 'native-conversation-absent' && takeoverOriginal?.executorId
     ? { executorId: takeoverOriginal.executorId } : undefined
-  const takeoverKey = JSON.stringify([activitySourceKey, takeoverOriginal?.hostId, takeoverOriginal?.cwd])
+  const takeoverKey = JSON.stringify([activitySourceKey, agentControl?.agentSessionId, takeoverOriginal?.hostId, takeoverOriginal?.cwd])
   useEffect(() => {
     if (derivedSelection && derivedSelection.key !== takeoverKey) setDerivedSelection(null)
   }, [derivedSelection, takeoverKey])
   function openDerivedAt(origin: OpenHttpLinkOrigin, displayId: string | null = null) {
     if (surfaceKind !== 'agent' || !projectionPolicy.allowsRecovery || !origin.tabId || !origin.regionId) return undefined
-    return (action: DerivedAction, trigger?: HTMLElement) => setDerivedSelection({ action, key: takeoverKey, displayId, origin, trigger: trigger ?? null })
+    return (action: DerivedAction, trigger?: HTMLElement) => setDerivedSelection({ action, key: takeoverKey, displayId, origin, trigger: trigger ?? null,
+      expectedControl: typeof action === 'object' && agentControl ? { ...agentControl, run: { ...agentControl.run } } : undefined })
   }
   function takeOverAt(origin: OpenHttpLinkOrigin, displayId: string | null = null) {
     return openDerivedAt(origin, displayId)?.bind(null, 'take-over')
@@ -826,6 +828,7 @@ export function SessionPane({
       returnTrigger={trigger} onClose={close} source={{
         ...(action === 'mote-promotion' ? { destinationKind: 'club' } : {}),
         ...(typeof action === 'object' ? { derived: action } : {}),
+        ...(selected.expectedControl ? { expectedControl: selected.expectedControl } : {}),
         agentSessionId: sessionId, hostId: takeoverOriginal?.hostId, cwd: takeoverOriginal?.cwd, label, executorId: takeoverOriginal?.executorId, origin,
         diagnostic: JSON.stringify({ status: session?.status ?? null, processState: session?.processState ?? 'unobserved',
           interruptionReason: session?.interruptionReason, projectionFailures: pendingLaunch?.projectionFailures ?? [],

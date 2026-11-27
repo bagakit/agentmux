@@ -53,7 +53,10 @@ function AgentMenuDerive({ canControl, onTakeOver, onLearn, onDerived, onCustomi
   canControl: boolean; controls: ReactNode; forkAction: AgentMenuExtensions['forkAction']
 }) {
   const Menu = useContext(WorkbenchMenuScope)
-  const config = useAppStore(state => state.config?.agentDerivedActions)
+  // The invoking menu unmounts on close. Its review keeps the action definition
+  // it opened with while the callers continue to qualify the current source.
+  const [catalogue] = useState(() => resolveAgentDerivedActions(useAppStore.getState().config?.agentDerivedActions)
+    .map(item => item.kind === 'custom' ? { ...item, action: { ...item.action } } : item))
   const [previewId, setPreviewId] = useState<string | null>(null)
   const [edits, setEdits] = useState<ReadonlyMap<string, string>>(() => new Map())
   const [editor, setEditor] = useState<{ id: string; text: string; issue?: string } | null>(null)
@@ -79,7 +82,7 @@ function AgentMenuDerive({ canControl, onTakeOver, onLearn, onDerived, onCustomi
     return () => win.removeEventListener('keydown', escapeEdit, true)
   }, [editorId])
 
-  const entries = resolveAgentDerivedActions(config).flatMap<DeriveEntry>(item => {
+  const entries = catalogue.flatMap<DeriveEntry>(item => {
     if (item.kind === 'custom') {
       if (!canControl || !supportsAgentDerivedActionSources(item.action, 1)) return []
       const edited = edits.get(item.action.id)

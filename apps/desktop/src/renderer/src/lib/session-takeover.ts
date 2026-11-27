@@ -6,6 +6,7 @@ import { mintObjectId } from '@agentmux/core/object-id'
 import { parseAgentMuxCreationFailure, type AgentMuxCreationFailure, type AgentMuxSpaceMutationReport } from '@agentmux/core/control'
 import type { AgentNativeResumeSource, AgentSessionHistoryDescriptor, AgentMuxRunRef, AgentMuxRpcParams, AgentMuxRpcResult, SpaceAuthorityRef } from '@agentmux/core'
 import { agentTakeoverNature, qualifyTakeoverOrganization, takeoverDestinationOrganization, type AgentTakeoverNature, type AgentTakeoverSource } from '@agentmux/core/agent-takeover'
+import type { AgentSessionControl } from '../../../shared/contracts'
 import type { OpenHttpLinkOrigin } from './open-destination'
 import { checkpointAgentOperations, checkpointSpatialWorkbench, currentCoreSpatialGraph, currentDisplayNameRevision, useAppStore } from '../store'
 import { spatialCatalog } from './space-agent-control'
@@ -46,7 +47,7 @@ type TakeoverSourceDetails = {
 
 export type TakeoverSource = TakeoverSourceDetails & (
   { kind: 'session'; agentSessionId: string; presentationSessionId: string; expectedRun: AgentMuxRunRef; nativeSource?: never } |
-  { kind?: 'region'; agentSessionId: string; nativeSource?: never } |
+  { kind?: 'region'; agentSessionId: string; nativeSource?: never; expectedControl?: AgentSessionControl } |
   { kind: 'saved'; agentSessionId: string; nativeSource?: AgentNativeResumeSource } |
   { kind: 'saved'; agentSessionId?: undefined; nativeSource: AgentNativeResumeSource }
 )
@@ -54,6 +55,9 @@ export type TakeoverSource = TakeoverSourceDetails & (
 export function takeoverOperationSubject(source: TakeoverSource) {
   if (source.kind === 'saved' && !source.origin.regionId) {
     return { hostId: source.hostId!, agentSessionId: source.agentSessionId, regionId: undefined }
+  }
+  if (source.kind !== 'saved' && source.kind !== 'session' && source.expectedControl) {
+    return { hostId: source.expectedControl.hostId, agentSessionId: source.expectedControl.agentSessionId, regionId: source.origin.regionId }
   }
   const state = useAppStore.getState()
   const presentationId = source.kind === 'session' ? source.presentationSessionId : source.agentSessionId
@@ -136,6 +140,13 @@ export function ownsTakeoverSource(source: TakeoverSource): boolean {
   if (source.kind === 'saved') {
     const execution = source.agentSessionId ? takeoverExecution(source.agentSessionId, []) : null
     return !execution || execution.hostId === source.hostId && execution.cwd === source.cwd
+  }
+  if (source.expectedControl) {
+    const session = uniqueSessionPresentation(state.sessions, source.agentSessionId)
+    const expected = source.expectedControl
+    return session?.kind === 'agent' && session.workspacePath === source.cwd && session.control.hostId === source.hostId &&
+      session.control.hostId === expected.hostId && session.control.agentSessionId === expected.agentSessionId &&
+      session.control.run.runId === expected.run.runId
   }
   const session = state.sessions.find(item => item.id === source.agentSessionId)
   if (session) return session.kind === 'agent' && session.control.hostId === source.hostId && session.workspacePath === source.cwd
@@ -297,10 +308,16 @@ export async function takeOverSession(source: TakeoverSource, executorId: string
   if (!source.derived) return takeOverAtDestination(source, executorId, current, previousRequestId, onSubmitted)
   if (!current() || !ownsTakeoverRegion(source)) throw new Error('The original Region or Session changed. No replacement source was used; its work is kept.')
   source = await exactTakeoverSource(source)
+  const expectedRegion = source.kind !== 'saved' && source.kind !== 'session' && source.expectedControl
+    ? { presentationSessionId: source.agentSessionId, control: source.expectedControl } : undefined
   const assertSource = () => {
     if (!current() || !ownsTakeoverRegion(source)) throw new Error('The original Region or Session changed. No replacement source was used; its work is kept.')
     const latest = useAppStore.getState()
-    if ((latest.sessions.some(item => item.id === source.agentSessionId) || (source.agentSessionId && latest.pendingAgentLaunches[source.agentSessionId]?.request)) && !ownsTakeoverSource(source)) {
+    if (expectedRegion && !uniqueSessionPresentation(latest.sessions, expectedRegion.presentationSessionId)) {
+      throw new Error('The original Agent and Run are currently unconfirmed. Review the original Region and try again.')
+    }
+    if ((expectedRegion || latest.sessions.some(item => item.id === source.agentSessionId) ||
+      (source.agentSessionId && latest.pendingAgentLaunches[source.agentSessionId]?.request)) && !ownsTakeoverSource(source)) {
       throw new Error('The original execution identity changed. No replacement source was used.')
     }
   }
@@ -327,12 +344,13 @@ export async function takeOverSession(source: TakeoverSource, executorId: string
     ? source.expectedRuntimeId ?? (hostExecutorInventoryMatches(inventory, host) ? inventory.result?.runtimeId : undefined) : undefined
   const content = { kind: 'new-agent' as const, executorId, ...takeoverInput(source), ...(inputRuntimeId ? { inputRuntimeId } : {}) }
   async function submit(request: Extract<Parameters<typeof state.executeControl>[0], { operation: 'agent.open' }>) {
+    assertSource()
     // These are the already-reviewed source and destination. Closing their picker
     // now releases presentation only; the caller retains this exact admitted intent.
     const original = currentState.sessions.find(item => item.kind === 'agent' && item.id === source.agentSessionId && item.control.hostId === source.hostId)
     const operation = beginAgentOperation({ kind: 'takeover', operationId: requestId, phase: 'pending', startedAt: Date.now(),
       takeoverSource: structuredClone(source),
-      subject: { hostId: source.hostId!, agentSessionId: original?.kind === 'agent' ? original.control.agentSessionId : source.agentSessionId,
+      subject: { hostId: source.hostId!, agentSessionId: expectedRegion?.control.agentSessionId ?? (original?.kind === 'agent' ? original.control.agentSessionId : source.agentSessionId),
         regionId: source.origin.regionId } })
     updateAgentOperation(operation, { phase: 'pending', message: undefined })
     try {
@@ -352,7 +370,6 @@ export async function takeOverSession(source: TakeoverSource, executorId: string
   if (source.kind === 'session') {
     if (!source.destination) throw new Error('Choose an exact existing Space, Zone and Group for the takeover Tab. The original Agent is kept.')
     const destination = requireAgentNewTabDestination(source.destination, catalog, currentState.layouts, { hostId: source.hostId, cwd: source.cwd })
-    assertSource()
     return submit({ schemaVersion: 5, requestId, operation: 'agent.open', focus: false,
       destination, content })
   }
