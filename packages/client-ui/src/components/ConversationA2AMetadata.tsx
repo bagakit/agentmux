@@ -84,6 +84,9 @@ export function ReceiptFacts({ scope = 'letter', ...props }: ReceiptProps) {
       </dd>
       {notice?.reason && <><dt>通知说明</dt><dd>{notice.reason}</dd></>}
     </>}
+    {scope === 'member' && delivery.state === 'queued' && confirmedAt != null && <>
+      <dt>本批通知确认</dt><dd><RecordedTime at={confirmedAt} time={time} withDate={acrossDays} /></dd>
+    </>}
     {scope !== 'batch' && <>
       {delivery.state !== 'queued' && <><dt>{a2aDeliveryReceiptMark(delivery.state).label}</dt><dd><RecordedTime at={delivery.at} time={time} withDate={acrossDays} /></dd></>}
       {delivery.reason && <><dt>投递说明</dt><dd>{delivery.reason}</dd></>}
