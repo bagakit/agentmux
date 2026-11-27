@@ -39,6 +39,15 @@ module.exports = async function exerciseAgentPins({ win, read, until, settle, cl
     assert.ok(await read('document.documentElement.scrollWidth <= innerWidth + 1'), 'Pinned layout fits the actual window')
     await capture(file + '.png', caption)
   }
+  async function assertPlacementMark(control, mode) {
+    const observed = await read(`(() => {
+      const icon = ${control}.querySelector('[data-semantic-icon="action.pin"]')
+      if (!icon?.getClientRects().length) return 'missing'
+      const paint = getComputedStyle(icon)
+      return paint.fill === paint.color ? 'solid' : paint.fill
+    })()`)
+    assert.equal(observed, mode === 'pinned-only' ? 'solid' : 'none', `Visible placement mark for ${mode}`)
+  }
   async function taskMenu(row, keyboard = false) {
     if (keyboard) {
       await read(`${query(row)}.focus()`)
@@ -81,6 +90,8 @@ module.exports = async function exerciseAgentPins({ win, read, until, settle, cl
     const item = '[role="menuitemradio"]'
     await until('both exclusive Pin type choices are available', () => read(`Boolean(${find(item, 'Pinned only')})`))
     const both = find(item, 'Pinned and in list'), only = find(item, 'Pinned only')
+    await assertPlacementMark(both, 'both')
+    await assertPlacementMark(only, 'pinned-only')
     assert.equal(await read(`${both}.getAttribute('aria-checked')`), String(current === 'both'))
     assert.equal(await read(`${only}.getAttribute('aria-checked')`), String(current === 'pinned-only'))
     if (screenshot) await frame(screenshot, `Open Pin type choices from the ${keyboard ? 'keyboard' : 'pointer'} on the original Agent`)
@@ -110,6 +121,7 @@ module.exports = async function exerciseAgentPins({ win, read, until, settle, cl
     const field = '[data-settings-pane="focus"]:not([hidden]) [data-settings-field="default-agent-pin-mode"]'
     await until('the actual Focus settings field is visible', () => shown(field))
     const radio = value => field + ` input[value="${value}"]`
+    for (const mode of ['both', 'pinned-only']) await assertPlacementMark(`${query(radio(mode))}.closest('label')`, mode)
     assert.ok(await read(`${query(radio('both'))}.checked`), 'New installations start with both placements')
     await click(field + ' label:has(input[value="pinned-only"])')
     await frame('new-pin-default-light', 'Focus settings show the selected default and explain when it applies')
@@ -158,6 +170,9 @@ module.exports = async function exerciseAgentPins({ win, read, until, settle, cl
     assert.equal(await shown(foreignTask), false, 'A new Source pin honors the changed default')
     assert.equal(await shown(archiveTask), false, 'The archived project keeps its explicit only placement')
     assert.ok(await shown(siblingTask), 'The same Agent in the other group keeps its original list row')
+    for (const [entry, mode] of [[localPin, 'both'], [sourcePin, 'pinned-only'], [archivePin, 'pinned-only']]) {
+      await assertPlacementMark(`${query(entry)}.closest('li')`, mode)
+    }
     return { local: 'both', source: 'pinned-only', archive: 'pinned-only', siblingListed: true }
   }
   const originalPins = async () => {
@@ -306,6 +321,7 @@ module.exports = async function exerciseAgentPins({ win, read, until, settle, cl
   await read('window.unifiedFocusProof.theme("dark")')
   await pinMode(archiveTask, {current:'both', next:'pinned-only', screenshot:'pin-type-pointer-dark'})
   await until('Cards suppresses only the ordinary Archive row', async () => !await shown(archiveTask) && await shown(archivePin) && await shown(siblingTask))
+  await assertPlacementMark(`${query(archivePin)}.closest('li')`, 'pinned-only')
   await frame('only-cards-dark', 'The Archive pin carries its state while the same Agent retains its ordinary row in the other project')
   win.setContentSize(440, 810)
   await settle()
@@ -347,6 +363,13 @@ module.exports = async function exerciseAgentPins({ win, read, until, settle, cl
   await chooseMenuAction()
   result.placements = await assertFinalPlacements()
   await frame('placements-after-settings-light', 'The changed default applies to the newly pinned Source, while both older choices retain their placement')
+  await read(`${query(sourcePin)}.focus()`)
+  await key('Tab', 'Tab', 9)
+  assert.ok(await read(`document.activeElement === ${query(sourcePin)}.closest('li').querySelector('.focus-agent-pin__remove')`))
+  assert.ok(await read(`Boolean(document.activeElement.querySelector('[data-semantic-icon="action.unpin"]').getClientRects().length)`))
+  assert.equal(await read(`document.activeElement.getAttribute('aria-description')`), 'Pinned only')
+  await frame('unpin-keyboard-light', 'Keyboard focus exposes the removal action on the same original Source pin')
+
   result.pins = await checkpoint(exactPins.slice(1))
   result.topology = await graph()
   result.unavailable = { retained: true, removable: true, reobserved: true, keyboardFocusVisible: true, focusPreserved: true }
