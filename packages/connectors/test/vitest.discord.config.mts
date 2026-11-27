@@ -7,6 +7,7 @@ export default defineConfig({ root, cacheDir: resolve(root, '.cache/discord-chan
   transform(code, id) {
     const mutant = process.env.DISCORD_MUTANT
     const changes = {
+      'collapse-proxy-refusal': ['adapters/discord/index.ts', "return 'proxy-rejected'", "return 'proxy-unavailable'"],
       'gateway-cursor': ['adapters/discord/index.ts', "input.observeStages?.({ authentication, transport: { state: 'unknown', reason: 'cursor-unavailable' } })\n        throw error", 'void error'],
       'gateway-owner': ['adapters/discord/index.ts', '    owners.set(key, { signal, ended: closed.signal, released })', '    void released'],
       'gateway-shutdown': ['adapters/discord/index.ts', 'receiverSignal: failed.signal,', ''],

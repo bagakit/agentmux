@@ -320,7 +320,7 @@ it('classifies CONNECT refusal on both Discord routes and keeps proxy credential
   const log = vi.spyOn(process.stderr, 'write').mockReturnValue(true)
   debug.enable('https-proxy-agent')
   try {
-    expect((await adapter.test(discordConfig, 'fixture-token')).transport).toEqual({ state: 'unavailable', reason: 'proxy-unavailable' })
+    expect((await adapter.test(discordConfig, 'fixture-token')).transport).toEqual({ state: 'unavailable', reason: 'proxy-rejected' })
     blocked = '127.0.0.1'
     const stop = new AbortController(), stages = vi.fn()
     const ready = adapter.transport.start({
@@ -329,7 +329,7 @@ it('classifies CONNECT refusal on both Discord routes and keeps proxy credential
       receive: async () => { throw new Error('No intake in the proxy diagnostic fixture') },
     }).catch(error => error)
     try {
-      await until(() => expect(stages).toHaveBeenLastCalledWith({ authentication: { state: 'ready' }, transport: { state: 'unavailable', reason: 'proxy-unavailable' } }))
+      await until(() => expect(stages).toHaveBeenLastCalledWith({ authentication: { state: 'ready' }, transport: { state: 'unavailable', reason: 'proxy-rejected' } }))
     } finally { stop.abort(); await ready }
     const auth = 'Basic ' + Buffer.from('fixture-proxy-user:fixture-proxy-secret').toString('base64')
     expect(tunnel.authorization).toContain(auth)
@@ -354,7 +354,7 @@ it('reports proxy selection, network failure and native application rejection in
   const credential = await services.secrets.store({ operationId: 'discord-secret', secret: 'fixture-bot-token' })
   await services.connections.configure({ operationId: 'discord-config', expectedRevision: null, connection: { ...discordConfig, credentialRef: credential.credentialRef } })
   const test = () => services.connections.test({ connectionId: discordConfig.connectionId })
-  await expect(test()).resolves.toMatchObject({ observation: { authentication: { state: 'unknown', reason: 'not-tested' }, transport: { state: 'unavailable', reason: 'proxy-unavailable' } } })
+  await expect(test()).resolves.toMatchObject({ observation: { authentication: { state: 'unknown', reason: 'not-tested' }, transport: { state: 'unavailable', reason: 'proxy-unsupported' } } })
   proxy = unavailable.url
   await expect(test()).resolves.toMatchObject({ observation: { authentication: { state: 'unknown', reason: 'not-tested' }, transport: { state: 'unavailable', reason: 'network-unavailable' } } })
   proxy = null
