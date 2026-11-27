@@ -237,7 +237,8 @@ if(localTaskScene || agentPinsScene){
  const arranged = useAppStore.getState()
  const originalSpatial = await api.spatial.read()
  await api.spatial.commit({expectedRevision:originalSpatial?.revision??0,graph:desktopSpatialGraph(arranged,[])})
- api.config.get = async () => arranged.config
+ if (agentPinsScene) await api.config.save(arranged.config, config)
+ else api.config.get = async () => arranged.config
  api.sessions.snapshot = async () => ({...initial,sessions,timelines,recoveryCandidates:[]})
  api.demands.list = async () => []
  const dispose = await useAppStore.getInitialState().initialize()

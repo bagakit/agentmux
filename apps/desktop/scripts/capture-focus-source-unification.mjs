@@ -19,7 +19,7 @@ const cardRecency=process.argv[4]==='--card-recency', recencyMutation=process.en
 assert.ok(!cardRecency || !recencyMutation || ['source-order', 'timeline-update-is-activity'].includes(recencyMutation), 'Known Focus recency mutation')
 const taskLayout=process.argv[4]==='--task-layout'||creationRelations||cardRecency||workfaces,inlineRename=process.argv[4]==='--inline-rename'
 const agentPins=process.argv[4]==='--agent-pins', pinMutation=process.env.AGENTMUX_FOCUS_PIN_MUTATION
-assert.ok(!agentPins || !pinMutation || ['unqualified-sid','unscoped-groups','omit-shortcut-menu'].includes(pinMutation),'Known Focus Agent pin mutation')
+assert.ok(!agentPins || !pinMutation || ['unqualified-sid','unscoped-groups','omit-shortcut-menu','discard-pin-mode'].includes(pinMutation),'Known Focus Agent pin mutation')
 assert.ok(!creationRelations || !creationMutation || ['omit-creation', 'ignore-route-obstacles', 'omit-creation-hover', 'same-direction-glyph', 'sideways-arrow-tangent', 'detach-creation-scroll', 'omit-related-paint', 'offset-ring-endpoint'].includes(creationMutation), 'Known Focus creation mutation')
 const layoutMutation=process.env.AGENTMUX_FOCUS_LAYOUT_MUTATION
 assert.ok(!taskLayout || !layoutMutation || ['omit-layout','hide-mandatory','repeat-result-idle','unqualified-subagents','omit-row-summary','expand-known-recovery','omit-detail-motion','ignore-interaction-range'].includes(layoutMutation),'Known Focus task layout mutation')
@@ -192,6 +192,13 @@ try{
       transformations.push({path:relative(root,path),mutation:pinMutation,sourceSHA256:hash(source),loadedSHA256:hash(code)})
       return {contents:code,loader:'ts'}
     }
+    if (agentPins && pinMutation === 'discard-pin-mode' && component === 'focus-agent-pins.ts') {
+      const target = "return mode === 'pinned-only' ? ONLY + key : key"
+      assert.equal(source.split(target).length, 2, 'One writer encodes the chosen pin placement')
+      const code = source.replace(target, 'return key')
+      transformations.push({ path: relative(root, path), mutation: pinMutation, sourceSHA256: hash(source), loadedSHA256: hash(code) })
+      return { contents: code, loader: 'ts' }
+    }
     if(agentPins && pinMutation==='omit-shortcut-menu' && component==='FocusPinnedAgents.tsx'){
       const target='onOpenChange={setMenuOpen}'
       assert.equal(source.split(target).length,2,'One pinned Agent menu opener')
@@ -307,7 +314,9 @@ try{
     receipt.restoration={firstPid:receipt.actual.pid,secondPid:restored.pid,layout:restored.layout,sameTopologyAndDrafts:true}
     if(agentPins){
       assert.deepEqual(restored.pins,receipt.actual.pins,'Second process restores both exact Agent pins and their order')
+      assert.deepEqual(restored.placements, receipt.actual.placements, 'The restored board renders the same placements in the correct groups')
       receipt.restoration.pins=restored.pins
+      receipt.restoration.placements=restored.placements
     }
     receipt.actual.frames.push(...restored.frames.map(frame=>({...frame,file:'restored/'+frame.file})))
   }
