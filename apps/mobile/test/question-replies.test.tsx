@@ -62,6 +62,7 @@ function questionFixture(historyPage = page) {
         outside: { older: null, newer: null }, navigation: { older: null, newer: null } } } satisfies AgentConversationReadPage
   }
   Object.assign(f.client, { forwardRpc: rpc, writeAgent: write, replySessionQuestion: reply,
+    reattachAgent: vi.fn(), readRunReplay: vi.fn(), releaseRunAttachment: vi.fn(), resizeAgent: vi.fn(),
     readAgentConversation: read,
     readConversationChanges: async (input: Parameters<AgentMuxHostedClient['readConversationChanges']>[0]) => ({ ...await read(input), checkpoint: input.checkpoint, more: false }),
     observeConversation: async (input: Parameters<AgentMuxHostedClient['observeConversation']>[0]) => {
@@ -155,7 +156,8 @@ it('actual MobileApp edits two answers, copies a plain answer, opens the same or
   expect((await waitForElement(view.element, '.mobile-terminal')).getAttribute('data-control')).toBe('watch')
   expect(readDeviceWorkface().selectedSessionId).toBe(sid)
   expect(f.write).not.toHaveBeenCalled(); expect(f.submit).not.toHaveBeenCalled(); expect(f.rpc.mock.calls.some(([method]) => method === 'agent.question.reply' || method.includes('goal.pause'))).toBe(false)
-  await click(button(view.element, '控制终端')); await click(button(view.element, '终端 Esc'))
+  await click(button(view.element, '控制终端'))
+  await click(button(view.element, '终端 Esc'))
   await vi.waitFor(() => expect(f.write).toHaveBeenCalledExactlyOnceWith({ agentSessionId: sid, expectedRun: { runId: 'run-original' }, data: '\u001b', source: 'user' }))
   await click(button(view.element, '返回对话'))
   expect(view.element.querySelector<HTMLTextAreaElement>('[aria-label="Your answer: 补充说明"]')!.value).toBe('  第二题答案\n保留空白  ')
