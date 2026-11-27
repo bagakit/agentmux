@@ -279,6 +279,7 @@ import type {
   ExecutorDetection,
   ExecutorDetectionInput,
   RuntimeEvent,
+  SessionHistoryReference,
   RuntimeSnapshot,
   SessionNameObservation,
   ProviderCatalogObservation,
@@ -449,6 +450,7 @@ import {
   restorePendingAgentLaunchWorkfaces,
   projectRuntimeEvent,
   type SessionProjectionState,
+  type RendererAgentTimelineSnapshot,
   projectContinuityFacts,
   runtimeDiagnosticNotice,
   runtimeEventSession,
@@ -2500,7 +2502,7 @@ type TimelineResync = {
 }
 const timelineResyncs = new Map<string, TimelineResync>()
 const sessionTimelineDemand = new SessionTimelineDemand()
-const readingTimelines = new WeakMap<import('./lib/session-state').RendererAgentTimelineSnapshot, string>()
+const readingTimelines = new WeakMap<RendererAgentTimelineSnapshot, string>()
 
 function pendingTimelineResync(sessionId: string, { hostId, agentSessionId }: TimelineResync['source']): TimelineResync | undefined {
   const entry = timelineResyncs.get(sessionId)
@@ -4349,8 +4351,8 @@ function releaseTimelineReading(state: AppState, id: string, source: SessionHist
   return { timelines }
 }
 
-function keepTimelineReading(previous: import('./lib/session-state').RendererAgentTimelineSnapshot | undefined,
-  current: import('./lib/session-state').RendererAgentTimelineSnapshot | undefined, source: SessionHistoryReference, readerOwned = false): void {
+function keepTimelineReading(previous: RendererAgentTimelineSnapshot | undefined,
+  current: RendererAgentTimelineSnapshot | undefined, source: SessionHistoryReference, readerOwned = false): void {
   if (!current || current === previous || (previous ? !readingTimelines.has(previous) : !readerOwned)) return
   const key = savedAgentExecutionKey(source.hostId, source.agentSessionId)
   if (previous ? readingTimelines.get(previous) === key : readerOwned) readingTimelines.set(current, key)
