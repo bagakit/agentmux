@@ -20,7 +20,7 @@ import { watch, type FSWatcher } from 'node:fs'
 import { basename, dirname, relative, sep } from 'node:path'
 import type { RecoverySource } from './storage-recovery.js'
 import { openMessageJournalMutex, messageRestorationHold, restoreMessageJournalMember, captureMessageJournalRecovery, messageJournalAbsent, hasLegacyMessageJournal,
-  assertMessageJournalMutex, MessageJournalBootstrapPending, MessageJournalPublicationError } from './agent-message-journal.js'
+  assertMessageJournalMutex, MessageJournalBootstrapPending, MessageJournalPublicationError, encodeAppendedInputRecord, decodeMessageJournalRecord } from './agent-message-journal.js'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { DatabaseSync } from 'node:sqlite'
 import { AgentMuxError, storageCapacityFailure, type AgentMuxStorageFailure } from './errors.js'
@@ -440,7 +440,7 @@ export class DurableAgentMuxMessageQueue {
           if (transaction.snapshot) this.database = await openMessageJournalSnapshot(this.path, mutex)
           else this.database = await openMessageJournal(this.path, mutex, mutexIdentity, (db, record) => {
             this.database = db
-            try { this.applyRecord(record) } finally { this.database = undefined }
+            try { this.applyRecord(record, 'import') } finally { this.database = undefined }
           })
           if (this.database) break
           // A bootstrap transition committed under the same mutex. Reacquire it
@@ -1013,7 +1013,7 @@ export class DurableAgentMuxMessageQueue {
       JOIN records original ON original.sequence=i.intent_sequence JOIN records latest ON latest.sequence=i.control_sequence
       WHERE i.input_id=?`).get(agentInputJournalKey(key))
     if (!row) return undefined
-    const original = JSON.parse(String(row.original)) as Extract<AgentInputWaitJournalRecord, { kind: 'input-intent' | 'input-submission' }>
+    const original = decodeMessageJournalRecord(this.db, String(row.original)) as Extract<AgentInputWaitJournalRecord, { kind: 'input-intent' | 'input-submission' }>
     if (!isDeepStrictEqual(original.kind === 'input-submission' ? original.key : original.intent.key, key)) throw new AgentMuxError('Another producer owns this original input identity.', 'AGENT_PROMPT_OPERATION_CONFLICT')
     if (original.kind === 'input-submission') return undefined
     const latest = JSON.parse(String(row.latest)) as Extract<AgentInputWaitJournalRecord, { kind: 'input-intent' | 'input-control' }>
@@ -1571,7 +1571,7 @@ export class DurableAgentMuxMessageQueue {
     }, true)
   }
 
-  private applyRecord(record: JournalRecord): void {
+  private applyRecord(record: JournalRecord, origin: 'append' | 'import'): void {
     if (!Number.isSafeInteger(record.sequence) || record.sequence < this.nextSequence) {
       throw new AgentMuxError('Message journal sequence is invalid or out of order.', 'MESSAGE_QUEUE_UNAVAILABLE')
     }
@@ -1605,7 +1605,8 @@ export class DurableAgentMuxMessageQueue {
     }
     if (record.kind === 'input-intent' || record.kind === 'input-submission' || record.kind === 'input-control' || record.kind === 'input-stop') {
       this.applyInputRecord(record)
-      this.db.prepare('INSERT INTO records VALUES (?, ?)').run(record.sequence, JSON.stringify(record))
+      this.db.prepare('INSERT INTO records VALUES (?, ?)').run(record.sequence,
+        record.kind === 'input-intent' && origin === 'append' ? encodeAppendedInputRecord(this.db, record) : JSON.stringify(record))
       return
     }
     if (record.kind === 'a2a-reference-settled') {
@@ -1730,7 +1731,7 @@ export class DurableAgentMuxMessageQueue {
   }
 
   private async appendRecord(record: JournalRecord): Promise<void> {
-    try { this.applyRecord(record) } catch (error) {
+    try { this.applyRecord(record, 'append') } catch (error) {
       if (error instanceof AgentMuxError) throw error
       const failure = storageFailure('journal-write', error)
       failure[journalAppendOwner] = this
@@ -2299,7 +2300,7 @@ export class DurableAgentMuxMessageQueue {
 
   async readJournal(): Promise<readonly AgentMuxMessageJournalRecord[]> {
     return this.withLock(async () => this.db.prepare('SELECT json FROM records ORDER BY sequence').all()
-      .map(row => JSON.parse(String(row.json)) as JournalRecord))
+      .map(row => decodeMessageJournalRecord(this.db, String(row.json))))
   }
 
   async check(
