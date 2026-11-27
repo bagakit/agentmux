@@ -68,5 +68,5 @@ it('CLI complete discovery and the actual Desktop list adapters consume the same
   expect((await readDesktopGoals(runtime as never)).map(goal => goal.id)).toEqual(f.goals.map(goal => goal.id))
   const desktopResult = await desktopGoalControl(runtime as never)(request)
   expect(desktopResult.operation === 'demand.list' && desktopResult.demands.map(goal => goal.id)).toEqual(f.goals.map(goal => goal.id))
-  expect(seen).toEqual([{ method: 'goal.ls', params: { all: true } }, { method: 'goal.ls', params: { all: true } }])
+  expect(seen).toEqual([{ method: 'goal.ls', params: { all: true, activity: 'latest' } }, { method: 'goal.ls', params: { all: true } }])
 })

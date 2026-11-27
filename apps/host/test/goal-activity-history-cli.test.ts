@@ -5,7 +5,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import * as core from '@agentmux/core'
 import { openDemandStore } from '@agentmux/demand'
 import { startAgentMuxHost } from '../src/host.js'
-import { desktopGoalControl } from '../../desktop/src/main/desktop-goals.js'
+import { desktopGoalControl, readDesktopGoals } from '../../desktop/src/main/desktop-goals.js'
 import { rpcOwnerFixture } from '../../../packages/core/test/helpers/public-rpc-owner.js'
 import { objectCliEnvironment, runCompiledObjectCli } from '../../../packages/core/test/helpers/object-cli-rpc.js'
 import { pageGoalActivity, parseGoalActivityHistoryParams, parseGoalActivityHistoryResult } from '../../../packages/core/src/goal-activity-history.js'
@@ -13,7 +13,13 @@ import { pageGoalActivity, parseGoalActivityHistoryParams, parseGoalActivityHist
 const cleanup: Array<() => unknown | Promise<unknown>> = []
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); vi.restoreAllMocks(); vi.unstubAllEnvs() })
 async function fixture() {
-  const original = await rpcOwnerFixture(['original-agent'], core); cleanup.push(original.close)
+  const original = await rpcOwnerFixture(['original-agent'], core, undefined, undefined, async (store, root) => {
+    const connect = vi.spyOn(core.AgentMuxClient.prototype, 'connect').mockResolvedValue()
+    try {
+      const runtime = await core.startHeadlessAgentMux({ store, socketPath: join(root, 'initialize.sock') })
+      await runtime.stop()
+    } finally { connect.mockRestore() }
+  }); cleanup.push(original.close)
   const native = original.inner.kernel; await original.client.dispose()
   const connect = vi.spyOn(core.AgentMuxClient.prototype, 'connect').mockImplementationOnce(async function () {
     const inner = this as unknown as typeof original.inner
@@ -147,4 +153,40 @@ it('actual Host preserves original activity durability failure and confirms one 
   expect(await readFile(f.original.store.path)).toEqual(sessions)
   confirm.mockRestore()
   expect((await f.demands.readActivities('goal-original')).activities).toHaveLength(17)
+})
+
+it('the actual Desktop board and latest Goal details read the original Store without copying old activity', async () => {
+  const f = await fixture()
+  const rpc = await core.connectAgentMuxRpc({ endpoint: { transport: 'unix', path: join(f.original.root, 'control.sock') } })
+  cleanup.push(() => rpc.dispose())
+  const goalId = 'goal-original', old = 'Archived Goal audit body '.repeat(2048)
+  await f.demands.addActivity(goalId, { id: 'old-bulk-evidence', kind: 'evidence', message: old, actorId: null })
+  await f.demands.addDecision(goalId, { id: 'original-old-decision', question: 'Earlier', decision: 'Then', rationale: old, actorId: null })
+  await f.demands.addDecision(goalId, { id: 'original-current-decision', question: 'Now', decision: 'Current', rationale: 'Current rationale', actorId: null })
+  await f.demands.update(goalId, { title: 'Latest original name' }, { operationId: 'original-rename' })
+  const full = (await rpc.call('goal.inspect', { goalId })).goal!
+  expect(full.activities?.some(item => item.message === old)).toBe(true)
+  expect(full.decisions).toHaveLength(2)
+
+  const storeList = vi.spyOn(Object.getPrototypeOf(f.demands), 'list')
+  const storeGet = vi.spyOn(Object.getPrototypeOf(f.demands), 'get')
+  const stringify = vi.spyOn(JSON, 'stringify')
+  const board = await readDesktopGoals({ callOriginalCore: async (_host, method, params) => await rpc.call(method, params as never) })
+  const latest = (await rpc.call('goal.inspect', { goalId, activity: 'latest' })).goal!
+  const archivedCopies = stringify.mock.results.filter(result => result.type === 'return' &&
+    typeof result.value === 'string' && result.value.includes('Archived Goal audit body'))
+  stringify.mockRestore()
+
+  expect(storeList).toHaveBeenCalledWith({ activity: 'latest' })
+  expect(storeGet).toHaveBeenCalledWith(goalId, { activity: 'latest' })
+  expect(archivedCopies).toHaveLength(0)
+  expect(board).toHaveLength(3)
+  expect(board.find(goal => goal.id === goalId)).toMatchObject({ id: goalId, address: full.address, title: full.title,
+    status: full.status, activityScope: 'latest', activities: full.activities!.slice(-1), decisions: full.decisions!.slice(-1) })
+  expect(latest).toMatchObject({ id: goalId, title: 'Latest original name', activities: full.activities!.slice(-1),
+    decisions: full.decisions!.slice(-1), activityScope: 'latest' })
+  const originalRename = (await f.demands.get(goalId))?.activities.at(-1)
+  expect(originalRename?.nameChange?.operationId).toBe('original-rename')
+  expect(latest.activities?.[0]?.nameChangeId).toBe(originalRename?.nameChangeId)
+  expect((await rpc.call('goal.inspect', { goalId })).goal).toEqual(full)
 })

@@ -50,6 +50,33 @@ it('keeps repeated exact Goal read work bounded with 1 or 1000 original Goals', 
   if (process.env.AGENTMUX_DEMAND_READ_COST_EVIDENCE) await fs.writeFile(process.env.AGENTMUX_DEMAND_READ_COST_EVIDENCE, JSON.stringify(costs, null, 2) + '\n')
 })
 
+it('copies only the latest activity and decision during a warm summary read', async () => {
+  const { store } = await fixture()
+  const archived = 'Archived activity body and decision rationale '.repeat(256)
+  for (let index = 0; index < 16; index++) {
+    await store.addActivity('goal-0', { id: 'old-activity-' + index, kind: 'note', message: archived, actorId: null })
+    await store.addDecision('goal-0', { id: 'old-decision-' + index, question: 'Original question', decision: 'Choice', rationale: archived, actorId: null })
+  }
+  await store.addDecision('goal-0', { id: 'latest-decision', question: 'Current question', decision: 'New choice', rationale: 'Current rationale', actorId: null })
+  await store.update('goal-0', { title: 'Original renamed Goal' }, { operationId: 'latest-rename' })
+  const full = (await store.get('goal-0'))!
+  expect(full.activities.length).toBeGreaterThan(16)
+  expect(full.decisions).toHaveLength(17)
+
+  const stringify = vi.spyOn(JSON, 'stringify')
+  const point = await store.get('goal-0', { activity: 'latest' })
+  const [listed] = await store.list({ activity: 'latest' })
+  const serialized = stringify.mock.results.flatMap(result => result.type === 'return' && typeof result.value === 'string' ? [result.value] : [])
+  stringify.mockRestore()
+  expect(point).toEqual({ ...full, activities: full.activities.slice(-1), decisions: full.decisions.slice(-1) })
+  expect(listed).toEqual(point)
+  expect(point?.activities[0]?.nameChange?.operationId).toBe('latest-rename')
+  expect(serialized).not.toHaveLength(0)
+  expect(serialized.some(value => value.includes('Archived activity body and decision rationale'))).toBe(false)
+  point!.activities[0]!.nameChange!.actual = 'Consumer edit'
+  expect(await store.get('goal-0')).toEqual(full)
+})
+
 it('coalesces concurrent cold reads of the same original file instead of parsing it per consumer', async () => {
   const { root } = await fixture(1000), store = openDemandStore({ root })
   const started = deferred(), release = deferred(), actualRead = fs.readFile.bind(fs)
