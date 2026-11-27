@@ -20,6 +20,7 @@ import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
 import { MoteWorkface } from '../src/renderer/src/components/MoteWorkface'
 import { AgentSessionComposer } from '../src/renderer/src/components/AgentSessionComposer'
 import { DesktopClientUiProvider } from '../src/renderer/src/components/DesktopClientUiProvider'
+import { parseMoteMainRolloverDecision } from '@agentmux/core/mote-dialogue'
 import { moteQuickBaseline } from '../../../packages/core/src/mote/preferences'
 import { scratchTopicDirectoryName, scratchTopicLogicalPath } from '../../host/src/mote-topic-model'
 import { moteEntryDraftKey } from '../src/renderer/src/lib/mote-entry-hold'
@@ -238,6 +239,18 @@ it.each(['missing-directory', 'directory-read-failed'] as const)('actual Main re
 
 it('only the originating floating Discussion enters rollover when the same Main is editable in Space', async () => {
   const f = await actualApp()
+  const submit = f.submit.getMockImplementation()!
+  f.submit.mockImplementationOnce(async (...args) => {
+    try { return await submit(...args) }
+    catch (cause) {
+      if (!(cause instanceof Error) || !('moteMainRollover' in cause)) throw cause
+      // Vary the wire representation of the real Core decision without changing its target.
+      const decision = parseMoteMainRolloverDecision(cause.moteMainRollover)
+      const { hostId, workspaceId, workspacePath } = decision.target.expectedResource
+      cause.moteMainRollover = { ...decision, target: { ...decision.target, expectedResource: { workspacePath, workspaceId, hostId } } }
+      throw cause
+    }
+  })
   await act(async () => requestPmoTeamsTopicFloatingClose({ restoreFocus: false }))
   await act(async () => { await useAppStore.getState().openScratchTopic(f.topic.id, f.workspace.id, { tabId: f.reference.tabId }) })
   await settleMoteApp()

@@ -41,7 +41,7 @@ const mutations: Record<string, { owner: string; from: string; to: string }> = {
   'rollover-same-agent-member-intent-dropped': { owner: 'apps/desktop/src/renderer/src/lib/pmo-teams-topic-floating.ts',
     from: "Boolean((tabId || suppliedReference) && previous.conversationIntent !== 'member') || ", to: '' },
   'rollover-target-unchecked': { owner: 'apps/desktop/src/renderer/src/components/MoteWorkface.tsx',
-    from: 'if (JSON.stringify(rollover.decision.target) !== JSON.stringify(dialogue?.target)) return false', to: 'void 0' },
+    from: 'if (!dialogue?.target || !sameMotePreferencesTarget(rollover.decision.target, dialogue.target)) return false', to: 'void 0' },
   'closed-history-needs-live-occurrence': { owner: 'apps/desktop/src/renderer/src/components/MoteWorkface.tsx',
     from: 'onOpenOriginal={() => setLocal(previous => ({ ...previous, periodOriginal: true }))}',
     to: 'onOpenOriginal={() => { showThread(currentLocal.period!.reference) }}' },
