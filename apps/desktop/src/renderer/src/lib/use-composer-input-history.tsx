@@ -12,7 +12,6 @@ import { useAppStore } from '../store'
 import { useSessionUserMessages } from './session-user-messages'
 import { userInputHistoryMessages } from './user-input-history'
 import { projectSessionInputs } from '@agentmux/core/conversation'
-import { useSessionTimelineObservation } from './use-session-timeline-observation'
 
 const EMPTY: readonly string[] = Object.freeze([])
 const EMPTY_MESSAGES: readonly AgentSessionUserMessage[] = Object.freeze([])
@@ -55,7 +54,6 @@ export function useComposerInputHistory({ sessionId, control, visible, readOnly,
     })
   }, [reference?.hostId, sid, originalReading])
   const enabled = visible && Boolean(reference) && (focused || mailboxOpen)
-  useSessionTimelineObservation(sessionId, control, enabled && !originalReading)
   // Reuse the existing scoped live reader. Both consumers share its original watch and page.
   const native = useSessionUserMessages(control, { enabled, ...(originalReading ? { reading: originalReading.conversation } : {}) })
   const selectCaptured = useMemo(createCapturedInputSelector, [])
