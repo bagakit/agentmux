@@ -1,5 +1,5 @@
 import { Notice } from '@agentmux/client-ui/components/Notice'
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps } from 'react'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentProps } from 'react'
 import { mintObjectId } from '@agentmux/core/object-id'
 import type { AgentLearningOperation, AgentLearningSource, AgentLearningTarget } from '@agentmux/core/agent-learning'
 import { presentError } from '@agentmux/client-ui/error-presentation'
@@ -12,14 +12,17 @@ import { useLearningOperation } from '../lib/use-learning-operation'
 import { learningReviewKey, type AgentLearningReviewDraft } from '../lib/agent-learning-review-draft'
 import { homeZoneId } from '../../../shared/space-addresses'
 import { desktopBindingsFromSpatial } from '../lib/desktop-spatial-state'
-import { DerivedActionOrigin, DerivedActionPage, isolateDerivedBackground, restoreDerivedFocus } from './DerivedActionPage'
+import { DerivedActionOrigin, DerivedActionPage, isolateDerivedBackground, originalDerivedRegionTrigger, restoreDerivedFocus } from './DerivedActionPage'
 import { AgentExecutorPicker } from './AgentExecutorPicker'
 import { SelectionField } from './SelectionField'
 
+type LearningDestination = { value: string; label: string; description: string; target: AgentLearningTarget; directoryPath?: string }
+
 /** This workface reads the Host's operation; it never decides approval from Agent prose. */
-export function SessionLearningSurface({ source, label, sourceExecutorId, sourceProviderId, active, onClose, returnTrigger }: {
+export function SessionLearningSurface({ source, label, sourceExecutorId, sourceProviderId, active, onClose, returnTrigger, returnRegion }: {
   sourceExecutorId?: string | undefined; sourceProviderId?: ComponentProps<typeof DerivedActionOrigin>['providerId']
   source: AgentLearningSource; label: string; active: boolean; onClose(): void; returnTrigger?: HTMLElement | null
+  returnRegion?: { sessionId: string; regionId: string } | undefined
 }) {
   const config = useAppStore(state => state.config)
   const detections = useAppStore(state => state.executorDetections)
@@ -33,13 +36,32 @@ export function SessionLearningSurface({ source, label, sourceExecutorId, source
   const [operation, publishOperation] = useLearningOperation(key)
   const [operations, setOperations] = useState<AgentLearningOperation[]>([])
   const draft = review?.draft?.content ?? operation?.candidate?.content ?? ''
-  const [targets, setTargets] = useState<Array<{ value: string; label: string; description: string; target: AgentLearningTarget }>>(() => {
+  const [targets, setTargets] = useState<LearningDestination[]>(() => {
     const target = review?.target
-    return target ? [{ value: JSON.stringify(target), label: `Original ${target.kind === 'mote' ? 'Mote' : 'Topic'}`, description: 'Saved selection · current resource details unconfirmed', target }] : []
+    return target ? [{ value: JSON.stringify(target), label: `Original ${target.kind === 'mote' ? 'Mote' : 'Topic'}`,
+      description: `Saved selection · details unconfirmed · ${target.expectedResource.hostId} · ${target.expectedResource.workspacePath} · ${target.topicId}`, target }] : []
   })
+  const destinationDescriptionId = useId()
+  const targetChoices = useMemo(() => {
+    const labelCounts = new Map<string, number>(), directoryCounts = new Map<string, number>()
+    for (const { label, directoryPath } of targets) {
+      if (directoryPath === undefined) continue
+      labelCounts.set(label, (labelCounts.get(label) ?? 0) + 1)
+      const key = JSON.stringify([label, directoryPath])
+      directoryCounts.set(key, (directoryCounts.get(key) ?? 0) + 1)
+    }
+    return targets.map(choice => {
+      const { label, directoryPath, target } = choice
+      if (directoryPath === undefined || (labelCounts.get(label) ?? 0) < 2) return choice
+      const sameDirectory = (directoryCounts.get(JSON.stringify([label, directoryPath])) ?? 0) > 1
+      return { ...choice, description: `${choice.description} · ${directoryPath}${sameDirectory ? ' · ' + target.topicId : ''}` }
+    })
+  }, [targets])
   const [issue, setIssue] = useState<{ message: string; action: 'read' | 'confirm' } | null>(null)
   const [busy, setBusy] = useState(false)
   const admitted = useRef(false), surface = useRef<HTMLElement>(null), navigating = useRef(false)
+  const activeRef = useRef(active)
+  activeRef.current = active
   const dirty = draft !== (operation?.candidate?.content ?? '')
   const conflict = !!operation?.candidate && !!review?.draft && review.draft.expectedRevision !== operation.revision && dirty
   function currentReview() { return useAppStore.getState().agentLearningReviewDrafts[key] }
@@ -110,7 +132,8 @@ export function SessionLearningSurface({ source, label, sourceExecutorId, source
         const target: AgentLearningTarget = { kind: 'topic', topicId: topic.topicId, spaceId: binding.spaceId, zoneId: home.zoneId,
           expectedResource: { hostId: workspace.hostId, workspaceId: workspace.id, workspacePath: workspace.path } }
         const categories = topic.categorySpaceIds.map(id => result.catalog.spaces.find(space => space.spaceId === id)?.name).filter(Boolean)
-        values.push({ value: JSON.stringify(target), label: topic.title, description: `Topic · ${topic.hostId}${categories.length ? ' · ' + categories.join(', ') : ''}`, target })
+        values.push({ value: JSON.stringify(target), label: topic.title, description: `Topic · ${topic.hostId}${categories.length ? ' · ' + categories.join(', ') : ''}`,
+          directoryPath: topic.directoryPath, target })
       }
       setTargets(values)
       if (topics.unavailable.length) setIssue(current => current?.action === 'confirm' ? current : { message: topics.unavailable.map(item => item.message).join('\n'), action: 'read' })
@@ -125,11 +148,16 @@ export function SessionLearningSurface({ source, label, sourceExecutorId, source
     navigating.current = false
     return () => {
       restoreBackground()
-      if (!navigating.current && node.contains(node.ownerDocument.activeElement)) restoreDerivedFocus(node, returnTrigger)
+      if (activeRef.current && !navigating.current) {
+        const original = returnTrigger?.isConnected ? returnTrigger : returnRegion && originalDerivedRegionTrigger(node, returnRegion.sessionId, returnRegion.regionId)
+        restoreDerivedFocus(node, original)
+      }
     }
   }, [active])
-  const selectedTarget = targets.find(item => item.value === targetKey)?.target
-  const approvedTarget = operation?.approved ? targets.find(item => JSON.stringify(item.target) === JSON.stringify(operation.approved!.target)) : null
+  const selectedChoice = targetChoices.find(item => item.value === targetKey)
+  const selectedTarget = selectedChoice?.target
+  const approved = operation?.approved?.target
+  const approvedChoice = approved ? targetChoices.find(item => item.value === JSON.stringify(approved)) : undefined
   function viewAgent(agentSessionId: string) {
     const state = useAppStore.getState()
     const matches = (agentSessionPresentationIndex(state.sessions).get(agentSessionId) ?? []).filter(
@@ -177,7 +205,7 @@ export function SessionLearningSurface({ source, label, sourceExecutorId, source
       {issue.action === 'confirm' ? <Button type="button" disabled={busy || dirty || !executorId || !selectedTarget} onClick={() => void confirm()}>Retry exact confirmation</Button> : null}</div></Notice> : null
   return <DerivedActionPage surfaceRef={surface} className="session-learning" active={active} aria-label="Review Agent experience" aria-busy={busy}
     data-derived-action="pass-on-experience" closeLabel="Close experience review" onClose={onClose}
-    origin={<DerivedActionOrigin label={label} executorId={sourceExecutorId} providerId={sourceProviderId} destination={<span>{approvedTarget?.label ?? (operation?.candidate ? 'Learning destination' : 'Extraction Agent')}</span>} />}
+    origin={<DerivedActionOrigin label={label} executorId={sourceExecutorId} providerId={sourceProviderId} destination={<span>{approvedChoice?.label ?? (operation?.candidate ? 'Learning destination' : 'Extraction Agent')}</span>} />}
     heading={<><h2>Pass on experience</h2><p>{operation?.approved ? 'Review the confirmed handoff.' : operation?.candidate ? 'Review the proposal and choose who learns from it.'
       : operation ? 'Follow the extraction and check for a proposal.' : 'Choose an Executor to start a new Agent that reads this work.'}</p></>}>
     <div className="session-takeover__body">
@@ -186,10 +214,12 @@ export function SessionLearningSurface({ source, label, sourceExecutorId, source
         {operations.length > 1 ? <SelectionField label="Original extraction" value="" onValueChange={id => { const row = operations.find(item => item.operationId === id); if (row) accept(row) }} options={[
           { value: '', label: 'Choose an existing extraction' }, ...operations.map(row => ({ value: row.operationId, label: row.operationId, description: row.candidate ? 'Candidate ready for review' : 'Extraction in progress' }))]} /> : null}
         <AgentExecutorPicker presentation="field" label="Extraction Executor" unsetLabel="Choose an Executor" executors={executors} selected={executorId} onSelect={id => keep({ executorId: id || null })} disabled={busy || pendingId !== null} />
-        <Button type="button" disabled={busy || !executorId} onClick={() => void extract()}>{pendingId ? 'Continue original extraction' : 'Extract experience'}</Button>
+        <Button className="session-learning__extract" type="button" disabled={busy || !executorId} onClick={() => void extract()}>{pendingId ? 'Continue original extraction' : 'Extract experience'}</Button>
         {pendingId ? <p>The original request is retained. Check it or explicitly continue this same request; no new identity will be created.</p> : null}
       </> : <>
-        {operation.approved ? <div className="session-learning__status" role="status"><strong>Reviewed candidate confirmed</strong><span>{operation.approved.target.kind === 'mote' ? 'Mote' : 'Topic'} · {approvedTarget?.label ?? 'Original destination'}</span>
+        {approved ? <div className="session-learning__status" role="status"><strong>Reviewed candidate confirmed</strong><span>{approvedChoice
+          ? `${approvedChoice.label} · ${approvedChoice.description}`
+          : `${approved.kind === 'mote' ? 'Mote' : 'Topic'} · ${approved.expectedResource.hostId} · ${approved.expectedResource.workspacePath} · ${approved.topicId}`}</span>
           <p>{operation.learner?.state === 'created' && operation.learner.context === 'confirmed' ? 'The learning task was delivered. Review its result and saved content to confirm knowledge changes.' : 'Learning delivery is unconfirmed. Use Check original to inspect this same request.'}</p>
           {operation.learner ? <div className="session-learning__actions"><Button type="button" onClick={() => viewAgent(operation.learner!.agentSessionId)}>View learning Agent</Button>
             {['prepared', 'unknown', 'not-applied'].includes(operation.learner.state) ? <Button type="button" disabled={busy} onClick={() => void continueOriginal('learning')}>Continue original delivery</Button> : null}</div> : null}
@@ -205,11 +235,11 @@ export function SessionLearningSurface({ source, label, sourceExecutorId, source
             <Button type="button" disabled={busy || !draft.trim()} onClick={() => void save(true)}>Save merged draft against revision {operation.revision}</Button></div> : null}
             <div className="session-learning__actions"><Button type="button" disabled={busy || conflict || !dirty || !draft.trim()} onClick={() => void save()}>Save draft</Button>{dirty ? <span>Save your edits before confirmation.</span> : <span>Review the sources, conditions and uncertainty.</span>}</div>
             <div className="session-learning__field"><span aria-hidden="true">Learning destination</span>
-              <SelectionField label="Learning destination" value={targetKey} onValueChange={key => keep({ target: targets.find(item => item.value === key)?.target ?? null })} disabled={busy} options={[{ value: '', label: 'Choose a Mote or Topic' }, ...targets]} />
-              {selectedTarget ? <p className="session-learning__destination">{targets.find(item => item.value === targetKey)!.description}</p> : null}</div>
+              <SelectionField label="Learning destination" value={targetKey} onValueChange={key => keep({ target: targetChoices.find(item => item.value === key)?.target ?? null })} disabled={busy} options={[{ value: '', label: 'Choose a Mote or Topic' }, ...targetChoices]} />
+              {selectedChoice ? <p id={destinationDescriptionId} className="session-learning__destination">{selectedChoice.description}</p> : null}</div>
             <div className="session-learning__field"><span aria-hidden="true">Learning Executor</span>
               <AgentExecutorPicker presentation="field" label="Learning Executor" unsetLabel="Choose an Executor" executors={executors} selected={executorId} onSelect={id => keep({ executorId: id || null })} disabled={busy} /></div>
-            <div className="session-learning__confirmation"><Button type="button" aria-label={issue?.action === 'confirm' ? 'Result needs attention · Inspect original result' : 'Confirm & send for learning'} disabled={busy || issue?.action !== 'confirm' && (dirty || !executorId || !selectedTarget)} onClick={() => {
+            <div className="session-learning__confirmation"><Button type="button" aria-label={issue?.action === 'confirm' ? 'Result needs attention · Inspect original result' : 'Confirm & send for learning'} aria-describedby={selectedChoice ? destinationDescriptionId : undefined} disabled={busy || issue?.action !== 'confirm' && (dirty || !executorId || !selectedTarget)} onClick={() => {
               if (issue?.action === 'confirm') surface.current?.querySelector<HTMLElement>('.session-learning__confirmation .session-takeover__issue')?.scrollIntoView({ block: 'nearest' })
               else void confirm()
             }}>{issue?.action === 'confirm' ? 'Result needs attention · Inspect original result' : 'Confirm & send for learning'}</Button>

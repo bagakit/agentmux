@@ -1,10 +1,12 @@
 .session-learning__status { display: flex; flex-direction: column; gap: 4px; overflow-wrap: anywhere; }
+.session-learning__extract { margin-block-start: var(--sp-3); }
 .session-learning__draft { display: flex; flex-direction: column; gap: 8px; margin-block: 20px 12px; color: var(--text-2); font-size: var(--fs-meta); }
 .session-learning__draft textarea { resize: vertical; width: 100%; min-height: 240px; padding: 14px; border: 1px solid var(--line-soft); border-radius: var(--radius); background: var(--surface-1); color: var(--text); font: inherit; line-height: 1.6; }
 .session-learning__actions { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin-bottom: 20px; font-size: var(--fs-micro); color: var(--text-3); }
 .session-learning__status { margin-block: 16px; padding-block: 12px; border-block: 1px solid var(--line-soft); }
 .session-learning__status strong { color: var(--text); font-size: var(--fs-meta); }
 .session-learning__status > span, .session-learning__details { color: var(--text-3); font-size: var(--fs-micro); }
+.session-learning__status > p { margin: 0; color: var(--text-2); font-size: var(--fs-body); line-height: 1.5; }
 .session-learning__status .session-learning__actions { margin: 8px 0 0; }
 .session-learning__details { margin-top: 20px; }
 .session-learning__details summary { cursor: pointer; }
@@ -17,6 +19,7 @@
 .session-learning__field { display: flex; flex-direction: column; gap: 6px; margin-block: 12px; }
 .session-learning__field > span { color: var(--text-2); font-size: var(--fs-micro); }
 .session-learning__field p { margin: 0; }
+.session-learning__destination { color: var(--text-3); font-size: var(--fs-meta); line-height: 1.45; }
 .session-learning__confirmation { margin-top: 16px; }
 .session-learning__confirmation > button { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
 .session-learning__confirmation .session-takeover__issue { margin-block: 8px 0; }

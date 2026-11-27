@@ -810,7 +810,7 @@ export function SessionPane({
     if (action === 'pass-on-experience') return takeoverOriginal?.hostId ? <SessionLearningSurface key={takeoverKey} active={active}
       source={{ hostId: takeoverOriginal.hostId, agentSessionId: session?.kind === 'agent' ? session.control.agentSessionId : sessionId }} label={label}
       sourceExecutorId={takeoverOriginal.executorId} sourceProviderId={session?.kind === 'agent' ? session.providerId : undefined}
-      returnTrigger={trigger} onClose={close} /> : null
+      returnTrigger={trigger} returnRegion={origin.regionId ? { sessionId, regionId: origin.regionId } : undefined} onClose={close} /> : null
     return <SessionTakeoverSurface key={JSON.stringify([takeoverKey, typeof action === 'string' ? action : action.id])} active={active}
       returnTrigger={trigger} onClose={close} source={{
         ...(action === 'mote-promotion' ? { destinationKind: 'club' } : {}),

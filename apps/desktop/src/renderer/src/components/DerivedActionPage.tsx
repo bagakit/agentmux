@@ -1,6 +1,7 @@
 import type { ComponentProps, ComponentPropsWithoutRef, ReactNode, Ref } from 'react'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { IconButton } from '@agentmux/client-ui/components/IconButton'
+import { isImeOwnedKeyboardEvent } from '@agentmux/client-ui/ime-keyboard-event'
 import { AgentAvatar } from './AgentAvatar'
 
 import { resolveBrandHero } from '../lib/brand-hero'
@@ -26,6 +27,13 @@ export function restoreDerivedFocus(node: HTMLElement, target: HTMLElement | nul
   }
 }
 
+export function originalDerivedRegionTrigger(node: HTMLElement, sessionId: string | undefined, regionId: string | undefined) {
+  if (!sessionId || !regionId) return null
+  const header = [...node.ownerDocument.querySelectorAll<HTMLElement>('.agent-region-header')].find(item =>
+    item.dataset.agentSessionId === sessionId && item.dataset.ownerRegionId === regionId && !item.closest('[hidden], [inert], [aria-hidden="true"]'))
+  return header?.querySelector<HTMLElement>('.agent-region-header__more') ?? null
+}
+
 export function DerivedActionOrigin({ label, executorId, providerId, destination }: Pick<ComponentProps<typeof AgentAvatar>, 'label' | 'executorId' | 'providerId'> & { destination?: ReactNode }) {
   return <div className="session-takeover__origin">
     {destination === undefined ? <span className="session-takeover__from">From</span> : null}
@@ -48,7 +56,11 @@ export function DerivedActionPage({ surfaceRef, active, closing = false, classNa
   return <section {...section} ref={surfaceRef} className={`session-takeover ${className}`.trim()} data-derived-page=""
     hidden={!active} inert={!active || closing} data-motion-active={active} data-state={closing ? 'closing' : 'open'}
     onKeyDown={event => {
-      if (event.key === 'Escape' && !event.defaultPrevented) { event.preventDefault(); event.stopPropagation(); onClose() }
+      if (event.key === 'Escape' && !event.defaultPrevented && !isImeOwnedKeyboardEvent(event)) {
+        event.preventDefault()
+        event.stopPropagation()
+        onClose()
+      }
     }}>
     <div className="session-takeover__content">
       {origin}
