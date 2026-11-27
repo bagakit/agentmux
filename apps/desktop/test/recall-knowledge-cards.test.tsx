@@ -36,12 +36,13 @@ import { directoryIdentity, workspaceZoneId } from '../src/shared/space-addresse
 import { composerConfig, composerSession } from './helpers/composer-dom-fixture'
 import { createClientUiRoot } from './helpers/client-ui-render'
 import * as workbench from '../src/renderer/src/store'
+import { fixtureEpoch } from '../../../test/fixture-values.mjs'
 
 const workspace = { ...composerConfig.workspaces[0]!, id: NOTES_WORKSPACE_ID }
 const workface = { zoneId: 'original-note-zone', workspaceId: workspace.id }
 const spaceId = directoryIdentity(workspace.hostId, workspace.path)
 const actor = { kind: 'user', id: 'reader' } as const
-const date = new Date(new Date(0).getUTCFullYear(), 0, 7, 2)
+const date = new Date(fixtureEpoch(16))
 const path = 'original.recall.md'
 const resource = (path: string): NoteResource => ({ path, hostId: workspace.hostId, workspaceId: workspace.id, workspacePath: workspace.path })
 const card: RecallCard = { id: 'reading-point', title: 'Where we decided [why]', routeHostId: 'reader-route',
