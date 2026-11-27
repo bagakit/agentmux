@@ -1,6 +1,7 @@
 import '@agentmux/client-ui/input/styles.css'
 import '@agentmux/client-ui/styles/buttons.css'
 import { TextInput } from '@agentmux/client-ui/input'
+import { isImeOwnedKeyboardEvent } from '@agentmux/client-ui/ime-keyboard-event'
 import { useEffect, useRef, useState } from 'react'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import type { PDFDocumentLoadingTask, PDFDocumentProxy } from 'pdfjs-dist'
@@ -245,11 +246,17 @@ export function PdfReader({ source, name, visible = true }: { source: RandomAcce
     if (finder.current?.owner === source && readable) finder.current.execute(query, sensitive, again, previous)
   }
   return <div className="pdf-content" data-decode-state={phase} onKeyDownCapture={event => {
+    if (isImeOwnedKeyboardEvent(event)) return
     if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'f' && readable) { event.preventDefault(); event.stopPropagation(); searchInput.current?.focus(); searchInput.current?.select() }
     if (event.key === 'Escape' && outlineOpen) { event.preventDefault(); setOutlineOpen(false); outlineButton.current?.focus() }
   }}>
     <div className="pdf-content__search" role="search" aria-label="Search PDF text">
-      <ThemeActionSearchIcon size={13} aria-hidden="true" /><TextInput ref={searchInput} aria-label="Find in PDF" placeholder="Find in PDF" value={currentSearch?.query ?? ''} disabled={!readable} onChange={event => find(event.target.value)} onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); find(currentSearch?.query ?? '', currentSearch?.caseSensitive, true, event.shiftKey) } }} />
+      <ThemeActionSearchIcon size={13} aria-hidden="true" /><TextInput ref={searchInput} aria-label="Find in PDF" placeholder="Find in PDF" value={currentSearch?.query ?? ''} disabled={!readable} onChange={event => find(event.target.value)} onKeyDown={event => {
+        if (event.key === 'Enter' && !isImeOwnedKeyboardEvent(event)) {
+          event.preventDefault()
+          find(currentSearch?.query ?? '', currentSearch?.caseSensitive, true, event.shiftKey)
+        }
+      }} />
       <button className="small-button" aria-label="Match case in PDF" title="Match case" aria-pressed={currentSearch?.caseSensitive ?? false} disabled={!readable} onClick={() => find(currentSearch?.query ?? '', !currentSearch?.caseSensitive)}>Aa</button>
       <button className="icon-button" aria-label="Previous PDF match" disabled={!readable || !currentSearch?.query} onClick={() => find(currentSearch!.query, currentSearch!.caseSensitive, true, true)}><ThemeNavigationPreviousIcon size={13} /></button>
       <button className="icon-button" aria-label="Next PDF match" disabled={!readable || !currentSearch?.query} onClick={() => find(currentSearch!.query, currentSearch!.caseSensitive, true)}><ThemeNavigationNextIcon size={13} /></button>

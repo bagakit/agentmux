@@ -3,6 +3,7 @@ import { FocusViewSwitch } from './FocusViewSwitch'
 import { TopRowLeadingChrome } from './TopRowChrome'
 import { TextInput } from '@agentmux/client-ui/input'
 import { scratchTopicsForConfig } from '../lib/scratch-topic-snapshots'
+import { isImeOwnedKeyboardEvent } from '@agentmux/client-ui/ime-keyboard-event'
 import * as ContextMenu from '@radix-ui/react-context-menu'
 import * as DropdownMenu from './HoverDropdownMenu'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
@@ -181,7 +182,19 @@ function FocusToolbarContext({ active, selectedId, selected, tabId, reference, o
     ...(tab && onToggleRegion ? [{ key: 'level', label: regionOnly ? 'Show entire Tab' : 'Show only this Region', icon: ThemeLayoutRegionIcon, run: onToggleRegion }] : []),
   ]
   return <div className="focus-toolbar__context">
-    {draft !== null ? <TextInput ref={renameRef} className="focus-toolbar__rename" aria-label="Rename Tab" value={draft} onChange={event => { ++editGeneration.current; setDraft(event.target.value) }} onBlur={() => { if (active) void commitRename() }} onKeyDown={event => { event.stopPropagation(); if (event.key === 'Enter') { event.preventDefault(); commitRename() } if (event.key === 'Escape') { event.preventDefault(); renameCancelledRef.current = true; ++editGeneration.current; setDraft(null) } }} /> : <ContextMenu.Root modal={false} open={active && Boolean(tab) && contextOpen} onOpenChange={setContextOpen}>
+    {draft !== null ? <TextInput ref={renameRef} className="focus-toolbar__rename" aria-label="Rename Tab"
+      value={draft} onChange={event => { ++editGeneration.current; setDraft(event.target.value) }}
+      onBlur={() => { if (active) void commitRename() }} onKeyDown={event => {
+        event.stopPropagation()
+        if (isImeOwnedKeyboardEvent(event)) return
+        if (event.key === 'Enter') { event.preventDefault(); void commitRename() }
+        if (event.key === 'Escape') {
+          event.preventDefault()
+          renameCancelledRef.current = true
+          ++editGeneration.current
+          setDraft(null)
+        }
+      }} /> : <ContextMenu.Root modal={false} open={active && Boolean(tab) && contextOpen} onOpenChange={setContextOpen}>
       <ContextMenu.Trigger asChild onContextMenu={() => { menuOriginRef.current = identityRef.current }}><button ref={identityRef} type="button" className="focus-toolbar__identity" aria-label={`${tab ? 'Tab' : 'Focus context'}: ${name}`} title={`${name} · ${statusLabel}${tab ? ' · Right-click for Tab actions' : ''}`} onKeyDown={event => { if (tab && ((event.shiftKey && event.key === 'F10') || event.key === 'ContextMenu')) { event.preventDefault(); menuOriginRef.current = event.currentTarget; focusTitleMenuRef.current = true; setMenuOpen(true); tabMenuRef.current?.focus() } }}><strong>{name}</strong><small>{statusLabel}</small></button></ContextMenu.Trigger>
       <DocumentOverlayPortal component={ContextMenu.Portal}><ContextMenu.Content className="tab-context-menu" collisionPadding={8} onEscapeKeyDown={() => { menuEscapeReturnRef.current = identityRef.current }} onCloseAutoFocus={closeMenuFocus}><FocusTabMenuContent name={name} actions={actions} Label={ContextMenu.Label} Item={ContextMenu.Item} /></ContextMenu.Content></DocumentOverlayPortal>
     </ContextMenu.Root>}

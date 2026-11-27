@@ -2,6 +2,7 @@ import { applyTerminalCheckpoint } from '@agentmux/terminal-semantics'
 import type { TerminalSessionSnapshot } from '../../../shared/contracts'
 import { observeResolvedTheme } from '@agentmux/client-ui/theme'
 import { TextInput } from '@agentmux/client-ui/input'
+import { isImeOwnedKeyboardEvent } from '@agentmux/client-ui/ime-keyboard-event'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import { rendererPerformance } from '../lib/renderer-performance'
 import { clientIncidentDispatcher, createClientIncidentRecorder } from '../lib/client-incident-recorder'
@@ -2676,6 +2677,7 @@ function TerminalViewOwner({
                   title={label}
                   aria-label={label}
                   aria-pressed={searchToggles[key]}
+                  if (isImeOwnedKeyboardEvent(event)) return
                   data-active={searchToggles[key] ? '' : undefined}
                   onClick={() => {
                     const next = toggleTerminalSearch(searchToggles, key)
