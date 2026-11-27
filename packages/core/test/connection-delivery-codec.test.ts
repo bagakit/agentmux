@@ -48,6 +48,9 @@ describe('finite original delivery DTO', () => {
     const avatar = { source: 'selected', preparation: 'available', upload: 'unknown', render: 'fallback' }
     expect(parseConnectionDelivery({ ...delivery, presentation: { avatar } }).presentation?.avatar).toEqual(avatar)
     expect(parseConnectionDelivery(delivery)).not.toHaveProperty('presentation')
+    expect(parseConnectionDeliveryParams('connection.delivery.inspect', { operationId: delivery.operationId, includePresentation: true }))
+      .toEqual({ operationId: delivery.operationId, includePresentation: true })
+    expect(() => parseConnectionDeliveryParams('connection.delivery.inspect', { operationId: delivery.operationId, includePresentation: false })).toThrow()
     for (const attempted of [{ render: ['custom'] }, { source: 'false-observation' }, { upload: 'unknown', imageKey: 'private' }, { path: 'private' }])
       expect(() => parseConnectionDelivery({ ...delivery, presentation: { avatar: attempted } })).toThrow()
   })

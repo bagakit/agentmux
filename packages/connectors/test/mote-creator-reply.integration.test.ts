@@ -123,7 +123,7 @@ it('keeps the exact renamed Main author in Feishu private replies while its opti
       const selector = ['--source', source.input!.messageId, '--operation-id', 'reply-' + id]
       const body = 'Original reply for ' + id.replaceAll('-', ' ')
       const reply = (...args: string[]) => connectionReplyCli(f, f.endpoint.path, args, runSourceObjectCli)
-      const inspect = () => reply('inspect', ...selector)
+      const inspect = () => reply('inspect', ...selector, '--presentation')
       const submitted = await reply(...selector, '--text', body)
       expect(submitted, JSON.stringify(submitted)).toMatchObject({ ok: true })
       const receipt = await vi.waitFor(async () => {
@@ -140,7 +140,11 @@ it('keeps the exact renamed Main author in Feishu private replies while its opti
       const elements = feishuCardElements(card)
       expect(elements.map(element => element.content)).toContain(body)
       expect(JSON.stringify(receipt.presentation)).not.toContain('img_original_mote_')
-      return { identity: elements[0], avatar: receipt.presentation?.avatar, inspect }
+      const original = f.services.publication!.store.inspect(receipt.operationId)!
+      expect(original.prepared).not.toHaveProperty('authorPortrait')
+      if (original.cardPreparation) expect(original.cardPreparation.prepared).not.toHaveProperty('authorPortrait')
+      return { identity: elements[0], avatar: receipt.presentation?.avatar, deliveryOperationId: receipt.operationId, inspect,
+        inspectLegacy: () => connectionReplyCli(f, f.endpoint.path, ['inspect', ...selector]) }
     }
 
     await rename('Original Main', 0)
@@ -154,6 +158,11 @@ it('keeps the exact renamed Main author in Feishu private replies while its opti
       identity: { text: { content: 'Renamed Main · Agent' }, icon: { tag: 'custom_icon', img_key: 'img_original_mote_1' } },
       avatar: { source: 'selected', preparation: 'available', upload: 'reused', render: 'custom' },
     })
+    const detailed = await f.sdk.call('connection.delivery.inspect', { operationId: renamed.deliveryOperationId, includePresentation: true })
+    expect(detailed.delivery?.presentation?.avatar).toEqual(renamed.avatar)
+    const legacy = await renamed.inspectLegacy()
+    expect(legacy, JSON.stringify(legacy)).toMatchObject({ ok: true, result: { deliveries: [{ state: 'confirmed' }] } })
+    expect(legacy.result.deliveries[0].presentation?.avatar).toBeUndefined()
     const beforeRestart = platform.messageCalls().filter(call => call.method === 'POST' && call.path.endsWith('/reply')).length
     const sockets = socket.sockets.length
     await f.restart()
