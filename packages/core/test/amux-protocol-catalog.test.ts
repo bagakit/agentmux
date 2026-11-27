@@ -7,6 +7,7 @@ import { projectFollowUpPrompts } from '../src/agent-follow-up-prompts.js'
 import { composeAgentPrompt, composeOutboundMessage, formatAmuxTriggerNote } from '../src/agent-outbound-message.js'
 import { DEFAULT_AGENT_CONTINUITY_CONTINUATION } from '../src/agent-session-recovery/continuity-contract.js'
 import { promptReactionMessage, PROMPT_REACTION_STARTERS } from '../src/prompt-reaction.js'
+import { parseConversationQuote } from '../src/conversation-quote.js'
 import { formatGoalConfirmation } from '../src/goal-confirmation.js'
 import { parseAmuxObjectLink } from '../src/sharing.js'
 
@@ -23,6 +24,8 @@ describe('source-owned amux reading catalog', () => {
           const reply = projectFollowUpPrompts({ id: 'answer', kind: 'assistant-message', contentParts: [
             { kind: 'text', contentEligibility: 'public', text: 'Done.\n\n' + example.wire }] })
           expect(reply.followUpPrompts).toEqual(JSON.parse(getAmuxProtocolTemplate('follow-ups', 'example-questions')))
+        } else if (entry.id === 'conversation-quote') {
+          expect(parseConversationQuote(example.wire)).toEqual({ sourceSessionId: 'SESSION', messageId: 'MESSAGE', quote: 'The second paragraph.', note: 'Please expand this point.' })
         } else if (entry.id === 'mote-group') {
           const message = composeAgentPrompt('Original group message', example.wire)
           expect(message.text).toContain('&lt;amux:mote-group&gt;')
