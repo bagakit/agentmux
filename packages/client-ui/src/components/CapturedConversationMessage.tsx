@@ -41,18 +41,19 @@ export function CapturedConversationMessage({ item, record, inputReadPending = f
   const a2aNotificationId = conversationA2ANotificationId({ original: { kind: 'captured', item } })
   const direct = capturedDirectMessage(item, props.conversationSessionId ?? item.agentSessionId)
   const speaker = props.speaker ?? record?.speaker ?? (!record && direct ? { role: 'agent' as const, id: direct.senderSessionId } : undefined)
-  const primary = !props.expandedContent && sendReceipt && (item.inputRef?.kind === 'prompt' && speaker?.role === 'human')
+  const primary = !props.expandedContent && sendReceipt && (direct || (item.inputRef?.kind === 'prompt' && speaker?.role === 'human'))
   const input = record?.input ?? item
   const observation = record?.role === 'observation'
   const eventTitle = !a2aNotificationId && (item.kind === 'system_message' || item.declaredTrigger) ? item.title : undefined
   const message = <ConversationMessage {...(eventTitle ? { recordTitle: eventTitle } : {})} {...props} {...(speaker ? { speaker } : {})}
-    {...(direct ? { directMessage: direct, conversationSessionId: props.conversationSessionId ?? item.agentSessionId } : {})} sendReceipt={Boolean(sendReceipt && !primary)} {...(primary ? { primarySubmission: sendReceipt } : {})} {...(record?.executionHostId ? { executionHostId: record.executionHostId } : {})} sources={record?.sources ?? props.sources}
+    {...(direct ? { directMessage: direct, conversationSessionId: props.conversationSessionId ?? item.agentSessionId } : {})} sendReceipt={Boolean(sendReceipt && !primary)} {...(primary && !direct ? { primarySubmission: sendReceipt } : {})} {...(record?.executionHostId ? { executionHostId: record.executionHostId } : {})} sources={record?.sources ?? props.sources}
     {...(observation ? { recordedIdentity: true, originalRole: 'observation' as const } : {})} {...(record?.event ? { conversationEvent: record.event } : {})} {...(itemRef ? { itemRef } : {})} {...(record?.input ? { inputSource: record.input.source, publicContent: record.input.publicContent } : {})} messageId={record?.input?.id ?? (record?.source.kind === 'native' && a2aNotificationId ? record.id : item.id)} content={record?.contentParts ?? item.content ?? ''} status={item.inputSubmission ? item.status : record?.input?.deliveryStatus ?? item.status} createdAt={item.createdAt}
     declaredTrigger={item.kind === 'user_message' ? input.declaredTrigger ?? item.declaredTrigger : undefined}
     {...(input.inputContext ? { inputContext: input.inputContext, inputContextSource: input.inputContextSource } : {})}
     a2aNotificationId={a2aNotificationId} notificationRecords={record?.records} contentBoundary={a2aNotificationId ? 'wire'
       : conversationInputTextBoundary(input.inputRef, item.kind === 'user_message' && input.publicContent === 'confirmed', item.authorExternal !== undefined, props.contentBoundary)}
     {...(originalSubmission ? { messageStatus: <>{!primary && <ConversationSubmissionSummary record={originalSubmission} renderClock={renderClock} showTime={false} attentionOnly={props.detailsOnlyMetadata} active={showSendReceipts && props.active !== false && !confirmed && !props.expandedContent} />}{showSendReceipts && inputReadPending && props.active !== false && !confirmed && !props.expandedContent ? <span role="status" aria-label="正在读取对应来源"><SemanticIcon name="status.loading" animation="spin" size={12} aria-hidden="true" /></span> : null}{props.messageStatus}</> } : {})}
+    {...(primary && direct ? { capturedAgentSubmission: sendReceipt } : {})}
     messageDetails={<>{originalSubmission ? <ConversationSubmissionFacts record={originalSubmission} /> : <dl className="conversation-input-details__facts">
       <dt>记录方式</dt><dd>{source.label}</dd>
       <dt>来源说明</dt><dd>{source.description}</dd>

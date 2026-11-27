@@ -7,7 +7,7 @@ import { savedConversationNotificationOrigin, type ConversationItemRef, type Con
 import { sessionHistoryTextForReading } from '@agentmux/core/session-user-messages'
 import { readSessionHistoryTextResource } from '@agentmux/core/session-history-content'
 import { SemanticIcon } from '../theme/icons.js'
-import { useContext, useLayoutEffect, useMemo, useRef, type ReactNode } from 'react'
+import { useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { conversationTimeFormatters, formatClock, formatOffset, type ConversationTimeFormatter } from '../lib/conversation-time.js'
 import { useContentCopyAction, ContentCopyIntentContext } from '../lib/use-content-copy-action.js'
 import { useClientUiPlatform, useConversationSelfLabel, useMarkdownCopyText, useMessageLayout } from '../platform.js'
@@ -43,9 +43,10 @@ import { ConversationMessageDisclosure } from './ConversationMessageDisclosure.j
 import { ChannelProfileAvatar } from './ChannelProfileAvatar.js'
 import type { ConversationTraceDisclosure } from '../lib/conversation-trace-disclosure.js'
 
+import { ConversationDirectReceipt, ConversationDirectReceiptInspector, ConversationDirectSource, type DirectReceiptReading } from './ConversationDirectReceipt.js'
 import { SubmissionPopoverReading } from './ConversationLinkedReceipt.js'
 import { ConversationPersonIdentity } from './ConversationPersonIdentity.js'
-import { ConversationPrimaryReceipt, ConversationSubmissionMetadata } from './ConversationSubmissionMetadata.js'
+import { ConversationPrimaryReceipt, ConversationSubmissionMetadata, ConversationSubmissionSummary } from './ConversationSubmissionMetadata.js'
 import { ConversationSourceLabels } from './ConversationSourceLabels.js'
 import type { ConversationSources } from '../lib/conversation-sources.js'
 
@@ -56,6 +57,7 @@ export type ConversationMessageProps = {
   /** A captured input receipt keeps this exact message reader with quieter chrome. */
   sendReceipt?: boolean
   primarySubmission?: ConversationSourceRecord
+  capturedAgentSubmission?: ConversationSourceRecord
   showInputSource?: boolean
   /** Original record title: system disclosure heading or compact Provider speech context. */
   recordTitle?: string
@@ -87,7 +89,7 @@ export type ConversationMessageProps = {
   /** Original record timing supplied by the owning reader; replaces the bare clock. */
   messageTiming?: ReactNode
   messageHeaderTime?: ReactNode
-  directMessage?: { messageId: string; senderSessionId: string } | undefined
+  directMessage?: { messageId: string; senderSessionId: string; recipientRunId?: string } | undefined
   messageBadge?: ReactNode
   /** Move secondary project/source context into Info while retaining the sender ID. */
   contextInDetails?: boolean
@@ -223,7 +225,7 @@ function ConversationCollaborationOriginal({ parts, identity, hasResources }: {
 /** A readable message, shared by Activity, native history and Gallery. The host owns identity
  * resolution, timeline ordering, file destinations and continuation; this component owns display. */
 export function ConversationMessage({
-  active = true, sendReceipt = false, primarySubmission, compact: compactLayout = false, processContent = false, continuation = false, expandedContent = false, bodyExpanded, onBodyExpandedChange, expandedOriginals, onOriginalExpandedChange, detailsOnlyMetadata = false, sourceLabelsInDetails = false, recordTitle, messagePhase, recordedIdentity = false, nativeCollaboration: explicitNativeCollaboration, messageDetails, messageStatus, renderSubmissionOriginal, readNativeSubmissionText, messageActions, located = false, copyText, onCopy, copyInParent = false,
+  active = true, sendReceipt = false, primarySubmission, capturedAgentSubmission, compact: compactLayout = false, processContent = false, continuation = false, expandedContent = false, bodyExpanded, onBodyExpandedChange, expandedOriginals, onOriginalExpandedChange, detailsOnlyMetadata = false, sourceLabelsInDetails = false, recordTitle, messagePhase, recordedIdentity = false, nativeCollaboration: explicitNativeCollaboration, messageDetails, messageStatus, renderSubmissionOriginal, readNativeSubmissionText, messageActions, located = false, copyText, onCopy, copyInParent = false,
   speaker: recordedSpeaker, conversationEvent, originalRole, sources, conversationSessionId, itemRef, inputSource, publicContent, declaredTrigger, inputContext, inputContextSource, showInputSource = true, executionHostId, describeSpeaker, name, providerId, content, contentBoundary = 'wire', referenceEvidence, a2aNotificationId, notificationRecords, locatedSourceKey, messageTiming, messageHeaderTime, messageBadge, directMessage, contextInDetails, questionAnswers, questionDiagnostic, status, createdAt, timeFormatter, origin, workspaceRoot = '', homeDir = '', messageId = '',
   openWorkspaceFile, readPastedImage, readHistoryResource, nativeResourceRecord, openHttpLink, onContinue, selectionAction = 'annotate', onSelectAnnotation, expandedTraces: controlledTraces, onToggleTrace: controlledToggle, traceDisclosure
 }: ConversationMessageProps) {
@@ -420,6 +422,12 @@ export function ConversationMessage({
               {idCopyState === 'failed' ? <span className="log-turn__id-copy-error" role="alert">Copy failed · retry</span> : null}
             </span> : null
   const metadataInDetails = unverifiedEnvelope || Boolean(eventFace) || detailsOnlyMetadata || contextInDetails || continuation || Boolean(nativeCollaboration && !sources?.submissions?.length && !located)
+  const directOwner = directEnvelope && directMessage?.recipientRunId && itemRef
+    ? JSON.stringify([itemRef.hostId, itemRef.agentSessionId, directMessage.senderSessionId, directMessage.recipientRunId, directMessage.messageId]) : undefined
+  const [directReading, setDirectReading] = useState<DirectReceiptReading>()
+  const journal = directOwner && directReading?.owner === directOwner ? directReading.message : undefined
+  const inspector = directOwner && directMessage && itemRef ? { owner: directOwner, direct: directMessage, scope: itemRef,
+    message: journal, onRead: setDirectReading, timeFormatter } : undefined
   const submissionMetadata = sources?.submissions?.length ? <ConversationSubmissionMetadata records={sources.submissions} renderClock={renderClock}
           readNativeText={!prefix && !inputContext && !declaredTrigger && !hasQuestionAnswers ? readNativeSubmissionText : undefined} nativeReadable={inputSource?.kind === 'native' && hasContent}
           {...(expandedOriginals ? { expandedRecords: expandedOriginals } : {})} {...(onOriginalExpandedChange ? { onOpenChange: onOriginalExpandedChange } : {})}
@@ -427,9 +435,10 @@ export function ConversationMessage({
   // In a speech bubble the original submission stays mounted once, next to its native body.
   const primaryReceipt = primarySubmission && recordedSpeaker?.role === 'human'
     ? <ConversationPrimaryReceipt record={primarySubmission} active={active} renderClock={renderClock} /> : null
-  const bubbleSubmissions = inputSource?.kind === 'native' && hasContent && !compact && !embeddedContent && !isTraceOnly &&
+  const nativeBubble = inputSource?.kind === 'native' && hasContent && !compact && !embeddedContent && !isTraceOnly &&
     (speaker?.role === 'human' || speaker?.role === 'external') ? submissionMetadata : null
-  const inlineSubmissions = bubbleSubmissions ? null : submissionMetadata
+  const bubbleSubmissions = primaryReceipt ?? (journal ? <ConversationDirectReceipt message={journal} timeFormatter={timeFormatter} /> : nativeBubble)
+  const inlineSubmissions = directEnvelope || nativeBubble ? null : submissionMetadata
   const contextAgentBadge = isPeerAgent && !directEnvelope && contextInDetails && !detailsOnlyMetadata
   const metadata = hasMetadata || contextAgentBadge || (!metadataInDetails && (messageStatus || inlineSubmissions)) || sources && !detailsOnlyMetadata ? <div className="log-turn__meta">
         {contextAgentBadge ? <span className="log-turn__sender-kind">Agent</span> : null}
@@ -461,7 +470,7 @@ export function ConversationMessage({
     avatar,
     badges: <>
       {messageBadge}
-      {directEnvelope ? <span className="conversation-a2a-kind" data-direct-message><SemanticIcon name="conversation.incoming" size={14} aria-hidden="true" />直发</span> : null}
+      {inspector ? <ConversationDirectSource key={inspector.owner} {...inspector} /> : directEnvelope ? <span className="conversation-a2a-kind" data-direct-message><SemanticIcon name="conversation.incoming" size={14} aria-hidden="true" />直发</span> : null}
       {isPeerAgent && !directEnvelope && !detailsOnlyMetadata && !contextInDetails ? <span className="log-turn__sender-kind">Agent</span> : null}
       {recordTitle && !eventFace && !isSystemContext && !nativeCollaboration ? <span className="log-turn__sender-kind">{recordTitle}</span> : null}
       {hasQuestionAnswers ? <span className="log-turn__sender-kind">问题答复</span> : null}
@@ -498,9 +507,10 @@ export function ConversationMessage({
           ? <div className="conversation-input-details__sources">{metadata}{detailSourceLabels}</div>
           : <>{metadataInDetails ? metadata : null}{detailSourceLabels}</>}
         {eventFace && recordTitle ? <dl className="conversation-input-details__facts"><dt>原记录标题</dt><dd>{recordTitle}</dd></dl> : null}
-        {messageDetails}{collaborationOriginal}
+        {inspector ? <ConversationDirectReceiptInspector key={inspector.owner} {...inspector} /> : null}
+        {messageDetails}{directEnvelope ? submissionMetadata : null}{collaborationOriginal}
       </ConversationInputDetails> : null,
-    metadata: <>{metadataInDetails && (location || messageStatus || inlineSubmissions) ? <div className="log-turn__meta">{messageStatus}{inlineSubmissions}{location}</div> : null}{!metadataInDetails ? metadata : null}
+    metadata: <>{capturedAgentSubmission && !directEnvelope ? <ConversationSubmissionSummary record={capturedAgentSubmission} renderClock={renderClock} showTime={false} attentionOnly /> : null}{metadataInDetails && (location || messageStatus || inlineSubmissions) ? <div className="log-turn__meta">{messageStatus}{inlineSubmissions}{location}</div> : null}{!metadataInDetails ? metadata : null}
       {sources && detailsOnlyMetadata && !nativeCollaboration && (!sourceLabelsInDetails || sources.main?.unread) ? <div className="log-turn__meta"><ConversationSourceLabels sources={sources.main} observation={sources.collectedReply} /></div> : null}
     </>,
     renderBody
@@ -564,7 +574,7 @@ export function ConversationMessage({
         : <ConversationSpeechCard {...card} bodyFirst={bodyFirst} person={person} senderIdentity={unverifiedEnvelope || detailsOnlyMetadata ? null : senderIdentity} sender={
           bodyFirst && recordedUnknown && !unverifiedEnvelope ? null : <span className="log-turn__who">{unverifiedEnvelope || recordedUnknown ? displayName : agentReference ? senderName : isDeclaredSender ? prefix.packet?.name ?? prefix.sourceLabel : displayName}</span>
         } />}
-      {primaryReceipt ?? bubbleSubmissions}
+      {bubbleSubmissions}
       {messageTiming}
       {(!primaryNotice || savedNotificationOrigin || moteNotice) && noticeDetails()}
       {questionDiagnostic ? <p className="agent-interaction__error" role="status" data-question-reply-diagnostic={questionDiagnostic.code}>{questionDiagnostic.message}</p> : null}

@@ -31,7 +31,7 @@ export function capturedDirectMessage(item: AgentTimelineItem, recipient: string
   const key = item.inputRef
   if (item.kind === 'user_message' && item.source === 'user' && item.publicContent === 'confirmed' &&
     item.authorAgentSessionId && key?.kind === 'message' && key.agentSessionId === recipient && item.agentSessionId === recipient) {
-    return { messageId: key.messageId, senderSessionId: item.authorAgentSessionId }
+    return { messageId: key.messageId, senderSessionId: item.authorAgentSessionId, recipientRunId: key.expectedRun.runId }
   }
 }
 
