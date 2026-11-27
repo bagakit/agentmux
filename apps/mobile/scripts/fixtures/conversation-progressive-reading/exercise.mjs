@@ -105,7 +105,6 @@ export async function runMobile({BrowserWindow,setup,evidence,phase,scene,preloa
       await until('document.querySelector("[contenteditable=true]").textContent==='+JSON.stringify(draft))
       await until('JSON.stringify(mobileReading.facts().device).includes('+JSON.stringify(draft)+')','durable device draft')
     }
-    await capture('current')
     if (tiered) {
       result.tiered = await exerciseTieredReading({ read, ready: until, shot: capture, scene,
         click: tap, feed: '.mobile-conversation__reading', reads: 'mobileReading.facts().conversationReads' })
@@ -113,6 +112,7 @@ export async function runMobile({BrowserWindow,setup,evidence,phase,scene,preloa
       result.passed = true
       return result
     }
+    await capture('current')
     for(let demand=0;demand<3;demand++){
       const before=await read(`(()=>{const receipts=mobileReading.facts().conversationReads,source=receipts.findLast(r=>r.hostId==='local'&&r.agentSessionId===${JSON.stringify(mobile.agentSessionId)}&&r.complete);return {ids:[...document.querySelectorAll('[data-native-record-id]')].map(n=>n.dataset.nativeRecordId),started:performance.now(),windowId:source?.windowId,revision:source?.revision,olderCursor:source?.olderCursor,receiptCount:receipts.length}})()`)
       assert.equal(typeof before.olderCursor,'string','The original accepted source supplies the next older cursor')

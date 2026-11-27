@@ -224,7 +224,7 @@ ipcMain.handle('reading-proof:request', async (event, operation, ...args) => {
 app.whenReady().then(async () => {
   process.stderr.write('Reading fixture Electron ready\n')
   const read = (expression: string) => win.webContents.executeJavaScript(expression)
-  const ready = (expression: string) => until(() => read(expression), expression)
+  const ready = (expression: string, description = expression) => until(() => read(expression), description)
   const shot = async (name: string) => {
     await read('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))')
     await fs.writeFile(path.join(evidence, `${scene}-${phase}-${name}.png`), (await win.webContents.capturePage()).toPNG())
@@ -427,7 +427,8 @@ app.whenReady().then(async () => {
       result.passed = true
       return
     }
-    await sample('first-readable'); await shot('current')
+    await sample('first-readable')
+    if (proofMode !== 'tiered-reading') await shot('current')
     if (terminalNeighbor) {
       assert.ok(privateTerminal)
       result.nativeTerminal = await exerciseTerminalNeighbor({ win, read, ready, until, click, shot, taskMetrics, calls: terminalCalls,

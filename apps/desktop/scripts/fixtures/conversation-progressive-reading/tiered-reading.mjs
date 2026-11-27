@@ -17,23 +17,24 @@ export function tierReadingReceipt(input, page, started) {
 
 export async function exerciseTieredReading({ read, ready, click, shot, scene, feed, reads }) {
   const check = (condition, message) => { if (!condition) throw new Error(message) }
-  const parent = await ready('(' + reads + ').find(event => event.tier?.mode === "outline" && event.tier.groups.some(group => group.count >= 8 && group.sources.includes("native")))?.tier')
+  const parent = await ready('(' + reads + ').find(event => event.tier?.mode === "outline" && event.tier.groups.some(group => group.count >= 8 && group.sources.includes("native")))?.tier', 'original folded native group')
   const group = parent.groups.reduce((largest, entry) => entry.count > largest.count ? entry : largest)
   const outer = '[data-conversation-process-group=' + JSON.stringify(group.id) + ']'
   const header = outer + ' .wf-head', step = outer + ' [data-deferred-process-id]'
   const query = selector => 'document.querySelector(' + JSON.stringify(selector) + ')'
   const count = selector => read('document.querySelectorAll(' + JSON.stringify(selector) + ').length')
-  const receipt = predicate => ready('(' + reads + ').find(event => event.tier && (' + predicate + '))?.tier')
+  const receipt = (predicate, description) => ready('(' + reads + ').find(event => event.tier && (' + predicate + '))?.tier', description)
   const answer = query(feed + ' [data-native-record-id=' + JSON.stringify(scene + '-answer') + ']')
-  await ready(answer + '?.textContent.includes("原结论先显示")')
+  await ready(answer + '?.textContent.includes("原结论先显示")', 'the original answer is readable')
   await read('window.originalTierAnswer = ' + answer)
   await ready(query(header) + '?.getAttribute("aria-expanded") === "false"')
   check(!(await count(feed + ' [data-deferred-process-id]')), 'A folded process outline never mounts step headers')
   check(!parent.hasTool && !parent.hasOriginal, 'The folded reading response contains no tool names or original payload')
   const foldedNodes = await count(feed + ' *')
+  await shot('current')
   const beforeOpen = await read('performance.now()')
   await click(header)
-  const heads = await receipt('event.tier.cursor === ' + JSON.stringify(group.read))
+  const heads = await receipt('event.tier.cursor === ' + JSON.stringify(group.read), 'the exact group page response')
   await ready(query(step) + '?.textContent.includes(' + JSON.stringify(tierTool) + ')')
   check(heads.windowId !== parent.windowId, 'Group disclosure opens an independent child reading view')
   const headsCount = await count(step)
@@ -43,7 +44,7 @@ export async function exerciseTieredReading({ read, ready, click, shot, scene, f
 
   const beforeBody = await read('performance.now()')
   await click(step + ' > button')
-  const original = await receipt('event.tier.anchor && event.tier.hasOriginal')
+  const original = await receipt('event.tier.anchor && event.tier.hasOriginal', 'the exact original step response')
   await ready(query(step + ' .wf-native-process__body') + '?.textContent.includes(' + JSON.stringify(tierOriginal) + ')')
   const selected = await read(query(step) + '.dataset.deferredProcessId')
   check(original.anchor === selected, 'The body was read at exactly the selected original identity')
@@ -61,7 +62,7 @@ export async function exerciseTieredReading({ read, ready, click, shot, scene, f
     })()`)
     await read('window.originalTierStep = ' + query(step))
     await click(earlier)
-    next = await receipt('event.tier.cursor === ' + JSON.stringify(heads.older))
+    next = await receipt('event.tier.cursor === ' + JSON.stringify(heads.older), 'the next page from this exact child view')
     await ready('document.querySelectorAll(' + JSON.stringify(step) + ').length > ' + headsCount)
     check(next.windowId === heads.windowId && next.hasTool && !next.hasOriginal, 'Earlier pages retain the same header-only child view')
     check(await read('window.originalTierStep.isConnected'), 'Loading steps preserves the exact opened node')
