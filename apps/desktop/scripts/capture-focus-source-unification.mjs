@@ -20,7 +20,7 @@ assert.ok(!cardRecency || !recencyMutation || ['source-order', 'timeline-update-
 const taskLayout=process.argv[4]==='--task-layout'||creationRelations||cardRecency||workfaces,inlineRename=process.argv[4]==='--inline-rename'
 const mentions=process.argv[4]==='--agent-mentions'
 const agentPins=process.argv[4]==='--agent-pins', pinMutation=process.env.AGENTMUX_FOCUS_PIN_MUTATION
-assert.ok(!agentPins || !pinMutation || ['unqualified-sid','unscoped-groups','omit-shortcut-menu','discard-pin-mode','identical-pin-glyphs','omit-priority-recap','shrink-priority-rows','shortcuts-first'].includes(pinMutation),'Known Focus Agent pin mutation')
+assert.ok(!agentPins || !pinMutation || ['unqualified-sid','unscoped-groups','omit-shortcut-menu','discard-pin-mode','identical-pin-glyphs','omit-priority-recap','shrink-priority-rows','shortcuts-first','stack-priority-copy','starve-priority-recap'].includes(pinMutation),'Known Focus Agent pin mutation')
 assert.ok(!creationRelations || !creationMutation || ['omit-creation', 'ignore-route-obstacles', 'omit-creation-hover', 'same-direction-glyph', 'sideways-arrow-tangent', 'detach-creation-scroll', 'omit-related-paint', 'offset-ring-endpoint'].includes(creationMutation), 'Known Focus creation mutation')
 const layoutMutation=process.env.AGENTMUX_FOCUS_LAYOUT_MUTATION
 assert.ok(!taskLayout || !layoutMutation || ['omit-layout','hide-mandatory','repeat-result-idle','unqualified-subagents','omit-row-summary','expand-known-recovery','omit-detail-motion','ignore-interaction-range'].includes(layoutMutation),'Known Focus task layout mutation')
@@ -163,9 +163,9 @@ try{
       return {contents:code,loader:'tsx'}
     }
     if(taskLayout && ['hide-mandatory','repeat-result-idle','omit-row-summary','expand-known-recovery'].includes(layoutMutation) && component==='FocusTaskListContent.tsx'){
-      const target=layoutMutation==='omit-row-summary'?'const work = listWorkDetail(context)':layoutMutation==='expand-known-recovery'?"const inlineRecovery = context.bucket === 'idle' && context.processState === 'interrupted'":"const showStatus = context.bucket !== 'results' && !inlineStatus && mandatoryAgentContextDetails(context, 'card')"
+      const target=layoutMutation==='omit-row-summary'?'const summary = listWorkDetail(context)':layoutMutation==='expand-known-recovery'?"const inlineRecovery = context.bucket === 'idle' && context.processState === 'interrupted'":"const showStatus = context.bucket !== 'results' && !inlineStatus && mandatoryAgentContextDetails(context, 'card')"
       assert.equal(source.split(target).length,2,'One owning task row visibility decision')
-      const replacement=layoutMutation==='omit-row-summary'?'const work = undefined':layoutMutation==='expand-known-recovery'?'const inlineRecovery = false':layoutMutation==='hide-mandatory'?'const showStatus = false':"const showStatus = !inlineStatus && mandatoryAgentContextDetails(context, 'card')"
+      const replacement=layoutMutation==='omit-row-summary'?'const summary = undefined':layoutMutation==='expand-known-recovery'?'const inlineRecovery = false':layoutMutation==='hide-mandatory'?'const showStatus = false':"const showStatus = !inlineStatus && mandatoryAgentContextDetails(context, 'card')"
       const code=source.replace(target,replacement)
       transformations.push({path:relative(root,path),mutation:layoutMutation,sourceSHA256:hash(source),loadedSHA256:hash(code)})
       return {contents:code,loader:'tsx'}
@@ -202,9 +202,9 @@ try{
       return { contents: code, loader: 'ts' }
     }
     if (agentPins && pinMutation === 'omit-priority-recap' && component === 'FocusTaskListContent.tsx') {
-      const target = '{pinnedOnly && recap ?'
+      const target = ': recap ? <span'
       assert.equal(source.split(target).length, 2, 'One priority row renders the real recap')
-      const code = source.replace(target, '{false && recap ?')
+      const code = source.replace(target, ': !pinnedOnly && recap ? <span')
       transformations.push({ path: relative(root, path), mutation: pinMutation, sourceSHA256: hash(source), loadedSHA256: hash(code) })
       return { contents: code, loader: 'tsx' }
     }
@@ -277,6 +277,16 @@ try{
   });builder.onLoad({filter:/\.css$/},async({path})=>{
     if(!path.startsWith(root+'/')||path.includes('/node_modules/'))return
     const source=await readFile(path,'utf8'); inputs.set(path,hash(source))
+    if (agentPins && ['stack-priority-copy','starve-priority-recap'].includes(pinMutation) && path.endsWith('/styles/focus-task-list.css')) {
+      const target = '.focus-task-list__copy { display: flex;'
+      assert.equal(source.split(target).length, 2, 'The shared main line lays out the priority row')
+      const broken = pinMutation === 'stack-priority-copy'
+        ? '.focus-agent-pin__open .focus-task-list__copy { flex-direction: column; }'
+        : 'button.focus-agent-pin__open .focus-task-list__recap { flex: 0 0 2px; }'
+      const code = source.replace(target, broken + '\n' + target)
+      transformations.push({ path: relative(root, path), mutation: pinMutation, sourceSHA256: hash(source), loadedSHA256: hash(code) })
+      return { contents: code, loader: 'css' }
+    }
     if (agentPins && ['shrink-priority-rows','shortcuts-first'].includes(pinMutation) && path.endsWith('/styles/focus.css')) {
       const target = '.focus-agent-pins__priority {'
       assert.equal(source.split(target).length, 2, 'One priority list owns the row track')

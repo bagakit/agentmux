@@ -30,7 +30,9 @@ const branches = localTaskScene ? [
 ].map(({name, taskId}) => ({ workspace: { ...workspace, id: 'analysis-' + name, name,
   path: path + '/.worktrees/' + name, repoPath: path, branch: name }, taskId })) : []
 const secondary = { ...workspace, id: 'original-archive', name: 'Archive', path: '/original/archive-project' }
-const workspaces = [workspace, ...(window.__taskLayoutScene || agentPinsScene ? [secondary] : []), ...branches.map(branch => branch.workspace)]
+const analysisHost = {id:'analysis-device',kind:'ssh',hostname:'analysis.example.invalid',label:'Analysis workstation',runtimeId:'original-other-runtime'}
+const analysisWorkspace = {...workspace,id:'device-analysis',hostId:analysisHost.id,path:'/original/device-analysis',name:'Device analysis'}
+const workspaces = [workspace, ...(window.__taskLayoutScene || agentPinsScene ? [secondary] : []), ...(agentPinsScene ? [analysisWorkspace] : []), ...branches.map(branch => branch.workspace)]
 const definitions=[['working','核对发布版本与业务数据','working','running',now],['reading','核查跨版本分析记录','working','running',now-20*60000],['interrupted','继续上次保留的分析任务','disconnected','interrupted',now]]
 const sessions=definitions.map(([id,label,state,processState,at])=>({...agent,id,hostId:'local',workspacePath:agentPinsScene && id === 'interrupted' ? secondary.path : path,label,processState,status:{state,source:'native-hook',observedAt:at},semanticStatus:{state:'working',source:'native-hook',observedAt:at,stateEnteredAt:at},control:{...agent.control,hostId:'local',agentSessionId:id,run:{runId:'original-run-'+id}}}))
 if (window.__taskLayoutScene) {
@@ -185,6 +187,13 @@ const browserPosition=sourceRegions.find(region=>region.regionId==='source-regio
 if(!memberStateMode){browserPosition.tabId='source-tab-3';sourceTabs[3].regionIds.push(browserPosition.regionId);sourceTabs.splice(sourceTabs.findIndex(tab=>tab.tabId==='source-tab-5'),1)}
 if(new Set(sourceRegions.map(region=>region.regionId)).size!==sourceRegions.length||new Set(sourceTabs.map(tab=>tab.tabId)).size!==sourceTabs.length)throw Error('Original scene topology identities must be unique')
 const snapshot={reference,source,revision:5,scope:{space:{spaceId:reference.spaceId,kind:'folder',name:workspace.name,hostId:'local',directoryPath:path,projectId:'original-analysis'},zones:[{zoneId:target.zoneId,workspaceId:workspace.id,hostId:'local',kind:'directory',directoryPath:path,branch:'main'}],tabs:sourceTabs,regions:sourceRegions,bindings:[{zoneId:target.zoneId,spaceId:reference.spaceId}]}}
+if (agentPinsScene) {
+ // A second saved Zone supplies the Desktop route's independent Runtime witness.
+ const zone = {...snapshot.scope.zones[0],zoneId:'retained-device-zone',workspaceId:analysisWorkspace.id,directoryPath:analysisWorkspace.path}
+ snapshot.scope.zones.push(zone)
+ Object.assign(sourceTabs.find(tab => tab.tabId === 'source-tab-4'),{zoneId:zone.zoneId,workspaceId:zone.workspaceId})
+ snapshot.scope.bindings.push({zoneId:zone.zoneId,spaceId:reference.spaceId})
+}
 const opening={reference,source,revision:5},events=members.map(([sid,runtimeId,hostId],i)=>({...opening,type:'member',member:{hostId,runtimeId,agentSessionId:sid},state:i===4?{status:'unavailable',issue:{code:'ORIGINAL_SESSION_UNAVAILABLE',message:'原 Agent 的当前观察暂不可用，保留原任务与工作位置。'}}:{status:'observed',authority:{runtimeId,ownerInstanceId:runtimeId+'-instance'},session:{kind:'agent',sessionProjection:'summary',agentSessionId:sid,hostId,providerId:'codex',executorId:'codex',workspacePath:path,run:{runId:sourceRegions[i].runId},retiredRuns:[],createdAt:now-1000,updatedAt:now,semanticStatus:{state:'working',source:'native-hook',observedAt:now}}}}))
 api.spaceMounts.watch=async()=>({initial:snapshot,dispose(){}})
 let memberReadMode='missing',sourceChecks=0
@@ -194,7 +203,7 @@ api.spaceMounts.sessions=async(_target,emit,signal)=>{sourceChecks++;sessionObse
 
 const name='另一原设备上的独立核查任务'
 api.spaceMounts.call=async(method,input)=>{
- if(method==='resources')return{hostId:input.hostId,runtimeId:reference.runtimeId,workspaces:[]}
+ if(method==='resources')return{hostId:input.hostId,runtimeId:input.hostId===analysisHost.id ? analysisHost.runtimeId : reference.runtimeId,workspaces:[]}
  if(method==='memberNameInspect')return{target:{runtimeId:input.name.target.runtimeId,kind:'agent-session',id:input.name.target.agentSessionId},current:{override:name,source:'manual',nameRevision:1},record:null,diskAcknowledgement:'not-observed'}
  if(method==='memberNameChange')throw Error('Capture does not mutate original names')
  throw Error('Unsupported original preview read '+method)
@@ -241,7 +250,7 @@ if (window.__taskLayoutScene) {
   }})
  }
 }
-useAppStore.setState({loading:false,initialize:async()=>()=>{},config:{...config,workspaces,hosts:[{id:'local',kind:'local',label:'Original local device'},...(window.__taskLayoutScene ? [{id:'fixture-archive-device',kind:'ssh',hostname:'archive.example.invalid',label:'Archive device'}] : [])],
+useAppStore.setState({loading:false,initialize:async()=>()=>{},config:{...config,workspaces,hosts:[{id:'local',kind:'local',label:'Original local device'},...(agentPinsScene ? [analysisHost] : []),...(window.__taskLayoutScene ? [{id:'fixture-archive-device',kind:'ssh',hostname:'archive.example.invalid',label:'Archive device'}] : [])],
  ...(localTaskScene || agentPinsScene ? {focus:{...config.focus,previewTrigger:'keyboard'}} : {})},
  sessions,agentNames:Object.fromEntries(sessions.map(s=>[s.id,s.label])),timelines,
  tabs:restoreWorkbench?{}:Object.fromEntries(originalTabs.map(item => [item.id,item])),
