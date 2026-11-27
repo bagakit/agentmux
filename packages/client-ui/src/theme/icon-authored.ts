@@ -32,6 +32,19 @@ const INSET_AGENT_FACE = {
 /** AgentMux drawings on the original 24-unit grid. Keep the theme pen, complete
  * still silhouette and negative space at 12–14px. Only declared parts can move. */
 export const AUTHORED_ICON_DEFINITIONS = {
+  "coiled-dragon-pin": {
+    shapes: [
+      // The upright tack reappears below the coil. Its cap and point share an axis.
+      ["path", { d: "M1.5 1.9H9.4V4.2L8 4.9V8.2L10.3 10.6V11.5H.8V10.6L3.5 8.2V4.9L1.5 4.2Z M4.6 11.5H6.7V14L4.6 14.8Z M4.1 19.6H7.2V21.8L5.65 24L4.1 21.8Z", fill: "currentColor", stroke: "none" }],
+      ["path", { d: "M14.8 5.2L10.8 1.3L15.4 3.1L15 .4L18.1 3.8L19.5 4.6L20.2 6.3L23.8 6.6L23.4 9.2L20.7 9.8L18.9 9.5L18 11.4L13.6 10.1L14.2 8.6L11.6 7.6Z M15.2 5.8L18.8 6.5L16 8.3Z", fill: "currentColor", stroke: "none", "fill-rule": "evenodd" }],
+      ["path", { d: "M18.8 9.6L18.1 12.9L15 15.6L11.5 16.8L6.8 15.75L3.8 16.1L1.2 16.2L3.4 14.9L8.9 14.3L13.1 12.8L14.3 10.9L14.5 9.2Z", fill: "currentColor", stroke: "none" }],
+      ["path", { d: "M1.2 16.2L3.8 16.1L9.1 17.6L13.8 17L17.7 14.7L15.5 18.6L10.6 20.1L4.4 17.8Z", fill: "currentColor", stroke: "none", opacity: ".77" }],
+    ],
+    design: {
+      rest: "A long-muzzled dragon with a forked horn coils around an upright pushpin. The folded tail leaves the needle visible.",
+      motion: { kind: "still", animation: "none", description: "Static pin placement.", trigger: "The Focus pin or placement option represents Pinned only." },
+    },
+  },
   "agent-created-by": {
     shapes: [
       ["path", {"d":"M5 5h8q4 0 4 4v10m-5-5 5 5 5-5"}],

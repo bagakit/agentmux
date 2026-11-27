@@ -1,7 +1,5 @@
-import { semanticIconComponent } from '@agentmux/client-ui/icons'
+import { SemanticIcon } from '@agentmux/client-ui/icons'
 import type { FocusAgentPinMode } from '../../../shared/focus-preferences'
-
-const Pin = semanticIconComponent('action.pin')
 
 export const focusAgentPinLabels: Record<FocusAgentPinMode, string> = {
   both: 'Pinned and in list',
@@ -9,5 +7,5 @@ export const focusAgentPinLabels: Record<FocusAgentPinMode, string> = {
 }
 
 export function FocusAgentPinMark({ mode, size = 14 }: { mode: FocusAgentPinMode; size?: number }) {
-  return <Pin size={size} fill={mode === 'pinned-only' ? 'currentColor' : 'none'} />
+  return <SemanticIcon name={mode === 'pinned-only' ? 'object.focus-pinned-only' : 'action.pin'} size={size} data-focus-pin-mark="" />
 }

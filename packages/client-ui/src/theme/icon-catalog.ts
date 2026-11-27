@@ -564,6 +564,7 @@ export const SEMANTIC_ICON_CATALOG = {
   'object.branch': { label: 'Branch', glyph: 'git-branch' },
   'object.terminal': { label: 'Terminal', glyph: 'terminal' },
   'object.agent': { label: 'Agent', glyph: 'agent-unit' },
+  'object.focus-pinned-only': { label: 'Focus · Pinned only', glyph: 'coiled-dragon-pin' },
   'object.skill': { label: 'Skill', glyph: 'skill-guide' },
   'object.component': { label: 'Component', glyph: 'blocks' },
   'object.subcommand': { label: 'Subcommand', glyph: 'slash-command' },
