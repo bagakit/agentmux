@@ -761,6 +761,7 @@ export type AgentMuxControlCrashLogResult =
   | { operation: 'diagnostics.crash-log.reveal'; path: string; requested: true }
 
 export type AgentMuxControlFocusReadRequest = RequestBase & (
+  | { operation: 'focus.agents'; input: FocusParams['focus.agents']; source?: AgentMuxFocusSource }
   | { operation: 'focus.ls'; input: FocusParams['focus.ls']; source?: AgentMuxFocusSource }
   | { operation: 'focus.read'; input: FocusParams['focus.read']; source?: AgentMuxFocusSource }
 )
@@ -909,6 +910,7 @@ export type AgentMuxControlResult =
   | { operation: 'metrics.trace.capture'; capture: RendererTraceResult }
   | AgentMuxSpaceControlResult
   | { operation: 'inspect.client'; observation: Record<string, unknown> }
+  | { operation: 'focus.agents'; page: FocusResults['focus.agents'] }
   | { operation: 'focus.ls'; page: FocusResults['focus.ls'] }
   | { operation: 'focus.read'; page: FocusResults['focus.read'] }
   | { operation: 'inspect.mote-context'; observation: AgentMuxMoteContextObservation }
@@ -1195,6 +1197,7 @@ const OPERATION_BUDGET: Record<AgentMuxControlRequest['operation'], 'long' | 'sh
   'metrics.profile.capture': 'long',
   'metrics.trace.capture': 'long',
   'focus.ls': 'short',
+  'focus.agents': 'short',
   'focus.read': 'short',
   'inspect.client': 'short',
   'inspect.mote-context': 'short',

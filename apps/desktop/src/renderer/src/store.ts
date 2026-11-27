@@ -10,7 +10,7 @@ import { readBrowserOperationResult } from '@agentmux/browser/model'
 import { parseFocusTaskReference, type AgentMuxFocusTaskReference } from '@agentmux/core/focus-control'
 import { focusTaskHandoffNote, isFocusTaskHandoffNote } from '@agentmux/core/focus-task-guidance'
 import { agentInputGuidance } from '@agentmux/core/agent-input-submit'
-import { readFocusGroups } from './lib/focus-read-projection'
+import { readFocusAgents, readFocusGroups } from './lib/focus-read-projection'
 import { finishNativeBrowserOpening } from './lib/browser-native-opening'
 import type { GoalRelationAccess } from '@agentmux/core/control'
 import type { WorkbenchWindowDocument } from '../../shared/workbench-windows'
@@ -8970,9 +8970,10 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     if (request.operation === 'space.rename') {
       throw controlFailure('CONTROL_UNAVAILABLE', 'Tab name edits belong to the public spatial label owner; keep this workface and use that owner.')
     }
-    if (request.operation === 'focus.ls' || request.operation === 'focus.read') {
+    if (request.operation === 'focus.ls' || request.operation === 'focus.read' || request.operation === 'focus.agents') {
       if (!request.source) throw controlFailure('CONTROL_UNAVAILABLE', 'The original Focus client document is unconfirmed. Keep its exact group and existing work.')
       const state = get()
+      if (request.operation === 'focus.agents') return { operation: request.operation, page: readFocusAgents(state, request.input, request.source) }
       return request.operation === 'focus.ls'
         ? { operation: request.operation, page: readFocusGroups(state, { method: request.operation, params: request.input }, request.source, { known: agentRegionLocationsKnown(), executionFor: agentRegionExecution, originalGraph: currentCoreSpatialGraph() }) }
         : { operation: request.operation, page: readFocusGroups(state, { method: request.operation, params: request.input }, request.source, { known: agentRegionLocationsKnown(), executionFor: agentRegionExecution, originalGraph: currentCoreSpatialGraph() }) }

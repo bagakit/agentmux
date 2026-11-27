@@ -483,9 +483,11 @@ export function parseAgentMuxControlRequest(value: unknown): AgentMuxControlRequ
     settingsResourceBudget(request, code)
     return request
   }
-  if (source.operation === 'focus.ls' || source.operation === 'focus.read') {
+  if (source.operation === 'focus.ls' || source.operation === 'focus.read' || source.operation === 'focus.agents') {
     settingsFields(source, ['schemaVersion', 'requestId', 'operation', 'input', 'source'], 'INVALID_CONTROL_REQUEST')
     const origin = source.source === undefined ? {} : { source: parseFocusSource(source.source, 'INVALID_CONTROL_REQUEST') }
+    if (source.operation === 'focus.agents') return { schemaVersion: AGENTMUX_CONTROL_SCHEMA_VERSION, requestId,
+      operation: source.operation, input: parseFocusParams(source.operation, source.input), ...origin }
     return source.operation === 'focus.ls'
       ? { schemaVersion: AGENTMUX_CONTROL_SCHEMA_VERSION, requestId, operation: source.operation, input: parseFocusParams('focus.ls', source.input), ...origin }
       : { schemaVersion: AGENTMUX_CONTROL_SCHEMA_VERSION, requestId, operation: source.operation, input: parseFocusParams('focus.read', source.input), ...origin }
@@ -1763,8 +1765,10 @@ function parseSuccessReceipt(source: Record<string, unknown>): AgentMuxControlSu
     if (operation === 'settings.resource.add') return resourceReceipt({ schemaVersion: AGENTMUX_CONTROL_SCHEMA_VERSION, requestId, ok: true, operation, result: body })
     return resourceReceipt({ schemaVersion: AGENTMUX_CONTROL_SCHEMA_VERSION, requestId, ok: true, operation: 'settings.resource.update', result: body })
   }
-  if (operation === 'focus.ls' || operation === 'focus.read') {
+  if (operation === 'focus.ls' || operation === 'focus.read' || operation === 'focus.agents') {
     settingsFields(result, ['page'], 'CONTROL_PROTOCOL_ERROR')
+    if (operation === 'focus.agents') return { schemaVersion: AGENTMUX_CONTROL_SCHEMA_VERSION, requestId, ok: true,
+      operation, result: { page: parseFocusResult(operation, result.page) } }
     return operation === 'focus.ls'
       ? { schemaVersion: AGENTMUX_CONTROL_SCHEMA_VERSION, requestId, ok: true, operation, result: { page: parseFocusResult('focus.ls', result.page) } }
       : { schemaVersion: AGENTMUX_CONTROL_SCHEMA_VERSION, requestId, ok: true, operation, result: { page: parseFocusResult('focus.read', result.page) } }

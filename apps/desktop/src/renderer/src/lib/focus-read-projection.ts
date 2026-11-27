@@ -2,6 +2,7 @@ import { sha256 } from '@noble/hashes/sha2.js'
 import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js'
 import { FOCUS_EXCERPT_MAX, FOCUS_PAGE_DEFAULT, focusContextReferenceKey, parseFocusParams, parseFocusResult, parseFocusSource,
   type AgentMuxFocusMember, type AgentMuxFocusScope, type AgentMuxFocusSource, type FocusMethod, type FocusParams, type FocusResults } from '@agentmux/core/focus-control'
+import { createFocusAgentDirectorySelector, filterFocusAgentDirectory } from './focus-agent-directory'
 import type { AppState } from '../store'
 import { folderSpaceFacts } from '@agentmux/core/space-folder'
 import { createFocusProjectionSelector } from './focus-context'
@@ -31,7 +32,7 @@ function cursor(value: string | undefined): Cursor | null {
 }
 
 /** One bounded read of already loaded owners. No card, Reader, request, subscription or navigation mounts here. */
-export function readFocusGroups<M extends FocusMethod>(state: AppState, input: { method: M; params: FocusParams[M] }, source: AgentMuxFocusSource,
+export function readFocusGroups<M extends Exclude<FocusMethod, 'focus.agents'>>(state: AppState, input: { method: M; params: FocusParams[M] }, source: AgentMuxFocusSource,
   locations: FocusReadLocations = unknownLocations): FocusResults[M] {
   const params = parseFocusParams(input.method, input.params)
   source = parseFocusSource(source)
@@ -119,4 +120,27 @@ export function readFocusGroups<M extends FocusMethod>(state: AppState, input: {
     coverage: { complete: !changed && !unconfirmed && !memberChanged && nextCursor === null, total: read ? group?.references.size ?? 0 : directory.length,
       selected: all.length, returned: items.length, sourceStatuses }, issues, ...(read ? { scope: read.scope, selection: read.selection } : {}) }
   return parseFocusResult(input.method, result, params)
+}
+
+const selectDirectory = createFocusAgentDirectorySelector()
+
+export function readFocusAgents(state: AppState, input: FocusParams['focus.agents'], source: AgentMuxFocusSource): FocusResults['focus.agents'] {
+  const params = parseFocusParams('focus.agents', input), origin = parseFocusSource(source)
+  const agents = selectDirectory(state), ordered = filterFocusAgentDirectory(agents, params.query ?? '')
+  const key = (item: typeof agents[number]) => JSON.stringify([item.hostId, item.agentSessionId])
+  const keys = ordered.map(key), membership = hash(keys)
+  const request = hash({ method: 'focus.agents', query: params.query ?? '' }), prior = cursor(params.cursor)
+  const changed = Boolean(params.cursor && (!prior || JSON.stringify(prior.source) !== JSON.stringify(origin) ||
+    prior.request !== request || prior.membership !== membership || !keys.includes(prior.after)))
+  const offset = prior && !changed ? keys.indexOf(prior.after) + 1 : 0
+  const slice = changed ? [] : ordered.slice(offset, offset + (params.limit ?? FOCUS_PAGE_DEFAULT))
+  const nextCursor = slice.length && offset + slice.length < keys.length
+    ? encode({ version: 1, source: origin, request, membership, after: key(slice[slice.length - 1]!) }) : null
+  const items = slice.map(({ providerId: _provider, project: _project, mote: _mote, searchText: _search, ...agent }) => agent)
+  const status = state.loading ? 'unconfirmed' : 'observed'
+  return parseFocusResult('focus.agents', { schemaVersion: 1, source: origin, readAt: Date.now(), status: changed ? 'changed' : status,
+    items, nextCursor, coverage: { complete: !changed && !state.loading && nextCursor === null, total: agents.length, selected: keys.length, returned: items.length,
+      sourceStatuses: [{ source: 'loaded-sessions', status }] },
+    issues: changed ? [{ code: 'FOCUS_CONTINUATION_CHANGED', message: 'The Focus source, query or ranked Agent list changed. Read the first page again.' }] : []
+  }, params)
 }

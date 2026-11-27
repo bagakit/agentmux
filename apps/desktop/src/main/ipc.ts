@@ -981,7 +981,7 @@ export async function registerIpc(args: {
       }
     }
 
-    if (request.operation === 'focus.ls' || request.operation === 'focus.read') return await observeFocus(request, signal)
+    if (request.operation === 'focus.ls' || request.operation === 'focus.read' || request.operation === 'focus.agents') return await observeFocus(request, signal)
     if (request.operation === 'inspect.notifications') return await inspectNotifications(request, {
       renderer: () => contents.isLoadingMainFrame() ? null : args.loadedRenderer?.() ?? null,
       generation: () => args.runtime.rendererGeneration(contents),

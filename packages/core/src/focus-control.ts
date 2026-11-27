@@ -1,4 +1,5 @@
 import { AgentMuxError } from './errors.js'
+import { parseAmuxObjectLink } from './sharing.js'
 import { rpcRecord } from './rpc-data.js'
 import { AGENTMUX_RPC_MAX_MESSAGE_BYTES } from './public-rpc-frame.js'
 
@@ -11,6 +12,13 @@ export type AgentMuxFocusSelection = { kind: 'all' } |
   { kind: 'members'; references: readonly AgentMuxFocusContextReference[] }
 export type AgentMuxFocusTaskReference = { scope: AgentMuxFocusScope; selection: AgentMuxFocusSelection }
 export type AgentMuxFocusListParams = { limit?: number; cursor?: string }
+export type AgentMuxFocusAgentParams = AgentMuxFocusListParams & { query?: string }
+export type AgentMuxFocusAgent = {
+  presentationSessionId: string; hostId: string; runtimeId: string | null; agentSessionId: string
+  name: string; hostLabel: string; projectName: string; workspacePath: string
+  pinned: boolean; priority: 0 | 1; lastActivityAt: number | null; recap: string | null; reference: string | null
+}
+export const FOCUS_AGENT_RECAP_MAX = 180
 export type AgentMuxFocusReadParams = AgentMuxFocusTaskReference & AgentMuxFocusListParams
 export type AgentMuxFocusSource = { clientId: string; rendererId: string; documentGeneration: number }
 export type AgentMuxFocusGroup = { scope: AgentMuxFocusScope; name: string; identityStatus: 'confirmed' | 'unconfirmed'; memberCount: number }
@@ -34,10 +42,10 @@ export type AgentMuxFocusPage<Item> = {
 }
 export type AgentMuxFocusGroupDirectoryPage = AgentMuxFocusPage<AgentMuxFocusGroup>
 export type AgentMuxFocusGroupPage = AgentMuxFocusPage<AgentMuxFocusMember> & AgentMuxFocusTaskReference
-export const FOCUS_METHODS = { 'focus.ls': 'short', 'focus.read': 'short' } as const
+export const FOCUS_METHODS = { 'focus.ls': 'short', 'focus.read': 'short', 'focus.agents': 'short' } as const
 export type FocusMethod = keyof typeof FOCUS_METHODS
-export type FocusParams = { 'focus.ls': AgentMuxFocusListParams; 'focus.read': AgentMuxFocusReadParams }
-export type FocusResults = { 'focus.ls': AgentMuxFocusGroupDirectoryPage; 'focus.read': AgentMuxFocusGroupPage }
+export type FocusParams = { 'focus.ls': AgentMuxFocusListParams; 'focus.read': AgentMuxFocusReadParams; 'focus.agents': AgentMuxFocusAgentParams }
+export type FocusResults = { 'focus.ls': AgentMuxFocusGroupDirectoryPage; 'focus.read': AgentMuxFocusGroupPage; 'focus.agents': AgentMuxFocusPage<AgentMuxFocusAgent> }
 export const FOCUS_READ_MAX_REFERENCES = 256
 export const FOCUS_PAGE_DEFAULT = 50
 export const FOCUS_PAGE_MAX = 100
@@ -96,11 +104,12 @@ export function parseFocusSource(value: unknown, code = 'CONTROL_PROTOCOL_ERROR'
   return { clientId: text(p.clientId, code, true), rendererId: text(p.rendererId, code, true), documentGeneration: count(p.documentGeneration, code) }
 }
 export function parseFocusParams<M extends FocusMethod>(method: M, value: unknown, code = 'INVALID_CONTROL_REQUEST'): FocusParams[M] {
-  const p = rpcRecord(value, method === 'focus.ls' ? ['limit', 'cursor'] : ['scope', 'selection', 'limit', 'cursor'], code)
+  const p = rpcRecord(value, method === 'focus.read' ? ['scope', 'selection', 'limit', 'cursor'] : method === 'focus.agents' ? ['query', 'limit', 'cursor'] : ['limit', 'cursor'], code)
   const limit = p.limit === undefined ? undefined : count(p.limit, code)
   if (limit !== undefined && (limit < 1 || limit > FOCUS_PAGE_MAX)) fail(code)
   const page = { ...(limit === undefined ? {} : { limit }), ...(p.cursor === undefined ? {} : { cursor: text(p.cursor, code, true) }) }
   let result: FocusParams[FocusMethod] = page
+  if (method === 'focus.agents' && p.query !== undefined) result = { ...page, query: text(p.query, code) }
   if (method === 'focus.read') {
     const task = parseFocusTaskReference({ scope: p.scope, selection: p.selection }, code)
     if (task.selection.kind === 'members' && task.selection.references.length > FOCUS_READ_MAX_REFERENCES) {
@@ -135,12 +144,30 @@ function member(value: unknown, code: string): AgentMuxFocusMember {
   if (result.excerpt && result.excerpt.text.length > FOCUS_EXCERPT_MAX) fail(code)
   return result
 }
+function directoryAgent(value: unknown, code: string): AgentMuxFocusAgent {
+  const p = rpcRecord(value, ['presentationSessionId', 'hostId', 'runtimeId', 'agentSessionId', 'name', 'hostLabel', 'projectName', 'workspacePath',
+    'pinned', 'priority', 'lastActivityAt', 'recap', 'reference'], code)
+  const agentSessionId = text(p.agentSessionId, code, true), runtimeId = nullable(p.runtimeId, code)
+  const pinned = boolean(p.pinned, code), priority = pinned ? 0 : 1
+  const recap = nullable(p.recap, code), reference = nullable(p.reference, code)
+  if (p.priority !== priority || recap !== null && recap.length > FOCUS_AGENT_RECAP_MAX) fail(code)
+  if (reference !== null) {
+    let target
+    try { target = parseAmuxObjectLink(reference) } catch { return fail(code) }
+    if (!(target.kind === 'agent' && target.agentSessionId === agentSessionId ||
+      target.kind === 'host' && runtimeId && target.runtimeId === runtimeId && target.resource?.kind === 'agent' && target.resource.agentSessionId === agentSessionId)) fail(code)
+  }
+  return { presentationSessionId: text(p.presentationSessionId, code, true), hostId: text(p.hostId, code, true), runtimeId, agentSessionId,
+    name: text(p.name, code), hostLabel: text(p.hostLabel, code), projectName: text(p.projectName, code), workspacePath: text(p.workspacePath, code),
+    pinned, priority, lastActivityAt: p.lastActivityAt === null ? null : count(p.lastActivityAt, code), recap, reference }
+}
+
 /** Strict public and IPC reply validation; presentation strings grant no control authority. */
 export function parseFocusResult<M extends FocusMethod>(method: M, value: unknown, input?: FocusParams[M]): FocusResults[M] {
   const code = 'CONTROL_PROTOCOL_ERROR', p = rpcRecord(value, ['schemaVersion', 'source', 'readAt', 'status', 'items', 'nextCursor', 'coverage', 'issues', ...(method === 'focus.read' ? ['scope', 'selection'] : [])], code)
   if (p.schemaVersion !== 1 || typeof p.readAt !== 'number' || !Number.isFinite(p.readAt) || p.readAt < 0) fail(code)
   const coverage = rpcRecord(p.coverage, ['complete', 'total', 'selected', 'returned', 'sourceStatuses'], code)
-  const items = list(p.items, code).map(item => method === 'focus.ls' ? group(item, code) : member(item, code))
+  const items = list(p.items, code).map(item => method === 'focus.agents' ? directoryAgent(item, code) : method === 'focus.ls' ? group(item, code) : member(item, code))
   const complete = boolean(coverage.complete, code), nextCursor = p.nextCursor === null ? null : text(p.nextCursor, code, true)
   const total = count(coverage.total, code), selected = count(coverage.selected, code), returned = count(coverage.returned, code)
   if (items.length > (input ? input.limit ?? FOCUS_PAGE_DEFAULT : FOCUS_PAGE_MAX) || items.length !== returned || returned > selected || complete && nextCursor !== null) fail(code)
@@ -153,6 +180,11 @@ export function parseFocusResult<M extends FocusMethod>(method: M, value: unknow
       const issue = rpcRecord(value, ['code', 'message'], code)
       return { code: text(issue.code, code, true), message: text(issue.message, code) }
     }) }
+  if (method === 'focus.agents') {
+    const agents = items as AgentMuxFocusAgent[]
+    if (new Set(agents.map(item => JSON.stringify([item.hostId, item.agentSessionId]))).size !== agents.length) fail(code)
+    return result as unknown as FocusResults[M]
+  }
   if (method === 'focus.ls') return result as unknown as FocusResults[M]
   const task = parseFocusTaskReference({ scope: p.scope, selection: p.selection }, code)
   if (input && JSON.stringify(task) !== JSON.stringify(parseFocusTaskReference({ scope: (input as AgentMuxFocusReadParams).scope, selection: (input as AgentMuxFocusReadParams).selection }, code))) fail(code)
