@@ -27,9 +27,9 @@ export function ConversationImageGallery({ references, initial, onInitialError }
     if (reference.path !== initial.path) initial.reader(reference.path).then(image => {
       if (!alive) return
       if (image) setLoaded({ path: reference.path, reader: initial.reader, image })
-      else setError({ path: reference.path, message: 'Image is not readable from this source.' })
+      else setError({ path: reference.path, message: '暂时无法读取这张图片。' })
     }).catch((cause: unknown) => {
-      if (alive) setError({ path: reference.path, message: cause instanceof Error ? cause.message : 'Image could not be read.' })
+      if (alive) setError({ path: reference.path, message: cause instanceof Error ? cause.message : '暂时无法读取这张图片。' })
     })
     return () => { alive = false }
   }, [reference.path, initial, attempt])
@@ -47,7 +47,7 @@ export function ConversationImageGallery({ references, initial, onInitialError }
     focusDirection.current = direction
     setIndex(previous => Math.max(0, Math.min(references.length - 1, previous + direction)))
   }
-  const failure = failed === current && current ? 'Recorded image could not be decoded.' : error?.path === reference.path ? error.message : null
+  const failure = failed === current && current ? '图片无法解码。' : error?.path === reference.path ? error.message : null
   return <ConversationImageViewport key={reference.path} src={current && !failure ? current.image.dataUrl : undefined}
     alt={reference.label ?? reference.path} name={reference.label ?? reference.path.split(/[\\/]/u).at(-1) ?? 'Image'}
     onError={() => {
@@ -58,7 +58,7 @@ export function ConversationImageGallery({ references, initial, onInitialError }
     fallback={<div className="md-conversation-image__state" role="status">
       <span className="md-conversation-image__reference">{reference.text}</span>
       <span>{failure ?? 'Loading image…'}</span>
-      {failure ? <button type="button" className="md-conversation-image__control" aria-label="Retry image" title="Retry image" onClick={event => { event.currentTarget.closest<HTMLElement>('.md-conversation-image__viewport')?.focus({ preventScroll: true }); setAttempt(value => value + 1) }}><SemanticIcon name="action.retry" size={16} aria-hidden="true" /></button> : null}
+      {failure ? <button type="button" className="md-conversation-image__control" aria-label="重新读取图片" title="重新读取图片" onClick={event => { event.currentTarget.closest<HTMLElement>('.md-conversation-image__viewport')?.focus({ preventScroll: true }); setAttempt(value => value + 1) }}><SemanticIcon name="action.retry" size={16} aria-hidden="true" /></button> : null}
     </div>}
     {...(references.length > 1 ? { navigation: { index, count: references.length, previous: () => move(-1), next: () => move(1), previousButton, nextButton } } : {})} />
 }

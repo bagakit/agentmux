@@ -17,8 +17,8 @@ function PastedImageReference({ text, name }: { text: string; name: string }) {
   const [expanded, setExpanded] = useState(false)
   const id = useId()
   return <span className="md-conversation-image__source">
-    <button type="button" aria-expanded={expanded} aria-controls={id} title="Show original image reference" onClick={() => setExpanded(value => !value)}>
-      <SemanticIcon name="navigation.disclosure" size={11} aria-hidden="true" />{name}
+    <button type="button" aria-expanded={expanded} aria-controls={id} aria-label={(expanded ? '收起原始引用 · ' : '查看原始引用 · ') + name} data-filename={expanded ? undefined : name} onClick={() => setExpanded(value => !value)}>
+      <SemanticIcon name="navigation.disclosure" size={11} aria-hidden="true" />
     </button>
     <span id={id} className="md-conversation-image__reference" hidden={!expanded}>{text}</span>
   </span>
@@ -70,10 +70,10 @@ export function ConversationImage({
       .then((result) => {
         if (!alive) return
         if (result) setLoaded({ attempt, path, reader: readImage, image: result })
-        else setReadFailure({ path, reader: readImage, message: 'Image is not readable from this source.' })
+        else setReadFailure({ path, reader: readImage, message: '暂时无法读取这张图片。' })
       })
       .catch((error: unknown) => {
-        if (alive) setReadFailure({ path, reader: readImage, message: error instanceof Error ? error.message : 'Image could not be read.' })
+        if (alive) setReadFailure({ path, reader: readImage, message: error instanceof Error ? error.message : '暂时无法读取这张图片。' })
       })
     return () => {
       alive = false
@@ -88,10 +88,10 @@ export function ConversationImage({
     ? loaded.image : null
   currentImage.current = image ? loaded : null
   const failure = readFailure?.path === path && readFailure.reader === readImage ? readFailure.message
-    : failed?.path === path && failed.reader === readImage ? 'Recorded image could not be decoded.' : null
+    : failed?.path === path && failed.reader === readImage ? '图片无法解码。' : null
   const reference = pasted && interactive ? <PastedImageReference key={path} text={text} name={label ?? path.slice(path.lastIndexOf('/') + 1)} />
     : <span className="md-conversation-image__reference">{text}</span>
-  const fallback = <>{reference}{failure ? <small className="md-conversation-image__failure" role="status">{failure}{interactive ? <button type="button" className="md-conversation-image__retry" aria-label="Retry image" title="Retry image" onClick={() => setAttempt(value => value + 1)}><SemanticIcon name="action.retry" size={12} aria-hidden="true" /></button> : null}</small> : null}</>
+  const fallback = <>{reference}{failure ? <small className="md-conversation-image__failure" role="status">{failure}{interactive ? <button type="button" className="md-conversation-image__retry" aria-label="重新读取图片" title="重新读取图片" onClick={() => setAttempt(value => value + 1)}><SemanticIcon name="action.retry" size={12} aria-hidden="true" /></button> : null}</small> : null}</>
   const decodeFailed = () => { if (currentImage.current === loaded) setFailed(loaded) }
   if (!interactive) return <span ref={viewport.ref} className="md-conversation-image__readonly" data-preview={image ? true : undefined}>
     {image ? <img className="md-conversation-image__thumb" src={image.dataUrl} alt={label ?? path} title={label ?? path} onError={decodeFailed} /> : fallback}

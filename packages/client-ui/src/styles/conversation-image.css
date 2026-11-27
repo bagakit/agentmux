@@ -66,6 +66,7 @@
 @media (max-width: 620px) { .md-conversation-image__hint { display: none; } }
 @media (pointer: coarse) { .md-conversation-image__control { width: 44px; height: 44px; } }
 
+.md-conversation-image__source > button[data-filename]::after { content: attr(data-filename); }
 .md-conversation-image__reference { overflow-wrap: anywhere; }
 .md-conversation-image__source { display: inline-block; max-width: 100%; vertical-align: top; }
 .md-conversation-image__source > button { display: inline-flex; align-items: center; gap: var(--sp-1); max-width: 100%; padding: 0; border: 0; color: var(--text-2); background: transparent; font: inherit; cursor: pointer; overflow-wrap: anywhere; }
