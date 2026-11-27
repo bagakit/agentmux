@@ -6,6 +6,9 @@ import { runSourceObjectCli } from '../../core/test/helpers/source-object-cli.js
 import { objectCliEnvironment } from '../../core/test/helpers/object-cli-rpc.js'
 import { MoteChatStore } from '../src/mote-chat-store.js'
 import { feishuReactions } from './fixtures/feishu-reactions.js'
+import { feishuConfig, feishuPayload, feishuSdkTransport } from './fixtures/feishu.js'
+import { feishuPublicationHttp } from './fixtures/feishu-publication.js'
+import { FeishuAdapter } from '../src/adapters/feishu/index.js'
 import { moteChatJourneyFixture as journey } from './fixtures/mote-chat-journey.js'
 
 const fixture = (bound = true) => journey(4, 60_000, 'headless', false, 'grok', undefined, bound ? 'bound' : 'unbound')
@@ -50,6 +53,61 @@ it('delivers the authenticated creator to the original logical Main once and kee
   await vi.waitFor(() => expect(f.inner.kernel.input).toHaveBeenCalledOnce())
   expect((await f.records())).toHaveLength(1)
 })
+
+it('delivers a native shared chat reference to the original private Main once', async () => {
+  const author = 'original-external-user'
+  const sourceChat = 'oc_original_private'
+  const sharedChat = 'oc_shared_group'
+  const sdk = feishuSdkTransport()
+  const http = await feishuPublicationHttp(call => call.path.includes('/application/v6/') ? {
+    status: 200,
+    body: { code: 0, data: { app: { app_id: feishuConfig.application.appId, creator_id: author } } }
+  } : undefined)
+  try {
+    const f = await journey(0, 60_000, 'headless', false, 'grok', undefined, 'bound', 'signed-room', 'local', {
+      adapter: new FeishuAdapter({ http: http.http }), application: feishuConfig.application, credential: 'fixture-credential'
+    }, false)
+    await vi.waitFor(() => expect(sdk.sockets).toHaveLength(1))
+    const { configuration } = await f.cli('inspect', { target: f.target })
+    const saved = await f.cli('configure', {
+      operationId: 'confirm-feishu-shared-chat-creator', target: f.target,
+      expectedRevision: configuration.revision, expectedConnectionRevision: 1, refreshCreator: true, values: configuration.values
+    })
+    expect(saved).toMatchObject({ configuration: { creator: { userId: author } } })
+    const original = feishuPayload({
+      chat_type: 'p2p', chat_id: sourceChat, message_id: 'original-shared-chat', message_type: 'share_chat',
+      mentions: [], content: JSON.stringify({ chat_id: sharedChat })
+    })
+    await sdk.receive(original)
+    const originalBody = `[转发的飞书群名片：${sharedChat}](https://applink.feishu.cn/client/chat/open?openChatId=${sharedChat})`
+    const expectedInput = {
+      conversationKind: 'direct', externalConversationId: sourceChat, externalMessageId: 'original-shared-chat', body: originalBody,
+      state: 'claimed', input: { agentSessionId: 'original-main', author: { actor: { userId: author }, externalConversationId: sourceChat } }
+    }
+    await vi.waitFor(async () => expect((await f.records())[0]).toMatchObject(expectedInput), { timeout: 8_000 })
+    const [record] = await f.records()
+    await vi.waitFor(async () => {
+      const { inputReceipt } = await f.services.ingress!.inspect({ ingressId: record!.ingressId })
+      expect(inputReceipt?.status, JSON.stringify(f.submissionErrors)).toBe('terminal-confirmed')
+    }, { timeout: 8_000 })
+    const queue = new DurableAgentMuxMessageQueue(f.client.agentMessageQueuePath())
+    expect((await queue.readByOperationId(record!.input!.operationId))?.envelope.body).toBe(originalBody)
+    const raw = f.services.database!.prepare('SELECT raw_payload FROM connection_ingress_event WHERE event_id=?').get(original.header.event_id)!
+    expect(JSON.parse(String(raw.raw_payload))).toEqual(original)
+    await sdk.receive(original)
+    const invalid = structuredClone(original)
+    invalid.header.event_id = 'invalid-shared-chat-event'
+    invalid.event.message.message_id = 'invalid-shared-chat'
+    invalid.event.message.content = JSON.stringify({ chat_id: 'oc_group&openChatId=oc_other' })
+    await sdk.receive(invalid)
+    await vi.waitFor(async () => expect((await f.records()).find(value => value.externalMessageId === 'invalid-shared-chat'))
+      .toMatchObject({ state: 'refused', code: 'INGRESS_CONTENT_UNSUPPORTED', body: '' }))
+    expect(await f.records()).toHaveLength(2)
+    expect(sdk.ack()).toEqual([{ code: 200 }, { code: 200 }, { code: 200 }])
+    expect(f.inner.kernel.input).toHaveBeenCalledOnce()
+    expect(http.calls.every(call => !call.path.includes(sharedChat))).toBe(true)
+  } finally { await http.close() }
+}, 30_000)
 
 it('adds waiting and delivered reactions to the exact creator input without exporting Main', async () => {
   const remote = feishuReactions()
