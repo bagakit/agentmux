@@ -824,8 +824,8 @@ const api: AgentMuxPreloadApi = {
     inspectInformation: (session) => ipcRenderer.invoke('sessions:inspectInformation', session),
     inspectConfiguration: (session, operationId) => ipcRenderer.invoke('sessions:inspectConfiguration', session, operationId),
     setConfiguration: (session, request) => ipcRenderer.invoke('sessions:setConfiguration', session, request),
-    setPosture: (session: AgentSessionControl, modeId: string, operationId: string) =>
-      ipcRenderer.invoke('sessions:setPosture', session, modeId, operationId),
+    setPosture: (session: AgentSessionControl, choice: import('@agentmux/core').PostureChoice, operationId: string, action: 'apply' | 'inspect') =>
+      ipcRenderer.invoke('sessions:setPosture', session, choice, operationId, action),
     reconcileReopen: async (reference: import('../shared/contracts.js').SessionHistoryReference, expectedRetiredAt: number, operationId: string) =>
       unwrapSessionReopenResult(await ipcRenderer.invoke('sessions:reconcile-reopen', reference, expectedRetiredAt, operationId)),
     reopen: async (reference: import('../shared/contracts.js').SessionHistoryReference, expectedRetiredAt: number, operationId: string) =>

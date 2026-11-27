@@ -2314,7 +2314,7 @@ export type AgentMuxDesktopApi = {
     inspectInformation(session: AgentSessionControl): Promise<import('@agentmux/core').AgentInformationInspection>
     inspectConfiguration(session: AgentSessionControl, operationId?: string): Promise<import('@agentmux/core').AgentConfigurationInspection>
     setConfiguration(session: AgentSessionControl, request: import('@agentmux/core').AgentConfigurationSet): Promise<import('@agentmux/core').AgentConfigurationReceipt>
-    setPosture(session: AgentSessionControl, modeId: string, operationId: string): Promise<import('@agentmux/core').PostureReceipt>
+    setPosture(session: AgentSessionControl, choice: import('@agentmux/core').PostureChoice, operationId: string, action: 'apply' | 'inspect'): Promise<import('@agentmux/core').PostureReceipt | null>
     reopen(reference: SessionHistoryReference, expectedRetiredAt: number, operationId: string): Promise<SessionSnapshot>
     reconcileReopen(reference: SessionHistoryReference, expectedRetiredAt: number, operationId: string): Promise<SessionSnapshot>
     resume(session: AgentSessionControl, prompt: string, operationId: string, agentMuxNote?: string, inputEpoch?: string): Promise<SessionSnapshot>

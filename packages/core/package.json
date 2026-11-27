@@ -593,6 +593,10 @@
     "./agent-information": {
       "types": "./dist/agent-information.d.ts",
       "import": "./dist/agent-information.js"
+    },
+    "./agent-posture": {
+      "types": "./dist/agent-posture.d.ts",
+      "import": "./dist/agent-posture.js"
     }
   },
   "bin": {

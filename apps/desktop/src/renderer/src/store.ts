@@ -136,6 +136,7 @@ import { scratchTopicsForConfig } from './lib/scratch-topic-snapshots'
 import { conversationReplySourceKey, type ConversationReplySource } from '@agentmux/core/prompt-reaction'
 
 import type { AgentPromptExecution, AgentInputSubmissionReceipt, AgentPromptInputBinding } from '@agentmux/core'
+import { postureReceiptMatches, type PostureChoice } from '@agentmux/core/agent-posture'
 import { changeNotebook, sameNoteResource, type NoteNotebookContext } from './lib/notebook-library'
 import { DEFAULT_NOTEBOOK_ID, type NotebookPage } from '@agentmux/core/notebook-catalog'
 import { validateProjectGroup } from './lib/cross-device-project-groups'
@@ -2110,7 +2111,7 @@ export type AppState = GitReadingActions & {
   respondInteraction(sessionId: string, response: AgentMuxInteractionResponse, intent: import('@agentmux/core').AgentMuxInteractionOperationIntent & { moteSource?: import('@agentmux/core').AgentInputMoteSource }): Promise<import('@agentmux/core').AgentMuxInteractionOperationReceipt | void>
   setConfiguration(sessionId: string, request: Omit<import('@agentmux/core').AgentConfigurationSet, 'operationId'>): Promise<import('@agentmux/core').AgentConfigurationReceipt>
   inspectConfigurationOperation(sessionId: string, operationId: string): Promise<import('@agentmux/core').AgentConfigurationReceipt | null>
-  setPosture(sessionId: string, modeId: string): Promise<void>
+  setPosture(control: AgentSessionControl, choice: PostureChoice): Promise<void>
   interrupt(sessionId: string, originalMember?: SpaceMountMemberTarget): Promise<void>
   controlSessionContinuity(sessionId: string, intentOperationId: string, action: 'continue' | 'cancel', additionalAttempts?: number): Promise<DesktopContinuityControlResult>
   reconcileSessionContinuityControl(hostId: string, sessionId: string, operationId: string): Promise<DesktopContinuityControlResult>
@@ -15598,20 +15599,22 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     if (result.kind !== 'operation') throw new Error('The original model operation inspection returned another result.')
     return result.operation
   },
-  async setPosture(sessionId, modeId) {
-    const session = get().sessions.find((item) => item.id === sessionId)
-    if (!session || session.kind !== 'agent') return
-    const key = JSON.stringify([session.control, modeId])
+  async setPosture(control, choice) {
+    const key = JSON.stringify([control, choice])
     const prior = postureAttempts.get(key)
     if (prior?.pending) return await prior.pending
     const attempt = prior ?? { operationId: mintObjectId(), pending: null }
     postureAttempts.set(key, attempt)
     attempt.pending = (async () => {
       try {
-        const receipt = await api.sessions.setPosture(session.control, modeId, attempt.operationId)
+        const receipt = await api.sessions.setPosture(control, choice, attempt.operationId, prior ? 'inspect' : 'apply')
+        if (!receipt) throw new Error('The original mode receipt is still unconfirmed. Select this mode again to check its receipt.')
+        if (!postureReceiptMatches(receipt, attempt.operationId, control.agentSessionId, control.run.runId, choice)) {
+          throw new Error('Received a different mode receipt. Select this mode again to check the original.')
+        }
+        if (receipt.phase === 'settled' && receipt.diskDurability === 'confirmed' && receipt.outcome !== 'unknown') postureAttempts.delete(key)
         if (receipt.outcome !== 'applied' || receipt.diskDurability !== 'confirmed') throw new Error(
-          `Posture intent ${attempt.operationId} is ${receipt.outcome}; durable receipt ${receipt.diskDurability}. Inspect this original operation before another input. ${receipt.issue ?? ''}`)
-        postureAttempts.delete(key)
+          `Mode request ${receipt.outcome}. Receipt storage ${receipt.diskDurability}. ${receipt.issue ?? ''}`)
       } catch (error) {
         get().reportError(new Error(`Original posture operation ${attempt.operationId}: ${presentError(error)}`))
         throw error

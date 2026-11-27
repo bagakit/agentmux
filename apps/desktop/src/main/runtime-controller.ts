@@ -2384,21 +2384,23 @@ export class RuntimeController {
   }
 
   async setPosture(
-    control: Extract<SessionControl, { kind: 'agent' }>, modeId: string, operationId: string
-  ): Promise<import('@agentmux/core').PostureReceipt> {
+    control: Extract<SessionControl, { kind: 'agent' }>, { providerId, ...choice }: import('@agentmux/core').PostureChoice,
+    operationId: string, action: 'apply' | 'inspect'
+  ): Promise<import('@agentmux/core').PostureReceipt | null> {
     return await this.trackHostOperation(control.hostId, async () => {
       const client = await this.connectedClient(control.hostId)
-      const original = await callOriginalDesktopHost(client, 'agent.posture.inspect', { hostId: 'local', agentSessionId: control.agentSessionId, operationId }, { transport: 'unix' })
-      if (original.kind === 'operation' && original.operation) {
-        if (original.operation.modeId !== modeId || original.operation.target.expectedRun.runId !== control.run.runId)
-          throw new AgentMuxError('Keep the exact original posture intent and operation.', 'RUN_CONTROL_OPERATION_CONFLICT')
-        return original.operation
+      if (action === 'inspect') {
+        const original = await callOriginalDesktopHost(client, 'agent.posture.inspect', { hostId: 'local', agentSessionId: control.agentSessionId, operationId }, { transport: 'unix' })
+        return original.kind === 'operation' ? original.operation : null
       }
+      if (action !== 'apply') throw new AgentMuxError('Choose whether to apply or inspect the original posture operation.', 'INVALID_CONTROL_REQUEST')
       const observed = await callOriginalDesktopHost(client, 'agent.posture.inspect', { hostId: 'local', agentSessionId: control.agentSessionId, expectedRun: control.run }, { transport: 'unix' })
-      if (observed.kind !== 'declaration' || !observed.control || !observed.controlDigest)
+      if (observed.kind !== 'declaration')
         throw new AgentMuxError('The original Provider declares no addressable posture intent.', 'STALE_POSTURE_CONTROL')
-      return await callOriginalDesktopHost(client, 'agent.posture.set', { target: observed.target, operationId,
-        controlId: observed.control.id, modeId, expectedControlDigest: observed.controlDigest }, { transport: 'unix' })
+      return await callOriginalDesktopHost(client, 'agent.posture.set', {
+        target: { hostId: 'local', runtimeId: observed.target.runtimeId,
+          agentSessionId: control.agentSessionId, expectedRun: control.run, providerId }, operationId, ...choice
+      }, { transport: 'unix' })
     })
   }
 

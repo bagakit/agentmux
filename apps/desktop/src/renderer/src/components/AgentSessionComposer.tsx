@@ -19,6 +19,7 @@ import { AgentContextUsage } from './AgentContextUsage'
 import { AgentComposerTools } from './AgentComposerTools'
 import type { ComposerShortcut, SessionSnapshot } from '../../../shared/contracts'
 import type { AgentCatalogEntry } from '@agentmux/core'
+import { postureChoice } from '@agentmux/core/agent-posture'
 import { agentInputDeliveryKey } from '@agentmux/core/agent-input-receipt'
 import type { SpaceMountMemberTarget } from '../../../shared/space-mount'
 import { workspaceOwnsSessionPath } from '@agentmux/host/mote-model'
@@ -739,7 +740,8 @@ export function AgentSessionComposer({
       // on that request, retiring the card's answer. It is offered only when no request owns the input.
       {...(!nativeConfiguration.snapshot?.options.length && postureControl && submitMode.canSubmit && session?.kind === 'agent' && !session.pendingInteraction &&
         session.processState === 'running' && session.status.state !== 'disconnected'
-        ? { postureTool: <PosturePicker control={postureControl} disabled={!submitMode.canType} onSet={(modeId: string) => void setPosture(sessionId, modeId)} /> } : {})}
+        ? { postureTool: <PosturePicker control={postureControl} disabled={!submitMode.canType}
+            onSet={modeId => { void setPosture(session.control, postureChoice(session.providerId, postureControl, modeId)).catch(() => {}) }} /> } : {})}
       {...(session?.kind === 'agent' && (moteDraftKey || text.trim()) && (session.pendingInteraction || submitMode.primaryAction === 'stop') ? {
         onQueue: () => queue()
       } : {})}

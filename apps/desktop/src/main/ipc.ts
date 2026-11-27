@@ -2437,8 +2437,8 @@ export async function registerIpc(args: {
   handle('sessions:inspectConfiguration', async (session: AgentSessionControl, operationId?: string) => await args.runtime.inspectConfiguration(session, operationId))
   handle('sessions:setConfiguration', async (session: AgentSessionControl, request: import('@agentmux/core').AgentConfigurationSet) =>
     sessionInputOperationResult(() => args.runtime.setConfiguration(session, request)))
-  handle('sessions:setPosture', async (session: AgentSessionControl, modeId: string, operationId: string) =>
-    await args.runtime.setPosture(session, modeId, operationId))
+  handle('sessions:setPosture', async (session: AgentSessionControl, choice: import('@agentmux/core').PostureChoice, operationId: string, action: 'apply' | 'inspect') =>
+    await args.runtime.setPosture(session, choice, operationId, action))
   handle('sessions:confirmNativeSession', async (session: AgentSessionControl, input: import('@agentmux/core').AgentMuxNativeSessionConfirmationInput) => (
     args.runtime.confirmNativeSession(session, input)
   ))

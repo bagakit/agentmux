@@ -6,6 +6,7 @@ import type { ConversationReadingGeometry } from '@agentmux/client-ui/conversati
 import { MobileDeliveryDetails } from './MobileDeliveryDetails'
 import { isOriginalInputWaitStopped } from '@agentmux/client-ui/message-delivery-presentation'
 import { originalInputAcceptance } from '@agentmux/core/input-receipt-projection'
+import { postureChoice, postureReceiptMatches, type PostureChoice } from '@agentmux/core/agent-posture'
 import { projectSessionInputs } from '@agentmux/core/conversation'
 import { SemanticIcon } from '@agentmux/client-ui/icons'
 import { mobileQuestionReplyState, reconcileMobileQuestionReplies, submitMobileQuestionReply } from './question-replies'
@@ -90,6 +91,9 @@ function retainFocusedMessageActions(reading: HTMLElement, target: EventTarget) 
 }
 
 export type { MobileConnection } from './use-hosted-conversation'
+// Closing a reader leaves the same live connection and its original receipts available.
+const postureAttemptsByConnection = new WeakMap<MobileConversationClient, Map<string, { operationId: string; pending: boolean }>>()
+
 export type MobileConversationSurfaceProps = Pick<ConversationMessageProps,
   'openWorkspaceFile' | 'readPastedImage' | 'openHttpLink'> & {
   client: MobileConversationClient | null
@@ -314,15 +318,16 @@ export function MobileConversationSurface({ client, agentSessionId, draftScope, 
       setCopyNotice(`中断当前回复未确认：${errorMessage(error)}`)
     }
   }
-  const postureAttempts = useRef(new Map<string, { operationId: string; pending: boolean }>())
+  const postureFeedbackVersion = useRef(0)
   const [postureNotice, setPostureNotice] = useState<(typeof current.current & { message: string }) | null>(null)
   const postureMessage = postureNotice && postureNotice.client === client && postureNotice.agentSessionId === agentSessionId
     && postureNotice.runId === runId ? postureNotice.message : null
-  async function changePosture(modeId: string) {
+  async function changePosture({ providerId, ...choice }: PostureChoice) {
     if (!client?.setAgentPosture || !session || !agentSessionId) return
+    let version = postureFeedbackVersion.current
     const showResult = (message: string | null) => {
       const target = current.current
-      if (mounted.current && target.client === client && target.agentSessionId === agentSessionId && target.runId === runId) {
+      if (version === postureFeedbackVersion.current && mounted.current && target.client === client && target.agentSessionId === agentSessionId && target.runId === runId) {
         setPostureNotice(message === null ? null : { ...target, message })
       }
     }
@@ -332,21 +337,37 @@ export function MobileConversationSurface({ client, agentSessionId, draftScope, 
         showResult('对话已变化，没有切换模式。')
         return
       }
-      const key = JSON.stringify([agentSessionId, originalSession.run.runId, modeId])
-      const attempt = postureAttempts.current.get(key) ?? { operationId: mintObjectId(), pending: false }
+      const key = JSON.stringify([agentSessionId, originalSession.run.runId, providerId, choice])
+      let attempts = postureAttemptsByConnection.get(client)
+      if (!attempts) { attempts = new Map(); postureAttemptsByConnection.set(client, attempts) }
+      const prior = attempts.get(key)
+      const attempt = prior ?? { operationId: mintObjectId(), pending: false }
       if (attempt.pending) return
-      postureAttempts.current.set(key, attempt); attempt.pending = true
+      version = ++postureFeedbackVersion.current
+      attempts.set(key, attempt); attempt.pending = true
       try {
-        const original = await mobileCapability(client, 'inspectAgentPosture')({ hostId: 'local', agentSessionId, operationId: attempt.operationId })
-        let receipt = original.kind === 'operation' ? original.operation : null
-        if (!receipt) {
+        let receipt: import('@agentmux/core').PostureReceipt | null
+        if (prior) {
+          const original = await mobileCapability(client, 'inspectAgentPosture')({ hostId: 'local', agentSessionId, operationId: attempt.operationId })
+          receipt = original.kind === 'operation' ? original.operation : null
+        } else {
           const declaration = await mobileCapability(client, 'inspectAgentPosture')({ hostId: 'local', agentSessionId, expectedRun: { ...originalSession.run } })
-          if (declaration.kind !== 'declaration' || !declaration.control || !declaration.controlDigest) throw new Error('The original Provider declares no addressable posture control.')
-          receipt = await mobileCapability(client, 'setAgentPosture')({ target: declaration.target, operationId: attempt.operationId, controlId: declaration.control.id, modeId, expectedControlDigest: declaration.controlDigest })
+          if (declaration.kind !== 'declaration') throw new Error('The original Provider declares no addressable posture control.')
+          receipt = await mobileCapability(client, 'setAgentPosture')({
+            target: { hostId: 'local', runtimeId: declaration.target.runtimeId, agentSessionId, expectedRun: originalSession.run, providerId },
+            operationId: attempt.operationId, ...choice
+          })
         }
-        if (receipt.modeId !== modeId || receipt.target.expectedRun.runId !== originalSession.run.runId || receipt.outcome !== 'applied' || receipt.diskDurability !== 'confirmed')
-          throw new Error(`Original posture intent ${attempt.operationId}: ${receipt.outcome}; durable ${receipt.diskDurability}. Inspect the same operation.`)
-        postureAttempts.current.delete(key)
+        if (!receipt) throw new Error('原模式切换回执未确认。再次选择同一模式可查询。')
+        if (!postureReceiptMatches(receipt, attempt.operationId, agentSessionId, originalSession.run.runId, { providerId, ...choice })) {
+          throw new Error('返回了另一项操作的回执。请查询原回执。')
+        }
+        if (receipt.phase === 'settled' && receipt.diskDurability === 'confirmed' && receipt.outcome !== 'unknown') attempts.delete(key)
+        if (receipt.outcome !== 'applied' || receipt.diskDurability !== 'confirmed') {
+          throw new Error(`原模式操作 ${receipt.outcome}，回执存储 ${receipt.diskDurability}。${receipt.issue ?? ''}`)
+        }
+      } catch (error) {
+        throw new Error(`原操作 ${attempt.operationId} · ${errorMessage(error)}`)
       } finally { attempt.pending = false }
       showResult(null)
     } catch (error) {
@@ -752,9 +773,9 @@ export function MobileConversationSurface({ client, agentSessionId, draftScope, 
             skills={<MobileSkillsPicker client={client} session={session} agentSessionId={agentSessionId} scope={JSON.stringify([historyScope, session?.providerId, session?.workspacePath, session?.run.runId])}
               connected={connection.state === 'connected' && !reading.disconnected} visible={visible} onSelect={item => { void insertSuggestion(item) }} />}
             {...(isWorking && available && hasDraftContent ? { onInterrupt: () => { void interruptCurrentTurn() } } : {})} />}
-          {...(postureControl && available && reading.activity?.process !== 'exited' && reading.activity?.process !== 'interrupted' ? { postureTool:
+          {...(postureControl && session && available && reading.activity?.process !== 'exited' && reading.activity?.process !== 'interrupted' ? { postureTool:
             <MobilePosturePicker key={JSON.stringify([historyScope, runId, postureControl.id])}
-              control={postureControl} disabled={!available} onSet={modeId => { void changePosture(modeId) }} />
+              control={postureControl} disabled={!available} onSet={modeId => { void changePosture(postureChoice(session.providerId, postureControl, modeId)) }} />
           } : {})}
           {...(postureControl && available && !reading.activity ? { feedback: <MobileNotice identity={[session?.run.runId]} className="composer-feedback" role="status">运行状态未确认，模式切换以 Mac 的结果为准。</MobileNotice> } : {})}
           primaryAction={isWorking && !hasDraftContent ? 'stop' : 'send'}

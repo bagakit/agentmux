@@ -8,6 +8,7 @@ import { RISK_TIERS } from './risk-tier.js'
 
 export type PostureTarget = { hostId: string; runtimeId: string; agentSessionId: string; expectedRun: { runId: string }; providerId: string }
 export type PostureSet = { target: PostureTarget; operationId: string; controlId: string; modeId: string; expectedControlDigest: string }
+export type PostureChoice = Pick<PostureSet, 'controlId' | 'modeId' | 'expectedControlDigest'> & Pick<PostureTarget, 'providerId'>
 export type PostureInspect = { hostId: string; agentSessionId: string } &
   ({ expectedRun: { runId: string }; operationId?: never } | { operationId: string; expectedRun?: never })
 export type PostureReceipt = {
@@ -25,6 +26,19 @@ export function postureControlDigest(control: AgentPostureControl): string {
   const normalized = { id: control.id, label: control.label,
     modes: control.modes.map(m => ({ id: m.id, label: m.label, description: m.description ?? null, tier: m.tier ?? null })) }
   return 'sha256:' + Array.from(sha256(new TextEncoder().encode(JSON.stringify(normalized))), byte => byte.toString(16).padStart(2, '0')).join('')
+}
+
+/** Bind the explicitly chosen mode to the declaration presented to the person. */
+export function postureChoice(providerId: string, control: AgentPostureControl, modeId: string): PostureChoice {
+  return { providerId, controlId: control.id, modeId, expectedControlDigest: postureControlDigest(control) }
+}
+
+/** Compare the receipt within the original Host connection. Host IDs in a
+ * receipt are local to that owner, unlike the client's route to the owner. */
+export function postureReceiptMatches(receipt: PostureReceipt, operationId: string, agentSessionId: string, runId: string, choice: Omit<PostureChoice, 'expectedControlDigest'>): boolean {
+  return receipt.operationId === operationId && receipt.target.agentSessionId === agentSessionId &&
+    receipt.target.expectedRun.runId === runId && receipt.target.providerId === choice.providerId &&
+    receipt.modeId === choice.modeId && receipt.controlId === choice.controlId
 }
 
 export function parsePostureTarget(value: unknown): PostureTarget {
