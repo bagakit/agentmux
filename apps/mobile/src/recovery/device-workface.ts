@@ -1,3 +1,5 @@
+import { parseMotePreferencesTarget } from '@agentmux/core/mote-preferences'
+import { parseMoteDialogueIdentity } from '@agentmux/core/mote-dialogue'
 import { parseMobileAgentCreateIntent, type MobileAgentCreateIntent } from './agent-create-intents'
 import { parseMobileAgentResumeIntent, type MobileAgentResumeIntent } from './agent-resume-intents'
 import { moteQuickDraftKey, parseMoteQuickDraft, parseMoteQuickDrafts, MoteQuickDraftInvalidError, MoteQuickDraftCapacityError, type MoteQuickDraft, type MoteQuickDraftCommit } from './mote-quick-drafts'
@@ -130,6 +132,7 @@ export function parseDraftRecord(value: unknown): DraftRecord {
     if (item && typeof item === 'object' && Object.hasOwn(item, 'manualInput')) keys.push('manualInput')
     if (item && typeof item === 'object' && Object.hasOwn(item, 'moteSource')) keys.push('moteSource')
     if (item && typeof item === 'object' && Object.hasOwn(item, 'agentMuxNote')) keys.push('agentMuxNote')
+    if (item && typeof item === 'object' && Object.hasOwn(item, 'mainThread')) keys.push('mainThread')
     if (item && typeof item === 'object' && Object.hasOwn(item, 'moteMain')) keys.push('moteMain')
     if (item && typeof item === 'object' && Object.hasOwn(item, 'textSource')) keys.push('textSource')
     if (item && typeof item === 'object' && Object.hasOwn(item, 'admissionIntent')) keys.push('admissionIntent')
@@ -145,6 +148,13 @@ export function parseDraftRecord(value: unknown): DraftRecord {
     if (attempt.admissionIntent !== undefined) {
       const intent = record(attempt.admissionIntent, ['kind'])
       if (intent.kind !== 'session-conversation' || attempt.explicit !== true) throw invalid()
+    }
+    if (attempt.mainThread !== undefined) {
+      const thread = record(attempt.mainThread, ['target', 'identity'])
+      const target = parseMotePreferencesTarget(thread.target), identity = parseMoteDialogueIdentity(thread.identity)
+      if (target.expectedResource.hostId !== identity.hostId || attempt.explicit !== true || attempt.runId !== null ||
+          attempt.manualInput !== undefined || attempt.request !== undefined || attempt.moteMain !== undefined ||
+          attempt.moteSource !== undefined || attempt.agentMuxNote !== undefined) throw invalid()
     }
     if (attempt.moteSource !== undefined) parseAgentInputMoteSource(attempt.moteSource)
     if (attempt.agentMuxNote !== undefined && !body(attempt.agentMuxNote)) throw invalid()

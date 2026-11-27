@@ -244,12 +244,14 @@ function MobileAppContent({ client, connection, platform: basePlatform, native =
     setWorkface(value => ({ ...value, selectedSessionId: id, panel: 'conversation' }))
     setShowSession(true)
   }, [])
-  const openMainAgent = useCallback((id: string, identity: MobileObjectIdentity, hostId: string) => {
+  const openMainAgent = useCallback((id: string, identity: MobileObjectIdentity, hostId: string,
+    observed?: { panel: Workface['panel'] }) => {
     const foreign = hostId !== 'local', source = client
     const retained = identity.member ?? (foreign ? { sourceRuntimeId: source?.runtimeOwnerIdentity?.()?.runtimeId ?? null,
       issue: '正在核对原主对话的成员位置；未改用本机同名对话。' } : undefined)
     openSession(id, retained ? { ...identity, member: retained } : identity)
     setMoteDirectAgent(false)
+    if (observed) setWorkface(value => ({ ...value, panel: observed.panel }))
     if (identity.mote) setMoteView({ spaceId: identity.mote.spaceId, section: 'discussion', detail: false })
     const revision = navigationRevision.current
     if (!source || !connected) { setNotice('连接暂不可用，连上 Mac 后可以恢复主 Agent。'); return }
@@ -266,6 +268,7 @@ function MobileAppContent({ client, connection, platform: basePlatform, native =
       }
       return
     }
+    if (observed) return
     void recoverMobileAgent({ client: source, agentSessionId: id, expectedHostId: hostId, mode: 'open',
       isCurrent: () => originalConnection.current.client === source && originalConnection.current.connected && navigationRevision.current === revision,
       onNotice: setNotice, quietWhenConfirmed: true })
@@ -611,8 +614,35 @@ function MobileAppContent({ client, connection, platform: basePlatform, native =
     if (!client?.forwardRpc) throw new Error('连接暂不可用，暂时读不到 Mote 对话。')
     return client.forwardRpc('space.mote.dialogue.read', input)
   }, [client])
+  const restoredMainAddress = useRef(initial.current.presentation?.moteView?.section === 'discussion' &&
+    initial.current.presentation.moteView.directAgent === false &&
+    initial.current.presentation.identity?.mote?.spaceId === initial.current.presentation.moteView.spaceId ? initial.current.presentation.moteView.spaceId : null)
   const moteDialogue = useMoteDialogue(client ? readMoteDialogue : undefined, moteTarget,
-    connected && (exposed && (conversationVisible || threadsVisible) || sheet === 'team'), teamReading.team?.facts?.quickMode.status === 'saved' ? teamReading.team.facts.quickMode.version : undefined)
+    connected && (restoredMainAddress.current !== null || exposed && (conversationVisible || threadsVisible) || sheet === 'team'), teamReading.team?.facts?.quickMode.status === 'saved' ? teamReading.team.facts.quickMode.version : undefined)
+  const mainPresentation = (identity: MobileObjectIdentity, reference: NonNullable<NonNullable<typeof moteDialogue.page>['main']['current']>, target: NonNullable<typeof moteTarget>) => {
+    const { member: _member, ...original } = identity
+    return { ...original, context: { spaceId: target.spaceId, zoneId: target.zoneId, workspaceId: target.expectedResource.workspaceId,
+      displayWorkspaceId: reference.displayWorkspaceId, groupId: reference.groupId, tabId: reference.tabId, regionId: reference.regionId } }
+  }
+  useEffect(() => {
+    const main = moteDialogue.page?.main
+    if (navigationRevision.current !== 0) restoredMainAddress.current = null
+    if (!restoredMainAddress.current || !connected || !canPersist || !objectIdentity || moteDirectAgent ||
+        !moteTarget || moteTarget.spaceId !== restoredMainAddress.current || moteDialogue.unavailable ||
+        main?.status !== 'ready' || main.target.spaceId !== restoredMainAddress.current ||
+        main.identity?.hostId !== moteTarget.expectedResource.hostId) return
+    restoredMainAddress.current = null
+    const saved = objectIdentity.context
+    const sameOccurrence = main.current && saved?.tabId === main.current.tabId && saved?.regionId === main.current.regionId
+    const observedHostId = conversationStatus?.session?.hostId
+    if (main.current && (main.current.sessionId !== workface.selectedSessionId ||
+        Boolean(saved?.tabId && saved.regionId && !sameOccurrence) ||
+        Boolean(objectIdentity.member && observedHostId !== main.current.hostId))) {
+      const next = main.current
+      openMainAgent(next.sessionId, mainPresentation(objectIdentity, next, moteTarget), next.hostId, { panel: workface.panel })
+    }
+  }, [connected, canPersist, objectIdentity, moteDirectAgent, moteTarget, moteDialogue.page?.main,
+    moteDialogue.unavailable, conversationStatus?.session?.hostId, workface.panel, workface.selectedSessionId, openMainAgent])
   const team = useMemo(() => {
     const original = teamReading.team
     if (!original || !moteTarget) return original
@@ -806,6 +836,19 @@ function MobileAppContent({ client, connection, platform: basePlatform, native =
 
           {workface.selectedSessionId && <MobileConversationSurface client={conversationClient} peerNames={conversationClient === client ? attention.names : undefined} focusRequest={home === 'focus' ? focusRequest : null} onShowCurrentRequest={() => setFocusRequest(null)} onReturnFocus={() => openPrimaryWorkface('focus')} draftScope={memberSelection ? mobileMemberDraftScope(memberSelection, workface.selectedSessionId, objectIdentity?.context) : undefined} memberIssue={memberSelection ? member.issue : undefined} onRetryMember={member.issue ? member.retry : undefined} attachmentOwner={attachmentOwner} agentSessionId={workface.selectedSessionId} onStatusChange={reportConversationStatus} moteMemberName={moteMemberName} moteTarget={moteTarget} moteDialogue={moteDialogue} moteDirectAgent={moteConversation ? moteDirectAgent : home === 'focus' && moteDirectAgent ? true : undefined} moteName={moteTitle} moteAppearance={team?.appearance ?? objectIdentity?.mote?.appearance}
             moteWorkMemberName={source => workMember(source)?.name ?? source.origin.recipientSessionId} onOpenMoteWork={openMoteWork} onReturnMoteMain={returnToMoteMain}
+            moteThreadClient={client}
+            onMoteThreadSetup={reference => {
+              moteDialogue.refresh(); teamReading.refresh()
+              if (!client || !moteTarget || !objectIdentity || objectIdentity.mote?.spaceId !== teamSpaceId || moteDirectAgent ||
+                  moteSection !== 'discussion' || workface.selectedSessionId === reference.sessionId) return
+              const revision = navigationRevision.current
+              void readMoteDialogue({ target: moteTarget, limit: 1 }).then(page => {
+                const next = page.main.current
+                if (navigationRevision.current !== revision || originalConnection.current.client !== client ||
+                    page.main.status !== 'ready' || !next || next.hostId !== reference.hostId || next.sessionId !== reference.sessionId) return
+                openMainAgent(next.sessionId, mainPresentation(objectIdentity, next, moteTarget), next.hostId, { panel: 'conversation' })
+              }).catch(() => { /* the owning dialogue reader surfaces its original observation issue */ })
+            }}
             onMoteRolloverRequired={query => { if (teamSpaceId && moteTarget && !moteDirectAgent) { navigationRevision.current++; setMoteHistory(null); setMoteStart({ spaceId: teamSpaceId, mode: 'new', automatic: query }) } }}
             onShowMoteThreads={() => { if (teamSpaceId) { navigationRevision.current++; setMoteView({ spaceId: teamSpaceId, section: 'threads', detail: false }) } }}
             moteConfigurationIssue={moteEntryIssue?.client === client && moteEntryIssue.spaceId === teamSpaceId ? moteEntryIssue.message : null} onRefreshMoteConfiguration={() => { void refreshMoteConfiguration() }}
