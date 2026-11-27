@@ -409,7 +409,7 @@ it.each(['desktop', 'mobile', 'focus'] as const)('the actual %s reader preserves
       <FocusMessagePreview message={f.projection.records[0]} sender={undefined} recipient={undefined} lane={undefined} hierarchy={undefined}
         interactive anchor={anchor} autoFocus={false} describeSpeaker={speaker => ({ name: speaker.id })} onSelect={() => {}} onClose={() => {}} />)
   }
-  await vi.waitFor(() => expect(originalCard()?.querySelector('.conversation-a2a-timing summary')?.textContent).toBe('通知确认'))
+  await vi.waitFor(() => expect(originalCard()?.querySelector('.conversation-a2a-notice__details > summary')?.getAttribute('aria-label')).toBe('已入队 · 通知确认'))
   const card = originalCard()!
   const sent = card.querySelector('.conversation-a2a-sent')?.textContent
   if (surface === 'focus') expect(sent).toBe(createFocusTimeFormatters('system').minuteClock(metadataSentAt))
@@ -433,7 +433,8 @@ it.each(['steer', 'legacy', 'unconfirmed'] as const)('the actual Desktop reader 
   await vi.waitFor(() => expect(originalCard()?.textContent).toContain('原始协作消息'))
   const card = originalCard()!
   const summary = card.querySelector<HTMLElement>('.conversation-a2a-notice__details > summary')!
-  expect(summary.textContent).toBe(variant === 'legacy' ? '通知时间未记录' : variant === 'unconfirmed' ? '通知待核实' : '通知确认')
+  const notification = variant === 'legacy' ? '通知时间未记录' : variant === 'unconfirmed' ? '通知待核实' : '通知确认'
+  expect(summary.getAttribute('aria-label')).toBe('已入队 · ' + notification)
   await act(async () => summary.click())
   if (variant === 'steer') expect(card.querySelector('.conversation-a2a-receipt-facts')?.textContent).toContain('立即通知')
   if (variant === 'legacy') {
