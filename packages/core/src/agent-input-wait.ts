@@ -1,3 +1,4 @@
+import { rpcRecord } from './rpc-data.js'
 import { AgentMuxError } from './errors.js'
 import { agentPromptNotApplied, agentPromptInputId, agentPromptLogicalInputId, validateAgentPromptInputKey, type AgentPromptInputKey } from './agent-prompt-condition.js'
 import type { AgentNativeBinding, AgentNativeSessionHandle, AgentOperationDevice, AgentMessageChannel, AgentPromptSubmissionRecord } from './types.js'
@@ -143,6 +144,16 @@ export type AgentInputWaitStopReceipt = {
 export type AgentInputNativeAdoption =
   | { state: 'observed'; recordId: string; turnId?: string; refresh?: 'unavailable' }
   | { state: 'unconfirmed' | 'ambiguous' | 'unavailable' }
+
+export function parseAgentInputNativeAdoption(value: unknown): AgentInputNativeAdoption {
+  const observed = rpcRecord(value, ['state', 'recordId', 'turnId', 'refresh'], 'CONTROL_PROTOCOL_ERROR')
+  const id = (field: unknown) => typeof field === 'string' && field.length > 0 && !/[\0\r\n]/u.test(field)
+  if (observed.state === 'observed' && id(observed.recordId) && (observed.turnId === undefined || id(observed.turnId)) &&
+      (observed.refresh === undefined || observed.refresh === 'unavailable')) return value as AgentInputNativeAdoption
+  if (['unconfirmed', 'ambiguous', 'unavailable'].includes(String(observed.state)) &&
+      observed.recordId === undefined && observed.turnId === undefined && observed.refresh === undefined) return value as AgentInputNativeAdoption
+  throw new AgentMuxError('The original native adoption observation is invalid.', 'CONTROL_PROTOCOL_ERROR')
+}
 
 export type AgentInputSubmissionReceipt = {
   /** Read-only result on the frozen native source, independent of dispatch and delivery status. */

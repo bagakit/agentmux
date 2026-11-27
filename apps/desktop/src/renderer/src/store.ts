@@ -1277,7 +1277,8 @@ function pendingSteerRecord(entry: AgentSteerQueueEntry, inFlightId?: string, ph
       : entry.inputIntakeStarted ? 'unconfirmed' : confirmed ? 'confirmed' : entry.promptCondition === null || entry.preparationInputNotApplied ? 'not-submitted' : 'unconfirmed',
     ...(storageWait ? { storageWait } : {}),
     ...(entry.inputReceipt ? { inputWait: { ref: entry.inputReceipt.ref, status: entry.inputReceipt.status, observation: entry.inputReceipt.observation,
-      controlState: entry.inputReceipt.control.state, ...(entry.inputStopReceipt ? { stop: entry.inputStopReceipt } : {}) } } : {}),
+      controlState: entry.inputReceipt.control.state, ...(entry.inputReceipt.nativeAdoption ? { nativeAdoption: entry.inputReceipt.nativeAdoption } : {}),
+      ...(entry.inputStopReceipt ? { stop: entry.inputStopReceipt } : {}) } } : {}),
     errorCode: entry.errorCode ?? null, error: entry.error ?? null, ...(entry.logId ? { logId: entry.logId } : {}), ...(entry.preparationWait ? { preparationWait: entry.preparationWait } : {}), archived: entry.archived === true }
 }
 

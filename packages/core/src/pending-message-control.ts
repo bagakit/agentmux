@@ -4,7 +4,7 @@ import { validateDeliveryLogId } from './delivery-attempt.js'
 import { AgentMuxError } from './errors.js'
 import { browserInputContextFields } from './browser-input-context.js'
 import { rpcRecord } from './rpc-data.js'
-import { validateAgentInputWaitRef, type AgentInputSubmissionReceipt, type AgentInputWaitRef, type AgentInputWaitStopReceipt } from './agent-input-wait.js'
+import { parseAgentInputNativeAdoption, validateAgentInputWaitRef, type AgentInputSubmissionReceipt, type AgentInputWaitRef, type AgentInputWaitStopReceipt } from './agent-input-wait.js'
 
 /** Client-owned intent, including archived records; this is not the Core envelope delivery queue. */
 export type AgentMuxPendingMessage = {
@@ -25,7 +25,7 @@ export type AgentMuxPendingMessage = {
   /** First-save backoff and Stop are facts of the original client producer. */
   storageWait?: 'waiting' | 'stopped'
   /** Projection of the original Core waiting control, never a client dispatch grant. */
-  inputWait?: { ref: AgentInputWaitRef; status: AgentInputSubmissionReceipt['status'];
+  inputWait?: { ref: AgentInputWaitRef; status: AgentInputSubmissionReceipt['status']; nativeAdoption?: AgentInputSubmissionReceipt['nativeAdoption'];
     observation: 'owned' | 'rejoin-needed' | 'closed'; controlState: 'enabled' | 'stopped-before-dispatch' | 'dispatch-authorized'; stop?: AgentInputWaitStopReceipt }
   /** The original intent is retained, but is not eligible for active queue delivery. */
   archived: boolean
@@ -90,7 +90,8 @@ export function parsePendingMessage(value: unknown): AgentMuxPendingMessage {
     throw new AgentMuxError('Pending first-save waiting facts are invalid.', 'CONTROL_PROTOCOL_ERROR')
   }
   if (source.inputWait !== undefined) {
-    const wait = rpcRecord(source.inputWait, ['ref', 'status', 'observation', 'controlState', 'stop']), ref = validateAgentInputWaitRef(wait.ref)
+    const wait = rpcRecord(source.inputWait, ['ref', 'status', 'observation', 'controlState', 'stop', 'nativeAdoption']), ref = validateAgentInputWaitRef(wait.ref)
+    if (wait.nativeAdoption !== undefined) parseAgentInputNativeAdoption(wait.nativeAdoption)
     if (ref.key.kind !== 'prompt' || ref.key.submissionId !== source.pendingId || ref.key.expectedRun.runId !== source.runId || source.editable ||
         !['waiting', 'stopped', 'terminal-confirmed', 'admitted', 'launch-carried', 'not-applied', 'unknown'].includes(wait.status as string) ||
         !['owned', 'rejoin-needed', 'closed'].includes(wait.observation as string) ||

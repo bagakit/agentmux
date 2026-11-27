@@ -3,7 +3,7 @@ import { parseAgentInputHandoff } from './agent-input-handoff.js'
 import { AgentMuxError } from './errors.js'
 import { dequal } from 'dequal'
 import { parseDeliveryFailure } from './delivery-attempt.js'
-import { agentInputDeliveryKey, agentInputSubmissionStatus, validateAgentInputDeliveryKey, validateAgentInputRetry, validateAgentInputWaitRef, type AgentInputSubmissionReceipt } from './agent-input-wait.js'
+import { parseAgentInputNativeAdoption, agentInputDeliveryKey, agentInputSubmissionStatus, validateAgentInputDeliveryKey, validateAgentInputRetry, validateAgentInputWaitRef, type AgentInputSubmissionReceipt } from './agent-input-wait.js'
 import { agentPromptInputId, validateAgentPromptInputKey } from './agent-prompt-condition.js'
 import { parsePromptSubmissionRecord } from './prompt-submission-record.js'
 import { rpcRecord } from './rpc-data.js'
@@ -15,17 +15,7 @@ function wireTimestamp(value: unknown): void { if (typeof value !== 'number' || 
 function wireMember(value: unknown, fields: readonly unknown[]): void { if (!fields.includes(value)) wireFail() }
 export function parseAgentInputSubmissionReceipt(value: unknown): AgentInputSubmissionReceipt {
   const p = wireRecord(value, ['key', 'ref', 'originalControlOperationId', 'persistence', 'control', 'admission', 'admissionFailure', 'status', 'observation', 'moteObservationId', 'continuation', 'nativeAdoption'])
-  if (p.nativeAdoption !== undefined) {
-    const observed = wireRecord(p.nativeAdoption, ['state', 'recordId', 'turnId', 'refresh'])
-    if (observed.state === 'observed') {
-      wireString(observed.recordId)
-      if (observed.turnId !== undefined) wireString(observed.turnId)
-      if (observed.refresh !== undefined && observed.refresh !== 'unavailable') wireFail()
-    } else {
-      wireMember(observed.state, ['unconfirmed', 'ambiguous', 'unavailable'])
-      if (observed.recordId !== undefined || observed.turnId !== undefined || observed.refresh !== undefined) wireFail()
-    }
-  }
+  if (p.nativeAdoption !== undefined) parseAgentInputNativeAdoption(p.nativeAdoption)
   if (p.moteObservationId !== undefined) wireString(p.moteObservationId)
   const key = validateAgentPromptInputKey(p.key), ref = validateAgentInputWaitRef(p.ref)
   if (!dequal(key, ref.key)) wireFail()
