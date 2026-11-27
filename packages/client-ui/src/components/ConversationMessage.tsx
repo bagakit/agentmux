@@ -457,9 +457,11 @@ export function ConversationMessage({
       {hasMessageMenu ? <ConversationActionMenu key={JSON.stringify([recordSourceKey, messageId])} active={active} copied={copyState === 'copied'} onCopy={() => { void copyMessage() }}
         annotation={canAnnotate && onSelectAnnotation ? { action: selectionAction, messageId, body: bodyRef, selected: selectedText, edit: onSelectAnnotation } : undefined}>{messageActions}{copyAction}</ConversationActionMenu> : <>{messageActions}{copyAction}</>}
       {directEnvelope && firstText !== undefined ? <ConversationProtocolButton identity={directEnvelope}>
-        <dl className="conversation-input-details__facts"><dt>发送会话</dt><dd><code>{directEnvelope.declaredAgentSessionId}</code></dd>
-          <dt>消息编号</dt><dd><code>{directEnvelope.declaredMessageId}</code></dd></dl>
-        <ConversationProtocolOriginal label="查看原文" raw={firstText} />
+        <section className="conversation-input-details__body">
+          <dl><dt>发送会话</dt><dd><code>{directEnvelope.declaredAgentSessionId}</code></dd>
+            <dt>消息编号</dt><dd><code>{directEnvelope.declaredMessageId}</code></dd></dl>
+          <ConversationProtocolOriginal label="查看原文" raw={firstText} />
+        </section>
       </ConversationProtocolButton> : null}
       {headerDeclarations ? <ConversationDeclarations contexts={headerDeclarations} /> : null}
     </span> : null,
