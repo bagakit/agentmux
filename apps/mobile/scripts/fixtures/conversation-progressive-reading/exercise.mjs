@@ -99,12 +99,14 @@ export async function runMobile({BrowserWindow,setup,evidence,phase,scene,preloa
       result.passed = true
       return result
     }
-    if(phase==='restore')assert.equal(initial.editor,draft,'The second real process restores the original device draft without refilling')
-    else {
+    if (phase === 'seed') {
       await tap('.mobile-conversation [contenteditable=true]');win.webContents.insertText(draft)
-      await until('document.querySelector("[contenteditable=true]").textContent==='+JSON.stringify(draft))
-      await until('JSON.stringify(mobileReading.facts().device).includes('+JSON.stringify(draft)+')','durable device draft')
     }
+    await until('document.querySelector("[contenteditable=true]").textContent==='+JSON.stringify(draft),
+      phase === 'seed' ? 'the original draft edit' : 'the original device draft restored without refilling')
+    result.draftStorage = await read('mobileReading.confirmDraftStorage()')
+    assert.equal(result.draftStorage.confirmed, true, 'The original storage owner acknowledged already-requested saves')
+    assert.deepEqual(result.draftStorage.drafts.map(([, text]) => text), [draft])
     if (tiered) {
       result.tiered = await exerciseTieredReading({ read, ready: until, shot: capture, scene,
         click: tap, feed: '.mobile-conversation__reading', reads: 'mobileReading.facts().conversationReads' })

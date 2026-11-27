@@ -122,6 +122,12 @@ Object.assign(window, {
       return { owner: client?.runtimeOwnerIdentity(), session, sessionError,
       connection, visible, operations, reads, conversationReads, copies, metrics:{firstFrame,frames,longTasks,bodyMounts:[...bodyMounts]}, device: getDeviceWorkface().snapshot().record,
       selection: document.getSelection()?.toString(), text: document.querySelector('.mobile-conversation')?.textContent } },
+    async confirmDraftStorage() {
+      const owner = getDeviceWorkface()
+      const confirmed = await owner.preparePageReload()
+      const record = owner.snapshot().record
+      return { confirmed: confirmed(), drafts: record.conversation.drafts }
+    },
     async disconnect() {
       release(); connection = { state: 'disconnected', message: '连接中断，正在自动重连。' }; publish()
       await client?.dispose(); await bridge.dispose(); operations.push({ type: 'disconnect' })

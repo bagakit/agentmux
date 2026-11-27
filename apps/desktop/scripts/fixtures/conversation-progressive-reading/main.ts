@@ -592,6 +592,8 @@ app.whenReady().then(async () => {
     await runtime.dispose().catch(error => { result.cleanupFailure = String(error); result.passed = false })
     await fs.writeFile(path.join(evidence, `${scene}-${phase}.json`), JSON.stringify(result, null, 2))
     if (win && !win.isDestroyed()) win.destroy()
-    app.exit(result.passed ? 0 : 1)
+    // Let Chromium finish shutting down its persistent profile before the independent restore process.
+    if (result.passed) app.quit()
+    else app.exit(1)
   }
 })
