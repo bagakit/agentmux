@@ -1,9 +1,10 @@
+import { renderAmuxProtocol } from '@agentmux/core/amux-protocol'
 import { IconButton } from '@agentmux/client-ui/components/IconButton'
 import { FocusViewSwitch } from './FocusViewSwitch'
 import { TopRowLeadingChrome } from './TopRowChrome'
 import { TextInput } from '@agentmux/client-ui/input'
-import { scratchTopicsForConfig } from '../lib/scratch-topic-snapshots'
 import { isImeOwnedKeyboardEvent } from '@agentmux/client-ui/ime-keyboard-event'
+import { scratchTopicsForConfig } from '../lib/scratch-topic-snapshots'
 import * as ContextMenu from '@radix-ui/react-context-menu'
 import * as DropdownMenu from './HoverDropdownMenu'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
@@ -165,7 +166,7 @@ function FocusToolbarContext({ active, selectedId, selected, tabId, reference, o
     const executorId = topicId === PMO_TEAMS_TOPIC_ID ? primaryMoteExecutorId(state)
       : session?.kind === 'agent' && topicIdForSession(state.config, session, scratchTopicsForConfig(state.config, state.scratchTopicSnapshots)) === topicId &&
         state.config?.executors[session.executorId]?.providerId === session.providerId ? session.executorId : undefined
-    const prompt = `Discuss this Tab with me. Inspect this exact complete work surface before suggesting or making changes.\n\n${formatTabAddress(target.tabId)}`
+    const prompt = renderAmuxProtocol('focus-tab-discussion', 'discussion', { tab: formatTabAddress(target.tabId) })
     discussionFlight.current = true; setDiscussionPending(true)
     const errorBefore = state.error
     try {
