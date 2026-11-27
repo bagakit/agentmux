@@ -47,44 +47,60 @@ function bindWindowOverlayTopLayer(host: HTMLElement): void {
   const chromeEntry = (node: Element) => { const chrome = node.closest('[data-overlay-layer="window-chrome"]'); return chrome && host.contains(chrome) }
   const eligible = (node: Element) => { const closed = node.closest('[data-state="closed"]')
     return node.matches(interactiveOverlay) && (!closed || !host.contains(closed)) && !chromeEntry(node) }
-  const observer = new (document.defaultView?.MutationObserver ?? MutationObserver)(records => {
-    let opened = false
-    const admit = (node: Element) => {
-      if (eligible(node) && !active.has(node)) {
-        active.add(node)
-        // A focused menu button can disclose its tooltip between pointerdown
-        // and pointerup. Keep its shown host stable through that pointer sequence.
-        if (node.getAttribute('role') !== 'tooltip') opened = true
-      }
-    }
-    for (const record of records) {
-      if (record.type === 'attributes') admit(record.target as Element)
-      else for (const node of record.addedNodes) {
-        if (node.nodeType !== 1) continue
-        const element = node as Element
-        if (chromeEntry(element)) continue
-        admit(element)
-        for (const child of element.querySelectorAll(interactiveOverlay)) admit(child)
-      }
-    }
-    for (const node of active) if (!host.contains(node) || !eligible(node)) active.delete(node)
-    if (!host.isConnected) { observer.disconnect(); return }
-    if (typeof host.showPopover !== 'function') return
+  // A native child enters the browser top layer itself. Its descendants belong
+  // to that surface, including menus or tooltips added after it opens.
+  const nativeSurface = ':popover-open, dialog:modal'
+  const withinNativeChild = (node: Element) => {
+    const scope = node.closest('[popover], dialog:not([open]), dialog:modal')
+    return scope && scope !== host && host.contains(scope)
+  }
+  function updateHost(opened: boolean) {
+    if (!host.isConnected || typeof host.showPopover !== 'function') return
     const shown = host.matches(':popover-open')
+    // A native child can open in the same commit as its window surface.
+    // Entering the top layer now would put the host above that child.
+    if (!opened && ((shown && active.size > 0) || host.querySelector(nativeSurface))) return
     if (active.size === 0) {
       if (shown) host.hidePopover()
       const root = document.getElementById(WINDOW_OVERLAY_HOST_ID)
       if (root && host.parentElement !== root) root.appendChild(host)
-      return
+    } else if (opened || !shown) {
+      if (shown) host.hidePopover()
+      host.showPopover()
     }
-    if (!opened && shown) return
-    // Native popovers and HTML dialogs share the top layer. A newer window
-    // menu or dialog must enter after its invoker. A tooltip joins an already
-    // shown host without moving that host through the native top layer again.
-    if (shown) host.hidePopover()
-    host.showPopover()
+  }
+  host.addEventListener('toggle', event => {
+    if (event.target !== host && event.newState === 'closed' && (event.target as Element).matches('[popover], dialog')) updateHost(false)
+  }, true)
+  const observer = new (document.defaultView?.MutationObserver ?? MutationObserver)(records => {
+    let opened = false
+    const admit = (node: Element) => {
+      if (eligible(node) && !withinNativeChild(node) && !active.has(node)) {
+        active.add(node)
+        // A focused tooltip and a parent arriving with its already-open native
+        // child both keep their existing position in the browser top layer.
+        if (node.getAttribute('role') !== 'tooltip' && !node.querySelector(nativeSurface)) opened = true
+      }
+    }
+    function admitSubtree(element: Element) {
+      if (chromeEntry(element) || withinNativeChild(element)) return
+      admit(element)
+      for (const child of element.querySelectorAll(interactiveOverlay)) admit(child)
+    }
+    for (const record of records) {
+      if (record.type === 'childList') {
+        for (const node of record.addedNodes) if (node.nodeType === 1) admitSubtree(node as Element)
+      } else {
+        const target = record.target as Element
+        if (record.attributeName === 'popover' || (record.attributeName === 'open' && target.matches('dialog'))) admitSubtree(target)
+        else if (record.attributeName !== 'open') admit(target)
+      }
+    }
+    for (const node of active) if (!host.contains(node) || !eligible(node) || withinNativeChild(node)) active.delete(node)
+    if (!host.isConnected) { observer.disconnect(); return }
+    updateHost(opened)
   })
-  observer.observe(host, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-state', 'role'] })
+  observer.observe(host, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-state', 'role', 'popover', 'open'] })
 }
 
 /**

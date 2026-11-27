@@ -97,6 +97,7 @@
 .window-overlay-host[popover]:not(:popover-open) { display: none; }
 /* FocusScope mounts synchronously. A new surface has no host box until the
    observer promotes it; closed surfaces and their descendants remain hidden. */
+.window-overlay-host[popover]:not(:popover-open):has(:popover-open, dialog:modal),
 .window-overlay-host[popover]:not(:popover-open):has(:is([role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [role="tooltip"], [data-state="open"], [data-state="delayed-open"]):not([data-state="closed"], [data-state="closed"] *)) { display: contents; }
 .window-overlay-host[popover] [data-state="closed"]:is([role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [role="tooltip"], .dialog-scrim),
 .window-overlay-host[popover] [data-state="closed"]:has([role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [role="tooltip"]) { display: none; pointer-events: none; }
