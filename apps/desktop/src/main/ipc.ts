@@ -1833,10 +1833,8 @@ export async function registerIpc(args: {
   handleWithEvent('ui:readStorageRecovery', async () => {
     try { return await args.runtime.readStorageRecovery() }
     catch (error) {
-      const code = (error as NodeJS.ErrnoException | undefined)?.code
-      if (code && ['CONTROL_UNAVAILABLE', 'CONTROL_CONNECTION_FAILED', 'HOST_SERVICE_UNCONFIRMED', 'IDENTITY_SOURCE_MISSING',
-        'IDENTITY_SOURCE_UNCONFIRMED', 'RUNTIME_AUTHORITY_MISMATCH'].includes(code))
-        await args.runtimeIdentityRecovery?.observeAfterStorageFailure()
+      // The original socket and disk decide whether there is a Node recovery action.
+      await args.runtimeIdentityRecovery?.observeAfterStorageFailure()
       throw error
     }
   })
