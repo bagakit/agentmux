@@ -3519,7 +3519,9 @@ export class AgentMuxRpcService {
       const internalCaller: AgentMuxControlCaller | undefined = caller
         ? { agentSessionId: caller.agentSessionId, capability: caller.capability } : undefined
       const originalControlOperation = AGENTMUX_RPC_CONTROL_METHODS[method as keyof typeof AGENTMUX_RPC_CONTROL_METHODS]
-      const originalSpatialRequest = method === 'agent.open' || method === 'space.inspect' ? rpcControlRequest(method, params) : null
+      // Ordinary Tab/Region inspection resolves a managed caller's self view at its presentation owner.
+      const retainedSpatialLookup = method === 'space.inspect' && Object.hasOwn(rpcRecord(p.target), 'operationId')
+      const originalSpatialRequest = method === 'agent.open' || retainedSpatialLookup ? rpcControlRequest(method, params) : null
       const backgroundCandidate = originalSpatialRequest?.operation === 'agent.open' ? handsonBackgroundCandidate(originalSpatialRequest, context.handsonPlacement) : null
       const originalResumeRequest = method === 'agent.resume' ? rpcControlRequest(method, params, internalCaller) : null
       const independentResume = originalResumeRequest?.operation === 'resume' && !originalResumeRequest.text.trim()
