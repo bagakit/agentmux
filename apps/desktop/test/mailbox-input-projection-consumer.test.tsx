@@ -150,7 +150,8 @@ it('a late journal association preserves the selected local editor until the rea
   expect(f.submit).not.toHaveBeenCalled(); expect(f.rejoin).not.toHaveBeenCalled()
 })
 
-it('reads native adoption in the Inputs and Pending cards without promoting another operation with equal text', async () => {
+it.each([['unknown', '原传输回执仍待核实'], ['stopped', '原等待已停止'], ['waiting', '原传输回执仍为等待确认']] as const)(
+  'shows native adoption over a %s observation in Inputs and Pending without promoting another operation', async (status, detail) => {
   const f = await scene()
   const key = f.original.inputOrigin!.key, source = { providerId: 'codex', nativeSessionId: 'native-reconciliation' }
   const timeline = { agentSessionId: key.agentSessionId, sourceHostId: 'local', revision: 1, items: [] }
@@ -164,11 +165,15 @@ it('reads native adoption in the Inputs and Pending cards without promoting anot
     const page = await read(...args)
     return { ...page, items: page.items.map(entry => entry.kind === 'item' && entry.item.kind === 'controlled' && entry.item.receipt
       ? { ...entry, item: { ...entry.item, receipt: { key: entry.item.intent.key, ref: entry.item.receipt.ref, persistence: 'confirmed' as const,
-        control: { ref: entry.item.receipt.ref, at: 1, state: 'dispatch-authorized' as const, gateId: 'original-input-gate' },
-        admission: null, status: 'unknown' as const, observation: 'closed' as const } } } : entry) }
+        control: status === 'stopped' ? { ref: entry.item.receipt.ref, at: 1, state: 'stopped-before-dispatch' as const }
+          : status === 'waiting' ? { ref: entry.item.receipt.ref, at: 1, state: 'enabled' as const }
+          : { ref: entry.item.receipt.ref, at: 1, state: 'dispatch-authorized' as const, gateId: 'original-input-gate' },
+        admission: null, status, observation: status === 'waiting' ? 'owned' as const : 'closed' as const } } } : entry) }
   })
   const other = { ...f.original, id: 'unrelated', inputOrigin: { hostId: 'other-host', key } }
-  await dom.render(<SessionMailbox control={f.session.control} system={system} queued={[f.original, other]} timeline={timeline}
+  const send = vi.fn(), stop = vi.fn()
+  await dom.render(<SessionMailbox control={f.session.control} system={system} queued={status === 'waiting' ? [other] : [f.original, other]} timeline={timeline}
+    onSendQueued={send} onCancelQueuedPreparation={stop}
     userMessages={reading.originalRecords.flatMap(record => record.input ? [record.input] : [])}>
     {(mailbox, pending) => <>{mailbox}{pending}</>}
   </SessionMailbox>)
@@ -178,8 +183,14 @@ it('reads native adoption in the Inputs and Pending cards without promoting anot
   expect(dom.container.querySelector('[data-input-mailbox-key] .composer-mailbox__risk')).toBeNull()
   expect(dom.container.querySelector('.composer__mailbox')?.getAttribute('aria-label')).toContain('Inputs 1 pending')
   await dom.click(row)
+  const local = dom.container.querySelector('[data-operation-id="' + f.original.id + '"]')
+  expect(Boolean(local)).toBe(status !== 'waiting')
+  if (local) expect(local.querySelector('.composer-outbox__send, .composer-pending__send, [aria-label="停止等待"]')).toBeNull()
+  expect(send).not.toHaveBeenCalled()
+  expect(stop).not.toHaveBeenCalled()
   await dom.click('.message-delivery-disclosure > summary')
-  await wait(() => expect(dom.container.querySelector('.message-delivery-failure__state')?.textContent).toContain('原传输回执仍待核实'))
+  await wait(() => expect(dom.container.querySelector('.message-delivery-failure__state')?.textContent).toContain(detail))
+  expect(dom.container.querySelector('.composer-mailbox__detail [data-input-wait-action="stop"]')).toBeNull()
   expect(f.original.nativeAdmitted).toBeUndefined()
   expect(f.submit).not.toHaveBeenCalled()
   expect(f.rejoin).not.toHaveBeenCalled()

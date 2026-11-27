@@ -453,7 +453,7 @@ it('shows exact native adoption above an unresolved transport receipt while the 
   expect(inputReceipt.status).toBe('unknown')
 })
 
-it.each([['terminal-confirmed', '终端已确认写入'], ['launch-carried', '随恢复启动提交']] as const)(
+it.each([['terminal-confirmed', '终端已确认写入'], ['launch-carried', '随恢复启动提交'], ['stopped', '原等待已停止']] as const)(
   'preserves the independent %s receipt under its exact native adoption', (status, transport) => {
     const receipt = { ...savedInput(), status }
     const outcome = presentMessageDeliveryFailure({ error: null, inputReceipt: receipt, nativeAdmitted: true })
