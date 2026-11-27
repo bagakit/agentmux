@@ -12,7 +12,7 @@ import { useAppStore } from '../store'
 import { handoffMoteTask, type MoteTaskDelivery, type MoteTaskDeliveryIssue } from '../lib/mote-task-handoff'
 import { requestAgentConversationFloatingOpen, requestPmoTeamsTopicFloatingOpen } from '../lib/pmo-teams-topic-floating'
 import { MoteActionChooser } from './MoteActionChooser'
-import { DerivePanel, DerivePreviewButton } from './DerivePanel'
+import { DeriveActionLabel, DeriveGroupLabel, DeriveInstruction, DerivePanel, DerivePreviewButton, DeriveReading } from './DerivePanel'
 import { prepareMoteTask, type MoteTaskPacket, type PreparedMoteTask } from '../lib/mote-task-packet'
 
 export type MoteTaskRecipient = { kind: 'mote'; topicId: string } | { kind: 'new-agent'; targetKey: string }
@@ -185,9 +185,10 @@ export function MoteTaskAction({ scopeKey, active = true, orientation = 'horizon
         if (draft !== undefined) editPrompt(key)
         else void handoff(action, event.currentTarget)
       }}>
-      {orientation === 'vertical' && action.icon ? <SemanticIcon name={action.icon} size={13} /> : null}<span>{label}</span>{orientation !== 'vertical' && action.description ? <small>{action.description}</small> : null}
+      {orientation === 'vertical' && action.icon ? <DeriveActionLabel icon={action.icon}>{label}</DeriveActionLabel> : <span>{label}</span>}
+      {orientation !== 'vertical' && action.description ? <small>{action.description}</small> : null}
     </button>
-    return hasPreview ? <div key={action.id} className="derive-panel__action-row" onPointerEnter={event => {
+    return hasPreview ? <div key={action.id} className="derive-panel__action-row" data-derive-previewing={expanded || undefined} onPointerEnter={event => {
       if (event.pointerType === 'mouse') changePreview(action.id, expanded ? 0 : 110)
     }}>{button}<DerivePreviewButton label={action.label} previewId={previewId} expanded={expanded} onClick={() => { changePreview(action.id); focusPreview() }} /></div> : button
   }
@@ -203,14 +204,14 @@ export function MoteTaskAction({ scopeKey, active = true, orientation = 'horizon
   const previewPrompt = previewEditable && previewKey
     ? useLauncherState.getState().drafts[`focus-task-prompt:${previewKey}`]?.prompt ?? originalPrompt
     : previewResult?.prompt ?? originalPrompt
-  const previewContent = previewAction && previewPrompt !== undefined ? <div id={previewId} data-prompt-preview={previewAction.id} className="mote-task-prompt__sheet">
-    <pre tabIndex={0} aria-label={`Instruction · ${previewAction.label}`} className="mote-task-prompt__body derive-panel__instruction" data-derive-preview-focus>{previewPrompt}</pre>
+  const previewContent = previewAction && previewPrompt !== undefined ? <DeriveReading id={previewId} data-prompt-preview={previewAction.id} title={previewAction.label}>
+    <DeriveInstruction tabIndex={0} role="region" aria-label={`Instruction · ${previewAction.label}`} className="mote-task-prompt__body" data-derive-preview-focus>{previewPrompt}</DeriveInstruction>
     {previewEditable && previewKey ? <Button type="button" className="mote-task-prompt__caption" aria-label={`Edit prompt · ${previewAction.label}`} onClick={() => editPrompt(previewKey)}>
       <SemanticIcon name="action.edit" size={12} />Edit prompt
     </Button> : null}
-  </div> : null
+  </DeriveReading> : null
   const content = <div ref={root} className={`mote-task-action mote-task-action--${orientation}`} data-mote-task-action aria-busy={busy || undefined}>
-    {orientation === 'vertical' ? <><div className="mote-task-action__recipient"><strong>Derive</strong>
+    {orientation === 'vertical' ? <><div className="mote-task-action__recipient"><DeriveGroupLabel />
       <span>{sourceCount === 1 ? '1 Agent' : `${sourceCount ?? 0} Agents`}</span><span aria-hidden="true">→</span>{chooser}</div>
       {recipient.kind === 'new-agent' ? newAgent?.details : null}
       {editorAction && editorKey ? <div className="mote-task-prompt__editor" data-prompt-editor={editorAction.id}>

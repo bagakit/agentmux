@@ -59,18 +59,17 @@
 .derived-actions__agent > span { color: var(--text-2); font-size: var(--fs-meta); }
 .derived-actions__actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-4); margin-top: var(--sp-5); }
 
-/* Placement: the real derived group in miniature; the current item carries the only emphasis. */
 .derived-actions__block { display: grid; gap: var(--sp-3); margin-top: var(--sp-5); }
 .derived-actions__block h4 { margin: 0; color: var(--text-2); font-size: var(--fs-meta); font-weight: 500; }
-.derived-actions__preview-grid { display: flex; flex-wrap: wrap; gap: var(--sp-4); }
-.derived-actions__preview-grid > div { display: grid; align-content: start; gap: var(--sp-3); flex: 0 1 248px; min-width: 0; }
-.derived-actions__menu { display: grid; gap: 1px; width: min(100%, 300px); margin: 0; padding: var(--sp-2); border-radius: var(--radius); background: var(--surface-1); box-shadow: var(--hl), 0 8px 24px -16px rgb(0 0 0 / .45); list-style: none; }
-.derived-actions__menu li { display: flex; align-items: center; gap: var(--sp-3); min-height: 26px; padding: 0 var(--sp-3); border-radius: var(--radius-sm); color: var(--text-3); font-size: var(--fs-meta); }
-.derived-actions__menu li span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.derived-actions__menu li[data-current] { color: var(--text); background: var(--wash-2); }
-.derived-actions__menu li[data-current] svg { color: var(--green); }
-.derived-actions__menu li[data-absent] { color: var(--text-3); background: transparent; text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--text-3) 50%, transparent); }
-.derived-actions__menu li[data-absent] svg { color: var(--text-3); }
+.derived-actions__preview-grid > div { display: grid; gap: var(--sp-2); min-inline-size: 0; }
+.derived-actions__menu-preview { display: grid; gap: var(--sp-1); min-inline-size: 0; padding: var(--sp-2);
+  border: 1px solid var(--line-soft); border-radius: var(--radius); background: var(--surface-1); }
+.derived-actions__menu-preview > .derive-panel__label { padding: var(--sp-2) var(--sp-4); }
+.derived-actions__menu-preview .derive-panel__actions { max-block-size: 15rem; overflow-y: auto; }
+.derived-actions__menu-preview .tab-context-menu__item { inline-size: 100%; border: 0; background: transparent;
+  color: var(--text-2); text-align: start; font-family: inherit; cursor: pointer; }
+.derived-actions__menu-preview .tab-context-menu__item:focus-visible { outline: 1px solid var(--focus-line); outline-offset: -1px; }
+.derived-actions__preview-empty { margin: 0; color: var(--text-3); font-size: var(--fs-meta); }
 
 @container prompt-settings (max-width: 520px) {
   .derived-actions__bases { grid-template-columns: minmax(0, 1fr); }

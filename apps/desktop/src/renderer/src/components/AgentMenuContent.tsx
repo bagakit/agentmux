@@ -8,14 +8,12 @@ import { sameAgentControl } from '../lib/agent-menu-target'
 import { parseAgentDerivedActionFields, resolveAgentDerivedActions, supportsAgentDerivedActionSources, type AgentDerivedAction } from '@agentmux/core/agent-derived-actions'
 import { useAppStore } from '../store'
 import type { RegionExecutionHost } from '../lib/region-execution-host'
-import { DerivePanel, DerivePreviewButton } from './DerivePanel'
+import { DERIVE_OFFICIAL_ICONS, DeriveActionLabel, DeriveGroupLabel, DeriveInstruction, DerivePanel, DerivePreviewButton, DeriveReading } from './DerivePanel'
 import { WorkbenchMenuScope } from './WorkbenchMenuScope'
 import { WorkbenchMenuSubmenu } from './WorkbenchMenuSubmenu'
 
-const TakeOver = semanticIconComponent('action.take-over')
-const PassOn = semanticIconComponent('action.pass-on-experience')
-const Derived = semanticIconComponent('action.derived-action')
 const Customize = semanticIconComponent('object.derived-actions')
+const Edit = semanticIconComponent('action.edit')
 const History = semanticIconComponent('object.history')
 const Information = semanticIconComponent('status.info')
 const Restart = semanticIconComponent('action.restart-session')
@@ -95,14 +93,14 @@ function AgentMenuDerive({ deriveControl, canControl, onTakeOver, onLearn, onDer
       const action = edited === undefined ? item.action : { ...item.action, instruction: edited }
       const control = action.base === 'fork' ? forkAction?.(action) : onDerived
         ? <Menu.Item className="tab-context-menu__item" data-derived-action={action.id} onSelect={() => reviewedControl ? onDerived(action, reviewedControl) : onDerived(action)}>
-          <Derived size={14} /><span>{action.label}…</span>
+          <DeriveActionLabel icon="action.derived-action">{action.label}…</DeriveActionLabel>
         </Menu.Item> : null
       return control ? [{ id: action.id, label: action.label, description: action.instruction, action, control }] : []
     }
     const control = item.id === 'fork' ? controls : item.id === 'take-over' && canControl && onTakeOver
-      ? <Menu.Item className="tab-context-menu__item" onSelect={onTakeOver}><TakeOver size={14} /><span>{item.label}</span></Menu.Item>
+      ? <Menu.Item className="tab-context-menu__item" onSelect={onTakeOver}><DeriveActionLabel icon={DERIVE_OFFICIAL_ICONS[item.id]}>{item.label}</DeriveActionLabel></Menu.Item>
       : item.id === 'pass-on-experience' && canControl && onLearn
-        ? <Menu.Item className="tab-context-menu__item" onSelect={onLearn}><PassOn size={14} /><span>{item.label}</span></Menu.Item> : null
+        ? <Menu.Item className="tab-context-menu__item" onSelect={onLearn}><DeriveActionLabel icon={DERIVE_OFFICIAL_ICONS[item.id]}>{item.label}</DeriveActionLabel></Menu.Item> : null
     return control ? [{ ...item, control }] : []
   })
   const active = entries.find(entry => entry.id === previewId) ?? entries[0]
@@ -145,7 +143,7 @@ function AgentMenuDerive({ deriveControl, canControl, onTakeOver, onLearn, onDer
   return <>
     <Menu.Separator className="tab-context-menu__separator" />
     <Menu.Group aria-label="Derived actions" className="agent-menu-derive">
-      <Menu.Label className="agent-menu-derive__heading"><Derived aria-hidden="true" size={14} />Derive</Menu.Label>
+      <DeriveGroupLabel />
       <DerivePanel actions={<>
         {sourceChanged ? <p role="status">The original Agent or Run changed. Reopen the menu to derive from its current source.</p>
           : entries.map(entry => <div key={entry.id} className="derive-panel__action-row"
@@ -175,10 +173,9 @@ function AgentMenuDerive({ deriveControl, canControl, onTakeOver, onLearn, onDer
         {canControl && onCustomize ? <Menu.Item className="tab-context-menu__item tab-context-menu__item--quiet" data-derived-customize="" onSelect={onCustomize}>
           <Customize size={14} /><span>Customize…</span>
         </Menu.Item> : null}
-      </>} preview={<section ref={preview} id={previewRegionId} className="agent-menu-derive__preview" aria-label="Action preview" onKeyDown={previewKey}>
-        <strong className="derive-panel__title">{active.label}</strong>
-        {!editing && <div className="derive-panel__instruction" data-derive-preview-focus="" ref={reading} tabIndex={-1}
-          aria-label={activeAction ? 'Full instruction' : 'Action description'} role="region" key={active.id}>{active.description}</div>}
+      </>} preview={<DeriveReading ref={preview} id={previewRegionId} title={active.label} aria-label="Action preview" onKeyDown={previewKey}>
+        {!editing && <DeriveInstruction data-derive-preview-focus="" ref={reading} tabIndex={-1}
+          aria-label={activeAction ? 'Full instruction' : 'Action description'} role="region" key={active.id}>{active.description}</DeriveInstruction>}
         {editing && activeAction ? <>
           <Textarea aria-label="Instruction for this run" data-derive-preview-focus="" ref={editorInput} value={editing.text} readOnly={sourceChanged}
             aria-invalid={editing.issue ? true : undefined} onChange={event => setEditor({ id: editing.id, text: event.currentTarget.value })} />
@@ -190,10 +187,10 @@ function AgentMenuDerive({ deriveControl, canControl, onTakeOver, onLearn, onDer
         </> : activeAction && !sourceChanged ? <>
           {edits.has(active.id) ? <p>Edited for this run</p> : null}
           <div className="agent-menu-derive__editor-actions">
-            <Button data-derive-preview-focus="" onClick={() => setEditor({ id: active.id, text: active.description })}><Customize aria-hidden="true" size={13} />Edit instruction</Button>
+            <Button data-derive-preview-focus="" onClick={() => setEditor({ id: active.id, text: active.description })}><Edit aria-hidden="true" size={13} />Edit instruction</Button>
           </div>
         </> : null}
-      </section>} />
+      </DeriveReading>} />
     </Menu.Group>
   </>
 }

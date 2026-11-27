@@ -1,7 +1,7 @@
-import { semanticIconComponent } from '@agentmux/client-ui/icons'
+import { semanticIconComponent, type SemanticIconId } from '@agentmux/client-ui/icons'
 import { ComposerTextarea, Switch, TextInput } from '@agentmux/client-ui/input'
 import {
-  AGENT_BUILT_IN_DERIVED_ACTIONS, AGENT_DERIVED_ACTION_LIMITS, parseAgentDerivedActionFields, supportsAgentDerivedActionSources,
+  AGENT_BUILT_IN_DERIVED_ACTIONS, AGENT_DERIVED_ACTION_LIMITS, parseAgentDerivedActionFields, resolveAgentDerivedActions, supportsAgentDerivedActionSources,
   type AgentBuiltInDerivedActionId, type AgentDerivedAction, type AgentDerivedActionsConfig, type AgentDerivedActionSourceCount
 } from '@agentmux/core/agent-derived-actions'
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
@@ -9,7 +9,9 @@ import { Button } from '@agentmux/client-ui/components/Button'
 import type { AppConfig } from '../../../../shared/contracts'
 import { configValuesEqual } from '../../../../shared/config-edit'
 import { configuredExecutors } from '../../lib/executors'
+import { FOCUS_GROUP_TASKS, focusGroupTaskPrompt } from '../../lib/focus-group-task'
 import { AgentExecutorPicker } from '../AgentExecutorPicker'
+import { DERIVE_OFFICIAL_ICONS, DeriveActionLabel, DeriveGroupLabel, DeriveInstruction, DerivePanel, DeriveReading } from '../DerivePanel'
 import { LiquidSelectionSurface } from '../LiquidSelectionSurface'
 import { SettingsSaveBar, useSettingsSave } from './SettingsSaveBar'
 import { useResourceDrafts } from './use-resource-drafts'
@@ -19,9 +21,9 @@ import { useSettingsLibraryView } from './use-settings-library-view'
 import '../../styles/settings-prompts.css'
 import './settings-derived-actions.css'
 
-const TakeOverIcon = semanticIconComponent('action.take-over')
-const ForkIcon = semanticIconComponent('action.fork-conversation')
-const PassOnIcon = semanticIconComponent('action.pass-on-experience')
+const TakeOverIcon = semanticIconComponent(DERIVE_OFFICIAL_ICONS['take-over'])
+const ForkIcon = semanticIconComponent(DERIVE_OFFICIAL_ICONS.fork)
+const PassOnIcon = semanticIconComponent(DERIVE_OFFICIAL_ICONS['pass-on-experience'])
 const DerivedIcon = semanticIconComponent('action.derived-action')
 const AddIcon = semanticIconComponent('action.create')
 const RemoveIcon = semanticIconComponent('action.remove')
@@ -36,7 +38,6 @@ const OFFICIAL_FACTS: Record<AgentBuiltInDerivedActionId, readonly [string, stri
   fork: [['You choose', 'A new Tab or a split beside the original'], ['Needs', 'A Provider that can fork its current conversation'], ['Keeps', 'The same Provider, folder and full conversation']],
   'pass-on-experience': [['You choose', 'The Agent that drafts it and the Mote or Topic that learns'], ['You review', 'The draft before anything is learned'], ['Keeps', 'The original Session and its work unchanged']]
 }
-function OfficialIcon({ id }: { id: AgentBuiltInDerivedActionId }) { const Icon = OFFICIAL_ICONS[id]; return <Icon size={13} /> }
 const BASES = [
   { value: 'new-agent', label: 'An Agent reads the selected work', detail: 'Choose one destination Agent. It receives your instruction and the references it needs.' },
   { value: 'fork', label: 'Fork the current conversation', detail: 'The same Provider continues a copy of the conversation and receives this instruction first.' }
@@ -55,6 +56,42 @@ const STARTING_POINTS = [
 
 type Draft = AgentDerivedAction
 const nameOf = (action: Pick<Draft, 'label'>) => action.label.trim() || 'Untitled action'
+
+type PreviewEntry = { id: string; label: string; menuLabel?: string; body: string; icon: SemanticIconId }
+
+function SettingsDeriveMenuPreview({ current, count, config }: { current: string; count: 1 | 2; config: AgentDerivedActionsConfig }) {
+  const [previewId, setPreviewId] = useState(current)
+  const readingId = useId()
+  const entries: PreviewEntry[] = count === 1 ? [] : FOCUS_GROUP_TASKS.map(task => ({
+    ...task, body: focusGroupTaskPrompt(task.id, 'new-agent')
+  }))
+  entries.push(...resolveAgentDerivedActions(config).flatMap((item): PreviewEntry[] => {
+    if (item.kind === 'built-in') return count === 1 ? [{ id: item.id, label: item.label, menuLabel: item.id === 'fork' ? `${item.label}…` : item.label,
+      body: item.description, icon: DERIVE_OFFICIAL_ICONS[item.id] }] : []
+    const action = item.action
+    if (!supportsAgentDerivedActionSources(action, count)) return []
+    const label = nameOf(action)
+    return [{ id: `custom:${action.id}`, label, menuLabel: count === 1 ? `${label}…` : label,
+      body: action.instruction, icon: 'action.derived-action' }]
+  }))
+  const shown = entries.find(entry => entry.id === previewId) ?? entries[0]
+  if (!shown) return <p className="derived-actions__preview-empty">No actions are shown in this menu.</p>
+  return <div className="derived-actions__menu-preview">
+    <DeriveGroupLabel />
+    <DerivePanel label={count === 1 ? 'Single Agent menu preview' : 'Focus selection menu preview'}
+      actions={entries.map(entry => <div key={entry.id} data-derive-previewing={entry.id === shown?.id || undefined} onPointerEnter={event => {
+        if (event.pointerType === 'mouse') setPreviewId(entry.id)
+      }}>
+        <button type="button" className="tab-context-menu__item" aria-pressed={shown?.id === entry.id} aria-controls={readingId}
+          onFocus={() => setPreviewId(entry.id)} onClick={() => setPreviewId(entry.id)}>
+          <DeriveActionLabel icon={entry.icon}>{entry.menuLabel ?? entry.label}</DeriveActionLabel>
+        </button>
+      </div>)}
+      preview={<DeriveReading id={readingId} title={shown.label}>
+        <DeriveInstruction tabIndex={0} role="region" aria-label={`Instruction · ${shown.label}`} key={shown.id}>{shown.body}</DeriveInstruction>
+      </DeriveReading>} />
+  </div>
+}
 function newId(label: string, taken: Set<string>) {
   const base = label.toLowerCase().replace(/[^a-z0-9]+/gu, '-').replace(/^-+|-+$/gu, '').slice(0, 48) || 'action'
   let id = base, index = 2
@@ -152,13 +189,8 @@ export function DerivedActionsSettingsPane({ config, active, onSave }: {
         {selected === id ? <SelectedIcon size={13} aria-label="Selected action" /> : null}</span>
       <span className="prompt-library__scope derived-actions__detail"><span>{detail}</span></span>
     </button>
-  // A faithful miniature of the real derived group, so placement is visible before saving.
-  const preview = (current: string, count: 1 | 2) => <ol className="derived-actions__menu" aria-label={count === 1 ? 'Single Agent menu preview' : 'Focus selection menu preview'}>
-    {[...(count === 1 ? AGENT_BUILT_IN_DERIVED_ACTIONS.filter(action => !hidden.value.includes(action.id)).map(action => ({ id: action.id, label: action.label + (action.id === 'fork' ? '…' : ''), Icon: OFFICIAL_ICONS[action.id] })) : []),
-      ...drafts.filter(draft => supportsAgentDerivedActionSources(draft, count)).map(draft => ({ id: draft.id, label: nameOf(draft) + '…', Icon: DerivedIcon }))].map(item =>
-      <li key={item.id} data-current={item.id === current || undefined}><item.Icon size={13} /><span>{item.label}</span></li>)}
-    {official && hidden.value.includes(official.id) ? <li data-current="" data-absent=""><OfficialIcon id={official.id} /><span>{official.label} · hidden</span></li> : null}
-  </ol>
+  const menuConfig = { actions: drafts, hidden: [...hidden.value] }
+  const preview = (current: string, count: 1 | 2) => <SettingsDeriveMenuPreview key={current} current={current} count={count} config={menuConfig} />
   const identity = (Icon: typeof DerivedIcon, tag: string, title: ReactNode) => <div className="derived-actions__identity">
     <span className="derived-actions__tile" aria-hidden="true"><Icon size={18} /></span>
     <div>{title}<span className="derived-actions__tag">{tag}</span></div>
@@ -232,8 +264,8 @@ export function DerivedActionsSettingsPane({ config, active, onSave }: {
             executors={executors} selected={custom.executorId ?? null} onSelect={id => update(custom.id, id ? { executorId: id } : { executorId: '' })} />
             <small>Listed first when you start the action. You still choose before anything starts.</small></div> : null}
           <section className="derived-actions__block derived-actions__preview-grid" aria-label="Menu placement">
-            {supportsAgentDerivedActionSources(custom, 1) ? <div><h4>Agent menu</h4>{preview(custom.id, 1)}</div> : null}
-            {supportsAgentDerivedActionSources(custom, 2) ? <div><h4>Focus with multiple Agents selected</h4>{preview(custom.id, 2)}</div> : null}
+            {supportsAgentDerivedActionSources(custom, 1) ? <div><h4>Agent menu</h4>{preview(`custom:${custom.id}`, 1)}</div> : null}
+            {supportsAgentDerivedActionSources(custom, 2) ? <div><h4>Focus with multiple Agents selected</h4>{preview(`custom:${custom.id}`, 2)}</div> : null}
           </section>
           <div className="prompt-editor__remove"><Button type="button" onClick={() => remove(custom.id)}>{Object.hasOwn(resource.expected, custom.id)
             ? <><RemoveIcon size={13} /> Delete action</> : <><CancelIcon size={13} /> Cancel new action</>}</Button></div>

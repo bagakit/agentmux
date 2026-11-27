@@ -11,8 +11,6 @@ import { SelectionField } from './SelectionField'
 import { focusContextIdentityKey } from '../lib/focus-context-identity'
 import { focusGroupTaskReference } from '../lib/focus-group-reference'
 
-const taskIcons = { organize: 'object.list', analyze: 'action.inspect', learn: 'object.notebook' } as const
-
 /** The menu owns one retained discussion. It consumes loaded members, not a second directory. */
 export function FocusGroupDiscussion({ lane, contexts, selection, active, container }: {
   lane: FocusScanLane; contexts: readonly FocusContext[]
@@ -61,9 +59,9 @@ export function FocusGroupDiscussion({ lane, contexts, selection, active, contai
     return { prompt, focusTask: source.reference }
   }
   return <MoteTaskAction scopeKey={scopeKey} orientation="vertical" active={active && !sourceChanged} portalContainer={container} sourceCount={sourceCount} sourceChanged={sourceChanged}
-    actions={!active || sourceCount === 0 || sourceChanged ? [] : [...FOCUS_GROUP_TASKS.map(action => ({ ...action, icon: taskIcons[action.id],
-      previewPrompt: (recipient: MoteTaskRecipient) => focusGroupTaskPrompt(action.id, recipient),
-      createTask: async (recipient: MoteTaskRecipient) => packet(focusGroupTaskPrompt(action.id, recipient)) })),
+    actions={!active || sourceCount === 0 || sourceChanged ? [] : [...FOCUS_GROUP_TASKS.map(action => ({ ...action,
+      previewPrompt: (recipient: MoteTaskRecipient) => focusGroupTaskPrompt(action.id, recipient.kind),
+      createTask: async (recipient: MoteTaskRecipient) => packet(focusGroupTaskPrompt(action.id, recipient.kind)) })),
       ...(source.actions ?? []).filter(action => action.base === 'new-agent' && supportsAgentDerivedActionSources(action, sourceCount)).map(action => ({
         id: `custom:${action.id}`, label: action.label, icon: 'action.derived-action' as const, executorId: action.executorId,
         previewPrompt: () => action.instruction,
