@@ -6116,7 +6116,7 @@ export async function retainAgentLearningReviewDraft(draft: AgentLearningReviewD
   const key = learningReviewKey(draft.source), retained = restoredLearningReviewDrafts({ [key]: draft })[key]
   if (!retained) throw new Error('The original review draft reference is invalid. Its input is kept without dispatch.')
   setAuthoredWorkbench(state => ({ agentLearningReviewDrafts: { ...state.agentLearningReviewDrafts, [key]: retained } }))
-  if (flush) await flushMessageWorkbench(false)
+  if (flush) await checkpointAgentOperations()
 }
 
 /** Only local editable bytes and exact original operation handles use the existing Workbench writer. */

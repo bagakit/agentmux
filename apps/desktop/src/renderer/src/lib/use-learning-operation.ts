@@ -9,8 +9,11 @@ export function useLearningOperation(sourceKey: string) {
   const [operation, setOperation] = useState<AgentLearningOperation | null>(null)
   useLayoutEffect(() => {
     const listeners = observers.get(sourceKey) ?? new Set<Observer>()
-    const observe: Observer = value => setOperation(previous =>
-      previous?.operationId === value.operationId && previous.revision > value.revision ? previous : value)
+    const observe: Observer = value => setOperation(previous => {
+      if (previous?.operationId !== value.operationId) return value
+      // Approval is durable and does not advance the candidate revision.
+      return previous.revision > value.revision || previous.approved && !value.approved ? previous : value
+    })
     listeners.add(observe)
     observers.set(sourceKey, listeners)
     return () => {

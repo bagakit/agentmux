@@ -17,6 +17,11 @@ import { AgentExecutorPicker } from './AgentExecutorPicker'
 import { SelectionField } from './SelectionField'
 
 type LearningDestination = { value: string; label: string; description: string; target: AgentLearningTarget; directoryPath?: string; unconfirmed?: boolean }
+const liveConfirmations = new Set<string>()
+async function learningCandidateDigest(content: string) {
+  const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(content))
+  return Array.from(new Uint8Array(bytes), value => value.toString(16).padStart(2, '0')).join('')
+}
 
 /** This workface reads the Host's operation; it never decides approval from Agent prose. */
 export function SessionLearningSurface({ source, label, sourceExecutorId, sourceProviderId, active, onClose, returnTrigger, returnRegion }: {
@@ -30,6 +35,7 @@ export function SessionLearningSurface({ source, label, sourceExecutorId, source
   const executors = useMemo(() => executorsForHost(config, source.hostId, detections, inventory), [config, detections, inventory, source.hostId])
   const key = learningReviewKey(source)
   const review = useAppStore(state => state.agentLearningReviewDrafts[key])
+  const confirmationPending = Boolean(review?.confirmation)
   const executorId = review?.executorId ?? null
   const pendingId = review?.operationId ?? null
   const targetKey = review?.target ? JSON.stringify(review.target) : ''
@@ -77,6 +83,14 @@ export function SessionLearningSurface({ source, label, sourceExecutorId, source
     return retainAgentLearningReviewDraft({ operationId: null, executorId: null, target: null, draft: null, extraction: null, source, ...currentReview(), ...patch }, flush)
   }
   function keep(patch: Partial<AgentLearningReviewDraft>) { void retain(patch).catch(error => setIssue({ message: presentError(error), action: 'read' })) }
+  function settleConfirmation(attemptId: string) {
+    if (currentReview()?.confirmation?.attemptId !== attemptId) return false
+    keep({ confirmation: null })
+    return true
+  }
+  function chooseConfirmation(patch: Pick<Partial<AgentLearningReviewDraft>, 'target' | 'executorId'>) {
+    if (!currentReview()?.confirmation) keep(patch)
+  }
   function accept(value: AgentLearningOperation, submitted?: { revision: number; content: string }) {
     if (value.source.hostId !== source.hostId || value.source.agentSessionId !== source.agentSessionId) throw new Error('This operation belongs to another original source. The current draft and work are kept.')
     const latest = currentReview()
@@ -95,26 +109,56 @@ export function SessionLearningSurface({ source, label, sourceExecutorId, source
     try { return await action() } catch (error) { setIssue({ message: presentError(error), action: origin }) }
     finally { admitted.current = false; setBusy(false) }
   }
-  async function readCatalogue(current: () => boolean) {
-    const rows: AgentLearningOperation[] = []
-    let cursor: string | undefined
-    do {
-      const page = await api.agentLearning.call('agent.learning.ls', { hostId: source.hostId, agentSessionId: source.agentSessionId, ...(cursor ? { cursor } : {}) })
-      rows.push(...page.operations); cursor = page.nextCursor ?? undefined
-    } while (cursor && current())
+  async function inspectOriginal(id: string, current: () => boolean) {
+    const pending = currentReview()?.confirmation
+    const stillSending = pending && liveConfirmations.has(pending.attemptId)
+    const { operation: original } = await api.agentLearning.call('agent.learning.inspect', { hostId: source.hostId, operationId: id })
     if (!current()) return
-    setOperations(rows)
-    const id = currentReview()?.operationId ?? operation?.operationId ?? (rows.length === 1 ? rows[0]!.operationId : null)
+    const checking = pending && (!stillSending || original?.approved) ? pending : null
+    if (checking && (!original || original.operationId !== id || original.ownerRuntimeId !== checking.ownerRuntimeId ||
+      original.revision < checking.expectedRevision || original.revision === checking.expectedRevision &&
+      (!original.candidate || await learningCandidateDigest(original.candidate.content) !== checking.candidateDigest))) {
+      throw new Error('The original confirmation could not be verified. Check the same operation again.')
+    }
+    if (!current() || !original) return
+    const retained = currentReview()?.draft
+    accept(original)
+    if (checking && settleConfirmation(checking.attemptId) && !original.approved) setIssue(previous => ({
+      message: [previous?.message, 'The original Host confirms this operation has no approval. Review the current candidate and choose whether to confirm.'].filter(Boolean).join(' '),
+      action: 'confirm'
+    }))
+    if (original.approved) setIssue(previous => previous?.action === 'confirm' ? null : previous)
+    if (retained && retained.expectedRevision !== original.revision) setIssue({ message: 'The original candidate changed. Your edits are kept here; save will check their original revision before changing it.', action: 'read' })
+    return original
+  }
+  function inspectOriginalRequest() {
+    const id = currentReview()?.operationId
+    if (!id) return refresh()
+    const request = catalogueRead.current
+    return run(() => inspectOriginal(id, () => catalogueRead.current === request))
+  }
+  async function readCatalogue(current: () => boolean) {
+    let id = currentReview()?.operationId ?? operation?.operationId
+    if (!id) {
+      const rows: AgentLearningOperation[] = []
+      let cursor: string | undefined
+      do {
+        const page = await api.agentLearning.call('agent.learning.ls', { hostId: source.hostId, agentSessionId: source.agentSessionId, ...(cursor ? { cursor } : {}) })
+        rows.push(...page.operations); cursor = page.nextCursor ?? undefined
+      } while (cursor && current())
+      if (!current()) return
+      setOperations(rows)
+      id = currentReview()?.operationId ?? (rows.length === 1 ? rows[0]!.operationId : undefined)
+    }
     let approvedTarget = operation?.approved?.target
     if (id) {
-      const result = await api.agentLearning.call('agent.learning.inspect', { hostId: source.hostId, operationId: id })
-      if (!current()) return
-      if (result.operation) {
-        approvedTarget = result.operation.approved?.target
-        const retained = currentReview()?.draft
-        accept(result.operation)
-        if (retained && retained.expectedRevision !== result.operation.revision) setIssue({ message: 'The original candidate changed. Your edits are kept here; save will check their original revision before changing it.', action: 'read' })
+      try {
+        const original = await inspectOriginal(id, current)
+        if (original) approvedTarget = original.approved?.target
+      } catch (error) {
+        if (current()) setIssue({ message: presentError(error), action: 'read' })
       }
+      if (!current()) return
     }
     const result = await useAppStore.getState().executeControl({ schemaVersion: 5, requestId: mintObjectId(), operation: 'space.ls', target: {} })
     if (!current()) return
@@ -224,7 +268,7 @@ export function SessionLearningSurface({ source, label, sourceExecutorId, source
     await run(async () => accept((await api.agentLearning.call('agent.learning.continue', { hostId: source.hostId, operationId: operation.operationId, step })).operation))
   }
   async function extract() {
-    if (!executorId || operation) return
+    if (!executorId || operation || currentReview()?.confirmation) return
     const latest = currentReview()
     const original = latest?.extraction ?? { operationId: latest?.operationId ?? mintObjectId(), executorId }
     await run(async () => {
@@ -233,32 +277,53 @@ export function SessionLearningSurface({ source, label, sourceExecutorId, source
     })
   }
   async function save(mergeCurrent = false) {
-    if (!operation || !draft.trim()) return
+    if (!operation || !draft.trim() || currentReview()?.confirmation) return
     const submittedDraft = draft, expectedRevision = mergeCurrent ? operation.revision : review?.draft?.expectedRevision ?? operation.revision
     if (mergeCurrent) keep({ draft: { expectedRevision, content: submittedDraft } })
     await run(async () => accept((await api.agentLearning.call('agent.learning.revise', { hostId: source.hostId, operationId: operation.operationId, expectedRevision, content: submittedDraft })).operation, { revision: expectedRevision, content: submittedDraft }))
   }
   async function confirm() {
-    if (!operation?.candidate || dirty || !executorId || !selectedTarget) return
+    if (!operation?.candidate || operation.approved || dirty || !executorId || !selectedTarget || currentReview()?.confirmation) return
     await run(async () => {
-      const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(operation.candidate!.content))
-      const candidateDigest = Array.from(new Uint8Array(bytes), value => value.toString(16).padStart(2, '0')).join('')
-      accept((await api.agentLearning.confirm({ hostId: source.hostId, operationId: operation.operationId, ownerRuntimeId: operation.ownerRuntimeId, candidateDigest,
-        expectedRevision: operation.revision, target: selectedTarget, executorId, confirmationId: mintObjectId() })).operation)
+      const candidateDigest = await learningCandidateDigest(operation.candidate!.content)
+      if (currentReview()?.confirmation || latestOperation.current?.approved) return
+      const confirmationId = mintObjectId()
+      const confirmation = { attemptId: confirmationId, ownerRuntimeId: operation.ownerRuntimeId, expectedRevision: operation.revision, candidateDigest }
+      liveConfirmations.add(confirmationId)
+      try {
+        try {
+          await retain({ operationId: operation.operationId, executorId, target: selectedTarget, confirmation }, true)
+        } catch (error) {
+          // The local save failed before invoking Main. This attempt did not send.
+          settleConfirmation(confirmationId)
+          throw error
+        }
+        const { operation: receipt } = await api.agentLearning.confirm({ hostId: source.hostId, operationId: operation.operationId,
+          ownerRuntimeId: operation.ownerRuntimeId, candidateDigest, expectedRevision: operation.revision, target: selectedTarget, executorId, confirmationId })
+        if (receipt.operationId !== operation.operationId || receipt.ownerRuntimeId !== operation.ownerRuntimeId || !receipt.approved)
+          throw new Error('The original approval receipt is unconfirmed. Check the same operation.')
+        accept(receipt)
+        settleConfirmation(confirmationId)
+      } finally { liveConfirmations.delete(confirmationId) }
     }, 'confirm')
   }
-  const presentedIssue = issue ?? (topicIssue ? { message: topicIssue, action: 'read' as const } : null)
+  const currentIssue = operation?.approved && issue?.action === 'confirm' ? null : issue
+  const destinationIssue = !currentIssue && !confirmationPending && Boolean(topicIssue)
+  const presentedIssue = currentIssue ?? (confirmationPending
+    ? { message: 'The original confirmation result is unconfirmed. Inspect the same operation before sending again.', action: 'confirm' as const }
+    : topicIssue ? { message: topicIssue, action: 'read' as const } : null)
+  const confirmationControl = confirmationPending && Boolean(operation?.candidate && !operation.approved)
   const issueNotice = presentedIssue ? <Notice className="session-takeover__issue" role="status" tone="unknown" heading="Original result needs attention"><p>{presentedIssue.message}</p>
-    <p>The original work and request are kept.</p><div className="session-learning__actions"><Button type="button" disabled={busy} onClick={() => void refresh()}>Inspect original request</Button>
-      {presentedIssue.action === 'confirm' ? <Button type="button" disabled={busy || dirty || !executorId || !selectedTarget} onClick={() => void confirm()}>Retry exact confirmation</Button> : null}</div></Notice> : null
+    <p>The original work and request are kept.</p>{!confirmationControl ? <div className="session-learning__actions"><Button type="button" disabled={busy}
+      onClick={confirmationPending ? () => void inspectOriginalRequest() : () => void refresh()}>{destinationIssue ? 'Refresh destinations' : 'Inspect original request'}</Button></div> : null}</Notice> : null
   return <DerivedActionPage surfaceRef={surface} className="session-learning" active={active} aria-label="Review Agent experience" aria-busy={busy}
     data-derived-action="pass-on-experience" closeLabel="Close experience review" onClose={onClose}
     origin={<DerivedActionOrigin label={label} executorId={sourceExecutorId} providerId={sourceProviderId} destination={<span>{approvedChoice?.label ?? (operation?.candidate ? 'Learning destination' : 'Extraction Agent')}</span>} />}
     heading={<><h2>Pass on experience</h2><p>{operation?.approved ? 'Review the confirmed handoff.' : operation?.candidate ? 'Review the proposal and choose who learns from it.'
       : operation ? 'Follow the extraction and check for a proposal.' : 'Choose an Executor to start a new Agent that reads this work.'}</p></>}>
     <div className="session-takeover__body">
-      {presentedIssue?.action === 'read' ? issueNotice : null}
-      {!operation ? <>
+      {!confirmationControl ? issueNotice : null}
+      {!operation ? confirmationPending ? null : <>
         {operations.length > 1 ? <SelectionField label="Original extraction" value="" onValueChange={id => { const row = operations.find(item => item.operationId === id); if (row) accept(row) }} options={[
           { value: '', label: 'Choose an existing extraction' }, ...operations.map(row => ({ value: row.operationId, label: row.operationId, description: row.candidate ? 'Candidate ready for review' : 'Extraction in progress' }))]} /> : null}
         <AgentExecutorPicker presentation="field" label="Extraction Executor" unsetLabel="Choose an Executor" executors={executors} selected={executorId} onSelect={id => keep({ executorId: id || null })} disabled={busy || pendingId !== null} />
@@ -280,19 +345,18 @@ export function SessionLearningSurface({ source, label, sourceExecutorId, source
             <Button type="button" onClick={() => viewAgent(operation.proposer.agentSessionId)}>View extraction Agent</Button></details> : null}
           {!operation.approved ? <>{conflict ? <div className="session-learning__conflict"><p>The saved candidate changed. Compare it below and merge the changes you want into your retained draft above.</p>
             <details open><summary>Current saved candidate · revision {operation.revision}</summary><pre className="session-learning__confirmed">{operation.candidate.content}</pre></details>
-            <Button type="button" disabled={busy || !draft.trim()} onClick={() => void save(true)}>Save merged draft against revision {operation.revision}</Button></div> : null}
-            <div className="session-learning__actions"><Button type="button" disabled={busy || conflict || !dirty || !draft.trim()} onClick={() => void save()}>Save draft</Button>{dirty ? <span>Save your edits before confirmation.</span> : <span>Review the sources, conditions and uncertainty.</span>}</div>
+            <Button type="button" disabled={busy || confirmationPending || !draft.trim()} onClick={() => void save(true)}>Save merged draft against revision {operation.revision}</Button></div> : null}
+            <div className="session-learning__actions"><Button type="button" disabled={busy || confirmationPending || conflict || !dirty || !draft.trim()} onClick={() => void save()}>Save draft</Button>
+              <span>{confirmationPending ? 'Later edits stay here while you check the original request.' : dirty ? 'Save your edits before confirmation.' : 'Review the sources, conditions and uncertainty.'}</span></div>
             <div className="session-learning__field"><span aria-hidden="true">Learning destination</span>
-              <SelectionField label="Learning destination" value={targetKey} onValueChange={key => keep({ target: targetChoices.find(item => item.value === key)?.target ?? null })} disabled={busy}
+              <SelectionField label="Learning destination" value={targetKey} onValueChange={key => chooseConfirmation({ target: targetChoices.find(item => item.value === key)?.target ?? null })} disabled={busy || confirmationPending}
                 options={[{ value: '', label: 'Choose a Mote or Topic' }, ...targetChoices.filter(item => !item.unconfirmed || item.value === targetKey)]} />
               {selectedChoice ? <p id={destinationDescriptionId} className="session-learning__destination">{selectedChoice.description}</p> : null}</div>
             <div className="session-learning__field"><span aria-hidden="true">Learning Executor</span>
-              <AgentExecutorPicker presentation="field" label="Learning Executor" unsetLabel="Choose an Executor" executors={executors} selected={executorId} onSelect={id => keep({ executorId: id || null })} disabled={busy} /></div>
-            <div className="session-learning__confirmation"><Button type="button" aria-label={issue?.action === 'confirm' ? 'Result needs attention · Inspect original result' : 'Confirm & send for learning'} aria-describedby={selectedChoice ? destinationDescriptionId : undefined} disabled={busy || issue?.action !== 'confirm' && (dirty || !executorId || !selectedTarget)} onClick={() => {
-              if (issue?.action === 'confirm') surface.current?.querySelector<HTMLElement>('.session-learning__confirmation .session-takeover__issue')?.scrollIntoView({ block: 'nearest' })
-              else void confirm()
-            }}>{issue?.action === 'confirm' ? 'Result needs attention · Inspect original result' : 'Confirm & send for learning'}</Button>
-              {issue?.action === 'confirm' ? issueNotice : null}</div>
+              <AgentExecutorPicker presentation="field" label="Learning Executor" unsetLabel="Choose an Executor" executors={executors} selected={executorId} onSelect={id => chooseConfirmation({ executorId: id || null })} disabled={busy || confirmationPending} /></div>
+            <div className="session-learning__confirmation"><Button type="button" aria-label={confirmationPending ? undefined : 'Confirm & send for learning'} aria-describedby={selectedChoice ? destinationDescriptionId : undefined} disabled={busy || !confirmationPending && (dirty || !executorId || !selectedTarget)}
+              onClick={confirmationPending ? () => void inspectOriginalRequest() : () => void confirm()}>{confirmationPending ? 'Inspect original request' : 'Confirm & send for learning'}</Button>
+              {confirmationPending ? issueNotice : null}</div>
           </> : null}
         </> : null}
         {[...operation.issues, ...operation.unavailable].map((item, index) => <p className="session-learning__issue" key={index}>{item.step}: {item.message}</p>)}
@@ -305,7 +369,7 @@ export function SessionLearningSurface({ source, label, sourceExecutorId, source
           </dl>
         </details>
       </>}
-      <footer className="session-takeover__footer"><span>{busy ? 'Reading the original operation…' : readingTopics ? 'Reading Topics…' : 'Your original Agent and work stay here.'}</span><Button type="button" disabled={busy} onClick={() => void refresh()}>Check original</Button></footer>
+      <footer className="session-takeover__footer"><span>{busy ? 'Reading the original operation…' : readingTopics ? 'Reading Topics…' : 'Your original Agent and work stay here.'}</span>{!confirmationPending ? <Button type="button" disabled={busy} onClick={() => void refresh()}>Check original</Button> : null}</footer>
     </div>
   </DerivedActionPage>
 }
