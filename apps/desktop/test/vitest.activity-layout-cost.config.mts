@@ -19,7 +19,12 @@ export default defineConfig({ ...base,
     const actual = candidateModule(root, file), path = relative(root, actual)
     if (!actual.startsWith(root + '/') || actual.includes('/node_modules/')) return
     let loaded = source, applied: string | null = null
-    if (path === owner && mutation && mutation !== 'ignore-resize-cause') {
+    if (path === owner && mutation === 'measure-ruler-in-render') {
+      const before = 'atCurrentTail={readingEnabled && atLoadedTail && !readingWindow.historical && !readingWindow.currentOutside}'
+      if (source.split(before).length !== 2) throw new Error('Missing original ruler reading state')
+      loaded = source.replace(before, 'atCurrentTail={Boolean(feedEl?.clientHeight && atLoadedTail && !readingWindow.historical && !readingWindow.currentOutside)}')
+      applied = mutation
+    } else if (path === owner && mutation && mutation !== 'ignore-resize-cause') {
       const before = 'if (followRef.current.following || atLoadedTail) { syncTailPosition(); return }'
       if (source.split(before).length !== 2) throw new Error('Missing exact original layout-tail gate')
       const after = mutation === 'measure-detached-layout' ? '{ syncTailPosition(); return }'

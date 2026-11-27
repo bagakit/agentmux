@@ -60,8 +60,9 @@ function geometry() {
   expect(feed).not.toBeNull(); expect(tail).not.toBeNull()
   let height = 1000, top = 600
   const writes: number[] = []
+  const readViewportHeight = vi.fn(() => 400)
   Object.defineProperties(feed, {
-    clientHeight: { configurable: true, get: () => 400 },
+    clientHeight: { configurable: true, get: readViewportHeight },
     scrollHeight: { configurable: true, get: () => height },
     scrollTop: { configurable: true, get: () => top, set: value => { top = Math.max(0, Math.min(value, height - 400)); writes.push(top) } }
   })
@@ -70,7 +71,7 @@ function geometry() {
   const scroll = async (position: number) => {
     await act(async () => { feed.scrollTop = position; feed.dispatchEvent(new Event('scroll')) })
   }
-  return { feed, tail, tailRect, writes, scroll, grow() { height += 200 }, setHeight(value: number) { height = value; top = Math.max(0, Math.min(top, height - 400)) } }
+  return { feed, tail, tailRect, readViewportHeight, writes, scroll, grow() { height += 200 }, setHeight(value: number) { height = value; top = Math.max(0, Math.min(top, height - 400)) } }
 }
 function revised(revision: number, content = originalItems[1]!.content) {
   return originalItems.map(item => ({ ...item, updatedAt: revision, ...(item.id === 'original-reply' ? { content } : {}) }))
@@ -81,6 +82,7 @@ it('does not measure the reading tail for replacement facts with an unchanged co
   const view = geometry()
   for (let revision = 3; revision < 15; revision++) await render(revised(revision))
   expect(view.tailRect, 'Unchanged content must not force reading layout before the signature decision').not.toHaveBeenCalled()
+  expect(view.readViewportHeight, 'Rendering the ruler must reuse the observed reading position').not.toHaveBeenCalled()
   expect(view.writes).toHaveLength(0)
   expect(container.querySelector('.activity-feed')).toBe(view.feed)
 })
