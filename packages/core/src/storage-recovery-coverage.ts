@@ -51,7 +51,7 @@ export async function planRecoveryCoverage(entries: readonly Entry[], retained: 
   const ordinary = entries.filter(({ manifest }) => !manifest.retainedProviderCoverage)
   const latest = ordinary[0]?.manifest
   const incompleteSources = new Set(latest?.gaps.map(gap => gap.sourceId))
-  const newerDatabase = latest && sessionDatabase(latest)
+  let sessionWitness: { createdAt: number; database: RecoveryMember } | undefined
   const dateCounts = new Map<number, number>()
   for (const { manifest } of ordinary) dateCounts.set(manifest.createdAt, (dateCounts.get(manifest.createdAt) ?? 0) + 1)
   const byId = new Map(entries.map(entry => [entry.manifest.generationId, entry]))
@@ -75,6 +75,12 @@ export async function planRecoveryCoverage(entries: readonly Entry[], retained: 
       if (memberCount) reasons.add('member-coverage')
       if (latestComplete || memberCount) sources.push({ sourceId: source.id, latestComplete, memberCount })
     }
+    // A cut kept for ordinary retention, a restore pin, or another required source
+    // survives independently of whether any Provider-only cut can be reduced.
+    if (!sessionWitness && (retained.has(manifest.generationId) || sources.some(source => source.sourceId !== providerSource))) {
+      const database = sessionDatabase(manifest)
+      if (database) sessionWitness = { createdAt: manifest.createdAt, database }
+    }
     if (!sources.length) continue
     sourcesByGeneration.set(manifest.generationId, sources)
     if (retained.has(manifest.generationId)) { reasonsByGeneration.set(manifest.generationId, reasons); continue }
@@ -84,6 +90,7 @@ export async function planRecoveryCoverage(entries: readonly Entry[], retained: 
     const originalDatabase = sources.length === 1 && sources[0]!.sourceId === providerSource && !manifest.retainedProviderCoverage &&
       dateCounts.get(manifest.createdAt) === 1 ? sessionDatabase(manifest) : undefined
     const ids = originalDatabase && provider && providerSessionIds(provider.members)
+    const newerDatabase = sessionWitness && sessionWitness.createdAt > manifest.createdAt ? sessionWitness.database : undefined
     if (!confirm || !provider || !ids?.length || !originalDatabase || !newerDatabase || originalDatabase.target !== newerDatabase.target ||
         !await confirm(originalDatabase, newerDatabase, ids)) {
       retained.add(manifest.generationId)
