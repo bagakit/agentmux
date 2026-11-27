@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { act } from 'react'
 import { expect, it, vi } from 'vitest'
 import type { AgentMuxSearchHistoryHit, AgentMuxSearchPage, AgentSessionUserMessage } from '@agentmux/core'
+import type { AgentProvider, AgentProviderPreparedNativeInput } from '../../../packages/core/src/agent-provider'
 import { AgentMuxControlServer } from '../../../packages/core/src/public-rpc-server'
 import { connectAgentMuxRpc } from '../../../packages/core/src/public-rpc-client'
 import { objectCliEnvironment, runCompiledObjectCli } from '../../../packages/core/test/helpers/object-cli-rpc'
@@ -485,6 +486,143 @@ it('the deleted original Session reads its saved input only when disclosed and c
  expect(localRecords().map(record => record.querySelector('summary span')?.textContent)).toEqual(['Exact original archived message Prior authored paragraph 中🙂'])
 })
 
+it('returns the original admission to the mounted Composer and a concurrent pending Send when its event archives the selection', async () => {
+  const original = archiveEntry(), { archived, inputReceipt, ...pending } = original
+  useAppStore.setState({ agentSteerQueues: { [agent.id]: [{ ...pending, awaitingExplicitSend: true, origin: 'manual', execution: 'immediate' }] } })
+  const submit = vi.spyOn(api.sessions, 'submitPrompt'), inspect = vi.spyOn(api.sessions, 'inspectInput')
+  const send = vi.spyOn(useAppStore.getState(), 'sendQueuedAgentSteer')
+  await dom.render(<AgentSessionComposer sessionId={agent.id} />)
+  const card = document.querySelector(`.composer-pending__card[data-operation-id="${operationId}"]`)
+  const action = [...card?.querySelectorAll('button') ?? []].find(button =>
+    button.title === '立即发送这条待发消息' || button.getAttribute('aria-label') === '立即发送这条待发消息')
+  expect(action).toBeDefined()
+  await act(async () => {
+    action!.click()
+    expect(send).toHaveBeenCalledExactlyOnceWith(agent.id, operationId)
+    const requests = [send.mock.results[0]!.value, useAppStore.getState().sendQueuedAgentSteer(agent.id, operationId)]
+    useAppStore.getState().applyEvent({ type: 'core', hostId: agent.hostId, event: { type: 'agent-input', receipt: inputReceipt! } })
+    expect(useAppStore.getState().agentSteerQueues[agent.id]?.[0]?.archived).toBe(true)
+    await expect(Promise.all(requests)).resolves.toEqual(['submitted', 'submitted'])
+  })
+  await expect(useAppStore.getState().sendQueuedAgentSteer(agent.id, operationId)).resolves.toBe('submitted')
+  expect(document.querySelector('.composer-feedback')).toBeNull()
+  expect(submit).not.toHaveBeenCalled()
+  expect(inspect).not.toHaveBeenCalled()
+})
+
+it.each(['admitted', 'still waiting', 'different input', 'accepted event before eviction', 'reader unavailable'] as const)(
+  'reads the frozen Core key when the pending row leaves memory before Send returns (%s)', async outcome => {
+    const original = archiveEntry(), accepted = original.inputReceipt!
+    const waiting = { ...accepted, status: 'waiting' as const, observation: 'owned' as const,
+      control: { ref: accepted.ref, state: 'enabled' as const, at: 19 } }
+    const { archived, inputReceipt, ...pending } = original
+    useAppStore.setState({ agentSteerQueues: { [agent.id]: [{ ...pending, freshComposerIntent: true,
+      origin: 'manual', execution: 'immediate', promptCondition: null }] } })
+    const inspect = vi.spyOn(api.sessions, 'inspectInput').mockResolvedValue(outcome === 'admitted' ? accepted
+      : outcome === 'still waiting' ? waiting : archiveEntry('another-input').inputReceipt!)
+    if (outcome === 'reader unavailable' || outcome === 'accepted event before eviction') inspect.mockRejectedValue(new Error('Fixture reader offline'))
+    const submit = vi.spyOn(api.sessions, 'submitPrompt').mockImplementation(async () => {
+      // Hydration may replace the hot queue whether or not this window observed acceptance.
+      if (outcome === 'accepted event before eviction') useAppStore.getState().applyEvent({
+        type: 'core', hostId: agent.hostId, event: { type: 'agent-input', receipt: accepted } })
+      useAppStore.setState({ agentSteerQueues: {}, sessions: [{ ...agent, control: { ...agent.control, run: { runId: 'later-run' } } }] })
+      return waiting
+    })
+    const rejoin = vi.spyOn(api.sessions, 'rejoinInputWaiting')
+    await expect(useAppStore.getState().sendQueuedAgentSteer(agent.id, operationId)).resolves.toBe(
+      outcome === 'admitted' || outcome === 'accepted event before eviction' ? 'submitted' : 'unconfirmed')
+    if (outcome === 'accepted event before eviction') expect(inspect).not.toHaveBeenCalled()
+    else expect(inspect).toHaveBeenCalledExactlyOnceWith(agent.control, accepted.key)
+    expect(submit).toHaveBeenCalledTimes(1)
+    expect(rejoin).not.toHaveBeenCalled()
+  })
+
+it('a manual archive plus another Run receipt cannot confirm a pending Send', async () => {
+  const original = archiveEntry(), { archived, inputReceipt, ...pending } = original
+  useAppStore.setState({ agentSteerQueues: { [agent.id]: [pending] } })
+  const submit = vi.spyOn(api.sessions, 'submitPrompt')
+  const request = useAppStore.getState().sendQueuedAgentSteer(agent.id, operationId)
+  useAppStore.setState({ agentSteerQueues: { [agent.id]: [{ ...pending, archived: true }] } })
+  const foreignKey = { ...inputReceipt!.key, expectedRun: { runId: 'another-run' } }
+  useAppStore.getState().applyEvent({ type: 'core', hostId: agent.hostId,
+    event: { type: 'agent-input', receipt: { ...inputReceipt!, key: foreignKey } } })
+  await expect(request).rejects.toMatchObject({ code: 'CONTROL_REQUEST_CONFLICT' })
+  expect(submit).not.toHaveBeenCalled()
+})
+
+it.each(['native', 'terminal'] as const)('settles a compiled CLI Send through the original Core and SQLite archive after hot eviction (%s)', async carrier => {
+  const { rpcOwnerFixture } = await import('../../../packages/core/test/helpers/public-rpc-owner')
+  const { RuntimeController } = await import('../src/main/runtime-controller')
+  const source = { providerId: 'codex', nativeSessionId: 'original-archive-thread' }
+  const core = await rpcOwnerFixture([agent.id])
+  const nativeSend = vi.fn<AgentProviderPreparedNativeInput['send']>(async () => ({ outcome: 'admitted' as const, turnId: 'archive-turn' }))
+  if (carrier === 'native') {
+    const session = (await core.store.readMetadata(agent.id))!
+    const actor = { protocolId: 'archive-test', actorId: 'archive-actor', lifecycleOperationId: 'archive-launch',
+      token: 'a'.repeat(64), launch: { command: 'codex', args: [] } }
+    await core.store.compareAndSwap(session, { ...session, nativeActor: actor, nativeHandle: {
+      kind: 'provider', providerId: source.providerId, sessionId: source.nativeSessionId } })
+    await core.inner.registry.load('local')
+    core.inner.kernel.status = vi.fn(async (id: string) => ({ ...core.run(id), pid: 1234 }))
+    const provider = Reflect.get(core.client, 'providers').get(source.providerId) as Required<Pick<AgentProvider, 'prepareNativeInput'>>
+    vi.spyOn(provider, 'prepareNativeInput').mockImplementation(async (_context, selected) => ({
+      plan: { kind: 'native-rpc', operation: 'start-or-steer', protocolId: actor.protocolId, actorId: actor.actorId,
+        sourceId: JSON.stringify([selected.providerId, selected.nativeSessionId]), threadId: selected.nativeSessionId },
+      assertCurrent: async () => {}, dispose: () => {}, send: nativeSend
+    }))
+  }
+  const userState = new WorkbenchUserStateStore(join(core.root, 'desktop-settings'))
+  const runtime = Object.assign(Object.create(RuntimeController.prototype), {
+    hosts: new Map([[agent.hostId, { client: core.client, activeOperations: 0, operationRevision: 0 }]]),
+    hostOperations: new Map(), hostReconfigurationReservations: new Set()
+  }) as InstanceType<typeof RuntimeController>
+  const server = new AgentMuxControlServer({ socketPath: join(core.root, 'desktop.sock'), execute: request => useAppStore.getState().executeControl(request) })
+  const { archived, inputReceipt, ...pending } = archiveEntry()
+  if (carrier === 'native') pending.directInputBinding = { expectedRun: agent.control.run, admissionIntent: { kind: 'session-conversation' } }
+  useAppStore.setState({ agentSteerQueues: { [agent.id]: [{ ...pending, freshComposerIntent: true,
+    origin: 'manual', execution: 'immediate', promptCondition: null }] } })
+  const submit = vi.spyOn(api.sessions, 'submitPrompt').mockImplementation(async (route, text, id, binding, choice, human, note) => {
+    const first = await runtime.submitPrompt(route, text, id, binding, undefined, choice, human, note)
+    if (!first || !('key' in first)) throw Error('Expected a typed Core input receipt')
+    await vi.waitFor(async () => expect((await runtime.inspectInput(route, first.key))?.status).toBe(carrier === 'native' ? 'admitted' : 'terminal-confirmed'))
+    const confirmed = await runtime.inspectInput(route, first.key)
+    await userState.write(JSON.stringify({ version: 1, state: { agentSteerQueues: { [agent.id]: [
+      { ...pending, archived: true, inputIntakeStarted: true, inputReceipt: confirmed }
+    ] } } }))
+    useAppStore.setState({ agentSteerQueues: {} })
+    return first
+  })
+  const lookup = vi.spyOn(api.sessions, 'inspectInput').mockImplementation((route, key) => runtime.inspectInput(route, key))
+  vi.spyOn(api.ui, 'readWorkbenchInputArchive').mockImplementation(query => userState.readInputArchive(query))
+  const send = () => runCompiledObjectCli(['--endpoint', `unix:${server.path}`, 'message', 'pending', 'send',
+    '--session', agent.id, '--pending-id', operationId], objectCliEnvironment(core.root))
+  try {
+    await server.start()
+    const first = await send()
+    expect(first.stderr).toBe('')
+    expect(JSON.parse(first.stdout).result).toMatchObject({ pendingId: operationId, disposition: 'submitted' })
+    const second = await send()
+    expect(second.stderr).toBe('')
+    expect(JSON.parse(second.stdout).result).toMatchObject({ pendingId: operationId, disposition: 'submitted',
+      message: { text: originalText, delivery: 'confirmed', archived: true } })
+    expect(submit).toHaveBeenCalledOnce()
+    expect(lookup).toHaveBeenCalledExactlyOnceWith(agent.control, inputReceipt!.key)
+    const writes = vi.mocked(core.inner.kernel.input as (id: string, input: { data: string }) => unknown).mock.calls
+    if (carrier === 'native') {
+      expect(nativeSend).toHaveBeenCalledOnce()
+      const [text, plan] = nativeSend.mock.calls[0]!
+      expect(text).toBe(originalText)
+      expect(plan.threadId).toBe(source.nativeSessionId)
+      const correlation = JSON.parse(Buffer.from(plan.clientCorrelation!.split('.')[1]!, 'base64url').toString('utf8'))
+      expect(correlation.key).toEqual(inputReceipt!.key)
+      expect(writes).toHaveLength(0)
+    } else expect(writes.map(([, request]) => request.data).join('').split(originalText)).toHaveLength(2)
+  } finally {
+    await server.stop()
+    await core.close()
+  }
+})
+
 it('compiled CLI and public RPC retain confirmed cold archives and exact operation semantics', async () => {
   const root = await mkdtemp(join(tmpdir(), 'am-archive-'))
   const server = new AgentMuxControlServer({ socketPath: join(root, 'control.sock'), execute: request => useAppStore.getState().executeControl(request) })
@@ -505,6 +643,11 @@ it('compiled CLI and public RPC retain confirmed cold archives and exact operati
     ])
     expect(read.mock.calls.map(([params]) => params)).toEqual([{ ownerKey: agent.id, limit: 100 }, { ownerKey: agent.id, limit: 100, after: 'archive-next' }])
     const target = { agentSessionId: agent.id, pendingId: operationId, expectedText: originalText }
+    const send = await runCompiledObjectCli(['--endpoint', `unix:${server.path}`, 'message', 'pending', 'send',
+      '--session', agent.id, '--pending-id', operationId], objectCliEnvironment(root))
+    expect(send.stderr).toBe('')
+    expect(send.code).toBe(0)
+    expect(JSON.parse(send.stdout).result).toMatchObject({ disposition: 'submitted', message: { pendingId: operationId, delivery: 'confirmed', archived: true } })
     await expect(client.call('message.pending.archive', target)).resolves.toMatchObject({ changed: false, message: { pendingId: operationId, delivery: 'confirmed', text: originalText } })
     await expect(client.call('message.pending.restore', target)).rejects.toThrow('Core confirmed this original input')
     expect(read).toHaveBeenLastCalledWith({ ownerKey: agent.id, operationId, limit: 2 })
