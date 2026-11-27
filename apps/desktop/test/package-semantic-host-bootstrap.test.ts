@@ -38,12 +38,14 @@ vi.mock('node:child_process', async importOriginal => {
       if (args[0] === 'list') return { stdout: 'PID\tStatus\tLabel\n-\t0\tprivate-unrelated-service\n', stderr: '' }
     }
     if (command === '/bin/ps') {
-      if (args[0] === '-p' && Number(args[1]) !== f.row.pid) throw Object.assign(new Error('Private PID absent'), { code: 1 })
+      if (args[0] === '-p' && !args[1]!.split(',').map(Number).includes(f.row.pid))
+        throw Object.assign(new Error('Private PID absent'), { code: 1, stdout: '', stderr: '' })
       const r = f.row
       return { stdout: `${r.uid} ${r.pid} ${r.ppid} ${r.birth} ${r.command}\n`, stderr: '' }
     }
-    if (command === '/usr/bin/python3') return { stdout: JSON.stringify([{ ...f.row, mode: f.mode,
-      executable: join(f.app, 'Contents/MacOS/AgentMux') }]), stderr: '' }
+    if (command === process.execPath && args[1] === '--node-modes' && args.slice(2).map(Number).includes(f.row.pid))
+      return { stdout: JSON.stringify([{ ...f.row, mode: f.mode,
+        executable: join(f.app, 'Contents/MacOS/AgentMux') }]), stderr: '' }
     throw new Error('Unowned installer OS command: ' + command)
   }
   return { ...actual, execFile: Object.assign((...args: Parameters<typeof actual.execFile>) => actual.execFile(...args),
@@ -60,8 +62,9 @@ it.runIf(process.platform === 'darwin' && process.arch === 'arm64')('default sem
     for (const key of Object.keys(process.env)) if (/^(AGENTMUX_|CTXMUX_)/u.test(key)) vi.stubEnv(key, undefined)
     for (const [key, value] of Object.entries(scope.env)) if (/^(AGENTMUX_|CTXMUX_)/u.test(key)) vi.stubEnv(key, value)
     const sdk = await scope.client()
-    run = await sdk.createTerminal({ createOperationId: 'semantic-tool-original-run', workspacePath: scope.root,
+    const created = await sdk.createTerminal({ createOperationId: 'semantic-tool-original-run', workspacePath: scope.root,
       command: process.execPath, args: ['-e', "process.stdin.setEncoding('utf8');process.stdin.on('data',s=>process.stdout.write('tool-echo:'+s))"] })
+    run = { runId: created.runId }
     const attached = await sdk.attachTerminal(run.runId, 0), cursor = attached.run.acceptedInputBytes!
     const input = 'before-bootstrap\n', native = scope.owner.ctxmux!
     await sdk.writeTerminal(run, { ownerInstanceId: native.instanceId, operationId: 'semantic-tool-before', expectedByte: cursor, data: input })
