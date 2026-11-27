@@ -138,7 +138,7 @@ function MoteWorkfaceBody({ scope, workspaceId, topicId, floating = false, visib
     setLocal({ owner, section: 'discussion', member: false, original: false, start: true })
   }
   const startRollover = useCallback((rollover: MoteRolloverStart) => {
-    if (JSON.stringify(rollover.decision.target) !== JSON.stringify(dialogue?.target)) return false
+    if (!dialogue?.target || !sameMotePreferencesTarget(rollover.decision.target, dialogue.target)) return false
     setLocal({ owner, section: 'discussion', member: false, original: false, start: true, rollover })
     return true
   }, [owner, dialogue?.target])
