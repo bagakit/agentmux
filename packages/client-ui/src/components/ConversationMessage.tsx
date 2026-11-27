@@ -45,7 +45,7 @@ import type { ConversationTraceDisclosure } from '../lib/conversation-trace-disc
 
 import { SubmissionPopoverReading } from './ConversationLinkedReceipt.js'
 import { ConversationPersonIdentity } from './ConversationPersonIdentity.js'
-import { ConversationSubmissionMetadata } from './ConversationSubmissionMetadata.js'
+import { ConversationPrimaryReceipt, ConversationSubmissionMetadata } from './ConversationSubmissionMetadata.js'
 import { ConversationSourceLabels } from './ConversationSourceLabels.js'
 import type { ConversationSources } from '../lib/conversation-sources.js'
 
@@ -55,6 +55,7 @@ export type ConversationMessageProps = {
   active?: boolean
   /** A captured input receipt keeps this exact message reader with quieter chrome. */
   sendReceipt?: boolean
+  primarySubmission?: ConversationSourceRecord
   showInputSource?: boolean
   /** Original record title: system disclosure heading or compact Provider speech context. */
   recordTitle?: string
@@ -222,7 +223,7 @@ function ConversationCollaborationOriginal({ parts, identity, hasResources }: {
 /** A readable message, shared by Activity, native history and Gallery. The host owns identity
  * resolution, timeline ordering, file destinations and continuation; this component owns display. */
 export function ConversationMessage({
-  active = true, sendReceipt = false, compact: compactLayout = false, processContent = false, continuation = false, expandedContent = false, bodyExpanded, onBodyExpandedChange, expandedOriginals, onOriginalExpandedChange, detailsOnlyMetadata = false, sourceLabelsInDetails = false, recordTitle, messagePhase, recordedIdentity = false, nativeCollaboration: explicitNativeCollaboration, messageDetails, messageStatus, renderSubmissionOriginal, readNativeSubmissionText, messageActions, located = false, copyText, onCopy, copyInParent = false,
+  active = true, sendReceipt = false, primarySubmission, compact: compactLayout = false, processContent = false, continuation = false, expandedContent = false, bodyExpanded, onBodyExpandedChange, expandedOriginals, onOriginalExpandedChange, detailsOnlyMetadata = false, sourceLabelsInDetails = false, recordTitle, messagePhase, recordedIdentity = false, nativeCollaboration: explicitNativeCollaboration, messageDetails, messageStatus, renderSubmissionOriginal, readNativeSubmissionText, messageActions, located = false, copyText, onCopy, copyInParent = false,
   speaker: recordedSpeaker, conversationEvent, originalRole, sources, conversationSessionId, itemRef, inputSource, publicContent, declaredTrigger, inputContext, inputContextSource, showInputSource = true, executionHostId, describeSpeaker, name, providerId, content, contentBoundary = 'wire', referenceEvidence, a2aNotificationId, notificationRecords, locatedSourceKey, messageTiming, messageHeaderTime, messageBadge, directMessage, contextInDetails, questionAnswers, questionDiagnostic, status, createdAt, timeFormatter, origin, workspaceRoot = '', homeDir = '', messageId = '',
   openWorkspaceFile, readPastedImage, readHistoryResource, nativeResourceRecord, openHttpLink, onContinue, selectionAction = 'annotate', onSelectAnnotation, expandedTraces: controlledTraces, onToggleTrace: controlledToggle, traceDisclosure
 }: ConversationMessageProps) {
@@ -424,6 +425,8 @@ export function ConversationMessage({
           {...(expandedOriginals ? { expandedRecords: expandedOriginals } : {})} {...(onOriginalExpandedChange ? { onOpenChange: onOriginalExpandedChange } : {})}
           {...(locatedSourceKey ? { locatedSourceKey } : {})} {...(renderSubmissionOriginal ? { renderOriginal: renderSubmissionOriginal } : {})} /> : null
   // In a speech bubble the original submission stays mounted once, next to its native body.
+  const primaryReceipt = primarySubmission && recordedSpeaker?.role === 'human'
+    ? <ConversationPrimaryReceipt record={primarySubmission} active={active} renderClock={renderClock} /> : null
   const bubbleSubmissions = inputSource?.kind === 'native' && hasContent && !compact && !embeddedContent && !isTraceOnly &&
     (speaker?.role === 'human' || speaker?.role === 'external') ? submissionMetadata : null
   const inlineSubmissions = bubbleSubmissions ? null : submissionMetadata
@@ -463,7 +466,7 @@ export function ConversationMessage({
       {recordTitle && !eventFace && !isSystemContext && !nativeCollaboration ? <span className="log-turn__sender-kind">{recordTitle}</span> : null}
       {hasQuestionAnswers ? <span className="log-turn__sender-kind">问题答复</span> : null}
       {status === 'streaming' ? <span className="log-row__chip" role="status"><SemanticIcon name="status.streaming" size={12} />{eventFace ? '记录中' : 'Streaming'}</span> : null}
-      {status === 'failed' ? <span className="log-row__chip log-row__chip--failed" role="status">{platform.renderIcon('failed', 12)}{eventFace ? '失败' : 'Failed'}</span> : null}
+      {status === 'failed' && !primaryReceipt ? <span className="log-row__chip log-row__chip--failed" role="status">{platform.renderIcon('failed', 12)}{eventFace ? '失败' : 'Failed'}</span> : null}
       {status === 'unverified' ? <span className="log-row__chip log-row__chip--unverified" role="status">{platform.renderIcon('neutral', 12)}{eventFace ? '待确认' : 'Unverified'}</span> : null}
     </>,
     time: embeddedContent ? null : messageHeaderTime ?? (messageTiming ? null : recordedTime),
@@ -561,7 +564,7 @@ export function ConversationMessage({
         : <ConversationSpeechCard {...card} bodyFirst={bodyFirst} person={person} senderIdentity={unverifiedEnvelope || detailsOnlyMetadata ? null : senderIdentity} sender={
           bodyFirst && recordedUnknown && !unverifiedEnvelope ? null : <span className="log-turn__who">{unverifiedEnvelope || recordedUnknown ? displayName : agentReference ? senderName : isDeclaredSender ? prefix.packet?.name ?? prefix.sourceLabel : displayName}</span>
         } />}
-      {bubbleSubmissions}
+      {primaryReceipt ?? bubbleSubmissions}
       {messageTiming}
       {(!primaryNotice || savedNotificationOrigin || moteNotice) && noticeDetails()}
       {questionDiagnostic ? <p className="agent-interaction__error" role="status" data-question-reply-diagnostic={questionDiagnostic.code}>{questionDiagnostic.message}</p> : null}

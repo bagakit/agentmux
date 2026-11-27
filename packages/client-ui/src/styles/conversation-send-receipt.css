@@ -49,8 +49,8 @@
 }
 .conversation-receipt-mark > time { display: none; font-variant-numeric: tabular-nums; color: var(--text-3); }
 .conversation-submission:not(:only-child) > .conversation-send-receipt > .conversation-receipt-mark > time { display: inline; }
-.conversation-receipt-mark:is(:hover, [aria-expanded='true']) { background: transparent; color: var(--text); }
-.conversation-receipt-mark[aria-expanded='true'] svg { border-radius: 50%; background: var(--wash-2); box-shadow: 0 0 0 3px var(--wash-2); }
+.conversation-receipt-mark:is(:hover, [aria-expanded='true']), details[open] > summary.conversation-receipt-mark { background: transparent; color: var(--text); }
+.conversation-receipt-mark[aria-expanded='true'] svg, details[open] > summary.conversation-receipt-mark svg { border-radius: 50%; background: var(--wash-2); box-shadow: 0 0 0 3px var(--wash-2); }
 .conversation-receipt-mark > [data-semantic-icon='conversation.delivery-admitted'] {
   width: 12px; height: 12px; color: var(--text-3);
 }
@@ -82,7 +82,7 @@
     > .conversation-submissions { position: absolute; grid-column: auto; inset-inline-end: 100%; bottom: 0; }
     > .conversation-submissions .conversation-receipt-mark { width: 44px; min-height: 30px; flex-direction: column; gap: 1px; padding: 2px 0; line-height: 1.1; }
     > .conversation-submissions .conversation-receipt-mark:focus-visible { outline-offset: -2px; }
-    > .conversation-submissions .conversation-receipt-mark > [data-semantic-icon='conversation.delivery-admitted'] {
+    > .conversation-submissions .conversation-receipt-mark > :is(svg, .conversation-send-receipt__activity) {
       align-self: flex-end; margin-inline-end: 3px;
     }
     /* The last line stays the reference in wrapped messages and either author layout. */
@@ -103,9 +103,9 @@
   @supports (anchor-scope: --send-clock) {
     .log-turn[data-message-bubble]:has(> .log-turn__head > .log-turn__identity > .log-turn__time):has(> .conversation-submissions > :only-child > [data-receipt-tail] > .conversation-receipt-mark:not([hidden])) {
       anchor-scope: --send-clock;
-      > .log-turn__head > .log-turn__identity > .log-turn__time { anchor-name: --send-clock; margin-inline-end: 42px; }
+      > .log-turn__head > .log-turn__identity > .log-turn__time { anchor-name: --send-clock; margin-inline-end: var(--receipt-clock-hit-width, 42px); }
       > .conversation-submissions { position: absolute; position-anchor: --send-clock; left: anchor(right); top: anchor(center); transform: translateY(-50%); }
-      > .conversation-submissions .conversation-receipt-mark { width: 42px; min-height: 28px; flex-direction: column; gap: 1px; padding: 2px 0; line-height: 1.1; }
+      > .conversation-submissions .conversation-receipt-mark { width: var(--receipt-clock-hit-width, 42px); min-height: var(--receipt-clock-hit-height, 28px); flex-direction: column; gap: 1px; padding: 2px 0; line-height: 1.1; }
     }
   }
 }
@@ -113,14 +113,14 @@
 /* Hidden original disclosures keep their DOM and stop their pending visual work. */
 [hidden] .conversation-send-receipt__activity .semantic-icon-motion,
 [inert] .conversation-send-receipt__activity .semantic-icon-motion,
-[data-receipt-active='false'] .conversation-send-receipt__activity .semantic-icon-motion { --icon-spin-animation: none; animation-play-state: paused; }
+[data-receipt-active='false'] .conversation-send-receipt__activity .semantic-icon-motion { --icon-spin-animation: none; --icon-orbit-animation: none; animation-play-state: paused; }
 @media (max-width: 620px) {
   .conversation-send-receipt:not([data-linked-native-body]) .conversation-send-receipt__summary > time { display: none; }
   .conversation-send-receipt[data-receipt-mode='compact']:not([data-linked-native-body]) > .message-disclosure > summary > .message-disclosure__action { font-size: 0; gap: 0; }
   .conversation-send-receipt[data-receipt-mode='compact'] > .message-disclosure > summary > .message-disclosure__action > svg { width: 12px; height: 12px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .conversation-send-receipt__activity .semantic-icon-motion { --icon-spin-animation: none; animation-play-state: paused; }
+  .conversation-send-receipt__activity .semantic-icon-motion { --icon-spin-animation: none; --icon-orbit-animation: none; animation-play-state: paused; }
 }
 
 /* Keep the original document and its technical appendix inside one scrollable surface. */
@@ -148,3 +148,19 @@
 .conversation-original-json > summary::-webkit-details-marker { display: none; }
 .conversation-original-json[open] > summary > svg { transform: rotate(90deg); }
 .conversation-original-json > summary:is(:hover, :focus-visible) { color: var(--text); }
+
+/* A status can change while the same message and disclosure remain focused. */
+[data-receipt-tail] > .conversation-receipt-mark { position: relative; }
+.conversation-receipt-mark > .conversation-send-receipt__activity {
+  width: 12px; height: 12px; margin: 0; justify-content: center;
+}
+.conversation-receipt-mark [data-semantic-icon='conversation.delivery-sending'] { width: 11.25px; height: 11.25px; color: var(--text-3); }
+@container conversation-reading (min-width: 461px) {
+  .log-turn[data-message-bubble] > .conversation-submissions > :only-child > [data-receipt-tail] > .conversation-receipt-mark:has(> span:not(.conversation-send-receipt__activity)) {
+    width: max-content; min-width: 44px; flex-direction: row-reverse; gap: 3px;
+    > svg { align-self: center; margin: 0 3px 0 0; }
+  }
+}
+@media (pointer: coarse) {
+  .log-turn[data-message-bubble] { --receipt-clock-hit-width: 44px; --receipt-clock-hit-height: 44px; }
+}

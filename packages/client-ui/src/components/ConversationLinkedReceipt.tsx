@@ -17,11 +17,11 @@ function holdsReading(node: HTMLElement | null) {
 /** The receipt and its original share an anchor, one dialog and the exact captured reader. */
 export function ConversationLinkedReceipt({ mark, clock, compact, hide, reveal, repeatsBody, recordDetails, openOriginal, onOpenChange, children }: {
   mark: ConversationReceiptMark; clock: string; compact: boolean; hide: boolean; reveal: boolean
-  repeatsBody(): boolean
+  repeatsBody?(): boolean
   recordDetails: ReactNode
   openOriginal?: boolean | undefined
   onOpenChange?: ((open: boolean) => void) | undefined
-  children: ReactNode
+  children?: ReactNode
 }) {
   const id = useId()
   const trigger = useRef<HTMLButtonElement>(null)
@@ -33,7 +33,7 @@ export function ConversationLinkedReceipt({ mark, clock, compact, hide, reveal, 
   const readingInline = holdsReading(inline.current)
   const showInline = !page && (!compact || readingInline)
   const visible = !hide || Boolean(page || reveal || openOriginal) || holdsReading(trigger.current)
-  const showRecordLink = page === 'status' && repeatsBody()
+  const showRecordLink = page === 'status' && (children == null || repeatsBody?.())
   const previousPage = useRef(page)
   useEffect(() => {
     const doc = inline.current?.ownerDocument
@@ -91,8 +91,8 @@ export function ConversationLinkedReceipt({ mark, clock, compact, hide, reveal, 
       </div>}
       {page === 'record' && <section className="conversation-receipt-record">
         {recordDetails}
-        <button type="button" className="conversation-receipt-panel__original" onClick={readOriginal}>
-          查看完整原提交<SemanticIcon name="navigation.disclosure" size={12} aria-hidden="true" /></button>
+        {children != null && <button type="button" className="conversation-receipt-panel__original" onClick={readOriginal}>
+          查看完整原提交<SemanticIcon name="navigation.disclosure" size={12} aria-hidden="true" /></button>}
       </section>}
       {read && <Activity mode={page === 'original' ? 'visible' : 'hidden'}><div className="conversation-submission-reader" data-reading-original={page === 'original' || undefined}><SubmissionPopoverReading.Provider value>{children}</SubmissionPopoverReading.Provider></div></Activity>}
     </ConversationDetailPopover>
