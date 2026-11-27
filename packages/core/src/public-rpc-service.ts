@@ -61,7 +61,7 @@ import { isImageMethod, parseImageParams, parseImageResult, type AgentMuxRpcImag
 import { agentPromptSubmissionOutcome, isHumanPromptAdmission } from './agent-input-wait.js'
 import { moteMainHandoverInputId, moteMainBindingDefaults, moteMainBaseline, spatialAgentOpenRecord, isSpatialAgentAssociation, spatialAgentAssociationRecord } from './spatial-agent-open-contract.js'
 import { agentTakeoverInput } from './agent-takeover-context.js'
-import { composeAgentDerivedAction, isAgentBuiltInDerivedActionId, parseAgentDerivedActionFields } from './agent-derived-actions.js'
+import { composeAgentDerivedAction, isAgentBuiltInDerivedActionId, parseAgentDerivedActionFields, supportsAgentDerivedActionSources } from './agent-derived-actions.js'
 import { moteMainBindingNext, reconcileMoteMainSetup } from './mote/main-setup.js'
 import { isMoteDialogueMethod, moteHeartbeatFaultPause, parseMoteDialogueParams, parseMoteDialogueResult, sameMoteMainEntrySource, unconfirmedMoteMainEntryOperation, type MoteDialoguePort, type MoteDialogueMethod } from './mote/dialogue.js'
 import { handsonBackgroundCandidate, isMoteHandsonMethod, parseMoteHandsonParams, parseMoteHandsonResult,
@@ -884,7 +884,8 @@ export class AgentMuxRpcService {
       : (await this.execute(rpcControlRequest('settings.derived-actions.inspect', { id: actionId }), undefined, context) as { item?: { value?: unknown } })
     if (!found?.item) throw new AgentMuxError('The saved derived action is unavailable on this endpoint. Nothing was started.', 'CONTROL_UNAVAILABLE')
     const action = parseAgentDerivedActionFields(found.item.value)
-    const owner = await this.owner(source.agentSessionId, true)
+    if (!supportsAgentDerivedActionSources(action, 1)) throw new AgentMuxError('This action requires multiple source Agents. Select them in Focus and choose one destination.', 'INVALID_DERIVED_ACTION')
+    const owner = await this.owner(source.agentSessionId, true, caller?.hostId)
     const session = owner.session
     const { content: _shorthand, ...rest } = params as Record<string, unknown>
     if (action.base === 'fork') {

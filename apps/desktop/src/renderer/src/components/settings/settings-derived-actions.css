@@ -44,7 +44,9 @@
 .derived-actions__base { margin: 0; padding: 0; border: 0; min-width: 0; }
 .derived-actions__base legend { margin-bottom: var(--sp-3); color: var(--text-2); font-size: var(--fs-meta); }
 .derived-actions__bases { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-3); }
+.derived-actions__scope-choices { display: flex; flex-wrap: wrap; gap: var(--sp-3); }
 .derived-actions__base-choice { position: relative; display: flex; align-items: flex-start; gap: var(--sp-4); min-width: 0; padding: var(--sp-4); border-radius: var(--radius); color: var(--text-2); background: var(--surface-1); cursor: pointer; font-size: var(--fs-body); }
+.derived-actions__base-choice.derived-actions__scope-choice { padding-block: var(--sp-2); }
 .derived-actions__base-choice:hover { background: var(--surface-2); }
 .derived-actions__base-choice[data-selected] { color: var(--text); background: color-mix(in srgb, var(--green) 8%, var(--surface-2)); box-shadow: var(--hl); }
 .derived-actions__base-choice:has(.settings-choice-radio:focus-visible) { outline: 2px solid var(--focus-line); outline-offset: 2px; }
@@ -60,6 +62,8 @@
 /* Placement: the real derived group in miniature; the current item carries the only emphasis. */
 .derived-actions__block { display: grid; gap: var(--sp-3); margin-top: var(--sp-5); }
 .derived-actions__block h4 { margin: 0; color: var(--text-2); font-size: var(--fs-meta); font-weight: 500; }
+.derived-actions__preview-grid { display: flex; flex-wrap: wrap; gap: var(--sp-4); }
+.derived-actions__preview-grid > div { display: grid; align-content: start; gap: var(--sp-3); flex: 0 1 248px; min-width: 0; }
 .derived-actions__menu { display: grid; gap: 1px; width: min(100%, 300px); margin: 0; padding: var(--sp-2); border-radius: var(--radius); background: var(--surface-1); box-shadow: var(--hl), 0 8px 24px -16px rgb(0 0 0 / .45); list-style: none; }
 .derived-actions__menu li { display: flex; align-items: center; gap: var(--sp-3); min-height: 26px; padding: 0 var(--sp-3); border-radius: var(--radius-sm); color: var(--text-3); font-size: var(--fs-meta); }
 .derived-actions__menu li span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

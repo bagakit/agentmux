@@ -52,7 +52,7 @@ export function derivedActionItems(config: Pick<SettingsResourceConfiguration, '
   const hidden = new Set<string>(saved.hidden ?? [])
   return [
     ...AGENT_BUILT_IN_DERIVED_ACTIONS.map(action => ({ id: action.id, readonly: true,
-      value: { label: action.label, base: action.base, description: action.description, hidden: hidden.has(action.id) } as Fields })),
+      value: { label: action.label, base: action.base, sourceCount: action.sourceCount, description: action.description, hidden: hidden.has(action.id) } as Fields })),
     ...(saved.actions ?? []).map(({ id, ...value }) => ({ id, value: structuredClone(value) as Fields }))
   ]
 }

@@ -1,8 +1,8 @@
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { ComposerTextarea, Switch, TextInput } from '@agentmux/client-ui/input'
 import {
-  AGENT_BUILT_IN_DERIVED_ACTIONS, AGENT_DERIVED_ACTION_LIMITS, parseAgentDerivedActionFields,
-  type AgentBuiltInDerivedActionId, type AgentDerivedAction, type AgentDerivedActionsConfig
+  AGENT_BUILT_IN_DERIVED_ACTIONS, AGENT_DERIVED_ACTION_LIMITS, parseAgentDerivedActionFields, supportsAgentDerivedActionSources,
+  type AgentBuiltInDerivedActionId, type AgentDerivedAction, type AgentDerivedActionsConfig, type AgentDerivedActionSourceCount
 } from '@agentmux/core/agent-derived-actions'
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Button } from '@agentmux/client-ui/components/Button'
@@ -38,9 +38,14 @@ const OFFICIAL_FACTS: Record<AgentBuiltInDerivedActionId, readonly [string, stri
 }
 function OfficialIcon({ id }: { id: AgentBuiltInDerivedActionId }) { const Icon = OFFICIAL_ICONS[id]; return <Icon size={13} /> }
 const BASES = [
-  { value: 'new-agent', label: 'A new Agent reads the original work', detail: 'Choose any Agent when you start it. It reads the original conversation and records first.' },
+  { value: 'new-agent', label: 'An Agent reads the selected work', detail: 'Choose one destination Agent. It receives your instruction and the references it needs.' },
   { value: 'fork', label: 'Fork the current conversation', detail: 'The same Provider continues a copy of the conversation and receives this instruction first.' }
 ] as const
+const SOURCE_COUNTS: readonly { value: AgentDerivedActionSourceCount; label: string }[] = [
+  { value: 'single', label: 'One Agent' },
+  { value: 'multiple', label: 'Multiple Agents' },
+  { value: 'both', label: 'One or multiple Agents' }
+]
 /** Unsaved examples; saving makes them ordinary actions the user owns. */
 const STARTING_POINTS = [
   { label: 'Review this work', base: 'new-agent', instruction: 'Review the original Agent’s changes. Find concrete bugs and regressions, cite files and explain why each matters. Do not edit files.' },
@@ -82,8 +87,9 @@ export function DerivedActionsSettingsPane({ config, active, onSave }: {
   const official = AGENT_BUILT_IN_DERIVED_ACTIONS.find(action => action.id === selected)
   const custom = Object.hasOwn(resource.value, selected) ? resource.value[selected] : undefined
   const problems = new Map(drafts.flatMap(draft => {
-    try { parseAgentDerivedActionFields({ label: draft.label, base: draft.base, instruction: draft.instruction, ...(draft.executorId ? { executorId: draft.executorId } : {}) }); return [] }
-    catch (error) { return [[draft.id, error instanceof Error ? error.message : String(error)] as const] }
+    const { id, ...fields } = draft
+    try { parseAgentDerivedActionFields(fields); return [] }
+    catch (error) { return [[id, error instanceof Error ? error.message : String(error)] as const] }
   }))
   const activeProblem = custom ? problems.get(custom.id) : undefined
   const hiddenDirty = visibility.dirty
@@ -113,6 +119,7 @@ export function DerivedActionsSettingsPane({ config, active, onSave }: {
       const next = { ...current[id]!, ...patch }
       // A fork continues its own Provider, so it never keeps a default Agent; "Ask each time" clears it.
       if (next.base === 'fork' || !next.executorId) delete next.executorId
+      if (next.base === 'fork' && next.sourceCount !== 'single') delete next.sourceCount
       return { ...current, [id]: next }
     })
   }
@@ -146,9 +153,9 @@ export function DerivedActionsSettingsPane({ config, active, onSave }: {
       <span className="prompt-library__scope derived-actions__detail"><span>{detail}</span></span>
     </button>
   // A faithful miniature of the real derived group, so placement is visible before saving.
-  const preview = (current: string) => <ol className="derived-actions__menu" aria-label="Agent menu preview">
-    {[...AGENT_BUILT_IN_DERIVED_ACTIONS.filter(action => !hidden.value.includes(action.id)).map(action => ({ id: action.id, label: action.label + (action.id === 'fork' ? '…' : ''), Icon: OFFICIAL_ICONS[action.id] })),
-      ...drafts.map(draft => ({ id: draft.id, label: nameOf(draft) + '…', Icon: DerivedIcon }))].map(item =>
+  const preview = (current: string, count: 1 | 2) => <ol className="derived-actions__menu" aria-label={count === 1 ? 'Single Agent menu preview' : 'Focus selection menu preview'}>
+    {[...(count === 1 ? AGENT_BUILT_IN_DERIVED_ACTIONS.filter(action => !hidden.value.includes(action.id)).map(action => ({ id: action.id, label: action.label + (action.id === 'fork' ? '…' : ''), Icon: OFFICIAL_ICONS[action.id] })) : []),
+      ...drafts.filter(draft => supportsAgentDerivedActionSources(draft, count)).map(draft => ({ id: draft.id, label: nameOf(draft) + '…', Icon: DerivedIcon }))].map(item =>
       <li key={item.id} data-current={item.id === current || undefined}><item.Icon size={13} /><span>{item.label}</span></li>)}
     {official && hidden.value.includes(official.id) ? <li data-current="" data-absent=""><OfficialIcon id={official.id} /><span>{official.label} · hidden</span></li> : null}
   </ol>
@@ -165,7 +172,7 @@ export function DerivedActionsSettingsPane({ config, active, onSave }: {
 
   return <div ref={host} className="settings-pane-stack prompt-workbench derived-actions" data-view={view}>
     <div className="settings-pane-toolbar prompt-workbench__toolbar">
-      <span className="settings-resource-count">{AGENT_BUILT_IN_DERIVED_ACTIONS.length - hidden.value.length + drafts.length} in the Agent menu</span>
+      <span className="settings-resource-count">{AGENT_BUILT_IN_DERIVED_ACTIONS.length - hidden.value.length + drafts.length} actions shown in Derive</span>
       <Button type="button" onClick={() => add()} disabled={drafts.length >= AGENT_DERIVED_ACTION_LIMITS.actions}><AddIcon size={13} /> Add action</Button>
     </div>
     <div className="prompt-workbench__body">
@@ -189,7 +196,7 @@ export function DerivedActionsSettingsPane({ config, active, onSave }: {
         <label className="derived-actions__toggle"><Switch checked={!hidden.value.includes(official.id)} onChange={() => toggle(official.id)} />
           <span><strong>Show in the Agent menu</strong><small>Hiding only affects the menu. Recovery options, such as Take over after a Session cannot resume, stay available.</small></span></label>
         <dl className="derived-actions__facts">{OFFICIAL_FACTS[official.id].map(([term, detail]) => <div key={term}><dt>{term}</dt><dd>{detail}</dd></div>)}</dl>
-        <section className="derived-actions__block" aria-label="Menu placement"><h4>In the Agent menu</h4>{preview(official.id)}</section>
+        <section className="derived-actions__block" aria-label="Menu placement"><h4>In the Agent menu</h4>{preview(official.id, 1)}</section>
         {official.id === 'take-over' ? <div className="derived-actions__actions"><Button type="button" onClick={() => add({ label: 'Take over with a note', base: 'new-agent', instruction: 'Continue the original work. Before you start, ' })}>
           <DerivedIcon size={13} /> Start your own from this</Button><small>Keeps the full original context; you add the instruction.</small></div> : null}
       </section> : custom ? <section ref={editor} tabIndex={-1} onFocusCapture={() => rememberFocus('editor')} className="prompt-settings-card prompt-editor derived-actions__editor" aria-label={`Edit ${nameOf(custom)}`}
@@ -206,16 +213,28 @@ export function DerivedActionsSettingsPane({ config, active, onSave }: {
               {custom.base === base.value ? <SelectedIcon size={13} className="derived-actions__base-check" /> : null}
             </label>
           })}</div></fieldset>
+          {custom.base === 'new-agent' ? <fieldset className="derived-actions__base"><legend>Source Agents</legend>
+            <div className="derived-actions__scope-choices">{SOURCE_COUNTS.map(({ value, label }) => {
+              const checked = (custom.sourceCount ?? 'single') === value
+              return <label className="derived-actions__base-choice derived-actions__scope-choice" key={value} data-selected={checked || undefined}>
+                <input className="settings-choice-radio" type="radio" name={`${describedBy}-sources`} value={value} checked={checked}
+                  onChange={() => update(custom.id, { sourceCount: value })} />
+                {label}
+              </label>
+            })}</div>
+          </fieldset> : null}
           <label className="prompt-editor__instruction"><span>Instruction</span>
             <ComposerTextarea variant="compact" syntax="markdown" value={custom.instruction} aria-describedby={`${describedBy}-instruction`} placeholder="Review the changes and list concrete bugs. Do not edit files."
               onValueChange={value => update(custom.id, { instruction: value })} />
             <small id={`${describedBy}-instruction`}>{custom.base === 'fork'
-              ? 'Sent first to the forked conversation, exactly as written.' : 'The new Agent also gets the original Session, its records and how to read them. The original keeps running.'}</small></label>
+              ? 'Sent first to the forked conversation, exactly as written.' : 'The recipient also gets a reference to the selected work and how to read it.'}</small></label>
           {custom.base === 'new-agent' ? <div className="derived-actions__agent"><span aria-hidden="true">Default Agent</span><AgentExecutorPicker presentation="field" label="Default Agent" unsetLabel="Ask each time"
             executors={executors} selected={custom.executorId ?? null} onSelect={id => update(custom.id, id ? { executorId: id } : { executorId: '' })} />
             <small>Listed first when you start the action. You still choose before anything starts.</small></div> : null}
-          <section className="derived-actions__block" aria-label="Menu placement"><h4>In the Agent menu</h4>{preview(custom.id)}
-            <small>It starts beside the original. Nothing is sent to the original Agent.</small></section>
+          <section className="derived-actions__block derived-actions__preview-grid" aria-label="Menu placement">
+            {supportsAgentDerivedActionSources(custom, 1) ? <div><h4>Agent menu</h4>{preview(custom.id, 1)}</div> : null}
+            {supportsAgentDerivedActionSources(custom, 2) ? <div><h4>Focus with multiple Agents selected</h4>{preview(custom.id, 2)}</div> : null}
+          </section>
           <div className="prompt-editor__remove"><Button type="button" onClick={() => remove(custom.id)}>{Object.hasOwn(resource.expected, custom.id)
             ? <><RemoveIcon size={13} /> Delete action</> : <><CancelIcon size={13} /> Cancel new action</>}</Button></div>
         </div>
