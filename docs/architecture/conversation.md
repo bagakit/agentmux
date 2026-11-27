@@ -270,10 +270,10 @@ Core 语义窗口、已呈现布局与视口是三个不同的范围。取得完
 
 读取由 Core Reader 沿不透明游标完成，Core 窗口最多保留 `CONVERSATION_MAX_WINDOW_RECORDS`（1200）条记录（[conversation-changes.ts](../../packages/core/src/conversation-changes.ts)）。Desktop 有两种自动补读，分别计数：
 
-- **首窗与时间范围的覆盖补读**（[session-conversation-window.ts](../../apps/desktop/src/renderer/src/lib/session-conversation-window.ts)）。首次打开 Current 后，在默认 24 小时的覆盖时长内最多再补 2 页（连同首页共 3 页）；用户扩大时间范围时最多再补 3 页。每页的条数为 `min(100, floor((1200 − 已接受记录数) ÷ 来源数))`。补读使用 `preserveCurrent`：只扩展较早的上下文，绝不逐出读者正在看的最新记录；窗口装不下时这一批就结束。出现错误、保护中（held）、阅读停用、来源绑定改变、没有更多记录、已覆盖所选时长、窗口已满、窗口之外已有更新的记录或用户缩小时间范围时，剩余额度清零。回到 Current、显式切换 Current／Previous source、记录定位与显式的 Earlier／Newer 也先清零当前批次；前三者都以 `latest` 操作打开新窗口，新首页被接受后按首次打开重新开始一批，按版本 anchor 读取的窗口不补读。
+- **首窗与时间范围的覆盖补读**（[session-conversation-window.ts](../../apps/desktop/src/renderer/src/lib/session-conversation-window.ts)）。首次打开 Current 后，在默认 24 小时的覆盖时长内最多再补 2 页（连同首页共 3 页）；用户扩大时间范围时最多再补 3 页。每页的条数为 `min(100, floor((1200 − 已接受记录数) ÷ 来源数))`。补读使用 `preserveCurrent`：只扩展较早的上下文，绝不逐出读者正在看的最新记录；窗口装不下时这一批就结束。出现错误、保护中（held）、阅读停用、来源绑定改变、没有更多记录、已覆盖所选时长、窗口已满、窗口之外已有更新的记录或用户缩小时间范围时，剩余额度清零。回到 Current、显式切换 Current／Previous source、记录定位与显式的 Earlier／Newer 也先清零当前批次。新打开的普通当前窗按首次打开开始一批；回到同一窗和按版本 anchor 读取沿各自的续读位置。
 - **方向性补读**（[`useConversationReadAhead`](../../packages/client-ui/src/lib/use-conversation-read-ahead.ts)）。Desktop 和 Mobile 根据各自视口判断手势是否接近阅读边缘，共同 Reader 依据已接纳窗的游标串行读取。一份需求最多读取一个 Core 窗口对应的页数。双向预读都使用 `preserveCurrent`。可读储备没有增长、达到保留预算或已移动窗口时，结束当前预读。共同 Reader 把 Core 的 `AGENT_CONVERSATION_WINDOW_FULL` 映射到发起预读的方向；两端继续消费原窗和该方向的原游标。需求的取消与正文保护归[连续回翻的渐进加载](../design/behavior/conversation-mode.md#连续回翻的渐进加载)。
 
-一个阅读位置只有一个在途读取，显式返程优先。在 Earlier 结果返回前回到已加载的尾部，Desktop 按该结果的窗口游标决定是否补读：仍覆盖最新正文时把较早记录接入同一窗；若已淘汰尾部，则保留屏上的正文，向原来源读取当前窗。该来源先返回空页和 opening 续位时，共享 Reader 沿续位读取正文，无须等待变化观察建立。合法页提交后的几何反馈只能继续仍有效的需求，不会形成「布局不足就一直扫全历史」的循环。全部源记录仍在持久 owner，停止预取不等于删除历史。行为约束见 [History 阅读面](../design/behavior/conversation-mode.md#history-使用共同对话阅读面)。
+一个阅读位置只有一个在途读取，显式返程优先。Desktop 和 Mobile 的会话阅读入口用 `retainLatest` 打开 Core 窗口。在 Earlier 返回前重新贴底，Desktop 依据结果的游标决定是否接入较早正文或恢复已保留的最新页。共享 Reader 消费 `navigation.latest` 先接纳最新正文，随后沿原切点补齐新增。合法页提交后的几何反馈只推进原有的方向阅读。行为约束见 [History 阅读面](../design/behavior/conversation-mode.md#history-使用共同对话阅读面)。
 
 覆盖补读从实际阅读区所属 document 的呈现机会之后开始，沿同一 Reader 读取。显式 Earlier 接管已经发出的同向页时沿用原在途操作和窗版本，同时推进当前用户意图，阻止迟到的首次来源发现替换窗口。仅当 Core 确认原页因保留当前记录的预算无法接纳时，才沿同一原游标续一次普通 Earlier。
 
@@ -281,7 +281,7 @@ Core 语义窗口、已呈现布局与视口是三个不同的范围。取得完
 
 Core Reader 为每个 view 保留一份位置索引（[conversation-reader.ts](../../packages/core/src/conversation-reader.ts) 的 `HistoryPosition`），只记录实际访问过的页：该页的输入位置（Provider 提供 `replayCursor` 时带上它）、limit、切点和各来源的原序边界。已访问的历史页保存 native 首末记录 ID、条数和原序记录版本摘要，以及 captured 首末序号、条数和原序记录位置摘要。没有 `replayCursor` 的原生首页保留原先读到的页快照对象。
 
-- 沿 navigation 回到已访问的相邻页时，Reader 以原位置与 limit 重读，无游标的首页直接复用保留的快照。成功读取的来源须核对自己的原序位置与续位，证明失配则保留原窗并报告失败。读取失败的来源保留原索引和明确的 coverage 缺口，另一健康来源的已核记录可先接回。缺失来源仍可沿原位置重试。Reader 不解码 Provider 游标，也不从最新页全量扫描。
+- 沿 navigation 回到已访问的相邻页时，Reader 先复用已保留的完整原页贡献。较新页须匹配最新保留帧的同一原位置与切点；其余相邻页沿原位置与 limit 读取。无游标的原生首页使用保留的原页快照。成功读取的来源须核对自己的原序位置与续位，证明失配则保留原窗并报告失败。读取失败的来源保留原索引和明确的 coverage 缺口，另一健康来源的已核记录可先接回。缺失来源仍可沿原位置重试。
 - 不相邻的位置直接拒绝。冻结的历史窗中原记录的版本改变时同样拒绝，不悄悄换成新版本，新版本只经 changes 的切点进入。
 - 由 changes 首次交付的记录写入同一位置索引的实时段。原生来源记录原 ID、顺序、已接受版本与首次交付的切点范围。已离窗记录的迟到版本仍回原位置，返程只重读原范围与该版本实际交付的范围。Captured 沿原 epoch 和已接受切点重开，限额按原 `firstSequence` 成员计算。正文退休或本次无读取资格的成员仍占原来源位置，只有已接纳正文参与阅读导航。两种来源各自确认与重试。记录凭据属于临时窗预算，保留的原始正文仍归各自来源。
 
