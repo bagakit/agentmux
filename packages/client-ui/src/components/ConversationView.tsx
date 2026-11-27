@@ -15,7 +15,7 @@ import { CapturedProcessRecord } from './CapturedProcessRecord.js'
 import { ConversationOriginalRecords, ConversationOriginalRecordContent } from './ConversationOriginalRecords.js'
 import { conversationDeferredMountKey, useConversationRecordLayout, type ConversationPresentationPort } from '../lib/use-conversation-record-layout.js'
 import type { AgentCapabilities, AgentMuxRunRef, AgentSessionHistorySource, AgentSessionHistoryItem, AgentSessionHistoryPage, AgentTimelineSnapshot } from '@agentmux/core'
-import { nativeDirectMessage, conversationRecordTurnOutcome, type ConversationRecord } from '../lib/conversation-records.js'
+import { conversationMessageEvidence, conversationRecordTurnOutcome, type ConversationRecord } from '../lib/conversation-records.js'
 import { ConversationTurnFailure } from './ConversationTurnFailure.js'
 import { memo, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import type { ConversationReplySource } from '@agentmux/core/prompt-reaction'
@@ -271,7 +271,7 @@ export const ConversationView = memo(function ConversationView({
       const described = speaker && item.kind !== 'system-message' && !a2aNotificationId ? describeSpeaker?.(speaker) : undefined
       const sourceId = record.records?.find(source => source.original.item === item)?.id ?? record.id
       const bodyExpanded = choices.get(sourceId)
-      const body = <ConversationMessage directMessage={nativeDirectMessage(record)} referenceEvidence={record.referenceEvidence}
+      const body = <ConversationMessage {...conversationMessageEvidence(record)}
           readNativeSubmissionText={record.sources?.submissions?.length ? () => fullNativeSubmissionText(record, item, itemRef) : undefined} sources={record.sources} {...(record.event ? { conversationEvent: record.event } : {})} messageId={messageIdForRecord?.(item) ?? user?.id ?? recordId} conversationSessionId={sessionId}
           expandedContent={Boolean(original)} {...(bodyExpanded === undefined ? {} : { bodyExpanded })} onBodyExpandedChange={open => setOriginalChoice(sourceId, open)}
           expandedOriginals={expandedOriginals} onOriginalExpandedChange={setOriginalChoice} {...(locatedMessageKey ? { locatedSourceKey: locatedMessageKey } : {})}

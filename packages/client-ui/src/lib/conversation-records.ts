@@ -35,7 +35,12 @@ export function capturedDirectMessage(item: AgentTimelineItem, recipient: string
   }
 }
 
-export function nativeDirectMessage(record: ConversationRecord) {
+export function conversationMessageEvidence(record: ConversationRecord) {
+  const directMessage = record.original.kind === 'captured' ? capturedDirectMessage(record.original.item, record.agentSessionId) : nativeDirectMessage(record)
+  return { directMessage, referenceEvidence: record.referenceEvidence }
+}
+
+function nativeDirectMessage(record: ConversationRecord) {
   if (record.original.kind !== 'native' || record.original.item.kind !== 'user-message' || record.event?.author.kind !== 'agent') return
   const sender = record.event.author.agentSessionId
   for (const source of record.records ?? []) {
