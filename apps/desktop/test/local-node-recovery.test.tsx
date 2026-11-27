@@ -81,7 +81,10 @@ it('takes the Node marker to Reconnect and refreshes the same Node after a confi
 it('keeps the recovery card on an unavailable check and keeps the independent Gateway available', async () => {
   useAppStore.setState({ meshGatewayRuntimeId: 'existing-mesh' })
   vi.spyOn(api.ui, 'readLocalRuntimeRecovery').mockResolvedValue(unavailable)
-  const retry = vi.spyOn(api.ui, 'retryLocalRuntimeRecovery').mockRejectedValueOnce(Error('Reader failed')).mockResolvedValue({ state: 'restored' })
+  const retry = vi.spyOn(api.ui, 'retryLocalRuntimeRecovery')
+    .mockRejectedValueOnce(Error('Reader failed'))
+    .mockResolvedValueOnce(null)
+    .mockResolvedValue({ state: 'restored' })
   const mesh = vi.spyOn(api.mesh, 'call').mockRejectedValue(Error('Fixture network observation unavailable'))
   await dom.render(<SettingsPanel navigationRequest={{ section: 'network-node', field: 'mesh-separate-gateway:existing-mesh' }} onClose={() => {}} />)
   await vi.waitFor(() => expect(dom.container.querySelector(card)).not.toBeNull(), { timeout: 8000 })
@@ -91,7 +94,9 @@ it('keeps the recovery card on an unavailable check and keeps the independent Ga
   await click('Reconnect')
   expect(dom.container.querySelector(card + ' [role=alert]')?.textContent).toContain('Try again')
   await click('Reconnect')
-  expect(retry).toHaveBeenCalledTimes(2)
+  expect(dom.container.querySelector(card)?.getAttribute('data-local-node-recovery')).toBe('connecting')
+  await click('Reconnect')
+  expect(retry).toHaveBeenCalledTimes(3)
   expect(dom.container.querySelector(card)).toBeNull()
 })
 
