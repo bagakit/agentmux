@@ -137,10 +137,18 @@ it('uses two real isolated Core processes and the actual CLI for remote policy, 
     const ownerRead = await b.cli(['settings', 'node', 'resources']);
     expect(ownerRead.value.result.status).toBe('available');
     expect((await desktop.rpc.call('node.resources',{hostId:'remote-b'},{credentials:credential})).status).toBe('withheld');
-    const managedCursor=(await sdkA.readRunReplay(managed.run,0,'raw')).run.acceptedInputBytes;expect(typeof managedCursor).toBe('number');
-    const managedReceipt = await sdkA.writeTerminal(managed.run,{operationId:'managed-input-after-withdraw',ownerInstanceId:sdkA.runtimeIdentity().instanceId,expectedByte:managedCursor!,data:'still managed\n'});expect(managedReceipt.acceptedThroughByte).toBe(managedCursor!+14);
-    const receipt = await sdk.writeTerminal(run, { operationId: 'original-input-after-withdraw', ownerInstanceId: sdk.runtimeIdentity().instanceId, expectedByte: 0, data: 'still healthy\n' });
-    expect(receipt).toBeDefined();
+    const managedCursor = (await sdkA.readRunReplay(managed.run, 0, 'raw')).run.acceptedInputBytes;
+    expect(typeof managedCursor).toBe('number');
+    const managedInput = 'still managed\n';
+    const managedReceipt = await sdkA.writeAgent({
+        agentSessionId: managed.agentSessionId, expectedRun: managed.run, source: 'user', data: managedInput,
+    });
+    expect(managedReceipt).toMatchObject({
+        runId: managed.run.runId, acceptedThroughByte: managedCursor! + Buffer.byteLength(managedInput),
+    });
+    const terminalInput = 'still healthy\n';
+    const receipt = await sdk.writeTerminal({ runId: run.runId }, { operationId: 'original-input-after-withdraw', ownerInstanceId: sdk.runtimeIdentity().instanceId, expectedByte: 0, data: terminalInput });
+    expect(receipt).toMatchObject({ runId: run.runId, acceptedThroughByte: Buffer.byteLength(terminalInput) });
     const before = b.owner;
     await b.restart();
     expect(b.owner.runtimeId).toBe(before.runtimeId);
