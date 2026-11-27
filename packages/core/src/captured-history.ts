@@ -130,14 +130,17 @@ export function commitCapturedMutation(db: DatabaseSync, mutation: AgentTimeline
       db.prepare('INSERT INTO captured_input_pending VALUES (?,?,?) ON CONFLICT(session_id,record_id) DO UPDATE SET key_json=excluded.key_json').run(id, recordId, JSON.stringify(item.inputRef))
     else db.prepare('DELETE FROM captured_input_pending WHERE session_id=? AND record_id=?').run(id, recordId)
   } else if (previous?.inputOrigin) db.prepare('DELETE FROM captured_input_pending WHERE session_id=? AND record_id=?').run(id, recordId)
-  db.prepare('INSERT INTO captured_record_versions VALUES (?,?,?,?,?,?,?)')
-    .run(id, stream.epoch, sequence, recordId, itemRevision, revision, encodeCapturedDirectoryItem(db, id, stream.epoch, item));
-  db.prepare(`INSERT INTO captured_record_heads VALUES (?,?,?,?,?,?,?) ON CONFLICT(session_id,epoch,record_id)
-  DO UPDATE SET latest_sequence=excluded.latest_sequence,kind=excluded.kind,activity=excluded.activity`)
-    .run(id, stream.epoch, recordId, sequence, sequence, item.kind, Number(item.activityState !== undefined));
+  const itemJson = encodeCapturedDirectoryItem(db, id, stream.epoch, item);
+  // Free eligible overflow pages before allocating the replacement. The original
+  // write transaction rolls the retirement back if the replacement cannot commit.
   if (head && retirementAfter !== undefined && head.sequence > retirementAfter)
     db.prepare("UPDATE captured_record_versions SET item_json='null' WHERE session_id=? AND epoch=? AND sequence=?")
       .run(id, stream.epoch, head.sequence);
+  db.prepare('INSERT INTO captured_record_versions VALUES (?,?,?,?,?,?,?)')
+    .run(id, stream.epoch, sequence, recordId, itemRevision, revision, itemJson);
+  db.prepare(`INSERT INTO captured_record_heads VALUES (?,?,?,?,?,?,?) ON CONFLICT(session_id,epoch,record_id)
+  DO UPDATE SET latest_sequence=excluded.latest_sequence,kind=excluded.kind,activity=excluded.activity`)
+    .run(id, stream.epoch, recordId, sequence, sequence, item.kind, Number(item.activityState !== undefined));
   db.prepare('UPDATE captured_streams SET sequence=?,revision=? WHERE session_id=?').run(sequence, revision, id);
   return { agentSessionId: id, revision, changed: true, mutation, stream: { ...header, sequence, revision },
     position: { id: recordId, firstSequence: head?.firstSequence ?? sequence, sequence, revision: itemRevision } };
