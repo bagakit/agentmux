@@ -537,10 +537,12 @@ export function ConversationMessage({
       data-message-layout={!unverifiedEnvelope && messageLayout === 'stacked' && messagePhase !== 'progress' && !compact && !isTraceOnly && speaker?.role === 'human' ? 'stacked' : undefined}
     >
       {referenceEvidence && firstText !== undefined ? <div className="log-turn__head">
-        <ConversationProtocolButton identity={referenceEvidence} inline label="原信引用">
-          <ConversationA2AProtocolDetails prefix={referenceEvidence} raw={firstText} inMessageDetails />
-        </ConversationProtocolButton>
-        {card.time}{card.actions}{card.details}{card.feedback}
+        <div className="log-turn__identity"><div className="log-turn__title">
+          <ConversationProtocolButton identity={referenceEvidence} inline label="原信引用">
+            <ConversationA2AProtocolDetails prefix={referenceEvidence} raw={firstText} inMessageDetails />
+          </ConversationProtocolButton>
+        </div>{card.time}</div>
+        {card.actions}{card.details}{card.feedback}
       </div> : moteNotice ? <>
         <ConversationMoteNotice identity={readingIdentity} notice={moteNotice} scope={a2aReferenceScope} routeHostId={executionHostId} active={active} time={card.time} />
         {parts.length > 1 ? renderBody() : null}

@@ -329,7 +329,7 @@ export const ConversationView = memo(function ConversationView({
     }}
     data-native-provider={page?.source.providerId} data-native-source={describedRecords.some(record => record.original.kind === 'captured') || insertions?.length || !page ? undefined : JSON.stringify([page.source.providerId, page.source.nativeSessionId])}>
     <ConversationCoverage coverage={projection.coverage} summary={coverageSummary} {...(onLocateRecord ? { onLocate: onLocateRecord } : {})}>{coverageDetail}</ConversationCoverage>
-    {additionalCount > 0 ? <div className="conversation-detail-summary">
+    {(showAdditional ? additionalKeys.size : additionalCount) > 0 ? <div className="conversation-detail-summary">
       <button type="button" aria-expanded={showAdditional} title="仅当前已加载窗口，不改变保存的详情档位"
         onClick={() => setExtraDetails({ scope: detailScope, expanded: !showAdditional })}>
         {showAdditional ? '收起附加内容' : `显示 ${additionalCount} 条已加载附加内容`}
