@@ -721,13 +721,14 @@ it('compiled CLI and public RPC retain confirmed cold archives and exact operati
     await expect(client.call('message.pending.restore', target)).rejects.toThrow('Core confirmed this original input')
     expect(read).toHaveBeenLastCalledWith({ ownerKey: agent.id, operationId, limit: 2 })
     const { archived, inputReceipt, ...retained } = archiveEntry('dispatch-without-ack')
-    const inspect = vi.spyOn(api.sessions, 'inspectInput').mockResolvedValue(null)
+    const nativeAdoption = { state: 'observed' as const, recordId: 'saved-native-record' }
+    const inspect = vi.spyOn(api.sessions, 'inspectInput').mockResolvedValue({ ...inputReceipt!, status: 'unknown', nativeAdoption })
     useAppStore.setState({ agentSteerQueues: { [agent.id]: [{ ...retained, inputIntakeStarted: true,
       inputReceipt: { ...inputReceipt!, status: 'unknown' } }] } })
     const checked = await runCompiledObjectCli(['--endpoint', `unix:${server.path}`, 'message', 'pending', 'send',
       '--session', agent.id, '--pending-id', retained.operationId], objectCliEnvironment(root))
     expect(checked.code).toBe(0)
-    expect(JSON.parse(checked.stdout).result).toMatchObject({ disposition: 'unconfirmed', message: { pendingId: retained.operationId, delivery: 'unconfirmed' } })
+    expect(JSON.parse(checked.stdout).result).toMatchObject({ disposition: 'unconfirmed', message: { pendingId: retained.operationId, delivery: 'unconfirmed', inputWait: { nativeAdoption, status: 'unknown' } } })
     expect(inspect).toHaveBeenCalledExactlyOnceWith(agent.control, inputReceipt!.key, true)
     expect(submit).not.toHaveBeenCalled()
     expect(stop).not.toHaveBeenCalled()
