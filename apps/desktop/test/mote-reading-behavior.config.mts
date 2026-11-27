@@ -4,6 +4,8 @@ import { createHash } from 'node:crypto'
 import { relative } from 'node:path'
 import base from './mote-session-reading.config.mts'
 const variants: Record<string, { path: string; edits: [string, string][] }> = {
+  'member-retries-latest': { path: 'apps/desktop/src/renderer/src/components/MoteSessionConversation.tsx', edits: [['? view.returnToLatest : view.retry', '? view.returnToLatest : view.refresh']] },
+  'previous-main-retries-latest': { path: 'packages/client-ui/src/components/MoteConversationThreads.tsx', edits: [['onClick={() => void view.retry()}>重读原对话', 'onClick={() => void view.refresh()}>重读原对话']] },
   'flat-process': { path: 'packages/client-ui/src/components/ConversationView.tsx', edits: [["renderProcess={renderProcess ?? (props => <NativeProcessObservation {...props} compact />)}", 'renderProcess={renderProcess}']] },
   'expanded-process': { path: 'packages/client-ui/src/components/ConversationRecordSequence.tsx', edits: [['return renderProcess({ id: row.id, records: row.records,', 'return renderProcess({ id: row.id, records: row.records, initiallyExpanded: true,']] },
   'no-detach': { path: 'packages/client-ui/src/lib/use-conversation-reading-position.ts', edits: [['onScroll(state.current, { ...geometry, scrollHeight: readingHeight(node) }, origin)', '{ ...state.current, lastScrollTop: geometry.scrollTop }']] },

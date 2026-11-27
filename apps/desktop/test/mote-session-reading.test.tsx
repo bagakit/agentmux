@@ -5,6 +5,7 @@ import { appendFile } from 'node:fs/promises'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { nativeHistoryFixture, jsonl } from '../../../packages/core/test/fixtures/native-history-session'
 import { MoteConversationBrowser } from '../src/renderer/src/components/MoteConversationBrowser'
+import { MoteOriginalConversation } from '@agentmux/client-ui/components/MoteConversationThreads'
 import { MoteSessionConversation } from '../src/renderer/src/components/MoteSessionConversation'
 import { desktopConversationReadBridge } from './helpers/conversation-read-bridge'
 import { createClientUiRoot } from './helpers/client-ui-render'
@@ -229,6 +230,33 @@ it('an explicit latest clears only its own viewport selection and preserves anot
   for (const control of core.controls) expect(control).not.toHaveBeenCalled()
 })
 
+
+it.each(['member', 'previous main'] as const)('%s retries the original earlier page', async surface => {
+  await mount('native', 220)
+  if (surface === 'previous main') {
+    const reference = { hostId: 'local', sessionId: core.session.agentSessionId, displayWorkspaceId: 'workspace', groupId: 'group', tabId: 'tab', regionId: 'region' }
+    const resource = { hostId: 'local', workspaceId: 'workspace', workspacePath: core.root, zoneId: 'zone', zonePath: core.root, path: 'MOTE.md' }
+    await act(async () => root.render(<MoteOriginalConversation visible name="Previous main" client={api.conversation}
+      source={{ kind: 'main', sequence: 1, identity: { hostId: 'local', moteId: 'mote' }, operationId: 'handover', associatedAt: 1,
+        roleRevision: 'original-role', reference, range: 'whole-session', file: { resource, revision: 'original-file' } }} />))
+  }
+  const button = (label: string) => [...host.querySelectorAll('button')].find(node => node.textContent === label)
+  const records = () => [...host.querySelectorAll<HTMLElement>('[data-native-record-id]')].map(node => node.dataset.nativeRecordId)
+  await wait(() => expect(button('更早的消息')?.disabled).toBe(false))
+  const firstVisible = records()[0]!
+  const reads = vi.mocked(api.conversation.readAgentConversation)
+  reads.mockClear()
+  reads.mockRejectedValueOnce(new Error('Original earlier page unavailable'))
+  await act(async () => button('更早的消息')!.click())
+  await wait(() => expect(host.textContent).toContain('Original earlier page unavailable'))
+  const failedRequest = reads.mock.calls[0]![0]
+  expect(failedRequest.cursor).toBeTruthy()
+  await act(async () => button('重读原对话')!.click())
+  await wait(() => expect(reads.mock.calls.length).toBeGreaterThan(1))
+  expect(reads.mock.calls[1]![0]).toMatchObject({ hostId: failedRequest.hostId, agentSessionId: failedRequest.agentSessionId, cursor: failedRequest.cursor })
+  await wait(() => expect(records().indexOf(firstVisible)).toBeGreaterThan(0))
+  expect(host.textContent).not.toContain('Original earlier page unavailable')
+})
 
 it('an Earlier read detaches and preserves its original row, and a manual return to bottom resumes the current original source', async () => {
   await mount('native', 320)
