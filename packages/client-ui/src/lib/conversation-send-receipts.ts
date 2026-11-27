@@ -1,3 +1,4 @@
+import { originalInputAcceptance } from '@agentmux/core/input-receipt-projection'
 import type { ConversationSourceRecord } from '@agentmux/core/conversation'
 
 export const CONVERSATION_CONFIRMED_SEND_RECEIPTS = ['keep', 'compact', 'hide'] as const
@@ -19,11 +20,11 @@ export function resolveConversationShowSendReceipts(value: unknown): boolean {
 export function conversationSendReceiptState(record: ConversationSourceRecord, nativeAccepted = false) {
   const item = record.original.kind === 'captured' ? record.original.item : undefined
   const status = item?.inputSubmission?.status
-  const confirmed = status === 'admitted' || nativeAccepted
-  const attention = item?.status === 'failed' || item?.externalInput?.state === 'refused' || !confirmed
-    || status === 'not-applied'
-  const pending = !confirmed && item?.status !== 'failed' && status === 'waiting' && item?.inputSubmission?.observation === 'owned'
-  return { confirmed, attention, pending }
+  const failedRecord = item?.status === 'failed' || item?.externalInput?.state === 'refused'
+  const accepted = originalInputAcceptance(status, nativeAccepted)
+  const confirmed = accepted !== undefined && !failedRecord
+  const pending = !confirmed && !failedRecord && status === 'waiting' && item?.inputSubmission?.observation === 'owned'
+  return { confirmed, attention: !confirmed, pending }
 }
 
 /** Defaults only. Original disclosure intent, focus, selection and actual visibility
@@ -43,7 +44,8 @@ export function conversationSendReceiptPresentation(record: ConversationSourceRe
   const hidden = !state.attention && options.nativeReadable === true && (!show || state.confirmed && confirmedMode === 'hide')
   // Compact terminal receipts make no claim about Agent acceptance.
   const deliveredUnconfirmed = !state.confirmed && (item?.inputSubmission?.status === 'terminal-confirmed' || item?.inputSubmission?.status === 'launch-carried')
-  const compact = !options.original && (!show || deliveredUnconfirmed || state.confirmed && confirmedMode !== 'keep')
+  const hasNativeCounterpart = options.nativeAccepted === true
+  const compact = !options.original && (!show || deliveredUnconfirmed || (state.confirmed || hasNativeCounterpart) && confirmedMode !== 'keep')
   const label = state.confirmed ? 'Agent 已接收' : '消息输入'
   return { ...state, show, hidden, compact, label }
 }

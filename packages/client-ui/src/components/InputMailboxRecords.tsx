@@ -2,6 +2,7 @@ import { conversationQuotePreview } from '@agentmux/core/conversation-quote'
 import { useId, useState, type MouseEvent, type ReactNode } from 'react'
 import type { AgentInputMailboxItem } from '@agentmux/core/agent-input-mailbox'
 import { agentPromptLogicalInputId } from '@agentmux/core/prompt-condition'
+import { originalInputAcceptance } from '@agentmux/core/input-receipt-projection'
 import { sessionInputMailboxAuthor, type SessionInputGroup } from '@agentmux/core/conversation'
 import { parseAgentMuxMessagePrefix } from '@agentmux/core/agent-message-render'
 import { ConversationMessage, type ConversationContentBoundary, type ConversationMessageProps, type ConversationReadingProps } from './ConversationMessage.js'
@@ -78,11 +79,12 @@ export function InputMailboxRecord({ item, hostId, failed, reading, onCopy, comp
   const readFailureLabel = readFailure === 'admission' ? '本次接纳读取未确认' : '本次读取未确认'
   const retained = Boolean(failed && failed !== item)
   const originalReadFailure = readFailure ? { item: failed ?? item, retained } : undefined
-  const nativeReceipt = nativeAdmitted || item.kind === 'controlled' && item.receipt?.nativeAdoption?.state === 'observed'
-  const state = nativeReceipt ? view.state : readFailure ? `${retained ? '此前已读 · ' : ''}${readFailureLabel}`
-    : item.kind === 'controlled' ? item.receipt?.status === 'admitted' ? null : view.state
+  const receipt = item.kind === 'controlled' ? item.receipt : undefined
+  const accepted = originalInputAcceptance(receipt?.status, nativeAdmitted || receipt?.nativeAdoption?.state === 'observed')
+  const state = accepted === 'native-admitted' ? view.state : readFailure ? `${retained ? '此前已读 · ' : ''}${readFailureLabel}`
+    : item.kind === 'controlled' ? accepted ? null : view.state
     : item.failure ? '原提交读取未确认' : !item.record ? view.state : null
-  const unconfirmed = Boolean(!nativeReceipt && (readFailure || (item.kind === 'controlled' ? !item.receipt || item.receipt.status === 'unknown' : !item.record)))
+  const unconfirmed = Boolean(!accepted && (readFailure || (item.kind === 'controlled' ? !receipt || receipt.status === 'unknown' : !item.record)))
   const originalFacts = <OriginalInputFacts item={item} failed={failed} />
   const recordId = agentPromptLogicalInputId(item.kind === 'controlled' ? item.intent.key : item.key)
   const detail = expanded ? <>

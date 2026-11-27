@@ -4,6 +4,7 @@ import { agentPromptInputId } from '@agentmux/core/prompt-condition'
 import { readAgentPromptPreparationWait } from '@agentmux/core/prompt-preparation'
 import type { AgentInputSubmissionReceipt, AgentInputWaitStopReceipt, AgentSessionUserMessage } from '@agentmux/core'
 import type { AgentInputMailboxItem } from '@agentmux/core/agent-input-mailbox'
+import { originalInputAcceptance } from '@agentmux/core/input-receipt-projection'
 import { deliveryFailure } from '@agentmux/core/delivery-attempt'
 
 export type MessageDeliveryDiagnostic = {
@@ -66,11 +67,12 @@ function presentDeliveryOutcome(input: MessageDeliveryDiagnostic) {
   const control = fields(failure?.controlFailure)
   const receipt = input.inputReceipt
   const status = receipt?.status ?? input.inputSubmission?.status
-  if ((status == null || status === 'unknown' || status === 'waiting' || status === 'terminal-confirmed' || status === 'launch-carried') &&
-      (input.nativeAdmitted || receipt?.nativeAdoption?.state === 'observed')) {
+  const accepted = originalInputAcceptance(status, input.nativeAdmitted || receipt?.nativeAdoption?.state === 'observed')
+  if (accepted === 'native-admitted') {
     const prior = !input.nativeAdmitted && receipt?.nativeAdoption?.state === 'observed' && receipt.nativeAdoption.refresh === 'unavailable'
     const transport = status === 'terminal-confirmed' ? '终端已确认写入原消息。'
       : status === 'launch-carried' ? '原消息随恢复启动提交。'
+      : status === 'stopped' || isOriginalInputWaitStopped(receipt, input.inputStopReceipt) ? '原等待已停止。'
       : status === 'waiting' ? '原传输回执仍为等待确认。' : '原传输回执仍待核实。'
     return { kind: 'native-admitted', title: prior ? '上次已确认接收' : '原对话已接收',
       state: (prior ? '上次已在原对话找到这条输入。本次未能重新读取记录。' : '已在原对话找到这条输入。') + transport,
@@ -84,7 +86,7 @@ function presentDeliveryOutcome(input: MessageDeliveryDiagnostic) {
     state: '恢复启动已携带原消息；Agent 是否接收尚未确认。', action: '可检查原输入与 Agent 回复；不会重新发送这条消息。' }
   if (status === 'terminal-confirmed') return { kind: 'terminal-confirmed', title: '已写入终端',
     state: '终端已确认写入原消息。Agent 是否接收、何时处理仍待确认。', action: '可查看原对话或终端，避免重复发送。' }
-  if (status === 'admitted') return { kind: 'admitted', title: '输入已确认',
+  if (accepted === 'admitted') return { kind: 'admitted', title: '输入已确认',
     state: '原消息已接收；Agent 后续处理尚未确认。', action: '可在原对话查看 Agent 回复。' }
   if (status === 'not-applied') return { kind: 'not-applied', title: '尚未送出',
     state: '这次输入尚未送达，原消息已保留。', action: '可在原条目查看重新发送或移回草稿的可用操作。' }

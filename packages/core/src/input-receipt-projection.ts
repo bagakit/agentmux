@@ -53,6 +53,17 @@ export function originalInputIsInspectionOnly(receipt: AgentInputSubmissionRecei
   return receipt?.control.state === 'dispatch-authorized' && receipt.status === 'unknown' && !originalInputCanRejoin(receipt)
 }
 
+/**
+ * Original Agent acceptance is independent of transport and the waiting observer.
+ * A definitive refusal stays visible as the outcome of that attempt.
+ */
+export function originalInputAcceptance(status: AgentInputSubmissionReceipt['status'] | undefined,
+  nativeAdmitted = false): 'admitted' | 'native-admitted' | undefined {
+  if (status === 'admitted') return 'admitted'
+  if (nativeAdmitted && status !== 'not-applied') return 'native-admitted'
+  return undefined
+}
+
 export function originalInputDeliveryConfirmed(receipt: AgentInputSubmissionReceipt | undefined): boolean {
   return receipt?.persistence === 'confirmed' &&
     (receipt.status === 'admitted' || receipt.status === 'terminal-confirmed' || receipt.status === 'launch-carried')
