@@ -68,7 +68,7 @@ it.each([
       events.mockClear()
       resume.resolve()
       await vi.waitFor(() => expect(events).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({
-        kind: 'invalidated', source: expect.objectContaining({ kind: held }) }) })))
+        kind: 'invalidated', code: 'AGENT_CONVERSATION_SOURCE_OPENING_READY', source: expect.objectContaining({ kind: held }) }) })))
       const next = await rpc.call('agent.conversation.changes', { ...ref, view: release!, checkpoint: original.window.checkpoint })
       expect(next.window.id).toBe(original.window.id)
       expect(next.window.revision).toBeGreaterThan(original.window.revision)

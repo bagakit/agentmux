@@ -10,6 +10,8 @@ import { ConversationView } from '@agentmux/client-ui/components/ConversationVie
 import { desktopConversationReadBridge } from './helpers/conversation-read-bridge'
 import { createClientUiRoot } from './helpers/client-ui-render'
 import { api } from '../src/renderer/src/lib/api'
+import { createConversationReadApi } from '../src/renderer/src/lib/conversation-read-api'
+import type { ConversationObservation } from '@agentmux/core/conversation'
 
 const closes: Array<() => unknown | Promise<unknown>> = []
 afterEach(async () => {
@@ -144,6 +146,35 @@ it('the public opening reports startup failure and an already closed native obse
     await wait(() => expect(events.some(event => event.kind === 'invalidated')).toBe(true))
     handle.dispose()
   }
+})
+
+it.each(['before', 'after'] as const)('IPC retains a live update and an observation failure when their same-source opening wakes %s them', async order => {
+  const ref = { hostId: 'local', agentSessionId: 'ipc-watch' }
+  const sources = [{ kind: 'native', providerId: 'original-provider', nativeSessionId: 'original-native' }, { kind: 'captured' }] as const
+  const apiWithEarlyEvents = createConversationReadApi({
+    readAgentConversation: vi.fn(), readConversationChanges: vi.fn(), releaseConversationView: vi.fn(),
+    observeConversation: async (_input, receive) => {
+      for (const source of sources) {
+        const common = { ...ref, sourceHostId: ref.hostId, source }
+        const ready: ConversationObservation = { ...common, kind: 'invalidated', code: 'AGENT_CONVERSATION_SOURCE_OPENING_READY' }
+        const live: ConversationObservation = source.kind === 'captured' ? { ...common, kind: 'invalidated' }
+          : { ...common, kind: 'unavailable', code: 'CONTROL_UNAVAILABLE', message: 'Original native watch unavailable' }
+        for (const event of order === 'before' ? [ready, live] : [live, ready]) receive(event)
+        if (source.kind === 'native') receive({ ...ready, source: { nativeSessionId: source.nativeSessionId,
+          providerId: source.providerId, kind: source.kind } })
+      }
+      return { ok: true, value: { ...ref, sourceHostId: ref.hostId, scope: { sources }, dispose() {},
+        coverage: sources.map(source => ({ source, origin: 'unknown', earlier: 'unknown-before', current: 'partial',
+          readExtent: { through: 'unread' }, gaps: [] })) } }
+    }
+  })
+  const events: ConversationObservation[] = []
+  const handle = await apiWithEarlyEvents.observeConversation({ ...ref, view: 'original-view' }, event => events.push(event))
+  closes.push(() => handle.dispose())
+  expect(events).toHaveLength(4)
+  expect(events.filter(event => event.code === 'AGENT_CONVERSATION_SOURCE_OPENING_READY')).toHaveLength(2)
+  expect(events).toContainEqual(expect.objectContaining({ source: expect.objectContaining({ kind: 'native' }), kind: 'unavailable' }))
+  expect(events.some(event => event.source.kind === 'captured' && event.kind === 'invalidated' && event.code === undefined)).toBe(true)
 })
 it('checkpoint coverage cannot revoke a successfully recovered observer and disposed callbacks cannot poison its generation', async () => {
   const x = await fixture(), old = x.callbacks.at(-1)!, snapshot = x.view().snapshot!, source = snapshot.scope.sources.find(source => source.kind === 'native')!

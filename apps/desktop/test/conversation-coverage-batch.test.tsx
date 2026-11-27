@@ -1,4 +1,6 @@
 import { processNativeRecordIds } from './helpers/conversation-process-members'
+import { readCapturedHistoryOpening } from '../../../packages/core/src/captured-history'
+import { holdSourceOpening } from '../../../packages/core/test/helpers/settled-conversation-opening'
 import { fixtureEpoch as _followupFixtureEpoch } from "../../../test/fixture-values.mjs"
 // @vitest-environment happy-dom
 import { act } from 'react'
@@ -196,6 +198,49 @@ it('hidden abandons automatic demand without refilling it on retained-window res
   expect(f.calls).toHaveLength(2)
 })
 
+it.each([false, true])('cold captured readiness during Earlier preserves its original view and physical pages (captured body=%s)', async hasBody => {
+  const f = await fixture({ total: 230 })
+  if (hasBody) await f.appendCaptured('Saved before Activity opened')
+  const capture = f.store[readCapturedHistoryOpening].bind(f.store), releaseCapture = holdSourceOpening()
+  closes.push(releaseCapture.resolve)
+  vi.spyOn(f.store, readCapturedHistoryOpening).mockImplementationOnce(async (...args) => {
+    const first = await capture(...args)
+    await releaseCapture.promise
+    return first
+  })
+  const observe = vi.mocked(api.conversation.observeConversation), original = observe.getMockImplementation()!
+  const readiness = holdSourceOpening()
+  observe.mockImplementation((input, receive, options) => original(input, observation => {
+    receive(observation)
+    if (observation.code === 'AGENT_CONVERSATION_SOURCE_OPENING_READY') readiness.resolve()
+  }, options))
+  f.block(1)
+  await f.activity()
+  await wait(() => expect(f.blocked()).toBe(true))
+  const sample = () => inspectConversationConsumers(f.reference).consumers[0]!
+  const first = sample().accepted!
+  expect(first.checkpoint.frontier.cuts.map(cut => cut.kind)).toEqual(['native'])
+  expect(f.calls.map(call => call.cursor)).toEqual([undefined, 'original-page:130'])
+  const originalRow = f.host.querySelector('[data-native-record-id="original-229"]')!
+  const range = document.createRange()
+  range.selectNodeContents(originalRow.querySelector('.log-turn__body p')!)
+  window.getSelection()!.addRange(range)
+  await act(async () => { releaseCapture.resolve(); await readiness.promise })
+  await act(async () => f.release())
+  await wait(() => {
+    expect(f.calls.filter(call => !call.cursor), 'Earlier keeps its single native head while the captured opening joins').toHaveLength(1)
+    expect(sample().accepted?.checkpoint.frontier.cuts.map(cut => cut.kind).sort()).toEqual(['captured', 'native'])
+    expect(f.host.querySelectorAll('[data-native-record-id]')).toHaveLength(230)
+  })
+  expect(f.host.textContent?.includes('Saved before Activity opened')).toBe(hasBody)
+  expect(f.calls.map(call => call.cursor)).toEqual([undefined, 'original-page:130', 'original-page:30'])
+  expect(sample().accepted?.id).toBe(first.id)
+  expect(sample().watch.invalidations).toBe(0)
+  expect(sample().error).toBeNull()
+  expect(f.host.querySelector('[data-native-record-id="original-229"]')).toBe(originalRow)
+  expect(window.getSelection()!.getRangeAt(0)).toBe(range)
+})
+
 function foldedReadingGeometry(host: HTMLElement) {
   const feed = host.querySelector<HTMLElement>('.activity-feed')!
   Object.defineProperties(feed, { clientHeight: { configurable: true, value: 200 }, scrollHeight: { configurable: true, value: 200 } })
@@ -218,6 +263,37 @@ function controlledPaint() {
     afterFrame?.()
   })
 }
+
+it('resumes unspent coverage when an unchanged catch-up starts and settles within one React commit', async () => {
+  const f = await fixture({ total: 230 }), paint = controlledPaint()
+  await f.render(Infinity)
+  await wait(() => {
+    const sample = f.current().inspect()
+    expect(sample.snapshot?.window.checkpoint.frontier.cuts).toHaveLength(2)
+    expect(sample).toMatchObject({ dirty: false, inFlight: false, watch: { bound: true } })
+  })
+  expect(f.calls).toEqual([{ limit: 100 }])
+  await paint()
+  const snapshot = f.current().snapshot!
+  const [, notify] = vi.mocked(api.conversation.observeConversation).mock.calls.filter(([input]) => input.view).at(-1)!
+  const changes = vi.mocked(api.conversation.readConversationChanges)
+  const original = changes.getMockImplementation()!, complete = holdSourceOpening()
+  changes.mockImplementationOnce(async (...args) => {
+    const receipt = await original(...args)
+    expect(receipt.update).toBe('unchanged')
+    complete.resolve()
+    return receipt
+  })
+  await act(async () => {
+    notify({ ...f.reference, sourceHostId: snapshot.sourceHostId, source: snapshot.scope.sources.find(s => s.kind === 'native')!, kind: 'invalidated' })
+    await paint()
+    await complete.promise
+  })
+  expect(f.current().snapshot).toBe(snapshot)
+  expect(f.calls).toHaveLength(1)
+  await paint(); await paint()
+  await wait(() => expect(f.calls.map(call => call.cursor)).toEqual([undefined, 'original-page:130']))
+})
 
 async function openBeforeRangeCoverage(f: Awaited<ReturnType<typeof fixture>>) {
   const paint = controlledPaint()
