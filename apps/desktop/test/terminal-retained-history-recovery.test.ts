@@ -122,6 +122,7 @@ vi.mock('../src/renderer/src/store', () => {
   }
   return { currentCoreSpatialGraph: () => null, useAppStore: Object.assign((select: (value: typeof state) => unknown) => select(state), {
     getState: () => state,
+    subscribe: () => () => {},
     setState: (update: Partial<typeof state> | ((value: typeof state) => Partial<typeof state>)) => {
       Object.assign(state, typeof update === 'function' ? update(state) : update)
     }
@@ -435,7 +436,7 @@ it('binds replay to the current lease, refuses a different renderer/Run and keep
   expect(readRunReplay).toHaveBeenCalledOnce()
   settle(replay(full,0)); await pending
   readRunReplay.mockResolvedValueOnce({...replay(full,0),run:{runId:'different'}})
-  await expect(controller.readSessionReplay(7,'attachment-retained',0)).rejects.toThrow('different Run')
+  await expect(controller.readSessionReplay(7,'attachment-retained',0)).rejects.toThrow('original Run and Session')
   readRunReplay.mockResolvedValueOnce(replay(full,0))
   await expect(controller.readSessionReplay(7,'attachment-retained',0)).resolves.toMatchObject({gap:null})
 })
@@ -461,9 +462,12 @@ it('shows alternate semantics from the actual parser without transferring altern
   expect(fixture.historyBoundary).toContain('no terminal scrollback')
 })
 
-it('keeps a pending exact-Run read owned after the original pane lease is detached and replaced', async () => {
-  let settle!: (value:ReturnType<typeof replay>)=>void
-  const readRunReplay=vi.fn(()=>new Promise<ReturnType<typeof replay>>(resolve=>{settle=resolve}))
+it('lets a replacement pane read while the original lease still has a pending read', async () => {
+  let settleOriginal!: (value:ReturnType<typeof replay>)=>void
+  let settleReplacement!: (value:ReturnType<typeof replay>)=>void
+  const readRunReplay=vi.fn(async()=>replay(full,100))
+    .mockImplementationOnce(()=>new Promise(resolve=>{settleOriginal=resolve}))
+    .mockImplementationOnce(()=>new Promise(resolve=>{settleReplacement=resolve}))
   const {controller,key}=controllerFixture(readRunReplay)
   const pending=controller.readSessionReplay(7,'attachment-retained',0)
   await Promise.resolve()
@@ -472,13 +476,12 @@ it('keeps a pending exact-Run read owned after the original pane lease is detach
     sessionAttachmentOwners:new Map([[key,{control,controlIdentity:'',attachmentIds:new Set(['replacement'])}]]),
     sessionAttachmentLeases:new Map([['replacement',{key,webContentsId:9}]])
   })
-  const busy=controller.readSessionReplay(9,'replacement',100).catch(error=>error)
-  await new Promise(resolve=>setTimeout(resolve,0))
-  expect(readRunReplay).toHaveBeenCalledOnce()
-  expect(await busy).toMatchObject({message:expect.stringContaining('still pending')})
-  settle(replay(full,0)); await pending
-  readRunReplay.mockResolvedValueOnce(replay(full,100))
-  await expect(controller.readSessionReplay(9,'replacement',100)).resolves.toMatchObject({gap:null})
+  const replacement=controller.readSessionReplay(9,'replacement',100)
+  await vi.waitFor(()=>expect(readRunReplay).toHaveBeenCalledTimes(2))
+  settleOriginal(replay(full,0)); await pending
+  await expect(controller.readSessionReplay(9,'replacement',100)).rejects.toThrow('still pending')
+  settleReplacement(replay(full,100))
+  await expect(replacement).resolves.toMatchObject({gap:null})
   expect(readRunReplay).toHaveBeenCalledTimes(2)
 })
 
@@ -493,6 +496,27 @@ it.each(['complete','partial'])('deduplicates %s overlapping Core replay before 
   expect(readRunReplay).toHaveBeenCalledExactlyOnceWith(control.run,initial.length)
   expect(terminal.written.join('')).toBe(full)
   expect(Buffer.concat(terminal.parsedBytes)).toEqual(Buffer.from(full))
+})
+
+it('parses a retained suffix on the new grid when the Core read spans a queued resize', async () => {
+  const initialText = 'original ', before = 'before resize ', after = 'after resize\r\n'
+  const throughByte = initialText.length + before.length
+  const {controller}=controllerFixture(vi.fn(async(_run,afterByte)=>replay(initialText+before+after,afterByte)))
+  fixture.replay.mockImplementation((attachmentId,afterByte)=>controller.readSessionReplay(7,attachmentId,afterByte))
+  const terminal=await mountInitial(initialText)
+  const writes: Array<{ cols: number; text: string }> = []
+  const write = terminal.write.bind(terminal)
+  vi.spyOn(terminal, 'write').mockImplementation((bytes, callback) => {
+    writes.push({ cols: terminal.cols, text: typeof bytes === 'string' ? bytes : new TextDecoder().decode(bytes) })
+    write(bytes, callback)
+  })
+  await act(async()=>{
+    fixture.receive!({type:'core',hostId:'local',event:{type:'terminal-resized',run:control.run,cols:132,rows:45,throughByte,resizeRevision:1}} as RuntimeEvent)
+    burst(after,throughByte)
+  })
+  await waitParsedTail(after)
+  expect(writes).toEqual([{ cols: 80, text: before }, { cols: 132, text: after }])
+  expect(Buffer.concat(terminal.parsedBytes)).toEqual(Buffer.from(initialText+before+after))
 })
 
 it('treats an empty no-Gap Core read as unknown continuity, keeping live output and a truthful failure notice', async () => {
