@@ -9,7 +9,7 @@ import type { ComposerCompletionEditorProps } from '@agentmux/client-ui/componen
 vi.hoisted(() => { vi.stubGlobal('__AGENTMUX_WEB_PREVIEW__', true) })
 const fixture = vi.hoisted(() => ({
   state: {
-    sessions: [] as SessionSnapshot[], providerCatalog: [],
+    sessions: [] as SessionSnapshot[], providerCatalogsByHost: { local: [] },
     agentComposerDrafts: {} as Record<string, string>, agentSteerQueues: {}, agentSteerInFlight: {}, noticeReadReceipts: {},
     // 手搭的 store 替身缺一个 slice 就抛 TypeError，而栈顶指向生产文件，看起来像组件回归。
     // `AgentSessionComposer` 读 `state.viewModes[sessionId]` 且**没有** `?.`（其余 slice 都有）。
@@ -180,12 +180,12 @@ describe('pending interaction queue keyboard path', () => {
 
   it('hides the posture picker while a request is pending; Core refuses that raw keystroke', () => {
     const control = { id: 'approval', label: 'Approvals', modes: [{ id: 'ask', label: 'Ask each time', tier: 'safe' }] }
-    fixture.state.providerCatalog = [{ id: 'codex', postureControl: control }] as never
+    fixture.state.providerCatalogsByHost.local = [{ id: 'codex', postureControl: control }] as never
     try {
       // The same Session offers the picker once no request owns the input, so its absence below is the gate.
       expect(surfaces('waiting', false, 'posture-free').props.postureTool).toBeDefined()
       expect(surfaces('waiting', true, 'posture-pending').props.postureTool).toBeUndefined()
-    } finally { fixture.state.providerCatalog = [] }
+    } finally { fixture.state.providerCatalogsByHost.local = [] }
   })
 
   it('without a pending request Send keeps its plain name', () => {

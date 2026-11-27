@@ -5,7 +5,7 @@ import { renderComponentBoundary } from './helpers/render-component-boundary'
 import { afterEach, expect, it, vi } from 'vitest'
 
 const fixture = vi.hoisted(() => ({ state: {
-  sessions: [] as SessionSnapshot[], providerCatalog: [],
+  sessions: [] as SessionSnapshot[], providerCatalogsByHost: {},
   config: { workspaces: [{ id: 'workspace', name: 'Private', hostId: 'local', path: _hygiene_fixturePath("private/cause"), kind: 'folder' }], composerShortcuts: [] },
   lastActiveFileByWorkspace: {}, viewModes: {}, scratchTopicSnapshots: {}, agentComposerDrafts: {}, noticeReadReceipts: {},
   agentSteerQueues: {} as Record<string, Array<{ operationId: string; runId: string; text: string; status: 'deferred'; promptCondition: unknown; error: string; errorCode: string }>>,

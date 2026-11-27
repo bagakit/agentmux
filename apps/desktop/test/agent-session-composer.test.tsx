@@ -13,7 +13,7 @@ const fixture = vi.hoisted(() => ({
   resetHistory: vi.fn(),
   state: {
     sessions: [] as SessionSnapshot[],
-    providerCatalog: [] as AgentCatalogEntry[],
+    providerCatalogsByHost: { local: [] as AgentCatalogEntry[] },
     config: {
       appearance: {},
       hosts: [],
@@ -168,7 +168,7 @@ function agentSession(overrides: Partial<Extract<SessionSnapshot, { kind: 'agent
 
 afterEach(() => {
   fixture.state.sessions = []
-  fixture.state.providerCatalog = []
+  fixture.state.providerCatalogsByHost.local = []
   fixture.state.config.composerShortcuts = []
   fixture.state.agentComposerDrafts = {}
   fixture.state.agentSteerQueues = {}
@@ -554,18 +554,18 @@ describe('AgentSessionComposer adapter', () => {
         evidence: { source: 'native-hook', observedAt: 2, run: { runId: 'run-1' }, hookReceiptId: 'permission-1' }
       }
     })
-    fixture.state.providerCatalog = [postureCatalogEntry()]
+    fixture.state.providerCatalogsByHost.local = [postureCatalogEntry()]
     fixture.state.sessions = [waiting]
     const pending = renderComponentBoundary(AgentSessionComposer, { sessionId: 'agent-1' })
 
     // 三条一起：Provider 确实声明了姿态（否则下面两条恒真）、附件仍在（证明不是整片收走）、
     // 而姿态被挡住。
-    expect(fixture.state.providerCatalog[0]?.postureControl, '这个 Provider 本来就没声明姿态，这条测试什么都没证明').toBeTruthy()
+    expect(fixture.state.providerCatalogsByHost.local[0]?.postureControl, '这个 Provider 本来就没声明姿态，这条测试什么都没证明').toBeTruthy()
     expect(pending.props.onAttach, '收得过头了——附件只改草稿，不该跟着一起消失').toBeTypeOf('function')
     expect(posturePicker(pending), '卡片待答时递出了姿态——按键会写进开着的原生对话框').toBeUndefined()
 
     // 相反世界：卡片答完（没有 pendingInteraction）姿态必须回来，否则「永远不给」也能通过上一条。
-    fixture.state.providerCatalog = [postureCatalogEntry()]
+    fixture.state.providerCatalogsByHost.local = [postureCatalogEntry()]
     fixture.state.sessions = [
       agentSession({ providerId: 'grok', status: { state: 'working', source: 'native-hook', observedAt: 2 } })
     ]
@@ -613,7 +613,7 @@ describe('AgentSessionComposer adapter', () => {
       ...(state === 'disconnected'
         ? { status: { state: 'disconnected', source: 'run-process', observedAt: 3 } }
         : { processState: state }) })]
-    fixture.state.providerCatalog = [postureCatalogEntry()]
+    fixture.state.providerCatalogsByHost.local = [postureCatalogEntry()]
     const text = `first deliberate execution from ${state}`
     fixture.state.agentComposerDrafts = { 'agent-1': text }
     const composer = renderComponentBoundary(AgentSessionComposer, { sessionId: 'agent-1' }) as unknown as {
@@ -632,7 +632,7 @@ describe('AgentSessionComposer adapter', () => {
 
   it('renders a Provider-declared posture control on the composer, drawn from its catalog declaration', () => {
     fixture.state.sessions = [agentSession({ providerId: 'grok', status: { state: 'running', source: 'run-process', observedAt: 2 } })]
-    fixture.state.providerCatalog = [postureCatalogEntry()]
+    fixture.state.providerCatalogsByHost.local = [postureCatalogEntry()]
 
     const markup = renderToStaticMarkup(createElement(AgentSessionComposer, { sessionId: 'agent-1' }))
 
@@ -651,7 +651,7 @@ describe('AgentSessionComposer adapter', () => {
     // the inherited control and quietly make this test assert nothing.
     const codexEntry: AgentCatalogEntry = { ...postureCatalogEntry(), id: 'codex' }
     delete codexEntry.postureControl
-    fixture.state.providerCatalog = [codexEntry]
+    fixture.state.providerCatalogsByHost.local = [codexEntry]
 
     const markup = renderToStaticMarkup(createElement(AgentSessionComposer, { sessionId: 'agent-1' }))
 
@@ -843,7 +843,7 @@ describe('AgentSessionComposer 的 / 候选是命令与我的 prompt 的并集',
 
   it('配置里 keyword 为 review-changes 的 prompt 出现在候选里', () => {
     fixture.state.sessions = [agentSession()]
-    fixture.state.providerCatalog = [catalogWithCommands()]
+    fixture.state.providerCatalogsByHost.local = [catalogWithCommands()]
     fixture.state.config.composerShortcuts = [
       { id: 'p-1', keyword: 'review-changes', label: 'Review changes', body: 'Review the working diff.' }
     ]
@@ -866,7 +866,7 @@ describe('AgentSessionComposer 的 / 候选是命令与我的 prompt 的并集',
 
   it('选中我的 prompt 会展开成带正文的 subcommand token，而 Provider 命令原样落下', () => {
     fixture.state.sessions = [agentSession()]
-    fixture.state.providerCatalog = [catalogWithCommands()]
+    fixture.state.providerCatalogsByHost.local = [catalogWithCommands()]
     fixture.state.config.composerShortcuts = [
       { id: 'p-1', keyword: 'review-changes', label: 'Review changes', body: 'Review the working diff.' }
     ]
@@ -885,7 +885,7 @@ describe('AgentSessionComposer 的 / 候选是命令与我的 prompt 的并集',
   it('绑了别的 Provider 的 prompt 不出现在这个 Agent 的候选里', () => {
     // Session 是 codex。绑给 claude 的那条必须缺席，否则「绑定」这件事在候选侧根本没有效果。
     fixture.state.sessions = [agentSession()]
-    fixture.state.providerCatalog = [catalogWithCommands()]
+    fixture.state.providerCatalogsByHost.local = [catalogWithCommands()]
     fixture.state.config.composerShortcuts = [
       { id: 'p-1', keyword: 'eli5', label: 'Explain simply', body: 'Explain simply.' },
       { id: 'p-2', keyword: 'claude-only', label: 'Claude only', body: 'Only here.', providerId: 'claude' }

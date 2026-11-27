@@ -3,7 +3,8 @@ import { fixturePath as _hygiene_fixturePath } from "../scripts/lib/fixture-valu
 import { act } from 'react'
 import type { Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import type { AgentMuxAgentSession, AgentSessionHistoryDescriptor } from '@agentmux/core'
+import type { AgentCatalogEntry, AgentMuxAgentSession, AgentSessionHistoryDescriptor } from '@agentmux/core'
+import { postureControlDigest } from '@agentmux/core/agent-posture'
 import { createWorkspaceLayout } from '@agentmux/layout'
 import { createClientUiRoot } from './helpers/client-ui-render'
 import { SessionPane } from '../src/renderer/src/components/SessionPane'
@@ -91,6 +92,57 @@ it('the actual Agent Region uses its original control Host even in a local displ
   expect(document.querySelector('.agent-region-header strong')?.textContent).toBe('Original Agent')
   expect(badge().dataset.executionHostId).toBe(remoteId)
   expect((await details()).textContent).toContain(`Executor: ${agent.executorId}`)
+})
+
+it('only shows and submits the posture declaration from the original execution Host', async () => {
+  const entry = (await api.providers.list()).find(item => item.id === agent.providerId)
+  expect(entry).toBeDefined()
+  const postureControl = (label: string, modeLabel: string, tier: 'safe' | 'danger'): NonNullable<AgentCatalogEntry['postureControl']> => ({
+    id: 'approval', label, modes: [{ id: 'ask', label: 'Ask' }, { id: 'allow', label: modeLabel, tier }]
+  })
+  const localControl = postureControl('Local approvals', 'Allow here', 'safe')
+  const remoteControl = postureControl('Original approvals', 'Allow on execution Host', 'danger')
+  const localProvider = { ...entry!, postureControl: localControl }
+  const remoteProvider = { ...entry!, postureControl: remoteControl }
+  const receipt = vi.spyOn(api.sessions, 'setPosture').mockImplementation(async (control, choice, operationId) => ({
+    action: 'agent-posture', operationId, controlId: choice.controlId, modeId: choice.modeId,
+    target: { hostId: control.hostId, agentSessionId: control.agentSessionId, providerId: choice.providerId,
+      expectedRun: control.run, runtimeId: 'private-runtime' },
+    actor: { kind: 'user', id: 'private-person' }, phase: 'settled', outcome: 'applied',
+    nativeOperationId: 'private-native-operation', runtime: { runtimeId: 'private-runtime', instanceId: 'private-instance', buildIdentity: 'test', protocolVersion: 1 },
+    acknowledgement: { runId: control.run.runId, appliedByteRange: { startByte: 0, endByte: 10 }, acceptedThroughByte: 10 },
+    diskDurability: 'confirmed'
+  }))
+  useAppStore.setState({
+    providerCatalog: [localProvider], providerCatalogsByHost: { local: [localProvider], [remoteId]: [remoteProvider] },
+    viewModes: { [agent.id]: 'timeline' }, agentComposerDrafts: { [agent.id]: 'The original draft' }
+  })
+  await act(async () => root.render(<SessionPane sessionId={agent.id} surfaceKind="agent" interactiveResize={false} visible
+    linkOrigin={{ workspaceId: 'local-display', tabGroupId: 'private-group', tabId: 'private-tab', regionId: 'private-region' }} />))
+  const trigger = container.querySelector<HTMLButtonElement>('button[aria-label="Original approvals"]')
+  expect(trigger).not.toBeNull()
+  expect(container.querySelector('button[aria-label="Local approvals"]')).toBeNull()
+  await act(async () => {
+    trigger!.focus()
+    trigger!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }))
+  })
+  const mode = [...document.querySelectorAll<HTMLElement>('.posture-menu [role="menuitem"]')]
+    .find(option => option.textContent?.includes('Allow on execution Host'))
+  expect(mode?.dataset.tier).toBe('danger')
+  await act(async () => mode!.click())
+  expect(receipt).toHaveBeenCalledExactlyOnceWith(agent.control, {
+    providerId: agent.providerId, controlId: remoteControl.id, modeId: 'allow',
+    expectedControlDigest: postureControlDigest(remoteControl)
+  }, expect.any(String), 'apply')
+
+  await act(async () => useAppStore.setState({
+    providerCatalog: [remoteProvider], providerCatalogsByHost: { local: [localProvider] }
+  }))
+  expect(container.querySelector('.posture-menu')).toBeNull()
+  expect(container.querySelector('button[aria-label="Original approvals"]')).toBeNull()
+  expect(container.querySelector('button[aria-label="Local approvals"]')).toBeNull()
+  expect(container.querySelector('[data-agent-composer] [contenteditable="true"]')?.textContent).toContain('The original draft')
+  expect(receipt).toHaveBeenCalledTimes(1)
 })
 
 it('the actual plain Terminal shows its execution Host without manufacturing an Agent identity or lifecycle action', async () => {

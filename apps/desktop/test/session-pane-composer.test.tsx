@@ -35,7 +35,7 @@ const captured = vi.hoisted(() => ({
 const fixture = vi.hoisted(() => ({
   state: {
     sessions: [] as SessionSnapshot[],
-    providerCatalog: [] as AgentCatalogEntry[],
+    providerCatalogsByHost: { local: [] as AgentCatalogEntry[] },
     tabs: {},
     layouts: {},
     spaceZoneBindings: {},
@@ -189,7 +189,7 @@ function render(
 
 afterEach(() => {
   fixture.state.sessions = []
-  fixture.state.providerCatalog = []
+  fixture.state.providerCatalogsByHost.local = []
   fixture.state.tabs = {}
   fixture.state.layouts = {}
   fixture.state.viewModes = {}
@@ -259,7 +259,7 @@ describe('SessionPane Agent Composer ownership', () => {
     const original = session('agent')
     const catalog = { id: 'codex', composer: { commands: [] } } as AgentCatalogEntry
     fixture.state.sessions = [original]
-    fixture.state.providerCatalog = [catalog]
+    fixture.state.providerCatalogsByHost.local = [catalog]
     fixture.state.viewModes = { 'agent-1': 'terminal' }
 
     render('agent-1', 'agent')
