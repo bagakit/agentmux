@@ -66,6 +66,10 @@ export type ContinuousProgressLoop = ContinuousProgressTarget & {
   subscription?: import('./agent-schedule-plugin.js').SavedScheduleSubscription
   moteWork?: import('./mote/scheduled-work.js').MoteScheduledWork
   lastMotePublication?: import('./mote/scheduled-work.js').MoteWorkPublication
+  /** Standalone Thread in the exact original execution Space. */
+  threadSpace?: import('./mote/preferences.js').MotePreferencesTarget
+  threadMigration?: import('./public-rpc-schedules.js').ScheduleThreadMigration
+  threadPromptRevisions?: readonly import('./public-rpc-schedules.js').ScheduleThreadPromptRevision[]
   taskSource?: ContinuousProgressTaskSource
   /** Additional user instruction for future Goal occurrences. */
   goalInstruction?: string
@@ -360,7 +364,7 @@ export class ContinuousProgressScheduler {
 
   requestCheck(loopId: string): ContinuousProgressLoop { return this.update(loopId, { nextCheckAt: this.now() }) }
 
-  createSchedule(input: ContinuousProgressTarget & AgentScheduleTiming & { prompt: string; nextDue: number; operationId: string; creationRequestDigest?: string; createdByAgent?: ScheduleCreator; inputEpoch?:string; managedScheduleNote?: string; managedSource?: import('./automatic-input-source.js').AutomaticInputSource; moteWork?: ContinuousProgressLoop['moteWork']; subscription?: ContinuousProgressLoop['subscription'] }): ContinuousProgressLoop {
+  createSchedule(input: ContinuousProgressTarget & AgentScheduleTiming & { prompt: string; nextDue: number; operationId: string; creationRequestDigest?: string; createdByAgent?: ScheduleCreator; inputEpoch?:string; managedScheduleNote?: string; managedSource?: import('./automatic-input-source.js').AutomaticInputSource; moteWork?: ContinuousProgressLoop['moteWork']; threadSpace?: ContinuousProgressLoop['threadSpace']; subscription?: ContinuousProgressLoop['subscription'] }): ContinuousProgressLoop {
     const internal = input.moteWork?.kind === 'internal'
     if (!input.hostId || (internal ? input.agentSessionId !== '' || input.providerId !== '' : !input.agentSessionId || !input.providerId) ||
         !input.workspacePath || !input.prompt.trim() || (!Number.isSafeInteger(input.nextDue) || input.nextDue < 0))
@@ -371,7 +375,8 @@ export class ContinuousProgressScheduler {
       ...timing, ...(input.managedScheduleNote ? { managedScheduleNote: input.managedScheduleNote } : {}), ...(input.managedSource ? { managedSource: { ...input.managedSource } } : {}), revision: 1, creationOperationId: input.operationId, ...(input.creationRequestDigest ? { creationRequestDigest: input.creationRequestDigest } : {}),
       ...(input.createdByAgent ? { createdByAgent: { ...input.createdByAgent } } : {}),
       ...(input.subscription ? { subscription: structuredClone(input.subscription) } : {}),
-      ...(input.moteWork ? { moteWork: structuredClone(input.moteWork) } : { futureIntentId: `${loopId}-1` }), intervalMs: 1000, prompt: input.prompt, nextCheckAt: input.nextDue, status: 'active' }
+      ...(input.moteWork ? { moteWork: structuredClone(input.moteWork) } : input.threadSpace
+        ? { threadSpace: structuredClone(input.threadSpace) } : { futureIntentId: `${loopId}-1` }), intervalMs: 1000, prompt: input.prompt, nextCheckAt: input.nextDue, status: 'active' }
     this.setLoop(loop)
     return structuredClone(loop)
   }

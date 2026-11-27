@@ -58,8 +58,8 @@ export function parseContinuousProgressGuidanceAdoptions(value: unknown, code = 
 }
 
 /** The original creation prompt remains available for its immutable receipt. */
-export function scheduleDefinitionPrompt(loop: Pick<import('./continuous-progress-scheduler.js').ContinuousProgressLoop, 'prompt' | 'currentDefinition' | 'guidanceAdoptions'>): string {
+export function scheduleDefinitionPrompt(loop: Pick<import('./continuous-progress-scheduler.js').ContinuousProgressLoop, 'prompt' | 'currentDefinition' | 'guidanceAdoptions' | 'threadMigration' | 'threadPromptRevisions'>): string {
   const definition = loop.currentDefinition
   const selected = definition && loop.guidanceAdoptions?.find(receipt => receipt.newDefinition.intentId === definition.intentId && receipt.newDefinition.operationId === definition.operationId)
-  return selected?.prompt ?? loop.prompt
+  return loop.threadPromptRevisions?.at(-1)?.prompt ?? loop.threadMigration?.prompt ?? selected?.prompt ?? loop.prompt
 }
