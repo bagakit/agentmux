@@ -6,6 +6,25 @@ import type { AgentMuxTerminalCheckpoint } from '../src/types.js'
 const checkpoint: AgentMuxTerminalCheckpoint = { runId: 'restore-run', throughByte: 100, resizeRevision: 3,
   size: { cols: 6, rows: 4 }, restoreSize: { cols: 12, rows: 6 }, restoreScrollbackRows: 17, resizeAfterRestoreBytes: 6, historyPolicy: { status: 'observed', scrollbackRows: 400 } }
 
+it('keeps the original byte cursor but withdraws cell authority when xterm cannot represent the owner grid', async () => {
+  const narrow = { cols: 1, rows: 3 }
+  const regular = { cols: 4, rows: 3 }
+  const screen = new AgentTerminalScreen(narrow.cols, narrow.rows)
+  const bytes = new TextEncoder().encode('\x1bcAB')
+  try {
+    await screen.write({ startByte: 0, endByte: bytes.length, dataBytes: bytes })
+    expect(screen.throughByte).toBe(bytes.length)
+    expect(screen.authoritative).toBe(false)
+    screen.resize(regular.cols, regular.rows, bytes.length, 1)
+    expect(screen.authoritative).toBe(false)
+    await screen.restore({ ...checkpoint, size: regular, restoreSize: narrow, resizeAfterRestoreBytes: bytes.length }, bytes)
+    expect(screen.throughByte).toBe(checkpoint.throughByte)
+    expect(screen.authoritative).toBe(false)
+    await screen.restore({ ...checkpoint, size: regular, restoreSize: regular, resizeAfterRestoreBytes: bytes.length }, bytes)
+    expect(screen.authoritative).toBe(true)
+  } finally { screen.dispose() }
+})
+
 it('imports the complete owner seed at its acknowledged geometry before advancing the original byte fence', async () => {
   const screen = new AgentTerminalScreen(80, 24, 0, false)
   const original = (screen as unknown as { terminal: { dispose(): void } }).terminal
@@ -13,8 +32,8 @@ it('imports the complete owner seed at its acknowledged geometry before advancin
   const observed: unknown[] = []
   const completes: Array<() => void> = []
   const terminal = {
-    options: { scrollback: 500 }, rows: 4, buffer: { normal: { length: 4 } },
-    resize(cols: number, rows: number) { observed.push(['resize', cols, rows]) },
+    options: { scrollback: 500 }, cols: 6, rows: 4, buffer: { normal: { length: 4 } },
+    resize(cols: number, rows: number) { observed.push(['resize', cols, rows]); this.cols = cols; this.rows = rows },
     write(bytes: Uint8Array, done: () => void) { observed.push(['write', new TextDecoder().decode(bytes), this.options.scrollback]); completes.push(done) },
     dispose() {}
   }

@@ -49,6 +49,7 @@ const evidence=join(root,'.tmp','verify-immediate-prompt');await mkdir(evidence,
 const report={schema:'agentmux.immediate-prompt-verification.v1',passed:false,callers:[],mutations:[]}
 const run=async(argv,options={})=>exec(process.execPath,argv,{cwd:root,env:{...process.env,pnpm_config_verify_deps_before_run:'false'},maxBuffer:8*1024*1024,...options})
 const tests=()=>run([join(root,'node_modules/vitest/vitest.mjs'),'run','--config',join(core,'scripts/immediate-prompt.vitest.config.mts')])
+const passedCount=output=>Number(output.match(/^\s*Tests\s+(\d+) passed \(\1\)/m)?.[1] ?? 0)
 const selectedSource=['packages/providers/src','packages/providers/tsconfig.json','packages/providers/package.json','packages/core/src','packages/core/scripts/build.mjs','packages/core/package.json','packages/core/tsconfig.json','packages/core/tsconfig.build.json','tsconfig.base.json']
 try{
  report.sourceQualification=await qualifySharedMainSource(root,selectedSource)
@@ -58,7 +59,7 @@ try{
  for(const [file,expressions]of[
   ['packages/core/src/client.ts',[/planPromptInput\(outbound,[^\n]*execution/u,/submitPromptInternal\([\s\S]*?execution: input\.execution/u]],
   ['packages/core/src/prompt-submission.ts',[/inspectPromptExecution\?\.\(screen\.snapshot\(\)\)/u,/readPromptExecutionEvidence\(nativeContext\)/u,/this\.applyInput\(session, submissionId/u,/screen\.geometryRevision !== frameRefresh\.resizeRevision/u,/frameRefresh: \{ \.\.\.frozen, acknowledged: true \}/u]],
-  ['packages/core/src/screen-evidence.ts',[/for \(const step of terminalContinuationSteps\(observation\)\)/u,/\}, 'terminal'\)/u,/built\.seedFrameEvidence\(chunks, fence\)/u]],
+  ['packages/core/src/screen-evidence.ts',[/for \(const step of terminalContinuationSteps\(observation\)\)/u,/\}, 'terminal'\)/u,/built\.accept\(\{ type: 'frame-history', chunks: frames\.replay, resizeRevision, geometryBoundaryByte: geometryBoundary \}\)/u]],
   ['packages/core/src/agent-session-store.ts',[/prepare\.refresh === undefined/u,/terminalInputPhase\(refresh, 'prompt native frame refresh'\)/u]],
   ['packages/core/src/providers/codex.ts',[/refresh: '\\u001b\[I'/u,/readPromptExecutionEvidence: readCodexPromptExecutionEvidence/u,/inspectPromptExecution: inspectCodexPromptExecution/u]]
  ]){const source=await readFile(join(root,file),'utf8');for(const expression of expressions)assert(expression.test(source),`Missing production caller ${file} ${expression}`);report.callers.push({file,witnesses:expressions.length})}
@@ -67,7 +68,7 @@ try{
  assert(report.callers.length>=3)
  const typeConfig=join(evidence,'typecheck.json');await writeFile(typeConfig,JSON.stringify({extends:join(core,'tsconfig.json'),compilerOptions:{noEmit:true,composite:false,rootDir:root},include:[join(core,'test/immediate-prompt.test.ts'),join(core,'test/immediate-provider.test.ts'),join(core,'test/immediate-screen-recovery.test.ts')],exclude:[]},null,2))
  await run([join(root,'node_modules/typescript/bin/tsc'),'--project',typeConfig]);report.owningTypes=true
- const green=await tests();await writeFile(join(evidence,'tests.log'),green.stdout+green.stderr);assert(/30 passed/.test(green.stdout));report.tests=30
+ const green=await tests();await writeFile(join(evidence,'tests.log'),green.stdout+green.stderr);report.tests=passedCount(green.stdout);assert(report.tests>0)
  if(!args.includes('--no-mutations')){
  const mutations=[
   ['skip-prepare','packages/core/src/prompt-submission.ts','if (plan.prepare && submission.prepare &&','if (false && plan.prepare && submission.prepare &&'],
@@ -76,10 +77,10 @@ try{
   ['full-draft','packages/core/src/providers/codex-prompt-execution.ts',"if (composer.cells.slice(markerColumn + 2).some(cell => cell.chars.trim() && !cell.dim)) return 'unavailable'","if (false) return 'unavailable'"],
   ['native-session-binding','packages/providers/src/codex/turn-evidence.ts',"if (meta.type !== 'session_meta' || (meta.payload?.session_id ?? meta.payload?.id) !== handle.sessionId) return null","if (meta.type !== 'session_meta') return null"],
   ['checkpoint-screen-attributes','packages/core/src/screen-evidence.ts','else built.accept(step)',"else if (step.type !== 'restore') built.accept(step)"],
-  ['checkpoint-frame-proof','packages/core/src/screen-evidence.ts','built.seedFrameEvidence(chunks, fence)','/* deliberately omit the real frame proof */'],
+  ['checkpoint-frame-proof','packages/core/src/screen-evidence.ts',"built.accept({ type: 'frame-history', chunks: frames.replay, resizeRevision, geometryBoundaryByte: geometryBoundary })",'/* deliberately omit the real frame proof */'],
   ['transport-source-binding','packages/core/src/prompt-submission.ts','provider.verifyPromptExecutionTransport && transportEvidence?.sourceId !== nativeEvidence?.sourceId','false'],
   ['transport-boundary','packages/core/src/prompt-submission.ts','provider.verifyPromptExecutionTransport && !await provider.verifyPromptExecutionTransport({ ...nativeContext,','false && !await provider.verifyPromptExecutionTransport({ ...nativeContext,'],
-  ['cold-resize-old-frame','packages/core/src/screen-evidence.ts','frameFence?.resizeRevision === continuation.checkpoint.resizeRevision','true'],
+  ['cold-resize-old-frame','packages/core/src/screen-evidence.ts','frameFence?.resizeRevision === resizeRevision ? frameFence.outputByte : undefined','frameFence?.outputByte'],
   ['external-resize-generation','packages/core/src/screen-evidence.ts','if (evidence && !evidence.failed) this.generations.set','if (false) this.generations.set'],
   ['ordinary-after-refresh-recovery','packages/core/src/prompt-submission.ts','(!refreshOnlySettled && !submitRejected)','(!submitRejected)'],
   ['refresh-ack-persistence','packages/core/src/prompt-submission.ts','frameRefresh: { ...frozen, acknowledged: true }','frameRefresh: { ...frozen, acknowledged: false }']
@@ -88,7 +89,7 @@ try{
  for(const [name,file,before,after]of mutations){await qualifySharedMainSource(root,selectedSource,report.sourceQualification?.commit);const path=join(root,file),source=await readFile(path,'utf8');assert.equal(source.split(before).length-1,1,`Mutation must have one exact production target: ${name}`)
   let red
   try{await writeFile(path,source.replace(before,after));red=await tests().then(result=>({...result,code:0}),error=>error);assert.notEqual(red.code,0,`Survived production mutation ${name}`);assert(/\d+ failed|FAIL\s+packages\/core\/test\/immediate/u.test(red.stdout+red.stderr),`Mutation did not reach an owning assertion ${name}`)}finally{await writeFile(path,source)}
-  const restored=await tests();assert(/30 passed/.test(restored.stdout));report.mutations.push({name,result:'RED/restore GREEN'});await writeFile(join(evidence,name+'.log'),(red.stdout??'')+(red.stderr??''))
+  const restored=await tests();assert.equal(passedCount(restored.stdout),report.tests);report.mutations.push({name,result:'RED/restore GREEN'});await writeFile(join(evidence,name+'.log'),(red.stdout??'')+(red.stderr??''))
  }
  }
  // Restore source build identity after mutations; compilation is also the production

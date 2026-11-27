@@ -25,7 +25,7 @@ function contents(terminal: HeadlessTerminal, kind: 'active' | 'normal' = 'activ
 }
 function headlessCanvas(terminal: HeadlessTerminal, facts: unknown[], held?: Array<() => void>): MobileTerminalCanvas {
   return {
-    get options() { return terminal.options }, get rows() { return terminal.rows }, get buffer() { return terminal.buffer },
+    get options() { return terminal.options }, get cols() { return terminal.cols }, get rows() { return terminal.rows }, get buffer() { return terminal.buffer },
     reset() { terminal.reset() }, resize(cols, rows) { terminal.resize(cols, rows) }, scrollToLine(line) { terminal.scrollToLine(line) },
     write(data, done) {
       facts.push({ cols: terminal.cols, rows: terminal.rows, scrollback: terminal.options.scrollback, bytes: new TextDecoder().decode(data) })

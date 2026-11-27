@@ -17,6 +17,7 @@ import { TERMINAL_REPLAY_BATCH_BYTES } from '@agentmux/client-ui/terminal/replay
 import { rendererPerformance } from '../src/renderer/src/lib/renderer-performance'
 import { parseRendererPerformanceSnapshot } from '@agentmux/core/control'
 import { readTerminalViewObservation } from '../src/renderer/src/lib/terminal-view-observation'
+import { clientIncidentDispatcher } from '../src/renderer/src/lib/client-incident-recorder'
 import { RuntimeController } from '../src/main/runtime-controller'
 
 vi.mock('electron', () => ({ app: { getPath: () => tmpdir() } }))
@@ -766,6 +767,41 @@ it.each(['unavailable', 'absent'] as const)('keeps %s policy observation separat
   expect(contents(terminal).match(/LIVE/g)).toHaveLength(1)
   expect(container.textContent).not.toContain('Confirming the original terminal history policy')
   expect(recover).not.toHaveBeenCalled()
+})
+
+it('keeps input when the real xterm cannot represent the checkpoint grid', async () => {
+  const result = continuation('\x1bcA')
+  if (result.terminal.type !== 'basic-vt') throw Error('Expected original checkpoint')
+  result.currentSize = result.terminal.checkpoint.size = result.terminal.checkpoint.restoreSize = { cols: 1, rows: 4 }
+  const terminal = await ready(result)
+  expect(terminal.cols).toBe(2)
+  expect(container.textContent).toContain('Cell positions are unconfirmed')
+  await delivered(resized(fence, 4, 12, 4))
+  await delivered(output(fence, 'B'))
+  expect(contents(terminal)).toContain('AB')
+  expect(container.textContent).toContain('Cell positions are unconfirmed')
+  await act(async () => terminal.input('z'))
+  expect(write).toHaveBeenCalledExactlyOnceWith(session.control, 'z', 'user', expect.objectContaining({ source: 'user' }))
+})
+
+it('reports the handoff cut separately from the first xterm raw-byte receipt', async () => {
+  const reports = vi.spyOn(clientIncidentDispatcher(), 'send').mockImplementation(() => {})
+  const initial = continuation('unused seed')
+  if (initial.terminal.type !== 'basic-vt') throw Error('Expected original checkpoint')
+  initial.terminal.checkpoint.historyPolicy = { status: 'unavailable', message: 'Original read was cancelled' }
+  const terminal = await ready(initial)
+  vi.spyOn(api.sessions, 'refresh').mockResolvedValue({ ...session, latestOutputBytes: fence })
+  const refresh = vi.spyOn(api.sessions, 'refreshAttachment').mockResolvedValue(initial)
+  await act(async () => { await refreshObservation!() })
+  const requested = () => reports.mock.calls.map(([report]) => report).findLast(report => report.stage === 'refresh-requested')
+  expect(requested()?.metadata).toMatchObject({ latestOutputBytes: fence, cursorBytes: fence })
+  expect(requested()?.metadata).not.toHaveProperty('parserAppliedBytes')
+
+  await delivered(output(fence, 'LIVE'))
+  expect(contents(terminal)).toContain('LIVE')
+  await act(async () => { await refreshObservation!() })
+  expect(refresh).toHaveBeenLastCalledWith(session.control, 'wheel-attachment', fence + 4)
+  expect(requested()?.metadata).toMatchObject({ latestOutputBytes: fence + 4, cursorBytes: fence + 4, parserAppliedBytes: fence + 4 })
 })
 
 it('retains the imported normal prefix when the suffix parser fails, then recovers the same attachment explicitly', async () => {

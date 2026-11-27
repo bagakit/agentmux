@@ -20,7 +20,7 @@ it.each([['>', 'placeholder'], ['›', 'dim native hint']])('restores checkpoint
  })
  const replay = vi.fn(async (_id: string, after: number, view: string) => {
   expect(after).toBe(origin - 64 * 1024); expect(view).toBe('raw')
-  return { run: { latestOutputBytes: origin }, gap: null, replay: [{ startByte: origin - original.length, endByte: origin, dataBytes: original }] }
+  return { run: { runId: 'private', latestOutputBytes: origin }, gap: null, replay: [{ startByte: origin - original.length, endByte: origin, dataBytes: original }] }
  })
  const store = new AgentScreenEvidenceStore({ kernel: { observeOutput: observe, replay } as never, providers: new AgentProviderRegistry() })
  try {
@@ -67,7 +67,7 @@ it('keeps unavailable historical geometry unknown and recovers through a refresh
 
 it('cold retry accepts only a real closed frame after its durable refresh fence at the matching geometry', async () => {
  const origin = 1_000_000, old = frame('>', 'old geometry'), fresh = frame('>', 'placeholder'), cut = origin + fresh.length
- const replay = vi.fn(async () => ({ run: { latestOutputBytes: cut }, gap: null, replay: [{ startByte: origin - old.length, endByte: cut, dataBytes: Buffer.concat([old, fresh]) }] }))
+ const replay = vi.fn(async () => ({ run: { runId: 'private', latestOutputBytes: cut }, gap: null, replay: [{ startByte: origin - old.length, endByte: cut, dataBytes: Buffer.concat([old, fresh]) }] }))
  const observe = vi.fn(async () => ({ run: { runId: 'private', cols: 100, rows: 30, latestOutputBytes: cut }, resizeRevision: 5, gap: null, close: vi.fn(async () => {}), terminal: { type: 'basic-vt', checkpoint: checkpoint(cut), restoreBytes: drawing('>', 'placeholder'), resizes: [] }, replay: [] }))
  const store = new AgentScreenEvidenceStore({ kernel: { observeOutput: observe, replay } as never, providers: new AgentProviderRegistry() })
  try {
@@ -75,5 +75,38 @@ it('cold retry accepts only a real closed frame after its durable refresh fence 
   await expect(store.wait(session, cut, true, () => true, { ...options, timeoutMs: 10, requireFrameAfterBoundary: true, checkpointFrameFence: { outputByte: cut, resizeRevision: 5 } })).rejects.toMatchObject({ code: 'AGENT_PROMPT_RENDER_TIMEOUT' })
   store.discardAll()
   await expect(store.wait(session, origin, true, () => true, { ...options, timeoutMs: 10, requireFrameAfterBoundary: true, checkpointFrameFence: { outputByte: origin, resizeRevision: 6 } })).rejects.toMatchObject({ code: 'AGENT_PROMPT_RENDER_TIMEOUT' })
+ } finally { store.discardAll() }
+})
+
+it('keeps a live grid usable during slow frame replay and rejects a late frame from before the live cut', async () => {
+ const previousFrame = frame('>', 'placeholder'), cut = previousFrame.length
+ const stalled = Promise.withResolvers<unknown>()
+ let deliver!: (event: CtxmuxAdapterObservationEvent) => void
+ const store = new AgentScreenEvidenceStore({
+  providers: new AgentProviderRegistry(),
+  kernel: {
+   replay: () => stalled.promise,
+   observeOutput: async (_id: string, _after: number, listener: typeof deliver) => {
+    deliver = listener
+    return { run: { runId: 'private', cols: 100, rows: 30, latestOutputBytes: cut }, resizeRevision: 5, gap: null, close: vi.fn(async () => {}),
+     terminal: { type: 'basic-vt', checkpoint: checkpoint(cut), restoreBytes: drawing('>', 'placeholder'), resizes: [] }, replay: [] }
+   }
+  } as never
+ })
+ const liveOutput = (offset: number, bytes: Buffer) => deliver({
+  type: 'data', runId: 'private', startByte: offset, endByte: offset + bytes.length, dataBytes: bytes, data: bytes.toString()
+ })
+ try {
+  await expect(store.wait(session, cut, false, () => true, { ...options, requireCompleteFrame: false })).resolves.toBe(cut)
+  const open = Buffer.from('\x1b[?2026hNEW')
+  const liveCut = cut + open.length
+  liveOutput(cut, open)
+  await expect(store.wait(session, liveCut, false, () => true, { ...options, requireCompleteFrame: false })).resolves.toBe(liveCut)
+  stalled.resolve({ run: { runId: 'private', latestOutputBytes: cut }, gap: null,
+   replay: [{ startByte: 0, endByte: cut, dataBytes: previousFrame }] })
+  await expect(store.wait(session, liveCut, false, () => true, options)).rejects.toMatchObject({ code: 'AGENT_PROMPT_RENDER_TIMEOUT' })
+  const close = Buffer.from('\x1b[?2026l')
+  liveOutput(liveCut, close)
+  await expect(store.wait(session, liveCut, true, () => true, options)).resolves.toBe(liveCut + close.length)
  } finally { store.discardAll() }
 })

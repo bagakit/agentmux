@@ -146,6 +146,48 @@ async function submitClient(
 }
 
 describe('submitAgentPrompt during screen replacement', () => {
+  it('finishes the original submit when only the history policy observation is unavailable', async () => {
+    const fixture = await submitClient(READY_READINESS)
+    const size = { cols: 80, rows: 24 }
+    fixture.state.kernel.observeOutput = async (): Promise<CtxmuxAdapterOutputObservation> => ({
+      run: runProjection(0), gap: null, replay: [], resizeRevision: 0, close: async () => {},
+      terminal: { type: 'basic-vt', resizes: [], restoreBytes: Buffer.from('\x1bc'), checkpoint: {
+        runId: RUN_ID, throughByte: 0, resizeRevision: 0, size, restoreSize: size, restoreScrollbackRows: null,
+        resizeAfterRestoreBytes: 0, historyPolicy: { status: 'unavailable', message: 'Policy lookup failed.' }
+      } }
+    })
+    const replay = vi.fn(async () => ({ run: runProjection(0), gap: null, replay: [] }))
+    fixture.state.kernel.replay = replay
+    const session = fixture.client.agentSession(AGENT_SESSION_ID)
+    const input = { ...agentPromptCondition(session), agentSessionId: AGENT_SESSION_ID, operationId: 'op-history-policy', prompt: 'ship it' }
+    await expect(fixture.client.submitAgentPrompt(input)).resolves.toBeUndefined()
+    expect(fixture.writes).toHaveLength(2)
+    expect(fixture.writes[1]).toBe('\r')
+    expect(replay).not.toHaveBeenCalled()
+    expect(fixture.client.agentSession(AGENT_SESSION_ID).terminalPromptDelivery).toMatchObject({
+      reason: 'screen-evidence-replaced', submissionId: input.operationId, run: { runId: RUN_ID }
+    })
+    await fixture.client.submitAgentPrompt(input)
+    expect(fixture.writes).toHaveLength(2)
+  })
+
+  it('keeps the verified grid when optional historical frame replay fails', async () => {
+    const fixture = await submitClient(READY_READINESS)
+    const size = { cols: 80, rows: 24 }
+    fixture.state.kernel.observeOutput = async (): Promise<CtxmuxAdapterOutputObservation> => ({
+      run: { ...runProjection(0), latestOutputBytes: 12 }, gap: null, replay: [], resizeRevision: 0, close: async () => {},
+      terminal: { type: 'basic-vt', resizes: [], restoreBytes: Buffer.from('\x1bcVERIFIED'), checkpoint: {
+        runId: RUN_ID, throughByte: 12, resizeRevision: 0, size, restoreSize: size, restoreScrollbackRows: null,
+        resizeAfterRestoreBytes: 0, historyPolicy: { status: 'observed', scrollbackRows: 400 }
+      } }
+    })
+    fixture.state.kernel.replay = vi.fn(async () => { throw new AgentMuxError('Optional frame history unavailable', 'CTXMUX_DISCONNECTED') })
+    const options = { timeoutMs: 1000, timeoutMessage: 'timed out', terminalMessage: 'exited' }
+    await expect(fixture.state.screenEvidence.wait(fixture.client.agentSession(AGENT_SESSION_ID), 12, false,
+      screen => screen.snapshot().lines[0]?.text === 'VERIFIED', options)).resolves.toBe(12)
+    expect(fixture.state.kernel.replay).toHaveBeenCalledOnce()
+  })
+
   it('finishes the original accepted prompt and persists a visible degradation instead of leaving it busy', async () => {
     const fixture = await submitClient(READY_READINESS)
     const input = {...agentPromptCondition(fixture.client.agentSession(AGENT_SESSION_ID)), agentSessionId: AGENT_SESSION_ID, operationId: 'op-1', prompt: 'ship it' }

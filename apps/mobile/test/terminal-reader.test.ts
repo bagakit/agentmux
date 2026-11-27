@@ -23,9 +23,10 @@ function harness(initial: AgentMuxRunAttachment = snapshot()) {
   const sizes: Array<[number, number]> = [], bytes: number[] = [], pendingWrites: Array<() => void> = [], reports: MobileTerminalReading[] = []
   let delayWrites = false
   let sessionFact = session()
-  const canvas: MobileTerminalCanvas = { options: { scrollback: 10_000 }, rows: 24, buffer: { normal: { length: 24 }, active: { type: 'normal', length: 24, baseY: 0, viewportY: 0 } },
+  let cols = 80, rows = 24
+  const canvas: MobileTerminalCanvas = { options: { scrollback: 10_000 }, get cols() { return cols }, get rows() { return rows }, buffer: { normal: { length: 24 }, active: { type: 'normal', length: 24, baseY: 0, viewportY: 0 } },
     write(data, callback) { for (const byte of data) bytes.push(byte); if (delayWrites) pendingWrites.push(callback); else callback() },
-    resize(cols, rows) { sizes.push([cols, rows]) }, reset: vi.fn(), scrollToLine: vi.fn() }
+    resize(width, height) { cols = Math.max(2, width); rows = height; sizes.push([width, height]) }, reset: vi.fn(), scrollToLine: vi.fn() }
   const attach = vi.fn<AgentMuxHostedClient['reattachAgent']>().mockResolvedValue({ session: session(), attachment: initial })
   const replay = vi.fn<AgentMuxHostedClient['readRunReplay']>().mockResolvedValue(initial)
   const release = vi.fn<AgentMuxHostedClient['releaseRunAttachment']>().mockResolvedValue()
@@ -111,6 +112,23 @@ describe('original Run passive mobile reader', () => {
     expect(h.reader.facts().resizeRevision).toBe(1)
     expect(h.reports.at(-1)?.message).toBe('已读取终端输出。')
     h.output(103, encode('de')); await settle(); expect(h.bytes).toEqual([...encode('synthetic screen seedabcde')])
+    await h.reader.dispose()
+  })
+
+  it('continues reading the original Run while the checkpoint grid cannot be represented', async () => {
+    const initial = snapshot(encode('AB'), { checkpoint: 0 })
+    if (initial.terminal.type !== 'basic-vt') throw new Error('Missing fixture seed')
+    initial.terminal.checkpoint.size = initial.terminal.checkpoint.restoreSize = { cols: 1, rows: 3 }
+    initial.run.cols = 1; initial.run.rows = 3
+    const h = harness(initial); h.reader.setVisible(true); await settle()
+    expect(h.reader.facts()).toMatchObject({ cursor: 2, acquired: { runId: 'run-original' } })
+    expect(h.canvas.cols).toBe(2)
+    expect(h.reports.at(-1)?.notice).toContain('历史终端尺寸尚未核实')
+    h.output(2, encode('C')); await settle()
+    expect(h.reader.facts().cursor).toBe(3)
+    h.replay.mockResolvedValueOnce(snapshot(encode('ABC'), { checkpoint: 0 }))
+    await h.reader.retry()
+    expect(h.reports.at(-1)?.notice).toBeNull()
     await h.reader.dispose()
   })
 
