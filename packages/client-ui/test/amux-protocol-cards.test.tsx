@@ -79,6 +79,7 @@ it.each(['heartbeat', 'calendar', 'automation'] as const)('reads the original %s
   expect(host.querySelector('[data-automatic-trigger]')?.getAttribute('data-automatic-trigger')).toBe(kind)
   expect(host.querySelector('.log-turn__event-title')?.textContent).toBe(({ heartbeat: 'Mote 心跳', calendar: '日历安排', automation: '自动继续' })[kind])
   expect(card()?.querySelector('header')).toBeNull()
+  await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Message details"]')!.click())
   await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Copy message"]')!.click())
   expect(copy).toHaveBeenCalledWith(body)
   await act(async () => root.render(<ClientUiProvider platform={platform}><CapturedConversationMessage

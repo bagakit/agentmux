@@ -3,6 +3,7 @@ import { defineConfig } from 'vitest/config'
 import base from './conversation-message.config.mts'
 
 const mutations = {
+  'lose-event-receipt': ['ConversationMessage.tsx', 'receipt={bubbleSubmissions}', 'receipt={null}'],
   'split-schedule-glyph': ['conversation-records.ts', "heartbeat: { title: 'Mote 心跳', icon: 'object.schedule' }", "heartbeat: { title: 'Mote 心跳', icon: 'object.heartbeat' }"],
   'expose-quote-wire': ['ConversationMessage.tsx', 'text={quote?.note ?? sessionHistoryTextForReading(part)}', 'text={sessionHistoryTextForReading(part)}'],
   'hide-short-content': ['ConversationMessageCard.tsx', '</div> : renderBody()}', '</div> : null}'],

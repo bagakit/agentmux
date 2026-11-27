@@ -33,7 +33,7 @@ it.each(['heartbeat', 'calendar', 'automation'] as const)('puts short %s events 
   const row = host.querySelector<HTMLElement>('[data-conversation-event-kind]')!
   expect(row.dataset.conversationEventKind).toBe(kind)
   expect(row.querySelector('.log-turn__event-reading .log-turn__body')?.textContent).toBe(captured.content)
-  expect(row.querySelector('.log-turn__event-reading')?.compareDocumentPosition(row.querySelector('.log-turn__event-title')!)! & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  expect(row.querySelector('.log-turn__head')?.nextElementSibling).toBe(row.querySelector('.log-turn__event-reading'))
   expect(row.querySelector('.log-turn__system-toggle')).toBeNull()
   expect(row.querySelector('.log-turn__event-title')?.textContent).toBe({ heartbeat: 'Mote 心跳', calendar: '日历安排', automation: '自动继续' }[kind])
   expect(row.querySelector(`.log-turn__event-icon [data-semantic-icon="${kind === 'automation' ? 'object.automation' : 'object.schedule'}"]`)).not.toBeNull()
@@ -52,10 +52,36 @@ it('reads an adopted native heartbeat as a Schedule event with a single title an
   expect(row.querySelector('.log-turn__event-reading')?.textContent).toBe(body)
   expect(row.querySelector('.log-turn__event-title')?.textContent).toBe('Mote 心跳')
   expect(row.querySelector('.conversation-protocol__original')).toBeNull()
+  expect(row.querySelector('.log-turn__head > .log-turn__event-actions [aria-label="Copy message"]')).toBeNull()
+  await click(row, '[aria-label="Message details"]')
   await click(row, '[aria-label="Copy message"]')
   expect(copy).toHaveBeenCalledWith(wire, expect.any(Function))
+  await click(row, '[aria-label="关闭消息信息"]')
   await click(row, '[aria-label="查看 AMUX 协议"]')
   expect(row.querySelector('.conversation-detail-popover pre')?.textContent).toBe(wire)
+})
+it('keeps the accepted receipt with the long heartbeat time and the protocol beside it', async () => {
+  const body = 'Review outstanding commitments, take one useful authorized action, and verify the result.'
+  const wire = composeAgentPrompt(body, formatAmuxTriggerNote('heartbeat', 'Original Schedule guidance')).text
+  const source = { providerId: 'codex', nativeSessionId: 'native-reader' }
+  const key = { kind: 'prompt' as const, agentSessionId: sid, expectedRun: { runId: 'original-run' }, submissionId: 'schedule' }
+  const original = { id: 'adopted-heartbeat', kind: 'user-message' as const, startedAt: 2, turnId: 'original-turn',
+    contentParts: [{ kind: 'text' as const, text: wire }], conversation: {
+      nativeInput: { source, semanticItemId: 'adopted-heartbeat', turnId: 'original-turn', clientCorrelation: 'amux-input-v1.original-correlation' },
+      adoptedInput: { key, trigger: 'heartbeat' as const }
+    } }
+  await draw({ ...captured, content: body, inputRef: key, declaredTrigger: 'heartbeat' },
+    { agentSessionId: sid, sourceHostId: 'original-host', source, items: [original] })
+  const row = host.querySelector<HTMLElement>('[data-conversation-event-kind="heartbeat"]')!
+  expect(host.querySelectorAll('[data-conversation-event-kind="heartbeat"]')).toHaveLength(1)
+  expect(row.querySelector('.log-turn__event-reading')?.textContent).toBe(body)
+  const time = row.querySelector('.log-turn__head > .log-turn__event-time')!
+  expect(time.querySelector('.log-turn__time')).not.toBeNull()
+  expect(time.querySelector('.conversation-receipt-mark [data-semantic-icon="conversation.delivery-admitted"]')).not.toBeNull()
+  expect(row.querySelectorAll('.conversation-receipt-mark')).toHaveLength(1)
+  expect(row.querySelector('.log-turn__event-actions [aria-label="查看 AMUX 协议"]')).not.toBeNull()
+  await click(time, '.conversation-receipt-mark')
+  expect(time.querySelector('[role=dialog]')?.textContent).toContain('Agent 已接收')
 })
 it('keeps the full event in place behind a named disclosure, including failure and the exact raw copy', async () => {
   const body = '入口已准备。\n\n剩余两项需要核对。'
@@ -75,6 +101,7 @@ it('keeps the full event in place behind a named disclosure, including failure a
   await draw({ ...item, updatedAt: 2 })
   expect(row.querySelector('.log-turn__body')).toBe(original)
   expect(selection.toString()).toContain('入口已准备。')
+  await click(row, '[aria-label="Message details"]')
   await click(row, '[aria-label="Copy message"]')
   expect(copy).toHaveBeenCalledWith(body, expect.any(Function))
   await click(row, '.log-turn__system-toggle')
