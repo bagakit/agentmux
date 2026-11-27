@@ -1,0 +1,108 @@
+// @vitest-environment happy-dom
+import { act, useState } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { FocusCreationConnections, FocusCreationMarks, rememberFocusCreationPlacement } from '../src/renderer/src/components/FocusCreationConnections'
+import { FocusPlacementCard } from '../src/renderer/src/components/FocusPlacementCard'
+import { FocusPlacementScope } from '../src/renderer/src/lib/use-focus-context-placements'
+
+const edges = [{ from: 'creator', to: 'child', creator: 'Creator', child: 'Child' }]
+let host: HTMLDivElement, root: Root
+
+beforeEach(() => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  host = document.createElement('div')
+  document.body.append(host)
+  root = createRoot(host)
+  // happy-dom has no layout. Give each physical occurrence its own glyph position.
+  vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+    const slot = this.closest<HTMLElement>('[data-focus-card-key]')
+    if (!slot) return new DOMRect(0, 0, 600, 400)
+    const x = Number(slot.dataset.x)
+    if (this.matches('[data-focus-creation-port]')) return new DOMRect(x + 40, 90, 12, 12)
+    return new DOMRect(x, 40, 100, 80)
+  })
+  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(600)
+  vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(400)
+})
+
+afterEach(async () => {
+  await act(async () => root.unmount())
+  host.remove()
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+})
+
+function Board({ list = false, anotherGroup = false }) {
+  const [selected, select] = useState<string | null>(null)
+  function creator(x: number, pin = false) {
+    return <FocusPlacementCard cardKey="creator" data-x={x} data-focus-agent-pin={pin || undefined}
+      data-pin-mode={pin ? 'both' : undefined} data-focus-agent-selected={selected === 'creator' && !pin || undefined}>
+      <button className="focus-context" onClick={() => select('creator')}>Creator</button>
+      <FocusCreationMarks createdAgents="Created Child" />
+    </FocusPlacementCard>
+  }
+  return <div onClickCapture={rememberFocusCreationPlacement}><div className="focus-project-lanes__rows">
+    {selected && <FocusCreationConnections edges={edges} requirePinnedEndpoint={list} />}
+    <section><div className="focus-context-group__cards">{creator(20, true)}</div>
+      <FocusPlacementScope.Provider value="first">{creator(210)}
+        <FocusPlacementCard cardKey="child" data-x={420}><button className="focus-context" onClick={() => select('child')}>Child</button>
+          <FocusCreationMarks createdBy="Created by Creator" />
+        </FocusPlacementCard>
+      </FocusPlacementScope.Provider>
+      {anotherGroup && <FocusPlacementScope.Provider value="second">{creator(320)}</FocusPlacementScope.Provider>}
+    </section>
+  </div></div>
+}
+
+function button(x: number) { return host.querySelector<HTMLButtonElement>(`[data-x="${x}"] button`)! }
+async function ring(x: number | null) {
+  await vi.waitFor(async () => {
+    await act(async () => { await new Promise<void>(resolve => requestAnimationFrame(() => resolve())) })
+    const outgoing = host.querySelector('[data-focus-creation-ring="outgoing"]')
+    expect(outgoing?.getAttribute('cx') ?? null).toBe(x === null ? null : String(x + 46))
+    expect(host.querySelectorAll('.focus-creation-line')).toHaveLength(x === null ? 0 : 1)
+    if (x !== null) expect(host.querySelector('[data-focus-creation-ring="incoming"]')?.getAttribute('cx')).toBe('466')
+  })
+}
+
+it('anchors the first click, hover and keyboard focus to the actual card when a both-mode pin is also in its group', async () => {
+  await act(async () => root.render(<Board />))
+  const placements = [...host.querySelectorAll<HTMLElement>('[data-focus-card-key="creator"]')]
+  expect(placements).toHaveLength(2)
+  expect(placements[0]!.id).toBe('')
+  expect(document.getElementById(placements[1]!.id)).toBe(placements[1])
+  await act(async () => button(20).click())
+  await ring(20)
+  await act(async () => button(210).dispatchEvent(new PointerEvent('pointerover', { bubbles: true })))
+  await ring(210)
+  await act(async () => button(210).dispatchEvent(new PointerEvent('pointerout', { bubbles: true })))
+  await ring(20)
+  await act(async () => button(210).focus())
+  await ring(210)
+  await act(async () => button(210).click())
+  await act(async () => button(210).blur())
+  await ring(210)
+  await act(async () => button(20).focus())
+  await ring(20)
+})
+
+it('leaves ordinary list relationships in the tree and draws only edges attached to an actual pinned card', async () => {
+  await act(async () => root.render(<Board list />))
+  await act(async () => button(210).click())
+  await ring(null)
+  await act(async () => button(20).focus())
+  await ring(20)
+  await act(async () => button(20).blur())
+  await ring(null)
+})
+
+it('uses the ordinary card for a related Agent and leaves multiple independent ordinary placements ambiguous until pointed to', async () => {
+  await act(async () => root.render(<Board />))
+  await act(async () => button(420).click())
+  await ring(210)
+  await act(async () => root.render(<Board anotherGroup />))
+  await ring(null)
+  await act(async () => button(320).focus())
+  await ring(320)
+})
