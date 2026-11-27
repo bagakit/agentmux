@@ -13,7 +13,7 @@ import { createWorkspaceLayout } from '@agentmux/layout'
 import { api } from '../src/renderer/src/lib/api'
 import { useAppStore, executorDetectionKey, prepareRendererUpdate } from '../src/renderer/src/store'
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
-import { takeOverSession, takeoverExecution, takeoverInput, takeoverRequestId, type TakeoverSource } from '../src/renderer/src/lib/session-takeover'
+import { inspectTakeoverOperation, takeOverSession, takeoverExecution, takeoverInput, takeoverRequestId, type TakeoverSource } from '../src/renderer/src/lib/session-takeover'
 import { FocusContextRow } from '../src/renderer/src/components/FocusContextRow'
 import { createFocusProjectionSelector } from '../src/renderer/src/lib/focus-context'
 import { SessionPane } from '../src/renderer/src/components/SessionPane'
@@ -163,7 +163,7 @@ it('a Focus card hands Take over and Pass on experience to its exact Region, whi
   const launch = launchBoundary(), stop = vi.spyOn(api.sessions, 'stop')
   vi.spyOn(api.agentLearning, 'call').mockRejectedValue(new Error('Original learning owner is temporarily unavailable'))
   await act(async () => root.render(<SessionPane sessionId={original.id} surfaceKind="agent" visible parked interactiveResize={false} linkOrigin={source.origin} />))
-  const exact = { tabId: 'source-tab', regionId: 'source-region', sessionId: original.id, runId: original.control.run.runId }
+  const exact = { tabId: 'source-tab', regionId: 'source-region', sessionId: original.id, control: original.control }
   await act(async () => useAppStore.getState().requestRegionDerivedAction({ ...exact, actionId: 'take-over' }))
   expect(document.querySelector('[data-derived-page]:not(.session-learning) .session-takeover__heading')).not.toBeNull()
   expect(document.querySelector('[role="dialog"]')).toBeNull()
@@ -178,7 +178,7 @@ it('a Focus card hands Take over and Pass on experience to its exact Region, whi
   expect(useAppStore.getState().agentComposerDrafts.original).toBe('Unsent draft stays with the original.')
 })
 
-it('a Focus card hands the locally edited instruction to its exact Region even if Settings change before it opens', async () => {
+it.each(['original', 'different Host', 'different canonical Session'] as const)('a Focus card hands the locally edited instruction to its exact Region even if Settings change before it opens (%s)', async change => {
   const launch = launchBoundary()
   const action = { id: 'focus-review', label: 'Review in this Region', base: 'new-agent' as const, instruction: 'Original settings instruction.', executorId: 'fixture' }
   const edited = '  Use this exact edit from the Focus card.\n\nKeep context.  '
@@ -204,12 +204,23 @@ it('a Focus card hands the locally edited instruction to its exact Region even i
   await act(async () => [...menu.querySelectorAll('button')].find(button => button.textContent === 'Use edits')!.click())
   await act(async () => item.click())
   expect(useAppStore.getState().regionDerivedActionRequest).toMatchObject({
-    tabId: 'source-tab', regionId: 'source-region', sessionId: original.id, runId: original.control.run.runId,
+    tabId: 'source-tab', regionId: 'source-region', sessionId: original.id, control: original.control,
     actionId: action.id, derived: { ...action, instruction: edited }
   })
   await act(async () => useAppStore.setState(state => ({ config: { ...state.config!, agentDerivedActions: { actions: [] } } })))
+  if (change !== 'original') {
+    const control = change === 'different Host' ? { ...original.control, hostId: 'another-host' }
+      : { ...original.control, agentSessionId: 'another-canonical-session' }
+    await act(async () => useAppStore.setState({ sessions: [{ ...original, control }] }))
+  }
   await act(async () => root.render(<Scene visible />))
   const surface = document.querySelector<HTMLElement>('.session-takeover[data-derived-action="focus-review"]')!
+  if (change !== 'original') {
+    expect(surface).toBeNull()
+    expect(useAppStore.getState().regionDerivedActionRequest).toBeNull()
+    expect(launch).not.toHaveBeenCalled()
+    return
+  }
   expect(surface).not.toBeNull()
   expect(surface.querySelector('.session-takeover__instruction > p')?.textContent).toBe(edited)
   expect(surface.querySelector('[data-executor-id="fixture"] .agent-pick__default')).not.toBeNull()
@@ -236,6 +247,34 @@ it('a custom new-agent action creates its own Agent from the same source with it
   expect(useAppStore.getState().sessions.find(session => session.id === original.id)).toEqual(original)
   expect(stop).not.toHaveBeenCalled()
   expect(useAppStore.getState().agentComposerDrafts.original).toBe('Unsent draft stays with the original.')
+
+  // Older Region records lack a frozen control. Their admitted operation still identifies the receipt.
+  useAppStore.setState(state => ({ sessions: state.sessions.filter(session => session.id !== original.id) }))
+  const inspected = await inspectTakeoverOperation({ ...source, derived }, derivedId)
+  expect(inspected.requestId).toBe(derivedId)
+  expect(inspected.agent?.agentSessionId).toBe(report.agent!.agentSessionId)
+  expect(launch).toHaveBeenCalledTimes(1)
+})
+
+it('keeps separate Region creation receipts when its presentation is rebound, and reads the older operation directly', async () => {
+  const launch = launchBoundary()
+  const derived = { id: 'review', label: 'Review', instruction: 'Review the selected work.' }
+  const first = { ...source, expectedControl: original.control, derived }
+  const firstReport = await takeOverSession(first, 'fixture', () => true)
+  expect(firstReport.outcome).toBe('opened')
+  const replacement = { ...original, control: { ...original.control, agentSessionId: 'replacement-canonical' } }
+  useAppStore.setState(state => ({ sessions: state.sessions.map(session => session.id === original.id ? replacement : session) }))
+  const second = { ...source, expectedControl: replacement.control, derived }
+  const secondReport = await takeOverSession(second, 'fixture', () => true)
+  expect(secondReport.outcome).toBe('opened')
+  expect(secondReport.requestId).not.toBe(firstReport.requestId)
+  expect(secondReport.agent!.agentSessionId).not.toBe(firstReport.agent!.agentSessionId)
+  expect(launch.mock.calls[1]![0].prompt).toContain('Original Agent Session: replacement-canonical')
+  const repeated = await takeOverSession(second, 'fixture', () => true)
+  expect(repeated.requestId).toBe(secondReport.requestId)
+  const inspected = await inspectTakeoverOperation(first, firstReport.requestId)
+  expect(inspected.agent?.agentSessionId).toBe(firstReport.agent!.agentSessionId)
+  expect(launch).toHaveBeenCalledTimes(2)
 })
 
 it.each(['unplaced', 'multiple'] as const)('a %s Focus custom action selects its exact resource and display group before creating once', async mode => {
@@ -326,22 +365,22 @@ it('the Region opens a custom action from its menu in place and preselects its d
   await act(async () => useAppStore.setState(state => ({
     config: { ...state.config!, agentDerivedActions: { actions: [changedNew] } }
   })))
-  expect(reading.textContent).toBe(action.instruction)
+  expect(editor.value).toBe(action.instruction)
   const changedFork = { id: action.id, label: 'Try a fork instead', base: 'fork' as const, instruction: 'The newly saved fork instruction.' }
   await act(async () => useAppStore.setState(state => ({
     config: { ...state.config!, agentDerivedActions: { actions: [changedFork] } }
   })))
   expect(document.activeElement).toBe(editor)
-  expect(reading.textContent).toBe(action.instruction)
+  expect(editor.value).toBe(action.instruction)
   await act(async () => {
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(editor, edited)
     editor.dispatchEvent(new Event('input', { bubbles: true }))
   })
   await act(async () => [...menu.querySelectorAll('button')].find(button => button.textContent === 'Use edits')!.click())
-  expect(reading.textContent).toBe(edited)
+  expect(menu.querySelector('[aria-label="Full instruction"]')?.textContent).toBe(edited)
   expect(launch).not.toHaveBeenCalled()
   expect(useAppStore.getState().config?.agentDerivedActions?.actions).toEqual([changedFork])
-  await act(async () => item.click())
+  await act(async () => menu.querySelector<HTMLElement>('[data-derived-action="review"]')!.click())
   const surface = document.querySelector<HTMLElement>('.session-takeover[data-derived-action="review"]')!
   expect(surface).not.toBeNull(); expect(document.querySelector('[role="dialog"]')).toBeNull()
   expect(surface.querySelector('h2')!.textContent).toBe('Review this work')
@@ -367,6 +406,67 @@ it('the Region opens a custom action from its menu in place and preselects its d
   })
   await act(async () => forkItem.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' })))
   expect(document.querySelector('.agent-region-menu [aria-label="Full instruction"]')?.textContent).toBe(changedFork.instruction)
+})
+
+it.each(['Run', 'canonical Session'] as const)('More keeps the source from preview when the Region changes its %s', async changed => {
+  let submittedControl: typeof original.control | undefined
+  const launch = vi.spyOn(api.sessions, 'launchAgent').mockImplementation(async input => {
+    const intent = Object.values(useAppStore.getState().agentOperations).find(item => item.operationId === input.createOperationId)
+    if (intent?.kind === 'takeover' && intent.takeoverSource.kind === undefined) submittedControl = intent.takeoverSource.expectedControl
+    return launched(input.agentSessionId!, input.createOperationId!)
+  })
+  const action = { id: 'review', label: 'Review this work', base: 'new-agent' as const, instruction: 'Review this source.' }
+  useAppStore.setState({ config: { ...config, agentDerivedActions: { actions: [action] } } })
+  await act(async () => root.render(<SessionPane sessionId={original.id} surfaceKind="agent" visible parked interactiveResize={false} linkOrigin={source.origin} />))
+  const trigger = document.querySelector<HTMLButtonElement>('.agent-region-header__more')!
+  async function openMore() {
+    await act(async () => { trigger.focus(); trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })) })
+    return await vi.waitFor(() => {
+      const item = document.querySelector<HTMLElement>('.agent-region-menu [data-derived-action="review"]')
+      expect(item).not.toBeNull()
+      return item!
+    })
+  }
+  const reviewed = await openMore()
+  await act(async () => reviewed.focus())
+  expect(document.querySelector('.agent-region-menu [aria-label="Full instruction"]')?.textContent).toBe(action.instruction)
+  const menu = document.querySelector<HTMLElement>('.agent-region-menu')!
+  const button = (label: string) => [...menu.querySelectorAll('button')].find(item => item.textContent === label)
+  const draft = 'Keep my original edit for copying.'
+  if (changed === 'Run') {
+    await act(async () => button('Edit instruction')!.click())
+    const field = menu.querySelector<HTMLTextAreaElement>('[aria-label="Instruction for this run"]')!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, draft)
+      field.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+  }
+  const control = changed === 'Run' ? { ...original.control, run: { runId: 'reviewed-run-replaced' } }
+    : { ...original.control, agentSessionId: 'reviewed-session-replaced' }
+  await act(async () => useAppStore.setState({ sessions: [{ ...original, control }] }))
+  if (changed === 'Run') {
+    const originalField = menu.querySelector<HTMLTextAreaElement>('[aria-label="Instruction for this run"]')!
+    expect(originalField.readOnly).toBe(true)
+    expect(originalField.value).toBe(draft)
+    expect(button('Use edits')?.disabled).toBe(true)
+    await act(async () => button('Cancel')!.click())
+  }
+  expect(menu.querySelector('[aria-label="Full instruction"]')?.textContent).toBe(action.instruction)
+  expect(button('Edit instruction')).toBeUndefined()
+  expect(menu.querySelector('[role="status"]')?.textContent).toContain('original Agent or Run changed')
+  expect(menu.querySelector('[data-derived-action="review"]')).toBeNull()
+  expect(menu.querySelector('[aria-label="Session lifecycle"]')).not.toBeNull()
+  expect(launch).not.toHaveBeenCalled()
+  await act(async () => menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })))
+  await vi.waitFor(() => expect(document.querySelector('.agent-region-menu')).toBeNull())
+  const current = await openMore()
+  await act(async () => current.click())
+  const picker = document.querySelector<HTMLButtonElement>('.session-takeover .agent-pick[data-executor-id="fixture"]')!
+  await act(async () => picker.click())
+  await vi.waitFor(() => expect(launch).toHaveBeenCalledOnce())
+  expect(launch.mock.calls[0]![0].prompt).toContain('Original Agent Session: ' + control.agentSessionId)
+  await vi.waitFor(() => expect(useAppStore.getState().agentNames[launch.mock.calls[0]![0].agentSessionId!]).toContain(action.label))
+  expect(submittedControl).toEqual(control)
 })
 
 it.each(['Run', 'canonical Session'] as const)('the Region derived creation rejects an original %s change during asynchronous confirmation', async changed => {
@@ -446,7 +546,7 @@ it('retries the original SSH inventory and launches a custom action using its re
 it('a request that arrives while the Region is still hidden opens once it is shown', async () => {
   const render = (visible: boolean) => root.render(<SessionPane sessionId={original.id} surfaceKind="agent" visible={visible} parked interactiveResize={false} linkOrigin={source.origin} />)
   await act(async () => render(false))
-  await act(async () => useAppStore.getState().requestRegionDerivedAction({ tabId: 'source-tab', regionId: 'source-region', sessionId: original.id, runId: original.control.run.runId, actionId: 'take-over' }))
+  await act(async () => useAppStore.getState().requestRegionDerivedAction({ tabId: 'source-tab', regionId: 'source-region', sessionId: original.id, control: original.control, actionId: 'take-over' }))
   expect(useAppStore.getState().regionDerivedActionRequest).not.toBeNull()
   await act(async () => render(true))
   expect(document.querySelector('.session-takeover:not([hidden])')).not.toBeNull()
@@ -456,10 +556,10 @@ it('a request that arrives while the Region is still hidden opens once it is sho
 it('a derived action request for another Region is left alone, and a changed Run opens nothing', async () => {
   const report = vi.spyOn(useAppStore.getState(), 'reportError')
   await act(async () => root.render(<SessionPane sessionId={original.id} surfaceKind="agent" visible parked interactiveResize={false} linkOrigin={source.origin} />))
-  await act(async () => useAppStore.getState().requestRegionDerivedAction({ tabId: 'source-tab', regionId: 'another-region', sessionId: original.id, runId: original.control.run.runId, actionId: 'take-over' }))
+  await act(async () => useAppStore.getState().requestRegionDerivedAction({ tabId: 'source-tab', regionId: 'another-region', sessionId: original.id, control: original.control, actionId: 'take-over' }))
   expect(document.querySelector('.session-takeover')).toBeNull()
   expect(useAppStore.getState().regionDerivedActionRequest?.regionId).toBe('another-region')
-  await act(async () => useAppStore.getState().requestRegionDerivedAction({ tabId: 'source-tab', regionId: 'source-region', sessionId: original.id, runId: 'replaced-run', actionId: 'take-over' }))
+  await act(async () => useAppStore.getState().requestRegionDerivedAction({ tabId: 'source-tab', regionId: 'source-region', sessionId: original.id, control: { ...original.control, run: { runId: 'replaced-run' } }, actionId: 'take-over' }))
   expect(document.querySelector('.session-takeover')).toBeNull()
   expect(useAppStore.getState().regionDerivedActionRequest).toBeNull()
   expect(report).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining('Agent or Run in this Region changed') }), expect.anything())

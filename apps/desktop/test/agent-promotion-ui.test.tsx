@@ -58,7 +58,7 @@ it('the actual Agent menu hands Promotion to the exact original Region and share
   expect(iconShapes('object.promotion')).toBe(AUTHORED_ICON_DEFINITIONS['promotion-rise'].shapes)
   await act(async () => entry!.click())
   expect(request).toHaveBeenCalledWith({ tabId: reference.tabId, regionId: reference.regionId, sessionId: original.id,
-    runId: original.control.run.runId, actionId: 'mote-promotion' })
+    control: original.control, actionId: 'mote-promotion' })
   expect(old).not.toHaveBeenCalled(); expect(document.querySelector('[role="dialog"]')).toBeNull()
   expect(dom.draft(original.id)).toBe('Keep the original draft')
 })
