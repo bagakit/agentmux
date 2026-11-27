@@ -17,11 +17,45 @@ app.whenReady().then(async()=>{try{
  }
  const paint=async()=>{await evaluate('document.fonts.ready');await delay(400)}
  const frame=async name=>{await paint();const file=name+'.png';await fs.writeFile(path.join(output,file),(await window.webContents.capturePage()).toPNG());receipt.frames.push(file)}
+ if (scenario === '--local-node-recovery') {
+   const wait = async expression => {
+     for (let i = 0; i < 120; i++) { if (await evaluate(expression)) return; await delay(50) }
+     throw Error(expression)
+   }
+   for (const [view, width] of [['wide', 1280], ['narrow', 430]]) {
+     window.setContentSize(width, 850)
+     await window.loadURL(url + '?scenario=local-node-healthy')
+     await wait("document.querySelector('input[name=displayName]')?.checkVisibility()")
+     assert.equal(await evaluate("Boolean(document.querySelector('.settings-node-recovery-dot'))"), false)
+     await frame('healthy-' + view)
+     await window.loadURL(url + '?scenario=local-node-fault')
+     await wait("document.querySelector('[data-local-node-recovery=needs-backup]')?.checkVisibility()")
+     await frame('needs-backup-' + view)
+     if (view === 'wide') {
+       await evaluate("document.querySelector('[data-settings-group-toggle=cluster]').click()")
+       await wait("document.querySelector('[data-settings-group-toggle=cluster] .settings-node-recovery-dot')?.checkVisibility()")
+       await frame('collapsed-cluster')
+       await evaluate("document.querySelector('[data-settings-group-toggle=cluster]').click()")
+     } else {
+       await evaluate("document.querySelector('.settings-section-picker').dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,button:0,pointerType:'mouse'}))")
+       await wait("document.querySelector('.settings-section-menu [data-settings-target=network-node] .settings-node-recovery-dot')?.checkVisibility()")
+       await frame('narrow-section-menu')
+       await window.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' })
+     }
+     await evaluate("document.querySelector('.local-node-recovery__actions button').click()")
+     await wait("document.querySelector('[data-local-node-recovery=connecting]')?.checkVisibility()")
+     await frame('connecting-' + view)
+     await evaluate("document.querySelector('.local-node-recovery__actions button').click()")
+     await wait("!document.querySelector('[data-local-node-recovery]') && document.querySelector('input[name=displayName]')?.checkVisibility()")
+   }
+   receipt.passed = true
+   return
+ }
  if (scenario === '--local-diagnostics') {
    const button = "document.querySelector('.cluster-local-diagnostics button')"
    for (const [page, state, ready] of [
      ['mesh', 'active', "document.querySelector('.mesh-paths-pane')"],
-     ['node', 'runtime-identity', "document.querySelector('.mesh-identity-recovery')"]
+     ['node', 'runtime-identity', "document.querySelector('[data-local-node-recovery]')"]
    ]) {
      window.setContentSize(1280, 900)
      await window.loadURL(url + '?local-diagnostics&scenario=' + state)
@@ -741,9 +775,12 @@ app.whenReady().then(async()=>{try{
    await frame('gateway-identity-confirmation-light-narrow')
    await evaluate("document.querySelector('.confirmation-dialog__cancel').click()")
    await evaluate("Array.from(document.querySelectorAll('.mesh-identity-recovery button')).find(button => button.textContent.startsWith('Import original backup')).click()")
-   await until("Boolean(document.querySelector('[data-confirm-label=\"Choose backup…\"]'))")
+   await until("!document.querySelector('.mesh-identity-recovery')")
    await frame('gateway-identity-import-light-narrow')
-   await evaluate("document.querySelector('.confirmation-dialog__cancel').click(); meshFixture.seedGatewayCode()")
+   await window.loadURL(url + '?scenario=runtime-identity')
+   await until("Boolean(document.querySelector('.mesh-gateway-join-action'))")
+   await evaluate("meshFixture.theme('light'); document.querySelector('.mesh-gateway-join-action').click(); meshFixture.seedGatewayCode()")
+   await until("Boolean(document.querySelector('.mesh-identity-recovery'))")
    await evaluate("Array.from(document.querySelectorAll('.mesh-identity-recovery button')).find(button => button.textContent.startsWith('Create a new identity')).click()")
    await evaluate("document.querySelector('[data-confirm-label=\"Create identity\"]').click()")
    await until("document.querySelector('[data-mesh-phase=\"identity\"] .mesh-join-signal')?.getAnimations({subtree:true}).some(a => a.playState === 'running')")

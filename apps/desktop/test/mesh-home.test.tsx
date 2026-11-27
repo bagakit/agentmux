@@ -397,7 +397,7 @@ it('Node groups the three transports and Devices restores its original filter an
   await dom.click(nodeNav)
   await nodeReady()
   const tabs = dom.container.querySelector('[aria-label="Node settings"][role="tablist"]')
-  expect([...tabs!.querySelectorAll('button')].map(button => button.textContent)).toEqual(['Identity & access', 'Gateway', 'Tailcat', 'Connections'])
+  expect([...tabs!.querySelectorAll('button')].map(button => button.textContent)).toEqual(['Sharing & access', 'Gateway', 'Tailcat', 'Connections'])
   for (const field of ['mesh-configuration', 'incoming', 'mesh-devices']) {
     await dom.click(tab(field))
     expect(dom.container.querySelector(`[data-cluster-node-panel="${field}"]`)?.closest('[hidden]')).toBeNull()

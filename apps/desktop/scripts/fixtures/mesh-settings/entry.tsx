@@ -23,6 +23,7 @@ let state = new URLSearchParams(location.search).get('scenario') ?? 'active'
 if (['initial', 'gateway-join', 'runtime-identity'].includes(state)) settings = { ...settings, configuration: { ...settings.configuration, role: 'disabled', networkId: 'my-devices', listen: undefined, advertisedIngress: [] } }
 api.ui.readLocalRuntimeRecovery = async () => state === 'runtime-identity' ? { state: 'needs-backup', code: 'IDENTITY_SOURCE_MISSING' }
   : state === 'runtime-identity-blocked' ? { state: 'blocked', code: 'IDENTITY_TARGET_UNCONFIRMED' } : { state: 'unchanged' }
+api.ui.retryLocalRuntimeRecovery = () => api.ui.readLocalRuntimeRecovery()
 api.ui.restoreLocalRuntimeIdentity = async () => { state = 'initial'; return { state: 'restored' } }
 let confirmSeparate: (() => void) | undefined
 let gatewayObservation: { pending: Promise<void>; release: () => void } | undefined
@@ -125,6 +126,19 @@ async function mountInputReview() {
     tailcat: { state: 'listening', address: 'private-review-credential' }
   }) as never
   useAppStore.setState({ config: { ...config, hosts }, providerCatalog: await api.providers.list() })
+  if (state.startsWith('local-node-')) {
+    const available = api.nodePublishing.call
+    api.nodePublishing.call = async (...args) => {
+      if (state !== 'local-node-healthy') throw Error('Original Node unavailable')
+      return available(...args)
+    }
+    api.ui.readLocalRuntimeRecovery = async () => state === 'local-node-healthy' ? { state: 'unchanged' }
+      : state === 'local-node-connecting' ? { state: 'connecting' } : { state: 'needs-backup', code: 'IDENTITY_SOURCE_MISSING' }
+    api.ui.restoreLocalRuntimeIdentity = async () => { state = 'local-node-connecting'; return { state: 'connecting' } }
+    api.ui.retryLocalRuntimeRecovery = async () => { state = 'local-node-healthy'; return { state: 'restored' } }
+    render({ section: 'network-node' })
+    return
+  }
   if (state === 'mesh-geography-overlay') {
     const colocated = ['LAB-W02', 'LAB-W03', 'LAB-W04', 'LAB-E02'].map((label, index): AppConfig['hosts'][number] => ({
       id: `farm-${index}`, kind: 'ssh', label, hostname: `farm-${index}.invalid`,
@@ -209,7 +223,7 @@ async function mountInputReview() {
 }
 const workflowCode = meshPeerCode({ identity: { peerId: ids[1]!, publicKey: 'fixture-public-peer', epoch: 1 }, configuration: { ...settings.configuration, networkId: 'work-machines', advertisedIngress: [{ endpoint: 'gateway.example', useTls: true }] } })
 const workflowDeviceCode = meshPeerCode({ identity: { peerId: ids[2]!, publicKey: 'fixture-device-public-peer', epoch: 1 }, configuration: settings.configuration }, false)
-if (state === 'settings-inputs' || state === 'cluster-settings' || state === 'mesh-device-directory' || state === 'mesh-device-pairing' || state === 'mesh-geography-overlay') void mountInputReview()
+if (state.startsWith('local-node-') || state === 'settings-inputs' || state === 'cluster-settings' || state === 'mesh-device-directory' || state === 'mesh-device-pairing' || state === 'mesh-geography-overlay') void mountInputReview()
 else if (new URLSearchParams(location.search).has('local-diagnostics')) {
   api.ui.readMeshLocalDiagnostics = async () => JSON.stringify({ fixture: true, observed: state })
   api.ui.writeClipboardText = async () => {}

@@ -308,7 +308,7 @@ it('verifies a separate identity and keeps the chosen gateway in the current wiz
   expect(dom.container.querySelector<HTMLInputElement>(guidedInput)?.value).toBe(gatewayCode)
 })
 
-it('confirms original identity import before opening the picker and restores the same gateway draft', async () => {
+it('opens the original identity picker directly and restores the same gateway draft', async () => {
   const read = vi.spyOn(api.ui, 'readLocalRuntimeRecovery').mockResolvedValue({ state: 'needs-backup', code: 'IDENTITY_SOURCE_MISSING' })
   let restored = false
   const choose = vi.spyOn(api.ui, 'restoreLocalRuntimeIdentity').mockImplementation(async () => { restored = true; return { state: 'restored' } })
@@ -320,11 +320,8 @@ it('confirms original identity import before opening the picker and restores the
   await dom.render(<Editor active join />)
   await settled(() => Boolean(dom.container.querySelector('.mesh-join-identity-flag')))
   await clickRecovery('Import original backup…')
-  expect(choose).not.toHaveBeenCalled()
-  const confirm = document.querySelector<HTMLButtonElement>('[data-confirm-label="Choose backup…"]')
-  expect(confirm).not.toBeNull()
-  await act(async () => confirm!.click())
   expect(choose).toHaveBeenCalledOnce()
+  expect(document.querySelector('[data-confirm-label="Choose backup…"]')).toBeNull()
   await settled(() => dom.container.querySelector(guidedSubmit)?.textContent === 'Connect')
   expect(dom.container.querySelector<HTMLInputElement>(guidedInput)?.value).toBe(gatewayCode)
   expect(dom.container.querySelector<HTMLInputElement>(guidedInput)?.disabled).toBe(false)
@@ -346,7 +343,7 @@ it('Mesh shows the App recovery action before Host answers, and reopens setup af
     await settled(() => dom.container.textContent?.includes('Couldn’t verify this Mac’s identity') ?? false)
     expect(dom.container.textContent).toContain('Open saved connections')
     await clickRecovery('Import original backup…')
-    expect(dom.container.textContent).toContain('That file couldn’t confirm this Mac’s original identity')
+    expect(dom.container.textContent).toContain('That backup could not verify this Mac’s original identity')
     await clickRecovery('Import original backup…')
     await ready()
     expect(choose.mock.calls).toEqual([[], []])
@@ -360,10 +357,10 @@ it('refreshing Mesh after the offline owner lease releases shows the App recover
   try {
     await dom.render(<Editor active />)
     await settled(() => dom.container.textContent?.includes('Refresh Mesh') ?? false)
-    read.mockResolvedValue({ state: 'needs-backup', code: 'IDENTITY_SOURCE_MISSING' })
+    const retry = vi.spyOn(api.ui, 'retryLocalRuntimeRecovery').mockResolvedValue({ state: 'needs-backup', code: 'IDENTITY_SOURCE_MISSING' })
     await dom.click('[data-mesh-settings] .primary-button')
     await settled(() => dom.container.textContent?.includes('Couldn’t verify this Mac’s identity') ?? false)
-    expect(read.mock.calls.length).toBeGreaterThan(1)
+    expect(retry).toHaveBeenCalledOnce()
   } finally { read.mockRestore(); call.mockRestore() }
 })
 it.each(['restored', 'unchanged'] as const)('Mesh reopens setup when identity resolves to %s after its refresh already failed', async state => {
@@ -376,7 +373,7 @@ it.each(['restored', 'unchanged'] as const)('Mesh reopens setup when identity re
   try {
     await dom.render(<Editor active />)
     await settled(() => dom.container.textContent?.includes('Refresh Mesh') ?? false)
-    read.mockImplementation(async () => await new Promise(resolve => {
+    vi.spyOn(api.ui, 'retryLocalRuntimeRecovery').mockImplementation(async () => await new Promise(resolve => {
       finish = () => { restored = true; resolve({ state }) }
     }))
     await dom.click('[data-mesh-settings] .primary-button')
@@ -389,12 +386,13 @@ it.each(['restored', 'unchanged'] as const)('Mesh reopens setup when identity re
 it('Mesh describes an unconfirmed local identity without asking for a different backup', async () => {
   const read = vi.spyOn(api.ui, 'readLocalRuntimeRecovery').mockResolvedValue({ state: 'blocked', code: 'IDENTITY_TARGET_UNCONFIRMED' })
   const pick = vi.spyOn(api.ui, 'restoreLocalRuntimeIdentity')
+  const retry = vi.spyOn(api.ui, 'retryLocalRuntimeRecovery').mockResolvedValue({ state: 'blocked', code: 'IDENTITY_TARGET_UNCONFIRMED' })
   const call = vi.spyOn(api.mesh, 'call').mockRejectedValue(Error('The original Host is unavailable'))
   try {
     await dom.render(<Editor active onConnections={vi.fn()} />)
     await settled(() => dom.container.textContent?.includes('Couldn’t verify this Mac’s identity') ?? false)
     await clickRecovery('Check again')
-    expect(read.mock.calls.length).toBeGreaterThan(1)
+    expect(retry).toHaveBeenCalledOnce()
     expect(pick).not.toHaveBeenCalled()
     expect(dom.container.textContent).not.toContain('Import original backup')
     expect(dom.container.textContent).toContain('Open saved connections')
