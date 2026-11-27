@@ -5,14 +5,13 @@ import { Button } from '@agentmux/client-ui/components/Button'
 import type { SessionHistoryReference, SessionSnapshot } from '../../../shared/contracts'
 import type { FocusContextAccess } from '../lib/focus-context-access'
 import { api } from '../lib/api'
+import { takeoverNatureLabel } from '../lib/session-takeover'
 import { useAppStore } from '../store'
 import { RetainedTakeoverRecords } from './RetainedTakeoverRecords'
 
 type CreationReading = { status: 'unread' | 'read' | 'unconfirmed'; creation?: AgentMuxAgentCreationFact; retired?: boolean; issue?: string }
 type Reading = { scope: string; creation: CreationReading; query?: AgentTakeoverQuery; outgoing?: AgentTakeoverPage | undefined; incoming?: AgentTakeoverPage | undefined; incomingIssue?: string | undefined; pending: boolean; issue?: string | undefined }
 const reason = (error: unknown) => error instanceof Error ? error.message : String(error)
-const nature = (value: AgentTakeoverProvenance['nature']) => value === null ? 'Nature unconfirmed'
-  : { takeover: 'Takeover', promotion: 'Promotion', handson: 'Project Takeover', transfer: 'Transfer' }[value]
 const organization = (value: AgentTakeoverProvenance['source']['organization']) => value ? `${value.kind === 'mote' ? 'Mote' : 'Project'} · ${value.title}` : 'Organization unconfirmed'
 const matches = (page: AgentTakeoverPage, query: AgentTakeoverQuery) => page.owner.runtimeId === query.expectedRuntimeId &&
   page.direction === query.direction && page.subject.runtimeId === query.subject.runtimeId && page.subject.agentSessionId === query.subject.agentSessionId &&
@@ -118,7 +117,7 @@ export function AgentTakeoverRelations({ subject, access, sourceRuntimeId: origi
     const phase = record.phase === 'retired' ? 'Created, then closed' : record.phase === 'prepared'
       ? 'Position admitted; new Agent not confirmed' : record.phase === 'unconfirmed' ? 'Creation result unconfirmed' : 'Created Agent recorded'
     return <li key={record.requestId}>
-      <p className="agent-information-takeovers__heading"><strong>{nature(value.nature)}</strong><span>{phase}</span></p>
+      <p className="agent-information-takeovers__heading"><strong>{takeoverNatureLabel(value.nature)}</strong><span>{phase}</span></p>
       <p className="agent-information-takeovers__route">{organization(value.source.organization)} → {organization(value.destination.organization)}</p>
       <p className="agent-information-takeovers__reference"><code>{record.agent.agentSessionId}</code></p>
       {direction === 'incoming' ? value.source.agentSessionId ? <>
@@ -141,7 +140,7 @@ export function AgentTakeoverRelations({ subject, access, sourceRuntimeId: origi
     <details><summary>Original creation metadata</summary>
       {creationMetadata.retired ? <p>The receiving Agent was created, then closed.</p> : null}
       {takeover ? <>
-        <p><strong>{nature(takeover.nature)}</strong> · {organization(takeover.source.organization)} → {organization(takeover.destination.organization)}</p>
+        <p><strong>{takeoverNatureLabel(takeover.nature)}</strong> · {organization(takeover.source.organization)} → {organization(takeover.destination.organization)}</p>
         {takeover.source.agentSessionId ? <p>Original Agent <code>{takeover.source.agentSessionId}</code></p>
           : <p>Original Provider conversation <code>{takeover.source.nativeSource?.nativeHandle.providerId} / {takeover.source.nativeSource?.nativeHandle.sessionId}</code> · No AgentMux Session was recorded.</p>}
         {takeover.source.organizationIssue ? <p role="status">{takeover.source.organizationIssue}</p> : null}

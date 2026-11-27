@@ -72,12 +72,6 @@
   border-radius: var(--radius-sm);
   background: var(--wash-1);
 }
-.selection-field__menu[data-appearance='identity'] .selection-field__choice > span:last-child,
-.selection-field__menu[data-appearance='identity'] .selection-field__description {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 .selection-field__menu[data-appearance='identity'] .selection-field__description { margin-top: 0; }
 
 @media (pointer: coarse) {

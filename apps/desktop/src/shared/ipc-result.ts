@@ -1,15 +1,20 @@
-/** Electron's invoke keeps only an error's message; this envelope keeps the code and detail as data. */
-export type IpcResult<T> = { ok: true; value: T } | { ok: false; error: { code: string; message: string; detail?: string } }
+import type { AgentMuxCreationFailure } from '@agentmux/core'
+
+/** Electron's invoke keeps only an error's message; this envelope carries its typed refusal. */
+export type IpcResult<T> = { ok: true; value: T } | { ok: false; error: { code: string; message: string; detail?: string; creationFailure?: AgentMuxCreationFailure } }
 
 /** Main side: run one handler and return its value or its typed refusal. */
 export async function ipcResult<T>(run: () => T | Promise<T>): Promise<IpcResult<T>> {
   try { return { ok: true, value: await run() } }
   catch (error) {
-    const source = error instanceof Error ? error as Error & { code?: unknown; detail?: unknown } : null
+    const source = error instanceof Error ? error as Error & { code?: unknown; detail?: unknown; creationFailure?: Partial<AgentMuxCreationFailure> } : null
+    const creation = source?.creationFailure
     return { ok: false, error: {
       code: typeof source?.code === 'string' ? source.code : 'CONTROL_FAILED',
       message: source?.message ?? String(error),
-      ...(typeof source?.detail === 'string' ? { detail: source.detail } : {})
+      ...(typeof source?.detail === 'string' ? { detail: source.detail } : {}),
+      ...(typeof creation?.operationId === 'string' && creation.operationId && (creation.disposition === 'not_applied' || creation.disposition === 'unknown')
+        ? { creationFailure: { operationId: creation.operationId, disposition: creation.disposition } } : {})
     } }
   }
 }

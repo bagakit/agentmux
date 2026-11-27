@@ -4,20 +4,22 @@ import { useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useStat
 import { useShallow } from 'zustand/react/shallow'
 import { MoteIcon } from '@agentmux/client-ui/components/MoteIcon'
 import { isLocalTakeoverResource, type AgentMuxSpaceMutationReport } from '@agentmux/core/control'
+import { groupIds } from '@agentmux/layout'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import { Button } from '@agentmux/client-ui/components/Button'
 import promotionArt from '@agentmux/client-ui/brand/illustrations/concepts/agent-promotion-jade.jpg'
 import { hostExecutorInventoryMatches, executorsForHost } from '../lib/executors'
-import { focusTakeoverResult, inspectTakeover, inspectTakeoverClub, takeoverPromotionRefusal, prepareTakeoverClub, retainsTakeoverRequest, takeoverOperationSubject, takeOverSession, type TakeoverSource } from '../lib/session-takeover'
+import { focusTakeoverResult, inspectTakeover, inspectTakeoverClub, observedTakeoverNature, takeoverCreationRefused, takeoverNatureLabel, takeoverPromotionRefusal, prepareTakeoverClub, retainsTakeoverRequest, takeoverOperationSubject, takeOverSession, type TakeoverSource } from '../lib/session-takeover'
 import type { AgentOperationFeedback } from '../lib/agent-operation'
 import { useAgentOperations } from '../lib/use-agent-operations'
 import { settleAgentCreation } from '../lib/agent-operation-feedback'
-import { useAppStore } from '../store'
+import { currentCoreSpatialGraph, useAppStore } from '../store'
 import { AgentExecutorPicker } from './AgentExecutorPicker'
-import { DerivedActionOrigin, DerivedActionPage, isolateDerivedBackground, restoreDerivedFocus } from './DerivedActionPage'
+import { DerivedActionOrigin, DerivedActionPage, isolateDerivedBackground, originalDerivedRegionTrigger, restoreDerivedFocus } from './DerivedActionPage'
 import { SelectionField } from './SelectionField'
 import { MotePicker } from './MotePicker'
-import { agentNewTabDestinations } from '../lib/agent-new-tab-destination'
+import { agentNewTabDestinations, type AgentNewTabDestination } from '../lib/agent-new-tab-destination'
+import { api } from '../lib/api'
 import { spatialCatalog } from '../lib/space-agent-control'
 import { useScratchTopics } from '../hooks/useScratchTopics'
 import { scratchTopicsForConfig } from '../lib/scratch-topic-snapshots'
@@ -38,6 +40,20 @@ const GroupIcon = semanticIconComponent('object.tabs')
 
 const takeoverBoundary = (trigger: HTMLButtonElement) => trigger.closest<HTMLElement>('.session-takeover')
 
+function TakeoverNaturePreview({ source, agentSessionId, destination }: { source: TakeoverSource; agentSessionId: string | undefined; destination: AgentNewTabDestination }) {
+  const [owner, setOwner] = useState<string | null>(null)
+  useEffect(() => {
+    let active = true
+    void api.spatial.owner(source.coreRuntimeId).then(({ owner }) => { if (active) setOwner(owner.runtimeId) }, () => { if (active) setOwner(null) })
+    return () => { active = false }
+  }, [source.coreRuntimeId])
+  const graph = currentCoreSpatialGraph()
+  const { spaceId, zoneId } = destination
+  const nature = useMemo(() => observedTakeoverNature(graph, owner, source, agentSessionId, { zoneId, ...(spaceId ? { spaceId } : {}) }),
+    [graph, owner, source, agentSessionId, spaceId, zoneId])
+  return <p className="session-takeover__nature" role="status">{takeoverNatureLabel(nature)}</p>
+}
+
 /** A local workface transition. The underlying Session and editor stay mounted. */
 export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSubmitted, returnTrigger }: {
   source: TakeoverSource
@@ -49,6 +65,8 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
 }) {
   const promotion = !source.derived && source.destinationKind === 'club'
   const ordinary = !promotion && !source.derived
+  const customNewTab = Boolean(source.derived && source.kind === 'session')
+  const needsDestination = !source.derived || customNewTab
   const config = useAppStore(state => state.config)
   const settings = useContext(SettingsNavigation)
   const newPromotionDisabled = promotion && config?.promotion?.enabled === false
@@ -65,10 +83,27 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
   const { topics, error: moteDirectoryIssue, reading: readingMotes } = useScratchTopics(SCRATCH_WORKSPACE_ID, promotion && active)
   const topicsById = useMemo(() => new Map(topics?.map(topic => [topic.id, topic])), [topics])
   const catalog = useMemo(() => spatialCatalog(useAppStore.getState(), topics ?? []), [config, facts, topics])
-  const placements = useMemo(() => Object.entries(facts.layouts).flatMap(([displayWorkspaceId, layout]) => layout.groups.map((group, index) => ({
-    value: JSON.stringify([displayWorkspaceId, group.id]), displayWorkspaceId, groupId: group.id, icon: <GroupIcon size={16} />,
-    label: `${config?.workspaces.find(workspace => workspace.id === displayWorkspaceId)?.name ?? 'Workspace'} · Group ${index + 1}`
-  }))), [facts.layouts, config?.workspaces])
+  const placements = useMemo(() => {
+    const workspaces = new Map(config?.workspaces.map(workspace => [workspace.id, workspace]))
+    const hosts = new Map(config?.hosts.map(host => [host.id, host.label]))
+    const names = new Map<string, number>()
+    const displays = Object.entries(facts.layouts).map(([displayWorkspaceId, layout]) => {
+      const workspace = workspaces.get(displayWorkspaceId)
+      const name = workspace?.name ?? 'Workspace'
+      names.set(name, (names.get(name) ?? 0) + 1)
+      return { displayWorkspaceId, layout, workspace, name }
+    })
+    return displays.flatMap(({ displayWorkspaceId, layout, workspace, name }) => {
+      const host = workspace ? hosts.get(workspace.hostId) : undefined
+      const device = workspace && host && host !== workspace.hostId ? `${host} (${workspace.hostId})` : workspace?.hostId
+      const description = workspace ? `${device} · ${workspace.path}` : displayWorkspaceId
+      return groupIds(layout.root).map((groupId, index) => ({
+        value: JSON.stringify([displayWorkspaceId, groupId]), displayWorkspaceId, groupId, icon: <GroupIcon size={16} />,
+        label: `${name} · Group ${index + 1}`,
+        ...(!workspace || (names.get(name) ?? 0) > 1 ? { description } : {})
+      }))
+    })
+  }, [facts.layouts, config?.workspaces, config?.hosts])
   const initialPlacement = { displayWorkspaceId: source.destination?.displayWorkspaceId ?? source.origin.workspaceId, groupId: source.destination?.groupId ?? source.origin.tabGroupId }
   const hasInitialPlacement = Boolean(initialPlacement.displayWorkspaceId && initialPlacement.groupId)
   const [placementKey, setPlacementKey] = useState(hasInitialPlacement
@@ -78,10 +113,13 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
   // Resource and display choices remain independent: mounting a menu never creates
   // every Zone × display Group combination in this window.
   const destinations = useMemo(() => {
-    if (!placement) return []
+    if (!placement || !needsDestination) return []
     const spaces = new Map(catalog.spaces.map(space => [space.spaceId, space]))
     const zones = new Map(catalog.zones.map(zone => [zone.zoneId, zone]))
-    const choices = agentNewTabDestinations(catalog, facts.layouts, undefined, placement)
+    // A custom New Agent continues in the original execution directory. Focus selects only its new presentation.
+    const execution = customNewTab && source.hostId && source.cwd ? { hostId: source.hostId, cwd: source.cwd } : undefined
+    if (customNewTab && !execution) return []
+    const choices = agentNewTabDestinations(catalog, facts.layouts, execution, placement)
       .flatMap(item => {
         const space = spaces.get(item.destination.spaceId ?? '')
         const topic = space?.topicId ? topicsById.get(space.topicId) : undefined
@@ -108,7 +146,7 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
         const zone = zones.get(item.destination.zoneId)
         return { ...item, label: space?.name ?? zone?.directoryPath ?? item.destination.zoneId, icon: icon ?? <DestinationIcon size={16} /> }
       })
-  }, [catalog, facts.layouts, config?.hosts, promotion, icons, placement, topicsById])
+  }, [catalog, facts.layouts, config?.hosts, promotion, icons, placement, topicsById, needsDestination, customNewTab, source.hostId, source.cwd])
   const initialDestination = source.destination ?? (source.destinationKind !== 'club' && placement ? (() => {
     const locations = catalog.locations.filter(item => item.tabId === source.origin.tabId && item.regionId === source.origin.regionId &&
       item.displayWorkspaceId === source.origin.workspaceId && item.groupId === source.origin.tabGroupId)
@@ -136,10 +174,13 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
   const targetZone = destination ? catalog.zones.find(zone => zone.zoneId === destination.zoneId) : undefined
   const targetHostId = source.derived ? source.hostId : targetZone?.hostId ?? undefined
   const remotePromotion = promotion && Boolean(targetZone?.hostId && !isLocalTakeoverResource(targetZone))
+  const remoteTakeover = ordinary && Boolean(targetZone?.hostId && !isLocalTakeoverResource(targetZone))
   const detections = useAppStore(state => state.executorDetections)
   const inventory = useAppStore(state => targetHostId ? state.hostExecutorInventories[targetHostId] : undefined)
   const detect = useAppStore(state => state.detectExecutors)
   const host = config?.hosts.find(item => item.id === targetHostId)
+  const hostInventory = hostExecutorInventoryMatches(inventory, host) ? inventory : undefined
+  const hostExecutorsUnconfirmed = host?.kind === 'ssh' && hostInventory?.state !== 'ready'
   // A derived action's default Agent comes first and takes the initial focus; choosing still submits once.
   const preferred = source.derived ? (useAppStore.getState().config?.agentDerivedActions?.actions ?? []).find(action => action.id === source.derived!.id)?.executorId : undefined
   const executors = useMemo(() => targetHostId ? executorsForHost(config, targetHostId, detections, inventory) : [], [config?.executors, detections, inventory, host, targetHostId])
@@ -218,16 +259,13 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
     void read.then(requestId => { if (requestId && mounted.current && !admitted.current) setPreviousRequest(current => current ?? requestId) })
   }, [active, source])
   useEffect(() => {
-    if (active && targetHostId && !remotePromotion && (host?.kind === 'ssh' ? !hostExecutorInventoryMatches(inventory, host) : executors.some(item => !item.detection))) void detect(targetHostId)
-  }, [active, targetHostId, remotePromotion, host, inventory, executors, detect])
+    if (active && targetHostId && !remotePromotion && !remoteTakeover && (host?.kind === 'ssh' ? !hostInventory : executors.some(item => !item.detection))) void detect(targetHostId)
+  }, [active, targetHostId, remotePromotion, remoteTakeover, host, hostInventory, executors, detect])
   function originalInvoker(node: HTMLElement) {
-    const document = node.ownerDocument
-    const originalHeader = [...document.querySelectorAll<HTMLElement>('.agent-region-header')].find(item =>
-      item.dataset.agentSessionId === source.agentSessionId && item.dataset.ownerRegionId === source.origin.regionId)
-    const focused = document.activeElement as HTMLElement | null
+    const focused = node.ownerDocument.activeElement as HTMLElement | null
     const recoveryTrigger = focused?.isConnected && focused.dataset.takeoverSessionId === source.agentSessionId &&
       focused.dataset.takeoverRegionId === source.origin.regionId ? focused : null
-    return returnTrigger ?? recoveryTrigger ?? originalHeader?.querySelector<HTMLElement>('.agent-region-header__more') ?? focused
+    return returnTrigger ?? recoveryTrigger ?? originalDerivedRegionTrigger(node, source.agentSessionId, source.origin.regionId) ?? focused
   }
   function focusChoice(node: HTMLElement) {
     (node.querySelector<HTMLButtonElement>('.selection-field:not(:disabled), .agent-pick:not(:disabled)') ??
@@ -305,6 +343,7 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
     setSelected(id); setBusy(true); setIssue(null); setNotice(null); setPromotionRefused(false)
     let submittedHere = false
     let retainedRequest = Boolean(intent.coreRequest)
+    let operationId = intent.coreRequest?.operationId
     try {
       const report = await takeOverSession(target ? { ...intent, destination: target } : intent, id,
       () => submitted.current || mounted.current && activeRef.current, previousRequest, operation => {
@@ -314,6 +353,7 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
         else if (operation.kind === 'takeover') {
           submittedHere = !intent.coreRequest
           retainedRequest = true
+          operationId = operation.operationId
           setWorkingSource(operation.takeoverSource)
         }
       })
@@ -322,7 +362,7 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
     catch (error) {
       if (mounted.current && !submitted.current) {
         const refusal = takeoverPromotionRefusal(error)
-        if (refusal) {
+        if (refusal || takeoverCreationRefused(error, operationId)) {
           const { coreRequest: _refused, ...original } = intent
           setWorkingSource(original)
           setUnconfirmed(Boolean(original.clubPreparation?.launch))
@@ -332,10 +372,10 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
             setDestinationKey('')
             setNotice(presentError(error))
             void useAppStore.getState().refreshScratchTopics(SCRATCH_WORKSPACE_ID, true, selectedMoteId ?? undefined)
-          } else {
+          } else if (refusal === 'PROMOTION_DISABLED') {
             setPromotionRefused(true)
             if (original.clubPreparation?.launch) setIssue(presentError(error))
-          }
+          } else setIssue(presentError(error))
           return
         }
         setIssue(presentError(error))
@@ -488,19 +528,28 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
     onValueChange={chooseDestination} disabled={destinationDisabled}
     options={destinationKey ? [...destinations, { value: '', label: 'Clear destination' }] : destinations} />
   const placementField = <details className="session-takeover__placement" open={chooseDisplayFirst || undefined}><summary>Show in · {placement?.label ?? 'Choose a display location'}</summary>
-    <SelectionField label="Takeover display location" appearance="identity" menuBoundary={takeoverBoundary} searchPlaceholder="Find a display location…"
+    <SelectionField label="Takeover display location" appearance="identity" searchable menuBoundary={takeoverBoundary} searchPlaceholder="Find a display location…"
       value={placementKey || null} placeholder="Choose a display location" missingOptionLabel="Selected display location unavailable"
       onValueChange={value => { setPlacementKey(value); setSelected(null) }}
       disabled={busy || creatingClub || unconfirmed || closedRequest !== null}
       options={placements} />
   </details>
-  const executorPicker = source.derived || destination && !remotePromotion || workingSource.coreRequest
-    ? <AgentExecutorPicker executors={executors} selected={selected} preferred={preferred} active={active && !closing} disabled={busy || creatingClub || unconfirmed || closedRequest !== null || !source.derived && !destination || newPromotionDisabled && !workingSource.coreRequest}
-      onSelect={id => { void choose(id) }} /> : null
+  const executorPicker = !needsDestination || destination && !remotePromotion && !remoteTakeover || workingSource.coreRequest
+    ? <>{hostExecutorsUnconfirmed && host
+      ? <Notice role="status" tone="unknown" heading="Executor inventory is unconfirmed">
+        <p>{host.label ?? host.id} · {hostInventory?.detail ?? 'Reading the original Host configurations.'}</p>
+        <Button type="button" disabled={hostInventory?.state === 'checking'} onClick={() => { void detect(host.id) }}>
+          {hostInventory?.state === 'checking' ? 'Checking…' : 'Check this Host again'}
+        </Button>
+      </Notice> : null}
+      {!hostExecutorsUnconfirmed || executors.length ? <AgentExecutorPicker executors={executors} selected={selected} preferred={preferred} active={active && !closing} disabled={busy || creatingClub || unconfirmed || closedRequest !== null || needsDestination && !destination || newPromotionDisabled && !workingSource.coreRequest}
+        onSelect={id => { void choose(id) }}
+        onConfigure={host?.kind === 'ssh' && settings ? () => settings.openHostExecutors
+          ? settings.openHostExecutors(host.id) : settings.openHost(host.id) : undefined} /> : null}</> : null
   return <DerivedActionPage surfaceRef={surface} active={active} closing={closing} className={promotion ? 'session-takeover--promotion' : ordinary ? 'session-takeover--handoff' : ''}
     aria-label={source.derived ? `${source.derived.label}: choose an Executor` : promotion ? 'Agent Promotion' : 'Take over this work'}
     data-derived-action={source.derived?.id} data-promotion-review={promotionReview || undefined} data-promotion-complete={completion ? '' : undefined}
-    aria-busy={busy || creatingClub} origin={source.derived ? origin : null} closeLabel={leaveWorkface ? 'Back to original work' : 'Cancel takeover'} onClose={() => close()}
+    aria-busy={busy || creatingClub} origin={source.derived ? origin : null} closeLabel={leaveWorkface ? 'Back to original work' : source.derived ? 'Cancel ' + source.derived.label : 'Cancel takeover'} onClose={() => close()}
     artwork={promotion ? !promotionReview && <img className="session-takeover__promotion-art" src={promotionArt} alt="" /> : undefined}
     heading={<>
           {promotion ? <span className="session-takeover__promotion-label"><ThemePromotionIcon size={15} aria-hidden="true" />Agent Promotion</span> : null}
@@ -589,16 +638,22 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
           </div>
           {chooseDisplayFirst ? null : placementField}
         </> : <>
-          {ordinary ? <>
+          {needsDestination ? <>
             <div className="session-takeover__route">
-              {destinationField ? <div><label htmlFor={destinationFieldId}>Destination</label>{destinationField}</div> : null}
+              {destinationField ? <div><label htmlFor={destinationFieldId}>Destination</label>{destinationField}
+                {ordinary && active && destination ? workingSource.coreRequest
+                  ? <p className="session-takeover__nature" role="status">{takeoverNatureLabel(currentReport?.agent?.takeover?.nature ?? null)}</p>
+                  : <TakeoverNaturePreview source={source} agentSessionId={subject.agentSessionId} destination={destination} /> : null}
+              </div> : null}
               {placementField}
             </div>
             {executorPicker ? <h3 className="session-takeover__start">Choose an Executor to start</h3> : null}
           </> : history}
-          {executorPicker ?? <p className="session-takeover__notice">{!placement ? 'Choose where to show the new Agent.' : 'Choose a destination to see available Executors.'}</p>}
+          {executorPicker ?? <p className="session-takeover__notice" role={remoteTakeover ? 'status' : undefined}>{remoteTakeover
+            ? 'This Takeover cannot start in the selected directory on another device. Choose a local destination.'
+            : !placement ? 'Choose where to show the new Agent.' : 'Choose a destination to see available Executors.'}</p>}
         </>}
-        {!reviewedResult && !retainedPromotion && placement && !destinations.length && !source.derived ? <p className="session-takeover__notice">No destination is confirmed for this Group. Choose another display location.</p> : null}
+        {!reviewedResult && !retainedPromotion && placement && !destinations.length && needsDestination ? <p className="session-takeover__notice">No destination is confirmed for this Group. Choose another display location.</p> : null}
         {notice ? <p className="session-takeover__notice" role="status">{notice}</p> : null}
         {openIssue ? <p className="session-takeover__notice" role="status">{openIssue}</p> : null}
         {ordinary ? history : null}

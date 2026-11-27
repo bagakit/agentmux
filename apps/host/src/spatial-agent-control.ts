@@ -265,7 +265,8 @@ export function createHostSpatialAgentControl(options: { configurationPath: stri
     const takeoverBackground = takeover && request.focus === false && isLocalTakeoverResource(takeoverZone || null) && !request.destination.newZone && !request.destination.split &&
       (request.destination.newTab === true || request.destination.tabId && request.destination.regionId)
     if (!takeoverBackground && !isBackgroundLocalAgentOpen(candidate, state?.graph)) {
-      if (takeover) throw new AgentMuxError('This Takeover requires its original background local Zone owner. The exact source and destination are kept.', 'CONTROL_UNAVAILABLE')
+      if (takeover) throw new AgentMuxError('This Takeover requires its original background local Zone owner. The exact source and destination are kept.',
+        'CONTROL_UNAVAILABLE', undefined, undefined, undefined, { operationId: request.requestId, disposition: 'not_applied' })
       return undefined
     }
     if (request.content.kind !== 'new-agent') return undefined

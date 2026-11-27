@@ -1,11 +1,11 @@
 import { agentTakeoverInput } from '@agentmux/core/mote-dialogue'
 import { moteQuickBaseline } from '@agentmux/core/mote-preferences'
-import { moteMainBaseline } from '@agentmux/core/spatial-graph'
+import { moteMainBaseline, type AgentMuxSpatialGraph } from '@agentmux/core/spatial-graph'
 import { composeAgentDerivedAction, type AgentDerivedAction } from '@agentmux/core/agent-derived-actions'
 import { mintObjectId } from '@agentmux/core/object-id'
 import type { AgentMuxSpaceMutationReport } from '@agentmux/core/control'
 import type { AgentNativeResumeSource, AgentSessionHistoryDescriptor, AgentMuxRunRef, AgentMuxRpcParams, AgentMuxRpcResult, SpaceAuthorityRef } from '@agentmux/core'
-import type { AgentTakeoverSource } from '@agentmux/core/agent-takeover'
+import { agentTakeoverNature, qualifyTakeoverOrganization, takeoverDestinationOrganization, type AgentTakeoverNature, type AgentTakeoverSource } from '@agentmux/core/agent-takeover'
 import type { OpenHttpLinkOrigin } from './open-destination'
 import { checkpointAgentOperations, checkpointSpatialWorkbench, currentCoreSpatialGraph, currentDisplayNameRevision, useAppStore } from '../store'
 import { spatialCatalog } from './space-agent-control'
@@ -18,6 +18,7 @@ import { agentOperationKey, agentOperationsForSubject } from './agent-operation'
 import { SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
 import { homeZoneId, originalTopicAddress, topicSpatialAddress } from '../../../shared/space-addresses'
 import { desktopAgentPresentationFromSpatial } from './desktop-agent-presentation'
+import { hostExecutorInventoryMatches } from './executors'
 
 type TakeoverSourceDetails = {
   hostId: string | undefined
@@ -308,7 +309,6 @@ export async function takeOverSession(source: TakeoverSource, executorId: string
   assertSource()
   const state = useAppStore.getState()
   if (!source.hostId || !source.cwd) throw new Error('The original execution Host or directory is unconfirmed. Re-read this Session; its work and draft are kept.')
-  if (!state.config?.executors[executorId]) throw new Error('This Agent configuration changed. Refresh the choices before taking over.')
   if (source.kind === 'saved' && !state.config?.workspaces.some(workspace => workspace.hostId === source.hostId && workspace.path === source.cwd)) {
     await api.workspaces.add({ hostId: source.hostId, path: source.cwd })
     assertSource()
@@ -316,6 +316,11 @@ export async function takeOverSession(source: TakeoverSource, executorId: string
   const currentState = useAppStore.getState()
   const topics = Object.values(currentState.scratchTopicSnapshots).flatMap(snapshot => snapshot.topics ?? [])
   const catalog = spatialCatalog(currentState, topics)
+  const host = currentState.config?.hosts.find(item => item.id === source.hostId)
+  const inventory = currentState.hostExecutorInventories[source.hostId]
+  const inputRuntimeId = host?.kind === 'ssh'
+    ? source.expectedRuntimeId ?? (hostExecutorInventoryMatches(inventory, host) ? inventory.result?.runtimeId : undefined) : undefined
+  const content = { kind: 'new-agent' as const, executorId, ...takeoverInput(source), ...(inputRuntimeId ? { inputRuntimeId } : {}) }
   async function submit(request: Extract<Parameters<typeof state.executeControl>[0], { operation: 'agent.open' }>) {
     // These are the already-reviewed source and destination. Closing their picker
     // now releases presentation only; the caller retains this exact admitted intent.
@@ -344,7 +349,7 @@ export async function takeOverSession(source: TakeoverSource, executorId: string
     const destination = requireAgentNewTabDestination(source.destination, catalog, currentState.layouts, { hostId: source.hostId, cwd: source.cwd })
     assertSource()
     return submit({ schemaVersion: 5, requestId, operation: 'agent.open', focus: false,
-      destination, content: { kind: 'new-agent', executorId, ...takeoverInput(source) } })
+      destination, content })
   }
   const location = catalog.locations.find(item => item.tabId === source.origin.tabId && item.regionId === source.origin.regionId &&
     item.displayWorkspaceId === source.origin.workspaceId && item.groupId === source.origin.tabGroupId)
@@ -355,7 +360,7 @@ export async function takeOverSession(source: TakeoverSource, executorId: string
   // Zone; the new Tab may still appear beside the original in this display.
   return submit({ schemaVersion: 5, requestId, operation: 'agent.open', focus: false,
     destination: { zoneId: zone.zoneId, displayWorkspaceId: location.displayWorkspaceId, groupId: location.groupId, newTab: true },
-    content: { kind: 'new-agent', executorId, ...takeoverInput(source) } })
+    content })
 }
 
 export function takeoverPromotionRefusal(error: unknown): 'MOTE_ARCHIVED' | 'PROMOTION_DISABLED' | null {
@@ -363,12 +368,55 @@ export function takeoverPromotionRefusal(error: unknown): 'MOTE_ARCHIVED' | 'PRO
   return error.code === 'MOTE_ARCHIVED' || error.code === 'PROMOTION_DISABLED' ? error.code : null
 }
 
+/** This exact creation reached a definitive refusal from its original owner. */
+export function takeoverCreationRefused(error: unknown, operationId: string | undefined): boolean {
+  if (!operationId || !(error instanceof Error)) return false
+  const failure = (error as { creationFailure?: import('@agentmux/core').AgentMuxCreationFailure }).creationFailure
+  return failure?.operationId === operationId && failure.disposition === 'not_applied'
+}
+
 function takeoverReport(result: AgentMuxRpcResult<'agent.open'>): AgentMuxSpaceMutationReport {
   const { operationId, ...report } = result
   return { ...report, requestId: operationId }
 }
 
+function originalTakeoverRegion(graph: AgentMuxSpatialGraph, source: TakeoverSource, agentSessionId: string | undefined) {
+  return agentSessionId && source.origin.tabId && source.origin.regionId ? graph.regions.find(region => region.regionId === source.origin.regionId && region.tabId === source.origin.tabId &&
+    region.kind === 'agent' && region.agentSessionId === agentSessionId && region.execution?.hostId === source.hostId) : undefined
+}
+
 /** Source organization is a selected original membership, never an inference from cwd or a name. */
+function originalTakeoverOrganization(graph: AgentMuxSpatialGraph, region: ReturnType<typeof originalTakeoverRegion>, runtimeId: string): SpaceAuthorityRef | null {
+  const tab = region && graph.tabs.find(tab => tab.tabId === region.tabId && tab.regionIds.includes(region.regionId))
+  if (!tab) return null
+  const bound = new Set(graph.bindings.filter(binding => binding.zoneId === tab.zoneId).map(binding => binding.spaceId))
+  const spaces = graph.spaces.filter(space => bound.has(space.spaceId) && (space.kind === 'mote' || space.kind === 'folder' && space.projectId !== null))
+  return spaces.length === 1 ? { runtimeId, spaceId: spaces[0]!.spaceId } : null
+}
+
+export function takeoverNatureLabel(value: AgentTakeoverNature | null) {
+  return value === null ? 'Nature unconfirmed' : { takeover: 'Takeover', promotion: 'Promotion', handson: 'Project Takeover', transfer: 'Transfer' }[value]
+}
+
+/** A preview consumes only the accepted graph and confirmed owner. Admission independently verifies the full request. */
+export function observedTakeoverNature(graph: AgentMuxSpatialGraph | null, owner: string | null, source: TakeoverSource,
+  agentSessionId: string | undefined, destination: Pick<AgentNewTabDestination, 'spaceId' | 'zoneId'>): AgentTakeoverNature | null {
+  if (!graph || !owner || !agentSessionId || source.coreRuntimeId && source.coreRuntimeId !== owner || !source.hostId) return null
+  const region = originalTakeoverRegion(graph, source, agentSessionId)
+  const runtimeId = source.expectedRuntimeId ?? region?.execution?.runtimeId
+  if (!runtimeId || region?.execution?.runtimeId && region.execution.runtimeId !== runtimeId ||
+      source.kind === 'session' && region?.runId !== source.expectedRun.runId) return null
+  const reference = source.organization === undefined ? originalTakeoverOrganization(graph, region, owner) : source.organization
+  if (reference?.runtimeId !== owner) return null
+  try {
+    const original = qualifyTakeoverOrganization(graph, reference, { runtimeId, agentSessionId })
+    const target = takeoverDestinationOrganization(graph, { spaceId: destination.spaceId ?? null, zoneId: destination.zoneId }, owner)
+    return agentTakeoverNature(original, target)
+  } catch {
+    return null // A membership observation gap affects only the preview.
+  }
+}
+
 async function originalTakeoverSource(source: TakeoverSource): Promise<AgentTakeoverSource> {
   if (!source.hostId) throw new Error('The original Takeover Host is not confirmed. Its work remains available.')
   const state = useAppStore.getState()
@@ -378,21 +426,17 @@ async function originalTakeoverSource(source: TakeoverSource): Promise<AgentTake
   if (snapshot && (snapshot.kind !== 'agent' || snapshot.control.hostId !== source.hostId)) throw new Error('The original Agent route changed. No replacement source was selected.')
   const agentSessionId = takeoverOperationSubject(source).agentSessionId
   const expectedRun = source.kind === 'session' ? source.expectedRun : snapshot?.kind === 'agent' ? snapshot.control.run : undefined
-  const originalRegion = currentCoreSpatialGraph()?.regions.find(region => region.regionId === source.origin.regionId && region.tabId === source.origin.tabId &&
-    region.agentSessionId === agentSessionId && region.execution?.hostId === source.hostId)
+  const accepted = currentCoreSpatialGraph()
+  const originalRegion = accepted ? originalTakeoverRegion(accepted, source, agentSessionId) : undefined
   let expectedRuntimeId = source.expectedRuntimeId ?? originalRegion?.execution?.runtimeId
   let organization = source.organization ?? null
   if (source.organization === undefined && agentSessionId && source.origin.tabId && source.origin.regionId) {
     const [owner, spatial] = await Promise.allSettled([api.spatial.owner(), api.spatial.read()])
     if (owner.status === 'fulfilled' && spatial.status === 'fulfilled' && spatial.value) {
       const graph = spatial.value.graph
-      const region = graph.regions.find(region => region.regionId === source.origin.regionId && region.tabId === source.origin.tabId &&
-        region.kind === 'agent' && region.agentSessionId === agentSessionId && region.execution?.hostId === source.hostId)
+      const region = originalTakeoverRegion(graph, source, agentSessionId)
       expectedRuntimeId ??= region?.execution?.runtimeId
-      const tab = region && graph.tabs.find(tab => tab.tabId === region.tabId && tab.regionIds.includes(region.regionId))
-      const spaces = tab ? graph.spaces.filter(space => (space.kind === 'mote' || space.kind === 'folder' && space.projectId !== null) &&
-        graph.bindings.some(binding => binding.zoneId === tab.zoneId && binding.spaceId === space.spaceId)) : []
-      if (spaces.length === 1) organization = { runtimeId: owner.value.owner.runtimeId, spaceId: spaces[0]!.spaceId }
+      organization = originalTakeoverOrganization(graph, region, owner.value.owner.runtimeId)
     }
     // A read gap does not invent an organization or block the original Core's exact source check.
   }
@@ -489,7 +533,7 @@ async function takeOverAtDestination(source: TakeoverSource, executorId: string,
     settleAgentCreation(operation, report)
     return report
   } catch (cause) {
-    updateAgentOperation(operation, { ...(takeoverPromotionRefusal(cause)
+    updateAgentOperation(operation, { ...(takeoverPromotionRefusal(cause) || takeoverCreationRefused(cause, request.operationId)
       ? { phase: 'failed' as const, canContinue: false } : { phase: 'unconfirmed' as const }),
       message: cause instanceof Error ? cause.message : String(cause) })
     throw cause

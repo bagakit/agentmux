@@ -133,6 +133,7 @@
 .session-takeover__route .session-takeover__placement { margin: 0; }
 .session-takeover__route .session-takeover__placement summary { padding-block: 0; color: var(--text-2); line-height: 1.5; }
 .session-takeover__route .selection-field { min-height: 32px; }
+.session-takeover__nature { margin: var(--sp-2) 0 0; color: var(--text-2); font: var(--fs-meta)/1.5 var(--font-sans); }
 .session-takeover__route .session-takeover__placement .selection-field { margin-top: var(--sp-3); }
 .session-takeover__start { margin: var(--sp-6) 0 var(--sp-3); }
 .session-takeover--handoff .session-takeover__footer { margin-top: var(--sp-2); }
