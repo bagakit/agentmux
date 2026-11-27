@@ -198,9 +198,9 @@ th.md-html-cell { color: var(--text-2); font-weight: 620; }
 .md-document .md-paragraph > .md-remote-image, .md-document [data-reading-find-boundary] > .md-remote-image { margin-block: var(--sp-1); }
 
 /* Reader-chosen document layout. Size scales the whole document so headings, code and tables keep proportion. */
-.md-document { --font-reading-serif: "New York", "Iowan Old Style", Charter, Georgia, "Songti SC", "Noto Serif CJK SC", serif; }
-.md-document[data-reading-typeface='serif'] { font-family: var(--font-reading-serif); }
-.md-document[data-reading-typeface='serif'] .md-heading { letter-spacing: 0; }
+:is(.md-document, .md-document-reader) { --font-reading-serif: "New York", "Iowan Old Style", Charter, Georgia, "Songti SC", "Noto Serif CJK SC", serif; }
+:is(.md-document, .md-document-reader)[data-reading-typeface='serif'] { font-family: var(--font-reading-serif); }
+:is(.md-document, .md-document-reader)[data-reading-typeface='serif'] .md-heading { letter-spacing: 0; }
 /* Code follows the document text size so the reading size scales headings, code and tables together. */
 .md-document .md-code, .md-document .md-block-code code { font-size: .92em; }
 .md-document .md-code-toolbar { font-size: .85em; }

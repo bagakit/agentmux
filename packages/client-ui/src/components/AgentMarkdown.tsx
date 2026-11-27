@@ -1,4 +1,4 @@
-import { Fragment, useMemo, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react'
+import { Fragment, useLayoutEffect, useMemo, useRef, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react'
 import { semanticIconComponent } from '../theme/icons.js'
 import { observeResolvedTheme, readResolvedTheme } from '../theme/runtime.js'
 const ThemeFootnoteReferenceIcon = semanticIconComponent('navigation.footnote-reference')
@@ -480,13 +480,29 @@ function AgentMarkdownBody({ content, className, context, parse, readingLayout, 
       {document && <MarkdownOutline headings={document.headings} onNavigate={(source, anchor) => navigateWithinMarkdown(source, 'data-md-anchor', anchor)} />}
       {documentTools}
     </div> : null
-  const body = <div data-markdown-root={documentTools ? undefined : ''} className={`${className ? className + ' ' : ''}md${documentMode ? ' md-document' : isInput ? ' md-input' : ''}`} {...layoutAttributes}>
+  const body = <div data-markdown-root={documentTools ? undefined : ''} className={`${className ? className + ' ' : ''}md${documentMode ? ' md-document' : isInput ? ' md-input' : ''}`} {...(documentTools ? {} : layoutAttributes)}>
     {documentTools ? null : toolbar}
     {blocks.map((block, index) => <Block key={index} node={block} context={context} path={String(index)} topLevel />)}
   </div>
   return <ConversationImageCollection references={imageReferences} readImage={readPastedImage}>{documentTools
-    ? <div className="md-document-reader" data-markdown-root="" {...layoutAttributes}><div className="md-document-gutter">{toolbar}</div>{body}</div>
+    ? <div className="md-document-reader" data-markdown-root="" {...layoutAttributes}><MarkdownDocumentGutter>{toolbar}</MarkdownDocumentGutter>{body}</div>
     : body}</ConversationImageCollection>
+}
+
+/** Reserve a row only when the actual controls, including their edge padding, exceed the reading gutter. */
+function MarkdownDocumentGutter({ children }: { children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const gutter = ref.current!
+    const tools = gutter.firstElementChild!
+    const measure = () => gutter.toggleAttribute('data-tools-fit', tools.getBoundingClientRect().width <= gutter.getBoundingClientRect().width)
+    measure()
+    const resize = new ResizeObserver(measure)
+    resize.observe(gutter)
+    resize.observe(tools)
+    return () => resize.disconnect()
+  }, [])
+  return <div ref={ref} className="md-document-gutter">{children}</div>
 }
 
 /** Stable text only. Opaque image/math/Host output splits a block instead of joining its sides. */
