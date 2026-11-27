@@ -269,10 +269,12 @@ export function useConversationView(client: ConversationViewClient | null, refer
       sourceNotice = Object.assign(new Error(message), { code: 'AGENT_SESSION_HISTORY_SOURCE_CHANGED' })
       reportObservationError(watchError(current.failures))
     }
+    const hasObservation = (snapshot: ConversationWindowSnapshot, recover: boolean) =>
+      current.handle && !current.handle.closed.aborted && current.observed?.frame.windowId === snapshot.window.id &&
+      current.handle.scope.sources.every(source => snapshot.scope.sources.some(next => conversationSourceKey(source) === conversationSourceKey(next))) && !(recover && current.failures.size)
     const bind = async (snapshot: ConversationWindowSnapshot, isCurrent: () => boolean, recover: boolean, attemptId: string,
       requestSignal: AbortSignal, deferInstallation: boolean): Promise<PreparedObservation | undefined> => {
-      if (current.handle && !current.handle.closed.aborted && current.observed?.frame.windowId === snapshot.window.id &&
-          current.handle.scope.sources.every(source => snapshot.scope.sources.some(next => conversationSourceKey(source) === conversationSourceKey(next))) && !(recover && current.failures.size)) return
+      if (hasObservation(snapshot, recover)) return
       const failures = new Map<string, Error>()
       let handle: ConversationObservationHandle | null = null, opening = true, disposed = false
       const openingController = new AbortController()
@@ -420,13 +422,14 @@ export function useConversationView(client: ConversationViewClient | null, refer
         if (!transferred) source.dispose()
       }
     }
-    const openFirstViewWatch = (snapshot: ConversationWindowSnapshot, attemptId: string, source: CurrentSourceObservation | undefined) => {
+    const openFirstViewWatch = (snapshot: ConversationWindowSnapshot, attemptId: string, source: CurrentSourceObservation | undefined, recover = false) => {
+      if (!source && (firstViewWatch?.viewId === snapshot.window.id || hasObservation(snapshot, recover))) return
       const { hostId, sourceHostId, agentSessionId, scope } = snapshot
       const frame = conversationDiagnosticFrame(snapshot)
       const opening = { viewId: snapshot.window.id, controller: new AbortController() }
       firstViewWatch = opening
       const isCurrentView = () => alive() && firstViewWatch === opening && !opening.controller.signal.aborted
-      const watch = bind(snapshot, isCurrentView, false, attemptId, opening.controller.signal, false).catch(error => {
+      const watch = bind(snapshot, isCurrentView, recover, attemptId, opening.controller.signal, false).catch(error => {
         if (isCurrentView()) {
           note({ phase: 'watch-unavailable', reason: diagnosticErrorReason(error), ...frame }); flush('failure')
           reportObservationError(errorOf(error)); reconnect()
@@ -656,7 +659,9 @@ export function useConversationView(client: ConversationViewClient | null, refer
           const cancellableRecord = Boolean(selection.record && readOptions.signal)
           const publishBeforeWatch = kind === 'latest' && (!prior || latestOfAcceptedSource || Boolean(supplement)) && !selection.record && !request.anchor && !continuation ||
             Boolean(openingCursor && firstViewWatch?.viewId !== complete.window.id)
-          try { if (!continuation && !publishBeforeWatch && firstViewWatch?.viewId !== complete.window.id) prepared = await bind(complete, isCurrent, recoverObservation || kind === 'resume', attempt.id, requestSignal, cancellableRecord) }
+          const presentedView = !cancellableRecord && committed.current.snapshot?.window.id === complete.window.id
+          const recoverWatch = recoverObservation || kind === 'resume'
+          try { if (!continuation && !publishBeforeWatch && !presentedView && firstViewWatch?.viewId !== complete.window.id) prepared = await bind(complete, isCurrent, recoverWatch, attempt.id, requestSignal, cancellableRecord) }
           catch (error) { if (isCurrent()) {
             note({ phase: 'watch-unavailable', reason: diagnosticErrorReason(error), ...conversationDiagnosticFrame(complete) }); flush('failure')
             reportObservationError(errorOf(error)); reconnect()
@@ -749,6 +754,9 @@ export function useConversationView(client: ConversationViewClient | null, refer
             supplement?.transfer()
             originalSource?.detachFromRead()
             void openFirstViewWatch(complete, attempt.id, originalSource)
+          } else if (!continuation && presentedView) {
+            // An observer retry belongs to this presented view, independently of the read that just advanced it.
+            void openFirstViewWatch(complete, attempt.id, undefined, recoverWatch)
           }
         } catch (error) { if (isCurrent()) {
           attempt.error = errorOf(error)
