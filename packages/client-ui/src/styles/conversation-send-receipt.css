@@ -49,7 +49,8 @@
 }
 .conversation-receipt-mark > time { display: none; font-variant-numeric: tabular-nums; color: var(--text-3); }
 .conversation-submission:not(:only-child) > .conversation-send-receipt > .message-disclosure__control > button > time { display: inline; }
-.conversation-receipt-mark:hover, .conversation-receipt-mark[aria-expanded='true'] { background: var(--surface-2); color: var(--text); }
+.conversation-receipt-mark:is(:hover, [aria-expanded='true']) { background: transparent; color: var(--text); }
+.conversation-receipt-mark[aria-expanded='true'] svg { border-radius: 50%; background: var(--wash-2); box-shadow: 0 0 0 3px var(--wash-2); }
 .conversation-receipt-mark:focus-visible, .conversation-receipt-panel__original:focus-visible { outline: 1px solid var(--focus-line); outline-offset: 2px; }
 .conversation-receipt-mark[data-failed], .conversation-receipt-panel__state[data-failed] { color: var(--red-text); }
 .conversation-receipt-panel__state { display: flex; align-items: center; gap: var(--sp-2); margin: 0 0 var(--sp-2); color: var(--text); font-size: var(--fs-meta); }
