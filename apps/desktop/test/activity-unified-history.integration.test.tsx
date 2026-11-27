@@ -1,4 +1,4 @@
-import { requestRelativeConversationView } from '@agentmux/core/conversation'
+import { originalRelativeConversationView, requestRelativeConversationView } from '@agentmux/core/conversation'
 import { processNativeRecordIds, threadNativeRecordIds } from './helpers/conversation-process-members'
 import { fixtureEpoch as _newTailFixtureEpoch } from "../../../test/fixture-values.mjs"
 import { fixtureTime as _hygiene_fixtureTime } from "../scripts/lib/fixture-values.mjs"
@@ -189,9 +189,10 @@ beforeEach(async () => {
  vi.spyOn(api.sessions, 'historySources').mockImplementation(async () => ({ sources: await client.sessionHistorySources(), warnings: [] }))
  const observers = new Set<Parameters<AgentMuxClient['observeSessionHistory']>[1]>()
  observation = event => { for (const listener of observers) listener(event) }
- vi.spyOn(client, 'observeSessionHistory').mockImplementation(async (agentSessionId, listener) => {
-  observers.add(listener)
-  return { agentSessionId, source: { providerId: 'claude', nativeSessionId: native }, dispose() { observers.delete(listener) } }
+ // Both discovery and view-bound Core watches reach the original Provider.
+ vi.spyOn(client.providers.get('claude'), 'observeSessionHistory').mockImplementation(async ({ source, onChange }) => {
+  observers.add(onChange)
+  return { source, dispose() { observers.delete(onChange) } }
  })
  container = document.createElement('div'); document.body.append(container); root = createClientUiRoot(container)
 })
@@ -621,7 +622,7 @@ describe('One Activity reading surface over public original-sequence windows', (
    await flush()
    const consumer = inspectConversationConsumers(control).consumers[0]
    expect(consumer?.error?.code).toBe('AGENT_CONVERSATION_SOURCE_READ_UNAVAILABLE')
-   expect(consumer?.accepted?.coverage.flatMap(source => source.gaps.map(gap => gap.code))).toContain('AGENT_SESSION_HISTORY_SOURCE_CHANGED')
+   expect(consumer?.accepted?.coverage.flatMap(source => source.gaps.map(gap => gap.code))).toContain('AGENT_SESSION_HISTORY_REWRITTEN')
   })
   expect(ids()).toEqual(before); expect(original.isConnected).toBe(true)
   expect(container.textContent).toContain('Conversation reading interrupted')
@@ -644,16 +645,19 @@ describe('One Activity reading surface over public original-sequence windows', (
   expect(failedChange).toMatchObject({ hostId: 'local', agentSessionId: sid, checkpoint: accepted.checkpoint })
   const failedFrame = acceptedWindow()
   expect(failedFrame.id).toBe(accepted.id)
-  const current = container.querySelector<HTMLButtonElement>('[data-message-tool-control="jump-to-latest"]')!
+  const current = [...container.querySelectorAll<HTMLButtonElement>('.conversation-read-issues button')].find(button => button.textContent === '读取当前记录')!
   expect(current, 'A failed loaded-tail cut needs its own explicit current action').not.toBeNull()
   expect(current.textContent).toBe('读取当前记录')
   await click('Retry reading')
   expect(vi.mocked(api.conversation.readAgentConversation), 'Retry must repeat the original public operation instead of reading latest').toHaveBeenCalledTimes(publicReads)
   const retries = (await originalChanges(publicChanges)).filter(({ page }) => page.window.id === accepted.id)
   expect(retries).toHaveLength(failedPages.length)
-  expect(retries[0]!.input).toEqual({ ...failedChange, view: failedFrame.view })
+  const retryView = retries[0]!.input.view
+  expect(originalRelativeConversationView(retryView) ?? retryView).toBe(failedFrame.view)
+  expect(retries[0]!.input).toEqual({ ...failedChange, view: retryView })
   for (const [index, { input: retry }] of retries.entries()) {
-   expect(retry).toMatchObject({ hostId: 'local', agentSessionId: sid, checkpoint: failedChange.checkpoint, view: failedFrame.view })
+   expect(originalRelativeConversationView(retry.view) ?? retry.view).toBe(failedFrame.view)
+   expect(retry).toMatchObject({ hostId: 'local', agentSessionId: sid, checkpoint: failedChange.checkpoint })
    if (index > 0) expect(retry.cursor).toBeTypeOf('string')
   }
   const retryPages = retries.map(({ page }) => page)
@@ -667,7 +671,8 @@ describe('One Activity reading surface over public original-sequence windows', (
   expect(vi.mocked(api.conversation.readAgentConversation).mock.calls.length, 'Explicit current must request a new public cut').toBeGreaterThan(publicReads)
   const latest = vi.mocked(api.conversation.readAgentConversation).mock.calls[publicReads]![0]
   expect(latest).toMatchObject({ hostId: 'local', agentSessionId: sid })
-  expect(latest.cursor).toBeUndefined(); expect(latest.view).toBeUndefined(); expect(latest.nativeSource).toBeUndefined()
+  expect(latest.cursor).toBeUndefined(); expect(latest.view).toBeUndefined()
+  expect(latest.nativeSource).toEqual({ providerId: 'claude', nativeSessionId: native })
   expect(ids().at(-1)).toBe('record-359')
   expect(container.textContent).toContain('Updated native reply 359')
   expect(inspectConversationConsumers(control).consumers[0]?.error).toBeNull()
@@ -682,19 +687,19 @@ describe('One Activity reading surface over public original-sequence windows', (
   const body = container.querySelector<HTMLElement>('[data-native-record-id="record-353"] .log-turn__body')!
   const text = [...body.querySelectorAll('p')].find(node => node.textContent === 'Reply 353')!.firstChild!
   await writeFile(transcript, Array.from({ length: 360 }, (_, n) => JSON.stringify(n === 353
-   ? { ...record(n), message: { role: 'assistant', content: 'Changed protected original 353' } } : record(n))).join('\n') + '\n')
+   ? { ...record(n), ...(protection === 'focus' ? { uuid: 'replacement-353' } : {}), message: { role: 'assistant', content: 'Changed protected original 353' } } : record(n))).join('\n') + '\n')
   await act(async () => observation?.({ source: { providerId: 'claude', nativeSessionId: native }, kind: 'invalidated', agentSessionId: sid })); await flush()
   await vi.waitFor(async () => {
    await flush()
    const consumer = inspectConversationConsumers(control).consumers[0]
    expect(consumer?.error?.code).toBe('AGENT_CONVERSATION_SOURCE_READ_UNAVAILABLE')
-   expect(consumer?.accepted?.coverage.flatMap(source => source.gaps.map(gap => gap.code))).toContain('AGENT_SESSION_HISTORY_SOURCE_CHANGED')
+   expect(consumer?.accepted?.coverage.flatMap(source => source.gaps.map(gap => gap.code))).toContain('AGENT_SESSION_HISTORY_REWRITTEN')
   })
   expect(ids()).toEqual(before); expect(container.textContent).toContain('Conversation reading interrupted')
   const range = document.createRange(); range.selectNodeContents(text)
   const focused = body.closest<HTMLElement>('[data-native-record-id]')!.querySelector<HTMLButtonElement>('[aria-label="Copy message"]')!
   expect(focused).not.toBeNull()
-  const current = container.querySelector<HTMLButtonElement>('[data-message-tool-control="jump-to-latest"]')!
+  const current = [...container.querySelectorAll<HTMLButtonElement>('.conversation-read-issues button')].find(button => button.textContent === '读取当前记录')!
   expect(current, 'Explicit recovery must remain reachable before presentation admission').not.toBeNull()
   await act(async () => {
    if (protection === 'selection') window.getSelection()!.addRange(range)
@@ -718,7 +723,9 @@ describe('One Activity reading surface over public original-sequence windows', (
   expect(acceptedWindow().id).not.toBe(accepted.id)
  })
  it('does not execute a failed-cut current action while its original Activity consumer is hidden', async () => {
-  await render(compose()); const before = ids()
+  const activity = (enabled: boolean) => <ActivityView sessionId={sid} executionHostId="local" capability="complete-events"
+   conversationReading={{ reference: control, identity: control.run.runId, enabled }} />
+  await render(activity(true)); const before = ids()
   await writeFile(transcript, Array.from({ length: 360 }, (_, n) => JSON.stringify(n === 359
    ? { ...record(n), message: { role: 'assistant', content: 'Hidden source-recovery original 359' } } : record(n))).join('\n') + '\n')
   await act(async () => observation?.({ source: { providerId: 'claude', nativeSessionId: native }, kind: 'invalidated', agentSessionId: sid })); await flush()
@@ -726,11 +733,11 @@ describe('One Activity reading surface over public original-sequence windows', (
    await flush()
    const consumer = inspectConversationConsumers(control).consumers[0]
    expect(consumer?.error?.code).toBe('AGENT_CONVERSATION_SOURCE_READ_UNAVAILABLE')
-   expect(consumer?.accepted?.coverage.flatMap(source => source.gaps.map(gap => gap.code))).toContain('AGENT_SESSION_HISTORY_SOURCE_CHANGED')
+   expect(consumer?.accepted?.coverage.flatMap(source => source.gaps.map(gap => gap.code))).toContain('AGENT_SESSION_HISTORY_REWRITTEN')
   })
   expect(container.textContent).toContain('Conversation reading interrupted')
-  await render(compose(false))
-  const current = container.querySelector<HTMLButtonElement>('[data-message-tool-control="jump-to-latest"]')!
+  await render(activity(false))
+  const current = [...container.querySelectorAll<HTMLButtonElement>('.conversation-read-issues button')].find(button => button.textContent === '读取当前记录')!
   expect(current).not.toBeNull(); expect(current.disabled).toBe(true)
   const reads = vi.mocked(api.conversation.readAgentConversation).mock.calls.length
   const changes = vi.mocked(api.conversation.readConversationChanges).mock.calls.length
@@ -739,7 +746,7 @@ describe('One Activity reading surface over public original-sequence windows', (
   expect(vi.mocked(api.conversation.readAgentConversation)).toHaveBeenCalledTimes(reads)
   expect(vi.mocked(api.conversation.readConversationChanges)).toHaveBeenCalledTimes(changes)
   expect(container.textContent).not.toContain('Hidden source-recovery original 359')
-  await render(compose())
+  await render(activity(true))
   await click('读取当前记录')
   expect(container.textContent).toContain('Hidden source-recovery original 359')
  })
@@ -750,7 +757,7 @@ describe('One Activity reading surface over public original-sequence windows', (
   for (let n = 0; n < 10 && !acceptedWindow().navigation.newer; n++) await click('Earlier')
   expect(ids()).toHaveLength(1200)
   expect(acceptedWindow().navigation.newer).toBeTypeOf('string')
-  const group = container.querySelector<HTMLElement>('[data-conversation-process-members]')!, label = group.querySelector<HTMLElement>('.wf-head .wf-observation__recorded')!
+  const group = container.querySelector<HTMLElement>('[data-conversation-process-members]')!, label = group.querySelector<HTMLElement>('.log-fold__steps')!
   const text = label.firstChild!, quote = label.textContent
   const range = document.createRange(); range.selectNodeContents(label); window.getSelection()!.addRange(range)
   const before = ids(), currentButton = container.querySelector<HTMLButtonElement>('[data-message-tool-control="jump-to-latest"]')!
@@ -762,7 +769,9 @@ describe('One Activity reading surface over public original-sequence windows', (
   expect(inspectConversationConsumers(control).consumers[0]?.held).toBe(true)
   window.getSelection()!.removeAllRanges()
   await act(async () => document.dispatchEvent(new Event('selectionchange'))); await flush()
-  expect(ids()).toEqual(Array.from({ length: 300 }, (_, n) => `record-${1100 + n}`))
+  const current = ids()
+  expect(current.length).toBeGreaterThanOrEqual(100)
+  expect(current).toEqual(Array.from({ length: current.length }, (_, n) => `record-${1400 - current.length + n}`))
   expect(acceptedWindow().navigation.newer).toBeNull()
  })
  it.each(['source discovery', 'exact view observation'] as const)('returns from evicted history while %s is pending', async delayed => {

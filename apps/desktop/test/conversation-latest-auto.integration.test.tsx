@@ -545,7 +545,7 @@ it('discards an actual delayed changes reply while hidden and resumes once throu
   const done = requests.length; await render(); expect(requests).toHaveLength(done)
  } finally { release?.() }
 })
-it('a genuine public changes failure retains the original frame, avoids render retries and recovers through its original Retry', async () => {
+it('interrupted at the current tail, only the original Retry reads and an off-tail return scrolls locally', async () => {
  await render(); await followAt(900)
  const original = vi.mocked(api.conversation.readConversationChanges).getMockImplementation()!
  let attempts = 0, fail = true
@@ -557,6 +557,17 @@ it('a genuine public changes failure retains the original frame, avoids render r
  await publish(60)
  await waitReading(() => expect(container.textContent).toContain('Actual latest read unavailable'))
  expect(ids().at(-1)).toBe('original-59'); expect(attempts).toBe(1)
+ expect(sample()).toMatchObject({ historical: false, held: false })
+ expect(container.querySelector('[aria-label="Retry reading"]')).not.toBeNull()
+ expect(currentButton()).toBeNull()
+ expect(container.textContent).not.toContain('读取当前记录')
+ const before = consumerRequests.length
+ await followAt(300)
+ expect(currentButton()?.getAttribute('aria-label')).toBe('滚动到最新')
+ await act(async () => currentButton()!.click()); await flush()
+ expect(viewport().scrollTop).toBe(900); expect(currentButton()).toBeNull()
+ expect(consumerRequests).toHaveLength(before); expect(attempts).toBe(1)
+ expect(container.textContent).toContain('Actual latest read unavailable')
  await render(); await render(); expect(attempts).toBe(1)
  const retry = [...container.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent?.trim() === 'Retry conversation records')!
  expect(retry).toBeDefined(); fail = false
@@ -565,6 +576,26 @@ it('a genuine public changes failure retains the original frame, avoids render r
  expect(container.textContent).not.toContain('Actual latest read unavailable')
  expect(inspectConversationConsumers({ hostId: 'local', agentSessionId: sid }).consumers[0]?.accepted?.recordCount).toBe(160)
 })
+it('a replaced original cut at the current tail keeps fresh reading in the failed operation details', async () => {
+ await render(); await followAt(900)
+ const accepted = sample()!.accepted!, changes = vi.mocked(api.conversation.readConversationChanges)
+ changes.mockRejectedValue(Object.assign(new Error('The original cut changed'), { code: 'AGENT_SESSION_HISTORY_SOURCE_CHANGED' }))
+ await publish(60, 2)
+ await waitReading(() => expect(sample()?.error?.code).toBe('AGENT_SESSION_HISTORY_SOURCE_CHANGED'))
+ const before = consumerRequests.length, attempts = changes.mock.calls.length
+ expect(currentButton()).toBeNull()
+ const retry = container.querySelector<HTMLButtonElement>('[aria-label="Retry reading"]')!
+ await act(async () => retry.click()); await flush()
+ expect(consumerRequests).toHaveLength(before); expect(changes.mock.calls.length).toBe(attempts + 1)
+ expect(sample()?.accepted?.id).toBe(accepted.id); expect(ids().at(-1)).toBe('original-59')
+ const fresh = [...container.querySelectorAll<HTMLButtonElement>('.conversation-read-issues button')].find(button => button.textContent === '读取当前记录')
+ expect(fresh).toBeDefined()
+ await act(async () => fresh!.click()); await flush()
+ await waitReading(() => expect(ids().at(-1)).toBe('original-61'))
+ expect(sample()?.accepted?.id).not.toBe(accepted.id)
+ expect(consumerRequests.slice(before)).toContainEqual(expect.objectContaining({ hostId: 'local', agentSessionId: sid }))
+})
+
 it('new source facts never relabel accepted original-source records or grant another native identity', async () => {
  await render(); await followAt(900); const count = requests.filter(input => input.limit === 100).length
  const newFacts: AgentNativeSourceFacts = { nativeHandle: { kind: 'provider', providerId: 'claude', sessionId: 'different-native-source' } }
