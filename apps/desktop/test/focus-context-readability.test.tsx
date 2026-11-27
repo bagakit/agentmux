@@ -60,8 +60,6 @@ it('does not redraw neighbouring task rows when one Session receives facts', asy
   await act(async () => useAppStore.setState(state => ({ sessions: state.sessions.map(s => s.id === 'b' ? { ...s, latestOutputBytes: s.latestOutputBytes + 10 } : s) })))
   expect(draws.counts).toEqual(counts); expect(draws.consumers).toEqual(consumers)
   await act(async () => useAppStore.setState(state => ({ timelines: { ...state.timelines, b: timeline('b', [event('3', 'user_message', 'Measure frame latency', 'complete', 'b'), event('5', 'tool_call', 'Read profile', 'complete', 'b')]) } })))
-  // This contract concerns the actual left task rows. Recent Focus is a separate consumer;
-  // its already-existing all-track repaint is retained as a full-Focus performance counterexample.
   const leftKeys = [...container.querySelectorAll<HTMLElement>('.focus-context [data-avatar]')].map(node => `${node.dataset.avatar}:${node.dataset.avatarSize}`)
   expect(leftKeys.sort()).toEqual(['a:18', 'b:18', 'c:18', 'd:18', 'e:18'])
   const leftBefore = Object.fromEntries(leftKeys.map(key => [key, consumers[key]]))
@@ -71,7 +69,7 @@ it('does not redraw neighbouring task rows when one Session receives facts', asy
   expect(relatedTrack).not.toBeNull()
   const trackKey = `${relatedTrack!.dataset.avatar}:${relatedTrack!.dataset.avatarSize}`
   expect(consumers[trackKey]).toBeGreaterThan(0)
-  expect(draws.consumers[trackKey]).toBe(consumers[trackKey]! + 1)
+  expect(draws.consumers).toEqual({ ...consumers, 'b:18': consumers['b:18']! + 1, [trackKey]: consumers[trackKey]! + 1 })
   expect(row('b').textContent).toContain('Measure frame latency')
   const current = useAppStore.getState(), original = current.sessions.find(session => session.id === 'b')!
   expect(agentContextForSession(original, current.timelines.b, current.agentNames.b, undefined, null).detail).toContain('Read profile')
