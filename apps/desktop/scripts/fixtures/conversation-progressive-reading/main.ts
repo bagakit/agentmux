@@ -18,6 +18,7 @@ import { registerConversationReadIpc } from '../../../src/main/conversation-read
 import { localRuntimeConnector } from '../../../test/helpers/local-runtime-connector'
 import type { AppConfig } from '../../../src/shared/contracts'
 import { sceneRows, appendRow, draft } from './scene.mjs'
+import { exerciseTieredReading } from './tiered-reading.mjs'
 import { beginAnchorSample } from './anchor-sample.mjs'
 import { surfaceRows, surfaceCaptured, exerciseSurfaces } from './surfaces.mjs'
 import { exerciseIsolation } from './isolation.mjs'
@@ -309,7 +310,7 @@ app.whenReady().then(async () => {
     result.mobileAttempted = true
     const { runMobile } = await import(pathToFileURL(mobileExercise).href)
     result.mobile = await runMobile({ BrowserWindow, setup: { mobile: result.mobileSetup }, evidence, scene, phase, preload: mobilePreload,
-      readingPattern: proofMode === 'reading-pattern',
+      readingPattern: proofMode === 'reading-pattern', tiered: proofMode === 'tiered-reading',
       appendDuringSelection: async (suffix = phase) => {
         const row = appendRow(scene, `mobile-${suffix}`)
         await append([row])
@@ -455,7 +456,10 @@ app.whenReady().then(async () => {
       result.passed = true
       return
     }
-    if (proofMode === 'direction-input') result.directionInput = await exerciseDirectionalInput({ read, ready, shot, scene, phase,
+    if (proofMode === 'tiered-reading') {
+      result.tiered = await exerciseTieredReading({ read, ready, shot, scene, click: selector => click('document.querySelector(' + JSON.stringify(selector) + ')'),
+        feed: '.activity-feed', reads: 'readingProof.reads' })
+    } else if (proofMode === 'direction-input') result.directionInput = await exerciseDirectionalInput({ read, ready, shot, scene, phase,
       native: (method: string, parameters: Record<string, unknown>) => win.webContents.debugger.sendCommand(method, parameters) })
     else if (scene === 'surfaces') result.surfaces = await exerciseSurfaces({ read, click, shot, until, copies,
       resize: async (width: number) => { win.setContentSize(width, win.getContentSize()[1]); await ready(`innerWidth === ${width}`) } })
@@ -553,6 +557,7 @@ app.whenReady().then(async () => {
     assert.ok(result.reads.every((entry: any) => entry.input.agentSessionId === result.ids.sessionId), 'Every reading demand keeps the exact original Session')
     assert.equal(calls.filter(call => call.operation === 'unexpected-control').length, 0)
     await runMobileOnce()
+    if (proofMode === 'tiered-reading') assert.equal(result.mobile?.passed, true, 'Original Mobile also completes the three reading tiers')
     const running = (await core.listRuns()).filter(run => run.state === 'running').map(run => ({ runId: run.runId, pid: run.pid }))
     result.runs = running.filter(run => run.runId === result.ids.runId)
     result.unrelatedRuns = running.filter(run => run.runId === result.isolation?.unrelated.runId)

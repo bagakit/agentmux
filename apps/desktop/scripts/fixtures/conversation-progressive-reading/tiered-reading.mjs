@@ -1,0 +1,66 @@
+import { tierOriginal, tierScenes, tierTool } from './scene.mjs'
+
+export { tierScenes }
+
+/** Sample result shape and serialized weight without retaining full tool output in proof artifacts. */
+export function tierReadingReceipt(input, page) {
+  const wire = JSON.stringify(page)
+  return {
+    mode: input.processDetails, cursor: input.cursor, anchor: input.anchor?.record.source.recordId,
+    groupPage: page.window.group, older: page.window.navigation.older,
+    bytes: new TextEncoder().encode(wire).byteLength,
+    groups: page.items.flatMap(entry => entry.kind === 'group' ? [entry.group] : []),
+    hasTool: wire.includes(tierTool), hasOriginal: wire.includes(tierOriginal),
+  }
+}
+
+export async function exerciseTieredReading({ read, ready, click, shot, scene, feed, reads }) {
+  const check = (condition, message) => { if (!condition) throw new Error(message) }
+  const parent = await ready('(' + reads + ').find(event => event.tier?.mode === "outline" && event.tier.groups.some(group => group.count >= 8 && group.sources.includes("native")))?.tier')
+  const group = parent.groups.reduce((largest, entry) => entry.count > largest.count ? entry : largest)
+  const outer = '[data-conversation-process-group=' + JSON.stringify(group.id) + ']'
+  const header = outer + ' .wf-head', step = outer + ' [data-deferred-process-id]'
+  const query = selector => 'document.querySelector(' + JSON.stringify(selector) + ')'
+  const count = selector => read('document.querySelectorAll(' + JSON.stringify(selector) + ').length')
+  const receipt = predicate => ready('(' + reads + ').find(event => event.tier && (' + predicate + '))?.tier')
+  await ready(query(feed + ' [data-native-record-id=' + JSON.stringify(scene + '-answer') + ']') + '?.textContent.includes("原结论先显示")')
+  await ready(query(header) + '?.getAttribute("aria-expanded") === "false"')
+  check(!(await count(feed + ' [data-deferred-process-id]')), 'A folded process outline never mounts step headers')
+  check(!parent.hasTool && !parent.hasOriginal, 'The folded reading response contains no tool names or original payload')
+  const foldedNodes = await count(feed + ' *')
+  const beforeOpen = await read('performance.now()')
+  await click(header)
+  const heads = await receipt('event.tier.cursor === ' + JSON.stringify(group.read))
+  await ready(query(step) + '?.textContent.includes(' + JSON.stringify(tierTool) + ')')
+  const headsCount = await count(step)
+  check(headsCount > 0 && headsCount <= 24 && heads.hasTool && !heads.hasOriginal, 'An explicit group disclosure yields at most 24 lightweight step headers')
+  const firstHeadersMs = await read('performance.now()') - beforeOpen
+  await shot('tier-heads')
+
+  const beforeBody = await read('performance.now()')
+  await click(step + ' > button')
+  const original = await receipt('event.tier.anchor && event.tier.hasOriginal')
+  await ready(query(step + ' .wf-native-process__body') + '?.textContent.includes(' + JSON.stringify(tierOriginal) + ')')
+  const selected = await read(query(step) + '.dataset.deferredProcessId')
+  check(original.anchor === selected, 'The body was read at exactly the selected original identity')
+  const firstBodyMs = await read('performance.now()') - beforeBody
+  await shot('tier-original')
+  let next = null
+  if (scene === 'tier-large') {
+    check(typeof heads.older === 'string', 'The large group exposes semantic pagination')
+    const earlier = await ready(`(() => {
+      const buttons = [...${query(outer)}.querySelectorAll('button')];
+      const next = buttons.find(button => button.textContent === '读取更早步骤');
+      if (!next) return null;
+      next.dataset.tierEarlierProof = 'true';
+      return '[data-tier-earlier-proof]';
+    })()`)
+    await read('window.originalTierStep = ' + query(step))
+    await click(earlier)
+    next = await receipt('event.tier.cursor === ' + JSON.stringify(heads.older))
+    await ready('document.querySelectorAll(' + JSON.stringify(step) + ').length > ' + headsCount)
+    check(next.hasTool && !next.hasOriginal, 'Earlier group pages remain header-only')
+    check(await read('window.originalTierStep.isConnected'), 'Loading steps preserves the exact opened node')
+  }
+  return { parent, group, foldedNodes, headsCount, heads, original, next, firstHeadersMs, firstBodyMs }
+}

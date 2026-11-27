@@ -2,11 +2,12 @@ import assert from 'node:assert/strict'
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { ipcMain } from 'electron'
+import { exerciseTieredReading } from '../../../../desktop/scripts/fixtures/conversation-progressive-reading/tiered-reading.mjs'
 import { beginAnchorSample } from '../../../../desktop/scripts/fixtures/conversation-progressive-reading/anchor-sample.mjs'
 import { connectAgentMuxRpc, AgentMuxError } from '@agentmux/core'
 const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms))
 const draft='保留这份移动端尚未发送的阅读反馈。'
-export async function runMobile({BrowserWindow,setup,evidence,phase,scene,preload,appendDuringSelection,readingPattern=false}) {
+export async function runMobile({BrowserWindow,setup,evidence,phase,scene,preload,appendDuringSelection,readingPattern=false,tiered=false}) {
   const mobile=setup.mobile??setup
   const result={passed:false,scene,phase,images:[],samples:[],operations:[],errors:[],boundary:'Actual MobileConversationSurface → original Hosted SDK → private IPC transport bridge → original authenticated HTTP RPC → shared Core and Run in private Chromium. No physical phone or Relay claim.'}
   const win=new BrowserWindow({width:390,height:844,show:false,webPreferences:{preload,nodeIntegration:false,contextIsolation:true,sandbox:true,offscreen:true,backgroundThrottling:false,partition:'persist:conversation-progressive-mobile'}})
@@ -62,7 +63,7 @@ export async function runMobile({BrowserWindow,setup,evidence,phase,scene,preloa
     win.webContents.debugger.attach('1.3')
     await win.webContents.debugger.sendCommand('Emulation.setTouchEmulationEnabled',{enabled:true,maxTouchPoints:1})
     await until('typeof mountOriginalMobile==="function"')
-    await read(`mountOriginalMobile(${JSON.stringify(mobile)})`)
+    await read(`mountOriginalMobile(${JSON.stringify({...mobile,tiered})})`)
     await until('!!document.querySelector(".mobile-conversation [contenteditable=true]")&&!!document.querySelector("[data-native-record-id]")','original Surface records and Composer')
     await until('mobileReading.facts().session?.agentSessionId==='+JSON.stringify(mobile.agentSessionId),'original SID')
     const initial=await sample('initial')
@@ -105,6 +106,13 @@ export async function runMobile({BrowserWindow,setup,evidence,phase,scene,preloa
       await until('JSON.stringify(mobileReading.facts().device).includes('+JSON.stringify(draft)+')','durable device draft')
     }
     await capture('current')
+    if (tiered) {
+      result.tiered = await exerciseTieredReading({ read, ready: until, shot: capture, scene,
+        click: tap, feed: '.mobile-conversation__reading', reads: 'mobileReading.facts().conversationReads' })
+      assert.equal(await read('document.querySelector(".mobile-conversation [contenteditable=true]").textContent'), draft)
+      result.passed = true
+      return result
+    }
     for(let demand=0;demand<3;demand++){
       const before=await read(`(()=>{const receipts=mobileReading.facts().conversationReads,source=receipts.findLast(r=>r.hostId==='local'&&r.agentSessionId===${JSON.stringify(mobile.agentSessionId)}&&r.complete);return {ids:[...document.querySelectorAll('[data-native-record-id]')].map(n=>n.dataset.nativeRecordId),started:performance.now(),windowId:source?.windowId,revision:source?.revision,olderCursor:source?.olderCursor,receiptCount:receipts.length}})()`)
       assert.equal(typeof before.olderCursor,'string','The original accepted source supplies the next older cursor')

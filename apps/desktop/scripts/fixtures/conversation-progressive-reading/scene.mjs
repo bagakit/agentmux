@@ -4,6 +4,9 @@ export const surfacePending = '这条本地意图尚未发送，须由用户明�
 export const draft = '保留这份尚未发送的阅读反馈。'
 export const integrityCode = 'integrity deferred original'
 export const sceneNames = ['dense', 'longbody', 'surfaces', 'integrity']
+export const tierScenes = ['tier-small', 'tier-large']
+export const tierOriginal = 'tier-original-payload'
+export const tierTool = 'tier_read_tool'
 const record = (id, turn, payload) => ({ timestamp: fixtureIso(turn * 1000), type: 'response_item',
   payload: { id, ...payload, internal_chat_message_metadata_passthrough: { turn_id: `reading-turn-${turn}` } } })
 const message = (id, turn, role, text) => record(id, turn, { type: 'message', role,
@@ -13,6 +16,17 @@ const longText = turn => `## 阅读结论 ${turn}\n\n` + Array.from({ length: 64
 
 /** Controlled Provider-format input, not output attributed to a vendor model. */
 export function sceneRows(scene) {
+  if (tierScenes.includes(scene)) {
+    const large = scene === 'tier-large', turn = 1
+    const rows = [message(scene + '-question', turn, 'user', '看执行过程时，保留已确认的原文。')]
+    for (let step = 0; step < (large ? 80 : 12); step++) {
+      const id = scene + '-step-' + step
+      rows.push(record(id, turn, { type: 'function_call', call_id: id, name: tierTool,
+        arguments: JSON.stringify({ text: tierOriginal + ':' + step + ':' + 'x'.repeat(large ? 16384 : 512) }) }))
+    }
+    rows.push(message(scene + '-answer', turn, 'assistant', '原结论先显示，执行细节按需打开。'))
+    return rows
+  }
   if (!sceneNames.includes(scene)) throw new Error('Unknown reading scene')
   const rows = []
   for (let turn = 1; turn <= 96; turn++) {

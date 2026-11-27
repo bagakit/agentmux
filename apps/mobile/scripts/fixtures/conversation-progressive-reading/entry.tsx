@@ -6,10 +6,11 @@ import { createBrowserPlatform } from '@mobile/platform/browser'
 import { getDeviceWorkface } from '@mobile/recovery/device-workface'
 import type { MobileConnection } from '@mobile/conversation/use-hosted-conversation'
 import { AgentMuxError } from '../../../../../packages/core/src/errors'
+import { tierReadingReceipt } from '../../../../desktop/scripts/fixtures/conversation-progressive-reading/tiered-reading.mjs'
 import '@agentmux/client-ui/styles.css'
 import '@mobile/mobile.css'
 
-type Setup = { url: string; token: string; agentSessionId: string; runtimeId: string }
+type Setup = { url: string; token: string; agentSessionId: string; runtimeId: string; tiered?: boolean }
 const copies: string[] = []
 const platform = createBrowserPlatform({clipboard:{writeText:async text=>{copies.push(text)}}})
 const bridge = (window as any).originalMobileRpc
@@ -88,7 +89,8 @@ async function connect() {
         windowId: published.windowId, revision: published.revision, olderCursor: published.olderCursor } : null
       const page = await Reflect.apply(original, client, args) as Awaited<ReturnType<typeof original>>
       conversationReads.push({ method, started, finished: performance.now(), hostId: page.hostId, agentSessionId: page.agentSessionId,
-        requestCursor: input.cursor ?? null, earlierWindow, olderCursor: page.window.navigation.older ?? null,
+        requestCursor: input.cursor ?? null, earlierWindow,
+        ...(setup.tiered ? { tier: tierReadingReceipt(input, page) } : {}), olderCursor: page.window.navigation.older ?? null,
         windowId: page.window.id, revision: page.window.revision, complete: page.window.complete, anchor: page.window.anchor ?? null, navigation: page.window.navigation,
         nativeCut: page.window.checkpoint.frontier.cuts.find(cut => cut.kind === 'native')?.checkpoint.cursor,
         nativeIds: page.items.flatMap(entry => entry.kind === 'item' ? entry.item.records.flatMap(record =>

@@ -9,12 +9,13 @@ import { spawnSync } from 'node:child_process'
 import { runProbeProcess, listProbeProcesses, stopProbeProcesses } from './probe-process.mjs'
 import { privatePackageSmokeEnvironment } from './package-smoke-context.mjs'
 import { candidateResolve, candidateAlias, candidateModule } from './candidate-package-resolve.mjs'
-import { sceneNames } from './fixtures/conversation-progressive-reading/scene.mjs'
+import { sceneNames, tierScenes } from './fixtures/conversation-progressive-reading/scene.mjs'
 import { immediateFirstMount, compareReadingCosts } from './fixtures/conversation-progressive-reading/cost-comparison.mjs'
 
 const root = path.resolve(import.meta.dirname, '../../..'), fixture = path.join(import.meta.dirname, 'fixtures/conversation-progressive-reading')
 const args = process.argv.slice(2), compileOnly = args.includes('--compile-only')
 const costPairs = args.includes('--cost-pairs')
+const tiered = args.includes('--tiered-reading')
 const readingPattern = args.includes('--reading-pattern')
 const continuity = args.includes('--continuity-sample')
 const directionInput = args.includes('--direction-input')
@@ -28,8 +29,9 @@ assert.ok(Number.isInteger(anchorAttempts) && anchorAttempts >= 0 && anchorAttem
 const preparation = args.includes('--prepare') || compileOnly || anchorAttempts > 0
 const sceneOption = args.find(value => value.startsWith('--scene='))?.slice('--scene='.length)
 const mobileFixture = args.find(value => value.startsWith('--mobile-fixture='))?.slice('--mobile-fixture='.length) ?? path.join(root, 'apps/mobile/scripts/fixtures/conversation-progressive-reading')
-const scenes = terminalNeighbor ? ['dense'] : sceneOption ? [sceneOption] : costPairs || continuity || directionInput ? ['dense', 'longbody'] : sceneNames
-assert.ok(scenes.length && scenes.every(scene => sceneNames.includes(scene)), 'Select a known nonempty scene')
+const scenes = tiered ? tierScenes : terminalNeighbor ? ['dense'] : sceneOption ? [sceneOption] : costPairs || continuity || directionInput ? ['dense', 'longbody'] : sceneNames
+assert.ok(scenes.length && scenes.every(scene => (tiered ? tierScenes : sceneNames).includes(scene)), 'Select a known nonempty scene')
+if (tiered) assert.ok(!sceneOption && !anchorAttempts && !costPairs && !terminalNeighbor && !readingPattern && !continuity && !directionInput, 'Tiered reading compares the two original inputs')
 if (anchorAttempts) assert.deepEqual(scenes, ['dense'], 'Anchor attempts exercise only the dense counterexample')
 if (readingPattern) assert.ok(!anchorAttempts && !costPairs && !terminalNeighbor && scenes.length === 1, 'Pattern trials exercise one scene in both original hosts')
 if (continuity) assert.ok(!compileOnly && !anchorAttempts && !costPairs && !terminalNeighbor && !readingPattern &&
@@ -103,7 +105,7 @@ const plugin = (browser, variant = 'scheduled') => ({ name: 'exact-conversation-
     if (mutation) return returned
   } })
 const priorEnvironment = new Map(['AGENTMUX_RUNTIME_DIRECTORY', 'AGENTMUX_STATE_DIRECTORY', 'AGENTMUX_MESSAGE_QUEUE_PATH'].map(name => [name, process.env[name]]))
-const receipt = { schema: 'agentmux.conversation-progressive-reading.v1', passed: false, sourceBound: false, preparation, compileOnly, anchorAttempts, costPairs, continuity, directionInput,
+const receipt = { schema: 'agentmux.conversation-progressive-reading.v1', passed: false, sourceBound: false, preparation, compileOnly, anchorAttempts, costPairs, continuity, directionInput, tiered,
   startedAt: Date.now(),
   candidate: spawnSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).stdout.trim(), phases: [], loaded: [], cssInputs, visualPaths: [],
   independentVisualReview: 'not-performed', boundary: 'Private real Electron and Runtime; controlled native transcript. This runner records a bounded candidate sample. Repeated baseline comparison, Mobile, physical-device operation and independent aesthetic acceptance are separate evidence.' }
@@ -223,7 +225,7 @@ try {
       const resultFile = path.join(runEvidence, `${scene}-${phase}.json`)
       await fs.rm(resultFile, { force: true })
       const exit = await runProbeProcess(electron, [bootstrap, path.join(privateRoot, variant === 'immediate' ? 'renderer-immediate/index.html' : 'renderer/index.html'), sceneRoot, phase,
-        path.join(privateRoot, 'preload/preload.cjs'), runEvidence, process.execPath, scene, mobileBuild?.exercise ?? '', mobileBuild?.preload ?? '', costPairs ? 'cost' : anchorAttempts ? 'anchor' : terminalNeighbor ? 'terminal-neighbor' : readingPattern ? 'reading-pattern' : continuity ? 'continuity' : directionInput ? 'direction-input' : 'acceptance', path.join(privateRoot, 'main/main.mjs'), root],
+        path.join(privateRoot, 'preload/preload.cjs'), runEvidence, process.execPath, scene, mobileBuild?.exercise ?? '', mobileBuild?.preload ?? '', costPairs ? 'cost' : anchorAttempts ? 'anchor' : terminalNeighbor ? 'terminal-neighbor' : readingPattern ? 'reading-pattern' : continuity ? 'continuity' : directionInput ? 'direction-input' : tiered ? 'tiered-reading' : 'acceptance', path.join(privateRoot, 'main/main.mjs'), root],
       { temporaryRoot: processRoot, cwd: root, env, timeoutMs: 180000, onLine: line => { log.push(line); void fs.appendFile(logFile, line + '\n') } })
       await fs.writeFile(logFile, log.join('\n'))
       assert.equal(exit.timedOut, false, `${scene}/${phase}: private watchdog fired; read its stderr log`)
@@ -234,7 +236,7 @@ try {
       else assert.ok(actual.delayedPageSelection && actual.reads?.length, 'An anchor attempt must reach the original earlier-page commit')
       const seed = receipt.phases.find(item => item.scene === scene && item.phase === 'seed').actual
       if (phase === 'restore') { assert.notEqual(actual.pid, seed.pid); assert.deepEqual(actual.runs, seed.runs, 'Exact original Run/PID survives the separate App process'); assert.deepEqual(actual.unrelatedRuns, seed.unrelatedRuns) }
-      const images = directionInput ? ['current', 'original-readable', 'narrow', ...(phase === 'seed' ? ['keyboard-earlier', 'touch-earlier', ...(scene === 'dense' ? ['bounded-return'] : [])] : [])]
+      const images = tiered ? ['current', 'tier-heads', 'tier-original', 'mobile-current', 'mobile-tier-heads', 'mobile-tier-original'] : directionInput ? ['current', 'original-readable', 'narrow', ...(phase === 'seed' ? ['keyboard-earlier', 'touch-earlier', ...(scene === 'dense' ? ['bounded-return'] : [])] : [])]
         : terminalNeighbor ? ['current', 'terminal-neighbor'] : readingPattern ? ['current', 'ordinary-append'] : continuity ? [] : scene === 'surfaces' ? ['current', 'system', 'collaboration', 'captured-diff', 'captured-original', 'compact-mailbox', 'compact-mailbox-narrow', 'pending-terminal', 'narrow']
         : scene === 'integrity' ? ['current', 'find-loaded', 'find-code', 'ruler-captured', 'ruler-reopened', 'find-captured', 'narrow']
           : ['current', 'earlier', 'selected', 'narrow']
@@ -246,6 +248,17 @@ try {
     await client.dispose(); client = undefined
   }
   assert.ok(receipt.phases.every(item => item.actual.passed), 'One or more original anchor attempts failed; all completed attempts are retained')
+  if (tiered) {
+    for (const phase of ['seed', 'restore']) {
+      const [small, large] = tierScenes.map(scene => receipt.phases.find(item => item.scene === scene && item.phase === phase).actual)
+      for (const lane of ['desktop', 'mobile']) {
+        const first = (lane === 'desktop' ? small : small.mobile).tiered, grown = (lane === 'desktop' ? large : large.mobile).tiered
+        assert.ok(grown.group.count > first.group.count * 4, 'The original source input must exercise a meaningful increase in the same group')
+        assert.ok(grown.foldedNodes <= first.foldedNodes + 12, 'Folded DOM stays bounded as steps and payload grow')
+        assert.ok(grown.parent.bytes <= first.parent.bytes + 2048, 'Parent response bytes stay bounded as steps and payload grow')
+      }
+    }
+  }
   if (costPairs) {
     receipt.costComparison = compareReadingCosts(receipt.phases, receipt.transforms)
     await fs.writeFile(path.join(evidence, 'cost-comparison.json'), JSON.stringify(receipt.costComparison, null, 2) + '\n')
