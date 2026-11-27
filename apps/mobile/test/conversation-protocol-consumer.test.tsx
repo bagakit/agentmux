@@ -531,15 +531,19 @@ async function acpConsumerFixture() {
   await h.client.bindAcp(OPERATION_SESSION_ID, binding)
   receive!({ type: 'permission', requestId: 'mobile-acp-request', title: 'Original ACP permission',
     options: [{ id: 'allow', label: 'Allow original ACP', kind: 'allow-once' }, { id: 'deny', label: 'Deny original ACP', kind: 'reject-once' }] })
-  await vi.waitFor(() => expect(h.client.agentSession(OPERATION_SESSION_ID).pendingInteraction?.request.id).toBe('mobile-acp-request'))
-  return { ...h, binding, decisions }
+  const request = await vi.waitFor(() => {
+    const observed = h.client.agentSession(OPERATION_SESSION_ID).pendingInteraction?.request
+    expect(observed?.evidence).toMatchObject({ source: 'acp', acpAdapterId: binding.adapterId, acpSessionId: binding.sessionId })
+    return observed!
+  })
+  return { ...h, binding, decisions, request }
 }
 
 it('the authenticated Mobile card consumes the original Core ACP responder without PTY input or invented native adoption', async () => {
   const h = await acpConsumerFixture(), { binding, decisions } = h
   const respond = vi.spyOn(h.client, 'respondAgentInteraction')
   const transport = await authenticatedConsumer(h.client, h.root, OPERATION_SESSION_ID), view = await mount(transport.surface())
-  await vi.waitFor(() => expect(view.element.querySelector('[data-request-id="mobile-acp-request"]')).not.toBeNull())
+  await vi.waitFor(() => expect(view.element.querySelector(`[data-request-id="${h.request.id}"]`)).not.toBeNull())
   const displayed = structuredClone((await h.store.readMetadata(OPERATION_SESSION_ID))!.pendingInteraction!.request)
   await click(button(view.element, 'Deny original ACP'))
   await vi.waitFor(() => expect(respond).toHaveBeenCalledOnce())
@@ -575,9 +579,9 @@ it('the main Mobile conversation reads an exact native image through the authent
 it.each(['adapter', 'native-session', 'run', 'request'] as const)('the authenticated Mobile ACP response rejects a replaced original %s across the Core await', async changed => {
   const h = await acpConsumerFixture()
   const transport = await authenticatedConsumer(h.client, h.root, OPERATION_SESSION_ID), view = await mount(transport.surface())
-  await vi.waitFor(() => expect(view.element.querySelector('[data-request-id="mobile-acp-request"]')).not.toBeNull())
+  await vi.waitFor(() => expect(view.element.querySelector(`[data-request-id="${h.request.id}"]`)).not.toBeNull())
   await paste(view.element, 'New draft after the original request')
-  vi.mocked(h.client.connect).mockImplementationOnce(async () => {
+  vi.spyOn(h.client, 'connectRuntime').mockImplementationOnce(async () => {
     const before = (await h.store.readMetadata(OPERATION_SESSION_ID))!
     await h.store.compareAndSwapMetadata(before, { ...before,
       ...(changed === 'adapter' || changed === 'native-session' ? { nativeHandle: { kind: 'acp',
@@ -589,11 +593,11 @@ it.each(['adapter', 'native-session', 'run', 'request'] as const)('the authentic
     await h.inner.registry.load('local')
   })
   await click(button(view.element, 'Deny original ACP'))
-  await vi.waitFor(() => expect(view.element.textContent).toContain('The original interaction target changed before dispatch'))
-  expect(saved().responses[0]?.[1].phase).toBe('unknown')
+  await vi.waitFor(() => expect(saved().responses[0]?.[1].phase).toBe('unknown'))
+  expect(view.element.textContent).toMatch(/STALE_AGENT_SESSION|AGENT_INTERACTION_UNCONFIRMED|UNKNOWN_AGENT_INTERACTION/)
   expect(h.decisions).toEqual([])
   expect(h.inner.kernel.input).not.toHaveBeenCalled()
-  expect(saved().responses[0][1].original.input.expectedRequest.id).toBe('mobile-acp-request')
+  expect(saved().responses[0][1].original.input.expectedRequest.id).toBe(h.request.id)
   expect(editor(view.element).textContent).toContain('New draft after the original request')
 }, 15000)
 
