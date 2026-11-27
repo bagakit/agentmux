@@ -1,33 +1,45 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { AgentMuxHostedClient } from '@agentmux/core/hosted'
 import type { MobileAgentPresentation } from './mobile-agent-status'
+import { agentLocationKey } from './mobile-agent-locations'
 import { mobileNeedsYou, type MobileNeedsYouItem } from './needs-you'
 
 const INTERVAL_MS = 15_000
 const EMPTY_ITEMS: readonly MobileNeedsYouItem[] = []
-type Observation = { client: AgentMuxHostedClient | null; items: readonly MobileNeedsYouItem[]; confirmed: boolean; issue: string | null }
+const EMPTY_NAMES: ReadonlyMap<string, string> = new Map()
+function originalNames(rows: readonly MobileAgentPresentation[]) {
+  const names = new Map<string, string>()
+  for (const row of rows) {
+    if (row.hostId) names.set(agentLocationKey(row.hostId, row.agentSessionId), row.name)
+  }
+  return names
+}
+type Observation = { names: typeof EMPTY_NAMES; client: AgentMuxHostedClient | null; items: readonly MobileNeedsYouItem[]; confirmed: boolean; issue: string | null }
 const sameItems = (left: readonly MobileNeedsYouItem[], right: readonly MobileNeedsYouItem[]) => left.length === right.length &&
   left.every((item, index) => item.agentSessionId === right[index]!.agentSessionId && item.hostId === right[index]!.hostId && item.reason === right[index]!.reason)
 
 /**
- * Only the shell's typed needs-you membership is retained here; directory rows stay with their owner.
+ * The shell consumes needs-you membership and exact peer names from the same directory read.
  * Every visible directory publishes its root catalog and pauses this reader. Otherwise one bounded
  * read runs on entry, foreground and interval, independent of Session events. Failure retains the
  * last membership as unconfirmed, with the original cause and a read-only recovery action.
  */
 export function useMobileAttentionCatalog(client: AgentMuxHostedClient | null, active: boolean, paused: boolean) {
-  const [state, setState] = useState<Observation>({ client: null, items: EMPTY_ITEMS, confirmed: false, issue: null })
+  const [state, setState] = useState<Observation>({ client: null, items: EMPTY_ITEMS, names: EMPTY_NAMES, confirmed: false, issue: null })
   const [revision, setRevision] = useState(0)
   const owner = useRef(client); owner.current = client
   const publish = useCallback((source: AgentMuxHostedClient | null, rows: readonly MobileAgentPresentation[] | undefined, issue: string | null = null) => {
     if (source !== owner.current || rows === undefined && issue === null) return
     const items = rows === undefined ? undefined : mobileNeedsYou(rows)
+    const names = rows && originalNames(rows)
     setState(previous => {
+      const previousNames = previous.client === source ? previous.names : EMPTY_NAMES
+      const nextNames = !names || names.size === previousNames.size && [...names].every(([key, name]) => previousNames.get(key) === name) ? previousNames : names
       const retained = previous.client === source ? previous.items : EMPTY_ITEMS
       const nextItems = items === undefined || sameItems(retained, items) ? retained : items
       const confirmed = rows !== undefined && issue === null
-      if (previous.client === source && previous.items === nextItems && previous.confirmed === confirmed && previous.issue === issue) return previous
-      return { client: source, items: nextItems, confirmed, issue }
+      if (previous.client === source && previous.items === nextItems && previous.names === nextNames && previous.confirmed === confirmed && previous.issue === issue) return previous
+      return { client: source, items: nextItems, names: nextNames, confirmed, issue }
     })
   }, [])
   const refresh = useCallback(() => setRevision(value => value + 1), [])
@@ -63,6 +75,6 @@ export function useMobileAttentionCatalog(client: AgentMuxHostedClient | null, a
     return () => { disposed = true; request?.abort(); clearInterval(interval); document.removeEventListener('visibilitychange', foreground) }
   }, [client, active, paused, publish, revision])
   const current = state.client === client
-  return { items: current ? state.items : EMPTY_ITEMS, unconfirmed: !active || !current || !state.confirmed,
+  return { names: current ? state.names : EMPTY_NAMES, items: current ? state.items : EMPTY_ITEMS, unconfirmed: !active || !current || !state.confirmed,
     issue: current ? state.issue : null, publish, refresh }
 }

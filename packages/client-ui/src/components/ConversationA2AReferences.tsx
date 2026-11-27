@@ -95,7 +95,7 @@ function Original({ reference, scope, notificationId, active = true, renderNotic
   return <div data-a2a-original-message-id={envelope?.messageId}>
     {envelope && scope && metadata ? <ConversationMessage {...reading} active={active} recordedIdentity expandedContent contextInDetails
       conversationSessionId={scope.agentSessionId} executionHostId={scope.hostId} messageId={envelope.messageId}
-      speaker={{ role: 'agent', id: envelope.senderSessionId! }} content={envelope.body} contentBoundary="body" createdAt={envelope.createdAt}
+      speaker={{ role: 'agent', id: envelope.senderSessionId!, inboxSender: envelope.senderRuntimeId ? { runtimeId: envelope.senderRuntimeId } : {} }} content={envelope.body} contentBoundary="body" createdAt={envelope.createdAt}
       messageBadge={!publish && <span className="conversation-a2a-kind"><SemanticIcon name="object.mail" size={14} aria-hidden="true" />来信</span>}
       messageHeaderTime={<ConversationA2ASendTime {...metadata} />}
       messageTiming={publish && <ConversationA2ATiming {...metadata} scope="member" />}

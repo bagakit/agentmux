@@ -16,6 +16,7 @@ import { currentAgentSemanticStatus, nativeTargetSourceUnconfirmed } from '@agen
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createMobileMoteInputReader } from './mote-input-reader'
 import { createPortal } from 'react-dom'
+import { agentLocationKey } from '../navigation/mobile-agent-locations'
 import { mobileCapability, type MobileConversationClient } from './mobile-conversation-client'
 import { mintObjectId } from '@agentmux/core/object-id'
 import type { AgentInputMoteSource, AgentSessionUserMessage } from '@agentmux/core'
@@ -110,6 +111,7 @@ export type MobileConversationSurfaceProps = Pick<ConversationMessageProps,
   noticeTarget?: HTMLElement | null
   visible?: boolean
   displayName?: string
+  peerNames?: ReadonlyMap<string, string> | undefined
   moteMemberName?: ClientUiPlatform['moteMemberName'] | undefined
   moteTarget?: MotePreferencesTarget | undefined
   moteDialogue?: MobileMoteDialogue | undefined
@@ -127,7 +129,7 @@ export type MobileConversationSurfaceProps = Pick<ConversationMessageProps,
   attachmentOwner?: AttachmentPageOwner | undefined
 }
 /** A first-party SDK reader and input client. Core owns ordering, authorship and admission. */
-export function MobileConversationSurface({ client, agentSessionId, draftScope, focusRequest, onShowCurrentRequest, onReturnFocus, memberIssue, onRetryMember, moteSource, connection, platform, onStatusChange, onAttach, onShowTerminal, onShowGoals, toolbarTarget, statusTarget, noticeTarget, visible = true, displayName, moteMemberName, moteTarget, moteDialogue, moteDirectAgent, moteName, moteAppearance, moteWorkMemberName, onOpenMoteWork, onShowMoteThreads, moteConfigurationIssue, onRefreshMoteConfiguration, onMoteRolloverRequired, onReturnMoteMain, attachmentOwner: providedAttachmentOwner,
+export function MobileConversationSurface({ client, agentSessionId, draftScope, focusRequest, onShowCurrentRequest, onReturnFocus, memberIssue, onRetryMember, moteSource, connection, platform, onStatusChange, onAttach, onShowTerminal, onShowGoals, toolbarTarget, statusTarget, noticeTarget, visible = true, displayName, peerNames, moteMemberName, moteTarget, moteDialogue, moteDirectAgent, moteName, moteAppearance, moteWorkMemberName, onOpenMoteWork, onShowMoteThreads, moteConfigurationIssue, onRefreshMoteConfiguration, onMoteRolloverRequired, onReturnMoteMain, attachmentOwner: providedAttachmentOwner,
   openWorkspaceFile, readPastedImage, openHttpLink }: MobileConversationSurfaceProps) {
   const conversationIoPlatform = useMemo(() => ({ ...platform,
     readA2AMessage: async (reference: { hostId: string; agentSessionId: string }, messageId: string, notificationId?: string) => {
@@ -426,21 +428,28 @@ export function MobileConversationSurface({ client, agentSessionId, draftScope, 
     [moteTarget?.spaceId, moteName, moteAppearance])
   const describeSpeaker = useMemo<DescribeSpeaker>(() => {
     const original = createSpeakerResolver({
-    lookupAgent: id => {
-      try {
-        const author = session?.agentSessionId === id ? session : client?.agentSession?.(id)
-        return author?.agentSessionId === id ? { label: author.agentSessionId === agentSessionId && displayName ? displayName : agentProviderLabel(author.providerId), providerId: author.providerId } : undefined
-      } catch { return undefined }
+    lookupAgent: (id, speaker) => {
+      let author = session?.agentSessionId === id ? session : undefined
+      if (!author) {
+        try { author = client?.agentSession?.(id) } catch { /* A historical sender may have left the live Session list. */ }
+      }
+      if (author && author.agentSessionId !== id) return undefined
+      const hostId = author?.hostId ?? (speaker.inboxSender ? session?.hostId : undefined)
+      const name = (id === agentSessionId ? displayName : undefined) ?? (hostId ? peerNames?.get(agentLocationKey(hostId, id)) : undefined)
+      if (author) return { label: name ?? agentProviderLabel(author.providerId), providerId: author.providerId }
+      return name ? { label: name } : undefined
     },
     ...(session ? { currentSession: { id: session.agentSessionId, label: displayName ?? agentProviderLabel(session.providerId), providerId: session.providerId } } : {})
     })
     const main = moteDialogue?.page?.main.current, owner = reading.pageOwner
     return (speaker, size) => {
+      const runtime = speaker.inboxSender?.runtimeId
+      if (runtime && runtime !== client?.runtimeOwnerIdentity?.()?.runtimeId) return { name: speaker.id }
       const prior = original(speaker, size)
       return moteTarget && main && owner?.client === client && owner.agentSessionId === agentSessionId && main.hostId === owner.hostId && main.sessionId === agentSessionId && speaker.role === 'agent' && speaker.id === agentSessionId
         ? { ...prior, name: moteName ?? prior.name, avatar: mainAvatar(size) } : prior
     }
-  }, [client, session, agentSessionId, displayName, moteDialogue?.page?.main.current, reading.pageOwner, moteTarget, moteName, mainAvatar])
+  }, [client, session, agentSessionId, displayName, peerNames, moteDialogue?.page?.main.current, reading.pageOwner, moteTarget, moteName, mainAvatar])
   // Source-history search is keyed by original records, independently of message entities.
   const mailboxMessages = useMemo(() => reading.projection?.originalRecords.flatMap(record => record.input ? [record.input] : []) ?? [], [reading.projection])
   const appendQuote = (quote: string) => setDraft(`${drafts.current.get(textDraftKey) ?? ''}${drafts.current.get(textDraftKey) ? '\n\n' : ''}${quote}`)

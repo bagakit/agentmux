@@ -35,6 +35,8 @@ export type ConversationSpeaker = {
   id: string
   /** Public name supplied by this original human input. */
   humanName?: string
+  /** Original Inbox namespace. Older local envelopes have no Runtime qualifier. */
+  inboxSender?: { runtimeId?: string }
   external?: Extract<AgentSessionUserMessage['author'], { kind: 'external' }>
   /** Original Provider reading facts, never an AgentMux Session identity or input grant. */
   nativeCollaboration?: Extract<AgentSessionHistoryCollaboration, { kind: 'message' }>
@@ -100,7 +102,7 @@ export const ConversationSpeakerScope = createContext<{ sessionId: string; descr
 export function createSpeakerResolver(options?: {
   selfLabel?: string
   lookupExternal?: (author: NonNullable<ConversationSpeaker['external']>) => { observation?: ChannelActorProfileObservation; conversation?: ChannelConversationProfileObservation; issue?: string; conversationIssue?: string } | undefined
-  lookupAgent?: (agentSessionId: string) => {
+  lookupAgent?: (agentSessionId: string, speaker: ConversationSpeaker) => {
     label?: string
     project?: ConversationSenderDetails['project']
     providerId?: AgentProviderId
@@ -125,7 +127,7 @@ export function createSpeakerResolver(options?: {
     }
     if (speaker.role === 'system') return { name: speaker.id === AGENTMUX_SYSTEM_SPEAKER_ID ? 'AgentMux' : speaker.id }
     if (options?.lookupAgent) {
-      const found = options.lookupAgent(speaker.id)
+      const found = options.lookupAgent(speaker.id, speaker)
       if (found) {
         return {
           name: found.label ?? speaker.id,
