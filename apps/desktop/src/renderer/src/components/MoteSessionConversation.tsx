@@ -40,6 +40,7 @@ export function MoteSessionConversation({ hostId, agentSessionId, identity, acti
   }, [reading, active, scroll.committed])
   const earlier = () => { scroll.detach(); void view.earlier(undefined, { preserveCurrent: true }) }
   const latest = () => { if (scroll.latest()) resume() }
+  const reread = view.snapshot && !view.error && !view.observationError ? view.returnToLatest : view.retry
   const [receiptsOpen, setReceiptsOpen] = useState(false)
   return <section className="mote-session-conversation" aria-label="原对话" data-mote-session-conversation={JSON.stringify(reference)}>
     <div ref={scroll.viewport} className="mote-session-conversation__scroll" data-workbench-reading-scroll role="region" tabIndex={0} aria-label="对话消息"><div ref={scroll.content} className="mote-session-conversation__content">
@@ -51,7 +52,7 @@ export function MoteSessionConversation({ hostId, agentSessionId, identity, acti
       : <p className="mote-conversation__muted">{view.loading ? '读取原对话…' : view.error ? '原来源暂不可读，可重读同一会话。' : '此读取范围尚无对话记录。'}</p>}
     <div ref={scroll.tail} data-mote-conversation-tail aria-hidden="true" /></div>
     <div className="mote-session-conversation__footer"><div className="mote-chat-actions">{view.hasMore ? <Button type="button" disabled={view.loading} onClick={earlier}>更早的消息</Button> : null}
-      <Button type="button" disabled={view.loading} onClick={() => void (view.snapshot ? view.returnToLatest() : view.refresh())}>重读原对话</Button></div>
+      <Button type="button" disabled={view.loading} onClick={() => void reread()}>重读原对话</Button></div>
     <details><summary>原会话来源</summary><code>{runtimeId ?? hostId} / {agentSessionId}</code></details>
     {source ? null : <details onToggle={event => setReceiptsOpen(event.currentTarget.open)}><summary>输入回执</summary><MoteSessionInputs hostId={hostId} agentSessionId={agentSessionId} active={active && receiptsOpen} /></details>}
     </div></div>
