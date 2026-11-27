@@ -59,6 +59,18 @@ it.each(['cards', 'list'] as const)('keeps the only task in its group pin, with 
   expect(pin()?.getAttribute('aria-description')).toContain('Approve the pending edit?')
   expect(dom.container.querySelector('.focus-project-lanes__status-rail [data-bucket="attention"]')?.getAttribute('aria-label')).toBe('Attention · 1')
 
+  await act(async () => pin()!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 })))
+  const rename = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent === 'Rename Agent')
+  expect(rename).toBeTruthy()
+  await act(async () => rename!.click())
+  const editor = section!.querySelector<HTMLElement>('.focus-context--renaming')!
+  expect(editor.querySelector('.focus-agent-pin__title input')).toBe(document.activeElement)
+  expect(editor.textContent!.split(recap)).toHaveLength(2)
+  expect(editor.textContent!.split('Approve the pending edit?')).toHaveLength(2)
+  expect(editor.querySelector('button[aria-label="Open Agent"]')).not.toBeNull()
+  await act(async () => editor.querySelector<HTMLButtonElement>('button[aria-label="Cancel rename"]')!.click())
+  expect(open).not.toHaveBeenCalled()
+
   const input = dom.container.querySelector<HTMLInputElement>('[aria-label="Search contexts"]')!
   const query = (value: string) => act(async () => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value)
