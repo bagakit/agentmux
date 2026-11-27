@@ -1,14 +1,17 @@
-import { autoPlacement, autoUpdate, computePosition, hide, offset, shift, size, type Placement } from '@floating-ui/dom'
+import { autoPlacement, autoUpdate, computePosition, getOverflowAncestors, hide, offset, shift, size, type Placement } from '@floating-ui/dom'
 import { Root as DismissableLayer } from '@radix-ui/react-dismissable-layer'
-import { useLayoutEffect, useRef, type ReactNode } from 'react'
+import { createContext, useContext, useLayoutEffect, useRef, type ReactNode } from 'react'
 import { isImeOwnedKeyboardEvent } from '../lib/ime-keyboard-event.js'
 import { SemanticIcon } from '../theme/icons.js'
+
+const ReadingPaneAnchor = createContext<HTMLElement | null>(null)
 
 /** The native top layer escapes clipping while the inspector stays attached to its message. */
 export function ConversationDetailPopover({ anchor, title, id, onClose, initialFocus, children }: {
   anchor: HTMLElement; title: string; id: string; onClose(): void; children: ReactNode
   initialFocus?(surface: HTMLElement): HTMLElement | null
 }) {
+  const paneAnchor = useContext(ReadingPaneAnchor)
   const panel = useRef<HTMLDivElement>(null)
   const dismiss = useRef(onClose); dismiss.current = onClose
   const focusTarget = useRef(initialFocus); focusTarget.current = initialFocus
@@ -18,8 +21,11 @@ export function ConversationDetailPopover({ anchor, title, id, onClose, initialF
     let active = true, revision = 0
     let placement: Placement = 'top-end', lastAnchor = ''
     let placed = false
-    // The top-layer panel shares the clipping ancestors of its original trigger.
-    const collision = { padding: 8, altBoundary: true }
+    // Child inspectors still belong to the reading pane. A parent's inner scroll area
+    // clips the reference for hide(), but must not limit the size of a new top layer.
+    const collision = { padding: 8, altBoundary: true, ...(paneAnchor ? {
+      boundary: getOverflowAncestors(paneAnchor).filter((node): node is Element => 'nodeType' in node && node.nodeType === 1),
+    } : {}) }
     const place = async () => {
       const version = ++revision
       const rect = anchor.getBoundingClientRect()
@@ -60,7 +66,7 @@ export function ConversationDetailPopover({ anchor, title, id, onClose, initialF
       active = false; stop(); observer.disconnect()
       if (surface.isConnected) surface.hidePopover?.()
     }
-  }, [anchor])
+  }, [anchor, paneAnchor])
   function closeWithFocus() { onClose(); anchor.focus({ preventScroll: true }) }
   return <DismissableLayer asChild onEscapeKeyDown={event => { event.preventDefault(); if (!isImeOwnedKeyboardEvent(event)) closeWithFocus() }}
     onInteractOutside={event => {
@@ -72,7 +78,7 @@ export function ConversationDetailPopover({ anchor, title, id, onClose, initialF
       <header className="conversation-detail-popover__head"><strong>{title}</strong>
         <button type="button" className="conversation-input-details__toggle" aria-label={'关闭' + title} onClick={closeWithFocus}><SemanticIcon name="action.close" size={13} aria-hidden="true" /></button>
       </header>
-      <div className="conversation-detail-popover__content">{children}</div>
+      <div className="conversation-detail-popover__content"><ReadingPaneAnchor.Provider value={paneAnchor ?? anchor}>{children}</ReadingPaneAnchor.Provider></div>
     </div>
   </DismissableLayer>
 }

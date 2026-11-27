@@ -35,7 +35,8 @@ function renderedPassages(body: HTMLElement | null) {
   if (!body || body.closest('[hidden], [inert]')) return []
   const nodes = body.querySelectorAll<HTMLElement>('.log-turn__text :is(.md-paragraph, .md p, .md li, .md h1, .md h2, .md h3, .md h4, .md h5, .md h6, .md pre code)')
   return [...nodes].filter(node => node.closest('.log-turn') === body.closest('.log-turn') &&
-    !node.closest('[hidden], [inert], details:not([open]), [role="dialog"], [data-reading-find-exclude]') &&
+    !node.closest('[hidden], [inert], details:not([open]), [data-reading-find-exclude]') &&
+    !body.contains(node.closest('[role="dialog"]')) &&
     !node.querySelector('.md-paragraph, p, li') && /\S/u.test(node.textContent ?? ''))
 }
 
