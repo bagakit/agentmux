@@ -41,18 +41,20 @@ export type RetainedConsumerScope = {
   readonly navigation: boolean
   readonly timeline?: boolean
   readonly sessionActivityTime?: boolean
+  readonly displayNames?: boolean
 }
 type Listener = () => void
 const listenersByScope = new Map<RetainedConsumerScope, { kind: ConsumerKind; listeners: Set<Listener> }>()
 const scopesBySession = new Map<string, Set<RetainedConsumerScope>>()
 let unsubscribe: (() => void) | undefined
-let observedGoalGraph: ReturnType<typeof currentCoreSpatialGraph> = null
+type CurrentGraph = ReturnType<typeof currentCoreSpatialGraph>
+let observedGoalGraph: CurrentGraph = null
 // Revisions are notification watermarks, including preview's in-place timeline append.
 // They never replace Store facts or supply selector results.
 const timelineRevisions = new Map<string, number | undefined>()
-const nameAliasesByGraph = new WeakMap<NonNullable<typeof observedGoalGraph>, Map<string, Set<string>>>()
+const nameAliasesByGraph = new WeakMap<NonNullable<CurrentGraph>, Map<string, Set<string>>>()
 
-function namePresentationAliases(graph: NonNullable<typeof observedGoalGraph>): Map<string, Set<string>> {
+function namePresentationAliases(graph: NonNullable<CurrentGraph>): Map<string, Set<string>> {
   const held = nameAliasesByGraph.get(graph)
   if (held) return held
   const aliases = new Map<string, Set<string>>()
@@ -70,11 +72,14 @@ function namePresentationAliases(graph: NonNullable<typeof observedGoalGraph>): 
 
 function notify(current: State, previous: State): void {
   const changed = new Set<RetainedConsumerScope>()
-  const addSession = (id: string, fact?: typeof sessionFacts[number]): void => {
+  const addSession = (id: string, fact?: typeof sessionFacts[number] | 'sessionNameMetadata'): void => {
     for (const scope of scopesBySession.get(id) ?? []) {
       const kind = listenersByScope.get(scope)!.kind
       if (fact === 'timelines' && scope.timeline === false) continue
-      if (!fact || (sessionFactsByKind[kind] as readonly string[]).includes(fact)) changed.add(scope)
+      if ((fact === 'agentNames' || fact === 'sessionNameMetadata') && scope.displayNames === false) continue
+      if (fact === 'sessionNameMetadata') {
+        if (kind === 'sessionPane' || kind === 'workbenchTab') changed.add(scope)
+      } else if (!fact || (sessionFactsByKind[kind] as readonly string[]).includes(fact)) changed.add(scope)
     }
   }
   const graph = currentCoreSpatialGraph(), beforeGraph = observedGoalGraph
@@ -123,11 +128,11 @@ function notify(current: State, previous: State): void {
   if (current.sessionNameMetadata !== previous.sessionNameMetadata) {
     const active = agentSessionPresentationIndex(current.sessions), retained = graph && namePresentationAliases(graph)
     const addName = ({ hostId, agentSessionId }: State['sessionNameMetadata'][string]): void => {
-      addSession(agentSessionId)
+      addSession(agentSessionId, 'sessionNameMetadata')
       for (const presentation of active.get(agentSessionId) ?? []) {
-        if (presentation.control.hostId === hostId && presentation.control.agentSessionId === agentSessionId) addSession(presentation.id)
+        if (presentation.control.hostId === hostId && presentation.control.agentSessionId === agentSessionId) addSession(presentation.id, 'sessionNameMetadata')
       }
-      for (const id of retained?.get(sessionNameMetadataKey(hostId, agentSessionId)) ?? []) addSession(id)
+      for (const id of retained?.get(sessionNameMetadataKey(hostId, agentSessionId)) ?? []) addSession(id, 'sessionNameMetadata')
     }
     for (const [key, value] of Object.entries(current.sessionNameMetadata)) {
       if (value !== previous.sessionNameMetadata[key]) addName(value)

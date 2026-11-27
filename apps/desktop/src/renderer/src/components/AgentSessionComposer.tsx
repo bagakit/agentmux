@@ -241,7 +241,7 @@ export function AgentSessionComposer({
   // Without an explicit Agent from the Pane, keep observing the original source or Session discovery.
   const observeTimeline = visible || Boolean(source) || !paneSession
   const consumerScope = useMemo(() => ({ sessionIds: [...new Set([sessionId, ownerKey])], navigation: false,
-    timeline: observeTimeline, sessionActivityTime: visible }), [sessionId, ownerKey, observeTimeline, visible])
+    timeline: observeTimeline, sessionActivityTime: visible, displayNames: visible }), [sessionId, ownerKey, observeTimeline, visible])
   const insertionRef = useRef<ComposerInsertionHandle>(null)
   useEffect(() => { void reportMessageDeliveryDiagnostics() }, [])
   const feedback = useComposerFeedback(ownerKey)
@@ -311,7 +311,7 @@ export function AgentSessionComposer({
   const viewModeSelector = useMemo(() => createSessionViewModeSelector(sessionId), [sessionId])
   const viewMode = useObservedAppStore('composer', visible, consumerScope, state => source?.viewMode ?? viewModeSelector(state))
   const setViewMode = useAppStore.getState().setViewMode
-  const userName = useObservedAppStore('composer', visible, consumerScope, (state) => state.agentNames?.[sessionId])
+  const userName = useObservedAppStore('composer', visible, consumerScope, state => visible ? state.agentNames?.[sessionId] : undefined)
   // The original input owner reconciles queue receipts independently of the Composer.
   // A confirmed hidden Agent's rich input history is only needed on presentation.
   const readTimeline = visible || Boolean(source) || session?.kind !== 'agent'

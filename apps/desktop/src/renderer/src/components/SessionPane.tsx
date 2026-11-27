@@ -293,7 +293,7 @@ export function SessionPane({
   const observationVisible = visible || presentations.some(target => target.visible !== false)
   useObservedConsumerCommit('sessionPane', observationVisible)
   const consumerScope = useMemo(() => ({ sessionIds: [sessionId], navigation: visible && !readOnly,
-    timeline: observationVisible, sessionActivityTime: observationVisible }), [sessionId, visible, readOnly, observationVisible])
+    timeline: observationVisible, sessionActivityTime: observationVisible, displayNames: observationVisible }), [sessionId, visible, readOnly, observationVisible])
   const projectionPolicy = sessionRegionProjectionPolicy(readOnly)
   type DerivedAction = 'take-over' | 'mote-promotion' | 'pass-on-experience' | AgentDerivedAction
   const [derivedSelection, setDerivedSelection] = useState<{ action: DerivedAction; key: string; displayId: string | null; origin: OpenHttpLinkOrigin; trigger: HTMLElement | null } | null>(null)
@@ -342,6 +342,7 @@ export function SessionPane({
   })
   const recoveryCandidate = useObservedAppStore('sessionPane', observationVisible, consumerScope, (state) => state.recoveryCandidates.find((candidate) => candidate.agentSessionId === sessionId))
   const nameMetadata = useObservedAppStore('sessionPane', observationVisible, consumerScope, state => {
+    if (!observationVisible) return undefined
     const reference = linkOrigin.tabId && linkOrigin.regionId ? agentRegionNameReference({ tabId: linkOrigin.tabId, regionId: linkOrigin.regionId, agentSessionId: sessionId }) : undefined
     if (reference && agentControl && reference.agentSessionId !== agentControl.agentSessionId) return undefined
     return sessionNameMetadataFor(state.sessionNameMetadata, reference?.agentSessionId ?? agentControl?.agentSessionId ?? sessionId, [
@@ -377,7 +378,7 @@ export function SessionPane({
   }, [moteDialogue?.page])
   const firstPromptSelector = useMemo(() => createFirstPromptSelector(sessionId), [sessionId])
   const firstPrompt = useObservedAppStore('sessionPane', observationVisible, consumerScope, state => observationVisible ? firstPromptSelector(state) : null)
-  const userName = useObservedAppStore('sessionPane', observationVisible, consumerScope, (state) => state.agentNames?.[sessionId])
+  const userName = useObservedAppStore('sessionPane', observationVisible, consumerScope, state => observationVisible ? state.agentNames?.[sessionId] : undefined)
   const questionReplies = useObservedAppStore('sessionPane', observationVisible, consumerScope, state => state.questionReplies?.[sessionId])
   const questionSaveWarning = useObservedAppStore('sessionPane', observationVisible, consumerScope, state => state.workbenchSaveWarning)
   const questionDrafts = useObservedAppStore('sessionPane', observationVisible, consumerScope, state => state.questionReplyDrafts?.[sessionId])
@@ -617,7 +618,7 @@ export function SessionPane({
   // Output/status from unrelated Sessions cannot refresh these descriptors or read sender goals.
   const speakerIds = useMemo(() => [...new Set([sessionId, ...(readingSpeakers.source === activitySourceKey ? [...readingSpeakers.readers.values()].flat() : [])])], [sessionId, activitySourceKey, readingSpeakers])
   const speakerScope = useMemo(() => ({ sessionIds: speakerIds, navigation: false,
-    timeline: observationVisible, sessionActivityTime: observationVisible }), [speakerIds, observationVisible])
+    timeline: observationVisible, sessionActivityTime: observationVisible, displayNames: observationVisible }), [speakerIds, observationVisible])
   const speakerFactsSelector = useMemo(() => createConversationSpeakerFactsSelector(speakerIds), [speakerIds])
   const selectSpeakerFacts = useShallow(speakerFactsSelector)
   const speakerFacts = useObservedAppStore('sessionPane', observationVisible, speakerScope, state => observationVisible ? selectSpeakerFacts(state) : null)
