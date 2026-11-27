@@ -20,7 +20,9 @@ Help me connect this Mac to the selected AgentMux Mesh gateway. Use amux mesh --
 Original Mesh connection context:
 {{context}}
 
-The dialing Core is identified in the context. It may be a separate Mesh identity, and your local Core may be elsewhere. Reach it or the gateway through its original authorized route. Read mesh inspect --help and use --peer with the original peer at the dialing Core. For an HTTP 403, check the original gateway's admission and proxy rules before deciding what denied the upgrade.
+Start on the Mac experiencing the failure. With Desktop open, read amux mesh diagnose there, or ask its operator to use Copy local diagnostics in Mesh or Node. Match the dialing Runtime and peer in this context to the original and separate identities in that report. If you are on a different Mac, request that report from the affected Mac. Check the original identity, service, selected Node, network revision, endpoint and saved device binding separately. Report the first observed failure, its time and code, and any remaining unknowns.
+
+Read mesh inspect --help and use --peer at the exact dialing Core if more detail is needed. An HTTP 403 identifies a rejected upgrade at the dial address. Use the time, peer and endpoint to request gateway-side evidence only when needed.
 
 On the authorized gateway operator route, use settings mesh inspect --help and settings mesh configure --help. Confirm the gateway identity, decode the original public device code, and check the exact member and neighbor. If the existing user authorization covers the configuration change, use the original owner's saved revision and one stable operation ID. Preserve unrelated configuration, keys, and sessions. If access or an approval is missing, give the person the specific next action.
 
