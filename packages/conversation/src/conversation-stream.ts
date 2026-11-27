@@ -14,6 +14,8 @@ export type ConversationInvocation = {
   callId: string
 }
 export type ConversationInvocationRef = ConversationRef & ConversationInvocation
+/** Exact bytes of an inline native input image in submission order. */
+export type ConversationNativeInputImage = { mimeType: string; byteLength: number; revision: string }
 /** A queue-consumer identity proves adoption only; it is never a native turn identity. */
 export type ConversationNativeInputTarget = { turnId: string; queuedSubmissionId?: never } | { queuedSubmissionId: string; turnId?: never }
 /** Produced at the original Provider/Core normalization boundary, never decoded from an opaque item ID. */
@@ -22,7 +24,8 @@ export type ConversationRecordProvenance = {
   /** Canonical Provider item identity; physical recordId remains independent. */
   nativeInput?: { source: AgentSessionHistorySource; semanticItemId: string; clientCorrelation: string
     /** Physical user-message record identified by this Provider's typed observation. */
-    userMessageRecordId?: string } & ConversationNativeInputTarget
+    userMessageRecordId?: string
+    images?: readonly ConversationNativeInputImage[] } & ConversationNativeInputTarget
   /** Core confirmed this native item against the original durable input claim. No sharing/control authority. */
   adoptedInput?: { key: AgentPromptInputKey; purpose?: 'a2a-notification' }
   nativeInvocationScope?: Omit<ConversationInvocation, 'callId'>

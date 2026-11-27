@@ -13,6 +13,7 @@ import { reportSessionHistoryProgress, SESSION_HISTORY_MAX_PAGE_BYTES, SESSION_H
 import parser from 'stream-json/parser.js'
 import Assembler from 'stream-json/assembler.js'
 import type { Token } from 'stream-json/parser.js'
+import { nativeInlineImageIdentity } from './native-history-image-identity.js'
 import { materializeNativeContent } from './native-history-content.js'
 import { nativeSourceText, nativeStringMetadata, appendNativeStringMetadata, type NativeHistoryItem, type NativeText } from './native-history-value.js'
 import type { AgentProviderSessionHistoryContext, AgentSessionHistoryItem } from './types.js'
@@ -117,6 +118,10 @@ export class NativeJsonlHistoryReader {
   private readonly stringSources = new WeakMap<object, Map<string, { value: string | NativeText; start: number; end: number; text?: NativeText }>>()
   private readonly permitsPartialTail: boolean
   readonly continuation: string | undefined
+  async inputImageIdentity(value: string | NativeText) {
+    try { return await nativeInlineImageIdentity(value, this.context.signal) }
+    catch { this.context.signal.throwIfAborted(); return undefined }
+  }
   materializeItem(item: NativeHistoryItem): Promise<AgentSessionHistoryItem> {
     return materializeNativeContent(this.context, item)
   }

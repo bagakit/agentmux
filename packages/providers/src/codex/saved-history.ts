@@ -15,11 +15,14 @@ type SavedQuestionFields = {
 type SavedNativeItem<Text> = NativeHistoryItem<Text> & SavedQuestionFields & {
   collaboration?: { kind: 'message'; source: NativeHistoryTarget['source']; sender?: string; recipient?: string }
   conversationDiagnostic?: Diagnosis
+  conversation?: object
 }
 type MaterializedItem = NativeHistoryItem<never> & SavedQuestionFields
 type SavedRecord = { value: Record<string, unknown>; start: number; end: number }
 type FinalSpeech<Text> = { parts: NativeHistoryPart<Text>[]; end: number; nativeItemId?: string }
+type InputImage = { mimeType: string; byteLength: number; revision: string }
 type SavedHistoryReader<Text> = NativeJsonlHistoryReader<Text, MaterializedItem> & {
+  inputImageIdentity(value: NativeHistoryText<Text>): Promise<InputImage | undefined>
   sourceSizeBytes: number
   readAt(offset: number): Promise<SavedRecord | null>
   readBefore(offset: number): Promise<SavedRecord | null>
@@ -383,27 +386,48 @@ export function createCodexSavedHistory<Text extends { length: number }, Context
   // Codex's legacy user-input producer writes the typed user ResponseItem, then
   // its UserMessage event carrying the original client correlation. Model context
   // and nearby matching prose have no authority to link an input.
-  function legacyUserRecord(previous: SavedRecord, event: Record<string, unknown>, nativeSessionId: string) {
+  async function legacyUserRecord(reader: Reader, previous: SavedRecord, event: Record<string, unknown>, nativeSessionId: string) {
     const message = object(previous.value.payload), metadata = object(message.internal_chat_message_metadata_passthrough)
-    const content = Array.isArray(message.content) && message.content.length === 1 ? object(message.content[0]) : undefined
+    const content = Array.isArray(message.content) ? message.content.map(object) : []
+    const images = Array.isArray(event.images) ? event.images : []
     const kinds = metadata.content_item_kinds, provenance = metadata.content_item_metadata
     if (previous.value.type !== 'response_item' || message.type !== 'message' || message.role !== 'user' ||
       typeof message.id !== 'string' || !message.id || !sameSource(message, nativeSessionId) ||
       typeof metadata.turn_id !== 'string' || !metadata.turn_id || message.turn_id !== undefined && message.turn_id !== metadata.turn_id ||
-      event.turn_id !== undefined && event.turn_id !== metadata.turn_id || !Array.isArray(kinds) || kinds.length !== 1 || kinds[0] !== 'user.text' ||
-      !Array.isArray(provenance) || provenance.length !== 1 || object(object(provenance[0]).provenance).type !== 'user' ||
-      content?.type !== 'input_text' || typeof event.message !== 'string' || content.text !== event.message) return
-    return { id: message.id, turn: metadata.turn_id }
+      event.turn_id !== undefined && event.turn_id !== metadata.turn_id || !Array.isArray(kinds) || kinds.length !== images.length + 1 || kinds[0] !== 'user.text' || content.length !== kinds.length ||
+      !Array.isArray(provenance) || provenance.length !== kinds.length || object(object(provenance[0]).provenance).type !== 'user' ||
+      content[0]?.type !== 'input_text' || typeof event.message !== 'string' || content[0].text !== event.message) return
+    const confirmed: InputImage[] = []
+    if (images.length && !(typeof event.client_id === 'string' && event.client_id.startsWith('amux-input-v1.'))) return
+    for (const [i, image] of images.entries()) {
+      const part = content[i + 1]!
+      if (kinds[i + 1] !== 'user.image' || object(object(provenance[i + 1]).provenance).type !== 'user' ||
+        part.type !== 'input_image' || part.detail != null && part.detail !== 'high' ||
+        !isNativeText(image) || !isNativeText(part.image_url)) return
+      const original = await reader.inputImageIdentity(part.image_url)
+      if (!original) return
+      // A literal match proves the same wire image. Deferred ranges have independent physical identities.
+      if (image !== part.image_url) {
+        const observed = await reader.inputImageIdentity(image)
+        if (!observed || observed.revision !== original.revision || observed.byteLength !== original.byteLength || observed.mimeType !== original.mimeType) return
+      }
+      confirmed.push(original)
+    }
+    return { id: message.id, turn: metadata.turn_id, ...(confirmed.length ? { images: confirmed } : {}) }
   }
   async function legacyInputObservation(reader: Reader, entry: SavedRecord, payload: Record<string, unknown>, nativeSessionId: string) {
     if (!sameSource(payload, nativeSessionId) || typeof payload.client_id !== 'string' || !payload.client_id ||
       payload.client_id.length > 8192 || !isNativeText(payload.message)) return
-    if (['images', 'local_images', 'audio', 'local_audio', 'text_elements', 'image_details', 'local_image_details']
+    if (payload.images != null && !Array.isArray(payload.images) ||
+      payload.image_details != null && !(Array.isArray(payload.image_details) && payload.image_details.length <= (Array.isArray(payload.images) ? payload.images.length : 0) &&
+        payload.image_details.every(detail => detail == null || detail === 'high'))) return
+    if (['local_images', 'audio', 'local_audio', 'text_elements', 'local_image_details']
       .some(key => payload[key] != null && !(Array.isArray(payload[key]) && payload[key].length === 0))) return
     let previous = await reader.readBefore(entry.start)
-    const original = previous && legacyUserRecord(previous, payload, nativeSessionId)
+    const original = previous && await legacyUserRecord(reader, previous, payload, nativeSessionId)
     if (original) return { source: { providerId: 'codex', nativeSessionId }, semanticItemId: codexTurnRecordId(entry.value, entry.start),
-      turnId: original.turn, userMessageRecordId: original.id, clientCorrelation: payload.client_id }
+      turnId: original.turn, userMessageRecordId: original.id, clientCorrelation: payload.client_id, ...(original.images ? { images: original.images } : {}) }
+    if (Array.isArray(payload.images) && payload.images.length) return
     let turn = payload.turn_id
     if (turn === undefined) {
       if (!previous) return
@@ -424,16 +448,37 @@ export function createCodexSavedHistory<Text extends { length: number }, Context
       clientCorrelation: payload.client_id, turnId: turn }
   }
 
+  async function paginatedInputImages(reader: Reader, entry: SavedRecord, nativeSessionId: string) {
+    const payload = object(entry.value.payload), user = object(payload.item)
+    if (!isCanonicalUser(entry.value, payload, user, nativeSessionId, true) || typeof user.client_id !== 'string' ||
+      !user.client_id.startsWith('amux-input-v1.') || !Array.isArray(user.content) || user.content.length < 2) return
+    const [first, ...following] = user.content.map(object)
+    if (first?.type !== 'text' || !isNativeText(first.text) || first.text_elements != null &&
+      !(Array.isArray(first.text_elements) && first.text_elements.length === 0)) return
+    const images: InputImage[] = []
+    for (const part of following) {
+      if (part.type !== 'image' || part.detail != null && part.detail !== 'high' || !isNativeText(part.image_url)) return
+      const image = await reader.inputImageIdentity(part.image_url)
+      if (!image) return
+      images.push(image)
+    }
+    return images
+  }
+
   async function projectSavedRecord(reader: Reader, nativeSessionId: string, paginated: boolean, entry: SavedRecord) {
     const decision = await finalSpeech(reader, nativeSessionId, paginated, entry.value, entry.start, entry.end)
     const final = typeof decision === 'object' ? decision : undefined
     const modelContext = paginated && await retainedModelContext(reader, entry, nativeSessionId)
     const original = item(entry.value, entry.start, nativeSessionId, paginated, true, final, modelContext)
     const payload = object(entry.value.payload)
-    const observation = !paginated && entry.value.type === 'event_msg' && payload.type === 'user_message' && payload.client_id
-      ? await legacyInputObservation(reader, entry, payload, nativeSessionId) : undefined
+    const user = object(payload.item)
+    const images = paginated && original?.kind === 'user-message' ? await paginatedInputImages(reader, entry, nativeSessionId) : undefined
+    const observation = images && original?.turnId ? { source: { providerId: 'codex', nativeSessionId }, semanticItemId: user.id as string,
+      turnId: original.turnId, clientCorrelation: user.client_id as string, images } :
+      !paginated && entry.value.type === 'event_msg' && payload.type === 'user_message' && payload.client_id
+        ? await legacyInputObservation(reader, entry, payload, nativeSessionId) : undefined
     return { pending: decision === 'waiting', item: observation && original ? { ...original, turnId: observation.turnId,
-      conversation: { nativeInput: observation } } : original,
+      conversation: { ...original.conversation, nativeInput: observation } } : original,
       ...(final && final.end !== entry.end ? { sourceRecordEnd: final.end } : {}) }
   }
 
@@ -583,7 +628,7 @@ export function createCodexSavedHistory<Text extends { length: number }, Context
       const payload = object(entry.value.payload), user = object(payload.item)
       if (!paginated && entry.value.type === 'event_msg' && payload.type === 'user_message' && payload.client_id === context.clientCorrelation) {
         const native = await legacyInputObservation(reader, entry, payload, context.source.nativeSessionId)
-        if (native?.userMessageRecordId) {
+        if (native && 'userMessageRecordId' in native) {
           const observed = item(entry.value, entry.start, context.source.nativeSessionId, false)
           if (observed) {
             const candidate = { ...observed, turnId: native.turnId, conversation: { nativeInput: native } }
@@ -592,7 +637,7 @@ export function createCodexSavedHistory<Text extends { length: number }, Context
         }
       }
       if (user.client_id !== context.clientCorrelation || !isCanonicalUser(entry.value, payload, user, context.source.nativeSessionId, paginated)) return null
-      const converted = item(entry.value, entry.start, context.source.nativeSessionId, paginated)
+      const { item: converted } = await projectSavedRecord(reader, context.source.nativeSessionId, paginated, entry)
       return converted?.kind === 'user-message' ? reader.materializeItem(converted) : null
     })
   }

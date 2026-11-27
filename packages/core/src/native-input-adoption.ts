@@ -2,6 +2,8 @@ import type { AgentInputNativeAdoption } from './agent-input-wait.js'
 import type { AgentProvider } from './agent-provider.js'
 import type { AgentSessionHistoryDescriptor } from './types.js'
 import { isDeepStrictEqual } from 'node:util'
+import { inputImageMatches } from './agent-input-resource.js'
+import { fileUploadRevision } from './public-rpc-files.js'
 import { nativeInputCorrelationKey, nativeInputSourceId } from './native-input-correlation.js'
 import type { ConversationRef } from './conversation.js'
 import type { AgentPromptInputKey } from './agent-prompt-condition.js'
@@ -42,7 +44,19 @@ export async function confirmNativeInputAdoption(item: AgentSessionHistoryItem, 
     const questionReply = key.kind === 'prompt' && intent.message?.questionReply
     // An editable native queue entry adopts the frozen answer only while its
     // actual content still matches. A retained correlation alone is insufficient.
-    const frozenContent = item.contentParts.length === 1 && item.contentParts[0]?.kind === 'text' && item.contentParts[0].text === intent.prompt
+    const expectedImages = intent.message?.inputImages ?? [], recordedImages = native.images ?? []
+    const userBody = intent.message?.userContent
+    const bodyRevision = expectedImages.length && userBody !== undefined ? fileUploadRevision(new TextEncoder().encode(userBody)) : undefined
+    const completeImages = expectedImages.length === recordedImages.length && expectedImages.every((image, index) => {
+      const actual = recordedImages[index]!, upload = image.upload
+      return userBody !== undefined && bodyRevision !== undefined && inputImageMatches(image, key, userBody, bodyRevision) &&
+        upload.hostId === ref.hostId && upload.revision === actual.revision && upload.byteLength === actual.byteLength && upload.mimeType === actual.mimeType
+    })
+    const frozenContent = completeImages && item.contentParts.length === (observation ? 1 : 1 + recordedImages.length) &&
+      item.contentParts[0]?.kind === 'text' && item.contentParts[0].text === intent.prompt
+    const nativeImage = item.kind === 'user-message' && item.contentParts.some(part => part.kind === 'resource' &&
+      (part.resourceType === 'image' || part.content?.kind === 'resource'))
+    if ((expectedImages.length || recordedImages.length || nativeImage) && !frozenContent) return unconfirmed()
     // The queue record observes consumption of one original submission, not a turn
     // receipt. Retained peer metadata never substitutes for the frozen input body.
     if (queued && (plan.operation !== 'start-or-steer' || plan.interactionQueue !== true || plan.expectedTurnId !== undefined ||
@@ -113,7 +127,8 @@ export async function inspectOriginalNativeAdoption(record: AgentPromptSubmissio
     clientCorrelation: plan.clientCorrelation, workspacePath: history.workspacePath, command: provider.executable, args: [], env: {}, limit: 2, signal })
   if (candidates.length > 1) return { state: 'ambiguous' }
   const item = candidates[0]
-  if (!item || item.contentParts.length !== 1 || item.contentParts[0]?.kind !== 'text' || item.contentParts[0].text !== claim.intent.prompt) return { state: 'unconfirmed' }
+  if (!item || item.contentParts[0]?.kind !== 'text' || item.contentParts[0].text !== claim.intent.prompt ||
+    !item.conversation?.nativeInput?.images?.length && item.contentParts.length !== 1) return { state: 'unconfirmed' }
   const checked = await confirmNativeInputAdoption(item, { hostId, agentSessionId }, source, async key =>
     isDeepStrictEqual(key, claim.inputKey) ? record : null, signal)
   if (!checked.conversation?.adoptedInput) return { state: 'unconfirmed' }

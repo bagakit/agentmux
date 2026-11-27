@@ -1,5 +1,5 @@
 import type { AgentSessionHistoryItem, AgentSessionHistorySource } from './types.js'
-import type { ConversationInvocation, ConversationRecordProvenance, ConversationSelector } from './conversation-stream.js'
+import type { ConversationInvocation, ConversationNativeInputImage, ConversationRecordProvenance, ConversationSelector } from './conversation-stream.js'
 import { AgentMuxError } from './errors.js'
 import { parseConversationLandmarkRef } from './conversation-landmarks.js'
 import { validateAgentPromptInputKey } from './agent-prompt-condition.js'
@@ -21,12 +21,24 @@ function invocationScope(value: unknown): Omit<ConversationInvocation, 'callId'>
     subject: child ? { kind: 'child', nativeActorId: text(child.nativeActorId) } : 'main',
     scope: scope.kind === 'session' ? { kind: 'session' } : { kind: 'turn', nativeTurnId: text(scope.nativeTurnId) } }
 }
+function nativeInputImage(value: unknown): ConversationNativeInputImage {
+  const part = object(value)
+  if (Object.keys(part).some(key => !['mimeType', 'byteLength', 'revision'].includes(key)) ||
+      typeof part.mimeType !== 'string' || !/^image\/(png|jpeg|gif|webp)$/u.test(part.mimeType) ||
+      !Number.isSafeInteger(part.byteLength) || Number(part.byteLength) < 1 ||
+      typeof part.revision !== 'string' || !/^sha256:[a-f0-9]{64}$/u.test(part.revision)) {
+    throw new AgentMuxError('Invalid original input image provenance.', 'INVALID_CONVERSATION_PROVENANCE')
+  }
+  return { mimeType: part.mimeType, byteLength: Number(part.byteLength), revision: part.revision }
+}
 export function parseConversationProvenance(value: unknown): ConversationRecordProvenance {
   const p = object(value)
   const native = p.nativeInput === undefined ? undefined : object(p.nativeInput)
   const source = native === undefined ? undefined : object(native.source)
+  const images = native?.images
+  if (images !== undefined && (!Array.isArray(images) || !images.length)) throw new AgentMuxError('Invalid original input images.', 'INVALID_CONVERSATION_PROVENANCE')
   const adopted = p.adoptedInput === undefined ? undefined : object(p.adoptedInput)
-  if (native && (Object.keys(native).some(key => !['source', 'semanticItemId', 'turnId', 'queuedSubmissionId', 'clientCorrelation', 'userMessageRecordId'].includes(key)) ||
+  if (native && (Object.keys(native).some(key => !['source', 'semanticItemId', 'turnId', 'queuedSubmissionId', 'clientCorrelation', 'userMessageRecordId', 'images'].includes(key)) ||
       (native.turnId === undefined) === (native.queuedSubmissionId === undefined) || native.userMessageRecordId !== undefined && native.turnId === undefined) ||
       source && Object.keys(source).some(key => !['providerId', 'nativeSessionId'].includes(key)) ||
       adopted && (Object.keys(adopted).some(key => !['key', 'purpose'].includes(key)) || adopted.purpose !== undefined && adopted.purpose !== 'a2a-notification' || !native)) throw new AgentMuxError('Invalid native input provenance.', 'INVALID_CONVERSATION_PROVENANCE')
@@ -35,6 +47,7 @@ export function parseConversationProvenance(value: unknown): ConversationRecordP
   return {
     ...(native && source ? { nativeInput: { source: { providerId: text(source.providerId), nativeSessionId: text(source.nativeSessionId) },
       semanticItemId: text(native.semanticItemId), clientCorrelation: text(native.clientCorrelation),
+      ...(Array.isArray(images) ? { images: images.map(nativeInputImage) } : {}),
       ...(native.userMessageRecordId === undefined ? {} : { userMessageRecordId: text(native.userMessageRecordId) }),
       ...(native.queuedSubmissionId === undefined ? { turnId: text(native.turnId) } : { queuedSubmissionId: text(native.queuedSubmissionId) }) } } : {}),
     ...(adopted ? { adoptedInput: { key: validateAgentPromptInputKey(adopted.key), ...(adopted.purpose === 'a2a-notification' ? { purpose: 'a2a-notification' as const } : {}) } } : {}),
