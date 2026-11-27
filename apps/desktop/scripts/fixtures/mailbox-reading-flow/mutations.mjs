@@ -1,4 +1,6 @@
 export const mailboxMutations = [
+  { label: 'selected-mailbox-uses-original-delivery', file: 'apps/desktop/src/renderer/src/components/MailboxA2A.tsx',
+    before: 'a2aDeliveryReceiptMark(message.delivery.state)', after: "a2aDeliveryReceiptMark('delivered')", tests: ['apps/desktop/test/mailbox-a2a.test.tsx'] },
   { label: 'navigation-keeps-the-owning-document', file: 'apps/desktop/src/renderer/src/components/MailboxNavigation.tsx',
     before: 'event.currentTarget.ownerDocument.getElementById', after: 'document.getElementById', tests: ['apps/desktop/test/mailbox-navigation.test.tsx'] },
   { label: 'record-header-prioritizes-author-and-time', file: 'apps/desktop/src/renderer/src/components/MailboxA2A.tsx',

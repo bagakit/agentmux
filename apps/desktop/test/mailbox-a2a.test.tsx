@@ -66,7 +66,7 @@ it.each(notificationStates.flatMap(state => (['incoming', 'outgoing'] as const).
     expect(dom.container.textContent).not.toContain('delivery pending')
     expect(p.readMessage).not.toHaveBeenCalled()
     await dom.render(<MailboxA2A {...p} selectedKey={a2aMessageKey(metadata(record))} />)
-    if (notification?.state === 'unconfirmed') expect(dom.container.querySelector('.composer-mailbox__record-status')?.textContent).toContain('Notification unconfirmed')
+    if (notification?.state === 'unconfirmed') expect(dom.container.querySelector('.composer-mailbox__receipt > summary')?.getAttribute('aria-label')).toContain('Notification unconfirmed')
     await dom.click('[aria-label="Message details"]')
     expect(dom.container.querySelector('.composer-mailbox__record-facts')?.textContent).toContain('Last observed notification')
     expect(dom.container.querySelector('.composer-mailbox__record-facts')?.textContent).toContain(label)
@@ -185,6 +185,19 @@ it('retains a selected original while a new bounded page no longer contains its 
   expect(dom.container.querySelector('.log-turn__body')).toBe(body)
   expect(dom.container.textContent).toContain('Original line 80')
 })
+
+it.each([['delivered', 'conversation.delivery-admitted'], ['failed', 'status.failed'], ['queued', 'conversation.delivery-waiting']] as const)(
+  'anchors the selected original %s receipt at its clock without another message or read', async (state, icon) => {
+    const record = { ...original, delivery: { state, at: original.delivery.at } }
+    const p = { ...props(), items: [metadata(record)], readMessage: vi.fn(async () => record) }
+    await dom.render(<MailboxA2A {...p} selectedKey={a2aMessageKey(metadata(record))} />)
+    const receipt = dom.container.querySelector('.log-turn__time > .composer-mailbox__receipt > summary')
+    expect(receipt?.querySelector('[data-semantic-icon]')?.getAttribute('data-semantic-icon')).toBe(icon)
+    expect(receipt?.getAttribute('aria-label')).toBe(state === 'queued' ? 'Delivery pending' : a2aMessageDeliveryLabel(record))
+    expect(dom.container.querySelector('.composer-mailbox__record-status')).toBeNull()
+    expect(dom.container.querySelectorAll('.log-turn__body')).toHaveLength(1)
+    expect(p.readMessage).toHaveBeenCalledTimes(1)
+  })
 
 it.each([['timed-out', 'Delivery timed out'], ['cancelled', 'Delivery cancelled'], ['accepted', 'Agent acceptance recorded'], ['replied', 'Reply recorded']] as const)('preserves original %s delivery in the record and keeps list risks visible', async (state, expected) => {
   const p = props(), item = { ...metadata(), delivery: { state, at: _tailFixtureEpoch(0, 0, 1) } }
