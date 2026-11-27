@@ -1,6 +1,7 @@
 import { appendFile } from 'node:fs/promises'
 import { afterEach, expect, it, vi } from 'vitest'
 import { consumeConversationWindowPage } from '../src/conversation-changes.js'
+import { conversationNativeInputWitness } from '../src/conversation-stream.js'
 import { confirmNativeInputAdoption } from '../src/native-input-adoption.js'
 import { createNativeInputCorrelation, nativeInputSourceId } from '../src/native-input-correlation.js'
 import type { AgentPromptSubmissionRecord } from '../src/types.js'
@@ -54,6 +55,10 @@ it('joins a legacy input event to its exact Inbox notice and keeps the model-con
   expect(notices[0]!.records).toHaveLength(2)
   const native = notices[0]!.records.find(record => record.original.kind === 'native')
   expect(native?.original.item).toMatchObject({ kind: 'activity', turnId: turn, conversation: { adoptedInput: { key: f.key, purpose: 'a2a-notification' } } })
+  if (native?.original.kind !== 'native') throw Error('Expected the original native event')
+  const item = native.original.item
+  const relabeled = { ...item, conversation: { ...item.conversation, adoptedInput: { key: f.key } } }
+  expect(conversationNativeInputWitness({ ...native, original: { kind: 'native', item: relabeled } })).toBeUndefined()
   const independent = events.find(unit => unit.records.some(record => record.reference?.source.recordId === 'model-context-record'))
   expect(independent?.event.author.kind).toBe('unknown')
   expect(independent?.records).toHaveLength(1)
