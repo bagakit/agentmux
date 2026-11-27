@@ -52,14 +52,22 @@ export type MoteDialogueInputRoute = {
 }
 export type MoteDialogueInputSubmit = { target: MotePreferencesTarget; expectedRoleRevision: string; input: AgentInputSubmit;
   recovery?: { operationId: string; /** Explicit original recovery reconciliation only; ordinary repeats remain reads. */ reconcile?: true } }
-export type MoteDialogueInputRead = { target: MotePreferencesTarget; operationId: string }
+export type MoteThreadQuery = Pick<AgentInputSubmit, 'operationId' | 'prompt' | 'focusTask' | 'sourceChannel'>
+/** A new human question sent to the persistent Main, before choosing any execution recipient. */
+export type MoteThreadInputSubmit = { target: MotePreferencesTarget; thread: MoteThreadQuery
+  /** An explicit current-terminal producer may retain its original authority while that exact Run remains current. */
+  originalTerminal?: { expectedRoleRevision: string; hostId: string; agentSessionId: string; expectedRun: AgentMuxRunRef } }
+export type MoteDialogueInputRead = { target: MotePreferencesTarget; operationId: string; thread?: true }
+export type MoteThreadSetup = Pick<MoteMainSetupResult, 'operationId' | 'creation' | 'binding' | 'reference' | 'issue'> & { queryOperationId: string; target: MotePreferencesTarget; identity: MoteDialogueIdentity }
 export type MoteDialogueRecoveryRequest = MoteMainEntrySource & { expectedRun: AgentMuxRunRef; operationId: string }
 /** A requested receipt, or the same original Session/Run's unresolved operation.
  * A completed attachment under another key cannot establish current liveness. */
 export type MoteDialogueRecoveryInspection = { operation: AgentMuxContinuityOperation | null }
 export type MoteDialogueInputInspection = { route: MoteDialogueInputRoute | null; record: AgentPromptSubmissionRecord | null; input: AgentInputSubmissionReceipt | null;
   /** The exact original retained operation, not a reconstructed recovery result or acceptance. */
-  recovery?: AgentMuxContinuityOperation | null; rollover?: MoteMainRolloverReading; disposition?: 'rollover-required' }
+  recovery?: AgentMuxContinuityOperation | null; rollover?: MoteMainRolloverReading; disposition?: 'rollover-required'
+  /** Creation and role binding have their own original receipt, separate from input. */
+  setup?: MoteThreadSetup }
 /** Exact-condition receipt reference for clients; it grants no controlled waiting or replay contract. */
 export type MoteDialogueInputReference = { inputKey: Extract<AgentPromptInputKey,{kind:'prompt'}>; record: AgentPromptSubmissionRecord;
   outcome: 'admitted' | 'terminal-confirmed'; moteObservationId?: string }
@@ -78,7 +86,7 @@ export type MoteMainSetupResult = {
   bindingReceipt: MoteMainBindingReceipt | null; bindingObserved: MoteMainBindingObservation | null
   deferredInput?: MoteDialogueInputInspection | null; handoverInput?: MoteDialogueInputInspection | null
 }
-export type MoteDialogueParamsMap = MoteHandsonParamsMap & { 'space.mote.dialogue.heartbeat.report': MoteHeartbeatReportRequest; 'space.mote.dialogue.supervision.read': MoteSupervisionRead; 'space.mote.dialogue.read': MoteDialogueRead; 'space.mote.dialogue.link': MoteDialogueWrite; 'space.mote.dialogue.input.submit': MoteDialogueInputSubmit; 'space.mote.dialogue.input.inspect': MoteDialogueInputRead;
+export type MoteDialogueParamsMap = MoteHandsonParamsMap & { 'space.mote.dialogue.heartbeat.report': MoteHeartbeatReportRequest; 'space.mote.dialogue.supervision.read': MoteSupervisionRead; 'space.mote.dialogue.read': MoteDialogueRead; 'space.mote.dialogue.link': MoteDialogueWrite; 'space.mote.dialogue.input.submit': MoteDialogueInputSubmit | MoteThreadInputSubmit; 'space.mote.dialogue.input.inspect': MoteDialogueInputRead;
   'space.mote.dialogue.recovery.ensure': MoteDialogueRecoveryRequest; 'space.mote.dialogue.recovery.inspect': MoteDialogueRecoveryRequest;
   'space.mote.dialogue.setup.inspect': MoteMainSetupRequest; 'space.mote.dialogue.setup.advance': MoteMainSetupRequest }
 export type MoteDialogueResultMap = MoteHandsonResultMap & { 'space.mote.dialogue.heartbeat.report': MoteDialogueReceipt; 'space.mote.dialogue.supervision.read': MoteSupervisionPage; 'space.mote.dialogue.read': MoteDialoguePage; 'space.mote.dialogue.link': MoteDialogueReceipt; 'space.mote.dialogue.input.submit': MoteDialogueInputInspection; 'space.mote.dialogue.input.inspect': MoteDialogueInputInspection;
@@ -173,9 +181,27 @@ export function parseMoteDialogueParams<M extends MoteDialogueMethod>(method:M,v
     return p as MoteDialogueParamsMap[M]
   }
   if (method === 'space.mote.dialogue.input.submit' || method === 'space.mote.dialogue.input.inspect') {
-    const p = rpcRecord(value, method === 'space.mote.dialogue.input.submit' ? ['target','expectedRoleRevision','input','recovery'] : ['target','operationId'])
-    parseMotePreferencesReadInput({kind:'quick',target:p.target})
+    const p = rpcRecord(value, method === 'space.mote.dialogue.input.submit' ? ['target','expectedRoleRevision','input','recovery','thread','originalTerminal'] : ['target','operationId','thread'])
+    const { target } = parseMotePreferencesReadInput({kind:'quick',target:p.target})
     if (method === 'space.mote.dialogue.input.submit') {
+      if (Object.hasOwn(p, 'thread')) {
+        rpcRecord(p, ['target', 'thread', 'originalTerminal'])
+        let originalTerminal: MoteThreadInputSubmit['originalTerminal']
+        if (p.originalTerminal !== undefined) {
+          const code = 'INVALID_CONTROL_REQUEST'
+          const terminal = rpcRecord(p.originalTerminal, ['hostId', 'agentSessionId', 'expectedRun', 'expectedRoleRevision'], code)
+          const run = rpcRecord(terminal.expectedRun, ['runId'], code)
+          originalTerminal = { hostId: text(terminal.hostId, code), agentSessionId: text(terminal.agentSessionId, code),
+            expectedRoleRevision: text(terminal.expectedRoleRevision, code), expectedRun: { runId: text(run.runId, code) } }
+        }
+        const query = rpcRecord(p.thread, ['operationId', 'prompt', 'focusTask', 'sourceChannel'])
+        const { operationId, prompt, focusTask, sourceChannel } = parseAgentInputSubmit({
+          ...query, agentSessionId: 'unassigned-main', expectedRun: { runId: 'unassigned-main' },
+          admissionIntent: { kind: 'manual-actor' }, execution: 'immediate'
+        })
+        return { target, ...(originalTerminal ? { originalTerminal } : {}), thread: { operationId, prompt, ...(focusTask ? { focusTask } : {}), ...(sourceChannel ? { sourceChannel } : {}) } } as MoteDialogueParamsMap[M]
+      }
+      if (p.originalTerminal !== undefined) return fail('INVALID_CONTROL_REQUEST')
       text(p.expectedRoleRevision,'INVALID_CONTROL_REQUEST'); const input = parseAgentInputSubmit(p.input)
       if (p.recovery !== undefined) {
         const recovery = rpcRecord(p.recovery,['operationId','reconcile'])
@@ -187,7 +213,10 @@ export function parseMoteDialogueParams<M extends MoteDialogueMethod>(method:M,v
         if (input.preparationRetry || input.allowUncertainTurn) return fail('INVALID_CONTROL_REQUEST')
       }
     }
-    else text(p.operationId,'INVALID_CONTROL_REQUEST')
+    else {
+      text(p.operationId,'INVALID_CONTROL_REQUEST')
+      if (p.thread !== undefined && p.thread !== true) return fail('INVALID_CONTROL_REQUEST')
+    }
     return p as MoteDialogueParamsMap[M]
   }
   const code='INVALID_CONTROL_REQUEST',p=rpcRecord(value,method==='space.mote.dialogue.read'?['target','kind','eventId','operationId','cursor','limit']:['target','operationId','expectedRoleRevision','source'],code)
@@ -259,12 +288,32 @@ export function parseMoteDialogueResult<M extends MoteDialogueMethod>(method:M,v
     return p as MoteDialogueResultMap[M]
   }
   if (method === 'space.mote.dialogue.input.submit' || method === 'space.mote.dialogue.input.inspect') {
-    const p = rpcRecord(value, ['route','record','input','recovery','rollover','disposition'], 'CONTROL_PROTOCOL_ERROR')
+    const code = 'CONTROL_PROTOCOL_ERROR'
+    const p = rpcRecord(value, ['route','record','input','recovery','rollover','disposition','setup'], code)
+    const query = input as MoteDialogueInputSubmit | MoteThreadInputSubmit | MoteDialogueInputRead
+    const logical = 'thread' in query && query.thread !== undefined
+    const operationId = 'input' in query ? query.input.operationId : 'operationId' in query ? query.operationId : query.thread.operationId
+    if (p.setup !== undefined) {
+      if (!logical || p.disposition !== undefined || p.recovery !== undefined) return fail(code)
+      const setup = rpcRecord(p.setup, ['operationId','queryOperationId','target','identity','creation','binding','reference','issue'], code)
+      text(setup.operationId, code)
+      const target = parseMotePreferencesReadInput({ kind: 'quick', target: setup.target }).target
+      const identity = parseMoteDialogueIdentity(setup.identity, code)
+      if (setup.queryOperationId !== operationId || !sameMotePreferencesTarget(target, query.target) ||
+          identity.hostId !== query.target.expectedResource.hostId) return fail(code)
+      if (!['confirmed','unconfirmed'].includes(String(setup.creation)) ||
+          !['confirmed','unconfirmed','refused'].includes(String(setup.binding)) ||
+          setup.issue !== null && typeof setup.issue !== 'string') return fail(code)
+      if (setup.reference !== null) parseMoteDefaultConversation(setup.reference, code)
+      if (setup.binding === 'confirmed' && !setup.reference) return fail(code)
+    }
     if(p.rollover!==undefined){const r=rpcRecord(p.rollover,['status','decision','issue'],'CONTROL_PROTOCOL_ERROR');if(!['keep-current','not-due','due','unconfirmed'].includes(String(r.status))||r.issue!==null&&typeof r.issue!=='string')return fail('CONTROL_PROTOCOL_ERROR');if(r.status==='due'){const d=parseMoteMainRolloverDecision(r.decision,'CONTROL_PROTOCOL_ERROR'),q=input as MoteDialogueInputSubmit;if(p.disposition!=='rollover-required'||!('input' in q)||d.queryOperationId!==q.input.operationId||d.expectedRoleRevision!==q.expectedRoleRevision||!sameMotePreferencesTarget(d.target,q.target)||!dequal(d.queryInputKey,{kind:'prompt',agentSessionId:q.input.agentSessionId,expectedRun:q.input.expectedRun,submissionId:q.input.operationId}))return fail('CONTROL_PROTOCOL_ERROR')}else if(r.decision!==null)return fail('CONTROL_PROTOCOL_ERROR')}
-    if (p.route === null) { if (method !== 'space.mote.dialogue.input.inspect' && p.disposition!=='rollover-required' || p.record !== null || p.input !== null || p.recovery !== undefined) return fail('CONTROL_PROTOCOL_ERROR') }
+    if (p.route === null) { if (method !== 'space.mote.dialogue.input.inspect' && p.disposition!=='rollover-required' && p.setup === undefined || p.record !== null || p.input !== null || p.recovery !== undefined) return fail(code) }
     else {
-      const route = parseMoteDialogueInputRoute(p.route), query = input as MoteDialogueInputSubmit | MoteDialogueInputRead
-      if (route.operationId !== ('input' in query ? query.input.operationId : query.operationId) || route.identity.hostId !== query.target.expectedResource.hostId) return fail('CONTROL_PROTOCOL_ERROR')
+      const route = parseMoteDialogueInputRoute(p.route)
+      if (route.operationId !== operationId || route.identity.hostId !== query.target.expectedResource.hostId) return fail(code)
+      if (p.setup && (!dequal((p.setup as MoteThreadSetup).reference, route.reference) ||
+          !sameMoteDialogue((p.setup as MoteThreadSetup).identity, route.identity))) return fail(code)
       if ('input' in query && (route.roleRevision !== query.expectedRoleRevision || !dequal(route.key, { kind:'prompt',agentSessionId:query.input.agentSessionId,expectedRun:query.input.expectedRun,submissionId:query.input.operationId }))) return fail('CONTROL_PROTOCOL_ERROR')
       if ('input' in query && route.recoveryOperationId !== query.recovery?.operationId) return fail('CONTROL_PROTOCOL_ERROR')
       const recovery = p.recovery == null ? null : normalizeAgentContinuityOperation(p.recovery)

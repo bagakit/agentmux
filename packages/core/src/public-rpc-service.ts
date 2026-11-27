@@ -63,7 +63,7 @@ import { moteMainHandoverInputId, moteMainBindingDefaults, moteMainBaseline, spa
 import { agentTakeoverInput } from './agent-takeover-context.js'
 import { composeAgentDerivedAction, isAgentBuiltInDerivedActionId, parseAgentDerivedActionFields, supportsAgentDerivedActionSources } from './agent-derived-actions.js'
 import { moteMainBindingNext, reconcileMoteMainSetup } from './mote/main-setup.js'
-import { isMoteDialogueMethod, moteHeartbeatFaultPause, parseMoteDialogueParams, parseMoteDialogueResult, sameMoteMainEntrySource, unconfirmedMoteMainEntryOperation, type MoteDialoguePort, type MoteDialogueMethod } from './mote/dialogue.js'
+import { isMoteDialogueMethod, moteHeartbeatFaultPause, parseMoteDialogueParams, parseMoteDialogueResult, sameMoteMainEntrySource, unconfirmedMoteMainEntryOperation, type MoteDialoguePort, type MoteDialogueMethod, type MoteDialogueIdentity, type MoteDialogueInputRead, type MoteDialogueInputInspection, type MoteThreadInputSubmit, type MoteThreadQuery } from './mote/dialogue.js'
 import { handsonBackgroundCandidate, isMoteHandsonMethod, parseMoteHandsonParams, parseMoteHandsonResult,
   type MoteHandsonCallContext, type MoteHandsonPlacement } from './mote/handson.js'
 import { moteInputObservationId } from './mote/input.js'
@@ -432,6 +432,8 @@ export type AgentMuxRpcCallContext = {
   retainAcceptedInputAuthority?: import('./agent-input-wait.js').AgentInputCallContext['retainAcceptedInputAuthority'];
   /** In-process-only authority for one already verified creator intake's original Main setup. */
   creatorMainSetup?: { target: MotePreferencesTarget; operationId: string };
+  /** Internal logical admission, derived by the original Main owner. */
+  moteThread?: { target: MotePreferencesTarget; queryOperationId: string; creationOperationId: string; digest: string };
   /** A validated in-process Handson intake may place its own background Agent in an exact Project Group. */
   handsonPlacement?: MoteHandsonPlacement;
   /** Local Main setup's dispatch admission, consumed only by the original quick settings writer. */
@@ -1783,8 +1785,14 @@ export class AgentMuxRpcService {
       if (method === 'space.mote.dialogue.input.submit' || method === 'space.mote.dialogue.input.inspect') {
         if (caller) throw new AgentMuxError('Managed Agents must use agent.send; logical main prompt intake cannot impersonate a person.', 'MANAGED_AGENT_PROMPT_FORBIDDEN')
         const value = method === 'space.mote.dialogue.input.submit'
-          ? await this.moteMainInput(method, parseMoteDialogueParams(method,params),context)
-          : await this.moteMainInput(method, parseMoteDialogueParams(method,params),context)
+          ? await (() => {
+              const request = parseMoteDialogueParams(method, params)
+              return 'thread' in request ? this.moteThreadInput(request, context) : this.moteMainInput(method, request, context)
+            })()
+          : await (() => {
+              const request = parseMoteDialogueParams(method, params)
+              return request.thread ? this.moteThreadInput(request, context) : this.moteMainInput(method, request, context)
+            })()
         return parseMoteDialogueResult(method,value,input) as AgentMuxRpcResult<M>
       }
       const originalCallerRun = caller ? { ...caller.session.run } : null
@@ -2818,7 +2826,14 @@ export class AgentMuxRpcService {
               }
               return original
             }
-            if(decision?.status!=='due'||!decision.decision||request.requestId!==intent.rollover.creationOperationId||intent.deferredInput?.operationId!==intent.rollover.queryOperationId||!isDeepStrictEqual(frozen(decision.decision),frozen(intent.rollover)))throw new AgentMuxError('The original rollover policy, role or activity changed. Keep this Query and inspect its original source.','MOTE_MAIN_CHANGED')
+            const thread = context.moteThread
+            const evaluated = decision?.decision
+            const currentDecision = evaluated && thread && thread.creationOperationId === request.requestId &&
+              thread.queryOperationId === evaluated.queryOperationId && sameMotePreferencesTarget(thread.target, intent.target)
+              ? { ...evaluated, creationOperationId: thread.creationOperationId } : evaluated
+            if (decision?.status !== 'due' || !currentDecision || request.requestId !== intent.rollover.creationOperationId ||
+                intent.deferredInput?.operationId !== intent.rollover.queryOperationId || !isDeepStrictEqual(frozen(currentDecision), frozen(intent.rollover)))
+              throw new AgentMuxError('The original rollover policy, role or activity changed. Keep this Query and inspect its original source.','MOTE_MAIN_CHANGED')
           }
         }
       }
@@ -5422,6 +5437,121 @@ export class AgentMuxRpcService {
     return { operation:retained ?? null }
   }
 
+  private readonly mainThreadIntakes = new Map<string, Promise<void>>()
+
+  private threadCreationId(identity: MoteDialogueIdentity, operationId: string): string {
+    return 'mote-thread-start:' + this.threadQueryDigest(['main-start', identity.hostId, identity.moteId, operationId])
+  }
+
+  private threadQueryDigest(value: unknown): string {
+    return createHash('sha256').update(JSON.stringify(value)).digest('hex')
+  }
+
+  /** The current role can change, but a logical question has one original claim. */
+  private async moteThreadInput(request: MoteThreadInputSubmit | MoteDialogueInputRead, context: AgentMuxRpcCallContext): Promise<MoteDialogueInputInspection> {
+    const owner = this.ports.moteDialogue?.mainInput
+    if (!owner) throw new AgentMuxError('The original Mote Thread owner is unavailable. Keep its input and address.', 'CONTROL_UNAVAILABLE')
+    const original = await owner.readCurrentMoteMain(request.target, context.signal)
+    if (!original.identity) throw new AgentMuxError('The original Mote Thread identity is unconfirmed. Keep its input and address.', 'MOTE_MAIN_CHANGED')
+    if ('operationId' in request) {
+      return await this.resolveMoteThreadInput(original.identity, request.target, request.operationId, context)
+    }
+    // Serialize new work for this Thread in this owner only. Spatial admission
+    // and the original input journal still fence restarts and other actors.
+    const key = JSON.stringify([original.identity.hostId, original.identity.moteId])
+    const prior = this.mainThreadIntakes.get(key)
+    let release!: () => void
+    const next = new Promise<void>(resolve => { release = resolve })
+    this.mainThreadIntakes.set(key, next)
+    try {
+      await prior
+      return await this.resolveMoteThreadInput(original.identity, request.target, request.thread.operationId, context, request.thread, request.originalTerminal)
+    } finally {
+      release()
+      if (this.mainThreadIntakes.get(key) === next) this.mainThreadIntakes.delete(key)
+    }
+  }
+
+  private async resolveMoteThreadInput(identity: MoteDialogueIdentity, target: MotePreferencesTarget,
+    operationId: string, context: AgentMuxRpcCallContext, query?: MoteThreadQuery,
+    originalTerminal?: MoteThreadInputSubmit['originalTerminal']): Promise<MoteDialogueInputInspection> {
+    const owner = this.ports.moteDialogue!.mainInput!
+    await this.inputCallContext(context).assertCurrent?.()
+    context.signal?.throwIfAborted()
+    const creationOperationId = this.threadCreationId(identity, operationId)
+    const creation = { target, creation: { hostId: 'local', operationId: creationOperationId } }
+    const observed = { target, operationId }
+    const journal = await this.messageRouteJournal()
+    const route = await journal.readMoteMainInputRoute(identity, operationId)
+    const digest = query && this.threadQueryDigest(['main-thread-query', query.operationId, query.prompt, query.focusTask ?? null, query.sourceChannel ?? null])
+    const threadContext = digest ? { ...context, moteThread: { target, queryOperationId: operationId, creationOperationId, digest } } : context
+    const state = await this.spatial.read()
+    const original = state && spatialAgentOpenRecord(state.graph, creationOperationId)
+    const settledSetup = async (advance: boolean): Promise<MoteDialogueInputInspection> => {
+      const setup = await this.moteMainSetup(advance ? 'space.mote.dialogue.setup.advance' : 'space.mote.dialogue.setup.inspect', creation, threadContext)
+      return { ...(setup.deferredInput ?? { route: null, record: null, input: null }),
+        setup: { operationId: setup.operationId, queryOperationId: operationId, target, identity, reference: setup.reference, creation: setup.creation, binding: setup.binding, issue: setup.issue } }
+    }
+    if (original) {
+      if (!original.moteMain || !sameMotePreferencesTarget(target, original.moteMain.target) ||
+          original.moteMain.deferredInput?.operationId !== operationId || query && !isDeepStrictEqual(query, original.moteMain.deferredInput))
+        throw new AgentMuxError('This operation belongs to another original Main request. Keep its original input.', 'AGENT_PROMPT_OPERATION_CONFLICT')
+      return await settledSetup(Boolean(query && !route))
+    }
+    if (route) {
+      if (query && route.intentDigest !== digest)
+        throw new AgentMuxError('This Main operation already belongs to another input or an exact original Session. Inspect that request.', 'AGENT_PROMPT_OPERATION_CONFLICT')
+      return await this.moteMainInput('space.mote.dialogue.input.inspect', observed, context)
+    }
+    if (!query) return { route: null, record: null, input: null }
+    const main = await owner.readCurrentMoteMain(target, context.signal)
+    if (main.status !== 'ready' || !main.identity || main.identity.hostId !== identity.hostId ||
+        main.identity.moteId !== identity.moteId || !main.roleRevision)
+      throw new AgentMuxError(main.issue ?? 'The current Main role is unconfirmed. Keep the Thread and original message.', 'MOTE_MAIN_CHANGED')
+
+    let rollover: import('./mote/main-period.js').MoteMainRolloverDecision | undefined
+    if (main.current) {
+      const { hostId, sessionId } = main.current
+      const scopes = (await this.clients()).filter(scope => scope.hostId === hostId)
+      const scope = scopes.length === 1 ? scopes[0] : undefined
+      const session = scope && !this.endpointUnverified(scope.client) ? await scope.client.readAgentSession(sessionId) : null
+      if (!scope || !session || session.agentSessionId !== sessionId)
+        throw new AgentMuxError('The current Main Session is unconfirmed. Keep the Thread and original message.', 'CONTROL_UNAVAILABLE')
+      const status = await scope.client.statusAgent(sessionId).catch(() => null)
+      if (status && status.run.runId !== session.run.runId)
+        throw new AgentMuxError('The current Main Run changed during input preparation. Keep the original Thread message.', 'MOTE_MAIN_CHANGED')
+      const recovery = status?.run.state === 'exited' || status?.run.state === 'interrupted'
+        ? { operationId: 'mote-thread-resume:' + this.threadQueryDigest([identity.hostId, identity.moteId, operationId]) } : undefined
+      const retainsTerminal = status?.run.state === 'running' && !session.pendingInteraction && originalTerminal &&
+        originalTerminal.hostId === hostId && originalTerminal.agentSessionId === sessionId &&
+        originalTerminal.expectedRoleRevision === main.roleRevision && originalTerminal.expectedRun.runId === session.run.runId
+      const delivery = await this.moteMainInput('space.mote.dialogue.input.submit', {
+        target, expectedRoleRevision: main.roleRevision, ...(recovery ? { recovery } : {}),
+        input: { ...query, ...optionalInputEpoch(session.inputEpoch), agentSessionId: sessionId, expectedRun: session.run,
+          admissionIntent: { kind: recovery || retainsTerminal ? 'manual-actor' : 'session-conversation' }, execution: 'immediate' }
+      }, threadContext)
+      if (delivery.disposition !== 'rollover-required' || !delivery.rollover?.decision) return delivery
+      rollover = { ...delivery.rollover.decision, creationOperationId }
+    }
+    const preferences = await this.ports.moteQuickPreferences?.read({ kind: 'quick', target, includeChoices: false })
+    const baseline = preferences && moteQuickBaseline(preferences)
+    if (!baseline || (baseline.document?.revision ?? null) !== main.documentRevision ||
+        !isDeepStrictEqual(baseline.defaults.conversation ?? null, main.current))
+      throw new AgentMuxError('The original Main settings changed before starting a successor. Keep the Thread and original message.', 'MOTE_MAIN_CHANGED')
+    const executorId = await this.chooseMoteMainExecutor(target, baseline.defaults)
+    await owner.assertCurrent(main, context.signal)
+    const opened = await this.call('agent.open', {
+      operationId: creationOperationId, content: { kind: 'new-agent', executorId },
+      destination: { spaceId: target.spaceId, zoneId: target.zoneId, newTab: true }, focus: false,
+      moteMain: { target, baseline: moteMainBaseline(baseline), expectedRoleRevision: main.roleRevision,
+        sourceOperationId: creationOperationId + ':source', bindOperationId: creationOperationId + ':bind',
+        deferredInput: query, ...(rollover ? { rollover, handover: true } : {}) }
+    }, threadContext)
+    const result = await settledSetup(true)
+    if (result.setup && !result.setup.issue && opened.issues[0]?.message) result.setup.issue = opened.issues[0].message
+    return result
+  }
+
   /** Logical intake adds only an immutable route to the original journal. Original Core remains the sole input owner. */
   private async moteMainInput(method: 'space.mote.dialogue.input.submit' | 'space.mote.dialogue.input.inspect', input: import('./mote/dialogue.js').MoteDialogueInputSubmit | import('./mote/dialogue.js').MoteDialogueInputRead, context: AgentMuxRpcCallContext): Promise<import('./mote/dialogue.js').MoteDialogueInputInspection> {
     const owner=this.ports.moteDialogue?.mainInput
@@ -5445,7 +5575,9 @@ export class AgentMuxRpcService {
       const canonical = (value: unknown): unknown => Array.isArray(value) ? value.map(canonical) : value && typeof value === 'object'
         ? Object.fromEntries(Object.entries(value).filter(([,v]) => v !== undefined).sort(([a],[b]) => a < b ? -1 : a > b ? 1 : 0).map(([k,v]) => [k,canonical(v)])) : value
       const {preparationRetry:_preparationRetry,...stableIntent} = submit
-      const digest = createHash('sha256').update(JSON.stringify(canonical({input:stableIntent,...(recovery ? {recovery:{operationId:recovery.operationId}} : {})}))).digest('hex')
+      const thread = context.moteThread
+      const digest = thread?.queryOperationId === submit.operationId && sameMotePreferencesTarget(thread.target, input.target)
+        ? thread.digest : createHash('sha256').update(JSON.stringify(canonical({input:stableIntent,...(recovery ? {recovery:{operationId:recovery.operationId}} : {})}))).digest('hex')
       const key = {kind:'prompt' as const,agentSessionId:submit.agentSessionId,expectedRun:submit.expectedRun,submissionId:submit.operationId}
       const expectedRoleRevision = (input as import('./mote/dialogue.js').MoteDialogueInputSubmit).expectedRoleRevision
       if (route) {
