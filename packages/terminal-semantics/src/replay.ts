@@ -6,7 +6,7 @@ export function* interleaveTerminalReplay<R extends { throughByte: number }>(
   startByte: number,
   chunks: readonly ReplayChunk[],
   resizes: readonly R[],
-  { invalidOrder, onResize }: { invalidOrder(): never; onResize(resize: R): void }
+  invalidOrder: () => never
 ): Generator<({ type: 'data' } & ReplayChunk) | ({ type: 'resized' } & R), number> {
   let cursor = startByte
   let resizeIndex = 0
@@ -15,7 +15,6 @@ export function* interleaveTerminalReplay<R extends { throughByte: number }>(
       const resize = resizes[resizeIndex]!
       if (resize.throughByte < cursor) invalidOrder()
       if (resize.throughByte !== cursor) break
-      onResize(resize)
       resizeIndex += 1
       yield { type: 'resized', ...resize }
     }

@@ -80,11 +80,10 @@ export function createMobileTerminalReader({ client, agentSessionId, canvas, rep
       if (step.type === 'restore') {
         if (preserve) continue
         const checkpoint = step.checkpoint
-        const policy = terminalCheckpointHistoryPolicy(checkpoint)
-        if (policy.status !== 'observed') return
+        if (historyPolicy?.status !== 'observed') return
         canvas.reset()
         await applyTerminalCheckpoint(canvas, checkpoint, step.restoreBytes, {
-          scrollbackRows: policy.scrollbackRows,
+          scrollbackRows: historyPolicy.scrollbackRows,
           write: bytes => restoreTerminalCheckpoint(bytes, write),
           isCancelled: () => closed
         })

@@ -1540,10 +1540,9 @@ function TerminalViewOwner({
           if (step.type === 'restore') {
             if (preserve) continue
             const checkpoint = step.checkpoint
-            const policy = terminalCheckpointHistoryPolicy(checkpoint)
-            if (policy.status !== 'observed') return false
+            if (historyPolicy?.status !== 'observed') return false
             await applyTerminalCheckpoint(terminal, checkpoint, step.restoreBytes, {
-              scrollbackRows: policy.scrollbackRows,
+              scrollbackRows: historyPolicy.scrollbackRows,
               resize: size => viewport.acceptOwnerSize(size),
               write: bytes => restoreTerminalCheckpoint(bytes, async data => {
                 if (!disposed) await writeTerminal(data, 'checkpoint')

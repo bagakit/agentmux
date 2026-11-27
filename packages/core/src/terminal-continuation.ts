@@ -56,7 +56,6 @@ export function assertTerminalCheckpointRestore(checkpoint: AgentMuxTerminalChec
   const prefix = continuationCursor(checkpoint.resizeAfterRestoreBytes)
   if (!(restoreBytes instanceof Uint8Array) || prefix > restoreBytes.byteLength) invalidContinuation()
   if (checkpoint.restoreScrollbackRows !== null) continuationCursor(checkpoint.restoreScrollbackRows)
-  terminalCheckpointHistoryPolicy(checkpoint)
 }
 
 /** Validate the original Attachment DTO at another client boundary. */
@@ -75,11 +74,12 @@ export function parseTerminalContinuation(value: unknown, snapshot: {
     const terminal = continuationRecord(value, ['type', 'checkpoint', 'restoreBytes', 'resizes'])
     const checkpoint = continuationRecord(terminal.checkpoint, ['runId', 'throughByte', 'resizeRevision', 'size', 'restoreSize', 'restoreScrollbackRows', 'resizeAfterRestoreBytes'], ['historyPolicy'])
     let throughByte = continuationCursor(checkpoint.throughByte), currentRevision = continuationCursor(checkpoint.resizeRevision)
-    continuationSize(checkpoint.size)
     if (checkpoint.runId !== snapshot.run.runId || throughByte > latest ||
       !(terminal.restoreBytes instanceof Uint8Array) || terminal.restoreBytes.byteLength < 1 ||
       terminal.restoreBytes.byteLength > 32 * 1024 * 1024 || !Array.isArray(terminal.resizes) || terminal.resizes.length > 1024) return invalidContinuation()
-    assertTerminalCheckpointRestore(checkpoint as AgentMuxTerminalCheckpoint, terminal.restoreBytes)
+    const restore = checkpoint as AgentMuxTerminalCheckpoint
+    assertTerminalCheckpointRestore(restore, terminal.restoreBytes)
+    terminalCheckpointHistoryPolicy(restore)
     for (const item of terminal.resizes) {
       const resize = continuationRecord(item, ['throughByte', 'resizeRevision', 'size'])
       const at = continuationCursor(resize.throughByte), nextRevision = continuationCursor(resize.resizeRevision)
@@ -110,13 +110,6 @@ export function* terminalContinuationSteps(snapshot: {
   }
   const { checkpoint, resizes } = terminal
   yield { type: 'restore', checkpoint, restoreBytes: terminal.restoreBytes }
-  let revision = checkpoint.resizeRevision
-  const endByte = yield* interleaveTerminalReplay(checkpoint.throughByte, snapshot.replay, resizes, {
-    invalidOrder: invalidContinuation,
-    onResize(resize) {
-      if (resize.resizeRevision !== revision + 1) invalidContinuation()
-      revision = resize.resizeRevision
-    }
-  })
-  if (endByte !== snapshot.run.latestOutputBytes || revision !== snapshot.resizeRevision) invalidContinuation()
+  const endByte = yield* interleaveTerminalReplay(checkpoint.throughByte, snapshot.replay, resizes, invalidContinuation)
+  if (endByte !== snapshot.run.latestOutputBytes) invalidContinuation()
 }
