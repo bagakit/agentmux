@@ -11,12 +11,13 @@ import { moteChatJourneyFixture as journey } from './fixtures/mote-chat-journey.
 import { feishuConfig, feishuPayload, feishuSdkTransport } from './fixtures/feishu.js'
 import { feishuCardElements, feishuPublicationHttp } from './fixtures/feishu-publication.js'
 import { objectCliEnvironment, runCompiledObjectCli } from '../../core/test/helpers/object-cli-rpc.js'
+import { runSourceObjectCli } from '../../core/test/helpers/source-object-cli.js'
 
 const fixture = (protocol: 'feishu' | 'signed-room' = 'feishu') => journey(4, 60_000, 'headless', false, 'grok', undefined, 'bound', protocol)
 
-async function connectionReplyCli(f: Awaited<ReturnType<typeof fixture>>, path: string, args: string[]) {
+async function connectionReplyCli(f: Awaited<ReturnType<typeof fixture>>, path: string, args: string[], run = runCompiledObjectCli) {
   const { agentSessionId, capability } = f.credentials(0)
-  const result = await runCompiledObjectCli(['--endpoint', 'unix:' + path, 'connection', 'reply', ...args],
+  const result = await run(['--endpoint', 'unix:' + path, 'connection', 'reply', ...args],
     objectCliEnvironment(f.root, { AGENTMUX_AGENT_SESSION_ID: agentSessionId, AGENTMUX_AGENT_CAPABILITY: capability, NODE_NO_WARNINGS: '1' }))
   return JSON.parse(result.code === 0 ? result.stdout : result.stderr)
 }
@@ -82,9 +83,13 @@ it('discovers the exact reply capability in trusted input and sends through the 
 
 it('keeps the exact renamed Main author in Feishu private replies while its optional avatar is slow or missing', async () => {
   const socket = feishuSdkTransport(), author = 'original-external-user', room = 'oc_original_private'
+  let uploads = 0, uploadUnknown = false
   const platform = await feishuPublicationHttp(call => {
     if (call.path.includes('/application/v6/')) return { status: 200, body: { code: 0, data: { app: { app_id: feishuConfig.application.appId, creator_id: author } } } }
-    if (call.path.endsWith('/im/v1/images')) return { status: 200, body: { code: 0, data: { image_key: 'img_original_mote' } } }
+    if (call.path.endsWith('/im/v1/images')) {
+      uploads++
+      return { status: 200, body: { code: 0, data: uploadUnknown ? {} : { image_key: 'img_original_mote_' + uploads } } }
+    }
   })
   try {
     const f = await journey(0, 60_000, 'headless', false, 'grok', undefined, 'bound', 'signed-room', 'local', {
@@ -97,7 +102,10 @@ it('keeps the exact renamed Main author in Feishu private replies while its opti
     expect(saved.configuration.creator).toMatchObject({ userId: author })
     const originalDirectory = await realpath(f.topic.physicalDirectoryPath!)
     const image = await saveObjectAvatarFile(originalDirectory, imagePng())
-    await writeFile(f.configurationPath, JSON.stringify({ ...f.config, appearance: { spaceObjectIcons: { [f.target.spaceId]: image } } }))
+    const setAvatar = (avatar: typeof image) => writeFile(f.configurationPath, JSON.stringify({
+      ...f.config, appearance: { spaceObjectIcons: { [f.target.spaceId]: avatar } },
+    }))
+    await setAvatar(image)
     const rename = (name: string, expectedNameRevision: number) => f.sdk.call('agent.rename', {
       agentSessionId: 'original-main', name, expectedNameRevision, operationId: 'name-' + expectedNameRevision,
     })
@@ -114,48 +122,100 @@ it('keeps the exact renamed Main author in Feishu private replies while its opti
       await delivered(f, source.ingressId)
       const selector = ['--source', source.input!.messageId, '--operation-id', 'reply-' + id]
       const body = 'Original reply for ' + id.replaceAll('-', ' ')
-      expect(await connectionReplyCli(f, f.endpoint.path, [...selector, '--text', body])).toMatchObject({ ok: true })
-      await vi.waitFor(async () => {
-        expect(await connectionReplyCli(f, f.endpoint.path, ['inspect', ...selector])).toMatchObject({
-          ok: true, result: { deliveries: [{ state: 'confirmed', address: { replyToMessageId: source.externalMessageId } }] },
+      const reply = (...args: string[]) => connectionReplyCli(f, f.endpoint.path, args, runSourceObjectCli)
+      const inspect = () => reply('inspect', ...selector)
+      const submitted = await reply(...selector, '--text', body)
+      expect(submitted, JSON.stringify(submitted)).toMatchObject({ ok: true })
+      const receipt = await vi.waitFor(async () => {
+        const saved = await inspect()
+        expect(saved, JSON.stringify(saved)).toMatchObject({
+          ok: true, result: { deliveries: [{ state: 'confirmed', address: { replyToMessageId: source.externalMessageId },
+            receipt: { state: 'confirmed', mapping: { address: { replyToMessageId: source.externalMessageId } } } }] },
         })
-      })
+        return saved.result.deliveries[0]
+      }, { timeout: 7_000 })
       const replies = platform.messageCalls().filter(call => call.method === 'POST' && call.path === '/open-apis/im/v1/messages/' + encodeURIComponent(id) + '/reply')
       expect(replies).toHaveLength(1)
       const card = JSON.parse(JSON.parse(replies[0]!.body).content)
       const elements = feishuCardElements(card)
       expect(elements.map(element => element.content)).toContain(body)
-      return elements[0]
+      expect(JSON.stringify(receipt.presentation)).not.toContain('img_original_mote_')
+      return { identity: elements[0], avatar: receipt.presentation?.avatar, inspect }
     }
 
     await rename('Original Main', 0)
-    expect(await send('before-rename')).toMatchObject({ text: { content: 'Original Main · Agent' }, icon: { tag: 'custom_icon', img_key: 'img_original_mote' } })
+    expect(await send('before-rename')).toMatchObject({
+      identity: { text: { content: 'Original Main · Agent' }, icon: { tag: 'custom_icon', img_key: 'img_original_mote_1' } },
+      avatar: { source: 'selected', preparation: 'available', upload: 'confirmed', render: 'custom' },
+    })
     await rename('Renamed Main', 1)
-    expect(await send('after-rename')).toMatchObject({ text: { content: 'Renamed Main · Agent' }, icon: { tag: 'custom_icon', img_key: 'img_original_mote' } })
+    const renamed = await send('after-rename')
+    expect(renamed).toMatchObject({
+      identity: { text: { content: 'Renamed Main · Agent' }, icon: { tag: 'custom_icon', img_key: 'img_original_mote_1' } },
+      avatar: { source: 'selected', preparation: 'available', upload: 'reused', render: 'custom' },
+    })
+    const beforeRestart = platform.messageCalls().filter(call => call.method === 'POST' && call.path.endsWith('/reply')).length
+    const sockets = socket.sockets.length
+    await f.restart()
+    await vi.waitFor(() => expect(socket.sockets.length).toBeGreaterThan(sockets))
+    expect((await renamed.inspect()).result.deliveries[0].presentation.avatar).toEqual(renamed.avatar)
+    expect(platform.messageCalls().filter(call => call.method === 'POST' && call.path.endsWith('/reply'))).toHaveLength(beforeRestart)
+    expect(await send('after-host-reopen')).toMatchObject({
+      identity: { text: { content: 'Renamed Main · Agent' }, icon: { tag: 'custom_icon', img_key: 'img_original_mote_1' } },
+      avatar: { upload: 'reused', render: 'custom' },
+    })
+
     await unlink(join(originalDirectory, '.agentmux', 'avatars', image.fileName))
-    expect(await send('missing-avatar')).toMatchObject({ text: { content: 'Renamed Main · Agent' }, icon: { tag: 'standard_icon', token: 'robot_outlined' } })
-    expect(platform.calls.filter(call => call.path.endsWith('/im/v1/images'))).toHaveLength(1)
+    const missing = await send('missing-avatar')
+    expect(missing).toMatchObject({
+      identity: { text: { content: 'Renamed Main · Agent' }, icon: { tag: 'standard_icon', token: 'robot_outlined' } },
+      avatar: { source: 'selected', preparation: 'unavailable', render: 'fallback' },
+    })
+    expect(missing.avatar).not.toHaveProperty('upload')
+    expect(uploads).toBe(1)
     await saveObjectAvatarFile(originalDirectory, imagePng())
 
     const pending = Promise.withResolvers<void>()
     const read = ScratchTopics.prototype.avatarTargetDirectory
+    const entered = Promise.withResolvers<void>()
     const slow = vi.spyOn(ScratchTopics.prototype, 'avatarTargetDirectory').mockImplementation(async function (this: ScratchTopics, ...args) {
-      await pending.promise
+      if (slow.mock.calls.length === 1) {
+        entered.resolve()
+        await pending.promise
+      }
       return read.apply(this, args)
     })
     try {
-      expect(await send('avatar-reading')).toMatchObject({ text: { content: 'Renamed Main · Agent' } })
+      const reading = send('avatar-reading')
+      await entered.promise
+      expect(await reading).toMatchObject({
+        identity: { text: { content: 'Renamed Main · Agent' } },
+        avatar: { source: 'selected', preparation: 'unconfirmed', render: 'fallback' },
+      })
       await rename('Latest Main', 2)
       expect(await send('renamed-during-avatar-read')).toMatchObject({
-        text: { content: 'Latest Main · Agent' }, icon: { tag: 'standard_icon', token: 'robot_outlined' },
+        identity: { text: { content: 'Latest Main · Agent' }, icon: { tag: 'standard_icon', token: 'robot_outlined' } },
+        avatar: { preparation: 'unconfirmed', render: 'fallback' },
       })
       expect(slow).toHaveBeenCalledOnce()
+      await setAvatar(await saveObjectAvatarFile(originalDirectory, imagePng(256, 256, [22, 110, 171])))
+      expect(await send('replace-during-avatar-read')).toMatchObject({
+        identity: { text: { content: 'Latest Main · Agent' }, icon: { tag: 'custom_icon', img_key: 'img_original_mote_2' } },
+        avatar: { source: 'selected', preparation: 'available', upload: 'confirmed', render: 'custom' },
+      })
     } finally {
       pending.resolve()
       slow.mockRestore()
     }
+    await setAvatar(await saveObjectAvatarFile(originalDirectory, imagePng(256, 256, [29, 62, 173])))
+    uploadUnknown = true
+    expect(await send('unknown-avatar-upload')).toMatchObject({
+      identity: { text: { content: 'Latest Main · Agent' }, icon: { tag: 'standard_icon', token: 'robot_outlined' } },
+      avatar: { source: 'selected', preparation: 'available', upload: 'unknown', render: 'fallback' },
+    })
+    expect(uploads).toBe(3)
   } finally { await platform.close() }
-}, 30_000)
+}, 60_000)
 
 it('retains confirmed Feishu body delivery when the native address details are missing or different', async () => {
   let room: string | undefined

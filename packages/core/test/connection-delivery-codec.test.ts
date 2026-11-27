@@ -43,6 +43,14 @@ describe('finite original delivery DTO', () => {
     for (const value of [{ state: 'unknown', reason: 'original-speech-withdrawn' }, { state: 'confirmed', mapping: { messageId: 'message' }, reason: 'platform-rejected' }, { state: 'not-applied', reason: 'platform-rejected', mapping: { messageId: 'message' } }]) expect(() => parseConnectionDeliveryReceipt(value)).toThrow()
     expect(() => parseConnectionDelivery({ ...deliveryFact(), state: 'confirmed', mapping: { messageId: 'original' }, receipt: { state: 'confirmed', mapping: { messageId: 'other' } } })).toThrow()
   })
+  it('preserves redacted avatar stages independently of message delivery', () => {
+    const delivery = { ...deliveryFact(), state: 'confirmed', mapping: { messageId: 'original' } }
+    const avatar = { source: 'selected', preparation: 'available', upload: 'unknown', render: 'fallback' }
+    expect(parseConnectionDelivery({ ...delivery, presentation: { avatar } }).presentation?.avatar).toEqual(avatar)
+    expect(parseConnectionDelivery(delivery)).not.toHaveProperty('presentation')
+    for (const attempted of [{ render: ['custom'] }, { source: 'false-observation' }, { upload: 'unknown', imageKey: 'private' }, { path: 'private' }])
+      expect(() => parseConnectionDelivery({ ...delivery, presentation: { avatar: attempted } })).toThrow()
+  })
   it('correlates bounded pages and continuations with the exact requested Connection and Binding revision', () => {
     const first = deliveryFact('z-first'), second = deliveryFact('a-second')
     expect(parseConnectionDeliveryResult('connection.delivery.ls', { deliveries: [first, second], next: second.operationId }, { ...scope, limit: 2 })).toEqual({ deliveries: [first, second], next: second.operationId })
