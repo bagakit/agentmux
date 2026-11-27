@@ -576,6 +576,8 @@ it('saves the exact selected device map location, projects it alongside zero and
   await dom.click('.mesh-locations-panel [data-settings-save-bar] button')
   await vi.waitFor(() => expect(pin('saved:host:neighbor-farm')?.getAttribute('data-world-y')).toBe('125'))
   expect(pin('saved:host:neighbor-farm')?.getAttribute('data-world-x')).toBe('250')
+  const firstNode = dom.container.querySelector('[aria-label="Map nodes"] [data-geography-row]')
+  expect(firstNode?.getAttribute('data-geography-row')).toBe('saved:host:neighbor-farm')
   expect(dom.container.querySelector('.mesh-explorer__canvas .mesh-geography__grid [data-equator]')?.getAttribute('y1')).toBe('250')
   expect(pin('saved:host:selected-farm')).toBeNull()
   expect(dom.container.querySelector('[aria-label="Map nodes"]')?.textContent).toContain('Location unknown')
