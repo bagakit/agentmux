@@ -361,7 +361,7 @@ it('a reader without the original binding cannot clear a healthy owner request',
   await Reflect.get(observer, 'recoverPendingInteractionResponses').call(observer, [])
   expect((await h.store.readMetadata(sid))?.pendingInteraction?.request,
     'missing local binding is not original request completion').toEqual(request)
-  expect(observer.agentSession(sid).pendingInteraction?.request.responseUnavailableReason).toMatch(/original ACP binding/u)
+  expect(observer.agentSession(sid).pendingInteraction?.request.responseUnavailableReason).toContain('unavailable to this reader')
   expect(h.client.agentSession(sid).pendingInteraction?.request.responseUnavailableReason).toBeUndefined()
   expect(await h.client.respondAgentInteraction(h.input(request))).toMatchObject({ delivery: 'acp-acknowledged' })
   expect(h.responses).toEqual([{ id: 'owner-still-waiting', decision: { outcome: 'selected', optionId: 'allow' } }])
