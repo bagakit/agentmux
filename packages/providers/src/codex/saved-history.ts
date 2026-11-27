@@ -64,7 +64,7 @@ export function createCodexSavedHistory<Text extends { length: number }, Context
   function legacyFinal(record: Record<string, unknown>, nativeSessionId: string) {
     const payload = object(record.payload)
     return record.type === 'event_msg' && payload.type === 'agent_message' && payload.phase === 'final_answer' &&
-      payload.delivery === undefined && isNativeText(payload.message) && payload.message.length > 0 &&
+      payload.delivery === undefined && isNativeText(payload.message) &&
       sameSource(payload, nativeSessionId) ? payload.message : undefined
   }
 
@@ -134,8 +134,11 @@ export function createCodexSavedHistory<Text extends { length: number }, Context
     }
     const body = canonical?.body ?? [first!]
     let last = end
-    const finish = (): FinalSpeech<Text> => ({ end: last, ...(canonical ? { nativeItemId: canonical.id } : {}),
-      parts: [{ kind: 'text', text: nativeTextConcat(...body) }] })
+    const finish = (): FinalSpeech<Text> | undefined => {
+      if (!body.some(part => part.length > 0)) return undefined
+      return { end: last, ...(canonical ? { nativeItemId: canonical.id } : {}),
+        parts: [{ kind: 'text', text: nativeTextConcat(...body) }] }
+    }
     for (; next; next = await reader.readAt(next.end)) {
       const payload = object(next.value.payload)
       if (finalBookkeeping(next.value, nativeSessionId, turnId)) continue
