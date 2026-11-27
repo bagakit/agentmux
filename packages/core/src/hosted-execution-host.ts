@@ -39,7 +39,7 @@ function validBase64(line: string): boolean {
 type TerminalPort = Pick<AgentMuxHostedClient, 'prepareTerminal' | 'createPreparedTerminal' | 'attachTerminal' |
   'writeTerminal' | 'readRunReplay' | 'releaseRunAttachment' | 'removeTerminal' | 'stopTerminal' | 'listRuns' | 'runtimeIdentity' | 'onStatusEvent' | 'onRunEvent' | 'dispose'>
 
-/** Lifecycle calls take the exact Run reference; the full projection is not a valid request. */
+/** Hosted control calls address the Run by its exact RPC reference. */
 const runRef = (run: AgentMuxRun): { runId: string } => ({ runId: run.runId })
 
 /** Settle `work` by the call's deadline or abort. A late reply is ignored here; its owner keeps its identity. */
@@ -250,7 +250,7 @@ export class HostedExecutionHost implements ExecutionHost {
       for (const part of parts) {
         if (finished) { await done; break }
         inputOperationId = mintObjectId()
-        const writing = client.writeTerminal(run, { ownerInstanceId: client.runtimeIdentity().instanceId,
+        const writing = client.writeTerminal(runRef(run), { ownerInstanceId: client.runtimeIdentity().instanceId,
           operationId: inputOperationId, expectedByte, data: part + '\n' })
         // Native result completion can precede its last input ACK. It ends this command without
         // issuing any further input; cancellation instead preserves that original ACK as unknown.
