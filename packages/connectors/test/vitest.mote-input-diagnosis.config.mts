@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 import { dirname, relative, resolve } from 'node:path'
 import { defineConfig } from 'vitest/config'
 import original from './vitest.mote-chat.config.mts'
+import { workspaceSourceExport } from '../../core/test/helpers/workspace-source-export.mjs'
 
 const root = resolve(import.meta.dirname, '../../..')
 const mutation = process.env.MOTE_INPUT_DIAGNOSIS_MUTANT
@@ -26,7 +27,7 @@ export default defineConfig({ ...original, root, cacheDir: resolve(root, '.local
       const entry = JSON.parse(readFileSync(manifestPath, 'utf8')).exports[parts.length ? './' + parts.join('/') : '.']?.import
       if (name === 'identity' && parts[0] === 'runtime-source') return resolve(directory, 'dist/runtime-source.js')
       if (name === 'identity' && parts[0] === 'runtime') return resolve(directory, 'src/runtime-entry.ts')
-      if (entry?.startsWith('./dist/')) return resolve(directory, 'src', entry.slice(7).replace(/^src\//u, '').replace(/\.js$/u, '.ts'))
+      if (entry?.startsWith('./dist/')) return workspaceSourceExport(root, source)
     }
     if (!importer || !source.startsWith('.')) return
     const path = resolve(dirname(importer), source)
