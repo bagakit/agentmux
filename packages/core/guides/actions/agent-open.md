@@ -24,13 +24,18 @@ Submitting a Takeover requires the original person or device. A managed Agent ca
 discover candidates with its own credential. For Takeover, use
 `agent open --executor EXECUTOR --takeover-source FILE|-` with an
 explicit `--operation-id` and an existing background destination. The source JSON is
-`{hostId,agentSessionId,organization:{runtimeId,spaceId}|null,expectedRun?,expectedRuntimeId?}`. A saved
+`{hostId,agentSessionId,organization:{runtimeId,spaceId}|null,expectedRun?,expectedRuntimeId?,closeOperationId?}`. A saved
 native-only source instead retains `{hostId,nativeSource,executorId,organization:null}`
 from native discovery; never invent a managed SID. Preserve `expectedRuntimeId` whenever
 the source route or original execution Region supplies that exact Runtime; unknown
 does not authorize guessing local. Core verifies the original source,
-generates its context prompt and creates a separate Agent. The original Session, Run,
-positions and drafts remain. Choose the execution Host/Runtime independently with the
+generates its context prompt and creates a separate Agent. The original Session stays open by default.
+To close it after confirmed delivery, include its exact `expectedRun` and a separate
+`closeOperationId` in the source JSON. Keep both operation IDs. The opening reply
+reports the Stop receipt in `sourceStop`; a `source-stop` issue leaves the new Agent
+available. On the original source Host, use `agent stop inspect --session SID --run RUN
+--operation-id STOP_ID` to check retirement. Inspection never dispatches Stop. Original
+history stays available through `agent context`. Choose the execution Host/Runtime independently with the
 original `--agent-host`/`--agent-runtime` pair when needed; a Host alias from the old
 Core is not automatically a route in the new Core. An unavailable history read keeps
 its exact diagnosis and available material rather than asserting empty history.
