@@ -2,6 +2,7 @@ import { MoteActivityConversation } from './MoteActivityConversation'
 import { CapturedProcessRecord } from '@agentmux/client-ui/components/CapturedProcessRecord'
 import { conversationItemRef, conversationRecordId } from '@agentmux/core/conversation'
 import { ConversationCoverage } from '@agentmux/client-ui/components/ConversationCoverage'
+import { ContentCopyButton } from '@agentmux/client-ui/components/ContentCopyButton'
 import type { ConversationPresentationController } from '@agentmux/client-ui/use-conversation-record-layout'
 import { type AgentConversationRecord, type ConversationItemRef } from '@agentmux/core/conversation'
 import { projectConversationWindow, type ConversationRecord } from '@agentmux/client-ui/conversation-records'
@@ -67,6 +68,25 @@ const ThemeNavigationUpIcon = semanticIconComponent('navigation.up')
 const ThemeNavigationBackIcon = semanticIconComponent('navigation.back')
 const ThemeLayoutCollapseAllIcon = semanticIconComponent('layout.collapse-all')
 
+function EarlierReadDetails({ reason }: { reason: string }) {
+  const id = useId()
+  const [open, setOpen] = useState(false)
+  return <>
+    <button type="button" className="activity-feed__reading-action activity-feed__read-details-trigger" aria-label="Earlier read details"
+      title="Earlier read details" popoverTarget={id} aria-controls={id} aria-expanded={open}>
+      <SemanticIcon name="status.info" size={13} aria-hidden="true" />
+    </button>
+    <section id={id} className="activity-feed__read-details-panel" aria-label="Earlier read details" popover="auto"
+      onToggle={event => setOpen(event.newState === 'open')}>
+      {open && <>
+        <strong>Earlier read details</strong>
+        <pre tabIndex={0} aria-label="Full earlier read error">{reason}</pre>
+        <ContentCopyButton text={reason} identity={reason} label="Copy earlier read error" />
+      </>}
+    </section>
+  </>
+}
+
 function ConversationDirectionActions({ progress, hasEarlier, hasNewer, disabled, pending, error, earlier, newer }: {
   progress: RefObject<ConversationReadProgress | null>; hasEarlier: boolean; hasNewer: boolean;
   disabled: boolean; pending: boolean; error: string | null; earlier(): void; newer(): void
@@ -88,13 +108,11 @@ function ConversationDirectionActions({ progress, hasEarlier, hasNewer, disabled
       title={failed ? undefined : 'Read earlier conversation and process records in the original sequence'}
       data-read-error={failed ? 'true' : undefined} aria-busy={busy || undefined} onClick={earlier}>
       {busy ? <SemanticIcon name="status.loading" animation="spin" size={12} /> : <ThemeNavigationUpIcon size={12} aria-hidden="true" />}
-      {failed ? <span className="activity-feed__reading-failure" role="status" aria-live="polite">
-        <span>{busy ? 'Loading earlier…' : 'Retry loading earlier'}</span>
-        <span>{error || 'The original read failed.'}</span>
-      </span> : <span className="activity-feed__earlier-label" data-busy-label="Loading earlier…">
+      {failed ? <span role="status" aria-live="polite">{busy ? 'Loading earlier…' : 'Retry loading earlier'}</span> : <span className="activity-feed__earlier-label" data-busy-label="Loading earlier…">
         <span {...(busy ? { role: 'status', 'aria-live': 'polite' as const } : {})}>{busy ? 'Loading earlier…' : 'Earlier'}</span>
       </span>}
     </button> : null}
+    {hasEarlier && failed ? <EarlierReadDetails reason={error || 'The original read failed.'} /> : null}
     {hasNewer ? <button type="button" className="activity-feed__reading-action" disabled={unavailable}
       title="Continue reading newer conversation records" onClick={newer}>Newer</button> : null}
   </>

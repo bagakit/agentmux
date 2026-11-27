@@ -235,9 +235,20 @@
 .activity-feed__earlier-label { display: inline-grid; }
 .activity-feed__earlier-label::before { content: attr(data-busy-label); visibility: hidden; }
 .activity-feed__earlier-label::before, .activity-feed__earlier-label > span { grid-area: 1 / 1; }
-.activity-feed__reading-action[data-read-error='true'] { max-width: 100%; white-space: normal; text-align: left; color: var(--text-2); }
-.activity-feed__reading-failure { display: grid; gap: var(--sp-1); min-width: 0; }
-.activity-feed__reading-failure > span:last-child { color: var(--text-3); overflow-wrap: anywhere; }
+.activity-feed__reading-action[data-read-error='true'] { color: var(--text-2); }
+.activity-feed__reading:has(.activity-feed__read-details-panel) { anchor-name: --earlier-read-row; anchor-scope: --earlier-read-row; }
+.activity-feed__read-details-trigger { width: 24px; padding: 0; }
+.activity-feed__read-details-panel {
+  position: fixed; position-anchor: --earlier-read-row; position-area: block-end center; position-try-fallbacks: flip-block;
+  box-sizing: border-box; inline-size: min(22rem, calc(anchor-size(width) - 2 * var(--sp-3))); max-block-size: min(55dvh, 24rem);
+  margin: var(--sp-1) 0; padding: var(--sp-3); border: 1px solid var(--line); border-radius: var(--radius);
+  background: var(--surface-2); color: var(--text-2); box-shadow: var(--elev-2); font-size: var(--fs-meta);
+}
+.activity-feed__read-details-panel:popover-open { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; gap: var(--sp-2); }
+.activity-feed__read-details-panel pre {
+  margin: 0; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; font: inherit; line-height: 1.5;
+}
+.activity-feed__read-details-panel .content-copy { justify-self: start; }
 .activity-feed__reading-status { color: var(--text-2); animation: activity-reading-arrive var(--dur-fast) var(--ease-enter) both; }
 .activity-feed__reading-status > svg { flex: none; color: var(--blue); }
 @keyframes activity-reading-arrive { from { opacity: 0; transform: translateY(-2px); } to { opacity: 1; transform: translateY(0); } }
