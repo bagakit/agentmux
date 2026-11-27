@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import type { AgentDisplayState } from '@agentmux/core'
+import { projectConversationRecords } from '@agentmux/core/conversation'
+import type { AgentDisplayState, AgentSessionHistoryItem } from '@agentmux/core'
 import type { AgentTimelineItem } from '../src/shared/contracts.js'
 import {
   showEmptyState,
@@ -23,7 +24,6 @@ function item(overrides: Partial<AgentTimelineItem> = {}): AgentTimelineItem {
   }
 }
 
-const toolStep = () => item({ id: 'tool', kind: 'tool_call', title: 'Bash', toolName: 'Bash', toolInput: '{}' })
 
 describe('turn 在不在工作', () => {
   it('starting 与 working 算在工作', () => {
@@ -46,22 +46,17 @@ describe('「在进行」指示', () => {
     expect(showWorkingIndicator('working', [])).toBe(true)
   })
 
-  it('只有工具步骤、还没有助手正文时仍然显示', () => {
-    // 用户看到一串机器动作，仍然不知道 Agent 有没有在回应他。
-    expect(showWorkingIndicator('working', [toolStep()])).toBe(true)
-  })
-
-  it('助手正文一到就退场，不与正文并存造成两个「在动」的信号', () => {
-    expect(showWorkingIndicator('working', [toolStep(), item({ content: 'Here is the plan' })])).toBe(false)
-  })
-
-  it('还没吐出字的流式条目不算实质回答，指示继续留着', () => {
-    expect(showWorkingIndicator('working', [item({ status: 'streaming', content: '' })])).toBe(true)
-    expect(showWorkingIndicator('working', [item({ status: 'streaming', content: '   ' })])).toBe(true)
-  })
-
-  it('用户自己那条消息不算助手回答', () => {
-    expect(showWorkingIndicator('working', [item({ kind: 'user_message', content: 'go' })])).toBe(true)
+  it('仅原来源的本轮正文可以收起提示，即使另一个原生会话复用了同一个回合 ID', () => {
+    const source = { providerId: 'codex', nativeSessionId: 'native-A' }
+    const turnId = 'shared-turn'
+    const reply: AgentSessionHistoryItem = { id: 'response', kind: 'assistant-message', turnId, contentParts: [{ kind: 'text', text: 'Original reply' }] }
+    const records = projectConversationRecords({ executionHostId: 'local', agentSessionId: 'agent-1',
+      historyPage: { agentSessionId: 'agent-1', source, items: [reply], nextCursor: null } })
+    const handle = { kind: 'provider' as const, providerId: source.providerId, sessionId: source.nativeSessionId }
+    expect(records).toHaveLength(1)
+    expect(showWorkingIndicator('working', records, turnId, handle)).toBe(false)
+    expect(showWorkingIndicator('working', records, turnId, { ...handle, sessionId: 'native-B' })).toBe(true)
+    expect(showWorkingIndicator('working', records, turnId)).toBe(true)
   })
 
   it('没在工作就不显示，哪怕时间轴是空的', () => {
