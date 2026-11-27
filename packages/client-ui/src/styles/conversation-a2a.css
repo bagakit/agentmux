@@ -69,7 +69,15 @@
   padding-inline: var(--sp-4);
   anchor-scope: --mail-body, --mail-clock;
 }
-[data-a2a-original-message-id] > .log-turn > .log-turn__body { anchor-name: --mail-body; }
+[data-a2a-original-message-id] > .log-turn > .log-turn__body {
+  anchor-name: --mail-body;
+  line-height: 1.6;
+  > .log-turn__text .md { row-gap: var(--sp-4); }
+  > .log-turn__text .md-link[role='link']:not(:hover, :focus-visible) {
+    color: color-mix(in srgb, var(--green-2) 45%, var(--text-2));
+    text-decoration-color: color-mix(in srgb, currentColor 65%, transparent);
+  }
+}
 [data-a2a-original-message-id] .conversation-a2a-sent { anchor-name: --mail-clock; }
 .conversation-a2a-letter__mark > details { margin: 0; }
 :is(.conversation-a2a-letter__mark, .conversation-a2a-batch__receipt) > details > .conversation-receipt-mark {
