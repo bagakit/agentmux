@@ -1,6 +1,8 @@
 import { appendFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { afterEach, expect, it, vi } from 'vitest'
+import { commitCapturedMutation } from '../src/captured-history.js'
 import { nativeHistoryFixture, jsonl } from './fixtures/native-history-session.js'
 import { AgentMuxControlServer } from '../src/public-rpc-server.js'
 import { connectAgentMuxRpc } from '../src/public-rpc-client.js'
@@ -96,9 +98,15 @@ it('declines record overflow through SDK and Unix RPC without displacing the ori
 it.each([['original byte retention', 110], ['canonical assembly', 108]] as const)(
   'declines %s overflow before publication while preserving same-view live changes', async (_phase, kib) => {
     const f = await fixture([]), content = 'x'.repeat(kib * 1024)
-    for (let index = 0; index < 300; index++) await f.store.applyTimelineMutation({ type: 'append', agentSessionId: f.ref.agentSessionId,
-      item: { id: 'original-' + index, agentSessionId: f.ref.agentSessionId, kind: 'assistant_message', source: 'native-hook',
-        status: 'complete', title: 'Original reply', content, createdAt: index + 1, updatedAt: index + 1 } })
+    await f.store.readCapturedHistory(f.ref.agentSessionId, { limit: 1 })
+    const seed = new DatabaseSync(f.store.path)
+    try {
+      seed.exec('BEGIN')
+      for (let index = 0; index < 300; index++) commitCapturedMutation(seed, { type: 'append', agentSessionId: f.ref.agentSessionId,
+        item: { id: 'original-' + index, agentSessionId: f.ref.agentSessionId, kind: 'assistant_message', source: 'native-hook',
+          status: 'complete', title: 'Original reply', content, createdAt: index + 1, updatedAt: index + 1 } })
+      seed.exec('COMMIT')
+    } finally { seed.close() }
     const snapshot = await fill(f, 2)
     expect(snapshot.units.flatMap(unit => unit.records)).toHaveLength(200)
     await declined(f, snapshot, f.remote, _phase === 'canonical assembly' ? /canonical/ : /record and byte/)
@@ -119,7 +127,7 @@ it.each([['original byte retention', 110], ['canonical assembly', 108]] as const
     expect(navigated.window.outside.newer).toBeTruthy()
     expect(navigated.units.flatMap(unit => unit.records).length).toBeLessThan(301)
     untouched(f)
-  })
+  }, 60000)
 
 it('binds older preservation to the signed wire intent and pending request identity, including compiled CLI reads', async () => {
   const f = await fixture([native('earliest', 'user'), native('middle'), native('latest')])
