@@ -75,8 +75,9 @@ beforeEach(() => {
     constructor(private readonly receive: ResizeObserverCallback) {}
     observe(target: Element) {
       if (!target.matches('.activity-ruler__track')) return
-      const size = { inlineSize: trackWidth, blockSize: 14 }
-      this.receive([{ target, borderBoxSize: [size], contentRect: new DOMRect(0, 0, trackWidth, 14) } as ResizeObserverEntry], this)
+      const sizes = [{ inlineSize: trackWidth, blockSize: 14 }]
+      this.receive([{ target, borderBoxSize: sizes, contentBoxSize: sizes, devicePixelContentBoxSize: sizes,
+        contentRect: new DOMRect(0, 0, trackWidth, 14) }], this)
     }
     unobserve() {} disconnect() {}
   })
