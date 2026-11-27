@@ -143,6 +143,7 @@ export type ConversationMessageProps = {
   nativeResourceRecord?: ConversationNativeResourceRecord
   openHttpLink?: (url: string, event: LinkClickModifiers) => void
   onContinue?: () => void
+  selectionAction?: 'annotate' | 'quote'
   onSelectAnnotation?: (selection: ConversationAnnotationSelection) => void
   expandedTraces?: ReadonlySet<string>
   onToggleTrace?: (traceId: string, open: boolean) => void
@@ -217,7 +218,7 @@ function ConversationCollaborationOriginal({ parts, identity, hasResources }: {
 export function ConversationMessage({
   active = true, sendReceipt = false, compact: compactLayout = false, processContent = false, continuation = false, expandedContent = false, bodyExpanded, onBodyExpandedChange, expandedOriginals, onOriginalExpandedChange, detailsOnlyMetadata = false, sourceLabelsInDetails = false, recordTitle, messagePhase, recordedIdentity = false, nativeCollaboration: explicitNativeCollaboration, messageDetails, messageStatus, renderSubmissionOriginal, messageActions, located = false, copyText, onCopy, copyInParent = false,
   speaker: recordedSpeaker, conversationEvent, originalRole, sources, conversationSessionId, itemRef, inputSource, publicContent, declaredTrigger, inputContext, inputContextSource, showInputSource = true, executionHostId, describeSpeaker, name, providerId, content, contentBoundary = 'wire', a2aNotificationId, notificationRecords, locatedSourceKey, messageTiming, messageHeaderTime, messageBadge, contextInDetails, questionAnswers, questionDiagnostic, status, createdAt, timeFormatter, origin, workspaceRoot = '', homeDir = '', messageId = '',
-  openWorkspaceFile, readPastedImage, readHistoryResource, nativeResourceRecord, openHttpLink, onContinue, onSelectAnnotation, expandedTraces: controlledTraces, onToggleTrace: controlledToggle, traceDisclosure
+  openWorkspaceFile, readPastedImage, readHistoryResource, nativeResourceRecord, openHttpLink, onContinue, selectionAction = 'annotate', onSelectAnnotation, expandedTraces: controlledTraces, onToggleTrace: controlledToggle, traceDisclosure
 }: ConversationMessageProps) {
   const compact = Boolean(compactLayout)
   const nativeCollaboration = explicitNativeCollaboration ?? recordedSpeaker?.nativeCollaboration
@@ -450,7 +451,7 @@ export function ConversationMessage({
     time: embeddedContent ? null : messageHeaderTime ?? (messageTiming ? null : recordedTime),
     actions: hasCopyContent && !copyInParent || messageActions || headerDeclarations ? <span className="log-turn__actions" data-copy-state={copyState}>
       {hasMessageMenu ? <ConversationActionMenu key={JSON.stringify([recordSourceKey, messageId])} active={active} copied={copyState === 'copied'} onCopy={() => { void copyMessage() }}
-        annotation={canAnnotate && onSelectAnnotation ? { messageId, body: bodyRef, selected: selectedText, edit: onSelectAnnotation } : undefined}>{messageActions}{copyAction}</ConversationActionMenu> : <>{messageActions}{copyAction}</>}
+        annotation={canAnnotate && onSelectAnnotation ? { action: selectionAction, messageId, body: bodyRef, selected: selectedText, edit: onSelectAnnotation } : undefined}>{messageActions}{copyAction}</ConversationActionMenu> : <>{messageActions}{copyAction}</>}
       {headerDeclarations ? <ConversationDeclarations contexts={headerDeclarations} /> : null}
     </span> : null,
     feedback: copyState === 'failed' ? <span className="log-turn__copy-error" role="alert">{copyReadError ?? 'Copy failed'} · Retry Copy</span> : null,

@@ -37,7 +37,7 @@ function renderedPassages(body: HTMLElement | null) {
 
 export function ConversationActionMenu({ active, children, onCopy, copied, annotation }: {
   active: boolean; children: ReactNode; onCopy(): void; copied: boolean
-  annotation?: { messageId: string; body: RefObject<HTMLDivElement | null>; selected(): ConversationAnnotationSelection | undefined; edit(target: ConversationAnnotationSelection): void } | undefined
+  annotation?: { action: 'annotate' | 'quote'; messageId: string; body: RefObject<HTMLDivElement | null>; selected(): ConversationAnnotationSelection | undefined; edit(target: ConversationAnnotationSelection): void } | undefined
 }) {
   const [anchor, setAnchor] = useState<HTMLButtonElement | null>(null)
   const [panel, setPanel] = useState<HTMLDivElement | null>(null)
@@ -79,6 +79,8 @@ export function ConversationActionMenu({ active, children, onCopy, copied, annot
       else setPassages(choices)
     }
   }
+  const quoteToDraft = annotation?.action === 'quote'
+  const passageTitle = quoteToDraft ? '选择要引用的段落' : '选择要批注的段落'
   const menu = panel ? { panel, choose } : null
   return <OpenMessageMenu.Provider value={menu}>{children}
     <button type="button" className="log-turn__action conversation-actions-trigger" title="更多消息操作" aria-label="更多消息操作"
@@ -92,8 +94,8 @@ export function ConversationActionMenu({ active, children, onCopy, copied, annot
           setAnchor(event.currentTarget)
         }
       }}><SemanticIcon name="action.more" size={15} aria-hidden="true" /></button>
-    {active && anchor ? <ConversationDetailPopover anchor={anchor} id={id} title={passages ? '选择要批注的段落' : '消息操作'} onClose={close}>
-      <div className="conversation-commands" role="menu" aria-label={passages ? '选择要批注的段落' : '消息操作'} ref={setPanel}
+    {active && anchor ? <ConversationDetailPopover anchor={anchor} id={id} title={passages ? passageTitle : '消息操作'} onClose={close}>
+      <div className="conversation-commands" role="menu" aria-label={passages ? passageTitle : '消息操作'} ref={setPanel}
         onKeyDown={event => {
           const buttons = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)')].filter(button => !button.closest('[hidden]'))
           if (!buttons.length || !['ArrowDown','ArrowUp','Home','End'].includes(event.key)) return
@@ -104,10 +106,11 @@ export function ConversationActionMenu({ active, children, onCopy, copied, annot
         {passages ? <><button type="button" role="menuitem" className="conversation-command" onClick={() => setPassages(null)}>返回消息操作</button>
           {passages.length ? passages.map((node, index) => <button type="button" role="menuitem" className="conversation-command conversation-command--passage"
             key={index} onClick={() => choose(() => annotate(node))}>{(node.textContent ?? '').trim().slice(0, 160)}</button>)
-            : <p>展开消息后，选中想批注的原文。</p>}</> : null}<div hidden={Boolean(passages)}>
+            : <p>展开消息后，选中原文。</p>}</> : null}<div hidden={Boolean(passages)}>
           <div className="conversation-command-group"><ConversationMenuCommand label={copied ? '已复制完整消息' : '复制完整消息'} icon="action.copy" onSelect={onCopy} />
             {annotation ? <button type="button" role="menuitem" className="conversation-command" onClick={selectText}>
-              <SemanticIcon name="action.edit" size={14} aria-hidden="true"/><span>{selected.current ? '批注选中文字' : '批注一段文字'}</span><SemanticIcon name="navigation.disclosure" size={11} aria-hidden="true"/>
+              <SemanticIcon name={quoteToDraft ? 'action.quote' : 'action.edit'} size={14} aria-hidden="true"/>
+              <span>{quoteToDraft ? '引用到草稿' : selected.current ? '批注选中文字' : '批注一段文字'}</span><SemanticIcon name="navigation.disclosure" size={11} aria-hidden="true"/>
             </button> : null}</div>
           <div className="conversation-command-group" data-menu-section="knowledge"/>
           <div className="conversation-command-group conversation-command-group--replies" data-menu-section="replies" role="group" aria-label="快捷回复" />

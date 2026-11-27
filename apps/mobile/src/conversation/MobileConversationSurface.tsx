@@ -465,6 +465,7 @@ export function MobileConversationSurface({ client, agentSessionId, draftScope, 
     ...(client && agentSessionId ? { readHistoryResource } : {}),
     ...(openWorkspaceFile ? { openWorkspaceFile } : {}), ...(readPastedImage ? { readPastedImage } : {}),
     ...(openHttpLink ? { openHttpLink } : {}),
+    selectionAction: 'quote' as const,
     onSelectAnnotation: ({ messageId, quote }: Parameters<NonNullable<ConversationMessageProps['onSelectAnnotation']>>[0]) =>
       appendQuote(`引用会话 ${JSON.stringify(agentSessionId)}，消息 ${JSON.stringify(messageId)}：\n${quote.split('\n').map(line => `> ${line}`).join('\n')}`)
   }

@@ -35,7 +35,7 @@ import { completedNativeReply } from '../lib/conversation-files.js'
 import { conversationA2ANotificationId, conversationItemRef, type ConversationItemRef, type ConversationSourceRecord } from '@agentmux/core/conversation'
 
 type ReadingProps = Pick<ConversationMessageProps,
-  'sourceLabelsInDetails' | 'detailsOnlyMetadata' | 'active' | 'showInputSource' | 'executionHostId' | 'workspaceRoot' | 'homeDir' | 'openWorkspaceFile' | 'readPastedImage' | 'readHistoryResource' | 'openHttpLink' | 'onSelectAnnotation' | 'expandedTraces' | 'onToggleTrace' | 'traceDisclosure'>
+  'sourceLabelsInDetails' | 'detailsOnlyMetadata' | 'active' | 'showInputSource' | 'executionHostId' | 'workspaceRoot' | 'homeDir' | 'openWorkspaceFile' | 'readPastedImage' | 'readHistoryResource' | 'openHttpLink' | 'selectionAction' | 'onSelectAnnotation' | 'expandedTraces' | 'onToggleTrace' | 'traceDisclosure'>
 
 /** Existing Reader facts only. Unknown/newly selected source scopes stay static. */
 export type ConversationReadActivity = {
