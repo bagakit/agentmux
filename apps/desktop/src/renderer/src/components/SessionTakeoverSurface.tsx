@@ -22,6 +22,7 @@ import { agentNewTabDestinations, type AgentNewTabDestination } from '../lib/age
 import { api } from '../lib/api'
 import { spatialCatalog } from '../lib/space-agent-control'
 import { useScratchTopics } from '../hooks/useScratchTopics'
+import { agentSessionPresentationIndex } from '../lib/session-presentation'
 import { scratchTopicsForConfig } from '../lib/scratch-topic-snapshots'
 import { originalTopicAddress } from '../../../shared/space-addresses'
 import { isMoteNewTarget, SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
@@ -73,12 +74,22 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
   const icons = useAppStore(state => state.spaceObjectIcons)
   const [workingSource, setWorkingSource] = useState(source)
   const subject = takeoverOperationSubject(source)
-  const liveSourceRunId = useAppStore(state => {
-    if (!ordinary || !subject.agentSessionId) return undefined
-    const session = state.sessions.find(value => value.kind === 'agent' && value.control.hostId === subject.hostId &&
-      value.control.agentSessionId === subject.agentSessionId && (source.kind !== 'session' || value.control.run.runId === source.expectedRun.runId))
-    return session?.kind === 'agent' ? session.control.run.runId : undefined
-  })
+  const { hostId: sourceHostId, agentSessionId: sourceAgentSessionId } = subject
+  const expectedSourceRunId = source.kind === 'session' ? source.expectedRun.runId : undefined
+  const selectSourceRun = useMemo(() => {
+    let observed: ReturnType<typeof useAppStore.getState>['sessions'] | undefined
+    let runId: string | undefined
+    return ({ sessions }: Pick<ReturnType<typeof useAppStore.getState>, 'sessions'>) => {
+      if (!active || !ordinary || !sourceAgentSessionId) return undefined
+      if (sessions === observed) return runId
+      observed = sessions
+      const candidates = agentSessionPresentationIndex(sessions).get(sourceAgentSessionId)
+      runId = candidates?.find(({ control }) => control.hostId === sourceHostId &&
+        control.agentSessionId === sourceAgentSessionId && (expectedSourceRunId === undefined || control.run.runId === expectedSourceRunId))?.control.run.runId
+      return runId
+    }
+  }, [active, ordinary, sourceHostId, sourceAgentSessionId, expectedSourceRunId])
+  const liveSourceRunId = useAppStore(selectSourceRun)
   const [closeChoice, setCloseChoice] = useState<{ hostId: string; sessionId: string; runId: string } | null>(null)
   const closeOriginal = Boolean(closeChoice && closeChoice.hostId === source.hostId && closeChoice.sessionId === subject.agentSessionId &&
     closeChoice.runId === liveSourceRunId)

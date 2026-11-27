@@ -56,14 +56,17 @@ export function takeoverOperationSubject(source: TakeoverSource) {
     return { hostId: source.hostId!, agentSessionId: source.agentSessionId, regionId: undefined }
   }
   const state = useAppStore.getState()
-  const snapshot = state.sessions.find(item => item.id === (source.kind === 'session' ? source.presentationSessionId : source.agentSessionId))
+  const presentationId = source.kind === 'session' ? source.presentationSessionId : source.agentSessionId
+  const snapshot = presentationId ? uniqueSessionPresentation(state.sessions, presentationId) : undefined
+  if (snapshot?.kind === 'agent' && snapshot.control.hostId === source.hostId) {
+    return { hostId: source.hostId!, agentSessionId: snapshot.control.agentSessionId, regionId: source.origin.regionId }
+  }
   const graph = currentCoreSpatialGraph()
   const region = graph?.regions.find(region => region.tabId === source.origin.tabId && region.regionId === source.origin.regionId)
   const presentation = graph && region ? desktopAgentPresentationFromSpatial(graph, region) : null
   const original = region?.kind === 'agent' && region.execution?.hostId === source.hostId &&
     (region.agentSessionId === source.agentSessionId || presentation?.sessionId === source.agentSessionId) ? region.agentSessionId ?? undefined : undefined
-  return { hostId: source.hostId!, agentSessionId: snapshot?.kind === 'agent' && snapshot.control.hostId === source.hostId
-    ? snapshot.control.agentSessionId : original ?? source.agentSessionId, regionId: source.origin.regionId }
+  return { hostId: source.hostId!, agentSessionId: original ?? source.agentSessionId, regionId: source.origin.regionId }
 }
 
 /** The display Workspace never establishes the execution source. Conflicts stay unknown. */
