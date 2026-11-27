@@ -14,7 +14,8 @@ export default defineConfig({ ...base, cacheDir: '.cache/conversation-source-pag
     if (mutation && !['failure-as-eof', 'keep-unaccepted-native-page', 'ignore-missing-native-cut'].includes(mutation)) throw new Error('Unknown source-page retry mutation')
     let code = source
     if (mutation === 'ignore-missing-native-cut' && path === view) {
-      const before = "if (sameNative && accepted.window.checkpoint.frontier.cuts.some(cut => cut.kind === 'native')) return"
+      const before = `if (sameNative && (accepted.window.checkpoint.frontier.cuts.some(cut => cut.kind === 'native') ||
+            accepted.coverage.some(entry => entry.source.kind === 'native' && entry.gaps.some(gap => gap.code === 'AGENT_CONVERSATION_SOURCE_OPENING')))) return`
       if (code.split(before).length !== 2) throw new Error('The original source cut check must match exactly once')
       code = code.replace(before, 'if (sameNative) return')
     }
