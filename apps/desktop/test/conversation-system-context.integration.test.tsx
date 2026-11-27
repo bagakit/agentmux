@@ -84,6 +84,8 @@ it('consumes recorded system facts in the actual Activity without changing user 
 it('opens the full context on keyboard activation and copies exact original text even while folded', async () => {
   const copy = vi.spyOn(api.ui, 'writeClipboardText').mockResolvedValue(undefined)
   await draw([item('context')], 'unavailable')
+  const extra = host.querySelector<HTMLButtonElement>('.conversation-detail-summary button[aria-expanded="false"]')
+  if (extra) await act(async () => extra.click())
   const toggle = host.querySelector<HTMLButtonElement>('.log-turn__system-toggle')!
   expect(toggle).not.toBeNull()
   expect(toggle.getAttribute('aria-expanded')).toBe('false')
