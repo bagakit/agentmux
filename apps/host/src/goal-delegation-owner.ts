@@ -7,7 +7,7 @@ import { assertGoalDelegationSource, readGoalDelegationWireReport, readGoalDeleg
 import type { GoalDelegationAuthority, GoalDelegationMethod, GoalDelegationParamsMap,
   GoalDelegationResult, GoalDelegationResultMap, GoalActivePlanQuery, GoalActivePlanResult, GoalDelegationObservation, GoalDelegationsOwner } from '@agentmux/core/goal-delegation'
 import type { AgentMuxRpcMethod, AgentMuxRpcParams, AgentMuxRpcResult, AgentMuxRun, AgentMuxRpcCallContext } from '@agentmux/core'
-import { delegationWorkerHostId, validateDemandDelegationReport, type DemandDelegation, type DemandDelegationIntent, type DemandDelegationReportInput, type GoalDeliveryScope } from '@agentmux/demand/delegations'
+import { delegationWorkerHostId, validateDemandDelegationReport, type DemandDelegation, type DemandDelegationCollection, type DemandDelegationIntent, type DemandDelegationReportInput, type GoalDeliveryScope } from '@agentmux/demand/delegations'
 import { hostGoalAddress, hostGoalResult } from './goal-projection.js'
 import { submitGoalSourceReport } from './goal-source-report.js'
 import { assertPlanWorkRole, changeGoalPlanAssignment } from './goal-plan-assignment.js'
@@ -34,6 +34,7 @@ export interface GoalDelegationCorePort {
 }
 /** Original Demand owner and original Host clients; no private journal or second queue. */
 export class GoalDelegationOwner implements GoalDelegationsOwner {
+  private readonly pendingInboxSettlements = new Set<string>()
   workflowBudget?: (goalId: string, intent: DemandDelegationIntent) => Promise<{ maxConcurrent: number; maxAttempts: number }>
   closeout?: ReturnType<typeof import('./goal-worker-closeout.js').createGoalWorkerCloseout>
   constructor(private readonly demands: DemandStore,
@@ -58,6 +59,7 @@ export class GoalDelegationOwner implements GoalDelegationsOwner {
     }
     if (method === 'goal.plan.active') return await this.readActivePlan(request as GoalActivePlanQuery, authority) as GoalDelegationResultMap[M]
     const input = request as GoalDelegationParamsMap[Exclude<GoalDelegationMethod, 'goal.plan.active'>]
+    let savedGoal: Demand | undefined
     let passRecorded = false
     const planRequest = method === 'goal.plan' || method === 'goal.plan.assignment' || method === 'goal.plan.claim' || method === 'goal.plan.revise'
     const owner = planRequest || method === 'goal.plan.review' ? await this.planOwner?.().catch(() => undefined) : undefined
@@ -135,7 +137,8 @@ export class GoalDelegationOwner implements GoalDelegationsOwner {
     }
     if (method === 'goal.progress') {
       if (!this.responsibility) throw new AgentMuxError('The original Goal responsibility owner is unavailable. Original work and native input remain available.', 'CONTROL_UNAVAILABLE')
-      await this.responsibility.progress(input.goalId, (input as GoalDelegationParamsMap['goal.progress']).progress, context, authority)
+      const receipt = await this.responsibility.progress(input.goalId, (input as GoalDelegationParamsMap['goal.progress']).progress, context, authority)
+      savedGoal = receipt.demand
     }
     if (method === 'goal.delegation.prepare' || method === 'goal.delegate' || method === 'goal.delegation.bind') {
       const request = input as GoalDelegationParamsMap['goal.delegation.prepare']
@@ -353,27 +356,16 @@ export class GoalDelegationOwner implements GoalDelegationsOwner {
           receipt = await this.demands.collectDelegationReport(input.goalId, saved.operationId, collection, authority.actor, reviewer,
             originalOwner && saved.hostId !== 'local' ? authority.runtimeId : undefined)
         }
-        if (authority.actor.kind === 'agent' && originalOwner) {
-          const { operationId, replyMessageId: messageId } = collection
-          try {
-            if (!this.core?.settleAutomaticMessageReference) throw new AgentMuxError(
-              'The original Inbox notification owner is unavailable at this Goal owner.', 'CONTROL_UNAVAILABLE')
-            const recorded = receipt.demand.delegations?.find(item => item.operationId === saved.operationId)?.collection
-            const expectedRuntimeId = saved.runtimeIdentity?.ownerRuntimeId ?? recorded?.inboxRuntimeId
-            if (saved.hostId !== 'local' && !expectedRuntimeId) throw new AgentMuxError(
-              'The original Inbox Runtime for this saved collection is unconfirmed. Its collection and original reply are retained.', 'CONTROL_UNAVAILABLE')
-            await this.core.settleAutomaticMessageReference(saved.hostId, { messageId, operationId, recipientSessionId: saved.ownerAgentSessionId,
-              sourceMessageId: saved.sourceMessageId, ...(expectedRuntimeId ? { expectedRuntimeId } : {}) })
-            notificationSettlement = { messageId, operationId, state: 'confirmed' }
-          } catch (error) {
-            notificationSettlement = { messageId, operationId, state: 'unconfirmed', issue: error instanceof Error ? error.message : String(error) }
-          }
-        }
+        savedGoal = receipt.demand
+        const recorded = savedGoal.delegations?.find(item => item.operationId === saved.operationId)
+        if (authority.actor.kind === 'agent' && originalOwner && recorded?.collection)
+          notificationSettlement = await this.settleCollectionInbox(savedGoal.id, recorded, recorded.collection)
       }
     }
-    const goal = await this.demands.get(input.goalId)
+    const goal = savedGoal ?? await this.demands.get(input.goalId)
     if (!goal) throw new AgentMuxError('The original Goal is unavailable. Original Sessions and input remain available.', 'CONTROL_UNAVAILABLE')
-    const quiet = reportReceipt || replaySavedReceipt || method === 'goal.plan.assignment' || method === 'goal.plan.claim' || method === 'goal.delegation.prepare' || method === 'goal.plan' || method === 'goal.plan.revise' || method === 'goal.plan.review'
+    const receiptOnly = reportReceipt || method === 'goal.progress'
+    const quiet = receiptOnly || replaySavedReceipt || method === 'goal.plan.assignment' || method === 'goal.plan.claim' || method === 'goal.delegation.prepare' || method === 'goal.plan' || method === 'goal.plan.revise' || method === 'goal.plan.review'
     const { status, ...plan } = hostGoalResult(goal, owner)
     let observations: GoalDelegationObservation[] | undefined
     if (!quiet) {
@@ -391,10 +383,43 @@ export class GoalDelegationOwner implements GoalDelegationsOwner {
       ...(startObservations ? { dispatches: goal.dispatches ?? [], startObservations } : {}),
       ...(observations ? { observations } : {}),
       ...(goal.progressUpdates ? { progressUpdates: goal.progressUpdates } : {}),
-      ...(goal.patrols ? { patrols: goal.patrols, ...(!reportReceipt && this.patrol ? { patrolObservations: await this.patrol.observe(goal) } : {}) } : {}),
+      ...(goal.patrols ? { patrols: goal.patrols, ...(!receiptOnly && this.patrol ? { patrolObservations: await this.patrol.observe(goal) } : {}) } : {}),
       diskDurability: 'confirmed' }
     if (this.responsibility && !quiet) result.responsibility = await this.responsibility.observe(goal, result)
     return result as GoalDelegationResultMap[M]
+  }
+
+  private async settleCollectionInbox(goalId: string, saved: DemandDelegation, collection: DemandDelegationCollection):
+    Promise<NonNullable<GoalDelegationResult['notificationSettlement']>> {
+    const { operationId, replyMessageId: messageId } = collection
+    const reference = { messageId, operationId }
+    const unconfirmed = (issue: string) => ({ ...reference, state: 'unconfirmed' as const, issue })
+    if (collection.inboxSettledAt !== undefined) return { ...reference, state: 'confirmed' }
+    const core = this.core
+    if (!core?.settleAutomaticMessageReference)
+      return unconfirmed('The original Inbox notification owner is unavailable at this Goal owner.')
+    const expectedRuntimeId = saved.runtimeIdentity?.ownerRuntimeId ?? collection.inboxRuntimeId
+    const input = { ...reference, recipientSessionId: saved.ownerAgentSessionId, sourceMessageId: saved.sourceMessageId,
+      ...(expectedRuntimeId ? { expectedRuntimeId } : {}) }
+    if (saved.hostId === 'local') {
+      try {
+        await core.settleAutomaticMessageReference(saved.hostId, input)
+        return { ...reference, state: 'confirmed' }
+      } catch (error) {
+        return unconfirmed(error instanceof Error ? error.message : String(error))
+      }
+    }
+
+    if (!expectedRuntimeId) return unconfirmed('The original Inbox Runtime for this saved collection is unconfirmed. Its collection and original reply are retained.')
+    if (!this.pendingInboxSettlements.has(operationId)) {
+      this.pendingInboxSettlements.add(operationId)
+      const settle = core.settleAutomaticMessageReference.bind(core)
+      void Promise.resolve().then(() => settle(saved.hostId, input)).then(() => this.demands.confirmCollectionInboxSettlement(goalId, saved.operationId,
+        { operationId, replyMessageId: messageId, runtimeId: expectedRuntimeId })).catch(error => {
+        console.warn('Original Goal collection saved; remote Inbox settlement is unconfirmed.', { goalId, operationId, messageId, error })
+      }).finally(() => { this.pendingInboxSettlements.delete(operationId) })
+    }
+    return unconfirmed('The original Inbox settlement is pending. Inspect or repeat the same collection operation.')
   }
 
   private assertRemoteSourceReceipt(saved: DemandDelegation, observed: AgentMuxRpcResult<'message.dispatch.sync'>): void {

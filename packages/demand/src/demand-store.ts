@@ -1437,6 +1437,22 @@ export class DemandStore {
     }, undefined, request.operationId)
   }
 
+  async confirmCollectionInboxSettlement(id: string, delegationOperationId: string,
+    receipt: DemandDelegationCollectionInput & { runtimeId: string }): Promise<void> {
+    await this.mutate('delegation.inbox-settle', snapshot => {
+      const demand = findDemand(snapshot, id, this.storePath), entry = this.findDelegation(demand, delegationOperationId)
+      const collection = entry.collection
+      if (entry.hostId === 'local' || !collection || collection.operationId !== receipt.operationId || collection.replyMessageId !== receipt.replyMessageId ||
+          collection.collector.kind !== 'agent' || collection.collector.id !== entry.ownerAgentSessionId ||
+          (entry.runtimeIdentity?.ownerRuntimeId ?? collection.inboxRuntimeId) !== receipt.runtimeId)
+        this.rejectDelegation('Inbox settlement must acknowledge this exact original remote collection.')
+      if (collection.inboxSettledAt !== undefined) return { unchanged: demand }
+      collection.inboxSettledAt = Math.max(Date.now(), collection.collectedAt)
+      demand.updatedAt = Math.max(collection.inboxSettledAt, demand.updatedAt + 1)
+      return demand
+    }, undefined, receipt.operationId)
+  }
+
   /** Freeze the exact Core input and give just one caller authority to submit it. */
   async saveWorkflowReviewInput(id: string, delegationOperationId: string, operationId: string,
     action: { kind: 'prepare'; input: GoalWorkflowReviewInput } | { kind: 'claim' }): Promise<DemandReceipt> {

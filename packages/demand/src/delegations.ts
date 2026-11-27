@@ -78,6 +78,8 @@ export type DemandDelegationCollection = DemandDelegationCollectionInput & {
   collector: DemandDelegationCollector
   collectedAt: number
   inboxRuntimeId?: string
+  /** Acknowledged by the original remote Inbox after the Goal saved this collection. */
+  inboxSettledAt?: number
   groundingSubmissionId?: string
   workflowReview?: GoalWorkflowReviewRequest
 }
@@ -324,14 +326,19 @@ export function parseDemandDelegation(value: unknown): DemandDelegation {
   }
   let collection: DemandDelegationCollection | undefined
   if (data.collection !== undefined) {
-    const item = record(data.collection, 'delegation.collection', ['operationId', 'replyMessageId', 'collector', 'collectedAt', 'groundingSubmissionId', 'workflowReview', 'inboxRuntimeId'], ['groundingSubmissionId', 'workflowReview', 'inboxRuntimeId'])
+    const optional = ['groundingSubmissionId', 'workflowReview', 'inboxRuntimeId', 'inboxSettledAt']
+    const item = record(data.collection, 'delegation.collection', ['operationId', 'replyMessageId', 'collector', 'collectedAt', ...optional], optional)
     const workflowReview = item.workflowReview === undefined ? undefined : parseGoalWorkflowReviewRequest(item.workflowReview)
     collection = { ...parseDemandDelegationCollectionInput({ operationId: item.operationId, replyMessageId: item.replyMessageId }),
       collector: parseDemandDelegationCollector(item.collector), collectedAt: positive(item.collectedAt, 'collection.collectedAt'),
       ...(item.inboxRuntimeId === undefined ? {} : { inboxRuntimeId: identity(item.inboxRuntimeId, 'collection.inboxRuntimeId') }),
+      ...(item.inboxSettledAt === undefined ? {} : { inboxSettledAt: positive(item.inboxSettledAt, 'collection.inboxSettledAt') }),
       ...(item.groundingSubmissionId === undefined ? {} : { groundingSubmissionId: identity(item.groundingSubmissionId, 'collection.groundingSubmissionId') }),
       ...(workflowReview ? { workflowReview } : {}) }
     if (!report || collection.replyMessageId !== report.replyMessageId) throw new Error('delegation collection lacks its original report')
+    if (collection.inboxSettledAt !== undefined && (intent.hostId === 'local' || !(runtimeIdentity?.ownerRuntimeId ?? collection.inboxRuntimeId) ||
+        collection.collector.kind !== 'agent' || collection.collector.id !== intent.ownerAgentSessionId || collection.inboxSettledAt < collection.collectedAt))
+      throw new Error('delegation collection settlement lacks its original remote Inbox and collector')
     if (workflowReview && (workflowReview.deliveryHash !== report.delivery?.hash ||
         workflowReview.reviewer.runtimeId === report.delivery.authorRuntimeId && workflowReview.reviewer.agentSessionId === intent.workerAgentSessionId))
       throw new Error('Workflow review requires this exact delivery and an independent reviewer')

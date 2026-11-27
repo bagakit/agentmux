@@ -1,6 +1,6 @@
 import { AgentMuxError, currentAgentSemanticStatus, type AgentMuxAgentRuntimeStatus, type AgentMuxClientEvent, type AgentMuxRpcCallContext } from '@agentmux/core'
 import { demandExecutionReferences, demandHandoffDestinations, latestDemandProgress, demandResponsibilityScope, sameDemandExecution, type Demand, type DemandStore,
-  type DemandProgressInput, type DemandStoreChanges, type DemandStoreSnapshot } from '@agentmux/demand'
+  type DemandProgressInput, type DemandReceipt, type DemandStoreChanges, type DemandStoreSnapshot } from '@agentmux/demand'
 import type { GoalDelegationAuthority, GoalDelegationResult } from '@agentmux/core/goal-delegation'
 import { goalResponsibilityBasis, observeGoalExecution, type GoalExecutionFacts, type GoalResponsibilityObservation,
   type GoalSupervisorObservation } from '@agentmux/core/goal-responsibility'
@@ -199,7 +199,7 @@ export class GoalResponsibilityOwner {
     if (!this.disposed) this.remember(goal.id, result)
     return result
   }
-  async progress(goalId: string, input: DemandProgressInput, _context: AgentMuxRpcCallContext, authority: GoalDelegationAuthority): Promise<void> {
+  async progress(goalId: string, input: DemandProgressInput, _context: AgentMuxRpcCallContext, authority: GoalDelegationAuthority): Promise<DemandReceipt> {
     const goal = await this.demands.get(goalId)
     if (!goal || !demandExecutionReferences(goal).some(ref => sameDemandExecution(ref, input.execution))) throw new AgentMuxError('Progress requires this original Goal execution.', 'CONTROL_REQUEST_CONFLICT')
     const manager = await isGoalSupervisor(goal, authority, this.runtime)
@@ -215,7 +215,7 @@ export class GoalResponsibilityOwner {
       if (!target.responsibility?.executions.some(row => sameDemandExecution(row.execution, input.handoffExecution!) && row.binding === 'confirmed'))
         throw new AgentMuxError('Handoff requires the actual verified target execution. A proposed next Agent is not a handoff.', 'CONTROL_REQUEST_CONFLICT')
     }
-    await this.demands.recordProgress(goalId, input, { author: authority.actor,
+    return this.demands.recordProgress(goalId, input, { author: authority.actor,
       ...(authority.runtimeId ? { runtimeId: authority.runtimeId } : {}),
       reportingRunId: authority.actor.kind === 'agent' ? authority.runId ?? null : null, basis: goalResponsibilityBasis(observed) })
   }
