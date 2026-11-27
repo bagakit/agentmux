@@ -8,8 +8,8 @@ import type { FocusAgentDirectoryEntry } from './focus-agent-directory'
 type SourceAgent = Pick<FocusAgentDirectoryEntry, 'runtimeId' | 'hostId' | 'agentSessionId' | 'presentationSessionId' |
   'name' | 'hostLabel' | 'projectName' | 'workspacePath' | 'providerId' | 'lastActivityAt' | 'recap'>
 
-/** Only read snapshots already accepted by the Desktop. The directory never opens a Source or member. */
-export function focusAgentDirectorySources(state: AppState) {
+/** Resolve runtime aliases from already accepted sources without reading member content. */
+export function focusAgentSourceRoutes(state: AppState) {
   const runtimeByHost = new Map<string, string>(), conflictingRoutes = new Set<string>()
   for (const host of state.config?.hosts ?? []) {
     if (host.kind === 'ssh' && host.runtimeId) runtimeByHost.set(host.id, host.runtimeId)
@@ -43,6 +43,12 @@ export function focusAgentDirectorySources(state: AppState) {
   for (const [hostId, runtimes] of observedRoutes) {
     if (runtimes.size === 1) runtimeByHost.set(hostId, [...runtimes][0]!)
   }
+  return { snapshots, runtimeByHost }
+}
+
+/** Only read snapshots already accepted by the Desktop. The directory never opens a Source or member. */
+export function focusAgentDirectorySources(state: AppState) {
+  const { snapshots, runtimeByHost } = focusAgentSourceRoutes(state)
   const members = new Map<string, SourceAgent>()
   const names = focusSourceHistoryNames(state.agentFocus.execution.history)
   for (const { snapshot, key } of snapshots) {

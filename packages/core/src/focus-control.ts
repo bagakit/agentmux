@@ -25,6 +25,8 @@ export type AgentMuxFocusGroup = { scope: AgentMuxFocusScope; name: string; iden
 export type AgentMuxFocusMember = {
   reference: AgentMuxFocusContextReference; availability: 'observed' | 'changed' | 'unconfirmed'
   name: string | null; kind: string | null
+  /** Saved Focus preference at this source. Omission means it was not confirmed. */
+  pinned?: boolean
   state: { process: string | null; semantic: string | null; label: string | null; unobserved: boolean } | null
   agent: { hostId: string; agentSessionId: string; run: { runId: string } } | null
   excerpt: { text: string; truncated: boolean } | null
@@ -127,13 +129,14 @@ function group(value: unknown, code: string): AgentMuxFocusGroup {
   return { scope, name: text(p.name, code), identityStatus, memberCount: count(p.memberCount, code) }
 }
 function member(value: unknown, code: string): AgentMuxFocusMember {
-  const p = rpcRecord(value, ['reference', 'availability', 'name', 'kind', 'state', 'agent', 'excerpt', 'locations'], code)
+  const p = rpcRecord(value, ['reference', 'availability', 'name', 'kind', 'pinned', 'state', 'agent', 'excerpt', 'locations'], code)
   const state = p.state === null ? null : rpcRecord(p.state, ['process', 'semantic', 'label', 'unobserved'], code)
   const agent = p.agent === null ? null : rpcRecord(p.agent, ['hostId', 'agentSessionId', 'run'], code)
   const excerpt = p.excerpt === null ? null : rpcRecord(p.excerpt, ['text', 'truncated'], code)
   const locations = rpcRecord(p.locations, ['status', 'occurrences'], code)
   const result: AgentMuxFocusMember = { reference: reference(p.reference, code), availability: oneOf(p.availability, ['observed', 'changed', 'unconfirmed'], code),
     name: nullable(p.name, code), kind: nullable(p.kind, code),
+    ...(p.pinned !== undefined ? { pinned: boolean(p.pinned, code) } : {}),
     state: state ? { process: nullable(state.process, code), semantic: nullable(state.semantic, code), label: nullable(state.label, code), unobserved: boolean(state.unobserved, code) } : null,
     agent: agent ? { hostId: text(agent.hostId, code, true), agentSessionId: text(agent.agentSessionId, code, true), run: { runId: text(rpcRecord(agent.run, ['runId'], code).runId, code, true) } } : null,
     excerpt: excerpt ? { text: text(excerpt.text, code), truncated: boolean(excerpt.truncated, code) } : null,

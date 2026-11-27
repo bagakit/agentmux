@@ -4,7 +4,7 @@ import { formatHostAddress, formatSessionAddress } from '@agentmux/core/sharing'
 import type { AgentProviderId } from '@agentmux/core'
 import type { AppState } from '../store'
 import { createConversationSpeakerMetadataReader } from './conversation-sender-details'
-import { FOCUS_AGENT_PIN_SCOPE, resolveFocusAgentPins } from './focus-agent-pins'
+import { savedFocusAgentPinKeys } from './focus-agent-pins'
 import { focusTimelineReadingFacts } from './focus-context'
 import { focusAgentDirectorySources } from './focus-agent-directory-sources'
 import { boundedFocusAgentRecap, focusSourceKey } from './focus-source-model'
@@ -45,12 +45,7 @@ export function createFocusAgentDirectorySelector() {
     previousNames = names
     if (same(deps, previous) && (names === heldNames || !state.sessions.some(agent => agent.kind === 'agent' &&
       originalSessionNameMetadata(names, agent.control)?.promptTitle !== originalSessionNameMetadata(heldNames, agent.control)?.promptTitle))) return entries
-    const pinned = new Set<string>()
-    for (const [scope, values] of Object.entries(state.pinnedItems)) {
-      if (scope === FOCUS_AGENT_PIN_SCOPE || scope.startsWith(FOCUS_AGENT_PIN_SCOPE + ':')) {
-        for (const pin of resolveFocusAgentPins(values, [])) pinned.add(pin.key)
-      }
-    }
+    const pinned = savedFocusAgentPinKeys(state.pinnedItems)
     const subjects = new Map<string, Agent>(), hosts = new Map<string, Set<string>>()
     const represented = new Set<string>()
     const timelines: AppState['timelines'] = {}

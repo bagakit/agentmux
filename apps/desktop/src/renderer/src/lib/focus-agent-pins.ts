@@ -73,6 +73,16 @@ export function resolveFocusAgentPins(saved: readonly string[], originalPins: re
   return Array.from(ordered.values())
 }
 
+export function savedFocusAgentPinKeys(items: Record<string, string[]>): ReadonlySet<string> {
+  const keys = new Set<string>()
+  for (const [scope, values] of Object.entries(items)) {
+    if (scope === FOCUS_AGENT_PIN_SCOPE || scope.startsWith(FOCUS_AGENT_PIN_SCOPE + ':')) {
+      for (const entry of values) keys.add(readPin(entry).key)
+    }
+  }
+  return keys
+}
+
 export function setFocusAgentPinMode(group: FocusAgentPinGroup, key: string, next: FocusAgentPinMode | null): void {
   useAppStore.setState(state => {
     const items = state.pinnedItems
