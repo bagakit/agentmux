@@ -1,3 +1,4 @@
+import { editComposerDraft } from './lib/composer-draft-edits'
 import { AgentConfigurationRequestError } from './lib/agent-configuration-request'
 import { recallIntentKey, relocateRecallCardIntents, restoreRecallCardIntents, type RecallCardIntent, type RecallCardIntents } from './lib/recall-card-intent'
 import { sourceFilesQuery, sourceFilesMappingMatches } from '../../shared/source-files'
@@ -14096,9 +14097,8 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       if (!state.agentComposerHistoryNavigation[owner]) return
     }
     const { [owner]: _navigation, ...navigation } = state.agentComposerHistoryNavigation
-    const notes = clearFocusReference ? { ...state.agentComposerNotes } : state.agentComposerNotes
-    if (clearFocusReference) delete notes[owner]
-    setAuthoredWorkbench({ ...(!moteDraftKey ? { agentComposerDrafts: { ...state.agentComposerDrafts, [owner]: text } } : {}),
+    const notes = clearFocusReference ? editComposerDraft(state.agentComposerNotes, owner, null) : state.agentComposerNotes
+    setAuthoredWorkbench({ ...(!moteDraftKey ? { agentComposerDrafts: editComposerDraft(state.agentComposerDrafts, owner, text) } : {}),
       agentComposerNotes: notes, agentComposerHistoryNavigation: navigation })
   },
   async prepareAgentHostWorkspace(hostId, context) {
@@ -14316,9 +14316,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
   clearAgentComposerDraftIfUnchanged(sessionId, expectedText) {
     setAuthoredWorkbench((state) => {
       if ((state.agentComposerDrafts[sessionId] ?? '') !== expectedText) return state
-      const agentComposerDrafts = { ...state.agentComposerDrafts }
-      delete agentComposerDrafts[sessionId]
-      return { agentComposerDrafts }
+      return { agentComposerDrafts: editComposerDraft(state.agentComposerDrafts, sessionId, null) }
     })
   },
   enqueueAgentSteer(sessionId, text, onRejected, operationId, origin, agentMuxNote, options) {

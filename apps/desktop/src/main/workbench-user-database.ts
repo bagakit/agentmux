@@ -7,17 +7,16 @@ import { DatabaseSync } from 'node:sqlite'
 import { setTimeout as delay } from 'node:timers/promises'
 import { pathToFileURL } from 'node:url'
 import { durableWriteFile, DurableWriteError, snapshotRecoverySqlite } from '@agentmux/core'
-import { parseWorkbenchInputQueueDelta, workbenchInputArchiveEligible,
+import { composerDraftFields, parseWorkbenchInputQueueDelta, workbenchInputArchiveEligible, type ComposerDraftChanges,
   type WorkbenchInputArchivePage, type WorkbenchInputArchiveQuery, type WorkbenchInputQueueDelta, type WorkbenchUserStateReceipt } from '../shared/workbench-user-state.js'
 import { holdRecoveredLaunchRequests, recoveryUnavailable } from './workbench-recovery-restore.js'
 
 type JsonObject = Record<string, unknown>
-type Document = JsonObject & { state: JsonObject; version: number; inputQueueDelta?: WorkbenchInputQueueDelta }
+type Document = JsonObject & { state: JsonObject; version: number; inputQueueDelta?: WorkbenchInputQueueDelta & { draftRows?: ComposerDraftChanges } }
 type ArchiveReceipt = Pick<WorkbenchUserStateReceipt, 'inputQueueArchiveOwners' | 'inputQueueArchived'>
 type Metadata = { incarnation: string; contentDigest: string; sizeBytes: number } & ArchiveReceipt
 const applicationId = 0x414d5857
 const version = 1
-const draftFields = ['agentComposerDrafts', 'agentComposerNotes']
 const object = (value: unknown): value is JsonObject => !!value && typeof value === 'object' && !Array.isArray(value)
 const digest = (value: string | Buffer) => createHash('sha256').update(value).digest('hex')
 const missing = (error: unknown) => (error as NodeJS.ErrnoException)?.code === 'ENOENT'
@@ -35,6 +34,14 @@ export function decodeWorkbenchUserState(value: unknown): Document {
   if (delta !== undefined) {
     if (Object.hasOwn(parsed.state, 'agentSteerQueues')) throw invalid()
     parseWorkbenchInputQueueDelta(delta)
+    if (object(delta) && Object.hasOwn(delta, 'draftRows')) {
+      const patch = delta.draftRows
+      if (!object(patch)) throw invalid()
+      for (const [scope, rows] of Object.entries(patch)) {
+        if (!composerDraftFields.some(field => field === scope) || Object.hasOwn(parsed.state, scope) || !object(rows) ||
+            Object.values(rows).some(v => v !== null && typeof v !== 'string')) throw invalid()
+      }
+    }
   }
   return parsed as Document
 }
@@ -111,7 +118,7 @@ function currentDocument(database: DatabaseSync): Document {
   const top = selectedRows(database, 'top')
   const state = selectedRows(database, 'state')
   const sections = selectedRows(database, 'sections')
-  for (const field of draftFields) if (sections[field] === true) state[field] = selectedRows(database, field)
+  for (const field of composerDraftFields) if (sections[field] === true) state[field] = selectedRows(database, field)
   if (sections.desktopFragments === true) top.desktopFragments = selectedRows(database, 'desktopFragments')
   if (sections.agentSteerQueues === true) {
     const queues = new Map<string, unknown[]>()
@@ -128,13 +135,18 @@ function currentDocument(database: DatabaseSync): Document {
   return document as Document
 }
 
-function replaceRows(database: DatabaseSync, scope: string, values: JsonObject): void {
-  const prior = database.prepare('SELECT name FROM document_rows WHERE scope = ?').all(scope)
+function writeRows(database: DatabaseSync, scope: string, values: JsonObject, mode: 'replace' | 'patch' = 'replace'): void {
   const remove = database.prepare('DELETE FROM document_rows WHERE scope = ? AND name = ?')
-  for (const row of prior) if (!Object.hasOwn(values, String(row.name))) remove.run(scope, row.name!)
+  if (mode === 'replace') {
+    const prior = database.prepare('SELECT name FROM document_rows WHERE scope = ?').all(scope)
+    for (const row of prior) if (!Object.hasOwn(values, String(row.name))) remove.run(scope, row.name!)
+  }
   const put = database.prepare(`INSERT INTO document_rows (scope, name, body) VALUES (?, ?, ?)
     ON CONFLICT(scope,name) DO UPDATE SET body = excluded.body WHERE body <> excluded.body`)
-  for (const [name, value] of Object.entries(values)) put.run(scope, name, JSON.stringify(value))
+  for (const [name, value] of Object.entries(values)) {
+    if (mode === 'patch' && value === null) remove.run(scope, name)
+    else put.run(scope, name, JSON.stringify(value))
+  }
 }
 
 function writeInputQueues(database: DatabaseSync, queues: JsonObject | undefined, delta: WorkbenchInputQueueDelta | undefined): ArchiveReceipt {
@@ -165,12 +177,12 @@ function writeInputQueues(database: DatabaseSync, queues: JsonObject | undefined
         writeEntry(owner, exact ? operationKey(operationId) : 'legacy:' + position, operationId, position, entry)
       }
     }
-    replaceRows(database, 'legacyQueues', legacyQueues)
+    writeRows(database, 'legacyQueues', legacyQueues)
     return {}
   }
   if (delta.clear) {
     database.exec('DELETE FROM input_queue')
-    replaceRows(database, 'legacyQueues', {})
+    writeRows(database, 'legacyQueues', {})
   }
   const remove = database.prepare('DELETE FROM input_queue WHERE owner = ? AND key = ?')
   const order = database.prepare('UPDATE input_queue SET position = ? WHERE owner = ? AND key = ? AND position <> ?')
@@ -207,22 +219,26 @@ function writeDocument(database: DatabaseSync, value: string, document: Document
   const { state: original, inputQueueDelta: delta, ...top } = document
   const state = { ...original }
   const sections = selectedRows(database, 'sections')
-  for (const field of draftFields) {
-    if (object(state[field])) {
-      replaceRows(database, field, state[field])
+  for (const field of composerDraftFields) {
+    const edits = delta?.draftRows?.[field]
+    if (edits) {
+      if (sections[field] !== true) throw invalid()
+      writeRows(database, field, edits, 'patch')
+    } else if (object(state[field])) {
+      writeRows(database, field, state[field])
       sections[field] = true
       delete state[field]
     } else {
-      replaceRows(database, field, {})
+      writeRows(database, field, {})
       delete sections[field]
     }
   }
   if (object(top.desktopFragments)) {
-    replaceRows(database, 'desktopFragments', top.desktopFragments)
+    writeRows(database, 'desktopFragments', top.desktopFragments)
     sections.desktopFragments = true
     delete top.desktopFragments
   } else {
-    replaceRows(database, 'desktopFragments', {})
+    writeRows(database, 'desktopFragments', {})
     delete sections.desktopFragments
   }
   if (delta !== undefined) {
@@ -232,9 +248,9 @@ function writeDocument(database: DatabaseSync, value: string, document: Document
     sections.agentSteerQueues = true
     delete state.agentSteerQueues
   } else delete sections.agentSteerQueues
-  replaceRows(database, 'top', top)
-  replaceRows(database, 'state', state)
-  replaceRows(database, 'sections', sections)
+  writeRows(database, 'top', top)
+  writeRows(database, 'state', state)
+  writeRows(database, 'sections', sections)
   const archiveReceipt = writeInputQueues(database, object(original.agentSteerQueues) ? original.agentSteerQueues : undefined, delta)
   database.prepare('UPDATE metadata SET content_digest = ?, size_bytes = ?, archive_receipt = ? WHERE id = 1')
     .run(digest(value), Buffer.byteLength(value), Object.keys(archiveReceipt).length ? JSON.stringify(archiveReceipt) : null)

@@ -20,13 +20,16 @@ type WorkbenchInputArchiveReceipt = {
   inputQueueArchived?: { ownerKey: string; operationId: string }[]
 }
 
-export type WorkbenchUserStateReceipt = WorkbenchUserStateConfirmation & WorkbenchInputArchiveReceipt
+export const composerDraftFields = ['agentComposerDrafts', 'agentComposerNotes'] as const
+export type ComposerDraftChanges = Partial<Record<typeof composerDraftFields[number], Record<string, string | null>>>
+
+export type WorkbenchUserStateReceipt = WorkbenchUserStateConfirmation & WorkbenchInputArchiveReceipt & { supportsDraftDelta?: true }
 
 /** Private Desktop IPC admission, scoped by Main to the original native document. */
-export type WorkbenchUserStateWrite = { value: string; writeRevision: number }
+export type WorkbenchUserStateWrite = { value: string; writeRevision: number; discoverDraftRows?: true }
 export type WorkbenchUserStateWriteReceipt = WorkbenchUserStateReceipt & { writeRevision: number }
 
-/** A private save names changed inputs. The envelope's state carries the drafts in the same transaction. */
+/** Queue changes share one transaction with the original private workbench save. */
 export type WorkbenchInputQueueChange = {
   ownerKey: string
   order: readonly string[]

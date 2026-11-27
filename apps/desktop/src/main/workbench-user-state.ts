@@ -503,7 +503,7 @@ export class WorkbenchUserStateStore {
       if (request.value !== this.rendererValue) return Promise.reject(superseded())
       if (this.rendererFlight) return this.rendererFlight
     }
-    const captured = { value: request.value, writeRevision: request.writeRevision }
+    const captured = { value: request.value, writeRevision: request.writeRevision, ...(request.discoverDraftRows === true ? { discoverDraftRows: true as const } : {}) }
     this.rendererRevision = captured.writeRevision; this.rendererValue = captured.value
     this.rendererPending?.reject(superseded())
     const flight = new Promise<WorkbenchUserStateWriteReceipt>((resolve, reject) => {
@@ -525,7 +525,7 @@ export class WorkbenchUserStateStore {
           if (input.writer !== this.rendererWriter || !input.current()) throw new Error('The original Desktop writer changed. Its newer input is retained.')
           // Never cancel an admitted durability effect or let another write pass it.
           const receipt = await this.writeCurrent(input.request.value, input.document)
-          input.resolve({ ...receipt, writeRevision: input.request.writeRevision })
+          input.resolve({ ...receipt, writeRevision: input.request.writeRevision, ...(input.request.discoverDraftRows ? { supportsDraftDelta: true } : {}) })
         } catch (error) {
           if (input.writer === this.rendererWriter && input.request.writeRevision === this.rendererRevision) this.rendererFlight = null
           input.reject(error)

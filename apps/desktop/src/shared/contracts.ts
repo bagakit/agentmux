@@ -2096,7 +2096,7 @@ export type AgentMuxDesktopApi = {
     resolveMeshDeviceLink(url: string): Promise<string>
     createStorageBackup(owner: import('@agentmux/core').AgentMuxRuntimeFence): Promise<import('./storage-recovery').DesktopStorageRecoveryRead>
     importWorkbenchState(value: string): Promise<string>
-    writeWorkbenchState(value: string): Promise<import('./workbench-user-state').WorkbenchUserStateReceipt | null>
+    writeWorkbenchState(value: string, discoverDraftRows?: true): Promise<import('./workbench-user-state').WorkbenchUserStateReceipt | null>
     /** Await the native user-state owner queue after Renderer batches settle. */
     requestStorageFlush(options?: { includeFileViewReading?: true }): Promise<void>
     rendererUpdateReady(token: string): Promise<void>

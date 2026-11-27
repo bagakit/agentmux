@@ -1,4 +1,6 @@
-import type { WorkbenchInputQueueChange, WorkbenchInputQueueDelta, WorkbenchUserStateReceipt } from '../../../shared/workbench-user-state'
+import { composerDraftFields, type ComposerDraftChanges, type WorkbenchInputQueueChange, type WorkbenchInputQueueDelta,
+  type WorkbenchUserStateReceipt } from '../../../shared/workbench-user-state'
+import { takeComposerDraftEdits } from './composer-draft-edits'
 import { createBatchedPersistentStorage } from './persisted-ui-writer'
 import { DESKTOP_FRAGMENT_KEYS, type DesktopFragmentName, type DesktopFragmentValues } from './desktop-user-fragments'
 import { sameSpatialValue } from './spatial-merge'
@@ -9,7 +11,7 @@ export const WORKBENCH_USER_STATE_KEY = 'agentmux-workbench-v1'
 type UserStatePort = {
   readWorkbenchState(): Promise<string | null>
   importWorkbenchState(value: string): Promise<string>
-  writeWorkbenchState(value: string): Promise<unknown>
+  writeWorkbenchState(value: string, discoverDraftRows?: true): Promise<unknown>
 }
 
 type Document = { state: Record<string, unknown>; version: number; desktopFragments?: Partial<DesktopFragmentValues> }
@@ -85,6 +87,7 @@ export function createWorkbenchUserDocument(port: UserStatePort, original: () =>
   let confirmedQueues = missingQueues
   let confirmedDocument: Document | undefined
   let confirmedDigest: string | null = null
+  let supportsDraftDelta = false
   let sequence = 0
   let confirmedSequence = 0
   let clearSequence = 0
@@ -149,9 +152,27 @@ export function createWorkbenchUserDocument(port: UserStatePort, original: () =>
       const changes = inputQueueChanges(clearing ? missingQueues : confirmedQueues, queues, clearing ? new Map() : uncertainInputs)
       const inputQueueDelta: WorkbenchInputQueueDelta = clearing ? { changes, clear: true } : { changes }
       const replacement = { ...submitted, state, version: submitted.version ?? 1 }
-      if (!checkpoint && !clearing && !changes.length && sequence === confirmedSequence && sameSpatialValue(replacement, confirmedDocument)) return
+      const wireState = { ...state }
+      const changedDrafts: ComposerDraftChanges = {}
+      let hasDraftDelta = false
+      let draftEdited = false
+      const canPatch = supportsDraftDelta && !clearing && sequence === confirmedSequence
+      for (const field of composerDraftFields) {
+        const next = state[field]
+        if (!object(next)) continue
+        const rows = takeComposerDraftEdits(confirmedDocument?.state[field], next)
+        if (!canPatch || rows === undefined) continue
+        changedDrafts[field] = rows
+        delete wireState[field]
+        hasDraftDelta = true
+        draftEdited ||= Object.keys(rows).length > 0
+      }
+      if (!checkpoint && !draftEdited && !clearing && !changes.length && sequence === confirmedSequence && sameSpatialValue(replacement, confirmedDocument)) return
 
-      const encoded = JSON.stringify({ ...replacement, inputQueueDelta })
+      // Additional row changes travel in the existing private save envelope.
+      // An old durable document can keep arbitrary top-level user fields.
+      const encoded = JSON.stringify({ ...replacement, state: wireState, inputQueueDelta: hasDraftDelta
+        ? { ...inputQueueDelta, draftRows: changedDrafts } : inputQueueDelta })
       const request = ++sequence
       // A timed-out IPC can still replace native state. Retain all its
       // touched rows until the latest cumulative request is confirmed,
@@ -174,6 +195,7 @@ export function createWorkbenchUserDocument(port: UserStatePort, original: () =>
         // Main retains hot, so dropping the exact live object never deletes it.
         confirmedQueues = withoutArchivedInputs(queues, evictions)
         confirmedDigest = receipt.contentDigest
+        supportsDraftDelta = receipt.supportsDraftDelta === true
         confirmedSequence = request
         uncertainInputs.clear()
         confirmedClearSequence = capturedClear
@@ -341,7 +363,7 @@ export function createWorkbenchUserStorage(port: UserStatePort, original: () => 
     if (name !== WORKBENCH_USER_STATE_KEY) throw new Error('This storage owner accepts only the original Desktop user-state document.')
   }
   const save = async (value: string): Promise<WorkbenchUserStateReceipt> => {
-    const receipt = await port.writeWorkbenchState(value)
+    const receipt = await port.writeWorkbenchState(value, true)
     const bytes = new TextEncoder().encode(value)
     const digest = [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))].map(byte => byte.toString(16).padStart(2, '0')).join('')
     if (!receipt || typeof receipt !== 'object' || !('diskDurability' in receipt) || receipt.diskDurability !== 'confirmed' ||

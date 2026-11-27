@@ -548,9 +548,9 @@ const api: AgentMuxPreloadApi = {
     resolveMeshDeviceLink: (url: string) => ipcRenderer.invoke('mesh:resolveDeviceLink', url),
     createStorageBackup: owner => ipcRenderer.invoke('ui:createStorageBackup', owner),
     importWorkbenchState: value => ipcRenderer.invoke('ui:importWorkbenchState', value),
-    writeWorkbenchState: async value => {
+    writeWorkbenchState: async (value, discoverDraftRows) => {
       const writeRevision = ++workbenchWriteRevision
-      const receipt = await ipcRenderer.invoke('ui:writeWorkbenchState', { value, writeRevision }) as import('../shared/workbench-user-state').WorkbenchUserStateWriteReceipt
+      const receipt = await ipcRenderer.invoke('ui:writeWorkbenchState', { value, writeRevision, ...(discoverDraftRows ? { discoverDraftRows } : {}) }) as import('../shared/workbench-user-state').WorkbenchUserStateWriteReceipt
       if (!receipt || receipt.writeRevision !== writeRevision) throw new Error('The original Desktop save acknowledgement answered another input. Current input is retained.')
       const { writeRevision: _admission, ...confirmed } = receipt
       return confirmed
