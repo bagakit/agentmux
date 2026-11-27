@@ -227,19 +227,22 @@ it.each(['unplaced', 'multiple'] as const)('a %s Focus custom action selects its
     return node!
   })
   expect(stage.querySelector('.agent-pick')).toBeNull()
-  async function pick(field: string, value: (value: string) => boolean) {
-    const trigger = stage.querySelector<HTMLElement>(`[aria-label="${field}"]`)!
-    await act(async () => trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })))
-    const option = [...document.querySelectorAll<HTMLElement>('[role=option][data-value]')].find(row => row.dataset.value && value(row.dataset.value))
-    expect(option, field).toBeTruthy()
-    await act(async () => option!.click())
+  async function openChoices(field: string) {
+    const trigger = stage.querySelector<HTMLElement>(`[aria-label="${field}"]`)
+    expect(trigger, field).toBeTruthy()
+    await act(async () => trigger!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })))
+    return [...document.querySelectorAll<HTMLElement>('[role=option][data-value]')]
   }
-  await pick('Takeover display location', value => JSON.parse(value)[1] === 'picked-group')
-  await pick('Takeover destination', value => {
-    const address = JSON.parse(value)
-    expect(address.zoneId).not.toContain('"other"')
-    return address.groupId === 'picked-group' && address.zoneId.includes('repo')
-  })
+  const displays = await openChoices('Takeover display location')
+  const picked = displays.find(row => row.dataset.value === JSON.stringify(['other', 'picked-group']))
+  expect(picked).toBeDefined()
+  await act(async () => picked!.click())
+  const resources = await openChoices('Takeover destination')
+  // The other project supplies a display Group, never a second execution directory.
+  expect(resources).toHaveLength(1)
+  expect(JSON.parse(resources[0]!.dataset.value!)).toMatchObject({ displayWorkspaceId: 'other', groupId: 'picked-group' })
+  expect(resources[0]!.textContent).toContain(original.workspacePath)
+  await act(async () => resources[0]!.click())
   expect(launch).not.toHaveBeenCalled()
   await act(async () => stage.querySelector<HTMLButtonElement>('.agent-pick[data-executor-id=fixture]')!.click())
   await vi.waitFor(() => expect(executeControl).toHaveBeenCalledTimes(1))
