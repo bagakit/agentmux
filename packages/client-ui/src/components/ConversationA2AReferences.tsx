@@ -1,22 +1,65 @@
 import type { DurableAgentMuxMessage } from '@agentmux/core'
 import type { AgentMuxMessagePrefix } from '@agentmux/core/agent-message-render'
 import type { ConversationRef } from '@agentmux/core/conversation'
-import { useEffect, useMemo, useState, type ComponentProps } from 'react'
+import { useCallback, useEffect, useMemo, useState, type ComponentProps, type ReactNode } from 'react'
 import { useA2AMessageReader } from '../platform.js'
-import { ConversationA2ATiming, ConversationA2ADetails } from './ConversationA2AMetadata.js'
+import { ConversationA2ATiming, ConversationA2ADetails, ConversationA2ASendTime, NotificationTiming, ProcessingTiming, originalNotice } from './ConversationA2AMetadata.js'
+import { SemanticIcon } from '../theme/icons.js'
 import { ConversationMessage } from './ConversationMessage.js'
 
 type Reference = Extract<AgentMuxMessagePrefix, { kind: 'references' }>['references'][number]
 type Reading = Pick<ComponentProps<typeof ConversationMessage>, 'active' | 'describeSpeaker' | 'workspaceRoot' | 'homeDir' | 'openWorkspaceFile' | 'readPastedImage' | 'openHttpLink' | 'timeFormatter'>
 
-/** Original notice scope is supplied by the qualified record, never by its wire declaration. */
-export function ConversationA2AReferences({ references, scope, ...reading }: Reading & { references: readonly Reference[]; scope?: ConversationRef | undefined; notificationId?: string | undefined }) {
-  return <section className="conversation-a2a-originals" aria-label="Original A2A messages">
-    {references.map((reference, index) => <Original key={JSON.stringify([reference.declaredMessageId, index])} reference={reference} scope={scope} {...reading} />)}
+type NoticeDetails = (summary: ReactNode) => ReactNode
+type Receipt = { message: DurableAgentMuxMessage; refresh(): void; refreshing: boolean; error?: string | undefined }
+
+function NoticeReceipt({ receipt, notificationId, timeFormatter, renderNoticeDetails }: {
+  receipt?: Receipt | undefined; notificationId?: string | undefined; timeFormatter?: Reading['timeFormatter']; renderNoticeDetails?: NoticeDetails | undefined
+}) {
+  const props = receipt && { message: receipt.message, notificationId, timeFormatter }
+  const summary = props ? <NotificationTiming {...props} /> : '查看通知记录'
+  return <>{renderNoticeDetails ? renderNoticeDetails(summary) : props && summary}
+    {receipt && props && (originalNotice(props)?.state !== 'submitted' || receipt.error) &&
+      <button type="button" className="conversation-a2a-timing__refresh" aria-label="核对通知状态" aria-busy={receipt.refreshing}
+        title="只读核对这次通知，不重发消息" onClick={receipt.refresh}>{receipt.refreshing ? '正在核对' : '核对通知'}</button>}
+    {receipt?.error && <span className="conversation-a2a-timing__issue" role="status">通知核对失败 · {receipt.error}</span>}
+  </>
+}
+
+/** A batch shares one notification. Each original still owns its individual read, retry, and processing receipt. */
+export function ConversationA2AReferences({ references, scope, renderNoticeDetails, ...reading }: Reading & {
+  references: readonly Reference[]; scope?: ConversationRef | undefined; notificationId?: string | undefined; renderNoticeDetails?: NoticeDetails | undefined
+}) {
+  const read = useA2AMessageReader()
+  const batch = references.length > 1
+  const subjects = JSON.stringify(references.map(r => [r.declaredMessageId, r.declaredAgentSessionId]))
+  const owner = useMemo(() => ({}), [read, scope?.hostId, scope?.agentSessionId, reading.notificationId, subjects])
+  const [sample, setSample] = useState<{ owner: object; receipt: Receipt }>()
+  const publish = useCallback((receipt: Receipt) => {
+    setSample(previous => {
+      if (previous?.owner === owner && previous.receipt.message.envelope.messageId !== receipt.message.envelope.messageId) {
+        const known = originalNotice({ message: previous.receipt.message, notificationId: reading.notificationId })
+        const next = originalNotice({ message: receipt.message, notificationId: reading.notificationId })
+        // A late member can supply the exact result when the first readable original lacked it.
+        if (!next || known && (known.state === 'submitted' || known.state === 'not-applied' || next.resultRecordedAt == null)) return previous
+      }
+      return { owner, receipt }
+    })
+  }, [owner, reading.notificationId])
+  return <section className="conversation-a2a-originals" data-mail-batch={batch || undefined} aria-label="Original A2A messages">
+    {batch && <header className="conversation-a2a-batch__head">
+      <span className="conversation-a2a-kind"><SemanticIcon name="object.mail" size={14} aria-hidden="true" />同批来信 <small>{references.length} 封</small></span>
+      <div className="conversation-a2a-batch__receipt"><NoticeReceipt receipt={sample?.owner === owner ? sample.receipt : undefined}
+        {...reading} renderNoticeDetails={renderNoticeDetails} /></div>
+    </header>}
+    {references.map((reference, index) => <Original key={JSON.stringify([reference.declaredMessageId, index])} reference={reference} scope={scope}
+      publish={batch ? publish : undefined} renderNoticeDetails={batch ? undefined : renderNoticeDetails} {...reading} />)}
   </section>
 }
 
-function Original({ reference, scope, notificationId, active = true, ...reading }: Reading & { reference: Reference; scope?: ConversationRef | undefined; notificationId?: string | undefined }) {
+function Original({ reference, scope, notificationId, active = true, renderNoticeDetails, publish, ...reading }: Reading & {
+  reference: Reference; scope?: ConversationRef | undefined; notificationId?: string | undefined; renderNoticeDetails?: NoticeDetails | undefined; publish?: ((receipt: Receipt) => void) | undefined
+}) {
   const read = useA2AMessageReader()
   const owner = useMemo(() => ({}), [read, scope?.hostId, scope?.agentSessionId, reference.declaredMessageId, reference.declaredAgentSessionId, notificationId])
   const [attempt, setAttempt] = useState(0)
@@ -32,28 +75,36 @@ function Original({ reference, scope, notificationId, active = true, ...reading 
     void Promise.resolve().then(() => read({ hostId: scope.hostId, agentSessionId: scope.agentSessionId }, reference.declaredMessageId, notificationId)).then(message => {
       if (!retained) return
       const envelope = message?.envelope
-      if (!envelope) failed('The original message was not found at this Host. The reference is retained.')
+      if (!envelope) failed('在原 Host 查不到这封信。')
       else if (envelope.messageId !== reference.declaredMessageId || envelope.recipientSessionId !== scope.agentSessionId ||
         envelope.sender.kind !== 'agent-session' || envelope.sender.agentSessionId !== reference.declaredAgentSessionId || envelope.senderSessionId !== envelope.sender.agentSessionId) {
-        failed('The original message identity does not match this reference. The reference is retained.')
+        failed('查到的原信与引用身份不符。')
       } else setState({ owner, attempt, message: message! })
-    }, failure => { if (retained) failed(failure instanceof Error ? failure.message : 'The original message could not be read.') })
+    }, failure => { if (retained) failed(failure instanceof Error ? failure.message : '原信暂时无法读取。') })
     return () => { retained = false }
   }, [owner, active, attempt])
-  if (current?.message && scope) {
-    const envelope = current.message.envelope
-    return <div data-a2a-original-message-id={envelope.messageId}>
-      <ConversationMessage {...reading} active={active} recordedIdentity expandedContent contextInDetails
-        conversationSessionId={scope.agentSessionId} executionHostId={scope.hostId} messageId={envelope.messageId}
-        speaker={{ role: 'agent', id: envelope.senderSessionId! }} content={envelope.body} contentBoundary="body" createdAt={envelope.createdAt}
-        messageTiming={<ConversationA2ATiming message={current.message} notificationId={notificationId} timeFormatter={reading.timeFormatter}
-          onRefresh={() => setAttempt(value => value + 1)} refreshing={current.attempt !== attempt} readIssue={current.error} />}
-        messageDetails={<ConversationA2ADetails message={current.message} notificationId={notificationId} hostId={scope.hostId} />} />
-    </div>
-  }
-  return <div className="conversation-a2a-originals__pending" data-a2a-reference-id={reference.declaredMessageId}>
-    <span>From <code>{reference.declaredAgentSessionId}</code> · Message <code>{reference.declaredMessageId}</code></span>
-      <p role="status">{current?.error ?? (!scope ? 'The original message Host is unknown. The reference is retained.' : read ? 'Reading original message…' : 'Original message reading is unavailable in this client.')}</p>
-    {current?.error && read ? <button type="button" className="small-button" onClick={() => setAttempt(value => value + 1)}>Retry original message</button> : null}
+  const refresh = useCallback(() => setAttempt(value => value + 1), [])
+  const receipt = useMemo<Receipt | undefined>(() => current?.message
+    ? { message: current.message, refresh, refreshing: current.attempt !== attempt, error: current.error } : undefined, [current, attempt, refresh])
+  useEffect(() => { if (receipt && publish) publish(receipt) }, [receipt, publish])
+  const envelope = current?.message?.envelope
+  const metadata = current?.message && { message: current.message, notificationId, timeFormatter: reading.timeFormatter }
+  return <div data-a2a-original-message-id={envelope?.messageId}>
+    {envelope && scope && metadata ? <ConversationMessage {...reading} active={active} recordedIdentity expandedContent contextInDetails
+      conversationSessionId={scope.agentSessionId} executionHostId={scope.hostId} messageId={envelope.messageId}
+      speaker={{ role: 'agent', id: envelope.senderSessionId! }} content={envelope.body} contentBoundary="body" createdAt={envelope.createdAt}
+      messageBadge={!publish && <span className="conversation-a2a-kind"><SemanticIcon name="object.mail" size={14} aria-hidden="true" />来信</span>}
+      messageHeaderTime={<ConversationA2ASendTime {...metadata} />}
+      messageTiming={publish && <ConversationA2ATiming {...metadata} hideNotification />}
+      messageDetails={<ConversationA2ADetails {...metadata} hostId={scope.hostId} onRefresh={refresh} refreshing={receipt?.refreshing} readIssue={current?.error} />} />
+    : <div className="conversation-a2a-originals__pending" data-a2a-reference-id={reference.declaredMessageId}>
+      <span>引用的发件人 <code>{reference.declaredAgentSessionId}</code> · 原信 <code>{reference.declaredMessageId}</code></span>
+      <p role="status">{current?.error ?? (!scope ? '原信 Host 尚未确认。' : read ? '正在读取原信…' : '此客户端的原信读取服务不可用。')}</p>
+      {current?.error && read ? <button type="button" className="small-button" onClick={refresh}>重新读取原信</button> : null}
+    </div>}
+    {!publish && <div className="conversation-a2a-timing" aria-label="消息通知与处理回执">
+      <NoticeReceipt receipt={receipt} notificationId={notificationId} timeFormatter={reading.timeFormatter} renderNoticeDetails={renderNoticeDetails} />
+      {metadata && <ProcessingTiming {...metadata} />}
+    </div>}
   </div>
 }
