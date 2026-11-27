@@ -536,6 +536,7 @@ const api: AgentMuxPreloadApi = {
     readWorkbenchInputArchive: query => ipcRenderer.invoke('ui:readWorkbenchInputArchive', query)
       .then(unwrapIpcResult<import('../shared/workbench-user-state').WorkbenchInputArchivePage>),
     readStorageRecovery: () => ipcRenderer.invoke('ui:readStorageRecovery'),
+    readMeshLocalDiagnostics: () => ipcRenderer.invoke('ui:readMeshLocalDiagnostics'),
     readLocalRuntimeRecovery: () => ipcRenderer.invoke('ui:readLocalRuntimeRecovery'),
     restoreLocalRuntimeIdentity: () => ipcRenderer.invoke('ui:restoreLocalRuntimeIdentity'),
     prepareMeshIdentity: runtimeId => ipcRenderer.invoke('ui:prepareMeshIdentity', runtimeId),

@@ -5,6 +5,7 @@ import type { AppConfig, HostConfig, WorkspaceRecord } from '../../../../shared/
 import { HostSettingsPane, type HostAddRequest } from './HostSettingsPane'
 import { LocalIncomingConnections } from './LocalIncomingConnections'
 import { MeshNetworkSettings } from './MeshNetworkSettings'
+import { MeshLocalDiagnosticsButton } from './MeshLocalDiagnosticsButton'
 import { NetworkNodeSettingsPane } from './NetworkNodeSettingsPane'
 import { saveConfigSlice } from './save-config-slice'
 import type { SettingsPaneProps } from './settings-catalog'
@@ -70,8 +71,11 @@ export function ClusterNodeSettingsPane(props: SettingsPaneProps) {
   }, [onSubpageChange, selected])
 
   return <div className="cluster-workspace cluster-node" data-cluster-page="node">
-    <Tabs aria-label="Node settings" className="cluster-node-tabs" value={selected} onValueChange={next => { setTab(next); setAddHost(undefined) }}
-      options={tabs.map(({ id: value, title }) => ({ value, label: title, panelId: `${id}-${value}`, button: { id: `${id}-tab-${value}` } }))} />
+    <div className="cluster-actions cluster-node-toolbar">
+      <Tabs aria-label="Node settings" className="cluster-node-tabs" value={selected} onValueChange={next => { setTab(next); setAddHost(undefined) }}
+        options={tabs.map(({ id: value, title }) => ({ value, label: title, panelId: `${id}-${value}`, button: { id: `${id}-tab-${value}` } }))} />
+      <MeshLocalDiagnosticsButton />
+    </div>
     {tabs.map(({ id: value }) => {
       const shown = value === selected
       return <section key={value} id={`${id}-${value}`} role="tabpanel" aria-labelledby={`${id}-tab-${value}`} hidden={!shown} inert={!shown}

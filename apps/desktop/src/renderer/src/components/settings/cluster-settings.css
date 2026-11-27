@@ -19,6 +19,9 @@
 }
 .cluster-section-heading > div { display: grid; gap: 5px; }
 .cluster-actions { justify-content: flex-start; gap: 7px; }
+.cluster-node-toolbar { max-width: 810px; }
+.cluster-local-diagnostics { display: grid; justify-items: end; gap: 4px; margin-inline-start: auto; }
+.cluster-local-diagnostics [role="alert"] { color: var(--red-text); }
 .cluster-network-facts {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -185,12 +188,13 @@
   to { opacity: 1; transform: translateY(0); }
 }
 @container cluster (max-width: 690px) {
+  .cluster-local-diagnostics { justify-items: start; margin-inline-start: 0; }
   .cluster-landing > div { max-width: 67%; }
   .cluster-task-grid { grid-template-columns: 1fr; }
 }
 @container cluster (max-width: 440px) {
   .cluster-network-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .cluster-node-tabs { min-width: 0; justify-self: stretch; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .cluster-node-tabs { min-width: 0; width: 100%; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .cluster-node-tabs button { white-space: normal; padding-inline: 6px; }
   .cluster-landing { min-height: 260px; }
   .cluster-landing img { object-position: 72% 40%; }

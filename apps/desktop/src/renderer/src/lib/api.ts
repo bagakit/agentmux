@@ -925,6 +925,7 @@ const mockApi: AgentMuxDesktopApi = {
     readWorkbenchState: async () => null,
     readWorkbenchInputArchive: async () => ({ entries: [], nextCursor: null }),
     readStorageRecovery: async () => { throw new Error('Storage recovery status requires the original Desktop Host.') },
+    readMeshLocalDiagnostics: async () => { throw new Error('Local Mesh and Node diagnostics require AgentMux Desktop.') },
     readLocalRuntimeRecovery: async () => ({ state: 'unchanged' }),
     restoreLocalRuntimeIdentity: async () => ({ state: 'unchanged' }),
     prepareMeshIdentity: async () => { throw new Error('Separate Mesh identity setup requires AgentMux Desktop.') },
