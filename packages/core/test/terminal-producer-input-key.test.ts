@@ -12,14 +12,14 @@ const core = process.env.AGENTMUX_TEST_RPC_CORE_ENTRY
   : sourceCore
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs() })
 
-async function fixture(singlePhase = false) {
+async function fixture(singlePhase = false, acceptedThroughByte = 0) {
   const h = await rpcOwnerFixture(['caller', 'recipient'], core)
   const inner = h.inner as unknown as {
     promptSubmission: AgentPromptSubmissionCoordinator
     screenEvidence: AgentScreenEvidenceStore
   }
   const accepted = new Map<string, { operationId: string; expectedByte: number; data: string }>()
-  const cursors = new Map<string, number>()
+  const cursors = new Map([['run-recipient', acceptedThroughByte]])
   let loseAck = false
   h.inner.kernel.identity = () => ({ daemonInstanceId: 'original-terminal-owner' })
   const run = (runId: string) => ({ ...h.run(runId), acceptedInputBytes: cursors.get(runId) ?? 0 })
@@ -86,7 +86,7 @@ describe('original terminal input producer key', () => {
     const h = await fixture(singlePhase)
     try {
       const readGate = vi.spyOn(h.producerDeps, 'assertUncontrolledInput'), claimGate = vi.spyOn(h.producerDeps, 'withUncontrolledInputClaim')
-      await h.client.submitAgentMessage({ agentSessionId: 'recipient', condition: core.agentPromptCondition(h.client.agentSession('recipient')),
+      await h.client.submitAgentMessage({ agentSessionId: 'recipient', execution: 'immediate', condition: core.agentPromptCondition(h.client.agentSession('recipient')),
         caller: { agentSessionId: 'caller', capability: h.capability }, envelope: {
           schema: 'agentmux.a2a.v1', operationId: 'original-message-operation', messageId: 'original-message', createdAt: reshapeFixtureEpoch(0, 0, 1),
           sender: { kind: 'agent-session', agentSessionId: 'caller' }, recipient: { kind: 'agent-session', agentSessionId: 'recipient' },
@@ -138,17 +138,28 @@ describe('original terminal input producer key', () => {
   })
 
   it('keeps an old missing producer key unknown on reread and refuses to backfill it during retry', async () => {
-    const h = await fixture(true)
+    const producer = await fixture(true)
+    const { admission, acceptedThroughByte } = await (async () => {
+      try {
+        await producer.submit()
+        const saved = (await producer.store.readMetadata('recipient'))!.promptCompletionAdmission!
+        const legacy = structuredClone(saved)
+        delete legacy.inputKey
+        const [write] = [...producer.accepted.values()]
+        return { admission: legacy, acceptedThroughByte: write!.expectedByte + Buffer.byteLength(write!.data) }
+      } finally { await producer.close() }
+    })()
+    const h = await fixture(true, acceptedThroughByte)
     try {
-      await h.submit()
-      const before = (await h.store.readMetadata('recipient'))!, old = structuredClone(before)
-      delete old.promptCompletionAdmission!.inputKey; old.updatedAt++
-      await h.store.compareAndSwap(before, old); await h.inner.registry.load('local')
+      // Load a historical claim as the first persisted version. Modern writes cannot strip a frozen key.
+      const before = (await h.store.readMetadata('recipient'))!
+      await h.store.compareAndSwap(before, { ...before, promptCompletionAdmission: admission })
+      await h.inner.registry.load('local')
       const writes = [...h.accepted.values()]
       expect((await h.client.inspectAgentPromptSubmission(h.key()))!.admission!.inputKey).toBeUndefined()
       await expect(h.submit()).rejects.toMatchObject({ code: 'AGENT_PROMPT_INPUT_UNCONFIRMED' })
       expect((await h.client.inspectAgentPromptSubmission(h.key()))!.admission!.inputKey).toBeUndefined()
-      expect((await h.store.readMetadata('recipient'))!.promptCompletionAdmission!.intent).toEqual(old.promptCompletionAdmission!.intent)
+      expect((await h.store.readMetadata('recipient'))!.promptCompletionAdmission!.intent).toEqual(admission.intent)
       expect([...h.accepted.values()]).toEqual(writes)
       await h.submit('new-explicit-input')
       expect((await h.client.inspectAgentPromptSubmission(h.key('new-explicit-input')))!.admission!.inputKey).toEqual(h.key('new-explicit-input'))
