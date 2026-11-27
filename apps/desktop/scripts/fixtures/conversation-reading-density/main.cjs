@@ -58,7 +58,8 @@ app.whenReady().then(async () => {
   }
   window.webContents.on('console-message', event => { if (event.level === 'error') result.errors.push(event.message) })
   try {
-    await window.loadURL(url); await read(() => document.fonts.ready)
+    await window.loadURL(roundtrip || loading || retry ? url : new URL('?retry', url).href)
+    await read(() => document.fonts.ready)
     if (roundtrip) {
       result.operations.push(await require('./roundtrip.cjs')({ window, read, until, frame }))
       assert.deepEqual(result.errors, [])
@@ -71,12 +72,15 @@ app.whenReady().then(async () => {
       result.passed = true
       return
     }
+    result.operations.push(await require('./retry-flow.cjs')({ window, read, until, frame, keyboardActivate }))
     if (retry) {
-      result.operations.push(await require('./retry-flow.cjs')({ window, read, until, frame, keyboardActivate }))
       assert.deepEqual(result.errors, [])
       result.passed = true
       return
     }
+    window.setContentSize(1000, 960)
+    await window.loadURL(url)
+    await read(() => document.fonts.ready)
     await until(() => document.querySelector('[data-native-record-id="final-reply"] .log-turn__body'))
     await until(() => document.querySelector('[data-native-record-id="progress-two"] [data-message-continuation="true"]'))
     assert.equal(await read(() => document.querySelector('[data-captured-reply-observation] .conversation-reply-observation__preview').textContent), '已完成对话记录检查。')

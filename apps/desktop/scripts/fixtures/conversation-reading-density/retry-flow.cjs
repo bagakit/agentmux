@@ -23,14 +23,58 @@ module.exports = async function exerciseRetry({ window, read, until, frame, keyb
   await until(() => document.querySelector('.service-disclosure__details:popover-open')?.innerText.includes('The original conversation source could not be read.'))
   await frame('failure-details.png')
   await keyboardActivate('.service-disclosure__details:popover-open [aria-label^="Collapse service details"]')
+
+  // Splitting a large window leaves its media queries wide while the reader is narrow.
+  window.setContentSize(1000, 475)
+  await read(() => {
+    const pane = document.querySelector('.reading-density-preview')
+    pane.style.width = '332px'
+    pane.style.marginLeft = 'auto'
+  })
+  await keyboardActivate('.reading-find__trigger')
+  await until(() => document.activeElement?.matches('.reading-find__field input'))
+  const targets = await read(() => {
+    function targetCenter(selector) {
+      const target = document.querySelector(selector)
+      const rect = target.getBoundingClientRect()
+      const x = Math.round(rect.left + rect.width / 2), y = Math.round(rect.top + rect.height / 2)
+      return { x, y, hittable: target.contains(document.elementFromPoint(x, y)) }
+    }
+    return { retry: targetCenter('.conversation-reading-retry'), find: targetCenter('.reading-find__field input') }
+  })
+  assert.ok(targets.retry.hittable && targets.find.hittable, 'Both Find and the original Retry receive pointer input in a split pane')
   await read(() => window.readingDensityPreview.armRetry())
-  await keyboardActivate('.conversation-reading-retry')
+  for (const type of ['mouseDown', 'mouseUp']) {
+    window.webContents.sendInputEvent({ type, x: targets.retry.x, y: targets.retry.y, button: 'left', clickCount: 1 })
+  }
   await until(() => document.querySelector('.conversation-reading-retry[aria-busy="true"]:disabled'))
   await frame('retry-narrow.png'); const busy = await measure(); check(busy)
   assert.equal(busy.height, narrow.height)
   await read(() => window.readingDensityPreview.finishRetry())
   await until(() => document.querySelector('[data-native-record-id="final-reply"] .log-turn__body') && !document.querySelector('.activity-feed__reading-service'))
   assert.equal(await read(() => document.querySelector('textarea').value === window.readingDensityPreview.data.expected.draft), true)
+  await read(() => {
+    const feed = document.querySelector('.activity-feed')
+    feed.scrollTop = feed.scrollHeight
+    document.querySelector('.reading-find__field input').focus()
+  })
+  await window.webContents.insertText('已确认重复')
+  await until(() => document.querySelector('.reading-find__count')?.textContent === '1 / 1')
+  await keyboardActivate('[aria-label="Next match"]')
+  const match = await read(() => {
+    const [, highlight] = [...CSS.highlights].find(([id]) => id.endsWith('-current'))
+    const [range] = highlight
+    const rect = range.getBoundingClientRect()
+    const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2)
+    return { text: range.toString(), hittable: range.startContainer.parentElement.contains(hit),
+      top: rect.top, bottom: rect.bottom, rulerBottom: document.querySelector('.activity-ruler').getBoundingClientRect().bottom,
+      feedBottom: document.querySelector('.activity-feed').getBoundingClientRect().bottom }
+  })
+  assert.equal(match.text, '已确认重复')
+  assert.ok(match.hittable && match.top >= match.rulerBottom - 1 && match.bottom <= match.feedBottom + 1,
+    'The only match is readable between the sticky ruler and the bottom of the feed: ' + JSON.stringify(match))
+  await frame('split-find-match.png')
+  await keyboardActivate('[aria-label="Close find"]')
   await frame('retry-recovered.png')
-  return { scene: 'reading-retry', wide, narrow, busy }
+  return { scene: 'reading-retry', wide, narrow, busy, match }
 }
