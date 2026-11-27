@@ -1,8 +1,8 @@
 import { parseDesktopClientObservationForInstall as parseDesktopClientObservation } from '../src/shared/client-observation.ts'
 import { execFile, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { chmod, lstat, mkdir, mkdtemp, open, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { chmod, lstat, mkdir, mkdtemp, open, readdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
+import { homedir, tmpdir, userInfo } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
@@ -18,7 +18,20 @@ const hash = (bytes) => createHash('sha256').update(bytes).digest('hex')
 const fail = (condition, message) => { if (!condition) throw new Error(message) }
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms))
 
-async function runtimeArtifact(core) {
+/** Resolve the namespace used by the login-session launcher. */
+export async function installedRuntimeEnvironment() {
+  const keys = ['AGENTMUX_RUNTIME_DIRECTORY', 'AGENTMUX_STATE_DIRECTORY', 'HOME']
+  const entries = await Promise.all(keys.map(async key => {
+    const { stdout } = await exec('/bin/launchctl', ['getenv', key], { env: {}, maxBuffer: 8192 })
+    return [key, stdout.trim() || undefined]
+  }))
+  const environment = Object.fromEntries(entries)
+  fail(environment.AGENTMUX_STATE_DIRECTORY || (environment.HOME ?? userInfo().homedir) === homedir(),
+    'The login home differs from the installer home. Verify the installed Runtime namespace before replacing the application.')
+  return environment
+}
+
+async function runtimeArtifact(core, runtimeEnvironment) {
   const root = join(core, 'vendor/ctxmux', `${process.platform}-${process.arch}`)
   const bytes = await readFile(join(root, 'manifest.json'))
   const manifest = JSON.parse(bytes)
@@ -33,11 +46,12 @@ async function runtimeArtifact(core) {
   // Read the address from the actual App, not the packaging checkout's artifact.
   const paths = await import(pathToFileURL(join(core, 'dist/runtime-paths.js')).href)
   return { root, manifest, manifestSha256: hash(bytes), daemonPath, daemonSha256: daemon.sha256, daemonVersion: daemon.version,
-    daemonCdHash: await artifactCodeIdentity(daemonPath, daemon.sha256), archivePath, corePath: join(core, 'dist/index.js'), socketPath: paths.defaultCtxmuxSocketPath(), stateDirectory: paths.defaultCtxmuxStateDirectory() }
+    daemonCdHash: await artifactCodeIdentity(daemonPath, daemon.sha256), archivePath, corePath: join(core, 'dist/index.js'),
+    socketPath: paths.defaultCtxmuxSocketPath(runtimeEnvironment), stateDirectory: paths.defaultCtxmuxStateDirectory(runtimeEnvironment) }
 }
 
-async function artifact(app) {
-  return runtimeArtifact(join(app, coreRelative))
+async function artifact(app, runtimeEnvironment) {
+  return runtimeArtifact(join(app, coreRelative), runtimeEnvironment)
 }
 
 
@@ -217,6 +231,33 @@ async function daemonDeclaration(selected) {
       'The selected Runtime candidate changed while its version response was being checked.')
   } finally { await opened.close() }
   return { declaration: { version: declared[1], protocol: Number(declared[2]), handoff: declared[3] }, image }
+}
+
+async function handoffFormats(old, candidate) {
+  const declarations = await Promise.allSettled([daemonDeclaration(old), daemonDeclaration(candidate)])
+  return declarations.map(result => {
+    if (result.status === 'rejected') throw result.reason
+    return result.value.declaration.handoff
+  })
+}
+
+async function qualifyColdState(old, candidate, freshOnly) {
+  const directory = candidate.stateDirectory
+  fail(!old || old.stateDirectory === directory || old.daemonSha256 === candidate.daemonSha256,
+    'Cold Runtime replacement changes the durable Runtime address. No application was changed.')
+  const metadata = await lstat(directory).catch(error => {
+    if (error.code === 'ENOENT') return null
+    throw new Error('The durable Runtime directory could not be verified.', { cause: error })
+  })
+  if (metadata === null) return
+  fail(metadata.isDirectory(), 'The durable Runtime directory could not be verified.')
+  const entries = await readdir(directory)
+  if (entries.length === 0) return
+  fail(old && !freshOnly, 'Cold Runtime installation requires an empty state directory. Preserve the original Runtime and review its recovery first.')
+  if (old.daemonSha256 === candidate.daemonSha256) return
+  const [outgoing, incoming] = await handoffFormats(old, candidate)
+  fail(outgoing === incoming,
+    'Cold Runtime state qualification is unavailable for this replacement. Preserve the original Runtime and use a verified cold migration.')
 }
 
 async function extractSdk(artifact, directory) {
@@ -530,15 +571,18 @@ export async function observeUiClient(appPath) {
 }
 
 /** UI-only preflight: no owner receipt, mapped-image claim, signal or spawn authority. */
-export async function prepareUiRuntime(currentApp, candidateApp, observation) {
-  const candidate = await artifact(candidateApp)
+export async function prepareUiRuntime(currentApp, candidateApp, observation, { runtimeEnvironment } = {}) {
+  const candidate = await artifact(candidateApp, runtimeEnvironment)
   // A first cold installation selects its address from the actual candidate.
   // This does not claim that a previous GUI or Native image was loaded.
-  const old = currentApp ? await artifact(currentApp) : candidate
+  const old = currentApp ? await artifact(currentApp, runtimeEnvironment) : candidate
   fail(old.socketPath === candidate.socketPath && old.stateDirectory === candidate.stateDirectory,
     'UI update changes the durable Runtime address. No application was changed.')
   const liveness = await probeSocketLiveness(old.socketPath)
-  if (liveness === 'dead' && observation === null) return null
+  if (liveness === 'dead' && observation === null) {
+    await qualifyColdState(currentApp ? old : null, candidate, false)
+    return null
+  }
   fail(liveness === 'alive', 'The existing Runtime listener is unavailable or unknown; no UI was changed.')
   const temporary = await mkdtemp(join(tmpdir(), 'agentmux-install-sdk-'))
   try {
@@ -644,23 +688,26 @@ export async function confirmUiTerminalRebindings(plan, confirmation, originalOb
 }
 
 /** Preflight before closing the GUI. Never signals or starts a Runtime. */
-export async function prepareRuntimeUpgrade(currentApp, candidateApp, { coldOnly = false } = {}) {
-  const old = await artifact(currentApp), candidate = await artifact(candidateApp)
-  fail(old.socketPath === candidate.socketPath,
+export async function prepareRuntimeUpgrade(currentApp, candidateApp, { coldOnly = false, runtimeEnvironment } = {}) {
+  const candidate = await artifact(candidateApp, runtimeEnvironment)
+  const old = currentApp ? await artifact(currentApp, runtimeEnvironment) : null
+  fail(!old || old.socketPath === candidate.socketPath,
     'Runtime upgrade changes the host socket address. No application was changed.')
-  const liveness = await probeSocketLiveness(old.socketPath)
-  if (liveness === 'dead') return null
+  if (coldOnly) fail(!old || old.stateDirectory === candidate.stateDirectory,
+    'Cold Runtime installation changes the durable Runtime address. No application was changed.')
+  const liveness = await probeSocketLiveness(candidate.socketPath)
+  if (liveness === 'dead') {
+    await qualifyColdState(old, candidate, coldOnly)
+    return null
+  }
   fail(liveness === 'alive', 'Runtime listener liveness is unknown; no application was changed.')
   fail(!coldOnly, 'Cold Runtime installation requires a dead listener; the existing Runtime and application were kept.');
+  fail(old, 'Runtime installation found a live listener without an installed application to qualify it.')
   fail(old.stateDirectory === candidate.stateDirectory,
     'Runtime upgrade changes the durable host address. No application was changed.')
-  const declarations = await Promise.allSettled([daemonDeclaration(old), daemonDeclaration(candidate)])
-  const [outgoing, incoming] = declarations.map(result => {
-    if (result.status === 'rejected') throw result.reason
-    return result.value
-  })
-  fail(outgoing.declaration.handoff === incoming.declaration.handoff,
-    `Runtime handoff is unsupported: ${outgoing.declaration.handoff} -> ${incoming.declaration.handoff}. ` +
+  const [outgoing, incoming] = await handoffFormats(old, candidate)
+  fail(outgoing === incoming,
+    `Runtime handoff is unsupported: ${outgoing} -> ${incoming}. ` +
     'The existing application, healthy Runs and durable state were kept. Review a cold restart before switching formats.')
   const temporary = await mkdtemp(join(tmpdir(), 'agentmux-install-sdk-'))
   try {
@@ -673,7 +720,7 @@ export async function prepareRuntimeUpgrade(currentApp, candidateApp, { coldOnly
     const owner = await processOwner(old.socketPath, old)
     const receiptPath = ctxmuxOwnerReceiptPath(old.socketPath, before.runtime, old.manifestSha256)
     const ownerReceipt = await ownerReceiptDiagnostic(receiptPath, old, before, owner)
-    return { old, candidate, oldSdk, newSdk, before, owner, ownerReceipt, receiptPath, temporary }
+    return { old, candidate, oldSdk, newSdk, before, owner, ownerReceipt, receiptPath, temporary, runtimeEnvironment }
   } catch (error) {
     await rm(temporary, { recursive: true, force: true })
     throw error
@@ -704,7 +751,7 @@ export async function finishRuntimeUpgrade(plan, currentApp) {
     assertServingOwner(plan.owner, owner)
     const before = await inspect(plan.oldSdk, plan.old.socketPath)
     await assertRunsKept(plan, before, plan.oldSdk)
-    const current = await artifact(currentApp)
+    const current = await artifact(currentApp, plan.runtimeEnvironment)
     fail(current.daemonSha256 === plan.candidate.daemonSha256 && current.manifestSha256 === plan.candidate.manifestSha256,
       'The canonical application is not the preflighted Runtime candidate.')
     const declared = await daemonDeclaration(current)

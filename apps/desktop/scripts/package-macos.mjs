@@ -56,6 +56,7 @@ const outputDmg = join(
 const installRequested = process.argv.includes('--install')
 const appOnly = process.argv.includes('--app-only')
 const installIntent = process.argv.includes('--ui-only') ? 'ui-only' : 'full'
+const coldRuntimeRequested = process.argv.includes('--cold-runtime')
 // Runtime 变了就必须先做 Run/resume review——但 review 做完之后要有一条路能装。缺了这条路，
 // 任何 ctxmux 升级都永远装不上：门就不再是"先 review"，而是"不许升级"。
 // 这个参数带的是 review 记录的路径，不是一个裸开关；它会被读、被校验非空、被打进安装收据。
@@ -866,10 +867,12 @@ async function signedSourceIdentity(appPath) {
 }
 
 export async function installApplication(appPath, { intent = installIntent, homeDirectory = homedir(),
-  quit = quitInstalledApplication, launch = relaunchInstalledApplication, preparedApplicationPath = null } = {}) {
-  const { closeRuntimeUpgrade, finishRuntimeUpgrade, prepareRuntimeUpgrade, prepareUiRuntime, confirmUiRuntime } = await import('./package-runtime-upgrade.mjs')
+  quit = quitInstalledApplication, launch = relaunchInstalledApplication, preparedApplicationPath = null,
+  coldRuntime = coldRuntimeRequested } = {}) {
+  const { closeRuntimeUpgrade, finishRuntimeUpgrade, installedRuntimeEnvironment, prepareRuntimeUpgrade, prepareUiRuntime, confirmUiRuntime } = await import('./package-runtime-upgrade.mjs')
   const { prepareSemanticHostReload, stopSemanticHostForInstall, confirmSemanticHostReload } = await import('./package-semantic-host.mjs')
   assert(intent === 'full' || intent === 'ui-only', 'Unknown installation intent.')
+  assert(!coldRuntime || intent === 'full', '--cold-runtime requires a full installation.')
   const currentPath = canonicalInstallPath(homeDirectory)
   let runtimeReviewPath
   let runtimeChanged = false
@@ -896,6 +899,18 @@ export async function installApplication(appPath, { intent = installIntent, home
 
   const destination = canonicalInstallPath(homeDirectory)
   const previouslyInstalled = await pathExists(destination)
+  const outgoingApp = previouslyInstalled ? currentPath : null
+  const checkFullRuntime = intent === 'full' && (runtimeChanged || coldRuntime || !previouslyInstalled)
+  let originalRuntimeEnvironment
+  async function runtimeOptions() {
+    const options = { coldOnly: coldRuntime }
+    if (launch !== relaunchInstalledApplication) return options
+    const runtimeEnvironment = await installedRuntimeEnvironment()
+    assert(!originalRuntimeEnvironment || isDeepStrictEqual(originalRuntimeEnvironment, runtimeEnvironment),
+      'The login Runtime namespace changed during installation. The original application was kept.')
+    originalRuntimeEnvironment = runtimeEnvironment
+    return { ...options, runtimeEnvironment }
+  }
   const applicationsRoot = dirname(destination)
   const trashRoot = join(homeDirectory, '.Trash')
   assert(preparedApplicationPath === null || typeof preparedApplicationPath === 'string' && preparedApplicationPath.length > 0,
@@ -947,8 +962,8 @@ export async function installApplication(appPath, { intent = installIntent, home
         running = previousScope.serving
       }
       if (running.length > 0) before = await qualifyOutgoingUi(currentPath)
-      if (intent === 'ui-only' || before && !runtimeChanged) uiRuntime = await prepareUiRuntime(previouslyInstalled ? currentPath : null, next, before)
-      if (intent === 'full' && runtimeChanged) runtimeUpgrade = await prepareRuntimeUpgrade(currentPath, next)
+      if (intent === 'ui-only' || before && !runtimeChanged && !coldRuntime) uiRuntime = await prepareUiRuntime(outgoingApp, next, before, await runtimeOptions())
+      if (checkFullRuntime) runtimeUpgrade = await prepareRuntimeUpgrade(outgoingApp, next, await runtimeOptions())
       if (intent === 'ui-only') native = { status: 'deferred', reason: uiRuntime
         ? 'Explicit UI-only transaction; the existing Runtime is retained without a Native upgrade.'
         : 'No existing listener was observed. No Native upgrade was attempted; ordinary GUI startup may start a Runtime.' }
@@ -978,8 +993,15 @@ export async function installApplication(appPath, { intent = installIntent, home
       }
       // A pending action in the old GUI could have started a Runtime after the
       // first absent-listener observation. Recheck that same owner after GUI exit.
-      if (intent === 'full' && runtimeChanged && !runtimeUpgrade) {
-        try { runtimeUpgrade = await prepareRuntimeUpgrade(destination, next) }
+      if (checkFullRuntime && !runtimeUpgrade || intent === 'ui-only' && !uiRuntime) {
+        try {
+          if (checkFullRuntime) runtimeUpgrade = await prepareRuntimeUpgrade(outgoingApp, next, await runtimeOptions())
+          else {
+            const appeared = await prepareUiRuntime(outgoingApp, next, before, await runtimeOptions())
+            await closeRuntimeUpgrade(appeared)
+            assert(!appeared, 'A Runtime listener appeared during the cold check. The original application was kept.')
+          }
+        }
         catch (error) {
           if (quitOutcome.wasRunning) {
             await launch(destination)
@@ -1045,7 +1067,9 @@ export async function installApplication(appPath, { intent = installIntent, home
       process.stdout.write(`quit_previous_instance=${quitOutcome.wasRunning ? quitOutcome.pids.join(',') : 'not_running'}\n`)
       let relaunched, observed, terminalRebindings
       const launchBaseline = await scopedProcesses(destination)
+      const coldReplacement = runtimeChanged && !runtimeUpgrade && !uiRuntime
       try {
+        if (coldReplacement) native = { status: 'unknown', reason: 'The candidate may initialize a new Runtime during its cold startup.' }
         relaunched = await launch(destination)
         const activation = await awaitUiActivation(destination, before, uiRuntime ?? runtimeUpgrade)
         observed = activation.observation; terminalRebindings = activation.terminalRebindings
@@ -1053,7 +1077,7 @@ export async function installApplication(appPath, { intent = installIntent, home
       } catch (error) {
         const result = { intent, ui: { status: 'unknown', error: error.message }, native, candidate: destination, previous: previousInstall ?? null }
         // An unobserved GUI cannot be force-quit or treated as safely rolled back.
-        if (before && native.status !== 'committed' && previousInstall && (await processIdsForApplication(destination)).length === 0) {
+        if (before && !coldReplacement && native.status !== 'committed' && previousInstall && (await processIdsForApplication(destination)).length === 0) {
           await rename(destination, next)
           if (uiRuntime) await confirmUiRuntime(uiRuntime)
           await rename(previousInstall, destination)
