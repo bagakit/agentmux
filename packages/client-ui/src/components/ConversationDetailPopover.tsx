@@ -7,8 +7,9 @@ import { SemanticIcon } from '../theme/icons.js'
 const ReadingPaneAnchor = createContext<HTMLElement | null>(null)
 
 /** The native top layer escapes clipping while the inspector stays attached to its message. */
-export function ConversationDetailPopover({ anchor, title, heading, id, onClose, initialFocus, children }: {
+export function ConversationDetailPopover({ anchor, avoidOverlapWith, title, heading, id, onClose, initialFocus, children }: {
   anchor: HTMLElement; title: string; heading?: ReactNode; id: string; onClose(): void; children: ReactNode
+  avoidOverlapWith?: HTMLElement | null
   initialFocus?(surface: HTMLElement): HTMLElement | null
 }) {
   const paneAnchor = useContext(ReadingPaneAnchor)
@@ -29,11 +30,15 @@ export function ConversationDetailPopover({ anchor, title, heading, id, onClose,
     const place = async () => {
       const version = ++revision
       const rect = anchor.getBoundingClientRect()
+      const avoid = avoidOverlapWith?.getBoundingClientRect()
       const view = anchor.ownerDocument.defaultView
-      const geometry = [rect.top, rect.bottom, view?.innerHeight, view?.innerWidth].join('/')
+      const geometry = [rect.top, rect.bottom, avoid?.top, avoid?.bottom, view?.innerHeight, view?.innerWidth].join('/')
+      const topGap = avoid ? Math.max(0, rect.top - avoid.top) : 0
+      const bottomGap = avoid ? Math.max(0, avoid.bottom - rect.bottom) : 0
       // Long originals scroll on the chosen side. A moved anchor can choose its side again.
       const result = await computePosition(anchor, surface, { placement, strategy: 'fixed',
-        middleware: [offset(5), ...(geometry !== lastAnchor ? [autoPlacement({ ...collision, alignment: 'end', allowedPlacements: ['top-end', 'bottom-end'] })] : []), shift(collision),
+        middleware: [offset(({ placement }) => 5 + (placement.startsWith('top') ? topGap : bottomGap)),
+          ...(geometry !== lastAnchor ? [autoPlacement({ ...collision, alignment: 'end', allowedPlacements: ['top-end', 'bottom-end'] })] : []), shift(collision),
           size({ ...collision, apply({ availableHeight, availableWidth }) {
             if (active && version === revision) {
               surface.style.setProperty('--detail-available-height', Math.max(0, availableHeight) + 'px')
@@ -66,7 +71,7 @@ export function ConversationDetailPopover({ anchor, title, heading, id, onClose,
       active = false; stop(); observer.disconnect()
       if (surface.isConnected) surface.hidePopover?.()
     }
-  }, [anchor, paneAnchor])
+  }, [anchor, avoidOverlapWith, paneAnchor])
   function closeWithFocus() { onClose(); anchor.focus({ preventScroll: true }) }
   return <DismissableLayer asChild onEscapeKeyDown={event => { event.preventDefault(); if (!isImeOwnedKeyboardEvent(event)) closeWithFocus() }}
     onInteractOutside={event => {

@@ -33,7 +33,7 @@ export function ConversationProtocolButton({ identity, inline = false, label = i
       onClick={event => setOpened(anchor ? null : { identity, button: event.currentTarget })}>
       <SemanticIcon name="object.amux-protocols" size={14} aria-hidden="true" />{inline ? label : null}
     </button>
-    {anchor ? <ConversationDetailPopover anchor={anchor} id={id} title={title} onClose={() => setOpened(null)}>
+    {anchor ? <ConversationDetailPopover anchor={anchor} avoidOverlapWith={anchor.closest<HTMLElement>('[data-conversation-event-kind]')} id={id} title={title} onClose={() => setOpened(null)}>
       {children}
     </ConversationDetailPopover> : null}
   </>

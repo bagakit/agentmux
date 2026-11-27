@@ -47,6 +47,7 @@
 .conversation-detail-popover__content pre { max-width: 100%; white-space: pre-wrap; overflow-wrap: anywhere; }
 .conversation-declaration__toggle { display: inline-flex; align-items: center; gap: 4px; padding: 2px 4px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--text-2); cursor: pointer; }
 .conversation-declaration__toggle:is(:hover, [aria-expanded=true]) { background: var(--wash-2); color: var(--text); }
+.conversation-declaration__icon[aria-expanded='true'] { background: var(--wash-2); color: var(--text); }
 .conversation-declaration__toggle:focus-visible { outline: 1px solid var(--focus-line); outline-offset: 1px; }
 .conversation-declarations > p { margin: 0 0 6px; color: var(--text-2); }
 .conversation-declarations .conversation-protocol-disclosure + .conversation-protocol-disclosure { margin-top: 5px; }
