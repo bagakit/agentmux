@@ -1,12 +1,14 @@
 import { Activity, createContext, useContext, useId, useLayoutEffect, useState, type ReactNode } from 'react'
+import { conversationReceiptMarkAttributes, ConversationReceiptMarkContent, type ConversationReceiptMark } from './ConversationReceiptMark.js'
 import { ConversationDetailPopover } from './ConversationDetailPopover.js'
 
 const InsideReceiptPopover = createContext(false)
 
 /** Keep inspected originals and their reading state while the top-layer panel is dismissed. */
-export function ConversationReceiptDisclosure({ title, summary, className, reveal, children }: {
+export function ConversationReceiptDisclosure({ title, summary, mark, className, reveal, children }: {
   title: string
-  summary: ReactNode
+  summary?: ReactNode
+  mark?: ConversationReceiptMark | undefined
   className: string
   reveal?: string | null | undefined
   children(open: boolean): ReactNode
@@ -31,7 +33,7 @@ export function ConversationReceiptDisclosure({ title, summary, className, revea
     setOpen(next)
     if (next) setPresented(true)
   }}>
-    <summary ref={setAnchor} aria-haspopup={nested ? undefined : 'dialog'} aria-expanded={open} aria-controls={id}>{summary}</summary>
+    <summary {...(mark && conversationReceiptMarkAttributes(mark))} ref={setAnchor} aria-haspopup={nested ? undefined : 'dialog'} aria-expanded={open} aria-controls={id}>{mark ? <ConversationReceiptMarkContent mark={mark} /> : summary}</summary>
     {presented && anchor && (nested ? <div id={id}>{children(open)}</div> : <Activity mode={open ? 'visible' : 'hidden'}>
       <ConversationDetailPopover anchor={anchor} title={title} id={id} onClose={() => setOpen(false)}>
         <InsideReceiptPopover.Provider value>{children(open)}</InsideReceiptPopover.Provider>

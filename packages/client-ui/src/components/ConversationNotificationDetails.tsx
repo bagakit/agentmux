@@ -1,16 +1,17 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import type { ConversationSourceRecord, ConversationItemRef } from '@agentmux/core/conversation'
 import { conversationMessageSourceKey } from '../lib/conversation-message-location.js'
+import type { ConversationReceiptMark } from './ConversationReceiptMark.js'
 import { ConversationReceiptDisclosure } from './ConversationReceiptDisclosure.js'
 import { ConversationToolPayload } from './ConversationToolPayload.js'
 
 /** Opening source details reads only the notice. Its original messages require their own explicit disclosure. */
-export function ConversationNotificationDetails({ notificationId, savedOrigin, renderOriginals, protocol, summary, receipt, records = [], locatedSourceKey, children }: {
-  summary?: ReactNode; receipt?: ReactNode; notificationId: string; savedOrigin?: ConversationItemRef | undefined; protocol?: string | undefined; records?: readonly ConversationSourceRecord[] | undefined
+export function ConversationNotificationDetails({ notificationId, savedOrigin, renderOriginals, protocol, mark, receipt, records = [], locatedSourceKey, children }: {
+  mark?: ConversationReceiptMark | undefined; receipt?: ReactNode; notificationId: string; savedOrigin?: ConversationItemRef | undefined; protocol?: string | undefined; records?: readonly ConversationSourceRecord[] | undefined
   renderOriginals?: (open: boolean) => ReactNode; locatedSourceKey?: string | null | undefined; children?: ReactNode
 }) {
   const located = records.some(record => record.reference && conversationMessageSourceKey(record.reference.agentSessionId, record.reference.source) === locatedSourceKey)
-  const sourceWithProtocol = summary !== undefined && protocol !== undefined
+  const sourceWithProtocol = mark !== undefined && protocol !== undefined
   const revealProtocol = located && sourceWithProtocol
   const [originalsOpen, setOriginalsOpen] = useState(false)
   const [protocolOpen, setProtocolOpen] = useState(revealProtocol)
@@ -21,8 +22,8 @@ export function ConversationNotificationDetails({ notificationId, savedOrigin, r
     {savedOrigin && <><dt>原通知</dt><dd><code>{savedOrigin.source.recordId}</code></dd></>}
     <dt>通知 ID</dt><dd><code>{notificationId}</code></dd>
   </dl>
-  return <ConversationReceiptDisclosure className="conversation-a2a-notice__details" title={summary ? '回执详情' : '通知来源'}
-    summary={summary ?? (savedOrigin ? '通知已采用 · 查看来源' : '通知与来源')} reveal={located ? locatedSourceKey : null}>
+  return <ConversationReceiptDisclosure className="conversation-a2a-notice__details" title={mark ? '回执详情' : '通知来源'}
+    mark={mark} summary={savedOrigin ? '通知已采用 · 查看来源' : '通知与来源'} reveal={located ? locatedSourceKey : null}>
     {open => {
       const originals = records.map(record => <Original key={record.id} record={record} locatedSourceKey={locatedSourceKey} active={open} />)
       return <>

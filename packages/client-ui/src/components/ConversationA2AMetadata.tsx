@@ -1,4 +1,6 @@
 import type { DurableAgentMuxMessage } from '@agentmux/core'
+import { a2aDeliveryReceiptMark, a2aNotificationReceiptMark } from '../lib/a2a-receipt-mark.js'
+import type { ConversationReceiptMark } from './ConversationReceiptMark.js'
 import { ConversationReceiptDisclosure } from './ConversationReceiptDisclosure.js'
 import { conversationTimeFormatters, type ConversationTimeFormatter, type ConversationTimeFormatters } from '../lib/conversation-time.js'
 
@@ -9,7 +11,6 @@ type Props = {
 }
 
 const validTime = (at: number) => Number.isFinite(new Date(at).getTime())
-
 /** A historical card never borrows the message's later notification. */
 export function originalNotice({ message, notificationId }: Props) {
   const notice = message.notification
@@ -18,14 +19,6 @@ export function originalNotice({ message, notificationId }: Props) {
 
 function modeLabel(notice: ReturnType<typeof originalNotice>) {
   return notice?.mode === 'idle' ? '空闲后通知' : notice?.mode === 'steer' ? '立即通知' : '模式未记录'
-}
-
-function notificationLabel(notice: ReturnType<typeof originalNotice>) {
-  if (!notice) return '通知信息未关联'
-  if (notice.state === 'submitted') return notice.resultRecordedAt == null ? '通知时间未记录' : '通知确认'
-  if (notice.state === 'unconfirmed') return '通知待核实'
-  if (notice.state === 'not-applied') return '本次未通知'
-  return '等待通知'
 }
 
 function RecordedTime({ at, time, withDate, minutes = false }: {
@@ -39,11 +32,6 @@ function RecordedTime({ at, time, withDate, minutes = false }: {
 
 type ReceiptScope = 'letter' | 'batch' | 'member'
 type ReceiptProps = Props & { scope?: ReceiptScope }
-
-const deliveryLabels = {
-  queued: '已入队', delivered: '原信触达', accepted: '已接单', replied: '已回复',
-  failed: '投递失败', 'timed-out': '投递超时', cancelled: '投递已取消'
-} satisfies Record<DurableAgentMuxMessage['delivery']['state'], string>
 
 function receiptCrossesDays(props: Props, time: ConversationTimeFormatters) {
   const { envelope, delivery } = props.message
@@ -61,16 +49,18 @@ export function ConversationA2ASendTime(props: Props) {
   </span>
 }
 
-export function ReceiptSummary({ scope = 'letter', ...props }: ReceiptProps) {
-  const notice = originalNotice(props), state = props.message.delivery.state
-  const notification = notificationLabel(notice)
-  const exception = notice?.state !== 'submitted' || notice.resultRecordedAt == null
-  const member = state === 'queued' ? '暂无处理回执' : deliveryLabels[state]
-  return <span className={scope === 'member' ? 'conversation-a2a-timing__member' : 'conversation-a2a-timing__notice'} data-notification-state={notice?.state ?? 'unassociated'}>
-    {scope === 'batch' || scope === 'letter' && state === 'queued' ? notification : member}
-    {scope === 'letter' && state !== 'queued' && exception && <span> · {notification}</span>}
-    {scope === 'member' && !notice && <span> · 本封通知关联未确认</span>}
-  </span>
+export function originalReceiptMark({ scope = 'letter', ...props }: ReceiptProps): ConversationReceiptMark {
+  const notice = originalNotice(props), notification = a2aNotificationReceiptMark(notice)
+  const delivery = a2aDeliveryReceiptMark(props.message.delivery.state)
+  if (scope === 'batch') return { ...notification, label: '本批' + notification.label }
+  if (scope === 'member') {
+    if (notice) return delivery
+    return { ...(delivery.brief ? delivery : notification), label: delivery.label + ' · 本封通知关联未确认',
+      brief: [delivery.brief, '关联待核对'].filter(Boolean).join(' · ') }
+  }
+  const primary = delivery.brief || !notification.brief ? delivery : notification
+  const brief = [delivery.brief, notification.brief].filter(Boolean).join(' · ')
+  return { ...primary, label: delivery.label + ' · ' + notification.label, ...(brief ? { brief } : {}) }
 }
 
 /** Only the original journal's latest delivery observation has a recorded delivery clock. */
@@ -83,7 +73,7 @@ export function ReceiptFacts({ scope = 'letter', ...props }: ReceiptProps) {
   return <dl className="conversation-a2a-receipt-facts" aria-label="回执时间">
     {scope !== 'batch' && <><dt title="原消息创建时间">发送</dt><dd><RecordedTime at={sentAt} time={time} withDate={acrossDays} /></dd></>}
     {scope !== 'member' && <>
-      <dt>{notificationLabel(notice)}</dt><dd>
+      <dt>{a2aNotificationReceiptMark(notice).label}</dt><dd>
         {confirmedAt == null ? null : <RecordedTime at={confirmedAt} time={time} withDate={acrossDays} />}
         {(notice?.state === 'unconfirmed' || notice?.state === 'not-applied') && notice.resultRecordedAt != null && <RecordedTime at={notice.resultRecordedAt} time={time} withDate={acrossDays} />}
         <span className="conversation-a2a-timing__mode">{modeLabel(notice)}</span>
@@ -91,7 +81,7 @@ export function ReceiptFacts({ scope = 'letter', ...props }: ReceiptProps) {
       {notice?.reason && <><dt>通知说明</dt><dd>{notice.reason}</dd></>}
     </>}
     {scope !== 'batch' && <>
-      {delivery.state !== 'queued' && <><dt>{deliveryLabels[delivery.state]}</dt><dd><RecordedTime at={delivery.at} time={time} withDate={acrossDays} /></dd></>}
+      {delivery.state !== 'queued' && <><dt>{a2aDeliveryReceiptMark(delivery.state).label}</dt><dd><RecordedTime at={delivery.at} time={time} withDate={acrossDays} /></dd></>}
       {delivery.reason && <><dt>投递说明</dt><dd>{delivery.reason}</dd></>}
       {delivery.state !== 'accepted' && delivery.state !== 'replied' && <><dt>处理时间</dt><dd>未记录</dd></>}
     </>}
@@ -99,7 +89,7 @@ export function ReceiptFacts({ scope = 'letter', ...props }: ReceiptProps) {
 }
 
 export function ConversationA2ATiming(props: ReceiptProps) {
-  return <ConversationReceiptDisclosure className="conversation-a2a-timing conversation-a2a-member-receipt" title="原信回执" summary={<ReceiptSummary {...props} />}>
+  return <ConversationReceiptDisclosure className="conversation-a2a-timing conversation-a2a-member-receipt" title={props.scope === 'batch' ? '本批通知' : '原信回执'} mark={originalReceiptMark(props)}>
     {() => <ReceiptFacts {...props} />}
   </ConversationReceiptDisclosure>
 }
@@ -115,9 +105,9 @@ export function ConversationA2ADetails(props: Props & { hostId: string; onRefres
       <dt>原发送意图</dt><dd>{execution}{message.deliveryMode === 'reference' ? ' · 入箱后引用通知' : ''}</dd>
       <dt>通知模式</dt><dd>{modeLabel(notice)}</dd>
       <dt>通知准备</dt><dd>{notice?.preparedAt == null ? '未记录' : fullTime(notice.preparedAt)}</dd>
-      <dt>通知结果</dt><dd>{notificationLabel(notice)}{notice?.resultRecordedAt == null ? null : <small>结果记录于 {fullTime(notice.resultRecordedAt)}</small>}</dd>
+      <dt>通知结果</dt><dd>{a2aNotificationReceiptMark(notice).label}{notice?.resultRecordedAt == null ? null : <small>结果记录于 {fullTime(notice.resultRecordedAt)}</small>}</dd>
       {notice?.reason ? <><dt>结果说明</dt><dd>{notice.reason}</dd></> : null}
-      {message.delivery.state !== 'queued' && <><dt>{deliveryLabels[message.delivery.state]}</dt><dd>{fullTime(message.delivery.at)}</dd></>}
+      {message.delivery.state !== 'queued' && <><dt>{a2aDeliveryReceiptMark(message.delivery.state).label}</dt><dd>{fullTime(message.delivery.at)}</dd></>}
       <dt>开始处理时间</dt><dd>未记录</dd>
       <dt>原消息 ID</dt><dd><code>{message.envelope.messageId}</code></dd>
       <dt>原通知 ID</dt><dd><code>{props.notificationId ?? '未关联'}</code></dd>

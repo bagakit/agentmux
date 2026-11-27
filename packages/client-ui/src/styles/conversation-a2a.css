@@ -64,16 +64,61 @@
 .conversation-a2a-batch__head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-3); padding: var(--sp-2) var(--sp-4); }
 .conversation-a2a-batch__receipt { align-items: center; min-width: 0; color: var(--text-2); font-size: var(--fs-micro); }
 .conversation-a2a-batch__receipt > details > summary { display: flex; align-items: center; }
-.conversation-a2a-originals > [data-a2a-original-message-id] { padding-inline: var(--sp-4); }
+.conversation-a2a-originals > [data-a2a-original-message-id] {
+  position: relative;
+  padding-inline: var(--sp-4);
+  anchor-scope: --mail-body, --mail-clock;
+}
+[data-a2a-original-message-id] > .log-turn > .log-turn__body { anchor-name: --mail-body; }
+[data-a2a-original-message-id] .conversation-a2a-sent { anchor-name: --mail-clock; }
+.conversation-a2a-letter__mark > details { margin: 0; }
+:is(.conversation-a2a-letter__mark, .conversation-a2a-batch__receipt) > details > .conversation-receipt-mark {
+  display: inline-flex;
+  min-width: 24px;
+  justify-content: center;
+  list-style: none;
+  white-space: nowrap;
+}
+@media (pointer: coarse) {
+  :is(.conversation-a2a-letter__mark, .conversation-a2a-batch__receipt) > details > .conversation-receipt-mark { min-width: 44px; min-height: 44px; }
+}
+@supports (top: anchor(--mail-body bottom)) {
+  @container conversation-reading (min-width: 461px) {
+    [data-a2a-original-message-id] > .conversation-a2a-letter__mark > details {
+      position: absolute;
+      inset-inline-end: 100%;
+      width: max-content;
+      top: calc(anchor(--mail-body bottom) - .5lh);
+      transform: translateY(-50%);
+      font-size: var(--fs-body);
+      line-height: 1.5;
+    }
+    .conversation-a2a-letter__mark > details > .conversation-receipt-mark {
+      min-width: 44px;
+      min-height: 30px;
+      justify-content: flex-end;
+      padding-inline-end: 3px;
+    }
+  }
+  @container conversation-reading (max-width: 460px) {
+    [data-a2a-original-message-id] .conversation-a2a-sent { margin-inline-end: 28px; }
+    [data-a2a-original-message-id]:has(> .conversation-a2a-letter__mark > details > summary > span) .conversation-a2a-sent { margin-inline-end: 7em; }
+    [data-a2a-original-message-id] > .conversation-a2a-letter__mark > details {
+      position: absolute;
+      inset-inline-start: anchor(--mail-clock right);
+      top: anchor(--mail-clock center);
+      transform: translateY(-50%);
+    }
+    @media (pointer: coarse) {
+      [data-a2a-original-message-id] .conversation-a2a-sent { margin-inline-end: 44px; }
+    }
+  }
+}
 .conversation-a2a-originals > [data-a2a-original-message-id] > .log-turn[data-message-bubble] {
   width: 100%; max-width: none; margin: 0; padding-inline: 0; background: transparent; box-shadow: none; border: 0; border-radius: 0;
 }
 .conversation-a2a-originals[data-mail-batch] > [data-a2a-original-message-id] + [data-a2a-original-message-id] { border-block-start: 1px solid color-mix(in srgb, var(--text-2) 18%, transparent); }
 .conversation-a2a-originals__pending { padding-inline: var(--sp-3); }
-
-.conversation-a2a-originals:not([data-mail-batch]) > [data-a2a-original-message-id] > .conversation-a2a-timing {
-  margin: 0; padding: 0 0 var(--sp-2);
-}
 
 .conversation-a2a-notice__facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--sp-1) var(--sp-3); margin: var(--sp-1) 0; }
 .conversation-a2a-notice__facts dd { min-width: 0; margin: 0; color: var(--text-2); overflow-wrap: anywhere; }

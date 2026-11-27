@@ -38,6 +38,8 @@ export const workspaceSources = {
     'ConversationMessage',
     'ConversationProgressiveBody',
     'ConversationReactionActions',
+    'ConversationReceiptDisclosure',
+    'ConversationReceiptMark',
     'ConversationRecordSequence',
     'ConversationResourceImage',
     'ConversationResourceText',

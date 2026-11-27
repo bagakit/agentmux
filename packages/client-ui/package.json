@@ -230,11 +230,6 @@
       "browser": "./src/components/ContentCopyButton.tsx",
       "import": "./dist/components/ContentCopyButton.js"
     },
-    "./components/ConversationReceiptMark": {
-      "types": "./src/components/ConversationReceiptMark.tsx",
-      "browser": "./src/components/ConversationReceiptMark.tsx",
-      "import": "./dist/components/ConversationReceiptMark.js"
-    },
     "./components/ConversationCoverage": {
       "types": "./src/components/ConversationCoverage.tsx",
       "browser": "./src/components/ConversationCoverage.tsx",
@@ -274,6 +269,16 @@
       "types": "./src/components/ConversationReactionActions.tsx",
       "browser": "./src/components/ConversationReactionActions.tsx",
       "import": "./dist/components/ConversationReactionActions.js"
+    },
+    "./components/ConversationReceiptDisclosure": {
+      "types": "./src/components/ConversationReceiptDisclosure.tsx",
+      "browser": "./src/components/ConversationReceiptDisclosure.tsx",
+      "import": "./dist/components/ConversationReceiptDisclosure.js"
+    },
+    "./components/ConversationReceiptMark": {
+      "types": "./src/components/ConversationReceiptMark.tsx",
+      "browser": "./src/components/ConversationReceiptMark.tsx",
+      "import": "./dist/components/ConversationReceiptMark.js"
     },
     "./components/ConversationRecordSequence": {
       "types": "./src/components/ConversationRecordSequence.tsx",
