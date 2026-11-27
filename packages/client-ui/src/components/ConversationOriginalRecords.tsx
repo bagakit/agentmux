@@ -2,6 +2,8 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import type { ConversationRecord } from '../lib/conversation-records.js'
 import { conversationMessageSourceKey } from '../lib/conversation-message-location.js'
 import { ConversationToolPayload } from './ConversationToolPayload.js'
+import { ConversationRetainedDetails } from './ConversationRetainedDetails.js'
+import { SemanticIcon } from '../theme/icons.js'
 
 /** Original contributors stay at their own source identity even after an event coalesces. */
 export function ConversationOriginalRecords({ records, sessionId, locatedMessageKey, renderRecord, expandedRecords, onOpenChange }: {
@@ -25,6 +27,13 @@ function Original({ record, sessionId, locatedMessageKey, renderRecord, expanded
 
 /** Used only inside an opened original disclosure; full reading and raw facts keep one owner. */
 export function ConversationOriginalRecordContent({ record, renderRecord }: { record: ConversationRecord; renderRecord(record: ConversationRecord): ReactNode }) {
-  const text = useMemo(() => JSON.stringify(record.original.item, null, 2), [record.original.item])
-  return <>{renderRecord(record)}<details><summary>Original record JSON</summary><ConversationToolPayload text={text} identity={record.original.item} sourceIdentity={record.original.item} copyLabel="Copy original record" /></details></>
+  return <>{renderRecord(record)}<ConversationRetainedDetails className="conversation-original-json" summary={<>
+    <SemanticIcon name="navigation.disclosure" size={12} aria-hidden="true" />原始记录 JSON</>}>
+    {() => <OriginalRecordJson item={record.original.item} />}
+  </ConversationRetainedDetails></>
+}
+
+function OriginalRecordJson({ item }: { item: ConversationRecord['original']['item'] }) {
+  const text = useMemo(() => JSON.stringify(item, null, 2), [item])
+  return <ConversationToolPayload text={text} identity={item} sourceIdentity={item} copyLabel="Copy original record" />
 }

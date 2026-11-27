@@ -39,16 +39,16 @@
 /* Each linked submission keeps its own trigger and original. Large groups use a wrapping row. */
 .log-turn > .conversation-submissions { grid-column: 1 / -1; display: flex; flex-wrap: wrap; justify-content: flex-end; }
 .log-turn > .conversation-submissions > .conversation-submission { flex: 1 0 100%; }
-.log-turn > .conversation-submissions > .conversation-submission:has(> [data-receipt-tail] > details:not([open])) { flex: 0 0 auto; }
+.log-turn > .conversation-submissions > .conversation-submission:has(> [data-receipt-tail] > .conversation-receipt-mark) { flex: 0 0 auto; }
 .conversation-send-receipt > .message-disclosure > summary[hidden],
-.conversation-send-receipt .message-disclosure__control[hidden] { display: none; }
+.conversation-receipt-mark[hidden] { display: none; }
 .conversation-receipt-mark {
   display: inline-flex; align-items: center; justify-content: center; gap: 3px; padding: 2px 4px;
   min-height: var(--conversation-message-action-size, 24px); border: 0; border-radius: var(--radius-sm);
   background: transparent; color: var(--text-2); font: inherit; font-size: var(--fs-micro); cursor: pointer;
 }
 .conversation-receipt-mark > time { display: none; font-variant-numeric: tabular-nums; color: var(--text-3); }
-.conversation-submission:not(:only-child) > .conversation-send-receipt > .message-disclosure__control > button > time { display: inline; }
+.conversation-submission:not(:only-child) > .conversation-send-receipt > .conversation-receipt-mark > time { display: inline; }
 .conversation-receipt-mark:is(:hover, [aria-expanded='true']) { background: transparent; color: var(--text); }
 .conversation-receipt-mark[aria-expanded='true'] svg { border-radius: 50%; background: var(--wash-2); box-shadow: 0 0 0 3px var(--wash-2); }
 .conversation-receipt-mark:focus-visible, .conversation-receipt-panel__original:focus-visible { outline: 1px solid var(--focus-line); outline-offset: 2px; }
@@ -64,20 +64,20 @@
 }
 .conversation-receipt-panel__original:hover { background: var(--surface-3); color: var(--text); }
 @container conversation-reading (min-width: 461px) {
-  .log-turn[data-message-bubble]:has(> .conversation-submissions > :only-child > [data-receipt-tail] > .message-disclosure__control:not([hidden])) {
+  .log-turn[data-message-bubble]:has(> .conversation-submissions > :only-child > [data-receipt-tail] > .conversation-receipt-mark:not([hidden])) {
     max-width: min(calc(100% - 54px), 72ch);
     > .conversation-submissions { position: absolute; inset-inline-end: calc(100% + 3px); bottom: 0; }
-    .conversation-receipt-mark { width: 44px; min-height: 30px; flex-direction: column; gap: 1px; padding: 2px 0; line-height: 1.1; }
+    > .conversation-submissions .conversation-receipt-mark { width: 44px; min-height: 30px; flex-direction: column; gap: 1px; padding: 2px 0; line-height: 1.1; }
   }
 }
 /* The surrounding conversation supplies the container width, including narrow Desktop splits. */
 @container conversation-reading (max-width: 460px) {
   @supports (anchor-scope: --send-clock) {
-    .log-turn[data-message-bubble]:has(> .log-turn__head > .log-turn__identity > .log-turn__time):has(> .conversation-submissions > :only-child > [data-receipt-tail] > .message-disclosure__control:not([hidden])) {
+    .log-turn[data-message-bubble]:has(> .log-turn__head > .log-turn__identity > .log-turn__time):has(> .conversation-submissions > :only-child > [data-receipt-tail] > .conversation-receipt-mark:not([hidden])) {
       anchor-scope: --send-clock;
       > .log-turn__head > .log-turn__identity > .log-turn__time { anchor-name: --send-clock; margin-inline-end: 42px; }
       > .conversation-submissions { position: absolute; position-anchor: --send-clock; left: anchor(right); top: anchor(center); transform: translateY(-50%); }
-      .conversation-receipt-mark { width: 42px; min-height: 28px; flex-direction: column; gap: 1px; padding: 2px 0; line-height: 1.1; }
+      > .conversation-submissions .conversation-receipt-mark { width: 42px; min-height: 28px; flex-direction: column; gap: 1px; padding: 2px 0; line-height: 1.1; }
     }
   }
 }
@@ -94,3 +94,29 @@
 @media (prefers-reduced-motion: reduce) {
   .conversation-send-receipt__activity .semantic-icon-motion { --icon-spin-animation: none; animation-play-state: paused; }
 }
+
+/* Keep the original document and its technical appendix inside one scrollable surface. */
+.conversation-send-receipt > .conversation-detail-popover:has(.conversation-submission-reader):popover-open {
+  display: grid; grid-template-rows: auto minmax(0, 1fr); overflow: hidden;
+  > .conversation-detail-popover__content { overflow: auto; overscroll-behavior: contain; }
+}
+.conversation-send-receipt > .conversation-detail-popover:has(.conversation-submission-reader[data-reading-original]) {
+  min-width: min(232px, var(--detail-available-width)); max-width: min(360px, var(--detail-available-width));
+}
+.conversation-submission-reader { min-width: 0; text-align: start; }
+.conversation-submission-reader .log-turn[data-send-receipt][data-message-bubble] {
+  margin: 0; width: 100%; max-width: none; padding: 0; border: 0; background: transparent; box-shadow: none;
+}
+.conversation-submission-reader .log-turn[data-send-receipt] > .log-turn__body { color: var(--text); font-size: var(--fs-body); }
+.conversation-submission-reader .log-turn > .log-turn__head > .log-turn__actions { opacity: 1; }
+.conversation-submission-reader .log-turn__identity .log-turn__clock-seconds {
+  position: static; width: auto; height: auto; overflow: visible; clip-path: none;
+}
+.conversation-original-json { min-width: 0; margin-block-start: var(--sp-2); }
+.conversation-original-json > summary {
+  display: flex; align-items: center; gap: var(--sp-1); width: fit-content; min-height: 24px;
+  color: var(--text-3); font-size: var(--fs-micro); line-height: 1.4; cursor: pointer; list-style: none;
+}
+.conversation-original-json > summary::-webkit-details-marker { display: none; }
+.conversation-original-json[open] > summary > svg { transform: rotate(90deg); }
+.conversation-original-json > summary:is(:hover, :focus-visible) { color: var(--text); }

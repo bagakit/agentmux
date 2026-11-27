@@ -1,11 +1,10 @@
 import type { ConversationSourceRecord } from '@agentmux/core/conversation'
-import { useId, useState, type ReactNode } from 'react'
+import type { ReactNode } from 'react'
 import { describeConversationInputSource } from '../lib/conversation-input-source.js'
 import { ConversationMessageDisclosure } from './ConversationMessageDisclosure.js'
 import { conversationMessageSourceKey } from '../lib/conversation-message-location.js'
 import type { AgentInputSubmissionObservation, AgentTimelineItem } from '@agentmux/core'
-import type { SemanticIconId } from '../theme/icon-catalog.js'
-import { ConversationDetailPopover } from './ConversationDetailPopover.js'
+import { ConversationLinkedReceipt, type SubmissionReceiptMark } from './ConversationLinkedReceipt.js'
 import { useClientUiPlatform } from '../platform.js'
 import { conversationSendReceiptPresentation, conversationSendReceiptState } from '../lib/conversation-send-receipts.js'
 import { SemanticIcon } from '../theme/icons.js'
@@ -22,7 +21,7 @@ const inputAttention: Record<AgentInputSubmissionObservation['status'], string |
 }
 
 /** The native association identifies the record. Only the input observation describes delivery. */
-function inputMark(item: AgentTimelineItem): { icon: SemanticIconId; label: string; brief?: string; failed?: boolean } {
+function inputMark(item: AgentTimelineItem): SubmissionReceiptMark {
   if (item.externalInput?.state === 'refused') return { icon: 'status.failed', label: '未提交 Agent · 请求被拒绝', brief: '未提交', failed: true }
   if (item.inputSubmission?.status === 'not-applied') return { icon: 'status.failed', label: inputStatus['not-applied'], brief: '未送达', failed: true }
   if (item.status === 'failed') return { icon: 'status.failed', label: '原提交记录失败', brief: '记录失败', failed: true }
@@ -33,23 +32,6 @@ function inputMark(item: AgentTimelineItem): { icon: SemanticIconId; label: stri
     case 'stopped': return { icon: 'status.paused', label: inputStatus.stopped, brief: '已停止' }
     default: return { icon: 'status.info', label: item.inputSubmission ? inputStatus[item.inputSubmission.status] : '原输入状态未确认', brief: '待核实' }
   }
-}
-
-function SubmissionReceiptMark({ item, clock, readOriginal }: { item: AgentTimelineItem; clock: string; readOriginal(): void }) {
-  const [anchor, setAnchor] = useState<HTMLButtonElement | null>(null)
-  const panelId = useId()
-  const mark = inputMark(item)
-  const title = `${mark.label} · 原提交 ${clock}`
-  return <><button type="button" className="conversation-receipt-mark" data-failed={mark.failed || undefined} title={title} aria-label={title}
-    aria-haspopup="dialog" aria-expanded={Boolean(anchor)} aria-controls={anchor ? panelId : undefined}
-    onClick={event => setAnchor(anchor ? null : event.currentTarget)}>
-    <SemanticIcon name={mark.icon} size={14} aria-hidden="true" />{mark.brief ? <span>{mark.brief}</span> : null}<time>{clock}</time>
-  </button>{anchor ? <ConversationDetailPopover anchor={anchor} title="投递状态" id={panelId} onClose={() => setAnchor(null)}>
-    <p className="conversation-receipt-panel__state" data-failed={mark.failed || undefined}><SemanticIcon name={mark.icon} size={15} aria-hidden="true" />{mark.label}</p>
-    <dl className="conversation-receipt-panel__facts"><dt>原提交时间</dt><dd>{clock}</dd><dt>原生记录</dt><dd>已对应</dd></dl>
-    <button type="button" className="conversation-receipt-panel__original" onClick={() => { setAnchor(null); readOriginal() }}>
-      查看原提交<SemanticIcon name="navigation.disclosure" size={12} aria-hidden="true" /></button>
-  </ConversationDetailPopover> : null}</>
 }
 
 /** Bound work to the preview; the original reader retains the complete content. */
@@ -79,15 +61,15 @@ export function ConversationSendReceipt({ record, nativeAccepted = false, native
   return <div className="conversation-send-receipt" data-receipt-tail={tail || undefined} data-receipt-mode={state.compact ? 'compact' : 'keep'} data-receipt-confirmed={state.confirmed} data-receipt-attention={state.attention} data-receipt-active={active && state.show}
     data-linked-native-body={linkedNativeBody || undefined}
     data-message-source-key={conversationMessageSourceKey(item.agentSessionId, { kind: 'captured', recordId: item.id })} tabIndex={-1}>
-    <ConversationMessageDisclosure preview={linkedNativeBody ? '' : conversationSubmissionPreview(item.content ?? '', 96)} reveal={reveal}
-      {...(tail ? { compactControl: (readOriginal: () => void) => <SubmissionReceiptMark item={item} clock={renderClock(item.createdAt)} readOriginal={readOriginal} />,
-        summaryTitle: `${state.label} · 原提交 ${renderClock(item.createdAt)}` } : {})}
+    {linkedNativeBody ? <ConversationLinkedReceipt mark={inputMark(item)} clock={renderClock(item.createdAt)} compact={state.compact}
+      hide={state.hidden} reveal={reveal} openOriginal={open} onOpenChange={onOpenChange}>{children}</ConversationLinkedReceipt>
+    : <ConversationMessageDisclosure preview={conversationSubmissionPreview(item.content ?? '', 96)} reveal={reveal}
       hidden={state.hidden} expanded={!state.compact} {...(!state.compact ? { open: true } : open === undefined ? {} : { open })} {...(onOpenChange ? { onOpenChange } : {})}
       summary={<span className="conversation-send-receipt__summary"><SemanticIcon name={state.confirmed ? 'action.confirm' : 'action.send'} size={12} aria-hidden="true" />
         <span>{state.label}</span><time>{renderClock(item.createdAt)}</time>
         {state.attention ? <ConversationSubmissionSummary record={record} renderClock={renderClock} showTime={false} attentionOnly /> : null}</span>}>
       {children}
-    </ConversationMessageDisclosure>
+    </ConversationMessageDisclosure>}
   </div>
 }
 
