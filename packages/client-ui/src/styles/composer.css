@@ -83,7 +83,13 @@
 .composer-mailbox__preview { color: var(--text-2); font-size: var(--fs-meta); line-height: 1.55; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
 .composer-mailbox__metadata { display: flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-3); color: var(--text-3); font-size: var(--fs-micro); }
 .composer-mailbox__detail { padding: var(--sp-3); font-size: var(--fs-body); overflow-wrap: anywhere; animation: composer-mailbox-detail-arrive 220ms var(--ease-enter); }
-.composer-mailbox__detail header { display: grid; gap: var(--sp-2); }
+.log-turn__identity:has(> .composer-mailbox__record-clock .conversation-receipt-mark > span) { display: flex; flex-wrap: wrap; align-items: center; }
+.composer-mailbox__record-clock { display: inline-flex; align-items: center; gap: 2px; }
+.composer-mailbox__receipt { display: inline-flex; align-self: center; }
+.composer-mailbox__receipt > summary { display: inline-flex; align-items: center; justify-content: center; min-width: 28px; min-height: 28px; list-style: none; }
+.composer-mailbox__receipt .conversation-detail-popover { font-family: var(--font-sans); white-space: normal; }
+.composer-mailbox__receipt > summary::-webkit-details-marker { display: none; }
+.composer-mailbox__detail > header { display: grid; gap: var(--sp-2); }
 .composer-mailbox__replies { margin-top: var(--sp-3); padding-top: var(--sp-2); border-top: 1px solid var(--line-soft); }
 .composer-mailbox__replies-heading { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); min-height: var(--sp-7); }
 .composer-mailbox__replies-heading > h3 { margin: 0; color: var(--text); font-size: var(--fs-meta); font-weight: 620; }

@@ -1,5 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react'
 import type { AgentMuxMessageDirection, AgentMuxMessageMetadata, DurableAgentMuxMessage } from '@agentmux/core'
+import { ConversationReceiptDisclosure } from '@agentmux/client-ui/components/ConversationReceiptDisclosure'
+import { a2aDeliveryReceiptMark, a2aNotificationReceiptMark, type ConversationReceiptMark } from '@agentmux/client-ui/components/ConversationReceiptMark'
 import { ConversationMessage, type ConversationReadingProps } from '@agentmux/client-ui/components/ConversationMessage'
 import type { AgentMuxDesktopApi, OriginalOutboxApproval, SessionHistoryReference } from '../../../shared/contracts'
 import { ConversationMessageAvatar } from './ConversationMessageAvatar'
@@ -71,26 +73,40 @@ function observeNotification(message: MessageDelivery, attempt?: NotificationAtt
   const priorInbox = message.deliveryMode === 'reference' && attempt && !notice?.notificationId
   const attemptLabel = exactAttempt ? `This notification: ${exactAttempt.state === 'not-applied' ? 'not applied' : exactAttempt.state === 'unchecked' ? 'receipt not checked' : exactAttempt.state}` : undefined
   const status = exactAttempt ? exactAttempt.state === 'submitted' ? undefined : attemptLabel : a2aMessageStatus(message)
-  return { otherNotification, priorInbox, status: priorInbox && status ? `Prior inbox observation: ${status[0]!.toLowerCase()}${status.slice(1)}`
+  const noticeState = exactAttempt?.state ?? notice?.state
+  const noticeAt = exactAttempt ? exactAttempt.resultRecordedAt : notice?.resultRecordedAt ?? undefined
+  let mark: ConversationReceiptMark
+  if (message.deliveryMode !== 'reference') {
+    mark = message.delivery.state === 'queued' && message.delivery.reason
+      ? { icon: 'status.info', label: 'Delivery unconfirmed', brief: 'Unconfirmed' }
+      : a2aDeliveryReceiptMark(message.delivery.state)
+  } else if (noticeState === 'unchecked') {
+    mark = { icon: 'status.info', label: 'Receipt not checked', brief: 'Unchecked' }
+  } else {
+    mark = noticeState ? a2aNotificationReceiptMark({ state: noticeState, resultRecordedAt: noticeAt ?? null })
+      : { icon: 'object.inbox', label: 'Saved to inbox' }
+  }
+  return { mark, otherNotification, priorInbox, status: priorInbox && status ? `Prior inbox observation: ${status[0]!.toLowerCase()}${status.slice(1)}`
     : otherNotification && status ? `Other ${status[0]!.toLowerCase()}${status.slice(1)}` : status,
     label: attemptLabel ?? a2aMessageDeliveryLabel(message), reason: exactAttempt ? exactAttempt.state === 'unconfirmed' ? exactAttempt.reason : undefined : a2aMessageDeliveryReason(message),
     operationId: notice?.notificationId,
-    at: exactAttempt ? exactAttempt.resultRecordedAt : notice?.resultRecordedAt ?? undefined }
+    at: message.deliveryMode === 'reference' ? noticeAt : message.delivery.state === 'queued' ? undefined : message.delivery.at }
 }
 
-type SentReceipt = { label: string; detail: string; at?: number | undefined; reason?: string | undefined; operationId?: string | undefined }
+type SentReceipt = { mark: ConversationReceiptMark; label: string; detail: string; at?: number | undefined; reason?: string | undefined; operationId?: string | undefined }
 
 /** A row's state, identity, time and reason must describe a single record. */
 function sentReceipt(message: MessageDelivery, observed: ReturnType<typeof observeNotification>, submitted?: SubmittedNotice, recipientInbox?: boolean): SentReceipt {
   if (message.deliveryMode !== 'reference' && recipientInbox && message.delivery.state === 'queued') {
-    return { label: 'Saved to recipient inbox', detail: 'Saved to recipient inbox' }
+    return { mark: { icon: 'object.inbox', label: 'Saved to recipient inbox' }, label: 'Saved to recipient inbox', detail: 'Saved to recipient inbox' }
   }
-  if (message.deliveryMode !== 'reference') return { label: observed.status ?? observed.label, detail: observed.label,
-    at: message.delivery.state === 'queued' ? undefined : message.delivery.at, reason: observed.reason }
+  if (message.deliveryMode !== 'reference') return { mark: observed.mark, label: observed.status ?? observed.label, detail: observed.label,
+    at: observed.at, reason: observed.reason }
   const notice = message.notification
   const confirmed = submitted ?? (notice?.state === 'submitted' ? { resultRecordedAt: notice.resultRecordedAt ?? undefined, operationId: notice.notificationId } : undefined)
-  if (confirmed) return { label: 'Notification submitted', detail: 'Saved to inbox · Notification submitted', at: confirmed.resultRecordedAt, operationId: confirmed.operationId }
-  return { label: observed.status ?? 'Saved to inbox', detail: observed.label, at: observed.at, reason: observed.reason, operationId: observed.operationId }
+  if (confirmed) return { mark: a2aNotificationReceiptMark({ state: 'submitted', resultRecordedAt: confirmed.resultRecordedAt ?? null }),
+    label: 'Notification submitted', detail: 'Saved to inbox · Notification submitted', at: confirmed.resultRecordedAt, operationId: confirmed.operationId }
+  return { mark: observed.mark, label: observed.status ?? 'Saved to inbox', detail: observed.label, at: observed.at, reason: observed.reason, operationId: observed.operationId }
 }
 
 export function a2aMessageKey(message: AgentMuxMessageMetadata): string { return `a2a:${message.envelope.messageId}` }
@@ -205,7 +221,13 @@ export function MailboxA2A(props: Props) {
   const observed = deliveryMessage ? observeNotification(deliveryMessage, props.notificationAttempt?.(deliveryMessage)) : undefined
   const receipt = direction === 'outgoing' && deliveryMessage && observed
     ? sentReceipt(deliveryMessage, observed, props.notificationSubmitted?.(deliveryMessage), Boolean(record?.peerInbox)) : undefined
-  const deliveryReason = receipt ? receipt.reason : observed?.reason, deliveryStatus = observed?.status
+  const deliveryReason = receipt ? receipt.reason : observed?.reason
+  // Received mail can already have an original-body outcome independent of its reference notification.
+  const incomingOutcome = direction === 'incoming' && deliveryMessage?.deliveryMode === 'reference' && deliveryMessage.delivery.state !== 'queued'
+    ? deliveryMessage.delivery : undefined
+  const transportMark = incomingOutcome ? a2aDeliveryReceiptMark(incomingOutcome.state) : receipt?.mark ?? observed?.mark
+  const selectedLabel = incomingOutcome ? a2aDeliveryLabel(incomingOutcome) : receipt?.label ?? observed?.status ?? observed?.label
+  const recordedReceiptTime = receipt ? receipt.at : observed?.at
   const notificationId = receipt ? receipt.operationId : deliveryMessage?.notification?.notificationId
   const issues = <>
     {props.error ? <MailboxSourceNotice title="Message reading is unconfirmed" message={props.error} action="Refresh messages" onAction={() => void props.refresh()} /> : null}
@@ -221,6 +243,19 @@ export function MailboxA2A(props: Props) {
         messageId={record.envelope.messageId} speaker={{ role: 'agent', id: record.envelope.senderSessionId! }}
         name={name(record.envelope.senderSessionId!)} content={record.envelope.body} copyText={record.envelope.body} contentBoundary="body"
         createdAt={record.envelope.createdAt} {...(onCopy ? { onCopy } : {})}
+        messageHeaderTime={<div className="log-turn__time composer-mailbox__record-clock"><MailboxTime value={record.envelope.createdAt} />
+          {transportMark && selectedLabel && <ConversationReceiptDisclosure key={record.envelope.messageId} className="composer-mailbox__receipt" title="Message receipt"
+            mark={{ ...transportMark, label: selectedLabel, ...(transportMark.brief ? { brief: selectedLabel } : {}) }}>
+            {() => <dl className="conversation-receipt-panel__facts">
+              {direction === 'outgoing' && <><dt>To</dt><dd>{name(record.envelope.recipientSessionId!)}</dd></>}
+              {incomingOutcome && <><dt>Original delivery</dt><dd>{selectedLabel}</dd>
+                <dt>Delivery recorded</dt><dd><MailboxTime value={incomingOutcome.at} complete zoned /></dd>
+                {incomingOutcome.reason && <><dt>Delivery reason</dt><dd>{incomingOutcome.reason}</dd></>}</>}
+              <dt>{deliveryMessage?.deliveryMode === 'reference' ? 'Notification' : 'Delivery'}</dt><dd>{receipt?.detail ?? observed?.label}</dd>
+              {recordedReceiptTime !== undefined && <><dt>Result recorded</dt><dd><MailboxTime value={recordedReceiptTime} complete zoned /></dd></>}
+              {deliveryReason && <><dt>Reason</dt><dd>{deliveryReason}</dd></>}
+            </dl>}
+          </ConversationReceiptDisclosure>}</div>}
         messageActions={<>{props.renderNotification?.(deliveryMessage!, 'detail')}{onFill ? <MailboxDraftAction value={record.envelope.messageId} onFill={() => onFill(record.envelope.body)} /> : null}{props.renderNavigation?.(record.envelope.messageId)}</>}
         messageDetails={<dl className="composer-mailbox__record-facts">
           <dt>Source</dt><dd>Original A2A message · {reference.hostId}</dd>
@@ -236,8 +271,6 @@ export function MailboxA2A(props: Props) {
           {receipt?.at !== undefined ? <><dt>{deliveryMessage?.deliveryMode === 'reference' ? 'Notification result recorded' : 'Delivery status recorded'}</dt><dd><MailboxTime value={receipt.at} complete zoned /></dd></> : null}
           {notificationId ? <><dt>{receipt ? 'Notification operation' : 'Notification input'}</dt><dd><code>{notificationId}</code></dd></> : null}
         </dl>} />
-      {receipt || deliveryStatus ? <p className="composer-mailbox__record-status" title={receipt?.detail ?? observed?.label}>{receipt ? <>To {name(record.envelope.recipientSessionId!)} · {receipt.label}</> : deliveryStatus}{receipt?.at !== undefined ? <> · <MailboxTime value={receipt.at} zoned /></> : null}</p> : null}
-      {deliveryReason ? <p className="composer-mailbox__risk">{!receipt && observed?.otherNotification ? 'Other notification: ' : !receipt && observed?.priorInbox ? 'Prior inbox observation: ' : ''}{deliveryReason}</p> : null}
       {active && direction === 'outgoing' && props.approveOutbox && record.deliveryMode === 'outbox' && !record.peerInbox && record.provenance
         ? <OutboxApproval key={JSON.stringify([scope, record.envelope.operationId, record.provenance.signature])} reference={reference}
           original={{ messageId: record.envelope.messageId, operationId: record.envelope.operationId, provenance: record.provenance }} approve={props.approveOutbox}
