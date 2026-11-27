@@ -244,7 +244,13 @@ try {
     }
     process.env.AGENTMUX_RUNTIME_DIRECTORY = path.join(sceneRoot, 'runtime'); process.env.AGENTMUX_STATE_DIRECTORY = path.join(sceneRoot, 'runtime/state'); process.env.AGENTMUX_MESSAGE_QUEUE_PATH = path.join(sceneRoot, 'messages.ndjson')
     client = await Core.connectLocalAgentMux({ store: new Core.AgentMuxFileAgentSessionStore(path.join(sceneRoot, 'agent-sessions.json')) })
-    for (const run of await client.listRuns()) if (run.state === 'running') await client.stopTerminal({ runId: run.runId })
+    const sessionByRun = new Map(receipt.phases.filter(sample => sample.scene === scene).flatMap(({ actual }) =>
+      [actual.ids, actual.isolation?.unrelated].filter(Boolean).map(({ sessionId, runId }) => [runId, sessionId])))
+    for (const { runId, state } of await client.listRuns()) if (state === 'running') {
+      const sessionId = sessionByRun.get(runId)
+      if (sessionId) await client.stopAgent(sessionId, { runId })
+      else await client.stopTerminal({ runId })
+    }
     await client.dispose(); client = undefined
   }
   assert.ok(receipt.phases.every(item => item.actual.passed), 'One or more original anchor attempts failed; all completed attempts are retained')
