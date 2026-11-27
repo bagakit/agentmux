@@ -1,0 +1,162 @@
+import { join } from 'node:path'
+import { appendFile } from 'node:fs/promises'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { DurableAgentMuxMessageQueue } from '../src/agent-global-message-queue.js'
+import { projectConversationWindow, projectSessionInputs } from '../src/conversation.js'
+import { consumeConversationWindowPage } from '../src/conversation-changes.js'
+import { createNativeInputCorrelation, nativeInputSourceId } from '../src/native-input-correlation.js'
+import type { AgentPromptSubmissionRecord, AgentTimelineItem } from '../src/types.js'
+import { settledConversationOpening } from './helpers/settled-conversation-opening.js'
+import { jsonl, paginatedFixture, source, turn } from './helpers/codex-paginated.js'
+
+const text = 'Review the selected passage and retain the exact original.'
+const closes: Array<() => Promise<void>> = []
+beforeEach(() => vi.stubEnv('AGENTMUX_MESSAGE_QUEUE_PATH', undefined))
+afterEach(async () => {
+  try { for (const close of closes.splice(0).reverse()) await close() }
+  finally { vi.unstubAllEnvs() }
+})
+
+async function fixture(operation: 'start-or-steer' | 'queue-idle' = 'start-or-steer') {
+  expect(process.env.AGENTMUX_MESSAGE_QUEUE_PATH).toBeUndefined()
+  const f = await paginatedFixture([], 'legacy')
+  closes.push(f.close)
+  const agentSessionId = f.session.agentSessionId, run = f.session.run
+  const key = { kind: 'prompt' as const, agentSessionId, expectedRun: run, submissionId: 'saved-annotation' }
+  const clientCorrelation = createNativeInputCorrelation(key)
+  const plan = { kind: 'native-rpc' as const, operation, protocolId: 'input-protocol',
+    actorId: 'original-actor', threadId: source.nativeSessionId, sourceId: nativeInputSourceId(source), clientCorrelation }
+  const admission: NonNullable<AgentPromptSubmissionRecord['admission']> = {
+    inputKey: key, submissionId: key.submissionId, operationId: key.submissionId, acknowledged: true, transport: 'native',
+    native: operation === 'queue-idle' ? { plan, outcome: 'admitted', queuedSubmissionId: 'original-queue-entry' } : { plan, outcome: 'admitted', turnId: turn },
+    intent: { run, ownerInstanceId: 'writer', prompt: text, plan, execution: 'immediate',
+      admissionIntent: { kind: 'session-conversation', expectedRun: run }, message: { authorHuman: true, userContent: text } }
+  }
+  const next = { ...f.session, promptCompletionAdmission: admission }
+  await f.store.compareAndSwap(f.session, next)
+  Object.assign(f.session, next)
+  const captured: AgentTimelineItem = { id: 'saved-input', agentSessionId, kind: 'user_message', source: 'user', publicContent: 'confirmed',
+    authorHuman: true, title: 'User input', content: text, inputRef: key, status: 'complete', createdAt: next.createdAt, updatedAt: next.createdAt }
+  await f.store.applyTimelineMutation({ type: 'append', agentSessionId, item: captured })
+  const response = { type: 'response_item', payload: { type: 'message', role: 'user', id: 'native-user', content: [{ type: 'input_text', text }],
+    internal_chat_message_metadata_passthrough: { turn_id: turn, content_item_kinds: ['user.text'], content_item_metadata: [{ provenance: { type: 'user' } }] } } }
+  const observed = { type: 'event_msg', payload: { type: 'user_message', client_id: clientCorrelation, message: text,
+    images: [], local_images: [], audio: [], local_audio: [], text_elements: [] } }
+  const ref = { hostId: 'local', agentSessionId }
+  const read = async () => {
+    const page = await settledConversationOpening(input => f.client.readAgentConversation(input), { ...ref, limit: 30 })
+    const value = consumeConversationWindowPage(page)
+    if (value.kind !== 'complete') throw Error('Expected one complete window')
+    return { units: value.snapshot.units, page }
+  }
+  return { ...f, key, admission, response, observed, captured, ref, read }
+}
+it.each(['start-or-steer', 'queue-idle'] as const)('joins legacy user speech admitted by %s without changing the originals', async operation => {
+  const f = await fixture(operation)
+  await appendFile(f.transcriptPath, jsonl([f.response, f.observed]))
+  const { units, page } = await f.read(), speech = units.filter(unit => unit.event.role === 'message')
+  expect(speech).toHaveLength(1)
+  const unit = speech[0]!
+  expect(unit.records).toHaveLength(3)
+  expect(unit.records.find(record => record.id === unit.event.anchorId)?.reference?.source.recordId).toBe(f.response.payload.id)
+  expect(unit.records.find(record => record.original.kind === 'captured')?.original.item).toEqual(f.captured)
+  const witness = unit.records.find(record => record.original.kind === 'native' && record.original.item.kind === 'activity')
+  expect(witness?.original.item).toMatchObject({ conversation: { adoptedInput: { key: f.key }, sameEvent: { ...f.ref, source: { ...source, recordId: f.response.payload.id } } } })
+  expect(unit.event.author).toEqual({ kind: 'human' })
+  const value = consumeConversationWindowPage(page)
+  if (value.kind !== 'complete') throw Error('Expected complete original records')
+  const { inputs, originalRecords } = projectConversationWindow(value.snapshot)
+  const groups = projectSessionInputs({ ...f.ref, sourceHostId: value.snapshot.sourceHostId, inputs,
+    messages: originalRecords.flatMap(record => record.input ? [record.input] : []),
+    mailbox: [{ kind: 'submission', key: f.key, record: null, recordedAt: 1, sequence: 1 }] })
+  expect(groups).toHaveLength(1)
+  expect(groups[0]).toMatchObject({ nativeAdmitted: true, author: { kind: 'human' }, mailbox: [{ key: f.key }] })
+  expect(groups[0]!.messages).toHaveLength(2)
+})
+it.each(['foreign-client', 'different-nonce', 'edited-original', 'other-turn', 'platform-context', 'different-provenance', 'attachment', 'different-content'] as const)(
+  'does not associate nearby equal speech with %s evidence', async variant => {
+    const f = await fixture()
+    if (variant === 'foreign-client') f.observed.payload.client_id = createNativeInputCorrelation({ ...f.key, submissionId: 'another-submission' })
+    if (variant === 'different-nonce') f.observed.payload.client_id = createNativeInputCorrelation(f.key)
+    if (variant === 'edited-original') f.observed.payload.message = f.response.payload.content[0]!.text = text + ' edited'
+    if (variant === 'other-turn') Object.assign(f.observed.payload, { turn_id: 'other-turn' })
+    if (variant === 'platform-context') f.response.payload.internal_chat_message_metadata_passthrough.content_item_kinds = ['runtime.context']
+    if (variant === 'different-provenance') f.response.payload.internal_chat_message_metadata_passthrough.content_item_metadata[0]!.provenance.type = 'injected'
+    if (variant === 'attachment') Object.assign(f.observed.payload, { images: ['attachment'] })
+    if (variant === 'different-content') f.observed.payload.message = text + ' edited'
+    await appendFile(f.transcriptPath, jsonl([f.response, f.observed]))
+    const { units } = await f.read()
+    expect(units.filter(unit => unit.event.role === 'message')).toHaveLength(2)
+    expect(units.every(unit => unit.records.length === 1)).toBe(true)
+  })
+
+it('reconciles a saved prompt when its legacy user record and correlated event arrive in separate change reads', async () => {
+  const f = await fixture()
+  const before = await f.read()
+  await appendFile(f.transcriptPath, jsonl([f.response]))
+  const interim = await f.client.readConversationChanges({ ...f.ref, checkpoint: before.page.window.checkpoint, view: before.page.window.view!, limit: 30 })
+  const awaiting = consumeConversationWindowPage(interim)
+  if (awaiting.kind !== 'complete') throw Error('Expected the intermediate window')
+  expect(awaiting.snapshot.units.every(unit => unit.records.length === 1)).toBe(true)
+  await appendFile(f.transcriptPath, jsonl([f.observed]))
+  const patch = await f.client.readConversationChanges({ ...f.ref, checkpoint: interim.checkpoint, view: interim.window.view!, limit: 30 })
+  const update = consumeConversationWindowPage(patch)
+  if (update.kind !== 'complete') throw Error('Expected a qualified update')
+  const joined = update.snapshot.units.find(unit => unit.records.some(record => record.reference?.source.recordId === f.captured.id))
+  expect(joined?.records).toHaveLength(3)
+  expect(joined?.records.find(record => record.id === joined.event.anchorId)?.reference?.source.recordId).toBe(f.response.payload.id)
+  const full = await f.read()
+  expect(full.units.filter(unit => unit.event.role === 'message').map(unit => unit.event.id)).toEqual([joined!.event.id])
+})
+
+it('keeps two independent submissions of identical text distinct even in one native turn', async () => {
+  const f = await fixture()
+  const key = { ...f.key, submissionId: 'second-submission' }
+  const clientCorrelation = createNativeInputCorrelation(key)
+  const plan = { ...f.admission.native.plan, clientCorrelation }
+  const admission = { ...f.admission, inputKey: key, submissionId: key.submissionId, operationId: key.submissionId,
+    intent: { ...f.admission.intent!, plan }, native: { ...f.admission.native, plan } }
+  const next = { ...f.session, promptCompletionAdmission: admission }
+  await f.store.compareAndSwap(f.session, next)
+  Object.assign(f.session, next)
+  const capture = { ...f.captured, id: 'another-capture', inputRef: key }
+  await f.store.applyTimelineMutation({ type: 'append', agentSessionId: f.session.agentSessionId, item: capture })
+  const second = { ...f.response, payload: { ...f.response.payload, id: 'second-native-user' } }
+  await appendFile(f.transcriptPath, jsonl([f.response, f.observed, second,
+    { ...f.observed, payload: { ...f.observed.payload, client_id: clientCorrelation } }]))
+  const { units } = await f.read()
+  const speech = units.filter(unit => unit.event.role === 'message')
+  expect(speech).toHaveLength(2)
+  for (const [captureId, nativeId] of [[f.captured.id, f.response.payload.id], [capture.id, second.payload.id]]) {
+    const unit = speech.find(unit => unit.records.some(record => record.reference?.source.recordId === captureId))
+    expect(unit?.records).toHaveLength(3)
+    expect(unit?.records.find(record => record.id === unit.event.anchorId)?.reference?.source.recordId).toBe(nativeId)
+  }
+})
+
+it('preserves all original messages when the same client correlation occurs in two native pairs', async () => {
+  const f = await fixture()
+  const second = { ...f.response, payload: { ...f.response.payload, id: 'ambiguous-native-user' } }
+  await appendFile(f.transcriptPath, jsonl([f.response, f.observed, second, f.observed]))
+  const { units } = await f.read()
+  const messages = units.filter(unit => unit.event.role === 'message')
+  expect(messages).toHaveLength(3)
+  expect(messages.find(unit => unit.records.some(record => record.reference?.source.recordId === f.captured.id))?.records).toHaveLength(1)
+})
+
+it('uses the same original record when explicitly inspecting native adoption and retains ambiguous results', async () => {
+  const f = await fixture()
+  const journalPath = join(f.root, 'global-messages.ndjson')
+  expect(f.client.agentMessageQueuePath()).toBe(journalPath)
+  const queue = new DurableAgentMuxMessageQueue(journalPath)
+  const saved = await queue.savePromptInput({ key: f.key, execution: 'immediate',
+    admissionIntent: { kind: 'session-conversation', expectedRun: f.key.expectedRun },
+    environment: { providerId: 'codex', executorId: 'codex' }, source: { kind: 'prompt', authorHuman: true, prompt: text } })
+  await queue.authorizeInputDispatch(saved!.control.ref)
+  const inspect = async () => (await f.client.inspectAgentInput({ key: f.key, inspectNativeAdoption: true }))?.nativeAdoption
+  await appendFile(f.transcriptPath, jsonl([f.response, f.observed]))
+  expect(await inspect()).toEqual({ state: 'observed', recordId: f.response.payload.id, turnId: turn })
+  const second = { ...f.response, payload: { ...f.response.payload, id: 'second-original-candidate' } }
+  await appendFile(f.transcriptPath, jsonl([second, f.observed]))
+  expect(await inspect()).toEqual({ state: 'ambiguous' })
+})
