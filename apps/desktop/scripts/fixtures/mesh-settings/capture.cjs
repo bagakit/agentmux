@@ -17,6 +17,30 @@ app.whenReady().then(async()=>{try{
  }
  const paint=async()=>{await evaluate('document.fonts.ready');await delay(400)}
  const frame=async name=>{await paint();const file=name+'.png';await fs.writeFile(path.join(output,file),(await window.webContents.capturePage()).toPNG());receipt.frames.push(file)}
+ if (scenario === '--local-diagnostics') {
+   const button = "document.querySelector('.cluster-local-diagnostics button')"
+   for (const [page, state, ready] of [
+     ['mesh', 'active', "document.querySelector('.mesh-paths-pane')"],
+     ['node', 'runtime-identity', "document.querySelector('.mesh-identity-recovery')"]
+   ]) {
+     window.setContentSize(1280, 900)
+     await window.loadURL(url + '?local-diagnostics&scenario=' + state)
+     for (let attempt = 0; attempt < 120 && !await evaluate(ready); attempt++) await delay(50)
+     assert.ok(await evaluate('Boolean(' + ready + ')'))
+     assert.equal(await evaluate(button + '.textContent'), 'Copy local diagnostics')
+     await frame(page + '-wide')
+     window.setContentSize(430, 780)
+     await paint()
+     assert.ok(await evaluate(`(() => { const rect = ${button}.getBoundingClientRect(); return rect.left >= 0 && rect.right <= innerWidth && rect.top >= 0 && rect.bottom <= innerHeight })()`), 'the local diagnostic action is within the narrow viewport')
+     await frame(page + '-narrow')
+     await evaluate(button + '.click()')
+     await paint()
+     assert.equal(await evaluate(button + '.textContent'), 'Diagnostics copied')
+     await frame(page + '-copied')
+   }
+   receipt.passed = true
+   return
+ }
  if (scenario === '--mesh-geography-overlay') {
    const wait = async expression => {
      for (let attempt = 0; attempt < 120; attempt++) {

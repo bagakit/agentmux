@@ -45,6 +45,39 @@ async function meshReady() { await vi.waitFor(() => expect(dom.container.querySe
 async function ready() { await vi.waitFor(() => expect(dom.container.querySelector('[data-cluster-host="selected-farm"]')).not.toBeNull()) }
 async function nodeReady() { await vi.waitFor(() => expect(dom.container.querySelector('[data-cluster-page="node"]')).not.toBeNull()) }
 
+it('copies the same local diagnostic report from Mesh and an unavailable Node gateway', async () => {
+  const report = JSON.stringify({ original: { state: 'unavailable' }, separate: { peerId: 'fixture-peer' } }, null, 2)
+  let finish!: (value: string) => void
+  const read = vi.spyOn(api.ui, 'readMeshLocalDiagnostics').mockImplementationOnce(() => new Promise(resolve => { finish = resolve })).mockResolvedValue(report)
+  const copy = vi.spyOn(api.ui, 'writeClipboardText').mockResolvedValue(undefined)
+  const button = '.cluster-local-diagnostics button'
+  await dom.render(pane()); await meshReady()
+  expect(read).not.toHaveBeenCalled()
+  await dom.click(button)
+  expect(dom.container.querySelector(button)).toHaveProperty('disabled', true)
+  expect(copy).not.toHaveBeenCalled()
+  await act(async () => finish(report))
+  expect(copy.mock.calls).toEqual([[report]])
+  expect(dom.container.querySelector(button)?.textContent).toBe('Diagnostics copied')
+
+  vi.mocked(api.mesh.call).mockRejectedValue(new Error('Original Mesh service unavailable'))
+  vi.spyOn(api.ui, 'readLocalRuntimeRecovery').mockResolvedValue({ state: 'needs-backup', code: 'IDENTITY_SOURCE_UNCONFIRMED' })
+  await dom.render(pane({ section: 'network-node', field: 'mesh-configuration' })); await nodeReady()
+  await vi.waitFor(() => expect(dom.container.textContent).toContain('IDENTITY_SOURCE_UNCONFIRMED'))
+  expect(read).toHaveBeenCalledTimes(1)
+  read.mockRejectedValueOnce(new Error('Read failed'))
+  await dom.click(button)
+  expect(dom.container.querySelector('.cluster-local-diagnostics [role="alert"]')?.textContent).toContain('collect')
+  expect(copy).toHaveBeenCalledTimes(1)
+  copy.mockRejectedValueOnce(new Error('Clipboard unavailable'))
+  await dom.click(button)
+  expect(dom.container.querySelector('.cluster-local-diagnostics [role="alert"]')?.textContent).toContain('clipboard')
+  await dom.click(button)
+  expect(copy.mock.calls).toEqual([[report], [report], [report]])
+  expect(dom.container.querySelector(button)?.textContent).toBe('Diagnostics copied')
+  expect(dom.container.querySelector('.cluster-local-diagnostics [role="alert"]')).toBeNull()
+})
+
 it('settings observation shares one visible cadence and busy control across Mesh and Devices', async () => {
   const networkSignals: AbortSignal[] = []
   let holdNetwork = true

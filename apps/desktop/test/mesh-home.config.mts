@@ -8,6 +8,7 @@ mkdirSync(evidence, { recursive: true })
 process.env.AGENTMUX_RESOURCE_LIBRARY_SECTION = 'hosts'
 const mutant = process.env.AGENTMUX_MESH_HOME_MUTANT
 const mutations: Record<string, [string, string, string]> = {
+  'drop-local-diagnostics-report': ['MeshLocalDiagnosticsButton.tsx', 'copyTextToClipboard(report,', "copyTextToClipboard('Report unavailable',"],
   'no-observation-timer': ['SettingsObservation.tsx', 'timer = setTimeout(start, settingsObservationIntervalMs)', 'timer = undefined'],
   'retarget-node-publication': ['NetworkNodeSettingsPane.tsx', '`mesh:${requestedMesh}`', 'separateChoice'],
   'lose-saved-device-address': ['MeshSettingsPane.tsx', "onNavigate('devices', savedDeviceSettingsField(id))", "onNavigate('devices', 'unrelated-device')"],

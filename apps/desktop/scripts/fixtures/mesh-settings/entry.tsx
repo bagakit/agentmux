@@ -210,6 +210,11 @@ async function mountInputReview() {
 const workflowCode = meshPeerCode({ identity: { peerId: ids[1]!, publicKey: 'fixture-public-peer', epoch: 1 }, configuration: { ...settings.configuration, networkId: 'work-machines', advertisedIngress: [{ endpoint: 'gateway.example', useTls: true }] } })
 const workflowDeviceCode = meshPeerCode({ identity: { peerId: ids[2]!, publicKey: 'fixture-device-public-peer', epoch: 1 }, configuration: settings.configuration }, false)
 if (state === 'settings-inputs' || state === 'cluster-settings' || state === 'mesh-device-directory' || state === 'mesh-device-pairing' || state === 'mesh-geography-overlay') void mountInputReview()
+else if (new URLSearchParams(location.search).has('local-diagnostics')) {
+  api.ui.readMeshLocalDiagnostics = async () => JSON.stringify({ fixture: true, observed: state })
+  api.ui.writeClipboardText = async () => {}
+  render(state === 'runtime-identity' ? { section: 'network-node', field: 'mesh-configuration' } : { section: 'hosts' })
+}
 else if (state === 'remote-landing') render({ section: 'remote-execution', field: 'prepare' })
 else if (state === 'gateway-join') void useAppStore.getState().initialize().then(() => {
   const scratch = { id: SCRATCH_WORKSPACE_ID, hostId: 'local', name: 'Motes', path: '/review/motes' } as AppConfig['workspaces'][number]
