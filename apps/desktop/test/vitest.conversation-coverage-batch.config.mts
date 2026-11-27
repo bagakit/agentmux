@@ -41,6 +41,7 @@ export default defineConfig({ ...base, cacheDir: '.cache/conversation-coverage-b
       'block-full-window': ['!view.hasMore) return false', '!view.hasMore || remainingReadLimit(view.snapshot) <= 0) return false'],
       'native-only-demand': ["const edge = direction < 0 ? 'earlier' : 'newer'", "if (anchorRef.current?.kind === 'segment') return; const edge = direction < 0 ? 'earlier' : 'newer'"],
       'shift-with-both-edges-visible': ["readingEdgeDistance(edge === 'earlier' ? 'newer' : 'earlier', el) > 1", 'true'],
+      'ignore-physical-scroll-end': ["edge === 'newer' && el.scrollTop > 1 && el.scrollHeight - el.clientHeight - el.scrollTop <= 1", 'false'],
       'ignore-opposite-demand': ['if (demand.current?.direction === direction) return', 'if (demand.current) return'],
       'retain-hidden-demand': [' || !input.active || demand.current &&', ' || demand.current &&']
     }
@@ -48,7 +49,7 @@ export default defineConfig({ ...base, cacheDir: '.cache/conversation-coverage-b
     let code = source
     const edit = mutation ? edits[mutation] : undefined
     const target = mutation === 'linear-anchor-scan' ? anchor : ['three-page-read-ahead', 'ignore-flat-reserve', 'ignore-readable-reserve', 'ignore-opposite-demand', 'retain-hidden-demand', 'discard-demand-before-paint'].includes(mutation ?? '') ? ahead
-      : ['native-only-demand', 'ignore-coverage-direction', 'shift-with-both-edges-visible'].includes(mutation ?? '') ? 'apps/desktop/src/renderer/src/components/ActivityView.tsx'
+      : ['native-only-demand', 'ignore-coverage-direction', 'shift-with-both-edges-visible', 'ignore-physical-scroll-end'].includes(mutation ?? '') ? 'apps/desktop/src/renderer/src/components/ActivityView.tsx'
       : ['ignore-request-limit', 'return-latest-through-source', 'tiny-frozen-packets', 'ignore-direction-priority', 'preempt-on-opening-ready', 'skip-reopened-epoch', 'skip-exact-view-recovery'].includes(mutation ?? '') ? 'packages/client-ui/src/lib/use-conversation-view.ts' : owner
     if (edit && path === target) {
       if (source.split(edit[0]).length !== 2) throw new Error('Coverage batch mutation must match exactly once')

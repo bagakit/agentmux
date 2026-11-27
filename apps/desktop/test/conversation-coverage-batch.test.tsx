@@ -726,9 +726,12 @@ it.each(['downward wheel', 'latest button'] as const)('returns to the retained c
     await wheel()
     await wait(() => expect(state().error?.code).toBe('AGENT_CONVERSATION_WINDOW_FULL'))
     expect(original(25)).not.toBeNull()
-    tailTop = 200
+    // The history is folded: both markers remain visible after reaching
+    // its actual nonzero lower scroll limit.
+    tailTop = 160
+    Object.defineProperty(feed, 'scrollHeight', { configurable: true, value: 238 })
     for (let edge = 0; edge < 3 && state().historical; edge++) {
-      feed.scrollTop = 300
+      feed.scrollTop = 38
       await wheel()
       await wait(() => { expect(f.blocked()).toBe(false); expect(state().loading).toBe(false) })
     }
