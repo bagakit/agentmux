@@ -5,12 +5,14 @@ import base from './mobile-mote-default-entry.config.mts'
 
 const variants: Record<string, { file: string; before: string; after: string }> = {
   'trim-during-prefetch': { file: '/src/conversation/use-mobile-reading-gesture.ts',
-    before: 'const preserveCurrent = direction === \'earlier\' && !allowWindowShift', after: 'const preserveCurrent = false' },
+    before: 'const preserveCurrent = !allowWindowShift', after: 'const preserveCurrent = false' },
+  'trim-newer-prefetch': { file: '/src/conversation/use-mobile-reading-gesture.ts',
+    before: 'const preserveCurrent = !allowWindowShift', after: "const preserveCurrent = direction === 'earlier' && !allowWindowShift" },
   'empty-opening-as-settled': { file: '/src/conversation/MobileConversationSurface.tsx', before: 'conversationAwaitingFirstContent(reading.frame)', after: 'false' },
   'retry-answers-as-primary': { file: '/src/conversation/use-hosted-conversation.ts', before: 'failedAnswers && answers.retry({ afterActivation })', after: 'failedAnswers && view.retry({ afterActivation })' },
   'retry-cursor-as-latest': { file: '/src/conversation/use-hosted-conversation.ts', before: 'failedRead && view.retry({ afterActivation })', after: 'failedRead && view.refresh({ afterActivation })' },
   'return-as-fresh-latest': { file: '/src/conversation/MobileConversationSurface.tsx', before: 'void reading.returnToLatest()', after: 'void reading.refresh()' },
-  'gesture-only-on-click': { file: '/src/conversation/use-mobile-reading-gesture.ts', before: 'ahead.request(direction, { force: true, allowWindowShift: atEarlierEdge })', after: 'ahead.cancel()' },
+  'gesture-only-on-click': { file: '/src/conversation/use-mobile-reading-gesture.ts', before: 'ahead.request(direction, { force: true, allowWindowShift: atEdge })', after: 'ahead.cancel()' },
   'main-observation': { file: '/src/conversation/mote-main-input.ts', before: 'return observedMobileMoteMain(snapshot, target, agentSessionId) ?? (previous && target &&',
     after: 'return observedMobileMoteMain(snapshot, target, agentSessionId) ?? (false && previous && target &&' },
   'main-cold-role': { file: '/src/conversation/MobileConversationSurface.tsx', before: 'moteTarget && !moteMain ?', after: 'false && moteTarget && !moteMain ?' },

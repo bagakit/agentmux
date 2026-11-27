@@ -62,8 +62,14 @@ it('retains earlier navigation through changes and recovers evicted newer pages 
   snapshot = changed
   for (let i = 0; i < 12; i++) snapshot = await complete(read, { ...ref, cursor: snapshot.window.navigation.older!, limit: 100, maxBytes: 4 * 1024 * 1024 })
   expect(snapshot.units).toHaveLength(1200)
-  expect(snapshot.window.navigation.newer).toBeTruthy()
-  snapshot = await complete(read, { ...ref, cursor: snapshot.window.navigation.newer!, limit: 100, maxBytes: 4 * 1024 * 1024 })
+  const newer = snapshot.window.navigation.newer!
+  expect(newer).toBeTruthy()
+  await expect(read({ ...ref, cursor: newer, limit: 100, preserveCurrent: true })).rejects.toMatchObject({ code: 'AGENT_CONVERSATION_WINDOW_FULL' })
+  const retained = await complete(read, { ...ref, view: snapshot.window.view!, limit: 100, maxBytes: 4 * 1024 * 1024 })
+  expect(retained.window).toMatchObject({ id: snapshot.window.id, revision: snapshot.window.revision,
+    checkpoint: snapshot.window.checkpoint, navigation: snapshot.window.navigation })
+  expect(retained.units).toEqual(snapshot.units)
+  snapshot = await complete(read, { ...ref, cursor: newer, limit: 100, maxBytes: 4 * 1024 * 1024 })
   const originals = projectConversationWindow(snapshot).historyPage!.items
   expect(originals.map(item => item.id)).toEqual(Array.from({ length: 1200 }, (_, i) => 'original-' + (i + 200)))
   expect(snapshot.window.navigation.older).toBeTruthy()

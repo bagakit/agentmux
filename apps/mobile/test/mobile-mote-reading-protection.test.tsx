@@ -239,7 +239,7 @@ it('mobile reading navigation shows sliding history in both directions after tou
   expect(input.textContent).toBe('回翻时保留输入')
 })
 
-it('mobile earlier prefetch keeps a full window until an actual edge gesture', { timeout: 60000 }, async () => {
+it('mobile bidirectional prefetch keeps a full window until an actual edge gesture', { timeout: 60000 }, async () => {
   const { nativeHistoryFixture, jsonl } = await import('../../../packages/core/test/fixtures/native-history-session')
   const { consumeConversationWindowPage } = await import('@agentmux/core/conversation')
   const olderText = '更早的原始答复'
@@ -272,11 +272,16 @@ it('mobile earlier prefetch keeps a full window until an actual edge gesture', {
     let openingView = full.window.view
     const requests: Array<Parameters<typeof read>[0]> = []
     const failures: unknown[] = []
+    let completedReads = 0
     const mountedRead: typeof read = async (input, options) => {
       const view = openingView
       openingView = null
       requests.push(input)
-      try { return await read({ ...input, ...(view ? { view } : {}) }, options) }
+      try {
+        const packet = await read({ ...input, ...(view ? { view } : {}) }, options)
+        if (packet.window.complete) completedReads++
+        return packet
+      }
       catch (error) { failures.push(error); throw error }
     }
     Object.assign(f.client, { readAgentConversation: mountedRead,
@@ -290,11 +295,12 @@ it('mobile earlier prefetch keeps a full window until an actual edge gesture', {
     const field = editor(view.element)
     const latest = view.element.querySelector('[data-native-record-id="native-step-1399"]')!
     const feed = view.element.querySelector<HTMLElement>('.mobile-conversation__reading')!
-    Object.defineProperties(feed, { scrollHeight: { value: 6000 }, clientHeight: { value: 300 } })
-    const swipe = async (top: number) => {
+    let scrollHeight = 6000
+    Object.defineProperties(feed, { scrollHeight: { get: () => scrollHeight }, clientHeight: { value: 300 } })
+    const swipe = async (top: number, delta = -20) => {
       feed.scrollTop = top
       await act(async () => {
-        for (const [kind, y] of [['touchstart', 80], ['touchmove', 100]] as const) {
+        for (const [kind, y] of [['touchstart', 80], ['touchmove', 80 - delta]] as const) {
           const event = new Event(kind, { bubbles: true })
           Object.defineProperty(event, 'touches', { value: [{ clientX: 80, clientY: y }] })
           feed.dispatchEvent(event)
@@ -312,9 +318,34 @@ it('mobile earlier prefetch keeps a full window until an actual edge gesture', {
     await wait(() => expect(view.element.querySelector('[aria-busy="true"]')).toBeNull())
     await swipe(110)
     expect(requests).toHaveLength(before + 1)
+    scrollHeight = 300
+    await swipe(0, -1)
+    expect(requests).toHaveLength(before + 1)
+    expect(view.element.querySelector('[data-native-record-id="native-step-1399"]')).toBe(latest)
+    scrollHeight = 6000
     await swipe(0)
     await wait(() => expect(view.element.textContent).toContain(olderText))
     expect(requests[before + 1]?.preserveCurrent).toBeUndefined()
+    const older = view.element.querySelector('[data-native-record-id="native-step-130"]')!
+    expect(view.element.textContent).not.toContain(latestText)
+    const returnStart = requests.length
+    await swipe(5500, 1)
+    await wait(() => {
+      expect(requests[returnStart]?.preserveCurrent).toBe(true)
+      expect(failures).toHaveLength(2)
+      expect(failures[1]).toMatchObject({ code: 'AGENT_CONVERSATION_WINDOW_FULL' })
+    })
+    expect(view.element.querySelector('[data-native-record-id="native-step-130"]')).toBe(older)
+    expect(view.element.textContent).not.toContain('读取失败')
+    await wait(() => expect(view.element.querySelector('[aria-busy="true"]')).toBeNull())
+    await swipe(5600, 1)
+    expect(requests).toHaveLength(returnStart + 1)
+    const completed = completedReads
+    await swipe(5700, 1)
+    await wait(() => expect(view.element.textContent).toContain(latestText))
+    expect(requests[returnStart + 1]?.preserveCurrent).toBeUndefined()
+    expect(completedReads).toBe(completed + 1)
+    expect(requests.slice(returnStart + 1).some(input => input.preserveCurrent)).toBe(false)
     expect(editor(view.element)).toBe(field)
     expect(field.textContent).toBe('保留原草稿')
     for (const control of native.controls) expect(control).not.toHaveBeenCalled()

@@ -18,7 +18,14 @@ async function complete(read: Read, input: ConversationTimelineReadInput) {
   let pending: ConversationWindowAssembly | undefined, cursor = input.cursor
   for (let count = 0; count < 160; count++) {
     const page = await read({ ...input, ...(cursor ? { cursor } : {}) }), result = consumeConversationWindowPage(page, pending)
-    if (result.kind === 'complete') return result.snapshot
+    if (result.kind === 'complete') {
+      const opening = result.snapshot.coverage.flatMap(source => source.gaps)
+        .find(gap => gap.code === 'AGENT_CONVERSATION_SOURCE_OPENING')?.continuation
+      if (!opening) return result.snapshot
+      cursor = opening
+      pending = undefined
+      continue
+    }
     pending = result.pending; cursor = page.nextCursor!; expect(cursor).toBeTruthy()
   }
   throw Error('The original bounded conversation frame did not finish')
@@ -81,7 +88,8 @@ it('declines record overflow through SDK and Unix RPC without displacing the ori
   const ordinary = await fill(f, 12), navigated = await complete(f.remote, { ...f.options, cursor: ordinary.window.navigation.older! })
   expect(navigated.window.navigation.newer).toBeTruthy(); expect(navigated.window.outside.newer).toBeTruthy()
   expect(projectConversationWindow(navigated).inputs.map(input => input.rawId)).toContain('oldest-input')
-  await expect(f.remote({ ...f.options, cursor: navigated.window.navigation.newer!, preserveCurrent: true })).rejects.toMatchObject({ code: 'AGENT_SESSION_HISTORY_INVALID_CURSOR' })
+  await expect(f.remote({ ...f.options, cursor: navigated.window.navigation.newer!, preserveCurrent: true })).rejects.toMatchObject({ code: 'AGENT_CONVERSATION_WINDOW_FULL' })
+  await unchanged(f, navigated)
   untouched(f)
 })
 
@@ -139,7 +147,8 @@ it('binds older preservation to the signed wire intent and pending request ident
   if (reading.kind === 'complete') expect(projectConversationWindow(reading.snapshot).inputs[0]!.rawId).toBe('earliest')
   const help = await cli.run(['agent', 'conversation', 'inspect', '--help'])
   expect(help.code, help.stderr).toBe(0); expect(help.stdout).toContain('--preserve-current')
-  expect(help.stdout).toContain('preserveCurrent:true'); expect(help.stdout).toContain('AGENT_CONVERSATION_WINDOW_FULL')
+  expect(help.stdout).toContain('preserveCurrent:true'); expect(help.stdout).toContain('an original older or newer cursor')
+  expect(help.stdout).toContain('AGENT_CONVERSATION_WINDOW_FULL')
   await expect(f.remote({ ...f.options, cursor: ordinaryPending.window.replay, preserveCurrent: true })).rejects.toBeDefined()
   const record = initial.units[0]!.records[0]!, modes: Record<string, unknown>[] = [{}, { view: initial.window.view! },
     { cursor, record: record.reference }, { cursor, anchor: { record: record.reference, revision: record.revision, frontier: initial.window.checkpoint } },

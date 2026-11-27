@@ -614,6 +614,32 @@ it.each(['none', 'retained selection', 'evicted selection', 'evicted focus'] as 
     const before = state().accepted!
     const retained = message(647)!
     const discarded = message(25)!
+    const inspect = vi.mocked(api.conversation.readAgentConversation)
+    const requests = inspect.mock.calls.length
+    const tail = feed.querySelector<HTMLElement>('[data-conversation-reading-tail]')!
+    const tailRect = tail.getBoundingClientRect()
+    const head = feed.querySelector<HTMLElement>('.activity-feed__reading')!
+    const headRect = head.getBoundingClientRect()
+    vi.spyOn(head, 'getBoundingClientRect').mockImplementation(() =>
+      ({ ...headRect, top: headRect.top - feed.scrollTop, bottom: headRect.bottom - feed.scrollTop }))
+    let tailTop = 380
+    vi.spyOn(tail, 'getBoundingClientRect').mockImplementation(() => ({ ...tailRect, top: tailTop }))
+    Object.defineProperty(feed, 'scrollHeight', { configurable: true, value: 580 })
+    feed.scrollTop = 200
+    await wheel(1)
+    await wait(() => {
+      expect(inspect.mock.calls[requests]?.[0].preserveCurrent).toBe(true)
+      expect(state().loading).toBe(false)
+      expect(state().error?.code).toBe('AGENT_CONVERSATION_WINDOW_FULL')
+    })
+    expect(state().accepted?.revision).toBe(before.revision)
+    expect(message(25)).toBe(discarded)
+    await f.activity(); await pause()
+    expect(inspect.mock.calls).toHaveLength(requests + 1)
+    tailTop = 200
+    feed.scrollTop = 0
+    await wheel(1)
+    expect(inspect.mock.calls).toHaveLength(requests + 1)
     const range = document.createRange()
     const control = discarded.querySelector<HTMLElement>('summary, button')
     if (protection.endsWith('selection')) {
@@ -625,7 +651,10 @@ it.each(['none', 'retained selection', 'evicted selection', 'evicted focus'] as 
       control!.focus()
       expect(document.activeElement).toBe(control)
     }
-    await wheel(200)
+    const completed = f.packets.filter(packet => packet.complete).length
+    Object.defineProperty(feed, 'scrollHeight', { configurable: true, value: 500 })
+    feed.scrollTop = 300
+    await wheel(1)
     if (protection.startsWith('evicted')) {
       await wait(() => { expect(state().held).toBe(true); expect(state().pending?.revision).toBeGreaterThan(before.revision) })
       expect(state().accepted?.revision).toBe(before.revision)
@@ -638,7 +667,14 @@ it.each(['none', 'retained selection', 'evicted selection', 'evicted focus'] as 
         await act(async () => control!.blur())
       }
       await wait(() => { expect(state().held).toBe(false); expect(message(25)).toBeNull() })
-      if (state().historical) await wheel(200)
+    }
+    await wait(() => { expect(state().loading).toBe(false); expect(state().held).toBe(false) })
+    expect(f.packets.filter(packet => packet.complete)).toHaveLength(completed + 1)
+    expect(inspect.mock.calls.slice(requests + 1).some(([input]) => input.preserveCurrent)).toBe(false)
+    if (state().historical) {
+      const newer = feed.querySelector<HTMLButtonElement>('button[title="Continue reading newer conversation records"]')
+      expect(newer).not.toBeNull()
+      await act(async () => newer!.click())
     }
     await wait(() => {
       expect(state().historical).toBe(false)
