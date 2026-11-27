@@ -96,8 +96,8 @@ function card(id: string) {
 }
 async function expandSystem(node: HTMLElement) {
   expect(node.dataset.speakerRole).toBe('system')
-  const button = node.querySelector<HTMLButtonElement>('.log-turn__system-toggle')!
-  expect(button).not.toBeNull(); await act(async () => button.click())
+  const button = node.querySelector<HTMLButtonElement>('.log-turn__system-toggle')
+  if (button) await act(async () => button.click())
   expect(node.querySelector('.log-turn__body')).not.toBeNull()
 }
 async function copy(node: ParentNode, text: string) {

@@ -129,10 +129,8 @@ it('failed and unverified input states are visible beside their original bodies 
     await openSubmission(node, 'failed'); await openSubmission(node, 'pending')
     const system = node.querySelector<HTMLElement>('[data-message-id="device-operation:filtered"]')!
     expect(system).not.toBeNull(); expect(system.dataset.speakerRole).toBe('system')
-    const systemToggle = system.querySelector<HTMLButtonElement>('.log-turn__system-toggle')!
-    expect(systemToggle.getAttribute('aria-expanded')).toBe('false')
-    await act(async () => systemToggle.click())
-    expect(system.querySelector('.log-turn__system-body .log-turn__body')?.textContent).toBe(device.content)
+    expect(system.querySelector('.log-turn__system-toggle')).toBeNull()
+    expect(system.querySelector('.log-turn__event-reading .log-turn__body')?.textContent).toBe(device.content)
     expect((await f.store.loadTimeline('private-agent')).items.find(item => item.id === device.id)).toEqual(device)
     expect(visibleInputs(node)).toHaveLength(3)
     expect(node.querySelector('[data-message-id="captured:failed"]')!.textContent).toContain('Failed')

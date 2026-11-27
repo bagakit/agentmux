@@ -146,7 +146,7 @@ it('keeps only typed system records concise, with original content, disclosure i
   const show = () => act(async () => root.render(<ClientUiProvider platform={platform}><StaticConversationView sessionId={sid} page={page} detailsOnlyMetadata /></ClientUiProvider>))
   await show()
   const system = host.querySelector<HTMLElement>('[data-speaker-role="system"]')!, human = host.querySelector<HTMLElement>('[data-speaker-role="human"]')!
-  expect(system.querySelector('.log-turn__system-summary')).toBeNull(); expect(system.textContent).toContain('Runtime context')
+  expect(system.querySelector('.log-turn__system-summary')?.textContent).toContain('Original runtime context'); expect(system.querySelector('.log-turn__event-title')?.textContent).toBe('系统通知')
   expect(human.querySelector('.log-turn__system-toggle')).toBeNull(); expect(human.querySelector('.log-turn__body')?.textContent).toContain('Original runtime context')
   await click(system, '[aria-label="Copy message"]'); expect(copy).toHaveBeenLastCalledWith(context, expect.any(Function))
   await click(system, '.log-turn__system-toggle')

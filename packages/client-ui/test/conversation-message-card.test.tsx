@@ -33,7 +33,7 @@ it('resets system disclosure on the first frame of another source and keeps A-B-
   const visible: boolean[] = []
   function Observed({ source }: { source: string }) {
     useLayoutEffect(() => { visible.push(host.querySelector('.log-turn__body') !== null) }, [source])
-    return <ConversationMessage messageId="same-record" conversationSessionId={source} speaker={{ role: 'system', id: 'system' }} content="Original context" />
+    return <ConversationMessage messageId="same-record" conversationSessionId={source} speaker={{ role: 'system', id: 'system' }} content={'Original context\n\nFull original.'} />
   }
   const show = async (source: string) => act(async () => root.render(<ClientUiProvider platform={platform}><Observed source={source} /></ClientUiProvider>))
   await show('source-a'); await click('.log-turn__system-toggle'); expect(host.querySelector('.log-turn__body')).not.toBeNull()

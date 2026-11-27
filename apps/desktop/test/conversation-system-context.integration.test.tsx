@@ -66,8 +66,8 @@ it('consumes recorded system facts in the actual Activity without changing user 
   expect(system.dataset.speakerRole).toBe('system')
   expect(system.dataset.speakerRelation).toBeUndefined()
   expect(system.querySelector('.log-turn__system-toggle')?.getAttribute('aria-expanded')).toBe('false')
-  expect(system.querySelector('.log-turn__system-title')?.textContent).toBe('AgentMux context')
-  expect(system.querySelector('.conversation-avatar--system')?.getAttribute('aria-label')).toBe('AgentMux')
+  expect(system.querySelector('.log-turn__event-title')?.textContent).toBe('系统通知')
+  expect(system.querySelector('.log-turn__event-icon svg')).not.toBeNull()
   expect(system.querySelector('.log-turn__body')).toBeNull()
   expect(host.querySelector('[data-message-id="captured:legacy"]')?.getAttribute('data-speaker-role')).toBe('human')
   const originalInput = host.querySelector<HTMLElement>('.log-turn[data-message-id="captured:legacy"]')!

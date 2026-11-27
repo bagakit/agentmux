@@ -1,0 +1,27 @@
+import { appendFileSync } from 'node:fs'
+import { defineConfig } from 'vitest/config'
+import base from './conversation-message.config.mts'
+
+const mutations = {
+  'hide-short-content': ['ConversationMessageCard.tsx', '</div> : renderBody()}', '</div> : null}'],
+  'omit-disclosure': ['ConversationMessageCard.tsx', '{fold ? <button', '{false && fold ? <button'],
+  'invent-trigger': ['ConversationMessage.tsx', "declaredTrigger !== undefined && (!recordedSpeaker || recordedSpeaker.role === 'unknown')", 'declaredTrigger !== undefined']
+} as const
+const variant = process.env.AGENTMUX_EVENT_READING_MUTATION as keyof typeof mutations | undefined
+if (variant && !mutations[variant]) throw new Error('Unknown event reading mutation')
+export default defineConfig({ ...base, cacheDir: '.cache/conversation-event-reading', plugins: [...base.plugins ?? [], {
+  name: 'event-reading-source-proof', enforce: 'pre', transform(code, id) {
+    if (!variant) return
+    const [file, original, replacement] = mutations[variant]
+    if (!id.endsWith('/components/' + file)) return
+    if (code.split(original).length !== 2) throw new Error('Expected one original event reading decision')
+    if (process.env.AGENTMUX_EVENT_READING_HITS) appendFileSync(process.env.AGENTMUX_EVENT_READING_HITS, variant + '\n')
+    return { code: code.replace(original, replacement), map: null }
+  }
+}], test: { ...base.test, passWithNoTests: false, testTimeout: 30000, hookTimeout: 30000, include: [
+  'packages/client-ui/test/conversation-event-reading.test.tsx', 'packages/client-ui/test/conversation-message-card.test.tsx',
+  'packages/client-ui/test/amux-protocol-cards.test.tsx', 'packages/client-ui/test/mote-message-presentation.test.tsx',
+  'apps/desktop/test/conversation-system-message.test.tsx', 'apps/desktop/test/focus-provider-system-message.test.tsx',
+  'apps/desktop/test/conversation-system-context.integration.test.tsx', 'apps/desktop/test/conversation-system-lines.test.tsx',
+  'apps/desktop/test/device-operation-conversation.integration.test.tsx'
+] } })

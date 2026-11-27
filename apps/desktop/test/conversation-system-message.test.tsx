@@ -33,11 +33,16 @@ it.each([ConversationView])('renders Provider system records through the shared 
   const copy = vi.spyOn(api.ui, 'writeClipboardText').mockResolvedValue(undefined)
   const continueConversation = vi.fn()
   await act(async () => root.render(<View page={page} sessionId="reader" describeSpeaker={describeSpeaker} onContinue={continueConversation} />))
+  const additional = container.querySelector<HTMLButtonElement>('.conversation-detail-summary button')
+  if (additional?.getAttribute('aria-expanded') === 'false') await act(async () => additional.click())
   const system = container.querySelector<HTMLElement>('[data-native-record-id="system"]')!
   expect(system).not.toBeNull()
   expect(system.querySelector('[data-speaker-role="system"]')).not.toBeNull()
-  expect(system.querySelector('.conversation-avatar--system')?.getAttribute('aria-label')).toBe('codex')
-  expect(system.querySelector('.log-turn__system-title')?.textContent).toBe('codex · Runtime context')
+  expect(system.querySelector('.log-turn__event-icon svg')).not.toBeNull()
+  expect(system.querySelector('.log-turn__event-title')?.textContent).toBe('系统通知')
+  await act(async () => system.querySelector<HTMLButtonElement>('[aria-label="Message details"]')!.click())
+  expect(system.querySelector('.conversation-detail-popover')?.textContent).toContain('codex · Runtime context')
+  await act(async () => system.querySelector<HTMLButtonElement>('[aria-label="关闭消息信息"]')!.click())
   expect(system.querySelector('.log-turn__body')).toBeNull()
   expect(system.querySelector('[title*="Continue"]')).toBeNull()
   const toggle = system.querySelector<HTMLButtonElement>('.log-turn__system-toggle')!
@@ -94,7 +99,7 @@ it.each([ConversationView])('reads and copies complete system resources with the
     items: [{ id: record.recordId, turnId: record.turnId, kind: 'system-message', contentParts: [part] }] }
   await act(async () => root.render(<View page={resourcePage} sessionId={resourcePage.agentSessionId} readHistoryResource={read}
     describeSpeaker={() => ({ name: 'Unrelated host label' })} />))
-  expect(container.querySelector('.log-turn__system-title')?.textContent).toBe('fixture-provider · System record')
+  expect(container.querySelector('.log-turn__system-summary')?.textContent).toBe('fixture-provider · System record')
   expect(read).not.toHaveBeenCalled()
   await act(async () => container.querySelector<HTMLButtonElement>('[title="Copy message"]')!.click())
   expect(copy).toHaveBeenCalledExactlyOnceWith(exact)

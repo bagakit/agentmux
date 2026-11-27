@@ -70,7 +70,7 @@ it.each(['original-host', undefined])('Focus reads and copies complete short sys
   const read = vi.spyOn(api.sessions, 'historyResource')
   await renderPreview(records[0]!, records)
   expect(overlay().querySelector('.recent-focus__message-caption')?.textContent).toContain('In Original Context · System message')
-  expect(overlay().querySelector('.log-turn__system-title')?.textContent).toBe('fixture-provider · Runtime context')
+  expect(overlay().querySelector('.log-turn__event-title')?.textContent).toBe('系统通知')
   expect(overlay().querySelector('[data-speaker-role="system"]')).not.toBeNull()
   expect(overlay().querySelector('[data-record-raw-id="system-record"]')?.getAttribute('aria-label')).toContain('System message from fixture-provider')
   expect(overlay().querySelector('[data-record-raw-id="user-record"]')?.getAttribute('aria-label')).toContain('Input, sender not recorded')
@@ -145,7 +145,7 @@ it('Focus keeps an unknown resource Host unknown without substituting the curren
   await click('.conversation-resource-text__controls button')
   expect(overlay().querySelector('[role="alert"]')?.textContent).toContain('original conversation Host is unknown')
   expect(read).not.toHaveBeenCalled()
-  expect(overlay().querySelector('.log-turn__system-title')?.textContent).toBe('fixture-provider · Runtime context')
+  expect(overlay().querySelector('.log-turn__event-title')?.textContent).toBe('系统通知')
 })
 
 it('conversation Ruler preserves the native system identity and original objects without turning them into user inputs', () => {
