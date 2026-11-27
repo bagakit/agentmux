@@ -322,8 +322,28 @@ if(localTaskScene || agentPinsScene || window.__agentMentionsScene){
 if (agentPinsScene) {
  const readingIndex = sessions.findIndex(session => session.id === 'reading')
  const savedReading = sessions[readingIndex]
+ const longName = '核对发布版本与业务数据并复查回滚清单和异常指标'
+ const originalName = useAppStore.getState().agentNames.working
+ const goalTitles = ['核查发布指标', '验证运行恢复', '保全原始回执']
+ const footerGoals = Object.fromEntries(goalTitles.map((title, index) => {
+  const id = 'footer-goal-' + (index + 1)
+  return [id, {id, title, description:'', status:index === 2 ? 'done' : 'in_progress',
+   priority:'normal', projectId:null, projectName:null, sessionIds:[], source:'default-topic',
+   createdAt:now, updatedAt:now, participations:[{id, operationId:id, hostId:'local',
+    agentSessionId:'working', kind:'discussion', entryPoint:'original-goal-entry', recordedAt:now}]}]
+ }))
  window.agentPinsProof = {
   restored: restoreLayout,
+  useLongName(enabled) {
+   useAppStore.setState(state => {
+    const agentNames = {...state.agentNames}
+    if (enabled) agentNames.working = longName
+    else if (originalName === undefined) delete agentNames.working
+    else agentNames.working = originalName
+    return {agentNames}
+   })
+  },
+  setFooterGoals(enabled) { useAppStore.setState({demands: enabled ? footerGoals : {}}) },
   reveal(hostId, agentSessionId) {
    useAppStore.getState().revealFocusAgent({hostId, agentSessionId})
   },

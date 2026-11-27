@@ -65,7 +65,7 @@ function measureCard(button, name, recap) {
     key: pin.dataset.focusAgentPin, mode: pin.dataset.pinMode, sameList: pin.parentElement === list, ...box(pin),
   }))
   const remove = card.querySelector('button[aria-label^="Unpin "]')
-  const mark = button.querySelector('[data-focus-state-icon]')
+  const mark = card.querySelector('[data-focus-state-icon]')
   const removeRect = box(remove)
   const target = removeRect && document.elementFromPoint(removeRect.left + removeRect.width / 2, removeRect.top + removeRect.height / 2)
   return {native: button.hasAttribute('data-focus-scan-card') && !button.matches('.focus-context--list') &&
@@ -306,7 +306,7 @@ module.exports = async function exerciseAgentPins({ win, read, until, settle, cl
       return [css.fontSize, css.lineHeight]
     }
     return {session:button.dataset.sessionId, state:button.dataset.state, bucket:button.dataset.bucket,
-      name:header.querySelector('strong').textContent, stateIcon:header.querySelector('[data-focus-state-icon]').dataset.focusStateIcon,
+      name:header.querySelector('strong').textContent, stateIcon:slot.querySelector('[data-focus-state-icon]').dataset.focusStateIcon,
       recap:detail.querySelector('.focus-context__recap').textContent, titleStyle:metrics(header.querySelector('strong')), recapStyle:metrics(detail),
       replyLines:getComputedStyle(detail.querySelector('.markdown-excerpt')).webkitLineClamp,
       footer:Boolean(slot.querySelector('[data-focus-card-footer]'))}
@@ -343,6 +343,69 @@ module.exports = async function exerciseAgentPins({ win, read, until, settle, cl
     assert.ok(facts.recap.top > facts.title.top + 4, 'The original recap sits below the card title')
     assert.ok(facts.recap.bottom <= facts.box.bottom + 1, 'The recap fits within the card')
     return facts
+  }
+  function measureStatusFooter(button) {
+    const slot = button.closest('[data-focus-card-key]')
+    const header = button.querySelector('.focus-context__identity')
+    const footer = slot.querySelector('[data-focus-card-footer]')
+    const trigger = slot.querySelector('.focus-goal__trigger')
+    const box = node => {
+      if (!node?.getClientRects().length) return null
+      const {x, y, width, height} = node.getBoundingClientRect()
+      const origin = slot.getBoundingClientRect()
+      return {left:x-origin.x, top:y-origin.y, width, height, right:x+width-origin.x, bottom:y+height-origin.y}
+    }
+    const time = header?.querySelector('time')
+    const title = header?.querySelector('strong')
+    const goalHit = trigger && (() => {
+      const rect = trigger.getBoundingClientRect()
+      return trigger.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2))
+    })()
+    return {
+      card: box(slot), header: box(header), title: box(title), titleText: title?.textContent,
+      clock: box(time), clockText: time?.textContent, clockDatum: time?.dateTime, ageLabel: time?.title,
+      detail: box(button.querySelector('.focus-context__detail')), recap: button.querySelector('.focus-context__recap')?.textContent,
+      footer: box(footer), state: box(footer?.querySelector('[data-focus-state-icon]')),
+      headerState: Boolean(header?.querySelector('[data-focus-state-icon]')),
+      trigger: box(trigger), goalCount: trigger?.querySelector('.focus-goal__count')?.textContent,
+      goalInFooter: Boolean(footer?.contains(trigger)), goalHit, goalInsideOpen: Boolean(button.contains(trigger)),
+      creation: box(footer?.querySelector('[data-focus-creation-port]')),
+      pin: box(footer?.querySelector('button[aria-label^="Unpin "]')),
+    }
+  }
+  async function assertStatusFooter(selector, kind, viewport, theme) {
+    const button = query(selector)
+    await read(`window.unifiedFocusProof.theme(${JSON.stringify(theme)}); window.agentPinsProof.setFooterGoals(false); ${button}.scrollIntoView({block:'center'})`)
+    await until('the same original example has its long name and original recap', () =>
+      read(`${button}.querySelector('strong')?.textContent.endsWith('异常指标') && ${button}.innerText.includes(window.unifiedFocusProof.localReply)`))
+    await until('the real history reader supplies the original creation endpoint', () =>
+      read(`Boolean(${button}.closest('[data-focus-card-key]').querySelector('[data-focus-creation-port="incoming"]'))`))
+    await settle()
+    const sample = () => read(`(${measureStatusFooter})(${button})`)
+    const without = await sample()
+    await read('window.agentPinsProof.setFooterGoals(true)')
+    await until('the production card reflects three exact confirmed Goal relations', () => read(`${button}.closest('[data-focus-card-key]').querySelector('.focus-goal__count')?.textContent === '3'`))
+    await settle()
+    const withGoals = await sample()
+    assert.equal(without.trigger, null, 'The card reserves no empty action without Goals')
+    for (const part of ['title', 'clock', 'detail']) assert.deepEqual(withGoals[part], without[part],
+      `Adding three Goals cannot take any ${part} width or move its position`)
+    assert.ok(withGoals.title?.width > 0 && withGoals.title.right <= withGoals.clock?.left &&
+      withGoals.clock?.width > 0 && withGoals.clockDatum && withGoals.ageLabel.includes('Last activity'),
+    `The title and original activity clock are legible on their own line: ${JSON.stringify(withGoals)}`)
+    assert.equal(withGoals.clockDatum, without.clockDatum)
+    assert.equal(withGoals.recap, without.recap)
+    assert.ok(withGoals.detail?.height > 0 && withGoals.detail.bottom <= withGoals.footer?.top + 1, 'The original reply remains above the existing status line')
+    assert.equal(withGoals.headerState, false, 'The header has no competing state mark')
+    assert.ok(withGoals.goalInFooter && withGoals.goalHit && !withGoals.goalInsideOpen, 'The Goal action has a separate visible hit area in the footer')
+    assert.ok(withGoals.state?.width > 0 && withGoals.state.right <= withGoals.trigger.left,
+      'Status precedes actions on the bottom line')
+    assert.ok(withGoals.creation?.width > 0 && withGoals.creation.left >= withGoals.trigger.right,
+      `The original creation endpoint remains after the Goal control: ${JSON.stringify(withGoals)}`)
+    if (kind === 'pin-only') assert.ok(withGoals.pin?.width > 0 && withGoals.pin.left >= withGoals.trigger.right,
+      'Pin Only keeps its independent Pin action on the same footer')
+    await frame(`status-footer-${kind}-${viewport}-${theme}`, 'The original title, clock, recap and status line with three Goals')
+    result.statusFooter.push({kind, viewport, theme, without, withGoals})
   }
   async function assertMixedPriority(size) {
     const card = await pinnedCard(sourcePin, foreignName, foreignReply)
@@ -469,6 +532,38 @@ module.exports = async function exerciseAgentPins({ win, read, until, settle, cl
   const originalCardFacts = await read(`(${originalCard})(${query(task('working'))})`)
   assert.deepEqual(await selected(), localSelection, 'Pinning does not select a new workface')
   assert.equal(await rowCount(), originalRowCount, 'Pinning leaves the original Task rows intact')
+
+  result.statusFooter = []
+  await read('window.agentPinsProof.useLongName(true)')
+  win.setContentSize(1440, 900)
+  await settle()
+  const localTask = task('working')
+  await assertStatusFooter(localTask, 'ordinary', 'wide', 'dark')
+  const goalMenu = '.focus-goal__menu'
+  const goalControl = focus + ' [data-focus-agent-selected="true"] .focus-goal__trigger'
+  await click(goalControl)
+  await until('pointer reaches the original three-Goal menu without opening the task', () => read(
+    `${query(goalMenu)}?.querySelectorAll('[data-goal-id]').length === 3`))
+  assert.deepEqual(await selected(), localSelection)
+  await key('Escape', 'Escape', 27)
+  await read(`${query(localTask)}.focus()`)
+  await key('Tab', 'Tab', 9)
+  await until('Tab reaches the same three-Goal menu from the original card', () => read(
+    `${query(goalMenu)}?.querySelectorAll('[data-goal-id]').length === 3 && (${query(goalMenu)}.contains(document.activeElement) || document.activeElement === ${query(goalControl)})`))
+  await frame('status-footer-keyboard', 'Keyboard focus opens the original three related Goals without selecting a new task')
+  await key('Escape', 'Escape', 27)
+  await until('Escape returns focus to that Goal button', () => read(`!${query(goalMenu)} && document.activeElement === ${query(goalControl)}`))
+  assert.equal(await workfaceDraft(), originalFacts.drafts.working)
+  result.statusFooterMenu = {pointer: true, keyboard: true, goals: 3, focusReturned: true}
+  await pinMode(localPin, {current:'both', next:'pinned-only', keyboard:true})
+  await until('the original local card moves to Pin Only', () => shown(localPin))
+  win.setContentSize(440, 810)
+  await settle()
+  await assertStatusFooter(localPin, 'pin-only', 'narrow', 'light')
+  await pinMode(localPin, {current:'pinned-only', next:'both', keyboard:true})
+  await read('window.agentPinsProof.setFooterGoals(false); window.agentPinsProof.useLongName(false)')
+  win.setContentSize(1100, 850)
+  await settle()
 
   await layouts.choose('list')
   assert.equal(await taskMenu(foreignTask, true), 'unpinned', 'A same-SID Agent on another Runtime remains independently pinnable')

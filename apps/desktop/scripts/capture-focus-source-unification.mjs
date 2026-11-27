@@ -22,7 +22,7 @@ const renameMutation = process.env.AGENTMUX_FOCUS_RENAME_MUTATION
 assert.ok(!inlineRename || !renameMutation || ['hide-edit-body', 'separate-edit-actions'].includes(renameMutation), 'Known Focus rename mutation')
 const mentions=process.argv[4]==='--agent-mentions'
 const agentPins=process.argv[4]==='--agent-pins', pinMutation=process.env.AGENTMUX_FOCUS_PIN_MUTATION
-assert.ok(!agentPins || !pinMutation || ['unqualified-sid','unscoped-groups','omit-pin-menu','discard-pin-mode','identical-pin-glyphs','expand-ordinary-pin','discard-menu-choice','omit-priority-recap','full-width-pin-card','shortcuts-first','hide-pinned-heading','use-list-rows','duplicate-search-target'].includes(pinMutation),'Known Focus Agent pin mutation')
+assert.ok(!agentPins || !pinMutation || ['unqualified-sid','unscoped-groups','omit-pin-menu','discard-pin-mode','identical-pin-glyphs','expand-ordinary-pin','discard-menu-choice','omit-priority-recap','full-width-pin-card','shortcuts-first','hide-pinned-heading','use-list-rows','duplicate-search-target','goal-in-heading'].includes(pinMutation),'Known Focus Agent pin mutation')
 assert.ok(!creationRelations || !creationMutation || ['omit-creation', 'ignore-route-obstacles', 'omit-creation-hover', 'same-direction-glyph', 'sideways-arrow-tangent', 'detach-creation-scroll', 'omit-related-paint', 'offset-ring-endpoint'].includes(creationMutation), 'Known Focus creation mutation')
 const layoutMutation=process.env.AGENTMUX_FOCUS_LAYOUT_MUTATION
 assert.ok(!taskLayout || !layoutMutation || ['omit-layout','hide-mandatory','repeat-result-idle','unqualified-subagents','omit-row-summary','expand-known-recovery','omit-detail-motion','ignore-interaction-range'].includes(layoutMutation),'Known Focus task layout mutation')
@@ -234,6 +234,13 @@ try{
       const target = 'const primary = !shortcut'
       assert.equal(source.split(target).length, 2, 'One owner assigns the primary search and reveal occurrence')
       const code = source.replace(target, 'const primary = true')
+      transformations.push({ path: relative(root, path), mutation: pinMutation, sourceSHA256: hash(source), loadedSHA256: hash(code) })
+      return { contents: code, loader: 'tsx' }
+    }
+    if (agentPins && pinMutation === 'goal-in-heading' && component === 'FocusContextRow.tsx') {
+      const target = 'metadata={rename ? undefined : age}'
+      assert.equal(source.split(target).length, 2, 'One full-card slot owns the original activity clock')
+      const code = source.replace(target, 'metadata={rename ? undefined : <>{age}{goalLinks ? <span>{goalLinks.confirmedCount}</span> : null}</>}')
       transformations.push({ path: relative(root, path), mutation: pinMutation, sourceSHA256: hash(source), loadedSHA256: hash(code) })
       return { contents: code, loader: 'tsx' }
     }
