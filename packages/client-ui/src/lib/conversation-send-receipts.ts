@@ -20,11 +20,12 @@ export function resolveConversationShowSendReceipts(value: unknown): boolean {
 export function conversationSendReceiptState(record: ConversationSourceRecord, nativeAccepted = false) {
   const item = record.original.kind === 'captured' ? record.original.item : undefined
   const status = item?.inputSubmission?.status
-  const failedRecord = item?.status === 'failed' || item?.externalInput?.state === 'refused'
+  const refused = item?.externalInput?.state === 'refused'
+  const failedRecord = item?.status === 'failed' || refused
   const accepted = originalInputAcceptance(status, nativeAccepted)
-  const confirmed = accepted !== undefined && !failedRecord
+  const confirmed = accepted !== undefined && !refused
   const pending = !confirmed && !failedRecord && status === 'waiting' && item?.inputSubmission?.observation === 'owned'
-  return { confirmed, attention: !confirmed, pending }
+  return { confirmed, attention: failedRecord || !confirmed, pending }
 }
 
 /** Defaults only. Original disclosure intent, focus, selection and actual visibility

@@ -28,8 +28,9 @@ const inputAttention: Record<AgentInputSubmissionObservation['status'], string |
 function inputMark(item: AgentTimelineItem, confirmed: boolean, sending = false): ConversationReceiptMark {
   if (item.externalInput?.state === 'refused') return { icon: 'status.failed', label: '未提交 Agent · 请求被拒绝', brief: '未提交', failed: true }
   if (item.inputSubmission?.status === 'not-applied') return { icon: 'status.failed', label: inputStatus['not-applied'], brief: '未送达', failed: true }
+  if (confirmed) return { icon: 'conversation.delivery-admitted', label: inputStatus.admitted,
+    ...(item.status === 'failed' ? { label: inputStatus.admitted + ' · 原提交记录失败', brief: '记录失败' } : {}) }
   if (item.status === 'failed') return { icon: 'status.failed', label: '原提交记录失败', brief: '记录失败', failed: true }
-  if (confirmed) return { icon: 'conversation.delivery-admitted', label: inputStatus.admitted }
   if (item.inputSubmission?.observation === 'rejoin-needed') return { icon: 'conversation.delivery-unconfirmed', label: '原输入观察需要重新接入', brief: '待核实', unconfirmed: true }
   switch (item.inputSubmission?.status) {
     case 'waiting': return sending ? { icon: 'conversation.delivery-sending', label: '发送中 · 等待 Agent 接收', sending: true } : { icon: 'conversation.delivery-waiting', label: '等待 Agent 接收' }
