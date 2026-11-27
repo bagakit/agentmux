@@ -17,7 +17,7 @@ import type { AgentMuxRunAttachment, AgentMuxTerminalResize } from '@agentmux/co
 import { observeRead } from '@agentmux/core/observation-read'
 import { terminalCheckpointHistoryPolicy, terminalContinuationSteps } from '@agentmux/core/terminal-continuation'
 import { registerTerminalViewObservation, type TerminalInputGeometry } from '../lib/terminal-view-observation'
-import { rememberTerminalRegionReading, takeTerminalRegionReading } from '../lib/terminal-region-reading'
+import { hasTerminalRegionReading, rememberTerminalRegionReading, takeTerminalRegionReading, type TerminalReadingPlacement } from '../lib/terminal-region-reading'
 import { FitAddon } from '@xterm/addon-fit'
 import { SearchAddon } from '@xterm/addon-search'
 import type { WebglAddon } from '@xterm/addon-webgl'
@@ -84,6 +84,7 @@ import { TERMINAL_REPLAY_BATCH_BYTES, hydrateTerminalReplay, recoverTerminalReta
 import { acquireTerminalResourceOwners } from '../lib/terminal-resource-owners'
 import { TerminalViewportSynchronizer } from '../lib/terminal-viewport-sync'
 import {
+  observeTerminalReadingIntent,
   rememberTerminalViewport,
   restoreTerminalViewport,
   type TerminalViewportMemory
@@ -239,6 +240,8 @@ type TerminalViewProps = {
   onObservationRefresh?(refresh: (() => Promise<void>) | null): void
   /** Explicit source uses its own reader and never observer-local Session/file/recovery state. */
   sessionSource?: TerminalSessionSource
+  /** The observer's Region occurrence of an original mounted source. This only owns reading. */
+  readingPlacement?: TerminalReadingPlacement | undefined
   onRefreshSession?(control: SessionSnapshot['control']): Promise<SessionSnapshot>
 }
 
@@ -285,6 +288,7 @@ function TerminalViewOwner({
   onObservationRefresh,
   onRefreshSession,
   sessionSource,
+  readingPlacement,
   resumeFeedback
 }: Omit<TerminalViewProps, 'session'> & { session: TerminalSessionFacts }) {
   const sessions = sessionSource?.sessions ?? api.sessions
@@ -333,7 +337,11 @@ function TerminalViewOwner({
    * through a ref when the modifier fast-path opens a link from inside the effect closure. */
   const linkOriginRef = useRef(linkOrigin)
   linkOriginRef.current = sessionSource ? undefined : linkOrigin
-  const readingRegionId = sessionSource ? undefined : linkOrigin?.regionId
+  const readingRegionId = readingPlacement?.regionId ?? (sessionSource ? undefined : linkOrigin?.regionId)
+  const readingSessionId = readingPlacement?.workbenchSessionId ?? session.id
+  const readingRuntimeId = readingPlacement?.runtimeId
+  const readingTabId = useRef<string | undefined>(undefined)
+  readingTabId.current = readingPlacement?.tabId ?? linkOriginRef.current?.tabId
   const displayOriginRef = useRef(displayOrigin)
   displayOriginRef.current = displayOrigin
   const presentationRef = useRef(presentation)
@@ -684,11 +692,7 @@ function TerminalViewOwner({
     const ownerWindow = terminal.element!.ownerDocument.defaultView!
     const host = rootRef.current!
     let laterIntent = false
-    const changedIntent = () => { laterIntent = true }
-    const events = ['wheel', 'pointerdown', 'keydown', 'touchstart'] as const
-    const options = { capture: true, passive: true }
-    const stopObserving = () => { for (const event of events) host.removeEventListener(event, changedIntent, options) }
-    for (const event of events) host.addEventListener(event, changedIntent, options)
+    const stopObserving = observeTerminalReadingIntent(host, () => { laterIntent = true })
     const frame = ownerWindow.requestAnimationFrame(() => {
       if (!laterIntent) restore()
       stopObserving()
@@ -1203,15 +1207,21 @@ function TerminalViewOwner({
     inputGeometryRef.current = inputGeometry
     let cursor = 0
     let readingCutKnown = false
-    const readingSource = { hostId: session.control.hostId, sessionId: session.id, runId: session.control.run.runId }
+    let newReadingIntent = false
+    const caretAtMount = revealedCaretNonceRef.current
+    const stopReadingIntent = readingRegionId && hasTerminalRegionReading(readingRegionId)
+      ? observeTerminalReadingIntent(root, () => { newReadingIntent = true })
+      : undefined
+    const readingSource = { hostId: session.control.hostId, sessionId: session.id,
+      runId: session.control.run.runId, runtimeId: readingRuntimeId }
     const readingRegion = (): string | undefined => {
       if (!readingRegionId) return
-      const tabId = linkOriginRef.current?.tabId
+      const tabId = readingTabId.current
       const { tabs } = useAppStore.getState()
       // Promotion changes the Tab before the old xterm retires. Follow the Region's original binding.
       const surface = (tabId ? tabs[tabId]?.regions[readingRegionId] : undefined)
         ?? findWorkbenchRegion(tabs, readingRegionId)?.surface
-      if (surface?.kind === session.kind && surface.sessionId === session.id) return readingRegionId
+      if (surface?.kind === session.kind && surface.sessionId === readingSessionId) return readingRegionId
     }
     let resizeRevision = 0
     let liveGapRedrawPending = false
@@ -2060,9 +2070,10 @@ function TerminalViewOwner({
         }
         refreshHistoryBoundary(terminal)
         const regionId = readingRegion()
-        if (continued && !revealed && regionId) {
+        if (continued) stopReadingIntent?.()
+        if (continued && regionId && stopReadingIntent) {
           const reading = takeTerminalRegionReading(regionId, readingSource, { throughByte: cursor, resizeRevision }, terminal)
-          if (reading) {
+          if (reading && !newReadingIntent && revealedCaretNonceRef.current === caretAtMount) {
             viewportMemoryRef.current = reading.viewport
             restoreRememberedViewport(terminal)
             if (!visibleRef.current) rememberViewport(terminal)
@@ -2187,6 +2198,7 @@ function TerminalViewOwner({
       const cleanup = (release: () => void): void => {
         try { release() } catch (error) { disposalFailure ??= { error } }
       }
+      if (stopReadingIntent) cleanup(stopReadingIntent)
       const regionId = readingRegion()
       if (regionId && readingCutKnown && readyForLiveOutput && linkPreviewWrites === 0) cleanup(() => {
         rememberTerminalRegionReading(regionId, readingSource, { throughByte: cursor, resizeRevision }, terminal)
@@ -2241,7 +2253,7 @@ function TerminalViewOwner({
       cleanup(() => resourceOwners.release())
       if (disposalFailure) throw disposalFailure.error
     }
-  }, [session.control.hostId, session.control.run.runId, session.id, sessionSource, readingRegionId])
+  }, [session.control.hostId, session.control.run.runId, session.id, sessionSource, readingRegionId, readingSessionId, readingRuntimeId])
 
   useEffect(() => {
     const root = rootRef.current

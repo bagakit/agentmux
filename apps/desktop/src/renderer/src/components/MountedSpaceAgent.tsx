@@ -20,9 +20,23 @@ import { FullPageLoadingSurface } from './FullPageLoadingSurface'
 import { ServiceWindowNotice } from './ServiceWindowNotice'
 import { ConversationReadingFeedback } from './ConversationReadingFeedback'
 import { sourceMemberProgress, sourceMemberImageRetention, sourceMemberMail } from '../lib/source-member-tools'
+import type { TerminalReadingPlacement } from '../lib/terminal-region-reading'
 
 /** One exact member reader. Full Session facts stay here, never in the observer's Session map. */
-export function SpaceMemberWorkface({ target, visible, active, interactiveResize = false, privateInput, sourceTabId, onRefreshSource, runtimeRecovery, sessionMetadata }: { target: SpaceMountMemberTarget; visible: boolean; active: boolean; interactiveResize?: boolean; privateInput?: SpaceMountRecord | undefined; sourceTabId?: string | undefined; onRefreshSource?: (() => void) | undefined; runtimeRecovery?: ((layout: 'inline' | 'surface') => ReactNode) | undefined; sessionMetadata?: Pick<import('@agentmux/core/hosted').AgentMuxHostedAgentSessionSummary, 'providerId' | 'workspacePath' | 'run'> | undefined }) {
+export function SpaceMemberWorkface({
+  target, visible, active, interactiveResize = false, privateInput, sourceTabId, onRefreshSource, runtimeRecovery, sessionMetadata, readingPlacement
+}: {
+  target: SpaceMountMemberTarget
+  visible: boolean
+  active: boolean
+  interactiveResize?: boolean
+  privateInput?: SpaceMountRecord | undefined
+  sourceTabId?: string | undefined
+  onRefreshSource?: (() => void) | undefined
+  runtimeRecovery?: ((layout: 'inline' | 'surface') => ReactNode) | undefined
+  sessionMetadata?: Pick<import('@agentmux/core/hosted').AgentMuxHostedAgentSessionSummary, 'providerId' | 'workspacePath' | 'run'> | undefined
+  readingPlacement?: TerminalReadingPlacement | undefined
+}) {
   const key = JSON.stringify(target)
   const ownerKey = originalSourceInputOwnerKey(target.target.runtimeId, target.target.agentSessionId)
   const viewPreference = useAppStore(state => storedSessionViewMode(state.viewModes, ownerKey))
@@ -194,7 +208,7 @@ export function SpaceMemberWorkface({ target, visible, active, interactiveResize
       actions={<Button type="button" onClick={() => retryReading(value => value + 1)}>Retry original reading</Button>} /> : null}
     <div ref={bodyRef} className="agent-body" data-observation-surface={mode === 'activity' ? 'workflow' : undefined}><div className="agent-terminal-stage">
       {terminalSession && original ?
-        <div className="mounted-space-agent__terminal" hidden={mode !== 'terminal'}><TerminalView session={terminalSession} sessionSource={original.source}
+        <div className="mounted-space-agent__terminal" hidden={mode !== 'terminal'}><TerminalView session={terminalSession} sessionSource={original.source} readingPlacement={readingPlacement}
           themeId={appearance?.terminalTheme ?? 'graphite'} {...(appearance?.terminalFontSize === undefined ? {} : { fontSize: appearance.terminalFontSize })}
           interactiveResize={interactiveResize} visible={visible && mode === 'terminal'} autoFocus={active && mode === 'terminal'} /></div>
         : mode === 'terminal' ? runtimeRecovery?.('surface') ?? <FullPageLoadingSurface scope="region" visible={visible}

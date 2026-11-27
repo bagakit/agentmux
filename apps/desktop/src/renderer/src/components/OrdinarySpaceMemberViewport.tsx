@@ -86,6 +86,7 @@ function Viewport({ tabId, regionId, sessionId, visible, active, interactiveResi
     <details className="ordinary-space-member__reference"><summary>Original Agent</summary>{reference}
       {sourceProjection ? <OriginalSourceMemberMetadata current={current} last={last} stale={stale} error={sourceError} /> : null}</details></header>
     <SpaceMemberWorkface key={witness} target={currentTarget} privateInput={occurrence.source} sourceTabId={occurrence.presentation.tab.tabId} onRefreshSource={refreshSource} runtimeRecovery={runtimeRecovery}
+      readingPlacement={sessionId ? { tabId, regionId, workbenchSessionId: sessionId, runtimeId: member.runtimeId } : undefined}
       sessionMetadata={confirmedSession ? { providerId: confirmedSession.session.providerId, workspacePath: confirmedSession.session.workspacePath, run: confirmedSession.session.run } : undefined}
       visible={visible} active={active && activeRegion} interactiveResize={interactiveResize} />
   </section>

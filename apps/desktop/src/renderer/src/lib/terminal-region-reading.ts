@@ -1,7 +1,8 @@
 import type { ISelectionSnapshot, Terminal } from '@xterm/xterm'
 import { rememberTerminalViewport, type TerminalViewportMemory } from './terminal-viewport-memory'
 
-type ReadingSource = { hostId: string; sessionId: string; runId: string }
+export type TerminalReadingPlacement = { tabId: string; regionId: string; workbenchSessionId: string; runtimeId: string }
+type ReadingSource = { hostId: string; sessionId: string; runId: string; runtimeId?: string | undefined }
 type ReadingCursor = { throughByte: number; resizeRevision: number }
 type Reading = { viewport: TerminalViewportMemory; selection: ISelectionSnapshot | undefined }
 type ReadingCheckpoint = Reading & ReadingCursor & {
@@ -12,6 +13,10 @@ type ReadingCheckpoint = Reading & ReadingCursor & {
 }
 
 const checkpoints = new Map<string, ReadingCheckpoint>()
+
+export function hasTerminalRegionReading(regionId: string): boolean {
+  return checkpoints.has(regionId)
+}
 
 export function rememberTerminalRegionReading(
   regionId: string,
@@ -49,6 +54,7 @@ export function takeTerminalRegionReading(
   // The same byte and resize cut can reproduce the original row coordinates. A later
   // seed may have reused every coordinate, including rows with identical text.
   if (checkpoint.source.hostId !== source.hostId || checkpoint.source.sessionId !== source.sessionId ||
+    checkpoint.source.runtimeId !== source.runtimeId ||
     checkpoint.source.runId !== source.runId || checkpoint.throughByte !== cursor.throughByte ||
     checkpoint.resizeRevision !== cursor.resizeRevision || checkpoint.cols !== terminal.cols ||
     checkpoint.rows !== terminal.rows || buffer.type !== 'normal' || checkpoint.historyRows !== buffer.baseY) return

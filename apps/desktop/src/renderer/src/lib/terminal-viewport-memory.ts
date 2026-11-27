@@ -6,6 +6,14 @@ export type TerminalViewportRestoreTarget =
   | { kind: 'latest' }
   | { kind: 'line'; line: number }
 
+/** Programmatic scrolling and replay do not supersede the user's reading position. */
+export function observeTerminalReadingIntent(host: HTMLElement, changed: () => void): () => void {
+  const events = ['wheel', 'pointerdown', 'keydown', 'touchstart'] as const
+  const options = { capture: true, passive: true }
+  for (const event of events) host.addEventListener(event, changed, options)
+  return () => { for (const event of events) host.removeEventListener(event, changed, options) }
+}
+
 function safeLine(value: number): number {
   return Number.isFinite(value) ? Math.max(0, Math.floor(value)) : 0
 }
