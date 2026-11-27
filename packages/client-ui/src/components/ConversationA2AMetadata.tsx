@@ -53,6 +53,7 @@ export function originalReceiptMark({ scope = 'letter', ...props }: ReceiptProps
   const notice = originalNotice(props), notification = a2aNotificationReceiptMark(notice)
   const delivery = a2aDeliveryReceiptMark(props.message.delivery.state)
   if (scope === 'batch') return { ...notification, label: '本批' + notification.label }
+  if (props.message.delivery.state === 'accepted' || props.message.delivery.state === 'replied') return delivery
   if (scope === 'member') {
     if (notice) return delivery
     return { ...(delivery.brief ? delivery : notification), label: delivery.label + ' · 本封通知关联未确认',

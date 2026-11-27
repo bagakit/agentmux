@@ -22,6 +22,11 @@ function a2aDeliveryLabel(delivery: AgentMuxMessageMetadata['delivery']): string
 
 type MessageDelivery = Pick<AgentMuxMessageMetadata, 'deliveryMode' | 'notification' | 'delivery'>
 
+function originalOutcome(message: MessageDelivery | undefined, includeDelivered: boolean) {
+  return message?.deliveryMode === 'reference' && message.delivery.state !== 'queued' &&
+    (includeDelivered || message.delivery.state !== 'delivered') ? message.delivery : undefined
+}
+
 /** What a saved reference still waits for, from Core's automatic path fact; absent stays generic. */
 function awaiting(message: MessageDelivery): { label: string; status: string } {
   const automatic = message.notification?.automatic
@@ -204,13 +209,13 @@ export function MailboxA2A(props: Props) {
   }
   // Re-read the selected original when its observed receipt changes. The detail can also
   // contain recipient receipts outside the list projection, so keep its record while reading.
-  const sentNotice = direction === 'outgoing' ? selected?.notification : undefined
-  const sentDelivery = direction === 'outgoing' && selected?.deliveryMode !== 'reference' ? selected?.delivery : undefined
+  const selectedNotice = selected?.notification
+  const selectedDelivery = selected?.delivery
   useEffect(() => {
     if (active && selectedId) void loadDetail()
     return () => { ++generation.current }
-  }, [active, scope, selectedId, props.readMessage, sentDelivery?.state, sentDelivery?.at, sentDelivery?.reason,
-    sentNotice?.state, sentNotice?.notificationId, sentNotice?.resultRecordedAt])
+  }, [active, scope, selectedId, props.readMessage, selectedDelivery?.state, selectedDelivery?.at, selectedDelivery?.reason,
+    selectedNotice?.state, selectedNotice?.notificationId, selectedNotice?.resultRecordedAt])
   const current = detail?.scope === scope && detail.messageId === selectedId ? detail : undefined
   const record = current?.record
   const detailNotice = record?.notification, listNotice = selected?.notification
@@ -222,11 +227,11 @@ export function MailboxA2A(props: Props) {
   const receipt = direction === 'outgoing' && deliveryMessage && observed
     ? sentReceipt(deliveryMessage, observed, props.notificationSubmitted?.(deliveryMessage), Boolean(record?.peerInbox)) : undefined
   const deliveryReason = receipt ? receipt.reason : observed?.reason
-  // Received mail can already have an original-body outcome independent of its reference notification.
-  const incomingOutcome = direction === 'incoming' && deliveryMessage?.deliveryMode === 'reference' && deliveryMessage.delivery.state !== 'queued'
-    ? deliveryMessage.delivery : undefined
-  const transportMark = incomingOutcome ? a2aDeliveryReceiptMark(incomingOutcome.state) : receipt?.mark ?? observed?.mark
-  const selectedLabel = incomingOutcome ? a2aDeliveryLabel(incomingOutcome) : receipt?.label ?? observed?.status ?? observed?.label
+  // Both endpoints can read an original outcome independent of the notification attempt.
+  const listOutcome = originalOutcome(selected, direction === 'incoming'), readOutcome = originalOutcome(record, direction === 'incoming')
+  const outcome = listOutcome && (!readOutcome || listOutcome.at > readOutcome.at) ? listOutcome : readOutcome
+  const transportMark = outcome ? a2aDeliveryReceiptMark(outcome.state) : receipt?.mark ?? observed?.mark
+  const selectedLabel = outcome ? a2aDeliveryLabel(outcome) : receipt?.label ?? observed?.status ?? observed?.label
   const recordedReceiptTime = receipt ? receipt.at : observed?.at
   const notificationId = receipt ? receipt.operationId : deliveryMessage?.notification?.notificationId
   const issues = <>
@@ -248,9 +253,9 @@ export function MailboxA2A(props: Props) {
             mark={{ ...transportMark, label: selectedLabel, ...(transportMark.brief ? { brief: selectedLabel } : {}) }}>
             {() => <dl className="conversation-receipt-panel__facts">
               {direction === 'outgoing' && <><dt>To</dt><dd>{name(record.envelope.recipientSessionId!)}</dd></>}
-              {incomingOutcome && <><dt>Original delivery</dt><dd>{selectedLabel}</dd>
-                <dt>Delivery recorded</dt><dd><MailboxTime value={incomingOutcome.at} complete zoned /></dd>
-                {incomingOutcome.reason && <><dt>Delivery reason</dt><dd>{incomingOutcome.reason}</dd></>}</>}
+              {outcome && <><dt>Original delivery</dt><dd>{selectedLabel}</dd>
+                <dt>Delivery recorded</dt><dd><MailboxTime value={outcome.at} complete zoned /></dd>
+                {outcome.reason && <><dt>Delivery reason</dt><dd>{outcome.reason}</dd></>}</>}
               <dt>{deliveryMessage?.deliveryMode === 'reference' ? 'Notification' : 'Delivery'}</dt><dd>{receipt?.detail ?? observed?.label}</dd>
               {recordedReceiptTime !== undefined && <><dt>Result recorded</dt><dd><MailboxTime value={recordedReceiptTime} complete zoned /></dd></>}
               {deliveryReason && <><dt>Reason</dt><dd>{deliveryReason}</dd></>}
@@ -266,6 +271,7 @@ export function MailboxA2A(props: Props) {
           <dt>Sender Run</dt><dd>{record.envelope.senderRunId ?? 'Not recorded'}</dd>
           <dt>Recipient Run</dt><dd>{record.envelope.recipientRunId ?? 'Not determined at first save'}</dd>
           <dt>Created</dt><dd><MailboxTime value={record.envelope.createdAt} complete zoned={direction === 'outgoing'} /></dd>
+          {outcome && <><dt>Original delivery</dt><dd>{a2aDeliveryLabel(outcome)}</dd></>}
           {direction === 'outgoing' && record.peerInbox && deliveryMessage?.delivery.state !== 'queued' ? <><dt>Recipient inbox</dt><dd>Saved to recipient inbox</dd></> : null}
           <dt>{!receipt && observed?.otherNotification ? 'Other notification' : !receipt && observed?.priorInbox ? 'Prior inbox observation' : deliveryMessage?.deliveryMode === 'reference' ? 'Last observed notification' : 'Last observed delivery'}</dt><dd>{receipt?.detail ?? observed?.label}{deliveryReason ? ` · ${deliveryReason}` : ''}</dd>
           {receipt?.at !== undefined ? <><dt>{deliveryMessage?.deliveryMode === 'reference' ? 'Notification result recorded' : 'Delivery status recorded'}</dt><dd><MailboxTime value={receipt.at} complete zoned /></dd></> : null}
@@ -286,11 +292,14 @@ export function MailboxA2A(props: Props) {
         const peerName = identity?.name || speaker.id
         const observed = observeNotification(item, props.notificationAttempt?.(item)), status = observed.status
         const receipt = direction === 'outgoing' ? sentReceipt(item, observed, props.notificationSubmitted?.(item)) : undefined
+        const outcome = originalOutcome(item, false)
+        const label = outcome ? a2aDeliveryLabel(outcome) : receipt?.label ?? status
+        const statusAt = outcome?.at ?? receipt?.at
         return <li key={item.envelope.messageId}><MailboxRecordRow recordKey={a2aMessageKey(item)}
           label={`${direction === 'incoming' ? 'From' : 'To'} ${peerName}`} text={undefined} bodyPreview={item.bodyPreview}
           avatar={identity?.avatar ?? <ConversationMessageAvatar speaker={speaker} name={peerName} size={18} providerId={identity?.providerId} project={identity?.project} />}
           metadata={<MailboxTime value={item.envelope.createdAt} />}
-          status={receipt || status ? <span title={receipt?.detail ?? observed.label}>{receipt?.label ?? status}{receipt?.at !== undefined ? <> · <MailboxTime value={receipt.at} zoned /></> : null}</span> : null}
+          status={label ? <span title={outcome ? label : receipt?.detail ?? observed.label}>{label}{statusAt !== undefined ? <> · <MailboxTime value={statusAt} zoned /></> : null}</span> : null}
           onOpen={props.onOpen} actions={<>
             {props.renderNotification?.(item, 'list')}
             {onCopy ? <MailboxCopyAction value={item.envelope.messageId} onCopy={async () => onCopy((await readForAction(item.envelope.messageId)).envelope.body)} /> : null}
