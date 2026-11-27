@@ -140,11 +140,20 @@ it('a Provider without exact-record lookup retains its complete native process p
 
 it('an unavailable Provider does not take away captured process history or its exact detail', async () => {
   const f = await fixture()
+  const provider = f.client.providers.get('claude')
   f.client.providers.unregister('claude')
   const result = await read(f, { processDetails: 'deferred' })
   const captured = result.snapshot.units.flatMap(unit => unit.records).find(record => record.reference?.source.kind === 'captured')!
   expect(captured.original.kind).toBe('deferred')
   const detail = await read(f, { anchor: { record: captured.reference!, revision: captured.revision, frontier: result.snapshot.window.checkpoint } })
   expect(detail.snapshot.units.flatMap(unit => unit.records).some(record => record.original.kind === 'captured' && record.original.item.toolInput === text)).toBe(true)
+  const missing = result.snapshot.coverage.find(entry => entry.source.kind === 'native')?.gaps[0]
+  if (!missing?.continuation) throw Error('Missing precise retry for the original native source')
+  f.client.providers.register(provider)
+  const retry = await read(f, { cursor: missing.continuation, processDetails: 'deferred' })
+  expect(retry.snapshot.units.flatMap(unit => unit.records)).toContainEqual(expect.objectContaining({
+    original: { kind: 'deferred', item: expect.objectContaining({ kind: 'native' }) }
+  }))
+  expect(retry.snapshot.units.flatMap(unit => unit.records).every(record => record.reference?.source.kind === 'native')).toBe(true)
   for (const control of f.controls) expect(control).not.toHaveBeenCalled()
 })
