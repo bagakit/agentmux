@@ -475,7 +475,11 @@ export class DemandStore {
       namesById: new Map(snapshot.nameHistory.map(change => [change.id, change])) }
   }
 
-  async list(): Promise<Demand[]> {
+  async list(options?: { activity?: 'latest' }): Promise<Demand[]> {
+    if (options?.activity === 'latest') {
+      const { snapshot, namesById } = await this.readConfirmedSnapshot()
+      return snapshot.demands.map(demand => projectLatestDemand(demand, namesById))
+    }
     return (await this.snapshot()).demands
   }
 
@@ -484,9 +488,10 @@ export class DemandStore {
     return await this.withWriterLock(async () => await admit((await this.snapshot()).demands))
   }
 
-  async get(id: string): Promise<Demand | null> {
+  async get(id: string, options?: { activity?: 'latest' }): Promise<Demand | null> {
     const read = await this.readConfirmedSnapshot(), demand = read.demandsById.get(id)
     if (!demand) return null
+    if (options?.activity === 'latest') return projectLatestDemand(demand, read.namesById)
     const { activities, ...content } = demand
     return { ...clone(content), activities: projectActivities(activities, read.namesById) }
   }
@@ -2193,6 +2198,10 @@ function emptySnapshot(): DemandStoreSnapshot {
 function projectActivities(activities: readonly DemandActivity[], names: ReadonlyMap<string, DemandNameChangeRecord>): DemandActivity[] {
   return activities.map(({ nameChange: _projection, ...activity }) => ({ ...clone(activity),
     ...(activity.nameChangeId === undefined ? {} : { nameChange: clone(names.get(activity.nameChangeId)!) }) }))
+}
+
+function projectLatestDemand({ activities, decisions, ...fields }: Demand, names: ReadonlyMap<string, DemandNameChangeRecord>): Demand {
+  return { ...clone(fields), activities: projectActivities(activities.slice(-1), names), decisions: clone(decisions.slice(-1)) }
 }
 
 function projectNameHistory(snapshot: DemandStoreSnapshot): DemandStoreSnapshot {

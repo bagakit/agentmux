@@ -246,7 +246,8 @@ export function createHostGoals(options: HostAutomationOptions & {
     if (!request.operation.startsWith('demand.')) return undefined
     await current(context)
     const req = request as GoalRequest
-    if (req.operation === 'demand.list') return { operation: req.operation, demands: await projectGoals(await demands.list(), false, req.activity) }
+    if (req.operation === 'demand.list') return { operation: req.operation, demands: await projectGoals(
+      await demands.list(req.activity === 'latest' ? { activity: req.activity } : undefined), false, req.activity) }
     if (req.operation === 'demand.show') {
       if (req.link !== undefined) {
         const target = parseGoalLink(req.link), goal = await get(target.goalId)
@@ -282,7 +283,7 @@ export function createHostGoals(options: HostAutomationOptions & {
           }
         }
       }
-      const goal = await demands.get(req.demandId)
+      const goal = await demands.get(req.demandId, req.activity === 'latest' ? { activity: req.activity } : undefined)
       if (req.activity === 'latest') return { operation: req.operation, demand: goal ? (await projectGoals([goal], false, req.activity))[0]! : null,
         goalContinuations: goal ? await progress.listGoals(goal.id) : [] }
       return { operation: req.operation, demand: goal ? await readGoal(goal) : null, goalContinuations: await progress.listGoals(req.demandId) }
