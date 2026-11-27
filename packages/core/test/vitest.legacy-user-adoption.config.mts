@@ -8,6 +8,7 @@ const root = resolve(import.meta.dirname, '../../..')
 const provider = 'packages/providers/src/codex/saved-history.ts'
 const core = 'packages/core/src/native-input-adoption.ts'
 const mutations: Record<string, [string, string, string]> = {
+  'omit-joined-trigger': ['packages/core/src/conversation.ts', 'original.item.conversation?.adoptedInput?.trigger : original.item.declaredTrigger', 'undefined : original.item.declaredTrigger'],
   'discard-saved-pair': [provider, 'if (original) return { source:', 'if (false) return { source:'],
   'trust-nonuser-provenance': [provider, "object(object(provenance[0]).provenance).type !== 'user' ||", ''],
   'trust-address-without-nonce': [core, 'plan.clientCorrelation !== native.clientCorrelation ||', ''],

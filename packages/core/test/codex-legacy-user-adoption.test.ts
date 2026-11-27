@@ -2,6 +2,7 @@ import { join } from 'node:path'
 import { appendFile } from 'node:fs/promises'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { DurableAgentMuxMessageQueue } from '../src/agent-global-message-queue.js'
+import { composeAgentPrompt, formatAmuxTriggerNote } from '../src/agent-outbound-message.js'
 import { projectConversationWindow, projectSessionInputs } from '../src/conversation.js'
 import { consumeConversationWindowPage } from '../src/conversation-changes.js'
 import { createNativeInputCorrelation, nativeInputSourceId } from '../src/native-input-correlation.js'
@@ -20,7 +21,7 @@ afterEach(async () => {
   finally { vi.unstubAllEnvs() }
 })
 
-async function fixture(operation: 'start-or-steer' | 'queue-idle' = 'start-or-steer') {
+async function fixture(operation: 'start-or-steer' | 'queue-idle' = 'start-or-steer', schedule = false) {
   expect(process.env.AGENTMUX_MESSAGE_QUEUE_PATH).toBeUndefined()
   const f = await paginatedFixture([], 'legacy')
   closes.push(f.close)
@@ -29,31 +30,54 @@ async function fixture(operation: 'start-or-steer' | 'queue-idle' = 'start-or-st
   const clientCorrelation = createNativeInputCorrelation(key)
   const plan = { kind: 'native-rpc' as const, operation, protocolId: 'input-protocol',
     actorId: 'original-actor', threadId: source.nativeSessionId, sourceId: nativeInputSourceId(source), clientCorrelation }
+  const note = schedule ? formatAmuxTriggerNote('heartbeat', 'Original heartbeat guidance.') : undefined
+  const prompt = composeAgentPrompt(text, note).text
   const admission: NonNullable<AgentPromptSubmissionRecord['admission']> = {
     inputKey: key, submissionId: key.submissionId, operationId: key.submissionId, acknowledged: true, transport: 'native',
     native: operation === 'queue-idle' ? { plan, outcome: 'admitted', queuedSubmissionId: 'original-queue-entry' } : { plan, outcome: 'admitted', turnId: turn },
-    intent: { run, ownerInstanceId: 'writer', prompt: text, plan, execution: 'immediate',
-      admissionIntent: { kind: 'session-conversation', expectedRun: run }, message: { authorHuman: true, userContent: text } }
+    ...(schedule ? { futureIntent: { intentId: 'saved-heartbeat', occurrenceAt: f.session.createdAt } } : {}),
+    intent: { run, ownerInstanceId: 'writer', prompt, plan, execution: schedule ? 'default' : 'immediate',
+      admissionIntent: schedule ? { kind: 'exact-condition', condition: { expectedRun: run, afterSubmissionId: null } } : { kind: 'session-conversation', expectedRun: run },
+      message: { userContent: text, ...(note ? { systemContext: note } : { authorHuman: true }) } }
   }
   const next = { ...f.session, promptCompletionAdmission: admission }
   await f.store.compareAndSwap(f.session, next)
   Object.assign(f.session, next)
   const captured: AgentTimelineItem = { id: 'saved-input', agentSessionId, kind: 'user_message', source: 'user', publicContent: 'confirmed',
     authorHuman: true, title: 'User input', content: text, inputRef: key, status: 'complete', createdAt: next.createdAt, updatedAt: next.createdAt }
-  await f.store.applyTimelineMutation({ type: 'append', agentSessionId, item: captured })
-  const response = { type: 'response_item', payload: { type: 'message', role: 'user', id: 'native-user', content: [{ type: 'input_text', text }],
+  if (!schedule) await f.store.applyTimelineMutation({ type: 'append', agentSessionId, item: captured })
+  const response = { type: 'response_item', payload: { type: 'message', role: 'user', id: 'native-user', content: [{ type: 'input_text', text: prompt }],
     internal_chat_message_metadata_passthrough: { turn_id: turn, content_item_kinds: ['user.text'], content_item_metadata: [{ provenance: { type: 'user' } }] } } }
-  const observed = { type: 'event_msg', payload: { type: 'user_message', client_id: clientCorrelation, message: text,
+  const observed = { type: 'event_msg', payload: { type: 'user_message', client_id: clientCorrelation, message: prompt,
     images: [], local_images: [], audio: [], local_audio: [], text_elements: [] } }
   const ref = { hostId: 'local', agentSessionId }
   const read = async () => {
     const page = await settledConversationOpening(input => f.client.readAgentConversation(input), { ...ref, limit: 30 })
     const value = consumeConversationWindowPage(page)
     if (value.kind !== 'complete') throw Error('Expected one complete window')
-    return { units: value.snapshot.units, page }
+    return { units: value.snapshot.units, page, snapshot: value.snapshot }
   }
   return { ...f, key, admission, response, observed, captured, ref, read }
 }
+
+it('keeps a legacy heartbeat in one Schedule event when the provider observation arrives after the body', async () => {
+  const f = await fixture('queue-idle', true)
+  await appendFile(f.transcriptPath, jsonl([f.response]))
+  const before = await f.read()
+  expect(projectConversationWindow(before.snapshot).inputs).toMatchObject([{ content: f.admission.intent!.prompt }])
+  expect(projectConversationWindow(before.snapshot).inputs[0]?.declaredTrigger).toBeUndefined()
+  await appendFile(f.transcriptPath, jsonl([f.observed]))
+  const changes = await f.client.readConversationChanges({ ...f.ref, checkpoint: before.page.window.checkpoint, view: before.page.window.view!, limit: 30 })
+  const read = consumeConversationWindowPage(changes)
+  if (read.kind !== 'complete') throw Error('Expected the updated Schedule event')
+  for (const snapshot of [read.snapshot, (await f.read()).snapshot]) {
+    const projection = projectConversationWindow(snapshot)
+    expect(projection.inputs).toMatchObject([{ declaredTrigger: 'heartbeat', rawId: f.response.payload.id,
+      content: f.admission.intent!.prompt, author: { kind: 'unknown' } }])
+    expect(projection.inputs[0]?.records).toHaveLength(2)
+    expect(projection.inputs[0]?.event.id).toBe(before.units.find(unit => unit.event.role === 'message')?.event.id)
+  }
+})
 it.each(['start-or-steer', 'queue-idle'] as const)('joins legacy user speech admitted by %s without changing the originals', async operation => {
   const f = await fixture(operation)
   await appendFile(f.transcriptPath, jsonl([f.response, f.observed]))
