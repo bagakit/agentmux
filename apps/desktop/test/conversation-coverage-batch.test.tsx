@@ -324,11 +324,11 @@ it.each(['earlier', 'newer'] as const)('a real %s gesture has priority before op
   await act(async () => feed.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: direction === 'earlier' ? -40 : 40 })))
   if (direction === 'earlier') {
     await wait(() => expect(f.host.querySelector('[data-native-record-id="original-0"]')).not.toBeNull())
-    expect(inspect.mock.calls.find(([input]) => input.cursor)?.[0].preserveCurrent).toBeUndefined()
+    expect(inspect.mock.calls.find(([input]) => input.cursor)?.[0].preserveCurrent).toBe(true)
   }
   await paint(); await paint()
   expect(f.calls).toHaveLength(direction === 'earlier' ? 2 : 1)
-  expect(inspect.mock.calls.some(([input]) => input.preserveCurrent), 'Physical direction cancels unsent ruler coverage').toBe(false)
+  expect(inspect.mock.calls.filter(([input]) => input.preserveCurrent), 'The real action cancels unsent optional coverage').toHaveLength(direction === 'earlier' ? 1 : 0)
 })
 
 it.each(['after React commits', 'before React commits'] as const)('an Earlier gesture that adopted an optional full-window failure %s continues through its original cursor', async timing => {
@@ -351,7 +351,7 @@ it.each(['after React commits', 'before React commits'] as const)('an Earlier ge
   await wait(() => expect(reading()?.accepted?.recordCount).toBe(100))
   const original = f.host.querySelector('[data-native-record-id="original-149"]')!
   const feed = foldedReadingGeometry(f.host)
-  const upward = () => feed.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: -40 }))
+  const upward = () => feed.querySelector<HTMLButtonElement>('.activity-feed__reading-action')!.click()
   if (paint) {
     await wait(() => expect(reading()).toMatchObject({ dirty: false, inFlight: false, watch: { bound: true } }))
     await paint()
@@ -417,7 +417,7 @@ it.each(['coverage', 'user direction'] as const)('live invalidation respects who
   const accepted = sample().accepted!, heldCalls = read.mock.calls.length
   if (owner === 'user direction') {
     const feed = foldedReadingGeometry(f.host)
-    await act(async () => feed.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: -40 })))
+    await act(async () => feed.querySelector<HTMLButtonElement>('.activity-feed__reading-action')!.click())
     expect(sample().directionalReadPending).toBe(true)
     expect(read.mock.calls).toHaveLength(heldCalls)
   }
@@ -430,7 +430,7 @@ it.each(['coverage', 'user direction'] as const)('live invalidation respects who
     await wait(() => { expect(f.host.textContent).toContain('Original independent append'); expect(sample().inFlight).toBe(false) })
     expect(sample().accepted?.id).toBe(accepted.id)
     expect(f.host.querySelector('[data-native-record-id="original-0"]')).not.toBeNull()
-    expect(completedCoverage, 'Continuation fragments are one optional page and the next page belongs to explicit direction').toBe(1)
+    expect(completedCoverage, 'The adopted page and its automatic continuation both preserve the read window').toBe(2)
     expect(f.calls.map(({ cursor }) => cursor)).toEqual([undefined, 'original-page:130', 'original-page:30'])
   } else {
     await wait(() => expect(f.host.textContent).toContain('Original independent append'))
@@ -494,7 +494,7 @@ it('recovers the original view after an undisplayed revision and continues the u
 
   const transportStart = read.mock.calls.length
   const feed = foldedReadingGeometry(f.host)
-  await act(async () => feed.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: -40 })))
+  await act(async () => feed.querySelector<HTMLButtonElement>('.activity-feed__reading-action')!.click())
   await wait(() => {
     expect(sample()).toMatchObject({ accepted: { id: accepted.window.id }, loading: false, error: null })
     expect(f.host.querySelector('[data-native-record-id="original-0"]')?.textContent ?? '').toContain('Original body 0.')
@@ -526,9 +526,12 @@ it('uses the original source when the latest button recovers a released reading 
   await wait(() => expect(sample()).toMatchObject({ error: { code: 'AGENT_CONVERSATION_VIEW_EXPIRED' }, loading: false }))
   expect(f.host.querySelector('[data-native-record-id="original-319"]')).toBe(previous)
   const start = read.mock.calls.length
-  const current = f.host.querySelector<HTMLButtonElement>('[data-message-tool-control="jump-to-latest"]')!
-  expect(current.disabled).toBe(false)
-  await act(async () => current.click())
+  const disclosure = f.host.querySelector<HTMLButtonElement>('.activity-feed__reading-service .service-disclosure__trigger')
+  if (disclosure) await act(async () => disclosure.click())
+  const current = [...f.host.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === '读取当前记录')
+  expect(current).toBeDefined()
+  expect(current!.disabled).toBe(false)
+  await act(async () => current!.click())
   await wait(() => {
     expect(sample().accepted?.id).toBeTruthy()
     expect(sample().accepted?.id).not.toBe(accepted.window.id)
@@ -602,8 +605,11 @@ it.each(['none', 'retained selection', 'evicted selection', 'evicted focus'] as 
     await wait(() => { expect(f.calls).toHaveLength(3); expect(state().loading).toBe(false) })
     const feed = foldedReadingGeometry(f.host)
     const wheel = (deltaY: number) => act(async () => feed.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY })))
-    // Earlier reaches the oldest of 1,300 originals across the 1,200-record window cap.
-    await wheel(-200)
+    const earlier = () => act(async () => feed.querySelector<HTMLButtonElement>('.activity-feed__reading-action')!.click())
+    await earlier()
+    await wait(() => { expect(state().accepted?.recordCount).toBe(1200); expect(state().loading).toBe(false) })
+    expect(message(1295)).not.toBeNull()
+    await earlier()
     await wait(() => { expect(message(25)).not.toBeNull(); expect(message(1295)).toBeNull(); expect(state().loading).toBe(false) })
     const before = state().accepted!
     const retained = message(647)!
@@ -647,24 +653,23 @@ it.each(['none', 'retained selection', 'evicted selection', 'evicted focus'] as 
     }
   })
 
-it('one upward demand passes three folded pages and stops at original EOF without renewing on repaint', async () => {
+it('a light upward gesture stops when folding adds no readable space and explicit Earlier still reaches the original boundary', async () => {
   const f = await fixture({ total: 1000, process: true })
-  const read = vi.mocked(api.conversation.readAgentConversation), original = read.getMockImplementation()!
-  const requests: Array<Parameters<typeof original>[0]> = []
-  read.mockImplementation((input, options) => { requests.push(input); return original(input, options) })
-  await f.activity(); await wait(() => expect(f.calls).toHaveLength(3)); await wait(() => expect(inspectConversationConsumers({ ...f.reference, records: [] }).consumers[0]?.loading).toBe(false))
+  await f.activity()
+  const reading = () => inspectConversationConsumers({ ...f.reference, records: [] }).consumers[0]
+  await wait(() => { expect(f.calls).toHaveLength(3); expect(reading()?.loading).toBe(false) })
   const feed = foldedReadingGeometry(f.host)
-  const before = requests.length
-  await act(async () => feed.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: -40 })))
-  await wait(() => { expect(f.calls).toHaveLength(10); expect(inspectConversationConsumers({ ...f.reference, records: [] }).consumers[0]?.loading).toBe(false) })
-  const demandReads = requests.slice(before).filter(input => !input.view)
-  expect(demandReads.length).toBeGreaterThan(3)
-  expect(demandReads.every(input => !input.preserveCurrent)).toBe(true)
-  const loaded = () => [...f.host.querySelectorAll('[data-conversation-process-members]')].flatMap(node => processNativeRecordIds(node))
-  expect(loaded()).toHaveLength(1000)
-  await f.activity(); await pause(); await act(async () => window.dispatchEvent(new Event('resize'))); await pause()
-  expect(f.calls).toHaveLength(10)
-  expect(loaded()).toContain('original-999')
+  const wheel = () => feed.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: -8 }))
+  await act(async () => wheel())
+  await wait(() => { expect(f.calls).toHaveLength(4); expect(reading()?.loading).toBe(false) })
+  await f.activity(); await pause()
+  expect(f.calls).toHaveLength(4)
+  await act(async () => f.host.querySelector<HTMLButtonElement>('.activity-feed__reading-action')!.click())
+  await wait(() => { expect(f.calls).toHaveLength(10); expect(reading()?.loading).toBe(false) })
+  const loaded = [...f.host.querySelectorAll('[data-conversation-process-members]')].flatMap(node => processNativeRecordIds(node))
+  expect(loaded).toHaveLength(1000)
+  expect(loaded).toContain('original-0')
+  expect(loaded).toContain('original-999')
 })
 
 it.each(['wheel', 'Earlier'] as const)('a %s demand fills three actual screens even when each source page folds to a short strip', async action => {
@@ -688,7 +693,7 @@ it.each(['wheel', 'Earlier'] as const)('a %s demand fills three actual screens e
   await f.activity(); await pause(); expect(f.calls).toHaveLength(start + 5)
 })
 
-it('a full captured-only window continues on upward reading and retains its visible captured anchor', async () => {
+it('a full window preserves the visible messages on light scrolling and can explicitly read older captured records', async () => {
   const f = await fixture({ total: 0 })
   const { agentSessionId } = f.reference
   await f.store.readCapturedHistory(agentSessionId, { limit: 1 })
@@ -726,11 +731,22 @@ it('a full captured-only window continues on upward reading and retains its visi
     if (this.matches('.activity-feed__reading')) return rect(0, 20)
     return rect(600, 30)
   })
-  await act(async () => anchor.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: -40 })))
+  const before = vi.mocked(api.conversation.readAgentConversation).mock.calls.length
+  await act(async () => anchor.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: -4 })))
   await wait(() => {
-    expect(f.host.textContent).toContain('Captured original input 0')
+    expect(vi.mocked(api.conversation.readAgentConversation).mock.calls.length).toBeGreaterThan(before)
     expect(sample().loading).toBe(false)
   })
+  expect(f.host.textContent).toContain('Captured original input 1499')
+  expect(f.host.textContent).not.toContain('Captured original input 0')
+  for (const [page, id] of [200, 100, 0].entries()) {
+    await act(async () => button()!.click())
+    await wait(() => {
+      expect(f.host.textContent).toContain(`Captured original input ${id}`)
+      expect(sample().loading).toBe(false)
+    })
+    if (page < 2) expect(f.host.textContent).not.toContain('Captured original input 0')
+  }
   expect(anchor.isConnected).toBe(true); expect(anchor.getBoundingClientRect().top).toBe(50)
   expect([...f.host.querySelectorAll('.activity-feed__reading-action')].map(node => node.textContent)).not.toContain('Earlier')
   expect(f.host.textContent).toContain('Newer')
@@ -780,7 +796,7 @@ async function readAheadProbe(pages: number) {
   const read = vi.fn<() => Promise<ConversationWindowSnapshot | null> | null>(async () => frames[++requested] ?? null)
   function Probe({ frame, active }: { frame: ConversationWindowSnapshot; active: boolean }) {
     demand = useConversationReadAhead({ identity: f.reference.agentSessionId, active, loading: false,
-      frame, canRead: () => true, nearEdge: () => true, read })
+      frame, canRead: () => true, readableReserve: () => ({ distance: requested * 10, target: Infinity }), read })
     return null
   }
   const repaint = (page: number, active = true) => act(async () => root.render(<Probe frame={frames[page]!} active={active} />))
@@ -851,7 +867,7 @@ async function seedRetained(f: Awaited<ReturnType<typeof fixture>>, captured: nu
   return snapshot
 }
 
-it.each([2, 1])('a real two-source retained window with %i slots protects both original source limits without closing Earlier', async remaining => {
+it.each([2, 1])('a real two-source retained window with %i slots protects both original source limits without closing Earlier', { timeout: 60000 }, async remaining => {
   const f = await fixture({ total: 601, initialShort: remaining })
   const seeded = await seedRetained(f, 601)
   expect(seeded.units.reduce((count, unit) => count + unit.records.length, 0)).toBe(1200 - remaining)

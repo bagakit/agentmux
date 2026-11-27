@@ -197,6 +197,17 @@ it('consumes actual shell visibility while retaining original body DOM, Range an
  expect(spanText()).toBe(expectedSpan(records))
  expect(user.isConnected).toBe(true); expect(window.getSelection()!.toString()).toBe('User')
 })
+it('shows the current time range at the loaded tail even when an older message fits onscreen', async () => {
+ await render(view())
+ const feed = container.querySelector<HTMLElement>('.activity-feed')!
+ Object.defineProperty(feed, 'clientHeight', { configurable: true, value: 600 })
+ const old = container.querySelector<HTMLElement>('[data-native-record-id="ruler-0"]')!
+ const latest = container.querySelector<HTMLElement>('[data-native-record-id="ruler-20"]')!
+ await render(view())
+ await act(async () => observer().show([old, latest])); await flush()
+ expect(spanText()).toBe(expectedSpan(rulerRecords(sid, page, [])))
+ expect(old.isConnected && latest.isConnected).toBe(true)
+})
 it('defaults to 24h and selects all six real menu windows without replacing the original message', async () => {
  await render(view())
  const user = container.querySelector<HTMLElement>('[data-native-record-id="ruler-0"]')!

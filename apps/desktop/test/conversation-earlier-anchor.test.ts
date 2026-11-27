@@ -67,6 +67,26 @@ it('anchors the selected native original before a stale visible leading-group ca
   expect(conversationReadingAnchor(viewport, undefined, false, [head])).toEqual({ kind: 'group', id: 'stable-leading', offset: 30 })
 })
 
+it('restores a regrouped folded header by the original process member', () => {
+  const { viewport, row, growBelow } = foldedPage()
+  growBelow(600)
+  row.removeAttribute('data-native-record-id')
+  row.dataset.conversationProcessKey = 'old-group'
+  row.dataset.conversationProcessMembers = JSON.stringify([{ id: 'same-member', sources: [] }])
+  row.innerHTML = '<div class="wf-card--observation" data-observation-id="old-group"><div class="wf-observation__header"><button class="wf-head" aria-expanded="false">Process</button></div></div>'
+  const header = row.querySelector<HTMLElement>('button')!
+  header.getBoundingClientRect = row.getBoundingClientRect
+  const anchor = conversationReadingAnchor(viewport)!
+  expect(anchor).toMatchObject({ kind: 'group', id: 'old-group', member: 'same-member', offset: 258 })
+  // The first member, and therefore the group ID, changes after a prepended page.
+  row.dataset.conversationProcessKey = 'expanded-group'
+  row.dataset.conversationProcessMembers = JSON.stringify([{ id: 'earlier-member', sources: [] }, { id: 'same-member', sources: [] }])
+  row.firstElementChild!.setAttribute('data-observation-id', 'expanded-group')
+  header.getBoundingClientRect = () => new DOMRect(0, 450 - viewport.scrollTop, 300, 20)
+  restoreConversationAnchor(viewport, anchor)
+  expect(header.getBoundingClientRect().top).toBe(258)
+})
+
 it('uses only existing visible leaves when both selected Range endpoints are offscreen', () => {
   const viewport = document.createElement('div'), start = document.createElement('div'), group = document.createElement('div'), visible = document.createElement('div'), end = document.createElement('div')
   start.dataset.nativeRecordId = 'start'; visible.dataset.nativeRecordId = 'visible'; end.dataset.nativeRecordId = 'end'; group.dataset.conversationProcessKey = 'group'

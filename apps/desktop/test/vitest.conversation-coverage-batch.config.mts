@@ -14,6 +14,8 @@ export default defineConfig({ ...base, cacheDir: '.cache/conversation-coverage-b
       'apps/desktop/src/renderer/src/components/ActivityView.tsx', 'apps/desktop/src/renderer/src/components/ConversationReadingRuler.tsx'].includes(path)) return
     const mutation = process.env.AGENTMUX_COVERAGE_BATCH_MUTATION
     const edits: Record<string, [string, string]> = {
+      'ignore-flat-reserve': ['reserve.distance <= previous.distance + 1 &&\n        (reserve.extent ?? 0) <= (previous.extent ?? 0) + 1', 'false'],
+      'trim-prefetch-window': ["const preserveCurrent = direction === 'earlier' && !allowWindowShift", "const preserveCurrent = false"],
       'before-coverage-paint': ['frame = owner.requestAnimationFrame(() => {\n        const current = view.inspect()',
         'frame = ((advance: () => void) => { advance(); return 0 })(() => {\n        const current = view.inspect()'],
       'ignore-direction-priority': ['current.attempt.background = false', 'void current.attempt.background'],
@@ -23,7 +25,7 @@ export default defineConfig({ ...base, cacheDir: '.cache/conversation-coverage-b
       'skip-exact-view-recovery': ["recovery = 'replay'; sourceCursor = undefined", 'throw error'],
       'ignore-coverage-direction': ['readingWindow.cancelCoverage()', 'void 0'],
       'stop-on-coverage-budget': ["receipt = await view.readDirection('older', original, progress)", 'return null'],
-      'rely-on-rendered-coverage-budget': ["if (direction === 'earlier' && receipt?.snapshot === original &&", "if (coverageLoading && direction === 'earlier' && receipt?.snapshot === original &&"],
+      'rely-on-rendered-coverage-budget': ["if (allowWindowShift && direction === 'earlier' && receipt?.snapshot === original &&", "if (coverageLoading && allowWindowShift && direction === 'earlier' && receipt?.snapshot === original &&"],
       'discard-demand-before-paint': ['if (!read) return', 'if (!read) { demand.current = null; return }'],
       'linear-anchor-scan': ['if (visibleShells) {', 'if (false && visibleShells) {'],
       'unbounded-batch': ['    coverageDemand.current.remaining--', '    void 0'],
@@ -33,7 +35,7 @@ export default defineConfig({ ...base, cacheDir: '.cache/conversation-coverage-b
       'tiny-frozen-packets': ['...(cursor ? { cursor, limit } : {})', '...(cursor ? { cursor } : {})'],
       'ignore-request-limit': ["limit === undefined ? {} : { limit }", '{}'],
       'three-page-read-ahead': ['remaining: Math.ceil(CONVERSATION_MAX_WINDOW_RECORDS / 100)', 'remaining: 3'],
-      'ignore-readable-reserve': ['!next.force && !value.nearEdge(next.direction)', 'false'],
+      'ignore-readable-reserve': ['!next.force && (!reserve || reserve.distance > reserve.target)', 'false'],
       'block-full-window': ['!view.hasMore) return false', '!view.hasMore || remainingReadLimit(view.snapshot) <= 0) return false'],
       'native-only-demand': ["const edge = direction < 0 ? 'earlier' : 'newer'", "if (anchorRef.current?.kind === 'segment') return; const edge = direction < 0 ? 'earlier' : 'newer'"],
       'ignore-opposite-demand': ['if (demand.current?.direction === direction) return', 'if (demand.current) return'],
@@ -42,7 +44,7 @@ export default defineConfig({ ...base, cacheDir: '.cache/conversation-coverage-b
     if (mutation && !edits[mutation]) throw new Error('Unknown coverage batch mutation')
     let code = source
     const edit = mutation ? edits[mutation] : undefined
-    const target = mutation === 'linear-anchor-scan' ? anchor : ['three-page-read-ahead', 'ignore-readable-reserve', 'ignore-opposite-demand', 'retain-hidden-demand', 'discard-demand-before-paint'].includes(mutation ?? '') ? ahead
+    const target = mutation === 'linear-anchor-scan' ? anchor : ['three-page-read-ahead', 'ignore-flat-reserve', 'ignore-readable-reserve', 'ignore-opposite-demand', 'retain-hidden-demand', 'discard-demand-before-paint'].includes(mutation ?? '') ? ahead
       : ['native-only-demand', 'ignore-coverage-direction'].includes(mutation ?? '') ? 'apps/desktop/src/renderer/src/components/ActivityView.tsx'
       : ['ignore-request-limit', 'tiny-frozen-packets', 'ignore-direction-priority', 'preempt-on-opening-ready', 'skip-reopened-epoch', 'skip-exact-view-recovery'].includes(mutation ?? '') ? 'packages/client-ui/src/lib/use-conversation-view.ts' : owner
     if (edit && path === target) {

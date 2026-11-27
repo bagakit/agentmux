@@ -58,11 +58,14 @@ describe('onScroll — separating a user gesture from content growth', () => {
     expect(next.following).toBe(true)
   })
 
-  it('stays following when the user scrolls up but is still within the bottom band', () => {
-    // A tiny nudge that stays inside the follow zone is not a decision to leave the latest.
+  it('preserves a small upward reading movement and resumes only at the actual tail', () => {
     const state: FollowState = { following: true, lastScrollTop: 600, lastSignature: sig(0, null, 0) }
-    const next = onScroll(state, { scrollTop: 580, scrollHeight: 1000, clientHeight: 400 })
-    expect(next.following).toBe(true)
+    const detached = onScroll(state, { ...atBottom(1000), scrollTop: 592 })
+    expect(detached.following).toBe(false)
+    expect(onContentChange(detached, sig(1, 'new reply', 10)).scrollToBottom).toBe(false)
+    const near = onScroll(detached, { ...atBottom(1000), scrollTop: 598 })
+    expect(near.following).toBe(false)
+    expect(onScroll(near, atBottom(1000)).following).toBe(true)
   })
 
   it('re-attaches when the user scrolls back down to the bottom', () => {
