@@ -382,3 +382,31 @@ it('resumes the same Thread creation after Host restart between creation and bin
   expect(f.h.started).toHaveLength(starts + 1)
   expect(await reconnected.call('space.mote.dialogue.input.inspect', { target: f.target, operationId: f.old.input.operationId })).toEqual(f.original)
 })
+
+it('continues a Thread whose original Grok Run exited without a native source', async () => {
+  const f = await createMoteConversationStartFixture({ providerId: 'grok' })
+  closes.push(f.close)
+  const original = await f.start('legacy-grok-main')
+  expect(original.outcome).toBe('opened')
+  const setup = await f.settledSetup('legacy-grok-main')
+  expect(setup.binding).toBe('confirmed')
+  const main = (await f.main.readCurrentMoteMain(f.target)).current!
+  const session = (await f.h.client.readAgentSession(main.sessionId))!
+  expect(session.providerId).toBe('grok')
+  expect(session.nativeHandle).toBeUndefined()
+  const status = f.h.inner.kernel.status
+  f.h.inner.kernel.status = vi.fn(async (id: string) => id === session.run.runId
+    ? { ...await status(id), state: { type: 'exited', code: 0, signal: null }, acceptedInputBytes: null }
+    : await status(id))
+  const before = await f.h.store.readMetadata(main.sessionId)
+  const operationId = 'fresh-logical-grok-question'
+  const value = await f.rpc.call('space.mote.dialogue.input.submit', { target: f.target,
+    thread: { operationId, prompt: 'Question authored after the previous Grok Run exited' } })
+  expect(value.setup?.binding, value.setup?.issue ?? '').toBe('confirmed')
+  expect(value.setup?.reference?.sessionId).not.toBe(main.sessionId)
+  expect(value.route?.key.submissionId).toBe(operationId)
+  expect(value.route?.key.agentSessionId).toBe(value.setup?.reference?.sessionId)
+  expect(await f.h.store.readMetadata(main.sessionId)).toMatchObject({ agentSessionId: before!.agentSessionId, run: before!.run })
+  expect(f.h.started).toHaveLength(2)
+  expect(f.h.inner.kernel.stop).not.toHaveBeenCalled()
+})
