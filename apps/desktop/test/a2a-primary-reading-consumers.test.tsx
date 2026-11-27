@@ -292,6 +292,16 @@ it('Desktop locates the canonical notice group and the exact captured source thr
   expect(evidence.open).toBe(true); expect(source.closest<HTMLDetailsElement>('.conversation-a2a-notice__protocol')?.open).toBe(true)
   expect(source.open).toBe(true); expect(document.activeElement).toBe(source.querySelector('summary'))
   expect(source.querySelector('pre')?.textContent).toContain(f.captured.id)
+  const protocol = source.closest<HTMLDetailsElement>('.conversation-a2a-notice__protocol')!
+  await act(async () => source.querySelector('summary')!.click())
+  await act(async () => protocol.querySelector('summary')!.click())
+  await act(async () => evidence.querySelector<HTMLButtonElement>('.conversation-detail-popover__head button')!.click())
+  expect([evidence.open, protocol.open, source.open]).toEqual([false, false, false])
+  complete.mockClear()
+  await act(async () => host.querySelector<HTMLButtonElement>('[data-locate="captured"]')!.click())
+  await vi.waitFor(() => expect(complete).toHaveBeenCalledWith({ kind: 'located' }))
+  expect([evidence.open, protocol.open, source.open]).toEqual([true, true, true])
+  expect(document.activeElement).toBe(source.querySelector('summary'))
   expect(read).toHaveBeenCalledTimes(1)
 })
 

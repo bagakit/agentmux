@@ -23,6 +23,8 @@ export const messageMetadataMutations = [
     before: "notice?.mode === 'steer' ? '立即通知'", after: "notice?.mode === 'steer' ? '空闲后通知'" },
   { name: 'focus-omits-message-evidence', path: 'apps/desktop/src/renderer/src/components/FocusMessagePreview.tsx', tests: consumers,
     before: '{...conversationMessageEvidence(message)} ', after: '' },
+  { name: 'repeat-location-keeps-original-closed', path: 'apps/desktop/src/renderer/src/components/ActivityView.tsx', tests: consumers,
+    before: 'if (!detail.open) detail.open = true', after: 'void detail.open' },
   { name: 'desktop-drops-exact-notice', path: 'apps/desktop/src/renderer/src/components/DesktopClientUiProvider.tsx', tests: consumers,
     before: 'await api.sessions.readMessage(reference, messageId, notificationId)', after: 'await api.sessions.readMessage(reference, messageId)' },
   { name: 'mobile-drops-exact-notice', path: 'apps/mobile/src/conversation/MobileConversationSurface.tsx', tests: consumers,
