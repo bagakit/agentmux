@@ -9,11 +9,22 @@ import { pathToFileURL } from 'node:url'
 // This Node build wrapper must keep its file URL outside happy-dom/Vite's module rewriting.
 const { browserSourceBuild } = createRequire(resolve(import.meta.dirname, '../../../../package.json'))('./packages/browser/scripts/source-build.mjs')
 
-/** The identity package deliberately generates this string asset; it has no TS source counterpart. */
-function publicSourceEntry(directory: string, specifier: string, target: string): string {
-  if (specifier === '@agentmux/identity/runtime-source') return resolve(directory, target)
-  if (specifier === '@agentmux/identity/runtime') return resolve(directory, 'src/runtime-entry.ts')
-  return resolve(directory, target.replace('./dist/src/', './src/').replace('./dist/', './src/').replace(/\.js$/u, '.ts'))
+/** Resolve the checked-out public export, including package-owned JSON assets. */
+function publicSourceEntry(root: string, specifier: string): string {
+  const [, name] = /^@agentmux\/([^/]+)/.exec(specifier)!
+  const directory = join(root, 'packages', name!)
+  const entry = '.' + specifier.slice(`@agentmux/${name}`.length)
+  const manifest = JSON.parse(readFileSync(join(directory, 'package.json'), 'utf8'))
+  const exported = manifest.exports?.[entry]
+  const target = typeof exported === 'string' ? exported : exported?.import
+  if (!target) throw Error('Unmapped current public CLI import: ' + specifier)
+  // The runtime-source string is generated. Its public source has no TS counterpart.
+  const file = specifier === '@agentmux/identity/runtime-source' ? target
+    : specifier === '@agentmux/identity/runtime' ? 'src/runtime-entry.ts'
+    : target.replace('./dist/src/', './src/').replace('./dist/', './src/').replace(/\.js$/u, '.ts')
+  const path = resolve(directory, file)
+  if (!existsSync(path)) throw Error('Missing current public CLI source: ' + path)
+  return path
 }
 
 /** The original listener worker is a shipped asset; stage only that current Source asset for this WT. */
@@ -64,22 +75,14 @@ export async function sourceMoteDiagnosticsCli(directory: string, options: { mut
     return createRequire(original).resolve(specifier)
   }
   const ssrInputs: string[] = []
+  // Both bundlers retain Core's original dynamic native dependency resolution.
+  const originalModules = join(deps, 'packages/core/node_modules'), modules = join(directory, 'node_modules')
+  if (!existsSync(modules)) await symlink(originalModules, modules)
   const built = options.ssr ? await (async () => {
-    // Dynamic native dependencies retain the original Core dependency root.
-    await symlink(join(deps, 'packages/core/node_modules'), join(directory, 'node_modules'))
     const vite = await import(pathToFileURL(viteRequire.resolve('vite')).href) as typeof import('vite')
     await vite.build({ configFile: false, root, logLevel: 'silent', plugins: [{ name: 'original-public-diagnostic-cli', enforce: 'pre',
       resolveId(specifier, importer) {
-        if (specifier.startsWith('@agentmux/')) {
-          const [, name] = /^@agentmux\/([^/]+)/.exec(specifier)!
-          const directory = join(root, 'packages', name!), manifest = JSON.parse(readFileSync(join(directory, 'package.json'), 'utf8'))
-          const entry = specifier === `@agentmux/${name}` ? '.' : '.' + specifier.slice(`@agentmux/${name}`.length)
-          const target = manifest.exports[entry]?.import
-          if (!target) throw new Error('Missing current public CLI export: ' + specifier)
-          const path = publicSourceEntry(directory, specifier, target)
-          if (!existsSync(path)) throw new Error('Missing current public CLI source: ' + path)
-          return path
-        }
+        if (specifier.startsWith('@agentmux/')) return publicSourceEntry(root, specifier)
         if (!/^[^./]/.test(specifier) || specifier.startsWith('\0')) return
         if (isBuiltin(specifier)) return { id: specifier, external: true }
         const original = join(deps, relative(root, importer || join(root, 'packages/core/src/agentmux.ts')))
@@ -100,17 +103,7 @@ export async function sourceMoteDiagnosticsCli(directory: string, options: { mut
   })() : await build({ entryPoints: [join(root, 'packages/core/src/agentmux.ts')], outfile: cli,
     platform: 'node', target: 'node24', format: 'esm', bundle: true, metafile: true, logLevel: 'silent',
     plugins: [{ name: 'current-workspace-public-source', setup(builder) {
-      builder.onResolve({ filter: /^@agentmux\// }, args => {
-        const [, name] = /^@agentmux\/([^/]+)/.exec(args.path)!
-        const directory = join(root, 'packages', name!)
-        const manifest = JSON.parse(readFileSync(join(directory, 'package.json'), 'utf8'))
-        const entry = args.path === `@agentmux/${name}` ? '.' : '.' + args.path.slice(`@agentmux/${name}`.length)
-        const target = manifest.exports[entry]?.import
-        if (!target) throw new Error('Unmapped current public CLI import: ' + args.path)
-        const path = publicSourceEntry(directory, args.path, target)
-        if (!existsSync(path)) throw new Error('Missing current public CLI source: ' + path)
-        return { path }
-      })
+      builder.onResolve({ filter: /^@agentmux\// }, args => ({ path: publicSourceEntry(root, args.path) }))
       builder.onResolve({ filter: /^[^./]/ }, args => {
         if (isBuiltin(args.path)) return { path: args.path, external: true }
         const original = join(deps, relative(root, args.importer || join(root, 'packages/core/src/agentmux.ts')))
