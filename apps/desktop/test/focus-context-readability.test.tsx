@@ -75,6 +75,23 @@ it('does not redraw neighbouring task rows when one Session receives facts', asy
   expect(agentContextForSession(original, current.timelines.b, current.agentNames.b, undefined, null).detail).toContain('Read profile')
 })
 
+it('holds hidden Focus task rows and tracks through original Session updates', async () => {
+  const originalTask = row('b')
+  const originalTrack = container.querySelector<HTMLElement>('[data-focus-timeline-id="b"]')
+  expect(originalTrack).not.toBeNull()
+  await act(async () => root.render(createElement(GlobalFocusSurface, { visible: false })))
+  const hidden = { ...draws.consumers }
+  await act(async () => useAppStore.setState(state => ({
+    agentNames: { ...state.agentNames, b: 'Current original name' },
+    timelines: { ...state.timelines, b: timeline('b', [...state.timelines.b!.items, event('10', 'assistant_message', 'Newest original result', 'complete', 'b')]) }
+  })))
+  expect(draws.consumers).toEqual(hidden)
+  await act(async () => root.render(createElement(GlobalFocusSurface)))
+  expect(row('b')).toBe(originalTask)
+  expect(container.querySelector('[data-focus-timeline-id="b"]')).toBe(originalTrack)
+  expect(row('b').textContent).toContain('Current original name')
+})
+
 it('keeps empty categories discoverable in the shared filter without repeating project empties', async () => {
   expect((await focusFilterOptions(container, 'state')).map(option => option.value)).toEqual(['all', 'attention', 'working', 'results', 'idle', 'unknown', 'recovery'])
   await chooseFocusFilter(container, 'state', 'results')
