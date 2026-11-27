@@ -1,20 +1,21 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useId, useRef, useState, type ComponentProps, type ReactNode } from 'react'
+import { IconButton } from '@agentmux/client-ui/components/IconButton'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { TextInput } from '@agentmux/client-ui/input'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import type { FocusNameEditor, FocusNameSave } from '../lib/focus-name-edit'
 
-const EditIcon = semanticIconComponent('action.edit')
+const SaveIcon = semanticIconComponent('action.confirm'), CancelIcon = semanticIconComponent('action.close')
 type Feedback =
   | { kind: 'review' | 'checked'; message: string }
   | { kind: 'confirm'; message: string; operationId: string; version: number; nameRevision: number }
 
 /** One editor holds one original name owner and its last observed revision. */
-export function FocusAgentNameEdit({ name, revision, owner, className, sessionId, onClose, children }: {
+export function FocusAgentNameEdit({ name, revision, owner, className, sessionId, onClose, children, ...surfaceProps }: {
   name: string; revision: number; owner: FocusNameEditor; className: string
-  sessionId: string; onClose(restoreFocus: boolean): void; children?: ReactNode
-}) {
+  sessionId: string; onClose(restoreFocus: boolean): void; children?: (title: ReactNode) => ReactNode
+} & Omit<ComponentProps<'div'>, 'children' | 'onClose'>) {
   const [draft, setDraft] = useState(name)
   const [progress, setProgress] = useState<'Saving name…' | 'Checking name…' | null>(null)
   const [feedback, setFeedback] = useState<Feedback | null>(null)
@@ -24,8 +25,11 @@ export function FocusAgentNameEdit({ name, revision, owner, className, sessionId
   const input = useRef<HTMLInputElement>(null)
   const feedbackId = useId()
   useEffect(() => {
-    input.current?.focus()
-    input.current?.select()
+    if (input.current) {
+      input.current.focus()
+      input.current.select()
+      input.current.scrollLeft = 0
+    }
     return () => { operation.current = null }
   }, [])
 
@@ -90,24 +94,26 @@ export function FocusAgentNameEdit({ name, revision, owner, className, sessionId
     })
   }
 
-  return <div ref={surface} className={`${className} focus-context--renaming`} data-session-id={sessionId} onKeyDown={event => {
+  const closeLabel = progress || feedback?.kind === 'confirm' ? 'Close rename editor' : 'Cancel rename'
+  const title = <span className="focus-context__rename-line">
+    <TextInput ref={input} className="focus-context__rename" value={draft} aria-label={`Rename Agent ${name}`}
+      aria-describedby={progress || feedback ? feedbackId : undefined}
+      onChange={event => { ++editVersion.current; setDraft(event.target.value) }} />
+    {!needsCheck ? <IconButton className="focus-context__rename-save" aria-label="Save name" aria-disabled={progress !== null || undefined} onClick={save}>
+      <SaveIcon size={14} aria-hidden="true" />
+    </IconButton> : null}
+    <IconButton aria-label={closeLabel} onClick={close}><CancelIcon size={13} aria-hidden="true" /></IconButton>
+  </span>
+  return <div {...surfaceProps} ref={surface} className={`${className} focus-context--renaming`} data-session-id={sessionId} onKeyDown={event => {
     event.stopPropagation()
     if (event.nativeEvent.isComposing || event.keyCode === 229) return
     if (event.key === 'Escape') { event.preventDefault(); close() }
     if (event.key === 'Enter' && event.target === input.current) { event.preventDefault(); save() }
   }}>
-    <div className="focus-context__rename-line">
-      <EditIcon size={16} className="focus-context__rename-mark" aria-hidden="true" />
-      <TextInput ref={input} className="focus-context__rename" value={draft} aria-label={`Rename Agent ${name}`}
-        aria-describedby={progress || feedback ? feedbackId : undefined}
-        onChange={event => { ++editVersion.current; setDraft(event.target.value) }} />
-    </div>
-    <div className="focus-context__rename-actions">
-      {needsCheck ? <Button aria-disabled={progress !== null || undefined} onClick={check}>{feedback.kind === 'confirm' ? 'Confirm saved name' : 'Check current name'}</Button>
-        : <Button aria-disabled={progress !== null || undefined} onClick={save}>Save name</Button>}
-      <Button onClick={close} aria-label={progress || feedback?.kind === 'confirm' ? 'Close rename editor' : 'Cancel rename'}>{progress || feedback?.kind === 'confirm' ? 'Close editor' : 'Cancel'}</Button>
-    </div>
-    {progress || feedback ? <p role="status" id={feedbackId} className="focus-context__rename-feedback">{progress ?? feedback?.message}</p> : null}
-    {children}
+    {children ? children(title) : title}
+    {progress || feedback ? <div className="focus-context__rename-feedback">
+      <span role="status" id={feedbackId}>{progress ?? feedback?.message}</span>
+      {needsCheck ? <Button aria-disabled={progress !== null || undefined} onClick={check}>{feedback.kind === 'confirm' ? 'Confirm saved name' : 'Check current name'}</Button> : null}
+    </div> : null}
   </div>
 }

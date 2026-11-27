@@ -311,17 +311,42 @@
 .focus-context__open { flex: none; opacity: 0; color: var(--text-3); }
 .focus-context:hover .focus-context__open, .focus-context:focus-visible .focus-context__open { opacity: 1; }
 .focus-context.is-menu-open .focus-context__open { opacity: 1; }
-.focus-context--renaming { flex-direction: column; align-items: stretch; background: var(--surface-3); }
-.focus-context__rename-line { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; }
-.focus-context__rename-mark { flex: none; color: var(--text-3); }
-.focus-context__rename { width: 100%; min-width: 0; padding: 4px 5px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface-1); color: var(--text); font: 600 var(--fs-meta)/1.4 var(--font-sans); outline: none; }
-.focus-context__rename:focus-visible { border-color: var(--focus-line); box-shadow: 0 0 0 1px var(--focus-line); }
-.focus-context__rename-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--sp-1); }
-.focus-context__rename-actions button[aria-disabled='true'] { opacity: .48; cursor: default; }
-.focus-context__rename-feedback { margin: 0; color: var(--text-2); font-size: var(--fs-micro); line-height: 1.4; overflow-wrap: anywhere; }
-.focus-context__rename-service { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; }
-.focus-context__rename-service > [role='status'] { flex: 1; min-width: 0; }
-.focus-context__rename-open { flex: none; min-height: 28px; padding: 4px 7px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface-1); color: var(--text-2); font: 500 var(--fs-micro)/1.2 var(--font-sans); white-space: nowrap; cursor: pointer; }
+.focus-context--renaming { flex-direction: column; align-items: stretch; cursor: default; }
+.focus-context--renaming:hover { background: transparent; }
+.focus-context--renaming.is-selected:hover { background: var(--focus-selected-surface); }
+.focus-context__rename-line {
+  display: flex; flex: 1 1 0; align-items: center; gap: 2px; min-inline-size: 0;
+}
+.focus-context--renaming :is(.focus-task-list__title, .focus-agent-pin__title):has(.focus-context__rename-line) {
+  flex: 1 1 0; min-inline-size: 0; overflow: visible;
+}
+.focus-context__rename-line .focus-context__rename {
+  flex: 1 1 0; width: 0; min-inline-size: 0; height: 23px; padding: 1px 4px;
+  border: 1px solid var(--line); border-radius: var(--radius-sm);
+  background: var(--surface-1); color: var(--text); font: 600 var(--fs-meta)/1.4 var(--font-sans);
+}
+.focus-context__rename-line .focus-context__rename:focus-visible {
+  outline: none; border-color: var(--focus-line); box-shadow: inset 0 -1px var(--focus-line);
+}
+.focus-context__rename-line > .icon-button {
+  flex: none; width: 22px; min-width: 22px; height: 23px; min-height: 23px; padding: 0;
+  color: var(--text-2); border: 0; background: transparent; box-shadow: none;
+}
+.focus-context__rename-line > .focus-context__rename-save { color: var(--green); }
+.focus-context__rename-line > .icon-button:hover { background: var(--surface-3); }
+.focus-context__rename-line > .icon-button:focus-visible { outline: 1px solid var(--focus-line); outline-offset: -1px; }
+.focus-context--renaming button[aria-disabled='true'] { opacity: .48; cursor: default; }
+.focus-context__rename-feedback, .focus-context__rename-service {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1); min-width: 0;
+  color: var(--text-2); font-size: var(--fs-micro); line-height: 1.4; overflow-wrap: anywhere;
+}
+.focus-context__rename-service { flex-wrap: nowrap; align-items: flex-start; }
+.focus-context__rename-service > :is(.focus-context__detail, [role='status']) { flex: 1; min-width: 0; }
+.focus-context__rename-service-note { color: var(--text-2); font-size: var(--fs-micro); line-height: 1.4; overflow-wrap: anywhere; }
+.focus-context__rename-open {
+  display: inline-grid; place-items: center; flex: none; width: 22px; height: 20px; padding: 0;
+  border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--text-2); cursor: pointer;
+}
 .focus-context__rename-open:hover { color: var(--text); background: var(--surface-2); }
 .focus-context__rename-open:focus-visible { outline: 2px solid var(--focus-line); outline-offset: 2px; }
 .focus-context-hover { position: fixed; z-index: var(--layer-popover); width: min(460px, calc(100vw - 24px)); max-height: min(620px, calc(100vh - 24px)); display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--surface-2); box-shadow: var(--elev-3), var(--hl-strong); color: var(--text-2); pointer-events: auto; user-select: text; font-size: var(--fs-body); line-height: 1.6; overflow: hidden; animation: focus-context-hover-enter 120ms ease-out; }

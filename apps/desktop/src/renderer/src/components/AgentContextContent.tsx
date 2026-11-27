@@ -34,8 +34,8 @@ export function AgentContextAvatar({ context, placeholder = false }: { context: 
 }
 
 /** Pure held-fact content. Each surface keeps its own button, navigation and disclosures. */
-export function AgentContextContent({ context, metadata, identity, headingAccessory, device, presentation = 'row', disclosure, topic, scanCard = false, animate = false }: {
-  context: FocusContext; metadata?: ReactNode; identity?: ReactNode; headingAccessory?: ReactNode; device?: ReactNode; presentation?: 'row' | 'card'
+export function AgentContextContent({ context, metadata, identity, headingAccessory, title, detailAction, device, presentation = 'row', disclosure, topic, scanCard = false, animate = false }: {
+  context: FocusContext; title?: ReactNode; detailAction?: ReactNode; metadata?: ReactNode; identity?: ReactNode; headingAccessory?: ReactNode; device?: ReactNode; presentation?: 'row' | 'card'
   disclosure?: { status: number; summary: number } | undefined
   topic?: FocusTopicHeading | undefined
   scanCard?: boolean; animate?: boolean
@@ -60,17 +60,20 @@ export function AgentContextContent({ context, metadata, identity, headingAccess
     <FocusContextStateMark context={context} animate={scanCard && animate} />
     <small>{scanCard && sourceIssue ? sourceIssue : presentation !== 'card' && observation ? context.detail : context.stateLabel}</small>
   </span>
-  const detail = statusOnly ? null : presentation !== 'card' && observation ? context.stateLabel : context.detail
+  const detail = statusOnly && !detailAction ? null : presentation !== 'card' && observation ? context.stateLabel : context.detail
+  const serviceNote = Boolean(detailAction && recap && !context.detailIsRecap && !showActivity)
+  const body = scanCard || recap || detail ? <span role={detailAction && !serviceNote ? 'status' : undefined} className={`focus-context__detail${recap ? ' focus-context__detail--recap' : ''}${showActivity ? ' focus-context__detail--service' : ''}`} style={disclosure ? { opacity: summary } : undefined} aria-hidden={summary === 0 || undefined}>
+        {recap ? <><span className="focus-context__recap" title={`${recap.source} (${recap.origin})`}>{presentation === 'row' ? <ThemeObjectConversationIcon size={10} aria-hidden="true" /> : null}<MarkdownExcerpt content={launcherRecapExcerpt(recap)} /></span>{showActivity ? <span className="focus-context__activity">{context.detail}</span> : null}</> : detail}
+      </span> : null
   return <>
     {presentation === 'row' ? avatar : null}
     <span className="focus-context__copy">
       {topic ? <FocusTopicLabel topic={topic} /> : null}
-      <span className="focus-context__identity">{presentation === 'card' ? avatar : null}<strong title={scanCard ? context.name : undefined}>{context.name}</strong>
+      <span className="focus-context__identity">{presentation === 'card' ? avatar : null}{title ?? <strong title={scanCard ? context.name : undefined}>{context.name}</strong>}
         {scanCard ? <span className="focus-context__scan-meta">{state}{metadata}</span> : <>{mode}{metadata}</>}{headingAccessory}{!scanCard ? state : null}</span>
       {device}
-      {scanCard || recap || detail ? <span className={`focus-context__detail${recap ? ' focus-context__detail--recap' : ''}${showActivity ? ' focus-context__detail--service' : ''}`} style={disclosure ? { opacity: summary } : undefined} aria-hidden={summary === 0 || undefined}>
-        {recap ? <><span className="focus-context__recap" title={`${recap.source} (${recap.origin})`}>{presentation === 'row' ? <ThemeObjectConversationIcon size={10} aria-hidden="true" /> : null}<MarkdownExcerpt content={launcherRecapExcerpt(recap)} /></span>{showActivity ? <span className="focus-context__activity">{context.detail}</span> : null}</> : detail}
-      </span> : null}
+      {detailAction ? <span className="focus-context__rename-service">{body}{detailAction}</span> : body}
+      {serviceNote ? <span role="status" className="focus-context__rename-service-note">{context.detail}</span> : null}
     </span>
   </>
 }
