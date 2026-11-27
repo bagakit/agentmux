@@ -60,16 +60,17 @@ async function cli(scope: Awaited<ReturnType<typeof headlessFixture>>, args: str
 }
 async function fixture(mode: 'preflight' | 'late-create', caseId: 'preflight-owner-restart' | 'late-create-unknown-input' | 'ready-frontend-reconnect') {
   const scope = await headlessFixture(); cleanups.push(scope.cleanup)
-  // Register before create: an acknowledged Start followed by a failed creation
-  // reply still owns a live private Run. No user Runtime or PID is enumerated.
+  const sessionId = 'original-' + mode
+  // Register before create so a lost reply still resolves through the original owner.
   cleanups.push(async () => {
     const reader = await scope.client()
-    for (const run of await reader.listRuns()) if (run.state === 'running') await reader.stopTerminal({ runId: run.runId })
+    const original = await reader.readAgentSession(sessionId)
+    if (original && (await reader.statusAgent(sessionId)).run.state === 'running') await reader.stopAgent(sessionId, original.run)
   })
   const sdk = await scope.client()
   const flag = join(scope.root, mode === 'preflight' ? 'account-failure' : 'native-gate')
   await writeFile(flag, mode)
-  const create = { providerId: 'codex', executorId: 'codex', agentSessionId: 'original-' + mode, createOperationId: 'original-create-' + mode,
+  const create = { providerId: 'codex', executorId: 'codex', agentSessionId: sessionId, createOperationId: 'original-create-' + mode,
     workspacePath: scope.root, commandOverride: join(fixtureRoot, 'native.mjs'),
     args: ['--sandbox', 'read-only', '--ask-for-approval', 'never'],
     env: { AGENTMUX_TEST_RECOVERY_PROTOCOL_ROOT: scope.root }, prompt: 'ORIGINAL_INITIAL_INPUT_' + mode, injectAgentMuxGuide: false }
@@ -187,7 +188,9 @@ it.runIf(process.platform === 'darwin')('keeps the same durable creation, backen
     creation: { initialInputKey: f.stored.initialInput!.key, initialPrompt: 'confirmed' } })
   const calls = await rows(join(f.scope.root, 'native-rpc.ndjson'))
   expect(calls.filter(row => row.method === 'thread/start')).toHaveLength(1)
-  expect(calls.filter(row => row.method === 'thread/resume')).toHaveLength(0)
+  expect(calls.filter(row => row.method === 'thread/resume').map(row => row.params)).toEqual([
+    { threadId: nativeId, excludeTurns: true }
+  ])
   const inputs = await rows(join(f.scope.root, 'native-input.ndjson'))
   expect(inputs).toHaveLength(1); expect(inputs[0].params.input[0].text).toContain(f.create.prompt)
   const fronts = await rows(join(f.scope.root, 'frontends.ndjson'))
@@ -280,7 +283,10 @@ it.runIf(process.platform === 'darwin')('reconnects only the failed original fro
   expect(repeat.code, repeat.stdout + repeat.stderr).toBe(0)
   const calls = await rows(join(f.scope.root, 'native-rpc.ndjson')), fronts = await rows(join(f.scope.root, 'frontends.ndjson'))
   expect(calls.filter(row => row.method === 'thread/start')).toHaveLength(1)
-  expect(calls.filter(row => row.method === 'thread/resume')).toHaveLength(0)
+  expect(calls.filter(row => row.method === 'thread/resume').map(row => row.params)).toEqual([
+    { threadId: nativeId, excludeTurns: true },
+    { threadId: nativeId, excludeTurns: true }
+  ])
   expect(await rows(join(f.scope.root, 'native-input.ndjson'))).toHaveLength(1)
   expect(fronts).toHaveLength(2)
   for (const front of fronts) expect(front.args).toContain(nativeId)

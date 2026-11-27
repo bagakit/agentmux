@@ -1,4 +1,5 @@
-// Private source qualification only: preserve import.meta paths and never rebuild shared dist.
+// Load the selected Core source. Workspace packages resolve through their
+// built public exports, including assets adjacent to those exports.
 import { stripTypeScriptTypes } from 'node:module'
 import { existsSync, appendFileSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
@@ -9,18 +10,6 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 const root = pathResolve(import.meta.dirname, '../../../../..')
 const rootUrl = pathToFileURL(root + '/').href
 export async function resolve(specifier, context, next) {
-  const match = specifier.match(/^@agentmux\/([^/]+)(.*)$/u)
-  if (match) {
-    const manifest = pathResolve(root, 'packages', match[1], 'package.json')
-    if (existsSync(manifest)) {
-      const entry = JSON.parse(await readFile(manifest, 'utf8')).exports?.[match[2] ? '.' + match[2] : '.']
-      const target = typeof entry === 'string' ? entry : entry?.import
-      if (target?.startsWith('./dist/')) {
-        const path = pathResolve(root, 'packages', match[1], target.replace(/^\.\/dist\/(?:src\/)?/u, './src/').replace(/\.js$/u, '.ts'))
-        if (existsSync(path)) return { url: pathToFileURL(path).href, shortCircuit: true }
-      }
-    }
-  }
   const candidate = specifier.startsWith('file:') ? new URL(specifier)
     : specifier.startsWith('/') ? pathToFileURL(specifier)
       : specifier.startsWith('.') && context.parentURL ? new URL(specifier, context.parentURL) : undefined
