@@ -78,7 +78,7 @@ it('reconsiders an unplanned delegation when the original Inbox notice is declin
   }), { timeout: 8_000, interval: 50 })
 })
 
-it('settles the original report in a separate hosted Inbox and recovers its lost acknowledgement', async () => {
+it('returns collection before a separate hosted Inbox settles, then recovers its lost acknowledgement', async () => {
   const goals = await crossHostOwner(cleanup, 'goal-store', ['unrelated'])
   const inbox = await crossHostOwner(cleanup, 'inbox-owner', ['supervisor', 'worker'])
   const hostId = 'original-inbox'
@@ -115,22 +115,64 @@ it('settles the original report in a separate hosted Inbox and recovers its lost
   expect(await journal.readNotification('first-idle')).toMatchObject({ state: 'pending' })
 
   const settle = inbox.reader.settleAutomaticMessageReference.bind(inbox.reader)
-  vi.spyOn(inbox.reader, 'settleAutomaticMessageReference').mockImplementationOnce(async input => {
+  const releaseInbox = Promise.withResolvers<void>()
+  const inboxCommit = Promise.withResolvers<void>()
+  const settlement = vi.spyOn(inbox.reader, 'settleAutomaticMessageReference').mockImplementationOnce(async input => {
+    await releaseInbox.promise
     await settle(input)
+    inboxCommit.resolve()
     throw Error('The isolated transport lost the reply after commit.')
   })
   const collection = { operationId: target.operationId, replyMessageId: target.messageId }
   const collect = { goalId: goal.id, operationId: intent.operationId, collection }
-  const first = await agentCall('supervisor', ['goal', 'collect', '--input', '-'], collect)
+  const collectOriginal = () => agentCall('supervisor', ['goal', 'collect', '--input', '-'], collect)
+  const read = () => agentCall('supervisor', ['goal', 'plan', '--goal', goal.id])
+  const unconfirmed = { messageId: 'reply', operationId: 'collect', state: 'unconfirmed' }
+  const first = await collectOriginal().then(async receipt => {
+    expect(receipt.diskDurability).toBe('confirmed')
+    expect(receipt.notificationSettlement).toMatchObject(unconfirmed)
+    expect(await journal.readNotification('first-idle')).toMatchObject({ state: 'pending' })
+    const repeat = await collectOriginal()
+    expect(repeat.notificationSettlement).toMatchObject(unconfirmed)
+    expect(repeat.delegations[0].collection).toEqual(receipt.delegations[0].collection)
+    expect(settlement).toHaveBeenCalledExactlyOnceWith(target)
+    return receipt
+  }).finally(releaseInbox.resolve)
   expect(first.delegations[0].collection).toMatchObject({ ...collection, inboxRuntimeId: inbox.identity.runtimeId })
-  expect(first.notificationSettlement).toMatchObject({ messageId: 'reply', operationId: 'collect', state: 'unconfirmed' })
+  await inboxCommit.promise
   expect(await journal.readByMessageId('reply')).toMatchObject({ notification: { state: 'automatic-settled' } })
   expect(await journal.readNotification('first-idle')).toMatchObject({ state: 'not-applied' })
   expect((await journal.prepareNotification({ ...automatic, notificationId: 'remaining-idle' }))?.messageIds).toEqual(['neighbor'])
-  await inbox.stop(); await inbox.start(); connect()
-  const replay = await agentCall('supervisor', ['goal', 'collect', '--input', '-'], collect)
-  expect(replay.delegations[0].collection).toEqual(first.delegations[0].collection)
-  expect(replay.notificationSettlement).toEqual({ messageId: 'reply', operationId: 'collect', state: 'confirmed' })
+  expect((await read()).delegations[0].collection).toEqual(first.delegations[0].collection)
+  await goals.stop(); await inbox.stop(); await inbox.start(); await goals.start(); connect()
+  expect((await collectOriginal()).notificationSettlement).toMatchObject(unconfirmed)
+  await vi.waitFor(async () => expect((await read()).delegations[0].collection).toEqual({
+    ...first.delegations[0].collection, inboxSettledAt: expect.any(Number),
+  }), { timeout: 8_000, interval: 100 })
+  await goals.stop(); await goals.start(); connect()
+  const afterRestart = vi.spyOn(inbox.reader, 'settleAutomaticMessageReference')
+  expect((await collectOriginal()).notificationSettlement).toEqual({ messageId: 'reply', operationId: 'collect', state: 'confirmed' })
+  expect(afterRestart).not.toHaveBeenCalled()
+})
+
+it('returns the durable progress receipt separately from live Goal observations', async () => {
+  const h = await crossHostOwner(cleanup, 'progress-receipt', ['supervisor', 'worker'])
+  const { goalId, operationId } = await submitReport(h)
+  const read = () => h.call('supervisor', ['goal', 'delegations', '--goal', goalId])
+  const before = await read()
+  const progress = { operationId: 'record-progress', expectedScope: before.responsibility.scope,
+    execution: { kind: 'delegation', operationId, hostId: 'local', agentSessionId: 'worker', runId: 'run-worker' },
+    phase: 'executing', summary: 'Checking the original work.', evidence: [], nextAction: 'Read the retained evidence.' }
+  const args = ['goal', 'progress', '--input', '-']
+  const receipt = await h.call('worker', args, { goalId, progress })
+  expect(receipt.diskDurability).toBe('confirmed')
+  expect(receipt.progressUpdates).toMatchObject([progress])
+  for (const field of ['observations', 'startObservations', 'patrolObservations', 'responsibility']) expect(receipt).not.toHaveProperty(field)
+  const current = await read()
+  expect(current.progressUpdates).toEqual(receipt.progressUpdates)
+  expect(current.observations).toMatchObject([{ operationId }])
+  expect(current.responsibility.executions).toHaveLength(1)
+  expect((await h.call('worker', args, { goalId, progress })).progressUpdates).toEqual(receipt.progressUpdates)
 })
 
 it('keeps an already claimed automatic input and suppresses only a later automatic retry of the original reference', async () => {

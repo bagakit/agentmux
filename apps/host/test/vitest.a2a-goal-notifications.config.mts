@@ -5,9 +5,19 @@ export default defineConfig({ ...original, plugins: [...(original.plugins ?? [])
   name: 'a2a-settled-reference-mutation', enforce: 'pre', transform(source, id) {
     const mutation = process.env.AGENTMUX_TEST_A2A_SETTLEMENT_MUTATION
     if (mutation === 'remote-collection-skips-original-inbox' && id.endsWith('/apps/host/src/goal-delegation-owner.ts')) {
-      const branch = 'if (!this.core?.settleAutomaticMessageReference)'
+      const branch = 'if (!core?.settleAutomaticMessageReference)'
       if (source.split(branch).length !== 2) throw new Error('The Goal settlement mutation anchor must be unique.')
-      return { code: source.replace(branch, "if (saved.hostId !== 'local' || !this.core?.settleAutomaticMessageReference)"), map: null }
+      return { code: source.replace(branch, "if (saved.hostId !== 'local' || !core?.settleAutomaticMessageReference)"), map: null }
+    }
+    if (mutation === 'progress-waits-for-live-observations' && id.endsWith('/apps/host/src/goal-delegation-owner.ts')) {
+      const branch = "const receiptOnly = reportReceipt || method === 'goal.progress'"
+      if (source.split(branch).length !== 2) throw new Error('The Goal progress receipt mutation anchor must be unique.')
+      return { code: source.replace(branch, 'const receiptOnly = reportReceipt'), map: null }
+    }
+    if (mutation === 'collection-waits-for-remote-inbox' && id.endsWith('/apps/host/src/goal-delegation-owner.ts')) {
+      const branch = '    if (!this.pendingInboxSettlements.has(operationId)) {'
+      if (source.split(branch).length !== 2) throw new Error('The remote Inbox flight mutation anchor must be unique.')
+      return { code: source.replace(branch, `    await core.settleAutomaticMessageReference(saved.hostId, input)\n${branch}`), map: null }
     }
     if (mutation === 'borrowed-reminder-accepts-callback' && id.endsWith('/apps/host/src/goal-runtime.ts')) {
       const branch = 'if (isLocalInputOwner(hostId, client))'
