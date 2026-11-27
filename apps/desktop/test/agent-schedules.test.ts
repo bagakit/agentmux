@@ -11,7 +11,7 @@ import { ContinuousProgressLoopManager, type LoopTickHandler, type LoopObservati
 import { readSchedulePlugins } from '../../host/src/schedule-plugins.js'
 import { createMoteScheduleThreads } from '../../host/src/mote-schedule-threads.js'
 import { ContinuousProgressLoopStore } from '@agentmux/host/continuous-progress-loop-store'
-import { AgentMuxError, createDefaultAgentMuxPluginRegistry, observeAgent, type ContinuousProgressInputReading, type ContinuousProgressLoop, type AgentMuxRpcCallContext, type AgentMuxPendingInteraction } from '@agentmux/core'
+import { AgentMuxControlServer, AgentMuxError, createDefaultAgentMuxPluginRegistry, observeAgent, type ContinuousProgressInputReading, type ContinuousProgressLoop, type AgentMuxRpcCallContext, type AgentMuxPendingInteraction } from '@agentmux/core'
 import { parseAgentScheduleCalendar, type AgentScheduleCalendar } from '../../../packages/core/src/agent-schedule.js'
 import { moteScheduleInputOperationId, parseScheduleRpcParams, parseScheduleRecord, validateScheduleRpcResult } from '../../../packages/core/src/public-rpc-schedules.js'
 import { fixtureEpoch as _historyFixtureEpoch } from '../../../test/fixture-values.mjs'
@@ -1712,4 +1712,85 @@ it('does not clone unrelated large due schedules while explicitly rechecking one
     expect(cloned.mock.calls.some(([value]) => containsUnrelated(value))).toBe(false)
   } finally { cloned.mockRestore() }
   expect(scheduler.get('unrelated-255')).toEqual(unrelated[255])
+})
+
+it.each(['mote', 'space'] as const)('migrates an original direct arrangement through CLI into its %s Thread without repeating original inputs', async kind => {
+  const person = { principal: { kind: 'user' as const, id: `local-user:${process.getuid?.() ?? 'current'}` } }
+  const dispatchOld = vi.fn<LoopTickHandler>().mockResolvedValue('sent')
+  let oldRead: NonNullable<FutureProgressInputOwner['readHistory']>
+  const h = await owner(dispatchOld, undefined, undefined, undefined, undefined, (...args) => oldRead(...args))
+  const mote = { spaceId: 'original-mote', zoneId: 'mote-home', expectedResource: {
+    hostId: target.hostId, workspaceId: 'mote-workspace', workspacePath: target.workspacePath } }
+  const { schedule } = await h.manager.call('schedule.create', { target, everyMs: 120_000, prompt: 'Original body', operationId: 'original-arrangement' }, person)
+  h.set({ now: schedule.nextCheckAt })
+  await h.manager.check(schedule.nextCheckAt)
+  const settled = h.manager.inspectLoop(schedule.loopId)!
+  const previous = settled.lastInputRef!
+  expect(dispatchOld).toHaveBeenCalledTimes(1)
+  oldRead = async (_loop, window) => ({ coverage: 'recorded-inputs', nextCursor: null,
+    entries: previous.futureIntent.occurrenceAt < window.to && previous.futureIntent.occurrenceAt >= window.from
+      ? [{ occurrenceAt: previous.futureIntent.occurrenceAt, operationId: previous.inputKey.submissionId,
+          runId: previous.inputKey.expectedRun.runId, delivery: 'terminal-confirmed', nativeResult: { state: 'unsupported' }, recap: null }]
+      : [] })
+
+  const originalAgent = { kind: 'agent' as const, agentSessionId: target.agentSessionId, run: { runId: 'run' },
+    executorId: 'original-executor', workspacePath: target.workspacePath }
+  const receipts = new Map<string, unknown>()
+  const submit = vi.fn(async (input: { operationId: string; agentSessionId: string; expectedRun: { runId: string }; prompt: string }) => {
+    const key = { kind: 'prompt', agentSessionId: input.agentSessionId, expectedRun: input.expectedRun, submissionId: input.operationId }
+    const receipt = { key, control: { ref: { key } }, persistence: 'confirmed', status: 'admitted' }
+    receipts.set(input.operationId, receipt)
+    return receipt
+  })
+  const launch = vi.fn(async () => { throw new Error('The original Session is still eligible') })
+  const setup = (manager: typeof h.manager) => manager.setMoteScheduleThreads(createMoteScheduleThreads({
+    path: join(h.dir, 'migration-threads.sqlite'), launch,
+    resource: async work => ({ path: (work.kind === 'workspace' ? work.space : work.mote).spaceId === mote.spaceId ? target.workspacePath : '/other-resource', executors: () => [] }),
+    client: () => ({
+      inspectAgentCreation: async () => originalAgent,
+      ensureAgentContinuity: async () => ({ kind: 'reattachable', session: originalAgent }),
+      inspectAgentInput: async ({ key }: { key: { submissionId: string } }) => receipts.get(key.submissionId) ?? null,
+      submitAgentPrompt: submit
+    } as unknown as ReturnType<Parameters<typeof createMoteScheduleThreads>[0]['client']>)
+  }))
+  setup(h.manager)
+  const request = { scheduleId: schedule.loopId, expectedRevision: 1, operationId: 'migrate-original', ...(kind === 'mote' ? { mote } : { space: mote }), prompt: 'Corrected future body' }
+  const foreign = { ...mote, spaceId: 'another-space' }
+  await expect(h.manager.call('schedule.migrate', { ...request, ...(kind === 'mote' ? { mote: foreign } : { space: foreign }) }, person))
+    .rejects.toMatchObject({ code: 'SCHEDULE_MIGRATION_TARGET_UNAVAILABLE' })
+  const save = h.store.save.bind(h.store)
+  const fault = vi.spyOn(h.store, 'save').mockImplementationOnce(async records => { await save(records); throw new Error('Migration ACK lost') })
+  await expect(h.manager.call('schedule.migrate', request, person)).rejects.toThrow('Migration ACK lost')
+  expect(h.manager.inspectLoop(schedule.loopId)?.lastDecision).toContain(request.operationId)
+  await h.manager.check(settled.nextCheckAt)
+  expect(dispatchOld).toHaveBeenCalledTimes(1)
+  expect(submit).not.toHaveBeenCalled()
+  fault.mockRestore()
+  await h.manager.stop()
+
+  // After the ACK disappears, the next real RPC owner reads the original durable row.
+  const manager = h.reopen()
+  setup(manager)
+  const server = new AgentMuxControlServer({ socketPath: join(h.dir, 'migration.sock'), schedules: manager })
+  await server.start()
+  try {
+    const cli = await runCompiledObjectCli(['--endpoint', 'unix:' + server.path, 'schedule', 'migrate', '--data', '-'],
+      objectCliEnvironment(h.dir), JSON.stringify(request))
+    expect(cli.code, cli.stderr).toBe(0)
+    const changed = JSON.parse(cli.stdout).result.schedule
+    expect(changed).toMatchObject({ loopId: schedule.loopId, revision: 2, nextCheckAt: settled.nextCheckAt, everyMs: 120_000,
+      lastInputRef: previous, prompt: 'Original body', threadMigration: { operationId: request.operationId, prompt: request.prompt } })
+    h.set({ now: settled.nextCheckAt })
+    await manager.check(settled.nextCheckAt)
+    expect(launch).not.toHaveBeenCalled()
+    expect(dispatchOld).toHaveBeenCalledTimes(1)
+    expect(submit).toHaveBeenCalledTimes(1)
+    expect(submit.mock.calls[0]?.[0]).toMatchObject({ agentSessionId: target.agentSessionId, expectedRun: originalAgent.run, prompt: request.prompt })
+    const window = { scheduleId: schedule.loopId, from: schedule.nextCheckAt, to: settled.nextCheckAt + 1 }
+    const newer = await manager.call('schedule.history', window, person)
+    expect(newer.entries).toMatchObject([{ occurrenceAt: settled.nextCheckAt, agentSessionId: target.agentSessionId }])
+    const older = await manager.call('schedule.history', { ...window, cursor: newer.nextCursor! }, person)
+    expect(older.entries).toMatchObject([{ occurrenceAt: schedule.nextCheckAt, operationId: previous.inputKey.submissionId }])
+    expect(older.nextCursor).toBeNull()
+  } finally { await server.stop() }
 })
