@@ -11,10 +11,20 @@ become a business signer, local user or managed Agent.
 
 [inspect settings](../../dist/agentmux-cli-commands.js "amux:generated command:settings.mesh.inspect")
 [configure settings](../../dist/agentmux-cli-commands.js "amux:generated command:settings.mesh.configure")
+[diagnose this Mac](../../dist/agentmux-cli-commands.js "amux:generated command:mesh.diagnose")
 [inspect network](../../dist/agentmux-cli-commands.js "amux:generated command:mesh.inspect")
 [select ingress](../../dist/agentmux-cli-commands.js "amux:generated command:mesh.link")
 [share a peer code](../../dist/agentmux-cli-commands.js "amux:generated command:mesh.code")
 [read a peer code](../../dist/agentmux-cli-commands.js "amux:generated command:mesh.code.read")
+
+On the Mac experiencing the problem, run `amux mesh diagnose` while Desktop is open.
+The default local invocation reads the Desktop socket directly. Its report can include file
+and service observations even while the original Core is unavailable. The same JSON text is
+available from **Copy diagnostics** in the Mesh and Node settings. To print that text, use
+`amux mesh diagnose | jq -r '.result.report'`. The report contains source-specific results
+for the original Core and the separate Mesh identity. A managed Agent needs its original
+local caller identity to be verifiable. If that authentication is unavailable, ask the local
+operator for the copied report. Copying or reading never starts or repairs a Runtime.
 
 Settings belong to this original Core’s state directory. Read its full current
 configuration and revision, then save `{expectedRevision,operationId,configuration}`
