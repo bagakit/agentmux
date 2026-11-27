@@ -22,6 +22,7 @@ import { DEFAULT_AGENT_CONTINUITY_POLICY, type AgentMuxContinuityOperation } fro
 import { projectRuntimeEvent, type SessionProjectionState } from '../src/renderer/src/lib/session-state'
 
 type FixtureTerminal = HeadlessTerminal & {
+  options: HeadlessTerminal['options'] & { renderRowsEnabled?: boolean }
   refresh: ReturnType<typeof vi.fn>
   open: ReturnType<typeof vi.fn>
   dispose: ReturnType<typeof vi.fn>
@@ -65,6 +66,7 @@ vi.mock('@xterm/xterm', async () => {
     completed: string[] = []
     constructor(options: ConstructorParameters<typeof Terminal>[0]) {
       super(options)
+      Object.assign(this.options, { renderRowsEnabled: (options as FixtureTerminal['options'] | undefined)?.renderRowsEnabled })
       this.dispose = vi.fn(() => super.dispose())
       fixture.terminals.push(this as unknown as FixtureTerminal)
     }
@@ -232,6 +234,21 @@ async function hiddenOutput(data: string, startByte: number) {
   })
 }
 
+it('[terminal-row-visibility] applies visibility to the original terminal while retaining output delivery', async () => {
+  await render(false)
+  const terminal = fixture.terminals[0]!
+  expect(terminal.options.renderRowsEnabled).toBe(false)
+  await hiddenOutput('latest', 7)
+  await render(true)
+  expect(terminal.options.renderRowsEnabled).toBe(true)
+  expect(terminal.buffer.active.getLine(0)?.translateToString(true)).toBe('before latest')
+  await render(false)
+  expect(terminal.options.renderRowsEnabled).toBe(false)
+  expect(fixture.terminals).toEqual([terminal])
+  expect(fixture.attach).toHaveBeenCalledOnce()
+  expect(fixture.detach).not.toHaveBeenCalled()
+})
+
 it('loads WebGL only on first display and ignores a late module while the original view is hidden', async () => {
   let finishImport!: () => void
   fixture.webglImportGate = new Promise(resolve => { finishImport = resolve })
@@ -308,14 +325,14 @@ it('releases only the GPU when hidden, parses ordered hidden bytes, and refreshe
   expect(fixture.webgl).toHaveLength(1)
   const terminal = fixture.terminals[0]!
   const first = fixture.webgl[0]!
-  expect(terminalResourceOwnerCounts()).toEqual({ terminalViews: 1, terminalAddons: 2, terminalListeners: 10 })
-  expect(terminalAddonOwnerCounts()).toEqual({ terminalBaseAddons: 1, terminalImageAddons: 0, terminalWebglAddons: 1, terminalWebglAddonViews: 1 })
+  expect(terminalResourceOwnerCounts()).toEqual({ terminalViews: 1, terminalAddons: 3, terminalListeners: 10 })
+  expect(terminalAddonOwnerCounts()).toEqual({ terminalBaseAddons: 2, terminalImageAddons: 1, terminalWebglAddons: 1, terminalWebglAddonViews: 1 })
 
   await render(false)
   expect(first.disposed).toHaveBeenCalledOnce()
   expect(first.contextLossDisposed).toHaveBeenCalledOnce()
-  expect(terminalResourceOwnerCounts()).toEqual({ terminalViews: 1, terminalAddons: 1, terminalListeners: 10 })
-  expect(terminalAddonOwnerCounts()).toEqual({ terminalBaseAddons: 1, terminalImageAddons: 0, terminalWebglAddons: 0, terminalWebglAddonViews: 0 })
+  expect(terminalResourceOwnerCounts()).toEqual({ terminalViews: 1, terminalAddons: 2, terminalListeners: 10 })
+  expect(terminalAddonOwnerCounts()).toEqual({ terminalBaseAddons: 2, terminalImageAddons: 1, terminalWebglAddons: 0, terminalWebglAddonViews: 0 })
   // Split an ANSI parser sequence across separate hidden writes, in byte order.
   await hiddenOutput('\u001b[3', 7)
   await hiddenOutput('1mhidden\u001b[0m', 10)
@@ -334,13 +351,13 @@ it('releases only the GPU when hidden, parses ordered hidden bytes, and refreshe
   expect(fixture.webgl).toHaveLength(2)
   expect(terminal.refresh).toHaveBeenCalledWith(0, terminal.rows - 1)
   expect(terminal.buffer.active.getLine(0)?.translateToString(true)).toBe('before hidden')
-  expect(terminalResourceOwnerCounts().terminalAddons).toBe(2)
+  expect(terminalResourceOwnerCounts().terminalAddons).toBe(3)
   expect(terminalAddonOwnerCounts().terminalWebglAddons).toBe(1)
   const second = fixture.webgl[1]!
   await act(async () => second.loseContext())
   expect(second.disposed).toHaveBeenCalledOnce()
   expect(second.contextLossDisposed).toHaveBeenCalledOnce()
-  expect(terminalResourceOwnerCounts().terminalAddons).toBe(1)
+  expect(terminalResourceOwnerCounts().terminalAddons).toBe(2)
   expect(terminalAddonOwnerCounts().terminalWebglAddons).toBe(0)
   await render(false)
   expect(second.disposed).toHaveBeenCalledOnce()
