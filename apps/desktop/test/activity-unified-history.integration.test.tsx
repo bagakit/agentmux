@@ -1,5 +1,5 @@
 import { requestRelativeConversationView } from '@agentmux/core/conversation'
-import { processNativeRecordIds } from './helpers/conversation-process-members'
+import { processNativeRecordIds, threadNativeRecordIds } from './helpers/conversation-process-members'
 import { fixtureEpoch as _newTailFixtureEpoch } from "../../../test/fixture-values.mjs"
 import { fixtureTime as _hygiene_fixtureTime } from "../scripts/lib/fixture-values.mjs"
 // @vitest-environment happy-dom
@@ -116,12 +116,7 @@ async function wheel(deltaY = -100, scrollTop = 0) {
 function ids(): string[] {
  const thread = container.querySelector('.conversation-native-thread')!
  expect(thread).not.toBeNull()
- return [...thread.children].flatMap(node => {
-  const e = node as HTMLElement
-  if (e.dataset.nativeRecordId) return [e.dataset.nativeRecordId]
-  if (e.dataset.conversationProcessMembers) return processNativeRecordIds(e)
-  return []
- })
+ return threadNativeRecordIds(thread)
 }
 function rect(top: number, height = 20) { return { x: 0, y: top, top, bottom: top + height, left: 0, right: 300, width: 300, height, toJSON: () => ({}) } }
 async function writeEdgeHistory(count: number) {
@@ -259,15 +254,20 @@ describe('One Activity reading surface over public original-sequence windows', (
   await render(<>{compose()}<textarea aria-label="Original reading draft" defaultValue="Original unsent text" /></>)
   const viewport = container.querySelector<HTMLElement>('.activity-feed')!, entry = markerGeometry(viewport)
   const editor = container.querySelector<HTMLTextAreaElement>('[aria-label="Original reading draft"]')!
-  const originalIds = ids(), anchorId = originalIds.find(id => Number(id.slice('record-'.length)) % 8 === 1)!
-  const body = viewport.querySelector<HTMLElement>(`[data-native-record-id="${anchorId}"] .log-turn__body`)!, row = body.closest<HTMLElement>('[data-native-record-id]')!
+  const thread = viewport.querySelector<HTMLElement>('.conversation-native-thread')!
+  const before = ids()
+  const anchorId = 'record-1193'
+  expect(before).toContain(anchorId)
+  const row = thread.querySelector<HTMLElement>(`[data-native-record-id="${anchorId}"]`)!
+  const body = row.querySelector<HTMLElement>('.log-turn__body')!
   const trace = body.querySelector<HTMLDetailsElement>('[data-trace-kind="reasoning"]')!
-  trace.open = true
-  row.getBoundingClientRect = () => rect(100 + 30 + (ids().length - originalIds.length) * 2.5 - viewport.scrollTop)
-  const text = [...body.querySelectorAll('p')].find(node => node.textContent === `Reply ${Number(anchorId.slice('record-'.length))}`)!.firstChild!
+  await act(async () => trace.querySelector('summary')!.click())
+  expect(trace.open).toBe(true)
+  row.getBoundingClientRect = () => rect(100 + 30 + (ids().length - before.length) * 2.5 - viewport.scrollTop)
+  const text = [...body.querySelectorAll('p')].find(node => node.textContent === 'Reply 1193')!.firstChild!
   const range = document.createRange(); range.setStart(text, 0); range.setEnd(text, 5); window.getSelection()!.addRange(range)
   await scrollTo(viewport, 700)
-  const before = ids(), start = requests.length, page = await promises[requests.map((request, index) => request.limit === 100 ? index : -1).reduce((last, index) => Math.max(last, index), -1)]!
+  const start = requests.length, page = await promises[requests.map((request, index) => request.limit === 100 ? index : -1).reduce((last, index) => Math.max(last, index), -1)]!
   let release!: (page: AgentSessionHistoryPage) => void
   nativePage.mockImplementationOnce((_reference, options) => {
    requests.push(options ?? {}); return new Promise(resolve => { release = resolve })
