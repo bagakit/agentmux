@@ -8,7 +8,7 @@ import type { ConversationPresentationController } from '@agentmux/client-ui/use
 import { type AgentConversationRecord, type ConversationItemRef } from '@agentmux/core/conversation'
 import { projectConversationWindow, type ConversationRecord } from '@agentmux/client-ui/conversation-records'
 import { conversationReadSourceKey, unreadSubmissionReadSource } from '@agentmux/client-ui/conversation-sources'
-import { consumeProgrammaticReadingScroll, markProgrammaticReadingScroll } from '@agentmux/client-ui/reading-scroll'
+import { observeReadingScroll, markProgrammaticReadingScroll } from '@agentmux/client-ui/reading-scroll'
 import { CapturedConversationMessage, type CapturedMessagePresentation } from '@agentmux/client-ui/components/CapturedConversationMessage'
 import { ReadingFind } from '@agentmux/client-ui/components/ReadingFind'
 import { useConversationTraceDisclosure } from '@agentmux/client-ui/conversation-trace-disclosure'
@@ -605,28 +605,16 @@ export function ActivityView({
     const el = feedEl ?? logRef.current?.closest('.activity-feed')
     if (!(el instanceof HTMLElement)) return
     const handle = (): void => {
-      const geometry = feedGeometry()
-      if (!geometry) return
-      const programmatic = consumeProgrammaticReadingScroll(el)
+      const { geometry: physical, origin } = observeReadingScroll(el, physicalScrollRef)
+      const geometry = { ...physical, scrollHeight: readingHeight(el) }
       const direction = Math.sign(geometry.scrollTop - followRef.current.lastScrollTop)
-      const physical = { ...geometry, scrollHeight: el.scrollHeight }
-      const previous = physicalScrollRef.current
-      physicalScrollRef.current = physical
-      // A browser clamps the existing position when the viewport or content extent shrinks.
-      // That completed layout move cannot borrow a direction for another page request.
-      const layoutClamp = previous && (previous.clientHeight !== physical.clientHeight || previous.scrollHeight !== physical.scrollHeight)
-        && physical.scrollTop < previous.scrollTop
-        && Math.abs(physical.scrollTop - Math.min(previous.scrollTop, Math.max(0, physical.scrollHeight - physical.clientHeight))) <= 1
-      const restored = programmatic === 'restore' || (!programmatic && layoutClamp)
-      if (!restored && geometry.scrollTop !== followRef.current.lastScrollTop) anchorRef.current = captureReadingAnchor(el)
-      followRef.current = restored
-        ? { ...followRef.current, lastScrollTop: geometry.scrollTop }
-        : onScroll(followRef.current, geometry)
+      if (origin !== 'restore' && direction) anchorRef.current = captureReadingAnchor(el)
+      followRef.current = onScroll(followRef.current, geometry, origin)
       if (geometry.scrollTop > Math.max(0, geometry.scrollHeight - geometry.clientHeight) + FOLLOW_THRESHOLD_PX)
         followRef.current = { ...followRef.current, following: false }
       setAtLoadedTail(isNearBottom(geometry))
       setShowJump(shouldShowJumpToLatest(followRef.current))
-      if (!programmatic && !layoutClamp && direction) {
+      if (origin === 'user' && direction) {
         // Returning to a retained tail cancels further backfill. The in-flight
         // page can still contribute earlier rows without a second latest read.
         if (direction > 0 && followRef.current.following && !readingWindow.historical && !readingWindow.held && readingWindow.loadingEarlier) returnToLatest()

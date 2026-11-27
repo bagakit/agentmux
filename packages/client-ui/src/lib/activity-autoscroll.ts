@@ -1,21 +1,3 @@
-// Every decision about following the bottom of the Activity feed while an agent streams, kept pure so
-// it is testable without a scroll container. This repo's tests render with `renderToStaticMarkup` —
-// effects never run and scroll events cannot be fired — so any judgement worth trusting cannot live in
-// the component. The component owns only the raw DOM reads (scrollTop/scrollHeight/clientHeight) and the
-// one write (pin to bottom); which of those to do, and when, is decided here from plain numbers.
-//
-// The crux is telling "the user scrolled up to read history" apart from "content grew below the fold".
-// Both increase the distance from the bottom, so a handler that keys off distance alone detaches the
-// moment the answer streams in — the classic bug this module exists to avoid. The separating evidence:
-// a user's upward gesture DECREASES scrollTop, while content growth leaves scrollTop untouched and only
-// inflates scrollHeight. So detach is keyed off a scrollTop *decrease*, never off distance. That also
-// keeps this from fighting the ruler's scrollIntoView (ActivityView.tsx ~L458): a ruler jump to an
-// earlier event moves scrollTop up and rightly detaches; a jump to the last event lands at the bottom
-// and re-attaches — the two compose instead of racing.
-//
-// State is threaded by the caller like a reducer, never held module-side: many panes are open at once
-// and module-level mutable state would bleed one pane's follow position into another's.
-
 /**
  * Distance from the bottom, in px, within which the viewport counts as "watching the latest". Roughly
  * two to three of the feed's 24px log rows: wide enough to absorb the fractional-pixel remainder a
@@ -50,6 +32,8 @@ export type ContentSignature = {
   lastItemLength: number
 }
 
+export type ReadingScrollOrigin = 'user' | 'restore' | 'navigation'
+
 /** Reducer-style state the caller threads per pane. Never a module-level singleton. */
 export type FollowState = {
   /** Whether the viewport is currently pinned to the newest content. */
@@ -73,16 +57,9 @@ export function isNearBottom(geometry: ScrollGeometry): boolean {
   return distanceFromBottom <= FOLLOW_THRESHOLD_PX
 }
 
-/**
- * Fold a scroll event into the follow state.
- *
- * Detach requires two things together: evidence of an upward gesture (scrollTop actually dropped) AND
- * the viewport having left the bottom zone. The upward-gesture half is what refuses to mistake content
- * growth for a scroll — growth keeps scrollTop fixed, so it never satisfies the drop and never detaches,
- * however far the bottom recedes. Re-attach needs no gesture direction: returning to the bottom by any
- * means resumes following.
- */
-export function onScroll(state: FollowState, geometry: ScrollGeometry): FollowState {
+/** Only a reader's movement can resume follow. Restoring an offset only updates its baseline. */
+export function onScroll(state: FollowState, geometry: ScrollGeometry, origin: ReadingScrollOrigin = 'user'): FollowState {
+  if (origin !== 'user') return { ...state, following: origin === 'restore' && state.following, lastScrollTop: geometry.scrollTop }
   const nearBottom = isNearBottom(geometry)
   const movedUp = geometry.scrollTop < state.lastScrollTop - SCROLL_EPSILON_PX
   const following = state.following ? !(movedUp && !nearBottom) : nearBottom

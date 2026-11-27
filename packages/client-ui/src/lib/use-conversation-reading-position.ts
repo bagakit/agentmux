@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { initFollowState, onContentChange, onScroll, type ContentSignature, type ScrollGeometry } from './activity-autoscroll.js'
-import { markProgrammaticReadingScroll, consumeProgrammaticReadingScroll } from './reading-scroll.js'
+import { markProgrammaticReadingScroll, observeReadingScroll } from './reading-scroll.js'
 import { conversationReadingAnchor, restoreConversationAnchor } from './conversation-reading-anchor.js'
 import type { ConversationReadingGeometry } from './conversation-body-work.js'
 
@@ -79,25 +79,18 @@ export function useConversationReadingPosition(identity: string, active: boolean
     const node = viewport.current
     if (!active || !node) return
     const scroll = () => {
-      const wasFollowing = state.current.following, next = rawGeometry()
-      if (!next) return
-      const previous = physical.current, programmatic = consumeProgrammaticReadingScroll(node)
-      const clamp = previous && (previous.clientHeight !== next.clientHeight || previous.scrollHeight !== next.scrollHeight)
-        && Math.abs(next.scrollTop - Math.min(previous.scrollTop, Math.max(0, next.scrollHeight - next.clientHeight))) <= 1
-      physical.current = next
-      const readable = { ...next, scrollHeight: readingHeight(node) }
-      state.current = programmatic === 'restore' || clamp ? { ...state.current, lastScrollTop: next.scrollTop }
-        : programmatic === 'navigation' ? { ...state.current, following: false, lastScrollTop: next.scrollTop }
-          : onScroll(state.current, readable)
+      const wasFollowing = state.current.following
+      const { geometry, origin } = observeReadingScroll(node, physical)
+      state.current = onScroll(state.current, { ...geometry, scrollHeight: readingHeight(node) }, origin)
       const tailAbove = tail.current && tail.current.getBoundingClientRect().top < node.getBoundingClientRect().top - 1
       if (selected() || tailAbove || !wasFollowing && !atMessageTail()) state.current = { ...state.current, following: false }
-      if (programmatic !== 'restore') {
+      if (origin !== 'restore') {
         if (state.current.following) anchor.current = null
         else capture()
         save()
       }
       syncPosition()
-      if (!wasFollowing && state.current.following && !programmatic && !clamp) resumeAtBottom.current()
+      if (!wasFollowing && state.current.following && origin === 'user') resumeAtBottom.current()
     }
     const disclose = (event: Event) => {
       const target = event.target as Element | null

@@ -1,7 +1,7 @@
 import { useMobileCommands } from './use-mobile-commands'
 import { mobileConversationToolLabels } from '../platform/browser'
 import { useMobileAgentReferences } from './use-mobile-agent-references'
-import { consumeProgrammaticReadingScroll, markProgrammaticReadingScroll } from '@agentmux/client-ui/reading-scroll'
+import { observeReadingScroll, markProgrammaticReadingScroll } from '@agentmux/client-ui/reading-scroll'
 import type { ConversationReadingGeometry } from '@agentmux/client-ui/conversation-body-work'
 import { MobileDeliveryDetails } from './MobileDeliveryDetails'
 import { isOriginalInputWaitStopped } from '@agentmux/client-ui/message-delivery-presentation'
@@ -11,7 +11,7 @@ import { questionReplyKey } from '@agentmux/client-ui/conversation-question-repl
 import { conversationAwaitingFirstContent } from '@agentmux/client-ui/use-conversation-view'
 import { ConversationLatestButton } from '@agentmux/client-ui/components/ConversationLatestButton'
 import { DeliveryLogDetails } from '@agentmux/client-ui/components/DeliveryLogDetails'
-import { initFollowState, onContentChange, onScroll, shouldShowJumpToLatest } from '@agentmux/client-ui/activity-autoscroll'
+import { initFollowState, onContentChange, onScroll, shouldShowJumpToLatest, type ScrollGeometry } from '@agentmux/client-ui/activity-autoscroll'
 import { currentAgentSemanticStatus, nativeTargetSourceUnconfirmed } from '@agentmux/core/agent-status'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createMobileMoteInputReader } from './mote-input-reader'
@@ -140,6 +140,8 @@ export function MobileConversationSurface({ client, agentSessionId, draftScope, 
   const feed = useRef<HTMLDivElement>(null)
   const { reading, readers, follow, presentation, presentationIntent, readingKey } = useMobileConversationReading(
     client, agentSessionId, moteTarget, visible && connection.state === 'connected', feed)
+  const physicalScroll = useRef<ScrollGeometry | null>(null)
+  useLayoutEffect(() => { physicalScroll.current = null }, [readingKey, visible])
   const gesture = useMobileReadingGesture(reading, readingKey, visible && connection.state === 'connected' &&
     reading.pageOwner?.client === client && reading.pageOwner?.agentSessionId === agentSessionId, feed,
     () => { follow.current.following = false })
@@ -598,8 +600,8 @@ export function MobileConversationSurface({ client, agentSessionId, draftScope, 
       <div ref={feed} className="mobile-conversation__reading" onTouchStart={gesture.onTouchStart} onTouchMove={gesture.onTouchMove}
         onWheel={gesture.onWheel} onClick={event => revealMessageActions(event.currentTarget, event.target)} onFocusCapture={event => retainFocusedMessageActions(event.currentTarget, event.target)} onScroll={event => {
         const node = event.currentTarget
-        const programmatic = consumeProgrammaticReadingScroll(node)
-        follow.current = programmatic === 'restore' ? { ...follow.current, lastScrollTop: node.scrollTop } : onScroll(follow.current, { scrollTop: node.scrollTop, scrollHeight: node.scrollHeight, clientHeight: node.clientHeight })
+        const { geometry, origin } = observeReadingScroll(node, physicalScroll)
+        follow.current = onScroll(follow.current, geometry, origin)
         updateJump()
       }}>
         {(reading.page?.nextCursor || reading.capturedHasMore) && <button className="mobile-reading-action" disabled={reading.reading} onClick={() => { gesture.cancel(); follow.current.following = false; void reading.older() }}>更早消息</button>}
