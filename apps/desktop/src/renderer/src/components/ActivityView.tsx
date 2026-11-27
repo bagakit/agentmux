@@ -709,6 +709,7 @@ export function ActivityView({
   }
   const [groupTargets] = useState<ConversationGroupTargets>(() => new Map())
   async function revealOutlineStep(reference: ConversationItemRef, sourceKey: string, signal: AbortSignal, isCurrent: () => boolean): Promise<boolean | 'outside'> {
+    if (!readingEnabled || !feedEl?.isConnected || signal.aborted || !isCurrent()) return false
     const snapshot = readingWindow.inspect().snapshot
     if (!snapshot?.window.view || !snapshot.outline?.some(row => row.kind === 'group' && row.group.sources.includes(reference.source.kind))) return 'outside'
     const child = readingWindow.openProcessGroup()
@@ -737,7 +738,7 @@ export function ActivityView({
     if (!group) return Promise.resolve(locateLoadedRecord(sourceKey, isCurrent))
     if (!outlineGroup) group.querySelector<HTMLButtonElement>('.wf-head[aria-expanded="false"]')?.click()
     revealSource(sourceKey)
-    const scope = group
+    const scope = group, viewport = feedEl
     return new Promise(resolve => {
       const observer = new MutationObserver(check)
       const cancel = () => finish(false)
@@ -752,7 +753,7 @@ export function ActivityView({
         const button = step?.querySelector('[data-observation-step-id][aria-expanded="true"]')
         if (button) finish(locateLoadedRecord(sourceKey, isCurrent))
       }
-      observer.observe(scope, { childList: true, subtree: true, attributes: true, attributeFilter: ['aria-expanded', 'hidden', 'inert'] })
+      observer.observe(viewport, { childList: true, subtree: true, attributes: true, attributeFilter: ['aria-expanded', 'hidden', 'inert'] })
       signal.addEventListener('abort', cancel, { once: true })
       check()
     })
@@ -779,9 +780,14 @@ export function ActivityView({
       ? { kind: 'located' } : { kind: 'unavailable', message: 'The exact original record is not in this loaded reading window. The point is kept; read earlier records or reconnect its original source, then try again.' }
   }
 
+  const outlineReveal = useRef<{ generation: number; controller: AbortController } | null>(null)
+  useEffect(() => () => {
+    outlineReveal.current?.controller.abort()
+    outlineReveal.current = null
+  }, [revealRequest?.generation, feedEl, readingEnabled, executionHostId, sessionId])
   useEffect(() => {
     if (!revealRequest) { revealReadGeneration.current = null; return }
-    if (!readingEnabled || !feedEl) return
+    if (!readingEnabled || !feedEl || outlineReveal.current?.generation === revealRequest.generation) return
     if (!revealRequest.isCurrent()) { revealRequest.complete(false); return }
     const reading = readingWindow.inspect()
     if (conversationReading && (reading.loading || reading.inFlight || reading.watch.binding || reading.held || !reading.snapshot && !reading.error)) return
@@ -802,10 +808,12 @@ export function ActivityView({
         coverage.source.providerId === source.providerId && coverage.source.nativeSessionId === source.nativeSessionId)) ?? []
     // Another source's service failure cannot take away an accepted healthy target.
     // An actual read failure, unknown coverage or changed target still refuses this request.
+    const withinOutline = !revealRequest.inputId && snapshot?.outline?.some(row => row.kind === 'group' && row.group.sources.includes(source.kind))
     const acceptedTargetAvailable = (current: typeof reading) => current.snapshot === snapshot &&
-      current.error === current.sourceError && current.errorOperation === null && present &&
+      current.error === current.sourceError && current.errorOperation === null &&
+      (present || withinOutline) &&
       snapshot !== null && snapshot.hostId === executionHostId && snapshot.agentSessionId === target.agentSessionId && snapshot.sourceHostId === target.hostId &&
-      targetCoverage.length === 1 && targetCoverage[0]!.current === 'complete-through-cut'
+      targetCoverage.length === 1 && (targetCoverage[0]!.current === 'complete-through-cut' || withinOutline && targetCoverage[0]!.current === 'partial')
     if (reading.error && !acceptedTargetAvailable(reading)) { revealRequest.complete(false, `读取对话失败：${reading.error.message}`); return }
     if (!snapshot || snapshot.hostId !== executionHostId || snapshot.agentSessionId !== target.agentSessionId ||
       snapshot.sourceHostId !== target.hostId) {
@@ -819,14 +827,16 @@ export function ActivityView({
       if (snapshot.outline?.some(row => row.kind === 'group') && !revealRequest.inputId) {
         if (conversationReading.consumer?.activityShown === false) { if (!revealRequest.present()) revealRequest.complete(false); return }
         const controller = new AbortController()
+        outlineReveal.current = { generation: revealRequest.generation, controller }
         const signal = AbortSignal.any([controller.signal, revealRequest.signal])
         void revealOutlineStep(target, revealRequest.sourceKey, signal, revealRequest.isCurrent).then(result => {
           if (signal.aborted || !revealRequest.isCurrent()) return
           if (result !== 'outside') { revealRequest.complete(result, undefined); return }
+          outlineReveal.current = null
           revealReadGeneration.current = revealRequest.generation
           void readingWindow.selectRecord(target, { signal: revealRequest.signal })
         }).catch(error => { if (!signal.aborted && revealRequest.isCurrent()) revealRequest.complete(false, String(error)) })
-        return () => controller.abort()
+        return
       }
       revealReadGeneration.current = revealRequest.generation
       void readingWindow.selectRecord(target, { signal: revealRequest.signal })
