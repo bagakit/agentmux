@@ -22,7 +22,7 @@ const renameMutation = process.env.AGENTMUX_FOCUS_RENAME_MUTATION
 assert.ok(!inlineRename || !renameMutation || ['hide-edit-body', 'separate-edit-actions'].includes(renameMutation), 'Known Focus rename mutation')
 const mentions=process.argv[4]==='--agent-mentions'
 const agentPins=process.argv[4]==='--agent-pins', pinMutation=process.env.AGENTMUX_FOCUS_PIN_MUTATION
-assert.ok(!agentPins || !pinMutation || ['unqualified-sid','unscoped-groups','omit-pin-menu','discard-pin-mode','identical-pin-glyphs','omit-both-recap','omit-priority-recap','full-width-pin-card','shortcuts-first','hide-pinned-heading','use-list-rows','duplicate-search-target'].includes(pinMutation),'Known Focus Agent pin mutation')
+assert.ok(!agentPins || !pinMutation || ['unqualified-sid','unscoped-groups','omit-pin-menu','discard-pin-mode','identical-pin-glyphs','expand-ordinary-pin','discard-menu-choice','omit-priority-recap','full-width-pin-card','shortcuts-first','hide-pinned-heading','use-list-rows','duplicate-search-target'].includes(pinMutation),'Known Focus Agent pin mutation')
 assert.ok(!creationRelations || !creationMutation || ['omit-creation', 'ignore-route-obstacles', 'omit-creation-hover', 'same-direction-glyph', 'sideways-arrow-tangent', 'detach-creation-scroll', 'omit-related-paint', 'offset-ring-endpoint'].includes(creationMutation), 'Known Focus creation mutation')
 const layoutMutation=process.env.AGENTMUX_FOCUS_LAYOUT_MUTATION
 assert.ok(!taskLayout || !layoutMutation || ['omit-layout','hide-mandatory','repeat-result-idle','unqualified-subagents','omit-row-summary','expand-known-recovery','omit-detail-motion','ignore-interaction-range'].includes(layoutMutation),'Known Focus task layout mutation')
@@ -203,7 +203,8 @@ try{
       transformations.push({ path: relative(root, path), mutation: pinMutation, sourceSHA256: hash(source), loadedSHA256: hash(code) })
       return { contents: code, loader: 'ts' }
     }
-    if (agentPins && ['hide-pinned-heading','shortcuts-first','use-list-rows'].includes(pinMutation) && component === 'FocusPinnedAgents.tsx') {
+    if (agentPins && (['hide-pinned-heading','use-list-rows'].includes(pinMutation) && component === 'FocusPinnedAgents.tsx' ||
+      pinMutation === 'shortcuts-first' && component === 'focus-agent-pins.ts')) {
       const variants = {
         'hide-pinned-heading': ['label="Pinned"', 'label=""'],
         'shortcuts-first': ['entries.concat(shortcuts)', 'shortcuts.concat(entries)'],
@@ -213,10 +214,24 @@ try{
       assert.equal(source.split(target).length, 2, 'The mutation reaches the shared Pinned card projection')
       const code = source.replace(target, replacement)
       transformations.push({ path: relative(root, path), mutation: pinMutation, sourceSHA256: hash(source), loadedSHA256: hash(code) })
+      return { contents: code, loader: component.endsWith('.tsx') ? 'tsx' : 'ts' }
+    }
+    if (agentPins && pinMutation === 'discard-menu-choice' && component === 'FocusContextMenu.tsx') {
+      const target = 'setFocusAgentPinMode(group, pinKey, value)'
+      assert.equal(source.split(target).length, 2, 'The menu sends the explicitly chosen mode to the preference owner')
+      const code = source.replace(target, "setFocusAgentPinMode(group, pinKey, 'pinned-only')")
+      transformations.push({ path: relative(root, path), mutation: pinMutation, sourceSHA256: hash(source), loadedSHA256: hash(code) })
+      return { contents: code, loader: 'tsx' }
+    }
+    if (agentPins && pinMutation === 'expand-ordinary-pin' && component === 'FocusContextCards.tsx') {
+      const target = 'compact={shortcut}'
+      assert.equal(source.split(target).length, 2, 'The card body passes its placement density to the shared row')
+      const code = source.replace(target, 'compact={false}')
+      transformations.push({ path: relative(root, path), mutation: pinMutation, sourceSHA256: hash(source), loadedSHA256: hash(code) })
       return { contents: code, loader: 'tsx' }
     }
     if (agentPins && pinMutation === 'duplicate-search-target' && component === 'FocusContextCards.tsx') {
-      const target = "const primary = pin?.mode !== 'both'"
+      const target = 'const primary = !shortcut'
       assert.equal(source.split(target).length, 2, 'One owner assigns the primary search and reveal occurrence')
       const code = source.replace(target, 'const primary = true')
       transformations.push({ path: relative(root, path), mutation: pinMutation, sourceSHA256: hash(source), loadedSHA256: hash(code) })
@@ -291,10 +306,10 @@ try{
   });builder.onLoad({filter:/\.css$/},async({path})=>{
     if(!path.startsWith(root+'/')||path.includes('/node_modules/'))return
     const source=await readFile(path,'utf8'); inputs.set(path,hash(source))
-    if (agentPins && ['full-width-pin-card','omit-both-recap','omit-priority-recap'].includes(pinMutation) && path.endsWith('/styles/focus.css')) {
+    if (agentPins && ['full-width-pin-card','omit-priority-recap'].includes(pinMutation) && path.endsWith('/styles/focus.css')) {
       const broken = pinMutation === 'full-width-pin-card'
-        ? '.focus-agent-pins .focus-context-card[data-pin-mode="pinned-only"] { grid-column: 1 / -1; }'
-        : `.focus-agent-pins [data-pin-mode="${pinMutation === 'omit-both-recap' ? 'both' : 'pinned-only'}"] .focus-context__recap { display: none; }`
+        ? '.focus-agent-pins .focus-context-card[data-pin-mode="pinned-only"] { flex-basis: 100%; }'
+        : '.focus-agent-pins [data-pin-mode="pinned-only"] .focus-context__recap { display: none; }'
       const code = source + '\n' + broken
       transformations.push({ path: relative(root, path), mutation: pinMutation, sourceSHA256: hash(source), loadedSHA256: hash(code) })
       return { contents: code, loader: 'css' }

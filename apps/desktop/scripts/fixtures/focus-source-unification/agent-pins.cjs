@@ -8,6 +8,9 @@ const task = id => focus + ` ${ordinary}[data-session-id=${JSON.stringify(id)}]`
 const projectTask = (project, id) => focus + ` [data-project-group-key='${JSON.stringify(['local', project])}'] ${ordinary}[data-session-id=${JSON.stringify(id)}]`
 const workface = '.global-session-workspace'
 const menuItem = '.focus-context-menu [role="menuitem"]'
+const pinModes = { unpinned: 'Unpinned', both: 'Pinned and in list', 'pinned-only': 'Pinned only' }
+const modeGroup = '.focus-context-menu [role="group"][aria-label="Pin mode"]'
+const modeChoice = mode => modeGroup + ` [role="menuitemradio"][aria-label=${JSON.stringify(pinModes[mode])}]`
 const search = focus + ' input[aria-label="Search contexts"]'
 const exactPins = [
   JSON.stringify(['host', 'local', 'working']),
@@ -72,6 +75,7 @@ function measureCard(button, name, recap) {
     removeHit: remove?.contains(target), box: box(card), open: box(button), remove: box(remove), group: box(group), heading: header?.innerText,
     headingBox: box(header), peer: box(peer), list: box(list), siblings, title: visibleText(button, name),
     recap: visibleText(button, recap), state: mark?.dataset.focusStateIcon, stateBox: box(mark),
+    text: button.innerText.trim(), ports: [...card.querySelectorAll('[data-focus-creation-port]')].map(port => ({direction: port.dataset.focusCreationPort, box: box(port)})),
     interruption: box(card.querySelector('.focus-context__recovery-route')), device: device && {id: device.dataset.focusDevice, label: device.title, box: box(device)},
     description: [button.getAttribute('aria-label'), button.getAttribute('aria-description')].filter(Boolean).join(' · ')}
 }
@@ -100,6 +104,15 @@ module.exports = async function exerciseAgentPins({ win, read, until, settle, cl
     await settle()
   }
   const frame = async (file, caption) => {
+    if (/^(priority-(cards|list)|connected-)/.test(file)) {
+      const point = await read(`(() => {
+        const rect = ${query(workface + ' textarea')}.getBoundingClientRect()
+        return {x:rect.x + rect.width / 2, y:rect.y + rect.height / 2}
+      })()`)
+      await renderer.sendCommand('Input.dispatchMouseEvent', {type:'mouseMoved', ...point})
+      if (await shown('.focus-chat-mote-menu[data-state="open"]')) await key('Escape', 'Escape', 27)
+      await until('the workface and Pinned group are clear of unrelated menus', () => read(`![...document.querySelectorAll('[role=menu]')].some(node => node.getClientRects().length)`))
+    }
     assert.ok(await read('document.documentElement.scrollWidth <= innerWidth + 1'), 'Pinned layout fits the actual window')
     await capture(file + '.png', caption)
   }
@@ -137,53 +150,71 @@ module.exports = async function exerciseAgentPins({ win, read, until, settle, cl
       assert.ok(point.hit, 'The original Agent receives the right click')
       for (const type of ['mousePressed', 'mouseReleased']) await renderer.sendCommand('Input.dispatchMouseEvent', {type, x:point.x, y:point.y, button:'right', clickCount:1})
     }
-    await until(`the real Agent menu offers its group pin action from ${row}`, () => read(`Array.from(document.querySelectorAll(${JSON.stringify(menuItem)})).some(item => /^(Pin in|Unpin from) group$/.test(item.textContent.trim()))`))
-    return read(`Array.from(document.querySelectorAll(${JSON.stringify(menuItem)})).find(item => /^(Pin in|Unpin from) group$/.test(item.textContent.trim())).textContent.trim()`)
+    await until('the Agent shows the pin choices in its first menu', () => shown(modeGroup))
+    const choices = await read(`[...${query(modeGroup)}.querySelectorAll('[role="menuitemradio"]')].map(item => {
+      const rect = item.getBoundingClientRect(), icon = item.querySelector('svg'), style = getComputedStyle(item)
+      const canvas = document.createElement('canvas').getContext('2d')
+      canvas.fillStyle = style.backgroundColor
+      canvas.fillRect(0, 0, 1, 1)
+      return { fillAlpha:canvas.getImageData(0, 0, 1, 1).data[3], shadow:style.boxShadow, name:item.getAttribute('aria-label'), checked:item.getAttribute('aria-checked'), x:rect.x, y:rect.y, right:rect.right,
+        artwork: Boolean(icon?.getBoundingClientRect().width && icon.querySelector('use')?.getBBox().width) }
+    })`)
+    assert.deepEqual(choices.map(item => item.name), Object.values(pinModes), 'All three named modes appear in the original Agent menu')
+    assert.ok(choices.every((item, index) => item.artwork && Math.abs(item.y - choices[0].y) <= 1 &&
+      (!index || item.x >= choices[index - 1].right - 1)), 'Each mode has a painted icon in the same horizontal row')
+    const checked = choices.filter(choice => choice.checked === 'true')
+    assert.equal(checked.length, 1, 'The menu marks exactly one current placement')
+    assert.ok(checked[0].fillAlpha > 0 && checked[0].shadow !== 'none' &&
+      choices.filter(choice => choice.checked === 'false').every(choice => choice.shadow !== checked[0].shadow),
+      `The current mode has a painted fill and its own visible selection indicator: ${JSON.stringify(choices)}`)
+    await assertPlacementMark(query(modeChoice('both')), 'both')
+    await assertPlacementMark(query(modeChoice('pinned-only')), 'pinned-only')
+    return Object.keys(pinModes).find(mode => pinModes[mode] === checked[0].name)
   }
-  async function chooseMenuAction(action) {
-    const target = await read(`(() => {
-      const item = Array.from(document.querySelectorAll(${JSON.stringify(menuItem)})).find(item => ${action ? `item.textContent.trim() === ${JSON.stringify(action)}` : '/^(Pin in|Unpin from) group$/.test(item.textContent.trim())'})
-      item.dataset.agentPinsFixtureAction = ''
-      return '[data-agent-pins-fixture-action]'
-    })()`)
-    await click(target)
-    await until('the Agent action closes its menu', () => read(`!${query(target)}`))
-  }
-  async function pinMode(row, { current, next, keyboard = false, screenshot }) {
-    assert.equal(await taskMenu(row, keyboard), 'Unpin from group')
-    const trigger = `${menuItem}[aria-haspopup="menu"]`
-    const find = (selector, label) => `Array.from(document.querySelectorAll(${JSON.stringify(selector)})).find(item => item.textContent.trim() === ${JSON.stringify(label)})`
-    const target = find(trigger, 'Pin type')
+  let newPinDefault = 'both'
+  result.pinMenu = []
+  async function choosePin(next, keyboard = false, {activate = 'Enter', screenshot} = {}) {
+    const choice = modeChoice(next)
+    const checked = await read(`${query(modeGroup)}.querySelector('[aria-checked="true"]').getAttribute('aria-label')`)
+    const hint = pinModes[next] + (checked === pinModes.unpinned && next === newPinDefault ? ' (Default)' : '')
     if (keyboard) {
-      await settle()
-      await read(`${target}.focus()`)
-      assert.ok(await read(`document.activeElement === ${target}`), 'The Pin type trigger holds keyboard focus')
-      await key('ArrowRight', 'ArrowRight', 39)
+      const focused = () => read(`${query(modeGroup)}?.contains(document.activeElement) ? document.activeElement.getAttribute('aria-label') : null`)
+      const menuSize = await read(`${query('.focus-context-menu')}.querySelectorAll('[role^="menuitem"]').length`)
+      for (let index = 0; !await focused() && index <= menuSize; index++) await key('ArrowDown', 'ArrowDown', 40)
+      assert.equal(await focused(), checked === pinModes.unpinned ? pinModes[newPinDefault] : checked,
+        'Entering the mode row focuses the current placement or the configured new-pin default')
+      const names = Object.values(pinModes)
+      const initial = names.indexOf(await focused()), target = names.indexOf(pinModes[next])
+      assert.ok(initial >= 0, 'Down-arrow navigation reaches the mode row from the keyboard-opened Agent menu')
+      for (let index = initial; index !== target; index += Math.sign(target - initial)) {
+        const right = index < target
+        await key(right ? 'ArrowRight' : 'ArrowLeft', right ? 'ArrowRight' : 'ArrowLeft', right ? 39 : 37)
+        assert.equal(await focused(), names[index + (right ? 1 : -1)], 'Horizontal arrows focus the adjacent named icon')
+      }
     } else {
-      const point = await read(`(() => {const item = ${target}; item.scrollIntoView({block:'nearest'}); const r = item.getBoundingClientRect(); return {x:r.x+r.width/2,y:r.y+r.height/2}})()`)
-      await renderer.sendCommand('Input.dispatchMouseEvent', {type: 'mouseMoved', ...point})
+      const point = await read(`(() => { const item = ${query(choice)}; item.scrollIntoView({block:'nearest'}); const box = item.getBoundingClientRect(); return {x:box.x + box.width / 2, y:box.y + box.height / 2} })()`)
+      await renderer.sendCommand('Input.dispatchMouseEvent', {type:'mouseMoved', ...point})
     }
-    const item = '[role="menuitemradio"]'
-    await until('both exclusive Pin type choices are available', () => read(`Boolean(${find(item, 'Pinned only')})`))
-    const both = find(item, 'Pinned and in list'), only = find(item, 'Pinned only')
-    await assertPlacementMark(both, 'both')
-    await assertPlacementMark(only, 'pinned-only')
-    assert.equal(await read(`${both}.getAttribute('aria-checked')`), String(current === 'both'))
-    assert.equal(await read(`${only}.getAttribute('aria-checked')`), String(current === 'pinned-only'))
-    if (screenshot) await frame(screenshot, `Open Pin type choices from the ${keyboard ? 'keyboard' : 'pointer'} on the original Agent`)
-    const chosen = next === 'both' ? both : only
-    if (keyboard) {
-      const move = next === 'both' ? ['Home', 'Home', 36] : ['End', 'End', 35]
-      await key(...move)
-      assert.ok(await read(`document.activeElement === ${chosen}`), 'Keyboard navigation focuses the requested placement')
-      await key('Enter', 'Enter', 13)
-    } else {
-      await read(`${chosen}.dataset.pinModeChoice = ''`)
-      await click('[data-pin-mode-choice]')
-    }
-    await until('chosen Pin type closes its menu', () => read(`!${query('.focus-context-menu')}`))
+    await until('pointer or keyboard exposes the pin mode’s explanation', () => read(`(() => {
+      const item = ${query(choice)}, label = ${query(modeGroup)}.querySelector('.workbench-menu-row__label-text')
+      const tooltip = document.getElementById(item.getAttribute('aria-describedby'))
+      return label?.textContent === 'Pin mode' && tooltip?.textContent === ${JSON.stringify(hint)} &&
+        getComputedStyle(tooltip).visibility === 'visible' && tooltip.getBoundingClientRect().width > 0
+    })()`))
+    if (screenshot) await frame(screenshot, `The ${keyboard ? 'keyboard-focused' : 'hovered'} mode displays its explanation in the horizontal Agent menu`)
+    if (keyboard) await key(...(activate === 'Space' ? [' ', 'Space', 32] : ['Enter', 'Enter', 13]))
+    else await click(choice)
+    await until('selecting the pin mode closes the original menu', () => read(`!${query('.focus-context-menu')}`))
+    result.pinMenu.push({from:checked, to:pinModes[next], input:keyboard ? activate : 'pointer', hint})
   }
-
+  async function pinMode(row, { current, next, keyboard = false, screenshot, activate }) {
+    assert.equal(await taskMenu(row, keyboard), current)
+    await choosePin(next, keyboard, {activate, screenshot})
+  }
+  async function chooseRename() {
+    await read(`Array.from(document.querySelectorAll(${JSON.stringify(menuItem)})).find(item => item.textContent.trim() === 'Rename Agent').dataset.agentPinsFixtureAction = ''`)
+    await click('[data-agent-pins-fixture-action]')
+  }
   async function changeDefaultToOnly() {
     const settings = 'button[aria-label="Settings"]'
     await click(settings)
@@ -206,6 +237,7 @@ module.exports = async function exerciseAgentPins({ win, read, until, settle, cl
     await until('the Focus settings owner acknowledges the change', () => read(`${query(save)}.disabled && ${query(save)}.parentElement.textContent.includes('Changes saved')`))
     await click(settings)
     await until('Settings returns to the same Focus board', () => shown(search))
+    newPinDefault = 'pinned-only'
   }
 
   async function pinControl(name, control, keyboard = false) {
@@ -279,23 +311,35 @@ module.exports = async function exerciseAgentPins({ win, read, until, settle, cl
       replyLines:getComputedStyle(detail.querySelector('.markdown-excerpt')).webkitLineClamp,
       footer:Boolean(slot.querySelector('[data-focus-card-footer]'))}
   }
-  async function pinnedCard(selector, name, recap) {
+  async function pinnedCard(selector, name, recap, mode = 'pinned-only') {
     const button = query(selector)
     await read(`${button}.closest('[data-focus-agent-pin]').scrollIntoView({block:'center'})`)
-    await until('the pinned card renders its original recap', () => read(`${button}.innerText.includes(${JSON.stringify(recap)})`))
+    if (mode === 'pinned-only') await until('the pinned card renders its original recap', () => read(`${button}.innerText.includes(${JSON.stringify(recap)})`))
     const facts = await read(`(${measureCard})(${button}, ${JSON.stringify(name)}, ${JSON.stringify(recap)})`)
     assert.match(facts.heading ?? '', /^Pinned\s*\d+$/, 'Pinned has its own visible section heading and count')
     assert.equal(Number(facts.heading.match(/\d+/)[0]), facts.siblings.length, 'Pinned counts the cards in this group')
     assert.ok(facts.headingBox.bottom <= facts.list.top + 1, 'The Pinned heading sits above its cards')
     assert.ok(facts.siblings.every(item => item.sameList), 'Both placements share the same card list')
-    assert.ok(facts.native, 'Both pin modes render the original scan card, metadata, recap and footer')
     assert.ok(facts.remove?.width && facts.remove.height && facts.removeHit && facts.remove.right <= facts.box.right + 1,
       `The separate unpin button receives its center hit inside the card: ${JSON.stringify(facts)}`)
     assert.ok(facts.stateBox?.width > 0 && facts.stateBox.height > 0, 'The card retains its state mark')
-    for (const [part, measurement] of Object.entries({title:facts.title, recap:facts.recap})) {
-      assert.ok(measurement?.visibleWidth >= measurement?.prefixWidth && measurement.prefixWidth > 0,
-        `The original ${part} remains legible: ${JSON.stringify(measurement)}`)
+    assert.ok(facts.title?.visibleWidth >= facts.title?.prefixWidth && facts.title.prefixWidth > 0, 'The original Agent name is legible')
+    if (mode === 'both') {
+      assert.equal(facts.text, name, 'An ordinary pin shows only its name as visible text')
+      assert.equal(facts.recap, null, 'The ordinary pin does not repeat its Agent’s recap')
+      assert.ok(facts.description.includes(name) && !facts.description.includes(recap), 'The compact accessible name identifies the Agent without repeating its reply')
+      assert.equal(facts.title.lines, 1)
+      const midline = (facts.title.top + facts.title.bottom) / 2
+      const boxes = [facts.stateBox, facts.remove, ...facts.ports.map(port => port.box)]
+      assert.ok(boxes.every(box => box?.width && box.height && Math.abs(box.top + box.height / 2 - midline) <= 4),
+        `State, name, creation endpoints and Unpin occupy a single line: ${JSON.stringify(facts)}`)
+      assert.ok(facts.box.height <= Math.max(facts.remove.height, facts.title.bottom - facts.title.top) + 14,
+        `The entire ordinary pin fits its single line, including in a mixed-height grid: ${facts.box.height}`)
+      return facts
     }
+    assert.ok(facts.native, 'Pin Only renders the original scan card, metadata, recap and footer')
+    assert.ok(facts.recap?.visibleWidth >= facts.recap?.prefixWidth && facts.recap.prefixWidth > 0,
+      `The original recap remains legible: ${JSON.stringify(facts.recap)}`)
     assert.ok(facts.recap.top > facts.title.top + 4, 'The original recap sits below the card title')
     assert.ok(facts.recap.bottom <= facts.box.bottom + 1, 'The recap fits within the card')
     return facts
@@ -308,12 +352,13 @@ module.exports = async function exerciseAgentPins({ win, read, until, settle, cl
     assert.match(card.device.label, /Analysis workstation.*Connection unconfirmed/, 'The original device name and connection remain discoverable')
     const [priority, ordinary] = card.siblings
     assert.deepEqual([priority.mode, ordinary.mode], ['pinned-only', 'both'])
-    const local = await pinnedCard(localPin, localName, localReply)
+    const local = await pinnedCard(localPin, localName, localReply, 'both')
+    assert.deepEqual(local.ports.map(mark => mark.direction), ['incoming'], 'The compact shortcut shows its original creation direction')
+    assert.ok(local.box.height < card.box.height, 'Ordinary pins reserve less vertical space than a full Pin Only card')
     assert.equal(local.session, 'working')
     assert.equal(local.host, 'local')
     assert.notEqual(local.presentation, card.presentation, 'Source and local same-SID cards retain their own presentation')
-    const delta = Math.abs(ordinary.width - priority.width)
-    assert.ok(delta <= 1, `Both placement modes use equal grid tracks: ${delta}`)
+    assert.ok(ordinary.width < priority.width, 'The short local pin occupies less width than the full Source card')
     assert.ok(card.peer?.height > 0 && card.headingBox.top < card.peer.top &&
       Math.abs(card.headingBox.left - card.peer.left) <= 12, 'Pinned precedes the task buckets at the same indentation')
     if (size === 'wide') {
@@ -324,7 +369,7 @@ module.exports = async function exerciseAgentPins({ win, read, until, settle, cl
         `Narrow projects wrap the entire next pin: ${JSON.stringify(card.siblings)}`)
     }
     await read(`${query(sourcePin)}.closest('[data-focus-pin-group]').scrollIntoView({block:'nearest'})`)
-    return card
+    return {...card, shortcut: local}
   }
   // Compare painted SVG ring centers with the two *specific* interactive copies.
   async function measureConnection(from, to) {
@@ -361,7 +406,7 @@ module.exports = async function exerciseAgentPins({ win, read, until, settle, cl
   const assertFinalPlacements = async () => {
     await originalPins()
     assert.ok(await shown(task('working')), 'The existing local pin stays in both places')
-    assert.equal(await shown(foreignTask), false, 'A new Source pin honors the changed default')
+    assert.equal(await shown(foreignTask), false, 'The Source Agent appears only in its explicitly selected placement')
     assert.equal(await shown(archiveTask), false, 'The archived project keeps its explicit only placement')
     assert.ok(await shown(siblingTask), 'The same Agent in the other group keeps its original list row')
     for (const [entry, mode] of [[localPin, 'both'], [sourcePin, 'pinned-only'], [archivePin, 'pinned-only']]) {
@@ -404,8 +449,8 @@ module.exports = async function exerciseAgentPins({ win, read, until, settle, cl
   await until('the original saved pin finds its only confirmed group', async () => (await pinEntries()).length === 1)
   assert.ok((await pinEntries())[0].inGroup)
   assert.ok(await shown(task('reading')), 'An originally stored bare pin also keeps its ordinary row')
-  assert.equal(await taskMenu(task('reading'), true), 'Unpin from group')
-  await chooseMenuAction()
+  assert.equal(await taskMenu(task('reading'), true), 'both')
+  await choosePin('unpinned')
   await until('removing the original preference leaves no hidden global shortcut', async () => (await pinEntries()).length === 0)
   assert.deepEqual(await read('window.agentPinsProof.checkpoint()'), {})
   const originalFacts = await read('window.unifiedFocusProof.facts()')
@@ -413,44 +458,44 @@ module.exports = async function exerciseAgentPins({ win, read, until, settle, cl
   await until('original local workface with its draft', async () => await workfaceDraft() === originalFacts.drafts.working)
   const localSelection = await selected()
   const originalRowCount = await rowCount()
-  assert.equal(await taskMenu(task('working')), 'Pin in group')
+  assert.equal(await taskMenu(task('working')), 'unpinned')
   await frame('pin-menu-cards', 'The original Cards menu exposes the specific Agent pin action')
-  await chooseMenuAction()
-  await until('pin appears without replacing a task', async () => (await pinEntries()).length === 1)
-  await until('ordinary and pinned cards both carry the original local response', () => read(
-    `[${query(localPin)}, ${query(task('working'))}].every(button => button?.innerText.includes(window.unifiedFocusProof.localReply))`))
+  await choosePin('both')
+  await until('the newly pinned local Agent appears', async () => (await pinEntries()).length === 1)
+  assert.equal(await read(`${query(localPin)}.closest('[data-focus-agent-pin]').dataset.pinMode`), 'both',
+    'Choosing the ordinary pin icon renders the exact both placement')
+  await until('the ordinary task keeps the local response', () => read(`${query(task('working'))}.innerText.includes(window.unifiedFocusProof.localReply)`))
+  await pinnedCard(localPin, localName, localReply, 'both')
   const originalCardFacts = await read(`(${originalCard})(${query(task('working'))})`)
-  assert.deepEqual(await read(`(${originalCard})(${query(localPin)})`), originalCardFacts,
-    'The pinned copy has the ordinary Working card’s original content, header, footer, typography and reply preference')
   assert.deepEqual(await selected(), localSelection, 'Pinning does not select a new workface')
   assert.equal(await rowCount(), originalRowCount, 'Pinning leaves the original Task rows intact')
 
   await layouts.choose('list')
-  assert.equal(await taskMenu(foreignTask, true), 'Pin in group', 'A same-SID Agent on another Runtime remains independently pinnable')
-  await chooseMenuAction()
-  assert.equal(await taskMenu(archiveTask, true), 'Pin in group')
-  await chooseMenuAction()
+  assert.equal(await taskMenu(foreignTask, true), 'unpinned', 'A same-SID Agent on another Runtime remains independently pinnable')
+  await choosePin('both')
+  assert.equal(await taskMenu(archiveTask, true), 'unpinned')
+  await choosePin('both')
   await originalPins()
-  assert.equal(await taskMenu(localPin), 'Unpin from group')
+  assert.equal(await taskMenu(localPin), 'both')
   assert.ok(await read(`${query('.focus-context-menu')}.textContent.includes(window.unifiedFocusProof.localName)`))
   await frame('pinned-local-menu', 'Right click opens the original Agent menu from the pinned shortcut')
   await key('Escape', 'Escape', 27)
   assert.ok(await read(`document.activeElement === ${query(localPin)}`), 'Closing the pointer menu restores the pinned shortcut')
-  assert.equal(await taskMenu(localPin, true), 'Unpin from group')
-  await chooseMenuAction('Rename Agent')
+  assert.equal(await taskMenu(localPin, true), 'both')
+  await chooseRename()
   const editor = pinned + ' input[aria-label^="Rename Agent"]'
   await until('the pinned Agent opens the shared original name editor', () => read(`document.activeElement === ${query(editor)} && ${query(editor)}?.value === window.unifiedFocusProof.localName`))
-  assert.ok(await read(`${query(editor)}.closest('[data-focus-scan-card]')?.querySelector('.focus-context__recap')?.textContent.includes(window.unifiedFocusProof.localReply)`),
-    'Renaming in place retains the original card and its recap')
-  await frame('pinned-agent-rename', 'The original Agent card retains its recap while editing its name')
+  assert.equal(await read(`${query(editor)}.closest('[data-focus-agent-pin]').innerText.includes(window.unifiedFocusProof.localReply)`), false,
+    'Renaming a compact pin keeps the original response in the ordinary task')
+  await frame('pinned-agent-rename', 'The ordinary pin edits the original name in place')
   await key('Escape', 'Escape', 27)
   assert.ok(await read(`document.activeElement === ${query(localPin)}`), 'Cancelling rename restores the pinned shortcut')
-  assert.equal(await taskMenu(sourcePin, true), 'Unpin from group')
+  assert.equal(await taskMenu(sourcePin, true), 'both')
   assert.ok(await read(`${query('.focus-context-menu')}.textContent.includes(window.unifiedFocusProof.foreignName)`))
   await frame('pinned-source-menu', 'The pinned Source Agent opens its own shared menu by keyboard')
   await key('Escape', 'Escape', 27)
   assert.ok(await read(`document.activeElement === ${query(sourcePin)}`), 'Closing the keyboard menu restores the exact Source shortcut')
-  assert.equal(await taskMenu(projectTask('ordinary-analysis', 'interrupted'), true), 'Pin in group', 'The same Agent in another original group is not pinned there')
+  assert.equal(await taskMenu(projectTask('ordinary-analysis', 'interrupted'), true), 'unpinned', 'The same Agent in another original group is not pinned there')
   await key('Escape', 'Escape', 27)
   assert.equal(await rowCount(), originalRowCount, 'Two shortcuts preserve the same Task rows')
   assert.deepEqual(await selected(), localSelection)
@@ -467,8 +512,19 @@ module.exports = async function exerciseAgentPins({ win, read, until, settle, cl
   await filter('')
   await originalPins()
   await assertLocalReveal(task('working'))
+  await read(`${query(localPin)}.focus()`)
+  await key(' ', 'Space', 32)
+  const localReader = query('.agent-information-reader')
+  await until('Space reads the compact shortcut’s full original response', () => read(`${localReader}?.innerText.includes(window.unifiedFocusProof.localReply)`))
+  await key('Escape', 'Escape', 27)
+  await until('closing the reader returns focus to the compact shortcut', () => read(`document.activeElement === ${query(localPin)} && !${localReader}`))
+  const beforeSameChoice = await checkpoint()
+  await pinMode(localPin, {current:'both', next:'both', keyboard:true})
+  assert.deepEqual(await checkpoint(), beforeSameChoice, 'Choosing the current mode keeps pin order and placements')
   await pinMode(localPin, {current:'both', next:'pinned-only', keyboard:true})
   assert.equal(await shown(task('working')), false, 'A local pin-only reveal must use the original pinned card')
+  assert.deepEqual(await read(`(${originalCard})(${query(localPin)})`), originalCardFacts,
+    'Pin Only restores the ordinary Working card’s original content, typography, footer and reply preference')
   await assertLocalReveal(localPin)
   await pinMode(localPin, {current:'pinned-only', next:'both', keyboard:true})
   await until('the original row returns after verifying its pin-only reveal', () => shown(task('working')))
@@ -485,8 +541,8 @@ module.exports = async function exerciseAgentPins({ win, read, until, settle, cl
   assert.deepEqual(await selected(), localSelection)
   result.navigation = {sourceTab: 'source-tab-3', sourceRegions: exactSourceRegions, localTab: 'ordinary-tab', localRegion: 'ordinary-region', originalDraft: true}
 
-  assert.equal(await taskMenu(task('reading'), true), 'Pin in group')
-  await chooseMenuAction()
+  assert.equal(await taskMenu(task('reading'), true), 'unpinned')
+  await choosePin('both')
   await until('a new group pin appears before its observation goes away', async () => (await pinEntries()).length === names.length + 1)
   await read('window.agentPinsProof.observeReading(false)')
   await until('temporarily unobserved original pin remains removable', async () =>
@@ -510,14 +566,14 @@ module.exports = async function exerciseAgentPins({ win, read, until, settle, cl
   await until('the original task can be observed after the pin is removed', () => read(`Boolean(${query(task('reading'))})`))
   win.setContentSize(1100, 850)
   await settle()
-  assert.equal(await taskMenu(sourcePin, true), 'Unpin from group')
-  await chooseMenuAction()
+  assert.equal(await taskMenu(sourcePin, true), 'both')
+  await choosePin('unpinned')
   await until('the exact Source preference is removed by its menu', async () => {
     const entries = await pinEntries()
     return entries.length === 2 && entries.some(entry => entry.name === localName) && entries.some(entry => entry.name === otherProjectName)
   })
-  assert.equal(await taskMenu(foreignTask, true), 'Pin in group')
-  await chooseMenuAction()
+  assert.equal(await taskMenu(foreignTask, true), 'unpinned')
+  await choosePin('both')
   await originalPins()
   await frame('pins-restored-filter', 'Restored shortcuts preserve their ordering and the original local workface')
 
@@ -578,7 +634,6 @@ module.exports = async function exerciseAgentPins({ win, read, until, settle, cl
     if (layout === 'cards') await layouts.choose(layout)
     await read(`window.unifiedFocusProof.theme(${JSON.stringify(theme)})`)
     const wide = await assertMixedPriority('wide')
-    assert.deepEqual(await read(`(${originalCard})(${query(localPin)})`), originalCardFacts, 'Both layouts retain the original Working scan card')
     await frame(`priority-${layout}-wide-${theme}`, 'Pinned groups the original Source and local Agent cards under the same heading')
     await click(localPin)
     await assertConnection(layout, 'pinned', localPin)
@@ -590,7 +645,7 @@ module.exports = async function exerciseAgentPins({ win, read, until, settle, cl
     await settle()
     const narrow = await assertMixedPriority('narrow')
     assert.ok(wide.group.width >= 600 && narrow.group.width <= 360, 'The actual project surface is measured in wide and narrow layouts')
-    await frame(`priority-${layout}-narrow-${theme}`, 'The narrow Pinned section wraps the original Agent cards and their recaps')
+    await frame(`priority-${layout}-narrow-${theme}`, 'The narrow Pinned section stacks the Source recap and the single-line local shortcut')
     win.setContentSize(1100, 850)
     await settle()
     await read(`${query(sourcePin)}.focus()`)
@@ -603,7 +658,7 @@ module.exports = async function exerciseAgentPins({ win, read, until, settle, cl
     await until('closing Quick Look restores the exact pinned card', () => read(`document.activeElement === ${query(sourcePin)} && !${reader}`))
     await key('Enter', 'Enter', 13)
     await until('Enter on the pinned card opens its original mixed Source Tab', async () => JSON.stringify(await shownSourceRegions()) === JSON.stringify(exactSourceRegions))
-    assert.equal(await taskMenu(sourcePin, layout === 'list'), 'Unpin from group')
+    assert.equal(await taskMenu(sourcePin, layout === 'list'), 'pinned-only')
     assert.ok(await read(`${query('.focus-context-menu')}.innerText.includes(window.unifiedFocusProof.foreignName)`))
     await key('Escape', 'Escape', 27)
     await pinControl(localName, cardButton)
@@ -629,17 +684,22 @@ module.exports = async function exerciseAgentPins({ win, read, until, settle, cl
   await filter('')
   await pinControl(localName, cardButton)
   await until('the original local workface returns from the searched Source', async () => await workfaceDraft() === originalFacts.drafts.working)
-  assert.equal(await taskMenu(sourcePin, true), 'Unpin from group')
-  await chooseMenuAction()
+  assert.equal(await taskMenu(sourcePin, true), 'pinned-only')
+  await choosePin('unpinned')
   await until('unpin restores the original Source row', async () => !await shown(sourcePin) && await shown(foreignTask))
   await pinMode(archivePin, {current:'both', next:'pinned-only', keyboard:true})
   await changeDefaultToOnly()
   assert.ok(await shown(task('working')), 'Changing the default keeps the previous both placement')
   assert.equal(await shown(archiveTask), false, 'Changing the default keeps the previous only placement')
-  assert.equal(await taskMenu(foreignTask, true), 'Pin in group')
-  await chooseMenuAction()
+  assert.equal(await taskMenu(foreignTask, true), 'unpinned')
+  await choosePin('both', true)
+  await until('the explicit both choice overrides the new-pin default', async () => await shown(sourcePin) && await shown(foreignTask))
+  await pinMode(sourcePin, {current:'both', next:'unpinned', keyboard:true})
+  await until('the original Source task remains available', async () => !await shown(sourcePin) && await shown(foreignTask))
+  await pinMode(foreignTask, {current:'unpinned', next:'pinned-only', keyboard:true, activate:'Space'})
+  await until('the disappearing menu trigger hands focus to the pinned Source', () => read(`document.activeElement === ${query(sourcePin)}`))
   result.placements = await assertFinalPlacements()
-  await frame('placements-after-settings-light', 'The changed default applies to the newly pinned Source, while both older choices retain their placement')
+  await frame('placements-after-settings-light', 'The newly chosen Source placement and both older project choices remain visible')
   await read(`${query(sourcePin)}.focus()`)
   await key('Tab', 'Tab', 9)
   assert.ok(await read(`document.activeElement === ${query(sourcePin)}.closest('[data-focus-agent-pin]').querySelector('button[aria-label^="Unpin "]')`))
