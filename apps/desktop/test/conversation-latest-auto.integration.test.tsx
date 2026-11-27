@@ -410,6 +410,69 @@ it('a slow view watch keeps the exact first window readable and permits Earlier 
  } finally { finishOpening() }
 })
 
+it('commits a returned Earlier page during view-watch recovery after the first observation fails', async () => {
+ await publish(60, 65)
+ const observe = vi.mocked(api.conversation.observeConversation), observeOriginal = observe.getMockImplementation()!
+ const inspect = vi.mocked(api.conversation.readAgentConversation), inspectOriginal = inspect.getMockImplementation()!
+ const firstWatchFailure = Promise.withResolvers<void>(), recovery = Promise.withResolvers<void>()
+ let watches = 0, recoveryPending = false, earlierRequested = false
+ let earlierPage: Awaited<ReturnType<AgentMuxClient['readAgentConversation']>> | undefined
+ observe.mockImplementation(async (...args) => {
+  if (!args[0].view) return observeOriginal(...args)
+  if (++watches === 1) {
+   await firstWatchFailure.promise
+   throw Object.assign(new Error('The original view observation is unavailable'), { code: 'CONTROL_UNAVAILABLE' })
+  }
+  const handle = await observeOriginal(...args)
+  recoveryPending = true
+  await recovery.promise
+  return handle
+ })
+ inspect.mockImplementation(async (...args) => {
+  const page = await inspectOriginal(...args)
+  if (earlierRequested && args[0].cursor && page.items.some(entry => entry.kind === 'item' &&
+   entry.item.records.some(record => record.reference?.source.recordId === 'original-0'))) earlierPage = page
+  return page
+ })
+ try {
+  await mountReading()
+  await waitReading(() => {
+   expect(sample()?.watch.binding).toBe(true)
+   expect(ids().at(-1)).toBe('original-124')
+  })
+  const accepted = sample()!.accepted!
+  const retained = container.querySelector('[data-native-record-id="original-124"]')!
+  const earlier = [...container.querySelectorAll('button')].find(button => button.textContent?.trim() === 'Earlier')!
+  // Start explicit navigation before the reconnect timer can fetch its own frame.
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+   await act(async () => firstWatchFailure.resolve())
+   expect(sample()?.observationError?.code).toBe('CONTROL_UNAVAILABLE')
+   expect(earlier.disabled).toBe(false)
+   earlierRequested = true
+   await act(async () => earlier.click())
+  } finally { vi.useRealTimers() }
+  await waitReading(() => {
+   expect(earlierPage).toMatchObject({ agentSessionId: sid, sourceHostId: 'local', window: { id: accepted.id, complete: true } })
+   expect(recoveryPending).toBe(true)
+   expect(sample()?.watch).toMatchObject({ binding: true, bound: false })
+  })
+  await vi.waitFor(async () => {
+   await act(async () => {})
+   expect(ids()[0], 'The returned Earlier frame is readable while recovery of its watch is pending').toBe('original-0')
+  }, { timeout: 500 })
+  expect(sample()?.accepted?.id).toBe(accepted.id)
+  expect(ids()).toEqual(Array.from({ length: 125 }, (_, index) => `original-${index}`))
+  expect(container.querySelector('[data-native-record-id="original-124"]')).toBe(retained)
+  await appendFile(transcript, JSON.stringify(record(125)) + '\n')
+  expectedTranscript = await readFile(transcript)
+  await act(async () => recovery.resolve())
+  await waitReading(() => expect(ids().at(-1)).toBe('original-125'))
+  expect(ids()).toEqual(Array.from({ length: 126 }, (_, index) => `original-${index}`))
+  expect(sample()?.accepted?.id).toBe(accepted.id)
+ } finally { firstWatchFailure.resolve(); recovery.resolve() }
+})
+
 it.each([true, false])('makes first visible content independent of the view watch when captured opens last (native first empty: %s)', async nativeEmpty => {
  if (nativeEmpty) { expectedTranscript = Buffer.from(''); await writeFile(transcript, expectedTranscript) }
  await store.applyTimelineMutation({ type: 'append', agentSessionId: sid, item: {
