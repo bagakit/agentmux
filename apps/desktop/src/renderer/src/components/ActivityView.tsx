@@ -264,9 +264,6 @@ export function ActivityView({
   const directionProgress = useRef<ConversationReadProgress | null>(null)
   const nativeTailRef = useRef<HTMLDivElement>(null)
   const readingTailRef = useRef<HTMLDivElement>(null)
-  const readingSpaceRef = useRef<HTMLDivElement>(null)
-  const earlierSpaceAllowed = useRef(false)
-  const earlierCommitPending = useRef(false)
   const physicalScrollRef = useRef<ScrollGeometry | null>(null)
   const [rulerWindow, setRulerWindow] = useState<RulerWindow>('24h')
   const presentation = useRef<ConversationPresentationController | null>(null)
@@ -275,8 +272,6 @@ export function ActivityView({
     const keepAnchor = intent !== 'record' && (intent === 'earlier' || intent === 'newer' || (intent !== 'current' && !followRef.current.following))
     if (presentation.current?.canPresent(frame, { ...(beforeRecordId ? { beforeRecordId } : {}), preserveAnchor: keepAnchor }) === false) return false
     anchorRef.current = keepAnchor && feedEl ? captureReadingAnchor(feedEl) : null
-    if (intent === 'earlier') earlierCommitPending.current = true
-    if (!keepAnchor) clearEarlierSpace()
     if (intent === 'current') {
       followRef.current = { ...followRef.current, following: true }
     }
@@ -311,7 +306,6 @@ export function ActivityView({
   }
   useLayoutEffect(() => {
     physicalScrollRef.current = null
-    clearEarlierSpace()
   }, [sessionId, conversationReading?.identity, conversationReading?.reference.hostId])
   const nativeHistoryPage = readingWindow.page
   const hasAcceptedFrame = Boolean(conversationReading && readingWindow.snapshot)
@@ -326,7 +320,7 @@ export function ActivityView({
   useLayoutEffect(() => {
     if (!traceAnchorPending.current || !feedEl) return
     traceAnchorPending.current = false
-    if (anchorRef.current) restoreReadingPosition(feedEl, anchorRef.current)
+    if (anchorRef.current) restoreConversationAnchor(feedEl, anchorRef.current)
     markProgrammaticReadingScroll(feedEl)
     syncTailPosition()
   }, [traceDisclosure.expandedTraces, feedEl])
@@ -428,17 +422,13 @@ export function ActivityView({
   }, [consumerId, Boolean(conversationReading)])
   const positionedFrame = useRef<{ page: typeof nativeHistoryPage; items: typeof capturedItems; feed: HTMLElement; enabled: boolean } | null>(null)
   useLayoutEffect(() => {
-    if (earlierCommitPending.current) {
-      earlierCommitPending.current = false
-      earlierSpaceAllowed.current = true
-    }
     const previous = positionedFrame.current, enabled = conversationReading?.enabled === true
     positionedFrame.current = feedEl ? { page: nativeHistoryPage, items: capturedItems, feed: feedEl, enabled } : null
     if (!enabled || !feedEl) return
     const frameChanged = !previous?.enabled || previous.feed !== feedEl || previous.page !== nativeHistoryPage || previous.items !== capturedItems
     // A notice alone can move a retained anchor; the same commit may also contain a new frame.
     if (anchorRef.current) {
-      restoreReadingPosition(feedEl, anchorRef.current)
+      restoreConversationAnchor(feedEl, anchorRef.current)
       markProgrammaticReadingScroll(feedEl)
     } else if (frameChanged) {
       if (!followRef.current.following) markProgrammaticReadingScroll(feedEl)
@@ -530,8 +520,7 @@ export function ActivityView({
     }
   }, [currentSessionId, readingEnabled])
 
-  // The unified sequence owns both pagination edges. Tail padding added only
-  // for anchor restoration is outside the readable extent.
+  // The shared reading tail excludes clearance for floating controls.
   const readingHeight = (el: HTMLElement): number => Math.max(el.clientHeight, readingTailRef.current
     ? el.scrollTop + readingTailRef.current.getBoundingClientRect().top - el.getBoundingClientRect().top
     : el.scrollHeight)
@@ -547,25 +536,10 @@ export function ActivityView({
   function syncTailAfterLayout(cause?: 'resize', pinned = false): void {
     // Only a pin in this same layout already sampled the tail. Historical restore can still have follow intent.
     if (pinned) return
-    // Earlier anchor space can extend below the messages. A resize can expose
-    // their tail without moving the scrollbar to the end of that empty space.
-    if (followRef.current.following || atLoadedTail) { syncTailPosition(); return }
-    if (cause !== 'resize' || !feedEl) return
-    const anchorSpace = Number.parseFloat(readingSpaceRef.current?.style.height ?? '') || 0
-    if (isNearBottom({ scrollTop: feedEl.scrollTop, scrollHeight: feedEl.scrollHeight - anchorSpace, clientHeight: feedEl.clientHeight })) syncTailPosition()
-  }
-
-  function clearEarlierSpace(): void {
-    earlierSpaceAllowed.current = false
-    earlierCommitPending.current = false
-    if (readingSpaceRef.current?.style.height) readingSpaceRef.current.style.height = ''
-  }
-  function restoreReadingPosition(viewport: HTMLElement, anchor: NonNullable<typeof anchorRef.current>): void {
-    restoreConversationAnchor(viewport, anchor, earlierSpaceAllowed.current ? readingSpaceRef.current : null)
+    if (followRef.current.following || atLoadedTail || cause === 'resize') syncTailPosition()
   }
 
   const pinToBottom = (): ScrollGeometry | null => {
-    clearEarlierSpace()
     const el = feedEl ?? logRef.current?.closest('.activity-feed')
     if (!(el instanceof HTMLElement)) return null
     const clientHeight = el.clientHeight, scrollHeight = readingHeight(el)
@@ -643,18 +617,14 @@ export function ActivityView({
       const layoutClamp = previous && (previous.clientHeight !== physical.clientHeight || previous.scrollHeight !== physical.scrollHeight)
         && physical.scrollTop < previous.scrollTop
         && Math.abs(physical.scrollTop - Math.min(previous.scrollTop, Math.max(0, physical.scrollHeight - physical.clientHeight))) <= 1
-      if (programmatic !== 'restore' && geometry.scrollTop !== followRef.current.lastScrollTop) anchorRef.current = captureReadingAnchor(el)
-      followRef.current = programmatic === 'restore'
+      const restored = programmatic === 'restore' || (!programmatic && layoutClamp)
+      if (!restored && geometry.scrollTop !== followRef.current.lastScrollTop) anchorRef.current = captureReadingAnchor(el)
+      followRef.current = restored
         ? { ...followRef.current, lastScrollTop: geometry.scrollTop }
         : onScroll(followRef.current, geometry)
       if (geometry.scrollTop > Math.max(0, geometry.scrollHeight - geometry.clientHeight) + FOLLOW_THRESHOLD_PX)
         followRef.current = { ...followRef.current, following: false }
-      if (followRef.current.following && earlierSpaceAllowed.current) {
-        clearEarlierSpace()
-        followRef.current = { ...followRef.current, lastScrollTop: el.scrollTop }
-        markProgrammaticReadingScroll(el)
-        syncTailPosition()
-      } else setAtLoadedTail(isNearBottom(geometry))
+      setAtLoadedTail(isNearBottom(geometry))
       setShowJump(shouldShowJumpToLatest(followRef.current))
       if (!programmatic && !layoutClamp && direction) {
         // Returning to a retained tail cancels further backfill. The in-flight
@@ -964,7 +934,7 @@ export function ActivityView({
         records={conversationRecords} {...(describeSpeaker ? { describeSpeaker } : {})} sourceRevision={JSON.stringify([activitySemantic, originalConversationRecords.filter(record => record.source.kind === 'captured').at(-1)?.id])}
         geometry={{ viewport: () => feedEl, content: () => logRef.current, following: () => false, pinToBottom: () => pinToBottom() !== null,
           captureAnchor: () => { if (feedEl) anchorRef.current = captureReadingAnchor(feedEl) },
-          restoreAnchor: () => { if (feedEl && anchorRef.current) { restoreReadingPosition(feedEl, anchorRef.current); markProgrammaticReadingScroll(feedEl) } } }}
+          restoreAnchor: () => { if (feedEl && anchorRef.current) { restoreConversationAnchor(feedEl, anchorRef.current); markProgrammaticReadingScroll(feedEl) } } }}
         renderCurrent={unlocated ? insertions => <>
           {renderCurrent([])}
           {insertions.length ? <section aria-label="未定位的原工作事件">
@@ -1080,7 +1050,7 @@ export function ActivityView({
         readingGeometry={{ viewport: () => feedEl, content: () => logRef.current,
           following: () => !readingWindow.historical && followRef.current.following, pinToBottom: () => pinToBottom() !== null,
           captureAnchor: () => { if (feedEl) anchorRef.current = captureReadingAnchor(feedEl) },
-          restoreAnchor: () => { if (feedEl && anchorRef.current) { restoreReadingPosition(feedEl, anchorRef.current); markProgrammaticReadingScroll(feedEl) } },
+          restoreAnchor: () => { if (feedEl && anchorRef.current) { restoreConversationAnchor(feedEl, anchorRef.current); markProgrammaticReadingScroll(feedEl) } },
           onLayout: syncTailAfterLayout }}
         presentation={{ controller: presentation, pending: readingWindow.held, onRelease: readingWindow.showLatestAutomatically,
           watchSelection: readingWindow.newerOutside && !readingWindow.historical && followRef.current.following,
@@ -1137,7 +1107,6 @@ export function ActivityView({
           marker, so the indicator sits above it and stays visible at the bottom. */}
       {showWorking ? <WorkingIndicator active={activitySemantic === 'active'} /> : null}
       <div ref={readingTailRef} data-conversation-reading-tail aria-hidden="true" />
-      <div ref={readingSpaceRef} data-conversation-reading-space aria-hidden="true" />
     </div>
   })
 }

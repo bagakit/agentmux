@@ -62,7 +62,7 @@ function anchorFromRows(rows: Iterable<HTMLElement>, bounds: DOMRect): ReadingAn
   return null
 }
 
-export function restoreConversationAnchor(viewport: HTMLElement, anchor: ReadingAnchor, tailSpace?: HTMLElement | null): void {
+export function restoreConversationAnchor(viewport: HTMLElement, anchor: ReadingAnchor): void {
   const id = CSS.escape(anchor.id)
   const row = anchor.kind === 'segment'
     ? viewport.querySelector<HTMLElement>(`[data-segment-key='${id}']`)
@@ -77,19 +77,6 @@ export function restoreConversationAnchor(viewport: HTMLElement, anchor: Reading
   if (bounds.height <= 0 || rect.height <= 0) return
   const current = viewport.scrollTop
   const target = current + rect.top - bounds.top - anchor.offset
-  let needsScroll = target !== current
-  if (tailSpace && (target > current || tailSpace.style.height)) {
-    // A folded, underfilled page otherwise clamps the accepted Earlier anchor at zero.
-    // Keep only the blank extent needed for this position, outside both reading tails.
-    const end = current + tailSpace.getBoundingClientRect().top - bounds.top
-      + (Number.parseFloat(getComputedStyle(viewport).paddingBottom) || 0)
-    const clientHeight = viewport.clientHeight
-    const height = Math.min(clientHeight, Math.max(0, target + clientHeight - end))
-    const value = height ? `${height}px` : ''
-    if (tailSpace.style.height !== value) {
-      tailSpace.style.height = value
-      needsScroll = true
-    }
-  }
-  if (needsScroll) viewport.scrollTop = target
+  // Native scrolling clamps an unreachable offset to the nearest edge of the content.
+  if (target !== current) viewport.scrollTop = target
 }
