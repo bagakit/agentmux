@@ -14,7 +14,7 @@ const changes = {
   source: [component, 'key={JSON.stringify(props.reference)}', 'key="shared-source"'],
   retainedAck: [component, 'else if (intent && !busyRef.current) void check()', 'else if (false) void check()'],
   positionFocus: [component, 'if (focusPending.current)', 'if (false)'],
-  lazy: [component, 'if (next) onOpen?.()', 'if (false) onOpen?.()'],
+  lazy: [component, '      onOpen?.()', '      if (false) onOpen?.()'],
   ime: [component, "event.key === 'Enter' && isImeOwnedKeyboardEvent(event)", 'false'],
   navigate: [component, 'const result = await reveal(point.reference)', "const result = await reveal({ ...point.reference, source: { kind: 'captured', recordId: point.id } })"],
   loadedSource: ['apps/desktop/src/renderer/src/components/ActivityView.tsx', 'node.dataset.messageSourceKey === sourceKey', 'true'],

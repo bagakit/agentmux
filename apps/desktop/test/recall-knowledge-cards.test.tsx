@@ -152,7 +152,7 @@ afterEach(async () => {
   vi.restoreAllMocks(); vi.unstubAllGlobals()
 })
 
-it.each(['Conversation', 'Input history'])('saves one selected original message to today’s Daily from %s', async surface => {
+it.each(['Conversation', 'Message menu', 'Input history'])('saves one selected original message to today’s Daily from %s', async surface => {
   const originalText = 'An idea to keep.\n\nThese supporting details belong to the same record.'
   const conversation = originalConversation([{ kind: 'text', text: originalText }])
   vi.spyOn(api.conversation, 'readAgentConversation').mockImplementation(conversation.client.readAgentConversation)
@@ -168,7 +168,7 @@ it.each(['Conversation', 'Input history'])('saves one selected original message 
   const source = card.reference.source
   if (source.kind !== 'native') throw new Error('Expected an original native message')
   const providerSource = { providerId: source.providerId, nativeSessionId: source.nativeSessionId }
-  if (surface === 'Conversation') await display(<ConversationView page={{
+  if (surface !== 'Input history') await display(<ConversationView page={{
     agentSessionId: scope.agentSessionId, sourceHostId: card.reference.hostId, nextCursor: null,
     source: providerSource,
     items: [{ id: source.recordId, kind: 'user-message', contentParts: [{ kind: 'text', text: originalText }] }]
@@ -191,12 +191,17 @@ it.each(['Conversation', 'Input history'])('saves one selected original message 
     await display(<FocusScanActions order="priority" onOrderChange={() => {}} />)
     await focusScanAction(container!, 'Input history')
   }
-  const bookmark = (surface === 'Conversation' ? container! : document.querySelector('.focus-input-history')!)
+  const bookmark = (surface !== 'Input history' ? container! : document.querySelector('.focus-input-history')!)
     .querySelector<HTMLButtonElement>('button[aria-label="Save to Today’s Daily"]')!
   expect(bookmark).not.toBeNull()
   expect(api.landmarks.list).not.toHaveBeenCalled()
   const daily = recallDailyAddress(new Date())
-  await act(async () => bookmark.click())
+  if (surface === 'Message menu') {
+    await act(async () => bookmark.closest('.log-turn')!.querySelector<HTMLButtonElement>('.conversation-actions-trigger')!.click())
+    const save = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(button => button.textContent === '收藏今日日记')!
+    expect(save).toBeDefined()
+    await act(async () => save.click())
+  } else await act(async () => bookmark.click())
   for (let attempt = 0; attempt < 30 && !bookmark.dataset.saved; attempt++) await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)) })
   expect(document.querySelector('.conversation-landmark')).toBeNull()
   expect(bookmark.dataset.saved).toBe('true')

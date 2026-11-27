@@ -45,7 +45,7 @@ it('routes saved reading points to the original workface document and reconciles
   const submit = async (owner: Document) => { await act(async () => owner.querySelector('.conversation-landmark form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))) }
   try {
     await render(document); await until(() => expect(list).toHaveBeenCalledWith(scope))
-    await click(host.querySelector('[aria-label="Name reading point"]')); await edit(document, 'Original named point'); await submit(document)
+    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Save to Today’s Daily"]')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))); await edit(document, 'Original named point'); await submit(document)
     await until(() => expect(document.body.textContent).toContain('Original reply observation unavailable'))
     const original = apply.mock.calls[0]![0]
     expect((await store.list(scope)).points[0]?.reference).toEqual(reference)
@@ -60,11 +60,11 @@ it('routes saved reading points to the original workface document and reconciles
     await until(() => expect(button(child, 'Confirm original save')?.disabled).toBe(false))
     expect(Object.keys(useAppStore.getState().conversationLandmarkIntents)).toHaveLength(1)
     await click(button(child, 'Confirm original save'))
-    await until(() => expect(child.body.textContent).toContain('Saved. Return from Reading points.'))
+    await until(() => expect(child.body.textContent).toContain('已保存，可从阅读点列表返回。'))
     expect(apply).toHaveBeenCalledTimes(2)
     expect(apply.mock.calls[1]![0]).toEqual(original)
     expect(list.mock.calls.some(([input]) => input.operationId === original.operationId)).toBe(true)
-    await click(child.querySelector('[aria-label="Close Name reading point"]'))
+    await click(child.querySelector('[aria-label="关闭命名阅读点"]'))
     await click(host.querySelector('[aria-label="Reading points"]'))
     await until(() => expect(child.querySelector('[aria-label="Rename Original named point"]')).not.toBeNull())
     await click(child.querySelector('[aria-label="Rename Original named point"]')); await edit(child, 'Renamed original point'); await submit(child)

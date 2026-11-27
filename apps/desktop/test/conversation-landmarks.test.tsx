@@ -41,7 +41,7 @@ const button = (text: string) => Array.from(document.querySelectorAll<HTMLButton
 const input = () => document.querySelector<HTMLInputElement>('.conversation-landmark input')!
 const edit = async (value: string) => { await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input(), value); input().dispatchEvent(new Event('input', { bubbles: true })) }); await tick() }
 async function until(assertion: () => void) { let failure: unknown; for (let attempt = 0; attempt < 150; attempt++) { await tick(); try { assertion(); return } catch (error) { failure = error }; await new Promise(resolve => setTimeout(resolve, 5)) } throw failure }
-const savedStatus = () => expect(document.body.textContent).toContain('Saved. Return from Reading points.')
+const savedStatus = () => expect(document.body.textContent).toContain('已保存，可从阅读点列表返回。')
 async function confirmObservedSave() {
   await click(button('Check original save'))
   await until(() => expect(button('Confirm original save')?.disabled).toBe(false))
@@ -123,7 +123,7 @@ it('names the actual common native record without reading metadata on mount or r
   const body = host.querySelector('[data-native-record-id="original-message"] .log-turn__text p')!, range = document.createRange(); range.selectNodeContents(body); getSelection()!.addRange(range)
   await openBookmarkOptions(named('Save to Today’s Daily')); await edit('Named original input'); await submit(); await until(savedStatus)
   expect((await store.list(scope)).points[0]).toMatchObject({ name: 'Named original input', reference: ref() })
-  expect(host.querySelector('[data-native-record-id="original-message"] .log-turn__text p')).toBe(body); expect(range.toString()).toBe('Original body remains selectable.'); expect(document.body.textContent).toContain('Saved. Return from Reading points.')
+  expect(host.querySelector('[data-native-record-id="original-message"] .log-turn__text p')).toBe(body); expect(range.toString()).toBe('Original body remains selectable.'); expect(document.body.textContent).toContain('已保存，可从阅读点列表返回。')
 })
 it('message menu names the original point and opens the same reader’s list', async () => {
   await render(<ActivityView sessionId={scope.agentSessionId} executionHostId={scope.hostId} nativeHistoryPage={page()}
@@ -134,11 +134,26 @@ it('message menu names the original point and opens the same reader’s list', a
   const body = original.querySelector('.log-turn__text p')!, range = document.createRange()
   range.selectNodeContents(body)
   await click(more)
-  expect(button('收藏今日 Daily')).toBeDefined()
+  expect(button('收藏今日日记')).toBeDefined()
   await click(button('命名阅读点'))
-  await edit('Point from message'); await submit(); await until(savedStatus)
+  const excerpt = document.querySelector<HTMLButtonElement>('.conversation-landmark__excerpt')!
+  expect(excerpt).not.toBeNull()
+  expect(excerpt.textContent).toBe('Original body remains selectable.')
+  const source = document.querySelector<HTMLDetailsElement>('.conversation-landmark__provenance')!
+  expect(source.open).toBe(false)
+  expect(source.querySelector('code')?.textContent).toBe('original-message')
+  expect(document.querySelector('.conversation-landmark form')?.textContent).not.toContain('original-message')
+  await edit('Point from message')
+  const record = more.closest<HTMLElement>('.log-turn')!
+  const scroll = vi.spyOn(record, 'scrollIntoView').mockImplementation(() => {})
+  await click(excerpt)
+  expect(scroll).toHaveBeenCalledOnce()
+  expect(document.activeElement).toBe(record)
+  await click(more); await click(button('命名阅读点'))
+  expect(input().value).toBe('Point from message')
+  await submit(); await until(savedStatus)
   expect((await store.list(scope)).points[0]).toMatchObject({ name: 'Point from message', reference: ref() })
-  await click(named('Close Name reading point')); await click(more)
+  await click(named('关闭命名阅读点')); await click(more)
   await click(button('打开阅读点列表'))
   await until(() => expect(named('Rename Point from message')).not.toBeNull())
   expect(body.isConnected).toBe(true)
@@ -191,14 +206,14 @@ it('lazily lists original points and renames/removes through the actual durable 
 it('keeps the original save after a lost reply and retries exactly the same immutable operation', async () => {
   const write = vi.spyOn(api.landmarks, 'apply'), attempts: any[] = []; write.mockImplementation(async value => { attempts.push(structuredClone(value)); const result = await store.apply(value, actor); if (attempts.length === 1) throw Object.assign(new Error('Original write reply unavailable'), { code: 'ACK_UNKNOWN' }); return result })
   await render(<SaveConversationLandmark reference={ref()}/>); await openBookmarkOptions(named('Save to Today’s Daily')); await edit('Retained name'); await submit(); await until(() => expect(document.body.textContent).toContain('Original write reply unavailable'))
-  await click(named('Close Name reading point')); await openBookmarkOptions(named('Save to Today’s Daily')); expect(input().readOnly).toBe(true); expect(input().value).toBe('Retained name'); expect(document.body.textContent).toContain('Original write reply unavailable')
-  await click(button('Retry original save')); await until(savedStatus); expect(attempts).toHaveLength(2); expect(attempts[1]).toEqual(attempts[0]); expect((await store.list(scope)).points).toHaveLength(1); expect(document.body.textContent).toContain('Saved. Return from Reading points.')
+  await click(named('关闭命名阅读点')); await openBookmarkOptions(named('Save to Today’s Daily')); expect(input().readOnly).toBe(true); expect(input().value).toBe('Retained name'); expect(document.body.textContent).toContain('Original write reply unavailable')
+  await click(button('Retry original save')); await until(savedStatus); expect(attempts).toHaveLength(2); expect(attempts[1]).toEqual(attempts[0]); expect((await store.list(scope)).points).toHaveLength(1); expect(document.body.textContent).toContain('已保存，可从阅读点列表返回。')
 })
 it('creates again from the same original mounted record after removing its confirmed point', async () => {
   await render(<><SaveConversationLandmark reference={ref()}/><ConversationLandmarkList reference={scope} reveal={async () => ({ kind: 'located' })} active/></>)
   await openBookmarkOptions(named('Save to Today’s Daily')); await edit('First saved point'); await submit(); await until(savedStatus)
   const originalId = (await store.list(scope)).points[0]!.id
-  await click(named('Close Name reading point')); await click(named('Reading points')); await until(() => expect(named('Remove First saved point')).not.toBeNull()); await click(named('Remove First saved point')); await until(() => expect(document.body.textContent).toContain('No named points in this conversation.')); await click(named('Close Reading points'))
+  await click(named('关闭命名阅读点')); await click(named('Reading points')); await until(() => expect(named('Remove First saved point')).not.toBeNull()); await click(named('Remove First saved point')); await until(() => expect(document.body.textContent).toContain('No named points in this conversation.')); await click(named('Close Reading points'))
   await openBookmarkOptions(named('Save to Today’s Daily')); expect(input().readOnly).toBe(false); expect(input().value).toBe(''); await edit('Second saved point'); await submit(); await until(savedStatus)
   const points = (await store.list(scope)).points; expect(points).toHaveLength(1); expect(points[0]!.id).not.toBe(originalId); expect(points[0]!.reference).toEqual(ref()); expect(points[0]!.name).toBe('Second saved point')
 })
@@ -215,7 +230,7 @@ it('keeps the rejected name and requires an explicit new save after a real globa
 it('checks the original durable receipt without resending after an unknown save', async () => {
   vi.spyOn(api.landmarks, 'apply').mockImplementationOnce(async value => { await store.apply(value, actor); throw new Error('Original reply missing') })
   await render(<SaveConversationLandmark reference={ref()}/>); await openBookmarkOptions(named('Save to Today’s Daily')); await edit('Receipt point'); await submit(); await until(() => expect(button('Check original save')?.disabled).toBe(false)); await confirmObservedSave(); await until(savedStatus)
-  expect(api.landmarks.apply).toHaveBeenCalledTimes(2); expect(document.body.textContent).toContain('Saved. Return from Reading points.'); expect((await store.list(scope)).points).toHaveLength(1)
+  expect(api.landmarks.apply).toHaveBeenCalledTimes(2); expect(document.body.textContent).toContain('已保存，可从阅读点列表返回。'); expect((await store.list(scope)).points).toHaveLength(1)
 })
 it('does not carry source A naming intent or its late completion through A-B-A', async () => {
   let finish!: (page: ConversationLandmarkPage) => void, original!: ConversationLandmarkPage
@@ -223,7 +238,7 @@ it('does not carry source A naming intent or its late completion through A-B-A',
   await render(<SaveConversationLandmark reference={ref()}/>); await openBookmarkOptions(named('Save to Today’s Daily')); await edit('Only first A'); await submit(); await until(() => expect(finish).toBeTypeOf('function'))
   await render(<SaveConversationLandmark reference={ref('source-b')}/>); expect(document.querySelector('.conversation-landmark')).toBeNull(); await openBookmarkOptions(named('Save to Today’s Daily')); expect(input().value).toBe('')
   await render(<SaveConversationLandmark reference={ref()}/>); await openBookmarkOptions(named('Save to Today’s Daily')); expect(input().value).toBe('Only first A'); expect(input().readOnly).toBe(true); await act(async () => finish(original)); await tick()
-  expect(document.body.textContent).not.toContain('Saved. Return from Reading points.'); await confirmObservedSave(); await until(savedStatus); expect(api.landmarks.apply).toHaveBeenCalledTimes(2); expect((await store.list(scope)).points[0]?.reference).toEqual(ref()); expect(Object.keys(useAppStore.getState().conversationLandmarkIntents)).toHaveLength(0)
+  expect(document.body.textContent).not.toContain('已保存，可从阅读点列表返回。'); await confirmObservedSave(); await until(savedStatus); expect(api.landmarks.apply).toHaveBeenCalledTimes(2); expect((await store.list(scope)).points[0]?.reference).toEqual(ref()); expect(Object.keys(useAppStore.getState().conversationLandmarkIntents)).toHaveLength(0)
 })
 it('recovers an unknown original operation in the reading tool while its message is outside the loaded window', async () => {
   vi.spyOn(api.landmarks, 'apply').mockImplementationOnce(async value => { await store.apply(value, actor); throw new Error('Original reply unavailable') })
@@ -253,14 +268,14 @@ it('explicitly reviews the original missing-point rejection and unlocks the othe
 it('reconciles its original operation on explicit reopen after another reading tool confirms it', async () => {
   vi.spyOn(api.landmarks, 'apply').mockImplementationOnce(async value => { await store.apply(value, actor); throw new Error('Original receipt unavailable') })
   await render(<><SaveConversationLandmark reference={ref()}/><ConversationLandmarkList reference={scope} reveal={async () => ({ kind: 'located' })} active/></>)
-  await openBookmarkOptions(named('Save to Today’s Daily')); await edit('Same original intent'); await submit(); await until(() => expect(button('Check original save')?.disabled).toBe(false)); await click(named('Close Name reading point'))
+  await openBookmarkOptions(named('Save to Today’s Daily')); await edit('Same original intent'); await submit(); await until(() => expect(button('Check original save')?.disabled).toBe(false)); await click(named('关闭命名阅读点'))
   await click(named('Reading points')); await until(() => expect(button('Check original save')?.disabled).toBe(false)); await confirmObservedSave(); await until(() => expect(Object.keys(useAppStore.getState().conversationLandmarkIntents)).toHaveLength(0)); await click(named('Close Reading points'))
-  await openBookmarkOptions(named('Save to Today’s Daily')); await until(savedStatus); await click(named('Close Name reading point')); await openBookmarkOptions(named('Save to Today’s Daily')); expect(input().readOnly).toBe(false); expect(input().value).toBe(''); expect(api.landmarks.apply).toHaveBeenCalledTimes(2)
+  await openBookmarkOptions(named('Save to Today’s Daily')); await until(savedStatus); await click(named('关闭命名阅读点')); await openBookmarkOptions(named('Save to Today’s Daily')); expect(input().readOnly).toBe(false); expect(input().value).toBe(''); expect(api.landmarks.apply).toHaveBeenCalledTimes(2)
 })
 it('hands initial focus to the original popup only after its floating position becomes visible', async () => {
   await render(<><SaveConversationLandmark reference={ref()}/><ConversationLandmarkList reference={scope} reveal={async () => ({ kind: 'located' })} active/></>)
   await openBookmarkOptions(named('Save to Today’s Daily')); await until(() => expect(document.activeElement).toBe(input())); expect(document.querySelector<HTMLElement>('.conversation-landmark')!.style.visibility).toBe('visible')
-  await click(named('Close Name reading point')); await click(named('Reading points')); await until(() => expect(document.activeElement).toBe(named('Close Reading points'))); expect(document.querySelector<HTMLElement>('.conversation-landmark')!.style.visibility).toBe('visible')
+  await click(named('关闭命名阅读点')); await click(named('Reading points')); await until(() => expect(document.activeElement).toBe(named('Close Reading points'))); expect(document.querySelector<HTMLElement>('.conversation-landmark')!.style.visibility).toBe('visible')
 })
 it('preserves IME Enter as editing rather than creating a reading point', async () => {
   await render(<SaveConversationLandmark reference={ref()}/>); await openBookmarkOptions(named('Save to Today’s Daily')); await edit('组字中的名字')

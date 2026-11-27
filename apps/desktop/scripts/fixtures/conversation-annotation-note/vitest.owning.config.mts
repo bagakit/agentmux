@@ -21,7 +21,7 @@ export default defineConfig({
       const changes: Record<string, { file: string; from: string; to: string }> = {
         'auto-editor': { file: 'ConversationAnnotationNote.tsx', from: 'setOpened(false); setCopied(false);', to: 'setEdit({ key: crypto.randomUUID(), target, sessionId: sourceSessionId }); setOpened(true); setSelection(null); setCopied(false);' },
         'copy-note': { file: 'ConversationAnnotationNote.tsx', from: 'platform.copyText(original.target.quote,', to: "platform.copyText('wrong selection'," },
-        'retarget-draft': { file: 'ConversationAnnotationNote.tsx', from: 'if (edit && note.trim() && !sameTarget(edit, selection))', to: 'if (false && edit && note.trim() && !sameTarget(edit, selection))' },
+        'retarget-draft': { file: 'ConversationAnnotationNote.tsx', from: 'if (edit && note.trim() && !sameTarget(edit, next))', to: 'if (false && edit && note.trim() && !sameTarget(edit, next))' },
         'close-discards': { file: 'ConversationAnnotationNote.tsx', from: 'onClick={close}><X', to: 'onClick={discard}><X' },
         'clear-failure': { file: 'ConversationAnnotationNote.tsx', from: 'setError(`无法将批注加入回复草稿', to: "setNote(''); setError(`无法将批注加入回复草稿" },
         'wrong-range': { file: 'ConversationAnnotationNote.tsx', from: 'left: rect.left, top: rect.bottom - 1', to: 'left: 0, top: rect.bottom - 1' },

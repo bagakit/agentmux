@@ -6,6 +6,7 @@ import base from './vitest.launch-choice-details.config.mts'
 
 const root = resolve(import.meta.dirname, '../../..')
 const mutations = {
+  'expose-record-id': ['apps/desktop/src/renderer/src/components/ConversationLandmarks.tsx', '<details className="conversation-landmark__provenance">', '<details open className="conversation-landmark__provenance">'],
   'detach-knowledge': ['packages/client-ui/src/components/ConversationActionMenu.tsx', 'return target ? createPortal(children(), target) : null', "return target && section !== 'knowledge' ? createPortal(children(), target) : null"],
   'retarget-passage': ['packages/client-ui/src/components/ConversationActionMenu.tsx', 'range.selectNodeContents(node)', 'range.selectNodeContents(part)'],
   'detach-reply': ['packages/client-ui/src/components/ConversationReactionActions.tsx', 'onSelect={() => { void send(definition) }}', 'onSelect={() => {}}']
@@ -23,4 +24,4 @@ export default defineConfig({ ...base, plugins: [...(base.plugins ?? []), {
     return { code: changed, map: null }
   }
 }], test: { ...base.test, include: ['apps/desktop/test/conversation-landmarks.test.tsx',
-  'apps/desktop/test/session-pane-reactions.integration.test.tsx'], passWithNoTests: false, fileParallelism: false } })
+  'apps/desktop/test/session-pane-reactions.integration.test.tsx', 'apps/desktop/test/recall-knowledge-cards.test.tsx'], passWithNoTests: false, fileParallelism: false } })
