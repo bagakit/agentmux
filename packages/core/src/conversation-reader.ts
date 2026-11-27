@@ -378,7 +378,7 @@ async function inspectBatch(ref: ConversationRef, port: ConversationReaderPort, 
       const failure = unavailable(native, error, state.position.native ?? undefined)
       failure.gaps = failure.gaps.map(gap => ({ ...gap, continuation: encode({ ...ref, version: 1, mode: 'inspect', scope: { sources: [native] },
         ...(state.processDetails ? { processDetails: state.processDetails } : {}), ...(state.inputProjection ? { inputProjection: state.inputProjection } : {}),
-        checkpoint: { ...ref, scope: { sources: [native] }, cuts: state.checkpoint?.cuts.filter(cut => cut.kind === 'native') ?? [] },
+        checkpoint: { ...state.checkpoint!, scope: { sources: [native] }, cuts: state.checkpoint!.cuts.filter(cut => cut.kind === 'native') },
         position: { ...(state.position.native === undefined ? {} : { native: state.position.native }), capturedBefore: null } }) }))
       coverage[coverage.findIndex(c => c.source.kind === 'native')] = failure;
       after.unavailable = [...(after.unavailable ?? []).filter(value => value.source.kind !== 'native'), failure]
@@ -406,7 +406,7 @@ async function inspectBatch(ref: ConversationRef, port: ConversationReaderPort, 
       const failure = unavailable(captured, error)
       failure.gaps = failure.gaps.map(gap => ({ ...gap, continuation: encode({ ...ref, version: 1, mode: 'inspect', scope: { sources: [captured] },
         ...(state.processDetails ? { processDetails: state.processDetails } : {}), ...(state.inputProjection ? { inputProjection: state.inputProjection } : {}),
-        checkpoint: { ...ref, scope: { sources: [captured] }, cuts: state.checkpoint?.cuts.filter(cut => cut.kind === 'captured') ?? [] },
+        checkpoint: { ...state.checkpoint!, scope: { sources: [captured] }, cuts: state.checkpoint!.cuts.filter(cut => cut.kind === 'captured') },
         position: { native: null, ...(state.position.capturedCut ? { capturedCut: state.position.capturedCut } : {}), ...(state.position.capturedBefore === undefined ? {} : { capturedBefore: state.position.capturedBefore }) } }) }))
       coverage[coverage.findIndex(value => value.source.kind === 'captured')] = failure
       after.unavailable = [...(after.unavailable ?? []).filter(value => value.source.kind !== 'captured'), failure]
