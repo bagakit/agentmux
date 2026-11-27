@@ -1,4 +1,6 @@
 import { AgentMuxError } from './errors.js'
+import { sameNativeHandle } from './agent-session-identity.js'
+import { matchesProviderNativeSessionTarget } from './agent-native-locator.js'
 import { normalizeAgentInteractionResponse } from './agent-interaction.js'
 import { agentInteractionRequestsMatch } from './agent-interaction-state.js'
 import { mintObjectId } from './object-id.js'
@@ -222,9 +224,12 @@ export class AgentMuxAcpBridge {
   }
 
   /** Capture the original callback before Core awaits durable dispatch admission. */
-  prepareInteractionResponse(request: AgentMuxInteractionRequest, response: AgentMuxInteractionResponse): () => Promise<void> {
+  prepareInteractionResponse(request: AgentMuxInteractionRequest, response: AgentMuxInteractionResponse, currentHandle?: AgentNativeSessionHandle): () => Promise<void> {
     const target = this.interactionTarget(request)
-    if (!target) throw new AgentMuxError('The original ACP interaction callback is unavailable.', 'AGENT_INTERACTION_UNCONFIRMED')
+    const original = target && this.nativeHandle(target.bound)
+    if (!target || (currentHandle && !sameNativeHandle(original, currentHandle) && !matchesProviderNativeSessionTarget(original, currentHandle))) {
+      throw new AgentMuxError('The original ACP interaction callback is unavailable.', 'AGENT_INTERACTION_UNCONFIRMED')
+    }
     const { agentSessionId } = request
     const { bound, pending } = target
     const explicit = normalizeAgentInteractionResponse(pending.request, response)

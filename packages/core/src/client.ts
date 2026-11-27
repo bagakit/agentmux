@@ -10268,7 +10268,7 @@ export class AgentMuxClient {
             !sameNativeHandle(current.nativeHandle, canonical.nativeHandle))
           throw new AgentMuxError('The exact original ACP interaction callback is unavailable.', 'AGENT_INTERACTION_UNCONFIRMED')
         context?.requestSignal?.throwIfAborted()
-        claim.respond = this.acp.prepareInteractionResponse(request, response)
+        claim.respond = this.acp.prepareInteractionResponse(request, response, current.nativeHandle)
         return interactionReceiptPatch(current, input.operationId, { delivery: 'unknown' })
       })
       if (!claim.respond) return
