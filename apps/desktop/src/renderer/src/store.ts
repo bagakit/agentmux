@@ -1614,7 +1614,8 @@ export type AppState = GitReadingActions & {
   setFocusTimelineRuler(preferences: FocusRulerPreferences): void
   focusExecutionSession(id: string | null, reference?: WorkbenchProjectionSelection, options?: { navigate?: boolean; placeRunning?: boolean; identity?: AgentFocusHistoryIdentity }): boolean
   conversationRevealIntent: ConversationRevealIntent | null
-  revealConversationItem(itemRef: ConversationItemRef, routeHostId?: string): Promise<MailboxMessageNavigationResult>
+  revealConversationItem(itemRef: ConversationItemRef, routeHostId?: string,
+    selectPresentation?: (presentationSessionId: string, location: WorkbenchProjectionSelection) => void | boolean): Promise<MailboxMessageNavigationResult>
   selectMainRegion(reference: WorkbenchProjectionSelection, expected?: AgentMuxDesktopSpaceSelection | null): boolean
   focusPmoSession(id: string | null): void
   selectedDemandId: string | null
@@ -11063,27 +11064,45 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     if (current?.requestId === requestId && current.pending) set({ focusAgentReveal: { ...current, pending: false } })
   },
   clearFocusAgentReveal() { set({ focusAgentReveal: null }) },
-  revealConversationItem(itemRef, routeHostId = itemRef.hostId) {
+  revealConversationItem(itemRef, routeHostId = itemRef.hostId, selectPresentation) {
     get().conversationRevealIntent?.complete({ kind: 'cancelled' })
-    const state = get(), reference = state.agentFocus.execution.reference
-    const session = sessionPresentationById(state.sessions).get(itemRef.agentSessionId)
-    if (!reference || session?.kind !== 'agent' || session.control.hostId !== routeHostId ||
-      !confirmedFocusReference(state, itemRef.agentSessionId, reference) ||
-      !sameWorkbenchProjectionSelection(mainRegionReference(state.workbenchSpaceSelection), reference)) {
-      return Promise.resolve({ kind: 'unavailable', itemRef: { ...itemRef, source: { ...itemRef.source } }, message: 'Original location is unconfirmed. Choose its confirmed existing location; the recorded content and workface are kept.' })
+    const frozenRef = { ...itemRef, source: { ...itemRef.source } }
+    const unavailable = () => Promise.resolve<MailboxMessageNavigationResult>({ kind: 'unavailable', itemRef: frozenRef,
+      message: 'Original location is unconfirmed. Choose its confirmed existing location; the recorded content and workface are kept.' })
+    const before = get()
+    const held = mainRegionReference(before.workbenchSpaceSelection)
+    const matches = (agentSessionPresentationIndex(before.sessions).get(frozenRef.agentSessionId) ?? [])
+      .filter(session => session.control.hostId === routeHostId && session.control.agentSessionId === frozenRef.agentSessionId &&
+        uniqueSessionPresentation(before.sessions, session.id) === session)
+    const selected = held ? matches.find(session => confirmedFocusReference(before, session.id, held)) : undefined
+    const catalog = !selected && selectPresentation && matches.length ? workbenchSelectionCatalog(before) : null
+    const candidates = selected && held ? [{ session: selected, reference: held }]
+      : catalog ? matches.flatMap(session => sessionWorkbenchReferences(before.tabs, catalog, session.id)
+        .map(reference => ({ session, reference }))) : []
+    if (candidates.length !== 1) return unavailable()
+    const { session, reference } = candidates[0]!
+    const presentationSessionId = session.id, runId = session.control.run.runId
+    if (selectPresentation?.(presentationSessionId, reference) === false) return unavailable()
+    const state = get()
+    const ownsPresentation = (current: AppState) => {
+      const live = uniqueSessionPresentation(current.sessions, presentationSessionId)
+      return live?.kind === 'agent' && live.control.hostId === routeHostId &&
+        live.control.agentSessionId === frozenRef.agentSessionId && live.control.run.runId === runId
     }
+    if (!ownsPresentation(state) || !confirmedFocusReference(state, presentationSessionId, reference) ||
+      !sameWorkbenchProjectionSelection(mainRegionReference(state.workbenchSpaceSelection), reference)) return unavailable()
     // This stores no record body, reader or lifecycle. Later focus cannot retarget it.
-    const frozenRef = { ...itemRef, source: { ...itemRef.source } }, frozenLocation = { ...reference }
+    const frozenLocation = { ...reference }
     return new Promise(resolve => {
       let finished = false
       let unsubscribe = () => {}
       const changedIntent = () => intent.complete({ kind: 'cancelled' })
       const intent: ConversationRevealIntent = {
-        itemRef: frozenRef, routeHostId, reference: frozenLocation, claimed: false,
+        itemRef: frozenRef, routeHostId, presentationSessionId, reference: frozenLocation, claimed: false,
         isCurrent: () => {
-          const current = get(), live = sessionPresentationById(current.sessions).get(frozenRef.agentSessionId)
+          const current = get()
           return !finished && current.conversationRevealIntent === intent && current.mainSurface === state.mainSurface &&
-            live?.kind === 'agent' && live.control.hostId === routeHostId &&
+            ownsPresentation(current) && confirmedFocusReference(current, presentationSessionId, frozenLocation) &&
             sameWorkbenchProjectionSelection(mainRegionReference(current.workbenchSpaceSelection), frozenLocation)
         },
         complete: result => {

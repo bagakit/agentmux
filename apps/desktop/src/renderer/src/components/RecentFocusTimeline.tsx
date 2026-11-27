@@ -777,7 +777,8 @@ export const RecentFocusTimeline = memo(function RecentFocusTimeline({ entries, 
   const observations = useMemo(() => observeFocusInputTracks(entries), [entries])
   const inputSources = useMemo(() => {
     const available = new Map(contexts.filter(context => context.kind === 'agent').flatMap(context => {
-      const reference = context.access ? context.access.conversationReference : { hostId: context.hostId, agentSessionId: context.id }
+      const reference = context.access ? context.access.conversationReference
+        : { hostId: context.control?.hostId ?? context.hostId, agentSessionId: context.control?.agentSessionId ?? context.id }
       const port = context.access ? context.access.conversationPort : api.conversation
       if (!reference || !port) return [] // An unconfirmed original target never selects the local reader.
       return [[context.id, { id: context.id, name: context.name, workspaceName: context.workspaceName, reference, port,
@@ -809,7 +810,7 @@ export const RecentFocusTimeline = memo(function RecentFocusTimeline({ entries, 
     // An explicit return must retain the original body and any unavailable diagnosis.
     const returningToOriginal = inspected?.interactive && (inspected.recipient
       ? inspected.recipient.id === currentSessionId && inspected.recipient.hostId === context?.hostId
-      : inspected.message?.agentSessionId === (context?.access?.conversationReference?.agentSessionId ?? currentSessionId) &&
+      : inspected.message?.agentSessionId === (context?.access?.conversationReference?.agentSessionId ?? context?.control?.agentSessionId ?? currentSessionId) &&
         selected?.kind === 'agent' && inspected.message.executionHostId === selected.control.hostId)
     if (currentSessionId !== null && observedFocusSession.current !== currentSessionId && !returningToOriginal) { setPreview(null); setReaderOpen(false) }
     else setPreview(current => current?.interactive ? current : null)

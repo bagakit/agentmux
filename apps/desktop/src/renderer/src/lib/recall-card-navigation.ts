@@ -6,7 +6,6 @@ import { useAppStore } from '../store'
 import { presentKnowledgeSurface } from './knowledge-surface-navigation'
 import { openNotebookFile, openNotebookPage, resolveNotebookPageWorkface } from './recall-notebooks'
 import { canvasSharedObservation } from './note-canvas-model'
-import { sessionPresentationById } from './session-presentation'
 
 type CardNoteAddress = Pick<NotebookPage, 'noteId' | 'resource' | 'title' | 'workface'> & Partial<Pick<NotebookPage, 'notebookId'>>
 export type RecallDestination = { page: CardNoteAddress; blockId: string; title?: string }
@@ -44,12 +43,13 @@ export async function openRecallCardNote(page: CardNoteAddress, blockId: string 
 }
 
 export async function openRecallCardRecord(card: RecallCard): Promise<boolean> {
-  const state = useAppStore.getState(), session = sessionPresentationById(state.sessions).get(card.reference.agentSessionId)
-  if (session?.kind !== 'agent' || session.control.hostId !== card.routeHostId || !state.focusExecutionSession(card.reference.agentSessionId)) {
-    return false
-  }
-  state.setMainSurface('agents')
-  const result = await useAppStore.getState().revealConversationItem(card.reference, card.routeHostId)
-  if (result.kind === 'unavailable') state.reportError(new Error(result.message), { kind: 'indeterminate' })
-  return true
+  const state = useAppStore.getState()
+  let openedWorkface = false
+  const result = await state.revealConversationItem(card.reference, card.routeHostId, (presentationSessionId, location) => {
+    if (!state.focusExecutionSession(presentationSessionId, location)) return false
+    openedWorkface = true
+    state.setMainSurface('agents')
+  })
+  if (openedWorkface && result.kind === 'unavailable') state.reportError(new Error(result.message), { kind: 'indeterminate' })
+  return openedWorkface
 }

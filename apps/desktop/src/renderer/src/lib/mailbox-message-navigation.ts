@@ -15,6 +15,7 @@ export type RevealConversationItem = (itemRef: ConversationItemRef, routeHostId?
 export type ConversationRevealIntent = {
   itemRef: ConversationItemRef
   routeHostId: string
+  presentationSessionId: string
   reference: WorkbenchProjectionSelection
   claimed: boolean
   isCurrent(): boolean

@@ -522,7 +522,8 @@ export function SessionPane({
     active: visible })
   const incomingReveal = useAppStore(state => {
     const intent = state.conversationRevealIntent
-    return intent?.itemRef.agentSessionId === sessionId && intent.itemRef.hostId === executionHostId ? intent : null
+    return intent?.presentationSessionId === sessionId && intent.routeHostId === agentControl?.hostId &&
+      intent.itemRef.agentSessionId === agentControl.agentSessionId ? intent : null
   })
   // One fact/observation owner, with demand from every actually visible reading stage.
   const activityDemand = canReadConversation &&
@@ -1340,7 +1341,7 @@ export function SessionPane({
     ...(!inlineHistory && historyOpen ? { onClose: closeHistory, returnLabel: pendingAgentRestore ? 'Session' : viewMode === 'terminal' ? 'Terminal' : 'Activity' } : {})
   } : undefined
   const activityProps: ComponentProps<typeof ActivityView> = {
-    sessionId: session.id, onReadingSpeakers,
+    sessionId: session.kind === 'agent' ? session.control.agentSessionId : session.id, onReadingSpeakers,
     ...(session.kind === 'agent' ? { executionHostId: session.control.hostId, ...(conversationReading ? { conversationReading } : {}) } : {}),
     ...(restorePresentation ? { readingNotice: <div className="activity-feed__read-notice" role="status"><strong>{restorePresentation.title}</strong><span>{restorePresentation.detail}</span></div> } : {}),
     ...(!restorePresentation && recoverableFrontendNotice ? { readingNotice: <div className="activity-feed__read-notice" role="status"><strong>{recoverableFrontendNotice.title}</strong><span>{recoverableFrontendNotice.detail}</span></div> } : {}),

@@ -284,7 +284,7 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
     dismissProjectLauncher()
     clearReveal()
     const source = executionTargets.current.contexts.find(context => context.id === id)?.access
-    if (source) { source.select(); return }
+    if (source && !reference) { source.select(); return }
     const aliases = executionTargets.current.aliases.get(focusContextIdentityKey(executionTargets.current.ordinaryRows.find(context => context.id === id)?.hostId ?? '', id))
     if (!reference && aliases) {
       const current = useAppStore.getState()
@@ -347,13 +347,7 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
     else if (revealedContext.lane === 'pmo') focusPmoSession(revealedContext.context.id)
   }, [agentReveal, visible, revealedContext, catalogue.available, catalogue.error, finishReveal, storedFocusExecutionSession, focusPmoSession])
   const revealFocusRecord = useCallback<RevealConversationItem>(async (itemRef, routeHostId = itemRef.hostId) => {
-    const original = sessionPresentationById(useAppStore.getState().sessions).get(itemRef.agentSessionId)
-    if (original?.kind !== 'agent' || original.control.hostId !== routeHostId) {
-      return { kind: 'unavailable', itemRef, message: 'Original Session is unconfirmed. The recorded content remains readable; choose its original Context to inspect the source.' }
-    }
-    // Keep App's original Focus presentation callback, then hand off only a reading intent.
-    focusExecutionSession(itemRef.agentSessionId)
-    const result = await useAppStore.getState().revealConversationItem(itemRef, routeHostId)
+    const result = await useAppStore.getState().revealConversationItem(itemRef, routeHostId, focusExecutionSession)
     if (result.kind === 'unavailable') useAppStore.getState().reportError(new Error(result.message), { kind: 'indeterminate' })
     return result
   }, [focusExecutionSession])
