@@ -36,26 +36,50 @@
   overflow: hidden;
 }
 .conversation-send-receipt .message-disclosure[hidden] { display: none; }
-/* A linked original is a footnote to the readable speech. Expanded originals keep the full bubble width. */
+/* Each linked submission keeps its own trigger and original. Large groups use a wrapping row. */
 .log-turn > .conversation-submissions { grid-column: 1 / -1; display: flex; flex-wrap: wrap; justify-content: flex-end; }
 .log-turn > .conversation-submissions > .conversation-submission { flex: 1 0 100%; }
 .log-turn > .conversation-submissions > .conversation-submission:has(> [data-receipt-tail] > details:not([open])) { flex: 0 0 auto; }
-.log-turn[data-message-bubble]:not([data-message-layout='stacked']) > .conversation-submissions:has(> :only-child > [data-receipt-tail] > details:not([open])) {
-  grid-column: 2; grid-row: 3; align-self: end; justify-self: center;
+.conversation-send-receipt > .message-disclosure > summary[hidden],
+.conversation-send-receipt .message-disclosure__control[hidden] { display: none; }
+.conversation-receipt-mark {
+  display: inline-flex; align-items: center; justify-content: center; gap: 3px; padding: 2px 4px;
+  min-height: var(--conversation-message-action-size, 24px); border: 0; border-radius: var(--radius-sm);
+  background: transparent; color: var(--text-2); font: inherit; font-size: var(--fs-micro); cursor: pointer;
 }
-/* Stacked cards keep the receipt next to the clock in their trailing controls. */
-.log-turn[data-message-layout='stacked']:has(> .conversation-submissions > :only-child > [data-receipt-tail] > details:not([open], [hidden])) {
-  grid-template-columns: minmax(0, 1fr) auto auto;
-  > :is(.log-turn__body, .log-turn__meta, .message-disclosure) { grid-column: 1 / -1; }
-  > .log-turn__head { grid-column: 3; }
-  > .conversation-submissions { grid-column: 2; grid-row: 3; align-self: center; }
+.conversation-receipt-mark > time { display: none; font-variant-numeric: tabular-nums; color: var(--text-3); }
+.conversation-submission:not(:only-child) > .conversation-send-receipt > .message-disclosure__control > button > time { display: inline; }
+.conversation-receipt-mark:hover, .conversation-receipt-mark[aria-expanded='true'] { background: var(--surface-2); color: var(--text); }
+.conversation-receipt-mark:focus-visible, .conversation-receipt-panel__original:focus-visible { outline: 1px solid var(--focus-line); outline-offset: 2px; }
+.conversation-receipt-mark[data-failed], .conversation-receipt-panel__state[data-failed] { color: var(--red-text); }
+.conversation-receipt-panel__state { display: flex; align-items: center; gap: var(--sp-2); margin: 0 0 var(--sp-2); color: var(--text); font-size: var(--fs-meta); }
+.conversation-receipt-panel__facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 3px var(--sp-3); margin: 0; font-size: var(--fs-meta); line-height: 1.45; }
+.conversation-receipt-panel__facts dt { color: var(--text-3); }
+.conversation-receipt-panel__facts dd { margin: 0; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.conversation-receipt-panel__original {
+  display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); width: 100%;
+  margin-top: var(--sp-2); padding: var(--sp-1) var(--sp-2); border: 0; border-radius: var(--radius-sm);
+  background: transparent; color: var(--text-2); font: inherit; font-size: var(--fs-meta); text-align: start; cursor: pointer;
 }
-.conversation-send-receipt[data-receipt-tail] > details:not([open]) > summary {
-  justify-content: center; width: var(--conversation-message-action-size, 24px); min-height: var(--conversation-message-action-size, 24px);
-  padding: 0; border-radius: var(--radius-sm); color: var(--text-2);
+.conversation-receipt-panel__original:hover { background: var(--surface-3); color: var(--text); }
+@container conversation-reading (min-width: 461px) {
+  .log-turn[data-message-bubble]:has(> .conversation-submissions > :only-child > [data-receipt-tail] > .message-disclosure__control:not([hidden])) {
+    max-width: min(calc(100% - 54px), 72ch);
+    > .conversation-submissions { position: absolute; inset-inline-end: calc(100% + 3px); bottom: 0; }
+    .conversation-receipt-mark { width: 44px; min-height: 30px; flex-direction: column; gap: 1px; padding: 2px 0; line-height: 1.1; }
+  }
 }
-.conversation-send-receipt[data-receipt-tail] > details:not([open]) > summary:hover { background: var(--surface-3); color: var(--text); }
-.conversation-send-receipt[data-receipt-tail] > details:not([open]) :is(.conversation-send-receipt__summary > span, .conversation-send-receipt__summary > time, .message-disclosure__action) { display: none; }
+/* The surrounding conversation supplies the container width, including narrow Desktop splits. */
+@container conversation-reading (max-width: 460px) {
+  @supports (anchor-scope: --send-clock) {
+    .log-turn[data-message-bubble]:has(> .log-turn__head > .log-turn__identity > .log-turn__time):has(> .conversation-submissions > :only-child > [data-receipt-tail] > .message-disclosure__control:not([hidden])) {
+      anchor-scope: --send-clock;
+      > .log-turn__head > .log-turn__identity > .log-turn__time { anchor-name: --send-clock; margin-inline-end: 42px; }
+      > .conversation-submissions { position: absolute; position-anchor: --send-clock; left: anchor(right); top: anchor(center); transform: translateY(-50%); }
+      .conversation-receipt-mark { width: 42px; min-height: 28px; flex-direction: column; gap: 1px; padding: 2px 0; line-height: 1.1; }
+    }
+  }
+}
 .conversation-send-receipt__activity { display: inline-flex; align-items: center; margin-inline-end: var(--sp-1); }
 /* Hidden original disclosures keep their DOM and stop their pending visual work. */
 [hidden] .conversation-send-receipt__activity .semantic-icon-motion,
