@@ -12,6 +12,7 @@ export const focusSettingsModule = {
   keywords: 'focus work recent activity hours window project collection topic card sections lanes timeline time ruler time zone reply excerpt density selection selected background fill edge border emphasis accent color preview hover keyboard inputs links demo map motion animation reduced system polygon bezier contours LOD zoom levels information',
   searchTargets: [
     { id: 'recent-activity', title: 'Recent activity window', keywords: 'hours projects timeline' },
+    { id: 'default-agent-pin-mode', title: 'Default Agent pin placement', keywords: 'newly pinned agents pinned and in list pinned only group' },
     { id: 'topic-presentation', title: 'Topics in Collections', keywords: 'topic collection card source sections grouping layout' },
     { id: 'reply-lines', title: 'Reply excerpt lines', keywords: 'density card summary compact context' },
     { id: 'selection-fill', title: 'Selected card background emphasis', keywords: 'selection highlight fill contrast strength' },

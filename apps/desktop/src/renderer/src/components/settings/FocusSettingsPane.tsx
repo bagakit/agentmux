@@ -61,6 +61,10 @@ export function FocusSettingsPane({ preferences, active = true, onSave }: {
         <section className="settings-group" data-settings-preview-group="project-scanning"><header><span>Project scanning</span></header>
           <Choices id="recent-activity" legend="Recent activity window" value={draft.value.recentActivityHours} options={FOCUS_RECENT_ACTIVITY_HOURS.map(value => ({ value, label: value === 168 ? '1 week' : `${value}h` }))} onChange={value => change('recentActivityHours', value, 'board')} />
           <p className="focus-settings-description">Used when you choose Arrange by recent activity. Pinned projects keep your order; other positions stay fixed until you arrange them.</p>
+          <Choices id="default-agent-pin-mode" legend="Default Agent pin placement" value={draft.value.defaultAgentPinMode}
+            options={[{ value: 'both', label: 'Pinned and in list' }, { value: 'pinned-only', label: 'Pinned only' }]}
+            onChange={value => draft.setField('defaultAgentPinMode', value)} />
+          <p className="focus-settings-description">Applies only to newly pinned Agents.</p>
           <Choices id="topic-presentation" legend="Topics in Collections" value={draft.value.topicPresentation} options={[{ value: 'cards', label: 'On Agent cards', hint: 'Keep the Topic beside each task' }, { value: 'sections', label: 'Topic sections', hint: 'Use light headings within each Collection' }]} onChange={value => change('topicPresentation', value, 'board')} />
           <Choices id="reply-lines" legend="Reply excerpt" value={draft.value.replyLines} options={FOCUS_REPLY_LINES.map(value => ({ value, label: `${value} ${value === 1 ? 'line' : 'lines'}`, hint: value === 1 ? 'Scan faster' : value === 2 ? 'Balanced' : 'More context' }))} onChange={value => change('replyLines', value, 'board')} />
           <fieldset className="focus-settings-selection"><legend>Selected cards</legend>

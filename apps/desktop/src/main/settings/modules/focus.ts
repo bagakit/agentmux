@@ -1,4 +1,4 @@
-import { FOCUS_RECENT_ACTIVITY_HOURS, DEFAULT_FOCUS_RECENT_ACTIVITY_HOURS, resolveFocusRecentActivityHours, FOCUS_TOPIC_PRESENTATIONS, resolveFocusTopicPresentation, FOCUS_LINK_DESTINATIONS, DEFAULT_FOCUS_LINK_DESTINATION, resolveFocusLinkDestination, FOCUS_REPLY_LINES, resolveFocusReplyLines, FOCUS_PREVIEW_TRIGGERS, resolveFocusPreviewTrigger, FOCUS_RECENT_INPUTS, resolveFocusRecentInputs, FOCUS_MAP_MOTION, resolveFocusMapMotion, FOCUS_SELECTION_FILL_PERCENT, FOCUS_SELECTION_BORDER_PERCENT, FOCUS_SELECTION_ACCENTS, DEFAULT_FOCUS_SELECTION_ACCENT, resolveFocusSelectionFillPercent, resolveFocusSelectionBorderPercent, resolveFocusSelectionAccent } from '../../../shared/focus-preferences.js'
+import { FOCUS_RECENT_ACTIVITY_HOURS, DEFAULT_FOCUS_RECENT_ACTIVITY_HOURS, resolveFocusRecentActivityHours, FOCUS_TOPIC_PRESENTATIONS, resolveFocusTopicPresentation, FOCUS_AGENT_PIN_MODES, resolveFocusAgentPinMode, FOCUS_LINK_DESTINATIONS, DEFAULT_FOCUS_LINK_DESTINATION, resolveFocusLinkDestination, FOCUS_REPLY_LINES, resolveFocusReplyLines, FOCUS_PREVIEW_TRIGGERS, resolveFocusPreviewTrigger, FOCUS_RECENT_INPUTS, resolveFocusRecentInputs, FOCUS_MAP_MOTION, resolveFocusMapMotion, FOCUS_SELECTION_FILL_PERCENT, FOCUS_SELECTION_BORDER_PERCENT, FOCUS_SELECTION_ACCENTS, DEFAULT_FOCUS_SELECTION_ACCENT, resolveFocusSelectionFillPercent, resolveFocusSelectionBorderPercent, resolveFocusSelectionAccent } from '../../../shared/focus-preferences.js'
 import type { AppConfig } from '../../../shared/contracts.js'
 import { enumSetting, integerSetting, invalid, type ScalarSetting } from '../scalar-setting.js'
 import { parseFocusProjects } from '../../../shared/focus-project-preferences.js'
@@ -29,6 +29,9 @@ export const focusSettings = [
   enumSetting('focus.topicPresentation', FOCUS_TOPIC_PRESENTATIONS, resolveFocusTopicPresentation(undefined),
     config => resolveFocusTopicPresentation(config.focus?.topicPresentation),
     (config, topicPresentation) => ({ ...config, focus: { recentActivityHours: resolveFocusRecentActivityHours(config.focus?.recentActivityHours), ...config.focus, topicPresentation } })),
+  enumSetting('focus.defaultAgentPinMode', FOCUS_AGENT_PIN_MODES, resolveFocusAgentPinMode(undefined),
+    config => resolveFocusAgentPinMode(config.focus?.defaultAgentPinMode),
+    (config, defaultAgentPinMode) => ({ ...config, focus: { recentActivityHours: resolveFocusRecentActivityHours(config.focus?.recentActivityHours), ...config.focus, defaultAgentPinMode } })),
   enumSetting('focus.linkDestination', FOCUS_LINK_DESTINATIONS, DEFAULT_FOCUS_LINK_DESTINATION,
     config => resolveFocusLinkDestination(config.focus?.linkDestination),
     (config, linkDestination) => ({ ...config, focus: { recentActivityHours: resolveFocusRecentActivityHours(config.focus?.recentActivityHours),

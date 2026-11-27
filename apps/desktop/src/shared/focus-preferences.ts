@@ -4,7 +4,7 @@ import type { FocusZonePresentation } from './focus-zone-presentation'
 
 import { resolveFocusRecentActivityHours, type FocusRecentActivityHours } from '@agentmux/client-ui/focus-order'
 export { FOCUS_RECENT_ACTIVITY_HOURS, DEFAULT_FOCUS_RECENT_ACTIVITY_HOURS, resolveFocusRecentActivityHours, type FocusRecentActivityHours } from '@agentmux/client-ui/focus-order'
-export type FocusPreferences = { recentActivityHours: FocusRecentActivityHours; topicPresentation?: FocusTopicPresentation; zonePresentations?: readonly FocusZonePresentation[]; linkDestination?: FocusLinkDestination; replyLines?: FocusReplyLines; previewTrigger?: FocusPreviewTrigger; recentInputs?: FocusRecentInputs; mapMotion?: FocusMapMotion; map?: FocusMapPreferences; projects?: readonly FocusProjectPreference[]; selectionFillPercent?: number; selectionBorderPercent?: number; selectionAccent?: FocusSelectionAccent }
+export type FocusPreferences = { recentActivityHours: FocusRecentActivityHours; topicPresentation?: FocusTopicPresentation; defaultAgentPinMode?: FocusAgentPinMode; zonePresentations?: readonly FocusZonePresentation[]; linkDestination?: FocusLinkDestination; replyLines?: FocusReplyLines; previewTrigger?: FocusPreviewTrigger; recentInputs?: FocusRecentInputs; mapMotion?: FocusMapMotion; map?: FocusMapPreferences; projects?: readonly FocusProjectPreference[]; selectionFillPercent?: number; selectionBorderPercent?: number; selectionAccent?: FocusSelectionAccent }
 /** Minimum project visibility guarantee, independent of a shorter sorting preference. */
 export const FOCUS_RECENT_PROJECT_HOURS = 48
 
@@ -12,6 +12,12 @@ export const FOCUS_TOPIC_PRESENTATIONS = ['cards', 'sections'] as const
 export type FocusTopicPresentation = typeof FOCUS_TOPIC_PRESENTATIONS[number]
 export function resolveFocusTopicPresentation(value: unknown): FocusTopicPresentation {
   return value === 'cards' ? 'cards' : 'sections'
+}
+
+export const FOCUS_AGENT_PIN_MODES = ['both', 'pinned-only'] as const
+export type FocusAgentPinMode = typeof FOCUS_AGENT_PIN_MODES[number]
+export function resolveFocusAgentPinMode(value: unknown): FocusAgentPinMode {
+  return value === 'pinned-only' ? 'pinned-only' : 'both'
 }
 
 export const FOCUS_LINK_DESTINATIONS = ['region', 'tab'] as const
@@ -61,6 +67,6 @@ export function resolveFocusSelectionAccent(value: unknown): FocusSelectionAccen
 /** General Focus choices do not own personal project notes, pin order or collapse intent. */
 export function resolveFocusPreferences(value: FocusPreferences | undefined): Required<Omit<FocusPreferences, 'projects' | 'zonePresentations'>> {
   return { recentActivityHours: resolveFocusRecentActivityHours(value?.recentActivityHours), topicPresentation: resolveFocusTopicPresentation(value?.topicPresentation), linkDestination: resolveFocusLinkDestination(value?.linkDestination),
-    replyLines: resolveFocusReplyLines(value?.replyLines), previewTrigger: resolveFocusPreviewTrigger(value?.previewTrigger), recentInputs: resolveFocusRecentInputs(value?.recentInputs), mapMotion: resolveFocusMapMotion(value?.mapMotion), map: resolveFocusMapPreferences(value?.map),
+    defaultAgentPinMode: resolveFocusAgentPinMode(value?.defaultAgentPinMode), replyLines: resolveFocusReplyLines(value?.replyLines), previewTrigger: resolveFocusPreviewTrigger(value?.previewTrigger), recentInputs: resolveFocusRecentInputs(value?.recentInputs), mapMotion: resolveFocusMapMotion(value?.mapMotion), map: resolveFocusMapPreferences(value?.map),
     selectionFillPercent: resolveFocusSelectionFillPercent(value?.selectionFillPercent), selectionBorderPercent: resolveFocusSelectionBorderPercent(value?.selectionBorderPercent), selectionAccent: resolveFocusSelectionAccent(value?.selectionAccent) }
 }

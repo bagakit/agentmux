@@ -9,7 +9,7 @@ import { DEFAULT_NOTIFICATION_MODE_ID, DEFAULT_NOTIFICATION_SOUND } from './noti
 import { resolveA2ANotifications } from './a2a-preferences'
 import { DEFAULT_PERFORMANCE_PREFERENCES, DEFAULT_MOBILE_CONNECTION_PREFERENCES } from './toolkit-preferences'
 import { resolveUserProfile, type UserProfile } from '@agentmux/host/mote-model'
-import { resolveFocusRecentActivityHours, resolveFocusTopicPresentation, resolveFocusLinkDestination, resolveFocusReplyLines, resolveFocusPreviewTrigger, resolveFocusRecentInputs, resolveFocusMapMotion, resolveFocusSelectionFillPercent, resolveFocusSelectionBorderPercent, resolveFocusSelectionAccent } from './focus-preferences'
+import { resolveFocusRecentActivityHours, resolveFocusTopicPresentation, resolveFocusAgentPinMode, resolveFocusLinkDestination, resolveFocusReplyLines, resolveFocusPreviewTrigger, resolveFocusRecentInputs, resolveFocusMapMotion, resolveFocusSelectionFillPercent, resolveFocusSelectionBorderPercent, resolveFocusSelectionAccent } from './focus-preferences'
 import { resolveFocusMapPreferences, type FocusMapPreferences } from './focus-map-preferences'
 import { DEFAULT_GOAL_LOOP, resolveGoalsCommonActions, resolveGoalsPreferences, resolveGoalWorkflowPreferences, resolveGoalFreshness, type GoalsPreferences, type GoalWorkflowPreferences, type GoalFreshnessPreferences } from '@agentmux/host/goals-preferences'
 import { resolveNotesPreferences, type NotesPreferences } from './notes-preferences'
@@ -53,7 +53,7 @@ const preferenceDomains = new Map<string, PreferenceDomain>(Object.entries({
   continuity: { resolve: value => normalizeAgentContinuityPolicy(value as Partial<AgentMuxContinuityPolicy> | undefined), merge: 'authored' },
   profile: { resolve: value => resolveUserProfile(value as Partial<UserProfile> | undefined), merge: 'resolved' },
   focus: { resolve: value => value ?? { recentActivityHours: resolveFocusRecentActivityHours(undefined) }, merge: 'resolved', fields: {
-    recentActivityHours: resolveFocusRecentActivityHours, topicPresentation: resolveFocusTopicPresentation,
+    recentActivityHours: resolveFocusRecentActivityHours, topicPresentation: resolveFocusTopicPresentation, defaultAgentPinMode: resolveFocusAgentPinMode,
     linkDestination: resolveFocusLinkDestination, replyLines: resolveFocusReplyLines, previewTrigger: resolveFocusPreviewTrigger,
     recentInputs: resolveFocusRecentInputs, mapMotion: resolveFocusMapMotion, selectionFillPercent: resolveFocusSelectionFillPercent,
     selectionBorderPercent: resolveFocusSelectionBorderPercent, selectionAccent: resolveFocusSelectionAccent, projects: value => value ?? [], zonePresentations: value => value ?? []
