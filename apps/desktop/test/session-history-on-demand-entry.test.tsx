@@ -4,7 +4,9 @@ import { expect, it, vi } from 'vitest'
 import { fixture, NOW } from './fixtures/focus-history-public'
 import { composerSession } from './helpers/composer-dom-fixture'
 import { LauncherResumePicker } from '../src/renderer/src/components/LauncherResumePicker'
+import { SessionConnectingSurface } from '../src/renderer/src/components/SessionConnectingSurface'
 import { SessionPane } from '../src/renderer/src/components/SessionPane'
+import { api } from '../src/renderer/src/lib/api'
 import { useAppStore } from '../src/renderer/src/store'
 
 vi.mock('../src/renderer/src/components/TerminalView', () => ({ TerminalView: () => null }))
@@ -68,4 +70,29 @@ it('Launcher Resume reads a selected captured-only result without preloading ano
   await act(async () => another!.click())
   await h.wait(() => expect(details()?.textContent).toContain('Another retained result'))
   expect(h.calls.timeline.mock.calls.map(([control]) => control.agentSessionId)).toEqual([h.original.id, h.other.id])
+})
+
+it('a visible original restore stage reads one bounded captured recap when its native excerpt is unavailable', async () => {
+  const h = await coldHistory()
+  const readCaptured = vi.spyOn(api.sessions, 'readHistory')
+  const restore = vi.fn()
+  const render = (visible: boolean) => act(async () => h.root.render(<SessionConnectingSurface phase="restore"
+    session={h.original.control} presentationId={h.original.id} surfaceKind="agent" visible={visible}
+    actions={<button type="button" onClick={restore}>Continue original</button>} />))
+  await render(false)
+  expect(readCaptured).not.toHaveBeenCalled()
+  expect(h.calls.page).not.toHaveBeenCalled()
+  await render(true)
+  await h.wait(() => expect(h.element.querySelector('.session-recap__excerpt')?.textContent ?? '').toContain(`Original completed result ${URL}`))
+  expect(h.element.querySelector('.session-recap__source')?.textContent).toContain('Captured conversation')
+  expect(h.calls.page.mock.calls).toHaveLength(1)
+  await h.button('Continue original')
+  expect(restore).toHaveBeenCalledTimes(1)
+  expect(readCaptured).toHaveBeenCalledExactlyOnceWith({ hostId: h.reference.hostId, agentSessionId: h.original.id },
+    { source: 'captured', limit: 6 }, { signal: expect.any(AbortSignal) })
+  expect(h.calls.timeline).not.toHaveBeenCalled()
+  expect(useAppStore.getState().agentComposerDrafts[h.original.id]).toBe(DRAFT)
+  await render(false)
+  await render(true)
+  expect(readCaptured).toHaveBeenCalledTimes(1)
 })

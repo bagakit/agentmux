@@ -30,6 +30,10 @@ beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   useAppStore.setState({ timelines: {} })
   vi.spyOn(api.sessions, 'historyPage').mockResolvedValue(page())
+  vi.spyOn(api.sessions, 'readHistory').mockImplementation(async (reference, options) => ({
+    ...reference, source: options.source, revision: '0'.repeat(64), availability: 'empty',
+    order: 'newest-first', items: [], nextCursor: null, budgetBytes: 65536
+  }))
   container = document.createElement('div'); document.body.append(container); root = createRoot(container)
 })
 afterEach(async () => {
