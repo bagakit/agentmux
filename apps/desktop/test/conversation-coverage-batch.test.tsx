@@ -1,5 +1,6 @@
 import { processNativeRecordIds } from './helpers/conversation-process-members'
-import { readCapturedHistoryOpening } from '../../../packages/core/src/captured-history'
+import { DatabaseSync } from 'node:sqlite'
+import { commitCapturedMutation, readCapturedHistoryOpening } from '../../../packages/core/src/captured-history'
 import { holdSourceOpening } from '../../../packages/core/test/helpers/settled-conversation-opening'
 import { fixtureEpoch as _followupFixtureEpoch } from "../../../test/fixture-values.mjs"
 // @vitest-environment happy-dom
@@ -580,9 +581,19 @@ it.each(['wheel', 'Earlier'] as const)('a %s demand fills three actual screens e
 
 it('a full captured-only window continues on upward reading and retains its visible captured anchor', async () => {
   const f = await fixture({ total: 0 })
-  for (let n = 0; n < 1500; n++) await f.store.applyTimelineMutation({ type: 'append', agentSessionId: f.reference.agentSessionId,
-    item: { id: `captured-${n}`, agentSessionId: f.reference.agentSessionId, kind: 'user_message', source: 'user', authorHuman: true,
-      title: 'Original input', content: `Captured original input ${n}`, status: 'complete', createdAt: n + 1, updatedAt: n + 1 } })
+  const { agentSessionId } = f.reference
+  await f.store.readCapturedHistory(agentSessionId, { limit: 1 })
+  // Populate the original captured stream before the reader opens it.
+  const seed = new DatabaseSync(f.store.path)
+  try {
+    seed.exec('BEGIN')
+    for (let n = 0; n < 1500; n++) {
+      commitCapturedMutation(seed, { type: 'append', agentSessionId,
+        item: { id: `captured-${n}`, agentSessionId, kind: 'user_message', source: 'user', authorHuman: true,
+          title: 'Original input', content: `Captured original input ${n}`, status: 'complete', createdAt: n + 1, updatedAt: n + 1 } })
+    }
+    seed.exec('COMMIT')
+  } finally { seed.close() }
   await f.activity()
   const sample = () => inspectConversationConsumers({ ...f.reference, records: [] }).consumers[0]!
   const button = () => f.host.querySelector<HTMLButtonElement>('button[title="Read earlier conversation and process records in the original sequence"]')
