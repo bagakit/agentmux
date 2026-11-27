@@ -666,7 +666,7 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
           {busy ? <span><ThemeStatusLoadingIcon size={13} animation="spin" />{unconfirmed || closedRequest ? 'Checking the original request…' : 'Passing the work to your Agent…'}</span>
             : creatingClub ? <span><ThemeStatusLoadingIcon size={13} animation="spin" />Preparing the Mote…</span>
             : <span>{source.derived ? 'The original work is read automatically. Your original session stays here.' : 'Your original session stays here.'}</span>}
-          <button type="button" className="session-takeover__back" onClick={() => close()}>Back<span aria-hidden="true">Esc</span></button>
+          {!ordinary ? <button type="button" className="session-takeover__back" onClick={() => close()}>Back<span aria-hidden="true">Esc</span></button> : null}
         </div>
         {!promotion ? issueFeedback : null}
         {promotion ? <div className="session-takeover__promotion-history">{history}</div> : null}

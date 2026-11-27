@@ -56,11 +56,13 @@
 
 /* Ordinary handoff uses the Launcher's working column and the Derived family artwork. */
 .session-takeover--handoff {
-  container: handoff / inline-size;
+  container: handoff / size;
+  display: grid;
+  grid-template: minmax(0, 1fr) auto minmax(0, 2fr) / minmax(0, 1fr);
   padding: clamp(16px, 4%, 40px);
   background: var(--surface-0);
 }
-.session-takeover--handoff .session-takeover__content { width: min(720px, 100%); }
+.session-takeover--handoff .session-takeover__content { grid-row: 2; width: min(720px, 100%); }
 .session-takeover__heading:has(> .session-takeover__banner) {
   display: grid;
   grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) auto;
@@ -69,7 +71,6 @@
 }
 .session-takeover:not(.session-takeover--handoff) .session-takeover__heading:has(> .session-takeover__banner) {
   min-block-size: 92px;
-  align-items: center;
   padding-block: var(--sp-4);
 }
 .session-takeover:not(.session-takeover--handoff) .session-takeover__heading:has(> .session-takeover__banner) .session-takeover__heading-copy {
@@ -77,11 +78,7 @@
   overflow-wrap: anywhere;
 }
 .session-takeover--handoff .session-takeover__heading {
-  align-items: center;
-  min-block-size: clamp(112px, 23cqi, 172px);
-  padding-block: var(--sp-6);
-  margin: 0;
-  border-bottom: 1px solid var(--line-soft);
+  margin-block-end: var(--sp-7);
 }
 .session-takeover__banner {
   display: block;
@@ -112,10 +109,11 @@
   line-height: 1.08;
   text-wrap: balance;
 }
-.session-takeover--handoff .session-takeover__origin { margin: var(--sp-5) 0 0; gap: var(--sp-3); color: var(--text-2); }
+.session-takeover--handoff .session-takeover__origin { margin: var(--sp-4) 0 0; gap: var(--sp-3); color: var(--text-2); line-height: 1.45; }
 .session-takeover--handoff .session-takeover__origin > .session-takeover__from { flex: none; color: var(--text-3); }
 .session-takeover--handoff .session-takeover__origin > [title] { flex: 0 1 auto; white-space: normal; overflow-wrap: anywhere; }
-.session-takeover--handoff .session-takeover__cancel { align-self: start; color: var(--text-2); background: var(--surface-1); }
+.session-takeover--handoff .session-takeover__cancel { align-self: start; color: var(--text-2); background: transparent; }
+.session-takeover--handoff .session-takeover__cancel:hover { color: var(--text); background: var(--wash-2); }
 .session-takeover__route {
   display: grid;
   grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
@@ -136,15 +134,66 @@
 .session-takeover__nature { margin: var(--sp-2) 0 0; color: var(--text-2); font: var(--fs-meta)/1.5 var(--font-sans); }
 .session-takeover__route .session-takeover__placement .selection-field { margin-top: var(--sp-3); }
 .session-takeover__start { margin: var(--sp-6) 0 var(--sp-3); }
-.session-takeover--handoff .session-takeover__footer { margin-top: var(--sp-2); }
+.session-takeover--handoff .session-takeover__route { padding: 0; border: 0; }
+.session-takeover--handoff .session-takeover__route .selection-field { min-block-size: 36px; border-color: transparent; background: var(--surface-1); }
+.session-takeover--handoff .session-takeover__route .selection-field:is(:hover, [data-state='open']):not(:disabled) { background: var(--surface-2); }
+.session-takeover--handoff .session-takeover__route .selection-field:focus-visible { outline: 2px solid var(--focus-line); outline-offset: 2px; }
+.session-takeover--handoff .session-takeover__route .selection-field > .selection-field__choice { white-space: normal; }
+.session-takeover--handoff .session-takeover__route .selection-field__choice > span:last-child { overflow-wrap: anywhere; }
+.session-takeover--handoff .session-takeover__placement > summary { max-inline-size: 100%; inline-size: fit-content; }
+.session-takeover--handoff .session-takeover__placement > summary:focus-visible { outline: 2px solid var(--focus-line); outline-offset: 3px; border-radius: var(--radius-sm); }
+.session-takeover--handoff .agent-catalog { padding-block: 0 var(--sp-2); }
+.session-takeover--handoff .session-takeover__footer { margin-block-start: var(--sp-6); padding: 0; border: 0; }
 @container handoff (max-width: 460px) {
+  .session-takeover--handoff .session-takeover__content { grid-row: 1 / -1; align-self: start; }
+  .session-takeover--handoff .session-takeover__heading {
+    grid-template-columns: minmax(0, 1fr) clamp(70px, 24cqi, 104px) auto;
+    gap: var(--sp-3);
+    margin-block-end: var(--sp-5);
+  }
+  .session-takeover--handoff .session-takeover__heading-copy { display: contents; }
+  .session-takeover--handoff .session-takeover__heading-copy > h2 { grid-area: 1 / 1; }
+  .session-takeover--handoff .session-takeover__heading-copy > :not(h2) { grid-column: 1 / -1; }
+  .session-takeover--handoff .session-takeover__cancel { grid-area: 1 / -2; inline-size: 36px; block-size: 36px; }
+  .session-takeover--handoff .session-takeover__banner {
+    grid-area: 1 / 2;
+    max-block-size: 64px;
+    object-fit: contain;
+    object-position: center;
+  }
   .session-takeover__route { grid-template-columns: minmax(0, 1fr); }
+  .session-takeover--handoff .session-takeover__origin { align-items: start; gap: var(--sp-2); margin: 0; }
+  .session-takeover--handoff .session-takeover__placement > summary { padding-block: var(--sp-2); }
+  .session-takeover--handoff .agent-picks { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .session-takeover--handoff .agent-pick { gap: var(--sp-2); padding-inline: var(--sp-2); text-align: start; }
+  .session-takeover--handoff .agent-pick strong { white-space: normal; overflow-wrap: anywhere; }
+}
+@container handoff (max-width: 460px) and (max-height: 280px) {
+  .session-takeover--handoff .session-takeover__heading {
+    grid-template-columns: minmax(0, 1fr) 64px auto;
+    margin-block-end: var(--sp-4);
+  }
+}
+@container handoff (max-width: 320px) {
+  .session-takeover--handoff .session-takeover__heading { grid-template-columns: minmax(0, 1fr) auto; }
+  .session-takeover--handoff .session-takeover__heading-copy > h2 { grid-area: 2 / 1 / auto / -1; }
+  .session-takeover--handoff .session-takeover__banner {
+    grid-area: 1 / 1;
+    inline-size: min(100%, 120px);
+    aspect-ratio: 3;
+  }
+}
+@container handoff (max-width: 460px) and (max-height: 170px) {
+  .session-takeover--handoff .session-takeover__heading { grid-template-columns: minmax(0, 1fr) auto; }
+  .session-takeover--handoff .session-takeover__heading-copy > h2 { grid-area: 1 / 1; }
+  .session-takeover--handoff .session-takeover__banner { display: none; }
 }
 
-.agent-surface:has(> .session-takeover--promotion:not([hidden])) { isolation: isolate; }
+/* The Derived workface covers its original inert Region chrome. */
+.agent-surface:has(> :is(.session-takeover--handoff, .session-takeover--promotion):not([hidden])) { isolation: isolate; }
+:is(.session-takeover--handoff, .session-takeover--promotion) { z-index: 45; }
 .workbench-region:has(.session-takeover--promotion:not([hidden])) > .workbench-region__close { visibility: hidden; }
 .session-takeover--promotion {
-  z-index: 45;
   container: agent-promotion / inline-size;
   inset: 0;
   padding: 0;
