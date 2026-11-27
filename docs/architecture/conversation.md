@@ -36,6 +36,12 @@
 | 公共输送 | [`conversation-changes`](../../packages/core/src/conversation-changes.ts) 校验并组装完整的版本化窗口；尚未收齐的 wire fragment 不表示语义节点处于半开状态。来源回执保留在页头；按记录派生的诊断沿事件分片，同一语义包的 `conversationCoverageWithDiagnostics` 供阅读与发布汇总准确来源和目标。 |
 | 客户端消费 | Desktop、Mobile 与 Connectors 消费同一公共 Reader；`projectConversationWindow` 只适配已接受的事件，不重判关联、作者或顺序。 |
 
+客户端有三个独立的决定：
+
+- [完整帧读取](../../packages/client-ui/src/lib/read-conversation-frame.ts)只沿当前帧的分片游标读到收齐。会话窗、Mote 时段和精确原文共用这一步。换页、重放或补开来源在完整帧之间发生，取消和临时窗口的释放由发起读取的消费者负责。
+- [呈现准入](../../packages/client-ui/src/lib/use-conversation-record-layout.ts)按具体记录判断新窗口是否会替换正在选择或操作的 DOM。保留阅读位置的可见行只用于恢复几何位置。用户明确越过分页边缘时，普通行被逐出可以继续翻页。
+- [滚动观察](../../packages/client-ui/src/lib/reading-scroll.ts)用宿主视口的实际高度识别浏览器夹取，并区分程序恢复、显式定位和读者移动。Desktop、Mobile、Mote 共用这一入口；正文末尾与输入框、诊断浮层的几何关系仍由宿主提供。
+
 实时合同是：来源的 `invalidated`／`unavailable` 通知唤醒读取，再交付新版的完整窗口。`ConversationEvent` 保留贡献版本与关系，没有一个同时代表身份、正文结束、投递和采用的 `final` 位；每项确认都来自对应的协议事实。晚到的关系由同一语义流更新事件与 coalescence；关联缺证时保留独立记录，不能从相同正文、时间或终端 ACK 补造。
 
 ### 三种来源怎样读取
