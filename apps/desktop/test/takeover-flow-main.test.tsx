@@ -24,7 +24,7 @@ import { continueTakeoverOperation, type TakeoverSource } from '../src/renderer/
 import { cancelTakeoverOperation } from '../src/renderer/src/lib/session-takeover-cancellation'
 import { beginAgentOperation, inspectAgentOperation } from '../src/renderer/src/lib/agent-operation-feedback'
 import { takeoverCancellationRecord } from '../../../packages/core/src/agent-takeover-cancellation-record'
-import { restoredAgentOperations, type AgentOperationFeedback, type AgentOperationReferences } from '../src/renderer/src/lib/agent-operation'
+import { agentOperationKey, restoredAgentOperations, type AgentOperationFeedback, type AgentOperationReferences } from '../src/renderer/src/lib/agent-operation'
 
 const cleanup: Array<() => unknown | Promise<unknown>> = []
 let f: Awaited<ReturnType<typeof createTakeoverOwnerFixture>>, source: TakeoverSource, contents: ScratchTopics
@@ -182,6 +182,22 @@ it('checked ordinary Takeover closes the exact original through Main and Core on
     .toMatchObject({ phase: 'retired', operationIdMatched: true })
   expect(await f.client.readAgentSession(report.agent!.agentSessionId)).toMatchObject({ creation: { initialPrompt: 'confirmed' } })
   expect(useAppStore.getState().agentComposerDrafts[f.source.agentSessionId]).toBe('Keep the unsent original Main-chain draft.')
+  const { report: _lostReport, ...operation } = retained()
+  await f.client.stopAgent(report.agent!.agentSessionId, { runId: report.agent!.runId! }, { operationId: 'close-recipient-after-handoff' })
+  await act(async () => {
+    // A returning Desktop with a lost last reply still has the exact frozen request.
+    useAppStore.setState({ agentOperations: restoredAgentOperations({
+      [agentOperationKey(operation)]: { ...operation, phase: 'unconfirmed' }
+    }) })
+  })
+  await dom.render(<SessionTakeoverSurface key="review-after-retirement" source={source} active onClose={() => {}} />)
+  const review = [...document.querySelectorAll('button')].find(button => button.textContent?.includes('Review original Takeover'))!
+  await act(async () => {
+    review.closest('details')!.open = true
+    review.click()
+  })
+  await vi.waitFor(() => expect(document.querySelector('.session-takeover__issue')?.textContent)
+    .toContain('The original Run was closed after handoff.'))
 })
 
 it('lost Main transport receipts keep Check read-only and Continue on the same complete Core request', async () => {
