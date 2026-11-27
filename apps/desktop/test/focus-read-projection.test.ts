@@ -30,7 +30,7 @@ beforeEach(async () => {
   })]))
   useAppStore.setState({ loading: false, config: composerConfig, sessions, tabs,
     layouts: { [project.id]: createWorkspaceLayout('original-group', Object.keys(tabs)) }, agentNames: { a: 'Original A', b: 'Original B' }, timelines: {},
-    mountedSpaceInputs: {}, mountedSpaceObservations: {}, mountedSpaceSessions: {}, scratchTopicSnapshots: {}, spaceZoneBindings: {}, topicCategories: [] })
+    pinnedItems: {}, mountedSpaceInputs: {}, mountedSpaceObservations: {}, mountedSpaceSessions: {}, scratchTopicSnapshots: {}, spaceZoneBindings: {}, topicCategories: [] })
   vi.spyOn(api.spatial, 'read').mockResolvedValue({ schemaVersion: 1, revision: 1, graph: desktopSpatialGraph(useAppStore.getState(), []) })
   await initializeSpatialControlFixture()
 })
@@ -52,15 +52,16 @@ it('the original loaded Focus derivation exposes one exact directory and bounded
 })
 
 it('an exact selected subset retains missing/cross-Host references and never widens to the other group members', () => {
+  useAppStore.setState({ pinnedItems: { 'focus:agents:project': ['pinned-only:["host","local","b"]'] } })
   let page!: ReturnType<typeof read>
-  expect(() => { page = read({ scope, selection: { kind: 'members', references: [ref('b'), ref('a', 'another-host'), ref('missing')] } }) },
+  expect(() => { page = read({ scope, selection: { kind: 'members', references: [ref('b'), ref('a'), ref('b', 'another-host'), ref('missing')] } }) },
     'An exact selected-member read succeeds without exposing non-selected members').not.toThrow()
-  expect(page.items.map(item => item.reference)).toEqual([ref('a', 'another-host'), ref('b'), ref('missing')])
+  expect(page.items.map(item => [item.reference, item.pinned])).toEqual([[ref('b', 'another-host'), undefined], [ref('a'), false], [ref('b'), true], [ref('missing'), undefined]])
   expect(page.items[0]).toMatchObject({ availability: 'unconfirmed', name: null, agent: null, state: null })
-  expect(page.items[1]).toMatchObject({ availability: 'observed', name: 'Original B' })
-  expect(page.items[2]).toMatchObject({ availability: 'unconfirmed', agent: null })
+  expect(page.items[2]).toMatchObject({ availability: 'observed', name: 'Original B' })
+  expect(page.items[3]).toMatchObject({ availability: 'unconfirmed', agent: null })
   expect(page.items.some(item => item.reference.contextId === 'c')).toBe(false)
-  expect(page.coverage).toMatchObject({ total: 3, selected: 3, returned: 3, complete: false })
+  expect(page.coverage).toMatchObject({ total: 3, selected: 4, returned: 4, complete: false })
 })
 
 it('a project on another Host cannot borrow the original project even with the same claimed Space ID', () => {

@@ -101,8 +101,8 @@ it('discovers the registered Focus module through actual CLI directory, local sk
   for (const output of [directory, skill, help]) expect(output.code, output.stderr).toBe(0)
   expect(directory.stdout).toContain('amux focus --skill'); expect(skill.stdout.trim()).toBe(agentMuxModuleSkill('focus')!.trim())
   expect(skill.stdout).toContain('amux focus read --ref -'); expect(skill.stdout).toContain('amux agent context --host HOST --session SID')
-  expect(help.stdout).toContain('scope'); expect(help.stdout).toContain('members'); expect(help.stdout).toContain('Module guide (local, read-only): amux focus --skill')
-  expect(agentMuxCliModuleCatalog().find(entry => entry.root === 'focus')?.summary).toBe('Read current Focus groups and exact selected members')
+  expect(help.stdout).toContain('scope'); expect(help.stdout).toContain('members'); expect(help.stdout).toContain('items[].pinned'); expect(help.stdout).toContain('Module guide (local, read-only): amux focus --skill')
+  expect(agentMuxCliModuleCatalog().find(entry => entry.root === 'focus')?.summary).toBe('Find Agent references and read current Focus groups and members')
   expect(probe.requests).toHaveLength(before)
 })
 
@@ -135,6 +135,21 @@ it('returns original unconfirmed read coverage and issues without inventing a he
   expect(result.code, result.stderr).toBe(0)
   expect(JSON.parse(result.stdout).result).toMatchObject({ status: 'unconfirmed', ...task, items: [],
     coverage: { complete: true, returned: 0 }, issues: [{ code: 'MEMBER_UNCONFIRMED' }] })
+})
+
+it('the CLI preserves saved Pin and unknown for exact selected members', async () => {
+  const input = { scope, selection: { kind: 'members' as const, references: ['pinned', 'unconfirmed', 'unpinned'].map(member) } }
+  const observations = input.selection.references.map(reference => ({ reference,
+    availability: reference.contextId === 'unconfirmed' ? 'unconfirmed' : 'observed', name: null, kind: 'agent',
+    state: null, agent: null, excerpt: null, locations: { status: 'unconfirmed', occurrences: [] },
+    ...(reference.contextId !== 'unconfirmed' ? { pinned: reference.contextId === 'pinned' } : {}) }))
+  reply = request => ({ ...page, scope: request.params.scope, selection: request.params.selection, status: 'unconfirmed', items: observations,
+    coverage: { ...page.coverage, complete: false, total: 2, selected: 3, returned: 3 } })
+  try {
+    const result = await run(['focus', 'read', '--ref', '-'], focusTaskHandoffNote(input))
+    expect(result.code, result.stderr).toBe(0)
+    expect(JSON.parse(result.stdout).result.items).toEqual(observations)
+  } finally { reply = undefined }
 })
 
 it('reads precisely one reference, including frozen declarations and literal category or separator IDs', async () => {

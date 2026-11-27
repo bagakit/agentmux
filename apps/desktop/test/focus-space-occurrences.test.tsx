@@ -110,6 +110,7 @@ it('keeps the detached original Folder and exact execution project without openi
   expect(card().closest('[data-project-key]')?.getAttribute('data-project-key')).toBe(focusProjectKey('local', home.id))
   expect(card().getAttribute('aria-description')).toContain('No open workface')
   expect(card().querySelector('.focus-context__position')).toBeNull()
+  useAppStore.setState({ pinnedItems: { 'focus:agents': [JSON.stringify(['host', original.control.hostId, original.control.agentSessionId])] } })
   const store = useAppStore.getState()
   const contexts = createFocusProjectionSelector()(store).laneContexts
   const identities = createFocusContextIdentitySelector()(workbenchSelectionCatalog(store), store.tabs, contexts, store.config, store.layouts,
@@ -122,11 +123,11 @@ it('keeps the detached original Folder and exact execution project without openi
   const focus = await store.executeControl({ schemaVersion: 5, requestId: 'read-placed-members', operation: 'focus.read', source,
     input: { scope: { kind: 'project', hostId: 'local', projectSpaceId: directoryIdentity(project.hostId, project.path) }, selection: { kind: 'all' } } })
   expect(focus).toMatchObject({ operation: 'focus.read', page: { items: [{ reference: { hostId: 'local', contextId: unplaced.id },
-    availability: 'observed', locations: { status: 'confirmed', occurrences: [] } }] } })
+    availability: 'observed', pinned: false, locations: { status: 'confirmed', occurrences: [] } }] } })
   const bound = await store.executeControl({ schemaVersion: 5, requestId: 'read-original-folder-members', operation: 'focus.read', source,
     input: { scope: { kind: 'project', hostId: 'local', projectSpaceId: directoryIdentity(home.hostId, home.path) }, selection: { kind: 'all' } } })
   expect(bound).toMatchObject({ operation: 'focus.read', page: { items: [{ reference: { hostId: 'farm', contextId: original.id },
-    availability: 'observed', locations: { status: 'confirmed', occurrences: [] } }] } })
+    availability: 'observed', pinned: true, locations: { status: 'confirmed', occurrences: [] } }] } })
   const status = await store.executeControl(parseAgentMuxControlRequest({ schemaVersion: 5, requestId: 'read-project-status', operation: 'space.ls', target: {}, presentation: true }))
   expect(status.operation).toBe('space.ls')
   if (status.operation !== 'space.ls') throw Error('Expected the original space reader')
