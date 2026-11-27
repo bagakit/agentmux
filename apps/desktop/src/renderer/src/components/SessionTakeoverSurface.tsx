@@ -3,7 +3,7 @@ import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { MoteIcon } from '@agentmux/client-ui/components/MoteIcon'
-import { isLocalTakeoverResource, type AgentMuxSpaceMutationReport } from '@agentmux/core/control'
+import { isLocalTakeoverResource, type AgentMuxSpaceDestination, type AgentMuxSpaceMutationReport } from '@agentmux/core/control'
 import { groupIds } from '@agentmux/layout'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import { Button } from '@agentmux/client-ui/components/Button'
@@ -47,7 +47,7 @@ function TakeoverNaturePreview({ source, agentSessionId, destination }: { source
     void api.spatial.owner(source.coreRuntimeId).then(({ owner }) => { if (active) setOwner(owner.runtimeId) }, () => { if (active) setOwner(null) })
     return () => { active = false }
   }, [source.coreRuntimeId])
-  const graph = currentCoreSpatialGraph()
+  const graph = useAppStore(currentCoreSpatialGraph)
   const { spaceId, zoneId } = destination
   const nature = useMemo(() => observedTakeoverNature(graph, owner, source, agentSessionId, { zoneId, ...(spaceId ? { spaceId } : {}) }),
     [graph, owner, source, agentSessionId, spaceId, zoneId])
@@ -155,21 +155,20 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
       catalog.zones.some(zone => zone.zoneId === item.destination.zoneId && zone.workspaceId === source.origin.workspaceId)) : []
     return exact.length === 1 ? exact[0]!.destination : undefined
   })() : undefined)
-  const resourceKey = (value: { zoneId: string; spaceId?: string }) => JSON.stringify([value.zoneId, value.spaceId ?? null])
-  const [chosenResource, setChosenResource] = useState<string | null>(null)
-  const selectedResource = chosenResource ?? (initialDestination ? resourceKey(initialDestination) : '')
-  const destination = destinations.find(item => resourceKey(item.destination) === selectedResource)?.destination
-  const [selectedZoneId, selectedSpaceId] = selectedResource ? JSON.parse(selectedResource) as [string, string | null] : [null, null]
+  // Undefined follows the original default. Null is the user's explicit clear.
+  const [chosenResource, setChosenResource] = useState<{ zoneId: string | undefined; spaceId: string | undefined } | null>()
+  const selectedResource = chosenResource === undefined ? initialDestination : chosenResource
+  const selectedZoneId = selectedResource?.zoneId, selectedSpaceId = selectedResource?.spaceId
+  const selectedChoice = destinations.find(({ destination }) => destination.zoneId === selectedZoneId && destination.spaceId === selectedSpaceId)
+  const destination = selectedChoice?.destination
   const selectedMoteId = promotion && selectedSpaceId ? catalog.spaces.find(space => space.spaceId === selectedSpaceId)?.topicId : undefined
   const selectedMoteArchived = Boolean(selectedMoteId && topicsById.get(selectedMoteId)?.moteArchive?.state === 'archived')
-  const destinationKey = destination ? JSON.stringify(destination) : selectedZoneId && placement
+  const destinationKey = selectedChoice?.value ?? (selectedZoneId && placement
     ? JSON.stringify({ zoneId: selectedZoneId, ...(selectedSpaceId ? { spaceId: selectedSpaceId } : {}),
-      displayWorkspaceId: placement.displayWorkspaceId, groupId: placement.groupId, newTab: true }) : ''
-  function setDestinationKey(value: string) {
-    if (!value) { setChosenResource(''); return }
-    const next = JSON.parse(value) as NonNullable<typeof destination>
-    setPlacementKey(JSON.stringify([next.displayWorkspaceId, next.groupId]))
-    setChosenResource(resourceKey(next))
+      displayWorkspaceId: placement.displayWorkspaceId, groupId: placement.groupId, newTab: true }) : '')
+  function selectDestination(next?: Pick<AgentMuxSpaceDestination, 'zoneId' | 'spaceId' | 'displayWorkspaceId' | 'groupId'>) {
+    if (next) setPlacementKey(JSON.stringify([next.displayWorkspaceId, next.groupId]))
+    setChosenResource(next ? { zoneId: next.zoneId, spaceId: next.spaceId } : null)
   }
   const targetZone = destination ? catalog.zones.find(zone => zone.zoneId === destination.zoneId) : undefined
   const targetHostId = source.derived ? source.hostId : targetZone?.hostId ?? undefined
@@ -369,7 +368,7 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
           setSelected(null)
           admitted.current = false
           if (refusal === 'MOTE_ARCHIVED') {
-            setDestinationKey('')
+            selectDestination()
             setNotice(presentError(error))
             void useAppStore.getState().refreshScratchTopics(SCRATCH_WORKSPACE_ID, true, selectedMoteId ?? undefined)
           } else if (refusal === 'PROMOTION_DISABLED') {
@@ -399,7 +398,7 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
       const existing = display ? agentNewTabDestinations(spatialCatalog(state, scratchTopicsForConfig(state.config, state.scratchTopicSnapshots) ?? []), state.layouts, undefined, display)
         .find(item => item.destination.spaceId === address.spaceId && item.destination.zoneId === address.zoneId) : undefined
       // Only the chosen confirmed Group can receive the newly prepared Club.
-      setDestinationKey(existing?.value ?? '')
+      selectDestination(existing?.destination)
       setUnconfirmed(false)
       if (launch) {
         if (!existing) throw new Error('The Mote was created. Its original Takeover display location could not be confirmed.')
@@ -425,7 +424,7 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
         if (topic && prepared.launch) {
           const { expectedResource: resource, launch } = prepared
           const address = originalTopicAddress({ id: resource.workspaceId, hostId: resource.hostId, path: resource.workspacePath }, topic, {})
-          if (address) setDestinationKey(JSON.stringify({ ...address, displayWorkspaceId: launch.displayWorkspaceId, groupId: launch.groupId, newTab: true }))
+          if (address) selectDestination({ ...address, displayWorkspaceId: launch.displayWorkspaceId, groupId: launch.groupId })
         }
         setUnconfirmed(!topic || Boolean(prepared.launch))
         setIssue(topic ? prepared.launch ? 'The Mote is confirmed. Continue the original Takeover to set up its Main.' : null
@@ -455,7 +454,7 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
     setWorkingSource(held); setNotice(null); setIssue(null); setOpenIssue(null); setResult(null); setPreviousRequest(undefined)
     admitted.current = false
     if (held.coreRequest) {
-      setDestinationKey(JSON.stringify(held.coreRequest.destination))
+      selectDestination(held.coreRequest.destination)
       if (held.coreRequest.content.kind === 'takeover-agent') setSelected(held.coreRequest.content.executorId)
       setBusy(true)
       try { const report = await inspectTakeover(held); if (report) await accept(report, operation) }
@@ -516,7 +515,13 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
     : previousRequest ? 'The earlier takeover Agent was closed. Choose an Executor to start another takeover Agent.'
       : promotion ? 'Give this work a home that can carry it forward.' : null
   const destinationDisabled = busy || creatingClub || unconfirmed || closedRequest !== null
-  const chooseDestination = (value: string) => { setDestinationKey(value); setSelected(null) }
+  function chooseDestination(value: string) {
+    const choice = destinations.find(item => item.value === value)
+    if (choice || value === '') {
+      selectDestination(choice?.destination)
+      setSelected(null)
+    }
+  }
   const destinationField = chooseDisplayFirst ? null : promotion ? <MotePicker id={destinationFieldId} label="Takeover destination"
     choices={destinations.flatMap(item => 'moteChoice' in item ? [item.moteChoice] : [])}
     value={selectedMoteArchived ? null : destinationKey || null} menuBoundary={takeoverBoundary}
