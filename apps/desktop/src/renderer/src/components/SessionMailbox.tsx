@@ -153,7 +153,8 @@ function MessageHistory({ hostId, mailboxOrigin, items, selectedKey, onOpen, onC
   const moteMemberId = receipt?.key.agentSessionId ?? (selectedInput?.kind === 'submission' ? selectedInput.key.agentSessionId : undefined)
   const originalReadFailure = selectedInput && inputFailure
     ? { item: inputFailure, retained: selectedInput !== inputFailure || retainCaptured } : undefined
-  const delivery = observation?.kind === 'native-admitted' ? observation.title : selectedInput ? inputFailure
+  const delivery = selected?.group?.nativeAdmitted ? presentMessageDeliveryFailure({ error: null, nativeAdmitted: true,
+    inputReceipt: deliveryReceipt ?? undefined, inputSubmission: selected.message.inputSubmission }).title : selectedInput ? inputFailure
     ? inputMailboxReadFailure(inputFailure) === 'admission' ? '本次接纳读取未确认' : '原输入观察未确认'
     : inputMailboxPresentation(selectedInput).state : observation?.title
   if (selected) return <MailboxLocationContext origin={mailboxOrigin} sessionId={sessionId}>{(locationSummary, locationDetails) => <article className="composer-mailbox__detail" data-record-key={messageKey(selected)}>

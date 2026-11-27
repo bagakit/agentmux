@@ -66,11 +66,13 @@ function presentDeliveryOutcome(input: MessageDeliveryDiagnostic) {
   const control = fields(failure?.controlFailure)
   const receipt = input.inputReceipt
   const status = receipt?.status ?? input.inputSubmission?.status
-  if ((status == null || status === 'unknown' || status === 'waiting') &&
+  if ((status == null || status === 'unknown' || status === 'waiting' || status === 'terminal-confirmed' || status === 'launch-carried') &&
       (input.nativeAdmitted || receipt?.nativeAdoption?.state === 'observed')) {
     const prior = !input.nativeAdmitted && receipt?.nativeAdoption?.state === 'observed' && receipt.nativeAdoption.refresh === 'unavailable'
     return { kind: 'native-admitted', title: prior ? '上次已确认接收' : '原对话已接收',
       state: prior ? '上次已在原对话找到这条输入。本次未能重新读取记录，原传输回执仍待核实。'
+        : status === 'terminal-confirmed' ? '原对话已接收这条输入。终端已确认写入原消息。'
+        : status === 'launch-carried' ? '原对话已接收这条输入。原消息随恢复启动提交。'
         : status === 'waiting' ? '原对话已接收这条输入。原传输回执仍为等待确认。'
         : '已在原对话找到这条输入，原传输回执仍待核实。',
       action: '可在原对话查看后续回复。' }
