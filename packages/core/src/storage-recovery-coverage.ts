@@ -1,6 +1,6 @@
 import { AgentMuxError } from './errors.js'
 import { deriveObjectId } from './object-id.js'
-import { recoveryDigest, type RecoveryManifest, type RecoveryMember } from './storage-recovery.js'
+import { recoveryDigest, type RecoveryManifest, type RecoveryMember, type RecoveryRetentionReason } from './storage-recovery.js'
 
 const providerSource = 'provider.native'
 const sessionSource = 'core.sessions'
@@ -47,7 +47,7 @@ function providerSessionIds(members: readonly RecoveryMember[]): string[] | null
 
 /** Preserve the original source cut and its full file cohort without copying content objects. */
 export async function planRecoveryCoverage(entries: readonly Entry[], retained: Set<string>,
-  confirm?: (original: RecoveryMember, newer: RecoveryMember, sessionIds: readonly string[]) => Promise<boolean>): Promise<RecoveryManifest[]> {
+  confirm?: (original: RecoveryMember, newer: RecoveryMember, sessionIds: readonly string[]) => Promise<boolean>) {
   const ordinary = entries.filter(({ manifest }) => !manifest.retainedProviderCoverage)
   const latest = ordinary[0]?.manifest
   const incompleteSources = new Set(latest?.gaps.map(gap => gap.sourceId))
@@ -56,20 +56,23 @@ export async function planRecoveryCoverage(entries: readonly Entry[], retained: 
   for (const { manifest } of ordinary) dateCounts.set(manifest.createdAt, (dateCounts.get(manifest.createdAt) ?? 0) + 1)
   const byId = new Map(entries.map(entry => [entry.manifest.generationId, entry]))
   const covered = new Set<string>(), coveredMembers = new Set<string>(), publications: RecoveryManifest[] = []
+  const reasonsByGeneration = new Map<string, Set<RecoveryRetentionReason>>()
   // A visible replacement from an interrupted attempt needs its own durability confirmation before the original can leave.
   const ordered = [...entries].sort((a, b) => b.manifest.createdAt - a.manifest.createdAt ||
     Number(Boolean(a.manifest.retainedProviderCoverage)) - Number(Boolean(b.manifest.retainedProviderCoverage)))
   for (const { manifest, hash } of ordered) {
     const neededSources = new Set<string>()
+    const reasons = new Set<RecoveryRetentionReason>()
     for (const source of manifest.sources) {
       if (incompleteSources.has(source.id)) for (const member of source.members) {
         const key = JSON.stringify([source.id, member.id])
-        if (!coveredMembers.has(key)) { neededSources.add(source.id); coveredMembers.add(key) }
+        if (!coveredMembers.has(key)) { neededSources.add(source.id); coveredMembers.add(key); reasons.add('member-coverage') }
       }
       if (!source.members.length || covered.has(source.id) || manifest.gaps.some(gap => gap.sourceId === source.id)) continue
-      neededSources.add(source.id); covered.add(source.id)
+      neededSources.add(source.id); covered.add(source.id); reasons.add('source-coverage')
     }
-    if (!neededSources.size || retained.has(manifest.generationId)) continue
+    if (!neededSources.size) continue
+    if (retained.has(manifest.generationId)) { reasonsByGeneration.set(manifest.generationId, reasons); continue }
     const providerCuts = manifest.sources.filter(source => source.id === providerSource)
     const provider = providerCuts.length === 1 ? providerCuts[0] : undefined
     // Old v1 readers order ties by generation ID. Replacing a tied point could move its cut.
@@ -79,6 +82,7 @@ export async function planRecoveryCoverage(entries: readonly Entry[], retained: 
     if (!confirm || !provider || !ids?.length || !originalDatabase || !newerDatabase || originalDatabase.target !== newerDatabase.target ||
         !await confirm(originalDatabase, newerDatabase, ids)) {
       retained.add(manifest.generationId)
+      reasonsByGeneration.set(manifest.generationId, reasons)
       continue
     }
     const generationId = supplementalGenerationId(hash)
@@ -91,7 +95,8 @@ export async function planRecoveryCoverage(entries: readonly Entry[], retained: 
       }
       retained.add(generationId)
     }
+    reasonsByGeneration.set(generationId, reasons)
     publications.push(supplemental)
   }
-  return publications
+  return { publications, reasonsByGeneration }
 }

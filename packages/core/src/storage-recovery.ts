@@ -54,12 +54,14 @@ export type RecoveryRetentionPolicy = {
   configuration: 'default' | 'confirmed' | 'existing'
 }
 type RecoveryRetentionPoint = Pick<RecoveryGeneration, 'generationId' | 'createdAt'>
+export type RecoveryRetentionReason = 'restore-operation' | 'latest-complete' | 'source-coverage' | 'member-coverage'
+type RetainedRecoveryPoint = RecoveryRetentionPoint & { reasons: RecoveryRetentionReason[] }
 export type RecoveryRetentionPlan = {
   ordinaryGenerations: number
   policy: RecoveryRetentionPolicy
   planHash: string
   removeGenerations: RecoveryRetentionPoint[]
-  extraRetainedGenerations: RecoveryRetentionPoint[]
+  extraRetainedGenerations: RetainedRecoveryPoint[]
   reclaimableObjectCount: number
   /** Logical size of the selected object files. */
   reclaimableBytes: number
@@ -74,7 +76,7 @@ export type RecoveryRetentionResult = {
 type RetentionObject = { sha256: string; bytes: number }
 type RetentionSelection = {
   removed: RecoveryRetentionPoint[]
-  extraRetained: RecoveryRetentionPoint[]
+  extraRetained: RetainedRecoveryPoint[]
   referenced: Set<string>
   publications: RecoveryManifest[]
   evidence: {
@@ -805,15 +807,25 @@ export class AgentMuxStorageRecovery {
     const complete = fullCuts.find(entry => entry.manifest.gaps.length === 0)
     if (complete) retained.add(complete.generation.generationId)
     const session = this.sources.get('core.sessions'), confirm = session?.confirmProviderCoverage
-    const publications = await planRecoveryCoverage(entries, retained, compactProviderCoverage && confirm ? (original, newer, sessionIds) =>
+    const { publications, reasonsByGeneration } = await planRecoveryCoverage(entries, retained, compactProviderCoverage && confirm ? (original, newer, sessionIds) =>
       original.target === session.ownedPaths?.[0] ? confirm(this.blobPath(original.sha256), this.blobPath(newer.sha256), sessionIds) : Promise.resolve(false) : undefined)
+    for (const { generationId } of restoreReferences) {
+      const reasons = reasonsByGeneration.get(generationId) ?? new Set<RecoveryRetentionReason>()
+      reasons.add('restore-operation'); reasonsByGeneration.set(generationId, reasons)
+    }
+    if (complete) {
+      const generationId = complete.generation.generationId
+      const reasons = reasonsByGeneration.get(generationId) ?? new Set<RecoveryRetentionReason>()
+      reasons.add('latest-complete'); reasonsByGeneration.set(generationId, reasons)
+    }
     const referenced = new Set<string>()
     for (const { generation, manifest } of entries) if (retained.has(generation.generationId))
       for (const source of manifest.sources) for (const member of source.members) referenced.add(member.sha256)
     for (const manifest of publications) for (const source of manifest.sources) for (const member of source.members) referenced.add(member.sha256)
-    return { removed: generations.filter(value => !retained.has(value.generationId)).map(retentionPoint),
-      extraRetained: [...generations.filter(value => retained.has(value.generationId) && !ordinary.has(value.generationId)).map(retentionPoint),
-        ...publications.filter(manifest => !manifestHashes.has(manifest.generationId)).map(retentionPoint)],
+    const extraRetained = [...generations.filter(value => retained.has(value.generationId) && !ordinary.has(value.generationId)),
+      ...publications.filter(manifest => !manifestHashes.has(manifest.generationId))].map(point => ({ ...retentionPoint(point),
+      reasons: [...reasonsByGeneration.get(point.generationId)!].sort() }))
+    return { removed: generations.filter(value => !retained.has(value.generationId)).map(retentionPoint), extraRetained,
       referenced, publications, evidence: { manifests, restoreReferences, publications: publications.map(manifest => ({
         generationId: manifest.generationId, manifestHash: recoveryDigest(JSON.stringify(manifest) + '\n') })) } }
   }
