@@ -25,6 +25,12 @@
 
 已有清单的 `ctxmux` 指纹变化或缺失时，普通更新返回 `runtime-review` 并保留原工作面。要升级 Native，先按[分层更新与回切](../design/behavior/session-recovery.md#分层更新与回切)评审原 Run 兼容性及 Provider resume，然后运行 `pnpm package:mac:install --app-only --runtime-reviewed=<评审记录路径>`。安装器读取非空记录，核对实际 Runtime，并验证交接结果。保存被拒或资格未知时沿[失败续做](#失败后从准确阶段续做)处理。
 
+跨状态格式时，用新目录验证新制品，用旧版与旧库验证原恢复，再在停机封存副本上单独演练转换。当前打包入口没有执行旧库转换的命令。评审记录应带准确的新旧制品与平台、转换验证和原 Session 恢复证据。转换工具或者本机验证尚未交付时，保留已安装 App 和原库，继续在隔离目录验收候选。
+
+`--cold-runtime` 仅用于明确选择全新 Runtime 的完整安装。安装器两次核对所选监听已停止且状态目录为空或尚未创建。目录里已有文件、监听恢复或观察不明时，保留现场并停在替换前。现有状态的跨格式升级沿上段迁移验收，普通同代更新仍用原入口。
+
+安装预检沿正式启动使用的登录会话解析 Runtime 地址。冷替换开始启动候选后，如果激活结果不明，保留两个 App 和现场，按结果回执核对目标库及 daemon，再决定恢复动作。
+
 `--app-only` 选择产物，本机 App 路线省去 DMG 的创建、挂载核验与发布，保留 App 的签名、Runtime 核验和启动验证，回执为 `dmg=not-requested`。`--ui-only` 选择安装意图，在直接安装入口也可与 `--app-only` 合用。两者可以独立选择。
 
 回切前端用 `pnpm update:renderer:rollback` 或应用菜单 View > Revert frontend update。排查同名 App 用 `pnpm package:mac:report` 核对候选、canonical 安装、系统 Applications、开发缓存与运行实例。报告在候选缺失或输出不完整时给出缺少的路径，仅作诊断。
