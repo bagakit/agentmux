@@ -3,7 +3,7 @@ import type { BrowserPng } from './contracts'
 import type { ThemeBootstrap } from './theme-bootstrap'
 import type { ScreenshotFileResult } from './screenshot-output'
 import type { SystemScreenshotEditorFinish } from './system-screenshot-editor'
-import type { NormalizedRect, ScreenshotShape } from '../renderer/src/components/image-annotation/drawing-model'
+import type { NormalizedRect, ScreenshotShape } from '@agentmux/client-ui/image-annotation'
 import type { AnnotationTool } from '../renderer/src/components/image-annotation/AnnotationToolbar'
 
 export const CAPTURE_SURFACE_CHANNEL = 'screenshot:capture-surface'
