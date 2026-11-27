@@ -163,19 +163,24 @@ it('real Cmd/Ctrl+Enter steers the exact new intent through Main/Core despite an
   expect(writes).toEqual([])
   await draft('first explicit steer'); await enter('metaKey'); await settled()
   await draft('second explicit steer'); await enter('ctrlKey'); await settled()
-  expect(writes).toEqual(['first explicit steer', '\r', 'second explicit steer', '\r'])
-  expect(queue()).toEqual([ordinary])
+  const explicit = ['first explicit steer', 'second explicit steer']
+  const written = explicit.flatMap(body => [`\x1b[200~${body}\x1b[201~`, '\r'])
   const submits = bridge.invoke.mock.calls.filter(call => call[0] === 'sessions:submitPrompt')
-  expect(submits.filter(call => call[2] !== 'ordinary queued message').map(call => [call[2], call[5]])).toEqual([
-    ['first explicit steer', { allowUncertainTurn: true }],
-    ['second explicit steer', { allowUncertainTurn: true }]
-  ])
-  expect(submits.filter(call => call[2] === 'ordinary queued message')).toEqual([])
+  expect(submits.map(call => call[2])).toEqual(explicit)
+  expect(new Set(submits.map(call => call[3])).size).toBe(2)
+  for (const call of submits) {
+    expect(call[4]).toEqual({ expectedRun: { runId: RUN }, admissionIntent: { kind: 'manual-actor' } })
+    expect(call[5]).toEqual({ execution: 'immediate' })
+    const key = { kind: 'prompt' as const, agentSessionId: ID, expectedRun: { runId: RUN }, submissionId: String(call[3]) }
+    await vi.waitFor(async () => expect(await client.inspectAgentInput({ key })).toMatchObject({ key, status: 'terminal-confirmed' }))
+  }
+  expect(writes).toEqual(written)
+  expect(queue().find(entry => entry.operationId === ordinary.operationId)).toEqual(ordinary)
   expect(ordinary.execution).toBeUndefined()
-  expect(client.agentSession(ID).run).toEqual({ runId: RUN })
+  expect(client.agentSession(ID)).toMatchObject({ run: { runId: RUN }, semanticStatus: { state: 'working' } })
   expect(client.agentSession(ID).terminalPromptDelivery?.reason).toBe('turn-end-unconfirmed')
   await settled()
-  expect(writes).toEqual(['first explicit steer', '\r', 'second explicit steer', '\r'])
+  expect(writes).toEqual(written)
   // The real Core completion owner makes the ordinary item eligible for its first input.
   await (client as any).registry.update(ID, { runId: RUN }, (current: AgentMuxStoredAgentSession) => ({
     ...current, semanticStatus: { state: 'done', source: 'native-hook', observedAt: Date.now() }, updatedAt: Date.now()
@@ -183,10 +188,10 @@ it('real Cmd/Ctrl+Enter steers the exact new intent through Main/Core despite an
   await act(async () => useAppStore.getState().applyEvent({ type: 'core', hostId: 'local',
     event: { type: 'agent-session', session: client.agentSession(ID) } }))
   await settled()
-  expect(writes).toEqual(['first explicit steer', '\r', 'second explicit steer', '\r', 'ordinary queued message', '\r'])
-  expect(queue()).toEqual([])
+  await vi.waitFor(() => expect(writes).toEqual([...written, '\x1b[200~ordinary queued message\x1b[201~', '\r']))
+  await vi.waitFor(() => expect(queue().filter(entry => !entry.archived)).toEqual([]))
   const ordinaryCalls = bridge.invoke.mock.calls.filter(call => call[0] === 'sessions:submitPrompt' && call[2] === ordinary.text)
-  expect(ordinaryCalls.map(call => [call[3], call[5]])).toEqual([[ordinary.operationId, undefined]])
+  expect(ordinaryCalls.map(call => [call[3], call[5]])).toEqual([[ordinary.operationId, {}]])
 })
 
 it('generic immediate capability travels from Cmd+Enter through preload, IPC and Main into the Core Provider plan', async () => {
@@ -522,9 +527,10 @@ it('two Renderer consumers preserve their original conditions instead of rebindi
 
 it('Core refuses the final Enter when a new permission arrived during render, retaining the exact outbox and later draft', async () => {
   const gate = deferred(), started = deferred()
-  vi.mocked((client as any).screenEvidence.wait).mockImplementationOnce(async () => {
-    started.resolve(); await gate.promise; return 120
-  })
+  const payload = '\x1b[200~prompt before permission\x1b[201~'
+  holdInput = async data => {
+    if (data === payload) { started.resolve(); await gate.promise }
+  }
   await draft('prompt before permission'); await enter('metaKey'); await started.promise
   const entry = queue()[0]!
   await draft('next draft stays editable')
@@ -537,15 +543,29 @@ it('Core refuses the final Enter when a new permission arrived during render, re
     ...current, pendingInteraction: pending, updatedAt: Math.max(current.updatedAt, 200)
   }))
   gate.resolve(); await settled()
-  expect(writes).toEqual(['prompt before permission'])
-  expect(queue()).toEqual([{ ...entry, status: 'deferred', error: 'Answer the pending Agent interaction before submitting another prompt.', errorCode: 'AGENT_INTERACTION_PENDING' }])
+  const key = { kind: 'prompt' as const, agentSessionId: ID, expectedRun: { runId: RUN }, submissionId: entry.operationId }
+  await vi.waitFor(async () => expect(await client.inspectAgentInput({ key })).toMatchObject({ key, status: 'unknown' }))
+  expect(await client.inspectAgentPromptSubmission(key)).toMatchObject({
+    admission: { inputKey: key, acknowledged: false },
+    terminalPromptSubmission: { payload: { inputByteRange: { startByte: 0, endByte: Buffer.byteLength(payload) } }, submit: { acknowledged: false } }
+  })
+  expect(writes).toEqual([payload])
+  expect(queue()).toMatchObject([{ operationId: entry.operationId, runId: RUN, text: entry.text, status: 'deferred' }])
   expect(useAppStore.getState().agentComposerDrafts[ID]).toBe('next draft stays editable')
   expect(container.querySelector('[contenteditable="true"]')?.textContent).toBe('next draft stays editable')
   expect(client.agentSession(ID).pendingInteraction).toEqual(pending)
   // The outbox refusal is scoped to Prompt. Original Run and explicit native input remain usable.
+  const kernel = (client as any).kernel
+  const openInput = vi.spyOn(kernel, 'openInput').mockImplementation(async runId => ({
+    run: await kernel.status(runId), waitWritable: async () => {},
+    input: async (data: string) => kernel.input(runId, {
+      operationId: 'manual-input-after-permission', expectedByte: (await kernel.status(runId)).acceptedInputBytes, data
+    })
+  }))
   const ack = await client.writeAgent({ agentSessionId: ID, expectedRun: { runId: RUN }, data: 'n\r', source: 'user' })
+  expect(openInput).toHaveBeenCalledWith(RUN)
   expect(ack.runId).toBe(RUN)
-  expect(writes).toEqual(['prompt before permission', 'n\r'])
+  expect(writes).toEqual([payload, 'n\r'])
   expect(client.agentSession(ID).pendingInteraction?.request).toEqual(pending.request)
 })
 
