@@ -81,7 +81,7 @@ export function ConversationInputText({ text, prefix, declaredTrigger, inputCont
       : directEnvelope ? reading
       : a2a ? <ConversationProtocolCard title={moteSender ? 'Mote 来信' : 'Agent 来信'} kind="a2a"
         icon="conversation.incoming">{reading}{a2aDetails}</ConversationProtocolCard>
-      : trigger ? <ConversationProtocolCard headerInParent={triggerInHeading} title={triggerAppearance[trigger].title} kind={trigger} icon={triggerAppearance[trigger].icon} raw={prefix?.declaredTrigger ? text : undefined}>
+      : trigger ? <ConversationProtocolCard headerInParent={triggerInHeading} title={triggerAppearance[trigger].title} kind={trigger} icon={triggerAppearance[trigger].icon} raw={!triggerInHeading && prefix?.declaredTrigger ? text : undefined}>
         {reading}
       </ConversationProtocolCard> : reading}
     {contexts}

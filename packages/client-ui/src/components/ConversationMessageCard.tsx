@@ -37,34 +37,40 @@ export function ConversationSpeechCard({ sender, senderIdentity, person, renderB
     heading={author || senderIdentity ? <span className="log-turn__sender">{author}{senderIdentity}</span> : null}>{renderBody()}</MessageCardFrame>
 }
 
-/** A recorded trigger uses the same actions and content as the original input. */
-export function ConversationAutomationCard({ title, icon, renderBody, ...slots }: MessageCardSlots & MessageCardBody & {
-  title: string; icon: 'object.heartbeat' | 'object.schedule' | 'object.automation'
-}) {
-  return <MessageCardFrame {...slots} avatar={<SemanticIcon name={icon} size={14} aria-hidden="true" />}
-    heading={<span className="log-turn__event-title">{title}</span>}>{renderBody()}</MessageCardFrame>
-}
-
 /** The owning disclosure supplies the heading, and the record retains its own actions and provenance. */
 export function ConversationRecordContent({ badges, time, actions, feedback, details, metadata, renderBody, bodyFirst = false }: MessageCardSlots & MessageCardBody & { bodyFirst?: boolean }) {
   const controls = <div className="log-turn__head"><div className="log-turn__identity">{badges}{time}</div>{actions}{details}{feedback}</div>
   return <>{bodyFirst ? null : controls}{metadata}{renderBody()}{bodyFirst ? controls : null}</>
 }
 
-export function SystemRecordCard({ identity, title, summary, hasContent, renderBody, ...slots }: MessageCardSlots & MessageCardBody & {
-  identity: object; title: string; summary: string | undefined; hasContent: boolean
+/** One timeline event. Only additional original content earns a disclosure. */
+export function ConversationEventCard({ identity, title, icon, summary, fold, reveal, renderBody,
+  badges, time, actions, feedback, details, metadata }: MessageCardSlots & MessageCardBody & {
+  identity: object; title: string; icon: 'object.notifications' | 'object.heartbeat' | 'object.schedule' | 'object.automation'
+  summary: string | undefined; fold: boolean; reveal: boolean
 }) {
   const [expanded, setExpanded] = useState<{ identity: object; open: boolean; presented: boolean } | null>(null)
   const open = expanded?.identity === identity && expanded.open
   useEffect(() => { setExpanded(null) }, [identity])
+  useEffect(() => { if (reveal) setExpanded({ identity, open: true, presented: true }) }, [identity, reveal])
   const contentId = useId()
-  return <MessageCardFrame {...slots} heading={<button type="button" className="log-turn__system-toggle"
-    aria-label={open ? '收起系统记录' : '展开系统记录'} aria-expanded={open} aria-controls={hasContent ? contentId : undefined}
-    disabled={!hasContent} onClick={() => setExpanded({ identity, open: !open, presented: true })}>
-    <span className="log-turn__system-title">{title}</span>
-    {summary ? <span className="log-turn__system-summary">{summary}</span> : null}
-    {hasContent ? <SemanticIcon name="navigation.disclosure" size={12} aria-hidden="true" /> : null}
-  </button>}><div id={contentId} className="log-turn__system-body" hidden={!open} inert={!open}>{open || expanded?.identity === identity && expanded.presented ? renderBody() : null}</div></MessageCardFrame>
+  return <>
+    <span className="log-turn__node log-turn__event-icon" aria-hidden="true"><SemanticIcon name={icon} size={15} /></span>
+    <div className="log-turn__event-reading">
+      {!open && summary ? <p className="log-turn__system-summary">{summary}</p> : null}
+      {fold ? <div id={contentId} className="log-turn__system-body" hidden={!open} inert={!open}>
+        {open || expanded?.identity === identity && expanded.presented ? renderBody() : null}
+      </div> : renderBody()}
+    </div>
+    <div className="log-turn__head"><div className="log-turn__identity">
+      <span className="log-turn__event-title">{title}</span>{time}{badges}
+      {fold ? <button type="button" className="log-turn__system-toggle" aria-expanded={open} aria-controls={contentId}
+        onClick={() => setExpanded({ identity, open: !open, presented: true })}>
+        {open ? '收起原文' : '展开原文'}<SemanticIcon name="navigation.disclosure" size={11} aria-hidden="true" />
+      </button> : null}
+    </div>{actions}{details}{feedback}</div>
+    {metadata}
+  </>
 }
 
 export function SubagentReportCard({ identity, collaboration, located, preview, hasResources, emptyText, renderBody, ...slots }: MessageCardSlots & MessageCardBody & {

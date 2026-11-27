@@ -154,68 +154,51 @@ button.conversation-person:focus-visible, .conversation-person-profile button:fo
 
 .observation-sample--conversation, .observation-sample--full { min-width: 0; }
 
-/* Recorded automation has its own event surface. Raw declarations retain their original speaker. */
-.log-turn[data-automatic-trigger] {
-  grid-template-columns: 18px minmax(0, 1fr);
-  gap: var(--sp-1) var(--sp-2);
-  margin: var(--sp-2);
-  padding: var(--sp-2) var(--sp-3);
-  border: 0;
-  border-radius: var(--radius-md);
-  background: var(--surface-1);
-}
-.log-turn[data-automatic-trigger] > .log-turn__node {
-  display: grid; place-items: center;
-  width: 18px; height: 24px;
-  background: transparent; color: var(--text-2);
-}
-.log-turn__event-title { font-size: var(--fs-meta); font-weight: 550; color: var(--text-2); }
-.log-turn[data-automatic-trigger] .conversation-protocol { margin-block: 0; }
-
-/* System records keep their original identity and raw body, with a single quiet reading line. */
-.log-turn[data-speaker-role='system'] {
-  grid-template-columns: 20px minmax(0, 1fr);
+/* The event leads with its content. Its quiet footer describes the original type and time. */
+.log-turn[data-conversation-event-kind] {
+  grid-template-columns: 17px minmax(0, 1fr);
+  grid-template-rows: auto auto auto;
   column-gap: var(--sp-2);
-  margin: var(--sp-1) var(--sp-3);
-  padding: var(--sp-1) var(--sp-2);
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
+  width: fit-content; max-width: min(calc(100% - var(--sp-4)), 72ch);
+  margin: var(--sp-1) var(--sp-2); padding: var(--sp-1) 0;
+  border: 0; border-radius: 0; background: transparent;
 }
-.log-turn[data-speaker-role='system'] > .log-turn__node { background: transparent; opacity: .7; }
-.log-turn[data-speaker-role='system'] > .log-turn__head > .log-turn__identity > .log-turn__time { font-size: var(--fs-micro); }
-.log-turn[data-speaker-role='system'] > .log-turn__head > .log-turn__actions { margin-left: 0; }
-.log-turn[data-speaker-role='system'] > .log-turn__system-body > .log-turn__body { margin-top: var(--sp-2); padding: var(--sp-2) var(--sp-3); border-inline-start: 1px solid var(--line-soft); color: var(--text-2); font-size: var(--fs-meta); }
-.log-turn__system-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--sp-2);
-  flex: 1 1 auto;
-  min-width: 0;
-  min-height: 24px;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: var(--text-3);
-  font: inherit;
-  font-size: var(--fs-meta);
-  text-align: left;
-  cursor: pointer;
+.log-turn[data-conversation-event-kind] > .log-turn__event-icon {
+  grid-column: 1; grid-row: 1; display: grid; place-items: center;
+  width: 17px; height: 1.5em; align-self: start; font-size: var(--fs-body); margin: 0; background: transparent; color: var(--text-3);
 }
-.log-turn__system-toggle > svg { flex: none; transition: transform var(--dur-fast) ease; }
-.log-turn__system-title { flex: none; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-3); }
-.log-turn__system-toggle:not(:has(.log-turn__system-summary)) > .log-turn__system-title { max-width: 100%; flex-shrink: 1; }
-.log-turn__system-summary { color: var(--text-2); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.log-turn__system-toggle[aria-expanded='true'] svg { transform: rotate(90deg); }
-.log-turn__system-toggle:hover { color: var(--text); }
-.log-turn__system-toggle:disabled { cursor: default; }
-.log-turn__system-toggle:focus-visible { outline: 1px solid var(--blue); outline-offset: 2px; border-radius: var(--radius-sm); }
-@media (max-width: 620px) {
-  .log-turn[data-speaker-role='system'] { margin-inline: var(--sp-1); }
-  .log-turn[data-speaker-role='system'] > .log-turn__head { gap: var(--sp-1); }
-  .log-turn__system-title { max-width: 55%; }
+.log-turn[data-conversation-event-kind='heartbeat'] { --event-ink: var(--green-2); }
+.log-turn[data-conversation-event-kind='calendar'] { --event-ink: var(--blue); }
+.log-turn[data-conversation-event-kind='automation'] { --event-ink: var(--amber); }
+.log-turn[data-automatic-trigger] > .log-turn__event-icon { color: color-mix(in srgb, var(--event-ink) 60%, var(--text-2)); }
+.log-turn[data-conversation-event-kind][data-status='failed'] > .log-turn__event-icon { color: var(--red-text); }
+.log-turn__event-reading { grid-column: 2; grid-row: 1; min-width: 0; overflow-wrap: anywhere; }
+.log-turn__event-reading .log-turn__body { margin: 0; }
+.log-turn__event-reading .conversation-protocol { margin: 0; padding: 0; border: 0; background: transparent; }
+.log-turn__event-reading .md > :first-child { margin-block-start: 0; }
+.log-turn__event-reading .md > :last-child { margin-block-end: 0; }
+.log-turn__system-summary { margin: 0; color: var(--text); font-size: var(--fs-body); line-height: 1.55; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.log-turn[data-conversation-event-kind] > .log-turn__head { grid-column: 2; grid-row: 2; align-items: center; gap: 0 var(--sp-1); }
+.log-turn[data-conversation-event-kind] > .log-turn__head > .log-turn__identity {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 0 var(--sp-2); padding: 0;
 }
-@media (prefers-reduced-motion: reduce) { .log-turn__system-toggle > svg { transition: none; } }
+.log-turn[data-conversation-event-kind] .log-turn__event-title,
+.log-turn[data-conversation-event-kind] .log-turn__time { color: var(--text-3); font-size: var(--fs-micro); font-weight: 450; }
+.log-turn[data-conversation-event-kind] > .log-turn__meta { grid-column: 2; grid-row: auto; }
+.log-turn__system-toggle { display: inline-flex; align-items: center; justify-content: center; gap: 2px; min-height: 24px;
+  padding: 0 3px; white-space: nowrap; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--text-2);
+  font: inherit; font-size: var(--fs-micro); cursor: pointer; }
+.log-turn__system-toggle:hover { color: var(--text); background: var(--wash-2); }
+.log-turn__system-toggle:focus-visible { outline: 1px solid var(--focus-line); outline-offset: 1px; }
+.log-turn__system-toggle > svg { rotate: 90deg; }
+.log-turn__system-toggle[aria-expanded='true'] > svg { rotate: -90deg; }
+@media (pointer: coarse) {
+  .log-turn[data-conversation-event-kind] { --conversation-message-action-size: 44px; }
+  .log-turn[data-conversation-event-kind] .log-turn__system-toggle { min-height: 44px; padding-inline: var(--sp-2); }
+}
+
+
 
 /* Authored packet declarations stay quiet; quoted attribution retains its own reading edge. */
 .log-turn__packet-declaration { color: var(--text-3); font-size: var(--fs-micro); overflow-wrap: anywhere; }
