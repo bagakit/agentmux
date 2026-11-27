@@ -1,4 +1,4 @@
-import { resolveFocusAgentPinMode, type FocusAgentPinMode } from '../../../shared/focus-preferences'
+import type { FocusAgentPinMode } from '../../../shared/focus-preferences'
 import type { FocusContext } from './focus-context'
 import { focusScanPreferenceKey, type FocusScanLane } from './focus-collection-lanes'
 import { focusContextIdentityKey } from './focus-context-identity'
@@ -84,7 +84,7 @@ export function resolveFocusAgentPins(saved: readonly string[], originalPins: re
   return Array.from(ordered.values())
 }
 
-function writePin(group: FocusAgentPinGroup, key: string, next: FocusAgentPinMode | null, newPinOnly = false): void {
+export function setFocusAgentPinMode(group: FocusAgentPinGroup, key: string, next: FocusAgentPinMode | null): void {
   useAppStore.setState(state => {
     const items = state.pinnedItems
     const saved = items[group.scope] ?? EMPTY_FOCUS_AGENT_PINS
@@ -92,8 +92,7 @@ function writePin(group: FocusAgentPinGroup, key: string, next: FocusAgentPinMod
     const inherited = group.originalPins.filter(id => original.includes(id))
     const pins = resolveFocusAgentPins(saved, inherited)
     const current = pins.find(pin => pin.key === key)
-    if (next === null && !current) return state
-    if (current && (newPinOnly || current.mode === next)) return state
+    if ((current?.mode ?? null) === next) return state
 
     const pinnedItems = { ...items }
     // On editing an inherited pin, freeze its uniquely observed group in one
@@ -115,14 +114,6 @@ function writePin(group: FocusAgentPinGroup, key: string, next: FocusAgentPinMod
     }
     return { pinnedItems }
   })
-}
-
-export function setFocusAgentPinMode(group: FocusAgentPinGroup, key: string, mode: FocusAgentPinMode): void {
-  writePin(group, key, mode)
-}
-
-export function setFocusAgentPinned(group: FocusAgentPinGroup, key: string, wanted: boolean): void {
-  writePin(group, key, wanted ? resolveFocusAgentPinMode(useAppStore.getState().config?.focus?.defaultAgentPinMode) : null, wanted)
 }
 
 export type FocusLanePinEntry = FocusAgentPin & { context: FocusContext | undefined }

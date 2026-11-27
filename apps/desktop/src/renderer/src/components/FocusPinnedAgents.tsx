@@ -1,7 +1,7 @@
 import { useRef, type ComponentProps, type RefObject } from 'react'
 import { IconButton } from '@agentmux/client-ui/components/IconButton'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
-import { focusAgentPinLabel, setFocusAgentPinned, type FocusLanePinEntry, type FocusAgentPinGroup } from '../lib/focus-agent-pins'
+import { focusAgentPinLabel, setFocusAgentPinMode, type FocusLanePinEntry, type FocusAgentPinGroup } from '../lib/focus-agent-pins'
 import type { FocusContext } from '../lib/focus-context'
 import { FocusContextCards } from './FocusContextCards'
 import { FocusGroupLabel } from './FocusContextState'
@@ -32,7 +32,7 @@ export function FocusPinnedAgents({ group, name, entries, onOpen, searchRef, car
       onClick={event => {
         const origin = event.currentTarget
         if (origin.ownerDocument.activeElement === origin) restoreAfterRemoval(origin)
-        setFocusAgentPinned(group, key, false)
+        setFocusAgentPinMode(group, key, null)
       }}>
       <FocusAgentPinMark mode={mode} /><Unpin size={14} aria-hidden="true" />
     </IconButton>

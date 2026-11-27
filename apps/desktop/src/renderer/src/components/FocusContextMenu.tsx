@@ -8,7 +8,7 @@ import type { FocusContext } from '../lib/focus-context'
 import { agentRosterMenuActions } from '../lib/agent-roster-menu'
 import { copyTextToClipboard } from '../lib/clipboard-copy'
 import { useAppStore } from '../store'
-import { focusAgentPinKey, resolveFocusAgentPins, setFocusAgentPinMode, setFocusAgentPinned, type FocusAgentPinGroup } from '../lib/focus-agent-pins'
+import { focusAgentPinKey, resolveFocusAgentPins, setFocusAgentPinMode, type FocusAgentPinGroup } from '../lib/focus-agent-pins'
 import { AgentMenuIdentityActions } from './AgentMenuIdentityActions'
 import { createRegionCopyModel, regionCopyLinkActions, RegionMenuEntryView } from './RegionContextMenu'
 import { AgentSessionReadingSurface } from './AgentSessionReadingSurface'
@@ -17,12 +17,12 @@ import { FocusWorkspaceStage } from './FocusWorkspaceStage'
 import { SessionTakeoverSurface } from './SessionTakeoverSurface'
 import { useAgentCurrentForkControls } from './AgentCurrentForkControls'
 import type { TakeoverSource } from '../lib/session-takeover'
-import { FOCUS_AGENT_PIN_MODES } from '../../../shared/focus-preferences'
+import { FOCUS_AGENT_PIN_MODES, resolveFocusAgentPinMode, type FocusAgentPinMode } from '../../../shared/focus-preferences'
 import { FocusAgentPinMark, focusAgentPinLabels } from './FocusAgentPinMark'
 import { FocusAgentWorkspaceMenu } from './FocusAgentWorkspaceMenu'
 import { focusAgentMenuLocation, requireFocusAgentMenuLocation } from '../lib/focus-agent-menu-location'
 import { AgentMenuContent } from './AgentMenuContent'
-import { WorkbenchMenuSubmenu } from './WorkbenchMenuSubmenu'
+import { moveAcrossWorkbenchChoiceRow, moveAlongWorkbenchActionRow, WorkbenchActionRows } from './WorkbenchActionRows'
 import { WorkbenchMenuScope, WorkbenchMenuSubmit } from './WorkbenchMenuScope'
 import { useAgentNativeSourceControls } from './AgentNativeSourceControls'
 import { agentMenuRunMatches, agentMenuSession } from '../lib/agent-menu-target'
@@ -46,43 +46,43 @@ export function FocusContextMenu(props: Parameters<typeof LocalFocusContextMenu>
   return props.context.access ? <SourceFocusContextMenu {...props} /> : <LocalFocusContextMenu {...props} />
 }
 
-const PinInFocus = semanticIconComponent('action.pin')
-const Selected = semanticIconComponent('status.selected')
 const UnpinFromFocus = semanticIconComponent('action.unpin')
+const pinChoices = ['unpinned', ...FOCUS_AGENT_PIN_MODES] as const
 
 function FocusAgentPinItem({ group, pinKey, onUnpin }: { group: FocusAgentPinGroup; pinKey: string; onUnpin?: (() => void) | undefined }) {
-  const mode = useAppStore(state => resolveFocusAgentPins(state.pinnedItems[group.scope] ?? [], group.originalPins).find(pin => pin.key === pinKey)?.mode)
-  const menuItem = useRef<HTMLDivElement>(null)
-  function restorePinShortcut() {
-    const doc = menuItem.current?.ownerDocument
-    doc?.defaultView?.requestAnimationFrame(() => {
-      if (doc.activeElement !== doc.body) return
-      const selector = `[data-focus-pin-group="${CSS.escape(group.scope)}"] [data-focus-agent-pin="${CSS.escape(pinKey)}"] button.focus-context`
-      doc.querySelector<HTMLButtonElement>(selector)?.focus({ preventScroll: true })
-    })
-  }
-  if (!mode) return <ContextMenu.Item ref={menuItem} className="tab-context-menu__item" onSelect={() => {
-    if (useAppStore.getState().config?.focus?.defaultAgentPinMode === 'pinned-only') restorePinShortcut()
-    setFocusAgentPinned(group, pinKey, true)
-  }}><PinInFocus size={14} aria-hidden="true" /><span>Pin in group</span></ContextMenu.Item>
-  return <>
-    <WorkbenchMenuSubmenu label="Pin type" icon={<FocusAgentPinMark mode={mode} />}>
-      <ContextMenu.RadioGroup value={mode}>
-        {FOCUS_AGENT_PIN_MODES.map(value => <ContextMenu.RadioItem key={value} className="tab-context-menu__item" value={value}
-          onSelect={() => {
-            if (value === 'pinned-only' || onUnpin) restorePinShortcut()
-            setFocusAgentPinMode(group, pinKey, value)
-          }}>
-          <FocusAgentPinMark mode={value} /><span>{focusAgentPinLabels[value]}</span>
-          <ContextMenu.ItemIndicator asChild><Selected size={13} aria-hidden="true" /></ContextMenu.ItemIndicator>
-        </ContextMenu.RadioItem>)}
-      </ContextMenu.RadioGroup>
-    </WorkbenchMenuSubmenu>
-    <ContextMenu.Item ref={menuItem} className="tab-context-menu__item" onSelect={() => {
-      setFocusAgentPinned(group, pinKey, false)
+  const mode = useAppStore(state => resolveFocusAgentPins(state.pinnedItems[group.scope] ?? [], group.originalPins).find(pin => pin.key === pinKey)?.mode ?? 'unpinned')
+  const defaultMode = useAppStore(state => resolveFocusAgentPinMode(state.config?.focus?.defaultAgentPinMode))
+  const row = useRef<HTMLDivElement>(null)
+  function select(value: FocusAgentPinMode | 'unpinned') {
+    if (value === mode) return
+    if (value === 'unpinned') {
       onUnpin?.()
-    }}><UnpinFromFocus size={14} aria-hidden="true" /><span>Unpin from group</span></ContextMenu.Item>
-  </>
+      setFocusAgentPinMode(group, pinKey, null)
+    } else {
+      const doc = row.current?.ownerDocument
+      if (value === 'pinned-only' || onUnpin) doc?.defaultView?.requestAnimationFrame(() => {
+        if (doc.activeElement !== doc.body) return
+        const selector = `[data-focus-pin-group="${CSS.escape(group.scope)}"] [data-focus-agent-pin="${CSS.escape(pinKey)}"] button.focus-context`
+        doc.querySelector<HTMLButtonElement>(selector)?.focus({ preventScroll: true })
+      })
+      setFocusAgentPinMode(group, pinKey, value)
+    }
+  }
+  const items = pinChoices.map(value => {
+    const name = value === 'unpinned' ? 'Unpinned' : focusAgentPinLabels[value]
+    const isDefault = mode === 'unpinned' && value === defaultMode
+    return { value, name, isDefault, label: isDefault ? `${name} (Default)` : name }
+  })
+  return <ContextMenu.RadioGroup ref={row} role="presentation" value={mode} data-workbench-choice-row="">
+    <WorkbenchActionRows Group={ContextMenu.Group} Label={ContextMenu.Label} labelPresentation="group"
+      rows={[{ id: 'pin-mode', label: 'Pin mode', clusters: [items] }]} itemKey={item => item.value}
+      renderItem={(item, props) => <ContextMenu.RadioItem {...props} className="tab-context-menu__item workbench-menu-row__item"
+        value={item.value} aria-label={item.name} textValue={item.name} aria-description={item.isDefault ? 'Default for new pins' : undefined}
+        data-workbench-row-entry={item.isDefault || (mode !== 'unpinned' && item.value === mode) ? '' : undefined}
+        onKeyDown={moveAlongWorkbenchActionRow} onSelect={() => select(item.value)}>
+        {item.value === 'unpinned' ? <UnpinFromFocus size={16} aria-hidden="true" /> : <FocusAgentPinMark mode={item.value} size={16} />}
+      </ContextMenu.RadioItem>} />
+  </ContextMenu.RadioGroup>
 }
 
 function LocalFocusContextMenu({ open, context, children, onOpenChange, onRename, onRestoreFocus, pinGroup, onUnpin }: {
@@ -184,7 +184,7 @@ function LocalFocusContextMenu({ open, context, children, onOpenChange, onRename
       event.currentTarget.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: rect.left, clientY: rect.bottom }))
     }}>{children}</ContextMenu.Trigger>
     {open ? <DocumentOverlayPortal component={ContextMenu.Portal}>
-      <ContextMenu.Content className="tab-context-menu focus-context-menu" data-agent-session-id={sessionId} collisionPadding={8}
+      <ContextMenu.Content className="tab-context-menu focus-context-menu" data-agent-session-id={sessionId} collisionPadding={8} onKeyDownCapture={moveAcrossWorkbenchChoiceRow}
         onCloseAutoFocus={event => {
           if (!activeRef.current) { event.preventDefault(); return }
           const activeElement = document.activeElement
@@ -250,7 +250,7 @@ function SourceFocusContextMenu({ context, children, open, onOpenChange, onRenam
       const rect = event.currentTarget.getBoundingClientRect()
       event.currentTarget.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: rect.left, clientY: rect.bottom }))
     }}>{children}</ContextMenu.Trigger>
-    {open ? <DocumentOverlayPortal component={ContextMenu.Portal}><ContextMenu.Content className="tab-context-menu focus-context-menu" collisionPadding={8} onCloseAutoFocus={event => {
+    {open ? <DocumentOverlayPortal component={ContextMenu.Portal}><ContextMenu.Content className="tab-context-menu focus-context-menu" collisionPadding={8} onKeyDownCapture={moveAcrossWorkbenchChoiceRow} onCloseAutoFocus={event => {
       const activeElement = document.activeElement, closing = event.target
       const laterFocus = activeElement instanceof HTMLElement && activeElement !== document.body && closing instanceof HTMLElement && !closing.contains(activeElement)
       if (!active || actionOwnsFocus.current || laterFocus) { event.preventDefault(); actionOwnsFocus.current = false }

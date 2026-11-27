@@ -9,6 +9,8 @@ export type WorkbenchRowLabelPresentation = 'inline' | 'tooltip' | 'group'
 export type WorkbenchActionRowItemProps = Pick<HTMLAttributes<HTMLElement>,
   'aria-describedby' | 'onFocus' | 'onBlur' | 'onPointerMove'>
 
+const menuItems = '[role="menuitem"], [role="menuitemradio"], [role="menuitemcheckbox"]'
+
 /** Lateral navigation stays within the painted row; its edges retain Radix menu behavior. */
 export function moveAlongWorkbenchActionRow(event: KeyboardEvent<HTMLDivElement>) {
   if (isImeOwnedKeyboardEvent(event.nativeEvent)) { event.stopPropagation(); return }
@@ -16,7 +18,7 @@ export function moveAlongWorkbenchActionRow(event: KeyboardEvent<HTMLDivElement>
   const current = event.currentTarget, row = current.closest('.workbench-menu-row__actions')
   if (!row) return
   const top = current.getBoundingClientRect().top
-  const items = [...row.querySelectorAll<HTMLElement>('[role="menuitem"]')].filter(item =>
+  const items = [...row.querySelectorAll<HTMLElement>(menuItems)].filter(item =>
     !item.hasAttribute('data-disabled') && Math.abs(item.getBoundingClientRect().top - top) < 1)
   const rtl = current.ownerDocument.defaultView?.getComputedStyle(row).direction === 'rtl'
   const backwards = (event.key === 'ArrowLeft') !== rtl
@@ -25,6 +27,28 @@ export function moveAlongWorkbenchActionRow(event: KeyboardEvent<HTMLDivElement>
   event.preventDefault()
   event.stopPropagation()
   next.focus()
+}
+
+/** A horizontal choice row is one stop in the vertical menu. Radix handles the other rows. */
+export function moveAcrossWorkbenchChoiceRow(event: KeyboardEvent<HTMLDivElement>) {
+  if ((event.key !== 'ArrowUp' && event.key !== 'ArrowDown') || event.altKey || event.ctrlKey || event.metaKey ||
+    event.shiftKey || isImeOwnedKeyboardEvent(event.nativeEvent)) return
+  const menu = event.currentTarget, current = event.target as HTMLElement
+  if (current.closest('[role="menu"]') !== menu || !current.matches(menuItems)) return
+  const items = [...menu.querySelectorAll<HTMLElement>(menuItems)].filter(item =>
+    !item.hasAttribute('data-disabled') && item.closest('[role="menu"]') === menu)
+  const step = event.key === 'ArrowDown' ? 1 : -1
+  let index = items.indexOf(current) + step
+  const currentRow = current.closest('[data-workbench-choice-row]')
+  while (items[index] && currentRow?.contains(items[index]!)) index += step
+  const next = items[index]
+  const nextRow = next?.closest('[data-workbench-choice-row]')
+  const target = nextRow?.querySelector<HTMLElement>('[data-workbench-row-entry]') ?? (currentRow ? next : null)
+  if (target) {
+    event.preventDefault()
+    event.stopPropagation()
+    target.focus()
+  }
 }
 
 /** Shared alignment and descriptions; each consumer keeps its original actions and input semantics. */
