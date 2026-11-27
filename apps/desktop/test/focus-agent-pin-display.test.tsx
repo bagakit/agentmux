@@ -36,14 +36,21 @@ it.each(['cards', 'list'] as const)('keeps the only task in its group pin, with 
   useAppStore.setState({ focusTaskLayout: layout, pinnedItems: { [group.scope]: [pinKey] } })
   const open = vi.fn()
   await dom.render(<GlobalFocusSurface onSelectContext={open} workspaceOpen={false} />)
+  const recap = 'The original callback is ready for review'
+  await act(async () => useAppStore.setState({ timelines: { [agent.id]: { agentSessionId: agent.id, revision: 1, items: [
+    { id: 'pin-reply', agentSessionId: agent.id, kind: 'assistant_message', title: 'Reply', status: 'complete',
+      source: 'native-hook', content: recap, createdAt: 1, updatedAt: 1 }
+  ] } } }))
   const original = useAppStore.getState()
-  const task = () => dom.container.querySelector('.focus-context-card button.focus-context')
+  const task = () => dom.container.querySelector('.focus-context-group__cards button.focus-context')
   const pin = () => dom.container.querySelector<HTMLButtonElement>('[data-focus-agent-pin] button.focus-agent-pin__open')
   expect(task()?.getAttribute('data-session-id')).toBe(agent.id)
   expect(pin()?.parentElement?.getAttribute('data-focus-agent-pin')).toBe(pinKey)
   await act(async () => setFocusAgentPinMode(group, pinKey, 'pinned-only'))
   expect(task()).toBeNull()
+  expect(pin()?.matches('.focus-context--list')).toBe(true)
   expect(pin()?.textContent).toContain('Approve the pending edit?')
+  await vi.waitFor(() => expect(pin()?.querySelector('.focus-task-list__recap')?.textContent).toContain(recap))
   expect(dom.container.querySelector('.focus-project-lanes__status-rail [data-bucket="attention"]')?.getAttribute('aria-label')).toBe('Attention · 1')
 
   const input = dom.container.querySelector<HTMLInputElement>('[aria-label="Search contexts"]')!
@@ -96,11 +103,12 @@ it('keeps created Agents and native subagents attached to their original identit
 
   await act(async () => setFocusAgentPinMode(group, pinKey, 'pinned-only'))
   const pin = dom.container.querySelector<HTMLButtonElement>('button.focus-agent-pin__open')!
-  expect(pin.textContent).toMatch(/Subagents · 1 completed/i)
+  expect(pin.querySelector('.focus-task-list__subagent-states')?.textContent).toMatch(/1 completed/i)
+  expect(pin.getAttribute('aria-description')).toContain('Subagents · 1 completed')
   expect(pin.getAttribute('aria-description')).toContain('Created 1 Agent')
   expect(childCard()?.querySelector('.focus-context')?.getAttribute('aria-description')).toContain('Created by Creator')
   expect(childCard()?.dataset.focusCreationDepth).toBeUndefined()
-  expect(Array.from(pin.closest('[data-lane-id]')!.querySelectorAll('.focus-context-card .focus-context'), row => row.getAttribute('data-session-id'))).toEqual([child.id])
+  expect(Array.from(pin.closest('[data-lane-id]')!.querySelectorAll('.focus-context-group__cards .focus-context'), row => row.getAttribute('data-session-id'))).toEqual([child.id])
   expect(dom.container.querySelector('[data-session-id="native-child"]')).toBeNull()
 })
 
