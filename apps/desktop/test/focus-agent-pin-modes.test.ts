@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, expect, it } from 'vitest'
-import { FOCUS_AGENT_PIN_SCOPE, resolveFocusAgentPins, setFocusAgentPinMode, setFocusAgentPinned } from '../src/renderer/src/lib/focus-agent-pins'
+import { FOCUS_AGENT_PIN_SCOPE, resolveFocusAgentPins, setFocusAgentPinMode } from '../src/renderer/src/lib/focus-agent-pins'
 import { useAppStore } from '../src/renderer/src/store'
 
 const initial = useAppStore.getState()
@@ -23,8 +23,8 @@ it('switches an inherited pin atomically without moving it, losing another Host 
   ])
   expect(saved[other.scope]).toEqual([a])
   expect(saved[FOCUS_AGENT_PIN_SCOPE]).toEqual([c])
-  setFocusAgentPinned(group, a, true)
+  setFocusAgentPinMode(group, a, 'pinned-only')
   expect(useAppStore.getState().pinnedItems).toBe(saved)
-  setFocusAgentPinned(group, a, false)
+  setFocusAgentPinMode(group, a, null)
   expect(useAppStore.getState().pinnedItems).toEqual({ [group.scope]: [b, c], [other.scope]: [a], [FOCUS_AGENT_PIN_SCOPE]: [c] })
 })
