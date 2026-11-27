@@ -53,6 +53,37 @@ it('shows original packet citations and a secondary reminder without changing re
   expect(reminder.nextElementSibling?.matches('details.conversation-protocol__original')).toBe(true)
 })
 
+it('opens the original envelope in one dialog beside Info and returns focus to the unverified message', async () => {
+  await render(<><ConversationMessage messageId="declared-only" content={plain} recordedIdentity speaker={{ role: 'unknown' }} />
+    <p data-following>下一条消息</p></>)
+  const message = host.querySelector<HTMLElement>('[data-message-id="declared-only"]')!, following = host.querySelector('[data-following]')
+  const trigger = message.querySelector<HTMLButtonElement>('button[aria-label="Message details"]')!
+  const body = message.querySelector('.log-turn__body')
+  expect(message.querySelector('[data-direct-message]')).toBeNull()
+  expect(message.getAttribute('data-speaker-role')).toBe('unknown')
+  expect(message.querySelector('.log-turn__who')?.textContent).toBe('来源待核对')
+  expect(message.querySelector('.conversation-protocol__title, .log-turn__sender-id')).toBeNull()
+  expect(message.textContent).not.toContain('reviewer')
+  trigger.focus()
+  await click('button[aria-label="Message details"]')
+  const panel = message.querySelector<HTMLElement>('[role="dialog"][popover="manual"]')
+  expect(panel).not.toBeNull()
+  expect(trigger.getAttribute('aria-controls')).toBe(panel!.id)
+  expect(panel!.querySelector('.conversation-a2a-protocol-details')?.textContent).toContain('reviewer')
+  expect(panel!.querySelector('.conversation-protocol__original > summary')?.textContent).toBe('原始协议')
+  const clipboard = vi.spyOn(api.ui, 'writeClipboardText').mockResolvedValue(undefined)
+  await click('[role="dialog"] [aria-label="Copy Agent ID"]')
+  expect(clipboard).toHaveBeenCalledWith('reviewer')
+  await click('[role="dialog"] .conversation-protocol__original > summary')
+  expect(panel!.querySelector('pre')?.textContent).toBe(plain)
+  expect(message.querySelector('.log-turn__body')).toBe(body)
+  expect(host.querySelector('[data-following]')).toBe(following)
+  await act(async () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
+  expect(message.querySelector('[role="dialog"]')).toBeNull()
+  expect(document.activeElement).toBe(trigger)
+  expect(trigger.getAttribute('aria-expanded')).toBe('false')
+})
+
 it('keeps leading contexts and reminder disclosure, body Range and full Copy across a status update', async () => {
   const copy = vi.spyOn(api.ui, 'writeClipboardText').mockResolvedValue(undefined)
   await render(card())
@@ -177,9 +208,9 @@ async function expectOriginalMessageDetails() {
     const button = row.querySelector<HTMLButtonElement>('[aria-label="Message details"]')!
     expect(button.getAttribute('aria-expanded')).toBe('false')
     await act(async () => button.click())
-    const panel = row.querySelector('.conversation-a2a-panel-slot .conversation-input-details__body')!
-    expect(message.compareDocumentPosition(panel) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    expect(row.querySelector('.conversation-input-details__body .log-turn__reminder p')?.textContent).toBe(getAmuxProtocolTemplate('peer-messaging', 'reminder'))
-    expect(row.querySelector('.conversation-input-details__body .conversation-protocol__original pre')?.textContent).toBe([complete, plain][index])
+    const panel = row.querySelector('[role="dialog"][popover="manual"]')!
+    expect(button.getAttribute('aria-controls')).toBe(panel.id)
+    expect(panel.querySelector('.log-turn__reminder p')?.textContent).toBe(getAmuxProtocolTemplate('peer-messaging', 'reminder'))
+    expect(panel.querySelector('.conversation-protocol__original pre')?.textContent).toBe([complete, plain][index])
   }
 }

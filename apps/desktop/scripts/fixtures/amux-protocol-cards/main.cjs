@@ -123,10 +123,21 @@ app.whenReady().then(async () => {
     const info = `${message} .conversation-input-details__toggle`
     const panel = `${message} .conversation-input-details__body[data-amux-protocol]`
     const raw = `${panel} .conversation-protocol__original`
+    const rowGeometry = () => read(selector => {
+      const row = document.querySelector(selector), body = row.querySelector('.log-turn__body')
+      return { height: row.offsetHeight, bodyOffset: body.offsetTop, bodyHeight: body.offsetHeight }
+    }, message)
+    const dialogInView = () => read(selector => {
+      const dialog = document.querySelector(selector)?.closest('[role="dialog"]')
+      const bounds = dialog?.getBoundingClientRect()
+      return Boolean(dialog?.matches(':popover-open') && bounds.width > 0 && bounds.height > 0 &&
+        bounds.left >= 0 && bounds.top >= 0 && bounds.right <= innerWidth + 1 && bounds.bottom <= innerHeight + 1)
+    }, panel)
     const devtools = window.webContents.debugger
     await mode('desktop', 'collaboration'); await appearance('dark', 1080)
     await shown(message)
     assert.equal(await read(selector => document.querySelector(selector).querySelectorAll('.log-turn__text details').length, message), 0)
+    const closedDesktop = await rowGeometry()
     await frame('a2a-desktop-dark-reading.png')
     await read(selector => {
       window.inspectorBody = document.querySelector(`${selector} [data-markdown-root]`)
@@ -150,23 +161,20 @@ app.whenReady().then(async () => {
     assert.equal(await read(selector => window.inspectorBody === document.querySelector(`${selector} [data-markdown-root]`) &&
       Boolean(window.inspectorSelection) && window.inspectorSelection === getSelection().toString(), message), true)
     await read(() => getSelection().removeAllRanges())
+    assert.deepEqual(await rowGeometry(), closedDesktop)
+    assert.ok(await dialogInView())
     await frame('a2a-desktop-dark-details.png')
     await appearance('light', 332)
     await devtools.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] })
     await until(() => matchMedia('(prefers-reduced-motion: reduce)').matches)
+    const narrowBaseline = await rowGeometry()
     await key(`${raw} > summary`)
     await until(selector => document.querySelector(selector).open, raw)
-    await shown(message)
-    const geometry = await read(({ panel, raw, message }) => {
-      const outer = document.querySelector(panel), inner = document.querySelector(`${raw} > pre`)
-      const outside = outer.getBoundingClientRect(), inside = inner.getBoundingClientRect()
-      const body = document.querySelector(`${message} .log-turn__body`).getBoundingClientRect()
-      return { outsideRadius: parseFloat(getComputedStyle(outer).borderTopLeftRadius), insideRadius: parseFloat(getComputedStyle(inner).borderTopLeftRadius),
-        inset: inside.left - outside.left, width: outside.width, raw: inner.textContent === window.protocolCapture.data.groups.collaboration.wires[2],
-        reduced: getComputedStyle(outer).animationName === 'none', afterBody: outside.top >= body.bottom }
-    }, { panel, raw, message })
-    assert.ok(geometry.width > 0 && geometry.inset > 0 && geometry.raw && geometry.reduced && geometry.afterBody, JSON.stringify(geometry))
-    assert.ok(Math.abs(Math.max(0, geometry.outsideRadius - geometry.inset) - geometry.insideRadius) < .5, JSON.stringify(geometry))
+    const geometry = await rowGeometry()
+    assert.deepEqual(geometry, narrowBaseline)
+    assert.ok(await dialogInView())
+    assert.equal(await read(({ raw, panel }) => document.querySelector(`${raw} > pre`).textContent ===
+      window.protocolCapture.data.groups.collaboration.wires[2] && getComputedStyle(document.querySelector(panel)).animationName === 'none', { raw, panel }), true)
     await frame('a2a-desktop-narrow-light-original.png')
     await devtools.sendCommand('Emulation.setEmulatedMedia', { features: [] })
     await mode('mobile', 'collaboration'); await appearance('light', 390)
@@ -179,18 +187,14 @@ app.whenReady().then(async () => {
       return { x: Math.round(x + width / 2), y: Math.round(y + height / 2), width, height }
     }, info)
     assert.ok(touch.width >= 44 && touch.height >= 44, JSON.stringify(touch))
+    const closedMobile = await rowGeometry()
     await touchAt(devtools, touch.x, touch.y)
     await until(selector => {
       const detail = document.querySelector(selector)
       return detail && getComputedStyle(detail).opacity === '1'
     }, panel)
-    await shown(message)
-    assert.equal(await read(({ message, panel }) => {
-      const outer = document.querySelector(message).getBoundingClientRect()
-      const body = document.querySelector(`${message} .log-turn__body`).getBoundingClientRect()
-      const detail = document.querySelector(panel).getBoundingClientRect()
-      return detail.left >= outer.left && detail.right <= outer.right + 1 && detail.top >= body.bottom
-    }, { message, panel }), true)
+    assert.deepEqual(await rowGeometry(), closedMobile)
+    assert.ok(await dialogInView())
     await frame('a2a-mobile-light-details.png')
     await devtools.sendCommand('Emulation.setTouchEmulationEnabled', { enabled: false })
     devtools.detach()

@@ -23,7 +23,7 @@ const tests = {
 }
 const mutations = {
   'repeat-automatic-heading': ['packages/client-ui/src/components/ConversationMessage.tsx', 'triggerInHeading={index === 0 && Boolean(triggerCard)}', 'triggerInHeading={false}'],
-  'repeat-a2a-protocol-in-body': ['packages/client-ui/src/components/ConversationMessage.tsx', 'a2aProtocolInMessageDetails={index === 0 && Boolean(inlineA2AProtocol)}', 'a2aProtocolInMessageDetails={false}'],
+  'repeat-a2a-protocol-in-body': ['packages/client-ui/src/components/ConversationMessage.tsx', 'a2aProtocolInMessageDetails={index === 0 && Boolean(envelopeDetails)}', 'a2aProtocolInMessageDetails={false}'],
   'context-before-request': ['packages/client-ui/src/components/ConversationInputText.tsx', ': reading}\n    {contexts}', ': <>{contexts}{reading}</>}\n    {a2a || trigger ? contexts : null}'],
   'drop-generic': ['packages/core/src/agent-message-render.ts', 'const protocol = parseStandaloneProtocol(text)', 'const protocol = null'],
   'allow-invalid-known': ['packages/core/src/agent-message-render.ts', 'if (Object.values(AMUX_PROTOCOL_DEFINITIONS).some(definition => definition.tag === tag)) return null', 'if (false) return null'],
