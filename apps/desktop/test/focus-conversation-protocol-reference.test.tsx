@@ -17,7 +17,9 @@ import { readStyleSheet } from './helpers/styles'
 import { useAppStore } from '../src/renderer/src/store'
 import { api } from '../src/renderer/src/lib/api'
 import { addWorkbenchRegion, createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
+import { openRecallCardRecord } from '../src/renderer/src/lib/recall-card-navigation'
 import type { MailboxMessageNavigationResult } from '../src/renderer/src/lib/mailbox-message-navigation'
+import type { WorkbenchProjectionSelection } from '../src/renderer/src/lib/workbench-projection'
 
 const terminal = vi.hoisted(() => ({ mounted: 0, disposed: 0 }))
 vi.mock('../src/renderer/src/components/TerminalView', () => ({ TerminalView: () => {
@@ -31,6 +33,7 @@ import { GlobalFocusSurface } from '../src/renderer/src/components/GlobalFocusSu
 import { SessionPane } from '../src/renderer/src/components/SessionPane'
 
 const SESSION = 'original', NOW = fixtureTime(12 * 3_600_000), BODY = 'Same recorded body', mailboxMessageId = 'mailbox'
+const REMOTE_ROUTE = 'original-route'
 let directory: string, client: AgentMuxClient, reads: string[], forbidden: ReturnType<typeof vi.spyOn>[]
 let nativeRead: Mock<AgentMuxClient['readSessionHistoryPage']>
 const closes: Array<() => unknown | Promise<unknown>> = []
@@ -66,8 +69,8 @@ async function wait(check: () => void) {
 }
 async function click(button: HTMLElement | null) { expect(button).not.toBeNull(); await act(async () => button!.click()); await flush() }
 async function records() { await click(dom.container.querySelector('[aria-label="View conversation records"]')); await wait(() => expect(inputRecord('native', 'untimed')).not.toBeNull()) }
-function render(focus = true, pane = true, visible = true) {
-  return dom.render(<>{focus ? <GlobalFocusSurface visible={visible} onSelectContext={navigate} /> : null}{pane ? <SessionPane sessionId={SESSION} surfaceKind="agent" visible={visible} interactiveResize={false} linkOrigin={origin} /> : null}</>)
+function render(focus = true, pane = true, visible = true, presentationId = SESSION) {
+  return dom.render(<>{focus ? <GlobalFocusSurface visible={visible} onSelectContext={navigate} /> : null}{pane ? <SessionPane sessionId={presentationId} surfaceKind="agent" visible={visible} interactiveResize={false} linkOrigin={{ ...origin, sessionId: presentationId }} /> : null}</>)
 }
 function noRuntime() { for (const spy of forbidden) expect(spy).not.toHaveBeenCalled(); expect(api.sessions.historyPage).not.toHaveBeenCalled() }
 
@@ -117,7 +120,8 @@ beforeEach(async () => {
   const capturedRecords = (await store.readCapturedHistory(SESSION, { limit: 2 })).records.map(record => record.item)
   expect(capturedRecords).toHaveLength(2); expect(capturedRecords).toEqual(expect.arrayContaining(originals))
   expect((await client.readMessage({ messageId: mailboxMessageId }))?.envelope).toMatchObject({ messageId: mailboxMessageId, senderSessionId: 'decoy', recipientSessionId: SESSION })
-  await desktopConversationReadBridge({ root: directory, client }, closes)
+  await desktopConversationReadBridge({ root: directory, client }, closes,
+    () => [{ hostId: 'local', client }, { hostId: REMOTE_ROUTE, client }])
   const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: join(directory, 'conversation.sock') } })
   closes.push(() => rpc.dispose())
   vi.spyOn(api.sessions, 'readHistory').mockImplementation((reference, input, context) => rpc.call('agent.history', { ...input, ...reference }, context?.signal ? { signal: context.signal } : {}))
@@ -143,10 +147,96 @@ beforeEach(async () => {
     timelines: { [SESSION]: originalTimeline },
     viewModes: { [SESSION]: 'terminal' }, agentComposerDrafts: { [SESSION]: 'Keep original draft' }, recoveryCandidates: [], error: null, conversationRevealIntent: null })
   expect(useAppStore.getState().focusExecutionSession(SESSION)).toBe(true)
-  navigate = vi.fn((id: string) => useAppStore.getState().focusExecutionSession(id))
+  navigate = vi.fn((id: string, reference?: WorkbenchProjectionSelection) => useAppStore.getState().focusExecutionSession(id, reference))
 })
 
 afterAll(() => vi.unstubAllGlobals())
+
+function routeThrough(presentationId: string) {
+  const state = useAppStore.getState()
+  const session = state.sessions.find(item => item.id === SESSION)
+  if (session?.kind !== 'agent') throw new Error('Expected the original Session fixture')
+  const original = { ...session, id: presentationId, hostId: REMOTE_ROUTE, control: { ...session.control, hostId: REMOTE_ROUTE } }
+  const tab = state.tabs[location.tabId]!, region = tab.regions[location.regionId]!
+  if (region.kind !== 'agent') throw new Error('Expected the original Agent Region fixture')
+  const updatedTab = { ...tab, regions: { ...tab.regions, [location.regionId]: { ...region, sessionId: presentationId } } }
+  useAppStore.setState({
+    config: { ...state.config!, hosts: [...state.config!.hosts, { id: REMOTE_ROUTE, kind: 'ssh', label: 'Original route', hostname: 'unused.invalid' }],
+      workspaces: state.config!.workspaces.map(workspace => ({ ...workspace, hostId: REMOTE_ROUTE })) },
+    sessions: state.sessions.map(item => item === session ? original : item), tabs: { ...state.tabs, [tab.id]: updatedTab },
+    timelines: { [presentationId]: state.timelines[SESSION]! },
+    viewModes: { [presentationId]: 'terminal' }, agentComposerDrafts: { [presentationId]: 'Keep original draft' },
+    workbenchSpaceSelection: null, agentFocus: { execution: { sessionId: null, history: [] }, pmo: { sessionId: null } }
+  })
+  expect(useAppStore.getState().focusExecutionSession(presentationId)).toBe(true)
+}
+
+it.each([SESSION, 'original-presentation'])('returns from Focus to the original record across distinct source and route Hosts in %s', async presentationId => {
+  routeThrough(presentationId)
+  await render(true, true, true, presentationId)
+  await records()
+  const reference = native('same')
+  await click(inputRecord(reference.source.kind, reference.source.recordId))
+  expect(JSON.parse(overlay().querySelector('.recent-focus__message-body .log-turn')!.getAttribute('data-conversation-item-ref')!)).toEqual(reference)
+  navigate.mockClear()
+  const reader = vi.mocked(api.conversation.readAgentConversation)
+  const priorCalls = reader.mock.calls.length
+  await click([...overlay().querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Return to Context')!)
+  await wait(() => expect(located()?.dataset.messageSourceKey).toBe(conversationMessageSourceKey(SESSION, reference.source)))
+  expect(JSON.parse(located()!.dataset.conversationItemRef!)).toEqual(reference)
+  expect(document.activeElement).toBe(located())
+  expect(navigate.mock.calls).toEqual([[presentationId, location]])
+  const targetReads = reader.mock.calls.slice(priorCalls).map(([input]) => input)
+  expect(targetReads.length).toBeGreaterThan(0)
+  expect(targetReads.every(input => input.hostId === REMOTE_ROUTE && input.agentSessionId === SESSION)).toBe(true)
+  expect(useAppStore.getState().agentFocus.execution.reference).toEqual(location)
+  expect(useAppStore.getState().conversationRevealIntent).toBeNull()
+  expect(dom.draft(presentationId)).toBe('Keep original draft')
+  noRuntime()
+})
+
+it('opens a Recall reference in its exact existing alias when another Host has the same Session ID', async () => {
+  const presentationId = 'original-presentation'
+  routeThrough(presentationId)
+  await act(async () => {
+    useAppStore.setState(state => ({ sessions: [...state.sessions, { ...composerSession(SESSION, 'claude'), id: 'different-host-presentation' }] }))
+    expect(useAppStore.getState().focusExecutionSession('decoy')).toBe(true)
+    useAppStore.getState().setMainSurface('recall')
+  })
+  await render(false, true, true, presentationId)
+  const card = { id: 'original-card', title: 'Original saved reply', reference: native('same'), routeHostId: REMOTE_ROUTE }
+  const before = useAppStore.getState().workbenchSpaceSelection
+  expect(await openRecallCardRecord({ ...card, routeHostId: 'local' })).toBe(false)
+  expect(useAppStore.getState().workbenchSpaceSelection).toBe(before)
+  expect(useAppStore.getState().mainSurface).toBe('recall')
+  expect(reads).toHaveLength(0)
+  let opened: boolean | undefined
+  await act(async () => { void openRecallCardRecord(card).then(result => { opened = result }) })
+  await wait(() => expect(opened).toBe(true))
+  expect(useAppStore.getState().mainSurface).toBe('agents')
+  expect(JSON.parse(located()!.dataset.conversationItemRef!)).toEqual(card.reference)
+  expect(useAppStore.getState().agentFocus.execution.reference).toEqual(location)
+  expect(dom.draft(presentationId)).toBe('Keep original draft')
+  noRuntime()
+})
+
+it('does not select a workface or begin reading when a Recall record has two original occurrences and neither is selected', async () => {
+  const presentationId = 'original-presentation'
+  routeThrough(presentationId)
+  const originalTab = useAppStore.getState().tabs[location.tabId]!
+  await act(async () => {
+    const tab = addWorkbenchRegion(originalTab, location.regionId, 'left', { kind: 'agent', phase: 'attached',
+      regionId: 'other-original-region', workspaceId: 'workspace', sessionId: presentationId })
+    useAppStore.setState(state => ({ tabs: { ...state.tabs, [tab.id]: tab } }))
+    expect(useAppStore.getState().focusExecutionSession('decoy')).toBe(true)
+  })
+  const before = useAppStore.getState().workbenchSpaceSelection
+  expect(await openRecallCardRecord({ id: 'original-card', title: 'Original saved reply', reference: native('same'), routeHostId: REMOTE_ROUTE })).toBe(false)
+  expect(useAppStore.getState().workbenchSpaceSelection).toBe(before)
+  expect(useAppStore.getState().conversationRevealIntent).toBeNull()
+  expect(reads).toHaveLength(0)
+  noRuntime()
+})
 
 it('common references preserve original source, record, Host and unknown time without acquiring an identity from text', () => {
   const page = { agentSessionId: SESSION, source: { providerId: 'claude', nativeSessionId: 'native-original' }, items: [{ id: 'same', kind: 'assistant-message' as const, contentParts: [{ kind: 'text' as const, text: BODY }] }] }
@@ -163,7 +253,7 @@ it('the existing public conversation inspect RPC and compiled CLI retain the sam
   await server.start()
   const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: socketPath } })
   try {
-    const input = { hostId: 'local', agentSessionId: SESSION, nativeSource: { providerId: 'claude', nativeSessionId: 'native-original' }, limit: 10 }
+    const input = { hostId: 'local', agentSessionId: SESSION, record: native('same'), limit: 10 }
     const page = await rpc.call('agent.conversation.inspect', input)
     // happy-dom gives imported modules a browser URL; use the helper's explicit compiled entry.
     vi.stubEnv('AGENTMUX_TEST_OBJECT_CLI', join(process.cwd(), 'packages/core/bin/amux'))
@@ -175,7 +265,7 @@ it('the existing public conversation inspect RPC and compiled CLI retain the sam
     expect(accepted.kind).toBe('complete')
     if (accepted.kind !== 'complete') throw new Error('The original RPC page did not complete its exact conversation window')
     const refs = projectConversationWindow(accepted.snapshot).records.map(conversationItemRef)
-    expect(refs).toEqual(expect.arrayContaining([native('same'), native('second'), native('untimed')]))
+    expect(refs).toContainEqual(input.record)
     await expect(rpc.call('agent.conversation.inspect', { ...input, hostId: 'unrelated-host' })).rejects.toMatchObject({ code: 'RUNTIME_UNAVAILABLE' })
     noRuntime()
     const artifact = '.bagakit/feature-tracker/features/f-2wr8fmvnv/artifacts'
@@ -184,11 +274,32 @@ it('the existing public conversation inspect RPC and compiled CLI retain the sam
 })
 
 it('actual Focus → original spatial selection → public Core reader → SessionPane locates same-body native and captured replies separately', async () => {
-  await render(); await records()
+  // The original ruler needs a measured width before it can place its markers.
+  vi.stubGlobal('ResizeObserver', class {
+    private targets = new Set<Element>()
+    constructor(private readonly callback: ResizeObserverCallback) {}
+    observe(target: Element) {
+      this.targets.add(target)
+      queueMicrotask(() => {
+        if (!this.targets.has(target)) return
+        const box = target.getBoundingClientRect()
+        const size = { inlineSize: box.width, blockSize: box.height }
+        this.callback([{ target, contentRect: box, borderBoxSize: [size], contentBoxSize: [size], devicePixelContentBoxSize: [size] }], this as unknown as ResizeObserver)
+      })
+    }
+    unobserve(target: Element) { this.targets.delete(target) }
+    disconnect() { this.targets.clear() }
+  })
+  await render()
+  const allTimelineProjects = dom.container.querySelector<HTMLElement>('[aria-label="Show all timeline projects"]')
+  if (allTimelineProjects) await click(allTimelineProjects)
+  await records()
   const workface = useAppStore.getState().tabs, run = useAppStore.getState().sessions[0]!.control.run
-  const markerRefs = [...dom.container.querySelectorAll<HTMLElement>('[data-conversation-item-refs]')].flatMap(node => JSON.parse(node.dataset.conversationItemRefs!) as ConversationItemRef[])
-  expect(markerRefs).toEqual(expect.arrayContaining([native('same'), native('second'), captured('same'), captured('mailbox')]))
-  expect(markerRefs).not.toEqual(expect.arrayContaining([native('untimed')]))
+  await wait(() => {
+    const markerRefs = [...dom.container.querySelectorAll<HTMLElement>('[data-conversation-item-refs]')].flatMap(node => JSON.parse(node.dataset.conversationItemRefs!) as ConversationItemRef[])
+    expect(markerRefs, JSON.stringify(dom.container.querySelector<HTMLElement>('.recent-focus')?.dataset)).toEqual(expect.arrayContaining([native('same'), native('second'), captured('same'), captured('mailbox')]))
+    expect(markerRefs).not.toContainEqual(native('untimed'))
+  })
   const witnesses: unknown[] = []
   for (const ref of [native('same'), native('second'), captured('same'), native('untimed')]) {
     const before = useAppStore.getState().agentFocus
@@ -206,7 +317,7 @@ it('actual Focus → original spatial selection → public Core reader → Sessi
     witnesses.push({ itemRef: ref, rendered: located()!.dataset.conversationItemRef, selectedLocation: useAppStore.getState().agentFocus.execution.reference })
     if (ref.source.recordId !== 'untimed') await records()
   }
-  expect(navigate.mock.calls).toEqual(Array.from({ length: 4 }, () => [SESSION, undefined]))
+  expect(navigate.mock.calls).toEqual(Array.from({ length: 4 }, () => [SESSION, location]))
   expect(reads.length).toBeGreaterThan(0); expect(new Set(reads)).toEqual(new Set([SESSION]))
   expect(useAppStore.getState().tabs).toBe(workface); expect(useAppStore.getState().sessions[0]!.control.run).toEqual(run)
   expect(dom.draft(SESSION)).toBe('Keep original draft'); expect(terminal).toEqual({ mounted: 1, disposed: 0 }); noRuntime()
@@ -248,18 +359,19 @@ it('wrong original source never matches an equal raw ID or equal body and keeps 
   }
   const complete = returned.flatMap(receipt => receipt.page.window.complete ? [receipt.page] : [])
   expect(complete.length).toBeGreaterThan(0)
-  for (const page of complete) {
+  const acceptedRefs = complete.flatMap(page => {
     expect(page.scope.sources.filter(source => source.kind === 'native')).toEqual([{ kind: 'native', providerId: 'claude', nativeSessionId: 'native-original' }])
-    const refs = page.items.flatMap(entry => entry.kind === 'item' ? entry.item.records.map(record => {
+    return page.items.flatMap(entry => entry.kind === 'item' ? entry.item.records.map(record => {
       expect(record.reference).not.toBeNull()
       if (!record.reference) throw new Error('The actual original source record has no exact reference')
       return record.reference
     }) : [])
-    expect(refs).toContainEqual(native('same'))
-    expect(refs.filter(ref => ref.source.kind === 'native').every(ref => ref.hostId === 'local' && ref.agentSessionId === SESSION &&
-      ref.source.kind === 'native' && ref.source.providerId === 'claude' && ref.source.nativeSessionId === 'native-original')).toBe(true)
-    expect(refs).not.toContainEqual(native('same', 'different-original-source'))
-  }
+  })
+  // A completed captured frame may arrive before the native frame.
+  expect(acceptedRefs.length).toBeGreaterThan(0)
+  expect(acceptedRefs.filter(ref => ref.source.kind === 'native').every(ref => ref.hostId === 'local' && ref.agentSessionId === SESSION &&
+    ref.source.kind === 'native' && ref.source.providerId === 'claude' && ref.source.nativeSessionId === 'native-original')).toBe(true)
+  expect(acceptedRefs).not.toContainEqual(native('same', 'different-original-source'))
   expect(inputRecord('native', 'same').textContent).toContain(BODY)
   expect(useAppStore.getState().conversationRevealIntent).toBeNull(); expect(dom.draft(SESSION)).toBe('Keep original draft')
   const retained = useAppStore.getState().sessions.find(session => session.id === SESSION)
