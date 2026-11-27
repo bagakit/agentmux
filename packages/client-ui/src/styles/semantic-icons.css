@@ -90,6 +90,24 @@
 }
 /* Every authored part uses the same stop policy, including future registered parts. */
 [data-semantic-icon-part] { animation-iteration-count: var(--icon-motion-iterations, infinite); animation-play-state: var(--icon-motion-play-state, inherit); }
+[data-semantic-icon-part="receipt-question-dot"] {
+  animation-name: var(--icon-receipt-question, none);
+  animation-duration: .28s;
+  animation-timing-function: ease-in-out;
+  animation-iteration-count: 1;
+}
+@keyframes semantic-icon-question-once { 45% { transform: translateY(-1.75px); } }
+@media (prefers-reduced-motion: no-preference) {
+  .conversation-receipt-mark:focus-visible > [data-semantic-icon="conversation.delivery-unconfirmed"],
+  .semantic-icon-motion[data-icon-animation="feedback"] > [data-semantic-icon="conversation.delivery-unconfirmed"] {
+    --icon-receipt-question: semantic-icon-question-once;
+  }
+}
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .conversation-receipt-mark:hover > [data-semantic-icon="conversation.delivery-unconfirmed"] {
+    --icon-receipt-question: semantic-icon-question-once;
+  }
+}
 /* Selection belongs to this navigation instance, independently of work/success feedback.
    Keep the frame, hit area and sprite stable; only authored local parts move once. */
 .semantic-icon-motion[data-icon-animation="selection"] {
