@@ -9,6 +9,7 @@ import { AgentProviderRegistry } from '../../../packages/core/src/agent-provider
 import { projectSessionUserMessages } from '@agentmux/core/session-user-messages'
 import { ClientUiProvider, type ClientUiPlatform } from '@agentmux/client-ui/platform'
 import { conversationMessageSourceKey } from '@agentmux/client-ui/conversation-message-location'
+import { api } from '../src/renderer/src/lib/api'
 import { ActivityView } from '../src/renderer/src/components/ActivityView'
 import { desktopConversationReadBridge } from './helpers/conversation-read-bridge'
 import { activityReadingProps } from './helpers/activity-reading-props'
@@ -51,7 +52,7 @@ async function mount(f: Awaited<ReturnType<typeof fixture>>,
   const root = createRoot(node)
   const closes: Array<() => unknown | Promise<unknown>> = []
   await desktopConversationReadBridge(f, closes)
-  const reference = { hostId: 'local', agentSessionId: 'private-agent' }
+  const reference = { kind: 'agent' as const, hostId: 'local', agentSessionId: 'private-agent', run: { runId: 'private-run' } }
   const reading = { reference, identity: 'same-source', enabled: true, opened: true }
   const props: ComponentProps<typeof ActivityView> = { ...activityReadingProps({ control: reference }), conversationReading: reading, ...extras }
   const update = async (next: Partial<ComponentProps<typeof ActivityView>> = {}) => {
@@ -272,6 +273,8 @@ it.each(['external', 'local'] as const)('the %s reveal confirms and focuses the 
       }
       await vi.waitFor(async () => { await act(async () => {}); expect(complete).toHaveBeenCalledWith(true, undefined) })
       const step = node.querySelector('[data-deferred-process-id="target-step"] > button')!
+      const addresses = vi.mocked(api.conversation.readAgentConversation).mock.calls.map(([address]) => address)
+      expect(addresses.filter(address => address.record)).toEqual([expect.objectContaining({ view: expect.any(String), record, processDetails: 'deferred', limit: 1 })])
       expect(node.querySelectorAll('[data-deferred-process-id]')).toHaveLength(1)
       expect(step.getAttribute('aria-expanded')).toBe('true')
       expect(document.activeElement).toBe(step)
@@ -280,6 +283,44 @@ it.each(['external', 'local'] as const)('the %s reveal confirms and focuses the 
       f.controls.forEach(control => expect(control).not.toHaveBeenCalled())
     } finally { selection.removeAllRanges() }
   }, { renderReadingTools: (_active, reveal) => { local = reveal; return null } })
+})
+
+it('opens and releases an isolated child through strict IPC from a run-qualified Desktop target', async () => {
+  const f = await fixture([], [{ ...captured('group-step', ''), kind: 'tool_call', source: 'native-hook', toolOutput: 'private saved result' }])
+  let childView: string | null = null
+  await mount(f, async node => {
+    const head = node.querySelector<HTMLButtonElement>('[data-conversation-process-group] .wf-head')!
+    await act(async () => head.click())
+    await vi.waitFor(async () => { await act(async () => {}); expect(node.querySelector('[data-deferred-process-id="group-step"]')).not.toBeNull() })
+    const requests = vi.mocked(api.conversation.readAgentConversation).mock
+    const index = requests.calls.findIndex(([address]) => address.cursor && address.processDetails === 'deferred')
+    expect(requests.calls[index]![0]).toEqual({ hostId: 'local', agentSessionId: 'private-agent', processDetails: 'deferred', cursor: expect.any(String), limit: 24, maxBytes: expect.any(Number) })
+    childView = (await requests.results[index]!.value).window.view
+    expect(childView).toBeTruthy()
+  })
+  expect(vi.mocked(api.conversation.releaseConversationView).mock.calls.map(([address]) => address)).toContainEqual({ hostId: 'local', agentSessionId: 'private-agent', view: childView })
+})
+
+it('locates a known captured group member while its unrelated native history is unavailable', async () => {
+  const f = await fixture([], [{ ...captured('healthy-step', ''), kind: 'tool_call', source: 'native-hook', toolOutput: 'saved output' }])
+  await f.store.compareAndSwap(f.session, { ...f.session, nativeHandle: { kind: 'provider', providerId: 'claude', sessionId: 'native-main' } })
+  const reference = { hostId: 'local', agentSessionId: 'private-agent' }
+  const record = { ...reference, source: { kind: 'captured' as const, recordId: 'healthy-step' } }
+  await mount(f, async (node, update) => {
+    await vi.waitFor(() => expect(inspectConversationConsumers(reference).consumers[0]?.sourceError).toBeTruthy())
+    const observed = inspectConversationConsumers(reference).consumers[0]!
+    expect(observed.accepted?.coverage.find(source => source.source.kind === 'captured')).toMatchObject({ current: 'partial', gaps: [] })
+    const group = node.querySelector('[data-conversation-process-group]')!
+    expect(group).not.toBeNull()
+    vi.spyOn(HTMLElement.prototype, 'scrollIntoView').mockImplementation(() => {})
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ x: 0, y: 0, width: 400, height: 100, top: 0, bottom: 100, left: 0, right: 400, toJSON() {} })
+    const complete = vi.fn()
+    await update({ revealRequest: { generation: 1, signal: new AbortController().signal, record, sourceKey: conversationMessageSourceKey(record.agentSessionId, record.source)!,
+      isCurrent: () => true, present: () => true, complete } })
+    await vi.waitFor(async () => { await act(async () => {}); expect(complete).toHaveBeenCalledWith(true, undefined) })
+    expect(group.querySelector('[data-deferred-process-id="healthy-step"] > button')).toBe(document.activeElement)
+    expect(inspectConversationConsumers(reference).consumers[0]?.sourceError).toBeTruthy()
+  })
 })
 
 it('Hook replies stay readable beside native history and original tool input/output use the shared payload reader', async () => {
