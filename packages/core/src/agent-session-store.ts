@@ -1,3 +1,5 @@
+import { readDirectoryRows, projectDirectoryRows, directoryPromptTitle } from './session-directory-store.js'
+import type { AgentSessionDirectoryEntry } from './session-directory.js'
 import { parseRecoveryInformation } from './agent-information.js'
 import { parseAgentCreationCancellation, parseAgentCreationCancellationRecord, type AgentCreationCancellation } from './agent-creation-cancellation.js'
 import { parseManagedLaunchRelease, MAX_ID_BYTES, MAX_PATH_BYTES, record, string, timestamp, positiveInteger, runRef, normalizeSessionHistoryMetadata, launchOptionSelection, nativeHandle, nativeConfirmation, nativeConfirmationMatchesSession, parseAgentCreationFact, normalizeAgentSession, normalizeInteractionOperationReceipt } from './agent-session-codec.js'
@@ -363,6 +365,7 @@ export type AgentMuxAgentSessionStore = {
   confirmDurability(agentSessionId: string, expectedRun: AgentMuxRunRef, expectedSession: AgentMuxStoredAgentSession): Promise<void>
   /** Explicit current Session facts; cumulative original input records are read by their exact location. */
   load(): Promise<readonly unknown[]>
+  readSessionDirectory(hostId: string): Promise<AgentSessionDirectoryEntry[]>
   loadMetadata(signal?: AbortSignal): Promise<readonly AgentMuxStoredAgentSession[]>
   readMetadata(agentSessionId: string): Promise<AgentMuxStoredAgentSession | null>
   /** Exact private original invocation only; never materializes cumulative input/recovery bodies. */
@@ -2263,6 +2266,15 @@ export class AgentMuxMemoryAgentSessionStore implements AgentMuxAgentSessionStor
     return retainedExecutorReference([...this.sessions.values()], this.retiredAgentSessions, [...this.reservations.values()], hostId, executorId)
   }
 
+  async readSessionDirectory(hostId: string): Promise<AgentSessionDirectoryEntry[]> {
+    return projectDirectoryRows(hostId, this.sessions.values(), this.retiredAgentSessions, id => {
+      for (const head of this.timelines.get(id)?.heads.values() ?? []) {
+        if (head.item.kind === 'user_message') return directoryPromptTitle(head.item)
+      }
+      return null
+    })
+  }
+
   async loadMetadata(signal?: AbortSignal): Promise<readonly AgentMuxStoredAgentSession[]> {
     signal?.throwIfAborted()
     return [...this.sessions.values()].map(session => structuredClone(agentSessionMetadata(session)))
@@ -3384,6 +3396,11 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
       if (db.prepare("SELECT 1 FROM retired_sessions WHERE json_extract(json,'$.hostId')=? AND json_extract(json,'$.recordDeletion') IS NULL AND json_extract(json,'$.history.executorId')=? AND (json_extract(json,'$.history.creation.executorRevision') IS NOT NULL OR json_extract(json,'$.history.creation.executorInvocationDigest') IS NULL) LIMIT 1").get(hostId, executorId)) return true
       return !!db.prepare("SELECT 1 FROM reservations WHERE json_extract(json,'$.kind')='create' AND json_extract(json,'$.preparedCreation.hostId')=? AND json_extract(json,'$.preparedCreation.executorId')=? AND (json_extract(json,'$.preparedCreation.creation.executorRevision') IS NOT NULL OR json_extract(json,'$.preparedCreation.creation.executorInvocationDigest') IS NULL) LIMIT 1").get(hostId, executorId)
     }, document => retainedExecutorReference(document.sessions, document.retiredAgentSessions, document.reservations, hostId, executorId), undefined, true)
+  }
+
+  async readSessionDirectory(hostId: string): Promise<AgentSessionDirectoryEntry[]> {
+    return this.withReadDatabase(db => readDirectoryRows(db, hostId),
+      document => projectDirectoryRows(hostId, document.sessions, document.retiredAgentSessions), undefined, true)
   }
 
   async loadMetadata(signal?: AbortSignal): Promise<readonly AgentMuxStoredAgentSession[]> {

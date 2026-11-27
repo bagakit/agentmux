@@ -4087,6 +4087,11 @@ export class AgentMuxClient {
     } catch (error) { dispose(); throw error }
   }
 
+  /** Read the original Host directory independently of Run readiness or conversation hydration. */
+  sessionDirectory(hostId: string): Promise<import('./session-directory.js').AgentSessionDirectoryEntry[]> {
+    return this.store.readSessionDirectory(hostId)
+  }
+
   /** Discover bounded retained sources without connecting to or controlling Runtime. */
   async sessionHistorySources(options: import('./types.js').AgentSessionHistorySourcesOptions = {}): Promise<AgentSessionHistoryDescriptor[]> {
     return await loadSessionHistorySources(this.store, options)

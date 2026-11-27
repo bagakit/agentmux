@@ -66,6 +66,10 @@
       "types": "./dist/agent-execution-guide.d.ts",
       "import": "./dist/agent-execution-guide.js"
     },
+    "./session-directory": {
+      "types": "./dist/session-directory.d.ts",
+      "import": "./dist/session-directory.js"
+    },
     "./pasted-images": {
       "types": "./dist/pasted-images.d.ts",
       "import": "./dist/pasted-images.js"

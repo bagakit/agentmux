@@ -1,3 +1,4 @@
+import { encodeCapturedDirectoryItem } from './session-directory-store.js'
 import { mintObjectId } from './object-id.js'
 import type { DatabaseSync } from 'node:sqlite';
 import { AgentMuxError } from './errors.js';
@@ -130,7 +131,7 @@ export function commitCapturedMutation(db: DatabaseSync, mutation: AgentTimeline
     else db.prepare('DELETE FROM captured_input_pending WHERE session_id=? AND record_id=?').run(id, recordId)
   } else if (previous?.inputOrigin) db.prepare('DELETE FROM captured_input_pending WHERE session_id=? AND record_id=?').run(id, recordId)
   db.prepare('INSERT INTO captured_record_versions VALUES (?,?,?,?,?,?,?)')
-    .run(id, stream.epoch, sequence, recordId, itemRevision, revision, JSON.stringify(item));
+    .run(id, stream.epoch, sequence, recordId, itemRevision, revision, encodeCapturedDirectoryItem(db, id, stream.epoch, item));
   db.prepare(`INSERT INTO captured_record_heads VALUES (?,?,?,?,?,?,?) ON CONFLICT(session_id,epoch,record_id)
   DO UPDATE SET latest_sequence=excluded.latest_sequence,kind=excluded.kind,activity=excluded.activity`)
     .run(id, stream.epoch, recordId, sequence, sequence, item.kind, Number(item.activityState !== undefined));
