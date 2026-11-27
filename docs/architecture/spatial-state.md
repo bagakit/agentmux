@@ -98,6 +98,8 @@ Host 校验原 Mote 归属时，直接消费持久图的 Space、Home Zone 和�
 
 Core 在 [prepareTakeover](../../packages/core/src/public-rpc-service.ts)核实原来源并组装接手上下文。[Host 准入](../../apps/host/src/promotion-policy.ts)按 Core 图的原 Zone 资源定位 Mote，并在持久提交时复核目标。[归档写入与文件 CAS](files-and-git.md#文件读写与修订)和新晋升的空间受理共用该 Mote 的目录锁。锁覆盖归档读取及 Core 空间受理。本地接手在同一锁内准备可能改动目标 Mote 的文件上下文。分端接手的 launch note 在取得锁前准备，仍经同一锁提交 Source 受理。实际 Agent 创建、首条输入与初始 Main 跟进沿其各自回执在锁外执行。每个 Mote 独立定序。
 
+接手的源 Run 关闭在原受理 Core 对同一接手操作登记派发，并与接手取消在同一持久事务边界内定序。原 Host 的 Stop owner 持有实际关闭结果和回执，重读不派发。 空间图的布局提交保全原 Core 持有的接手取消记录。
+
 Desktop 的 [prepareTakeoverClub](../../apps/desktop/src/renderer/src/lib/session-takeover.ts)先持久保存原准备、通过 Mote 工厂确认目录与空间，再提交 Takeover。已保存准备与 Core 持久受理分别确认。历史字段 `clubPreparation` 和 `destinationKind: 'club'` 在此仍指目标 Mote，产品中的 Club 对应原内置群。当前行为沿[普通 Agent 进入 Mote](../design/behavior/companions-from-work.md#普通-agent-进入-mote)。
 
 ## 独立窗口的宿主与内容
