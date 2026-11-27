@@ -2,10 +2,12 @@
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { join } from 'node:path'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { nativeHistoryFixture, jsonl } from '../../core/test/fixtures/native-history-session.js'
 import { isolateCoreFixtureEnvironment } from '../../../apps/desktop/test/helpers/isolate-core-environment.js'
 import { ClientUiProvider, type ClientUiPlatform } from '../src/platform.js'
+import { requestRelativeConversationView } from '@agentmux/core/conversation'
 import { ConversationView } from '../src/components/ConversationView.js'
 import { useConversationView } from '../src/lib/use-conversation-view.js'
 
@@ -30,9 +32,9 @@ afterEach(async () => {
   vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.unstubAllEnvs()
   if (errors.length) throw new AggregateError(errors, 'Owned conversation custody fixture cleanup failed')
 })
-async function fixture(count = 4) {
+async function fixture(count = 4, suffix = '') {
   const f = await nativeHistoryFixture('claude', jsonl(Array.from({ length: count }, (_, i) => ({ type: 'assistant',
-    uuid: 'original-' + i, sessionId: 'native-main', message: { role: 'assistant', content: 'Original readable body ' + i + '.' } }))))
+    uuid: 'original-' + i, sessionId: 'native-main', message: { role: 'assistant', content: 'Original readable body ' + i + '.' + suffix } }))))
   cleanups.push(f.close)
   cleanups.push(async () => { expect(await readFile(f.path)).toEqual(f.before.native); expect(f.controls.flatMap(control => control.mock.calls)).toEqual([]) })
   const host = document.createElement('div'); document.body.append(host); const root = createRoot(host)
@@ -81,7 +83,7 @@ it('retains previously read native records while the original captured checkpoin
     await f.view().changes()
   })
   await until(() => Boolean(f.host.textContent?.includes(content)))
-  expect(readChanges).toHaveBeenCalledWith(expect.objectContaining({ view: original.window.view }), expect.anything())
+  expect(readChanges).toHaveBeenCalledWith(expect.objectContaining({ ...f.ref, view: requestRelativeConversationView(original.window.view!), checkpoint: original.window.checkpoint }), expect.anything())
   expect(f.view().snapshot!.window.id).toBe(original.window.id)
   expect(f.host.textContent).toContain('Original readable body 0.')
   expect(f.view().snapshot!.coverage).toEqual(expect.arrayContaining([
@@ -97,13 +99,48 @@ it('releases replaced accepted windows even when their exact observers never bou
   })
   await f.render(); await until(() => Boolean(f.view().snapshot && f.view().observationError && !f.view().loading))
   const first = f.view().snapshot!, body = f.host.querySelector('.log-turn__body')
-  await act(async () => { await f.view().refresh() })
+  expect(body?.textContent).toContain('Original readable body')
+  const originalRead = f.client.readAgentConversation.bind(f.client), waiting = gate()
+  let opening: string | undefined, continuing = false
+  vi.spyOn(f.client, 'readAgentConversation').mockImplementation(async (input, options) => {
+    if (opening && input.cursor === opening) { continuing = true; await waiting.promise }
+    const page = await originalRead(input, options)
+    if (!input.cursor && !page.window.itemCount) opening = page.coverage.flatMap(row => row.gaps)
+      .find(gap => gap.code === 'AGENT_CONVERSATION_SOURCE_OPENING')?.continuation
+    return page
+  })
+  let replacement!: Promise<void>
+  try {
+    await act(async () => { replacement = f.view().refresh(); await Promise.resolve() })
+    await until(() => continuing)
+    expect(f.view().snapshot!.window.id).toBe(first.window.id)
+    expect(f.host.querySelector('.log-turn__body')).toBe(body)
+  } finally { waiting.release(); await act(async () => { await replacement }) }
   const second = f.view().snapshot!
   expect(second.window.id).not.toBe(first.window.id)
   expect(f.host.querySelector('.log-turn__body')).toBe(body)
   await f.dispose(); await until(() => f.released.includes(first.window.id) && f.released.includes(second.window.id))
   await expect(f.replay(first)).rejects.toMatchObject({ code: 'AGENT_CONVERSATION_VIEW_EXPIRED' })
   await expect(f.replay(second)).rejects.toMatchObject({ code: 'AGENT_CONVERSATION_VIEW_EXPIRED' })
+})
+
+it('admits a confirmed empty replacement source after reading its opening cursor', async () => {
+  const f = await fixture()
+  await f.render()
+  await until(() => Boolean(f.view().snapshot && !f.view().loading && f.host.textContent?.includes('Original readable body')))
+  const first = f.view().snapshot!
+  const replacement = { kind: 'provider' as const, providerId: 'claude', sessionId: 'empty-native', transcriptPath: join(f.root, 'empty.jsonl') }
+  await writeFile(replacement.transcriptPath, '')
+  const metadata = (await f.store.readMetadata(f.ref.agentSessionId))!
+  await f.store.compareAndSwapMetadata(metadata, { ...metadata, nativeHandle: replacement, updatedAt: metadata.updatedAt + 1 })
+  await act(async () => { await f.view().selectSource({ providerId: replacement.providerId, nativeSessionId: replacement.sessionId }) })
+  const next = f.view().snapshot!
+  expect(next.window.id).not.toBe(first.window.id)
+  expect(next.units).toHaveLength(0)
+  expect(next.window.checkpoint.frontier.cuts).toContainEqual(expect.objectContaining({ kind: 'native', checkpoint: expect.objectContaining({ source: { providerId: 'claude', nativeSessionId: replacement.sessionId } }) }))
+  expect(next.coverage.flatMap(source => source.gaps)).toEqual([])
+  expect(f.host.textContent).not.toContain('Original readable body')
+  await until(() => f.released.includes(first.window.id))
 })
 
 it('pins the displayed window and Range while a replacement is held, then parks only the admitted window', async () => {
@@ -141,12 +178,13 @@ it('cancels a held exact-record candidate without releasing its original rollbac
 })
 
 it.each(['complete', 'partial'] as const)('releases a late %s candidate after a newer original window owns presentation', async representation => {
-  const f = await fixture(), original = f.client.readAgentConversation.bind(f.client), waiting = gate()
+  const largeBody = representation === 'partial' ? ' Original message.'.repeat(5000) : ''
+  const f = await fixture(4, largeBody), original = f.client.readAgentConversation.bind(f.client), waiting = gate()
   let armed = false, entered = false, candidate: Awaited<ReturnType<typeof original>> | undefined
   vi.spyOn(f.client, 'readAgentConversation').mockImplementation(async (input, options) => {
     if (armed && !input.cursor) {
       armed = false
-      candidate = await original({ ...input, ...(representation === 'partial' ? { limit: 1 } : {}) }, options)
+      candidate = await original({ ...input, ...(representation === 'partial' ? { maxBytes: 32 * 1024 } : {}) }, options)
       entered = true; await waiting.promise
       return candidate
     }
@@ -156,7 +194,7 @@ it.each(['complete', 'partial'] as const)('releases a late %s candidate after a 
     await f.render(); await until(() => Boolean(f.view().snapshot && !f.view().loading && !f.view().inspect().dirty))
     if (representation === 'partial') await f.store.applyTimelineMutation({ type: 'append', agentSessionId: f.session.agentSessionId,
       item: { id: 'captured-extra', agentSessionId: f.session.agentSessionId, kind: 'assistant_message', source: 'native-hook',
-        status: 'complete', title: 'Original captured reply', content: 'Original captured extra body.', createdAt: 1, updatedAt: 1 } })
+        status: 'complete', title: 'Original captured reply', content: largeBody, createdAt: 1, updatedAt: 1 } })
     armed = true
     let abandoned!: Promise<void>
     await act(async () => { abandoned = f.view().refresh(); await Promise.resolve() })
