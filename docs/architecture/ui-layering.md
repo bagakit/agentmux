@@ -16,6 +16,8 @@ Portal 使用稳定的 DOM host。工作面跨 document 移动时，host 随原�
 
 普通 Takeover 与 Agent Promotion 共用 [SessionTakeoverSurface](../../apps/desktop/src/renderer/src/components/SessionTakeoverSurface.tsx)。[SessionPane](../../apps/desktop/src/renderer/src/components/SessionPane.tsx) 在准确来源 Region 挂载局部界面。[Focus 的 Promotion 控制](../../apps/desktop/src/renderer/src/lib/use-agent-promotion.tsx)有准确 Region 时导航后就地展开，缺少唯一位置时在 Focus 工作侧展开。浮层按原工作面限定范围，旁侧工作面继续可用。Promotion 的 [MotePicker](../../apps/desktop/src/renderer/src/components/MotePicker.tsx)接收已定位的候选，复用共享 `SelectionField` 的单选、搜索与焦点。完成呈现消费原回执，视觉规范见 [接手的中央 Agent 选择](../design/presentation/session-recovery.md#接手的中央-agent-选择)。
 
+工作经验确认在原审阅草稿中先保存本次候选、目标与 Executor 的待核意图，再提交给原 Host。收到不确定结果后，客户端只查询该学习操作，已批准的绑定以 Host 回执为准。
+
 ## 共享菜单
 
 Desktop 的 Focus 卡片与 Agent Region 通过 [`AgentMenuContent`](../../apps/desktop/src/renderer/src/components/AgentMenuContent.tsx) 共享菜单正文。入口保留触发、返回焦点与原动作控制器，并用显式扩展位提供终端正文工具、行内改名、布局和连接；正文不解析 Session、推断权限或持有另一份业务状态。
