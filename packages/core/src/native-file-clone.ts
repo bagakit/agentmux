@@ -2,7 +2,7 @@ import { constants } from 'node:fs'
 import type { BigIntStats } from 'node:fs'
 import { copyFile, open, rm, type FileHandle } from 'node:fs/promises'
 import { createRequire } from 'node:module'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { AgentMuxError } from './errors.js'
 
 type CloneCall = { async(sourceFd: number, directoryFd: number, name: string, flags: number, done: (error: Error | null, result: number) => void): void }
@@ -30,9 +30,10 @@ export function nativeDataGeneration(source: FileHandle): number | undefined {
 /** The file owner supplies the already-open source FD. No source pathname race,
  * generic-copy fallback, compiler, subprocess or UI dependency is admitted here.
  * The private destination is not published until its caller commits a manifest. */
-export async function cloneNativeFile(source: FileHandle, directory: string, name: string, signal: AbortSignal): Promise<{ origin: BigIntStats; dataGeneration?: number }> {
-  signal.throwIfAborted()
-  if (!/^[a-zA-Z0-9_-]+[.]jsonl$/u.test(name)) throw new AgentMuxError('Invalid private snapshot basename.', 'INVALID_CONTROL_REQUEST')
+export async function cloneNativeFile(source: FileHandle, directory: string, name: string, signal?: AbortSignal): Promise<{ origin: BigIntStats; dataGeneration?: number }> {
+  signal?.throwIfAborted()
+  if (!name || basename(name) !== name || name === '.' || name === '..' || name.includes('\0'))
+    throw new AgentMuxError('Invalid private snapshot basename.', 'INVALID_CONTROL_REQUEST')
   const destination = join(directory, name)
   let created = false
   try {
@@ -63,12 +64,12 @@ export async function cloneNativeFile(source: FileHandle, directory: string, nam
       await copyFile(`/proc/self/fd/${source.fd}`, destination, constants.COPYFILE_FICLONE_FORCE | constants.COPYFILE_EXCL)
       created = true
     } else throw new AgentMuxError('This platform has no qualified FD-bound native snapshot primitive.', 'AGENT_SESSION_HISTORY_SNAPSHOT_UNAVAILABLE')
-    signal.throwIfAborted()
+    signal?.throwIfAborted()
     return { origin, ...(generation === undefined ? {} : { dataGeneration: generation }) }
   } catch (error) {
     // Native calls settle physically before their FDs or owned candidate are closed.
     if (created) await rm(destination).catch(() => undefined)
-    signal.throwIfAborted()
+    signal?.throwIfAborted()
     if (error instanceof AgentMuxError) throw error
     throw new AgentMuxError('The filesystem could not confirm the original native snapshot. Ordinary reads and input remain available.', 'AGENT_SESSION_HISTORY_SNAPSHOT_UNAVAILABLE')
   }

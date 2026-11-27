@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { constants, statSync, statfsSync, watch, type FSWatcher } from 'node:fs'
+import { constants, statSync, statfsSync, watch, type BigIntStats, type FSWatcher } from 'node:fs'
 import { chmod, copyFile, link, lstat, mkdir, open, readFile, readdir, realpath, rm, statfs, unlink } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
@@ -7,6 +7,7 @@ import { AgentMuxError } from './errors.js'
 import { durableWriteFile } from './durable-write.js'
 import { readProtectedIdentityFile } from './immutable-identity-file.js'
 import { isObjectId, mintObjectId } from './object-id.js'
+import { cloneNativeFile } from './native-file-clone.js'
 import { createRequire } from 'node:module'
 import { StorageRestoreOperations, type RestorePreflight, type RestoreObservation } from './storage-restore.js'
 import { planRecoveryCoverage, retainedProviderCoverageGap, validRetainedProviderCoverage, type RetainedProviderCoverageOrigin } from './storage-recovery-coverage.js'
@@ -125,20 +126,41 @@ export async function confirmRecoveryDirectory(directory: string): Promise<void>
   }
 }
 const confirmDirectoryAncestry = confirmRecoveryDirectory
+async function cloneRecoveryFile(source: string, destination: string): Promise<BigIntStats | undefined> {
+  if (process.platform !== 'darwin') return undefined
+  // Node's COPYFILE_FICLONE_FORCE may be unavailable even on a clone-capable
+  // APFS volume. Reuse the held-FD primitive that also checks for live writes.
+  const file = await open(source, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+  try {
+    const { origin } = await cloneNativeFile(file, dirname(destination), basename(destination))
+    return origin
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'AGENT_SESSION_HISTORY_SNAPSHOT_UNAVAILABLE') return undefined
+    if ((error as NodeJS.ErrnoException).code === 'AGENT_SESSION_HISTORY_BUSY')
+      throw new AgentMuxError('This original source changed during capture. Retry its exact owner.', 'RECOVERY_SOURCE_CHANGED')
+    throw error
+  } finally { await file.close() }
+}
 /** Snapshot one exact atomic-file owner member; an in-place or path replacement is an explicit gap. */
 export async function snapshotRecoveryFile(source: string, destination: string): Promise<string> {
   const before = await lstat(source, { bigint: true })
   if (!before.isFile()) invalid('The original recovery member is not a regular file.')
   await mkdir(dirname(destination), { recursive: true, mode: 0o700 })
-  try { await copyFile(source, destination, constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE_FORCE) }
-  catch (error) {
-    if (!['ENOTSUP', 'EOPNOTSUPP', 'EXDEV', 'ENOSYS'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error
-    await requireRecoverySpace(dirname(destination), before.size)
-    await copyFile(source, destination, constants.COPYFILE_EXCL)
+  const cloned = await cloneRecoveryFile(source, destination)
+  if (!cloned) {
+    try { await copyFile(source, destination, constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE_FORCE) }
+    catch (error) {
+      if (!['ENOTSUP', 'EOPNOTSUPP', 'EXDEV', 'ENOSYS'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error
+      await requireRecoverySpace(dirname(destination), before.size)
+      await copyFile(source, destination, constants.COPYFILE_EXCL)
+    }
   }
   await chmod(destination, 0o600)
   const after = await lstat(source, { bigint: true })
-  if (stamp(before) !== stamp(after)) { await unlink(destination); throw new AgentMuxError('This original source changed during capture. Retry its exact owner.', 'RECOVERY_SOURCE_CHANGED') }
+  if ((cloned && stamp(cloned) !== stamp(before)) || stamp(before) !== stamp(after)) {
+    await unlink(destination)
+    throw new AgentMuxError('This original source changed during capture. Retry its exact owner.', 'RECOVERY_SOURCE_CHANGED')
+  }
   await syncFile(destination)
   return stamp(before)
 }
