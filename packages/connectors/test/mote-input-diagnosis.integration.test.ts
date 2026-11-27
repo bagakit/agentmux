@@ -7,13 +7,30 @@ import { nativeInputCorrelationKey } from '../../core/src/native-input-correlati
 import { MoteChatStore } from '../src/mote-chat-store.js'
 import { moteChatJourneyFixture as fixture } from './fixtures/mote-chat-journey.js'
 
+function observeDiagnosis(f: Awaited<ReturnType<typeof fixture>>) {
+  // Attribute effects to the server request for both SDK and compiled CLI callers.
+  // The receiver's independent recovery scan can wake the same original input.
+  const request = new AsyncLocalStorage<boolean>()
+  const owner = f.services.moteChat!
+  const originalDiagnose = owner.diagnose.bind(owner)
+  const diagnose = vi.spyOn(owner, 'diagnose').mockImplementation((...args) =>
+    request.run(true, () => originalDiagnose(...args)))
+  const originalRejoin = f.client.rejoinAgentInputWaiting.bind(f.client)
+  const rejoin = vi.fn()
+  vi.spyOn(f.client, 'rejoinAgentInputWaiting').mockImplementation((...args) => {
+    if (request.getStore()) rejoin(...args)
+    return originalRejoin(...args)
+  })
+  return { diagnose, rejoin }
+}
+
 it('projects an actual original Core initialization wait through public RPC and compiled CLI without granting retry', async () => {
   const f = await fixture(1, 60_000, 'headless', true)
   const initialization: AgentProviderInputInitialization = { state: 'unknown', reason: 'inspection-unavailable', source: 'unavailable', scope: 'unknown' }
   const observed = vi.fn(async () => initialization)
   f.client.providers.replace({ ...f.client.providers.get('claude'), readInputInitialization: observed })
   f.inner.kernel.readRunEnvironment = vi.fn(async (runId: string) => f.start.mock.calls[Number(runId.replace('native-run-', '')) - 1]?.[0].env)
-  const rejoin = vi.spyOn(f.client, 'rejoinAgentInputWaiting')
+  const { diagnose, rejoin } = observeDiagnosis(f)
   expect(await f.wire.post(f.message('original-initialization'))).toBe(202)
   const record = await f.claimed('original-initialization'), key = moteChatDiagnosisKey(f.target, record.ingressId)
   await vi.waitFor(async () => {
@@ -42,7 +59,8 @@ it('projects an actual original Core initialization wait through public RPC and 
   expect((await f.records()).find(row => row.ingressId === record.ingressId)!.input).toEqual(record.input)
   expect(store.admissionByIngress(record.ingressId)).toEqual(admission); expect(store.configuration(f.target.spaceId)).toEqual(configuration)
   expect(store.people(f.target.spaceId, '', 5)).toEqual(people)
-  expect(observed).toHaveBeenCalled(); expect(rejoin).not.toHaveBeenCalled(); expect(f.inner.kernel.input).not.toHaveBeenCalled()
+  expect(observed).toHaveBeenCalled(); expect(diagnose).toHaveBeenCalledTimes(2)
+  expect(rejoin).not.toHaveBeenCalled(); expect(f.inner.kernel.input).not.toHaveBeenCalled()
   expect(f.start).toHaveBeenCalledOnce(); expect(f.wire.effects).toHaveLength(0)
 }, 20_000)
 
@@ -62,7 +80,8 @@ it('relates each frozen input only through its exact Session snapshot and canoni
     continuity: { operationId: 'diagnosis-resume', agentSessionId: sid, trigger: 'manual' as const, policy: { ...DEFAULT_AGENT_CONTINUITY_POLICY },
       reason: 'original-native-context', admittedAt: at, observedAt: at, rechecks: 0, kind: 'resumed' as const, previousRun: initial.run,
       newRun: nextRun, nativeTarget, evidence: { kind: 'run-running' as const, observedAt: at } } }
-  const rejoin = vi.spyOn(f.client, 'rejoinAgentInputWaiting'), inspection = new AsyncLocalStorage<boolean>()
+  const { diagnose, rejoin } = observeDiagnosis(f)
+  const inspection = new AsyncLocalStorage<boolean>()
   const originalInspect = f.services.ingress!.inspectInputRuntime.bind(f.services.ingress!)
   const runtime = vi.spyOn(f.services.ingress!, 'inspectInputRuntime').mockImplementation(id => inspection.run(true, () => originalInspect(id)))
   const originalRead = f.client.readAgentSession.bind(f.client), originalSubject = f.client.runtimeSubject.bind(f.client)
@@ -83,12 +102,12 @@ it('relates each frozen input only through its exact Session snapshot and canoni
   const store = new MoteChatStore(f.services.database!), configuration = store.configuration(f.target.spaceId)
   const admissions = records.map(row => store.admissionByIngress(row.ingressId))
   async function report(continuity: 'confirmed' | 'unconfirmed' | 'unavailable', target: 'original' | 'changed' | 'missing' | 'unavailable') {
-    runtime.mockClear(); diagnosisReads.length = 0; diagnosisSubjects.length = 0
+    diagnose.mockClear(); runtime.mockClear(); diagnosisReads.length = 0; diagnosisSubjects.length = 0
     const value = await f.sdk.call('space.mote.chat.diagnose', { target: f.target })
     expect(value.incoming!.rows).toHaveLength(2)
     for (const row of value.incoming!.rows) expect(row.input.runtime, 'canonical original-target relationship must not borrow unrelated Run history')
       .toMatchObject({ target, continuity })
-    expect(runtime).toHaveBeenCalledOnce()
+    expect(diagnose).toHaveBeenCalledOnce(); expect(runtime).toHaveBeenCalledOnce()
     expect(diagnosisReads).toEqual([sid])
     expect(diagnosisSubjects).toEqual([{ kind: 'terminal-run', runId: frozen.expectedRun.runId }])
     return value
@@ -146,10 +165,11 @@ it('keeps an actual dispatch-authorized unknown receipt closed without target re
   const after = (await f.services.ingress!.inspect({ ingressId: record.ingressId })).inputReceipt!
   expect(after).toEqual(before)
   expect(after.admission).toMatchObject({ nativeResult: { state: 'unknown', reason: 'native-outcome-unconfirmed' }, admission: { transport: 'native', native: { outcome: 'unknown' } } })
-  const runtime = vi.spyOn(f.services.ingress!, 'inspectInputRuntime'), rejoin = vi.spyOn(f.client, 'rejoinAgentInputWaiting')
+  const runtime = vi.spyOn(f.services.ingress!, 'inspectInputRuntime')
+  const { diagnose, rejoin } = observeDiagnosis(f)
   const cli = await f.cli('diagnose', { target: f.target }, f.credentials(0))
   expect(cli.incoming.rows[0].input).toMatchObject({ status: 'unknown', controlState: 'dispatch-authorized', receiptObservation: 'closed', runtime: null })
-  expect(runtime).not.toHaveBeenCalled(); expect(rejoin).not.toHaveBeenCalled()
+  expect(diagnose).toHaveBeenCalledOnce(); expect(runtime).not.toHaveBeenCalled(); expect(rejoin).not.toHaveBeenCalled()
   expect((await f.records())[0]!.input).toEqual(record.input)
   expect(f.nativeInputs()).toHaveLength(1); expect(f.inner.kernel.input).not.toHaveBeenCalled()
   expect(f.start).toHaveBeenCalledOnce(); expect(f.wire.effects).toHaveLength(0)
