@@ -108,7 +108,7 @@ Core 不构造平台 adapter，也不保存凭据。宿主通过 `AgentMuxRpcSer
 
 ## 投递
 
-私聊诊断沿现有 `space.mote.chat.diagnose` 返回准确原入站的可选 `reply`。仅原人或设备读取此有界、无正文的投影，来源为同一 Connector 上该入站最近保存的显式回复及其原 Outbox。分片数来自原操作，已确认数量来自平台回执。群的发布窗口维持原归属。
+私聊诊断沿现有 `space.mote.chat.diagnose` 返回准确原入站的可选 `reply`。仅原人或设备读取此有界、无正文的投影，来源为同一 Connector 上该入站最近保存的显式回复及其原 Outbox。未保存过显式回复为 `not-started`，读取失败为 `unavailable`。其他状态的分片数来自原操作，已确认数量来自平台回执。群的发布窗口维持原归属。
 
 `connection.reply` 和 `connection.reply.inspect` 以原外部输入的 Core MID 和操作 ID 寻址。Core 验证原收件身份和原托管路由，原 Connector 沿[单请求回复授权](../design/behavior/conversation-channels.md#消息对应与独立交付)处理。Mote 创建者私聊提交 `body`，可附 `mention: {kind: "requester"}` 或 `{kind: "user", userId}`。共享群提交 `mention` 并由原时间线承担正文。CLI 分别用 `--text`、`--mention-back`、`--mention` 表达。跨 Host 的精确转发保留同一 MID、原 ingress 和调用者的执行 Runtime。持有 ingress ID 不授予权限。
 
@@ -188,6 +188,8 @@ Core 不构造平台 adapter，也不保存凭据。宿主通过 `AgentMuxRpcSer
 ## 诊断
 
 方法：`connection.diagnose`。合同：[connection-diagnosis-contract](../../packages/core/src/connection-diagnosis-contract.ts)。
+
+群请求诊断沿 `space.mote.chat.diagnose` 读取已选 Connection 的原入站。用户或设备可见的 `unroutedGroupMessages` 汇总最多一个诊断窗口的已拒绝消息，这些消息没有冻结的群 Binding 或 Mote 群归属。超过窗口用 `more` 表达，诊断不返回消息正文或群标识。读取失败通过 `group-intake-unavailable` 报告。配置开关、Agent 准备和连接观察各用独立字段。
 
 按执行 Host 与 Session 读取有界的本地投影：服务策略、每个 Binding 的连接与接收器观察、成员授权计数、最近的出站投递与内容覆盖、入站记录及其 Core 状态；可选 `activity` 汇总最近的收发窗口。出站投递（最新在前）、入站记录和来源缺口每页最多五笔（`connectionDiagnosisWindowLimit`），超出的缺口数量计入 `omittedGapCount`。出站投递按类型化来源区分对话内容、权限、Binding 通知和 `query-feedback` 阶段反馈；较早的 unknown 投递与来源缺口各自保留，不会因为较新的确认投递而消失。每一项读取独立报告 `read-unavailable` / `target-unconfirmed`，一项失败不遮蔽其他项。它不是原子历史，也不是平台就绪检查，不含正文或私密设置材料。
 
