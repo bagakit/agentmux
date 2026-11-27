@@ -800,9 +800,9 @@ export function SessionPane({
       if (actionId !== 'pass-on-experience' || takeoverOriginal?.hostId) open?.(actionId)
       return
     }
-    const action = useAppStore.getState().config?.agentDerivedActions?.actions?.find(item => item.id === derivedRequest.actionId && item.base === 'new-agent')
-    if (action) open?.(action)
-    else useAppStore.getState().reportError(new Error('This derived action changed or was removed. Nothing was started; the original Agent is kept.'), { kind: 'indeterminate' })
+    const action = derivedRequest.derived
+    if (action?.id === actionId && action.base === 'new-agent') open?.(action)
+    else useAppStore.getState().reportError(new Error('The original action instruction is unavailable. Reopen Derive to review the action.'), { kind: 'indeterminate' })
   }, [derivedRequest?.nonce, visible])
   function selectedDerivedAt(origin: OpenHttpLinkOrigin, displayId: string | null) {
     return derivedSelection?.key === takeoverKey && derivedSelection.displayId === displayId &&
@@ -825,7 +825,7 @@ export function SessionPane({
     return <SessionTakeoverSurface key={JSON.stringify([takeoverKey, typeof action === 'string' ? action : action.id])} active={active}
       returnTrigger={trigger} onClose={close} source={{
         ...(action === 'mote-promotion' ? { destinationKind: 'club' } : {}),
-        ...(typeof action === 'object' ? { derived: { id: action.id, label: action.label, instruction: action.instruction } } : {}),
+        ...(typeof action === 'object' ? { derived: action } : {}),
         agentSessionId: sessionId, hostId: takeoverOriginal?.hostId, cwd: takeoverOriginal?.cwd, label, executorId: takeoverOriginal?.executorId, origin,
         diagnostic: JSON.stringify({ status: session?.status ?? null, processState: session?.processState ?? 'unobserved',
           interruptionReason: session?.interruptionReason, projectionFailures: pendingLaunch?.projectionFailures ?? [],

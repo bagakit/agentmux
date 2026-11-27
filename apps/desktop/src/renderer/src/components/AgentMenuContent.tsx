@@ -1,8 +1,11 @@
-import { Fragment, useContext, type ReactNode } from 'react'
+import { useContext, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react'
+import { Button } from '@agentmux/client-ui/components/Button'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
-import { resolveAgentDerivedActions, type AgentDerivedAction } from '@agentmux/core/agent-derived-actions'
+import { Textarea } from '@agentmux/client-ui/input'
+import { parseAgentDerivedActionFields, resolveAgentDerivedActions, supportsAgentDerivedActionSources, type AgentDerivedAction } from '@agentmux/core/agent-derived-actions'
 import { useAppStore } from '../store'
 import type { RegionExecutionHost } from '../lib/region-execution-host'
+import { DerivePanel } from './DerivePanel'
 import { WorkbenchMenuScope } from './WorkbenchMenuScope'
 import { WorkbenchMenuSubmenu } from './WorkbenchMenuSubmenu'
 
@@ -35,6 +38,146 @@ export type AgentMenuExtensions = {
   maintenance?: ReactNode
 }
 
+type DeriveControls = {
+  onTakeOver?: (() => void) | undefined
+  onLearn?: (() => void) | undefined
+  onDerived?: ((action: AgentDerivedAction) => void) | undefined
+  onCustomize?: (() => void) | undefined
+}
+
+type DeriveEntry = {
+  id: string; label: string; description: string; action?: AgentDerivedAction; control: ReactNode
+}
+
+function AgentMenuDerive({ canControl, onTakeOver, onLearn, onDerived, onCustomize, controls, forkAction }: DeriveControls & {
+  canControl: boolean; controls: ReactNode; forkAction: AgentMenuExtensions['forkAction']
+}) {
+  const Menu = useContext(WorkbenchMenuScope)
+  const config = useAppStore(state => state.config?.agentDerivedActions)
+  const [previewId, setPreviewId] = useState<string | null>(null)
+  const [edits, setEdits] = useState<ReadonlyMap<string, string>>(() => new Map())
+  const [editor, setEditor] = useState<{ id: string; text: string; issue?: string } | null>(null)
+  const sourceAction = useRef<HTMLElement>(null)
+  const preview = useRef<HTMLElement>(null)
+  const reading = useRef<HTMLDivElement>(null)
+  const editorInput = useRef<HTMLTextAreaElement>(null)
+  const editorId = editor?.id
+  useLayoutEffect(() => {
+    const area = preview.current
+    const win = area?.ownerDocument.defaultView
+    if (!editorId || !area || !win) return
+    editorInput.current?.focus()
+    function escapeEdit(event: KeyboardEvent) {
+      if (event.key !== 'Escape' || !area?.contains(area.ownerDocument.activeElement)) return
+      // The invoking menu handles Escape on the document capture phase.
+      event.preventDefault()
+      event.stopPropagation()
+      setEditor(null)
+      reading.current?.focus()
+    }
+    win.addEventListener('keydown', escapeEdit, true)
+    return () => win.removeEventListener('keydown', escapeEdit, true)
+  }, [editorId])
+
+  const entries = resolveAgentDerivedActions(config).flatMap<DeriveEntry>(item => {
+    if (item.kind === 'custom') {
+      if (!canControl || !supportsAgentDerivedActionSources(item.action, 1)) return []
+      const edited = edits.get(item.action.id)
+      const action = edited === undefined ? item.action : { ...item.action, instruction: edited }
+      const control = action.base === 'fork' ? forkAction?.(action) : onDerived
+        ? <Menu.Item className="tab-context-menu__item" data-derived-action={action.id} onSelect={() => onDerived(action)}>
+          <Derived size={14} /><span>{action.label}…</span>
+        </Menu.Item> : null
+      return control ? [{ id: action.id, label: action.label, description: action.instruction, action, control }] : []
+    }
+    const control = item.id === 'fork' ? controls : item.id === 'take-over' && canControl && onTakeOver
+      ? <Menu.Item className="tab-context-menu__item" onSelect={onTakeOver}><TakeOver size={14} /><span>{item.label}</span></Menu.Item>
+      : item.id === 'pass-on-experience' && canControl && onLearn
+        ? <Menu.Item className="tab-context-menu__item" onSelect={onLearn}><PassOn size={14} /><span>{item.label}</span></Menu.Item> : null
+    return control ? [{ ...item, control }] : []
+  })
+  const active = entries.find(entry => entry.id === previewId) ?? entries[0]
+  if (!active) return null
+  const activeAction = active.action
+  const editing = editor?.id === active.id ? editor : null
+
+  function closeEditor() {
+    setEditor(null)
+    reading.current?.focus()
+  }
+  function applyEdit(action: AgentDerivedAction, text: string) {
+    const { id, ...fields } = action
+    try {
+      const { instruction } = parseAgentDerivedActionFields({ ...fields, instruction: text })
+      setEdits(current => new Map(current).set(id, instruction))
+      closeEditor()
+    } catch (error) {
+      setEditor({ id, text, issue: error instanceof Error ? error.message : String(error) })
+      editorInput.current?.focus()
+    }
+  }
+  function previewKey(event: ReactKeyboardEvent<HTMLElement>) {
+    if (event.key === 'Escape') return
+    event.stopPropagation()
+    if (event.key === 'ArrowLeft' && event.target === reading.current) {
+      event.preventDefault()
+      sourceAction.current?.focus()
+    }
+    if (event.key === 'Tab') {
+      event.preventDefault()
+      const targets = Array.from(event.currentTarget.querySelectorAll<HTMLElement>('[data-derive-preview-focus]'))
+      const index = targets.indexOf(event.target as HTMLElement)
+      const next = targets[index + (event.shiftKey ? -1 : 1)] ?? sourceAction.current
+      next?.focus()
+    }
+  }
+
+  return <>
+    <Menu.Separator className="tab-context-menu__separator" />
+    <Menu.Group aria-label="Derived actions" className="agent-menu-derive">
+      <Menu.Label className="agent-menu-derive__heading"><Derived aria-hidden="true" size={14} />Derive</Menu.Label>
+      <DerivePanel actions={<>
+        {entries.map(entry => <div key={entry.id} data-derive-previewing={entry.id === active.id || undefined}
+          onPointerEnter={event => { if (event.pointerType === 'mouse' && !editing) setPreviewId(entry.id) }}
+          onFocus={event => {
+            if (event.target.matches('[role="menuitem"]')) {
+              sourceAction.current = event.target
+              if (!editing) setPreviewId(entry.id)
+            }
+          }} onKeyDown={event => {
+            if (event.key === 'ArrowRight' && (event.target as HTMLElement).matches('[role="menuitem"]')) {
+              event.preventDefault()
+              event.stopPropagation()
+              sourceAction.current = event.target as HTMLElement
+              reading.current?.focus()
+            }
+          }}>{entry.control}</div>)}
+        {canControl && onCustomize ? <Menu.Item className="tab-context-menu__item tab-context-menu__item--quiet" data-derived-customize="" onSelect={onCustomize}>
+          <Customize size={14} /><span>Customize…</span>
+        </Menu.Item> : null}
+      </>} preview={<section ref={preview} className="agent-menu-derive__preview" aria-label="Action preview" onKeyDown={previewKey}>
+        <strong className="derive-panel__title">{active.label}</strong>
+        <div className="derive-panel__instruction" data-derive-preview-focus="" ref={reading} tabIndex={-1}
+          aria-label={activeAction ? 'Full instruction' : 'Action description'} role="region" key={active.id}>{active.description}</div>
+        {editing && activeAction ? <>
+          <Textarea aria-label="Instruction for this run" data-derive-preview-focus="" ref={editorInput} value={editing.text}
+            aria-invalid={editing.issue ? true : undefined} onChange={event => setEditor({ id: editing.id, text: event.currentTarget.value })} />
+          {editing.issue ? <p role="alert">{editing.issue}</p> : null}
+          <div className="agent-menu-derive__editor-actions">
+            <Button data-derive-preview-focus="" onClick={closeEditor}>Cancel</Button>
+            <Button data-derive-preview-focus="" onClick={() => applyEdit(activeAction, editing.text)}>Use edits</Button>
+          </div>
+        </> : activeAction ? <>
+          {edits.has(active.id) ? <p>Edited for this run</p> : null}
+          <div className="agent-menu-derive__editor-actions">
+            <Button data-derive-preview-focus="" onClick={() => setEditor({ id: active.id, text: active.description })}><Customize aria-hidden="true" size={13} />Edit instruction</Button>
+          </div>
+        </> : null}
+      </section>} />
+    </Menu.Group>
+  </>
+}
+
 /** One Agent menu body for cards, Region context menus and Header More. */
 export function AgentMenuContent({ name, executorLabel, sessionId, sessionKind = 'agent', executionHost, readOnly = false,
   links, onHistory, onTakeOver, onLearn, onDerived, onCustomize, onPromote, promotionAvailable, onRestart, onStop, onCloseWorkface, onRefreshObservation, refreshing = false,
@@ -57,16 +200,6 @@ export function AgentMenuContent({ name, executorLabel, sessionId, sessionKind =
 }) {
   const Menu = useContext(WorkbenchMenuScope)
   const canControl = !readOnly && sessionKind === 'agent'
-  const derivedActions = useAppStore(state => state.config?.agentDerivedActions)
-  // One order for every menu: visible official actions, then the user's own, as Settings shows them.
-  const derived = sessionKind === 'agent' ? resolveAgentDerivedActions(derivedActions).flatMap(item => {
-    if (item.kind === 'custom' && item.action.base === 'fork') return canControl && extensions.forkAction ? [<Fragment key={`custom:${item.action.id}`}>{extensions.forkAction(item.action)}</Fragment>] : []
-    if (item.kind === 'custom') return canControl && onDerived ? [<Menu.Item key={`custom:${item.action.id}`} className="tab-context-menu__item"
-      data-derived-action={item.action.id} onSelect={() => onDerived(item.action)}><Derived size={14} /><span>{item.action.label}…</span></Menu.Item>] : []
-    if (item.id === 'take-over') return canControl && onTakeOver ? [<Menu.Item key="take-over" className="tab-context-menu__item" onSelect={onTakeOver}><TakeOver size={14} /><span>Take over</span></Menu.Item>] : []
-    if (item.id === 'fork') return extensions.controls ? [<Fragment key="fork">{extensions.controls}</Fragment>] : []
-    return canControl && onLearn ? [<Menu.Item key="pass-on-experience" className="tab-context-menu__item" onSelect={onLearn}><PassOn size={14} /><span>Pass on experience</span></Menu.Item>] : []
-  }) : []
   const lifecycle = canControl && (onRestart || onStop) || onCloseWorkface
   const refresh = onRefreshObservation ? <Menu.Item className="tab-context-menu__item" disabled={refreshing} onSelect={onRefreshObservation}>
     <Refresh size={14} /><span>{refreshing ? 'Refreshing observation…' : 'Refresh observation'}</span>
@@ -104,14 +237,8 @@ export function AgentMenuContent({ name, executorLabel, sessionId, sessionKind =
         {extensions.details}
       </WorkbenchMenuSubmenu>
     </Menu.Group>
-    {derived.length ? <>
-      <Menu.Separator className="tab-context-menu__separator" />
-      <Menu.Group aria-label="Derived actions">
-        {derived}
-        {canControl && onCustomize ? <Menu.Item className="tab-context-menu__item tab-context-menu__item--quiet" data-derived-customize="" onSelect={onCustomize}>
-          <Customize size={14} /><span>Customize…</span></Menu.Item> : null}
-      </Menu.Group>
-    </> : null}
+    {sessionKind === 'agent' ? <AgentMenuDerive canControl={canControl} onTakeOver={onTakeOver} onLearn={onLearn}
+      onDerived={onDerived} onCustomize={onCustomize} controls={extensions.controls} forkAction={extensions.forkAction} /> : null}
     {lifecycle ? <>
       <Menu.Separator className="tab-context-menu__separator" />
       <Menu.Group aria-label="Session lifecycle">

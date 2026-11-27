@@ -41,7 +41,7 @@ type TakeoverSourceDetails = {
   /** The full original Core request is retained only for this client intent and its recovery. */
   coreRequest?: AgentMuxRpcParams<'agent.open'> & { operationId: string }
   /** A user's custom derived action retains its own instruction and creation contract. */
-  derived?: Pick<AgentDerivedAction, 'id' | 'label' | 'instruction'>
+  derived?: Pick<AgentDerivedAction, 'id' | 'label' | 'instruction' | 'executorId'>
 }
 
 export type TakeoverSource = TakeoverSourceDetails & (

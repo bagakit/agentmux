@@ -907,6 +907,13 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
   // An Agent can belong to several scan groups. A search option or reveal has one presented occurrence.
   const revealScanId = agentReveal && revealedContext && !separateReveal
     ? scansByContext.get(focusTopicContextKey(revealedContext.context.hostId, revealedContext.context.id))?.[0]?.scanId : undefined
+  const [deriveSelection, setDeriveSelection] = useState<ReadonlySet<string>>(() => new Set())
+  const toggleDeriveSelection = useCallback((key: string) => setDeriveSelection(selection => {
+    const next = new Set(selection)
+    if (next.has(key)) next.delete(key)
+    else next.add(key)
+    return next
+  }), [])
   const laneRows = (lane: typeof boardLanes[number], heading: ReactNode, compact = false) => {
     const contexts = lane.zones ? [...new Map(lane.zones.flatMap(zone => rowsByLane.get(zone.id) ?? []).map(context => [focusTopicContextKey(context.hostId, context.id), context])).values()] : rowsByLane.get(lane.id) ?? []
     const groupKey = focusScanPreferenceKey(lane)
@@ -927,7 +934,7 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
       identities: contextIdentities, goalLinks, activity: listActivity, interactionTimes, visits: focusVisits,
       selectedKey, selectedId, activeSearchKey: searchKey, activeSearchId: activeSearchOptionId,
       creation, creationRelatedKeys: cardRelations?.relatedKeys, revealRequest, onRevealed: finishReveal,
-      replyLines, pinGroup, onSelect: focusExecutionSession
+      replyLines, pinGroup, onSelect: focusExecutionSession, deriveSelection, onToggleDerive: toggleDeriveSelection
     }
     return <FocusScanLaneContent list={list} lane={lane} compact={compact}
     contexts={sorted} ordinary={ordinary} heading={heading} metrics={laneMetrics} replyLines={replyLines} topicPresentation={topicPresentation}
@@ -1015,6 +1022,8 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
             </>}
             options={filterOptions} />
           <FocusScanActions active={taskScanVisible} order={projectOrder.by} onOrderChange={by => setProjectOrder(current => ({ by, revision: current.revision + 1 }))} onRefreshCards={() => setCardOrderRevision(value => value + 1)} onOpenLocation={onSelectLocation} />
+          {deriveSelection.size ? <button type="button" className="focus-derive-selection-clear" onClick={() => setDeriveSelection(new Set())}
+            aria-label={`Clear Derive selection, ${deriveSelection.size} selected`}>{deriveSelection.size} selected <ClearSearchIcon size={12} aria-hidden="true" /></button> : null}
           </>}
         </div>
       </div>
@@ -1084,7 +1093,7 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
       {executionRows.length === 0 && retainedProjects.length === 0 && coordinationContexts.length === 0 && !moteChoices ? (!workfaceScan && (!trimmedQuery || activeSearchSegment === 'contexts') && <div className="global-agents-empty" role="status"><ThemeObjectTeamIcon size={20} /><strong>No execution contexts yet</strong><span>Open an Agent from a Workspace to make it appear here.</span></div>) : <div className="global-board-columns" aria-label="Filtered Focus contexts" hidden={workfaceScan || (Boolean(trimmedQuery) && activeSearchSegment !== 'contexts')}>
         <FocusSavedHistory catalogue={catalogue} visible={taskScanVisible && documentActive}><div className="focus-project-board">
           <WorkbenchPresentationContext.Provider value={cardPresentation}><div className="focus-project-board__live" onClickCapture={rememberFocusCreationPlacement} data-empty={!hasBoardLanes && !leadingResults || undefined}>
-            {hasBoardLanes || leadingResults ? <FocusProjectLanes interactionTimes={interactionTimes} resourceMenus onLaunch={openProjectLauncher} renderDiscussion={(lane, slot) => <FocusGroupDiscussion lane={lane} contexts={filterContexts} active={slot.active && visible && documentActive} container={slot.container} />} quietLanes={quietLanes} protectedLanes={protectedLanes} forceExpanded={filtering} revealedLaneIds={revealedLaneIds} leading={leadingResults} visible={visible && documentActive} origins={laneOrigins} lanes={boardLanes} boardHistory={boardHistory} revealHistory={Boolean(trimmedQuery)} onRead={readProjectHistory} selectedProjectKey={filters.projects.length === 1 ? filters.projects[0]!.id : 'all'} currentLaneId={displayedCurrentLaneId} revealRequestId={agentReveal?.pending ? agentReveal.requestId : undefined} onSelect={key => setFilters(value => ({ ...value, projects: [{ id: key, name: projectOptions.find(option => option.id === key)?.name ?? key }] }))} renderLane={laneRows} rowsRef={boardRowsRef}
+            {hasBoardLanes || leadingResults ? <FocusProjectLanes interactionTimes={interactionTimes} resourceMenus onLaunch={openProjectLauncher} renderDiscussion={(lane, slot) => <FocusGroupDiscussion lane={lane} contexts={filterContexts} selection={deriveSelection} active={slot.active && visible && documentActive} container={slot.container} />} quietLanes={quietLanes} protectedLanes={protectedLanes} forceExpanded={filtering} revealedLaneIds={revealedLaneIds} leading={leadingResults} visible={visible && documentActive} origins={laneOrigins} lanes={boardLanes} boardHistory={boardHistory} revealHistory={Boolean(trimmedQuery)} onRead={readProjectHistory} selectedProjectKey={filters.projects.length === 1 ? filters.projects[0]!.id : 'all'} currentLaneId={displayedCurrentLaneId} revealRequestId={agentReveal?.pending ? agentReveal.requestId : undefined} onSelect={key => setFilters(value => ({ ...value, projects: [{ id: key, name: projectOptions.find(option => option.id === key)?.name ?? key }] }))} renderLane={laneRows} rowsRef={boardRowsRef}
               rowsOverlay={taskScanVisible && documentActive && cardRelations?.edges.length
                 ? <FocusCreationConnections edges={cardRelations.edges} requirePinnedEndpoint={list} /> : null} /> : null}
             {filtered.length === 0 && filteredRetainedProjects.length === 0 && sortedCoordination.length === 0 ? <p className="focus-project-lanes__empty">

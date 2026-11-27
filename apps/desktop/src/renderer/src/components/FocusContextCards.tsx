@@ -88,7 +88,9 @@ function cardScrollport(scrollRef: RefObject<HTMLDivElement | null>, element: HT
 /** Slots stay in the natural CSS grid. Actual intersection controls only a
  * body's first creation; visited bodies retain their original React parent. */
 export function FocusContextCards({ contexts, viewport, scrollRef, visible, list = false, pinGroup, pinPlacement, layoutReady = true, replyLines = 2, selectedId, selectedKey, activeSearchKey, activeSearchId, revealRequest, onRevealed, goalLinks, identities, onSelect, topics, sections, visits, activity, interactionTimes,
-  creation, creationRelatedKeys, creationRows, onToggleCreation, onOpenRelated }: {
+  creation, creationRelatedKeys, creationRows, onToggleCreation, onOpenRelated, deriveSelection, onToggleDerive }: {
+  deriveSelection?: ReadonlySet<string>
+  onToggleDerive?: (key: string) => void
   creation?: FocusAgentCreations | undefined
   creationRelatedKeys?: ReadonlySet<string> | undefined
   creationRows?: ReadonlyMap<string, FocusCreationRow> | undefined
@@ -286,6 +288,9 @@ export function FocusContextCards({ contexts, viewport, scrollRef, visible, list
       data-focus-agent-host={context.control?.hostId ?? context.hostId} data-focus-agent-session={context.control?.agentSessionId ?? context.id}
       data-focus-presentation-session={context.id} data-focus-agent-selected={primary && selected ? 'true' : undefined}
       data-focus-creation-related={!selected && creationRelatedKeys?.has(key) || undefined}>
+      {primary && context.kind === 'agent' && deriveSelection && onToggleDerive ? <label className="focus-derive-selection">
+        <input type="checkbox" aria-label={`Select ${context.name} for Derive`} checked={deriveSelection.has(key)} onChange={() => onToggleDerive(key)} />
+      </label> : null}
       {full ? <FocusContextCardBody context={context} compact={shortcut} list={list} pinGroup={pinGroup} topic={topic} summaryActive={visible} goalLinks={goals}
         identity={identities.get(focusContextIdentityKey(context.hostId, context.id))} selected={selected} searchActive={isSearchActive} searchOptionId={isSearchActive ? activeSearchId : undefined} activity={activity?.get(focusListActivityKey(context))} interactionAt={interactionAt} createdBy={createdBy} createdAgents={createdAgents} listCreationMark={listCreationMark} listCreationPorts={listCreationPorts}
         pinControl={pinControl} onUnpin={pinPlacement?.onUnpin} onSelect={select} />

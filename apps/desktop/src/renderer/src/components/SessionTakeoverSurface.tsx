@@ -201,7 +201,7 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
   const hostInventory = hostExecutorInventoryMatches(inventory, host) ? inventory : undefined
   const hostExecutorsUnconfirmed = host?.kind === 'ssh' && hostInventory?.state !== 'ready'
   // A derived action's default Agent comes first and takes the initial focus; choosing still submits once.
-  const preferred = source.derived ? (useAppStore.getState().config?.agentDerivedActions?.actions ?? []).find(action => action.id === source.derived!.id)?.executorId : undefined
+  const preferred = source.derived?.executorId
   const executors = useMemo(() => targetHostId ? executorsForHost(config, targetHostId, detections, inventory) : [], [config?.executors, detections, inventory, host, targetHostId])
   const scratch = source.destinationKind === 'club' ? config?.workspaces.find(workspace => workspace.id === SCRATCH_WORKSPACE_ID) : undefined
   const remoteNewMote = promotion && Boolean(scratch?.hostId && !isLocalTakeoverResource(scratch))
@@ -616,9 +616,9 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
             {settings ? <Button type="button" onClick={() => { close(false); settings.open('mote-promotion', undefined, 'promotion.enabled') }}>Open Promotion settings</Button> : null}
           </Notice> : null}
         </> : null}
-        {source.derived ? <details className="session-takeover__instruction" open={source.derived.instruction.trim().length <= 220}>
+        {source.derived ? <details className="session-takeover__instruction" open={source.derived.instruction.length <= 220}>
           <summary><span>Instruction</span><small>Sent to the new Agent with the original work</small></summary>
-          <p>{source.derived.instruction.trim()}</p>
+          <p>{source.derived.instruction}</p>
         </details> : null}
         {reviewedResult ? <section className="session-takeover__promotion-path">
           <h3>{reviewedResult.agent?.initialPrompt === 'confirmed' ? newMote ? 'Main ready' : 'Handoff delivered' : 'Agent created'}</h3>

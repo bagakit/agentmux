@@ -7,7 +7,7 @@ export type FocusGroupLauncher = { workspaceId: string; groupId: string; tabId: 
 
 /** This operation prepares one original Launcher, never starts or replaces a Run. */
 export function openFocusGroupAgentLauncher(project: Pick<WorkspaceRecord, 'id' | 'hostId' | 'path'>, prompt: string, current: () => boolean,
-  focusTask?: AgentMuxFocusTaskReference): FocusGroupLauncher | undefined {
+  focusTask?: AgentMuxFocusTaskReference, executorId?: string): FocusGroupLauncher | undefined {
   if (!current()) return
   const state = useAppStore.getState(), matches = state.config?.workspaces.filter(workspace => workspace.id === project.id) ?? []
   const original = matches.length === 1 ? matches[0] : undefined
@@ -25,5 +25,6 @@ export function openFocusGroupAgentLauncher(project: Pick<WorkspaceRecord, 'id' 
   }
   // A newly created Region has its own draft; no warm Group input or existing Composer is consumed.
   latest.setAgentComposerTask(surface.regionId, prompt, focusTask)
+  if (executorId) latest.setLauncherExecutionWorkspace({ tabId: tab.id, regionId: surface.regionId }, original.id, executorId)
   return { workspaceId: original.id, groupId: layout.activeGroupId, tabId: tab.id, regionId: surface.regionId }
 }

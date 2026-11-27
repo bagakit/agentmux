@@ -126,14 +126,15 @@ function LocalFocusContextMenu({ open, context, children, onOpenChange, onRename
     tabId: location.reference.tabId, regionId: location.reference.regionId, sessionId: context.id } : { sessionId: context.id }
   const forkAt = useAgentCurrentForkControls({ session: session ?? null, linkOrigin: forkOrigin, readOnly: false, sessionSource: !location?.reference })
   /** With one confirmed location the action opens in its own Region; only placeless cards ask where. */
-  function openInRegion(actionId: string): boolean {
+  function openInRegion(action: 'take-over' | 'pass-on-experience' | AgentDerivedAction): boolean {
     const state = useAppStore.getState(), reference = location?.reference
     const current = agentMenuSession(state.sessions, context)
     if (!reference || !current || !context.control) return false
     try { requireFocusAgentMenuLocation(state, context, reference) } catch { return false }
     actionOwnsFocus.current = true
     if (!state.focusExecutionSession(context.id, reference)) return true
-    state.requestRegionDerivedAction({ tabId: reference.tabId, regionId: reference.regionId, sessionId: current.id, runId: current.control.run.runId, actionId })
+    const target = { tabId: reference.tabId, regionId: reference.regionId, sessionId: current.id, runId: current.control.run.runId }
+    state.requestRegionDerivedAction(typeof action === 'string' ? { ...target, actionId: action } : { ...target, actionId: action.id, derived: { ...action } })
     return true
   }
   function openTakeover(derived?: AgentDerivedAction) {
@@ -142,13 +143,13 @@ function LocalFocusContextMenu({ open, context, children, onOpenChange, onRename
       useAppStore.getState().reportError(new Error('The original Agent or Run changed. Reopen this Agent menu to review its current source.'), { kind: 'indeterminate', ...(context.control ? { subject: context.control } : {}) })
       return
     }
-    if (openInRegion(derived ? derived.id : 'take-over')) return
+    if (openInRegion(derived ?? 'take-over')) return
     actionOwnsFocus.current = true
     setTakeover({ kind: 'session', hostId: current.control.hostId, agentSessionId: current.control.agentSessionId, presentationSessionId: current.id,
       expectedRun: { ...current.control.run }, cwd: current.workspacePath, label: context.name, executorId: current.executorId,
       ...(context.access?.identity.runtimeId ? { expectedRuntimeId: context.access.identity.runtimeId } : {}),
       diagnostic: current.status.detail ?? context.detail, origin: { sessionId: current.id },
-      ...(derived ? { derived: { id: derived.id, label: derived.label, instruction: derived.instruction } } : {}) })
+      ...(derived ? { derived: { ...derived } } : {}) })
   }
   function openReading(mode: 'history' | 'learn') {
     if (!context.control) return

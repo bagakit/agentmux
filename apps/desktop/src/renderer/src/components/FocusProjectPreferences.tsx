@@ -84,7 +84,7 @@ export function FocusProjectPreferences({ projectKey, name, actions, discussion,
   }
   return <><Popover.Root modal={false} open={effectiveOpen} onOpenChange={begin}>
     <Popover.Trigger asChild><button ref={trigger} type="button" className={`icon-button focus-project-preferences__trigger${effectiveOpen ? ' is-menu-open' : ''}`} aria-label={`${subject} preferences · ${name}`} title={`${subject} preferences · ${name}`}><SemanticIcon name="action.more" size={13} /></button></Popover.Trigger>
-    <DocumentOverlayPortal component={Popover.Portal}><Popover.Content ref={attachPanel} className="tab-context-menu focus-project-preferences" data-focus-project-preferences="" aria-describedby={undefined} style={{ position: 'fixed', visibility: 'hidden' }}
+    <DocumentOverlayPortal component={Popover.Portal}><Popover.Content ref={attachPanel} className="tab-context-menu focus-project-preferences" data-focus-project-preferences="" data-focus-has-derive={discussion ? '' : undefined} aria-describedby={undefined} style={{ position: 'fixed', visibility: 'hidden' }}
       onEscapeKeyDown={() => { escape.current = true }} onCloseAutoFocus={event => { event.preventDefault(); if (escape.current) trigger.current?.focus({ preventScroll: true }); escape.current = false }}>
       <Popover.Title className="focus-project-preferences__name">{name}</Popover.Title>
       {actions}

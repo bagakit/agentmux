@@ -8,6 +8,7 @@ import { detachedFileSurface, knowledgeSurfacePresented } from './lib/knowledge-
 import { isWorkbenchSurfaceDetached, type WorkbenchSurface as KnowledgeSurface } from './lib/workbench-window-registry'
 import { readBrowserOperationResult } from '@agentmux/browser/model'
 import { parseFocusTaskReference, type AgentMuxFocusTaskReference } from '@agentmux/core/focus-control'
+import type { AgentDerivedAction } from '@agentmux/core/agent-derived-actions'
 import { focusTaskHandoffNote, isFocusTaskHandoffNote } from '@agentmux/core/focus-task-guidance'
 import { agentInputGuidance } from '@agentmux/core/agent-input-submit'
 import { readFocusAgents, readFocusGroups } from './lib/focus-read-projection'
@@ -581,7 +582,11 @@ export type EditorRegionDiffState = {
 }
 export type MainSurface = 'recall' | 'survey' | 'agents' | 'workbench' | 'board'
 /** One derived action for one exact Region, Session and Run; `actionId` names a resolved derived action. */
-export type RegionDerivedActionRequest = { tabId: string; regionId: string; sessionId: string; runId: string; actionId: string; nonce: number }
+type RegionDerivedActionTarget = { tabId: string; regionId: string; sessionId: string; runId: string } & (
+  | { actionId: 'take-over' | 'mote-promotion' | 'pass-on-experience'; derived?: never }
+  | { actionId: string; derived: AgentDerivedAction }
+)
+export type RegionDerivedActionRequest = RegionDerivedActionTarget & { nonce: number }
 type OpenScratchTopicOptions = {
   /** A caller with its own persistent failure surface reports the same rejection there. */
   reportFailure?: boolean
@@ -1818,7 +1823,7 @@ export type AppState = GitReadingActions & {
    */
   openSessionTerminal(sessionId: string, regionId: string | null | undefined): void
   clearRegionCaretFocus(nonce: number): void
-  requestRegionDerivedAction(request: Omit<RegionDerivedActionRequest, 'nonce'>): void
+  requestRegionDerivedAction(request: RegionDerivedActionTarget): void
   clearRegionDerivedAction(nonce: number): void
   // Explicitly relocate one Session projection (the Region named by regionId) into another
   // workspace's View. This moves DISPLAY identity only — the Agent's cwd is Core's

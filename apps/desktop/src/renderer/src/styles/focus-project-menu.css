@@ -1,11 +1,10 @@
 .focus-project-preferences__trigger { flex: none; width: 22px; height: 22px; margin-inline-start: auto; }
-.focus-project-preferences.tab-context-menu { display: flex; flex-direction: column; gap: var(--sp-1); box-sizing: border-box; inline-size: max-content; min-inline-size: 0; max-inline-size: min(410px, calc(100vw - 16px)); max-height: calc(100vh - 16px); overflow: auto;
+.focus-project-preferences.tab-context-menu { display: flex; flex-direction: column; gap: var(--sp-1); box-sizing: border-box; inline-size: max-content; min-inline-size: 0; max-inline-size: min(660px, calc(100vw - 16px)); max-height: calc(100vh - 16px); overflow: auto;
   background: var(--surface-1); box-shadow: var(--elev-2); outline: .5px solid color-mix(in srgb, var(--text) 14%, transparent); outline-offset: -.5px;
   font-family: var(--font-sans); font-size: var(--fs-body); line-height: 18px; color: var(--text-2);
-  interpolate-size: allow-keywords; transition: inline-size 240ms var(--ease-enter);
 }
-.focus-project-preferences:has([data-prompt-preview], [data-prompt-editor], [data-focus-project-appearance]) { inline-size: 410px; }
-.focus-project-preferences:has([data-focus-project-appearance]):not(:has([data-prompt-preview], [data-prompt-editor])) { inline-size: 248px; }
+.focus-project-preferences[data-focus-has-derive] { inline-size: 660px; }
+.focus-project-preferences:has([data-focus-project-appearance]):not([data-focus-has-derive]) { inline-size: 248px; }
 /* A scaling host changes the fixed recipient menu's containing block mid-opening. */
 .focus-project-preferences.tab-context-menu[data-state='open'] { animation: none; }
 .focus-project-preferences__name { margin: 0; padding: var(--sp-1) var(--sp-4); color: var(--text-3); font-size: var(--fs-micro); font-weight: 500; overflow-wrap: anywhere; }
@@ -20,11 +19,12 @@
 .focus-project-preferences .mote-task-action__recipient .launcher-mote__target { min-width: 0; min-height: 24px; padding-block: 2px; }
 .focus-project-preferences .mote-task-action--vertical .launcher-mote__actions { display: block; }
 .focus-project-preferences .mote-task-action__button { white-space: normal; }
+.focus-project-preferences .mote-task-action__button:not([aria-expanded='true']) { color: var(--text-2); background: transparent; }
+.focus-project-preferences .mote-task-action__button:not([aria-expanded='true']) > svg { color: inherit; }
 .focus-project-preferences .mote-task-action__button[aria-expanded='true'] { color: var(--text); background: var(--wash-2); }
 .focus-project-preferences .mote-task-action__button[aria-expanded='true'] > svg { color: var(--green); }
-.mote-task-prompt__reveal { contain: inline-size; display: flow-root; block-size: 0; overflow: clip; opacity: 0; transition: block-size 240ms var(--ease-enter), opacity 160ms ease; }
-.mote-task-prompt__reveal[data-prompt-preview] { block-size: auto; opacity: 1; }
-.mote-task-prompt__sheet { display: block; inline-size: calc(100% - var(--sp-4)); max-block-size: min(250px, 45vh); margin: var(--sp-1) var(--sp-2) var(--sp-2); padding: var(--sp-3) var(--sp-4); overflow: auto;
+.focus-project-preferences .mote-task-action__button:focus-visible { outline: 1px solid var(--focus-line); outline-offset: -1px; }
+.mote-task-prompt__sheet { display: block; inline-size: 100%; max-block-size: min(250px, 45vh); margin: 0; padding: var(--sp-3) var(--sp-4); overflow: auto;
   border: 1px solid var(--line-soft); border-radius: var(--radius-sm); background: var(--surface-0); color: var(--text-2); text-align: start; font: inherit; }
 button.mote-task-prompt__sheet { cursor: pointer; transition: border-color 120ms ease, color 120ms ease; }
 .mote-task-prompt__sheet:is(:hover, :focus-visible) { border-color: var(--line); color: var(--text); }
@@ -37,7 +37,7 @@ button.mote-task-prompt__sheet { cursor: pointer; transition: border-color 120ms
 .mote-task-prompt__editor p { margin: 0; color: var(--amber); }
 .mote-task-prompt__actions { display: flex; justify-content: flex-end; gap: var(--sp-2); }
 @media (prefers-reduced-motion: reduce) {
-  .focus-project-preferences.tab-context-menu, .mote-task-prompt__reveal, button.mote-task-prompt__sheet { transition: none; }
+  .focus-project-preferences.tab-context-menu, button.mote-task-prompt__sheet { transition: none; }
 }
 .focus-group-discussion__destination { display: grid; gap: var(--sp-1); min-width: 0; overflow-wrap: anywhere; }
 .focus-group-discussion__destination small { color: var(--text-2); }
@@ -56,3 +56,19 @@ button.mote-task-prompt__sheet { cursor: pointer; transition: border-color 120ms
 .focus-project-order-error { padding: 5px 8px; }
 .focus-project-preferences__error { display: flex; flex-direction: column; gap: 7px; }
 .focus-project-preferences__error > button { align-self: flex-start; }
+
+.mote-task-prompt__empty { padding: var(--sp-3); color: var(--text-3); }
+.mote-task-details { padding-inline: var(--sp-3); }
+.mote-task-details summary { color: var(--text-2); cursor: pointer; }
+.mote-task-details pre { max-block-size: min(15rem, 38dvh); margin-block: var(--sp-2); padding: var(--sp-3);
+  overflow: auto; overscroll-behavior: contain; border: 1px solid var(--line-soft); border-radius: var(--radius-sm);
+  color: var(--text); background: var(--surface-0); white-space: pre-wrap; overflow-wrap: anywhere; }
+.focus-derive-selection { position: absolute; inset-block-start: 3px; inset-inline-start: 3px; z-index: 1; display: grid; place-items: center;
+  inline-size: 21px; block-size: 21px; border-radius: var(--radius-sm); background: var(--surface-1); opacity: 0; pointer-events: none; cursor: pointer; }
+.focus-derive-selection input { inline-size: 13px; block-size: 13px; margin: 0; cursor: pointer; }
+.focus-context-card:hover > .focus-derive-selection, .focus-derive-selection:focus-within,
+.focus-derive-selection:has(:checked) { opacity: 1; pointer-events: auto; }
+@media (hover: none) { .focus-derive-selection { opacity: 1; pointer-events: auto; } }
+.focus-derive-selection-clear { display: inline-flex; align-items: center; gap: var(--sp-2); flex: none; padding: 3px var(--sp-2);
+  border: 1px solid var(--line-soft); border-radius: var(--radius-sm); background: var(--surface-1); color: var(--text-2); font: inherit; cursor: pointer; }
+.focus-derive-selection-clear:hover, .focus-derive-selection-clear:focus-visible { color: var(--text); border-color: var(--line); }
