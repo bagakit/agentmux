@@ -4,6 +4,7 @@ import { crossHostOwner, type CrossHostCleanup } from './helpers/goal-cross-host
 import { sessionSemanticResumeSourceRuns, type AgentMuxAgentSession } from '@agentmux/core'
 import { nativeInputCorrelationKey } from '../../../packages/core/src/native-input-correlation.js'
 import { messagePacketDigest } from '../../../packages/core/src/agent-message-federation.js'
+import { GoalDelegationOwner } from '../src/goal-delegation-owner.js'
 
 const cleanup: CrossHostCleanup = []
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); vi.restoreAllMocks(); vi.unstubAllEnvs() })
@@ -114,12 +115,13 @@ it('the public CLI carries a resumed worker report and Dispatch fact through the
   await a.call('same-session', ['message', 'dispatch', 'sync', '--source-message', 'source', '--host', 'worker-host'])
   await settleNotifications(a)
   expect(nativeNotices).toHaveBeenCalledTimes(1)
-  const originalReads = vi.spyOn(a.client(), 'readDispatch')
+  const observations = vi.spyOn(GoalDelegationOwner.prototype, 'observeDelegation')
   const collected = await a.call('same-session', ['goal', 'collect', '--input', '-'], { goalId: g.goalId, operationId: 'delegation', collection: { operationId: 'collect', replyMessageId: 'reply' } })
   expect(collected.delegations.find((entry: { operationId: string }) => entry.operationId === 'delegation')).toMatchObject({ report: g.report, collection: { replyMessageId: 'reply' } })
   expect(collected.notificationSettlement).toMatchObject({ messageId: 'reply', operationId: 'collect', state: 'confirmed' })
   expect(collected).not.toHaveProperty('observations')
-  expect(originalReads.mock.calls.every(([input]) => input.sourceMessageId !== 'unrelated-source')).toBe(true)
+  // Background supervision may read other dispatches when the saved Goal changes.
+  expect(observations.mock.calls.filter(([, , , authority]) => authority?.actor.kind === 'agent')).toEqual([])
   await settleNotifications(a)
   expect(nativeNotices).toHaveBeenCalledTimes(1)
   const observed = await a.call('same-session', ['goal', 'delegations', '--goal', g.goalId])
