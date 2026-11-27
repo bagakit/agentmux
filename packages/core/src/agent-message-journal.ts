@@ -14,6 +14,7 @@ import type { RecoveryGap, RecoverySourceMember } from './storage-recovery.js'
 
 const applicationId = 0x414d514a
 const sqliteHeader = Buffer.from('SQLite format 3\0')
+const MIN_DETACHED_AVATAR_BASE64_LENGTH = 4096
 
 type StoredInputIntent = Extract<AgentMuxMessageJournalRecord, { kind: 'input-intent' }> & {
   authorAvatar?: NonNullable<AgentAuthorProfile['avatar']>
@@ -23,29 +24,30 @@ function avatarRevision(bytes: Uint8Array): string {
   return 'sha256:' + createHash('sha256').update(bytes).digest('hex')
 }
 
+function hasJournalTable(db: DatabaseSync, name: string): boolean {
+  return Boolean(db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?").get(name))
+}
+
 /** Keep the original producer readable in records.json and store large, identical avatar bytes once. */
 export function encodeAppendedInputRecord(db: DatabaseSync, record: Extract<AgentMuxMessageJournalRecord, { kind: 'input-intent' }>): string {
   const source = record.intent.source
   if (source.kind !== 'prompt' || !source.authorProfile?.avatar) return JSON.stringify(record)
   const { avatar: { dataBase64, ...authorAvatar }, ...authorProfile } = source.authorProfile
   // Small values can stay inline without allocating a separate SQLite page for the avatar table.
-  if (typeof dataBase64 !== 'string' || dataBase64.length < 4096) return JSON.stringify(record)
+  if (typeof dataBase64 !== 'string' || dataBase64.length < MIN_DETACHED_AVATAR_BASE64_LENGTH) return JSON.stringify(record)
   const bytes = Buffer.from(dataBase64, 'base64')
   if (bytes.byteLength !== authorAvatar.byteLength || bytes.toString('base64') !== dataBase64 || avatarRevision(bytes) !== authorAvatar.revision) {
     return JSON.stringify(record)
   }
-  try {
+  if (!hasJournalTable(db, 'input_author_avatars')) {
     db.exec('CREATE TABLE IF NOT EXISTS input_author_avatars (revision TEXT PRIMARY KEY, bytes BLOB NOT NULL) WITHOUT ROWID')
-    const inserted = db.prepare('INSERT INTO input_author_avatars VALUES (?, ?) ON CONFLICT(revision) DO NOTHING').run(authorAvatar.revision, bytes)
-    if (inserted.changes || db.prepare('SELECT 1 FROM input_author_avatars WHERE revision=? AND bytes=?').get(authorAvatar.revision, bytes)) {
-      const compact: StoredInputIntent = { ...record, intent: { ...record.intent, source: { ...source, authorProfile } }, authorAvatar }
-      return JSON.stringify(compact)
-    }
-  } catch (error) {
-    // A failed optimization can leave the transaction usable. Save the original inline in that case.
-    if (!db.isTransaction) throw error
   }
-  return JSON.stringify(record)
+  const inserted = db.prepare('INSERT INTO input_author_avatars VALUES (?, ?) ON CONFLICT(revision) DO NOTHING').run(authorAvatar.revision, bytes)
+  // A corrupt value under this revision cannot own a later input's original bytes.
+  if (!inserted.changes && !db.prepare('SELECT 1 FROM input_author_avatars WHERE revision=? AND bytes=?').get(authorAvatar.revision, bytes))
+    return JSON.stringify(record)
+  const compact: StoredInputIntent = { ...record, intent: { ...record.intent, source: { ...source, authorProfile } }, authorAvatar }
+  return JSON.stringify(compact)
 }
 
 export function decodeMessageJournalRecord(db: DatabaseSync, json: string): AgentMuxMessageJournalRecord {
@@ -66,10 +68,9 @@ export function decodeMessageJournalRecord(db: DatabaseSync, json: string): Agen
 }
 
 function matchesOriginalJournalAvatars(candidate: DatabaseSync, existing: DatabaseSync): boolean {
-  const hasTable = (db: DatabaseSync) => db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='input_author_avatars'").get()
-  if (!hasTable(candidate)) return true
+  if (!hasJournalTable(candidate, 'input_author_avatars')) return true
   const original = candidate.prepare('SELECT revision, bytes FROM input_author_avatars').iterate()
-  const match = hasTable(existing) && existing.prepare('SELECT 1 FROM input_author_avatars WHERE revision=? AND bytes=?')
+  const match = hasJournalTable(existing, 'input_author_avatars') && existing.prepare('SELECT 1 FROM input_author_avatars WHERE revision=? AND bytes=?')
   for (const row of original) if (!match || !match.get(row.revision!, row.bytes!)) return false
   return true
 }
