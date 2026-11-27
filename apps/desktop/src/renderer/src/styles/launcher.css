@@ -74,6 +74,7 @@
 .launcher-unavailable-agents strong { font-weight: 500; }
 .agent-catalog__empty { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-3); padding: var(--sp-3) 0; color: var(--text-3); font-size: var(--fs-meta); }
 .launch-surface .launcher-composer { width: 100%; margin-top: 0; margin-bottom: 0; border-radius: var(--radius); background: var(--surface-1); box-shadow: var(--hl); }
+.launcher-composer .composer__editor[data-empty='true'] .tiptap::before { color: var(--text-3); }
 .launch-surface .launcher-composer:focus-within { border-color: var(--focus-line); background: var(--surface-1); }
 .launcher-tools { display: flex; justify-content: space-between; align-items: center; gap: var(--sp-4); padding: var(--sp-3) 0 0; }
 .launcher-tools > div { min-width: 0; display: inline-flex; align-items: center; gap: var(--sp-2); }
