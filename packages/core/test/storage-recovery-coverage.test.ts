@@ -1,0 +1,179 @@
+import { copyFile, lstat, mkdir, mkdtemp, readFile, realpath, rename, rm, unlink, writeFile } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { gzipSync } from 'node:zlib'
+import { afterEach, expect, it, vi } from 'vitest'
+import { AgentMuxClient } from '../src/client.js'
+import { AgentMuxFileAgentSessionStore, normalizeStoredAgentSession } from '../src/agent-session-store.js'
+import { AgentMuxControlServer } from '../src/public-rpc-server.js'
+import { connectAgentMuxRpc } from '../src/public-rpc-client.js'
+import { AgentMuxStorageRecovery, recoveryDirectorySource } from '../src/storage-recovery.js'
+import { sessionRecoverySource } from '../src/storage-recovery-sources.js'
+import { deriveObjectId } from '../src/object-id.js'
+import type { AgentMuxStoredAgentSession } from '../src/types.js'
+import { grokChunk, grokDone, grokUser } from './fixtures/grok-updates.js'
+import { runStorageSourceCli } from './helpers/storage-recovery-source-cli.js'
+
+const cleanups: Array<() => Promise<unknown>> = []
+const fault = vi.hoisted(() => ({ directory: '', supplemental: '' }))
+vi.mock('node:fs/promises', async original => {
+  const fs = await original<typeof import('node:fs/promises')>()
+  return { ...fs, open: async (...args: Parameters<typeof fs.open>) => {
+    const file = await fs.open(...args)
+    if (args[0] === fault.directory && fault.supplemental && existsSync(fault.supplemental))
+      file.sync = async () => { throw Object.assign(new Error('fixture lost manifest directory ACK'), { code: 'EIO' }) }
+    return file
+  } }
+})
+afterEach(async () => {
+  fault.directory = ''; fault.supplemental = ''
+  for (const cleanup of cleanups.splice(0).reverse()) await cleanup()
+  vi.unstubAllEnvs()
+})
+
+async function coverageFixture() {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'amx-cov-')))
+  cleanups.push(() => rm(root, { recursive: true, force: true }))
+  vi.stubEnv('AGENTMUX_STATE_DIRECTORY', join(root, 'state'))
+  vi.stubEnv('AGENTMUX_MESSAGE_QUEUE_PATH', join(root, 'messages.ndjson'))
+  const store = new AgentMuxFileAgentSessionStore(join(root, 'sessions.sqlite'))
+  const client = new AgentMuxClient({ store, controlSocketPath: join(root, 'control.sock') })
+  cleanups.push(() => client.dispose())
+  const native = client.storageRecoverySources().find(source => source.id === 'provider.native')!
+  const notes = join(root, 'notes'), note = join(notes, 'original')
+  await mkdir(notes, { mode: 0o700 })
+  const sources = [sessionRecoverySource(store), native, recoveryDirectorySource('original-notes', notes, { restoreInertFiles: true })]
+  const open = () => {
+    const owner = new AgentMuxStorageRecovery(join(root, 'recovery'), 'original-runtime', sources, 5)
+    cleanups.push(() => owner.dispose())
+    return owner
+  }
+  const owner = open()
+  const addSession = async (id: string) => {
+    const directory = join(root, id), nativeSessionId = 'native-' + id
+    await mkdir(directory, { mode: 0o700 })
+    const transcriptPath = join(directory, 'updates.jsonl')
+    const body = [grokUser(nativeSessionId, 'original input'), grokChunk(nativeSessionId, 'original result'), grokDone(nativeSessionId)]
+    await writeFile(transcriptPath, body.map(value => JSON.stringify(value)).join('\n') + '\n', { mode: 0o600 })
+    await writeFile(join(directory, 'summary.json'), JSON.stringify({ info: { id: nativeSessionId, cwd: root } }), { mode: 0o600 })
+    await writeFile(join(directory, 'chat_history.jsonl.gz'), gzipSync('original compressed cohort fixture\n'), { mode: 0o600 })
+    const session = normalizeStoredAgentSession({ kind: 'agent', agentSessionId: id, providerId: 'grok', executorId: 'grok', hostId: 'local',
+      workspacePath: root, run: { runId: 'original-run-' + id }, retiredRuns: [], createdAt: 1, updatedAt: 1, hookBindingId: 'binding-' + id,
+      hookToken: 'token-' + id, nativeHandle: { kind: 'provider', providerId: 'grok', sessionId: nativeSessionId, transcriptPath } })
+    await store.compareAndSwap(null, session)
+    return { directory, session, nativeSessionId }
+  }
+  const capture = async () => {
+    // Old v1 writers sort equal dates by ID. Keep these fixture cuts physically ordered.
+    await new Promise(resolve => setTimeout(resolve, 2))
+    return owner.capture()
+  }
+  const first = await addSession('first')
+  await writeFile(note, 'original complete note', { mode: 0o600 })
+  const complete = await capture()
+  expect(complete.gaps).toEqual([])
+  await rename(first.directory, first.directory + '-absent')
+  await writeFile(note, 'pinned original note', { mode: 0o600 })
+  const pinned = await capture()
+  await unlink(note)
+  const pin = { generationId: pinned.generationId, manifestHash: pinned.manifestHash, operationId: 'restore-pinned-original',
+    selectors: [{ sourceId: 'original-notes', memberId: 'original' }] }
+  await expect(owner.restorePreflight(pin)).resolves.toMatchObject({ operationId: pin.operationId, state: 'prepared' })
+  const second = await addSession('second')
+  const original = await capture(), originalManifest = (await owner.readManifest(original.generationId)).manifest
+  expect(original.gaps).toContainEqual(expect.objectContaining({ sourceId: 'provider.native', memberId: 'first' }))
+  const database = originalManifest.sources.find(source => source.id === 'core.sessions')!.members.find(member => member.id === 'database')!
+  const cohort = originalManifest.sources.find(source => source.id === 'provider.native')!
+  expect(cohort.members.map(member => JSON.parse(member.id)[1]).sort()).toEqual(['chat_history.jsonl.gz', 'summary.json', 'updates.jsonl'])
+  await rename(second.directory, second.directory + '-absent')
+  let current: AgentMuxStoredAgentSession = first.session
+  for (let index = 0; index < 3; index++) {
+    const next = { ...current, updatedAt: current.updatedAt + 1 }
+    await store.compareAndSwap(current, next)
+    current = next
+    await capture()
+  }
+  return { root, store, client, owner, open, note, complete, pinned, pin, second, original, database, cohort }
+}
+
+it('keeps the same Provider cohort through a projected v1 point, releases its unrelated SQLite, and restores a pinned original', async () => {
+  const f = await coverageFixture()
+  const plan = await f.owner.retentionPreview({ ordinaryGenerations: 2 })
+  expect(plan.removeGenerations).toContainEqual(expect.objectContaining({ generationId: f.original.generationId }))
+  expect(plan.extraRetainedGenerations).toContainEqual(expect.objectContaining({ generationId: f.complete.generationId }))
+  expect(plan.extraRetainedGenerations).toContainEqual(expect.objectContaining({ generationId: f.pinned.generationId }))
+  expect(plan.reclaimableBytes).toBeGreaterThanOrEqual(f.database.bytes)
+  expect((await f.owner.inspect(f.original.generationId)).manifestHash).toBe(f.original.manifestHash)
+  const result = await f.owner.retentionApply({ ordinaryGenerations: 2, planHash: plan.planHash })
+  expect(result.reclaimedBytes).toBe(plan.reclaimableBytes)
+  await expect(lstat(f.owner.blobPath(f.database.sha256))).rejects.toMatchObject({ code: 'ENOENT' })
+  await expect(f.owner.inspect(f.original.generationId)).rejects.toMatchObject({ code: 'ENOENT' })
+  await f.owner.dispose()
+  const cold = f.open(), socket = join(f.root, 'cold.sock')
+  const server = new AgentMuxControlServer({ socketPath: socket, storageRecovery: cold })
+  await server.start(); cleanups.push(() => server.stop())
+  const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: socket } })
+  cleanups.push(() => rpc.dispose())
+  const listed = (await rpc.call('storage.backup.list', {})).generations
+  const projected = listed.find(generation => generation.gaps.some(gap => gap.code === 'RECOVERY_RETAINED_PARTIAL_COVERAGE'))!
+  expect(projected).toBeDefined()
+  expect(listed[0]!.generationId).not.toBe(projected.generationId)
+  const inspection = (await rpc.call('storage.backup.inspect', { generationId: projected.generationId })).generation
+  expect(inspection.verification).toBe('members')
+  expect(inspection.gaps).toEqual(expect.arrayContaining(f.original.gaps))
+  const { manifest } = await cold.readManifest(projected.generationId)
+  expect(manifest.retainedProviderCoverage).toEqual({ generationId: f.original.generationId, manifestHash: f.original.manifestHash })
+  expect(manifest.sources).toEqual([f.cohort])
+  expect((await cold.inspect(f.complete.generationId)).gaps).toEqual([])
+  const unavailable = (await rpc.call('storage.restore.preflight', { operationId: 'provider-owner-unavailable', generationId: inspection.generationId,
+    manifestHash: inspection.manifestHash, selectors: f.cohort.members.map(member => ({ sourceId: f.cohort.id, memberId: member.id })) })).operation
+  expect(unavailable.state).toBe('unavailable')
+  expect(unavailable.items.every(item => item.code === 'RECOVERY_ORIGINAL_OWNER_UNAVAILABLE')).toBe(true)
+  const restored = await runStorageSourceCli(f.root, socket, ['storage', 'restore', 'apply', '--operation', f.pin.operationId])
+  expect(restored.code, restored.stderr).toBe(0)
+  expect(JSON.parse(restored.stdout).result.operation).toMatchObject({ state: 'complete', manifestHash: f.pinned.manifestHash })
+  expect(await readFile(f.note, 'utf8')).toBe('pinned original note')
+  // The original Provider's real reader checks the fixture material after reconstruction.
+  await mkdir(f.second.directory, { mode: 0o700 })
+  for (const member of f.cohort.members) await copyFile(cold.blobPath(member.sha256), member.target)
+  const page = await f.client.sessionHistoryPage(f.second.session.agentSessionId)
+  expect(page.source.nativeSessionId).toBe(f.second.nativeSessionId)
+  expect(JSON.stringify(page.items)).toContain('original input')
+  expect(JSON.stringify(page.items)).toContain('original result')
+}, 30_000)
+
+it('keeps the full cut and stale confirmation when the original Session binding cannot be read', async () => {
+  const f = await coverageFixture()
+  const optimistic = await f.owner.retentionPreview({ ordinaryGenerations: 2 })
+  expect(optimistic.removeGenerations).toContainEqual(expect.objectContaining({ generationId: f.original.generationId }))
+  const absent = f.store.path + '-absent'
+  await rename(f.store.path, absent)
+  try {
+    await expect(f.owner.retentionApply({ ordinaryGenerations: 2, planHash: optimistic.planHash })).rejects.toMatchObject({ code: 'RECOVERY_RETENTION_PLAN_STALE' })
+    const confirmed = await f.owner.retentionPreview({ ordinaryGenerations: 2 })
+    expect(confirmed.extraRetainedGenerations).toContainEqual(expect.objectContaining({ generationId: f.original.generationId }))
+    await f.owner.retentionApply({ ordinaryGenerations: 2, planHash: confirmed.planHash })
+    await expect(lstat(f.store.path)).rejects.toMatchObject({ code: 'ENOENT' })
+    expect(await lstat(f.owner.blobPath(f.database.sha256))).toMatchObject({ size: f.database.bytes })
+    expect((await f.owner.inspect(f.original.generationId)).manifestHash).toBe(f.original.manifestHash)
+  } finally { await rename(absent, f.store.path) }
+})
+
+it('keeps a visible unconfirmed supplement and the original until the same publication can be confirmed', async () => {
+  const f = await coverageFixture()
+  const plan = await f.owner.retentionPreview({ ordinaryGenerations: 2 })
+  const supplemental = deriveObjectId('storage-recovery-provider-coverage', f.original.manifestHash)
+  fault.directory = join(f.owner.directory, 'generations')
+  fault.supplemental = join(fault.directory, supplemental + '.json')
+  await expect(f.owner.retentionApply(plan)).rejects.toMatchObject({ code: 'RECOVERY_RETENTION_UNCONFIRMED' })
+  const visible = await f.owner.inspect(supplemental)
+  const cold = f.open()
+  await expect(cold.retentionApply(await cold.retentionPreview({ ordinaryGenerations: 2 }))).rejects.toMatchObject({ code: 'RECOVERY_RETENTION_UNCONFIRMED' })
+  expect((await cold.inspect(f.original.generationId)).manifestHash).toBe(f.original.manifestHash)
+  expect(await lstat(f.owner.blobPath(f.database.sha256))).toMatchObject({ size: f.database.bytes })
+  fault.directory = ''
+  await expect(cold.retentionApply(await cold.retentionPreview({ ordinaryGenerations: 2 }))).resolves.toMatchObject({ removedGenerationIds: expect.arrayContaining([f.original.generationId]) })
+  expect((await cold.inspect(supplemental)).manifestHash).toBe(visible.manifestHash)
+  await expect(lstat(f.owner.blobPath(f.database.sha256))).rejects.toMatchObject({ code: 'ENOENT' })
+})
