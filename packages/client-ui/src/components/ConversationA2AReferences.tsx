@@ -1,3 +1,4 @@
+import { a2aNotificationSubmittedAt } from '../lib/a2a-receipt-mark.js'
 import type { DurableAgentMuxMessage } from '@agentmux/core'
 import type { AgentMuxMessagePrefix } from '@agentmux/core/agent-message-render'
 import type { ConversationRef } from '@agentmux/core/conversation'
@@ -19,7 +20,7 @@ function NoticeReceipt({ receipt, notificationId, timeFormatter, renderNoticeDet
 }) {
   const props = receipt && { message: receipt.message, notificationId, timeFormatter }
   const notice = props && originalNotice(props)
-  const checkNotice = notice?.state !== 'submitted' || notice.resultRecordedAt == null
+  const checkNotice = a2aNotificationSubmittedAt(notice) === undefined
   const mark: ConversationReceiptMark = props ? originalReceiptMark({ ...props, scope }) : { icon: 'status.info', label: '查看通知记录' }
   const facts = props && <ReceiptFacts {...props} scope={scope} />
   return <>{renderNoticeDetails ? renderNoticeDetails(mark, facts) : props && <ConversationA2ATiming {...props} scope={scope} />}

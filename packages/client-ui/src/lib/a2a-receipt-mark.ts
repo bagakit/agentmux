@@ -14,10 +14,15 @@ export function a2aDeliveryReceiptMark(state: DurableAgentMuxMessage['delivery']
   }
 }
 
+/** Only a submitted notice's own recorded result can establish its confirmation time. */
+export function a2aNotificationSubmittedAt(notice: DurableAgentMuxMessage['notification']): number | undefined {
+  return notice?.state === 'submitted' ? notice.resultRecordedAt ?? undefined : undefined
+}
+
 /** Only the result recorded against the selected notice can confirm its submission. */
 export function a2aNotificationReceiptMark(notice: DurableAgentMuxMessage['notification']): ConversationReceiptMark {
   switch (notice?.state) {
-    case 'submitted': return notice.resultRecordedAt == null
+    case 'submitted': return a2aNotificationSubmittedAt(notice) === undefined
       ? { icon: 'status.info', label: '通知时间未记录', brief: '时间未记录' }
       : { icon: 'conversation.delivery-admitted', label: '通知确认' }
     case 'pending': return { icon: 'conversation.delivery-waiting', label: '等待通知' }

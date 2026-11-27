@@ -1,5 +1,5 @@
 import type { DurableAgentMuxMessage } from '@agentmux/core'
-import { a2aDeliveryReceiptMark, a2aNotificationReceiptMark } from '../lib/a2a-receipt-mark.js'
+import { a2aDeliveryReceiptMark, a2aNotificationReceiptMark, a2aNotificationSubmittedAt } from '../lib/a2a-receipt-mark.js'
 import type { ConversationReceiptMark } from './ConversationReceiptMark.js'
 import { ConversationReceiptDisclosure } from './ConversationReceiptDisclosure.js'
 import { conversationTimeFormatters, type ConversationTimeFormatter, type ConversationTimeFormatters } from '../lib/conversation-time.js'
@@ -54,7 +54,7 @@ export function originalReceiptMark({ scope = 'letter', ...props }: ReceiptProps
   const delivery = a2aDeliveryReceiptMark(props.message.delivery.state)
   if (scope === 'batch') return { ...notification, label: '本批' + notification.label }
   if (props.message.delivery.state === 'accepted' || props.message.delivery.state === 'replied') return delivery
-  if (props.message.delivery.state === 'queued' && notice?.state === 'submitted' && notice.resultRecordedAt != null) {
+  if (props.message.delivery.state === 'queued' && a2aNotificationSubmittedAt(notice) !== undefined) {
     return scope === 'member' ? { ...notification, label: '本批通知确认 · 本封已入箱' } : notification
   }
   if (scope === 'member') {
@@ -70,7 +70,7 @@ export function originalReceiptMark({ scope = 'letter', ...props }: ReceiptProps
 /** Only the original journal's latest delivery observation has a recorded delivery clock. */
 export function ReceiptFacts({ scope = 'letter', ...props }: ReceiptProps) {
   const notice = originalNotice(props)
-  const confirmedAt = notice?.state === 'submitted' ? notice.resultRecordedAt : undefined
+  const confirmedAt = a2aNotificationSubmittedAt(notice)
   const sentAt = props.message.envelope.createdAt, delivery = props.message.delivery
   const time = conversationTimeFormatters(props.timeFormatter)
   const acrossDays = receiptCrossesDays(props, time)
