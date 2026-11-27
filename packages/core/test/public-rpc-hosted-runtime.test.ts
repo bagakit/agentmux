@@ -55,7 +55,8 @@ function deviceAuthorityLostAfterSave(submissionId: string, assertCurrent: () =>
   const queue = DurableAgentMuxMessageQueue.prototype, save = queue.savePromptInput
   vi.spyOn(queue, 'savePromptInput').mockImplementation(async function (this: DurableAgentMuxMessageQueue, ...args) {
     const saved = await save.apply(this, args)
-    if (saved?.intent.key.submissionId === submissionId) available = false
+    const key = saved?.intent.key
+    if (key?.kind === 'prompt' && key.submissionId === submissionId) available = false
     return saved
   })
   return async () => {
