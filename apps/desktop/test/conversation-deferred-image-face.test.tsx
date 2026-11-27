@@ -14,27 +14,29 @@ import { consumeConversationWindowPage } from '@agentmux/core/conversation'
 import { projectConversationWindow } from '@agentmux/client-ui/conversation-records'
 import { ConversationView } from '@agentmux/client-ui/components/ConversationView'
 import { ClientUiProvider, type ClientUiPlatform } from '@agentmux/client-ui/platform'
+import { settledConversationOpening } from '../../../packages/core/test/helpers/settled-conversation-opening'
 import { recordedRaster } from '../../../packages/core/test/helpers/recorded-raster.js'
 import type { AgentMuxPreloadApi, AppConfig } from '../src/shared/contracts'
 import type { BrowserWindow, IpcMainInvokeEvent } from 'electron'
 import type { ConfigStore } from '../src/main/config-store'
 import type { ScratchTopics } from '../src/main/scratch-topics'
-import type { WorkspaceFiles } from '../src/main/workspace-files'
+import { WorkspaceFiles } from '../src/main/workspace-files'
 import { localRuntimeConnector } from './helpers/local-runtime-connector'
 const bridge = await vi.hoisted(async () => ({ api: null as AgentMuxPreloadApi | null, invoke: vi.fn(), handlers: new Map<string, Function>(), directory: await (await import('node:fs/promises')).mkdtemp((await import('node:path')).join((await import('node:os')).tmpdir(), 'amx-deferred-face-main-')) }))
-vi.mock('electron', () => ({ nativeTheme: { shouldUseDarkColors: true, on: vi.fn(), off: vi.fn() },
+vi.mock('electron', async () => ({ nativeTheme: Object.assign(new (await import('node:events')).EventEmitter(), { shouldUseDarkColors: true }),
+  globalShortcut: { register: vi.fn(() => true), unregister: vi.fn() },
   contextBridge: { exposeInMainWorld: (_name: string, api: AgentMuxPreloadApi) => { bridge.api = api } },
   ipcRenderer: { invoke: bridge.invoke, on: vi.fn(), removeListener: vi.fn(), off: vi.fn(), send: vi.fn() }, webFrame: { getZoomFactor: () => 1 },
-  app: { getPath: () => bridge.directory, getAppPath: () => new URL('../', import.meta.url).pathname, isPackaged: false },
+  app: Object.assign(new (await import('node:events')).EventEmitter(), { getPath: () => bridge.directory, getAppPath: () => new URL('../', import.meta.url).pathname, isPackaged: false }),
   ipcMain: { handle: (channel: string, handler: Function) => bridge.handlers.set(channel, handler), removeHandler: (channel: string) => bridge.handlers.delete(channel), on: vi.fn(), removeListener: vi.fn() },
   safeStorage: {}, clipboard: {}, dialog: {}, nativeImage: {}, shell: {} }))
 vi.mock('@agentmux/core', async original => ({ ...await original<typeof import('@agentmux/core')>(), AgentMuxControlServer: class { async start() {} async stop() {} } }))
 vi.mock('@agentmux/core/notebook-store', async original => { const actual = await original<typeof import('@agentmux/core/notebook-store')>(); return { ...actual, AgentMuxNotesStorage: class extends actual.AgentMuxNotesStorage { constructor(locator?: string, directory?: string, ports?: ConstructorParameters<typeof actual.AgentMuxNotesStorage>[2]) { super(locator ?? bridge.directory + '/notes-location.json', directory ?? bridge.directory + '/notes', ports) } } } })
 vi.mock('@agentmux/demand', () => ({ openDemandStore: () => ({ list: async () => [], snapshot: async () => ({ demands: [] }), subscribe: () => () => {} }) }))
-vi.mock('../src/main/browser-profile-manager', () => ({ BrowserProfileManager: class { async initialize() {} async dispose() {} } }))
+vi.mock('../src/main/browser-profile-manager', async () => ({ BrowserProfileManager: (await import('./helpers/settings-ipc-fixture')).SettingsBrowserProfiles }))
 vi.mock('../../../packages/browser/src/browser-operation-journal.ts', () => ({ BROWSER_OPERATION_JOURNAL_FILE: 'owned-journal.json', BrowserOperationFileStore: class {}, BrowserOperationJournal: class { async ready() {} } }))
 vi.mock('../../../packages/browser/src/browser-ref-ledger-store.ts', () => ({ BrowserRefLedgerStore: class {} }))
-vi.mock('../src/main/browser-view-manager', () => ({ BrowserViewManager: class { setPresentationWindowOwner() {} dispose() {} } }))
+vi.mock('../src/main/browser-view-manager', async () => ({ BrowserViewManager: (await import('./helpers/settings-ipc-fixture')).SettingsBrowserViews }))
 vi.mock('../src/main/agent-notifier', () => ({ createAgentNotifier: () => ({ dispose() {} }) }))
 vi.mock('../src/main/native-overlay-windows', () => ({ NativeOverlayWindows: class { resourceProcessIds() { return [] } dispose() {} } }))
 vi.mock('@agentmux/connectors', async actual => ({ ...await actual<typeof import('@agentmux/connectors')>(), createConnectionServices: async () => ({ connections: { list: async () => [] }, secrets: {}, close: async () => {} }) }))
@@ -44,7 +46,7 @@ import { registerIpc } from '../src/main/ipc'
 import { DEFAULT_CONFIG } from '../src/main/config-store'
 const closes: Array<() => unknown | Promise<unknown>> = []
 afterEach(async () => { window.getSelection()?.removeAllRanges(); for (const close of closes.splice(0).reverse()) await close(); vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.unstubAllEnvs() })
-afterAll(() => rm(bridge.directory, { recursive: true, force: true }))
+afterAll(() => rm(bridge.directory, { recursive: true, force: true, maxRetries: 3 }))
 const flush = (check: () => void) => vi.waitFor(async () => { await act(async () => { await new Promise(resolve => setTimeout(resolve, 15)) }); check() }, { timeout: 15_000 })
 async function fixture() {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
@@ -72,13 +74,13 @@ async function fixture() {
   const sender = Object.assign(new EventEmitter(), { id: 771, isDestroyed: () => false, send: vi.fn() })
   closes.push(await registerIpc({ workbenchUserState: testWorkbenchUserState(), appDocumentSources: testAppDocumentSources(sender), initialConfig: config, window: { setBackgroundColor: vi.fn(), webContents: sender, isDestroyed: () => false } as unknown as BrowserWindow,
     runtime: controller, applicationAccess: {} as never, workbenchWindows: { setNativeOwner: () => () => {} } as never, progressLoops: { subscribe: () => () => {} } as never, configStore: { get: async () => config, validate: (next: AppConfig) => next, save: async (next: AppConfig) => next } as unknown as ConfigStore,
-    scratchTopics: { setNameAudit: vi.fn() } as unknown as ScratchTopics, workspaceFiles: { read: vi.fn(), listFiles: vi.fn(), dispose: async () => {} } as unknown as WorkspaceFiles }))
+    scratchTopics: { setNameAudit: vi.fn() } as unknown as ScratchTopics, workspaceFiles: new WorkspaceFiles(hostId => controller.executionHost(hostId)) }))
   bridge.invoke.mockImplementation((channel: string, subject: unknown, request: unknown) => {
     const handler = bridge.handlers.get(channel); if (!handler) throw new Error('Original IPC handler missing: ' + channel)
     return handler({ senderFrame: Reflect.get(sender as object, 'mainFrame'), sender } as unknown as IpcMainInvokeEvent, subject, request)
   })
   await bridge.api!.notesStorage.inspect()
-  const wire = await client.readAgentConversation({ hostId: 'local', agentSessionId: session.agentSessionId, limit: 10 }), accepted = consumeConversationWindowPage(wire)
+  const wire = await settledConversationOpening(input => client.readAgentConversation(input), { hostId: 'local', agentSessionId: session.agentSessionId, limit: 10 }), accepted = consumeConversationWindowPage(wire)
   expect(accepted.kind).toBe('complete'); if (accepted.kind !== 'complete') throw new Error('Original reader frame must be complete')
   const reading = projectConversationWindow(accepted.snapshot), page = reading.historyPage!, item = page.items[0]!, part = item.contentParts[1]!
   expect(part).toMatchObject({ kind: 'resource', resourceType: 'text', content: { kind: 'resource' }, contentEligibility: 'unconfirmed' })
@@ -125,14 +127,14 @@ it('image read/decode failure retries only its original outer resource without r
   let unavailable = true
   f.resources.mockImplementation((id, input) => input.representation === 'image' && unavailable ? Promise.reject(new Error('Original image source temporarily unavailable.')) : real(id, input))
   const prose = f.host.querySelector('strong')!, draft = f.host.querySelector('textarea')!
-  await f.complete(); await flush(() => expect(f.host.querySelector('[aria-label="Retry image"]')).not.toBeNull())
+  await f.complete(); await flush(() => expect(f.host.querySelector('[aria-label="重新读取图片"]')).not.toBeNull())
   expect(f.host.textContent).toContain('Recorded image'); expect(f.host.textContent).not.toContain(f.part.reference)
   unavailable = false
-  await act(async () => f.host.querySelector<HTMLButtonElement>('[aria-label="Retry image"]')!.click())
+  await act(async () => f.host.querySelector<HTMLButtonElement>('[aria-label="重新读取图片"]')!.click())
   await flush(() => expect(f.host.querySelector('img')).not.toBeNull())
   await act(async () => f.host.querySelector('img')!.dispatchEvent(new Event('error')))
-  expect(f.host.querySelector('img')).toBeNull(); expect(f.host.textContent).toContain('could not be decoded')
-  await act(async () => f.host.querySelector<HTMLButtonElement>('[aria-label="Retry image"]')!.click())
+  expect(f.host.querySelector('img')).toBeNull(); expect(f.host.textContent).toContain('图片无法解码')
+  await act(async () => f.host.querySelector<HTMLButtonElement>('[aria-label="重新读取图片"]')!.click())
   await flush(() => expect(f.host.querySelector('img')).not.toBeNull())
   expect(f.resources.mock.calls.filter(([, input]) => input.representation === 'image').map(([, input]) => input.expectedReference)).toEqual([f.part.reference, f.part.reference, f.part.reference])
   expect(f.host.querySelector('strong')).toBe(prose); expect(f.host.querySelector('textarea')).toBe(draft); expect(draft.value).toBe('Keep this unsent draft')

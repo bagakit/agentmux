@@ -75,7 +75,7 @@ it('decode failure retains selected original prose and its DOM, then exposes the
  const selected=host.querySelector('strong')!,range=document.createRange();range.selectNodeContents(selected);window.getSelection()!.addRange(range)
  const image=host.querySelector('img');expect(image).not.toBeNull()
  await act(async()=>image!.dispatchEvent(new Event('error')))
- expect(host.querySelector('strong')).toBe(selected);expect(window.getSelection()!.toString()).toBe('selected');expect(host.textContent).toContain(path);expect(host.textContent).toContain('could not be decoded')
+ expect(host.querySelector('strong')).toBe(selected);expect(window.getSelection()!.toString()).toBe('selected');expect(host.textContent).toContain(path);expect(host.textContent).toContain('图片无法解码')
 })
 it('pasted markdown references still use their confined reader and the same image face',async()=>{
  const pasted=fixturePath("home/.agentmux/pasted/screenshot.png"),read=vi.fn(async()=>({dataUrl:`data:image/png;base64,${png}`}))
@@ -96,7 +96,7 @@ it('the same recorded image can retry a temporary failure without refreshing or 
  const read=vi.fn(async(input:AgentSessionHistoryResourceRequest)=>unavailable?{...response(input),result:{status:'unavailable' as const,code:'OFFLINE',message:'Source is temporarily unavailable.'}}:response(input))
  const {host}=await render(<ConversationView page={page()} sessionId="session" readHistoryResource={read}/>)
  await showOriginalBody(host)
- const body=host.querySelector('strong')!,retry=host.querySelector<HTMLButtonElement>('[aria-label="Retry image"]');expect(retry).not.toBeNull()
+ const body=host.querySelector('strong')!,retry=host.querySelector<HTMLButtonElement>('[aria-label="重新读取图片"]');expect(retry).not.toBeNull()
  unavailable=false;await act(async()=>retry!.click())
  expect(read).toHaveBeenCalledTimes(2);expect(read.mock.calls[1]![0]).toEqual(request);expect(host.querySelector('img')).not.toBeNull();expect(host.querySelector('strong')).toBe(body);expect(host.querySelector('.log-turn__resource--image [role="status"]')).toBeNull()
 })

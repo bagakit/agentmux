@@ -134,7 +134,7 @@ it('keeps the original decode-failure owner instead of leaving broken viewing co
   await act(async () => full().dispatchEvent(new Event('error')))
   expect(document.querySelector('[role="dialog"]')).toBeNull()
   expect(host.querySelector('.md-conversation-image__reference')?.textContent).toBe(`@${path}`)
-  expect(host.querySelector('[aria-label="Retry image"]')).not.toBeNull()
+  expect(host.querySelector('[aria-label="重新读取图片"]')).not.toBeNull()
 })
 
 it('ends an active drag before another zoom or resize changes its coordinate baseline', async () => {

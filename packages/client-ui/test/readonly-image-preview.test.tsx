@@ -68,7 +68,7 @@ it('explicit pasted token preview waits for its own viewport and never mounts im
   const body = host.querySelector('strong')!, range = document.createRange(); range.selectNodeContents(body); window.getSelection()!.addRange(range)
   await act(async () => host.querySelector('img')!.dispatchEvent(new Event('error')))
   expect(host.querySelector('strong')).toBe(body); expect(window.getSelection()!.toString()).toBe('prose')
-  expect(host.textContent).toContain(pasted); expect(host.textContent).toContain('could not be decoded'); expect(host.querySelector('button')).toBeNull()
+  expect(host.textContent).toContain(pasted); expect(host.textContent).toContain('图片无法解码'); expect(host.querySelector('button')).toBeNull()
 })
 it('Markdown pasted images use the same whole-href helper while unrelated hrefs stay references', async () => {
   const read = vi.fn(async () => ({ dataUrl }))

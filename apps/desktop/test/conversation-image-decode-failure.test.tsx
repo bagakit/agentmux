@@ -39,8 +39,8 @@ const full = () => document.querySelector<HTMLImageElement>('.md-conversation-im
 function expectDecodeFailure(reference: string, content: string = reference) {
   expect(container.querySelector('.md-conversation-image__reference')?.textContent).toBe(reference)
   const failure = container.querySelector('.md-conversation-image__failure[role="status"]')
-  expect(failure?.textContent).toBe('Recorded image could not be decoded.')
-  expect(failure?.querySelector('button[aria-label="Retry image"]')).not.toBeNull()
+  expect(failure?.textContent).toBe('图片无法解码。')
+  expect(failure?.querySelector('button[aria-label="重新读取图片"]')).not.toBeNull()
   const prose = container.cloneNode(true) as HTMLElement
   prose.querySelectorAll('.md-conversation-image__failure').forEach(node => node.remove())
   expect(prose.textContent).toBe(content)

@@ -63,7 +63,7 @@ it('keeps the original image reference readable when preview loading fails', asy
   expect(thumbnail()).toBeNull()
   const trigger = dom.container.querySelector<HTMLButtonElement>('.composer-image .md-conversation-image__source > button')!
   const reference = dom.container.querySelector<HTMLElement>('.md-conversation-image__reference')!
-  expect(trigger?.textContent).toBe(path.split('/').at(-1))
+  expect(trigger?.getAttribute('aria-label')).toBe('查看原始引用 · ' + path.split('/').at(-1))
   expect(reference.hidden).toBe(true)
   await act(async () => trigger.click())
   expect(reference.hidden).toBe(false)
