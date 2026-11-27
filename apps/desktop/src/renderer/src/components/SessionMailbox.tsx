@@ -202,9 +202,10 @@ function MessageHistory({ hostId, mailboxOrigin, items, selectedKey, onOpen, onC
 }
 
 /** Folders project durable delivery facts; read receipts never advance delivery state. */
-export function SessionMailbox({ pendingLayout, pendingDeliveryObscured = false, system, queued: workbenchQueue, archiveOwner, timeline, progressSession, originalProgress, originalMail, progressUnavailable, visible = true, control: propControl, userMessages: propUserMessages, onArchiveQueued, onMoveQueuedToDraft, onMoveQueued, onSendQueued, onCancelQueuedPreparation, onCopyQueued, onEditQueued, receiptTerminal, sendImmediately = false, reading: baseReading, onRevealMessage, mailboxOrigin, children, pendingInteraction = false, noticePresentation, inputHistory, historyResourceReader, onHistoryVisible }: {
+export function SessionMailbox({ pendingLayout, pendingDeliveryObscured = false, inlinePendingId, system, queued: workbenchQueue, archiveOwner, timeline, progressSession, originalProgress, originalMail, progressUnavailable, visible = true, control: propControl, userMessages: propUserMessages, onArchiveQueued, onMoveQueuedToDraft, onMoveQueued, onSendQueued, onCancelQueuedPreparation, onCopyQueued, onEditQueued, receiptTerminal, sendImmediately = false, reading: baseReading, onRevealMessage, mailboxOrigin, children, pendingInteraction = false, noticePresentation, inputHistory, historyResourceReader, onHistoryVisible }: {
   pendingLayout?: PendingDeliveryLayout | undefined
   pendingDeliveryObscured?: boolean | undefined
+  inlinePendingId?: string | undefined
   children?: (mailbox: ReactNode, pending: ReactNode, composerRef: import('react').RefObject<HTMLDivElement | null>) => ReactNode
   /** Presentation of an existing notice, shared by this mailbox and its right dock. */
   noticePresentation?: { id: string; content: ReactNode } | undefined
@@ -517,6 +518,7 @@ export function SessionMailbox({ pendingLayout, pendingDeliveryObscured = false,
   const inputProjection = useMemo(() => projectMailboxInputs({ hostId: inputMailboxHost, sourceHostId, groups: inputGroups, queued, retainedLocal: selectedQueue }),
     [inputMailboxHost, sourceHostId, inputGroups, queued, selectedQueue])
   const { pending, pendingIntents } = inputProjection
+  const pendingPreview = useMemo(() => inlinePendingId ? pendingIntents.filter(item => item.id !== inlinePendingId) : pendingIntents, [pendingIntents, inlinePendingId])
   const pendingCount = pendingIntents.filter(item => !queuedInputAccepted(item)).length
   const hasUserInputs = pending.length + inputProjection.rows.length > 0
   // Re-evaluate priority only on opening. A new arrival never moves the reader's selected folder.
@@ -933,5 +935,5 @@ export function SessionMailbox({ pendingLayout, pendingDeliveryObscured = false,
       onOwnerRemoved={() => popover.current?.hidePopover()}
       onEscapeKeyDown={event => { if (event.defaultPrevented) return; event.preventDefault(); popover.current?.hidePopover(); trigger.current?.focus({ preventScroll: true }) }} />
   </>
-  return children ? children(mailbox, visible ? <ComposerPendingDelivery surfaceRef={dock} returning={!open && motion.retaining} notice={noticePresentation?.content} suppressed={open || pendingDeliveryObscured} anchorRef={trigger} composerRef={composerRef} layout={pendingLayout} queued={pendingIntents} pendingInteraction={pendingInteraction} onSend={onSendQueued} onCancelPreparation={onCancelQueuedPreparation} onCopy={onCopyQueued} onEdit={onEditQueued} onArchive={onArchiveQueued} onMoveToDraft={onMoveQueuedToDraft} sendImmediately={sendImmediately} onMore={showUserMessages} /> : null, composerRef) : mailbox
+  return children ? children(mailbox, visible ? <ComposerPendingDelivery surfaceRef={dock} returning={!open && motion.retaining} notice={noticePresentation?.content} suppressed={open || pendingDeliveryObscured} anchorRef={trigger} composerRef={composerRef} layout={pendingLayout} queued={pendingPreview} pendingInteraction={pendingInteraction} onSend={onSendQueued} onCancelPreparation={onCancelQueuedPreparation} onCopy={onCopyQueued} onEdit={onEditQueued} onArchive={onArchiveQueued} onMoveToDraft={onMoveQueuedToDraft} sendImmediately={sendImmediately} onMore={showUserMessages} /> : null, composerRef) : mailbox
 }

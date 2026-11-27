@@ -585,9 +585,12 @@ export function AgentSessionComposer({
   }, [ownerKey, control, continuityOperations, capabilities, structuredInput, runId, canDrain, sendingId, sendingPhase, timeline, timelineRevision])
   const queued = useMemo(() => queuedEntries.map(presentQueueEntry), [queuedEntries, presentQueueEntry])
   const sendImmediately = useMemo(() => queued.some(entry => entry.immediateSend), [queued])
+  const inlineRollover = moteWorkface?.inlineRollover
 
   return (
-    <SessionMailbox pendingLayout={deliveryLayout} pendingDeliveryObscured={pendingDeliveryObscured} key={sessionId} inputHistory={inputHistory} historyResourceReader={inputHistory.resourceReader} userMessages={inputHistory.messages} onHistoryVisible={inputHistory.setMailboxOpen} mailboxOrigin={mailboxOrigin} reading={reading} onRevealMessage={onRevealMessage} visible={visible} system={inbox} timeline={timeline}
+    <SessionMailbox pendingLayout={deliveryLayout} pendingDeliveryObscured={pendingDeliveryObscured}
+        inlinePendingId={inlineRollover?.sessionId === ownerKey && inlineRollover.hostId === control?.hostId ? inlineRollover.operationId : undefined}
+        key={sessionId} inputHistory={inputHistory} historyResourceReader={inputHistory.resourceReader} userMessages={inputHistory.messages} onHistoryVisible={inputHistory.setMailboxOpen} mailboxOrigin={mailboxOrigin} reading={reading} onRevealMessage={onRevealMessage} visible={visible} system={inbox} timeline={timeline}
         noticePresentation={feedback.failure ? { id: 'tool', content: <ComposerFeedback compact failure={feedback.failure} onDismiss={feedback.dismiss} /> } : undefined}
         progressSession={!source && !readOnly && session?.kind === 'agent' ? session : undefined}
         originalProgress={!readOnly ? source?.originalProgress : undefined}

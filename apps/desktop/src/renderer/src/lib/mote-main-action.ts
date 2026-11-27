@@ -16,7 +16,7 @@ export type MoteMainActionReading = { preferences: MoteQuickPreferencesReadResul
   previousCreation?: MoteMainActionResult | null }
 export type MoteMainActionResult = { operationId: string; reference: MoteDefaultConversation | null;
   creation: 'confirmed' | 'unconfirmed'; source: 'confirmed' | 'not-needed' | 'unconfirmed';
-  binding: 'confirmed' | 'refused' | 'unconfirmed'; issue: string | null } & Partial<Pick<MoteMainSetupResult, 'record' | 'deferredInput' | 'handoverInput'>>
+  binding: 'confirmed' | 'refused' | 'unconfirmed'; issue: string | null; rolloverRefused?: true } & Partial<Pick<MoteMainSetupResult, 'record' | 'deferredInput' | 'handoverInput'>>
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 const message = (cause: unknown) => cause instanceof Error ? cause.message : String(cause)
 /** Custody of this exact caller text, not proof of Native delivery. */
@@ -107,7 +107,9 @@ export async function createMoteMain(scope: MoteWorkfaceScope, reading: MoteMain
       const current = await api.spatial.read(), original = current && pendingMoteMainCreation(current.graph, target)
       if (original) return await inspectMoteMainAction(scope, original.requestId)
     }
+    const rolloverRefused = rollover && cause && typeof cause === 'object' && 'code' in cause && cause.code === 'MOTE_MAIN_CHANGED'
     return { operationId, reference: null, creation: 'unconfirmed', source: 'unconfirmed', binding: 'unconfirmed',
+      ...(rolloverRefused ? { rolloverRefused: true } : {}),
       issue: `Original creation unconfirmed: ${message(cause)}. Inspect this same request; do not create again.` }
   }
   return await continueMoteMainAction(scope, operationId)

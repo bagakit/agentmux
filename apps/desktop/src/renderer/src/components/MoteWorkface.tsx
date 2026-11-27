@@ -318,13 +318,15 @@ function MoteWorkfaceBody({ scope, workspaceId, topicId, floating = false, visib
     ? moteMainServicePresentation(recovery, pendingCreation, entryRecovery.issue) : null
   const mainService = service && serviceSession?.kind === 'agent' ? { hostId: serviceSession.control.hostId, agentSessionId: serviceSession.control.agentSessionId,
     runId: serviceSession.control.run.runId, composerHint: service.hint } : undefined
+  const inlineRollover = entry === 'welcome' && !calendarOpen ? currentLocal.rollover : undefined
   const context = useMemo(() => scope ? { ...scope, floating, defaultConversation: defaults.conversation, presentation, section, memberIntent, entryToken, bodyVisible: showOriginal && !calendarOpen, mainService,
+    inlineRollover: inlineRollover ? { hostId: inlineRollover.decision.reference.hostId, sessionId: inlineRollover.sessionId, operationId: inlineRollover.query.operationId } : undefined,
     composer: { draftKey: moteEntryDraftKey(scope), active: composerActive, reference: readingMain ?? null },
     showOriginalWorkface: () => setLocal(previous => ({ ...previous, owner, original: true })),
     showConversation: showDiscussion, openPreviousMain, startRollover, noteInputAdmission, showThreads, showThread, selectReference,
     selectTab: (tabId: string, groupId: string) => onTabSelect ? onTabSelect(tabId, groupId) : useAppStore.getState().activateTab(workspaceId, groupId, tabId, 'local')
   } : null, [scope, floating, defaults.conversation, presentation, section, memberIntent, entryToken, showOriginal, calendarOpen, owner, selectReference, onTabSelect, workspaceId, openPreviousMain, startRollover, noteInputAdmission,
-    composerActive, readingMain, mainService?.hostId, mainService?.agentSessionId, mainService?.runId, mainService?.composerHint])
+    composerActive, readingMain, inlineRollover, mainService?.hostId, mainService?.agentSessionId, mainService?.runId, mainService?.composerHint])
   const issue = scope?.issue ?? defaults.issue
   const historyAvailable = visible && section === 'discussion' && presentation === 'conversation' && (!sharedFrame || sharedFrame.section === 'discussion')
   useEffect(() => {

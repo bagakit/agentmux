@@ -25,8 +25,9 @@ export function moteFirstMessageStage(
  * the person's own message in the conversation's message row, with one line under it about the Main.
  * It is only a presentation of the frozen first message; the original start owns creation and delivery.
  */
-export function MoteFirstMessage({ messageId, prompt, name, stage, action, showPrompt = true }: {
+export function MoteFirstMessage({ messageId, prompt, name, stage, action, statusText, showPrompt = true }: {
   messageId: string; prompt: string; name: string | undefined; stage: MoteFirstMessageStage
+  statusText?: string | undefined
   /** Before the existing draft owner transfers custody, its Composer still shows this exact text once. */
   showPrompt?: boolean | undefined
   /** The one in-band way forward for an unconfirmed stage, such as checking the same request. */
@@ -45,7 +46,7 @@ export function MoteFirstMessage({ messageId, prompt, name, stage, action, showP
     {showPrompt ? <ConversationMessage messageId={messageId} content={prompt} speaker={{ role: 'human', id: HUMAN_SPEAKER_ID }} showInputSource={false} /> : null}
     <p className="mote-first-message__status" role="status" aria-live="polite">
       <span className="mote-first-message__mark" aria-hidden="true" />
-      <span>{stage === 'unconfirmed' ? '送达尚未确认，不会重复发送' : stage === 'delivered' ? `${label} 已收到，正在接上主对话…` : `${label} 正在准备…`}</span>
+      <span>{statusText ?? (stage === 'unconfirmed' ? '送达尚未确认，不会重复发送' : stage === 'delivered' ? `${label} 已收到，正在接上主对话…` : `${label} 正在准备…`)}</span>
       {stage !== 'delivered' && action ? <button type="button" disabled={action.disabled} onClick={action.onClick}>{action.label}</button> : null}
     </p>
   </section>

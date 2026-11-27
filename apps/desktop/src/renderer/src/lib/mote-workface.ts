@@ -31,6 +31,8 @@ export const MoteWorkfaceContext = createContext<(MoteWorkfaceScope & {
   showOriginalWorkface?(): void
   showConversation?(): void
   openPreviousMain?(source: Extract<import('@agentmux/core/mote-dialogue').MoteDialogueLink, { kind: 'main' }>, invoker: HTMLElement): void
+  /** The welcome currently presents this exact queued input inline. */
+  inlineRollover?: { hostId: string; sessionId: string; operationId: string } | undefined
   /** Accepts this surface's navigation only; creation and input keep their original receipts. */
   startRollover?(input: MoteRolloverStart): boolean
   /** The exact Main input producer reports local queue custody to this open. */
