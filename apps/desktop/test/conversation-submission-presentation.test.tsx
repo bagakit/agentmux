@@ -144,11 +144,10 @@ it.each(uniqueOriginals)('keeps a direct original reader for %s', async (_reason
   expect(full.querySelector('[aria-label="Copy message"]')).not.toBeNull()
 })
 
-it('does not turn a streaming submission record into confirmed adoption or success', async () => {
+it('shows exact native adoption while retaining the original streaming record', async () => {
   await render(<ConversationView sessionId={sid} page={page()} timeline={snapshot([submission('unconfirmed-submit', true, 'streaming')])} />)
   const metadata = host.querySelector('[data-submission-record]')!
-  expect(metadata.querySelector('.conversation-receipt-mark')?.getAttribute('aria-label')).toContain('等待 Agent')
-  expect(metadata.textContent).not.toContain('Agent 已接收')
+  expect(metadata.querySelector('.conversation-receipt-mark')?.getAttribute('aria-label')).toContain('Agent 已接收')
   expect(metadata.textContent).not.toContain('已送入终端')
   expect(metadata.textContent).not.toContain('已采用'); expect(metadata.textContent).not.toContain('已进入对话')
   expect(metadata.getAttribute('data-status')).toBe('streaming')

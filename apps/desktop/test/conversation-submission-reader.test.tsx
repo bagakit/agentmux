@@ -71,7 +71,7 @@ it('the actual Reader through IPC renders an unassociated A2A message card and a
   const trigger = identical.querySelector<HTMLButtonElement>('.conversation-receipt-mark')!
   await act(async () => trigger.click())
   const status = identical.querySelector<HTMLElement>('[aria-label="投递状态"]')!
-  expect(status.textContent).toContain('原输入状态未确认')
+  expect(status.textContent).toContain('Agent 已接收')
   expect(status.textContent).not.toContain(repeated)
   const details = status.querySelector<HTMLButtonElement>('.conversation-receipt-panel__original')!
   expect(details.textContent).toBe('记录详情')

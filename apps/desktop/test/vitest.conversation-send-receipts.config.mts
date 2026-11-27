@@ -16,6 +16,7 @@ const raw = 'packages/client-ui/src/components/ConversationOriginalRecords.tsx'
 const popover = 'packages/client-ui/src/components/ConversationDetailPopover.tsx'
 const speaker = 'packages/client-ui/src/lib/conversation-speaker.ts'
 const changes: Record<string, [string, string]> = {
+  'ignore-native-admission-mark': ['mark={inputMark(item, state.confirmed)}', "mark={inputMark(item, item.inputSubmission?.status === 'admitted')}"],
   'drop-accepted-tail': ['const tail = linkedNativeBody && state.compact', 'const tail = linkedNativeBody && state.compact && !state.attention'],
   'mislabel-failed-send': ["brief: '未送达', failed: true", "brief: '已接收', failed: false"],
   'drop-human-display-name': ['return speaker.humanName ?? selfLabel', "return 'You'"],
@@ -47,7 +48,7 @@ export default defineConfig({ ...base, cacheDir: '.cache/conversation-send-recei
       : ['inline-linked-original', 'ignore-linked-location', 'disable-identical-inspection', 'mount-original-with-record'].includes(mutation ?? '') ? linked
       : mutation === 'collapse-partial-native' ? native : mutation === 'remove-original-actions' ? message
       : mutation === 'drop-human-display-name' ? speaker
-      : ['repeat-adopted-preview', 'drop-accepted-tail', 'mislabel-failed-send', 'collapse-different-original'].includes(mutation ?? '') ? component : policy
+      : ['ignore-native-admission-mark', 'repeat-adopted-preview', 'drop-accepted-tail', 'mislabel-failed-send', 'collapse-different-original'].includes(mutation ?? '') ? component : policy
     const replacement = mutation && path === target ? changes[mutation]! : undefined
     if (replacement && source.split(replacement[0]).length !== 2) throw new Error('Send receipt mutation anchor is not unique: ' + mutation)
     const code = replacement ? source.replace(...replacement) : source

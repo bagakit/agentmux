@@ -98,7 +98,7 @@ it('consumes only the accepted exact Core relationship and hides the receipt wit
   expect(element.querySelectorAll('[data-conversation-event-id]')).toHaveLength(1)
   expect(receipt().dataset.receiptConfirmed).toBe('true')
   expect(linkedMark().getAttribute('aria-expanded')).toBe('false')
-  expect(linkedMark().getAttribute('aria-label')).toContain('Agent 接收未确认')
+  expect(linkedMark().getAttribute('aria-label')).toContain('Agent 已接收')
   await draw(submission('terminal-confirmed', true), { conversationConfirmedSendReceipt: 'hide' }, { native: page() })
   expect(linkedMark().hidden).toBe(true)
   expect(element.querySelector('[data-native-record-id="native-input"] > .log-turn > .log-turn__body')?.textContent).toContain('Keep this original final paragraph.')
@@ -132,17 +132,17 @@ it('the linked receipt fits a named human bubble and opens the original from its
   expect(receipt().hasAttribute('data-receipt-tail')).toBe(true)
 })
 
-it.each([false, true])('waiting and failure update one truthful receipt and open the same original submission (desktop=%s)', async desktop => {
+it.each([false, true])('native admission and explicit failure update one receipt and open the same original submission (desktop=%s)', async desktop => {
   const options = { native: page('The native history has its own words.'), desktop }
   await draw(submission('waiting', true), {}, options)
   const control = receipt().querySelector<HTMLButtonElement>('.conversation-receipt-mark')!
   const nativeText = element.querySelector('[data-native-record-id="native-input"] > .log-turn > .log-turn__body')
   const parent = control.closest('[data-submission-record]')
-  expect(control.getAttribute('aria-label')).toContain('等待 Agent 接收')
+  expect(control.getAttribute('aria-label')).toContain('Agent 已接收')
   expect(control.querySelector(':scope > span')).toBeNull()
   await act(async () => control.click())
   const panel = receipt().querySelector<HTMLElement>('[role="dialog"][aria-label="投递状态"]')!
-  expect(panel.textContent).toContain('等待 Agent 接收')
+  expect(panel.textContent).toContain('Agent 已接收')
   expect(panel.textContent).toContain('原发送时间')
   await draw(submission('not-applied', true), {}, options)
   expect(receipt().querySelector('.conversation-receipt-mark')).toBe(control)
@@ -177,11 +177,23 @@ it('Keep and Hide preserve the sole readable captured message while Hide retires
   expect(linkedMark().hidden).toBe(true); expect(message().querySelector('.log-turn__body')).toBe(body)
 })
 
-it('does not suppress a failed or pending receipt even beside an exactly related native message', async () => {
-  for (const item of [submission('waiting', true), submission('unknown', true), { ...submission('admitted', true), status: 'failed' as const }]) {
-    await draw(item, { conversationConfirmedSendReceipt: 'hide', conversationShowSendReceipts: false }, { native: page() })
-    expect(linkedMark().hidden).toBe(false)
-  }
+it.each(['waiting', 'unknown', 'stopped', 'terminal-confirmed', 'launch-carried'] as const)('renders native adoption over an older %s receipt while keeping its original observation', async status => {
+  await draw({ ...submission(status, true), inputSubmission: { status, observation: 'rejoin-needed' } }, {}, { native: page() })
+  expect(linkedMark().getAttribute('aria-label')).toContain('Agent 已接收')
+  expect(linkedMark().querySelector('[data-semantic-icon="conversation.delivery-admitted"]')).not.toBeNull()
+  expect(receipt().dataset.receiptAttention).toBe('false')
+  await draw(submission(status, true), { conversationConfirmedSendReceipt: 'hide' }, { native: page() })
+  expect(linkedMark().hidden).toBe(true)
+})
+
+it('keeps an explicit record failure visible with Hide and an exact native counterpart', async () => {
+  await draw({ ...submission('admitted', true), status: 'failed' }, { conversationConfirmedSendReceipt: 'hide' }, { native: page() })
+  expect(linkedMark().hidden).toBe(false)
+})
+
+it('an admitted receipt survives an interrupted observer even before the native record is loaded', async () => {
+  await draw({ ...submission(), inputSubmission: { status: 'admitted', observation: 'rejoin-needed' } })
+  expect(linkedMark().getAttribute('aria-label')).toContain('Agent 已接收')
 })
 
 it('keeps exact focus, selected original text and explicit location through compaction and hiding', async () => {
