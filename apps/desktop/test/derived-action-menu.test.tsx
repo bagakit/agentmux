@@ -8,8 +8,9 @@ import { WorkbenchMenuScope } from '../src/renderer/src/components/WorkbenchMenu
 import { useAppStore } from '../src/renderer/src/store'
 
 const dom = composerDOM()
-const review = { id: 'review', label: 'Review this work', base: 'new-agent' as const, instruction: 'Review the changes.' }
+const review = { id: 'review', label: 'Review this work', base: 'new-agent' as const, instruction: '  Review the changes.\n\nRead the complete diff.  ' }
 const retry = { id: 'retry', label: 'Try another approach', base: 'fork' as const, instruction: 'Try a different design.' }
+const groupReview = { ...review, id: 'review-group', label: 'Review these Agents', sourceCount: 'multiple' as const }
 const labels = (root: ParentNode) => [...root.querySelectorAll('[role="menuitem"]')].map(node => node.textContent?.trim())
 async function mount(props: Partial<Parameters<typeof AgentMenuContent>[0]> = {}) {
   await dom.render(<Menu.Root open><Menu.Trigger>Actions</Menu.Trigger><Menu.Content data-product-menu="">
@@ -24,15 +25,37 @@ async function mount(props: Partial<Parameters<typeof AgentMenuContent>[0]> = {}
 }
 
 it('lists visible official actions, then the user actions in saved order, and keeps the lifecycle apart', async () => {
-  useAppStore.setState({ config: { ...useAppStore.getState().config!, agentDerivedActions: { actions: [review, retry], hidden: ['pass-on-experience'] } } })
+  useAppStore.setState({ config: { ...useAppStore.getState().config!, agentDerivedActions: { actions: [review, groupReview, retry], hidden: ['pass-on-experience'] } } })
   const onDerived = vi.fn(), onCustomize = vi.fn()
   const root = await mount({ onDerived, onCustomize })
+  expect(root.querySelector('.agent-menu-derive__heading')?.textContent).toBe('Derive')
   expect(labels(root.querySelector('[role="group"][aria-label="Derived actions"]')!)).toEqual(['Take over', 'Fork current conversation…', 'Review this work…', 'Try another approach…', 'Customize…'])
   expect(labels(root.querySelector('[role="group"][aria-label="Session lifecycle"]')!)).toEqual(['Restart Session…', 'Stop Agent'])
   await act(async () => root.querySelector<HTMLElement>('[data-derived-action="review"]')!.click())
   expect(onDerived).toHaveBeenCalledExactlyOnceWith(review)
   await act(async () => root.querySelector<HTMLElement>('[data-derived-customize]')!.click())
   expect(onCustomize).toHaveBeenCalledOnce()
+})
+
+it('previews exact saved instructions by pointer or keyboard and returns from the reading pane to the action', async () => {
+  useAppStore.setState({ config: { ...useAppStore.getState().config!, agentDerivedActions: { actions: [review, retry] } } })
+  const onDerived = vi.fn()
+  const root = await mount({ onDerived })
+  const action = root.querySelector<HTMLElement>('[data-derived-action="review"]')!
+  const fork = root.querySelector<HTMLElement>('[data-derived-action="retry"]')!
+  const preview = () => root.querySelector<HTMLElement>('[aria-label="Action preview"] [role="region"]')!
+  expect(preview().textContent).toBe('A new Agent you choose reads the original work and continues it.')
+  await act(async () => action.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' })))
+  expect(preview().textContent).toBe(review.instruction)
+  await act(async () => preview().dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse', relatedTarget: action })))
+  expect(preview().textContent).toBe(review.instruction)
+  await act(async () => fork.focus())
+  expect(preview().textContent).toBe(retry.instruction)
+  await act(async () => fork.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true })))
+  expect(document.activeElement).toBe(preview())
+  await act(async () => preview().dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true })))
+  expect(document.activeElement).toBe(fork)
+  expect(onDerived).not.toHaveBeenCalled()
 })
 
 it('a read-only view shows no custom action and keeps official visibility', async () => {

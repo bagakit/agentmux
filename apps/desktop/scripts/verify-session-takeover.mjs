@@ -96,6 +96,7 @@ if (process.argv.includes('--native')) {
 const sha = value => createHash('sha256').update(value).digest('hex')
 const prefix = 'apps/desktop/src/renderer/src/'
 const modules = ['components/AgentExecutorPicker.tsx', 'components/SessionTakeoverSurface.tsx', 'components/SessionPane.tsx',
+  'components/AgentMenuContent.tsx', 'components/DerivePanel.tsx', 'components/FocusContextMenu.tsx',
   'components/AgentRegionHeader.tsx', 'components/NewTabSurface.tsx', 'lib/session-takeover.ts', 'lib/space-agent-control.ts',
   'lib/desktop-spatial-state.ts', 'lib/desktop-agent-presentation.ts', 'store.ts', 'styles/session-takeover.css', 'styles/index.css']
 const test = 'apps/desktop/test/session-takeover.test.tsx'
@@ -105,6 +106,9 @@ const callers = []
 for (const [symbol, definition, caller, kind] of [
   ['AgentExecutorPicker', 'components/AgentExecutorPicker.tsx', 'components/NewTabSurface.tsx', 'jsx'],
   ['AgentExecutorPicker', 'components/AgentExecutorPicker.tsx', 'components/SessionTakeoverSurface.tsx', 'jsx'],
+  ['DerivePanel', 'components/DerivePanel.tsx', 'components/AgentMenuContent.tsx', 'jsx'],
+  ['AgentMenuContent', 'components/AgentMenuContent.tsx', 'components/AgentRegionHeader.tsx', 'jsx'],
+  ['requestRegionDerivedAction', 'store.ts', 'components/FocusContextMenu.tsx', 'call'],
   ['SessionTakeoverSurface', 'components/SessionTakeoverSurface.tsx', 'components/SessionPane.tsx', 'jsx'],
   ['takeOverSession', 'lib/session-takeover.ts', 'components/SessionTakeoverSurface.tsx', 'call'],
   ['executeControl', 'store.ts', 'lib/session-takeover.ts', 'call'],
@@ -123,8 +127,10 @@ for (const [symbol, definition, caller, kind] of [
 const before = await inputs(), checks = []
 const phases = [
   { name: 'original-green' },
-  { name: 'drop-custom-instruction-red', target: 'lib/session-takeover.ts', before: 'agentDerivedActionPrompt(source.derived, source, initial ?? undefined)', after: "agentDerivedActionPrompt({ ...source.derived, instruction: '' }, source, initial ?? undefined)", test: 'a custom new-agent action creates its own Agent from the same source with its own identity, instruction and name' },
-  { name: 'clip-custom-instruction-red', target: 'lib/session-takeover.ts', before: 'agentDerivedActionPrompt(source.derived, source, initial ?? undefined)', after: 'agentDerivedActionPrompt({ ...source.derived, instruction: source.derived.instruction.slice(0, 700) }, source, initial ?? undefined)', test: 'custom derived instructions and original diagnostic remain complete at the prompt boundary' },
+  { name: 'drop-custom-instruction-red', target: 'lib/session-takeover.ts', before: 'composeAgentDerivedAction(source.derived, origin)', after: "composeAgentDerivedAction({ ...source.derived, instruction: '' }, origin)", test: 'a custom new-agent action creates its own Agent from the same source with its own identity, instruction and name' },
+  { name: 'clip-custom-instruction-red', target: 'lib/session-takeover.ts', before: 'composeAgentDerivedAction(source.derived, origin)', after: 'composeAgentDerivedAction({ ...source.derived, instruction: source.derived.instruction.slice(0, 700) }, origin)', test: 'custom derived instructions and original diagnostic remain complete at the prompt boundary' },
+  { name: 'discard-menu-edit-red', target: 'components/AgentMenuContent.tsx', before: 'new Map(current).set(id, instruction)', after: 'new Map(current).set(id, action.instruction)', test: 'the Region opens a custom action from its menu in place and preselects its default Agent' },
+  { name: 'reread-focus-menu-instruction-red', target: 'components/SessionPane.tsx', before: 'const action = derivedRequest.derived', after: 'const action = useAppStore.getState().config?.agentDerivedActions?.actions?.find(item => item.id === actionId)', test: 'a Focus card hands the locally edited instruction to its exact Region even if Settings change before it opens' },
   { name: 'withdraw-region-entry-red', target: 'components/SessionPane.tsx', before: "onTakeOver={retainedHistory?.state === 'deleted' ? undefined : takeOverAt(origin, displayId)}", after: 'onTakeOver={undefined}', test: 'the real Agent Region exposes Take over and opening/cancelling keeps its draft without launching' },
   { name: 'restored-green' }
 ]

@@ -96,8 +96,12 @@ it.each(FOCUS_GROUP_TASKS)('actual Focus $id delivers the selected task and exac
   const button = document.querySelector(`[data-mote-task-action-id="${action.id}"]`)!
   const labels = { organize: '找出可合并或收尾的任务', analyze: '分析问题原因，给出改进建议', learn: '把可复用的做法写成草稿' }
   expect(button.textContent).toBe(labels[action.id])
-  const preview = button
-    .closest('.mote-task-prompt')!.querySelector('.mote-task-prompt__body')!.textContent
+  await act(async () => button.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' })))
+  const preview = await vi.waitFor(() => {
+    const content = document.querySelector(`[data-prompt-preview="${action.id}"] .mote-task-prompt__body`)
+    expect(content?.closest('.derive-panel__preview')).toBeTruthy()
+    return content!.textContent
+  })
   await click(`[data-mote-task-action-id="${action.id}"]`)
   const queue = useAppStore.getState().agentSteerQueues['main-ui']
   expect(queue).toHaveLength(1)
@@ -132,6 +136,34 @@ it.each(FOCUS_GROUP_TASKS)('actual Focus $id delivers the selected task and exac
   expect(useAppStore.getState().agentSteerQueues['main-ui']).toHaveLength(1)
 })
 
+it('uses only checked sources in the opened project and delivers one applicable custom instruction', async () => {
+  const config = useAppStore.getState().config!, multiPrompt = '  Compare the selected work.\n\nKeep the original links.  '
+  await act(async () => useAppStore.setState({ config: { ...config, agentDerivedActions: { actions: [
+    { id: 'single', label: 'Single only', base: 'new-agent', instruction: 'Read one.' },
+    { id: 'compare', label: 'Compare selected', base: 'new-agent', sourceCount: 'multiple', instruction: multiPrompt }
+  ] } } }))
+  await dom.render(<GlobalFocusSurface />)
+  await click('[data-focus-presentation-session="first"] .focus-derive-selection input')
+  await click('[data-focus-presentation-session="other"] .focus-derive-selection input')
+  await click('[aria-label="Project preferences · Project"]')
+  expect(document.querySelector('[data-mote-task-action-id="custom:single"]')).toBeTruthy()
+  expect(document.querySelector('[data-mote-task-action-id="custom:compare"]')).toBeNull()
+  await click('[aria-label="Project preferences · Project"]')
+  await click('[data-focus-presentation-session="second"] .focus-derive-selection input')
+  await click('[aria-label="Project preferences · Project"]')
+  expect(document.querySelector('[data-mote-task-action-id="custom:single"]')).toBeNull()
+  const compare = document.querySelector('[data-mote-task-action-id="custom:compare"]')!
+  await act(async () => compare.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' })))
+  await vi.waitFor(() => expect(document.querySelector('[data-prompt-preview="custom:compare"] .mote-task-prompt__body')?.textContent).toBe(multiPrompt))
+  await click('[data-mote-task-action-id="custom:compare"]')
+  const queue = useAppStore.getState().agentSteerQueues['main-ui']
+  expect(queue).toHaveLength(1)
+  expect(queue![0]!.focusTask?.selection).toEqual({ kind: 'members', references: [
+    { hostId: 'local', contextId: 'first' }, { hostId: 'local', contextId: 'second' }
+  ] })
+  expect(queue![0]!.text).toBe(multiPrompt)
+})
+
 it('New Agent prepares the exact non-active project Launcher with its own prompt and starts no Run', async () => {
   const before = useAppStore.getState(), launch = vi.spyOn(before, 'launchAgent')
   await showGroup(); await chooseNewAgent()
@@ -147,6 +179,8 @@ it('New Agent prepares the exact non-active project Launcher with its own prompt
   expect(prompt).toBe(getAmuxProtocolTemplate('focus-task', 'organize'))
   expect(prompt).toContain('哪个项目或 Collection、选中和核实了多少会话')
   expect(prompt).toContain('有明确重复交付才建议合并')
+  expect(prompt).toContain('已有授权、条件可用就当场验收')
+  expect(prompt).toContain('对应候选的正式回执和结项状态')
   expect(prompt).toContain('沿用原编号，复列更新后的清单')
   expect(prompt).not.toContain('core-first')
   expect(state.agentComposerNotes[surface.regionId], 'The prepared Launcher retains fixed original Focus read guidance').toEqual(expect.stringContaining('read-via="focus read --ref -"'))

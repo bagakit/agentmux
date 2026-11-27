@@ -178,6 +178,45 @@ it('a Focus card hands Take over and Pass on experience to its exact Region, whi
   expect(useAppStore.getState().agentComposerDrafts.original).toBe('Unsent draft stays with the original.')
 })
 
+it('a Focus card hands the locally edited instruction to its exact Region even if Settings change before it opens', async () => {
+  const launch = launchBoundary()
+  const action = { id: 'focus-review', label: 'Review in this Region', base: 'new-agent' as const, instruction: 'Original settings instruction.', executorId: 'fixture' }
+  const edited = '  Use this exact edit from the Focus card.\n\nKeep context.  '
+  useAppStore.setState({ mainSurface: 'agents', config: { ...config, agentDerivedActions: { actions: [action] } } })
+  const select = createFocusProjectionSelector()
+  function Scene({ visible }: { visible: boolean }) {
+    const context = useAppStore(select).contexts.find(item => item.id === original.id)!
+    return <><FocusContextRow context={context} selected onSelect={() => {}} />
+      <SessionPane sessionId={original.id} surfaceKind="agent" visible={visible} parked interactiveResize={false} linkOrigin={source.origin} /></>
+  }
+  await act(async () => root.render(<Scene visible={false} />))
+  const card = container.querySelector<HTMLElement>('button.focus-context')!
+  await act(async () => card.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 })))
+  const menu = document.querySelector<HTMLElement>('.focus-context-menu')!
+  const item = menu.querySelector<HTMLElement>('[data-derived-action="focus-review"]')!
+  await act(async () => item.focus())
+  await act(async () => [...menu.querySelectorAll('button')].find(button => button.textContent === 'Edit instruction')!.click())
+  const editor = menu.querySelector<HTMLTextAreaElement>('[aria-label="Instruction for this run"]')!
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(editor, edited)
+    editor.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await act(async () => [...menu.querySelectorAll('button')].find(button => button.textContent === 'Use edits')!.click())
+  await act(async () => item.click())
+  expect(useAppStore.getState().regionDerivedActionRequest).toMatchObject({
+    tabId: 'source-tab', regionId: 'source-region', sessionId: original.id, runId: original.control.run.runId,
+    actionId: action.id, derived: { ...action, instruction: edited }
+  })
+  await act(async () => useAppStore.setState(state => ({ config: { ...state.config!, agentDerivedActions: { actions: [] } } })))
+  await act(async () => root.render(<Scene visible />))
+  const surface = document.querySelector<HTMLElement>('.session-takeover[data-derived-action="focus-review"]')!
+  expect(surface).not.toBeNull()
+  expect(surface.querySelector('.session-takeover__instruction > p')?.textContent).toBe(edited)
+  expect(surface.querySelector('[data-executor-id="fixture"] .agent-pick__default')).not.toBeNull()
+  expect(useAppStore.getState().regionDerivedActionRequest).toBeNull()
+  expect(launch).not.toHaveBeenCalled()
+})
+
 it('a custom new-agent action creates its own Agent from the same source with its own identity, instruction and name', async () => {
   const launch = launchBoundary(), stop = vi.spyOn(api.sessions, 'stop')
   const derived = { id: 'review', label: 'Review this work', instruction: 'Review the changes and list concrete bugs.' }
@@ -260,21 +299,52 @@ it.each(['unplaced', 'multiple'] as const)('a %s Focus custom action selects its
 
 it('the Region opens a custom action from its menu in place and preselects its default Agent', async () => {
   const launch = launchBoundary()
+  const action = { id: 'review', label: 'Review this work', base: 'new-agent' as const, instruction: 'Review the changes.', executorId: 'fixture' }
+  const edited = '  Review my changed instruction.\n\nLeave the draft in this workface.  '
   // Two Agents on the same Host; the action's default must lead, not the configuration order.
   useAppStore.setState(state => ({ config: { ...state.config!, executors: { first: { ...state.config!.executors.fixture!, label: 'First' }, ...state.config!.executors },
-    agentDerivedActions: { actions: [{ id: 'review', label: 'Review this work', base: 'new-agent', instruction: 'Review the changes.', executorId: 'fixture' }] } } }))
+    agentDerivedActions: { actions: [action] } } }))
   await act(async () => root.render(<SessionPane sessionId={original.id} surfaceKind="agent" visible parked interactiveResize={false} linkOrigin={source.origin} />))
   const trigger = document.querySelector<HTMLButtonElement>('.agent-region-header__more')!
   await act(async () => { trigger.focus(); trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })) })
   await act(async () => { await vi.waitFor(() => expect(document.querySelector('.agent-region-menu [data-derived-action="review"]')).not.toBeNull()) })
-  await act(async () => document.querySelector<HTMLElement>('.agent-region-menu [data-derived-action="review"]')!.click())
+  const item = document.querySelector<HTMLElement>('.agent-region-menu [data-derived-action="review"]')!
+  await act(async () => item.focus())
+  const menu = item.closest('.agent-region-menu')!
+  const reading = menu.querySelector<HTMLElement>('[aria-label="Full instruction"]')!
+  expect(reading.textContent).toBe(action.instruction)
+  await act(async () => item.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true })))
+  expect(document.activeElement).toBe(reading)
+  await act(async () => reading.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true })))
+  const edit = [...menu.querySelectorAll('button')].find(button => button.textContent === 'Edit instruction')!
+  expect(document.activeElement).toBe(edit)
+  await act(async () => edit.click())
+  const editor = menu.querySelector<HTMLTextAreaElement>('[aria-label="Instruction for this run"]')!
+  expect(document.activeElement).toBe(editor)
+  expect(editor.value).toBe(action.instruction)
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(editor, edited)
+    editor.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await act(async () => [...menu.querySelectorAll('button')].find(button => button.textContent === 'Use edits')!.click())
+  expect(reading.textContent).toBe(edited)
+  expect(launch).not.toHaveBeenCalled()
+  expect(useAppStore.getState().config?.agentDerivedActions?.actions).toEqual([action])
+  await act(async () => item.click())
   const surface = document.querySelector<HTMLElement>('.session-takeover[data-derived-action="review"]')!
   expect(surface).not.toBeNull(); expect(document.querySelector('[role="dialog"]')).toBeNull()
   expect(surface.querySelector('h2')!.textContent).toBe('Review this work')
-  expect(surface.querySelector('.session-takeover__instruction > p')!.textContent).toBe('Review the changes.')
+  expect(surface.querySelector('.session-takeover__instruction > p')!.textContent).toBe(edited)
   expect(surface.querySelector('.agent-pick[data-executor-id="fixture"] .agent-pick__default')?.getAttribute('aria-label')).toBe('Default Executor for this action')
   expect([...surface.querySelectorAll<HTMLButtonElement>('.agent-pick')].map(pick => pick.dataset.executorId)).toEqual(['fixture', 'first'])
   expect(launch).not.toHaveBeenCalled()
+  await act(async () => surface.querySelector<HTMLButtonElement>('.agent-pick[data-executor-id="fixture"]')!.click())
+  await vi.waitFor(() => expect(launch).toHaveBeenCalledOnce())
+  expect(launch.mock.calls[0]![0].prompt).toContain(edited)
+  expect(launch.mock.calls[0]![0].prompt).toContain('Original Agent Session: original')
+  const createdId = launch.mock.calls[0]![0].agentSessionId!
+  await vi.waitFor(() => expect(useAppStore.getState().agentNames[createdId]).toContain(action.label))
+  expect(useAppStore.getState().agentComposerDrafts.original).toBe('Unsent draft stays with the original.')
 })
 
 it('retries the original SSH inventory and launches a custom action using its remote-only Executor', async () => {

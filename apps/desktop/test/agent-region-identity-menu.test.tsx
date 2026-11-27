@@ -280,7 +280,7 @@ it.each(['more', 'context'] as const)('the actual %s menu separates derived acti
   const labels = (root: ParentNode) => [...root.querySelectorAll('[role="menuitem"]')].map(node => node.textContent?.trim())
   expect(labels(derived)).toEqual(['Take over', 'Fork current conversation…', 'Pass on experience'])
   expect(labels(lifecycle)).toEqual(['Restart Session…', 'Stop Agent'])
-  expect(labels(conversation)).toEqual(['Conversation history', 'Session details'])
+  expect(labels(conversation).slice(-2)).toEqual(['Conversation history', 'Session details'])
   expect(conversation.compareDocumentPosition(derived) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0)
   expect(derived.compareDocumentPosition(lifecycle) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0)
   expect(menu.querySelector('[data-terminal-menu-tools]')).toBeNull()

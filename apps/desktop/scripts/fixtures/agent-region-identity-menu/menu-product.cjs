@@ -158,7 +158,7 @@ module.exports = async function agentMenuProof({win,evaluate,waitFor,visible,pai
       await painted()
       const terminalBefore=await measurement(true),inputBefore=await evaluate('identityMenu.facts().menuInputs')
       const body=`${surface}.querySelector('.xterm-screen')`
-      const bodyPoint=await evaluate(`(()=>{const e=${body},r=e.getBoundingClientRect(),x=r.left+Math.min(20,r.width/2),y=r.top+Math.min(8,r.height/2);return{x,y,hit:e.contains(document.elementFromPoint(x,y))}})()`)
+      const bodyPoint=await evaluate(`(()=>{const e=${body},r=e.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/3;return{x,y,hit:e.contains(document.elementFromPoint(x,y))}})()`)
       assert.equal(bodyPoint.hit,true,'The original terminal screen is actually hit')
       for(const type of ['mousePressed','mouseReleased'])await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent',{type,x:bodyPoint.x,y:bodyPoint.y,button:'right',clickCount:1})
       await waitFor(visible(menu));await painted()
@@ -192,11 +192,13 @@ module.exports = async function agentMenuProof({win,evaluate,waitFor,visible,pai
   const sourceDetails=await submenu('Session details')
   assert.equal(await evaluate(`${surface}.querySelector('[data-native-source-marker]').textContent`),'Source changed')
   assert.equal(await evaluate(`${sourceDetails}.textContent.includes('Authoritative current candidate differs')`),true)
-  await click(item(sourceDetails,'Review source change…'));await painted();await frame('source-changed-review')
+  await evaluate(`${item(sourceDetails,'Review source change…')}.focus()`)
+  await key('Enter','Enter',13);await painted();await frame('source-changed-review')
   assert.equal(await evaluate(`document.activeElement===${sourceDetails}`),true,'Review keeps focus in the original details menu')
   await key('ArrowDown','ArrowDown',40)
   assert.equal(await evaluate(`document.activeElement===${item(sourceDetails,'Confirm this native source')}`),true,'Keyboard can enter the new confirmation rows')
-  await click(item(sourceDetails,'Cancel source change'))
+  await evaluate(`${item(sourceDetails,'Cancel source change')}.focus()`)
+  await key('Enter','Enter',13)
   assert.equal(await evaluate(`document.activeElement===${sourceDetails}`),true,'Cancellation keeps focus in the original details menu')
   await key('ArrowLeft','ArrowLeft',37);await close()
   await win.webContents.debugger.sendCommand('Emulation.setDeviceMetricsOverride',{width:641,height:420,deviceScaleFactor:1,mobile:false})
@@ -207,4 +209,41 @@ module.exports = async function agentMenuProof({win,evaluate,waitFor,visible,pai
   await selection('Split',320)
   await selection('Move to New Tab',320)
   assert.equal(result.selections.length,5,'Real actions retain the original Region while its neighbor is active')
+  for (const { regionWidth, appearance, stacked } of [
+    { regionWidth: 480, appearance: 'dark', stacked: false },
+    { regionWidth: 210, appearance: 'light', stacked: true }
+  ]) {
+    await seed(regionWidth)
+    await evaluate(`identityMenu.appearance(${JSON.stringify(appearance)})`)
+    const instruction = await evaluate('identityMenu.menuDerive()')
+    const before = await measurement(true)
+    await open(stacked ? 'keyboard' : 'hover')
+    const action = `${menu}.querySelector('[data-derived-action="review-derived-work"]')`
+    const preview = `${menu}.querySelector('[aria-label="Full instruction"]')`
+    if (stacked) await evaluate(`${action}.focus()`)
+    else await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', ...await point(action), buttons: 0 })
+    await waitFor(`${preview}?.textContent===${JSON.stringify(instruction)}`)
+    const position = await evaluate(`(() => {
+      const actions = ${action}.closest('.derive-panel__actions').getBoundingClientRect()
+      const preview = ${menu}.querySelector('.derive-panel__preview').getBoundingClientRect()
+      return { stacked: preview.top >= actions.bottom, alongside: preview.left >= actions.right }
+    })()`)
+    assert.deepEqual(position, { stacked, alongside: !stacked })
+    await bounded(menu)
+    await frame(stacked ? 'derive-single-narrow-light' : 'derive-single-wide-dark')
+    if (stacked) {
+      await key('ArrowRight', 'ArrowRight', 39)
+      assert.equal(await evaluate(`document.activeElement===${preview}`), true, 'The keyboard reaches the full instruction')
+      await key('Tab', 'Tab', 9)
+      assert.equal(await evaluate('document.activeElement.textContent.trim()'), 'Edit instruction', 'Tab reaches the original edit button')
+      const enter = { key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 }
+      await win.webContents.debugger.sendCommand('Input.dispatchKeyEvent', { type: 'keyDown', ...enter, text: '\r', unmodifiedText: '\r' })
+      await win.webContents.debugger.sendCommand('Input.dispatchKeyEvent', { type: 'keyUp', ...enter })
+      await waitFor(`document.activeElement===${menu}.querySelector('textarea[aria-label="Instruction for this run"]')`)
+      await frame('derive-single-narrow-editor')
+      await key('Escape', 'Escape', 27)
+    }
+    await close(stacked)
+    assert.deepEqual(await measurement(true), before, 'Derive preview and editing preserve the original terminal')
+  }
 }

@@ -8,27 +8,16 @@ module.exports = async function captureCompactDiscussion({win,read,click,frame,u
   const previewLayout = () => read(`(()=>{
     const panel = document.querySelector('${preview}')
     if (!panel) return null
-    const row = panel.parentElement, sheet = panel.firstElementChild
-    const rect = e => { const r = e.getBoundingClientRect(); return { top:r.top,bottom:r.bottom,height:r.height,width:r.width } }
-    return { panel:rect(panel), row:rect(row), sheet:rect(sheet), next:rect(row.nextElementSibling.firstElementChild),
-      activeTransitions:panel.getAnimations().length, styles:[panel,row,sheet].map(e=>[getComputedStyle(e).blockSize,getComputedStyle(e).contain]) }
+    const columns = panel.closest('.derive-panel__columns')
+    const actions = columns.querySelector('.derive-panel__actions')
+    const rect = e => { const r = e.getBoundingClientRect(); return { x:r.x, right:r.right, top:r.top, bottom:r.bottom, width:r.width } }
+    return { actions:rect(actions), preview:rect(panel) }
   })()`)
   const bounds = selector => read(`(()=>{const r=document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();return{width:r.width,x:r.x+r.width/2,y:r.y+r.height/2}})()`)
   const move = async selector => {
     const {x,y} = await bounds(selector)
     await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent',{type:'mouseMoved',x,y})
   }
-  const holdPromptMotion = () => read(`(async()=>{
-    const panel = document.querySelector('${menu}')
-    const reveal = document.getElementById(document.querySelector('${analyze}').getAttribute('aria-controls'))
-    const transitions = [...panel.getAnimations(), ...reveal.getAnimations()].filter(item => item instanceof CSSTransition)
-    for (const item of transitions) { item.pause(); item.currentTime = item.effect.getTiming().duration * .32 }
-    await new Promise(requestAnimationFrame)
-    window.focusPromptFixtureMotion = transitions
-    return { width: panel.getBoundingClientRect().width, height: reveal.getBoundingClientRect().height,
-      opacity: Number(getComputedStyle(reveal).opacity), properties: transitions.map(item => item.transitionProperty).sort() }
-  })()`)
-  const resumePromptMotion = () => read('window.focusPromptFixtureMotion.forEach(animation => animation.play())')
   let openedAt
   const close = async () => { await key('Escape'); await until('original menu closes',()=>read(`!document.querySelector('${menu}')`)) }
   const open = async (collection=false) => {
@@ -48,42 +37,39 @@ module.exports = async function captureCompactDiscussion({win,read,click,frame,u
   const selection = await read(`(()=>{const e=document.querySelector('${selected}'),other=[...document.querySelectorAll('.focus-context[data-session-id]')].find(n=>n!==e&&!n.classList.contains('is-selected'));return{selected:e.dataset.sessionId,neighbor:other?.dataset.sessionId}})()`)
   assert.ok(selection.neighbor)
   result.scenarios.push({label:'Actual selected card beside an unselected original card',...selection})
+  const deriveSource = '[data-focus-presentation-session="alpha-working"] > .focus-derive-selection input'
+  await move(selected)
+  await click(deriveSource)
+  await until('Derive selection remains separate from the open workface', () => read(`document.querySelector('${deriveSource}')?.checked && document.querySelector('${selected}')?.classList.contains('is-selected')`))
+  await frame('dark-derive-selection-1440.png','One checked Derive source among the original cards, with the original workface still open','selected')
+  await open()
+  assert.equal(await read(`document.querySelector('${menu} .mote-task-action__recipient').textContent.includes('1 Agent')`), true)
+  await click('[aria-label^="Choose recipient:"]')
+  await until('the original Derive destination chooser is open', () => read(`Boolean(document.querySelector('.composer-menu [role="menuitem"]'))`))
+  await frame('dark-derive-destination-1440.png','One source and explicitly selectable original destinations','menu')
+  await key('Escape')
+  if (await read(`Boolean(document.querySelector('${menu}'))`)) await close()
+  await click('[aria-label^="Clear Derive selection"]')
   await open()
   assert.equal(await read(`document.querySelectorAll('${menu} input,${menu} [data-focus-project-appearance],${menu} .focus-project-preferences__actions').length`),0,'Default actions are not a settings form')
   assert.equal(await read(`document.querySelector('${menu} [aria-label="Project appearance"]').getAttribute('aria-expanded')`),'false')
   await frame('dark-compact-default-1440.png','Compact original actions beside the actual selected card','menu')
-  const compactWidth = (await bounds(menu)).width
-  assert.ok(compactWidth < 230, 'Collapsed menu follows its actual item labels')
+  assert.ok(await read(`document.querySelector('${menu}').textContent.includes('Derive')`), 'The group menu names Derive directly')
   assert.equal(await read(`document.querySelector('${analyze}').title`),'','Full prompt replaces the native tooltip')
   await move(analyze)
-  await until('full prompt expands in the same menu', () => read(`Boolean(document.querySelector('${menu} ${preview}'))`))
-  const capturePromptMotion = async (phase, file) => {
-    const motion = await holdPromptMotion()
-    assert.deepEqual(motion.properties, ['height', 'opacity', 'width'], 'Actual width and reveal transitions for ' + phase)
-    assert.ok(motion.width > compactWidth && motion.width < 410, 'Actual intermediate width for ' + phase)
-    assert.ok(motion.height > 0 && motion.opacity > 0 && motion.opacity < 1, 'Actual intermediate reveal for ' + phase)
-    result.scenarios.push({ label: 'Actual prompt ' + phase + ' motion', ...motion })
-    await frame(file, 'Actual painted prompt ' + phase + ' within the original menu', 'menu', true, { pausedMotion: true })
-    await resumePromptMotion()
-  }
-  await capturePromptMotion('opening', 'dark-prompt-opening-1440.png')
-  await until('wide preview width settles',async()=> (await bounds(menu)).width >= 400)
-  await until('reveal motion settles', async()=>{const layout=await previewLayout();return layout&&!layout.activeTransitions})
+  await until('the complete original prompt appears beside the actions', () => previewLayout())
   const wideLayout = await previewLayout()
-  assert.ok(wideLayout.next.top - wideLayout.sheet.bottom < 10, 'The next action directly follows the preview: ' + JSON.stringify(wideLayout))
+  assert.ok(wideLayout.preview.x >= wideLayout.actions.right, JSON.stringify(wideLayout))
   await move(`${preview} .mote-task-prompt__body`)
-  await frame('dark-prompt-hover-1440.png','The pointer moves from the action into the complete prompt','menu',true)
+  await until('one original action remains associated with the right pane', () => read(`(()=>{
+    const actions = [...document.querySelectorAll('${menu} .mote-task-action__button')]
+    const selected = actions.filter(el => getComputedStyle(el).backgroundColor !== 'rgba(0, 0, 0, 0)')
+    return selected.length === 1 && selected[0].dataset.moteTaskActionId === 'analyze'
+  })()`))
+  await frame('dark-prompt-hover-1440.png','Pointer moves into the full prompt in the right column','menu',true)
   const hoveredText = await read(`document.querySelector('${preview} .mote-task-prompt__body').textContent`)
-  assert.ok(hoveredText.length > 45,'The same menu contains the full production prompt rather than the short action description')
-  await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1437, y: 450 })
-  await until('the pointer leaves the original prompt', () => read(`!document.querySelector('${preview}')`))
-  await capturePromptMotion('closing', 'dark-prompt-closing-1440.png')
-  await until('the menu reaches its original collapsed width', async () => (await bounds(menu)).width === compactWidth)
-  await move(analyze)
-  await until('the original prompt reopens for editing', async () => {
-    const layout = await previewLayout()
-    return layout && !layout.activeTransitions
-  })
+  assert.ok(hoveredText.length > 45,'The right column contains the full production instruction')
+  result.scenarios.push({ label:'Actual Derive columns and retained hover target', ...wideLayout })
   await move(`${preview} .mote-task-prompt__body`)
   await click(`${preview} button`)
   await until('original prompt opens the exact task editor',()=>read(`document.activeElement.matches('${editor}')`))
@@ -103,11 +89,18 @@ module.exports = async function captureCompactDiscussion({win,read,click,frame,u
   await frame('light-compact-expanded-420.png','Personal preferences appear only on explicit expansion','menu')
   await click('[aria-label="Project appearance"]')
   win.setContentSize(360,260);await settle()
-  await read(`document.querySelector('${menu} [data-mote-task-action-id=learn]').scrollIntoView({block:'nearest'})`);await settle()
+  await read(`document.querySelector('${analyze}').scrollIntoView({block:'nearest'})`);await settle()
+  await move(analyze)
+  await until('short menu has the requested prompt',()=>read(`Boolean(document.querySelector('${preview}'))`))
+  await read(`document.querySelector('${preview}').scrollIntoView({block:'nearest'})`);await settle()
   const short = await read(`(()=>{const e=document.querySelector('${menu}'),r=e.getBoundingClientRect();return{top:r.top,bottom:r.bottom,scroll:e.scrollHeight,client:e.clientHeight}})()`)
   assert.ok(short.top>=8&&short.bottom<=252,'Original compact menu fits the short viewport')
   result.scenarios.push({label:'Short original menu geometry',...short})
   await frame('light-compact-short.png','Short viewport retains ordinary actions and their natural scrollport','menu')
+  await click(`${preview} button`)
+  await until('short prompt editor is focused',()=>read(`document.activeElement.matches('${editor}')`))
+  await read(`document.querySelector('[data-prompt-editor] .mote-task-prompt__actions').scrollIntoView({block:'nearest'})`);await settle()
+  await frame('light-short-edit-confirm.png','Short viewport scrolls to the clear edit and confirmation actions','menu')
   await close();win.setContentSize(420,900);await read("window.appearanceProof.theme('dark')");await settle();await open()
   await click('[aria-label^="Choose recipient:"]');await choice('.composer-menu [role="menuitem"]','Research Mote')
   await click('[data-mote-task-action-id="analyze"]')
@@ -134,13 +127,13 @@ module.exports = async function captureCompactDiscussion({win,read,click,frame,u
   await until('keyboard opens the exact narrow prompt',()=>read(`!!document.querySelector('${preview}')`))
   assert.equal(await read(`document.querySelector('${preview}').getAnimations().length`),0)
   const narrowLayout = await previewLayout()
-  assert.ok(narrowLayout.next.top - narrowLayout.sheet.bottom < 10, 'The narrow prompt does not reserve extra height: ' + JSON.stringify(narrowLayout))
+  assert.ok(narrowLayout.preview.top >= narrowLayout.actions.bottom, 'The narrow preview follows the actions: ' + JSON.stringify(narrowLayout))
   await frame('light-prompt-reduced-420.png','The same menu keeps the whole prompt accessible at narrow width with reduced motion','menu',true)
-  await key('Tab')
-  assert.equal(await read(`document.activeElement.matches('${preview} button')`), true, 'Native Tab reaches the revealed prompt')
+  await key('ArrowRight')
+  assert.equal(await read(`document.activeElement.matches('${preview} button')`), true, 'Native ArrowRight reaches the revealed prompt')
   await key('Enter')
   await until('Project prompt editor opens without a Launcher',()=>read(`document.activeElement.matches('${editor}')`))
-  result.scenarios.push({ label: 'Native keyboard opens and edits the reduced-motion prompt', input: ['Tab to action', 'Tab to prompt', 'Enter to edit'] })
+  result.scenarios.push({ label: 'Native keyboard opens and edits the reduced-motion prompt', input: ['Tab to action', 'ArrowRight to prompt', 'Enter to edit'] })
   const edited = '从旁分析这个组\n\n优先梳理链接关系的验收证据。'
   await read(`document.querySelector('${editor}').select()`)
   await win.webContents.debugger.sendCommand('Input.insertText',{text:edited});await settle()

@@ -31,7 +31,7 @@ const composerToolbarOwning=process.argv.includes('--composer-toolbar-owning')
 const composerDeliveryOwning=process.argv.includes('--composer-delivery-owning')
 const mailboxLayoutOwning=process.argv.includes('--mailbox-layout-owning')
 const mailboxRadiusOwning=process.argv.includes('--mailbox-radius-owning')
-const previewSourceAliases=(readingOwning||mailboxLayoutOwning||mailboxRadiusOwning||composerToolbarOwning) ? (await Promise.all([['@agentmux/core','packages/core'], ['@agentmux/host','apps/host']].map(async ([name, directory])=>{
+const previewSourceAliases=(agentMenuOwning||readingOwning||mailboxLayoutOwning||mailboxRadiusOwning||composerToolbarOwning) ? (await Promise.all([['@agentmux/core','packages/core'], ['@agentmux/host','apps/host']].map(async ([name, directory])=>{
   const manifest=JSON.parse(await readFile(join(repository,directory,'package.json'),'utf8'))
   return Object.entries(manifest.exports).map(([key,target])=>({
     find:name+(key==='.'?'':key.slice(1)), replacement:join(repository,directory,target.import.replace('./dist/','./src/').replace(/\.js$/,'.ts'))
@@ -49,10 +49,10 @@ assert.ok(!messageFeedbackOwning||visualOnly,'Message feedback owning uses only 
 assert.ok(!mailboxMotionOwning||visualOnly,'Mailbox motion owning uses only the private visual fixture')
 const result={schema:'agentmux.region-identity-menu-delivery.v1',passed:false,sourceBefore:{},sourceAfter:{},mutations:[],callers:[],cleanup:{},userRunTouched:false,
   ...(visualOnly?{captureOnly:true,aestheticReview:'not-performed'}:{})}
-const menuOwnerFiles=[...['AgentMenuContent','AgentMenuIdentityActions','AgentAvatar','AgentRegionHeader','FocusContextMenu','FocusAgentWorkspaceMenu','AgentSessionReadingSurface','AgentCurrentForkControls','SessionTakeoverSurface','AgentConnections','RegionContextMenu','TerminalContextMenu','TerminalMenuTools','AgentNativeSourceControls','SessionStop','SessionRestart','WorkbenchMenuSubmenu','WorkbenchCopyLinkRow','WorkbenchActionRows'].map(name=>`apps/desktop/src/renderer/src/components/${name}.tsx`),
+const menuOwnerFiles=[...['AgentMenuContent','DerivePanel','AgentMenuIdentityActions','AgentAvatar','AgentRegionHeader','FocusContextMenu','FocusAgentWorkspaceMenu','AgentSessionReadingSurface','AgentCurrentForkControls','SessionTakeoverSurface','AgentConnections','RegionContextMenu','TerminalContextMenu','TerminalMenuTools','AgentNativeSourceControls','SessionStop','SessionRestart','WorkbenchMenuSubmenu','WorkbenchCopyLinkRow','WorkbenchActionRows'].map(name=>`apps/desktop/src/renderer/src/components/${name}.tsx`),
   ...['agent-current-fork','session-takeover','agent-new-tab-destination','focus-agent-menu-location'].map(name=>`apps/desktop/src/renderer/src/lib/${name}.ts`),
   'apps/desktop/src/renderer/src/lib/use-agent-connector-menu.tsx',
-  ...['agent-region-header','agent-session-action-surface','focus','terminal','chrome'].map(name=>`apps/desktop/src/renderer/src/styles/${name}.css`)]
+  ...['agent-region-header','derive-panel','agent-session-action-surface','focus','terminal','chrome'].map(name=>`apps/desktop/src/renderer/src/styles/${name}.css`)]
 async function menuOwnerHashes(){return Object.fromEntries(await Promise.all(menuOwnerFiles.map(async path=>[path,hash(await readFile(join(repository,path)))])))}
 async function positioningBinding(){
   const files={},entries={}

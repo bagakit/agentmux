@@ -39,7 +39,7 @@ if (params.get('scene') === 'menu') {
   flushSync(() => root.render(<DesktopClientUiProvider><div className="agent-surface" style={{ position: 'relative', flex: 1 }}>
     <SessionTakeoverSurface active onClose={() => {}} source={{ agentSessionId: 'preview-session', hostId: 'local', cwd: '/preview/repo', label: 'Mote dialogue and Threads', executorId,
       diagnostic: 'Preview', origin: { workspaceId: 'preview', tabGroupId: 'preview', tabId: 'preview', regionId: 'preview' },
-      derived: { id: actions[0]!.id, label: actions[0]!.label, instruction: actions[0]!.instruction } }} />
+      derived: actions[0]! }} />
   </div></DesktopClientUiProvider>))
 } else flushSync(() => root.render(<DesktopClientUiProvider><SettingsPanel initialSection="derived-actions" onClose={() => {}} /></DesktopClientUiProvider>))
 Object.assign(window, { derivedVisual: { appearance: (mode: 'dark' | 'light') => updateThemeSelection({ ...config.appearance, appAppearance: mode }) } })

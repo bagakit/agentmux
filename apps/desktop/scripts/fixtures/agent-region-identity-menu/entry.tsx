@@ -432,6 +432,18 @@ const probe = {
           nativeSourceObservation: state === 'confirmed' ? undefined : { state, run: session.control.run, observedAt: Date.now(), reason: 'Authoritative current candidate differs from the retained source.' } }
       : session) })))
   },
+  menuDerive() {
+    const instruction = [
+      'Read the original Agent’s completed work and its current notes.',
+      'Review the proposed changes against the original task. Call out missing evidence and explain its effect.',
+      'Keep the review grouped by finding. For each finding, include the affected work and a concrete next step.',
+      'Close with a short summary of what the original work established and what still needs confirmation.'
+    ].join('\n\n')
+    flushSync(() => useAppStore.setState(state => state.config ? { config: { ...state.config, agentDerivedActions: {
+      actions: [{ id: 'review-derived-work', label: 'Review this work', base: 'new-agent', instruction }]
+    } } } : {}))
+    return instruction
+  },
   mode(mode: 'terminal' | 'cold' | 'notice') { const generation = original.mode(mode); naming(); return generation },
   observe() { const generation = original.observe(); naming(); return generation },
   swap() {
