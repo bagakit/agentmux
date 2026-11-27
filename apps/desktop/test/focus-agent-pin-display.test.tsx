@@ -16,8 +16,9 @@ const dom = composerDOM({ agentInformation: true })
 const workspace = composerConfig.workspaces[0]!
 const group = { scope: focusAgentPinScope(JSON.stringify([workspace.hostId, workspace.id])), originalPins: [] }
 const session = composerSession('approval-task')
+const question = 'Approve the pending edit?'
 const agent = { ...session, pendingInteraction: {
-  id: 'request', kind: 'permission' as const, agentSessionId: session.id, title: 'Approve the pending edit?', options: [],
+  id: 'request', kind: 'permission' as const, agentSessionId: session.id, title: question, options: [],
   evidence: { source: 'native-hook' as const, observedAt: 1, run: session.control.run }
 } }
 const context = () => agentContextForSession(agent, undefined, 'Patch review', workspace, null)
@@ -43,14 +44,18 @@ async function press(target: HTMLElement, key: string) {
 
 const layouts = ['cards', 'list'] as const
 const modes = ['both', 'pinned-only'] as const
-it.each(layouts.flatMap(layout => modes.map(mode => ({ layout, mode }))))(
-  'uses the standard card and one navigation target in $layout with $mode', async ({ layout, mode }) => {
+const placements = layouts.flatMap(layout => modes.map(mode => ({ layout, mode })))
+function replyTimeline(content: string) {
+  return { [agent.id]: { agentSessionId: agent.id, revision: 1, items: [
+    { id: 'pin-reply', agentSessionId: agent.id, kind: 'assistant_message' as const, title: 'Reply', status: 'complete' as const,
+      source: 'native-hook' as const, content, createdAt: 1, updatedAt: 1 }
+  ] } }
+}
+
+it.each(placements)(
+  'shows the saved pin placement and one navigation target in $layout with $mode', async ({ layout, mode }) => {
     const recap = 'The original callback is ready for review'
-    useAppStore.setState({ focusTaskLayout: layout, pinnedItems: { [group.scope]: [pinKey] },
-      timelines: { [agent.id]: { agentSessionId: agent.id, revision: 1, items: [
-        { id: 'pin-reply', agentSessionId: agent.id, kind: 'assistant_message', title: 'Reply', status: 'complete',
-          source: 'native-hook', content: recap, createdAt: 1, updatedAt: 1 }
-      ] } } })
+    useAppStore.setState({ focusTaskLayout: layout, pinnedItems: { [group.scope]: [pinKey] }, timelines: replyTimeline(recap) })
     setFocusAgentPinMode(group, pinKey, mode)
     const open = vi.fn()
     await dom.render(<GlobalFocusSurface onSelectContext={open} workspaceOpen={false} />)
@@ -62,19 +67,33 @@ it.each(layouts.flatMap(layout => modes.map(mode => ({ layout, mode }))))(
     expect(section.querySelector('h3 strong')?.textContent).toBe('Pinned')
     expect(section.querySelector('h3 .focus-context-group__count')?.textContent).toBe('1')
     const pin = () => cardButton(pinnedSlot())!
+    expect(pin().type).toBe('button')
     expect(pin().getAttribute('data-session-id')).toBe(agent.id)
     expect(pin().querySelector('.focus-context__identity strong')?.textContent).toBe('Patch review')
-    expect(pin().querySelector('.focus-context__detail')?.textContent).toContain('Approve the pending edit?')
+    const stateMark = pin().querySelector('[data-focus-state-icon]')?.getAttribute('data-focus-state-icon')
+    expect(stateMark).toBeTruthy()
     const unpin = () => pinnedSlot()?.querySelector<HTMLButtonElement>('button[aria-label="Unpin Patch review from Project"]')
-    expect(unpin()?.querySelector('[data-focus-pin-mark]')).toBeTruthy()
+    expect(unpin()?.querySelector('[data-focus-pin-mark]')?.getAttribute('data-semantic-icon')).toBe(
+      mode === 'both' ? 'action.pin' : 'object.focus-pinned-only')
     expect(pin().contains(unpin()!)).toBe(false)
-    expect(Boolean(ordinarySlot())).toBe(mode === 'both')
+    if (mode === 'both') {
+      expect(pin().textContent).toBe('Patch review')
+      expect(pinnedSlot()!.querySelector('.focus-context__detail, .focus-context__recap, [data-focus-card-footer]')).toBeNull()
+      const ordinary = cardButton(ordinarySlot())!
+      expect(ordinary.querySelector('[data-focus-state-icon]')?.getAttribute('data-focus-state-icon')).toBe(stateMark)
+      expect(ordinary.textContent).toContain(question)
+    } else {
+      expect(ordinarySlot()).toBeNull()
+      expect(pin().querySelector('.focus-context__detail')?.textContent).toContain(question)
+      expect(pinnedSlot()!.querySelector('[data-focus-card-footer]')).toBeTruthy()
+    }
     expect(dom.container.querySelector('.focus-project-lanes__status-rail [data-bucket="attention"]')?.getAttribute('aria-label')).toBe('Attention · 1')
 
     await act(async () => pin().focus())
     await press(pin(), ' ')
     const reader = document.querySelector<HTMLElement>('.agent-information-reader__reading')!
     expect(reader?.textContent).toContain(recap)
+    expect(reader.closest('.agent-information-reader')?.textContent).toContain(question)
     await vi.waitFor(() => expect(document.activeElement === reader).toBe(true))
     await press(reader, 'Escape')
     await act(async () => pin().dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 })))
@@ -83,9 +102,15 @@ it.each(layouts.flatMap(layout => modes.map(mode => ({ layout, mode }))))(
     await act(async () => rename!.click())
     const editor = slot!.querySelector<HTMLElement>('.focus-context--renaming')!
     expect(editor.querySelector('.focus-context__identity input')).toBe(document.activeElement)
-    expect(editor.querySelector('.focus-context__detail')?.textContent).toContain('Approve the pending edit?')
-    expect(editor.querySelector('button[aria-label="Open Agent"]')).toBeTruthy()
-    await act(async () => editor.querySelector<HTMLButtonElement>('button[aria-label="Cancel rename"]')!.click())
+    expect(editor.querySelector<HTMLInputElement>('input')?.value).toBe('Patch review')
+    expect(editor.querySelector('button[aria-label="Save name"]')).toBeTruthy()
+    if (mode === 'pinned-only') {
+      expect(editor.querySelector('.focus-context__detail')?.textContent).toContain(question)
+      expect(editor.querySelector('button[aria-label="Open Agent"]')).toBeTruthy()
+    }
+    await press(document.activeElement as HTMLElement, 'Escape')
+    expect(slot!.querySelector('.focus-context--renaming')).toBeNull()
+    expect(pin()).toBe(document.activeElement)
     expect(open).not.toHaveBeenCalled()
 
     const input = dom.container.querySelector<HTMLInputElement>('[aria-label="Search contexts"]')!
@@ -136,37 +161,52 @@ it.each(layouts.flatMap(layout => modes.map(mode => ({ layout, mode }))))(
   }
 )
 
-it('keeps created Agents and native subagents attached to their original identities as a creator moves into the pin strip', async () => {
-  const child = composerSession('created-task')
-  const creator: typeof session = { ...session, nativeSessionId: 'native-parent', nativeSubagents: {
-    providerId: session.providerId, run: session.control.run, nativeSessionId: 'native-parent', unconfirmed: false,
-    sessions: [{ nativeAgentId: 'native-child', hookReceiptId: 'finish', state: 'done', phase: 'ended', outcome: 'completed', observedAt: 1 }]
-  } }
-  vi.mocked(api.sessions.historySources).mockResolvedValue({ warnings: [], sources: [{
-    hostId: child.hostId, agentSessionId: child.id, state: 'active', history: { providerId: child.providerId, executorId: child.executorId,
-      workspacePath: child.workspacePath, createdAt: child.createdAt, creation: { createOperationId: 'spawn-child', initialPrompt: 'not-requested',
-        createdBy: { agentSessionId: creator.id, owner: { kind: 'local' }, run: creator.control.run } } }
-  }] })
-  useAppStore.setState({ focusTaskLayout: 'list', sessions: [creator, child], agentNames: { [creator.id]: 'Creator', [child.id]: 'Child' } })
+it.each(layouts)('reads the saved reply of an interrupted Agent from its ordinary pin in %s', async layout => {
+  const recap = 'The interrupted session kept its original analysis'
+  useAppStore.setState({ focusTaskLayout: layout, sessions: [{ ...session, processState: 'interrupted' }],
+    timelines: replyTimeline(recap), pinnedItems: { [group.scope]: [pinKey] } })
+  setFocusAgentPinMode(group, pinKey, 'both')
   await dom.render(<GlobalFocusSurface workspaceOpen={false} />)
-  const childCard = () => dom.container.querySelector<HTMLElement>('.focus-context-card[data-focus-presentation-session="created-task"]')
-  expect(childCard()?.dataset.focusCreationDepth).toBe('1')
-
-  await act(async () => setFocusAgentPinMode(group, pinKey, 'pinned-only'))
-  const slot = pinnedSlot()!
-  const pin = cardButton(slot)!
-  expect(pin.getAttribute('aria-description')).toContain('Created 1 Agent')
-  expect(childCard()?.querySelector('.focus-context')?.getAttribute('aria-description')).toContain('Created by Creator')
-  expect(childCard()?.dataset.focusCreationDepth).toBeUndefined()
-  expect(ordinarySlot()).toBeNull()
+  const pin = cardButton(pinnedSlot())!
+  expect(pin.textContent).toBe('Patch review')
   await press(pin, ' ')
-  const details = document.querySelector<HTMLDetailsElement>('.agent-information-reader .agent-subagent-details')!
-  expect(details.querySelector('summary')?.textContent).toMatch(/1 completed/i)
-  await act(async () => details.querySelector('summary')!.click())
-  expect(details.open).toBe(true)
-  expect(details.querySelector('[data-subagent-id="native-child"]')?.textContent).toContain('Completed')
-  expect(dom.container.querySelector('[data-session-id="native-child"]')).toBeNull()
+  expect(document.querySelector('.agent-information-reader__reading .focus-context-hover__recap')?.textContent).toContain(recap)
 })
+
+it.each(placements)(
+  'keeps the creator endpoint and its native subagents on the original Agent in $layout with $mode', async ({ layout, mode }) => {
+    const child = composerSession('created-task')
+    const creator: typeof session = { ...session, nativeSessionId: 'native-parent', nativeSubagents: {
+      providerId: session.providerId, run: session.control.run, nativeSessionId: 'native-parent', unconfirmed: false,
+      sessions: [{ nativeAgentId: 'native-child', hookReceiptId: 'finish', state: 'done', phase: 'ended', outcome: 'completed', observedAt: 1 }]
+    } }
+    vi.mocked(api.sessions.historySources).mockResolvedValue({ warnings: [], sources: [{
+      hostId: child.hostId, agentSessionId: child.id, state: 'active', history: { providerId: child.providerId, executorId: child.executorId,
+        workspacePath: child.workspacePath, createdAt: child.createdAt, creation: { createOperationId: 'spawn-child', initialPrompt: 'not-requested',
+          createdBy: { agentSessionId: creator.id, owner: { kind: 'local' }, run: creator.control.run } } }
+    }] })
+    useAppStore.setState({ focusTaskLayout: layout, sessions: [creator, child], agentNames: { [creator.id]: 'Creator', [child.id]: 'Child' } })
+    await dom.render(<GlobalFocusSurface workspaceOpen={false} />)
+    const childCard = () => dom.container.querySelector<HTMLElement>('.focus-context-card[data-focus-presentation-session="created-task"]')
+    if (layout === 'list') expect(childCard()?.dataset.focusCreationDepth).toBe('1')
+
+    await act(async () => setFocusAgentPinMode(group, pinKey, mode))
+    const slot = pinnedSlot()!
+    const pin = cardButton(slot)!
+    expect(pin.getAttribute('aria-description')).toContain('Created 1 Agent')
+    expect(slot.querySelector('[data-focus-creation-port="outgoing"]')?.getAttribute('title')).toBe('Created 1 Agent')
+    expect(childCard()?.querySelector('.focus-context')?.getAttribute('aria-description')).toContain('Created by Creator')
+    expect(childCard()?.dataset.focusCreationDepth).toBe(mode === 'both' && layout === 'list' ? '1' : undefined)
+    expect(Boolean(ordinarySlot())).toBe(mode === 'both')
+    await press(pin, ' ')
+    const details = document.querySelector<HTMLDetailsElement>('.agent-information-reader .agent-subagent-details')!
+    expect(details.querySelector('summary')?.textContent).toMatch(/1 completed/i)
+    await act(async () => details.querySelector('summary')!.click())
+    expect(details.open).toBe(true)
+    expect(details.querySelector('[data-subagent-id="native-child"]')?.textContent).toContain('Completed')
+    expect(dom.container.querySelector('[data-session-id="native-child"]')).toBeNull()
+  }
+)
 
 it('removes only a unique confirmed occurrence, preserving ambiguous aliases, other groups and unrelated hosts', () => {
   const one = context(), alias = { ...one, id: 'other-presentation' }
