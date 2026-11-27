@@ -7,8 +7,13 @@ import { DatabaseSync } from 'node:sqlite'
 import { join } from 'node:path'
 import { readFile, rename } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
+import { execFile } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
+import { promisify } from 'node:util'
 import { crc32 } from 'node:zlib'
 import { DurableAgentMuxMessageQueue } from '../src/agent-global-message-queue.js'
+import type { AgentInputJournalEntry } from '../src/agent-input-wait.js'
+import { AgentMuxStorageRecovery } from '../src/storage-recovery.js'
 import { parseAgentInputMailboxItem } from '../src/agent-input-mailbox-codec.js'
 import { AgentMuxHostedRuntimeService } from '../src/hosted-runtime-service.js'
 import { AgentMuxControlServer } from '../src/public-rpc-server.js'
@@ -136,6 +141,66 @@ it('restores the original avatar and requires its exact bytes for a repeated res
   expect(await h.client.readAgentInputResource({ ...request, key: inline })).toMatchObject({ status: 'available', dataBase64: avatar })
   expect(h.inner.kernel.input).not.toHaveBeenCalled()
 })
+it.each(['missing row', 'wrong bytes', 'missing table'] as const)('retains the last complete recovery point when a shared input avatar has %s', async damage => {
+  const h = await fixture(largePng()), path = join(h.root, 'messages.ndjson')
+  const queue = new DurableAgentMuxMessageQueue(path), source = queue.storageRecoverySource()
+  const recovery = new AgentMuxStorageRecovery(join(h.root, 'recovery'), 'original-runtime', [source], 1)
+  cleanup.push(() => recovery.dispose())
+  const small = preparePublicUserProfile({ displayName: 'Independent author', avatar: 'data:image/png;base64,' + png })!
+  const entries: AgentInputJournalEntry[] = []
+  for (const [index, authorProfile] of [h.profile, h.profile, small].entries()) {
+    const key = { ...h.key, submissionId: 'avatar-' + index }
+    const entry = await queue.savePromptInput({ key, admissionIntent: { kind: 'manual-actor', expectedRun: key.expectedRun }, execution: 'immediate',
+      environment: { providerId: 'codex', executorId: 'codex' }, source: { kind: 'prompt', authorHuman: true, prompt: 'Original words ' + index, authorProfile } })
+    expect(entry).not.toBeNull()
+    entries.push(entry!)
+  }
+  const complete = await recovery.capture()
+  expect(complete.gaps).toEqual([])
+  const db = new DatabaseSync(path)
+  try {
+    const revision = h.profile.avatar!.revision
+    expect(db.prepare("SELECT count(*) AS n FROM records WHERE json_extract(json, '$.authorAvatar.revision')=?").get(revision)?.n).toBe(2)
+    if (damage === 'missing table') db.exec('DROP TABLE input_author_avatars')
+    else expect(db.prepare(damage === 'missing row' ? 'DELETE FROM input_author_avatars WHERE revision=?'
+      : 'UPDATE input_author_avatars SET bytes=zeroblob(length(bytes)) WHERE revision=?').run(revision).changes).toBe(1)
+    expect(db.prepare('PRAGMA quick_check').get()?.quick_check).toBe('ok')
+  } finally { db.close() }
+
+  const partial = await recovery.capture()
+  expect(partial.gaps).toContainEqual({ sourceId: source.id, memberId: 'journal', code: 'RECOVERY_MESSAGE_PAYLOAD_UNAVAILABLE' })
+  const prepare = async (generationId: string) => {
+    const { manifest } = await recovery.readManifest(generationId, true)
+    const captured = manifest.sources.find(value => value.id === source.id)!
+    const journal = captured.members.find(member => member.id === 'journal')!, mutex = captured.members.find(member => member.id === 'mutex')!
+    expect([journal.target, mutex.target]).toEqual([path, path + '.mutex.sqlite'])
+    const prepared = await queue.prepareRecoveryRestore({ sourcePath: recovery.blobPath(journal.sha256), sourceMutexPath: recovery.blobPath(mutex.sha256),
+      stagingPath: join(h.root, 'stage-' + generationId), operationId: generationId, expectedIncarnation: JSON.parse(captured.revision)[0] })
+    return { ...journal, file: prepared.file, sha256: createHash('sha256').update(await readFile(prepared.file)).digest('hex'),
+      originalSHA256: prepared.sourceSHA256, operationId: prepared.operationId }
+  }
+  await expect(prepare(partial.generationId)).rejects.toMatchObject({ code: 'RECOVERY_MESSAGE_PAYLOAD_UNAVAILABLE' })
+  const coldRead = async () => {
+    const loader = fileURLToPath(new URL('./helpers/prompt-receipt-source-loader.mjs', import.meta.url))
+    const module = new URL('../src/agent-global-message-queue.ts', import.meta.url).href
+    const script = `const { DurableAgentMuxMessageQueue } = await import(process.argv[1]);
+      const queue = new DurableAgentMuxMessageQueue(process.argv[2]);
+      const results = []; for (const key of JSON.parse(process.argv[3])) results.push(await queue.inspectInput({ key }));
+      process.stdout.write(JSON.stringify(results))`
+    const { stdout } = await promisify(execFile)(process.execPath, ['--no-warnings', '--experimental-loader', loader, '--input-type=module', '-e',
+      script, module, path, JSON.stringify(entries.map(entry => entry.intent.key))])
+    return JSON.parse(stdout)
+  }
+  expect(await coldRead()).toEqual(entries.map((entry, index) => index === 2 ? entry : {
+    ...entry, intent: { ...entry.intent, source: { ...entry.intent.source, authorProfile: { name: h.profile.name } } }
+  }))
+  const retained = await prepare(complete.generationId)
+  await rename(path, path + '.damaged')
+  expect(await queue.restoreRecoveryMember(retained)).toBe('restored')
+  expect(await coldRead()).toEqual(entries)
+  expect(h.inner.kernel.input).not.toHaveBeenCalled()
+})
+
 it('retains the original public human profile while waiting and exposes only exact avatar bytes through public input resources', async () => {
   const h = await fixture(); await h.client.submitAgentPrompt(h.input)
   const rpc = new AgentMuxRpcService({ coreClients: h.coreClients })
