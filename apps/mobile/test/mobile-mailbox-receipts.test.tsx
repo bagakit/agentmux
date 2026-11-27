@@ -1,3 +1,6 @@
+import { projectConversationReading } from '@agentmux/core/conversation'
+import { createNativeInputCorrelation } from '../../../packages/core/src/native-input-correlation.js'
+import { MobileMailbox } from '../src/conversation/MobileMailbox'
 import { fixtureEpoch } from '../../../test/fixture-values.mjs'
 import { act } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -104,4 +107,29 @@ it.each([
     expect(localReceipt?.getAttribute('data-operation-id')).toBe(f.submit.mock.calls[0]![0].operationId)
   }
   expect(f.submit).toHaveBeenCalledOnce()
+})
+
+it('shows exact native adoption on the mobile history row without promoting another equal message', async () => {
+  const f = fixture(), session = f.sessions.get('session-original')!
+  const source = { providerId: 'codex', nativeSessionId: 'mobile-original' }, turn = 'observed-turn'
+  const key = { kind: 'prompt' as const, agentSessionId: session.agentSessionId, expectedRun: session.run, submissionId: 'original-operation' }
+  const contentParts = [{ kind: 'text' as const, text: '请核对这条原消息。' }]
+  const reading = projectConversationReading({ agentSessionId: session.agentSessionId, routeHostId: 'local', historyPage: {
+    agentSessionId: session.agentSessionId, sourceHostId: session.hostId, source, nextCursor: null, items: [
+      { kind: 'user-message', id: 'adopted', turnId: turn, contentParts, conversation: { adoptedInput: { key },
+        nativeInput: { source, turnId: turn, semanticItemId: 'native-original', clientCorrelation: createNativeInputCorrelation(key) } } },
+      { kind: 'user-message', id: 'independent', turnId: 'other-turn', contentParts }] } })
+  const messages = reading.originalRecords.flatMap(rec => rec.input ? [rec.input] : [])
+  const view = await mount(<MobileMailbox session={session} connected messages={messages} inputs={reading.inputs}
+    sourceHostId={session.hostId} platform={createBrowserPlatform()} describeSpeaker={() => ({ name: 'Human' })} refresh={() => {}}
+    historyScope="mobile-native-receipts" readHistory={async ({ source }) => ({ hostId: 'local', sourceHostId: session.hostId,
+      agentSessionId: session.agentSessionId, source, revision: 'original-head', availability: 'available', order: 'newest-first',
+      items: [], nextCursor: null, budgetBytes: 4096, userMessages: messages.filter(message => message.source.kind === source),
+      scan: { examined: messages.length, complete: true } })} onHistoryFill={async () => {}} onHistoryCopy={async () => true} />)
+  await click(await waitForElement(view.element, '.mobile-message-tools__trigger'))
+  const adopted = messages.find(message => message.rawId === 'adopted')!, independent = messages.find(message => message.rawId === 'independent')!
+  const row = (id: string) => document.body.querySelector('[data-input-history-id="' + id + '"]')
+  await vi.waitFor(() => expect(row(adopted.id)?.textContent).toContain('原对话已接收'))
+  expect(row(independent.id)?.textContent).toContain('请核对这条原消息。')
+  expect(row(independent.id)?.textContent).not.toContain('原对话已接收')
 })

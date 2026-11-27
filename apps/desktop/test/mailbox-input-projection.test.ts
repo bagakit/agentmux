@@ -70,3 +70,11 @@ it('offers archived history navigation only through an original input key in the
     ...archived, inputOrigin: { hostId: 'other-host', key }
   })]) expect(other?.kind === 'local' && other.history).toBeUndefined()
 })
+
+it('carries only the exact native adoption into the pending reader without changing the queue owner', () => {
+  const foreign = { ...original, inputOrigin: { hostId: 'other-host', key } }
+  const result = projectMailboxInputs({ hostId: 'original-host', groups: [{ ...group, nativeAdmitted: true }], queued: [original, foreign] })
+  expect(result.pendingIntents[0]).toEqual({ ...original, nativeAdmitted: true })
+  expect(result.pendingIntents[1]).toBe(foreign)
+  expect(original.nativeAdmitted).toBeUndefined()
+})

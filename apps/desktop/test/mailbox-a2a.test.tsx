@@ -218,3 +218,26 @@ it('orders the bounded window by original message time, preserving equal-time or
   await dom.render(<MailboxA2A {...p} items={rows} />)
   expect([...dom.container.querySelectorAll('button[data-record-key]')].map(row => row.getAttribute('data-record-key'))).toEqual(['a2a:tie-first', 'a2a:tie-second', 'a2a:earlier', 'a2a:oldest'])
 })
+
+it.each(['incoming', 'outgoing'] as const)('keeps a reference letter’s acceptance visible in the %s list and detail when its notification remains unknown', async direction => {
+  const base = metadata(), envelope = direction === 'incoming' ? original.envelope : { ...original.envelope,
+    sender: original.envelope.recipient, senderSessionId: original.envelope.recipientSessionId,
+    recipient: original.envelope.sender, recipientSessionId: original.envelope.senderSessionId }
+  const record: DurableAgentMuxMessage = { ...original, envelope, deliveryMode: 'reference', delivery: { state: 'accepted', at: base.envelope.createdAt + 2 },
+    notification: { state: 'unconfirmed', notificationId: 'notice-input', resultRecordedAt: base.envelope.createdAt + 1, reason: 'Original notice remains uncertain' } }
+  const p = { ...props(), direction, items: [metadata(record)], readMessage: vi.fn(async () => record) }
+  await dom.render(<MailboxA2A {...p} />)
+  const row = dom.container.querySelector('.composer-mailbox__record-status')
+  expect(row?.textContent).toContain('Agent acceptance recorded')
+  expect(row?.querySelector('time')?.dateTime).toBe(new Date(record.delivery.at).toISOString())
+  await dom.render(<MailboxA2A {...p} selectedKey={a2aMessageKey(metadata(record))} />)
+  const mark = '.composer-mailbox__receipt > summary'
+  expect(dom.container.querySelector(mark)?.getAttribute('aria-label')).toBe('Agent acceptance recorded')
+  expect(dom.container.querySelector(mark + ' svg')?.getAttribute('data-semantic-icon')).toBe('conversation.delivery-admitted')
+  expect(dom.container.querySelector(mark)?.textContent).toBe('')
+  await dom.click(mark)
+  const facts = dom.container.querySelector('.conversation-receipt-panel__facts')!
+  expect(facts.textContent).toContain('Notification unconfirmed')
+  expect(facts.textContent).toContain(record.notification!.reason)
+  expect([...facts.querySelectorAll('time')].map(time => time.dateTime)).toEqual([record.delivery.at, record.notification!.resultRecordedAt!].map(at => new Date(at).toISOString()))
+})

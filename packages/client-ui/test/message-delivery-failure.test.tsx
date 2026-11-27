@@ -436,3 +436,32 @@ it('reports storage capacity and the confirmed zero-byte result without inferrin
     kind: 'unknown', title: '发送结果待核实'
   })
 })
+
+it('shows exact native adoption above an unresolved transport receipt while the original diagnostic stays available', async () => {
+  const inputReceipt = { ...savedInput(), status: 'unknown' as const }
+  const renderReceipt = (nativeAdmitted?: boolean) => render(<MessageDeliveryFailure error={null} nativeAdmitted={nativeAdmitted}
+    inputReceipt={inputReceipt} copyText={async () => true} />)
+  await renderReceipt(true)
+  expect(container.querySelector('[data-kind]')?.getAttribute('data-kind')).toBe('native-admitted')
+  expect(container.querySelector('.message-delivery-failure__heading')?.textContent).toBe('原对话已接收')
+  expect(container.querySelector('.message-delivery-failure__state')?.textContent).toContain('原传输回执仍待核实')
+  await renderReceipt()
+  expect(container.querySelector('.message-delivery-failure__heading')?.textContent).toBe('发送结果待核实')
+  inputReceipt.nativeAdoption = { state: 'observed', recordId: 'native-original', refresh: 'unavailable' }
+  await renderReceipt()
+  expect(container.querySelector('.message-delivery-failure__heading')?.textContent).toBe('上次已确认接收')
+  expect(inputReceipt.status).toBe('unknown')
+})
+
+it.each([['terminal-confirmed', '终端已确认写入'], ['launch-carried', '随恢复启动提交']] as const)(
+  'preserves the independent %s receipt under its exact native adoption', (status, transport) => {
+    const receipt = { ...savedInput(), status }
+    const outcome = presentMessageDeliveryFailure({ error: null, inputReceipt: receipt, nativeAdmitted: true })
+    expect(outcome.title).toBe('原对话已接收')
+    expect(outcome.state).toContain(transport)
+    expect(presentMessageDeliveryFailure({ error: null, inputReceipt: receipt }).kind).toBe(status)
+    const retained = presentMessageDeliveryFailure({ error: null, inputReceipt: { ...receipt,
+      nativeAdoption: { state: 'observed', recordId: 'retained-native-record', refresh: 'unavailable' } } })
+    expect(retained.title).toBe('上次已确认接收')
+    expect(retained.state).toContain(transport)
+  })

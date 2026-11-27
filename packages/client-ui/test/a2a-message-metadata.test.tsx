@@ -203,7 +203,7 @@ it.each([
   await render(notice())
   const timing = host.querySelector('.conversation-a2a-letter__mark')!
   const mark = timing.querySelector('summary.conversation-receipt-mark')!
-  expect(mark.getAttribute('aria-label')).toBe(label + ' · 通知确认')
+  expect(mark.getAttribute('aria-label')).toBe(state === 'accepted' || state === 'replied' ? label : label + ' · 通知确认')
   const failure = state === 'failed' || state === 'timed-out'
   expect(mark.textContent).toBe(failure ? label : state === 'cancelled' ? '已取消' : '')
   expect(mark.hasAttribute('data-failed')).toBe(failure)
@@ -294,4 +294,18 @@ it('keeps a failed member receipt recheck beside its original without duplicatin
   expect(host.querySelector(row + ' .log-turn__body')).toBe(body)
   expect(host.querySelector(row + ' .conversation-a2a-timing [role="status"]')).toBeNull()
   expect(read.mock.calls.map(call => call[1])).toEqual(['original-mid', 'another-mid', 'original-mid', 'original-mid'])
+})
+
+it('shows the original acceptance while preserving an unconfirmed notification and its separate batch marker', async () => {
+  const message = original()
+  message.delivery = { state: 'accepted', at: confirmedAt + 1 }
+  message.notification = { ...message.notification!, state: 'unconfirmed', reason: 'Original notice observation missing' }
+  await render(<ConversationA2ATiming message={message} notificationId="notice-one" />)
+  expect(host.querySelector('summary')?.getAttribute('aria-label')).toBe('已接单')
+  expect(host.querySelector('summary')?.textContent).toBe('')
+  await click('summary')
+  expect(host.querySelector('.conversation-a2a-receipt-facts')?.textContent).toContain('通知待核实')
+  expect(host.querySelector('.conversation-a2a-receipt-facts')?.textContent).toContain('Original notice observation missing')
+  await render(<ConversationA2ATiming message={message} scope="batch" notificationId="notice-one" />)
+  expect(host.querySelector('summary')?.getAttribute('aria-label')).toBe('本批通知待核实')
 })

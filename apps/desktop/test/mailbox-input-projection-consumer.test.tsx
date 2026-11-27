@@ -2,6 +2,8 @@
 import { act } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { ingressFixture } from '../../../packages/connectors/test/fixtures/ingress.js'
+import { projectConversationReading } from '@agentmux/core/conversation'
+import { createNativeInputCorrelation } from '../../../packages/core/src/native-input-correlation.js'
 import { SessionMailbox } from '../src/renderer/src/components/SessionMailbox'
 import { AgentSessionComposer } from '../src/renderer/src/components/AgentSessionComposer'
 import type { ComposerQueuedMessage } from '../src/renderer/src/components/ComposerOutbox'
@@ -48,7 +50,7 @@ it('the actual Inputs reader keeps a journaled unknown local operation reachable
   await wait(() => expect(dom.container.querySelector('[data-operation-id]')).not.toBeNull())
   const local = dom.container.querySelector<HTMLElement>('[data-operation-id]')!
   expect(local.dataset.operationId).toBe(f.original.id)
-  expect(local.textContent).toContain(f.original.text)
+  expect(dom.container.querySelector('.composer-mailbox__detail .log-turn__body')?.textContent).toContain(f.original.text)
   // The original device never received a waiting receipt; the journal cannot grant its controls.
   expect(local.querySelector('[aria-label="停止等待"]')).toBeNull()
   expect(f.original.inputReceipt).toBeUndefined()
@@ -107,6 +109,8 @@ it('a late journal association preserves the selected local editor until the rea
   const f = await scene(), session = f.session
   const read = f.read.getMockImplementation()!
   let recorded = false
+  const observers = new Set<Parameters<typeof api.sessions.onEvent>[0]>()
+  vi.spyOn(api.sessions, 'onEvent').mockImplementation(listener => { observers.add(listener); return () => { observers.delete(listener) } })
   f.read.mockImplementation(async (...args) => {
     const page = await read(...args)
     return recorded ? page : { ...page, items: [] }
@@ -129,11 +133,13 @@ it('a late journal association preserves the selected local editor until the rea
   recorded = true
   await act(async () => useAppStore.setState(state => ({ agentSteerQueues: { ...state.agentSteerQueues,
     [session.id]: state.agentSteerQueues[session.id]!.map(entry => ({ ...entry, inputIntakeStarted: true })) } })))
-  await dom.click('[aria-label="Refresh inputs"]')
-  await wait(() => expect(dom.container.textContent).toContain('Journal: 1 loaded'))
+  const reads = f.read.mock.calls.length
+  await act(async () => { for (const observer of observers) observer({ type: 'core', hostId: session.hostId,
+    event: { type: 'agent-input-recorded', agentSessionId: session.id } }) })
+  await wait(() => expect(f.read.mock.calls.length).toBeGreaterThan(reads))
   expect(dom.container.querySelector('[aria-label="编辑待发消息"]')).toBe(editor)
   expect(editor.value).toBe('Uncommitted original edit')
-  expect(dom.container.querySelector('[data-editing-id]')?.textContent).toContain('编辑稿仍保留')
+  expect(editor.closest('[data-queue-editing]')?.getAttribute('data-operation-id')).toBe(f.original.id)
   expect(dom.container.querySelector('[data-input-mailbox-key]')).toBeNull()
   expect(dom.draft(session.id)).toBe('Independent unsent draft')
   await dom.click('[role="tab"][id$="-system-tab"]')
@@ -141,4 +147,39 @@ it('a late journal association preserves the selected local editor until the rea
   await wait(() => expect(dom.container.querySelectorAll('[data-input-mailbox-key]')).toHaveLength(1))
   expect(dom.container.querySelector('[data-operation-id]')).toBeNull()
   expect(f.submit).not.toHaveBeenCalled(); expect(f.rejoin).not.toHaveBeenCalled()
+})
+
+it('reads native adoption in the Inputs and Pending cards without promoting another operation with equal text', async () => {
+  const f = await scene()
+  const key = f.original.inputOrigin!.key, source = { providerId: 'codex', nativeSessionId: 'native-reconciliation' }
+  const timeline = { agentSessionId: key.agentSessionId, sourceHostId: 'local', revision: 1, items: [] }
+  const reading = projectConversationReading({ agentSessionId: key.agentSessionId, routeHostId: 'local', timeline, historyPage: {
+    agentSessionId: key.agentSessionId, sourceHostId: 'local', source, nextCursor: null,
+    items: [{ id: 'native-original', kind: 'user-message', turnId: 'original-turn', contentParts: [{ kind: 'text', text: f.original.text }],
+      conversation: { nativeInput: { source, turnId: 'original-turn', semanticItemId: 'native-input', clientCorrelation: createNativeInputCorrelation(key) },
+        adoptedInput: { key } } }] } })
+  const read = f.read.getMockImplementation()!
+  f.read.mockImplementation(async (...args) => {
+    const page = await read(...args)
+    return { ...page, items: page.items.map(entry => entry.kind === 'item' && entry.item.kind === 'controlled' && entry.item.receipt
+      ? { ...entry, item: { ...entry.item, receipt: { key: entry.item.intent.key, ref: entry.item.receipt.ref, persistence: 'confirmed' as const,
+        control: { ref: entry.item.receipt.ref, at: 1, state: 'dispatch-authorized' as const, gateId: 'original-input-gate' },
+        admission: null, status: 'unknown' as const, observation: 'closed' as const } } } : entry) }
+  })
+  const other = { ...f.original, id: 'unrelated', inputOrigin: { hostId: 'other-host', key } }
+  await dom.render(<SessionMailbox control={f.session.control} system={system} queued={[f.original, other]} timeline={timeline}
+    userMessages={reading.originalRecords.flatMap(record => record.input ? [record.input] : [])}>
+    {(mailbox, pending) => <>{mailbox}{pending}</>}
+  </SessionMailbox>)
+  await open()
+  const row = '[data-input-mailbox-key] [data-record-key]'
+  await wait(() => expect(dom.container.querySelector('[data-input-mailbox-key] .composer-mailbox__record-status')?.textContent).toContain('原对话已接收'))
+  expect(dom.container.querySelector('[data-input-mailbox-key] .composer-mailbox__risk')).toBeNull()
+  expect(dom.container.querySelector('.composer__mailbox')?.getAttribute('aria-label')).toContain('Inputs 1 pending')
+  await dom.click(row)
+  await dom.click('.message-delivery-disclosure > summary')
+  await wait(() => expect(dom.container.querySelector('.message-delivery-failure__state')?.textContent).toContain('原传输回执仍待核实'))
+  expect(f.original.nativeAdmitted).toBeUndefined()
+  expect(f.submit).not.toHaveBeenCalled()
+  expect(f.rejoin).not.toHaveBeenCalled()
 })
