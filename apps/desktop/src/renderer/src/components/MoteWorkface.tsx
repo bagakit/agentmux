@@ -1,5 +1,6 @@
 import { createPortal } from 'react-dom'
 import { Button } from '@agentmux/client-ui/components/Button'
+import { SemanticIcon } from '@agentmux/client-ui/icons'
 import { useMoteMainEntry } from '../lib/mote-main-entry'
 import { MoteDialogueViewProvider, useMoteDialogueView } from '../lib/mote-dialogue-view'
 import { useMoteDefaultConversation } from '../lib/mote-quick-preferences'
@@ -20,6 +21,7 @@ import { MoteCooperation } from './MoteCooperation'
 import { MoteFirstCooperation } from './MoteFirstCooperation'
 import { MoteThreadsPanel } from './MoteThreadsPanel'
 import { MoteMainActions } from './MoteMainActions'
+import { MoteMainHistory } from './MoteMainHistory'
 import { MoteQuickModeDialog } from './MoteQuickMode'
 import { openMoteMaterial } from '../lib/mote-materials-actions'
 import { MoteConversationStart } from './MoteConversationStart'
@@ -79,6 +81,10 @@ function MoteWorkfaceBody({ scope, workspaceId, topicId, floating = false, visib
   const owner = JSON.stringify([scope?.workspace.hostId, scope?.workspace.id, scope?.workspace.path, scope?.topic.id, scope?.rootPath])
   const [local, setLocal] = useState<{ owner: string; section: 'discussion' | 'threads'; calendarVisit?: 'open' | 'returned'; member: boolean; original: boolean; token?: string; start?: boolean; period?: Extract<MoteDialogueLink, {kind:'main'}>; periodOriginal?: boolean; rollover?: MoteRolloverStart }>({ owner, section: 'discussion', member: false, original: false })
   const [floatingActionsHost, setFloatingActionsHost] = useState<HTMLSpanElement | null>(null)
+  const [history, setHistory] = useState<{ owner: string; invoker: HTMLElement; source?: Extract<MoteDialogueLink, { kind: 'main' }> } | null>(null)
+  const openPreviousMain = useCallback((source: Extract<MoteDialogueLink, { kind: 'main' }>, invoker: HTMLElement) => {
+    setHistory({ owner, source, invoker })
+  }, [owner])
   const [settings, setSettings] = useState(false)
   const settingsInvoker = useRef<HTMLElement | null>(null), ownerDocument = useWorkbenchDocument()
   // The dialog returns focus to the control that opened it, or to the Main menu trigger for menu actions.
@@ -315,11 +321,15 @@ function MoteWorkfaceBody({ scope, workspaceId, topicId, floating = false, visib
   const context = useMemo(() => scope ? { ...scope, floating, defaultConversation: defaults.conversation, presentation, section, memberIntent, entryToken, bodyVisible: showOriginal && !calendarOpen, mainService,
     composer: { draftKey: moteEntryDraftKey(scope), active: composerActive, reference: readingMain ?? null },
     showOriginalWorkface: () => setLocal(previous => ({ ...previous, owner, original: true })),
-    showConversation: showDiscussion, startRollover, noteInputAdmission, showThreads, showThread, selectReference,
+    showConversation: showDiscussion, openPreviousMain, startRollover, noteInputAdmission, showThreads, showThread, selectReference,
     selectTab: (tabId: string, groupId: string) => onTabSelect ? onTabSelect(tabId, groupId) : useAppStore.getState().activateTab(workspaceId, groupId, tabId, 'local')
-  } : null, [scope, floating, defaults.conversation, presentation, section, memberIntent, entryToken, showOriginal, calendarOpen, owner, selectReference, onTabSelect, workspaceId, startRollover, noteInputAdmission,
+  } : null, [scope, floating, defaults.conversation, presentation, section, memberIntent, entryToken, showOriginal, calendarOpen, owner, selectReference, onTabSelect, workspaceId, openPreviousMain, startRollover, noteInputAdmission,
     composerActive, readingMain, mainService?.hostId, mainService?.agentSessionId, mainService?.runId, mainService?.composerHint])
   const issue = scope?.issue ?? defaults.issue
+  const historyAvailable = visible && section === 'discussion' && presentation === 'conversation' && (!sharedFrame || sharedFrame.section === 'discussion')
+  useEffect(() => {
+    if (!historyAvailable || history?.owner !== owner) setHistory(null)
+  }, [historyAvailable, history?.owner, owner])
   const selectedReference = selected?.groupId && selected.tabId && selected.regionId ? {
     displayWorkspaceId: 'displayWorkspaceId' in selected ? selected.displayWorkspaceId : selected.workspaceId,
     groupId: selected.groupId, tabId: selected.tabId, regionId: selected.regionId
@@ -367,6 +377,8 @@ function MoteWorkfaceBody({ scope, workspaceId, topicId, floating = false, visib
       </div> : null}
       {scope && (floating ? floatingActionsHost : sharedFrame?.actionsHost) ? createPortal(<>
         {!floating && visible && !standaloneFile ? conversations : null}
+        {historyAvailable ? <button type="button" className="mote-main-actions__trigger mote-main-history__trigger" aria-label="主对话历史" title="主对话历史" aria-haspopup="dialog"
+          onClick={event => setHistory({ owner, invoker: event.currentTarget })}><SemanticIcon name="object.history" size={16} aria-hidden="true" /><span>历史</span></button> : null}
         <MoteMainActions scope={scope} active={visible && !standaloneFile && section === 'discussion' && (floating || showOriginal) && (!sharedFrame || sharedFrame.section === 'discussion')}
           entryToken={entryToken} presentation="menu" onConfigure={openSettings} onCreated={openMain} onStartNew={showNewRound} onOpenCreated={created => { showThread(created) }}
           onOpenWorkspace={!floating || selectedReference ? () => setLocal(previous => ({ ...previous, owner, original: !floating || !previous.original })) : undefined}
@@ -391,6 +403,7 @@ function MoteWorkfaceBody({ scope, workspaceId, topicId, floating = false, visib
       <div className="mote-workface__original" hidden={!showOriginal} inert={!showOriginal}>{children}</div>
       </div>
       {scope ? <ComposerSurface className="mote-composer-surface" /> : null}
+      {scope && historyAvailable && history?.owner === owner ? <MoteMainHistory name={scope.topic.title} initialSource={history.source} invoker={history.invoker} onClose={() => setHistory(null)} /> : null}
       {settings && scope ? <MoteQuickModeDialog scope={scope} reference={reference} onOpenPath={path => openMoteMaterial(scope, path)} onClose={() => setSettings(false)} onContinue={showDiscussion} returnFocus={() => settingsInvoker.current?.isConnected ? settingsInvoker.current : null} /> : null}
     </div>
   </MoteComposerPresentation>

@@ -33,6 +33,8 @@
 .mote-page-bar__actions .mote-cooperation--navigation { min-width: 0; padding: 0; }
 .mote-page-bar__actions .mote-cooperation__team { min-height: 28px; }
 .mote-page-bar__actions :is(.pane-action,.mote-profile-trigger) { flex: none; }
+.mote-page-bar__actions > [data-mote-attention-entry] { flex: none; }
+.mote-page-bar__actions [data-mote-attention-entry] .mote-cooperation__team > span { display: none; }
 .mote-page-bar__pages { min-width: 0; justify-self: center; max-width: 100%; }
 .mote-page-bar__pages .surface-mode-switch { margin: 0; }
 .mote-page-bar__pages .surface-mode-switch button {
@@ -48,6 +50,7 @@
     padding: 6px 10px;
   }
   .mote-page-bar__actions { grid-column: 2; grid-row: 1; max-width: min(48cqi, 260px); }
+  .mote-page-bar__actions:has(> [data-mote-attention-entry]) { max-width: none; }
   .mote-page-bar__pages { grid-column: 1 / -1; grid-row: 2; justify-self: start; }
   .mote-page-bar__pages .surface-mode-switch { overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: thin; }
   .mote-page-bar__pages .surface-mode-switch button { padding-inline: 9px; }

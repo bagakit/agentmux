@@ -49,6 +49,20 @@
 .mote-main-actions__trigger { appearance: none; border: 0; background: transparent; font: inherit; cursor: pointer; color: var(--text-3); padding: 3px 8px; min-height: 24px; box-sizing: border-box; border-radius: var(--radius-sm); -webkit-app-region: no-drag; }
 .mote-main-actions__trigger:hover, .mote-main-actions__trigger[data-state="open"] { color: var(--text); background: var(--surface-2); }
 .mote-main-actions__trigger:focus-visible { outline: 2px solid var(--focus-line); outline-offset: 2px; }
+.mote-main-history__trigger { display: inline-flex; flex: none; align-items: center; justify-content: center; gap: 5px; min-width: 28px; white-space: nowrap; color: var(--text-2); font-size: var(--fs-meta); }
+@container (max-width: 430px) { .mote-main-history__trigger span { display: none; } }
+.dialog-scrim.mote-main-history__scrim { background: var(--scrim-1); backdrop-filter: none; }
+.mote-main-history.dialog-surface {
+  position: fixed; inset-block: var(--sp-4); inset-inline-end: var(--sp-4); width: min(540px, calc(100vw - 32px));
+  display: flex; flex-direction: column; min-width: 0; overflow: hidden;
+}
+.mote-main-history__header, .mote-main-history__reader-actions { display: flex; align-items: center; gap: var(--sp-2); justify-content: space-between; }
+.mote-main-history__header { flex: none; padding: var(--sp-3) var(--sp-4); border-bottom: 1px solid var(--line-soft); }
+.mote-main-history__title { display: inline-flex; align-items: center; gap: var(--sp-2); margin: 0; font-size: var(--fs-body); font-weight: 600; outline: none; }
+.mote-main-history__body { flex: 1; min-height: 0; overflow: auto; padding: var(--sp-3) var(--sp-4); overscroll-behavior: contain; }
+.mote-main-history__body[hidden] { display: none; }
+.mote-main-history__body .mote-start-history > footer { display: flex; justify-content: flex-end; margin-block-start: var(--sp-2); border-top: 1px solid var(--line-soft); }
+.mote-main-history__reader-actions { flex-wrap: wrap; }
 /* Shared non-modal popover: the native overlay projection sees its open dialog role and state. */
 .mote-main-actions__menu { position: fixed; z-index: var(--layer-popover); width: 360px; box-sizing: border-box; overflow: auto; padding: 8px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface-1); box-shadow: var(--elev-3), var(--hl-strong); color: var(--text); font-size: var(--fs-meta); }
 .mote-main-actions__title { margin: 0 4px 4px; font-size: var(--fs-meta); font-weight: 600; color: var(--text-2); }

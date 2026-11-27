@@ -144,6 +144,9 @@
 .mote-conversation__source > summary:hover .mote-conversation__source-title { color: var(--text); }
 .mote-conversation__source > summary:focus-visible { outline: 2px solid var(--focus-line); outline-offset: 2px; }
 .mote-conversation__source-line { display: flex; align-items: center; gap: 12px; width: 100%; min-height: var(--mote-thread-control-height, 30px); }
+.mote-conversation__previous { box-sizing: border-box; width: min(100%, 920px); margin: 8px auto 4px; padding-inline: 12px; gap: 8px; }
+.mote-conversation__previous > button { display: inline-flex; align-items: center; gap: 3px; flex: none; }
+.mote-conversation__previous .mote-conversation__source-rule { min-width: 8px; }
 .mote-conversation__source-rule { flex: 1 1 0; min-width: 24px; height: 0; border-block-start: 1px solid var(--line-soft); }
 .mote-conversation__source-title { display: inline-flex; align-items: center; gap: 4px; flex: none; color: var(--text-2); font-weight: 550; transition: color var(--dur-fast, 120ms) ease; }
 .mote-conversation__source-meta { max-width: 100%; color: var(--text-3); line-height: 1.5; text-align: center; text-wrap: balance; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }

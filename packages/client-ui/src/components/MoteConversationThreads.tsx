@@ -18,7 +18,7 @@ import { Tabs, type TabOption } from './Tabs.js'
 import '../styles/mote-conversation.css'
 import { MotePeriodConversation } from './MotePeriodConversation.js'
 export { MotePeriodConversation } from './MotePeriodConversation.js'
-import { moteConversationPeriodLabel, moteConversationTransitionLabel } from './MoteConversationStart.js'
+import { moteConversationPeriodLabel, moteConversationTransitionLabel, motePreviousMainSource } from './MoteConversationStart.js'
 const ThreadIcon = semanticIconComponent('object.conversations')
 const SearchIcon = semanticIconComponent('action.search')
 const DisclosureIcon = semanticIconComponent('navigation.disclosure')
@@ -328,12 +328,13 @@ function InlineWorkThreads({ page, actor, visible, work }: { page: MoteDialogueP
 }
 
 /** Discussion retains Main sources and a compact disclosure of exactly linked work. */
-export function MoteConversationThreads({ page, issue, actor, name, visible, enabled = true, conversationClient, renderCurrent, onOlder, readingGeometry, describeSpeaker, mainAvatar, work }: {
+export function MoteConversationThreads({ page, issue, actor, name, visible, enabled = true, conversationClient, renderCurrent, onOlder, onOpenPrevious, readingGeometry, describeSpeaker, mainAvatar, work }: {
   page: MoteDialoguePage | null; issue: string | null; actor: ConversationRef | null; name: string; visible: boolean; enabled?: boolean
   conversationClient: ConversationViewClient | null
   mainAvatar?: ((size?: number) => ReactNode) | undefined
   work?: MoteInlineWork | undefined
   onOlder?(): void
+  onOpenPrevious?(source: Source, invoker: HTMLElement): void
   renderCurrent(insertions: readonly ConversationRecordInsertion[]): ReactNode; readingGeometry?: ConversationReadingGeometry; describeSpeaker?: DescribeSpeaker
 }) {
   const decorated = enabled && actor != null
@@ -341,20 +342,27 @@ export function MoteConversationThreads({ page, issue, actor, name, visible, ena
   const current = Boolean(actor && main && sameActor(actor, { hostId: main.hostId, agentSessionId: main.sessionId }))
   const sourceKey = JSON.stringify([page?.main.target, actor])
   const sources = useMemo(() => {
-    if (!decorated || !actor) return []
+    if (!decorated || !actor || onOpenPrevious) return []
     const unique = new Map<string, Source>()
     for (const link of [...page?.links ?? []].reverse()) if (link.kind === 'main' && (link.period ? link.period.roleRevision !== page?.main.roleRevision : !sameActor(actor, { hostId: link.reference.hostId, agentSessionId: link.reference.sessionId }))) {
       const key = link.period?.id ?? JSON.stringify([link.roleRevision, link.operationId]); if (!unique.has(key)) unique.set(key, link)
     }
     return [...unique.values()]
-  }, [decorated, page?.links, actor?.hostId, actor?.agentSessionId])
+  }, [decorated, onOpenPrevious, page?.links, actor?.hostId, actor?.agentSessionId])
+  const previous = onOpenPrevious && current && page ? motePreviousMainSource(page.links, page.main.roleRevision) : undefined
   // The current body keeps one parent and child slot when Mote qualification
   // temporarily disappears. Neutral presentation grants no Mote source reads.
   return <div className={decorated ? 'mote-conversation' : undefined} data-mote-discussion={decorated ? page?.main.identity?.moteId : undefined}>
     {decorated && issue ? <p role="status" className="mote-conversation__issue">{issue} 原对话与输入仍可用。</p> : null}
-    {current ? sources.map(source => <EarlierSource key={JSON.stringify([sourceKey, source.period?.id ?? [source.roleRevision, source.operationId]])} source={source} client={conversationClient} visible={visible && decorated} name={name} geometry={readingGeometry} describeSpeaker={describeSpeaker} mainAvatar={mainAvatar} />) : null}
+    {current && !onOpenPrevious ? sources.map(source => <EarlierSource key={JSON.stringify([sourceKey, source.period?.id ?? [source.roleRevision, source.operationId]])} source={source} client={conversationClient} visible={visible && decorated} name={name} geometry={readingGeometry} describeSpeaker={describeSpeaker} mainAvatar={mainAvatar} />) : null}
+    {previous && onOpenPrevious ? <div className="mote-conversation__previous mote-conversation__source-line">
+      <span className="mote-conversation__source-rule" aria-hidden="true" />
+      <span className="mote-conversation__source-meta">{moteConversationTransitionLabel(previous.period)}</span>
+      <button type="button" className="mote-conversation__link" onClick={event => onOpenPrevious(previous, event.currentTarget)}>查看上一轮<DisclosureIcon size={13} aria-hidden="true" /></button>
+      <span className="mote-conversation__source-rule" aria-hidden="true" />
+    </div> : null}
     {renderCurrent([])}
     {current && page && work && actor ? <InlineWorkThreads key={sourceKey} page={page} actor={actor} visible={visible && decorated} work={work} /> : null}
-    {current && page?.next ? <button type="button" className="mote-conversation__link" onClick={onOlder}>更早的主对话来源</button> : null}
+    {current && page?.next && onOlder ? <button type="button" className="mote-conversation__link" onClick={onOlder}>更早的主对话来源</button> : null}
   </div>
 }

@@ -52,6 +52,15 @@ export type MoteConversationHistoryItem = {
 export type MoteConversationHistorySource = Extract<MoteDialogueLink, { kind: 'main' }>
 export type MoteConversationHistoryRow = { item: MoteConversationHistoryItem; source: MoteConversationHistorySource }
 
+export function motePreviousMainSource(links: readonly MoteDialogueLink[], roleRevision: string | null | undefined): MoteConversationHistorySource | undefined {
+  if (!roleRevision) return undefined
+  const current = links.find((link): link is MoteConversationHistorySource => link.kind === 'main' && link.roleRevision === roleRevision)
+  const start = current?.period?.start
+  if (!start) return undefined
+  return links.find((link): link is MoteConversationHistorySource => link.kind === 'main'
+    && link.roleRevision !== roleRevision && link.period?.end?.operationId === start.operationId)
+}
+
 /** One row per original Main tenure; the row at the current role revision is the live Main, not an ended period. */
 export function moteConversationHistoryRows(links: readonly MoteDialogueLink[], roleRevision: string | null | undefined,
   author?: (reference: MoteConversationHistorySource['reference']) => string | undefined): MoteConversationHistoryRow[] {
@@ -87,13 +96,14 @@ export function moteConversationTransitionLabel(period: MoteMainPeriod | undefin
 }
 
 /** Rows retain period identities, including different tenures of the same original Agent. */
-export function MoteConversationHistory({ items, onOpen, onMore, reading = false, issue, locale }: {
+export function MoteConversationHistory({ items, onOpen, onMore, reading = false, issue, locale, heading = '之前的对话' }: {
   items: readonly MoteConversationHistoryItem[]; onOpen(item: MoteConversationHistoryItem): void
-  onMore?: (() => void) | undefined; reading?: boolean; issue?: ReactNode; locale?: string
+  onMore?: (() => void) | undefined; reading?: boolean; issue?: ReactNode; locale?: string; heading?: string | null
 }) {
   if (!items.length && !reading && !issue) return null
+  const more = onMore ? <button type="button" onClick={onMore}>查看更早<SemanticIcon name="navigation.disclosure" size={12} /></button> : null
   return <section className="mote-start-history" aria-label="主对话历史">
-    <header><h2>之前的对话</h2>{onMore && <button type="button" onClick={onMore}>查看更早<SemanticIcon name="navigation.disclosure" size={12} /></button>}</header>
+    {heading ? <header><h2>{heading}</h2>{more}</header> : null}
     <ol>{items.map(item => <li key={item.id} data-mote-period={item.id} data-current={item.current || undefined}>
       <button type="button" className="mote-start-history__open" onClick={() => onOpen(item)}>
         <span className="mote-start-history__mark" aria-hidden="true" />
@@ -107,5 +117,6 @@ export function MoteConversationHistory({ items, onOpen, onMore, reading = false
     {reading && !items.length ? <div className="mote-start-history__skeleton" role="status" aria-label="正在读取原对话历史…">
       {[0, 1, 2].map(row => <div key={row} aria-hidden="true"><span /><span><i /><i /></span><span /></div>)}</div>
       : reading ? <p role="status">正在读取原对话历史…</p> : null}{issue}
+    {!heading && more ? <footer>{more}</footer> : null}
   </section>
 }

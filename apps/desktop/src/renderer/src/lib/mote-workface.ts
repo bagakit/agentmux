@@ -30,6 +30,7 @@ export const MoteWorkfaceContext = createContext<(MoteWorkfaceScope & {
   showThread?(reference: WorkbenchProjectionSelection): boolean
   showOriginalWorkface?(): void
   showConversation?(): void
+  openPreviousMain?(source: Extract<import('@agentmux/core/mote-dialogue').MoteDialogueLink, { kind: 'main' }>, invoker: HTMLElement): void
   /** Accepts this surface's navigation only; creation and input keep their original receipts. */
   startRollover?(input: MoteRolloverStart): boolean
   /** The exact Main input producer reports local queue custody to this open. */
