@@ -61,10 +61,14 @@ it('routes an ordinary Main Thread question and subsequent observation from trus
     const submit = bridge.handlers.get('moteDialogue:input:submit')!
     await expect(async () => submit({ sender: { ...f.sender } }, request)).rejects.toThrow(/Untrusted/)
     expect(call).not.toHaveBeenCalled()
-    await expect(bridge.api!.moteDialogue.submitInput(request)).resolves.toEqual(original)
+    call.mockRejectedValueOnce(Error('Lost reply to original A'))
+    await expect(bridge.api!.moteDialogue.submitInput(request)).rejects.toThrow('Lost reply to original A')
+    const independent = { ...request, thread: { ...request.thread, operationId: 'separate-same-words' } }
+    await expect(bridge.api!.moteDialogue.submitInput(independent)).resolves.toEqual(original)
     await expect(bridge.api!.moteDialogue.inspectInput(inspect)).resolves.toEqual(original)
     expect(call.mock.calls).toEqual([
       ['resource-owner', 'space.mote.dialogue.input.submit', request, { transport: 'unix' }],
+      ['resource-owner', 'space.mote.dialogue.input.submit', independent, { transport: 'unix' }],
       ['resource-owner', 'space.mote.dialogue.input.inspect', inspect, { transport: 'unix' }]
     ])
   } finally { await f.dispose() }

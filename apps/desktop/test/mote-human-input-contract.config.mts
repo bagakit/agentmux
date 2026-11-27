@@ -23,20 +23,28 @@ const owners = new Set([
   'packages/core/src/ctxmux-run-adapter.ts'
 ])
 const selected = process.env.AGENTMUX_MOTE_HUMAN_MUTATION
-if (selected && !['restore-native-only-main', 'upgrade-started-main'].includes(selected)) throw Error('Unknown Mote human input mutant: ' + selected)
+const store = 'apps/desktop/src/renderer/src/store.ts'
+const workface = 'apps/desktop/src/renderer/src/components/MoteWorkface.tsx'
+const actor = "{ expectedRun: { ...session.control.run }, ...(session.inputEpoch === undefined ? {} : { inputEpoch: session.inputEpoch }), admissionIntent: { kind: 'manual-actor' } }"
+const mutations: Record<string, [string, string, string]> = {
+  'restore-native-only-main': [store, actor, actor.replace("kind: 'manual-actor'", "kind: options?.moteMain ? 'session-conversation' : 'manual-actor'")],
+  'upgrade-started-main': [store, 'entry.directInputBinding || entry.inputIntakeStarted || entry.inputIntakeStopped', 'entry.directInputBinding || entry.inputIntakeStopped'],
+  'thread-collapse-operations': [store, 'options.moteMain.target, options.operationId, text, options)', 'options.moteMain.target, undefined, text, options)'],
+  'thread-global-search': [store, 'const address = threadQueueAddress(target), locations = threadQueueLocations.get(address)',
+    'for (const queue of Object.values(queues)) queue.find(row => row.mainThread && row.operationId === operationId); const address = threadQueueAddress(target), locations = threadQueueLocations.get(address)'],
+  'thread-follow-later-visit': [workface, 'const threadVisit = useMemo(() => ({}), [visitKey])', 'const threadVisit = useMemo(() => ({}), [])'],
+  'thread-follow-other-occurrence': [workface, '!sameMoteDefaultConversation(currentMain, setup.reference)', 'currentMain.sessionId !== setup.reference.sessionId']
+}
+if (selected && !mutations[selected]) throw Error('Unknown Mote human input mutant: ' + selected)
 const sha = (source: string | Buffer) => createHash('sha256').update(source).digest('hex')
 export default { ...base, cacheDir: resolve(root, '.cache/mote-human-input-contract'),
   plugins: [...base.plugins ?? [], { name: 'mote-human-input-owner', enforce: 'pre' as const, transform(source: string, id: string) {
     const file = relative(root, id.split('?')[0]!)
     if (id.includes('?') || !owners.has(file)) return
-    const applies = selected && file === 'apps/desktop/src/renderer/src/store.ts'
-    const from = selected === 'upgrade-started-main'
-      ? 'entry.directInputBinding || entry.inputIntakeStarted || entry.inputIntakeStopped'
-      : "{ expectedRun: { ...session.control.run }, ...(session.inputEpoch === undefined ? {} : { inputEpoch: session.inputEpoch }), admissionIntent: { kind: 'manual-actor' } }"
-    if (applies && source.split(from).length !== 2) throw Error('Mote human input mutation must match one evaluated producer')
-    const mutant = selected === 'upgrade-started-main' ? 'entry.directInputBinding || entry.inputIntakeStopped'
-      : from.replace("kind: 'manual-actor'", "kind: options?.moteMain ? 'session-conversation' : 'manual-actor'")
-    const code = applies ? source.replace(from, mutant) : source
+    const mutation = selected ? mutations[selected] : undefined
+    const applies = mutation && file === mutation[0]
+    if (applies && source.split(mutation[1]).length !== 2) throw Error('Mote human input mutation must match one evaluated producer')
+    const code = applies ? source.replace(mutation[1], mutation[2]) : source
     const trace = process.env.AGENTMUX_MOTE_HUMAN_TRACE
     if (!trace) return applies ? { code, map: null } : undefined
     const fact = { file, fileSHA256: sha(readFileSync(id)), sourceSHA256: sha(source), loadedSHA256: sha(code), mutation: applies ? selected : null }

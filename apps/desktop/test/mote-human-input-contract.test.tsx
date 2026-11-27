@@ -6,12 +6,14 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { createMoteHumanInputFixture } from './helpers/mote-human-input-fixture'
 import { RuntimeController } from '../src/main/runtime-controller'
 import { sessionInputWriteResult, unwrapSessionInputWriteResult } from '../src/shared/session-input-result'
-import { useAppStore } from '../src/renderer/src/store'
+import { useAppStore, type AgentSteerQueueEntry } from '../src/renderer/src/store'
 import { useLauncherState } from '../src/renderer/src/lib/launcher-state'
 import { api } from '../src/renderer/src/lib/api'
 import { desktopWorkbenchFromSpatial } from '../src/renderer/src/lib/desktop-spatial-state'
 import { scratchTopicsScope } from '../src/renderer/src/lib/scratch-topic-snapshots'
 import { AgentSessionComposer } from '../src/renderer/src/components/AgentSessionComposer'
+import { useMoteDialogueView } from '../src/renderer/src/lib/mote-dialogue-view'
+import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
 import { MoteWorkface } from '../src/renderer/src/components/MoteWorkface'
 import { DesktopClientUiProvider } from '../src/renderer/src/components/DesktopClientUiProvider'
 import { moteAgent, moteTopics, seedMoteWorkface } from './fixtures/mote-workface'
@@ -34,14 +36,17 @@ afterEach(async () => {
 async function wait(check: () => unknown) { await vi.waitFor(async () => {
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)) }); await check()
 }, { timeout: 6000 }) }
-async function mount(node: ReactNode) {
+async function mount() {
   const container = document.createElement('div'); document.body.append(container)
   const root = createRoot(container)
   closes.push(async () => { await act(async () => root.unmount()); container.remove() })
-  await act(async () => root.render(<DesktopClientUiProvider>{node}</DesktopClientUiProvider>))
-  return container
+  return { container, render: (node: ReactNode) => act(async () => root.render(<DesktopClientUiProvider>{node}</DesktopClientUiProvider>)) }
 }
-async function originalMain(state: 'idle' | 'working', thread = false) {
+function DialogueObservation() {
+  const dialogue = useMoteDialogueView()
+  return <button data-observed-main={dialogue?.page?.main.current?.sessionId} onClick={dialogue?.refresh}>Refresh this role</button>
+}
+async function originalMain(state: 'idle' | 'working', thread = false, observeNavigation = false) {
   const f = await createMoteHumanInputFixture(closes, state)
   const workspace = { id: '__scratch__', hostId: 'local', path: f.target.expectedResource.workspacePath, name: 'Private original Mote', kind: 'folder' as const }
   const topic = { ...moteTopics[0]!, identityDirectoryPath: dirname(f.motePath), directoryPath: dirname(f.motePath), topicPath: dirname(f.motePath) + '/topic.md',
@@ -74,10 +79,15 @@ async function originalMain(state: 'idle' | 'working', thread = false) {
   const threadSubmit = vi.spyOn(api.moteDialogue, 'submitInput').mockImplementation(input =>
     f.mainRpc.call('space.mote.dialogue.input.submit', input))
   const occurrence = f.snapshot.current!
-  const view = await mount(<MoteWorkface workspaceId={workspace.id} topicId={topic.id} floating visible recoverOnOpen={false} reference={f.snapshot.current!}>
+  const { container: view, render } = await mount()
+  const navigate = vi.fn(() => true)
+  const renderVisit = (visible: boolean) => render(<MoteWorkface workspaceId={workspace.id} topicId={topic.id} floating visible={visible} recoverOnOpen={false} reference={f.snapshot.current!}
+    {...(observeNavigation ? { onReferenceSelect: navigate } : {})}>
+    {observeNavigation && <DialogueObservation />}
     <AgentSessionComposer sessionId="primary" visible {...(thread ? { mailboxOrigin: { workspaceId: occurrence.displayWorkspaceId,
       tabGroupId: occurrence.groupId, tabId: occurrence.tabId, regionId: occurrence.regionId } } : {})} />
   </MoteWorkface>)
+  await renderVisit(true)
   await wait(() => expect(view.querySelector('.mote-composer-surface [data-placeholder]')?.getAttribute('data-placeholder')).toBe('Ask, steer, or paste a command…'))
   const send = async (text: string) => {
     const editor = view.querySelector<HTMLElement & { editor: import('@tiptap/core').Editor }>('.mote-composer-surface .tiptap')!
@@ -96,7 +106,7 @@ async function originalMain(state: 'idle' | 'working', thread = false) {
     await wait(() => expect(submit).toHaveBeenCalledOnce())
     return submit.mock.calls[0]![2]
   }
-  return { ...f, view, send, submit, threadSubmit, routes, recover, session }
+  return { ...f, view, send, submit, threadSubmit, routes, recover, session, renderVisit, navigate }
 }
 
 it.each(['idle', 'working'] as const)('mounted Mote fresh human Send reaches its original ordinary %s TUI without a native actor', async state => {
@@ -200,3 +210,94 @@ it('upgrades proven unsent legacy Main input on explicit Send and keeps an older
   expect(useAppStore.getState().agentSteerQueues.primary!.find(item => item.operationId === attempted.operationId)).toEqual(attempted)
   expect(useAppStore.getState().agentSteerQueues.primary!.find(item => item.operationId === physical.operationId)).toEqual(physical)
 })
+
+it.each([1, 1000])('the mounted Main Thread preserves separate operations with the same text and reads zero of %i foreign queue rows', async count => {
+  const f = await originalMain('idle', true), text = 'A new copy of these same words ' + count
+  const moteMain = { target: f.target, expectedRoleRevision: f.snapshot.roleRevision! }
+  const original = { mainThread: true as const, text, promptCondition: null, operationId: 'original-held-A',
+    status: 'deferred' as const, awaitingExplicitSend: true as const, inputIntakeStarted: true as const, moteMain }
+  let foreignReads = 0
+  const foreign = Array.from({ length: count }, (_, n) => {
+    const row = { ...original, moteMain: { ...moteMain, target: { ...f.target, spaceId: 'foreign-' + n } } }
+    // Preview writes entire JSON snapshots. Count actual live row reads by the
+    // routing/renderer consumers separately from encoding the same saved value.
+    return ['elsewhere-' + n, [{ ...row, get mainThread() { foreignReads++; return true as const }, toJSON: () => row }]]
+  })
+  let archivedReads = 0
+  const archived = Array.from({ length: count }, (_, index) => {
+    const row = { ...original, operationId: 'completed-' + index, archived: true as const }
+    return { ...row, get text() { archivedReads++; return text }, toJSON: () => row }
+  })
+  const queues = { 'before-rollover': [original], 'older-same-thread': archived, ...Object.fromEntries(foreign) }
+  // Restore the original rows via Zustand's actual persisted workbench merger.
+  const restored = useAppStore.persist.getOptions().merge!({ agentSteerQueues: queues }, useAppStore.getState())
+  await act(async () => { useAppStore.setState(restored) })
+  foreignReads = 0; archivedReads = 0
+  const inspect = vi.spyOn(api.moteDialogue, 'inspectInput').mockImplementation(query => f.mainRpc.call('space.mote.dialogue.input.inspect', query))
+  const newOperation = await f.send(text)
+  expect(newOperation).not.toBe(original.operationId)
+  await wait(async () => expect((await f.client.inspectAgentInput({ key: f.inputKey(newOperation) }))?.status).toBe('terminal-confirmed'))
+  expect(inspect).not.toHaveBeenCalled()
+  await wait(() => expect(useAppStore.getState().agentSteerInFlight.primary).toBeUndefined())
+  const newRow = useAppStore.getState().agentSteerQueues.primary?.find(row => row.operationId === newOperation)
+  if (newRow && !newRow.archived) await act(async () => { await useAppStore.getState().sendQueuedAgentSteer('primary', newOperation) })
+  inspect.mockClear()
+  expect(foreignReads).toBe(0)
+  const admitted = vi.fn()
+  await act(async () => {
+    expect(useAppStore.getState().send('primary', text, undefined, 'manual', undefined,
+      { operationId: original.operationId, mainThread: true, moteMain, onAdmitted: admitted })).toBe(true)
+  })
+  await wait(() => expect(inspect).toHaveBeenCalledExactlyOnceWith({ target: f.target, operationId: original.operationId, thread: true }))
+  expect(admitted).toHaveBeenCalledExactlyOnceWith(original.operationId, 'before-rollover')
+  await wait(() => expect(useAppStore.getState().agentSteerInFlight['before-rollover']).toBeUndefined())
+  inspect.mockClear()
+  // An older restored text without an ID may only check the sole still-pending
+  // original, even with a completed operation and many archives of identical text.
+  await act(async () => {
+    expect(useAppStore.getState().send('primary', text, undefined, 'manual', undefined, { mainThread: true, moteMain })).toBe(false)
+  })
+  await wait(() => expect(inspect).toHaveBeenCalledExactlyOnceWith({ target: f.target, operationId: original.operationId, thread: true }))
+  expect(f.threadSubmit).toHaveBeenCalledOnce()
+  expect(foreignReads).toBe(0)
+  expect(archivedReads).toBe(0)
+  let completedReads = 0
+  const completed = useAppStore.getState().agentSteerQueues.primary?.find(row => row.operationId === newOperation) ?? { ...original, operationId: newOperation, archived: true as const }
+  const watched = { ...completed, get mainThreadSetup() { completedReads++; return undefined }, toJSON: () => completed } as AgentSteerQueueEntry
+  await act(async () => { useAppStore.setState(state => ({ agentSteerQueues: { ...state.agentSteerQueues, primary: [watched] } })) })
+  expect(completedReads).toBe(0)
+}, 40_000)
+
+it.each(['same', 'left and returned', 'moved occurrence'])('late Main Thread binding follows only the same mounted visit (%s)', async visit => {
+  const f = await originalMain('idle', true, true)
+  const member = moteAgent('member', moteTopics[0]!.id)
+  // This Core fixture publishes the original spatial references. Supply the
+  // corresponding Desktop Tab resources that the normal desktop projector owns.
+  const tabs = Object.fromEntries(['primary', 'member'].map(id => {
+    const tab = createWorkbenchTab('tab-' + id, { kind: 'agent', phase: 'attached', workspaceId: '__scratch__',
+      regionId: 'region-' + id, sessionId: id }, 'Main participant')
+    return [tab.id, { ...tab, topicId: moteTopics[0]!.id }]
+  }))
+  await act(async () => { useAppStore.setState({ tabs, sessions: [f.session, member] }) })
+  let release!: () => void
+  const paused = new Promise<void>(resolve => { release = resolve })
+  f.threadSubmit.mockImplementationOnce(async input => {
+    if (!('thread' in input)) throw Error('Expected the logical Thread producer')
+    await paused
+    const main = await f.main.readCurrentMoteMain(f.target)
+    return { route: null, input: null, record: null, setup: { target: f.target, identity: main.identity!,
+      operationId: 'successor-creation', queryOperationId: input.thread.operationId,
+      creation: 'confirmed', binding: 'confirmed', reference: visit === 'moved occurrence' ? { ...main.current!, regionId: 'earlier-occurrence' } : main.current, issue: null } }
+  })
+  const operation = await f.send('Start a separate round, navigation ' + visit)
+  if (visit === 'left and returned') { await f.renderVisit(false); await f.renderVisit(true) }
+  await f.switchRole('member')
+  await act(async () => release())
+  await wait(() => expect(useAppStore.getState().agentSteerQueues.primary?.find(row => row.operationId === operation)?.mainThreadSetup?.binding).toBe('confirmed'))
+  // Wait for the real workface to consume the successor role. An assertion
+  // against the instant before its asynchronous observation returns is vacuous.
+  await act(async () => f.view.querySelector<HTMLButtonElement>('[data-observed-main]')!.click())
+  await wait(() => expect(f.view.querySelector('[data-observed-main]')?.getAttribute('data-observed-main')).toBe('member'))
+  if (visit !== 'same') expect(f.navigate).not.toHaveBeenCalled()
+  else await wait(() => expect(f.navigate).toHaveBeenCalledWith(expect.objectContaining({ sessionId: 'member' }), 'main'))
+}, 40_000)
