@@ -1,10 +1,12 @@
 import type { CSSProperties } from 'react'
 import { TIMELINE_MARKER_HEIGHT, TIMELINE_MARKER_SIZE } from '../lib/timeline-marker-layout'
 import { speakerForDisplay, type ConversationSpeaker, type DescribeSpeaker } from '@agentmux/client-ui/conversation-speaker'
+import { conversationTriggerAppearance } from '@agentmux/client-ui/conversation-records'
+import { SemanticIcon } from '@agentmux/client-ui/icons'
 import { conversationAxis, clusterConversationAxis, type ConversationAxisCluster, type RulerAxisItem, type ConversationAxisMark, type SpeakerPredicate } from '../lib/conversation-axis'
 import { ConversationMessageAvatar } from './ConversationMessageAvatar'
 import { ChannelProfileAvatar } from '@agentmux/client-ui/components/ChannelProfileAvatar'
-import { rulerRecordQuote } from '../lib/conversation-ruler'
+import { rulerRecordQuote, rulerRecordTrigger } from '../lib/conversation-ruler'
 import * as Menu from './HoverDropdownMenu'
 
 export type { DescribeSpeaker }
@@ -171,9 +173,7 @@ function AxisMark({
   onPeek?: (peek: { rect: DOMRect; mark: ConversationAxisMark; name: string }) => void
   onPeekEnd?: () => boolean
 }) {
-  const displaySpeaker = speakerForDisplay(mark.speaker)
-  const identity = describe(displaySpeaker, size)
-  const { name } = identity
+  const { glyph, name } = axisAppearance(mark.item, mark.speaker, describe, size)
   // hover 与 focus 走**同一个** peek，pointerleave 与 blur 走同一个 peekEnd：触屏上没有 hover，
   // 键盘上没有指针，若两条通路各写一份，移动端与键盘就成了两套要各自维护的实现。这里让四个事件
   // 收敛到一对出口上，于是「不存在只能靠鼠标 hover 才能获得的信息」是结构性的，不靠自觉。
@@ -205,7 +205,7 @@ function AxisMark({
       <MarkerStem offset={anchorOffset} />
       {keyframe ? <img className="conversation-axis__keyframe" src={keyframe} alt="" aria-hidden="true" /> : null}
       <span className="conversation-axis__glyph" aria-hidden="true">
-        <AxisAvatar speaker={displaySpeaker} identity={identity} size={size} />
+        {glyph}
       </span>
     </button>
   )
@@ -258,15 +258,13 @@ export function ClusterEntries({ members, describe, onSelect, conversationSessio
   return (
     <>
       {members.map(mark => {
-        const speaker = mark.speaker ? speakerForDisplay(mark.speaker) : null
-        const identity = speaker ? describe(speaker, 16) : { name: 'Recorded activity' }
-        const { name } = identity
+        const { glyph, name, speaker } = axisAppearance(mark.item, mark.speaker, describe, 16)
         const quote = rulerRecordQuote(mark.item)
         return (
           <Menu.Item key={mark.item.id} className="tab-context-menu__item conversation-axis__entry"
             onSelect={() => onSelect(mark.index)}>
             <span aria-hidden="true">
-              {speaker ? <AxisAvatar speaker={speaker} identity={identity} size={16} /> : <span className="conversation-axis__activity" aria-hidden="true">·</span>}
+              {glyph}
             </span>
             {keyframes?.has(mark.item.id) ? <img className="conversation-axis__entry-keyframe" src={keyframes.get(mark.item.id)} alt="" aria-hidden="true" /> : null}
             <span className="conversation-axis__entry-text">
@@ -278,6 +276,17 @@ export function ClusterEntries({ members, describe, onSelect, conversationSessio
       })}
     </>
   )
+}
+
+function axisAppearance(item: RulerAxisItem, original: ConversationSpeaker | null, describe: DescribeSpeaker, size: number) {
+  const trigger = rulerRecordTrigger(item)
+  if (trigger) {
+    const { title, icon } = conversationTriggerAppearance[trigger]
+    return { name: title, glyph: <SemanticIcon name={icon} size={size} className="conversation-axis__event-icon" />, speaker: null }
+  }
+  if (!original) return { name: 'Recorded activity', glyph: <span className="conversation-axis__activity" aria-hidden="true">·</span>, speaker: null }
+  const speaker = speakerForDisplay(original), identity = describe(speaker, size)
+  return { name: identity.name, glyph: <AxisAvatar speaker={speaker} identity={identity} size={size} />, speaker }
 }
 
 function AxisAvatar({ speaker, identity, size }: {

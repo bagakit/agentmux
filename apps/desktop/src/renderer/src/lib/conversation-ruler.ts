@@ -1,7 +1,7 @@
 import type { AgentSessionHistoryItem, AgentSessionHistoryPage } from '@agentmux/core'
-import { projectConversationRecords, type ConversationRecord } from '@agentmux/client-ui/conversation-records'
+import { conversationAutomaticTrigger, projectConversationRecords, type ConversationRecord } from '@agentmux/client-ui/conversation-records'
+import { parseAgentMuxMessagePrefix, type AmuxTriggerKind } from '@agentmux/core/agent-message-render'
 import { speakerOfUserMessage, type ConversationSpeaker } from '@agentmux/client-ui/conversation-speaker'
-import { speakerOf } from './conversation-speaker'
 import { createRulerScale } from './activity-ruler'
 import { conversationMessageSourceKey } from '@agentmux/client-ui/conversation-message-location'
 import { sessionHistoryTextForReading } from '@agentmux/core/session-user-messages'
@@ -12,6 +12,7 @@ export type RulerRecord = {
   kind: 'ruler-record'
   recordedAt?: number
   speaker: ConversationSpeaker | null
+  trigger?: AmuxTriggerKind | undefined
   /** Exact rendered message source. Only used to associate disposable visual observations. */
   sourceKey?: string | undefined
   /** Existing Core source revisions survive IPC object reallocation. */
@@ -36,13 +37,16 @@ export function conversationRulerRecords(sessionId: string | undefined, page: Ag
     ...(record.event ? { revision: record.event.revision } : record.records?.length ? { revision: JSON.stringify(record.records.map(source => [source.id, source.revision])) } : {}),
     ...(record.recordedAt === undefined ? {} : { recordedAt: record.recordedAt }),
     speaker: record.role === 'message' || record.role === 'notice' ? record.speaker ?? null : null,
+    trigger: record.role === 'message' ? conversationAutomaticTrigger(record.input?.declaredTrigger, record.speaker) : undefined,
     target: record.source.kind === 'native' ? { kind: 'native', source: JSON.stringify([record.source.providerId, record.source.nativeSessionId]), recordId: record.rawId }
       : { kind: 'observed', index: indices.get(record.rawId)! } }))
   observed.forEach((record, index) => {
     if (!('author' in record)) return
+    const speaker = speakerOfUserMessage(record)
     records.push({ id: JSON.stringify(['observed', sessionId, record.id]), kind: 'ruler-record', record,
       sourceKey: conversationMessageSourceKey(sessionId, { kind: 'captured', recordId: record.id }),
-      ...(record.recordedAt === undefined ? {} : { recordedAt: record.recordedAt }), speaker: speakerOf(record), target: { kind: 'observed', index } })
+      ...(record.recordedAt === undefined ? {} : { recordedAt: record.recordedAt }), speaker,
+      trigger: conversationAutomaticTrigger(record.declaredTrigger, speaker), target: { kind: 'observed', index } })
   })
   return records
 }
@@ -73,6 +77,10 @@ export function conversationRulerDensity(items: readonly RulerAxisItem[], width:
   return bins.map((value, index) => ({ count: value, left: index / count, width: 1 / count, strength: Math.sqrt(value / max) }))
 }
 
+export function rulerRecordTrigger(item: RulerAxisItem): AmuxTriggerKind | undefined {
+  return 'kind' in item && item.kind === 'ruler-record' ? item.trigger : undefined
+}
+
 /** Called only for a requested excerpt, never while projecting the overview. */
 export function rulerRecordQuote(item: RulerAxisItem): string | null {
   const record = 'kind' in item && item.kind === 'ruler-record' ? item.record : item
@@ -87,9 +95,14 @@ export function rulerRecordQuote(item: RulerAxisItem): string | null {
   }
   if ('content' in record) return record.content?.trim().slice(0, 280) || null
   if ('contentParts' in record && Array.isArray(record.contentParts)) {
+    const trigger = rulerRecordTrigger(item)
     let quote = ''
     for (const part of record.contentParts) if (part.kind === 'text' || part.kind === 'reasoning') {
-      const text = part.kind === 'text' ? sessionHistoryTextForReading(part) : part.text
+      let text = part.kind === 'text' ? sessionHistoryTextForReading(part) : part.text
+      if (trigger && part === record.contentParts[0]) {
+        const prefix = parseAgentMuxMessagePrefix(text)
+        if (prefix?.declaredTrigger === trigger) text = prefix.body
+      }
       quote += (quote ? '\n' : '') + text.slice(0, 280 - quote.length)
       if (quote.length >= 280) break
     }

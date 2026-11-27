@@ -46,7 +46,7 @@ export function ConversationRecordContent({ badges, time, actions, feedback, det
 /** One timeline event. Only additional original content earns a disclosure. */
 export function ConversationEventCard({ identity, title, icon, summary, fold, reveal, renderBody,
   badges, time, actions, feedback, details, metadata }: MessageCardSlots & MessageCardBody & {
-  identity: object; title: string; icon: 'object.notifications' | 'object.heartbeat' | 'object.schedule' | 'object.automation'
+  identity: object; title: string; icon: 'object.notifications' | 'object.schedule' | 'object.automation'
   summary: string | undefined; fold: boolean; reveal: boolean
 }) {
   const [expanded, setExpanded] = useState<{ identity: object; open: boolean; presented: boolean } | null>(null)

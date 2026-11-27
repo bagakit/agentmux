@@ -1,4 +1,4 @@
-import { parseAgentMuxMessagePrefix, type AgentMuxMessagePrefix } from '@agentmux/core/agent-message-render'
+import { parseAgentMuxMessagePrefix, type AgentMuxMessagePrefix, type AmuxTriggerKind } from '@agentmux/core/agent-message-render'
 import type { AgentConversationRecord, AgentTimelineItem } from '@agentmux/core'
 import type { ConversationProjectionInput, ConversationSourceRecord } from '@agentmux/core/conversation'
 import { conversationA2ANotificationId, projectConversationReading as projectCoreReading, projectConversationWindow as projectCoreWindow, type ConversationWindowSnapshot } from '@agentmux/core/conversation'
@@ -8,6 +8,17 @@ import { describeConversationInputSource } from './conversation-input-source.js'
 
 export type ConversationRecordSource = AgentConversationRecord['source']
 export type ConversationRecord = AgentConversationRecord & { speaker?: ConversationSpeaker; referenceEvidence?: Extract<AgentMuxMessagePrefix, { kind: 'references' }>; presentationKey?: string; invocationKey?: string; sources?: ConversationSources; coverage?: import('@agentmux/core/conversation').ConversationTimeline['coverage'] }
+
+export const conversationTriggerAppearance = {
+  heartbeat: { title: 'Mote 心跳', icon: 'object.schedule' },
+  calendar: { title: '日历安排', icon: 'object.schedule' },
+  automation: { title: '自动继续', icon: 'object.automation' }
+} as const
+
+/** A confirmed platform trigger is a reading face for an input with no recorded speaker. */
+export function conversationAutomaticTrigger(trigger: AmuxTriggerKind | undefined, speaker?: ConversationSpeaker): AmuxTriggerKind | undefined {
+  return !speaker || speaker.role === 'unknown' ? trigger : undefined
+}
 
 // This classifies an already-loaded reading surface. A reference never associates
 // two records, proves a notification, grants a mail read, or identifies an author.

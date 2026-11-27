@@ -171,8 +171,7 @@ button.conversation-person:focus-visible, .conversation-person-profile button:fo
   grid-column: 1; grid-row: 1; display: grid; place-items: center;
   width: 17px; height: 1.5em; align-self: start; font-size: var(--fs-body); margin: 0; background: transparent; color: var(--text-3);
 }
-.log-turn[data-conversation-event-kind='heartbeat'] { --event-ink: var(--green-2); }
-.log-turn[data-conversation-event-kind='calendar'] { --event-ink: var(--blue); }
+.log-turn:is([data-conversation-event-kind='heartbeat'], [data-conversation-event-kind='calendar']) { --event-ink: var(--blue); }
 .log-turn[data-conversation-event-kind='automation'] { --event-ink: var(--amber); }
 .log-turn[data-automatic-trigger] > .log-turn__event-icon { color: color-mix(in srgb, var(--event-ink) 60%, var(--text-2)); }
 .log-turn[data-conversation-event-kind][data-status='failed'] > .log-turn__event-icon { color: var(--red-text); }

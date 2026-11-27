@@ -4,7 +4,7 @@ import { AMUX_PROTOCOL_DEFINITIONS } from '@agentmux/core/amux-protocol'
 import { parseConversationQuote } from '@agentmux/core/conversation-quote'
 import { ConversationQuoteExcerpt, ConversationQuoteSource } from './ConversationQuote.js'
 import { parseAgentMuxMessagePrefix, type AgentMuxMessagePrefix } from '@agentmux/core/agent-message-render'
-import { capturedNoticeContribution } from '../lib/conversation-records.js'
+import { capturedNoticeContribution, conversationAutomaticTrigger, conversationTriggerAppearance } from '../lib/conversation-records.js'
 import { savedConversationNotificationOrigin, type ConversationItemRef, type ConversationSourceRecord } from '@agentmux/core/conversation'
 import { sessionHistoryTextForReading } from '@agentmux/core/session-user-messages'
 import { readSessionHistoryTextResource } from '@agentmux/core/session-history-content'
@@ -29,7 +29,7 @@ import { ConversationMoteNotice } from './ConversationMoteNotice.js'
 import { parseMoteInputNotice } from '@agentmux/core/mote-input-notice'
 import { ConversationActionMenu } from './ConversationActionMenu.js'
 export { ConversationMenuCommand, ConversationMenuContribution } from './ConversationActionMenu.js'
-import { ConversationInputText, triggerAppearance } from './ConversationInputText.js'
+import { ConversationInputText } from './ConversationInputText.js'
 import { ConversationDeclarations, ConversationProtocolButton, messageDeclarations } from './ConversationDeclarations.js'
 import { ConversationResourceFile } from './ConversationResourceFile.js'
 import { ConversationToolTrace } from './ConversationToolTrace.js'
@@ -259,7 +259,8 @@ export function ConversationMessage({
   const hasCopyContent = copyText === undefined ? parts.some((part) => partText(part).length > 0) : copyText.length > 0
   const isTraceOnly = !hasQuestionAnswers && parts.length > 0 && parts.every((part) =>
     part.kind === 'text' ? part.text.trim().length === 0 : !(part.kind === 'resource' && part.resourceType === 'text' && part.content?.kind === 'text'))
-  const automaticOrigin = declaredTrigger !== undefined && (!recordedSpeaker || recordedSpeaker.role === 'unknown')
+  const automaticTrigger = conversationAutomaticTrigger(declaredTrigger, recordedSpeaker)
+  const automaticOrigin = automaticTrigger !== undefined
   const speaker = recordedSpeaker ? recordedIdentity || automaticOrigin || referenceEvidence ? recordedSpeaker : speakerForDisplay(recordedSpeaker) : undefined
   const isPeerAgent = speaker?.role === 'agent' && speaker.id.length > 0 &&
     conversationSessionId !== undefined && conversationSessionId.length > 0 && speaker.id !== conversationSessionId
@@ -270,7 +271,7 @@ export function ConversationMessage({
   const recordRole = conversationEvent?.role ?? originalRole
   const replySnapshot = recordRole === 'observation'
   const embeddedContent = processContent || replySnapshot
-  const triggerCard = automaticOrigin && !embeddedContent && !nativeCollaboration && !hasQuestionAnswers ? declaredTrigger : undefined
+  const triggerCard = !embeddedContent && !nativeCollaboration && !hasQuestionAnswers ? automaticTrigger : undefined
   const bodyFirst = !triggerCard && compactLayout === 'body-first' && !isSystemContext && !embeddedContent && !nativeCollaboration
   const isIncoming = speaker?.role === 'human' || speaker?.role === 'external' || isPeerAgent
   const inputMarkdown = isIncoming || recordedIdentity && speaker?.role === 'unknown'
@@ -324,7 +325,7 @@ export function ConversationMessage({
     ? <ConversationMessageDisclosure key={JSON.stringify([messageId, recordSourceKey, humanText])} preview={humanText.slice(0, 160).trimEnd()} reveal={located}
       {...(bodyExpanded === undefined ? {} : { open: bodyExpanded })} {...(onBodyExpandedChange ? { onOpenChange: onBodyExpandedChange } : {})}>{body}</ConversationMessageDisclosure>
     : body
-  const eventFace = triggerCard ? triggerAppearance[triggerCard] : isSystemContext && !primaryNotice && !moteNotice
+  const eventFace = triggerCard ? conversationTriggerAppearance[triggerCard] : isSystemContext && !primaryNotice && !moteNotice
     ? { title: '系统通知', icon: 'object.notifications' as const } : undefined
   const eventProtocol = triggerCard && prefix?.declaredTrigger === triggerCard ? prefix : undefined
   const eventText = eventFace ? (triggerCard && prefix ? prefix.body : firstText)?.trim() : undefined

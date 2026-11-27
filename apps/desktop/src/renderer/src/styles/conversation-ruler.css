@@ -41,6 +41,8 @@
 .conversation-ruler__activity[data-state='idle'] { background:repeating-linear-gradient(90deg,var(--text-3) 0 2px,transparent 2px 4px); opacity:.5; }
 .conversation-ruler__activity[data-state='awaiting-input'] { background:color-mix(in oklab,var(--amber) 65%,transparent); }
 .conversation-axis__avatar { display:inline-flex; flex:none; }
+.conversation-axis__event-icon { color: var(--blue); }
+.conversation-axis__event-icon[data-semantic-icon='object.automation'] { color: var(--amber); }
 .conversation-axis__activity { display:inline-flex; width:16px; justify-content:center; }
 @media(max-width:420px) {
   .activity-ruler { column-gap:4px; }

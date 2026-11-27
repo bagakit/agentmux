@@ -11,13 +11,9 @@ import { ConversationA2AReferences } from './ConversationA2AReferences.js'
 import { ConversationChannelQuote } from './ConversationChannelQuote.js'
 import type { ConversationRef } from '@agentmux/core/conversation'
 import type { DescribeSpeaker } from '../lib/conversation-speaker.js'
+import { conversationTriggerAppearance } from '../lib/conversation-records.js'
 import { useA2AMessageReader } from '../platform.js'
 
-export const triggerAppearance = {
-  heartbeat: { title: 'Mote 心跳', icon: 'object.heartbeat' },
-  calendar: { title: '日历安排', icon: 'object.schedule' },
-  automation: { title: '自动继续', icon: 'object.automation' }
-} as const
 const Markdown = memo(AgentMarkdown)
 type MarkdownProps = Omit<ComponentProps<typeof AgentMarkdown>, 'content' | 'className'>
 
@@ -83,7 +79,7 @@ export function ConversationInputText({ text, prefix, declaredTrigger, inputCont
       : directEnvelope ? reading
       : a2a ? <ConversationProtocolCard title={moteSender ? 'Mote 来信' : 'Agent 来信'} kind="a2a"
         icon="conversation.incoming">{reading}{a2aDetails}</ConversationProtocolCard>
-      : trigger ? <ConversationProtocolCard headerInParent={triggerInHeading} title={triggerAppearance[trigger].title} kind={trigger} icon={triggerAppearance[trigger].icon} raw={!triggerInHeading && prefix?.declaredTrigger ? text : undefined}>
+      : trigger ? <ConversationProtocolCard headerInParent={triggerInHeading} title={conversationTriggerAppearance[trigger].title} kind={trigger} icon={conversationTriggerAppearance[trigger].icon} raw={!triggerInHeading && prefix?.declaredTrigger ? text : undefined}>
         {reading}
       </ConversationProtocolCard> : reading}
     {contexts}

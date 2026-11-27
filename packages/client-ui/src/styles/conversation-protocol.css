@@ -28,8 +28,7 @@
 .conversation-protocol__attributes dt { color: var(--text-3); overflow-wrap: anywhere; }
 .conversation-protocol__attributes dd { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .conversation-protocol__body { margin: 0; color: var(--text); font: inherit; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
-.conversation-protocol[data-protocol-kind='heartbeat'] { --protocol-ink: var(--green-2); }
-.conversation-protocol[data-protocol-kind='calendar'] { --protocol-ink: var(--blue); }
+.conversation-protocol:is([data-protocol-kind='heartbeat'], [data-protocol-kind='calendar']) { --protocol-ink: var(--blue); }
 .conversation-protocol[data-protocol-kind='automation'] { --protocol-ink: var(--amber); }
 .conversation-capsule-answer__question { margin: 0; color: var(--text-2); font-size: var(--fs-meta); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
 .conversation-capsule-answer__answer { margin: 0; color: var(--text); font-size: var(--fs-body); line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
