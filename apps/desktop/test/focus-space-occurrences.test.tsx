@@ -206,7 +206,7 @@ it('does not aggregate changed relation topology in a hidden Focus view', async 
   expect(reads).toHaveBeenCalled()
   expect(rows()[0]!.dataset.projectKey).toBe(focusProjectKey('local', project.id))
 })
-it('keeps two original Hosts with the same native SID distinct in real Focus and leaves SID-only public grouping unconfirmed', async () => {
+it('keeps the same native SID on two execution Hosts distinct in Focus and public project attribution', async () => {
   const twin = { ...composerSession('local-presentation-twin'), workspacePath: another.path,
     control: { kind: 'agent' as const, hostId: 'local', agentSessionId: original.control.agentSessionId, run: { runId: 'original-local-run' } } }
   const twinTab = createWorkbenchTab('local-twin-tab', { kind: 'agent', phase: 'attached', regionId: 'local-twin-region', workspaceId: another.id, sessionId: twin.id })
@@ -219,9 +219,14 @@ it('keeps two original Hosts with the same native SID distinct in real Focus and
   expect(rows().find(row => row.dataset.projectKey === focusProjectKey('local', another.id))?.querySelector('[data-session-id="local-presentation-twin"]')).not.toBeNull()
   const result = await useAppStore.getState().executeControl(parseAgentMuxControlRequest({ schemaVersion: 5, requestId: 'read-colliding-sid-presentation', operation: 'space.ls', target: {}, presentation: true }))
   if (result.operation !== 'space.ls') throw Error('Expected the original space reader')
-  const presentations = result.catalog.agentPresentation!.filter(value => value.agentSessionId === original.control.agentSessionId)
+  const presentations = result.catalog.agentPresentation?.filter(value => value.agentSessionId === original.control.agentSessionId)
   expect(presentations).toHaveLength(2)
-  expect(presentations.every(value => value.projectGroup === undefined)).toBe(true)
+  expect(presentations).toEqual(expect.arrayContaining([
+    expect.objectContaining({ hostId: original.control.hostId, agentSessionId: original.control.agentSessionId,
+      projectGroup: expect.objectContaining({ hostId: project.hostId, projectId: project.id }) }),
+    expect.objectContaining({ hostId: twin.control.hostId, agentSessionId: twin.control.agentSessionId,
+      projectGroup: expect.objectContaining({ hostId: another.hostId, projectId: another.id }) })
+  ]))
   expect(useAppStore.getState().sessions.map(session => session.control.run.runId)).toEqual(['original-run', 'original-local-run'])
 })
 it('coalesces one displayed project across Agent Hosts while retaining both exact members with the same native SID', async () => {
