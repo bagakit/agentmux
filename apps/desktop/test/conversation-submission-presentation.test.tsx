@@ -303,8 +303,9 @@ it('keeps an explicitly expanded long original after blur and exact coalescence,
   const input = { ...submission('long-original-input', false), content, authorHuman: true }
   const draw = (linked: boolean) => <ConversationView sessionId={sid} page={page()} timeline={snapshot([{ ...input, ...(linked ? { conversation: { sameEvent: ref } } : {}) }])} />
   await render(draw(false))
-  const card = await openCapturedReceipt(input.id), detail = card.querySelector<HTMLDetailsElement>('.message-disclosure')!
-  // Opening the exact receipt already records this original's explicit intent.
+  const card = capturedCard(input.id), detail = card.querySelector<HTMLDetailsElement>('.message-disclosure')!
+  expect(detail.open).toBe(false)
+  await openDetails(detail)
   expect(detail.open).toBe(true)
   expect(paragraphs(card.querySelector('.log-turn__body')!)).toBe(content.split('\n\n').map(paragraph => paragraph.trimEnd()).join('\n\n'))
   await act(async () => (document.activeElement as HTMLElement)?.blur()); getSelection()?.removeAllRanges()

@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { act } from 'react'
+import { normalizeAgentTimelineItem } from '../../../packages/core/src/session-timeline.js'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { AgentSessionHistoryPage, AgentTimelineItem } from '@agentmux/core'
@@ -12,11 +13,12 @@ const sid = 'receipt-session', hostId = 'receipt-host', nativeSource = { provide
 const original = 'The complete submitted message.\n\nKeep this original final paragraph.'
 const target = { hostId, agentSessionId: sid, source: { kind: 'native' as const, ...nativeSource, recordId: 'native-input' } }
 function submission(status: NonNullable<AgentTimelineItem['inputSubmission']>['status'] = 'waiting', linked = false): AgentTimelineItem {
-  return { id: 'original-send', agentSessionId: sid, kind: 'user_message', source: 'user', status: 'complete', title: 'Submitted input',
+  return normalizeAgentTimelineItem({ id: 'original-send', agentSessionId: sid, kind: 'user_message', source: 'user', status: 'complete', title: 'Submitted input',
     createdAt: 1000, updatedAt: 1000, content: original, publicContent: 'confirmed', authorHuman: true,
     inputRef: { kind: 'prompt', agentSessionId: sid, expectedRun: { runId: 'receipt-run' }, submissionId: 'original-send' },
+    inputOrigin: { queueId: 'input-queue', incarnation: 'original', sequence: 1 },
     inputSubmission: { status, observation: status === 'waiting' ? 'owned' : 'closed' },
-    ...(linked ? { conversation: { sameEvent: target } } : {}) }
+    ...(linked ? { conversation: { sameEvent: target } } : {}) })
 }
 const page = (text = original): AgentSessionHistoryPage => ({ agentSessionId: sid, sourceHostId: hostId, source: nativeSource,
   items: [{ id: target.source.recordId, kind: 'user-message', startedAt: 2000, contentParts: text ? [{ kind: 'text', text }] : [] }], nextCursor: null })
@@ -37,69 +39,58 @@ async function draw(item = submission(), preference: Partial<ClientUiPlatform> =
 const receipt = () => element.querySelector<HTMLElement>('.conversation-send-receipt')!
 const disclosure = () => receipt().querySelector<HTMLDetailsElement>(':scope > details')!
 const linkedMark = () => receipt().querySelector<HTMLButtonElement>('.conversation-receipt-mark')!
-const message = () => element.querySelector<HTMLElement>('.log-turn[data-send-receipt]')!
-async function toggle(node: HTMLDetailsElement, open: boolean) { await act(async () => { node.open = open; node.dispatchEvent(new Event('toggle')) }) }
+const message = () => element.querySelector<HTMLElement>('.log-turn[data-send-receipt], .log-turn[data-message-id="captured:original-send"]')!
 
-it.each([false, true])('actual shared/desktop consumer changes waiting to a static compact receipt and retains the same original reader (desktop=%s)', async desktop => {
+it.each([false, true])('the same captured speech bubble follows its own receipt without moving the body or trigger (desktop=%s)', async desktop => {
   await draw(submission(), {}, { desktop })
-  expect(message()).not.toBeNull(); expect(disclosure().open).toBe(true)
-  expect(message().querySelector('.log-turn__body')?.textContent).toContain('Keep this original final paragraph.')
-  expect(message().querySelector('[data-icon-animation="spin"]')).not.toBeNull()
-  const body = message().querySelector('.log-turn__body')
-  await draw(submission('admitted'), {}, { desktop })
-  expect(receipt().dataset.receiptConfirmed).toBe('true'); expect(receipt().dataset.receiptMode).toBe('compact')
-  expect(disclosure().open).toBe(false); expect(receipt().querySelector('[data-icon-animation]')).toBeNull()
-  expect(message().querySelector('.log-turn__body')).toBe(body)
-  await toggle(disclosure(), true)
-  expect(message().querySelector('.log-turn__body')?.textContent).toContain('Keep this original final paragraph.')
-  await act(async () => message().querySelector<HTMLButtonElement>('[aria-label="Copy message"]')!.click())
+  const card = message(), body = card.querySelector('.log-turn__body')!, mark = linkedMark()
+  expect(card.hasAttribute('data-message-bubble')).toBe(true)
+  expect(card.hasAttribute('data-send-receipt')).toBe(false)
+  expect(card.closest('.message-disclosure')).toBeNull()
+  expect(card.querySelector('.conversation-submission-summary')).toBeNull()
+  expect(mark.closest('.conversation-submissions')?.parentElement).toBe(card)
+  expect(mark.querySelector('[data-icon-animation="orbit"] [data-semantic-icon="conversation.delivery-sending"]')).not.toBeNull()
+  expect(mark.getAttribute('aria-label')).toContain('发送中 · 等待 Agent 接收')
+  expect(body.textContent).toContain('Keep this original final paragraph.')
+  await act(async () => mark.click())
+  const panel = receipt().querySelector<HTMLElement>('[role="dialog"][aria-label="投递状态"]')!
+  expect(panel.textContent).toContain('等待 Agent 接收')
+  for (const [status, label] of [['unknown', '送达 Agent 未确认'], ['not-applied', '未送达 Agent'], ['admitted', 'Agent 已接收']] as const) {
+    await draw(submission(status), {}, { desktop })
+    expect(message()).toBe(card); expect(card.querySelector('.log-turn__body')).toBe(body); expect(linkedMark()).toBe(mark)
+    expect(mark.getAttribute('aria-label')).toContain(label); expect(panel.textContent).toContain(label)
+    expect(mark.querySelector('[data-icon-animation]')).toBeNull()
+    expect(mark.querySelector('[data-semantic-icon="conversation.delivery-admitted"]') !== null).toBe(status === 'admitted')
+  }
+  await act(async () => panel.querySelector<HTMLButtonElement>('.conversation-receipt-panel__original')!.click())
+  expect(panel.getAttribute('aria-label')).toBe('记录详情')
+  expect(panel.textContent).toContain('原始记录 JSON'); expect(panel.querySelector('.log-turn')).toBeNull()
+  expect(panel.textContent).not.toContain('查看完整原提交')
+  await act(async () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
+  expect(document.activeElement).toBe(mark)
+  await act(async () => card.querySelector<HTMLButtonElement>('[aria-label="Copy message"]')!.click())
   expect(base.copyText).toHaveBeenLastCalledWith(original, expect.any(Function))
-  await act(async () => message().querySelector<HTMLButtonElement>('[aria-label="Message details"]')!.click())
-  expect(message().textContent).toContain('original-send'); expect(message().textContent).toContain('admitted')
+  await act(async () => card.querySelector<HTMLButtonElement>('[aria-label="Message details"]')!.click())
+  expect(card.textContent).toContain('original-send'); expect(card.textContent).toContain('admitted')
 })
 
-it.each(['terminal-confirmed', 'launch-carried', 'unknown', 'stopped', 'not-applied'] as const)('does not invent confirmation or pending motion from %s and unrelated equal native text', async status => {
+it.each(['terminal-confirmed', 'launch-carried', 'unknown', 'stopped', 'not-applied'] as const)('leaves an unconfirmed %s input readable beside unrelated equal native text', async status => {
   await draw(submission(status), { conversationShowSendReceipts: false, conversationConfirmedSendReceipt: 'hide' }, { native: page() })
-  expect(receipt().dataset.receiptConfirmed).toBe('false'); expect(disclosure().hidden).toBe(false); expect(disclosure().open).toBe(false)
-  expect(receipt().querySelector('[data-icon-animation]')).toBeNull()
-  await toggle(disclosure(), true)
   expect(element.querySelectorAll('[data-conversation-event-id]')).toHaveLength(2)
+  expect(receipt().dataset.receiptConfirmed).toBe('false'); expect(linkedMark().hidden).toBe(false)
+  expect(linkedMark().querySelector('[data-semantic-icon="conversation.delivery-admitted"], [data-icon-animation]')).toBeNull()
   expect(message().querySelector('.log-turn__body')?.textContent).toContain('Keep this original final paragraph.')
-  expect(message().querySelector('[data-icon-animation]')).toBeNull()
-})
-
-it.each([['terminal-confirmed', false], ['terminal-confirmed', true], ['launch-carried', false], ['launch-carried', true]] as const)('defaults an unconfirmed %s receipt to a truthful compact original beside separate native text (desktop=%s)', async (status, desktop) => {
-  await draw(submission(status), {}, { native: page(), desktop })
-  expect(receipt().dataset.receiptConfirmed).toBe('false')
-  expect(receipt().dataset.receiptMode).toBe('compact')
-  expect(disclosure().hidden).toBe(false); expect(disclosure().open).toBe(false)
-  expect(disclosure().querySelector('summary')?.textContent).toContain('Agent 接收待核实')
-  expect(disclosure().querySelector('.message-disclosure__preview')?.textContent).toContain('The complete submitted message.')
-  expect(message()).toBeNull()
-  expect(receipt().querySelector('[data-icon-animation]')).toBeNull()
   expect([...element.querySelectorAll('[data-native-record-id="native-input"] .log-turn__body p')].map(node => node.textContent)).toEqual(original.split('\n\n'))
-  await toggle(disclosure(), true)
-  expect(element.querySelectorAll('[data-conversation-event-id]')).toHaveLength(2)
-  expect(message().querySelector('.log-turn__body')?.textContent).toContain('Keep this original final paragraph.')
-  await act(async () => message().querySelector<HTMLButtonElement>('[aria-label="Copy message"]')!.click())
-  expect(base.copyText).toHaveBeenLastCalledWith(original, expect.any(Function))
-  await draw(submission(status), {}, { native: page(), desktop })
-  expect(disclosure().open).toBe(true)
-  expect(receipt().dataset.receiptConfirmed).toBe('false')
 })
 
-it('terminal confirmation preserves the selected original reader and compacts only after reading protection ends', async () => {
+it('terminal confirmation preserves the selected captured text through an unrelated native arrival', async () => {
   await draw(submission())
   const body = message().querySelector('.log-turn__body')!, text = body.querySelector('p')!.firstChild!
   const range = document.createRange(); range.setStart(text, 0); range.setEnd(text, 8)
   await act(async () => { getSelection()!.addRange(range) })
   await draw(submission('terminal-confirmed'), {}, { native: page() })
-  expect(receipt().dataset.receiptConfirmed).toBe('false'); expect(disclosure().open).toBe(true)
+  expect(receipt().dataset.receiptConfirmed).toBe('false'); expect(linkedMark().hidden).toBe(false)
   expect(message().querySelector('.log-turn__body')).toBe(body); expect(getSelection()!.getRangeAt(0)).toBe(range)
-  await act(async () => { getSelection()!.removeAllRanges(); document.dispatchEvent(new Event('selectionchange')) })
-  expect(disclosure().open).toBe(false)
-  await toggle(disclosure(), true)
-  expect(message().querySelector('.log-turn__body')).toBe(body)
 })
 
 it('consumes only the accepted exact Core relationship and hides the receipt without hiding the native message', async () => {
@@ -178,13 +169,12 @@ it.each([false, true])('waiting and failure update one truthful receipt and open
   expect(element.querySelector('[data-native-record-id="native-input"] > .log-turn > .log-turn__body')).toBe(nativeText)
 })
 
-it('keep leaves the light original card open while hide and off retain the sole readable original', async () => {
+it('Keep and Hide preserve the sole readable captured message while Hide retires its confirmed mark', async () => {
   await draw(submission('admitted'), { conversationConfirmedSendReceipt: 'keep' })
-  expect(disclosure().open).toBe(true); expect(message()?.querySelector('.log-turn__body')).not.toBeNull()
+  const body = message().querySelector('.log-turn__body')!
+  expect(body.textContent).toContain('Keep this original final paragraph.'); expect(linkedMark().hidden).toBe(false)
   await draw(submission('admitted'), { conversationConfirmedSendReceipt: 'hide', conversationShowSendReceipts: false })
-  expect(disclosure().hidden).toBe(false); expect(disclosure().open).toBe(false)
-  await toggle(disclosure(), true)
-  expect(message().querySelector('.log-turn__body')?.textContent).toContain('Keep this original final paragraph.')
+  expect(linkedMark().hidden).toBe(true); expect(message().querySelector('.log-turn__body')).toBe(body)
 })
 
 it('does not suppress a failed or pending receipt even beside an exactly related native message', async () => {
@@ -240,22 +230,14 @@ it('a focused compact summary survives Hide without opening its body, then hides
   expect(summary.hidden).toBe(true)
 })
 
-it('Off compacts a waiting receipt to a static status line and retains full original access', async () => {
+it('Off keeps an owned waiting mark static and a failure visible on the original message', async () => {
   await draw(submission(), { conversationShowSendReceipts: false })
-  expect(receipt().dataset.receiptMode).toBe('compact'); expect(disclosure().open).toBe(false); expect(disclosure().hidden).toBe(false)
-  expect(disclosure().querySelector('summary')?.textContent).toContain('等待 Agent')
-  expect(receipt().querySelector('[data-icon-animation]')).toBeNull()
-  await toggle(disclosure(), true)
-  expect(message().querySelector('.log-turn__body')?.textContent).toContain('Keep this original final paragraph.')
-  expect(receipt().querySelector('[data-icon-animation]')).toBeNull()
-})
-
-it('Off keeps a failed receipt reason visible in the compact status line', async () => {
+  const mark = linkedMark(), body = message().querySelector('.log-turn__body')
+  expect(mark.hidden).toBe(false); expect(mark.querySelector('[data-icon-animation]')).toBeNull()
+  expect(mark.getAttribute('aria-label')).toContain('等待 Agent')
   await draw({ ...submission('admitted'), status: 'failed' }, { conversationShowSendReceipts: false })
-  expect(disclosure().open).toBe(false); expect(disclosure().hidden).toBe(false)
-  expect(disclosure().querySelector('summary')?.textContent).toContain('原记录失败')
-  await toggle(disclosure(), true)
-  expect(message().querySelector('[data-status="failed"]')).not.toBeNull()
+  expect(linkedMark()).toBe(mark); expect(mark.hidden).toBe(false); expect(mark.textContent).toContain('记录失败')
+  expect(message().querySelector('.log-turn__body')).toBe(body)
 })
 
 it('confirmed Keep reuses one original reader with receipt facts confined to its original Info', async () => {
@@ -271,18 +253,18 @@ it('confirmed Keep reuses one original reader with receipt facts confined to its
 it.each([false, true])('pending motion follows its actual document and viewport; admitted stays static after returning (desktop=%s)', async desktop => {
   await draw(submission(), {}, { desktop })
   const activity = message().querySelector('.conversation-send-receipt__activity')!, body = message().querySelector('.log-turn__body')!
-  expect(activity.querySelector('[data-icon-animation="spin"]')).not.toBeNull()
+  expect(activity.querySelector('[data-icon-animation="orbit"]')).not.toBeNull()
   const observer = visibility.observers.find(observer => observer.target === activity)!
   expect(observer).toBeDefined()
   await act(async () => visibility.foreground(false))
   expect(message().querySelector('.conversation-send-receipt__activity')).toBe(activity)
   expect(activity.querySelector('[data-icon-animation]')).toBeNull(); expect(message().querySelector('.log-turn__body')).toBe(body)
   await act(async () => visibility.foreground(true))
-  expect(activity.querySelector('[data-icon-animation="spin"]')).not.toBeNull()
+  expect(activity.querySelector('[data-icon-animation="orbit"]')).not.toBeNull()
   await act(async () => visibility.viewport(false))
   expect(activity.querySelector('[data-icon-animation]')).toBeNull()
   await act(async () => visibility.viewport(true))
-  expect(activity.querySelector('[data-icon-animation="spin"]')).not.toBeNull()
+  expect(activity.querySelector('[data-icon-animation="orbit"]')).not.toBeNull()
   await draw(submission('admitted'), {}, { desktop })
   expect(message().querySelector('.conversation-send-receipt__activity')).toBeNull()
   expect(observer.active).toBe(false)

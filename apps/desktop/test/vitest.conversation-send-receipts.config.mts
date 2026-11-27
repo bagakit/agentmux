@@ -5,6 +5,8 @@ import { createHash } from 'node:crypto'
 import { appendFileSync } from 'node:fs'
 const root = resolve(import.meta.dirname, '../../..')
 const policy = 'packages/client-ui/src/lib/conversation-send-receipts.ts'
+const captured = 'packages/client-ui/src/components/CapturedConversationMessage.tsx'
+const mark = 'packages/client-ui/src/components/ConversationReceiptMark.tsx'
 const component = 'packages/client-ui/src/components/ConversationSubmissionMetadata.tsx'
 const actions = 'packages/client-ui/src/components/ConversationActionMenu.tsx'
 const linked = 'packages/client-ui/src/components/ConversationLinkedReceipt.tsx'
@@ -22,7 +24,7 @@ const changes: Record<string, [string, string]> = {
   'off-keeps-full-card': ["const compact = !options.original && (!show || deliveredUnconfirmed || state.confirmed && confirmedMode !== 'keep')", "const compact = !options.original && state.confirmed && (confirmedMode !== 'keep' || !show)"],
   'lose-unique-original': ['const hidden = !state.attention && options.nativeReadable === true &&', 'const hidden = !state.attention &&'],
   'keep-motion-after-admission': ["const pending = !confirmed && item?.status !== 'failed' && status === 'waiting' && item?.inputSubmission?.observation === 'owned'", "const pending = item?.status !== 'failed'"],
-  'disable-identical-inspection': ["page === 'status' && repeatsBody()", 'false'],
+  'disable-identical-inspection': ["children == null || repeatsBody?.()", 'children == null'],
   'collapse-different-original': ['item.content === nativeText', 'true'],
   'collapse-partial-native': ['original.readingRange || body.readingRange || ', ''],
   'mount-original-with-record': ['{recordDetails}', '{recordDetails}{children}'],
@@ -31,19 +33,21 @@ const changes: Record<string, [string, string]> = {
   'inline-linked-original': ['const showInline = !page && (!compact || readingInline)', "const showInline = page === 'original' || !page && (!compact || readingInline)"],
   'discard-dialog-passages': [`!body.contains(node.closest('[role="dialog"]'))`, `!node.closest('[role="dialog"]')`],
   'ignore-linked-location': ['if (!reveal) return', 'if (true) return'],
-  'ignore-document-visibility': ["animation={visible ? 'spin' : 'none'}", 'animation="spin"']
+  'separate-primary-input': ["item.inputRef?.kind === 'prompt' && speaker?.role === 'human'", 'false'],
+  'ignore-document-visibility': ["animation={visible ? 'orbit' : 'none'}", 'animation="orbit"']
 }
 const mutation = process.env.AGENTMUX_SEND_RECEIPT_MUTATION
 if (mutation && !changes[mutation]) throw new Error('Unknown send receipt mutation: ' + mutation)
 export default defineConfig({ ...base, cacheDir: '.cache/conversation-send-receipts', plugins: [...base.plugins ?? [], {
   name: 'send-receipt-effective-source', enforce: 'pre', transform(source, id) {
     const path = relative(root, id.split('?')[0]!)
-    if (![policy, component, speaker, linked, actions, native, message, raw, popover].includes(path)) return
-    const target = mutation === 'discard-dialog-passages' ? actions
+    if (![policy, component, captured, mark, speaker, linked, actions, native, message, raw, popover].includes(path)) return
+    const target = mutation === 'separate-primary-input' ? captured : mutation === 'ignore-document-visibility' ? mark
+      : mutation === 'discard-dialog-passages' ? actions
       : ['inline-linked-original', 'ignore-linked-location', 'disable-identical-inspection', 'mount-original-with-record'].includes(mutation ?? '') ? linked
       : mutation === 'collapse-partial-native' ? native : mutation === 'remove-original-actions' ? message
       : mutation === 'drop-human-display-name' ? speaker
-      : ['ignore-document-visibility', 'repeat-adopted-preview', 'drop-accepted-tail', 'mislabel-failed-send', 'collapse-different-original'].includes(mutation ?? '') ? component : policy
+      : ['repeat-adopted-preview', 'drop-accepted-tail', 'mislabel-failed-send', 'collapse-different-original'].includes(mutation ?? '') ? component : policy
     const replacement = mutation && path === target ? changes[mutation]! : undefined
     if (replacement && source.split(replacement[0]).length !== 2) throw new Error('Send receipt mutation anchor is not unique: ' + mutation)
     const code = replacement ? source.replace(...replacement) : source
