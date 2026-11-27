@@ -60,6 +60,7 @@ const attempts = reading ? [
   { name: 'baseline-native', target: 'native', pattern: 'live reconnect preserves the original Native' },
   { name: 'baseline-cold-reading', target: 'native', pattern: 'cold rebuild' },
   { name: 'skip-cold-reading', target: 'native', mutation: 'skip-cold-reading', pattern: 'cold rebuild preserves the retained reading' },
+  { name: 'skip-old-reading-cut', target: 'reading', mutation: 'skip-old-reading-cut', pattern: 'cold rebuild restores the exact old cut' },
   { name: 'ignore-region-move', target: 'native', mutation: 'ignore-region-move', pattern: 'cold rebuild preserves reading after promotion' },
   { name: 'accept-newer-reading-cut', target: 'reading', mutation: 'accept-newer-reading-cut', pattern: 'cold rebuild rejects identical rows' },
   { name: 'accept-reading-after-gap', target: 'reading', mutation: 'accept-reading-after-gap', pattern: 'cold rebuild rejects reading saved after a byte gap' },
@@ -162,15 +163,15 @@ for (const attempt of attempts) {
       assert.equal(code, 0, log); assert.equal(suite.success, true)
       if (attempt.target === 'native' && attempt.pattern.startsWith('cold rebuild')) {
         const rebuilt = activity.filter(row => row.event === 'reading-rebuilt')
-        assert.ok(rebuilt.some(row => row.originalDisposed && row.liveOutput && row.acceptedInputBytes === 0 &&
+        assert.ok(rebuilt.some(row => row.originalDisposed && row.coldOutput && row.liveOutput && row.acceptedInputBytes === 0 &&
           row.row === 300 && row.line === 'ORIGINAL299' && row.selection === 'ORIGINAL299'),
         'The original Run preserves the same position and selected cells across actual xterm disposal')
         if (attempt.name === 'baseline-cold-reading') {
           assert.ok(rebuilt.some(row => row.scenario === 'preserves reading after promotion' &&
-            row.originalDisposed && row.liveOutput && row.row === 300 && row.selection === 'ORIGINAL299'),
+            row.originalDisposed && row.coldOutput && row.liveOutput && row.row === 300 && row.selection === 'ORIGINAL299'),
           'The Region carries its reading into the Tab that the actual promotion creates')
           assert.ok(rebuilt.some(row => row.scenario === 'leaves replaced history unselected' &&
-            row.originalDisposed && row.liveOutput && row.selection === ''),
+            row.originalDisposed && row.coldOutput && row.liveOutput && row.selection === ''),
           'Replaced history stays readable without an unrelated selection')
         }
       } else if (attempt.target === 'native') assert.ok(activity.some(row =>

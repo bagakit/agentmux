@@ -70,8 +70,9 @@ async function idle() {
   })
 }
 async function deliver(event: RuntimeEvent) { await act(async () => receive(event)); await idle() }
-async function ready(value: SessionAttachResult, readingPlacement?: TerminalReadingPlacement) {
-  vi.spyOn(api.sessions, 'attach').mockResolvedValue(value)
+async function ready(value: SessionAttachResult, readingPlacement?: TerminalReadingPlacement, firstAttachError?: Error) {
+  const attach = vi.spyOn(api.sessions, 'attach').mockResolvedValue(value).mockClear()
+  if (firstAttachError) attach.mockRejectedValueOnce(firstAttachError)
   const tab = createWorkbenchTab(origin.tabId, { regionId: origin.regionId, kind: 'terminal', phase: 'attached',
     workspaceId: origin.workspaceId, sessionId: readingPlacement?.workbenchSessionId ?? session.id })
   useAppStore.setState({ config: configuration, sessions: [value.session], tabs: { [tab.id]: tab },
@@ -108,6 +109,72 @@ afterEach(async () => {
   document.body.replaceChildren(); vi.restoreAllMocks(); vi.unstubAllGlobals()
 })
 const history = '\x1bc' + Array.from({ length: 800 }, (_, index) => 'ROW' + String(index).padStart(3, '0')).join('\r\n')
+
+it.each(['retained row', 'active screen', 'evicted duplicate', 'reflow'] as const)(
+  'cold rebuild restores the exact old cut before applying its tail (%s)', async scenario => {
+  const seedId = 'a3ed668c-8f03-46e4-9e9d-55dcbe095ba2'
+  const prefix = '\r\nSHOWN-BEFORE-CLOSING'
+  const fenceAfterPrefix = fence + encoder.encode(prefix).length
+  const active = scenario === 'active screen'
+  const evicted = scenario === 'evicted duplicate'
+  const resized = scenario === 'reflow'
+  const terminalRead = (replay: string, throughByte: number, resizes: AgentMuxTerminalResize[] = []) => {
+    const result = attachment(history, replay, fence, resizes)
+    if (result.terminal.type !== 'basic-vt') throw new Error('Expected the original terminal seed')
+    result.terminal.checkpoint.readPosition = { seedId, throughByte, resizeRevision: 3 }
+    result.terminal.checkpoint.historyPolicy = { status: 'observed', scrollbackRows: 1000 }
+    return result
+  }
+  const original = await ready(terminalRead('', fence))
+  await deliver(output(fence, prefix))
+  const activeRow = original.buffer.normal.baseY + original.buffer.normal.cursorY
+  const selectedRow = active ? activeRow : 300
+  await act(async () => { if (!active) original.scrollToLine(selectedRow); original.select(0, selectedRow, active ? 20 : 6) })
+  expect(original.getSelection()).toBe(active ? 'SHOWN-BEFORE-CLOSING' : 'ROW300')
+
+  await act(async () => root.unmount())
+  root = createRoot(container)
+  fixture.terminals.length = 0
+  const tail = evicted ? '\r\nROW300'.repeat(1200) : '\r\x1b[2KCHANGED-AFTER-CLOSING\r\n\x1b[6n'
+  const after = await ready(terminalRead(prefix + tail, fenceAfterPrefix, resized
+    ? [{ throughByte: fenceAfterPrefix, resizeRevision: 4, size: { cols: 72, rows: 24 } }]
+    : []))
+  expect(api.sessions.attach).toHaveBeenLastCalledWith(session.control, 0, {
+    kind: 'terminal-read', position: { seedId, throughByte: fenceAfterPrefix, resizeRevision: 3 }
+  })
+  if (evicted) expect(after.buffer.normal.getLine(300)?.translateToString(true)).toBe('ROW300')
+  else expect(after.buffer.normal.getLine(activeRow)?.translateToString(true)).toBe('CHANGED-AFTER-CLOSING')
+  if (scenario === 'retained row') expect(after.buffer.normal.viewportY).toBe(300)
+  if (active) expect(after.buffer.normal.viewportY).toBe(after.buffer.normal.baseY)
+  expect(after.getSelection()).toBe(scenario === 'retained row' ? 'ROW300' : '')
+  expect(api.sessions.write).not.toHaveBeenCalled()
+})
+
+it('cold rebuild rejects an expired read position and reconnects the original input', async () => {
+  const seedId = '8ff30d99-6cad-4711-83b4-4df115e878e2'
+  const original = attachment(history)
+  if (original.terminal.type !== 'basic-vt') throw new Error('Expected the original terminal seed')
+  original.terminal.checkpoint.readPosition = { seedId, throughByte: fence, resizeRevision: 3 }
+  const reader = await ready(original)
+  await act(async () => { reader.scrollToLine(300); reader.select(0, 300, 6) })
+  await act(async () => root.unmount())
+  root = createRoot(container)
+  fixture.terminals.length = 0
+
+  const expired = Object.assign(new Error('Original terminal read expired'), {
+    code: 'TERMINAL_READ_POSITION_UNAVAILABLE'
+  })
+  const current = await ready(attachment(history, '\r\nCURRENT-ORIGINAL-RUN'), undefined, expired)
+  expect(vi.mocked(api.sessions.attach).mock.calls).toEqual([
+    [session.control, 0, { kind: 'terminal-read', position: original.terminal.checkpoint.readPosition }],
+    [session.control, 0]
+  ])
+  expect(current.buffer.normal.getLine(current.buffer.normal.length - 1)?.translateToString(true)).toBe('CURRENT-ORIGINAL-RUN')
+  expect(current.buffer.normal.viewportY).toBe(current.buffer.normal.baseY)
+  expect(current.getSelection()).toBe('')
+  await act(async () => { current.input('approved-input', true) })
+  expect(vi.mocked(api.sessions.write).mock.calls[0]?.slice(0, 3)).toEqual([session.control, 'approved-input', 'user'])
+})
 
 it('cold rebuild restores the original reading through an explicit source in a local Region', async () => {
   const placement = { tabId: origin.tabId, regionId: origin.regionId,

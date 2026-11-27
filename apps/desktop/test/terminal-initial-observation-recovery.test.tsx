@@ -529,11 +529,9 @@ it.each(['preserves the retained reading', 'preserves reading after promotion', 
     expect(observation(session)).toBeFalsy()
     root = createRoot(container)
     const whileCold = 'LIVE-WHILE-XTERM-ABSENT'
-    if (!preserves) {
-      await writeFile(output, '\r\x1b[2KREPLACED799\r\n' + whileCold)
-      await until(() => client.readRunReplay(session.control.run),
-        value => value.replay.map(chunk => chunk.data).join('').includes(whileCold), 'original Run advances with no view')
-    }
+    await writeFile(output, (preserves ? '\r\n' : '\r\x1b[2KREPLACED799\r\n') + whileCold)
+    await until(() => client.readRunReplay(session.control.run),
+      value => value.replay.map(chunk => chunk.data).join('').includes(whileCold), 'original Run advances with no view')
     expect(fixture.terminals).toEqual([original])
 
     const began = performance.now()
@@ -542,9 +540,9 @@ it.each(['preserves the retained reading', 'preserves reading after promotion', 
     const replacement = fixture.terminals[1]!
     expect(replacement).not.toBe(original)
     const rebuildMs = performance.now() - began
+    expect(text(replacement)).toContain(whileCold)
     if (preserves) expect(reading(replacement)).toEqual({ row: 300, line: 'ORIGINAL299', selection: 'ORIGINAL299' })
     else {
-      expect(text(replacement)).toContain(whileCold)
       expect(text(replacement)).toContain('REPLACED799')
       expect(text(replacement)).not.toContain('ORIGINAL799')
       expect(reading(replacement).row).toBe(replacement.buffer.active.baseY)
@@ -559,7 +557,7 @@ it.each(['preserves the retained reading', 'preserves reading after promotion', 
     expect(scope.nativeProcessId).toBe(nativePid)
     await originalRunRemains(session, placement)
     resource({ event: 'reading-rebuilt', scenario, runId: run.runId, pid: run.pid, nativePid,
-      originalDisposed: true, ...afterLive, rebuildMs, liveOutput: true, acceptedInputBytes: 0 })
+      originalDisposed: true, ...afterLive, rebuildMs, coldOutput: true, liveOutput: true, acceptedInputBytes: 0 })
   }, 40000
 )
 
