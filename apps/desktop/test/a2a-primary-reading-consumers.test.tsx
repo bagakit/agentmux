@@ -18,6 +18,7 @@ import { useAppStore } from '../src/renderer/src/store'
 import { createClientUiRoot } from './helpers/client-ui-render'
 import { activityReadingProps } from './helpers/activity-reading-props'
 import { desktopConversationReadBridge } from './helpers/conversation-read-bridge'
+import { holdSourceOpening, settledConversationOpening } from '../../../packages/core/test/helpers/settled-conversation-opening'
 import { hostedTestClient } from '../../../packages/core/test/helpers/hosted-runtime-port'
 import { a2aPrimaryReadingFixture, body, messageId, senderSessionId, wire, metadataResultAt, metadataSentAt, type MetadataScene } from './helpers/a2a-primary-reading-fixture'
 
@@ -50,8 +51,16 @@ async function desktopReader() {
   return vi.spyOn(api.sessions, 'readMessage').mockImplementation((reference, messageId, notificationId) => rpc.call('message.read', { hostId: reference.hostId, messageId, ...(notificationId ? { notificationId } : {}) }))
 }
 function originalCard() { return document.querySelector<HTMLElement>('[data-a2a-original-message-id]') }
+async function waitForUnifiedNotice() {
+  await vi.waitFor(() => {
+    const notice = document.querySelector('[data-a2a-notification-id]')
+    expect(notice?.querySelectorAll('[data-original-contribution]')).toHaveLength(2)
+    expect(originalCard()?.textContent).toContain('原始协作消息')
+  }, { timeout: 6_000 })
+}
 async function assertPrimary() {
   await vi.waitFor(() => expect(originalCard()?.textContent).toContain('原始协作消息'))
+  await waitForUnifiedNotice()
   const notice = document.querySelector('[data-a2a-notification-id]')!
   expect(notice.classList.contains('conversation-a2a-notice')).toBe(true)
   expect(notice.querySelector(':scope > .log-turn__head')).toBeNull()
@@ -96,6 +105,32 @@ it('the actual Desktop Activity Reader presents one right Agent original with bo
   expect(read).toHaveBeenCalledExactlyOnceWith(f.reference, messageId, f.key.submissionId)
 })
 
+it('keeps an opened saved notice and its exact original body mounted as the native adoption joins', async () => {
+  const read = await desktopReader()
+  const provider = f.client.providers.get('codex')
+  const nativeRead = provider.readSessionHistoryPage!.bind(provider), opening = holdSourceOpening()
+  vi.spyOn(provider, 'readSessionHistoryPage').mockImplementationOnce(async input => { await opening.promise; return nativeRead(input) })
+  try {
+    await render(<ActivityView {...activityReadingProps({ control: f.reference })} />)
+    await vi.waitFor(() => expect(originalCard()?.textContent).toContain('原始协作消息'))
+    const body = originalCard()!.querySelector('.log-turn__body')
+    const details = host.querySelector<HTMLDetailsElement>('.conversation-a2a-notice__details')!
+    expect(details.querySelectorAll('[data-original-contribution]')).toHaveLength(1)
+    await act(async () => details.querySelector('summary')!.click())
+    const protocol = details.querySelector<HTMLDetailsElement>('.conversation-a2a-notice__protocol')!
+    await act(async () => protocol.querySelector('summary')!.click())
+    await act(async () => opening.resolve())
+    await waitForUnifiedNotice()
+    expect(originalCard()!.querySelector('.log-turn__body')).toBe(body)
+    expect(host.querySelector('.conversation-a2a-notice__details')).toBe(details)
+    expect(details.open).toBe(true)
+    expect(protocol.open).toBe(true)
+    expect(details.querySelector('.conversation-a2a-notice__protocol')).toBe(protocol)
+    expect(protocol.querySelector('pre')?.textContent).toBe(wire)
+    expect(read).toHaveBeenCalledExactlyOnceWith(f.reference, messageId, f.key.submissionId)
+  } finally { opening.resolve() }
+})
+
 it('reads a saved A2A notice once across separated source pages and keeps its adoption independently inspectable', async () => {
   const { agentSessionId } = f.reference
   const actualPointRead = f.store[readCommittedCapturedRecord].bind(f.store)
@@ -111,7 +146,8 @@ it('reads a saved A2A notice once across separated source pages and keeps its ad
     const input = { ...f.reference, maxBytes: 2 ** 20, limit: 1, ...(!cursor ? { inputProjection: 'committed' as const } : {}) }
     let pending: ConversationWindowAssembly | undefined
     do {
-      const page = await f.client.readAgentConversation({ ...input, ...(cursor ? { cursor } : {}) })
+      const page = cursor ? await f.client.readAgentConversation({ ...input, cursor })
+        : await settledConversationOpening(request => f.client.readAgentConversation(request), input)
       const delivery = consumeConversationWindowPage(page, pending)
       if (delivery.kind === 'complete') {
         views.add(delivery.snapshot.window.view!)
@@ -177,6 +213,7 @@ it('Desktop selection of an original body retains the canonical notification rec
   const select = vi.fn()
   await render(<ActivityView {...activityReadingProps({ control: f.reference, onSelectAnnotation: select })} />)
   await vi.waitFor(() => expect(originalCard()?.textContent).toContain('原始协作消息'))
+  await waitForUnifiedNotice()
   const text = originalCard()!.querySelector<HTMLElement>('.log-turn__text')!
   const walker = document.createTreeWalker(text, NodeFilter.SHOW_TEXT)
   let heading: Node | null = null
@@ -204,6 +241,7 @@ it('Desktop locates the canonical notice group and the exact captured source thr
     <button data-locate="captured" onClick={() => { void reveal(captured).then(complete) }}>Locate captured</button>
   </>} />)
   await vi.waitFor(() => expect(originalCard()?.textContent).toContain('原始协作消息'))
+  await waitForUnifiedNotice()
   await act(async () => host.querySelector<HTMLButtonElement>('[data-locate="canonical"]')!.click())
   await vi.waitFor(() => expect(complete).toHaveBeenLastCalledWith({ kind: 'located' }))
   expect(document.activeElement).toBe(host.querySelector('.conversation-a2a-notice'))

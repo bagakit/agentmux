@@ -31,6 +31,10 @@ export const messageMetadataMutations = [
     before: '<RecordedTime at={at} renderClock={timeFormatter} withDate={acrossDays}', after: '<RecordedTime at={message.notification?.resultRecordedAt ?? at} renderClock={timeFormatter} withDate={acrossDays}' },
   { name: 'batch-repeats-notice-per-member', path: 'packages/client-ui/src/components/ConversationA2AReferences.tsx', tests: shared,
     before: '...metadata} hideNotification />', after: '...metadata} hideNotification={false} />' },
+  { name: 'remount-saved-notice-after-adoption', path: 'packages/client-ui/src/lib/conversation-records.ts', tests: consumers,
+    before: 'savedNotice ? { presentationKey: savedNotice.id }', after: 'savedNotice ? { presentationKey: record.id }' },
+  { name: 'close-notice-source-after-adoption', path: 'packages/client-ui/src/components/ConversationMessage.tsx', tests: consumers,
+    before: 'a2aNotificationId, origin?.id ?? recordSourceKey', after: 'a2aNotificationId, recordSourceKey' },
   { name: 'cached-unknown-never-reconciles', path: 'packages/client-ui/src/components/ConversationA2AReferences.tsx', tests: shared,
     before: 'current?.message && current.attempt === attempt', after: 'current?.message' }
 ]

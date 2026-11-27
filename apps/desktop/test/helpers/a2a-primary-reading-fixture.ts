@@ -7,6 +7,7 @@ import { consumeConversationWindowPage } from '@agentmux/core/conversation'
 import { projectConversationWindow } from '@agentmux/client-ui/conversation-records'
 import { createNativeInputCorrelation } from '../../../../packages/core/src/native-input-correlation'
 import { source, turn, user, jsonl } from '../../../../packages/core/test/helpers/codex-paginated'
+import { settledConversationOpening } from '../../../../packages/core/test/helpers/settled-conversation-opening'
 import { nativeHistoryFixture } from '../../../../packages/core/test/fixtures/native-history-session'
 
 export const messageId = 'original-collaboration-message'
@@ -95,7 +96,7 @@ export async function a2aPrimaryReadingFixture(multipleSenders = false, metadata
   const saved = await Promise.all(originals.map(message => f.client.readMessage({ messageId: message.envelope.messageId,
     ...(metadata ? { notificationId: key.submissionId } : {}) })))
   expect(saved.every(message => message !== null)).toBe(true)
-  const page = await f.client.readAgentConversation({ ...reference, limit: 100 })
+  const page = await settledConversationOpening(input => f.client.readAgentConversation(input), { ...reference, limit: 100 })
   const assembled = consumeConversationWindowPage(page)
   expect(assembled.kind, 'The bounded original notice frame must complete').toBe('complete')
   if (assembled.kind !== 'complete') throw Error('Expected the bounded original notice frame')
