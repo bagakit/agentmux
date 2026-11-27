@@ -1,3 +1,4 @@
+import './helpers/raw-input-private-state.js'
 import { fixturePath } from './helpers/fixture-values.js'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { AttachedSnapshot, RunInfo } from '@ctxmux/sdk'
