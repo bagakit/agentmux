@@ -198,3 +198,48 @@ it('reconstructs the reflowed prefix immediately and preserves its saved mode fo
     original.dispose()
   }
 })
+
+it('preserves the visible Unicode anchor in a real checkpoint seed before consuming the original tail', async () => {
+  // Seed exported by the private ctxmux PTY at byte 13 of off-wide-then-combine.
+  // The last cell is still A. Mode-restoring escapes must precede its repaint.
+  const seed = Buffer.from([
+    'G2MbW20bW0gbW0obWzNDQRtbSBtbbQ0KG1syOzFIG1ttDQobWzE7NEhBG1tyG1s/NmwbW0gb',
+    'W20bNxtbMTszchtbPzZsG1sxOzRIQRtbbRtbPzI1aBs+G1s/MWwbWz8yMDA0bBtbPzdsG1sx',
+    'OzRIQRtbPzdoG1tyG1s/NmwbW0gbW20bNxtbMTszchtbPzZsG1sxOzRIQRtbbRtbPzI1aBs+',
+    'G1s/MWwbWz8yMDA0bBtbPzdsG1sxOzRIQQ==',
+  ].join(''), 'base64')
+  const size = { cols: 4, rows: 3 }
+  const checkpoint: AgentMuxTerminalCheckpoint = {
+    runId: 'unicode-anchor-fixture', throughByte: 13, resizeRevision: 0, size, restoreSize: size,
+    restoreScrollbackRows: null, resizeAfterRestoreBytes: 112, historyPolicy: {
+      status: 'observed', scrollbackRows: 10_000
+    }
+  }
+  const core = new AgentTerminalScreen(size.cols, size.rows)
+  const desktop = browserTerminal(size.cols, size.rows)
+  try {
+    await Promise.all([
+      core.restore(checkpoint, seed),
+      applyTerminalCheckpoint(desktop, checkpoint, seed, {
+        scrollbackRows: 10_000, write: bytes => browserWrite(desktop, bytes)
+      })
+    ])
+    for (const [tail, expected] of [['', 'A'], ['\u0301', 'A\u0301'], ['B', 'B']]) {
+      if (tail) {
+        const bytes = encode(tail)
+        await Promise.all([coreWrite(core, bytes), browserWrite(desktop, bytes)])
+      }
+      const grid = core.snapshot()
+      expect(grid).toEqual(viewport(desktop))
+      expect(grid.cursor).toEqual({ row: 0, column: 4 })
+      expect(grid.lines[0]!.cells[2]!.chars).toBe('')
+      expect(grid.lines[0]!.cells[3]!.chars).toBe(expected)
+      const layout = cellLayout(desktop)
+      expect(layout.rows[0]!.widths).toEqual([1, 1, 1, 1])
+      expect(cellLayout(coreParser(core))).toEqual(layout)
+    }
+  } finally {
+    desktop.dispose()
+    core.dispose()
+  }
+})
