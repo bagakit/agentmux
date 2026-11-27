@@ -133,7 +133,7 @@ it('actual Claude declaration separators use shared Markdown paragraphs while pr
     const parsed = parseAgentMuxMessagePrefix(f.messages[index]!.content)!; expect(parsed).not.toBeNull(); expect(parsed.declaredContexts).toEqual([{ raw: context }]); expect(parsed.body).toBe(variant.body)
     const row = turn(f.ids[index]!), p = paragraph(row); expect(p.textContent).toBe('Clarify goal'); expect(p.classList.contains('md-paragraph')).toBe(true)
     expect([...p.childNodes].map(node => node.nodeName)).toEqual(['#text'])
-    expect(row.querySelectorAll('.log-turn__declared-context')).toHaveLength(1); await copy(row, variant.wire)
+    expect(row.querySelectorAll('[aria-label="查看 AMUX 协议"]')).toHaveLength(1); await copy(row, variant.wire)
   }
   await originalWindow(f)
 })
@@ -163,7 +163,7 @@ it('actual Claude declaration tails preserve four-space Markdown code and indent
   const codeRow = turn(f.ids[0]!), codeElement = codeRow.querySelector('code'); expect(codeElement).not.toBeNull(); expect(codeElement!.textContent).toBe('const indentation = "four spaces"  ')
   expect(codeRow.querySelector('strong')?.textContent).toBe('The original code remains readable.'); await copy(codeRow, code)
   expect(parseAgentMuxMessagePrefix(f.messages[1]!.content)?.body).toBe('\n\n' + XML_TAIL)
-  const literalRow = turn(f.ids[1]!); expect(literalRow.querySelectorAll('.log-turn__declared-context')).toHaveLength(1)
+  const literalRow = turn(f.ids[1]!); expect(literalRow.querySelectorAll('[aria-label="查看 AMUX 协议"]')).toHaveLength(1)
   expect(literalRow.querySelector('pre code')?.textContent).toBe('<amux from="amux">Original indented literal.</amux>  ')
   expect(literalRow.querySelector('pre code amux')).toBeNull(); await copy(literalRow, literal)
   await originalWindow(f)
@@ -172,14 +172,16 @@ it('actual Claude declaration tails preserve four-space Markdown code and indent
 it('actual three-record reading keeps IDs, unknown facts, paragraph DOM and Range, disclosure, scroll, stored draft and complete raw Copy across rerender', async () => {
   const f = await fixture([plain, contextOnly.text, code]); await draw(f)
   expect(f.ids).toEqual(['spacing-original-1', 'spacing-original-2', 'spacing-original-3'])
-  const row = turn(f.ids[0]!), p = paragraph(row), body = row.querySelector('.log-turn__text')!, disclosure = row.querySelector<HTMLDetailsElement>('details.log-turn__declared-context')!
+  const row = turn(f.ids[0]!), p = paragraph(row), body = row.querySelector('.log-turn__text')!
+  await act(async () => row.querySelector<HTMLButtonElement>('button[aria-label="查看 AMUX 协议"]')!.click())
+  const disclosure = row.querySelector<HTMLDetailsElement>('details.log-turn__declared-context')!
   expect(p.textContent).toBe('Clarify goal'); expect(disclosure).not.toBeNull(); await act(async () => { disclosure.open = true; disclosure.dispatchEvent(new Event('toggle')) })
   const text = p.firstChild; expect(text).not.toBeNull(); expect(text!.nodeType).toBe(Node.TEXT_NODE)
   const range = document.createRange(); range.setStart(text!, 0); range.setEnd(text!, 7); window.getSelection()!.addRange(range)
   const feed = host.querySelector<HTMLElement>('.activity-feed'); expect(feed).not.toBeNull(); feed!.scrollTop = 167
   await draw(f, 'working'); expect(turn(f.ids[0]!)).toBe(row); expect(paragraph(row)).toBe(p); expect(row.querySelector('.log-turn__text')).toBe(body)
   expect(row.querySelector('details.log-turn__declared-context')).toBe(disclosure); expect(disclosure.open).toBe(true); expect(range.startContainer).toBe(text); expect(window.getSelection()!.toString()).toBe('Clarify'); expect(feed!.scrollTop).toBe(167)
-  const noTail = turn(f.ids[1]!); expect(parseAgentMuxMessagePrefix(contextOnly.text)?.body).toBe(''); expect(noTail.querySelectorAll('.log-turn__text p.md-paragraph')).toHaveLength(0); expect(noTail.querySelectorAll('.log-turn__declared-context')).toHaveLength(1)
+  const noTail = turn(f.ids[1]!); expect(parseAgentMuxMessagePrefix(contextOnly.text)?.body).toBe(''); expect(noTail.querySelectorAll('.log-turn__text p.md-paragraph')).toHaveLength(0); expect(noTail.querySelectorAll('[aria-label="附带说明"]')).toHaveLength(1)
   expect(row.querySelector('.log-turn__who')?.textContent).toBe('You'); expect(row.querySelector('.log-turn__declared-source')).toBeNull(); await copy(row, plain); await originalWindow(f)
   if (process.env.AGENTMUX_CONTEXT_SPACING_SCENE_OUTPUT) {
     const output = resolve(process.env.AGENTMUX_CONTEXT_SPACING_SCENE_OUTPUT); await mkdir(resolve(output, '..'), { recursive: true })

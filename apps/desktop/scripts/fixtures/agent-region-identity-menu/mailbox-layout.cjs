@@ -281,7 +281,10 @@ module.exports = async function ({ win, evaluate, waitFor, visible, painted, cli
       await click(back); await waitFor(`${journal}.length===2`)
       await reveal(`${journal}[1]`); await click(`${journal}[1]`)
       await waitFor(`${inputDetail}?.querySelector('.log-turn__body')?.textContent.includes('原文唯一尾段-dark-380-202-完整保留')`)
+      const declaration = `${inputDetail}.querySelector('button[aria-label="查看 AMUX 协议"]')`
+      await reveal(declaration); await click(declaration)
       assert.equal(await evaluate(`${inputDetail}.querySelector('.log-turn__declared-context pre')?.textContent`), '<amux>原平台上下文-dark-380</amux>', 'Wire boundary retains its wrapper in the original context disclosure')
+      await click(`${inputDetail}.querySelector('.conversation-detail-popover__head button')`)
       await reveal(journalCopy); await click(journalCopy); await waitFor('identityMenu.facts().clipboard.at(-1)===identityMenu.mailboxLayoutFacts().inputCopies[1]')
       await click(back); await waitFor(`${journal}.length===2`)
       // Fill remains an explicit action on the same original MID, preserving existing draft text.

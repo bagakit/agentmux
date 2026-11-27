@@ -103,6 +103,7 @@ it('held-open native writer reaches shared Conversation and preserves original n
     expect(current?.observationError).toBeNull()
     const body = host.querySelector<HTMLElement>('[data-native-record-id="original"] .log-turn__body p')!
     expect(body.textContent).toBe(BODY)
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-native-record-id="original"] button[aria-label="查看 AMUX 协议"]')!.click())
     const context = host.querySelector<HTMLDetailsElement>('[data-native-record-id="original"] .log-turn__declared-context')!
     expect(context).not.toBeNull(); context.open = true
     expect(context.open).toBe(true)

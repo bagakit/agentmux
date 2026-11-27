@@ -198,3 +198,58 @@ it('keeps incomplete declarations literal and ordinary native input on its exist
   await click('[aria-label="Message details"]')
   expect(find('.conversation-input-details__facts').textContent).toContain('Not recorded · shown as You')
 })
+
+
+it('shows the authored tail immediately and reads ordinary declarations from the header in wire order', async () => {
+  const long = composeOutboundMessage({ amux: Array.from({ length: 80 }, () => 'Supporting instructions.').join('\n') })
+  const second = composeOutboundMessage({ amux: '第二段说明' })
+  const wire = long + '\n\n' + second + '\n\n请核对这句话。'
+  const message = () => card({ speaker: { role: 'human', id: 'sender' }, content: wire })
+  await render(message())
+  const paragraph = find('.log-turn__body p')
+  expect(paragraph.textContent).toBe('请核对这句话。')
+  expect(element.textContent).not.toContain('Declared context')
+  expect(element.textContent).not.toContain('Supporting instructions.')
+  expect(element.querySelectorAll('.log-turn__head [aria-label="查看 AMUX 协议"]')).toHaveLength(1)
+  await click('[aria-label="查看 AMUX 协议"]')
+  const inspector = find('[role="dialog"][aria-label="AMUX 协议"]')
+  expect([...inspector.querySelectorAll('pre')].map(raw => raw.textContent)).toEqual([long, second])
+  await render(message())
+  expect(find('.log-turn__body p')).toBe(paragraph)
+  expect(find('[role="dialog"]')).toBe(inspector)
+  await click('[aria-label="关闭AMUX 协议"]')
+  expect(element.querySelector('[role="dialog"]')).toBeNull()
+  expect(document.activeElement).toBe(find('[aria-label="查看 AMUX 协议"]'))
+  await click('[aria-label="Message details"]')
+  expect(find('[role="dialog"][aria-label="消息信息"]').textContent).toContain('original-record')
+  expect(element.textContent).not.toContain('Supporting instructions.')
+  await click('[aria-label="Copy message"]')
+  expect(copy).toHaveBeenCalledExactlyOnceWith(wire, expect.any(Function))
+})
+
+it('keeps a single named entry for a context-only message and never invents an empty paragraph', async () => {
+  await render(card({ content: context }))
+  expect(element.querySelector('[aria-label="查看 AMUX 协议"]')).toBeNull()
+  expect(element.querySelector('.log-turn__body p')).toBeNull()
+  await click('.log-turn__body [aria-label="附带说明"]')
+  expect(find('[role="dialog"] pre').textContent).toBe(context)
+})
+
+it('dismisses an open protocol inspector when the original work surface is hidden or removed', async () => {
+  const scope = document.createElement('section')
+  element.before(scope); scope.append(element)
+  try {
+    await render(card({ content: context + '\n\nRead this.' }))
+    const control = '[aria-label="查看 AMUX 协议"]'
+    for (const attribute of ['hidden', 'inert', 'aria-hidden']) {
+      await click(control)
+      expect(find('[role="dialog"]').getAttribute('aria-label')).toBe('AMUX 协议')
+      await act(async () => { scope.setAttribute(attribute, attribute === 'aria-hidden' ? 'true' : ''); await new Promise(resolve => setTimeout(resolve, 0)) })
+      scope.removeAttribute(attribute)
+      expect(find(control).getAttribute('aria-expanded')).toBe('false')
+    }
+    await click(control)
+    await act(async () => { scope.remove(); await new Promise(resolve => setTimeout(resolve, 0)) })
+    expect(element.querySelector('[role="dialog"]')).toBeNull()
+  } finally { document.body.append(element); scope.remove() }
+})

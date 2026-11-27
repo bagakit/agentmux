@@ -82,7 +82,8 @@ async function fixture(provider: 'claude' | 'codex', bodies: readonly string[]) 
   const messages = projectSessionUserMessages({ agentSessionId: native.session.agentSessionId, historyPage: page })
   expect(messages.map(message => [message.rawId, message.author.kind, message.recordedAt])).toEqual(ids.map(id => [id, 'unknown', undefined]))
   expect(messages.map(message => message.content)).toEqual(bodies)
-  const describeSpeaker = vi.fn(() => ({ name: 'You' }))
+  const readSenderDetails = vi.fn()
+  const describeSpeaker = vi.fn(() => ({ name: 'You', readDetails: readSenderDetails }))
   const readOriginalPage = native.client['readSessionHistoryPage']
   const transport = native.options ? { commandOverride: native.options.commandOverride, args: native.options.args, env: native.options.env } : {}
   const read = vi.fn(async function (this: AgentMuxClient, ...args: Parameters<typeof readOriginalPage>) {
@@ -93,7 +94,7 @@ async function fixture(provider: 'claude' | 'codex', bodies: readonly string[]) 
   native.client['readSessionHistoryPage'] = read
   closes.push(() => { native.client['readSessionHistoryPage'] = readOriginalPage })
   await desktopConversationReadBridge(native, closes)
-  const f = { ...native, ids, bodies, page, messages, describeSpeaker, read, originalSessions }
+  const f = { ...native, ids, bodies, page, messages, describeSpeaker, readSenderDetails, read, originalSessions }
   return f
 }
 async function codexFixture(bodies: readonly string[], ids: readonly string[]) {
@@ -139,6 +140,11 @@ async function draw(f: Awaited<ReturnType<typeof fixture>>, state: 'done' | 'wor
 }
 function turn(id: string) { const found = host.querySelector<HTMLElement>(`[data-native-record-id="${id}"] .log-turn`); expect(found).not.toBeNull(); return found! }
 function disclosures(row: HTMLElement) { return [...row.querySelectorAll<HTMLDetailsElement>('details.log-turn__declared-context')] }
+async function openProtocol(row: HTMLElement, label = '查看 AMUX 协议') {
+  const button = row.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`); expect(button).not.toBeNull()
+  await act(async () => button!.click())
+  return disclosures(row)
+}
 async function revealBody(row: HTMLElement) {
   const deferred = row.querySelector<HTMLButtonElement>('.conversation-progressive-body__placeholder button')
   if (deferred) await act(async () => deferred.click())
@@ -155,8 +161,8 @@ it('actual Claude producer guide and note disclose original context while the un
   expect(positive.systemContext).toContain(NOTE); expect(positive.systemContext).toContain('AgentMux runtime guide:')
   const parsed = parseAgentMuxMessagePrefix(f.messages[0]!.content)!
   expect(parsed).toEqual({ kind: 'content', sourceLabel: '', declaredAgentSessionId: null, declaredContexts: [{ raw: composeOutboundMessage({ amux: positive.systemContext! }) }], body: '\n\n' + USER_TAIL })
-  const row = turn(f.ids[0]!), contexts = disclosures(row); expect(contexts).toHaveLength(1); expect(contexts[0]!.open).toBe(false)
-  expect(contexts[0]!.querySelector('summary')?.textContent).toBe('Declared context'); expect(contexts[0]!.querySelector('pre')?.textContent).toBe(parsed.declaredContexts![0]!.raw)
+  const row = turn(f.ids[0]!); expect(disclosures(row)).toHaveLength(0); const contexts = await openProtocol(row); expect(contexts).toHaveLength(1); expect(contexts[0]!.open).toBe(false)
+  expect(contexts[0]!.querySelector('summary')?.textContent).toBe('查看原文'); expect(contexts[0]!.querySelector('pre')?.textContent).toBe(parsed.declaredContexts![0]!.raw)
   expect(row.querySelector('.log-turn__who')?.textContent).toBe('You'); expect(row.querySelector('.log-turn__declared-source')).toBeNull()
   expect(row.querySelector('.log-turn__text strong')?.textContent).toBe('Read the original tail')
   expect(row.querySelector('code')?.textContent).toBe('const indentation = "four spaces"  ')
@@ -164,7 +170,9 @@ it('actual Claude producer guide and note disclose original context while the un
   const speakerReads = f.describeSpeaker.mock.calls.slice()
   expect(speakerReads).toContainEqual([{ role: 'unknown', id: 'unknown' }])
   await act(async () => details.click()); expect(row.querySelector('.conversation-input-details__sender')).toBeNull(); expect(row.textContent).toContain('Not recorded · shown as You')
-  expect(f.describeSpeaker.mock.calls).toEqual(speakerReads); await copy(row, positive.text)
+  expect(f.readSenderDetails).not.toHaveBeenCalled()
+  for (const lookup of f.describeSpeaker.mock.calls.slice(speakerReads.length)) expect(lookup).toEqual([{ role: 'unknown', id: 'unknown' }])
+  await copy(row, positive.text)
 })
 
 it('actual Codex reader preserves two consecutive public-composed context-only records without inventing a user tail or sender', async () => {
@@ -172,10 +180,10 @@ it('actual Codex reader preserves two consecutive public-composed context-only r
   const parsed = parseAgentMuxMessagePrefix(contextOnly.text)!; expect(parsed.declaredContexts).toHaveLength(2); expect(parsed.body).toBe('')
   expect(parsed.sourceLabel).toBe(''); expect(parsed.declaredAgentSessionId).toBeNull(); expect(contextOnly.systemContext).not.toContain('First original context.')
   for (const id of f.ids) {
-    const row = turn(id), contexts = disclosures(row); expect(contexts).toHaveLength(2)
-    expect(contexts.map(context => context.querySelector('summary')?.textContent)).toEqual(['Declared context 1', 'Declared context 2'])
+    const row = turn(id), contexts = await openProtocol(row, '附带说明'); expect(contexts).toHaveLength(2)
+    expect(contexts.map(context => context.querySelector('summary')?.textContent)).toEqual(['查看原文 1', '查看原文 2'])
     expect(contexts.map(context => context.querySelector('pre')?.textContent)).toEqual(parsed.declaredContexts!.map(context => context.raw))
-    expect(row.querySelector('.log-turn__text')!.children).toHaveLength(2); expect(row.querySelector('.log-turn__who')?.textContent).toBe('You')
+    expect(row.querySelectorAll('.log-turn__text button[aria-label="附带说明"]')).toHaveLength(1); expect(row.querySelector('.log-turn__who')?.textContent).toBe('You')
     expect(row.querySelector('.log-turn__declared-source')).toBeNull(); await copy(row, contextOnly.text)
   }
   expect(f.ids).toEqual(['original-codex-1', 'original-codex-2'])
@@ -201,14 +209,14 @@ it('actual Claude partial second declarations, unknown attributes and nested str
   const wires = [firstContext.slice(0, -7), firstContext + '\n\n' + firstContext.slice(0, -7), firstContext + '\n\n' + firstContext.replace('<amux>', '<amux from="unknown">'),
     firstContext.replace('First original context.', '<unknown>First original context.</unknown>')]
   expect(wires).toHaveLength(4)
-  // Markdown paragraph boundaries omit separator/trailing newlines; Copy retains the wire.
+  // Markdown can put adjacent literal blocks in one reading element. Compare the rendered text in order and check its exact wire separately.
   const partial = '<amux>\nFirst original context.'
   const paragraphs = [[partial], [firstContext, partial], [firstContext, firstContext.replace('<amux>', '<amux from="unknown">')], [wires[3]!]]
   const f = await fixture('claude', wires); await draw(f)
   for (const [index, wire] of wires.entries()) {
     expect(parseAgentMuxMessagePrefix(wire)).toBeNull(); const row = turn(f.ids[index]!)
     expect(disclosures(row)).toHaveLength(0)
-    expect([...row.querySelectorAll('.log-turn__text [data-markdown-root] > .md-paragraph')].map(block => block.textContent)).toEqual(paragraphs[index])
+    expect([...row.querySelectorAll('.log-turn__text [data-markdown-root] > .md-paragraph')].map(block => block.textContent).join('')).toBe(paragraphs[index]!.map(paragraph => paragraph.replaceAll('\n', ' ')).join(''))
     expect(f.messages[index]!.content).toBe(wire); await copy(row, wire)
   }
 })
@@ -225,14 +233,14 @@ it('actual Claude quote, fenced and inline code, indentation and nonleading lite
   }
   const continuation = parseAgentMuxMessagePrefix(indentedContinuation)!
   expect(continuation.declaredContexts).toHaveLength(1); expect(continuation.body).toBe('\n\n' + INDENTED_LITERAL)
-  const row = turn(f.ids[6]!); expect(disclosures(row)).toHaveLength(1)
+  const row = turn(f.ids[6]!); expect(await openProtocol(row)).toHaveLength(1)
   expect(row.querySelector('.log-turn__text [data-markdown-root] code')?.textContent?.trimEnd()).toBe(INDENTED_LITERAL.trimStart()); await copy(row, indentedContinuation)
 })
 
 it('the accepted Activity retains original declarations, tail Range, DOM, scroll and stored draft without another native read on rerender', async () => {
   const negative = indentedContinuation
   const f = await fixture('claude', [positive.text, contextOnly.text, negative]); await draw(f)
-  const row = turn(f.ids[0]!), body = row.querySelector('.log-turn__text')!, context = disclosures(row)[0]!
+  const row = turn(f.ids[0]!), body = row.querySelector('.log-turn__text')!, context = (await openProtocol(row))[0]!
   await act(async () => { context.open = true; context.dispatchEvent(new Event('toggle')) })
   const selectedElement = body.querySelector('strong'); expect(selectedElement).not.toBeNull()
   const selected = selectedElement!.firstChild!, range = document.createRange(); range.selectNodeContents(selected); window.getSelection()!.addRange(range)
@@ -249,6 +257,6 @@ it('the accepted Activity retains original declarations, tail Range, DOM, scroll
   const reads = f.read.mock.calls.length
   await draw(f)
   expect([...host.querySelectorAll<HTMLElement>('.activity-feed [data-native-record-id]')].map(item => item.dataset.nativeRecordId)).toEqual(f.ids)
-  expect(host.querySelectorAll('.log-turn__declared-context')).toHaveLength(4); expect(host.querySelector('strong')?.textContent).toBe('Read the original tail'); expect(f.read).toHaveBeenCalledTimes(reads)
+  expect(host.querySelectorAll('.log-turn__declared-context')).toHaveLength(1); expect(host.querySelectorAll('button[aria-label="附带说明"],button[aria-label="查看 AMUX 协议"]')).toHaveLength(3); expect(body.querySelector('strong')?.textContent).toBe('Read the original tail'); expect(f.read).toHaveBeenCalledTimes(reads)
   expect(turn(f.ids[0]!)).toBe(row); expect(range.startContainer).toBe(selected); expect(window.getSelection()!.toString()).toBe('Read the original tail')
 })
