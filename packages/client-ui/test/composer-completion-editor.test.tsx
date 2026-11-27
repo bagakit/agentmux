@@ -323,3 +323,34 @@ it.each(['before', 'after'] as const)('separates tool text beside the original A
   await act(async () => editor().commands.undo()); expect(draft()).toBe(initial)
   await act(async () => editor().commands.redo()); expect(expandSemanticReferences(draft())).toBe(expected)
 })
+
+it('browses reference choices with Tab in both directions and inserts only the selected identity', async () => {
+  const first = { text: '@Same', label: 'Same', description: 'First host', id: 'one', insertText: agent('one') }
+  const second = { ...first, id: 'two', description: 'Second host', insertText: agent('two') }
+  const initial = 'left @Sa right'
+  const { submitted, queued } = await mount(initial, { references: [first, second] }, true)
+  await caretAtText('@Sa')
+  expect((await key('Tab', { isComposing: true })).defaultPrevented).toBe(false)
+  await key('Tab')
+  expect(document.activeElement).toBe(options()[0])
+  await key('Tab'); expect(document.activeElement).toBe(options()[1])
+  await key('Tab', { shiftKey: true }); expect(document.activeElement).toBe(options()[0])
+  expect(draft()).toBe(initial)
+  await key('Tab'); await key('Enter')
+  expect(draft()).toBe('left ' + agent('two') + '  right')
+  expect(document.activeElement).toBe(host.querySelector('.tiptap'))
+  expect(submitted).not.toHaveBeenCalled(); expect(queued).not.toHaveBeenCalled()
+  await act(async () => editor().commands.undo())
+  expect(draft()).toBe(initial)
+})
+
+it('accepts the sole available reference with Tab and skips ambiguous identities', async () => {
+  const exact = { text: '@Same', label: 'Same', description: 'Known host', id: 'exact', insertText: agent('exact') }
+  const ambiguous = { ...exact, id: 'uncertain', unavailableReason: 'Host unavailable' }
+  const { submitted, queued } = await mount('@Sa', { references: [ambiguous, exact] }, true)
+  await caretAtText('@Sa')
+  expect(options()[0]!.disabled).toBe(true)
+  expect((await key('Tab')).defaultPrevented).toBe(true)
+  expect(draft()).toBe(agent('exact') + ' ')
+  expect(submitted).not.toHaveBeenCalled(); expect(queued).not.toHaveBeenCalled()
+})
