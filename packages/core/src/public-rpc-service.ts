@@ -2993,15 +2993,16 @@ export class AgentMuxRpcService {
         const input = method === 'file.upload' ? parseFileUploadParams(params) : parseFileUploadIdentity(params)
         context.signal?.throwIfAborted()
         await this.inputCallContext(context).assertCurrent?.()
-        if (method === 'file.upload') {
-          const original = await this.owner(input.agentSessionId)
-          if (original.agentSessionId !== input.agentSessionId || original.hostId !== input.hostId || original.session.run.runId !== input.expectedRun.runId) {
-            throw new AgentMuxError('The upload target changed. Original files, draft and Agent remain available.', 'FILE_UPLOAD_TARGET_MISMATCH')
-          }
+        const original = method === 'file.upload' ? await this.owner(input.agentSessionId, true, input.hostId) : undefined
+        if (original && original.session.run.runId !== input.expectedRun.runId) {
+          throw new AgentMuxError('The upload target changed. Original files, draft and Agent remain available.', 'FILE_UPLOAD_TARGET_MISMATCH')
         }
         if (input.hostId !== 'local') {
-          const routes = (await this.clients()).filter(route => route.hostId === input.hostId)
-          const route = routes.length === 1 ? routes[0] : undefined
+          let route: AgentMuxRpcCoreClient | undefined = original
+          if (!route) {
+            const routes = (await this.clients(input.hostId)).filter(route => route.hostId === input.hostId)
+            route = routes.length === 1 ? routes[0] : undefined
+          }
           if (!route?.client.forwardRpc) throw new AgentMuxError('The original Host has no file upload owner. Its Agent and the local file are retained.', 'FILE_UPLOAD_HOST_UNAVAILABLE')
           const remoteInput = { ...input, hostId: 'local' }
           context.signal?.throwIfAborted(); await this.inputCallContext(context).assertCurrent?.()
