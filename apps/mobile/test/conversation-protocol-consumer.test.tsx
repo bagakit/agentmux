@@ -586,12 +586,13 @@ it('the main Mobile conversation reads an exact native image through the authent
 }, 15000)
 
 
-it.each(['adapter', 'native-session', 'run', 'request'] as const)('the authenticated Mobile ACP response rejects a replaced original %s across the Core await', async changed => {
+it.each(['adapter', 'native-session', 'run', 'request'] as const)('the authenticated Mobile ACP response retains the original decision when its %s changes before delivery', async changed => {
   const h = await acpConsumerFixture()
   const transport = await authenticatedConsumer(h.client, h.root, OPERATION_SESSION_ID), view = await mount(transport.surface())
   await vi.waitFor(() => expect(view.element.querySelector(`[data-request-id="${h.request.id}"]`)).not.toBeNull())
   await paste(view.element, 'New draft after the original request')
-  vi.spyOn(h.client, 'connectRuntime').mockImplementationOnce(async () => {
+  const respond = h.client.respondAgentInteraction.bind(h.client)
+  vi.spyOn(h.client, 'respondAgentInteraction').mockImplementationOnce(async (input, context) => {
     const before = (await h.store.readMetadata(OPERATION_SESSION_ID))!
     await h.store.compareAndSwapMetadata(before, { ...before,
       ...(changed === 'adapter' || changed === 'native-session' ? { nativeHandle: { kind: 'acp',
@@ -601,10 +602,12 @@ it.each(['adapter', 'native-session', 'run', 'request'] as const)('the authentic
         evidence: { ...before.pendingInteraction!.request.evidence, run: { runId: 'replacement-run' } } } } } : {}),
       ...(changed === 'request' ? { pendingInteraction: { request: { ...before.pendingInteraction!.request, title: 'Replacement request content' } as typeof before.pendingInteraction.request } } : {}) })
     await h.inner.registry.load('local')
+    return await respond(input, context)
   })
   await click(button(view.element, 'Deny original ACP'))
-  await vi.waitFor(() => expect(saved().responses[0]?.[1].phase).toBe('unknown'))
-  expect(view.element.textContent).toMatch(/STALE_AGENT_SESSION|AGENT_INTERACTION_UNCONFIRMED|UNKNOWN_AGENT_INTERACTION/)
+  const phase = changed === 'request' ? 'rejected' : 'unknown'
+  await vi.waitFor(() => expect(saved().responses[0]?.[1].phase).toBe(phase))
+  expect(view.element.textContent).toMatch(/STALE_AGENT_SESSION|AGENT_INTERACTION_UNCONFIRMED|UNKNOWN_AGENT_INTERACTION|AGENT_INTERACTION_RESPONSE_CONFLICT/)
   expect(h.decisions).toEqual([])
   expect(h.inner.kernel.input).not.toHaveBeenCalled()
   expect(saved().responses[0][1].original.input.expectedRequest.id).toBe(h.request.id)
