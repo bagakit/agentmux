@@ -64,6 +64,14 @@ function agent(id: string, resource: WorkspaceRecord, topic?: ScratchTopicSnapsh
 function card(id: string) { const node = host.querySelector<HTMLButtonElement>(`button.focus-context[data-session-id="${id}"]`); expect(node, `Original Agent ${id}`).toBeTruthy(); return node! }
 function lane(id: string) { const node = card(id).closest<HTMLElement>('.focus-project-lanes__row'); expect(node).toBeTruthy(); return node! }
 function heading(id: string) { const node = lane(id).querySelector<HTMLElement>('.focus-project-lanes__axis'); expect(node).toBeTruthy(); return node! }
+function checkoutHeading() {
+  const projectHeading = heading('checkout')
+  expect(projectHeading.textContent).toContain('Original project')
+  const zoneHeading = card('checkout').closest('[data-focus-card-key]')?.querySelector<HTMLElement>('[data-focus-zone-tags] .focus-zone-heading__axis')
+  expect(zoneHeading?.textContent).toBe('feature/heading')
+  expect(zoneHeading?.title).toContain(join(fixtureRoot, 'checkout'))
+  return zoneHeading!
+}
 const menus = () => [...host.ownerDocument.querySelectorAll<HTMLElement>('[role="menu"]')]
 const items = () => [...host.ownerDocument.querySelectorAll<HTMLElement>('[role="menuitem"]')]
 function item(label: string | RegExp) { const found = items().filter(node => typeof label === 'string' ? node.textContent?.trim() === label : label.test(node.textContent ?? '')); expect(found, `Actual menu item ${label}`).toHaveLength(1); return found[0]! }
@@ -72,8 +80,8 @@ async function until(predicate: () => boolean) { for (let n = 0; n < 100 && !pre
 async function click(node: HTMLElement) { await act(async () => node.click()) }
 async function input(node: HTMLInputElement, value: string) { await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(node, value); node.dispatchEvent(new Event('input', { bubbles: true })) }) }
 async function render() { await act(async () => root!.render(<GlobalFocusSurface currentReference={null} visible workspaceOpen={false} onSelectContext={selected} />)); await until(() => Boolean(host.querySelector('button.focus-context'))) }
-async function open(id: string, keyboard = false) {
-  const original = heading(id), before = lane(id).getAttribute('data-collapsed')
+async function open(id: string, keyboard = false, original = heading(id)) {
+  const before = lane(id).getAttribute('data-collapsed')
   await act(async () => {
     original.focus()
     original.dispatchEvent(keyboard ? new KeyboardEvent('keydown', { bubbles: true, cancelable: true, shiftKey: true, key: 'F10' })
@@ -269,13 +277,13 @@ it('a confirmed real default unclassified Category retains its original object m
   await until(() => document.activeElement === original); preserved(before)
 })
 
-it('checkout Project menu sends Reveal/Terminal to the exact checkout Workspace, retaining original copy and Agent menu targets', async () => {
-  await render(); const before = preservation(), original = await open('checkout', true)
+it('checkout Zone menu sends Reveal/Terminal to the exact checkout Workspace, retaining original copy and Agent menu targets', async () => {
+  await render(); const before = preservation(), original = await open('checkout', true, checkoutHeading())
   await click(item(/Reveal in|Show in/i)); await until(() => menus().length === 0)
-  expect(api.files.reveal).toHaveBeenCalledExactlyOnceWith('heading-checkout', '')
-  await open('checkout'); await click(item('Copy Path')); await until(() => menus().length === 0)
+  expect(api.files.reveal).toHaveBeenCalledExactlyOnceWith({ kind: 'workspace', workspaceId: 'heading-checkout', path: '' })
+  await open('checkout', false, original); await click(item('Copy Path')); await until(() => menus().length === 0)
   expect(api.ui.writeClipboardText).toHaveBeenCalledExactlyOnceWith(join(fixtureRoot, 'checkout'))
-  await open('checkout'); await click(item('Open in Terminal')); await until(() => launchTerminal.mock.calls.length > 0)
+  await open('checkout', false, original); await click(item('Open in Terminal')); await until(() => launchTerminal.mock.calls.length > 0)
   expect(selectWorkspace).toHaveBeenCalledExactlyOnceWith('heading-checkout')
   expect(launchTerminal).toHaveBeenCalledExactlyOnceWith('group:heading-checkout')
   expect(selected).not.toHaveBeenCalled(); preserved(before)
@@ -297,7 +305,7 @@ it('Category Picker is the original shared editor and cancelling it preserves th
 })
 
 it('saving a preset through the original Category heading Picker updates that exact heading, and a saved image reads only its original asset', async () => {
-  const saved = vi.fn(async next => { config = structuredClone(next); return config })
+  const saved = vi.fn(async (next: AppConfig, writeAttempted: () => void) => { writeAttempted(); config = structuredClone(next); return config })
   const configOwner = new ConfigOwner({ read: () => config, save: saved, publish: value => { config = value } })
   const resolver = async target => owner.categoryAppearanceDirectory(target.categoryId, target.objectKey)
   const avatars = new SpaceObjectAvatarOwner(configOwner, { async confirmSaved() {} }, new SpaceObjectImages(resolver), resolver)
@@ -317,7 +325,9 @@ it('saving a preset through the original Category heading Picker updates that ex
   await until(() => !button('Save avatar', document.querySelector('.space-icon-picker')!).disabled)
   await click(button('Save avatar', document.querySelector('.space-icon-picker')!))
   await until(() => !document.querySelector('.space-icon-picker'))
-  expect(saved).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ appearance: expect.objectContaining({ spaceObjectIcons: { [research.spaceId]: 'book' } }) }))
+  expect(saved).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ appearance: expect.objectContaining({
+    spaceObjectIcons: { [research.spaceId]: 'book' }, spaceObjectIconRevisions: { ...originalConfig.appearance.spaceObjectIconRevisions, [research.spaceId]: expect.any(String) }
+  }) }), expect.any(Function))
   expect(useAppStore.getState().spaceObjectIcons).toEqual({ [research.spaceId]: 'book' })
   expect(heading('alpha')).toBe(original)
   expect(original.querySelector<HTMLElement>('[data-space-icon-source="manual"]')?.dataset.spaceIcon).toBe('book')
@@ -343,7 +353,7 @@ it('saving a preset through the original Category heading Picker updates that ex
 it('a retained checkout with no exact registered Workspace keeps Copy Path and never borrows the repository root for local actions', async () => {
   config = { ...config, workspaces: config.workspaces.filter(value => value.id !== 'heading-checkout') }
   useAppStore.setState({ config })
-  await render(); const before = preservation(), original = await open('checkout', true)
+  await render(); const before = preservation(), original = await open('checkout', true, checkoutHeading())
   expect(items().some(node => /Reveal in|Show in|Open in Terminal/.test(node.textContent ?? ''))).toBe(false)
   await click(item('Copy Path')); await until(() => menus().length === 0)
   expect(api.ui.writeClipboardText).toHaveBeenCalledExactlyOnceWith(join(fixtureRoot, 'checkout'))

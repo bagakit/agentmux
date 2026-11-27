@@ -94,6 +94,7 @@ let root: Root, host: HTMLDivElement, topics: ScratchTopicSnapshot[], categories
 const reads = () => observed.counts.zones + observed.counts.spaces + observed.counts.bindings + observed.counts.categories + observed.counts.bindingEntries + observed.counts.cachedIndexEntries
 const card = (id: string) => host.querySelector<HTMLButtonElement>(`button.focus-context[data-session-id="${id}"]`)
 const lane = (id: string) => card(id)!.closest<HTMLElement>('.focus-project-lanes__row')!
+const topicTag = (button: HTMLButtonElement | null) => button?.closest('[data-focus-card-key]')?.querySelector('[data-focus-zone-tags] [data-focus-topic-id]')
 const source = (topic: ScratchTopicSnapshot) => { const spaceId = directoryIdentity('local', topic.identityDirectoryPath ?? topic.directoryPath); return { spaceId, zoneId: homeZoneId(spaceId) } }
 function seed(noise: number) {
   const category = (id: string): TopicCategory => { const directoryPath = fixturePath(`cost-category-${id}`); return { categoryId: id, hostId: 'local', directoryPath, title: `Category ${id}`, revision: 'original', spaceId: directoryIdentity('local', directoryPath) } }
@@ -247,7 +248,7 @@ it.each([0, 100, 1000])('initial hidden Focus preserves inputs and consumes the 
   observed.reset(); await render(); expect(reads()).toBeGreaterThan(0)
   console.log('FOCUS_COST ' + JSON.stringify({ phase: 'reveal', noise, counts: observed.snapshot() }))
   expect(lane('alpha').querySelector('.focus-project-lanes__axis')?.textContent).toContain('Latest original Category')
-  expect(card('alpha')?.querySelector('[data-focus-topic-id]')?.textContent).toBe('Latest original Topic')
+  expect(topicTag(card('alpha'))?.textContent).toBe('Latest original Topic')
 })
 
 it.each([0, 100, 1000])('visible Focus with no Topic Context never builds a Collection directory index (%i extra sources)', async noise => {
@@ -266,7 +267,7 @@ it('actual related Agent state, Topic title, Topic membership and Category membe
   const original = card('alpha')
   topics = topics.map(topic => topic.id === 'launcher:cost-alpha' ? { ...topic, title: 'Updated original Topic' } : topic)
   await act(async () => useAppStore.setState({ scratchTopicSnapshots: { [scratchWorkspace.id]: { scope: scratchTopicsScope(scratchWorkspace), revision: 2, topics, error: null, reading: false } } }))
-  expect(card('alpha')?.querySelector('[data-focus-topic-id]')?.textContent).toBe('Updated original Topic')
+  expect(topicTag(card('alpha'))?.textContent).toBe('Updated original Topic')
   expect(card('alpha')).toBe(original)
   const gamma = { ...moteTopic('launcher:cost-gamma', 'Gamma Topic', false), kind: 'topic' as const }, gammaSource = source(gamma), base = composerSession('gamma'), alphaCategory = categories.at(-2)!
   topics = [...topics, gamma]
@@ -478,7 +479,12 @@ it.each(['permission', 'connection'] as const)('a relevant Agent bucket transiti
   await act(async () => { input.focus(); input.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Escape' })) })
   await until(() => Boolean(card('alpha')))
   expect(card('alpha')?.dataset.state).toBe(kind === 'permission' ? 'waiting' : 'disconnected'); expect(card('alpha')?.dataset.bucket).toBe(kind === 'permission' ? 'attention' : 'idle')
-  expect(card('alpha')?.textContent).toContain(detail)
+  if (kind === 'connection') {
+    const status = card('alpha')?.closest('[data-focus-card-key]')?.querySelector('[data-focus-card-footer] .focus-context__state')
+    expect(status?.getAttribute('title')).toBe(`Run not observed · ${detail}`)
+  } else {
+    expect(card('alpha')?.textContent).toContain(detail)
+  }
   const later = document.createElement('input'); document.body.append(later)
   await act(async () => { later.focus(); document.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true, key: 'Tab' })) })
   await until(() => card('alpha')?.closest<HTMLElement>('.global-agents-group')?.dataset.bucket === (kind === 'permission' ? 'attention' : 'idle'))
@@ -552,7 +558,7 @@ it.each([8, 32, 128])('held merging visits Topic entries linearly and preserves 
   for (const [index, topic] of extra.entries()) {
     const rendered = card(`held-agent-${index}`)!; expect(rendered).toBeTruthy(); expect(rendered.closest('.focus-project-lanes__row')).toBe(originalLane)
     expect(host.querySelectorAll(`button.focus-context[data-session-id="held-agent-${index}"]`)).toHaveLength(1)
-    expect(rendered.querySelector('[data-focus-topic-id]')?.getAttribute('title')).toBe(`${topic.title}\n${topic.summary}`)
+    expect(topicTag(rendered)?.getAttribute('title')).toBe(`${topic.title}\n${topic.summary}`)
   }
   expect(document.activeElement).toBe(input); expect(useAppStore.getState().agentComposerDrafts.alpha).toBe('Original unsent draft')
 })
