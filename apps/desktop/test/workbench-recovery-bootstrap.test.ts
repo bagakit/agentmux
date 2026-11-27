@@ -120,12 +120,21 @@ it('Desktop boot restores missing identity from its verified backup and the same
   const identity = join(f.directory, 'semantic-runtime.json')
   const original = await readFile(identity)
   const before = await f.rpc.call('settings.mesh.inspect', {})
+  const { owner } = await f.rpc.call('runtime.owner.identity', {})
   const recovery = localRuntimeRecovery(f.source)
+  expect(await recovery.observe()).toBeNull()
   expect(await recovery.check()).toEqual({ state: 'unchanged' })
   await f.rpc.dispose(); await f.host.dispose()
   await unlink(identity); await unlink(identity + '.original')
+  expect(await recovery.observe()).toEqual({ state: 'unchanged' })
+  await expect(readFile(identity)).rejects.toMatchObject({ code: 'ENOENT' })
   expect(await recovery.check()).toEqual({ state: 'restored' })
   expect(await readFile(identity)).toEqual(original)
+  expect(await recovery.observe()).toMatchObject({ state: 'connecting' })
+  expect(await recovery.observe(async runtimeId => {
+    expect(runtimeId).toBe(before.owner.runtimeId)
+    return { ...owner, runtimeId: 'healthy-but-different' }
+  })).toEqual({ state: 'connecting', code: 'RUNTIME_OWNER_MISMATCH' })
   await expect(readFile(f.source.user.path)).rejects.toMatchObject({ code: 'ENOENT' })
   expect(await recoverWorkbenchBeforeLoad(f.owners())).toMatchObject({ state: 'restored' })
   expect(JSON.parse((await f.source.user.read())!).state.agentComposerDrafts.original).toBe('Original unsent input')
@@ -137,6 +146,7 @@ it('Desktop boot restores missing identity from its verified backup and the same
   const after = await rpc.call('settings.mesh.inspect', {})
   expect(after.owner.runtimeId).toBe(before.owner.runtimeId)
   expect(after.owner.ownerInstanceId).not.toBe(before.owner.ownerInstanceId)
+  expect(await recovery.observe()).toEqual({ state: 'restored' })
 })
 
 it('Desktop uses a verified earlier backup when the newest identity blob is missing and can recover a later confirmed loss', async () => {
