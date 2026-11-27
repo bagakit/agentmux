@@ -2096,7 +2096,6 @@ export type AgentMuxDesktopApi = {
     readMeshLocalDiagnostics(): Promise<string>
     readLocalRuntimeRecovery(): Promise<LocalRuntimeRecoveryStatus>
     retryLocalRuntimeRecovery(): Promise<LocalRuntimeRecoveryStatus>
-    restoreLocalRuntimeIdentity(): Promise<LocalRuntimeRecoveryStatus>
     prepareMeshIdentity(runtimeId?: string): Promise<import('@agentmux/core/mesh-network').MeshOwner>
     openMeshDevice(target: import('./mesh-device-link').RemoteViewTarget): Promise<import('./mesh-device-link').RemoteViewOpeningResult | undefined>
     onMeshDeviceConnected(receive: (link: string) => void): () => void
@@ -2562,7 +2561,7 @@ export type AgentMuxDesktopApi = {
   }
 }
 
-export type LocalRuntimeRecoveryStatus = import('@agentmux/core').SemanticIdentityRecoveryResult
+export type LocalRuntimeRecoveryStatus = { state: 'unchanged' | 'restored' }
   | { state: 'connecting'; code?: string }
   | null
 

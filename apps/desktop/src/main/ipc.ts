@@ -1830,14 +1830,7 @@ export async function registerIpc(args: {
   handleWithEvent('ui:readWorkbenchState', () => workbenchUserState.read())
   handleWithEvent('ui:readWorkbenchInputArchive', (_event, query: unknown) => ipcResult(() =>
     workbenchUserState.readInputArchive(parseWorkbenchInputArchiveQuery(query))))
-  handleWithEvent('ui:readStorageRecovery', async () => {
-    try { return await args.runtime.readStorageRecovery() }
-    catch (error) {
-      // The original socket and disk decide whether there is a Node recovery action.
-      await args.runtimeIdentityRecovery?.observeAfterStorageFailure()
-      throw error
-    }
-  })
+  handleWithEvent('ui:readStorageRecovery', () => args.runtime.readStorageRecovery())
   const retention = args.runtime.storageRetention
   handleWithEvent('storageRetention:inspect', (_event, ...input: Parameters<typeof retention.inspect>) => ipcResult(() => retention.inspect(...input)))
   handleWithEvent('storageRetention:preview', (_event, ...input: Parameters<typeof retention.preview>) => ipcResult(() => retention.preview(...input)))
@@ -1847,18 +1840,10 @@ export async function registerIpc(args: {
     return browserOperationJournal.persistenceStatus()
   })
   const runtimeRecovery = args.runtimeIdentityRecovery
-  const openRecoveredRuntime = async (runtimeId: string, signal: AbortSignal) =>
-    (await args.runtime.callOriginalCore('local', 'runtime.owner.identity', { expectedRuntimeId: runtimeId }, { signal })).owner
+  const openRecoveredRuntime = async (runtimeId: string | undefined, signal: AbortSignal) =>
+    (await args.runtime.callOriginalCore('local', 'runtime.owner.identity', runtimeId ? { expectedRuntimeId: runtimeId } : {}, { signal })).owner
   handleWithEvent('ui:readLocalRuntimeRecovery', () => runtimeRecovery?.observe() ?? null)
   handleWithEvent('ui:retryLocalRuntimeRecovery', async () => await runtimeRecovery?.retry(openRecoveredRuntime) ?? null)
-  handleWithEvent('ui:restoreLocalRuntimeIdentity', async event => {
-    await runtimeRecovery?.choose(async () => {
-      const choice = await dialog.showOpenDialog(args.window, { title: 'Choose original Runtime identity backup', properties: ['openFile'] })
-      assertAppDocumentSender(event, contents, args.appDocumentSources())
-      return choice.canceled ? null : choice.filePaths[0] ?? null
-    })
-    return await runtimeRecovery?.observe(openRecoveredRuntime) ?? null
-  })
   handleWithEvent('ui:prepareMeshIdentity', async (event, runtimeId?: string) => {
     assertAppDocumentSender(event, contents, args.appDocumentSources())
     if (runtimeId !== undefined && (typeof runtimeId !== 'string' || !runtimeId.trim() || runtimeId.length > 200)) throw new Error('The original Mesh identity reference is invalid.')

@@ -1,6 +1,8 @@
+import { parseOriginalCreationIdentity } from './agent-creation-authority.js'
+import { readProtectedIdentityFile } from './immutable-identity-file.js'
 import { basename, dirname, join, relative, resolve } from 'node:path'
 import { watch } from 'node:fs'
-import { lstat, mkdir, readdir } from 'node:fs/promises'
+import { lstat, mkdir, readFile, readdir } from 'node:fs/promises'
 import { AgentMuxFileAgentSessionStore } from './agent-session-store.js'
 import { canonicalSessionFile } from './agent-session-database.js'
 import { isDeepStrictEqual } from 'node:util'
@@ -24,9 +26,11 @@ export function recoveryFileSource(id: string, path: string, format: 'file' | 's
 
 /** The semantic owner contributes only its own state namespace, excluding ctxmux and recovery storage. */
 export function semanticRecoverySource(directory: string, recoveryDirectory: string, ownedPaths: readonly string[],
-  validateIdentity?: (members: readonly RecoveryRestoreMember[]) => Promise<void>): RecoverySource {
+  runtimeId: string, expectedSignerPublicKey?: string): RecoverySource {
   const authorityRoots = ['agent-creation-trusted-sources', 'agent-message-trusted-sources'].map(name => resolve(directory, name))
   const authorityFile = (target: string) => authorityRoots.some(root => resolve(target) === root || resolve(target).startsWith(root + '/'))
+  const signerFile = (target: string) => /^agent-creation-identity\.json(?:\.original)?$/u.test(basename(target))
+  const owns = (path: string) => ownedPaths.some(target => path === target || path.startsWith(target + '/'))
   const source = recoveryDirectorySource('core.semantic', directory, { restoreInertFiles: true, watchPaths: ownedPaths, exclude: path => {
     const selected = ownedPaths.some(target => path === target || path.startsWith(target + '/') || target.startsWith(path + '/'))
     return path !== directory && !selected || path === recoveryDirectory || path.startsWith(recoveryDirectory + '/') ||
@@ -35,7 +39,14 @@ export function semanticRecoverySource(directory: string, recoveryDirectory: str
   return { ...source, async prepareRestore(members, output) {
     const unavailable = members.filter(member => authorityFile(member.target))
     if (unavailable.length) return { state: 'unavailable', selectors: unavailable.map(member => ({ memberId: member.id, reason: 'RECOVERY_AUTHORITY_REAPPROVAL_REQUIRED' })) }
-    await validateIdentity?.(members)
+    const retired = members.filter(member => !owns(member.target))
+    if (retired.length) return { state: 'unavailable', selectors: retired.map(member => ({ memberId: member.id, reason: 'RECOVERY_OWNER_RETIRED' })) }
+    for (const member of members) if (signerFile(member.target)) {
+      const bytes = await readProtectedIdentityFile(member.file, 16_384)
+      const signer = bytes === null ? null : parseOriginalCreationIdentity(bytes)
+      if (!signer || signer.runtimeId !== runtimeId || expectedSignerPublicKey && signer.publicKey !== expectedSignerPublicKey)
+        throw new AgentMuxError('The backing signer belongs to another original Runtime.', 'STORAGE_RECOVERY_INVALID')
+    }
     await mkdir(output, { mode: 0o700 })
     const prepared = []
     for (const member of members) {
@@ -47,13 +58,49 @@ export function semanticRecoverySource(directory: string, recoveryDirectory: str
     // A backup proves historical approval, never a current permission grant.
     // Missing pins may have been deliberately revoked by their original owner.
     if (authorityFile(member.target)) throw new AgentMuxError('The original source permission needs explicit approval through its existing trust owner. The backup and healthy Agents were retained.', 'RECOVERY_AUTHORITY_REAPPROVAL_REQUIRED')
-    if (/\/(?:semantic-runtime|agent-creation-identity)\.json(?:\.original)?$/u.test(member.target)) {
+    if (!owns(member.target)) return 'conflict'
+    if (signerFile(member.target)) {
       const counterpart = member.target.endsWith('.original') ? member.target.slice(0, -9) : member.target + '.original'
       try { if ((await hashRecoveryFile(counterpart)).sha256 !== member.sha256) return 'conflict' }
       catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error }
     }
     return await source.restoreMissing!(member)
   } }
+}
+
+async function* retainedSessionGenerations(stateDirectory: string, storePath: string) {
+  const directory = join(stateDirectory, 'recovery', 'generations')
+  let names: string[]
+  try { names = await readdir(directory) } catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return; throw error }
+  for (const name of names.filter(name => /^[A-Za-z0-9_-]{1,100}\.json$/u.test(name))) {
+    const path = join(directory, name), attributes = await lstat(path)
+    if (!attributes.isFile() || (attributes.mode & 0o077) !== 0 || process.getuid && attributes.uid !== process.getuid())
+      throw new AgentMuxError('The retained original recovery namespace is unconfirmed.', 'AGENT_SESSION_STORE_UNAVAILABLE')
+    let manifest: { schema?: unknown; namespace?: unknown; sources?: Array<{ id?: string; revision?: unknown; members?: Array<{ id?: string; target?: string }> }> }
+    try { manifest = JSON.parse(await readFile(path, 'utf8')) } catch { throw new AgentMuxError('The retained original recovery namespace is unreadable.', 'AGENT_SESSION_STORE_UNAVAILABLE') }
+    if (manifest.schema !== 'agentmux.recovery-generation.v1' || !Array.isArray(manifest.sources)) throw new AgentMuxError('The retained original recovery namespace is unconfirmed.', 'AGENT_SESSION_STORE_UNAVAILABLE')
+    const source = manifest.sources.find(source => source.id === 'core.sessions' && source.members?.some(member => member.id === 'database' && member.target === storePath))
+    if (source) yield { generationId: name.slice(0, -5), namespace: manifest.namespace, incarnation: source.revision }
+  }
+}
+
+export async function retainedSessionRecovery(stateDirectory: string, storePath: string): Promise<boolean> {
+  for await (const _ of retainedSessionGenerations(stateDirectory, storePath)) return true
+  return false
+}
+
+export async function retainedSessionRuntimeAddress(stateDirectory: string, storePath: string, incarnation: string) {
+  const addresses = new Map<string, string[]>()
+  for await (const generation of retainedSessionGenerations(stateDirectory, storePath)) {
+    if (generation.incarnation === incarnation && typeof generation.namespace === 'string' && /^[A-Za-z0-9_-]{1,256}$/u.test(generation.namespace)) {
+      const matching = addresses.get(generation.namespace) ?? []
+      matching.push(generation.generationId)
+      addresses.set(generation.namespace, matching)
+    }
+  }
+  if (addresses.size !== 1) return null
+  const [runtimeId, generationIds] = addresses.entries().next().value!
+  return { runtimeId, generationIds }
 }
 
 /** Explicitly selected original Session owner; SQLite capture is implemented under its stable lock. */

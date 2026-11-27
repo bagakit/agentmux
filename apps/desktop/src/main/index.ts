@@ -213,7 +213,6 @@ function startPrimaryInstance(): void {
     }))
 
   async function buildWindow(appReadyAtMs: number = Date.now()): Promise<void> {
-    await runtimeIdentityRecovery.check()
     await recoverWorkbench()
     const initialConfig = await configStore.get()
     const windowCreationStartedAtMs = Date.now()

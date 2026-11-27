@@ -1,6 +1,7 @@
+import type { LocalRuntimeRecoveryStatus } from '../shared/contracts.js'
 import { homedir } from 'node:os'
 import { dirname, sep } from 'node:path'
-import { connectAgentMuxRpc, defaultAgentMuxControlSocketPath, inspectLocalRuntimeFiles, inspectLocalFileMetadata, observeLocalDiagnostic as observe, type SemanticIdentityRecoveryResult } from '@agentmux/core'
+import { connectAgentMuxRpc, defaultAgentMuxControlSocketPath, inspectLocalRuntimeFiles, inspectLocalFileMetadata, observeLocalDiagnostic as observe } from '@agentmux/core'
 import type { MeshNetworkInspection, MeshNetworkSettings } from '@agentmux/core/mesh-network'
 import type { DesktopPackageIdentity } from '../shared/client-observation.js'
 import type { WorkbenchUserStateStore } from './workbench-user-state.js'
@@ -67,7 +68,7 @@ async function inspectService(scope: Scope, signal: AbortSignal) {
 }
 async function inspectScope(scope: Scope, signal: AbortSignal) {
   const [storage, socket, live] = await Promise.all([
-    inspectLocalRuntimeFiles({ stateDirectory: dirname(scope.storePath), storePath: scope.storePath }, scope.environment, signal),
+    inspectLocalRuntimeFiles({ stateDirectory: dirname(scope.storePath), storePath: scope.storePath }, signal),
     inspectLocalFileMetadata(scope.socketPath, signal),
     observe(() => inspectService(scope, signal))
   ])
@@ -80,7 +81,7 @@ async function inspectScope(scope: Scope, signal: AbortSignal) {
 }
 type Source = {
   profile: string; storePath: string; build: DesktopPackageIdentity | null; appVersion: string | null; rendererId: string | null
-  lastRecoveryCheck: { observedAt: number; result: SemanticIdentityRecoveryResult } | null
+  lastRecoveryCheck: { observedAt: number; result: LocalRuntimeRecoveryStatus } | null
   lastLocalRouteRead: { observedAt: number; state: 'read' | 'unavailable'; codes?: string[] } | null
   savedDevices: WorkbenchUserStateStore['meshDiagnosticSettings']
 }

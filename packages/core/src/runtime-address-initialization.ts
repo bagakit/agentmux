@@ -1,0 +1,108 @@
+import { AgentMuxCreationAuthority, inspectCreationSigner, parseOriginalCreationIdentity } from './agent-creation-authority.js'
+import { join } from 'node:path'
+import { inspectSessionRuntimeBinding, type SessionRuntimeAddress } from './agent-session-database.js'
+import { parseSemanticRuntimeIdentity, readLegacyRuntimeIdentity, semanticRuntimeAuthority, type SemanticRuntimeLocation } from './legacy-runtime-address.js'
+import { NodePublishingOwner } from './node-publishing-owner.js'
+import { retainedSessionRuntimeAddress } from './storage-recovery-sources.js'
+import { AgentMuxStorageRecovery, recoveryDigest } from './storage-recovery.js'
+import { readProtectedIdentityFile } from './immutable-identity-file.js'
+
+type RetainedAddress = NonNullable<Awaited<ReturnType<typeof retainedSessionRuntimeAddress>>>
+
+async function backupSigner(location: SemanticRuntimeLocation, address: RetainedAddress) {
+  const recovery = new AgentMuxStorageRecovery(join(location.stateDirectory, 'recovery'), address.runtimeId, [])
+  const names = ['agent-creation-identity.json', 'agent-creation-identity.json.original', 'semantic-runtime.json', 'semantic-runtime.json.original']
+  const selections = new Set(names.map(name => JSON.stringify(['core.semantic', name])))
+  try {
+    for (const generation of address.generationIds) {
+      try {
+        const { manifest } = await recovery.readManifest(generation, true, selections)
+        const members = manifest.sources.find(source => source.id === 'core.semantic')?.members ?? []
+        for (const name of names) {
+          const member = members.find(member => member.id === name && member.target === join(location.stateDirectory, name))
+          if (!member) continue
+          const bytes = await readProtectedIdentityFile(recovery.blobPath(member.sha256), 16_384)
+          if (!bytes || recoveryDigest(bytes) !== member.sha256) continue
+          const seed = name.startsWith('agent-creation-identity.json')
+            ? parseOriginalCreationIdentity(bytes)
+            : parseSemanticRuntimeIdentity(bytes, semanticRuntimeAuthority(location.stateDirectory, location.storePath)).creationIdentity
+          if (seed?.runtimeId === address.runtimeId) return seed
+        }
+      } catch { /* This generation supplied no verifiable signer. */ }
+    }
+    return null
+  } finally { await recovery.dispose() }
+}
+
+async function retainedAddress(location: SemanticRuntimeLocation, originalIncarnation: string | null,
+  environment?: Readonly<Record<string, string | undefined>>) {
+  const [legacy, signer] = await Promise.allSettled([
+    readLegacyRuntimeIdentity(location, environment ? { environment } : {}),
+    inspectCreationSigner(location.stateDirectory)
+  ])
+  const retained = legacy.status === 'fulfilled' ? legacy.value : null
+  const signerRecord = signer.status === 'fulfilled' ? signer.value : null
+  // A signer alone proves possession of a key, not which Session Store it
+  // belongs to. Only use it for the established default profile, corroborated
+  // by that profile's original Node publication and an already present Store.
+  // A rejected legacy binding must never be replaced by weaker evidence.
+  const fromBackup = !retained && originalIncarnation ? await retainedSessionRuntimeAddress(
+    location.stateDirectory, location.storePath, originalIncarnation).catch(() => null) : null
+  const matchedOriginal = Boolean(retained || fromBackup) || legacy.status === 'fulfilled' && originalIncarnation !== null &&
+    location.storePath === join(location.stateDirectory, 'agent-sessions.json') && signerRecord !== null &&
+    await new NodePublishingOwner({ ...location, runtimeId: signerRecord.runtimeId, ownerInstanceId: 'observation' })
+      .hasSavedPublication().catch(() => false)
+  return { retained, fromBackup, savedSigner: matchedOriginal ? signerRecord : null, signerExists: Boolean(signerRecord) }
+}
+
+export async function retainedRuntimeAddress(location: SemanticRuntimeLocation, environment?: Readonly<Record<string, string | undefined>>): Promise<string | null> {
+  const database = await inspectSessionRuntimeBinding(location.storePath).catch(() => null)
+  const { retained, fromBackup, savedSigner } = await retainedAddress(location, database?.incarnation ?? null, environment)
+  return retained?.runtimeId ?? fromBackup?.runtimeId ?? savedSigner?.runtimeId ?? null
+}
+
+/** Read-only installation preflight across the one-time data cutover. */
+export async function inspectInstalledRuntimeAddress(location: SemanticRuntimeLocation, environment?: Readonly<Record<string, string | undefined>>): Promise<string | null> {
+  const database = await inspectSessionRuntimeBinding(location.storePath)
+  if (database?.address) return database.address.runtimeId
+  const { retained, fromBackup, savedSigner } = await retainedAddress(location, database?.incarnation ?? null, environment)
+  return retained?.runtimeId ?? fromBackup?.runtimeId ?? savedSigner?.runtimeId ?? null
+}
+
+/** Transfer an existing address once, in the transaction establishing the Session database's address. */
+export async function initializeRuntimeAddress(location: SemanticRuntimeLocation, freshId: string, originalIncarnation: string | null): Promise<SessionRuntimeAddress> {
+  const { retained, fromBackup, savedSigner, signerExists } = await retainedAddress(location, originalIncarnation)
+  const runtimeId = retained?.runtimeId ?? fromBackup?.runtimeId ?? savedSigner?.runtimeId ?? freshId
+  const seed = retained?.creationIdentity ?? (!savedSigner && fromBackup ? await backupSigner(location, fromBackup) : null)
+  let signerPublicKey = seed?.publicKey ?? (savedSigner?.runtimeId === runtimeId ? savedSigner.publicKey : null)
+  // The existing signer owns its own custody. Materialize a retained key before
+  // committing the address, so an interrupted first upgrade can repeat safely.
+  if ((runtimeId === freshId && !signerExists) || seed) {
+    try {
+      const signer = await new AgentMuxCreationAuthority({
+        stateDirectory: location.stateDirectory, runtimeId,
+        requireOriginalIdentity: runtimeId !== freshId,
+        ...(signerPublicKey ? { expectedPublicKey: signerPublicKey } : {}),
+        ...(seed ? { recoveryIdentity: async () => seed } : {})
+      }).identity()
+      signerPublicKey = signer.publicKey
+    } catch {
+      process.emitWarning('The Runtime address is available, but its signing identity could not be confirmed.', {
+        code: 'AGENT_CREATION_AUTHORITY_INVALID'
+      })
+    }
+  }
+  return { runtimeId, signerPublicKey }
+}
+
+/** A signer recovery may consume a retained original key after an interrupted transfer. */
+export function recoverRetainedSigner(location: SemanticRuntimeLocation, address: SessionRuntimeAddress) {
+  return async () => {
+    const seed = (await readLegacyRuntimeIdentity(location).catch(() => null))?.creationIdentity
+    if (seed?.runtimeId === address.runtimeId && seed.publicKey === address.signerPublicKey) return seed
+    const database = await inspectSessionRuntimeBinding(location.storePath)
+    const backup = database && await retainedSessionRuntimeAddress(location.stateDirectory, location.storePath, database.incarnation)
+    const recovered = backup?.runtimeId === address.runtimeId ? await backupSigner(location, backup) : null
+    return recovered?.publicKey === address.signerPublicKey ? recovered : null
+  }
+}

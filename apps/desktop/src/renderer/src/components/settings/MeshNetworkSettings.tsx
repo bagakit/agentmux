@@ -265,8 +265,7 @@ function MeshNetworkEditor({ active, recoveryInNode, onConnections, join, onAcce
       <ServiceWindowNotice notice={recoveryNotice ?? null}
         actions={<div className="mesh-recovery-actions">
           {onJoin ? <button className="primary-button" type="button" onClick={onJoin}>Open gateway setup</button> : null}
-          <button className="small-button" type="button" onClick={refresh} disabled={identityRecovery.restoring}>Check again</button>
-          {identityRecovery.canImport ? <button className="small-button" type="button" disabled={identityRecovery.restoring} onClick={identityRecovery.notice.action?.run}>{identityRecovery.notice.action?.label}</button> : null}
+          <button className="small-button" type="button" onClick={identityRecovery.retry} disabled={identityRecovery.restoring}>Reconnect</button>
           {onConnections ? <button className="small-button" type="button" onClick={onConnections}>Open saved connections</button> : null}
         </div>} />
       <details className="mesh-advanced"><summary>Technical details</summary><p>{identityRecovery.notice.detail}</p></details>

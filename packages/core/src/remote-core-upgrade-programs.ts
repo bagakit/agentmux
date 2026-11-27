@@ -65,11 +65,6 @@ for key in ['HOME','AGENTMUX_STATE_DIRECTORY','AGENTMUX_RUNTIME_DIRECTORY','AGEN
  if not os.path.isabs(env[key]): raise RuntimeError('Original namespace is not absolute.')
 state=os.path.abspath(env['AGENTMUX_STATE_DIRECTORY'].strip()); runtime=os.path.abspath(env['AGENTMUX_RUNTIME_DIRECTORY'].strip()); store=os.path.abspath(env['AGENTMUX_AGENT_SESSION_STORE'].strip())
 if p['socket'] != os.path.join(runtime,'control.sock') or p.get('store') not in [None,store]: raise RuntimeError('Endpoint/Store does not match owner namespace.')
-binding=json.loads(text(os.path.join(state,'semantic-runtime.json')))
-hook_port=40000+int.from_bytes(hashlib.sha256(runtime.encode()).digest()[:2],'big')%20000
-authority=hashlib.sha256(json.dumps({'stateDirectory':state,'storePath':store,'ctxmuxSocket':os.path.join(runtime,'ctxmux.sock'),'ctxmuxState':os.path.join(state,'ctxmux'),'hookPort':hook_port},separators=(',',':'),ensure_ascii=False).encode()).hexdigest()
-if binding.get('schema')!='agentmux.semantic-runtime.v1' or binding.get('runtimeId')!=p['runtimeId'] or binding.get('authority')!=authority:
- raise RuntimeError('Durable Runtime authority does not match original launch namespace.')
 def require_lease(directory,owner_pid,lease):
  held=False
  for fd in os.listdir(directory+'/fd'):
@@ -99,6 +94,20 @@ for item in files:
  if sha(target)!=item['sha256'] or os.stat(target).st_mode&0o777!=item['mode']: raise RuntimeError('Original Core deployment file was changed.')
 for required in ['package.json','dist/headless-runtime-cli.js','dist/control-endpoint-listener-worker.js','dist/public-rpc-client.js','dist/hosted-value.js','dist/rpc-native-codec.js']:
  if required not in seen: raise RuntimeError('Original Core reader is not bound to its deployment.')
+# Ask the content-verified Core that owns this database to read its own address.
+# The legacy branch only qualifies old releases for their one-time upgrade.
+reader='dist/runtime-address-initialization.js'
+if reader in seen:
+ program="import {pathToFileURL} from 'node:url'; const [reader,stateDirectory,storePath]=process.argv.slice(1);const {inspectInstalledRuntimeAddress}=await import(pathToFileURL(reader));process.stdout.write(JSON.stringify(await inspectInstalledRuntimeAddress({stateDirectory,storePath})))"
+ result=subprocess.run([exe,'--input-type=module','-e',program,os.path.join(root,reader),state,store],env=env,stdout=subprocess.PIPE,stderr=subprocess.PIPE,universal_newlines=True,timeout=10)
+ if result.returncode or json.loads(result.stdout)!=p['runtimeId']:
+  raise RuntimeError('The Session database does not confirm the original Runtime address.')
+else:
+ binding=json.loads(text(os.path.join(state,'semantic-runtime.json')))
+ hook_port=40000+int.from_bytes(hashlib.sha256(runtime.encode()).digest()[:2],'big')%20000
+ authority=hashlib.sha256(json.dumps({'stateDirectory':state,'storePath':store,'ctxmuxSocket':os.path.join(runtime,'ctxmux.sock'),'ctxmuxState':os.path.join(state,'ctxmux'),'hookPort':hook_port},separators=(',',':'),ensure_ascii=False).encode()).hexdigest()
+ if binding.get('schema')!='agentmux.semantic-runtime.v1' or binding.get('runtimeId')!=p['runtimeId'] or binding.get('authority')!=authority:
+  raise RuntimeError('Durable Runtime authority does not match original launch namespace.')
 native_socket=os.path.join(runtime,'ctxmux.sock'); native_pid,_,_,_=listener(native_socket); native_base='/proc/'+str(native_pid)
 if p.get('nativePid') not in [None,native_pid]: raise RuntimeError('The Native listener process changed.')
 native_argv=open(native_base+'/cmdline','rb').read().decode().rstrip(chr(0)).split(chr(0))

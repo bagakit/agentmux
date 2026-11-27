@@ -72,6 +72,11 @@ export function parseOriginalCreationIdentity(bytes: string) {
   return { schema: 'agentmux.agent-creation-authority.v1' as const, runtimeId: p.runtimeId, publicKey: pub.encoded, privateKey: p.privateKey }
 }
 
+export async function inspectCreationSigner(stateDirectory: string) {
+  return await inspectImmutableIdentity(join(stateDirectory, 'agent-creation-identity.json'),
+    parseOriginalCreationIdentity, { maxBytes: 16_384 })
+}
+
 /** Target-host receipt only; it grants no Agent authorship or source-message trust. */
 export function verifyAgentMessageInboxReceipt(value: AgentMuxRecipientInboxReceipt): AgentMuxRecipientInboxReceipt {
   const receipt = parseRecipientInboxReceipt(value), key = publicKey(receipt.publicKey)
@@ -172,16 +177,18 @@ export class AgentMuxCreationAuthority {
   private readonly messageTrustDirectory: string
   /** Original Runtime address, available independently of lazy signing material. */
   readonly runtimeId: string
+  private readonly expectedPublicKey: string | undefined
   private readonly recoveryIdentity: (() => Promise<{ runtimeId: string; publicKey: string; privateKey: string } | null>) | undefined
   private readonly requireOriginalIdentity: boolean
   constructor(options: { stateDirectory: string; runtimeId: string;
     /** Original namespace bootstrap custody; never a public signer/import port. */
     recoveryIdentity?: () => Promise<{ runtimeId: string; publicKey: string; privateKey: string } | null>
-    requireOriginalIdentity?: boolean }) {
+    requireOriginalIdentity?: boolean; expectedPublicKey?: string }) {
     this.identityPath = join(options.stateDirectory, 'agent-creation-identity.json')
     this.trustDirectory = join(options.stateDirectory, 'agent-creation-trusted-sources')
     this.messageTrustDirectory = join(options.stateDirectory, 'agent-message-trusted-sources')
     this.runtimeId = options.runtimeId
+    this.expectedPublicKey = options.expectedPublicKey
     this.recoveryIdentity = options.recoveryIdentity
     this.requireOriginalIdentity = options.requireOriginalIdentity ?? false
     if (!options.runtimeId || options.runtimeId.length > 256 || options.runtimeId.trim() !== options.runtimeId || /[\u0000-\u001f\u007f]/u.test(options.runtimeId)) {
@@ -190,16 +197,16 @@ export class AgentMuxCreationAuthority {
   }
   private async loadIdentity(observationOnly = false): Promise<{ identity: AgentMuxCreationAuthorityIdentity; privateKey: KeyObject }> {
     try {
-      const expected = await this.recoveryIdentity?.()
       const parse = (bytes: string) => {
         const value = parseOriginalCreationIdentity(bytes)
-        if (value.runtimeId !== this.runtimeId || expected && (value.runtimeId !== expected.runtimeId || value.publicKey !== expected.publicKey || value.privateKey !== expected.privateKey))
+        if (value.runtimeId !== this.runtimeId || this.expectedPublicKey !== undefined && value.publicKey !== this.expectedPublicKey)
           throw new Error('Original namespace signing binding changed')
         return value
       }
       const value = observationOnly ? await inspectImmutableIdentity(this.identityPath, parse, { maxBytes: 16 * 1024 }) : await immutableIdentityFile(this.identityPath, {
         parse,
         recover: async () => {
+          const expected = await this.recoveryIdentity?.()
           return expected ? parse(JSON.stringify({ schema: 'agentmux.agent-creation-authority.v1', ...expected })) : null
         },
         create: () => {

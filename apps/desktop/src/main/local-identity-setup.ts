@@ -2,7 +2,7 @@ import { localMeshIdentityNamespace } from './local-mesh-namespace.js'
 import { lstat, mkdir } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { setTimeout as wait } from 'node:timers/promises'
-import { AgentMuxError, connectAgentMuxRpc, inspectSemanticRuntimeIdentity, type AgentMuxRpcParams } from '@agentmux/core'
+import { AgentMuxError, connectAgentMuxRpc, inspectInstalledRuntimeAddress, type AgentMuxRpcParams } from '@agentmux/core'
 import { parseMeshNetworkResult, type MeshNetworkMethod, type MeshNetworkParams, type MeshOwner } from '@agentmux/core/mesh-network'
 import { checkInstalledDesktopHost, desktopHostConfiguration, ensureDesktopHost } from './desktop-host.js'
 import type { NodeOwnerMethod } from '../shared/node-publishing.js'
@@ -32,7 +32,7 @@ export function localMeshIdentity(originalUserData: string, installed = false) {
   async function start(expectedRuntimeId?: string) {
     const scope = await localMeshIdentityNamespace(originalUserData)
     const source = { storePath: scope.storePath, stateDirectory: dirname(scope.storePath) }
-    const inspectIdentity = () => inspectSemanticRuntimeIdentity(source, { environment: scope.environment })
+    const inspectIdentity = () => inspectInstalledRuntimeAddress(source, scope.environment)
     const previous = await inspectIdentity()
     if (expectedRuntimeId && expectedRuntimeId !== previous) throw new AgentMuxError(
       'This Mac could not verify the previously selected Mesh identity. Restore that identity or use the original identity.', 'RUNTIME_OWNER_MISMATCH')

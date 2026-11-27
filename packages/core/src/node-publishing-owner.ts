@@ -48,6 +48,9 @@ export class NodePublishingOwner implements NodePublishingPort {
         /** Test/embedding durability port; the production default confirms file and naming directory. */
         write?: typeof durableWriteFile;
     }) { this.file = join(options.stateDirectory, 'node-publication.json'); }
+    async hasSavedPublication(): Promise<boolean> {
+        return (await this.readState(true)).revision !== 'unconfigured';
+    }
     private async write(path: string, value: unknown) {
         try { await (this.options.write ?? durableWriteFile)(path, JSON.stringify(value) + '\n', { requireDirectorySync: true }); }
         finally { if (path === this.file) this.reading = undefined; }

@@ -173,17 +173,15 @@ export function MeshGatewayJoin({ active, settings, snapshot, networkIssue, peer
     </header>
     {identityIssue ? <section className="mesh-identity-recovery mesh-join-resolution" aria-label="Device identity" aria-busy={preparingIdentity || identityRecovery.restoring}>
       <div className="mesh-join-result" role="status">
-        <strong>{preparingIdentity ? 'Preparing a separate identity' : separate ? 'Check the separate Mesh identity' : identityRecovery.issue?.state === 'connecting' ? 'Reconnecting this Mac’s Node' : recovery ? 'The original Core identity could not be confirmed' : 'This Mac’s Mesh identity couldn’t be verified'}</strong>
+        <strong>{preparingIdentity ? 'Preparing a separate identity' : separate ? 'Check the separate Mesh identity' : recovery ? 'Reconnect this Mac’s Node' : 'This Mac’s Mesh identity couldn’t be verified'}</strong>
         <p>{preparingIdentity ? 'AgentMux is verifying its background service. You can continue here once the identity is ready.'
           : (recovery ? identityRecovery.guidance : undefined) ?? (separate ? 'Check its background service, or switch back to the original identity.' : 'Check the original Mesh identity again, or prepare a separate one here.')}</p>
         <div className="mesh-recovery-actions">
-          {identityRecovery.canImport && recovery ? <Button type="button" variant="primary" disabled={identityRecovery.restoring || preparingIdentity}
-            onClick={identityRecovery.choose}>Import original backup…</Button> : null}
           {separate ? <Button type="button" variant="primary" disabled={preparingIdentity} onClick={onPrepareIdentity}>Check this identity</Button> :
-            <Button type="button" variant={identityRecovery.canImport && recovery ? 'secondary' : 'primary'}
-              disabled={preparingIdentity || identityRecovery.restoring} onClick={() => setConfirmIdentity(true)}>{identitySetupIssue ? 'Retry new identity…' : 'Create a new identity…'}</Button>}
+            !recovery ? <Button type="button" variant="primary"
+              disabled={preparingIdentity} onClick={() => setConfirmIdentity(true)}>{identitySetupIssue ? 'Retry new identity…' : 'Create a new identity…'}</Button> : null}
           {separate ? <Button type="button" disabled={preparingIdentity} onClick={onOriginalIdentity}>Use original identity</Button> :
-            <Button type="button" onClick={onCheck} disabled={identityRecovery.restoring || preparingIdentity}>Check this Mac again</Button>}
+            <Button type="button" onClick={recovery ? identityRecovery.retry : onCheck} disabled={identityRecovery.restoring || preparingIdentity}>{recovery ? 'Reconnect' : 'Check this Mac again'}</Button>}
         </div>
         {identitySetupIssue ? <p role="alert" className="settings-inline-error">Couldn't verify this identity. Check it again.</p> : null}
         {recovery || applyIssue || identitySetupIssue || issue ? <details className="mesh-advanced"><summary>Technical details</summary><p>{identitySetupIssue || recovery?.detail || applyIssue || issue}</p></details> : null}

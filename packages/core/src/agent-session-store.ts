@@ -50,7 +50,8 @@ import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import type { DatabaseSync } from 'node:sqlite'
 import { openSessionDatabase, initializeLegacyClosedCreationSchema, promptAdmissionSchema, scheduledOccurrenceIndexSchema, promptSubmissionIndexSchema, retiredCreationIndexSchema, readCurrentSessionDatabase, syncSessionDatabase,
-  hasLegacySessionDatabaseName, logicalSessionDatabasePath, migrateSessionDatabaseFile, sessionDatabaseRestoreFile } from './agent-session-database.js'
+  hasLegacySessionDatabaseName, inspectSessionRuntimeBinding, logicalSessionDatabasePath, migrateSessionDatabaseFile, sessionDatabaseRestoreFile, sessionRuntimeAddress,
+  type SessionRuntimeAddress } from './agent-session-database.js'
 import { defaultAgentMuxStateDirectory } from './runtime-paths.js'
 import { durableWriteFile, DurableWriteError } from './durable-write.js'
 import { backupRecoverySqlite, restoreMissingRecoveryFile, type RecoveryGap, type RecoverySourceMember, type RecoveryRestoreMember } from './storage-recovery.js'
@@ -3035,6 +3036,23 @@ function sessionRuns(...values: Array<AgentMuxStoredAgentSession | null>): Agent
 }
 
 export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore {
+  async initializeRuntimeAddress(original: (freshId: string, originalIncarnation: string | null) => Promise<SessionRuntimeAddress>): Promise<SessionRuntimeAddress> {
+    const saved = await inspectSessionRuntimeBinding(this.path)
+    if (saved?.address) return saved.address
+    let address: SessionRuntimeAddress | undefined
+    await this.enqueue(async () => {
+      const current = sessionRuntimeAddress(this.db)
+      if (current) { address = current; return }
+      const incarnation = String(this.db.prepare('SELECT incarnation FROM identity').get()!.incarnation)
+      const initial = await original(incarnation, saved?.incarnation === incarnation ? incarnation : null)
+      this.db.exec('CREATE TABLE runtime_address (singleton INTEGER PRIMARY KEY CHECK (singleton=1), runtime_id TEXT NOT NULL, signer_public_key TEXT)')
+      this.db.prepare('INSERT INTO runtime_address VALUES (1, ?, ?)').run(initial.runtimeId, initial.signerPublicKey)
+      address = sessionRuntimeAddress(this.db)!
+      this.dirty = true
+    }, undefined, CROSS_SESSION_WRITE)
+    return address!
+  }
+
   async readCreationCancellation(createOperationId: string): Promise<AgentCreationCancellation | null> {
     await this.tail
     return await this.withReadDatabase(db => {

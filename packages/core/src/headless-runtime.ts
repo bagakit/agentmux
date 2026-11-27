@@ -2,7 +2,6 @@ import { NodePublishingOwner } from './node-publishing-owner.js'
 import { AgentExecutionBindingService, type AgentExecutionHostPort } from './agent-execution-coordinator.js'
 import { connectHostedAgentMux } from './hosted-client.js'
 import { mintObjectId } from './object-id.js'
-import { generateKeyPairSync } from 'node:crypto'
 import { AGENTMUX_RUNTIME_OWNER_PROTOCOL_VERSION } from './runtime-owner-protocol.js'
 import { chmod, lstat, mkdir, open, type FileHandle } from 'node:fs/promises'
 import { createRequire } from 'node:module'
@@ -13,9 +12,9 @@ import { AgentMuxFileAgentSessionStore, defaultAgentMuxAgentSessionStorePath } f
 import { AgentMuxError } from './errors.js'
 import { createAgentMuxDeviceAccess, createDeviceAdministration } from './device-access.js'
 import { DeliveryAttemptStore } from './delivery-attempt-store.js'
-import { immutableIdentityFile } from './immutable-identity-file.js'
 import { defaultAgentMuxControlSocketPath, defaultAgentMuxStateDirectory } from './runtime-paths.js'
-import { parseSemanticRuntimeIdentity, priorSemanticNamespace, retainedSessionRecovery, semanticRuntimeAuthority, semanticRuntimeIdentityName } from './semantic-runtime-identity.js'
+import { initializeRuntimeAddress, recoverRetainedSigner } from './runtime-address-initialization.js'
+import type { SessionRuntimeAddress } from './agent-session-database.js'
 import { AgentMuxControlServer, type AgentMuxRpcHttpOptions, type AgentMuxControlServerOptions } from './public-rpc-server.js'
 import type { AgentMuxRpcCoreClient, AgentMuxRpcServiceOptions } from './public-rpc-service.js'
 import { AgentMuxHostedRuntimeService } from './hosted-runtime-service.js'
@@ -27,7 +26,7 @@ import type { AdoptedHostRoute } from './host-route.js'
 import type { AgentMuxRuntimeOwnerIdentity, AgentMuxHostedClient, AgentMuxHostedRpcPort, AgentMuxHostedStreamEvent } from './hosted-client-contract.js'
 import { CapsuleRunManager, type CapsuleDesktopAdapters } from './capsule-run-manager.js'
 import { AgentMuxStorageRecovery, type RecoverySource } from './storage-recovery.js'
-import { legacySessionRecoverySource, semanticRecoverySource, sessionRecoverySource } from './storage-recovery-sources.js'
+import { legacySessionRecoverySource, retainedSessionRecovery, semanticRecoverySource, sessionRecoverySource } from './storage-recovery-sources.js'
 
 export type AgentMuxHeadlessRuntimeOptions = AgentMuxClientOptions & {
   socketPath?: string
@@ -83,7 +82,6 @@ export async function startHeadlessAgentMux(options: AgentMuxHeadlessRuntimeOpti
   const stateDirectory = options.stateDirectory ?? (options.store && storePath !== null ? dirname(storePath) : defaultAgentMuxStateDirectory())
   const socketPath = options.socketPath ?? defaultAgentMuxControlSocketPath()
   await mkdir(stateDirectory, { recursive: true, mode: 0o700 }); await chmod(stateDirectory, 0o700)
-  const authority = semanticRuntimeAuthority(stateDirectory, storePath)
   const semanticLease = await acquireOwner(join(stateDirectory, 'semantic-owner.lock'))
   let producerLeaseActive = true
   let endpointLease: FileHandle | undefined, client: AgentMuxClient | undefined, server: AgentMuxControlServer | undefined
@@ -98,34 +96,18 @@ export async function startHeadlessAgentMux(options: AgentMuxHeadlessRuntimeOpti
   const deviceAccess = storePath !== null && !options.meshEndpoint && !options.service?.deviceAdministration ? createAgentMuxDeviceAccess(store) : undefined
   try {
     endpointLease = await acquireOwner(socketPath + '.owner.lock')
-    const identityPath = join(stateDirectory, semanticRuntimeIdentityName)
-    // Explicit non-file Stores keep the existing Unix Host capability. Their owner
-    // is ephemeral: no durable identity file can claim continuity for that data.
     let runtimeId: string = mintObjectId()
-    let originalCreationIdentity: { runtimeId: string; publicKey: string; privateKey: string } | null = null
-    if (storePath !== null) {
-      const state = await immutableIdentityFile(identityPath, {
-        parse: bytes => parseSemanticRuntimeIdentity(bytes, authority),
-        create: () => {
-          const id = mintObjectId(), pair = generateKeyPairSync('ed25519')
-          // Freeze all original initialization material before publishing the
-          // namespace. A crash before lazy signer materialization can therefore
-          // continue that exact identity without generating a second key.
-          return { schema: 'agentmux.semantic-runtime.v1' as const, runtimeId: id, authority, creationIdentity: {
-            runtimeId: id, publicKey: pair.publicKey.export({ format: 'der', type: 'spki' }).toString('base64url'),
-            privateKey: pair.privateKey.export({ format: 'der', type: 'pkcs8' }).toString('base64url') } }
-        },
-        encode: value => JSON.stringify(value) + '\n',
-        priorIdentity: () => priorSemanticNamespace(stateDirectory, storePath),
-        onRecoveryIssue: issue => process.emitWarning('The semantic identity is readable, but its original recovery copy is unavailable. Original Runs remain available; retry storage recovery.', { code: issue.code })
-      })
-      runtimeId = state.runtimeId
-      originalCreationIdentity = state.creationIdentity ?? null
+    let durableAddress: SessionRuntimeAddress | undefined
+    if (store instanceof AgentMuxFileAgentSessionStore) {
+      const storePath = store.path
       try { await lstat(storePath) }
       catch (error) {
         if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
         if (await retainedSessionRecovery(stateDirectory, storePath)) throw new AgentMuxError('The original Session database is missing and its retained recovery source is available. Use the original storage recovery owner; no empty database was initialized.', 'AGENT_SESSION_STORE_UNAVAILABLE')
       }
+      durableAddress = await store.initializeRuntimeAddress((freshId, originalIncarnation) =>
+        initializeRuntimeAddress({ stateDirectory, storePath }, freshId, originalIncarnation))
+      runtimeId = durableAddress.runtimeId
     }
     const ownerInstanceId = mintObjectId()
     const ownerIdentity = (): AgentMuxRuntimeOwnerIdentity => {
@@ -146,7 +128,11 @@ export async function startHeadlessAgentMux(options: AgentMuxHeadlessRuntimeOpti
     // Both namespace leases are already held. One Client owns metadata and Native observation;
     // a caller's unconfirmed Native startup must not dispose this semantic authority.
     const creationAuthority = options.creationAuthority ?? new AgentMuxCreationAuthority({ stateDirectory, runtimeId,
-      ...(storePath === null ? {} : { requireOriginalIdentity: true, recoveryIdentity: async () => originalCreationIdentity }) })
+      requireOriginalIdentity: storePath !== null,
+      ...(durableAddress?.signerPublicKey && storePath !== null ? {
+        expectedPublicKey: durableAddress.signerPublicKey,
+        recoveryIdentity: recoverRetainedSigner({ stateDirectory, storePath }, durableAddress)
+      } : {}) })
     client = new AgentMuxClient({ ...options, store, controlSocketPath: socketPath,
       retainedServiceExecutionDirectories: async () => [
         ...await options.retainedServiceExecutionDirectories?.() ?? [],
@@ -254,7 +240,7 @@ export async function startHeadlessAgentMux(options: AgentMuxHeadlessRuntimeOpti
     if (store instanceof AgentMuxFileAgentSessionStore) {
       const directory = join(stateDirectory, 'recovery')
       storageRecovery = new AgentMuxStorageRecovery(directory, runtimeId, [sessionRecoverySource(store),
-        legacySessionRecoverySource(store.path), semanticRecoverySource(stateDirectory, directory, [identityPath, identityPath + '.original', ...creationAuthority.recoveryPaths(), join(stateDirectory, 'host-executors.json')]), ...client.storageRecoverySources(),
+        legacySessionRecoverySource(store.path), semanticRecoverySource(stateDirectory, directory, [...creationAuthority.recoveryPaths(), join(stateDirectory, 'host-executors.json')], runtimeId, durableAddress?.signerPublicKey ?? undefined), ...client.storageRecoverySources(),
         ...(options.service?.spatialState ? [options.service.spatialState.storageRecoverySource()] : []),
         ...(options.recoverySources ?? [])], undefined, { admit: input => store.admitRecoveryInputCut(input) })
     }

@@ -102,7 +102,7 @@ export function createHostSpatialAgentControl(options: { configurationPath: stri
         : { context, observation: { kind: 'observation' as const, targetRuntimeId: record.execution.runtimeId!, agentSessionIds: [record.agentSessionId],
           source: { kind: 'creation-reader' as const, createOperationId: record.requestId } } }
       if (record.execution.hostId === 'local' && record.execution.runtimeId &&
-          (await options.runtime().client.agentCreationAuthority()).runtimeId !== record.execution.runtimeId) throw new AgentMuxError(
+          options.runtime().client.semanticRuntimeAddress() !== record.execution.runtimeId) throw new AgentMuxError(
         'The original local creation belongs to another Runtime. Keep its Session and request.', 'RUNTIME_OWNER_MISMATCH')
       const host = borrowed = record.execution.runtimeId && record.execution.hostId !== 'local' ? await options.runtime().executionHost(record.execution.hostId, record.execution.adoptedRoute, access) : null
       if (host && host.runtimeId !== record.execution.runtimeId) throw new AgentMuxError('The original Agent route answers for another Runtime. Keep the original Session and request.', 'RUNTIME_OWNER_MISMATCH')
@@ -303,15 +303,15 @@ export function createHostSpatialAgentControl(options: { configurationPath: stri
       // the original Core same-SID/operation claim alone decides any start.
     }
     const inventory = await client.listHostExecutors({ refresh: false, executorId: request.content.executorId })
-    const authority = await client.agentCreationAuthority()
-    if (inventory.runtimeId !== authority.runtimeId) throw new AgentMuxError('The chosen Executor belongs to another original Runtime.', 'RUNTIME_OWNER_MISMATCH')
+    const runtimeId = client.semanticRuntimeAddress()
+    if (!runtimeId || inventory.runtimeId !== runtimeId) throw new AgentMuxError('The chosen Executor belongs to another original Runtime.', 'RUNTIME_OWNER_MISMATCH')
     const requestedExecutor = request.content.executorId
     const executors = inventory.executors.filter(item => item.executorId === requestedExecutor)
     if (executors.length !== 1) throw new AgentMuxError('Choose an Executor configured on the original execution Host.', 'UNKNOWN_EXECUTOR')
     const executor = executors[0]!
-    if (request.content.inputRuntimeId !== undefined && request.content.inputRuntimeId !== authority.runtimeId) throw new AgentMuxError('The original input belongs to another execution Runtime.', 'RUNTIME_OWNER_MISMATCH')
+    if (request.content.inputRuntimeId !== undefined && request.content.inputRuntimeId !== runtimeId) throw new AgentMuxError('The original input belongs to another execution Runtime.', 'RUNTIME_OWNER_MISMATCH')
     assertAgentInputEpoch(optionalInputEpoch(await client.readAgentInputEpoch()), request.content)
-    const frozenExecution = { ...execution, ...optionalInputEpoch(request.content.inputEpoch), runtimeId: authority.runtimeId, executorRevision: executor.configRevision }
+    const frozenExecution = { ...execution, ...optionalInputEpoch(request.content.inputEpoch), runtimeId, executorRevision: executor.configRevision }
     let raw: unknown, configurationIssue: unknown
     try { raw = await readOriginalMoteConfiguration(options.configurationPath) } catch (error) { configurationIssue = error }
     if (!object(raw)) configurationIssue ??= new AgentMuxError('The original Profile and Topic directory configuration is unconfirmed.', 'EXECUTOR_CONFIGURATION_UNAVAILABLE')

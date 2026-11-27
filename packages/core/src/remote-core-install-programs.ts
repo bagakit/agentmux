@@ -38,7 +38,7 @@ def systemd():
  except (FileNotFoundError,subprocess.TimeoutExpired): linger=None
  return {'user':True,'linger':linger,'unitAvailable':unit_available}
 releases=os.path.join(prefix,'state','core-releases')
-installed=any(os.path.lexists(os.path.join(prefix,entry)) for entry in ['bin/amux','start.sh','serve.sh','state/semantic-runtime.json','state/agent-sessions.json']) or os.path.lexists(os.path.join(releases,'current')) or (os.path.isdir(releases) and bool(os.listdir(releases)))
+installed=any(os.path.lexists(os.path.join(prefix,entry)) for entry in ['bin/amux','start.sh','serve.sh','state/semantic-runtime.json','state/agent-creation-identity.json','state/agent-sessions.json','state/agent-sessions.sqlite']) or os.path.lexists(os.path.join(releases,'current')) or (os.path.isdir(releases) and bool(os.listdir(releases)))
 existing=prefix
 while not os.path.exists(existing): existing=os.path.dirname(existing)
 space=os.statvfs(existing)

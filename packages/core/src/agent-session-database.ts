@@ -258,6 +258,32 @@ export async function readCurrentSessionDatabase(path: string, options?: { readO
   catch (error) { return closeAfterFailure(db, error) }
 }
 
+export type SessionRuntimeAddress = { runtimeId: string; signerPublicKey: string | null }
+
+export function sessionRuntimeAddress(db: DatabaseSync): SessionRuntimeAddress | null {
+  if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='runtime_address'").get()) return null
+  const row = db.prepare('SELECT runtime_id, signer_public_key FROM runtime_address WHERE singleton = 1').get()
+  if (typeof row?.runtime_id !== 'string' || !/^[A-Za-z0-9_-]{1,256}$/u.test(row.runtime_id) ||
+      row.signer_public_key !== null && (typeof row.signer_public_key !== 'string' || !/^[A-Za-z0-9_-]{1,512}$/u.test(row.signer_public_key)))
+    throw new Error('The Session database Runtime address is unreadable.')
+  return { runtimeId: row.runtime_id, signerPublicKey: row.signer_public_key }
+}
+
+/** Read only the published address, without constructing a Runtime or opening a writer. */
+export async function inspectSessionRuntimeBinding(path: string) {
+  const db = await readCurrentSessionDatabase(path, { readOnly: true })
+  try { return db ? { incarnation: String(db.prepare('SELECT incarnation FROM identity').get()!.incarnation), address: sessionRuntimeAddress(db) } : null }
+  finally { db?.close() }
+}
+
+export async function inspectSessionRuntimeAddress(path: string): Promise<SessionRuntimeAddress | null> {
+  return (await inspectSessionRuntimeBinding(path))?.address ?? null
+}
+
+export async function inspectRuntimeAddress(path: string): Promise<string | null> {
+  return (await inspectSessionRuntimeAddress(path))?.runtimeId ?? null
+}
+
 /** One-time lossless physical cutover, exclusively under the original stable-inode flock. */
 export async function openSessionDatabase(
   path: string, importOriginal: (db: DatabaseSync, raw: Buffer) => void

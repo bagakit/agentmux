@@ -570,6 +570,7 @@ export class AgentMuxClient {
   }
 
   async agentCreationAuthority() { return await this.requireCreationAuthority().identity() }
+  semanticRuntimeAddress(): string | undefined { return this.creationAuthority?.runtimeId }
   /** Host composition only. The Runtime key and signing capability do not cross RPC. */
   async prepareGoalTicketSigner(owner: { runtimeId: string; namespace: string }): Promise<GoalTicketSigner> {
     return this.requireCreationAuthority().prepareGoalTicketSigner(owner)
@@ -1216,13 +1217,13 @@ export class AgentMuxClient {
     if (caller && (typeof caller.agentSessionId !== 'string' || typeof caller.capability !== 'string')) throw new AgentMuxError('A local Takeover requires its original authenticated caller.', 'INVALID_CONTROL_REQUEST')
     const { spatialAgentOpenRecord } = await import('./spatial-agent-open-contract.js')
     const state = await spatial.read(), original = state && input.createOperationId ? spatialAgentOpenRecord(state.graph, input.createOperationId) : null
-    const identity = await this.agentCreationAuthority()
+    const runtimeId = this.requireCreationAuthority().runtimeId
     if (!original?.takeover || original.agentSessionId !== input.agentSessionId || original.executorId !== input.executorId ||
-      original.execution.hostId !== 'local' || original.execution.runtimeId !== identity.runtimeId || original.execution.workspacePath !== input.workspacePath || input.executorRevision !== original.execution.executorRevision ||
+      original.execution.hostId !== 'local' || original.execution.runtimeId !== runtimeId || original.execution.workspacePath !== input.workspacePath || input.executorRevision !== original.execution.executorRevision ||
       !original.takeoverContent || input.prompt !== original.takeoverContent.prompt || !isDeepStrictEqual(parseAgentOpenLaunchFields(input), parseAgentOpenLaunchFields(original.takeoverContent)) || input.nativeResumeSource !== undefined ||
       typeof original.takeoverSourceAgentMuxNote !== 'string' || input.sourceAgentMuxNote !== original.takeoverSourceAgentMuxNote || !isDeepStrictEqual(input.optionalContext, original.takeoverOptionalContext) ||
       input.agentMuxTask !== undefined || input.toolExecution !== undefined || input.initialMessageAdmission !== undefined || input.threadId !== undefined ||
-      original.takeover.destination.owner.runtimeId !== identity.runtimeId || !isDeepStrictEqual(input.spatialIntent, { tabId: original.address.tabId, regionId: original.address.regionId, executionWorkspaceId: original.execution.workspaceId }))
+      original.takeover.destination.owner.runtimeId !== runtimeId || !isDeepStrictEqual(input.spatialIntent, { tabId: original.address.tabId, regionId: original.address.regionId, executionWorkspaceId: original.execution.workspaceId }))
       throw new AgentMuxError('The original Core Takeover admission and creation target are unconfirmed.', 'AGENT_TAKEOVER_ADMISSION_UNCONFIRMED')
     return await this.createConfiguredHostAgentWithDelivery({ ...input, takeover: original.takeover }, caller)
   }
@@ -3137,9 +3138,9 @@ export class AgentMuxClient {
 
   /** Durable original-CID withdrawal. It never stops a Run or authorizes a new input. */
   async cancelAgentCreation(value: AgentCreationCancellationInput): Promise<AgentCreationCancellationResult> {
-    const input = parseAgentCreationCancellation(value), runtime = await this.agentCreationAuthority()
+    const input = parseAgentCreationCancellation(value), runtimeId = this.requireCreationAuthority().runtimeId
     const { correlation } = await this.readCreationCancellationTarget(input)
-    const acknowledged = await this.store.admitCreationCancellation({ ...input, runtimeId: runtime.runtimeId }) === 'confirmed'
+    const acknowledged = await this.store.admitCreationCancellation({ ...input, runtimeId }) === 'confirmed'
     const active = this.activeCreations.get(input.createOperationId)
     if (active) {
       active.controller.abort(new AgentMuxError('The original creation was explicitly cancelled. Its records and any started Run are retained.', 'AGENT_CREATION_CANCELLED'))
@@ -3163,7 +3164,7 @@ export class AgentMuxClient {
     const unknown = (message: string): AgentCreationCancellationResult => ({ cancellation, outcome: 'unconfirmed', run: null,
       initialInput: 'unknown', diskDurability: acknowledged ? 'confirmed' : 'unconfirmed', issue: message })
     if (!cancellation) return unknown('The original execution cancellation has not been observed.')
-    if (cancellation.agentSessionId !== input.agentSessionId || cancellation.operationId !== input.operationId || cancellation.runtimeId !== (await this.agentCreationAuthority()).runtimeId)
+    if (cancellation.agentSessionId !== input.agentSessionId || cancellation.operationId !== input.operationId || cancellation.runtimeId !== this.requireCreationAuthority().runtimeId)
       throw new AgentMuxError('The original cancellation target, control or Runtime changed.', 'AGENT_CREATION_CANCELLATION_CONFLICT')
     const { existing, closed, correlation: pending } = await this.readCreationCancellationTarget(input)
     if (existing) {
@@ -6957,7 +6958,7 @@ export class AgentMuxClient {
       }
     }
     // A new SID cannot stand in for the original namespace cut, even for an empty create.
-    if (input.inputRuntimeId !== undefined && input.inputRuntimeId !== (await this.agentCreationAuthority()).runtimeId) throw new AgentMuxError('The original input belongs to another semantic Runtime.', 'RUNTIME_OWNER_MISMATCH')
+    if (input.inputRuntimeId !== undefined && input.inputRuntimeId !== this.semanticRuntimeAddress()) throw new AgentMuxError('The original input belongs to another semantic Runtime.', 'RUNTIME_OWNER_MISMATCH')
     assertAgentInputEpoch(optionalInputEpoch(await this.store.readInputEpoch()), input)
     await preparation(() => this.assertExecutionDirectoryCreationAllowed(input.workspacePath))
     if (forkSource) {
@@ -7182,7 +7183,7 @@ export class AgentMuxClient {
       await preparation(() => this.validateOwnedAgentCreation(input, agentSessionId))
       preservePreparedCreation = true
       // Recheck after preparation/authority IO, before the first possibly executing Start.
-      if (input.inputRuntimeId !== undefined && input.inputRuntimeId !== (await this.agentCreationAuthority()).runtimeId) throw new AgentMuxError('The original input belongs to another semantic Runtime.', 'RUNTIME_OWNER_MISMATCH')
+      if (input.inputRuntimeId !== undefined && input.inputRuntimeId !== this.semanticRuntimeAddress()) throw new AgentMuxError('The original input belongs to another semantic Runtime.', 'RUNTIME_OWNER_MISMATCH')
     assertAgentInputEpoch(optionalInputEpoch(await this.store.readInputEpoch()), input)
       signal?.throwIfAborted()
       await this.assertCreationNotCancelled(createOperationId)

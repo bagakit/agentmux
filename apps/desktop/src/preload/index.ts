@@ -539,7 +539,6 @@ const api: AgentMuxPreloadApi = {
     readMeshLocalDiagnostics: () => ipcRenderer.invoke('ui:readMeshLocalDiagnostics'),
     readLocalRuntimeRecovery: () => ipcRenderer.invoke('ui:readLocalRuntimeRecovery'),
     retryLocalRuntimeRecovery: () => ipcRenderer.invoke('ui:retryLocalRuntimeRecovery'),
-    restoreLocalRuntimeIdentity: () => ipcRenderer.invoke('ui:restoreLocalRuntimeIdentity'),
     prepareMeshIdentity: runtimeId => ipcRenderer.invoke('ui:prepareMeshIdentity', runtimeId),
     openMeshDevice: (target: import('../shared/mesh-device-link').RemoteViewTarget) => ipcRenderer.invoke('mesh:openDevice', target),
     onMeshDeviceConnected: receive => {
