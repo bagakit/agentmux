@@ -17,12 +17,12 @@ export function spaceMemberTerminalSource(surface: SpaceMountMemberSurface, targ
     services: createRunServiceProjection(),
     refresh: async control => { assertControl(control); return await surface.call('read', {}) },
     sessions: {
-      attach: async (control, afterByte) => {
+      attach: async (control, afterByte, reading) => {
         assertControl(control)
         const initial = initialAttachment; initialAttachment = undefined
         if (initial && (afterByte ?? 0) === 0) return initial
         if (initial) await surface.call('detach', { attachmentId: initial.attachmentId })
-        return await surface.call('attach', { afterByte: afterByte ?? 0 })
+        return await surface.call('attach', { afterByte: afterByte ?? 0, ...(reading ? { reading } : {}) })
       },
       refreshAttachment: async (control, attachmentId, afterByte) => { assertControl(control); return await surface.call('refreshAttachment', { attachmentId, afterByte }) },
       replay: (attachmentId, afterByte) => surface.call('replay', { attachmentId, afterByte }),

@@ -1,9 +1,11 @@
 import type { ISelectionSnapshot, Terminal } from '@xterm/xterm'
+import type { AgentMuxTerminalReadPosition } from '@agentmux/core'
+import type { TerminalReadingRequest } from '../../../shared/contracts'
 import { rememberTerminalViewport, type TerminalViewportMemory } from './terminal-viewport-memory'
 
 export type TerminalReadingPlacement = { tabId: string; regionId: string; workbenchSessionId: string; runtimeId: string }
 type ReadingSource = { hostId: string; sessionId: string; runId: string; runtimeId?: string | undefined }
-type ReadingCursor = { throughByte: number; resizeRevision: number }
+type ReadingCursor = { throughByte: number; resizeRevision: number; seedId?: string }
 type Reading = { viewport: TerminalViewportMemory; selection: ISelectionSnapshot | undefined }
 type ReadingCheckpoint = Reading & ReadingCursor & {
   source: ReadingSource
@@ -18,6 +20,27 @@ export function hasTerminalRegionReading(regionId: string): boolean {
   return checkpoints.has(regionId)
 }
 
+function sameSource(a: ReadingSource, b: ReadingSource): boolean {
+  return a.hostId === b.hostId && a.sessionId === b.sessionId && a.runtimeId === b.runtimeId && a.runId === b.runId
+}
+
+export function terminalRegionReadPosition(regionId: string, source: ReadingSource): AgentMuxTerminalReadPosition | undefined {
+  const checkpoint = checkpoints.get(regionId)
+  if (checkpoint?.seedId && sameSource(checkpoint.source, source)) {
+    return { seedId: checkpoint.seedId, throughByte: checkpoint.throughByte, resizeRevision: checkpoint.resizeRevision }
+  }
+}
+
+/** A missing old position still leaves the original current screen readable. */
+export async function attachTerminalReading<T>(request: TerminalReadingRequest | undefined,
+  attach: (reading?: TerminalReadingRequest) => Promise<T>, interrupted?: () => boolean): Promise<T> {
+  try { return await attach(request) }
+  catch (error) {
+    const code = (error as { code?: string })?.code
+    if (!request || interrupted?.() || code !== 'TERMINAL_READ_POSITION_UNAVAILABLE') throw error
+    return await attach()
+  }
+}
 export function rememberTerminalRegionReading(
   regionId: string,
   source: ReadingSource,
@@ -53,14 +76,31 @@ export function takeTerminalRegionReading(
   const buffer = terminal.buffer.active
   // The same byte and resize cut can reproduce the original row coordinates. A later
   // seed may have reused every coordinate, including rows with identical text.
-  if (checkpoint.source.hostId !== source.hostId || checkpoint.source.sessionId !== source.sessionId ||
-    checkpoint.source.runtimeId !== source.runtimeId ||
-    checkpoint.source.runId !== source.runId || checkpoint.throughByte !== cursor.throughByte ||
+  if (!sameSource(checkpoint.source, source) || checkpoint.seedId !== cursor.seedId || checkpoint.throughByte !== cursor.throughByte ||
     checkpoint.resizeRevision !== cursor.resizeRevision || checkpoint.cols !== terminal.cols ||
     checkpoint.rows !== terminal.rows || buffer.type !== 'normal' || checkpoint.historyRows !== buffer.baseY) return
 
   checkpoints.delete(regionId)
   return { viewport: checkpoint.viewport, selection: checkpoint.selection }
+}
+
+/** Prove that a selection still addresses original cells while replay advances past its saved cut. */
+export function trackTerminalReadingSelection(terminal: Terminal) {
+  const selection = terminal.getSelectionPosition()
+  if (!selection) return
+  const cols = terminal.cols
+  const origin = terminal.buffer.active
+  const markers = [selection.start.y, selection.end.y].map(line =>
+    terminal.registerMarker(line - origin.baseY - origin.cursorY))
+  const dispose = () => markers.forEach(marker => marker?.dispose())
+  return {
+    dispose,
+    isRetained(): boolean {
+      const buffer = terminal.buffer.active
+      return terminal.cols === cols && buffer === origin && buffer.type === 'normal' &&
+        markers.every(marker => marker && !marker.isDisposed && marker.line < buffer.baseY)
+    }
+  }
 }
 
 export function pruneTerminalRegionReading(live: ReadonlySet<string>): void {

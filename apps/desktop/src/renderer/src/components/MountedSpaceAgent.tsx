@@ -20,7 +20,7 @@ import { FullPageLoadingSurface } from './FullPageLoadingSurface'
 import { ServiceWindowNotice } from './ServiceWindowNotice'
 import { ConversationReadingFeedback } from './ConversationReadingFeedback'
 import { sourceMemberProgress, sourceMemberImageRetention, sourceMemberMail } from '../lib/source-member-tools'
-import type { TerminalReadingPlacement } from '../lib/terminal-region-reading'
+import { attachTerminalReading, terminalRegionReadPosition, type TerminalReadingPlacement } from '../lib/terminal-region-reading'
 
 /** One exact member reader. Full Session facts stay here, never in the observer's Session map. */
 export function SpaceMemberWorkface({
@@ -144,13 +144,20 @@ export function SpaceMemberWorkface({
       }).catch(issue)
       // The terminal starts from its exact Core attachment receipt. Supplemental
       // Session/event observation must not gate the already readable original Run.
-      const attached = terminalRequested ? await surface.call('attach', { afterByte: 0 }) : undefined
+      const regionId = readingPlacement?.regionId
+      const position = regionId ? terminalRegionReadPosition(regionId, {
+        hostId: surface.initial.hostId, sessionId: surface.initial.id, runtimeId: readingPlacement?.runtimeId,
+        runId: target.target.expectedRun.runId
+      }) : undefined
+      const reading = regionId ? { kind: 'terminal-read' as const, ...(position ? { position } : {}) } : undefined
+      const attached = terminalRequested ? await attachTerminalReading(reading, request =>
+        surface.call('attach', { afterByte: 0, ...(request ? { reading: request } : {}) }), () => controller.signal.aborted) : undefined
       if (controller.signal.aborted || currentKey.current !== key) return
       const source = spaceMemberTerminalSource(surface, target.target, subscribe, attached)
       setReader({ key, surface, source, conversation, ...(attached ? { terminal: attached.session } : {}) })
     }).catch(issue)
     return () => { controller.abort(); if (acquired) release(acquired) }
-  }, [key, visible, listeners, attempt, subscribe, terminalRequested])
+  }, [key, visible, listeners, attempt, subscribe, terminalRequested, readingPlacement?.regionId, readingPlacement?.runtimeId])
   const original = reader?.key === key ? reader : undefined
   async function refresh() {
     onRefreshSource?.()

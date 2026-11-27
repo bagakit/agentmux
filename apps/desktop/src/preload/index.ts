@@ -795,7 +795,8 @@ const api: AgentMuxPreloadApi = {
         return { source: ready.source, dispose }
       } catch (error) { dispose(); throw error }
     },
-    attach: (session: SessionControl, afterSequence = 0) => ipcRenderer.invoke('sessions:attach', session, afterSequence),
+    attach: (session: SessionControl, afterSequence = 0, reading?: import('../shared/contracts').TerminalReadingRequest) =>
+      ipcRenderer.invoke('sessions:attach', session, afterSequence, reading),
     refreshAttachment: (session: SessionControl, attachmentId: string | null, afterByte: number) =>
       ipcRenderer.invoke('sessions:refreshAttachment', session, attachmentId, afterByte),
     replay: (attachmentId: string, afterByte: number) => ipcRenderer.invoke('sessions:replay', attachmentId, afterByte),

@@ -2216,8 +2216,8 @@ export async function registerIpc(args: {
   handleWithEvent('sessions:setTerminalEventDemand', (event, hostId: string, runId: string, active: boolean) => {
     args.runtime.setTerminalEventDemand(event.sender, hostId, runId, active)
   })
-  handleWithEvent('sessions:attach', async (event, session: SessionControl, afterSequence: number = 0) => sessionObservationResult(async () => {
-    const result = await args.runtime.attachSession(event.sender.id, session, afterSequence, config)
+  handleWithEvent('sessions:attach', async (event, session: SessionControl, afterSequence: number = 0, reading?: unknown) => sessionObservationResult(async () => {
+    const result = await args.runtime.attachSession(event.sender.id, session, afterSequence, config, undefined, reading)
     if (!event.sender.isDestroyed()) return result
     await args.runtime.detachSession(event.sender.id, result.attachmentId)
     throw new Error('The Desktop View disappeared before its Session Attachment was delivered.')

@@ -1409,6 +1409,8 @@ export type TerminalSessionSnapshot = Pick<SessionSnapshot,
 )
 export type TerminalAttachResult = Omit<SessionAttachResult, 'session'> & { session: TerminalSessionSnapshot }
 
+export type TerminalReadingRequest = Extract<import('@agentmux/core').AgentMuxRunAttachmentRequest, { kind: 'terminal-read' }>
+
 export type SessionAttachResult = {
   attachmentId: string
   session: SessionSnapshot
@@ -2286,7 +2288,7 @@ export type AgentMuxDesktopApi = {
     confirmNativeSession(session: AgentSessionControl, input: AgentMuxNativeSessionConfirmationInput): Promise<AgentMuxNativeSessionConfirmation>
     observeHistory(session: SessionHistoryReference, listener: (observation: AgentSessionHistoryObservation) => void,
       options?: { signal?: AbortSignal }): Promise<AgentSessionHistoryObservationHandle>
-    attach(session: SessionControl, afterByte?: number): Promise<SessionAttachResult>
+    attach(session: SessionControl, afterByte?: number, reading?: TerminalReadingRequest): Promise<SessionAttachResult>
     refreshAttachment(session: SessionControl, attachmentId: string | null, afterByte: number): Promise<SessionAttachResult>
     replay(attachmentId: string, afterByte: number): Promise<SessionReplayResult>
     detach(attachmentId: string): Promise<void>

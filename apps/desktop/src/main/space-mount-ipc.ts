@@ -175,7 +175,7 @@ export function registerSpaceMountIpc(ports: {
     'agent.progress.action': ['target', 'loopId', 'action', 'expectedLoop', 'operationId'],
     'agent.progress.update': ['target', 'loopId', 'expectedLoop', 'intervalMs', 'prompt', 'operationId'],
     history: ['input'], historyResource: ['input'], inputMailbox: ['input'], skills: [],
-    read: [], attach: ['afterByte'], refreshAttachment: ['attachmentId','afterByte'], replay: ['attachmentId','afterByte'], detach: ['attachmentId'],
+    read: [], attach: ['afterByte','reading'], refreshAttachment: ['attachmentId','afterByte'], replay: ['attachmentId','afterByte'], detach: ['attachmentId'],
     conversationRead: ['input'], conversationCheckpoint: ['input'], conversationChanges: ['input'], conversationRelease: ['view'], conversationWatch: ['view'], conversationUnwatch: ['readerId'],
     resize: ['attachmentId','cols','rows'], write: ['data','source','observation'], paste: ['text','terminalData','observation'],
     inspectInteraction: ['operationId']

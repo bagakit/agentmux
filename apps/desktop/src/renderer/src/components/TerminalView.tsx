@@ -18,7 +18,7 @@ import type { AgentMuxRunAttachment, AgentMuxTerminalResize } from '@agentmux/co
 import { observeRead } from '@agentmux/core/observation-read'
 import { terminalCheckpointHistoryPolicy, terminalContinuationSteps } from '@agentmux/core/terminal-continuation'
 import { registerTerminalViewObservation, type TerminalInputGeometry } from '../lib/terminal-view-observation'
-import { hasTerminalRegionReading, rememberTerminalRegionReading, takeTerminalRegionReading, type TerminalReadingPlacement } from '../lib/terminal-region-reading'
+import { attachTerminalReading, hasTerminalRegionReading, rememberTerminalRegionReading, takeTerminalRegionReading, terminalRegionReadPosition, trackTerminalReadingSelection, type TerminalReadingPlacement } from '../lib/terminal-region-reading'
 import { FitAddon } from '@xterm/addon-fit'
 import { SearchAddon } from '@xterm/addon-search'
 import type { WebglAddon } from '@xterm/addon-webgl'
@@ -1216,6 +1216,7 @@ function TerminalViewOwner({
       : undefined
     const readingSource = { hostId: session.control.hostId, sessionId: session.id,
       runId: session.control.run.runId, runtimeId: readingRuntimeId }
+    let readingSeedId: string | undefined
     const readingRegion = (): string | undefined => {
       if (!readingRegionId) return
       const tabId = readingTabId.current
@@ -1534,7 +1535,8 @@ function TerminalViewOwner({
 
     // Initial attach and reconnect consume the same authoritative ordering. Synthetic bytes
     // bypass original-output inspectors, while input readiness keeps its existing live owner.
-    const applyContinuation = async (snapshot: Pick<AgentMuxRunAttachment, 'terminal' | 'replay' | 'resizeRevision'> & { run: Pick<AgentMuxRunAttachment['run'], 'runId' | 'latestOutputBytes'> }, preserve = false): Promise<boolean> => {
+    const applyContinuation = async (snapshot: Pick<AgentMuxRunAttachment, 'terminal' | 'replay' | 'resizeRevision'> & { run: Pick<AgentMuxRunAttachment['run'], 'runId' | 'latestOutputBytes'> }, preserve = false,
+      restoreAtCut?: () => boolean): Promise<boolean> => {
       latestObservedOutputBytes = Math.max(latestObservedOutputBytes, snapshot.run.latestOutputBytes)
       continuationObservation = { type: snapshot.terminal.type,
         ...('reason' in snapshot.terminal ? { reason: snapshot.terminal.reason } : {}) }
@@ -1564,6 +1566,17 @@ function TerminalViewOwner({
       replayingContinuation = true
       if (!preserve) readingCutKnown = false
       let gridMatches = true
+      let historicalSelection: ReturnType<typeof trackTerminalReadingSelection>
+      const inspectHistoricalSelection = () => {
+        if (!historicalSelection) return
+        if (!newReadingIntent && revealedCaretNonceRef.current === caretAtMount) {
+          if (gridMatches && historicalSelection.isRetained()) return
+          terminal.clearSelection()
+          rememberedSelectionRef.current = ''
+        }
+        historicalSelection.dispose()
+        historicalSelection = undefined
+      }
       try {
         let geometrySteps = 0
         for (let index = 0; index < steps.length; index += 1) {
@@ -1586,6 +1599,11 @@ function TerminalViewOwner({
             cursor = step.checkpoint.throughByte
             if (gridMatches && unicodeMatches) parserAppliedBytes = cursor
             resizeRevision = step.checkpoint.resizeRevision
+            readingSeedId = step.checkpoint.readPosition?.seedId
+          } else if (step.type === 'read-position') {
+            if (!preserve && gridMatches && unicodeMatches && restoreAtCut?.()) {
+              if (index < steps.length - 1) historicalSelection = trackTerminalReadingSelection(terminal)
+            }
           } else if (step.type === 'resized') {
             if (preserve && step.resizeRevision <= resizeRevision) continue
             viewport.acceptOwnerSize(step.size)
@@ -1621,6 +1639,7 @@ function TerminalViewOwner({
               if (applied !== null && !disposed) parserAppliedBytes = cursor = applied
             }
           }
+          inspectHistoricalSelection()
         }
         resizeRevision = snapshot.resizeRevision
         const hasCheckpoint = snapshot.terminal.type === 'basic-vt'
@@ -1633,6 +1652,7 @@ function TerminalViewOwner({
           setContinuationAbsence(null)
         }
       } finally {
+        historicalSelection?.dispose()
         replayingContinuation = !readyForLiveOutput
       }
       incidents?.mark('replay-applied')
@@ -2038,9 +2058,14 @@ function TerminalViewOwner({
           readingMarker = terminal.registerMarker(remembered.line - readingBuffer.baseY - readingBuffer.cursorY)
         }
         observationPending = refresh
-        const result = await observeTerminalAttachment(refresh
+        const region = readingRegion()
+        const requestedPosition = region ? terminalRegionReadPosition(region, readingSource) : undefined
+        const readingRequest = !refresh && region ? { kind: 'terminal-read' as const, ...(requestedPosition ? { position: requestedPosition } : {}) } : undefined
+        const observeAttachment = (request: typeof readingRequest) => observeTerminalAttachment(refresh
           ? sessions.refreshAttachment(session.control, attachmentId, cursor)
-          : sessions.attach(session.control, 0), observationLifetime.signal, attachmentId, sessions.detach.bind(sessions))
+          : request ? sessions.attach(session.control, 0, request) : sessions.attach(session.control, 0),
+        observationLifetime.signal, attachmentId, sessions.detach.bind(sessions))
+        const result = await attachTerminalReading(readingRequest, observeAttachment, () => disposed)
         if (disposed) {
           if (attachmentId === null) await sessions.detach(result.attachmentId)
           return
@@ -2074,10 +2099,21 @@ function TerminalViewOwner({
         }
         if (hasReplay) observeOutput()
         applyingReplay = true
+        const restoreReading = () => {
+          const regionId = readingRegion()
+          if (!regionId || !stopReadingIntent || newReadingIntent || revealedCaretNonceRef.current !== caretAtMount) return false
+          const reading = takeTerminalRegionReading(regionId, readingSource, { throughByte: cursor, resizeRevision, ...(readingSeedId ? { seedId: readingSeedId } : {}) }, terminal)
+          if (!reading) return false
+          viewportMemoryRef.current = reading.viewport
+          restoreRememberedViewport(terminal)
+          rememberViewport(terminal)
+          if (reading.selection) terminal.restoreSelection(reading.selection)
+          return true
+        }
         const continued = await applyContinuation({
           run: { ...session.control.run, latestOutputBytes: result.session.latestOutputBytes },
           terminal: result.terminal, replay: result.replay, resizeRevision: result.resizeRevision
-        }, preserve)
+        }, preserve, requestedPosition ? restoreReading : undefined)
         applyingReplay = false
         if (disposed) return
         setAttachFailed(false)
@@ -2093,17 +2129,8 @@ function TerminalViewOwner({
           return
         }
         refreshHistoryBoundary(terminal)
-        const regionId = readingRegion()
         if (continued) stopReadingIntent?.()
-        if (continued && regionId && stopReadingIntent) {
-          const reading = takeTerminalRegionReading(regionId, readingSource, { throughByte: cursor, resizeRevision }, terminal)
-          if (reading && !newReadingIntent && revealedCaretNonceRef.current === caretAtMount) {
-            viewportMemoryRef.current = reading.viewport
-            restoreRememberedViewport(terminal)
-            if (!visibleRef.current) rememberViewport(terminal)
-            if (reading.selection) terminal.restoreSelection(reading.selection)
-          }
-        }
+        if (continued) restoreReading()
         // Only the first hidden frame belongs to initial positioning. The reveal deadline may
         // already have made this buffer readable; a late replay must preserve the user's scroll.
         if (!revealed && visibleRef.current) restoreRememberedViewport(terminal)
@@ -2225,7 +2252,9 @@ function TerminalViewOwner({
       if (stopReadingIntent) cleanup(stopReadingIntent)
       const regionId = readingRegion()
       if (regionId && readingCutKnown && readyForLiveOutput && linkPreviewWrites === 0) cleanup(() => {
-        rememberTerminalRegionReading(regionId, readingSource, { throughByte: cursor, resizeRevision }, terminal)
+        rememberTerminalRegionReading(regionId, readingSource, {
+          throughByte: cursor, resizeRevision, ...(readingSeedId ? { seedId: readingSeedId } : {})
+        }, terminal)
       })
       cleanup(() => focusWindow.cancelAnimationFrame(focusFrame))
       cleanup(() => incidents?.mark('observation-unavailable'))

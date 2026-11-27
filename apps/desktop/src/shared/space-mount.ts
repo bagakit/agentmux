@@ -142,7 +142,7 @@ export type SpaceMountMemberMethods = {
   conversationRelease: { input: { view: string }; result: import('@agentmux/core/conversation').ConversationViewReleaseResult }
   conversationWatch: { input: { view?: string }; result: import('@agentmux/core/conversation').ConversationWatchOpening & { readerId: string } }
   conversationUnwatch: { input: { readerId: string }; result: void }
-  attach: { input: { afterByte: number }; result: import('./contracts').TerminalAttachResult }
+  attach: { input: { afterByte: number; reading?: import('./contracts').TerminalReadingRequest }; result: import('./contracts').TerminalAttachResult }
   refreshAttachment: { input: { attachmentId: string | null; afterByte: number }; result: import('./contracts').TerminalAttachResult }
   replay: { input: { attachmentId: string; afterByte: number }; result: import('./contracts').SessionReplayResult }
   detach: { input: { attachmentId: string }; result: void }

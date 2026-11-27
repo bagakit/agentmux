@@ -1,5 +1,6 @@
 import { remoteHostView, remoteRelayHostViews } from './remote-host-view.js'
 import type { AgentMuxAgentSession } from '@agentmux/core'
+import { parseTerminalAttachmentRequest } from '@agentmux/core/terminal-continuation'
 import type { DesktopContinuityControlResult, TerminalSessionSnapshot } from '../shared/contracts'
 import { projectContinuityOperation, projectDesktopRecoverySession, projectDesktopRuntimeEvent, projectSessionContinuity } from './session-continuity-display'
 import { parseFocusTaskReference } from '@agentmux/core/focus-control'
@@ -1896,8 +1897,12 @@ export class RuntimeController {
     control: SessionControl,
     afterByte: number,
     config: AppConfig,
-    refresh?: { attachmentId: string | null; shared: SessionAttachmentRefresh }
+    refresh?: { attachmentId: string | null; shared: SessionAttachmentRefresh },
+    reading?: unknown
   ): Promise<SessionAttachResult> {
+    const view = reading === undefined ? 'terminal' : parseTerminalAttachmentRequest(reading)
+    if (view === 'raw' || view === 'terminal' && reading !== undefined)
+      throw new AgentMuxError('Expected a terminal reading request for this Region.', 'INVALID_CONTROL_REQUEST')
     if ('run' in control && this.toolkitRuns.has(terminalInputKey(control.hostId, control.run.runId))) {
       throw new AgentMuxError('Toolkit owns this raw Attachment.', 'RUN_KIND_MISMATCH')
     }
@@ -1922,10 +1927,10 @@ export class RuntimeController {
           throw new Error('The shared refresh returned a different exact Run.')
         }
         const attached = refreshed && shared?.afterByte === afterByte ? refreshed : existing
-          ? await client.readRunReplay(control.run, afterByte, 'terminal')
+          ? await client.readRunReplay(control.run, afterByte, view)
           : control.kind === 'agent'
-            ? (await client.reattachAgent(control.agentSessionId, afterByte, 'terminal')).attachment
-            : await client.attachTerminal(control.runId, afterByte, 'terminal')
+            ? (await client.reattachAgent(control.agentSessionId, afterByte, view)).attachment
+            : await client.attachTerminal(control.runId, afterByte, view)
         if (!existing) retainedRun = attached.run
         if (attached.run.runId !== control.run.runId) {
           throw new Error('The Session control changed before its exact Run Attachment was established.')

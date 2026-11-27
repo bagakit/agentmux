@@ -1,4 +1,5 @@
 import { AgentMuxError, type AgentMuxRuntimeSubject, type AgentCapabilities } from '@agentmux/core'
+import { parseTerminalAttachmentRequest } from '@agentmux/core/terminal-continuation'
 import type { AgentConversationReadPage } from '@agentmux/core/conversation'
 import { connectSpaceMember, type SpaceMemberClient } from '@agentmux/core/space-member-client'
 import { projectAgentMuxRuntimeSubjects } from '@agentmux/core/runtime'
@@ -86,11 +87,13 @@ export async function createSpaceMemberSurface(input: SpaceMountMemberRoute, por
     if (!readingOnly && (event.type === 'agent-session' || event.type === 'agent-status' || event.type === 'process-state' || event.type === 'connection-state' && event.state === 'restored')) refresh()
   }, { observeMessages: false })
   const requireLease = (id: string) => { if (!leases.has(id)) throw new AgentMuxError('This attachment belongs to another original member view.', 'INVALID_ATTACHMENT') }
-  const attach = async (afterByte: number, previous?: string | null) => {
+  const attach = async (afterByte: number, previous?: string | null, reading?: unknown) => {
     check(); if (previous) requireLease(previous)
+    const view = reading === undefined ? 'terminal' : parseTerminalAttachmentRequest(reading)
+    if (typeof view === 'string' && reading !== undefined) throw new AgentMuxError('Expected a terminal reading request for this member.', 'INVALID_CONTROL_REQUEST')
     // The existing agent-session stream already carries the original Session and
     // attachment together. No catalog/bootstrap/status read follows this receipt.
-    const { session: originalSession, attachment: attached } = await client.reattachAgent(input.target.agentSessionId, afterByte, 'terminal')
+    const { session: originalSession, attachment: attached } = await client.reattachAgent(input.target.agentSessionId, afterByte, view)
     try {
       check(); if (attached.run.runId !== originalRun().runId) throw new AgentMuxError('The original attachment belongs to another Run.', 'STALE_AGENT_SESSION_BINDING')
       const [subject] = projectAgentMuxRuntimeSubjects('local', [attached.run], [originalSession])
@@ -183,7 +186,7 @@ export async function createSpaceMemberSurface(input: SpaceMountMemberRoute, por
       check(); return { readerId, hostId: opened.hostId, agentSessionId: opened.agentSessionId, sourceHostId: opened.sourceHostId, scope: opened.scope, coverage: opened.coverage }
     },
     conversationUnwatch: async value => { const reader = conversations.get(value.readerId); conversations.delete(value.readerId); reader?.dispose() },
-    attach: value => attach(value.afterByte),
+    attach: value => attach(value.afterByte, undefined, value.reading),
     refreshAttachment: value => attach(value.afterByte, value.attachmentId),
     replay: async value => { check(); requireLease(value.attachmentId); const result = await client.readRunReplay(originalRun(), value.afterByte, 'raw'); check(); return { replay: result.replay, gap: result.gap } },
     detach: async value => { requireLease(value.attachmentId); leases.delete(value.attachmentId); if (!leases.size) await client.releaseRunAttachment(originalRun()) },
