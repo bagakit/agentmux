@@ -7,7 +7,7 @@ import { readFile, rm } from 'node:fs/promises'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { BrowserWindow, IpcMainInvokeEvent } from 'electron'
 import { headlessFixture, until } from '../../../packages/core/test/helpers/headless-runtime-fixture.js'
-import { AgentMuxFileAgentSessionStore } from '@agentmux/core'
+import { AgentMuxError, AgentMuxFileAgentSessionStore } from '@agentmux/core'
 import { createWorkspaceLayout } from '@agentmux/layout'
 import { RuntimeController } from '../src/main/runtime-controller.js'
 import { privateRuntimeConnector, runtimeOwnerIdentity } from './helpers/private-runtime-connector.js'
@@ -20,6 +20,7 @@ import { unwrapSessionInputWriteResult } from '../src/shared/session-input-resul
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs.js'
 import { projectPersistedWorkbench } from '../src/renderer/src/lib/workbench-persistence.js'
 import { desktopSpatialGraph } from '../src/renderer/src/lib/desktop-spatial-state.js'
+import { originalSessionNameMetadata } from '../src/renderer/src/lib/session-name-metadata.js'
 
 const bridge = vi.hoisted(() => ({ api: null as AgentMuxPreloadApi | null, invoke: vi.fn(),
   handlers: new Map<string, (...args: unknown[]) => unknown>(),
@@ -363,4 +364,89 @@ it('ignores a retired client late connection failure instead of marking its heal
   expect(scope.controller.rpcClients().find(owner => owner.hostId === 'build-host')?.client).toBe(replacement)
   expect(runtimeOwnerIdentity(replacement)?.availability).toBe('connected')
   expect(scope.controller.endpointWarningSnapshot()).toEqual([])
+}, 90_000)
+
+it('publishes an exact SSH name directory independently and retains both Host names through an unavailable read', async () => {
+  const scope = await setup()
+  const agentSessionId = 'same-original-session-id'
+  const remoteStore = new AgentMuxFileAgentSessionStore(scope.remote.env.AGENTMUX_AGENT_SESSION_STORE!)
+  const localStore = new AgentMuxFileAgentSessionStore(join(scope.local.root, 'main-sessions.json'))
+  for (const [owner, workspacePath, hostId] of [
+    [localStore, scope.local.root, 'local'], [remoteStore, scope.remote.root, 'local'],
+    [remoteStore, scope.remote.root, 'other-remote-host']
+  ] as const) {
+    await owner.compareAndSwapMetadata(null, {
+      kind: 'agent', agentSessionId: hostId === 'local' ? agentSessionId : 'foreign-directory-row', hostId, workspacePath,
+      providerId: 'codex', executorId: 'codex', run: { runId: `unused-name-${hostId}` }, retiredRuns: [],
+      createdAt: 1, updatedAt: 2, hookBindingId: 'private-names-binding', hookToken: 'private-names-token'
+    })
+  }
+  const promptTitle = 'Original remote request'
+  await remoteStore.applyTimelineMutation({ type: 'append', agentSessionId, item: {
+    id: 'original-remote-prompt', agentSessionId, kind: 'user_message', source: 'user', status: 'complete',
+    title: 'Input', content: `${promptTitle}\nPrivate request body stays in the original record.`, createdAt: 3, updatedAt: 3
+  } })
+  const { native, events } = await ipc(scope)
+  const { membership } = await restoreOriginalWorkbench(scope, native)
+  const client = scope.controller.rpcClients('build-host')[0]!.client
+  scope.gate.release()
+  const originalConnection = await until(() => events.find(event => event.hostId === 'build-host' &&
+    event.event.type === 'connection-state' && event.event.state === 'restored'), value => value !== undefined, 'original SSH Core connection')
+  expect(originalConnection).toBeDefined()
+  const directoryOwner = client.sessionDirectory.bind(client)
+  let release!: () => void
+  const held = new Promise<void>(resolve => { release = resolve })
+  let decoded: Awaited<ReturnType<typeof directoryOwner>> | undefined
+  const directory = vi.spyOn(client, 'sessionDirectory').mockImplementationOnce(async id => {
+    const records = await directoryOwner(id)
+    decoded = records
+    await held
+    return records
+  })
+  const localName = { hostId: 'local', agentSessionId }, remoteName = { hostId: 'build-host', agentSessionId }
+  const name = (reference: typeof localName) => originalSessionNameMetadata(useAppStore.getState().sessionNameMetadata, reference)
+  try {
+    disposals.push(await useAppStore.getState().initialize())
+    const payload = await until(() => decoded, value => value !== undefined, 'decoded original SSH directory over Hosted RPC')
+    expect(payload).toEqual([{ ...localName, providerId: 'codex', executorId: 'codex', workspacePath: scope.remote.root, state: 'active', promptTitle }])
+    await until(() => name(localName), value => value?.label === 'codex · Local', 'local saved name while remote directory reply is still pending')
+    await until(() => useAppStore.getState().sessions.find(item => item.id === scope.localRun.runId), value => value?.processState === 'running',
+      'healthy local membership while remote saved names are pending')
+    expect(name(remoteName)).toBeUndefined()
+    expect(directory).toHaveBeenCalledExactlyOnceWith('local')
+  } finally { release() }
+
+  await until(() => name(remoteName), value => value?.label === 'codex · Remote', 'original SSH saved name from its scoped directory receipt')
+  const originalLocalName = name(localName), originalRemoteName = name(remoteName)
+  expect(originalLocalName?.label).toBe('codex · Local')
+  expect(originalRemoteName?.promptTitle).toBe(promptTitle)
+  directory.mockRejectedValueOnce(new AgentMuxError('The original thin directory failed.', 'TEST_DIRECTORY_UNAVAILABLE'))
+  useAppStore.getState().applyEvent(originalConnection!)
+  await until(() => useAppStore.getState().runtimeEndpointWarnings?.find(item =>
+    item.hostId === 'build-host' && item.code === 'TEST_DIRECTORY_UNAVAILABLE'), warning => warning?.scope === 'observation', 'original Host name read failure notice')
+  expect(name(localName)).toBe(originalLocalName)
+  expect(name(remoteName)).toBe(originalRemoteName)
+  await until(() => membership.mock.results.filter(result => result.type === 'return').length,
+    calls => calls >= 3, 'original Host refresh entered')
+  await membership.mock.results.at(-1)!.value
+
+  if (!('runtimeOwnerIdentity' in client)) throw new Error('Expected the original Hosted SSH client')
+  const owner = client.runtimeOwnerIdentity()!
+  const identity = vi.spyOn(client, 'runtimeOwnerIdentity').mockReturnValue({ ...owner, availability: 'unverified' })
+  const connect = vi.spyOn(client, 'connect'), connectRuntime = vi.spyOn(client, 'connectRuntime')
+  directory.mockClear()
+  try {
+    const unavailable = await native.sessions.nameMetadata('build-host')
+    expect(directory).not.toHaveBeenCalled()
+    expect(connect).not.toHaveBeenCalled()
+    expect(connectRuntime).not.toHaveBeenCalled()
+    expect(unavailable.sessionNameMetadata).toBeUndefined()
+    expect(unavailable.sessionNameMetadataWarning).toMatchObject({ code: 'RUNTIME_UNAVAILABLE', availability: 'unverified' })
+  } finally { identity.mockRestore() }
+  expect(await native.sessions.nameMetadata('local')).toMatchObject({ sessionNameMetadata: [originalLocalName] })
+  useAppStore.getState().applyEvent(originalConnection!)
+  await until(() => useAppStore.getState().runtimeEndpointWarnings?.some(item =>
+    item.hostId === 'build-host' && item.code === 'TEST_DIRECTORY_UNAVAILABLE'), warning => warning === false, 'same Host name observation recovered')
+  expect(name(localName)).toBe(originalLocalName)
+  expect(name(remoteName)).toBe(originalRemoteName)
 }, 90_000)
