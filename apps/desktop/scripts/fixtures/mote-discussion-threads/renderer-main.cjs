@@ -16,7 +16,7 @@ app.whenReady().then(async () => {
   const panel = 'document.querySelector("[data-pmo-teams-topic-floating]:popover-open")'
   const findButton = label => `(()=>{const p=${panel};return [...p.querySelectorAll('button')].find(n=>n.checkVisibility()&&n.textContent.trim()===${JSON.stringify(label)})})()`
   async function load(initialDelay = false, initialUnbound = false) {
-   await win.loadFile(html, { query: { phase: restoring ? 'restore' : 'seed', retained: '1', zoneSelection: '1', ...(initialDelay ? { initialDelay: '1' } : {}), ...(initialUnbound ? { initialUnbound: '1' } : {}), ...(process.argv.includes('--native-groups') ? { nativeGroups: '1' } : {}), ...(process.argv.includes('--group-threads') ? { groupThreads: '1' } : {}), ...(process.argv.includes('--direct-threads') ? { directThreads: '1' } : {}), ...(process.argv.includes('--linked-mote') ? { linkedMote: '1' } : {}), ...(process.argv.includes('--handson') ? { handson: '1' } : {}) } })
+   await win.loadFile(html, { query: { phase: restoring ? 'restore' : 'seed', retained: '1', zoneSelection: '1', ...(initialDelay ? { initialDelay: '1' } : {}), ...(initialUnbound ? { initialUnbound: '1' } : {}), ...(process.argv.includes('--main-history') ? { mainHistory: '1' } : {}), ...(process.argv.includes('--native-groups') ? { nativeGroups: '1' } : {}), ...(process.argv.includes('--group-threads') ? { groupThreads: '1' } : {}), ...(process.argv.includes('--direct-threads') ? { directThreads: '1' } : {}), ...(process.argv.includes('--linked-mote') ? { linkedMote: '1' } : {}), ...(process.argv.includes('--handson') ? { handson: '1' } : {}) } })
    await until('window.moteDiscussionCapture?.ready && !!' + panel, 'Complete original App Mote entry')
    await read('window.__connectionsTrustedEvents=window.moteDiscussionCapture.facts().trustedEvents'); app.focus({ steal: true }); win.show(); win.focus(); win.webContents.focus(); if (!initialDelay) await until('document.hasFocus()'); await settle()
   }
@@ -32,6 +32,63 @@ app.whenReady().then(async () => {
   }
   await load(); await until(panel + '.innerText.includes("把协作体验补完整")', 'Original Main native messages')
   const before = await facts(); result.initial = before
+  if (process.argv.includes('--main-history')) {
+   const editor = `${panel}.querySelector('.mote-composer-surface [contenteditable=true]')`
+   const history = 'document.querySelector(".mote-main-history")'
+   const historyButton = `${panel}.querySelector('button[aria-label="主对话历史"]')`
+   const previous = `Array.from(${panel}.querySelectorAll('.mote-conversation__previous button')).find(button=>button.checkVisibility())`
+   const draft = '接着刚才的问题，保留这段草稿。'
+   const close = `${history}.querySelector('button[aria-label="关闭主对话历史"]')`
+   await until(`Boolean(${editor}?.checkVisibility() && ${historyButton}?.checkVisibility())`, 'Main editor and history ready')
+   assert.ok(await read(`!${panel}.querySelector('[data-mote-related-work]') && !${panel}.innerText.includes('更早的主对话来源')`))
+   if (restoring) {
+    assert.ok(await read(`${editor}.textContent.includes(${JSON.stringify(draft)})`), 'Original draft survives the private renderer restart')
+    await capture('main-current-restored-dark')
+    result.final = await facts(); result.passed = true; return
+   }
+   await click('js:' + editor); await win.webContents.insertText(draft); await settle()
+   await read(`window.retainedMainEditor=${editor}`)
+   await capture('main-clean-footer-dark')
+   await click('js:' + historyButton, { settleAfter: false })
+   await capture('main-history-opening-wide-dark', history, false)
+   await until(`${history}?.querySelector('[data-mote-period="previous-main"]')`, 'Exact previous Main in header history')
+   assert.ok(await read(`${history}.querySelector('[data-mote-period="previous-main"]').textContent.includes('上一轮')`))
+   await capture('main-history-wide-dark', history)
+   const more = `[...${history}.querySelectorAll('button')].find(button=>button.textContent.trim()==='查看更早')`
+   await click('js:' + more)
+   await until(`${history}.querySelector('[data-mote-period="earlier-main"]')`, 'Older original cursor retained')
+   assert.ok((await facts()).calls.some(row => row.method === 'dialogue.read' && row.input.kind === 'main' && row.input.cursor?.beforeSequence === 2))
+   await click('js:' + close)
+   await until(`!${history} && document.activeElement===${historyButton}`, 'Close restores original header focus')
+   assert.ok(await read(`${editor}===window.retainedMainEditor && ${editor}.textContent.includes(${JSON.stringify(draft)})`))
+   await selectThreadCategory({ root: panel, category: 'work', read, click, until })
+   await until(`${panel}.innerText.includes('补齐 Mote 的产品体验')`, 'Existing work remains reachable in Threads')
+   await click('js:' + findButton('主对话'))
+   win.setContentSize(540, 655)
+   win.webContents.debugger.attach()
+   await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] })
+   await read('window.moteDiscussionCapture.theme(true)'); await settle()
+   await click('js:' + previous)
+   await until(`${history}?.querySelector('[data-mote-history-reader] [data-mote-period="previous-main"]')`, 'Handoff follows only the original period')
+   await capture('main-previous-narrow-light', history)
+   await click('js:[...'+history+'.querySelectorAll("button")].find(button=>button.textContent.trim()==="打开原 Agent 对话")')
+   await until(`${history}?.querySelector('[data-mote-earlier-source]')?.innerText.includes('请先核对准确引用')`, 'The original Agent conversation is readable')
+   assert.ok((await facts()).calls.some(row => row.method === 'conversation.read' && row.input.agentSessionId === 'mote-neighbor'))
+   await capture('main-previous-original-narrow-light', history)
+   await click('js:[...'+history+'.querySelectorAll("button")].find(button=>button.textContent.trim()==="返回当前主对话")')
+   await until(`!${history} && ${editor}?.checkVisibility()`, 'Return to the original input')
+   assert.ok(await read(`${editor}===window.retainedMainEditor && ${editor}.textContent.includes(${JSON.stringify(draft)})`))
+   assert.ok(await read(`(() => {
+     const attention = ${panel}.querySelector('[data-mote-attention-entry] button')
+     return attention.querySelector('small').getBoundingClientRect().right < attention.getBoundingClientRect().right
+       && attention.getBoundingClientRect().right < ${historyButton}.getBoundingClientRect().left
+   })()`), 'The narrow attention count stays inside its own control, separate from history')
+   await capture('main-clean-footer-narrow-light')
+   result.final = await facts()
+   assert.deepEqual(result.final.identities, before.identities); assert.deepEqual(result.final.runs, before.runs)
+   result.passed = true
+   return
+  }
   if (process.argv.includes('--original-work-locations')) {
    const chooser = `${panel}.querySelector('[aria-label="选择原工作位置"]')`
    const choices = `${chooser}.querySelectorAll('.mote-threads-panel__location')`

@@ -8,7 +8,7 @@ const variants: Record<string, [string, string, string]> = {
   'search-disconnected': ['packages/client-ui/src/components/MoteConversationThreads.tsx', '(!search || summary.search.includes(search))', 'true'],
   'report-filter-disconnected': ['packages/client-ui/src/components/MoteConversationThreads.tsx', "value === 'question' ? summary.question : value === 'reported' ? summary.reported : !summary.read", 'true'],
   'inline-wrong-host': ['packages/client-ui/src/components/MoteConversationThreads.tsx', 'event.sources.some(source => sameActor(source.main, actor))', 'event.sources.some(source => source.main.agentSessionId === actor.agentSessionId)'],
-  'inline-disconnected': ['packages/client-ui/src/components/MoteConversationThreads.tsx', 'current && page && work ? <InlineWorkThreads', 'false ? <InlineWorkThreads'],
+  'inline-disconnected': ['packages/client-ui/src/components/MoteConversationThreads.tsx', 'current && page && work && actor ? <InlineWorkThreads', 'false ? <InlineWorkThreads'],
   'dispatch-count-is-worker-count': ['packages/client-ui/src/components/MoteConversationThreads.tsx', 'const workerCount = new Set(event.sources.map(source => JSON.stringify([source.origin.hostId, source.origin.recipientSessionId]))).size', 'const workerCount = event.sources.length'],
   'search-ignores-foreground': ['packages/client-ui/src/components/MoteConversationThreads.tsx', 'discovering={discovering && viewport.visible}', 'discovering={discovering}'],
   'hidden-work-reading': ['packages/client-ui/src/components/MoteConversationThreads.tsx', "visible={visible && view === 'work'}", 'visible={visible}'],

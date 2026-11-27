@@ -13,7 +13,8 @@ const variants: Record<string, [string, string, string]> = {
   'same-location-keeps-member-intent': ['apps/desktop/src/renderer/src/components/MoteWorkface.tsx', "matches && !onReferenceSelect || selectReference(next, 'main')", "matches || selectReference(next, 'main')"],
   'publisher-drops-input-intent': ['apps/desktop/src/renderer/src/lib/pmo-teams-topic-floating.ts', 'resolved.conversationIntent === current.conversationIntent && ', ''],
   'drop-main-dom-retention': ['apps/desktop/src/renderer/src/App.tsx', 'const previous = retainedMoteViews.current.owner === owner ? retainedMoteViews.current.targets : {}', 'const previous = {}'],
-  'drop-main-pagination': ['packages/client-ui/src/components/MoteConversationThreads.tsx', 'current && page?.next ? <button', 'false ? <button'],
+  'drop-main-pagination': ['packages/client-ui/src/components/MoteConversationThreads.tsx', 'current && page?.next && onOlder ? <button', 'false ? <button'],
+  'drop-main-history-pagination': ['apps/desktop/src/renderer/src/components/MoteMainHistory.tsx', 'onMore={history.page?.next', 'onMore={false'],
   'chrome-needs-live-agent': ['apps/desktop/src/renderer/src/components/WorkspaceWorkbench.tsx', "const conversationChrome = Boolean(mote && mote.presentation !== 'workface')", "const conversationChrome = Boolean(mote && mote.presentation !== 'workface' && activeRuntimeSession?.kind === 'agent')"],
   'threads-wrong-source-pair': ['packages/client-ui/src/components/MoteConversationThreads.tsx', 'return { source, value }', 'return { source: event.sources.find(item => item.origin.messageId === source.origin.messageId)!, value }']
 }

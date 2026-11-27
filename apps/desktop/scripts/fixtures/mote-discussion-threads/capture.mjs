@@ -18,13 +18,14 @@ const originalWorkLocations = process.argv.includes('--original-work-locations')
 const groups = advanced || groupThreads || inboxOrganization || linkedMote || process.argv.includes('--native-groups')
 const direct = process.argv.includes('--direct-threads')
 const chatRefinement = process.argv.includes('--chat-refinement')
+const mainHistory = process.argv.includes('--main-history')
 const fixture = navigation ? path.join(import.meta.dirname, '../mote-thread-navigation') : import.meta.dirname
 const require = createRequire(path.join(root, 'apps/desktop/package.json'))
 const { build } = browserSourceBuild(createRequire(require.resolve('vite'))('esbuild'))
 const directory = path.resolve(process.env.AMUX_DESKTOP_CAPTURE_ROOT ?? path.join(root, '.bagakit/mote-discussion-threads/desktop-ui'), 'capture-' + crypto.randomUUID())
 const compiled = path.join(directory, 'compiled')
 await fs.mkdir(compiled, { recursive: true }); await fs.mkdir(path.join(directory, 'userData'))
-const receipt = { passed: false, captureOnly: true, aestheticReview: 'not-performed', captureSubset: originalWorkLocations ? 'mote-original-work-locations-full-app' : handson ? 'mote-handson-full-app' : linkedMote ? 'mote-linked-base-full-app' : inboxOrganization ? 'mote-inbox-organization-full-app' : chatRefinement ? 'mote-chat-refinement-full-app' : groups ? 'mote-native-groups-full-app' : 'mote-discussion-threads-full-app', source: {}, images: {},
+const receipt = { passed: false, captureOnly: true, aestheticReview: 'not-performed', captureSubset: mainHistory ? 'mote-main-history-full-app' : originalWorkLocations ? 'mote-original-work-locations-full-app' : handson ? 'mote-handson-full-app' : linkedMote ? 'mote-linked-base-full-app' : inboxOrganization ? 'mote-inbox-organization-full-app' : chatRefinement ? 'mote-chat-refinement-full-app' : groups ? 'mote-native-groups-full-app' : 'mote-discussion-threads-full-app', source: {}, images: {},
   boundary: 'Original App/PmoTeamsTopicFloatingPanel/MoteSpaceFrame/WorkspaceWorkbench/SessionPane/Composer/Store and CSS in private Electron. Original Core conversation projector/codec consumes controlled typed source pages. Exact private Sessions/Run/Space bindings and finite API/native ports only; no real user App/Run, Provider, model, package, install or native recovery claim.' }
 const sha = bytes => createHash('sha256').update(bytes).digest('hex')
 const mutant = process.env.AMUX_MOTE_GROUP_UI_MUTANT
@@ -142,19 +143,25 @@ try {
   const env = { ...process.env }; delete env.ELECTRON_RUN_AS_NODE
   const logs = []
   const inboxFlags = inboxOrganization ? ['--native-groups', '--inbox-organization'] : []
-  receipt.process = await runProbeProcess(require('electron'), [path.join(fixture, 'renderer-main.cjs'), path.join(compiled, 'index.html'), directory, directory, ...inboxFlags, ...(externalHistory ? ['--external-history'] : []), ...(originalWorkLocations ? ['--original-work-locations'] : []), ...(handson ? ['--handson'] : []), ...(linkedMote ? ['--linked-mote'] : []), ...(process.argv.includes('--notice-only') ? ['--notice-only'] : []), ...(groups && !inboxOrganization ? ['--native-groups'] : []), ...(advanced ? ['--group-management'] : []), ...(groupThreads ? ['--group-threads'] : []), ...(direct ? ['--direct-threads'] : []), ...(chatRefinement ? ['--chat-refinement'] : [])],
+  const mainFlags = mainHistory ? ['--main-history'] : []
+  receipt.process = await runProbeProcess(require('electron'), [path.join(fixture, 'renderer-main.cjs'), path.join(compiled, 'index.html'), directory, directory, ...mainFlags, ...inboxFlags, ...(externalHistory ? ['--external-history'] : []), ...(originalWorkLocations ? ['--original-work-locations'] : []), ...(handson ? ['--handson'] : []), ...(linkedMote ? ['--linked-mote'] : []), ...(process.argv.includes('--notice-only') ? ['--notice-only'] : []), ...(groups && !inboxOrganization ? ['--native-groups'] : []), ...(advanced ? ['--group-management'] : []), ...(groupThreads ? ['--group-threads'] : []), ...(direct ? ['--direct-threads'] : []), ...(chatRefinement ? ['--chat-refinement'] : [])],
     { cwd: root, env, timeoutMs: 90000, onLine: line => logs.push(line) })
   await fs.writeFile(path.join(directory, 'renderer.log'), logs.join('\n'))
   receipt.renderer = JSON.parse(await fs.readFile(path.join(directory, 'renderer-result.json'), 'utf8'))
   assert.equal(receipt.process.exitCode, 0); assert.equal(receipt.renderer.passed, true)
-  assert.equal(receipt.renderer.images.length, originalWorkLocations ? 2 : handson ? 10 : linkedMote ? 7 : inboxOrganization ? 11 : chatRefinement ? 7 : direct ? 10 : externalHistory ? 3 : navigation ? 20 : advanced ? 16 : groupThreads ? 9 : groups ? 18 : process.argv.includes('--notice-only') ? 2 : 15, 'Every named real product scene must be captured')
-  if (navigation && !externalHistory || inboxOrganization) {
-    receipt.restartProcess = await runProbeProcess(require('electron'), [path.join(fixture, 'renderer-main.cjs'), path.join(compiled, 'index.html'), directory, directory, '--restore', ...inboxFlags], { cwd: root, env, timeoutMs: 45000, onLine: line => logs.push(line) })
+  assert.equal(receipt.renderer.images.length, mainHistory ? 6 : originalWorkLocations ? 2 : handson ? 10 : linkedMote ? 7 : inboxOrganization ? 11 : chatRefinement ? 7 : direct ? 10 : externalHistory ? 3 : navigation ? 20 : advanced ? 16 : groupThreads ? 9 : groups ? 18 : process.argv.includes('--notice-only') ? 2 : 15, 'Every named real product scene must be captured')
+  if (navigation && !externalHistory || inboxOrganization || mainHistory) {
+    receipt.restartProcess = await runProbeProcess(require('electron'), [path.join(fixture, 'renderer-main.cjs'), path.join(compiled, 'index.html'), directory, directory, '--restore', ...mainFlags, ...inboxFlags], { cwd: root, env, timeoutMs: 45000, onLine: line => logs.push(line) })
     await fs.writeFile(path.join(directory, 'renderer.log'), logs.join('\n'))
     receipt.restart = JSON.parse(await fs.readFile(path.join(directory, 'renderer-restart-result.json'), 'utf8'))
     assert.equal(receipt.restartProcess.exitCode, 0); assert.equal(receipt.restart.passed, true)
     assert.notEqual(receipt.restartProcess.originalPid, receipt.process.originalPid)
     assert.deepEqual(receipt.restart.initial.identities, receipt.renderer.initial.identities)
+    if (mainHistory) {
+      assert.equal(receipt.restart.images.length, 1)
+      const byId = (a, b) => a.id.localeCompare(b.id)
+      assert.deepEqual(receipt.restart.initial.runs.toSorted(byId), receipt.renderer.final.runs.toSorted(byId))
+    }
     if (inboxOrganization) {
       assert.equal(receipt.restart.images.length, 2)
       assert.deepEqual(receipt.restart.initial.drafts, receipt.renderer.initial.drafts)

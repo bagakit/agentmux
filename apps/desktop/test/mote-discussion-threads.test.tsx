@@ -61,6 +61,64 @@ const originalWork = (eventId: string, sequence: number, hostId = 'local'): Extr
  mainRoleRevision: 'previous-main-role', main: { hostId, agentSessionId: 'previous-main' },
  origin: { hostId, messageId: 'dispatch-' + sequence, threadId: 'thread-' + sequence, senderSessionId: 'previous-main', recipientSessionId: neighborAgent.id, createdAt: sequence }
 })
+it('Main history in the floating App pages original periods and returns to the same input', async () => {
+ const identity = { hostId: 'local', moteId: moteTopics[0]!.id }
+ const target = moteConnectionTarget({ workspace: scratchWorkspace, topic: moteTopics[0]!,
+  rootPath: scratchTopicLogicalPath(scratchWorkspace, moteTopics[0]!)! }, useAppStore.getState().spaceZoneBindings)!
+ const previous = { ...main, sessionId: neighborAgent.id, tabId: neighborTab.id, regionId: neighborTab.layout.activeRegionId }
+ const makePeriod = (id: string, sequence: number, reference: typeof main, end: string | null): Extract<MoteDialoguePage['links'][number], { kind: 'main' }> => ({
+  kind: 'main', identity, sequence, operationId: id, associatedAt: sequence, roleRevision: 'role-' + reference.sessionId, reference, range: 'whole-session',
+  file: { resource: { ...target.expectedResource, zoneId: target.zoneId, zonePath: moteTopics[0]!.directoryPath, path: 'MOTE.md' }, revision: 'file-1' },
+  period: { id, roleRevision: 'role-' + reference.sessionId, reference, startedAt: sequence * 1000, endedAt: end ? sequence * 2000 : null, start: null,
+   end: end ? { kind: 'manual-takeover', operationId: end } : null, range: { kind: 'whole-session' } }
+ })
+ const current = makePeriod('current-period', 3, main, null), ended = makePeriod('older-period', 1, previous, 'handoff')
+ const cursor = { identity, incarnation: 'original-links', selection: '["main",null,null]', throughSequence: 3, beforeSequence: 3 }
+ links = [current, originalWork('still-in-threads', 2), ended]
+ reading.mockImplementation(async input => input.kind === 'main' ? { ...page(input.target), links: input.cursor ? [ended] : [current], next: input.cursor ? null : cursor } : page(input.target))
+ await open()
+ await vi.waitFor(() => expect(visibleBody()?.querySelector('[data-activity-session="' + defaultAgent.id + '"]')).toBeTruthy())
+ const body = visibleBody(), editor = mainEditor()
+ await moteType(editor, '打开历史后保留的草稿')
+ const viewport = body!.querySelector('[data-activity-session]')!
+ viewport.scrollTop = 28
+ const originalScroll = viewport.scrollTop
+ expect(reading.mock.calls.filter(([request]) => request.kind === 'main' && request.cursor)).toHaveLength(0)
+ const trigger = button(app.panel(), '主对话历史')
+ expect(trigger).toBeDefined()
+ await moteClick(trigger)
+ const dialog = document.querySelector('.mote-main-history')!
+ await vi.waitFor(() => expect(dialog.querySelector('[data-mote-period="current-period"]')).not.toBeNull())
+ const more = button(dialog, '查看更早')
+ expect(more).toBeDefined()
+ await moteClick(more)
+ await vi.waitFor(() => expect(dialog.querySelector('[data-mote-period="older-period"] button')).not.toBeNull())
+ expect(reading).toHaveBeenCalledWith(expect.objectContaining({ kind: 'main', cursor }))
+ await moteClick(dialog.querySelector<HTMLButtonElement>('[data-mote-period="older-period"] button')!)
+ expect(dialog.querySelector('[data-mote-history-reader] [data-mote-period="older-period"]')).not.toBeNull()
+ await moteClick(button(dialog, '返回当前主对话'))
+ expect(document.querySelector('.mote-main-history')).toBeNull()
+ expect(visibleBody()).toBe(body); expect(mainEditor()).toBe(editor)
+ expect(editor.textContent).toContain('打开历史后保留的草稿')
+ expect(viewport.scrollTop).toBe(originalScroll)
+ expect(document.activeElement).toBe(trigger)
+ expect(app.send).not.toHaveBeenCalled(); expect(app.launch).not.toHaveBeenCalled(); expect(app.stop).not.toHaveBeenCalled()
+})
+
+it('Space Discussion exposes the same Main history while keeping its workbench selected', async () => {
+ await open()
+ await moteClick(button(app.panel(), 'Open Mote in Space'))
+ const header = app.container.querySelector('.mote-space-frame__header')!
+ expect(header).not.toBeNull()
+ if (app.panel().matches(':popover-open')) await moteClick(button(app.panel(), 'Close Mote'))
+ const selection = useAppStore.getState().workbenchSpaceSelection
+ await moteClick(button(header, '主对话历史'))
+ const dialog = document.querySelector('.mote-main-history')!
+ await vi.waitFor(() => expect(dialog.textContent).toContain('还没有可读的主对话历史'))
+ await moteClick(button(dialog, '关闭主对话历史'))
+ expect(useAppStore.getState().workbenchSpaceSelection).toEqual(selection)
+ expect(app.launch).not.toHaveBeenCalled(); expect(app.send).not.toHaveBeenCalled()
+})
 it.each([false, true])('keeps the original Mote discussion while closing the exact Browser split (early native close: %s)', async earlyClose => {
  if (earlyClose) {
   currentMain = { ...main, displayWorkspaceId: 'project', groupId: 'project-group' }

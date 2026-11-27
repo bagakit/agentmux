@@ -242,21 +242,26 @@ it('opens each requested settings destination for the original Mote without ente
   expect(app!.launch).not.toHaveBeenCalled()
 })
 
-it('actual Desktop dialogue consumer embeds the exact Main related work without replacing its current body', async () => {
+it('actual Desktop dialogue keeps work in Threads without replacing its current body', async () => {
   const read = prepareDesktop(), reference = { displayWorkspaceId: current.displayWorkspaceId, groupId: current.groupId, tabId: current.tabId, regionId: current.regionId }
   await act(async () => root.render(<MoteWorkface workspaceId={scratchWorkspace.id} topicId={moteTopics[0]!.id} floating visible recoverOnOpen={false} reference={reference}>
     <MoteActivityConversation sessionId={current.sessionId} executionHostId={current.hostId} visible enabled sourceRevision="original-native-revision" records={[]}
       renderCurrent={() => <textarea data-original-main defaultValue="保留原稿" />} />
   </MoteWorkface>))
-  await vi.waitFor(() => expect(container.querySelector('[data-mote-related-work]')).not.toBeNull())
-  const body = container.querySelector('[data-original-main]'), disclosure = container.querySelector<HTMLDetailsElement>('[data-mote-related-work]')!
-  await act(async () => { disclosure.open = true; disclosure.dispatchEvent(new Event('toggle')) })
-  await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(2))
-  expect(disclosure.querySelector('[data-mote-work-event="foreign"]')).toBeNull()
-  await click(disclosure.querySelector<HTMLElement>('[data-mote-work-event="cache"] .mote-work-event__summary')!)
-  expect(container.textContent).toContain('缓存排查的原回复'); expect(container.querySelector('[data-original-main]')).toBe(body)
-  await click(button(container, '查看全部 Threads'))
+  await vi.waitFor(() => expect(container.querySelector('[data-mote-discussion] [data-original-main]')).not.toBeNull())
+  const body = container.querySelector('[data-original-main]')
+  expect(container.querySelector('[data-mote-related-work]')).toBeNull()
+  expect(read).not.toHaveBeenCalled()
+  await selectMoteThreadCategory(container, 'work')
   expect(container.querySelector('.mote-threads-panel:not([hidden])')).not.toBeNull()
+  await vi.waitFor(() => expect(read).toHaveBeenCalledWith(expect.objectContaining({ hostId: 'local' }), 'cache'))
+  const original = await vi.waitFor(() => {
+    const node = container.querySelector<HTMLButtonElement>('[data-mote-work-event="cache"] > button[aria-expanded]')
+    expect(node).not.toBeNull()
+    return node!
+  })
+  await click(original)
+  await vi.waitFor(() => expect(container.textContent).toContain('缓存排查的原回复'))
   expect(container.querySelector('[data-original-main]')).toBe(body)
 })
 

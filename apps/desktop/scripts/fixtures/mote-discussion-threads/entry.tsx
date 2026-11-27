@@ -53,7 +53,29 @@ const work: Extract<MoteDialogueLink, { kind: 'work' }> = { kind: 'work', sequen
  origin: { hostId: 'local', messageId: 'original-dispatch', threadId: 'original-work-thread', senderSessionId: reference.sessionId, recipientSessionId: 'mote-neighbor', createdAt: captureAt - 3_600_000 } }
 const page = (): MoteDialoguePage => ({ main: { target, identity, status: 'ready', resource: null, documentRevision: 'sha256:' + 'a'.repeat(64), roleRevision: 'original-main-role', current: unbound ? null : reference, issue: null },
  links: [work], incarnation: 'original-associations', throughSequence: 1, next: null, coverage: 'linked-sources-only', sourceStatus: 'read', sourceIssue: null })
-api.moteDialogue.read = async input => { calls.push({ method: 'dialogue.read', input }); if (unavailable) throw Error('原主角色暂未确认，已读对话与草稿保留。'); const value = page(); return input.kind === 'main' ? { ...value, links: [] } : value }
+const handoff = { kind: 'manual-takeover', operationId: 'original-role-handoff' } as const
+const oldReference = { ...reference, sessionId: 'mote-neighbor', tabId: 'mote-neighbor-tab', regionId: 'mote-neighbor-region' }
+function historyPeriod(id: string, sequence: number, originalReference: typeof reference, roleRevision: string,
+  start: typeof handoff | null, end: typeof handoff | null, startedAt: number): Extract<MoteDialogueLink, { kind: 'main' }> {
+  return { kind: 'main', sequence, identity, operationId: id + '-link', associatedAt: startedAt, roleRevision, reference: originalReference, range: 'whole-session',
+    file: { resource: { ...target.expectedResource, zoneId, zonePath: topic.directoryPath, path: scratchTopicDirectoryName(topic.id) + '/MOTE.md' }, revision: 'original-file' },
+    period: { id, roleRevision, reference: originalReference, start, end, startedAt, endedAt: end ? startedAt + 3_600_000 : null, range: { kind: 'whole-session' } } }
+}
+api.moteDialogue.read = async input => {
+  calls.push({ method: 'dialogue.read', input })
+  if (unavailable) throw Error('原主角色暂未确认，已读对话与草稿保留。')
+  const value = page()
+  if (!query.has('mainHistory')) return input.kind === 'main' ? { ...value, links: [] } : value
+  const current = historyPeriod('current-main', 4, reference, 'original-main-role', handoff, null, captureAt - 900_000)
+  const previous = historyPeriod('previous-main', 2, oldReference, 'previous-main-role', null, handoff, captureAt - 4_500_000)
+  const earlier = historyPeriod('earlier-main', 1, oldReference, 'older-main-role', null, null, captureAt - 86_400_000)
+  const all = input.kind === 'main' ? [current, previous, earlier] : input.kind === 'work' ? [{ ...work, sequence: 3 }] : [current, { ...work, sequence: 3 }, previous, earlier]
+  const throughSequence = current.sequence
+  const first = input.cursor ? [earlier] : all.slice(0, -1)
+  const links = input.kind === 'work' ? all : first
+  const next = !input.cursor && input.kind !== 'work' ? { identity, incarnation: value.incarnation!, selection: JSON.stringify([input.kind ?? null, null, null]), throughSequence, beforeSequence: links.at(-1)!.sequence } : null
+  return { ...value, links, throughSequence, next }
+}
 api.moteDialogue.inspectRecovery = async input => { calls.push({ method: 'recovery.inspect', input }); return { operation: null } }
 api.moteDialogue.ensureRecovery = async input => { calls.push({ method: 'recovery.ensure', input }); if (query.has('initialDelay')) throw Error('原 Agent 恢复结果尚未确认；历史与输入仍保留，可核对原操作。'); return { operation: { operationId: input.operationId, agentSessionId: input.reference.sessionId, trigger: 'manual', previousRun: input.expectedRun, policy: {}, admittedAt: 1, observedAt: 1, rechecks: 0, kind: 'reattachable', reason: 'original-fixture-run-live', evidence: { kind: 'run-alive', observedAt: 1 }, moteMainEntry: { target: input.target, reference: input.reference, expectedRoleRevision: input.expectedRoleRevision } } } as any }
 api.motePreferences.read = async input => ({ target: input.target, kind: 'quick', status: 'ready',
