@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { createWorkspaceLayout } from '@agentmux/layout'
+import { createWorkbenchViewLayout, createWorkspaceLayout, moveTabToNewGroup } from '@agentmux/layout'
 import { webcrypto } from 'node:crypto'
 import { execFile } from 'node:child_process'
 import { createRequire } from 'node:module'
@@ -41,6 +41,7 @@ import { topicContentSpaceId } from '@agentmux/host/topic-categories'
 import { MOTE_STATE_PATH, SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
 import { homeZoneId } from '../src/shared/space-addresses'
 import { DEFAULT_MOTE_FACE } from '../src/shared/mote-avatars'
+import { ipcResult, unwrapIpcResult } from '../src/shared/ipc-result'
 import type { AgentOperationFeedback as Operation } from '../src/renderer/src/lib/agent-operation'
 
 const dom = composerDOM(), cleanup: Array<() => unknown | Promise<unknown>> = []
@@ -101,9 +102,12 @@ function destination() {
   return exact.destination
 }
 function retained(): Extract<Operation, { kind: 'takeover' }> {
-  const list = Object.values(useAppStore.getState().agentOperations).filter((item): item is Extract<Operation, { kind: 'takeover' }> => item.kind === 'takeover')
+  const list = retainedOperations()
   expect(list).toHaveLength(1)
   return list[0]!
+}
+function retainedOperations() {
+  return Object.values(useAppStore.getState().agentOperations).filter((item): item is Extract<Operation, { kind: 'takeover' }> => item.kind === 'takeover')
 }
 async function chooseDestination(spaceId: string) {
   const trigger = document.querySelector<HTMLButtonElement>('[aria-label="Takeover destination"]')!
@@ -337,7 +341,8 @@ it.each(['confirmed', 'executor-override', 'interrupted', 'before-writer', 'unkn
 })
 
 it('the actual shared picker sends typed Takeover through SDK/Core/Host, with the destination directory independent of its source', async () => {
-  await dom.render(<SessionTakeoverSurface source={source} active onClose={() => {}} />)
+  const { organization: _selected, ...regionSource } = source
+  await dom.render(<SessionTakeoverSurface source={regionSource} active onClose={() => {}} />)
   const page = document.querySelector('[aria-label="Take over this work"]')!
   expect(page.querySelector('h2')?.textContent).toBe('Take over this work')
   expect(page.querySelector('.session-takeover__origin')?.textContent).toContain(source.label)
@@ -345,7 +350,13 @@ it('the actual shared picker sends typed Takeover through SDK/Core/Host, with th
   expect(page.querySelector('[aria-label="Takeover destination"]')?.getAttribute('data-appearance')).toBe('identity')
   expect(page.querySelector('[aria-label="Takeover display location"]')?.getAttribute('data-appearance')).toBe('identity')
   expect(api.spatial.openAgent).not.toHaveBeenCalled()
+  const nature = () => page.querySelector('.session-takeover__route [role="status"]')?.textContent
+  await vi.waitFor(() => expect(nature()).toBe('Takeover'))
   await chooseDestination(f.b.spaceId)
+  await vi.waitFor(() => expect(nature()).toBe('Transfer'))
+  expect(api.spatial.owner).toHaveBeenCalledTimes(1)
+  expect(api.spatial.read).not.toHaveBeenCalled()
+  expect(api.spatial.openAgent).not.toHaveBeenCalled()
   await act(async () => document.querySelector<HTMLButtonElement>('button.agent-pick[data-executor-id="codex"]')!.click())
   await vi.waitFor(() => expect(Object.keys(useAppStore.getState().agentOperations)).toHaveLength(1))
   const operation = retained()
@@ -361,6 +372,150 @@ it('the actual shared picker sends typed Takeover through SDK/Core/Host, with th
   expect(graph.regions.find(region => region.regionId === 'original-region')?.agentSessionId).toBe(f.source.agentSessionId)
   expect(graph.resources['region:original-region']).toMatchObject({ draft: 'Keep the unsent original.' })
 })
+
+it('shows the Takeover nature as unconfirmed when its preview read fails and still submits the exact choice', async () => {
+  vi.mocked(api.spatial.owner).mockRejectedValueOnce(new Error('Original preview observation unavailable'))
+  await dom.render(<SessionTakeoverSurface source={source} active onClose={() => {}} />)
+  await chooseDestination(f.b.spaceId)
+  const page = dom.container.querySelector('[aria-label="Take over this work"]')!
+  expect(page.querySelector('.session-takeover__route [role="status"]')?.textContent).toBe('Nature unconfirmed')
+  expect(api.spatial.owner).toHaveBeenCalledTimes(1)
+  expect(api.spatial.read).not.toHaveBeenCalled()
+  expect(api.spatial.openAgent).not.toHaveBeenCalled()
+  const executor = page.querySelector<HTMLButtonElement>('button.agent-pick[data-executor-id="codex"]')!
+  expect(executor.disabled).toBe(false)
+  await act(async () => executor.click())
+  await vi.waitFor(() => expect(retained().phase, JSON.stringify(retained())).toBe('succeeded'), { timeout: 10000 })
+  expect(vi.mocked(api.spatial.openAgent).mock.calls[0]![0].destination).toMatchObject({ spaceId: f.b.spaceId, zoneId: f.b.zoneId })
+  expect(retained().report?.agent?.takeover?.nature).toBe('transfer')
+  expect(f.started.map(agent => agent.cwd)).toEqual([f.directory])
+  expect(await f.client.readAgentSession(f.source.agentSessionId)).toEqual(f.source)
+}, 15000)
+
+it('an unsupported SSH directory stays visible without disabling a local Takeover', async () => {
+  const state = useAppStore.getState(), config = state.config!
+  const ssh = { id: 'ssh-target', kind: 'ssh' as const, hostname: 'fixture.invalid', label: 'SSH target' }
+  useAppStore.setState({ config: { ...config, hosts: [...config.hosts, ssh],
+    workspaces: config.workspaces.map(workspace => workspace.id === 'project-b' ? { ...workspace, hostId: ssh.id } : workspace) } })
+  const current = useAppStore.getState(), catalogue = spatialCatalog(current, []), remoteZones = catalogue.zones.filter(zone => zone.hostId === ssh.id)
+  expect(remoteZones).toHaveLength(1)
+  const remote = agentNewTabDestinations(catalogue, current.layouts).find(item => item.destination.zoneId === remoteZones[0]!.zoneId)!
+  await dom.render(<SessionTakeoverSurface source={source} active onClose={() => {}} />)
+  await chooseDestination(remote.destination.spaceId!)
+  expect(document.querySelector('[aria-label="Take over this work"]')?.textContent).toContain('cannot start in the selected directory on another device')
+  expect(document.querySelector('.agent-pick')).toBeNull()
+  expect(api.spatial.openAgent).not.toHaveBeenCalled()
+  expect(retainedOperations()).toHaveLength(0)
+  await chooseDestination(f.a.spaceId)
+  await act(async () => document.querySelector<HTMLButtonElement>('button.agent-pick[data-executor-id="codex"]')!.click())
+  await vi.waitFor(() => expect(retained().phase).toBe('succeeded'), { timeout: 5000 })
+  expect(f.started).toHaveLength(1)
+  expect(f.started[0]!.cwd).toBe(f.source.workspacePath)
+  expect(dom.draft(original.id)).toBe('Keep the unsent original.')
+})
+
+it('the original Host pre-admission refusal survives IPC and permits an in-place destination change', async () => {
+  const ownerState = (await f.spatial.read())!, graph = ownerState.graph
+  graph.zones.find(zone => zone.zoneId === f.b.zoneId)!.hostId = 'new-ssh-target'
+  await f.spatial.commit({ expectedRevision: ownerState.revision, graph })
+  let originalRefusal: unknown
+  vi.mocked(api.spatial.openAgent).mockImplementationOnce(async input => {
+    const result = structuredClone(await ipcResult(() => f.rpc.call('agent.open', JSON.parse(JSON.stringify(input)))))
+    originalRefusal = result
+    return unwrapIpcResult(result)
+  })
+  // Renderer still sees the formerly local target. The actual Host decides whether this command could be admitted.
+  await dom.render(<SessionTakeoverSurface source={source} active onClose={() => {}} />)
+  await chooseDestination(f.b.spaceId)
+  await act(async () => document.querySelector<HTMLButtonElement>('button.agent-pick[data-executor-id="codex"]')!.click())
+  await vi.waitFor(() => expect(retained().phase).toBe('failed'))
+  expect(originalRefusal).toMatchObject({ ok: false, error: { creationFailure: { operationId: retained().operationId, disposition: 'not_applied' } } })
+  expect(document.querySelector<HTMLButtonElement>('[aria-label="Takeover destination"]')?.disabled).toBe(false)
+  expect(f.started).toHaveLength(0)
+  await chooseDestination(f.a.spaceId)
+  await act(async () => document.querySelector<HTMLButtonElement>('button.agent-pick[data-executor-id="codex"]')!.click())
+  await vi.waitFor(() => expect(retainedOperations().map(item => item.phase).sort()).toEqual(['failed', 'succeeded']), { timeout: 5000 })
+  expect(f.started).toHaveLength(1)
+  expect(dom.draft(original.id)).toBe('Keep the unsent original.')
+})
+
+it('a refusal naming another creation cannot release the exact frozen Takeover', async () => {
+  vi.mocked(api.spatial.openAgent).mockImplementationOnce(async () => {
+    throw Object.assign(new Error('A refusal arrived for another request.'), {
+      creationFailure: { operationId: 'another-operation', disposition: 'not_applied' }
+    })
+  })
+  await dom.render(<SessionTakeoverSurface source={source} active onClose={() => {}} />)
+  await chooseDestination(f.b.spaceId)
+  await act(async () => document.querySelector<HTMLButtonElement>('button.agent-pick[data-executor-id="codex"]')!.click())
+  await vi.waitFor(() => expect(retained().phase).toBe('unconfirmed'))
+  expect(document.querySelector<HTMLButtonElement>('[aria-label="Takeover destination"]')?.disabled).toBe(true)
+  expect(retained().takeoverSource.coreRequest?.destination.spaceId).toBe(f.b.spaceId)
+  expect(f.started).toHaveLength(0)
+  expect(dom.draft(original.id)).toBe('Keep the unsent original.')
+})
+it.each(['left', 'up'] as const)('uses visual Group order after a %s split, searches same-named locations, and keeps the chosen resource', async direction => {
+  const saved = (await f.spatial.read())!, graph = saved.graph
+  graph.tabs.push({ tabId: 'nearby-tab', workspaceId: 'project-a', zoneId: f.a.zoneId, name: null, regionIds: ['nearby-region'] })
+  graph.regions.push({ tabId: 'nearby-tab', regionId: 'nearby-region', kind: 'launcher', agentSessionId: null, runId: null, execution: null })
+  graph.tabLayouts['nearby-tab'] = createWorkbenchViewLayout('nearby-region')
+  graph.layouts['project-a'] = moveTabToNewGroup(createWorkspaceLayout('original-group', ['original-tab', 'nearby-tab']),
+    'nearby-tab', 'original-group', 'original-group', direction, 'earlier-group')
+  graph.layouts['project-b'] = createWorkspaceLayout('other-project-group')
+  const current = (await f.spatial.commit({ expectedRevision: saved.revision, graph })).graph
+  vi.mocked(storeModule.currentCoreSpatialGraph).mockReturnValue(current)
+  useAppStore.setState(state => ({ layouts: current.layouts, config: { ...state.config!,
+    workspaces: state.config!.workspaces.map(workspace => ({ ...workspace, name: 'Same Project' })) } }))
+  const close = vi.fn()
+  await dom.render(<SessionTakeoverSurface source={source} active onClose={close} />)
+  await chooseDestination(f.b.spaceId)
+  const placement = dom.container.querySelector<HTMLButtonElement>('button[aria-label="Takeover display location"]')!
+  const details = placement.closest('details')!
+  const openLocations = async () => {
+    await act(async () => placement.click())
+    return document.querySelector<HTMLElement>('.selection-field__menu[aria-label="Takeover display location"]')!
+  }
+  await act(async () => { details.open = true; placement.focus() })
+  const firstMenu = await openLocations()
+  const keyboard = (node: HTMLElement, key: string) => act(async () => { node.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })) })
+  expect(firstMenu.querySelectorAll('[role="option"]')).toHaveLength(3)
+  const allMatches = [...firstMenu.querySelectorAll<HTMLButtonElement>('[role="option"]')].filter(row => row.textContent?.includes('Same Project · Group 1'))
+  expect(allMatches).toHaveLength(2)
+  expect(allMatches.map(row => row.querySelector('small')?.textContent)).toEqual([
+    expect.stringContaining(f.source.workspacePath), expect.stringContaining(f.directory)
+  ])
+  const escape = firstMenu.querySelector<HTMLInputElement>('input')!
+  expect(escape).not.toBeNull()
+  await keyboard(escape, 'Escape')
+  await vi.waitFor(() => expect(document.activeElement).toBe(placement))
+  expect(firstMenu.isConnected).toBe(false)
+  expect(close).not.toHaveBeenCalled()
+
+  const menu = await openLocations()
+  const search = menu.querySelector<HTMLInputElement>('input')!
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, f.directory)
+    search.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  expect([...menu.querySelectorAll('[role="option"]')].map(row => row.textContent)).toEqual([expect.stringContaining(f.directory)])
+  await keyboard(search, 'Escape')
+  await vi.waitFor(() => expect(document.activeElement).toBe(placement))
+  const allLocations = await openLocations()
+  await keyboard(allLocations.querySelector<HTMLInputElement>('input')!, 'ArrowDown')
+  const selected = document.activeElement as HTMLButtonElement
+  expect(selected.textContent).toContain('Same Project · Group 1')
+  await keyboard(selected, 'Enter')
+  expect(api.spatial.openAgent).not.toHaveBeenCalled()
+  await dom.click('button.agent-pick[data-executor-id="codex"]')
+  await vi.waitFor(() => expect(retained().phase, JSON.stringify(retained())).toBe('succeeded'), { timeout: 10000 })
+  expect(vi.mocked(api.spatial.openAgent).mock.calls[0]![0].destination).toMatchObject({
+    displayWorkspaceId: 'project-a', groupId: 'earlier-group', spaceId: f.b.spaceId, zoneId: f.b.zoneId
+  })
+  expect(retained().report?.to).toMatchObject({ displayWorkspaceId: 'project-a', groupId: 'earlier-group' })
+  expect(f.started.map(agent => agent.cwd)).toEqual([f.directory])
+  expect(await f.client.readAgentSession(f.source.agentSessionId)).toEqual(f.source)
+  expect(dom.draft(original.id)).toBe('Keep the unsent original.')
+}, 15000)
 it('takes over a saved source without a Region and follows the exact Core result', async () => {
   const other = { ...composerSession(f.source.agentSessionId), hostId: 'other-host' }
   other.control = { ...other.control, hostId: 'other-host' }

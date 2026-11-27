@@ -14,6 +14,8 @@ import { api } from '../src/renderer/src/lib/api'
 import { useAppStore, executorDetectionKey, prepareRendererUpdate } from '../src/renderer/src/store'
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
 import { takeOverSession, takeoverExecution, takeoverInput, takeoverRequestId, type TakeoverSource } from '../src/renderer/src/lib/session-takeover'
+import { FocusContextRow } from '../src/renderer/src/components/FocusContextRow'
+import { createFocusProjectionSelector } from '../src/renderer/src/lib/focus-context'
 import { SessionPane } from '../src/renderer/src/components/SessionPane'
 import { SessionTakeoverSurface } from '../src/renderer/src/components/SessionTakeoverSurface'
 import { AgentOperationFeedback } from '../src/renderer/src/components/AgentOperationFeedback'
@@ -86,9 +88,9 @@ afterEach(async () => {
   dispose?.(); dispose = undefined; document.body.replaceChildren(); vi.restoreAllMocks(); vi.unstubAllGlobals(); useAppStore.setState(initial, true)
   await rm(ownerDirectory, {recursive:true,force:true})
 })
-function launched(id: string, operationId: string): AgentLaunchResult {
-  const session = { ...original, id, label: 'Successor', createdAt: Date.now(), control: { ...original.control, agentSessionId: id, run: { runId: `new:${id}` } } }
-  const created = { ...agentCreationFixture(session), hostId: 'local', creation: { createOperationId: operationId, initialPrompt: 'confirmed' as const } }
+function launched(id: string, operationId: string, hostId = 'local', executorId = original.executorId): AgentLaunchResult {
+  const session = { ...original, id, hostId, executorId, label: 'Successor', createdAt: Date.now(), control: { ...original.control, hostId, agentSessionId: id, run: { runId: `new:${id}` } } }
+  const created = { ...agentCreationFixture(session), hostId, creation: { createOperationId: operationId, initialPrompt: 'confirmed' as const } }
   creations.set(id, created)
   return { created,
     creation: { createOperationId: operationId, initialPrompt: 'confirmed' }, session,
@@ -197,6 +199,62 @@ it('a custom new-agent action creates its own Agent from the same source with it
   expect(useAppStore.getState().agentComposerDrafts.original).toBe('Unsent draft stays with the original.')
 })
 
+it.each(['unplaced', 'multiple'] as const)('a %s Focus custom action selects its exact resource and display group before creating once', async mode => {
+  const launch = launchBoundary()
+  const executeControl = vi.fn(useAppStore.getState().executeControl)
+  const action = { id: 'review-placement', label: 'Review placement', base: 'new-agent' as const, instruction: 'Review this exact source.' }
+  const another = { ...config.workspaces[0]!, id: 'other', path: _hygiene_fixturePath('other'), name: 'Other project' }
+  const second = createWorkbenchTab('second-tab', { kind: 'agent', phase: 'attached', regionId: 'second-region', workspaceId: 'repo', sessionId: original.id })
+  const sourceTabs = mode === 'multiple' ? { ...useAppStore.getState().tabs, [second.id]: second } : {}
+  useAppStore.setState({
+    config: { ...config, workspaces: [...config.workspaces, another], agentDerivedActions: { actions: [action] } },
+    executeControl, tabs: sourceTabs, layouts: { repo: createWorkspaceLayout('source-group', Object.keys(sourceTabs)), other: createWorkspaceLayout('picked-group', []) },
+    mainSurface: 'agents'
+  })
+  const select = createFocusProjectionSelector()
+  function FocusCard() {
+    const context = useAppStore(select).contexts.find(item => item.id === original.id)!
+    return <section className="global-focus-surface"><FocusContextRow context={context} selected onSelect={() => {}} /><aside className="global-session-workspace" /></section>
+  }
+  await act(async () => root.render(<FocusCard />))
+  const card = container.querySelector<HTMLElement>(`[data-session-id="${original.id}"]`)!
+  await act(async () => card.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 })))
+  await act(async () => { await vi.waitFor(() => expect(document.querySelector('[role=menuitem][data-derived-action="review-placement"]')).toBeTruthy()) })
+  await act(async () => document.querySelector<HTMLElement>('[role=menuitem][data-derived-action="review-placement"]')!.click())
+  const stage = await vi.waitFor(() => {
+    const node = document.querySelector<HTMLElement>('.focus-workspace-stage [data-derived-page]')
+    expect(node).toBeTruthy()
+    return node!
+  })
+  expect(stage.querySelector('.agent-pick')).toBeNull()
+  async function pick(field: string, value: (value: string) => boolean) {
+    const trigger = stage.querySelector<HTMLElement>(`[aria-label="${field}"]`)!
+    await act(async () => trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })))
+    const option = [...document.querySelectorAll<HTMLElement>('[role=option][data-value]')].find(row => row.dataset.value && value(row.dataset.value))
+    expect(option, field).toBeTruthy()
+    await act(async () => option!.click())
+  }
+  await pick('Takeover display location', value => JSON.parse(value)[1] === 'picked-group')
+  await pick('Takeover destination', value => {
+    const address = JSON.parse(value)
+    expect(address.zoneId).not.toContain('"other"')
+    return address.groupId === 'picked-group' && address.zoneId.includes('repo')
+  })
+  expect(launch).not.toHaveBeenCalled()
+  await act(async () => stage.querySelector<HTMLButtonElement>('.agent-pick[data-executor-id=fixture]')!.click())
+  await vi.waitFor(() => expect(executeControl).toHaveBeenCalledTimes(1))
+  const result = await executeControl.mock.results[0]!.value
+  expect(result).toMatchObject({ operation: 'agent.open', outcome: 'opened', to: { displayWorkspaceId: 'other', groupId: 'picked-group' } })
+  expect(launch).toHaveBeenCalledTimes(1)
+  const input = launch.mock.calls[0]![0]
+  expect(input).toMatchObject({ hostId: 'local', workspacePath: original.workspacePath, executorId: 'fixture' })
+  expect(input.prompt).toContain('Original Agent Session: original')
+  expect(input.prompt).toContain(action.instruction)
+  await vi.waitFor(() => expect(useAppStore.getState().agentNames[input.agentSessionId!]).toContain(action.label))
+  expect(useAppStore.getState().agentComposerDrafts.original).toBe('Unsent draft stays with the original.')
+  expect(useAppStore.getState().sessions.find(session => session.id === original.id)?.control.run).toEqual(original.control.run)
+})
+
 it('the Region opens a custom action from its menu in place and preselects its default Agent', async () => {
   const launch = launchBoundary()
   // Two Agents on the same Host; the action's default must lead, not the configuration order.
@@ -214,6 +272,51 @@ it('the Region opens a custom action from its menu in place and preselects its d
   expect(surface.querySelector('.agent-pick[data-executor-id="fixture"] .agent-pick__default')?.getAttribute('aria-label')).toBe('Default Executor for this action')
   expect([...surface.querySelectorAll<HTMLButtonElement>('.agent-pick')].map(pick => pick.dataset.executorId)).toEqual(['fixture', 'first'])
   expect(launch).not.toHaveBeenCalled()
+})
+
+it('retries the original SSH inventory and launches a custom action using its remote-only Executor', async () => {
+  const host = { id: 'ssh-owner', kind: 'ssh' as const, label: 'Original SSH Host', hostname: 'fixture.invalid' }
+  const remoteExecutor = { executorId: 'remote-only', providerId: 'codex', label: 'Remote review Executor',
+    command: 'fixture', configRevision: 'fixture-revision', source: 'configured' as const, launchOptions: [], availability: 'available' as const }
+  const discover = vi.spyOn(api.executors, 'discover').mockRejectedValueOnce(new Error('SSH inventory read failed'))
+    .mockResolvedValue({ routeHostId: host.id, runtimeId: 'original-ssh-runtime', executors: [remoteExecutor] })
+  const launch = vi.spyOn(api.sessions, 'launchAgent').mockImplementation(async input => launched(input.agentSessionId!, input.createOperationId!, input.hostId, input.executorId))
+  const derived = { id: 'remote-review', label: 'Review at the original Host', base: 'new-agent' as const, instruction: 'Review these changes.' }
+  original = { ...original, hostId: host.id, control: { ...original.control, hostId: host.id } }
+  config = { ...config, hosts: [...config.hosts, host], workspaces: [{ ...config.workspaces[0]!, hostId: host.id }],
+    agentDerivedActions: { actions: [derived] } }
+  useAppStore.setState({ config, sessions: [original], hostExecutorInventories: {} })
+  const execute = vi.spyOn(useAppStore.getState(), 'executeControl')
+  await act(async () => root.render(<SessionPane sessionId={original.id} surfaceKind="agent" visible parked interactiveResize={false} linkOrigin={source.origin} />))
+  const trigger = document.querySelector<HTMLButtonElement>('.agent-region-header__more')!
+  await act(async () => { trigger.focus(); trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })) })
+  await act(async () => { await vi.waitFor(() => expect(document.querySelector('.agent-region-menu [data-derived-action="remote-review"]')).not.toBeNull()) })
+  await act(async () => document.querySelector<HTMLElement>('.agent-region-menu [data-derived-action="remote-review"]')!.click())
+  const surface = document.querySelector<HTMLElement>('.session-takeover[data-derived-action="remote-review"]')!
+  await vi.waitFor(() => expect(surface.textContent).toContain('SSH inventory read failed'))
+  expect(surface.textContent).not.toContain('No Executor is configured')
+  expect(launch).not.toHaveBeenCalled()
+  const retry = [...surface.querySelectorAll('button')].find(button => button.textContent === 'Check this Host again')
+  expect(retry).toBeDefined()
+  await act(async () => retry!.click())
+  const pick = surface.querySelector<HTMLButtonElement>('[data-executor-id="remote-only"]')
+  expect(pick, 'The retry exposes the configuration confirmed by the original Host').not.toBeNull()
+  await act(async () => pick!.click())
+  await vi.waitFor(() => expect(launch).toHaveBeenCalledOnce())
+  expect(discover.mock.calls.map(([hostId]) => hostId)).toEqual([host.id, host.id])
+  expect(launch.mock.calls[0]![0]).toMatchObject({ hostId: host.id, workspacePath: original.workspacePath, executorId: remoteExecutor.executorId, inputRuntimeId: 'original-ssh-runtime' })
+  expect(launch.mock.calls[0]![0].prompt).toContain('Read Host: local\nOriginal Agent Session: original')
+  expect(launch.mock.calls[0]![0].prompt).toContain(derived.instruction)
+  const operationId = launch.mock.calls[0]![0].createOperationId
+  const request = execute.mock.calls.findIndex(([input]) => input.operation === 'agent.open' && input.requestId === operationId)
+  expect(request).toBeGreaterThanOrEqual(0)
+  await act(async () => {
+    const result = await execute.mock.results[request]!.value
+    expect(result).toMatchObject({ outcome: 'opened', agent: { hostId: host.id, executorId: remoteExecutor.executorId, initialPrompt: 'confirmed' } })
+    await vi.waitFor(() => expect(useAppStore.getState().agentNames[launch.mock.calls[0]![0].agentSessionId!]).toBe('Original Agent - ' + derived.label))
+  })
+  expect(useAppStore.getState().sessions).toContain(original)
+  expect(useAppStore.getState().agentComposerDrafts.original).toBe('Unsent draft stays with the original.')
 })
 
 it('a request that arrives while the Region is still hidden opens once it is shown', async () => {
