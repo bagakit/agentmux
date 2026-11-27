@@ -1,5 +1,8 @@
-import { appendFile, mkdtemp, open as openFile, readFile, rename, rm, truncate, writeFile } from 'node:fs/promises'
+import { appendFile, mkdtemp, open as openFile, readFile, rename, rm, stat, truncate, writeFile } from 'node:fs/promises'
 import { constants } from 'node:fs'
+import { spawn } from 'node:child_process'
+import { createInterface } from 'node:readline'
+import { once } from 'node:events'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -705,4 +708,51 @@ it('keeps reading a page that makes progress past the page deadline and stops on
     clock += 10_001
     await expect(readNativeHistoryBytes(file, 0, 1, signal, stalled)).rejects.toMatchObject({ code: 'AGENT_SESSION_HISTORY_TIMEOUT' })
   } finally { now.mockRestore(); await file.close() }
+})
+
+it.each(['forward', 'reverse'] as const)('discards %s delimiter bytes after an interior rewrite with identical size and boundary samples', async direction => {
+  const padding = 'x'.repeat(512), original = lines(padding, 'before', padding)
+  const { path, context } = await fixture(original), reader = await open(context)
+  const checkpoint = JSON.parse(Buffer.from(await reader.changesCursor(), 'base64url').toString('utf8'))
+  expect(checkpoint.birth).toBe((await stat(path)).birthtimeMs)
+  const next = () => direction === 'forward' ? reader.readNext() : reader.readPrevious()
+  expect((await next())?.value.id).toBe(padding)
+  const replacement = original.replaceAll('before', 'afterm')
+  expect(replacement.length).toBe(original.length)
+  const fd = await openFile(path, 'r+')
+  try { await fd.write(Buffer.from(replacement), 0, Buffer.byteLength(replacement), 0) }
+  finally { await fd.close() }
+  expect((await next())?.value.id).toBe('afterm')
+})
+
+
+it.each(['already mapped', 'mapped after the first read'] as const)('reads changed interior bytes from a live file %s even when its times and boundary samples match', async timing => {
+  const padding = 'p'.repeat(512), data = lines(padding, 'before', padding)
+  const { path, context } = await fixture(data)
+  // Keep a dirty writable mapping open. The second modification is visible to pread
+  // while times, inode, size, and the first/last 128 bytes all remain unchanged.
+  const child = spawn('python3', ['-u', '-c', `import mmap,sys
+with open(sys.argv[1], 'r+b') as file:
+ for command in sys.stdin:
+  if command.strip() == 'map':
+   mapped = mmap.mmap(file.fileno(), 0)
+   at = mapped.find(b'before')
+   mapped[at:at+6] = b'before'
+  else: mapped[at:at+6] = b'afterm'
+  print('ok', flush=True)`, path], { stdio: ['pipe', 'pipe', 'inherit'] })
+  const exited = once(child, 'exit')
+  const responses = createInterface({ input: child.stdout })
+  const reply = responses[Symbol.asyncIterator]()
+  const command = async (value: string) => { child.stdin.write(value + '\n'); expect((await reply.next()).value).toBe('ok') }
+  try {
+    if (timing === 'already mapped') await command('map')
+    const reader = await open(context)
+    expect((await reader.readNext())?.value.id).toBe(padding)
+    if (timing !== 'already mapped') await command('map')
+    const before = await stat(path, { bigint: true })
+    await command('change')
+    const after = await stat(path, { bigint: true })
+    expect([after.ctimeNs, after.mtimeNs, after.ino, after.size]).toEqual([before.ctimeNs, before.mtimeNs, before.ino, before.size])
+    expect((await reader.readNext())?.value.id).toBe('afterm')
+  } finally { child.stdin.end(); await exited; responses.close() }
 })
