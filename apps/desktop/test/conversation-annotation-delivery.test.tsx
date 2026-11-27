@@ -111,9 +111,17 @@ async function openRecipients() {
 async function chooseNew() {
   await openRecipients(); const option = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find(item => item.textContent?.includes('新建 Agent'))!
   await click(option)
-  const picker = document.querySelector<HTMLButtonElement>('.selection-field')!
+  // Let the recipient menu return focus before opening the Executor list.
+  await act(async () => new Promise<void>(resolve => setTimeout(resolve, 0)))
+  const picker = button('新 Agent 配置')
+  picker.focus()
   await act(async () => picker.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }))); await flush()
-  const executor = document.querySelector<HTMLElement>('[role="menuitemradio"][data-value="fixture"]')!; expect(executor).not.toBeNull(); await click(executor)
+  const executor = await vi.waitFor(() => {
+    const choice = document.querySelector<HTMLElement>('[role="listbox"][aria-label="新 Agent 配置"] [role="option"][data-value="fixture"]')
+    expect(choice).not.toBeNull()
+    return choice!
+  })
+  await click(executor)
 }
 function launched(id: string, requestId: string): AgentLaunchResult {
   const session = { ...source, id, createdAt: Date.now(), control: { ...source.control, agentSessionId: id, run: { runId: `new:${id}` } } }
@@ -314,13 +322,13 @@ it('closes the new Agent configuration portal on inactivity without losing its s
   const picker = document.querySelector<HTMLButtonElement>('.selection-field')!
   expect(picker.getAttribute('data-value')).toBe('fixture')
   await act(async () => picker.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }))); await flush()
-  expect(document.querySelector('[role="menu"]')).not.toBeNull()
+  expect(document.querySelector('[role="listbox"][aria-label="新 Agent 配置"]')).not.toBeNull()
   await mount(annotation.note, false)
-  expect(document.querySelector('[role="menu"]')).toBeNull()
+  expect(document.querySelector('[role="listbox"][aria-label="新 Agent 配置"]')).toBeNull()
   expect(button('发送批注').disabled).toBe(true)
   await mount()
   expect(document.querySelector<HTMLButtonElement>('.selection-field')!.getAttribute('data-value')).toBe('fixture')
-  expect(document.querySelector('[role="menu"]')).toBeNull()
+  expect(document.querySelector('[role="listbox"][aria-label="新 Agent 配置"]')).toBeNull()
   expect(button('发送批注').disabled).toBe(false)
 })
 it('refuses only new creation when the exact original Region was replaced', async () => {
