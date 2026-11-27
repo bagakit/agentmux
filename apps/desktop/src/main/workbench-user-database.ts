@@ -10,6 +10,7 @@ import { durableWriteFile, DurableWriteError, snapshotRecoverySqlite } from '@ag
 import { composerDraftFields, parseWorkbenchInputQueueDelta, workbenchInputArchiveEligible, type ComposerDraftChanges,
   type WorkbenchInputArchivePage, type WorkbenchInputArchiveQuery, type WorkbenchInputQueueDelta, type WorkbenchUserStateReceipt } from '../shared/workbench-user-state.js'
 import { holdRecoveredLaunchRequests, recoveryUnavailable } from './workbench-recovery-restore.js'
+import { meshDeviceMapId, readMeshDeviceLink } from '../shared/mesh-device-link.js'
 
 type JsonObject = Record<string, unknown>
 type Document = JsonObject & { state: JsonObject; version: number; inputQueueDelta?: WorkbenchInputQueueDelta & { draftRows?: ComposerDraftChanges } }
@@ -333,6 +334,35 @@ export class WorkbenchUserDatabase {
       database.exec('COMMIT')
       return result
     })
+  }
+
+  /** Read the two saved Cluster settings without loading drafts, migrating a legacy file or opening a writer. */
+  async meshDiagnosticSettings() {
+    const presence = await this.presence()
+    let fields: JsonObject = {}
+    if (presence === 'database') {
+      fields = await this.use(db => Object.fromEntries(db.prepare(
+        "SELECT name, body FROM document_rows WHERE scope = 'state' AND name IN ('meshGatewayRuntimeId', 'meshDeviceLinks')"
+      ).all().map(row => [String(row.name), JSON.parse(String(row.body))])), true)
+    } else if (presence === 'legacy') {
+      if ((await lstat(this.legacyPath)).size > 4 * 1024 * 1024)
+        throw issue('The legacy workbench exceeds the local diagnostic read budget.', 'DIAGNOSTIC_LEGACY_READ_LIMIT')
+      fields = decodeWorkbenchUserState(await readFile(this.legacyPath, 'utf8')).state
+    }
+    const selected = fields.meshGatewayRuntimeId, links = fields.meshDeviceLinks
+    if (selected != null && typeof selected !== 'string' || links != null &&
+        (!object(links) || !Array.isArray(links.saved) || links.bindings != null && !object(links.bindings))) throw invalid()
+    const saved = (links as { saved: unknown[] } | undefined)?.saved ?? []
+    const bindings = (links as { bindings?: JsonObject } | undefined)?.bindings
+    return { source: presence, savedSeparateRuntimeId: selected ?? null, savedLinkCount: saved.length,
+      links: saved.slice(0, 32).map(value => {
+        try {
+          if (typeof value !== 'string') return { state: 'unreadable' }
+          const { offer } = readMeshDeviceLink(value), binding = bindings?.[meshDeviceMapId(offer)]
+          return { state: 'saved', serverId: offer.serverId, gateway: offer.relay.endpoint,
+            boundRuntimeId: object(binding) && typeof binding.runtimeId === 'string' ? binding.runtimeId : null }
+        } catch { return { state: 'unreadable' } }
+      }) }
   }
 
   async confirmCurrent(): Promise<Metadata> {

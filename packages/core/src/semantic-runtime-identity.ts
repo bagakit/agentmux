@@ -23,13 +23,14 @@ export function semanticRuntimeAuthority(stateDirectory: string, storePath: stri
 
 export function parseSemanticRuntimeIdentity(bytes: string, authority: string): SemanticRuntimeIdentity {
   let value: Partial<SemanticRuntimeIdentity> | null
-  try { value = JSON.parse(bytes) } catch { throw new AgentMuxError('The original semantic identity is unreadable.', 'RUNTIME_AUTHORITY_MISMATCH') }
+  try { value = JSON.parse(bytes) } catch { throw new AgentMuxError('The original semantic identity is unreadable.', 'RUNTIME_AUTHORITY_MISMATCH', 'identity-json') }
   if (value?.schema !== 'agentmux.semantic-runtime.v1' || typeof value.runtimeId !== 'string' || !value.runtimeId || value.authority !== authority)
-    throw new AgentMuxError('Durable semantic Runtime authority does not match this Store/Hook/ctxmux binding. Existing Runs were preserved.', 'RUNTIME_AUTHORITY_MISMATCH')
+    throw new AgentMuxError('Durable semantic Runtime authority does not match this Store/Hook/ctxmux binding. Existing Runs were preserved.', 'RUNTIME_AUTHORITY_MISMATCH',
+      value?.schema === 'agentmux.semantic-runtime.v1' && typeof value.runtimeId === 'string' && value.runtimeId ? 'identity-binding' : 'identity-record')
   const seed = value.creationIdentity
   if (seed !== undefined && (!seed || seed.runtimeId !== value.runtimeId || typeof seed.publicKey !== 'string' || typeof seed.privateKey !== 'string' ||
     !/^[A-Za-z0-9_-]{1,512}$/u.test(seed.publicKey) || !/^[A-Za-z0-9_-]{1,512}$/u.test(seed.privateKey)))
-    throw new AgentMuxError('The original namespace signing preparation is unreadable.', 'RUNTIME_AUTHORITY_MISMATCH')
+    throw new AgentMuxError('The original namespace signing preparation is unreadable.', 'RUNTIME_AUTHORITY_MISMATCH', 'identity-signing-record')
   return { schema: value.schema, runtimeId: value.runtimeId, authority,
     ...(seed ? { creationIdentity: { runtimeId: seed.runtimeId, publicKey: seed.publicKey, privateKey: seed.privateKey } } : {}) }
 }

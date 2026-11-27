@@ -114,10 +114,10 @@ export class MeshNetworkState {
     } catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null; return failure('This original Mesh save record is unavailable. Preserve its operation ID; it was not replayed.', 'MESH_OPERATION_UNAVAILABLE') }
   }
   private settings(state: State, operation: MeshSaveOperation | null): MeshNetworkSettings { return { owner: this.options.owner, identity: this.publicIdentity(), revision: state.revision, configuration: structuredClone(state.configuration), operation } }
-  private async inspectOriginal(operationId?: string, current: () => Promise<void> = async () => {}): Promise<MeshNetworkSettings> {
+  private async inspectOriginal(operationId?: string, current: () => Promise<void> = async () => {}, observationOnly = false): Promise<MeshNetworkSettings> {
     const state = await this.state(), id = operationId ?? state.operationId, original = id ? await this.operation(id) : null
     if (id && state.operationId === id && !original) failure('The saved Mesh configuration names an unavailable original operation. Restore that record; do not replay the save.', 'MESH_OPERATION_UNAVAILABLE')
-    if (original?.result.status === 'unknown' && state.operationId === id && state.revision === original.result.revision && isDeepStrictEqual(state.configuration, original.input.configuration)) {
+    if (!observationOnly && original?.result.status === 'unknown' && state.operationId === id && state.revision === original.result.revision && isDeepStrictEqual(state.configuration, original.input.configuration)) {
       try {
         // Reconfirm only the exact already replaced bytes, never reapply an old configuration.
         await current(); await this.write(this.file, state)
@@ -128,9 +128,9 @@ export class MeshNetworkState {
     }
     return this.settings(state, original?.result ?? null)
   }
-  inspect(operationId?: string, current: () => Promise<void> = async () => {}): Promise<MeshNetworkSettings> {
+  inspect(operationId?: string, current: () => Promise<void> = async () => {}, observationOnly = false): Promise<MeshNetworkSettings> {
     // Reconfirmation writes belong to the same serial owner as every CAS save.
-    const work = this.tail.then(async () => { await current(); return await this.inspectOriginal(operationId, current) })
+    const work = this.tail.then(async () => { await current(); return await this.inspectOriginal(operationId, current, observationOnly) })
     this.tail = work.then(() => {}, () => {})
     return work
   }

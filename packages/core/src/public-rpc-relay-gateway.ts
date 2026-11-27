@@ -321,8 +321,10 @@ export class CoreRelayGateway implements MeshNetworkPort {
     if (!this.settings) throw new AgentMuxError('This original Core has no durable Mesh settings owner.', 'MESH_OWNER_UNAVAILABLE')
     await current()
     let result: unknown
-    if (method === 'settings.mesh.inspect') result = await this.settings.inspect((input as MeshNetworkParams['settings.mesh.inspect']).operationId, current)
-    else if (method === 'settings.mesh.configure') {
+    if (method === 'settings.mesh.inspect') {
+      const { operationId, observationOnly } = input as MeshNetworkParams['settings.mesh.inspect']
+      result = await this.settings.inspect(operationId, current, observationOnly)
+    } else if (method === 'settings.mesh.configure') {
       // Complete initial identity provisioning before the first settings file can name it.
       // A damaged existing identity still permits an explicit disabled configuration.
       await this.settings.initializeIdentity().catch(() => {})

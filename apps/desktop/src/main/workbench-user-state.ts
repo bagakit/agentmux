@@ -67,6 +67,7 @@ export class WorkbenchUserStateStore {
 
   observe(): WorkbenchUserStateObservation { return structuredClone(this.observation) }
   get databasePath(): string { return this.database.path }
+  meshDiagnosticSettings() { return this.database.meshDiagnosticSettings() }
 
   async recoveryPath(): Promise<string> {
     if (await this.database.acknowledged()) return this.databasePath

@@ -38,7 +38,7 @@ export type MeshNetworkLink = { offer: ConnectionOffer; url: string; observation
 export const MESH_NETWORK_METHODS = { 'settings.mesh.inspect': 'short', 'settings.mesh.configure': 'long', 'mesh.inspect': 'short', 'mesh.link': 'short' } as const
 export type MeshNetworkMethod = keyof typeof MESH_NETWORK_METHODS
 export type MeshNetworkParams = {
-  'settings.mesh.inspect': { target?: MeshOwnerTarget; operationId?: string }
+  'settings.mesh.inspect': { target?: MeshOwnerTarget; operationId?: string; observationOnly?: true }
   'settings.mesh.configure': { target?: MeshOwnerTarget; expectedRevision: string; operationId: string; configuration: MeshNetworkConfiguration }
   'mesh.inspect': { target?: MeshOwnerTarget; peerId?: string }
   'mesh.link': { target?: MeshOwnerTarget; offer: ConnectionOffer; ingress?: ConnectionOffer['relay'] }
@@ -92,7 +92,7 @@ export function parseMeshNetworkConfiguration(value: unknown): MeshNetworkConfig
   return { role: p.role as MeshNetworkConfiguration['role'], endpointAccess: { allowedClientKeys }, networkId: rpcString(p.networkId, 'Mesh network'), members, peers, advertisedIngress, publishers, ...(listen ? { listen } : {}) }
 }
 export function parseMeshNetworkParams<M extends MeshNetworkMethod>(method: M, value: unknown): MeshNetworkParams[M] {
-  const p = rpcRecord(value, ['target', ...(method === 'settings.mesh.configure' ? ['expectedRevision', 'operationId', 'configuration'] : method === 'settings.mesh.inspect' ? ['operationId'] : method === 'mesh.link' ? ['offer', 'ingress'] : ['peerId'])])
+  const p = rpcRecord(value, ['target', ...(method === 'settings.mesh.configure' ? ['expectedRevision', 'operationId', 'configuration'] : method === 'settings.mesh.inspect' ? ['operationId', 'observationOnly'] : method === 'mesh.link' ? ['offer', 'ingress'] : ['peerId'])])
   let target: MeshOwnerTarget | undefined
   if (p.target !== undefined) {
     const route = rpcRecord(p.target, ['hostId', 'expectedRuntimeId', 'expectedOwnerInstanceId'])
@@ -101,7 +101,11 @@ export function parseMeshNetworkParams<M extends MeshNetworkMethod>(method: M, v
   }
   const selected = target ? { target } : {}
   if (method === 'settings.mesh.configure') return { ...selected, expectedRevision: rpcString(p.expectedRevision, 'Original Mesh revision'), operationId: rpcString(p.operationId, 'Original Mesh save'), configuration: parseMeshNetworkConfiguration(p.configuration) } as MeshNetworkParams[M]
-  if (method === 'settings.mesh.inspect') return { ...selected, ...(p.operationId === undefined ? {} : { operationId: rpcString(p.operationId, 'Original Mesh save') }) } as MeshNetworkParams[M]
+  if (method === 'settings.mesh.inspect') {
+    if (p.observationOnly !== undefined && p.observationOnly !== true) invalid()
+    return { ...selected, ...(p.operationId === undefined ? {} : { operationId: rpcString(p.operationId, 'Original Mesh save') }),
+      ...(p.observationOnly === true ? { observationOnly: true } : {}) } as MeshNetworkParams[M]
+  }
   if (method === 'mesh.link') return { ...selected, offer: parseConnectionOffer(p.offer), ...(p.ingress === undefined ? {} : { ingress: parseRelayMeshEndpoint(p.ingress) }) } as MeshNetworkParams[M]
   if (p.peerId !== undefined) {
     const peerId = rpcString(p.peerId, 'Selected outbound Mesh peer')

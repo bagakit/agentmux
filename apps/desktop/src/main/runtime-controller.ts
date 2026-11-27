@@ -2899,10 +2899,10 @@ export class RuntimeController {
   /** Durable semantic intake does not require the original Runtime connection. */
   private configuredClient(hostId: string): AgentMuxClient {
     if (this.hostReconfigurationReservations.has(hostId)) {
-      throw new Error(`Runtime host is being reconfigured: ${hostId}`)
+      throw new AgentMuxError(`Runtime host is being reconfigured: ${hostId}`, 'RUNTIME_HOST_RECONFIGURING')
     }
     const host = this.hosts.get(hostId)
-    if (!host) throw new Error(`Runtime host is not configured: ${hostId}`)
+    if (!host) throw new AgentMuxError(`Runtime host is not configured: ${hostId}`, 'UNKNOWN_HOST')
     return host.client
   }
 

@@ -315,6 +315,7 @@ export * from './storage-recovery.js'
 export * from './storage-recovery-rpc.js'
 export * from './storage-restore.js'
 export * from './storage-recovery-maintenance.js'
+export { inspectLocalRuntimeFiles, inspectLocalFileMetadata, observeLocalDiagnostic, localDiagnosticFailure } from './local-runtime-diagnostic.js'
 export { inspectSemanticRuntimeIdentity } from './semantic-runtime-identity.js'
 
 export { normalizeAgentSession, normalizeInteractionOperationReceipt, normalizeSessionHistoryMetadata, parseAgentCreationFact, parseAgentCreationSpatialIntent, normalizeAgentInteractionRequest } from './agent-session-codec.js'

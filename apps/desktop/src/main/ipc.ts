@@ -3,6 +3,9 @@ import { parseAgentProgressParams, parseMoteDirectParams, parseSpaceLinkParams, 
 import { registerAgentTakeoverIpc } from './agent-takeover-ipc.js'
 import { registerMeshNetworkIpc } from './mesh-network-ipc.js'
 import type { localMeshIdentity } from './local-identity-setup.js'
+import { localDiagnosticFailure } from '@agentmux/core'
+import { readMeshLocalDiagnostics } from './mesh-local-diagnostics.js'
+import { desktopAgentSessionStorePath } from './agent-session-store-path.js'
 import { openRemoteViewForDevices, resolvePinnedMeshDeviceLink } from './mesh-device-window.js'
 import { registerSourceFilesIpc } from './source-files-ipc.js'
 import { SpaceObjectAvatarOwner } from './space-object-avatar.js'
@@ -1150,7 +1153,25 @@ export async function registerIpc(args: {
     if (!args.meshIdentity) throw new Error('The separate local Mesh identity is unavailable.')
     return args.meshIdentity.node(target.expectedRuntimeId, method, params, context)
   } })
-  const hostRouteReads = registerHostRoutesIpc({ handle: handleWithEvent, call: (target, method, params, signal) => args.runtime.callHostRoute(target, method, params, signal) })
+  let lastDevicesRouteRead: { observedAt: number; state: 'read' | 'unavailable'; codes?: string[] } | null = null
+  const hostRouteReads = registerHostRoutesIpc({ handle: handleWithEvent, call: async (target, method, params, signal) => {
+    const localEdges = method === 'route.edges' && target.hostId === 'local' && !target.via
+    try {
+      const result = await args.runtime.callHostRoute(target, method, params, signal)
+      if (localEdges && !signal.aborted) lastDevicesRouteRead = { state: 'read', observedAt: Date.now() }
+      return result
+    } catch (error) {
+      if (localEdges && !signal.aborted) lastDevicesRouteRead = { ...localDiagnosticFailure(error), observedAt: Date.now() }
+      throw error
+    }
+  } })
+  const localMeshReport = (signal?: AbortSignal) => readMeshLocalDiagnostics({
+    profile: app.getPath('userData'), storePath: desktopAgentSessionStorePath(), build: args.loadedPackage ?? null,
+    appVersion: args.loadedAppVersion ?? null, rendererId: args.loadedRenderer?.()?.id ?? null,
+    lastRecoveryCheck: args.runtimeIdentityRecovery?.lastCheck() ?? null, lastDevicesRouteRead,
+    savedDevices: () => workbenchUserState.meshDiagnosticSettings()
+  }, signal)
+  handleWithEvent('ui:readMeshLocalDiagnostics', () => localMeshReport())
   const hostRuntimeReads = registerHostRuntimeObservationIpc({ handle: handleWithEvent,
     call: callUserRpc })
   handleWithEvent('hosts:configureTailcat', (_event, input: import('@agentmux/core').AgentMuxRpcParams<'settings.hosts.tailcat.configure'>) =>
@@ -2957,6 +2978,7 @@ export async function registerIpc(args: {
     project: (hostId, session) => args.runtime.projectAgentCreation(hostId, session, config) })
   const control = new AgentMuxControlServer({
     exposedMethods: desktopRpcMethods(),
+    meshDiagnostics: async context => ({ report: await localMeshReport(context.signal) }),
     executionBindings,
     forwardingPeer: { authoritySocketPath: defaultAgentMuxControlSocketPath() },
     capsules: capsulePresentation({ ...capsulePresentationPorts, inspect: id => capsuleClient.call('capsule.inspect', { capsuleId: id }) }),

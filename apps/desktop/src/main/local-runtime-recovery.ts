@@ -4,6 +4,7 @@ import { restoreMissingSemanticIdentity, type SemanticIdentityRecoveryResult } f
 export function localRuntimeRecovery(location: { storePath: string; stateDirectory: string }) {
   let current: Promise<SemanticIdentityRecoveryResult> | undefined
   let selecting: Promise<SemanticIdentityRecoveryResult> | undefined
+  let lastCheck: { observedAt: number; result: SemanticIdentityRecoveryResult } | null = null
   const report = (error: unknown, picked = false): SemanticIdentityRecoveryResult => {
     const detail = (error as NodeJS.ErrnoException)?.code
     const code = typeof detail === 'string' && /^[A-Z0-9_-]+$/u.test(detail) ? detail : 'IDENTITY_RECOVERY_UNCONFIRMED'
@@ -13,7 +14,10 @@ export function localRuntimeRecovery(location: { storePath: string; stateDirecto
     return { state: 'blocked', code }
   }
   const run = (work: Promise<SemanticIdentityRecoveryResult>) => {
-    const result = work.finally(() => { if (current === result) current = undefined })
+    const result = work.then(value => {
+      lastCheck = { observedAt: Date.now(), result: value }
+      return value
+    }).finally(() => { if (current === result) current = undefined })
     current = result
     return result
   }
@@ -31,5 +35,5 @@ export function localRuntimeRecovery(location: { storePath: string; stateDirecto
     }
     return selecting
   }
-  return { check, choose }
+  return { check, choose, lastCheck: () => lastCheck }
 }

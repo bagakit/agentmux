@@ -1,9 +1,8 @@
-import { createHash } from 'node:crypto'
-import { lstat, mkdir, realpath } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { localMeshIdentityNamespace } from './local-mesh-namespace.js'
+import { lstat, mkdir } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { setTimeout as wait } from 'node:timers/promises'
-import { AgentMuxError, connectAgentMuxRpc, defaultAgentMuxControlSocketPath, inspectSemanticRuntimeIdentity, type AgentMuxRpcParams } from '@agentmux/core'
+import { AgentMuxError, connectAgentMuxRpc, inspectSemanticRuntimeIdentity, type AgentMuxRpcParams } from '@agentmux/core'
 import { parseMeshNetworkResult, type MeshNetworkMethod, type MeshNetworkParams, type MeshOwner } from '@agentmux/core/mesh-network'
 import { ensureDesktopHost } from './desktop-host.js'
 import type { NodeOwnerMethod } from '../shared/node-publishing.js'
@@ -13,18 +12,6 @@ async function ensurePrivateDirectory(path: string): Promise<void> {
   const entry = await lstat(path)
   if (!entry.isDirectory() || (process.getuid && entry.uid !== process.getuid()) || (entry.mode & 0o077) !== 0) {
     throw new AgentMuxError('The separate identity directory cannot be verified.', 'MESH_IDENTITY_DIRECTORY_UNCONFIRMED')
-  }
-}
-
-export async function localMeshIdentityNamespace(originalUserData: string) {
-  const profile = await realpath(originalUserData) + '.new-identity'
-  const key = createHash('sha256').update(profile).digest('hex').slice(0, 20)
-  const runtime = join(process.platform === 'darwin' ? '/private/tmp' : tmpdir(), `amux-setup-${process.getuid?.()}-${key}`)
-  const state = join(profile, 'runtime-state')
-  const environment = { AGENTMUX_RUNTIME_DIRECTORY: runtime, AGENTMUX_STATE_DIRECTORY: state }
-  return {
-    profile, runtime, state, environment, socketPath: defaultAgentMuxControlSocketPath(environment),
-    storePath: join(profile, 'agent-sessions.json')
   }
 }
 
