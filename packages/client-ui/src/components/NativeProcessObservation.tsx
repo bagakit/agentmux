@@ -71,7 +71,8 @@ export function NativeProcessObservation({ id, records: sourceRecords, entries, 
   const expanded = disclosure?.expanded ?? localExpanded
   const [readOnce, setReadOnce] = useState(expanded)
   useEffect(() => { if (expanded) setReadOnce(true) }, [expanded])
-  const layout = entries
+  // Reports and reading anchors stay in source order even before any step is mounted.
+  const layout = expanded || readOnce ? entries : entries.filter(entry => entry.kind !== 'record' || conversationProcessPeer(entry.record))
   // Only adjacent originals share a disclosure. Interleaved calls, anchors and
   // unknown memberships retain their original order and independent controls.
   const grouped = new Map<string, readonly string[]>()
@@ -97,7 +98,7 @@ export function NativeProcessObservation({ id, records: sourceRecords, entries, 
         onStepExpandedChange: (_key, expanded) => { for (const key of keys) disclosure.onStepExpandedChange(key, expanded) } } })
   }
   const records = sourceRecords.filter(record => !conversationProcessPeer(record))
-  const noVisibleProcess = !metrics && !layout.some(entry => entry.kind === 'record' && entry.hasMetrics)
+  const noVisibleProcess = !metrics && !entries.some(entry => entry.kind === 'record' && entry.hasMetrics)
     && !records.some(record => isRecordVisible?.(record) !== false)
   const failureCount = records.filter(record => (record.deferred?.records ?? record.records ?? [record]).some(recordedFailure)).length
   const items = records.flatMap(record => record.original.kind === 'native' ? [record.original.item] : record.original.kind === 'deferred' && record.original.item.kind === 'native' ? [{ ...record.original.item.item, ...(record.original.item.collaboration ? { collaboration: record.original.item.collaboration } : {}) }] : [])
@@ -144,12 +145,12 @@ export function NativeProcessObservation({ id, records: sourceRecords, entries, 
         headerHidden: members[0] !== key && !recordedFailure(record), bodyId,
         controls: common.controls
       } } : disclosure
-      return <div key={key} className="native-process-observation__step" hidden={!expanded || !visible && !entry.hasMetrics} inert={!expanded || !visible && !entry.hasMetrics}>{expanded || readOnce ? item ? renderRecord(record, body =>
+      return <div key={key} className="native-process-observation__step" hidden={!expanded || !visible && !entry.hasMetrics} inert={!expanded || !visible && !entry.hasMetrics}>{item ? renderRecord(record, body =>
         <NativeProcessStep item={item} source={record.source.kind === 'native' ? record.source : undefined} {...(first?.startedAt === undefined ? {} : { origin: first.startedAt })}
           {...(stepDisclosure?.steps.get(key) === undefined ? {} : { expanded: stepDisclosure.steps.get(key)! })}
           {...(stepDisclosure ? { onExpandedChange: (open: boolean) => stepDisclosure.onStepExpandedChange(key, open) } : {})}
           {...(stepDisclosure?.stepGroup ? { stepGroup: stepDisclosure.stepGroup } : {})}>{body}</NativeProcessStep>)
-        : renderRecord(record, undefined, stepDisclosure) : null}</div>
+        : renderRecord(record, undefined, stepDisclosure)}</div>
     })}
   </WorkflowCard>{items.flatMap(item => [item.metricsDiagnostic, item.turnOutcomeDiagnostic].flatMap((diagnostic, index) => diagnostic
     ? [<p key={JSON.stringify([item.id, index])} className="conversation-metrics__notice" role="status">{diagnostic.message}</p>] : []))}{renderSummary?.(observation)}</div>
