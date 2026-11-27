@@ -37,22 +37,21 @@ function settingsSummary(settings: MeshNetworkSettings) {
 }
 
 type Scope = { profile: string; socketPath: string; storePath: string; environment?: Record<string, string | undefined> }
-async function inspectService(scope: Scope, signal: AbortSignal, diskId: string | null) {
+async function inspectService(scope: Scope, signal: AbortSignal) {
   const client = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: scope.socketPath } })
   try {
     const { owner } = await client.call('runtime.owner.identity', {}, { signal })
-    const { runtimeId, ownerInstanceId, availability, processId, protocolVersion } = owner
-    const service = { runtimeId, ownerInstanceId, availability, processId, protocolVersion }
-    if (diskId && diskId !== runtimeId) return { owner: service, details: { state: 'unavailable', codes: ['RUNTIME_OWNER_MISMATCH'] } }
+    const { runtimeId, ownerInstanceId, availability, processId, protocolVersion, ctxmux } = owner
+    const service = { runtimeId, ownerInstanceId, availability, processId, protocolVersion, ctxmux }
     const options = { signal, runtimeFence: { runtimeId, ownerInstanceId } }
     const [settings, meshSnapshot, node, resources, routes] = await Promise.all([
       observe(async () => settingsSummary(await client.call('settings.mesh.inspect', { observationOnly: true }, options))),
       observe(() => client.call('mesh.inspect', {}, options)),
-      observe(async () => { const p = await client.call('node.inspect', { hostId: 'local', expectedRuntimeId: runtimeId }, options)
+      observe(async () => { const p = await client.call('node.inspect', { hostId: 'local', expectedRuntimeId: runtimeId, observationOnly: true }, options)
         return { runtimeId: p.node.runtimeId, ownerInstanceId: p.node.ownerInstanceId, alias: p.node.alias, resourcesShared: p.resourcesShared, policyRevision: p.policyRevision } }),
-      observe(async () => { const r = await client.call('settings.node.resources', {}, options)
+      observe(async () => { const r = await client.call('settings.node.resources', { observationOnly: true }, options)
         return { state: r.status, runtimeId: r.node.runtimeId, observedAt: r.status === 'available' ? r.sample.observedAt : null, code: r.status === 'unavailable' ? r.code : null } }),
-      observe(async () => { const r = await client.call('route.edges', {}, options)
+      observe(async () => { const r = await client.call('route.edges', { observationOnly: true }, options)
         return { runtimeId: r.identity.runtimeId, observedAt: r.observedAt, savedRelayEdges: r.edges.filter(e => e.kind === 'relay').length } })
     ])
     // Inspect only configured outbound peers with no confirmed connection. Bound repeat topology reads.
@@ -67,12 +66,16 @@ async function inspectService(scope: Scope, signal: AbortSignal, diskId: string 
   } finally { await client.dispose() }
 }
 async function inspectScope(scope: Scope, signal: AbortSignal) {
-  const [storage, socket] = await Promise.all([
-    inspectLocalRuntimeFiles({ stateDirectory: dirname(scope.storePath), storePath: scope.storePath }, scope.environment),
-    inspectLocalFileMetadata(scope.socketPath)
+  const [storage, socket, live] = await Promise.all([
+    inspectLocalRuntimeFiles({ stateDirectory: dirname(scope.storePath), storePath: scope.storePath }, scope.environment, signal),
+    inspectLocalFileMetadata(scope.socketPath, signal),
+    observe(() => inspectService(scope, signal))
   ])
   const diskId = storage.durableRuntimeId
-  const service = await observe(() => inspectService(scope, signal, diskId.state === 'read' ? diskId.value : null))
+  const mismatch = live.state === 'read' && diskId.state === 'read' && diskId.value && diskId.value !== live.value.owner.runtimeId
+  const service = mismatch
+    ? { state: 'unavailable', codes: ['RUNTIME_OWNER_MISMATCH'], observedOwner: live.value.owner }
+    : live
   return { profile: visiblePath(scope.profile), socketPath: visiblePath(scope.socketPath), socket, ...storage, service }
 }
 type Source = {
@@ -87,15 +90,19 @@ export async function readMeshLocalDiagnostics(source: Source, signal?: AbortSig
   const bounded = signal ? AbortSignal.any([signal, deadline]) : deadline
   const [original, separate, savedDevices] = await Promise.all([
     observe(() => inspectScope({ profile: source.profile, socketPath: defaultAgentMuxControlSocketPath(), storePath: source.storePath }, bounded)),
-    observe(async () => {
-      const scope = await localMeshIdentityNamespace(source.profile)
-      const directory = await inspectLocalFileMetadata(scope.profile)
-      if (directory.state !== 'present') return { profile: visiblePath(scope.profile), directory }
-      if (directory.kind !== 'directory' || !directory.ownedByCurrentUser || (parseInt(directory.mode, 8) & 0o077) !== 0)
-        return { profile: visiblePath(scope.profile), directory, code: 'MESH_IDENTITY_DIRECTORY_UNCONFIRMED' }
-      return await inspectScope(scope, bounded)
-    }),
-    observe(() => source.savedDevices())
+    (async () => {
+      const located = await observe(() => localMeshIdentityNamespace(source.profile), bounded)
+      if (located.state === 'unavailable') return located
+      const scope = located.value
+      return await observe(async () => {
+        const directory = await inspectLocalFileMetadata(scope.profile, bounded)
+        if (directory.state !== 'present') return { profile: visiblePath(scope.profile), directory }
+        if (directory.kind !== 'directory' || !directory.ownedByCurrentUser || (parseInt(directory.mode, 8) & 0o077) !== 0)
+          return { profile: visiblePath(scope.profile), directory, code: 'MESH_IDENTITY_DIRECTORY_UNCONFIRMED' }
+        return await inspectScope(scope, bounded)
+      })
+    })(),
+    observe(() => source.savedDevices(), bounded)
   ])
   signal?.throwIfAborted()
   return JSON.stringify({ schema: 'agentmux.mesh-local-diagnostics.v1', collectedAt, finishedAt: Date.now(), build: source.build,
