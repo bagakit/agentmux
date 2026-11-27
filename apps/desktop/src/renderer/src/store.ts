@@ -312,7 +312,7 @@ import {
   scratchTopicIdFromWorkspacePath,
   workspaceOwnsSessionPath
 } from '@agentmux/host/mote-model'
-import { CONNECTION_OBSERVATION_SOURCE_STEP, RUNTIME_BINDING_SAVE_STEP, isScratchWorkspaceId, matchesWorkspaceSshFileTarget, ORIGINAL_FILE_HOST_CHANGED, type WorkspaceSshFileTarget } from '../../shared/contracts'
+import { CONNECTION_OBSERVATION_SOURCE_STEP, RUNTIME_BINDING_SAVE_STEP, RUNTIME_MEMBERSHIP_READ_STEP, isScratchWorkspaceId, matchesWorkspaceSshFileTarget, ORIGINAL_FILE_HOST_CHANGED, type WorkspaceSshFileTarget } from '../../shared/contracts'
 import { bookmarkFileNameFromTitle, bookmarkKindForPath, emitWebloc, parseBookmarkUrl } from '../../shared/bookmark-file'
 import { reconcileNotesStorageResources, reconcileNotesLauncherDrafts, reobserveNotesStorageResources } from './lib/notes-storage-reconciliation'
 import type { NotesStorageInspection } from '@agentmux/core/notebook-store'
@@ -3926,9 +3926,10 @@ type SessionMembershipEventBuffer = {
   sequence: number
 }
 type SessionMembershipResync = SessionMembershipEventBuffer & {
+  hostId: string | undefined
   generation: number
   historyReading: boolean
-  historyObservation?: { sources: readonly SessionHistoryDescriptor[]; warnings: RuntimeEndpointWarning[]; sequence: number }
+  historyObservation?: { sources: readonly SessionHistoryDescriptor[]; warnings: RuntimeEndpointWarning[]; token: symbol }
   timelineRequests: MembershipHistoryRequests
   recoverSavedAgents: boolean
   startupNotice: ErrorNoticeContext | null
@@ -3937,16 +3938,26 @@ type SessionMembershipResync = SessionMembershipEventBuffer & {
 const MAX_SESSION_MEMBERSHIP_EVENTS = 256
 const MAX_STARTUP_OBSERVATION_ATTEMPTS = 4
 let regionCaretFocusNonce = 0
-let sessionMembershipResync: SessionMembershipResync | null = null
+const sessionMembershipResyncs = new Map<string | undefined, SessionMembershipResync>()
 let runtimeSubscriptionCount = 0
 let sessionObservationGeneration = 0
 const membershipTimelineReads = new Map<string, { refreshed: Set<string> }>()
-let latestBindingRead = 0
+const latestBindingReads = new Map<string | undefined, symbol>()
 let pendingSessionNames: { generation: number; again: boolean } | null = null
-let startupHistoryReadSequence = 0
+const startupHistoryReads = new Map<string | undefined, symbol>()
 let startupProviderRead: { cancelDelay: (() => void) | null; recheck: boolean } | null = null
 let startupProviderReceiptRevision = 0
 const PROVIDER_CATALOG_STEP = 'Reading Provider catalog'
+
+function membershipReadForHost(hostId: string): SessionMembershipResync | undefined {
+  return sessionMembershipResyncs.get(hostId) ?? sessionMembershipResyncs.get(undefined)
+}
+
+function replaceMembershipStartupNotice(original: ErrorNoticeContext | null, updated: ErrorNoticeContext | null): void {
+  for (const entry of sessionMembershipResyncs.values()) {
+    if (entry.startupNotice === original) entry.startupNotice = updated
+  }
+}
 
 function sessionMembershipEventBuffer(): SessionMembershipEventBuffer {
   return { events: [], retainedFacts: new Map(), timelineGaps: new SessionTimelineGaps(), endpointWarnings: new Map(), overflowed: false, sequence: 0 }
@@ -4018,9 +4029,10 @@ function cancelSessionMembershipResync(): void {
   sessionTimelineDemand.clearObservations()
   membershipTimelineReads.clear()
   startupRecoveryReaders.clear()
-  const entry = sessionMembershipResync
-  sessionMembershipResync = null
-  entry?.cancelDelay?.()
+  for (const entry of sessionMembershipResyncs.values()) entry.cancelDelay?.()
+  sessionMembershipResyncs.clear()
+  startupHistoryReads.clear()
+  latestBindingReads.clear()
   const provider = startupProviderRead
   startupProviderRead = null
   provider?.cancelDelay?.()
@@ -4153,21 +4165,26 @@ function retiredHistoryReferenceIds(sources: readonly SessionHistoryDescriptor[]
   }))
 }
 
-function runtimeEndpointWarningsAfterMetadataRead(warnings: RuntimeEndpointWarning[] | undefined, step: string, observed: RuntimeEndpointWarning[]): RuntimeEndpointWarning[] {
-  return [...(warnings ?? []).filter(warning => warning.scope !== 'observation' || warning.step !== step), ...observed]
+function runtimeEndpointWarningsAfterMetadataRead(warnings: RuntimeEndpointWarning[] | undefined, step: string, observed: RuntimeEndpointWarning[], hostId?: string): RuntimeEndpointWarning[] {
+  return [...(warnings ?? []).filter(warning => warning.scope !== 'observation' || warning.step !== step ||
+    (hostId !== undefined && warning.hostId !== hostId)), ...observed]
 }
 
 /** Optional history metadata settles only its original notice; it cannot hold live membership. */
 async function readStartupHistorySources(entry: SessionMembershipResync): Promise<void> {
-  const sequence = ++startupHistoryReadSequence
+  const { hostId } = entry
+  const token = Symbol()
+  startupHistoryReads.set(hostId, token)
   entry.historyReading = true
   try {
-    const observed = await api.sessions.historySources({ observation: true })
-    if (entry.generation !== sessionObservationGeneration || sequence !== startupHistoryReadSequence) return
-    entry.historyObservation = { ...observed, sequence }
+    const result = await api.sessions.historySources({ observation: true, ...(hostId === undefined ? {} : { hostId }) })
+    if (entry.generation !== sessionObservationGeneration || token !== startupHistoryReads.get(hostId)) return
+    const observed = hostId === undefined ? result : { sources: result.sources.filter(source => source.hostId === hostId),
+      warnings: result.warnings.filter(warning => warning.hostId === hostId) }
+    entry.historyObservation = { ...observed, token }
     useAppStore.setState(state => {
       const warnings = { runtimeEndpointWarnings: runtimeEndpointWarningsAfterMetadataRead(
-        state.runtimeEndpointWarnings, 'Reading retained History sources', observed.warnings) }
+        state.runtimeEndpointWarnings, 'Reading retained History sources', observed.warnings, hostId) }
       const notice = entry.startupNotice, source = notice?.startupSessionSnapshot
       if (!source || state.errorNoticeContext !== notice) return warnings
       const references = persistedSessionSurfaceIds(projectPersistedWorkbench(state))
@@ -4177,18 +4194,18 @@ async function readStartupHistorySources(entry: SessionMembershipResync): Promis
       if (unresolved.length === 0) {
         const { startupSessionSnapshot: _settled, ...retained } = notice
         const updated = { ...retained, summary: startupNoticeSummary(source.remainingMessage) }
-        entry.startupNotice = updated
+        replaceMembershipStartupNotice(notice, source.remainingMessage ? updated : null)
         return { ...warnings, error: source.remainingMessage, lastError: source.remainingMessage,
           errorNoticeContext: source.remainingMessage ? updated : null }
       }
       const updated = { ...notice, summary: startupNoticeSummary(source.remainingMessage, unresolved.length),
         startupSessionSnapshot: { ...source, sessionIds: unresolved } }
-      entry.startupNotice = updated
+      replaceMembershipStartupNotice(notice, updated)
       const message = [source.remainingMessage, source.failureMessage, missingSavedRuntimeFactsNotice(unresolved.length)].filter(Boolean).join(' ')
       return { ...warnings, error: message, lastError: message, errorNoticeContext: updated }
     })
   } catch (error) {
-    if (entry.generation === sessionObservationGeneration && sequence === startupHistoryReadSequence)
+    if (entry.generation === sessionObservationGeneration && token === startupHistoryReads.get(hostId))
       useAppStore.getState().reportError(error, { kind: 'indeterminate', summary: 'Reading retained History sources failed. Original Sessions and recovery remain available.' })
   } finally { entry.historyReading = false }
 }
@@ -4227,7 +4244,7 @@ function settleStartupProviderCatalog({ catalog, catalogsByHost, warnings }: Pro
     const updated = { ...retained, summary: startupNoticeSummary(remaining, source?.sessionIds.length ?? 0),
       ...(source ? { startupSessionSnapshot: { ...source, remainingMessage: remaining } } : {}) }
     const message = source ? [remaining, source.failureMessage, missingSavedRuntimeFactsNotice(source.sessionIds.length)].filter(Boolean).join(' ') : remaining
-    if (sessionMembershipResync?.startupNotice === notice) sessionMembershipResync.startupNotice = message ? updated : null
+    replaceMembershipStartupNotice(notice, message ? updated : null)
     return { ...observed, error: message, lastError: message, errorNoticeContext: message ? updated : null }
   })
 }
@@ -4264,7 +4281,7 @@ function readStartupProviderCatalog(initial = false): void {
                   remainingMessage: [retained.startupSessionSnapshot.remainingMessage, warning].filter(Boolean).join(' ')
                 } } : {})
               }
-              if (sessionMembershipResync?.startupNotice === retained) sessionMembershipResync.startupNotice = context
+              replaceMembershipStartupNotice(retained, context)
               return { error: message, lastError: message, errorDismissed: false, errorNoticeContext: context }
             })
           }
@@ -4466,11 +4483,37 @@ function startSessionMembershipResync(
   event?: RuntimeEvent,
   options: { recoverSavedAgents?: boolean; restoredHostId?: string } = {}
 ): void {
+  const state = useAppStore.getState(), configured = state.config?.hosts ?? []
+  const eventHost = event?.hostId ?? options.restoredHostId
+  if (eventHost !== undefined && state.config && !configured.some(host => host.id === eventHost)) return
+  const hosts = eventHost !== undefined ? [eventHost] : configured.length ? configured.map(host => host.id) : [undefined]
+  if (hosts.some(hostId => !sessionMembershipResyncs.has(hostId))) refreshSessionNames(sessionObservationGeneration)
+  for (const hostId of hosts) startSessionMembershipRead(hostId, event, options)
+}
+
+function scopedRuntimeSnapshot(snapshot: RuntimeSnapshot, hostId: string | undefined): RuntimeSnapshot {
+  if (hostId === undefined) return snapshot
+  const transport = snapshot.hostTransports && Object.hasOwn(snapshot.hostTransports, hostId) ? snapshot.hostTransports[hostId] : undefined
+  return { ...snapshot,
+    ...(transport === undefined ? { hostTransports: {} } : { hostTransports: { [hostId]: transport } }),
+    sessions: snapshot.sessions.filter(session => session.hostId === hostId && session.control.hostId === hostId),
+    recoveryCandidates: snapshot.recoveryCandidates.filter(candidate => candidate.hostId === hostId),
+    runtimeEndpointWarnings: (snapshot.runtimeEndpointWarnings ?? []).filter(warning => warning.hostId === hostId),
+    runtimeOwnershipWarnings: (snapshot.runtimeOwnershipWarnings ?? []).filter(id => id === hostId)
+  }
+}
+
+function startSessionMembershipRead(
+  hostId: string | undefined,
+  event: RuntimeEvent | undefined,
+  options: { recoverSavedAgents?: boolean; restoredHostId?: string }
+): void {
   const currentNotice = useAppStore.getState().errorNoticeContext
   const startupNotice = currentNotice?.startupSessionSnapshot ? currentNotice : null
-  const existing = sessionMembershipResync
+  const existing = sessionMembershipResyncs.get(hostId)
   const entry: SessionMembershipResync = existing ?? {
     ...sessionMembershipEventBuffer(),
+    hostId,
     generation: sessionObservationGeneration,
     historyReading: false,
     cancelDelay: null,
@@ -4485,63 +4528,81 @@ function startSessionMembershipResync(
     enqueueSessionMembershipEvent(entry, event)
   }
   if (options.restoredHostId) {
-    entry.timelineRequests.restoredHosts.set(options.restoredHostId, { sequence: entry.sequence, read: false })
+    entry.timelineRequests.restoredHosts.set(options.restoredHostId, entry.sequence)
   }
   if (existing) return
-  sessionMembershipResync = entry
-  refreshSessionNames(entry.generation)
+  sessionMembershipResyncs.set(hostId, entry)
+  const current = () => {
+    if (sessionMembershipResyncs.get(hostId) !== entry) return false
+    const config = useAppStore.getState().config
+    return hostId === undefined || !config || config.hosts.some(host => host.id === hostId)
+  }
+  const ownsStartupNotice = (state: AppState): boolean => {
+    const notice = entry.startupNotice
+    if (!(notice?.startupSessionSnapshot && state.errorNoticeContext === notice)) return false
+    if (hostId === undefined) return true
+    const references = originalSavedSessionExecutions(state.tabs, state.config)
+    const onlyHost = state.config?.hosts.length === 1
+    return notice.startupSessionSnapshot.sessionIds.some(id => {
+      const reference = references.get(id)
+      return reference ? reference.hostId === hostId : onlyHost
+    })
+  }
   let retryDelay = 50
   let startupObservationAttempts = 0
   let historyAttempts = 0
   const attemptedStartupRecovery = new Set<string>()
   void (async () => {
     try {
-      while (sessionMembershipResync === entry) {
+      while (current()) {
         // Everything already queued happened before this snapshot and is covered by its
         // canonical baseline. Only events that arrive while the snapshot is in flight
         // need ordered replay afterward.
         resetSessionMembershipRead(entry)
         const timelineCut = entry.sequence
         const providerRevision = startupProviderReceiptRevision
-        if (entry.startupNotice?.startupSessionSnapshot && useAppStore.getState().errorNoticeContext === entry.startupNotice) startupObservationAttempts++
+        if (ownsStartupNotice(useAppStore.getState())) startupObservationAttempts++
         let snapshotResult: PromiseSettledResult<RuntimeSnapshot>
-        try { snapshotResult = { status: 'fulfilled', value: await api.sessions.snapshot() } }
+        try { snapshotResult = { status: 'fulfilled', value: await api.sessions.snapshot(hostId) } }
         catch (reason) { snapshotResult = { status: 'rejected', reason } }
-        if (sessionMembershipResync !== entry) return
+        if (!current()) return
         if (snapshotResult.status === 'rejected') {
-          const ownsStartupNotice = entry.startupNotice && useAppStore.getState().errorNoticeContext === entry.startupNotice
+          const ownsNotice = ownsStartupNotice(useAppStore.getState())
           const notice = entry.startupNotice, source = notice?.startupSessionSnapshot
-          if (ownsStartupNotice && source && !source.failureMessage) {
+          if (ownsNotice && source && !source.failureMessage) {
             const failureMessage = `Reading saved Session facts failed: ${presentError(snapshotResult.reason)}`
             const updated = { ...notice, startupSessionSnapshot: { ...source, failureMessage } }
-            entry.startupNotice = updated
+            replaceMembershipStartupNotice(notice, updated)
             const message = [source.remainingMessage, failureMessage, missingSavedRuntimeFactsNotice(source.sessionIds.length)].filter(Boolean).join(' ')
             useAppStore.setState({ error: message, lastError: message, errorNoticeContext: updated })
           }
-          if (ownsStartupNotice && startupObservationAttempts < MAX_STARTUP_OBSERVATION_ATTEMPTS) {
+          if (ownsNotice && startupObservationAttempts < MAX_STARTUP_OBSERVATION_ATTEMPTS) {
             await delayObservationRetry(entry, retryDelay)
             retryDelay = Math.min(1000, retryDelay * 2)
             continue
           }
-          if (!ownsStartupNotice) throw snapshotResult.reason
+          if (!ownsNotice) throw snapshotResult.reason
           return
         }
-        const savedCut = startupSnapshotForSavedReferences(snapshotResult.value, useAppStore.getState().tabs, useAppStore.getState().config)
+        const savedCut = startupSnapshotForSavedReferences(scopedRuntimeSnapshot(snapshotResult.value, hostId), useAppStore.getState().tabs, useAppStore.getState().config)
         let snapshot = savedCut.snapshot
         // An omitted diagnostic is not proof that its metadata producer succeeded.
         // Preserve the prior cut until that exact reader returns its new receipt.
-        for (const warning of useAppStore.getState().runtimeEndpointWarnings ?? []) if (warning.scope === 'observation'
+        for (const warning of useAppStore.getState().runtimeEndpointWarnings ?? []) if (warning.scope === 'observation' &&
+          (hostId === undefined || warning.hostId === hostId) &&
+          (warning.step !== RUNTIME_MEMBERSHIP_READ_STEP || !snapshot.observedHostIds?.includes(warning.hostId))
           && !snapshot.runtimeEndpointWarnings?.some(current => current.scope === 'observation' && current.hostId === warning.hostId && current.step === warning.step)) {
           snapshot = { ...snapshot, runtimeEndpointWarnings: [...snapshot.runtimeEndpointWarnings ?? [], warning] }
         }
         if (providerRevision !== startupProviderReceiptRevision) snapshot = { ...snapshot, runtimeEndpointWarnings: runtimeEndpointWarningsAfterMetadataRead(
-          snapshot.runtimeEndpointWarnings, PROVIDER_CATALOG_STEP, (useAppStore.getState().runtimeEndpointWarnings ?? []).filter(isProviderCatalogWarning)) }
-        if (entry.historyObservation?.sequence === startupHistoryReadSequence) snapshot = { ...snapshot,
+          snapshot.runtimeEndpointWarnings, PROVIDER_CATALOG_STEP, (useAppStore.getState().runtimeEndpointWarnings ?? [])
+            .filter(warning => (hostId === undefined || warning.hostId === hostId) && isProviderCatalogWarning(warning)), hostId) }
+        if (entry.historyObservation && entry.historyObservation.token === startupHistoryReads.get(hostId)) snapshot = { ...snapshot,
           runtimeEndpointWarnings: runtimeEndpointWarningsAfterMetadataRead(snapshot.runtimeEndpointWarnings,
-            'Reading retained History sources', entry.historyObservation.warnings) }
+            'Reading retained History sources', entry.historyObservation.warnings, hostId) }
         const restoredHistory = useAppStore.getState().runtimeEndpointWarnings?.some(warning => warning.scope === 'observation'
           && warning.step === 'Reading retained History sources' && entry.timelineRequests.restoredHosts.has(warning.hostId))
-        if (sessionMembershipResync !== entry) return
+        if (!current()) return
         // An event buffer gap needs another read after applying these confirmed facts.
         const readOverflowed = entry.overflowed
         // A cold-start observation may have contained no usable Session facts. The saved shell is
@@ -4560,7 +4621,9 @@ function startSessionMembershipResync(
             : [])
         ].filter((entry): entry is typeof entry & { sessionId: string } => entry.sessionId !== null && savedSessionIds.has(entry.sessionId)) : []
         const events = drainSessionMembershipEvents(entry)
-        const restoredDuringRead = new Set([...entry.timelineRequests.restoredHosts].filter(([, request]) => request.sequence > timelineCut).map(([hostId]) => hostId))
+        const restoredDuringRead = new Set([...entry.timelineRequests.restoredHosts].filter(([, sequence]) => sequence > timelineCut).map(([hostId]) => hostId))
+        const observedHosts = snapshot.observedHostIds === undefined ? null : new Set(snapshot.observedHostIds)
+        const confirmsMembership = (id: string) => (observedHosts === null || observedHosts.has(id)) && !restoredDuringRead.has(id)
         let membershipGap = readOverflowed || restoredDuringRead.size > 0
         const timelineGaps = new Set<string>()
         publishRuntimeObservation((state) => {
@@ -4605,7 +4668,7 @@ function startSessionMembershipResync(
             if (unresolved.length === 0) {
               const { startupSessionSnapshot: _settled, ...retained } = notice
               const updated = { ...retained, summary: startupNoticeSummary(source.remainingMessage) }
-              entry.startupNotice = updated
+              replaceMembershipStartupNotice(notice, source.remainingMessage ? updated : null)
               resolvedStartupNotice = {
                 error: source.remainingMessage,
                 lastError: source.remainingMessage,
@@ -4613,24 +4676,29 @@ function startSessionMembershipResync(
               }
             } else if (unresolved.length !== source.sessionIds.length) {
               const updated = { ...notice, summary: startupNoticeSummary(source.remainingMessage, unresolved.length), startupSessionSnapshot: { ...source, sessionIds: unresolved } }
-              entry.startupNotice = updated
+              replaceMembershipStartupNotice(notice, updated)
               const message = [source.remainingMessage, source.failureMessage, missingSavedRuntimeFactsNotice(unresolved.length)].filter(Boolean).join(' ')
               resolvedStartupNotice = { error: message, lastError: message, errorNoticeContext: updated }
             }
           }
           let reconciled = { ...projected, agentSteerQueues: state.agentSteerQueues }
           for (const session of snapshot.sessions) {
-            if (!runtimeSnapshotHostUnavailable(snapshot, session.hostId)) reconciled = reconcileDeliveredSteers(reconciled, session.id)
+            if (confirmsMembership(session.hostId) && !runtimeSnapshotHostUnavailable(snapshot, session.hostId)) {
+              reconciled = reconcileDeliveredSteers(reconciled, session.id)
+            }
           }
           for (const session of projected.sessions) {
-            reconciled.agentSteerQueues = reconcileResumeInputReceipts(reconciled.agentSteerQueues, session)
+            if ((hostId === undefined || session.hostId === hostId) && confirmsMembership(session.hostId)) {
+              reconciled.agentSteerQueues = reconcileResumeInputReceipts(reconciled.agentSteerQueues, session)
+            }
           }
+          const retainedWarnings = hostId === undefined ? [] : (state.runtimeEndpointWarnings ?? []).filter(warning => warning.hostId !== hostId)
           let runtimeEndpointWarnings = events.reduce<RuntimeEndpointWarning[] | undefined>((warnings, pending) => {
             const next = pending.event.event.type === 'connection-state' && pending.event.event.state === 'restored' && pending.event.endpointWarning === null
               ? warnings : runtimeEndpointWarningsAfterObservation(warnings, pending.event.hostId, pending.event.endpointWarning)
             return pending.event.endpointObservation ? runtimeEndpointWarningsAfterObservation(next, pending.event.hostId,
               pending.event.endpointObservation.warning, pending.event.endpointObservation.step, pending.event.endpointObservation.resolvedSteps) : next
-          }, snapshot.runtimeEndpointWarnings ?? [])
+          }, [...retainedWarnings, ...(snapshot.runtimeEndpointWarnings ?? [])])
           for (const { hostId, warning, restored, observationStep } of entry.endpointWarnings.values()) {
             if (restored && warning === null) continue
             runtimeEndpointWarnings = runtimeEndpointWarningsAfterObservation(runtimeEndpointWarnings, hostId, warning, observationStep)
@@ -4642,22 +4710,31 @@ function startSessionMembershipResync(
             const event = pending.event
             return event.hostTransport === undefined || event.hostTransportSequence === undefined || snapshot.hostTransportCut === undefined || event.hostTransportSequence <= snapshot.hostTransportCut
               ? facts : { ...facts, [event.hostId]: event.hostTransport }
-          }, snapshot.hostTransports ?? {})
-          const next = { ...reconciled, hostTransports, localHome: snapshot.localHome ?? state.localHome, sessions: projectRuntimeEndpointSessions(reconciled.sessions, runtimeEndpointWarnings), ...resolvedStartupNotice, runtimeEndpointWarnings, runtimeOwnershipWarnings: snapshot.runtimeOwnershipWarnings ?? [], environmentWarning: snapshot.environmentWarning ?? null, appIconIssue: snapshot.appIconIssue === undefined ? state.appIconIssue : snapshot.appIconIssue }
+          }, hostId === undefined ? snapshot.hostTransports ?? {} : { ...state.hostTransports, ...snapshot.hostTransports })
+          const observedOwnership = snapshot.runtimeOwnershipWarnings ?? []
+          const runtimeOwnershipWarnings = hostId === undefined ? observedOwnership : [...new Set([
+            ...(state.runtimeOwnershipWarnings ?? []).filter(id => id !== hostId || !snapshot.observedHostIds?.includes(hostId)), ...observedOwnership
+          ])]
+          const next = { ...reconciled, hostTransports, localHome: snapshot.localHome ?? state.localHome, sessions: projectRuntimeEndpointSessions(reconciled.sessions, runtimeEndpointWarnings), ...resolvedStartupNotice, runtimeEndpointWarnings, runtimeOwnershipWarnings, environmentWarning: snapshot.environmentWarning ?? null, appIconIssue: snapshot.appIconIssue === undefined ? state.appIconIssue : snapshot.appIconIssue }
           return { ...next, ...resolvedSessionNotices({ sessions: next.sessions, notificationEvents: state.notificationEvents,
             noticeReadReceipts: next.noticeReadReceipts ?? state.noticeReadReceipts }) }
         })
-        const bindingRead = ++latestBindingRead
-        void api.sessions.syncRuntimeBindings().then(warnings => {
-          if (entry.generation === sessionObservationGeneration && bindingRead === latestBindingRead) {
+        if (!current()) return
+        const bindingRead = Symbol()
+        latestBindingReads.set(hostId, bindingRead)
+        const currentBinding = () => entry.generation === sessionObservationGeneration && bindingRead === latestBindingReads.get(hostId)
+        void api.sessions.syncRuntimeBindings(hostId).then(warnings => {
+          if (currentBinding()) {
             useAppStore.setState(state => ({ runtimeEndpointWarnings: runtimeEndpointWarningsAfterMetadataRead(
-              state.runtimeEndpointWarnings, RUNTIME_BINDING_SAVE_STEP, warnings) }))
+              state.runtimeEndpointWarnings, RUNTIME_BINDING_SAVE_STEP, warnings, hostId) }))
           }
         }, error => {
-          if (entry.generation === sessionObservationGeneration && bindingRead === latestBindingRead) useAppStore.getState().reportError(error)
+          if (currentBinding()) useAppStore.getState().reportError(error)
+        }).finally(() => {
+          if (currentBinding()) latestBindingReads.delete(hostId)
         })
         reconcileRetainedQuestionReplies()
-        if (!entry.historyReading && historyAttempts < MAX_STARTUP_OBSERVATION_ATTEMPTS && (entry.startupNotice?.startupSessionSnapshot || restoredHistory)) {
+        if (!entry.historyReading && historyAttempts < MAX_STARTUP_OBSERVATION_ATTEMPTS && (ownsStartupNotice(useAppStore.getState()) || restoredHistory)) {
           historyAttempts++
           void readStartupHistorySources(entry)
         }
@@ -4668,8 +4745,9 @@ function startSessionMembershipResync(
         }
         for (const { candidate, sessionId } of startupCandidates) {
           if (restoredDuringRead.has(candidate.hostId)) continue
-          const current = useAppStore.getState().sessions.find((session) => session.id === sessionId)
-          if (!current || attemptedStartupRecovery.has(sessionId)) continue
+          const current = uniqueSessionPresentation(useAppStore.getState().sessions, sessionId)
+          if (current?.kind !== 'agent' || current.control.hostId !== candidate.hostId || current.control.agentSessionId !== candidate.agentSessionId ||
+              current.control.run.runId !== candidate.run.runId || attemptedStartupRecovery.has(sessionId)) continue
           const recoveryState = useAppStore.getState()
           if (current.kind === 'agent' && deferScratchConversationRecovery(recoveryState.tabs, recoveryState.config, current.id)) {
             dispatchStartupRecovery(current, true)
@@ -4681,8 +4759,9 @@ function startSessionMembershipResync(
         }
         for (const sessionId of Object.keys(useAppStore.getState().agentSteerQueues)) {
           const current = useAppStore.getState(), session = uniqueSessionPresentation(current.sessions, sessionId)
-          if (session && restoredDuringRead.has(session.hostId)) continue
-          if (!session || current.runtimeEndpointWarnings?.some(warning => warning.scope !== 'observation' && warning.hostId === session.hostId && warning.availability !== 'connected')) continue
+          if (hostId !== undefined && session?.control.hostId !== hostId) continue
+          if (!session || !confirmsMembership(session.hostId) ||
+              current.runtimeEndpointWarnings?.some(warning => warning.scope !== 'observation' && warning.hostId === session.hostId && warning.availability !== 'connected')) continue
           const pending = current.agentSteerQueues[sessionId]?.find((item) => !item.archived && !item.awaitingExplicitSend &&
             (item.runId === undefined || steerEntryTargetsRun(item, session.control.run.runId)))
           if (entry.timelineRequests.restoredHosts.has(session.hostId) && pending && pending.promptCondition !== null) {
@@ -4701,9 +4780,7 @@ function startSessionMembershipResync(
         }
         readMembershipTimelines(entry, snapshot, timelineCut, resolvedTimelineGaps)
         // Recovery can publish events while its public API call is pending.
-        const retryStartupSnapshot = entry.startupNotice?.startupSessionSnapshot
-          && useAppStore.getState().errorNoticeContext === entry.startupNotice
-          && startupObservationAttempts < MAX_STARTUP_OBSERVATION_ATTEMPTS
+        const retryStartupSnapshot = startupObservationAttempts < MAX_STARTUP_OBSERVATION_ATTEMPTS && ownsStartupNotice(useAppStore.getState())
         if (!membershipGap && entry.events.length === 0 && !entry.overflowed && !retryStartupSnapshot) return
         // One owner/one read, with a yield and capped backoff under sustained pressure.
         await delayObservationRetry(entry, retryDelay)
@@ -4711,10 +4788,10 @@ function startSessionMembershipResync(
       }
     } catch (error) {
       // reportError retains an unfinished startup source and records this independent failure.
-      useAppStore.getState().reportError(error, { kind: 'indeterminate',
+      if (current()) useAppStore.getState().reportError(error, { kind: 'indeterminate',
         summary: 'Reading the original Session snapshot failed. The saved workface is retained; reconnect or refresh to retry.' })
     } finally {
-      if (sessionMembershipResync === entry) sessionMembershipResync = null
+      if (sessionMembershipResyncs.get(hostId) === entry) sessionMembershipResyncs.delete(hostId)
     }
   })()
 }
@@ -15889,6 +15966,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     const observationSource = rendererSessionEventSource(event.hostId, event.event)
     try {
     const core = event.event
+    const membershipRead = membershipReadForHost(event.hostId)
     if (event.hostTransport !== undefined) publishRuntimeObservation(state => ({ hostTransports: { ...state.hostTransports, [event.hostId]: event.hostTransport! } }))
     if (core.type === 'agent-lifecycle-observed') {
       publishRuntimeObservation(state => observeRuntimeOperation(state, event))
@@ -15905,7 +15983,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     if (endpointObservation) publishRuntimeObservation(state => ({ runtimeEndpointWarnings: runtimeEndpointWarningsAfterObservation(
       state.runtimeEndpointWarnings, event.hostId, endpointObservation.warning, endpointObservation.step, endpointObservation.resolvedSteps) }))
     if (core.type === 'control-endpoint-state') {
-      if (sessionMembershipResync) enqueueSessionMembershipEvent(sessionMembershipResync, event)
+      if (membershipRead) enqueueSessionMembershipEvent(membershipRead, event)
       return
     }
     if (event.endpointWarning !== undefined && !(core.type === 'connection-state' && core.state === 'restored' && event.endpointWarning === null)) publishRuntimeObservation((state) => {
@@ -15950,24 +16028,24 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
         if (get().pendingAgentLaunches[core.agentSessionId]) {
           const agentSessionId = core.agentSessionId
           publishRuntimeObservation(state => bufferPendingAgentEvent(runtimeEventProjection(state), event, agentSessionId))
-        } else if (!sessionMembershipResync && !agentSessionPresentationIndex(get().sessions).has(core.agentSessionId)) {
+        } else if (!membershipRead && !agentSessionPresentationIndex(get().sessions).has(core.agentSessionId)) {
           startSessionMembershipResync(event)
           return
         }
       }
-      if (sessionMembershipResync) enqueueSessionMembershipEvent(sessionMembershipResync, event)
+      if (membershipRead) enqueueSessionMembershipEvent(membershipRead, event)
       return
     }
-    if (sessionMembershipResync) {
+    if (membershipRead) {
       const pendingLaunchAgentSessionId = pendingAgentLaunchEventId(get(), event)
       if (pendingLaunchAgentSessionId) {
         publishRuntimeObservation((state) => projectRuntimeEvent(runtimeEventProjection(state), event).state)
         if (core.type === 'agent-session' && get().questionReplies?.[core.session.agentSessionId])
           reconcileRetainedQuestionReplies([pendingLaunchAgentSessionId])
-        enqueueSessionMembershipEvent(sessionMembershipResync, event, pendingLaunchAgentSessionId)
+        enqueueSessionMembershipEvent(membershipRead, event, pendingLaunchAgentSessionId)
         return
       }
-      enqueueSessionMembershipEvent(sessionMembershipResync, event)
+      enqueueSessionMembershipEvent(membershipRead, event)
       return
     }
     const eventSource = runtimeEventSession(get().sessions, event)
@@ -16036,6 +16114,13 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     const runtimeConfigChanged = JSON.stringify(get().config?.hosts) !== JSON.stringify(config.hosts) ||
       JSON.stringify(get().config?.executors) !== JSON.stringify(config.executors)
     if (runtimeConfigChanged) {
+      const configuredHosts = new Set(config.hosts.map(host => host.id))
+      for (const [hostId, entry] of sessionMembershipResyncs) if (hostId !== undefined && !configuredHosts.has(hostId)) {
+        sessionMembershipResyncs.delete(hostId)
+        entry.cancelDelay?.()
+      }
+      for (const hostId of startupHistoryReads.keys()) if (hostId !== undefined && !configuredHosts.has(hostId)) startupHistoryReads.delete(hostId)
+      for (const hostId of latestBindingReads.keys()) if (hostId !== undefined && !configuredHosts.has(hostId)) latestBindingReads.delete(hostId)
       for (const [key, check] of Object.entries(get().executorDetections)) {
         const input = check.input
         if (!input || !executorDetectionMatches(input, input.executorId, config.executors[input.executorId],

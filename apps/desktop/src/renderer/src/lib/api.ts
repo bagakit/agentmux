@@ -1085,7 +1085,13 @@ const mockApi: AgentMuxDesktopApi = {
     creation: async () => { throw new Error('A Core creation receipt requires the Desktop host.') },
     continueCreation: async () => { throw new Error('Continuing the original creation requires the Desktop host.') },
     resolveCreationSessionId: async (_hostId, createOperationId) => deriveAgentSessionId(createOperationId),
-    snapshot: async () => structuredClone(mockSnapshot),
+    snapshot: async hostId => structuredClone(hostId === undefined ? mockSnapshot : {
+      ...mockSnapshot, observedHostIds: mockConfig.hosts.some(host => host.id === hostId) ? [hostId] : [],
+      sessions: mockSnapshot.sessions.filter(session => session.hostId === hostId),
+      recoveryCandidates: mockSnapshot.recoveryCandidates.filter(candidate => candidate.hostId === hostId),
+      runtimeEndpointWarnings: mockSnapshot.runtimeEndpointWarnings?.filter(warning => warning.hostId === hostId) ?? [],
+      runtimeOwnershipWarnings: mockSnapshot.runtimeOwnershipWarnings?.filter(id => id === hostId) ?? []
+    }),
     nameMetadata: async () => ({ sessionNameMetadata: [] }),
     syncRuntimeBindings: async () => [],
     endpointWarnings: async () => structuredClone(mockSnapshot.runtimeEndpointWarnings ?? []),

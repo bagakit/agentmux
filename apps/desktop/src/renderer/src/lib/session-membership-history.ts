@@ -5,7 +5,7 @@ import { runtimeSnapshotHostUnavailable } from './session-state'
 type AgentSession = Extract<SessionSnapshot, { kind: 'agent' }>
 
 export type MembershipHistoryRequests = {
-  restoredHosts: Map<string, { sequence: number; read: boolean }>
+  restoredHosts: Map<string, number>
   readSources: Set<string>
 }
 
@@ -115,7 +115,7 @@ export function membershipHistoryBatches(
     const active = uniqueSessionPresentation(sessions, id)
     if (active?.kind !== 'agent' || active.control.hostId !== hostId || active.control.agentSessionId !== agentSessionId) continue
     const key = savedAgentExecutionKey(hostId, agentSessionId)
-    if ((requests.restoredHosts.get(hostId)?.sequence ?? 0) > cut) continue
+    if ((requests.restoredHosts.get(hostId) ?? 0) > cut) continue
     if (!needsHistory(session) && (requests.readSources.has(key) || !hasUnconfirmedInput(id))) continue
     if (unavailable(hostId)) continue
     const batch = batches.get(hostId)
