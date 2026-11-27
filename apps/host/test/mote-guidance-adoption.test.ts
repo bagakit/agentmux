@@ -438,6 +438,11 @@ it('the full booted Host wires the original CLI adoption through its maintenance
     let out = '', err = ''; child.stdout.on('data', value => out += value); child.stderr.on('data', value => err += value); child.once('error', no); child.once('close', code => code === 0 ? yes(JSON.parse(out).result) : no(Error(err))); child.stdin.end(JSON.stringify(input))
   })
   expect(saved).toMatchObject({ status: 'unchanged', maintenanceAdoption: { state: 'adopted', loopId: loop.loopId } })
+  const { schedule: direct } = await rpc.call('schedule.create', { target: { hostId: 'local', agentSessionId: sid, providerId: original.session.providerId,
+    workspacePath: original.session.workspacePath }, everyMs: 7_200_000, operationId: 'full-host-original-direct', prompt: 'Original direct task' })
+  const { schedule: revised } = await rpc.call('schedule.update', { scheduleId: direct.loopId, expectedRevision: direct.revision!,
+    operationId: 'full-host-original-direct-revision', prompt: 'Revised direct task' })
+  expect(revised).toMatchObject({ nextCheckAt: direct.nextCheckAt, everyMs: 7_200_000, guidanceAdoptions: [{ state: 'adopted' }] })
   const oldPid = f.ownerProcess.pid
   await f.restart()
   expect(f.ownerProcess.pid).not.toBe(oldPid)
@@ -447,6 +452,9 @@ it('the full booted Host wires the original CLI adoption through its maintenance
   const rpc2 = await core.connectAgentMuxRpc({ endpoint: { transport: 'unix', path: f.socketPath } }); closes.push(() => rpc2.dispose())
   const receipt = await rpc2.call('schedule.inspect', { operationId: input.operationId })
   expect(receipt.schedule).toMatchObject({ loopId: loop.loopId, agentSessionId: sid, status: 'active', currentDefinition: saved.maintenanceAdoption.newDefinition })
+  expect((await rpc2.call('schedule.inspect', { operationId: 'full-host-original-direct-revision' })).schedule)
+    .toMatchObject({ loopId: direct.loopId, agentSessionId: sid, revision: revised.revision, currentDefinition: revised.currentDefinition,
+      guidanceAdoptions: [{ state: 'adopted', prompt: 'Revised direct task' }] })
   const layout = await spatial.read()
   expect(layout!.graph.regions.find(value => value.regionId === regionId)?.agentSessionId).toBe(sid)
   await preserveEvidence('full-host', { root: f.root, oldPid, newPid: f.ownerProcess.pid, session: { agentSessionId: sid, originalRun: original.session.run, restoredRun: restored.session.run, originalNative: original.session.nativeHandle, restoredNative: restored.session.nativeHandle, originalInputBytes: original.run.acceptedInputBytes, restoredInputBytes: restored.run.acceptedInputBytes }, adoption: saved.maintenanceAdoption, schedule: receipt.schedule, region: layout!.graph.regions.find(value => value.regionId === regionId) })

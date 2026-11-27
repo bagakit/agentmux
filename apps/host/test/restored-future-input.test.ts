@@ -138,7 +138,10 @@ async function restored(providerId: 'codex' | 'grok' = 'codex', options: { missi
     loseNextAck: () => { loseAck = true }, replaceSupervisor: () => { supervisor = 'different-supervisor' },
     reopenManager: async (saved?: readonly ContinuousProgressLoop[]) => {
       await manager.stop()
-      if (saved) await clockStore.save(saved)
+      if (saved) {
+        await clockStore.claimWriter()
+        try { await clockStore.save(saved) } finally { await clockStore.releaseWriter() }
+      }
       const reopened = openManager()
       closes.push(() => reopened.stop())
       await reopened.start()
@@ -433,4 +436,22 @@ it.each(['codex', 'grok'] as const)('a later real working fact while the final %
   })
   await f.manager.check(f.advance(), f.loop.loopId)
   expect(changed).toBe(true); expect(f.send).not.toHaveBeenCalled(); expect(f.inner.kernel.input).not.toHaveBeenCalled()
+})
+
+it('publishes an immutable replacement body through the real Core and admits it through the original schedule', async () => {
+  const f = await restored()
+  const old = (await f.core.readAgentFuturePromptIntent(f.old.agentSessionId, f.loop.futureIntentId!))!
+  const prompt = 'Read the complete new window\nUse its own delivery receipt.'
+  const request = { scheduleId: f.loop.loopId, expectedRevision: f.loop.revision!, operationId: 'revise-original-task', prompt }
+  const { schedule } = await f.manager.call('schedule.update', request, { principal: { kind: 'user', id: 'private-person' } })
+  const edited = (await f.core.readAgentFuturePromptIntent(f.old.agentSessionId, schedule.futureIntentId!))!
+  expect(edited).toMatchObject({ active: true, message: { userContent: prompt, systemContext: old.message.systemContext } })
+  expect(await f.core.readAgentFuturePromptIntent(f.old.agentSessionId, f.loop.futureIntentId!)).toEqual(old)
+  await f.manager.check(f.advance(), f.loop.loopId)
+  const result = await f.manager.call('schedule.inspect', { scheduleId: f.loop.loopId })
+  expect(result.schedule).toMatchObject({ lastOutcome: 'sent', lastOccurrenceAt: f.loop.nextCheckAt })
+  const ref = result.input!.reference
+  const original = await f.core.inspectAgentPromptSubmission(ref.inputKey)
+  expect(original?.admission?.intent?.message).toMatchObject({ userContent: prompt, systemContext: old.message.systemContext })
+  expect(f.send).toHaveBeenCalledTimes(1)
 })
