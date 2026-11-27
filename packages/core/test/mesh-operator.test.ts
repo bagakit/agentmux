@@ -276,7 +276,7 @@ it('diagnoses through the local Desktop with a missing Core socket and keeps exp
     AGENTMUX_RPC_ENDPOINT: 'unix:' + join(local.root, 'control.sock') }
   const unverified = await read(command, claims)
   expect(unverified.code).not.toBe(0)
-  expect(JSON.parse(unverified.stderr).error).toMatchObject({ code: 'AGENT_CALLER_UNAVAILABLE', message: expect.stringContaining('Copy diagnostics') })
+  expect(JSON.parse(unverified.stderr).error).toMatchObject({ code: 'AGENT_CALLER_UNAVAILABLE', message: expect.stringContaining('Copy local diagnostics') })
   hasLocalOwner = true
   const managed = await read(command, claims)
   expect(managed.code, managed.stderr).toBe(0)
