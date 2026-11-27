@@ -166,3 +166,25 @@ it('removes derived versions only with the confirmed deletion of their exact Ses
   expect(record.recordDeletion!.phase).toBe('complete')
   expect(f.db.prepare('SELECT session_id FROM captured_process_headers').all()).toEqual([{ session_id: neighbor.agentSessionId }])
 })
+
+it('reads an ordinary page in one original statement with an index, without member headers, and on an old database', async () => {
+  const f = await fixture()
+  const process = await f.write(f.step)
+  for (let i = 0; i < 12; i++) await f.write({ ...f.message, id: 'message-' + i, content: 'public content ' + i })
+  const trace = traceOriginalReads()
+  for (const hasTable of [true, false]) {
+    if (!hasTable) f.db.exec('DROP TABLE captured_process_headers')
+    const page = await f.store[readCapturedProcessHistory](f.id, { limit: 8 })
+    expect(page.records.map(record => 'item' in record && record.item?.content))
+      .toEqual([11, 10, 9, 8, 7, 6, 5, 4].map(i => 'public content ' + i))
+    expect(trace.splice(0), 'one original statement per ordinary page').toHaveLength(1)
+    const mixed = await f.store[readCapturedProcessHistory](f.id, { afterSequence: 0, limit: 8 })
+    expect(mixed.records[0]).toMatchObject(hasTable ? { processHeader: { item: { id: f.step.id } } }
+      : { item: { id: f.step.id, toolOutput: f.step.toolOutput } })
+    expect(mixed.records).toHaveLength(8)
+    expect(trace.splice(0), 'one original statement per mixed page').toHaveLength(1)
+    const exact = await f.store[readCapturedProcessHistory](f.id, { recordId: f.step.id, recordRevision: process.position.revision })
+    expect(exact.records[0]).toMatchObject({ revision: process.position.revision })
+    expect(trace.splice(0), 'one original statement per exact read').toHaveLength(1)
+  }
+})
