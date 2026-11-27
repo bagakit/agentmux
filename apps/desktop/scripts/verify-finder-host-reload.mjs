@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { execFile, spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { mkdir, mkdtemp, realpath, rename, rm, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, mkdtemp, realpath, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { promisify } from 'node:util'
@@ -87,15 +87,8 @@ try {
   const wrongStore = { ...service, storePath: join(state, 'unrelated-sessions.json') }
   await assert.rejects(reloadReplacedMacosHost(wrongStore), /not confirmed for this installation and Store/u)
   if (separateMesh) await assert.rejects(reloadReplacedMacosHost(service, 'another-saved-runtime'), { code: 'RUNTIME_OWNER_MISMATCH' })
-  const identities = ['semantic-runtime.json', 'semantic-runtime.json.original'].map(name => join(profile, name))
-  for (const held of [identities.slice(0, 1), identities]) {
-    for (const identity of held) await rename(identity, identity + '.fixture-held')
-    try {
-      await assert.rejects(reloadReplacedMacosHost(service), { code: 'IDENTITY_SOURCE_MISSING' })
-      await connect()
-      assert.equal((await owner()).processId, before.processId, 'A missing primary leaves the live original Host available')
-      await disconnect()
-    } finally { for (const identity of held) await rename(identity + '.fixture-held', identity) }
+  for (const file of ['semantic-runtime.json', 'semantic-runtime.json.original']) {
+    await assert.rejects(lstat(join(profile, file)), { code: 'ENOENT' })
   }
   const wrongRuntime = join(root, 'wrong-runtime')
   await mkdir(wrongRuntime, { mode: 0o700 })

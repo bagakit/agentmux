@@ -4,8 +4,8 @@ import { aliases, installedDependency, root } from '../scripts/fixtures/settings
 process.env.AGENTMUX_RESOURCE_LIBRARY_SECTION = 'hosts'
 const mutations = {
   'hide-node-marker': ['SettingsSidebarNavigation.tsx', "item.id === 'network-node' && open && nodeAttention", 'false'],
-  'open-current-service': ['use-local-runtime-recovery.ts', 'await api.ui.restoreLocalRuntimeIdentity()', 'await api.ui.readLocalRuntimeRecovery()'],
-  'dismiss-connecting': ['use-local-runtime-recovery.ts', " || result?.state === 'connecting'", ''],
+  'observe-instead-of-reconnect': ['use-local-runtime-recovery.ts', 'await api.ui.retryLocalRuntimeRecovery()', 'await api.ui.readLocalRuntimeRecovery()'],
+  'dismiss-connecting': ['use-local-runtime-recovery.ts', "result?.state === 'connecting'", 'false'],
 } as const
 const name = process.env.AGENTMUX_LOCAL_NODE_RECOVERY_MUTANT
 if (name && !(name in mutations)) throw Error('Unknown local recovery mutation')

@@ -8,7 +8,7 @@ import { FilePathMutations } from '../../src/file-path-mutations.js'
 import { OrdinaryWorkspaceFiles } from '../../src/ordinary-files.js'
 import { rpcOwnerFixture } from '../../../../packages/core/test/helpers/public-rpc-owner.js'
 import { objectCliEnvironment, runCompiledObjectCli } from '../../../../packages/core/test/helpers/object-cli-rpc.js'
-import { semanticRuntimeAuthority, semanticRuntimeIdentityName } from '../../../../packages/core/src/semantic-runtime-identity.js'
+import { semanticRuntimeAuthority, semanticRuntimeIdentityName } from '../../../../packages/core/src/legacy-runtime-address.js'
 import type { FileMkdirParams, FileMutationInspectParams } from '@agentmux/core/files'
 
 export const cleanup: Array<() => unknown | Promise<unknown>> = []

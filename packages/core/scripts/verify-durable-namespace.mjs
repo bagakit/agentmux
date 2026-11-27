@@ -30,10 +30,12 @@ function sourceLoader() {
       let source = readFileSync(path, 'utf8')
       const replace = (from, to) => { check(source.includes(from), `mutation anchor ${variant}`); source = source.replace(from, to) }
       if (path === join(core, 'src/immutable-identity-file.ts')) {
-        if (variant === 'ignore-original') replace('let original = await optional(custody)\n  if (original === null)', 'let original = null\n  if (original === null)')
+        if (variant === 'ignore-original') replace('let original = await readProtectedIdentityFile(custody)\n  if (original === null)', 'let original = null\n  if (original === null)')
         if (variant === 'ignore-prior') replace('if (!recovered && await options.priorIdentity?.())', 'if (false)')
         if (variant === 'overwrite-conflict') replace("if (original === null || !isDeepStrictEqual(options.parse(original), value)) throw", "if (false) throw")
       }
+      if (path === join(core, 'src/headless-runtime.ts') && variant === 'require-legacy-file')
+        replace('durableAddress = await store.initializeRuntimeAddress', "await lstat(join(stateDirectory, 'semantic-runtime.json')); durableAddress = await store.initializeRuntimeAddress")
       if (path === join(core, 'src/agent-session-database.ts') && variant === 'empty-reinitialize')
         replace('if (header === null) await assertNewDatabaseNamespace(path)', 'if (false) await assertNewDatabaseNamespace(path)')
       return { format: 'module', shortCircuit: true, source: ts.transpileModule(source, { fileName: path,
@@ -108,7 +110,11 @@ if (process.argv.includes('--child')) {
     }
     const first = child('candidate', 'first'); assert.equal(first.status, 0, first.stderr)
     const original = JSON.parse(first.stdout.trim())
-    const identityPaths = ['semantic-runtime.json', 'agent-creation-identity.json'].map(name => join(root, 'state', name))
+    const reintroducedGuard = child('require-legacy-file', 'second')
+    check(reintroducedGuard.status !== 0 && /ENOENT.*semantic-runtime\.json/u.test(reintroducedGuard.stderr), 'reintroducing the startup file requirement breaks the real restart')
+    results.push({ variant: 'require-legacy-file', rejected: true })
+    const identityPaths = [join(root, 'state', 'agent-creation-identity.json')]
+    check(!existsSync(join(root, 'state', 'semantic-runtime.json')), 'the old Runtime file is never created')
     const originalBytes = await Promise.all(identityPaths.map(path => readFile(path)))
     for (const path of identityPaths) await unlink(path)
     const second = child('candidate', 'second'); assert.equal(second.status, 0, second.stderr)
@@ -123,7 +129,7 @@ if (process.argv.includes('--child')) {
     results.push({ variant: 'ignore-original', rejected: true }, { separateProcesses: true, publicUnixRpc: true, exactRuntimeAndSigningIdentity: true, originalBytes: true })
     const unit = spawnSync(process.execPath, ['../../node_modules/vitest/vitest.mjs', 'run', '--config', 'test/durable-namespace.config.mts'], { cwd: core, env, encoding: 'utf8', timeout: 60_000, maxBuffer: 1024 * 1024 })
     assert.equal(unit.status, 0, unit.stdout + unit.stderr)
-    const sources = ['src/immutable-identity-file.ts', 'src/headless-runtime.ts', 'src/agent-creation-authority.ts', 'src/agent-session-database.ts', 'test/durable-namespace.test.ts', 'scripts/verify-durable-namespace.mjs']
+    const sources = ['src/immutable-identity-file.ts', 'src/headless-runtime.ts', 'src/agent-creation-authority.ts', 'src/agent-session-database.ts', 'src/runtime-address-initialization.ts', 'test/durable-namespace.test.ts', 'scripts/verify-durable-namespace.mjs']
     const receipt = { verdict: 'pass', sourceHashes: Object.fromEntries(await Promise.all(sources.map(async path => [path, digest(await readFile(join(core, path)))]))), results,
       scope: 'Actual Headless owner, Unix RPC and signing owner in two separate processes; controlled directory EIO in owner tests; no real Native Runtime or Agent starts.', cleanup: 'private synthetic roots removed' }
     if (process.env.AGENTMUX_RELIABILITY_EVIDENCE_DIRECTORY) { await mkdir(process.env.AGENTMUX_RELIABILITY_EVIDENCE_DIRECTORY, { recursive: true, mode: 0o700 }); await writeFile(join(process.env.AGENTMUX_RELIABILITY_EVIDENCE_DIRECTORY, 'durable-namespace.private.json'), JSON.stringify(receipt, null, 2) + '\n', { mode: 0o600 }) }

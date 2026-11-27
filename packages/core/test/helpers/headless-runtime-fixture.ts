@@ -1,3 +1,6 @@
+import { AgentMuxCreationAuthority } from '../../src/agent-creation-authority.js'
+import { AgentMuxFileAgentSessionStore } from '../../src/agent-session-store.js'
+import { NodePublishingOwner } from '../../src/node-publishing-owner.js'
 import { fixturePath } from './fixture-values.js'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { mkdtemp, mkdir, rm, writeFile, readFile } from 'node:fs/promises'
@@ -44,13 +47,18 @@ async function receipt(child: ChildProcess): Promise<{ owner: AgentMuxRuntimeOwn
     child.once('exit', code => { clearTimeout(timer); reject(new Error(`Private Headless exited ${code}: ${errors}`)) })
   })
 }
-export async function headlessFixture(options: { cli?: boolean; memoryStore?: boolean; ownerNodeArgs?: string[]; ownerEntry?: string; legacySessionStore?: boolean } = {}) {
+export async function headlessFixture(options: { cli?: boolean; memoryStore?: boolean; ownerNodeArgs?: string[]; ownerEntry?: string; legacySessionStore?: boolean; retainedSignerRuntimeId?: string } = {}) {
   const root = await mkdtemp(fixturePath("tmp/amrr-"))
   const runtimeDirectory = join(root, 'r'), stateDirectory = join(root, 's')
   await Promise.all([mkdir(runtimeDirectory, { mode: 0o700 }), mkdir(join(stateDirectory, 'ctxmux'), { recursive: true, mode: 0o700 }), mkdir(join(root, 'home'), { mode: 0o700 })])
-  const storePath = join(stateDirectory, options.legacySessionStore ? 'agent-sessions.json' : 'sessions.json')
+  const storePath = join(stateDirectory, options.legacySessionStore || options.retainedSignerRuntimeId ? 'agent-sessions.json' : 'sessions.json')
   if (options.legacySessionStore) await writeFile(storePath,
     JSON.stringify({ version: 5, sessions: [], reservations: [], retiredRuns: [], retiredAgentSessions: [] }), { mode: 0o600 })
+  if (options.retainedSignerRuntimeId) {
+    await new AgentMuxFileAgentSessionStore(storePath).loadMetadata()
+    await new AgentMuxCreationAuthority({ stateDirectory, runtimeId: options.retainedSignerRuntimeId }).identity()
+    await new NodePublishingOwner({ stateDirectory, runtimeId: options.retainedSignerRuntimeId, ownerInstanceId: 'original-owner' }).meshProfile()
+  }
   const env: NodeJS.ProcessEnv = { ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('AGENTMUX_') && !key.startsWith('CTXMUX_'))),
     HOME: join(root, 'home'), AGENTMUX_RUNTIME_DIRECTORY: runtimeDirectory, AGENTMUX_STATE_DIRECTORY: stateDirectory,
     ...(options.memoryStore ? { AGENTMUX_TEST_MEMORY_STORE: '1' } : {}),

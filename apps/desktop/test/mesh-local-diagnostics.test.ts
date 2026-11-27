@@ -26,19 +26,19 @@ async function originalMac() {
 }
 it('returns file and recovery evidence when the original socket is missing, without creating a database or separate identity', async () => {
   const source = await originalMac(), privateText = 'PRIVATE_RECORD_DO_NOT_EXPORT'
-  await writeFile(join(source.profile, 'semantic-runtime.json'), privateText, { mode: 0o600 })
+  await writeFile(join(source.profile, 'retired-runtime-file.json'), privateText, { mode: 0o600 })
   const before = await readdir(source.profile)
   const text = await readMeshLocalDiagnostics(source), report = JSON.parse(text)
   expect(report.original.value).toMatchObject({ socket: { state: 'missing' }, service: { state: 'unavailable' },
-    durableRuntimeId: { state: 'unavailable', codes: ['RUNTIME_AUTHORITY_MISMATCH'], identityStage: 'identity-json' } })
+    durableRuntimeId: { state: 'read', value: null } })
   expect(report.separate.value.directory.state).toBe('missing')
   expect(report.savedDevices.value.source).toBe('missing')
   expect(await readdir(source.profile)).toEqual(before)
   expect(text).not.toContain(privateText)
-  await chmod(join(source.profile, 'semantic-runtime.json'), 0o644)
+  await chmod(join(source.profile, 'retired-runtime-file.json'), 0o644)
   const next = JSON.parse(await readMeshLocalDiagnostics(source))
-  expect(next.original.value.files['semantic-runtime.json'].mode).toBe('644')
-  expect(next.original.value.durableRuntimeId.codes).toContain('IDENTITY_SOURCE_UNCONFIRMED')
+  expect(next.original.value.files).not.toHaveProperty('retired-runtime-file.json')
+  expect(next.original.value.durableRuntimeId).toEqual({ state: 'read', value: null })
 })
 
 it('reports a timed-out saved device source and retains completed local observations', async () => {
@@ -93,10 +93,9 @@ it('reports the independent active Host, a real rejected gateway upgrade, origin
   const unconfirmed = JSON.stringify(receipt)
   await writeFile(receiptPath, unconfirmed)
   const primary = join(source.profile, 'semantic-runtime.json')
-  const output = await readMeshLocalDiagnostics({ ...source, lastRecoveryCheck: { observedAt: 1, result: { state: 'needs-backup', code: 'IDENTITY_SOURCE_UNCONFIRMED' } } })
+  const output = await readMeshLocalDiagnostics({ ...source, lastRecoveryCheck: { observedAt: 1, result: { state: 'connecting', code: 'CONTROL_UNAVAILABLE' } } })
   const report = JSON.parse(output)
   expect(report.original.value.durableRuntimeId.value).toBeNull()
-  expect(report.original.value.priorNamespaceEvidence.value).toBe(true)
   expect(report.original.value.service.state).toBe('unavailable')
   expect(report.separate.value.durableRuntimeId.value).toBe(settings.owner.runtimeId)
   const service = report.separate.value.service.value

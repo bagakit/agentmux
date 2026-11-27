@@ -13,6 +13,7 @@ import { DatabaseSync } from 'node:sqlite'
 import xterm from '@xterm/headless'
 import { connectAgentMuxRpc } from '../dist/public-rpc-client.js'
 import { connectHostedAgentMux } from '../dist/hosted-client.js'
+import { inspectRuntimeAddress } from '../dist/agent-session-database.js'
 
 // Single machine, controlled Responses model; real CLI, Core and native tool processes.
 // This is not the real two-machine/bidirectional Feature acceptance gate.
@@ -273,8 +274,8 @@ try {
   }
   // Replace only the resource semantic Core process. Its ctxmux owner and both
   // original helper Runs must survive; startup must restore readers without rejoin.
-  const identityPath = join(resource.base, 'state', 'semantic-runtime.json')
-  const originalIdentityBytes = await readFile(identityPath)
+  const storePath = join(resource.base, 'state', 'sessions.json')
+  const originalAddress = await inspectRuntimeAddress(storePath)
   const beforeRestart = {
     core: resource.client.runtimeOwnerIdentity(), ctxmux: resource.client.runtimeIdentity(),
     agentCore: agent.client.runtimeOwnerIdentity(), daemonPid: resource.native.pid,
@@ -295,7 +296,7 @@ try {
   assert.equal(resource.client.runtimeIdentity().instanceId, beforeRestart.ctxmux.instanceId)
   assert.equal(resource.native.pid, beforeRestart.daemonPid)
   assert.deepEqual(agent.client.runtimeOwnerIdentity(), beforeRestart.agentCore)
-  assert.deepEqual(await readFile(identityPath), originalIdentityBytes)
+  assert.equal(await inspectRuntimeAddress(storePath), originalAddress)
   let afterRestartInspection
   await until(async () => {
     afterRestartInspection = await resource.rpc.call('agent.execution.binding', { bindingId })

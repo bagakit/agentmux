@@ -39,3 +39,17 @@ it.each(['prepared-agent-creation', 'closed-agent-creation'] as const)('public s
   expect(settle).toHaveBeenCalledOnce()
   expect(f.h.started).toHaveLength(starts); expect(f.h.inner.kernel.input).toHaveBeenCalledTimes(writes)
 }, 45000)
+
+it('opens and inspects a local spatial Agent while the signing key is unavailable', async () => {
+  const f = await fixture()
+  const signer = vi.spyOn(f.h.client, 'agentCreationAuthority').mockRejectedValue(Error('The signing key is unavailable'))
+  const operationId = 'local-without-signing'
+  const opened = await f.start(operationId, 'Original local input')
+  expect(opened.outcome, JSON.stringify(opened.issues)).toBe('opened')
+  const starts = f.h.started.length, writes = f.h.inner.kernel.input.mock.calls.length
+  const inspected = await f.rpc.call('space.inspect', { target: { operationId } })
+  expect(inspected.request?.report).toMatchObject({ outcome: 'opened', agent: { agentSessionId: opened.agent!.agentSessionId } })
+  expect(f.h.started).toHaveLength(starts)
+  expect(f.h.inner.kernel.input).toHaveBeenCalledTimes(writes)
+  expect(signer).not.toHaveBeenCalled()
+}, 45000)

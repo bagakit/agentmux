@@ -62,9 +62,9 @@ it('copies the same local diagnostic report from Mesh and an unavailable Node ga
   expect(dom.container.querySelector(button)?.textContent).toBe('Diagnostics copied')
 
   vi.mocked(api.mesh.call).mockRejectedValue(new Error('Original Mesh service unavailable'))
-  vi.spyOn(api.ui, 'readLocalRuntimeRecovery').mockResolvedValue({ state: 'needs-backup', code: 'IDENTITY_SOURCE_UNCONFIRMED' })
+  vi.spyOn(api.ui, 'readLocalRuntimeRecovery').mockResolvedValue({ state: 'connecting', code: 'CONTROL_UNAVAILABLE' })
   await dom.render(pane({ section: 'network-node', field: 'mesh-configuration' })); await nodeReady()
-  await vi.waitFor(() => expect(dom.container.textContent).toContain('IDENTITY_SOURCE_UNCONFIRMED'))
+  await vi.waitFor(() => expect(dom.container.textContent).toContain('CONTROL_UNAVAILABLE'))
   expect(read).toHaveBeenCalledTimes(1)
   read.mockRejectedValueOnce(new Error('Read failed'))
   await dom.click(button)

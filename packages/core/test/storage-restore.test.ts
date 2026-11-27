@@ -173,8 +173,9 @@ it('reaches original data-only maintenance after identity and database loss with
 })
 
 it('does not mistake a contradictory original namespace for a new maintenance owner', async () => {
-  const f = await fixture(); await privateWrite(join(f.path, 'semantic-runtime.json'), JSON.stringify({ schema: 'agentmux.semantic-runtime.v1', runtimeId: 'different-runtime' }))
-  await expect(openAgentMuxStorageRecovery({ stateDirectory: f.path, storePath: join(f.path, 'sessions.sqlite') })).rejects.toMatchObject({ code: 'IDENTITY_SOURCE_UNCONFIRMED' })
+  const f = await fixture(), store = new AgentMuxFileAgentSessionStore(join(f.path, 'sessions.sqlite'))
+  await store.initializeRuntimeAddress(async () => ({ runtimeId: 'different-runtime', signerPublicKey: null }))
+  await expect(openAgentMuxStorageRecovery({ stateDirectory: f.path, storePath: store.path })).rejects.toMatchObject({ code: 'IDENTITY_SOURCE_UNCONFIRMED' })
 })
 
 it('publishes the actual data-only factory endpoint and source CLI without activating Native or initializing a Store', async () => {
@@ -348,7 +349,7 @@ it('refuses Headless empty initialization when the original database and identit
   await owner.capture()
   for (const path of [store.path, store.path + '.sqlite-identity', store.path + '.sqlite-identity.original']) await unlink(path).catch(error => { if (error.code !== 'ENOENT') throw error })
   const native = vi.spyOn(CtxmuxRunAdapter.prototype, 'connect').mockRejectedValue(Error('Controlled private Native leaf must not activate'))
-  await expect(startHeadlessAgentMux({ stateDirectory: f.path, socketPath: join(f.path, 'headless.sock'), store })).rejects.toMatchObject({ code: 'IDENTITY_SOURCE_MISSING' })
+  await expect(startHeadlessAgentMux({ stateDirectory: f.path, socketPath: join(f.path, 'headless.sock'), store })).rejects.toMatchObject({ code: 'AGENT_SESSION_STORE_UNAVAILABLE' })
   expect(native).not.toHaveBeenCalled()
   expect(await readFile(store.path).catch(() => null)).toBeNull()
   expect(await readFile(join(f.path, 'semantic-runtime.json')).catch(() => null)).toBeNull()
@@ -363,7 +364,7 @@ it('keeps historical source grants inert for creation and messages while restori
   const permission = { sourceRuntimeId: sender.runtimeId, publicKey: sender.publicKey, targetRuntimeId: identity.runtimeId, targetKeyFingerprint: identity.fingerprint }
   const principal = { kind: 'user' as const, id: 'original-person' }
   await original.trust(permission, principal); await original.trustMessageSource(permission, principal)
-  const source = semanticRecoverySource(state, directory, original.recoveryPaths())
+  const source = semanticRecoverySource(state, directory, original.recoveryPaths(), identity.runtimeId)
   const owner = new AgentMuxStorageRecovery(directory, identity.runtimeId, [source]); stops.push(() => owner.dispose())
   const generation = await owner.capture(), manifest = (await owner.readManifest(generation.generationId)).manifest
   const members = manifest.sources[0]!.members

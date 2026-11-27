@@ -29,8 +29,8 @@ app.whenReady().then(async()=>{try{
      assert.equal(await evaluate("Boolean(document.querySelector('.settings-node-recovery-dot'))"), false)
      await frame('healthy-' + view)
      await window.loadURL(url + '?scenario=local-node-fault')
-     await wait("document.querySelector('[data-local-node-recovery=needs-backup]')?.checkVisibility()")
-     await frame('needs-backup-' + view)
+     await wait("document.querySelector('[data-local-node-recovery=connecting]')?.checkVisibility()")
+     await frame('unavailable-' + view)
      if (view === 'wide') {
        await evaluate("document.querySelector('[data-settings-group-toggle=cluster]').click()")
        await wait("document.querySelector('[data-settings-group-toggle=cluster] .settings-node-recovery-dot')?.checkVisibility()")
@@ -43,10 +43,10 @@ app.whenReady().then(async()=>{try{
        await window.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' })
      }
      await evaluate("document.querySelector('.local-node-recovery__actions button').click()")
-     await wait("document.querySelector('[data-local-node-recovery=connecting]')?.checkVisibility()")
-     await frame('connecting-' + view)
-     await evaluate("document.querySelector('.local-node-recovery__actions button').click()")
+     await wait("document.querySelector('.local-node-recovery__actions[aria-busy=true]')?.checkVisibility()")
+     await frame('reconnecting-' + view)
      await wait("!document.querySelector('[data-local-node-recovery]') && document.querySelector('input[name=displayName]')?.checkVisibility()")
+     await frame('reconnected-' + view)
    }
    receipt.passed = true
    return

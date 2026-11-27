@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { resolve, join } from 'node:path'
-import { readFile } from 'node:fs/promises'
+import { readFile, readdir, unlink } from 'node:fs/promises'
 import { headlessFixture, until } from './helpers/headless-runtime-fixture.js'
 import { AgentMuxRpcService } from '../src/public-rpc-service.js'
 import { connectHostedAgentMux } from '../src/hosted-client.js'
@@ -140,6 +140,31 @@ describe('Headless public Core Runtime port over real private Unix owner', () =>
     await client.stopAgent(session.agentSessionId, session.run)
     await client.stopAgent(continued.session.agentSessionId, continued.session.run)
     expect((await client.listRuns()).some(run => run.runId === continued.session.run.runId)).toBe(false)
+  }, 120_000)
+  it('opens new local work through Unix after losing the legacy files and reattaches original work', async () => {
+    const runtimeId = 'retained-signer-runtime'
+    const scope = await headlessFixture({ retainedSignerRuntimeId: runtimeId }); scopes.push(scope)
+    expect(scope.owner.runtimeId).toBe(runtimeId)
+    const first = await scope.client()
+    const terminal = await first.createTerminal({ createOperationId: 'before-restart-terminal', workspacePath: scope.root,
+      command: process.execPath, args: ['-e', 'setInterval(()=>{},1000)'] })
+    const command = resolve(import.meta.dirname, 'fixtures/fake-codex-cli.mjs')
+    const original = await first.createAgent({ providerId: 'codex', executorId: 'codex', workspacePath: scope.root,
+      createOperationId: 'before-restart-agent', commandOverride: command, inputRuntimeId: runtimeId })
+    await first.dispose()
+    const directory = join(scope.root, 's')
+    await unlink(join(directory, 'agent-creation-identity.json'))
+    await unlink(join(directory, 'agent-creation-identity.json.original'))
+    await scope.restart()
+    expect(scope.owner.runtimeId).toBe(runtimeId)
+    const next = await scope.client()
+    expect((await next.listRuns()).find(run => run.runId === terminal.runId)).toMatchObject({ state: 'running', pid: terminal.pid })
+    const attached = await next.reattachAgent(original.agentSessionId, 0, 'terminal')
+    expect(attached.attachment.run.runId).toBe(original.run.runId)
+    const created = await next.createAgent({ providerId: 'codex', executorId: 'codex', workspacePath: scope.root,
+      createOperationId: 'after-restart-agent', commandOverride: command, inputRuntimeId: runtimeId })
+    expect(created.agentSessionId).not.toBe(original.agentSessionId)
+    expect((await readdir(directory)).filter(name => name.startsWith('semantic-runtime.json'))).toEqual([])
   }, 120_000)
   it('preserves an explicit non-file Unix owner without claiming durable Session identity or stopping its live Run', async () => {
     const scope = await headlessFixture({ memoryStore: true }); scopes.push(scope)

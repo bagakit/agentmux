@@ -12,7 +12,7 @@ import { RuntimeController } from '../src/main/runtime-controller.js'
 import { connectDesktopAgentMuxHost, configuredDesktopAgentMuxHost, callOriginalDesktopHost, subscribeOriginalDesktopHost } from '../src/main/desktop-host.js'
 import { localMeshIdentity } from '../src/main/local-identity-setup.js'
 import { localMeshIdentityNamespace } from '../src/main/local-mesh-namespace.js'
-import { semanticRuntimeAuthority } from '../../../packages/core/src/semantic-runtime-identity.js'
+import { semanticRuntimeAuthority } from '../../../packages/core/src/legacy-runtime-address.js'
 import { WorkbenchUserStateStore } from '../src/main/workbench-user-state.js'
 import type { AppConfig, SessionControl } from '../src/shared/contracts.js'
 

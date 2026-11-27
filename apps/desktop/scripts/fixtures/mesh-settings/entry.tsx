@@ -21,10 +21,9 @@ let settings: MeshNetworkSettings = { owner: { runtimeId: 'core-original-review'
 const originalOffer = { v: 2 as const, serverId: target, daemonPublicKeyB64: 'Hx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8=', relay: { endpoint: 'original-edge.local:7443', useTls: true } }
 let state = new URLSearchParams(location.search).get('scenario') ?? 'active'
 if (['initial', 'gateway-join', 'runtime-identity'].includes(state)) settings = { ...settings, configuration: { ...settings.configuration, role: 'disabled', networkId: 'my-devices', listen: undefined, advertisedIngress: [] } }
-api.ui.readLocalRuntimeRecovery = async () => state === 'runtime-identity' ? { state: 'needs-backup', code: 'IDENTITY_SOURCE_MISSING' }
+api.ui.readLocalRuntimeRecovery = async () => state === 'runtime-identity' ? { state: 'connecting', code: 'CONTROL_UNAVAILABLE' }
   : state === 'runtime-identity-blocked' ? { state: 'blocked', code: 'IDENTITY_TARGET_UNCONFIRMED' } : { state: 'unchanged' }
 api.ui.retryLocalRuntimeRecovery = () => api.ui.readLocalRuntimeRecovery()
-api.ui.restoreLocalRuntimeIdentity = async () => { state = 'initial'; return { state: 'restored' } }
 let confirmSeparate: (() => void) | undefined
 let gatewayObservation: { pending: Promise<void>; release: () => void } | undefined
 function holdGatewayObservation() {
@@ -133,9 +132,12 @@ async function mountInputReview() {
       return available(...args)
     }
     api.ui.readLocalRuntimeRecovery = async () => state === 'local-node-healthy' ? { state: 'unchanged' }
-      : state === 'local-node-connecting' ? { state: 'connecting' } : { state: 'needs-backup', code: 'IDENTITY_SOURCE_MISSING' }
-    api.ui.restoreLocalRuntimeIdentity = async () => { state = 'local-node-connecting'; return { state: 'connecting' } }
-    api.ui.retryLocalRuntimeRecovery = async () => { state = 'local-node-healthy'; return { state: 'restored' } }
+      : state === 'local-node-connecting' ? { state: 'connecting' } : { state: 'connecting', code: 'CONTROL_UNAVAILABLE' }
+    api.ui.retryLocalRuntimeRecovery = async () => {
+      await new Promise(resolve => setTimeout(resolve, 1700))
+      state = 'local-node-healthy'
+      return { state: 'restored' }
+    }
     render({ section: 'network-node' })
     return
   }

@@ -181,16 +181,16 @@ describe('Executor Refresh reaches the registered Main configuration owner', () 
     } finally { await f.dispose() }
   })
 
-  it('observes the original Node after even a transport error without a code', async () => {
+  it('keeps backup status failures independent from the original Node', async () => {
     const { localRuntimeRecovery } = await import('../src/main/local-runtime-recovery.js')
     const recovery = localRuntimeRecovery({ stateDirectory: '/unneeded-for-protected-observation', storePath: '/unneeded-for-protected-observation/store.json' })
-    const observe = vi.spyOn(recovery, 'observeAfterStorageFailure').mockResolvedValue()
+    const observe = vi.spyOn(recovery, 'observe')
     const f = await registered(recovery)
     try {
       const timeout = new Error('Reading the original backup status is overdue.')
       vi.spyOn(f.runtime, 'readStorageRecovery').mockRejectedValue(timeout)
       await expect(f.invoke('ui:readStorageRecovery')).rejects.toBe(timeout)
-      expect(observe).toHaveBeenCalledOnce()
+      expect(observe).not.toHaveBeenCalled()
     } finally { await f.dispose() }
   })
 

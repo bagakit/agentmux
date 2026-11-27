@@ -49,7 +49,7 @@ describe('first install preserves an existing user service', () => {
 
 
 describe('first install recognises an existing installation without its current pointer', () => {
-  it.each(['bin/amux', 'start.sh', 'serve.sh', 'state/semantic-runtime.json', 'state/agent-sessions.json', 'state/core-releases/old/deployment.json'])('preserves %s', async entry => {
+  it.each(['bin/amux', 'start.sh', 'serve.sh', 'state/semantic-runtime.json', 'state/agent-creation-identity.json', 'state/agent-sessions.json', 'state/agent-sessions.sqlite', 'state/core-releases/old/deployment.json'])('preserves %s', async entry => {
     const f = await fixture(), marker = join(f.prefix, entry)
     await mkdir(dirname(marker), { recursive: true }); await writeFile(marker, 'retained user installation')
     const result = await invoke('/usr/bin/python3', ['-c', PROBE_CORE_INSTALL], { prefix: f.prefix }, f.home)

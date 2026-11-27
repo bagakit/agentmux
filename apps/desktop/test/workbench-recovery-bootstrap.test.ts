@@ -4,7 +4,7 @@ import { join, resolve } from 'node:path'
 import { runInNewContext } from 'node:vm'
 import ts from 'typescript'
 import mainSource from '../src/main/index.ts?raw'
-import { AgentMuxClient, AgentMuxControlServer, AgentMuxFileAgentSessionStore, connectAgentMuxRpc } from '@agentmux/core'
+import { AgentMuxClient, AgentMuxControlServer, AgentMuxFileAgentSessionStore, connectAgentMuxRpc, inspectRuntimeAddress } from '@agentmux/core'
 import { startAgentMuxHost } from '../../host/src/host'
 import { WorkbenchUserStateStore } from '../src/main/workbench-user-state'
 import { WorkbenchWindowStore } from '../src/main/workbench-window-store'
@@ -115,53 +115,13 @@ it('a cold data owner restores only original Main members without constructing o
   expect((await current.windows.load()).state.mainWindowId).toBe('original-native-window')
 })
 
-it('Desktop boot restores missing identity from its verified backup and the same Host answers Mesh again', async () => {
-  const f = await backedUpHost()
-  const identity = join(f.directory, 'semantic-runtime.json')
-  const original = await readFile(identity)
-  const before = await f.rpc.call('settings.mesh.inspect', {})
-  const { owner } = await f.rpc.call('runtime.owner.identity', {})
-  await f.rpc.call('route.identity', {})
-  const recovery = localRuntimeRecovery(f.source)
-  expect(await recovery.observe()).toBeNull()
-  expect(await recovery.check()).toEqual({ state: 'unchanged' })
-  await f.rpc.dispose(); await f.host.dispose()
-  await unlink(identity); await unlink(identity + '.original')
-  expect(await recovery.observe()).toEqual({ state: 'unchanged' })
-  await recovery.observeAfterStorageFailure()
-  expect(await recovery.observe()).toEqual({ state: 'needs-backup', code: 'IDENTITY_SOURCE_MISSING' })
-  await expect(readFile(identity)).rejects.toMatchObject({ code: 'ENOENT' })
-  expect(await recovery.check()).toEqual({ state: 'restored' })
-  expect(await readFile(identity)).toEqual(original)
-  expect(await recovery.observe()).toMatchObject({ state: 'connecting' })
-  expect(await recovery.observe(async runtimeId => {
-    expect(runtimeId).toBe(before.owner.runtimeId)
-    return { ...owner, runtimeId: 'healthy-but-different' }
-  })).toEqual({ state: 'connecting', code: 'RUNTIME_OWNER_MISMATCH' })
-  await expect(readFile(f.source.user.path)).rejects.toMatchObject({ code: 'ENOENT' })
-  expect(await recoverWorkbenchBeforeLoad(f.owners())).toMatchObject({ state: 'restored' })
-  expect(JSON.parse((await f.source.user.read())!).state.agentComposerDrafts.original).toBe('Original unsent input')
-
-  const host = await startAgentMuxHost({ store: new AgentMuxFileAgentSessionStore(f.source.storePath), socketPath: f.source.socketPath,
-    desktopSocketPath: f.source.desktopSocketPath, mobileBuildDirectory: join(f.root, 'no-mobile-assets'), mobilePort: 0 })
-  cleanups.push(() => host.dispose())
-  const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: f.source.socketPath } }); cleanups.push(() => rpc.dispose())
-  const after = await rpc.call('settings.mesh.inspect', {})
-  expect(after.owner.runtimeId).toBe(before.owner.runtimeId)
-  expect(after.owner.ownerInstanceId).not.toBe(before.owner.ownerInstanceId)
-  expect(await recovery.observe()).toEqual({ state: 'restored' })
-})
-
 it('reconnects the stopped original Host in one action without asking for identity material', async () => {
-  const f = await backedUpHost(), identity = join(f.directory, 'semantic-runtime.json')
-  const original = await readFile(identity)
+  const f = await backedUpHost()
+  const original = await inspectRuntimeAddress(f.source.storePath)
   const { owner: previous } = await f.rpc.call('runtime.owner.identity', {})
   const recovery = localRuntimeRecovery(f.source)
-  await recovery.check()
-  await recovery.observeAfterStorageFailure()
   expect(await recovery.observe()).toEqual({ state: 'unchanged' })
   await f.rpc.dispose(); await f.host.dispose()
-  await recovery.observeAfterStorageFailure()
   expect(await recovery.observe()).toMatchObject({ state: 'connecting' })
   expect(await recovery.retry(async runtimeId => {
     expect(runtimeId).toBe(previous.runtimeId)
@@ -178,70 +138,17 @@ it('reconnects the stopped original Host in one action without asking for identi
     expect(owner.ownerInstanceId).not.toBe(previous.ownerInstanceId)
     return owner
   })).toEqual({ state: 'restored' })
-  expect(await readFile(identity)).toEqual(original)
-})
-
-it('Desktop uses a verified earlier backup when the newest identity blob is missing and can recover a later confirmed loss', async () => {
-  const f = await backedUpHost(), identity = join(f.directory, 'semantic-runtime.json')
-  const original = await readFile(identity, 'utf8')
-  await writeFile(identity, original + '\n')
-  const latest = (await f.rpc.call('storage.backup.create', {})).generation
-  expect(latest.generationId).not.toBe(f.generation.generationId)
-  const recoveryDirectory = join(f.directory, 'recovery')
-  const manifest = JSON.parse(await readFile(join(recoveryDirectory, 'generations', latest.generationId + '.json'), 'utf8'))
-  const canonical = manifest.sources.find((source: { id: string }) => source.id === 'core.semantic').members.find((member: { id: string }) => member.id === 'semantic-runtime.json')
-  const custody = manifest.sources.find((source: { id: string }) => source.id === 'core.semantic').members.find((member: { id: string }) => member.id === 'semantic-runtime.json.original')
-  expect(canonical.sha256).not.toBe(custody.sha256)
-  await f.rpc.dispose(); await f.host.dispose()
-  await unlink(join(recoveryDirectory, 'objects', canonical.sha256))
-
-  for (let loss = 0; loss < 2; loss++) {
-    await unlink(identity); await unlink(identity + '.original')
-    expect(await localRuntimeRecovery(f.source).check()).toEqual({ state: 'restored' })
-    expect(await readFile(identity, 'utf8')).toBe(original)
-    expect(await readFile(identity + '.original', 'utf8')).toBe(original)
-  }
-})
-
-it('the App picker keeps a signer-only namespace intact until an original backup is selected', async () => {
-  const f = await backedUpHost(), identity = join(f.directory, 'semantic-runtime.json')
-  const bytes = await readFile(identity, 'utf8'), original = JSON.parse(bytes)
-  const selected = join(f.root, 'original-recovery-file'), wrong = join(f.root, 'wrong-recovery-file')
-  const signer = join(f.directory, 'agent-creation-identity.json')
-  const signerBytes = JSON.stringify({ schema: 'agentmux.agent-creation-authority.v1', ...original.creationIdentity })
-  await f.rpc.dispose(); await f.host.dispose()
-  await writeFile(signer, signerBytes, { mode: 0o600 })
-  await writeFile(signer + '.original', 'unreadable auxiliary copy', { mode: 0o600 })
-  await writeFile(selected, bytes, { mode: 0o600 })
-  await writeFile(wrong, JSON.stringify({ ...original, authority: 'wrong-original-binding' }), { mode: 0o600 })
-  await unlink(identity); await unlink(identity + '.original')
-  await rm(join(f.directory, 'recovery'), { recursive: true })
-  const recovery = localRuntimeRecovery(f.source)
-  const missing = await recovery.check()
-  expect(missing).toMatchObject({ state: 'needs-backup' })
-  expect(await recovery.choose(async () => null)).toEqual(missing)
-  expect(await recovery.choose(async () => wrong)).toEqual({ state: 'needs-backup', code: 'IDENTITY_BACKUP_UNVERIFIED' })
-  await expect(readFile(identity)).rejects.toMatchObject({ code: 'ENOENT' })
-  await writeFile(identity, 'unconfirmed target record', { mode: 0o600 })
-  const picker = vi.fn(async () => selected)
-  expect(await recovery.choose(picker)).toEqual({ state: 'blocked', code: 'IDENTITY_TARGET_UNCONFIRMED' })
-  expect(picker).not.toHaveBeenCalled()
-  expect(await readFile(identity, 'utf8')).toBe('unconfirmed target record')
-  await unlink(identity)
-  expect(await recovery.choose(async () => selected)).toEqual({ state: 'restored' })
-  expect(await readFile(identity, 'utf8')).toBe(bytes)
-  expect(await readFile(signer, 'utf8')).toBe(signerBytes)
+  expect(await inspectRuntimeAddress(f.source.storePath)).toBe(original)
 })
 
 it('an explicitly unused namespace can initialize while used-but-unconfirmed missing originals retain their write gates', async () => {
   const f = await fixture(), first = f.owners()
   const identity = localRuntimeRecovery(first)
-  await identity.observeAfterStorageFailure()
   expect(await identity.observe()).toBeNull()
   expect(await recoverWorkbenchBeforeLoad(first)).toEqual({ state: 'not-created' })
   expect(await first.user.read()).toBeNull()
   const used = f.owners()
-  await writeFile(join(f.directory, 'semantic-runtime.json'), JSON.stringify({ schema: 'agentmux.semantic-runtime.v1', runtimeId: 'original-runtime' }), { mode: 0o600 })
+  await new AgentMuxFileAgentSessionStore(used.storePath).initializeRuntimeAddress(async () => ({ runtimeId: 'original-runtime', signerPublicKey: null }))
   expect(await recoverWorkbenchBeforeLoad(used)).toMatchObject({ state: 'unavailable', issue: 'DESKTOP_RECOVERY_COVERAGE_UNCONFIRMED' })
   await expect(used.user.read()).rejects.toMatchObject({ code: 'DESKTOP_RECOVERY_SOURCE_UNCONFIRMED' })
   expect(await used.windows.load()).toMatchObject({ writable: false })
@@ -252,18 +159,15 @@ it('the actual Main buildWindow consumer awaits recovery before its first config
   let functionSource: string | undefined
   const visit = (node: ts.Node) => { if (ts.isFunctionDeclaration(node) && node.name?.text === 'buildWindow') functionSource = node.getText(file); else ts.forEachChild(node, visit) }
   visit(file); expect(functionSource).toBeTypeOf('string')
-  let release!: () => void, releaseIdentity!: () => void
-  const identityWaiting = new Promise<void>(resolve => { releaseIdentity = resolve })
+  let release!: () => void
   const waiting = new Promise<void>(resolve => { release = resolve }), configuration = vi.fn(async () => { throw Error('Controlled next original owner boundary') })
   const recovery = vi.fn(() => waiting)
   const implementation = ts.transpileModule(functionSource!.replaceAll('import.meta.dirname', JSON.stringify(resolve('apps/desktop/src/main'))) + '\nglobalThis.actualBuildWindow = buildWindow', { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None } }).outputText
-  const context = { runtimeIdentityRecovery: { check: () => identityWaiting }, recoverWorkbench: recovery, configStore: { get: configuration }, actualBuildWindow: undefined as (() => Promise<void>) | undefined }
+  const context = { recoverWorkbench: recovery, configStore: { get: configuration }, actualBuildWindow: undefined as (() => Promise<void>) | undefined }
   runInNewContext(implementation, context)
   const building = context.actualBuildWindow!(); const observed = building.catch(error => error)
   await Promise.resolve(); await Promise.resolve()
   expect(configuration).not.toHaveBeenCalled()
-  expect(recovery).not.toHaveBeenCalled()
-  releaseIdentity()
   await Promise.resolve(); await Promise.resolve()
   expect(recovery).toHaveBeenCalledOnce()
   expect(configuration).not.toHaveBeenCalled()

@@ -18,7 +18,7 @@ const oldRoot = join(state, 'core-releases', oldDigest)
 const staged = join(await mkdtemp('/tmp/candidate-'), 'core')
 await mkdir(staged, { recursive: true })
 execFileSync('tar', ['-xzf', join(candidateRelease, 'core', 'core.tar.gz'), '-C', staged])
-const { RemoteCoreUpgradeManager, LocalExecutionHost, createPortableCoreArtifact } = await import(pathToFileURL(join(staged, 'dist/index.js')).href)
+const { RemoteCoreUpgradeManager, LocalExecutionHost, createPortableCoreArtifact, inspectInstalledRuntimeAddress } = await import(pathToFileURL(join(staged, 'dist/index.js')).href)
 
 // The old Native's own SDK, from the old release's own artifact.
 const sdkScratch = await mkdtemp('/tmp/old-sdk-')
@@ -46,7 +46,7 @@ if (before.running.state.type !== 'running' || before.finished.state.type !== 'e
 const socket = join(runtime, 'control.sock')
 // A current client does not read an older owner protocol; the saved Host names the durable
 // Runtime ID the old Core recorded, which the maintenance check verifies independently.
-const owner = JSON.parse(await readFile(join(state, 'semantic-runtime.json'), 'utf8'))
+const owner = { runtimeId: await inspectInstalledRuntimeAddress({ stateDirectory: state, storePath: process.env.AGENTMUX_AGENT_SESSION_STORE || join(state, 'agent-sessions.json') }) }
 
 const shim = String.raw`
 def _argv(base):

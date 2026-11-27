@@ -26,9 +26,16 @@ vi.mock('../src/client.js', () => ({ AgentMuxClient: class {
 } }))
 
 import { immutableIdentityFile } from '../src/immutable-identity-file.js'
-import { AgentMuxCreationAuthority } from '../src/agent-creation-authority.js'
+import { AgentMuxCreationAuthority, inspectCreationSigner } from '../src/agent-creation-authority.js'
 import { AgentMuxFileAgentSessionStore } from '../src/agent-session-store.js'
 import { startHeadlessAgentMux } from '../src/headless-runtime.js'
+import { inspectRuntimeAddress } from '../src/agent-session-database.js'
+import { semanticRuntimeAuthority } from '../src/legacy-runtime-address.js'
+import { NodePublishingOwner } from '../src/node-publishing-owner.js'
+import { AgentMuxStorageRecovery } from '../src/storage-recovery.js'
+import { sessionRecoverySource, semanticRecoverySource } from '../src/storage-recovery-sources.js'
+import { inspectInstalledRuntimeAddress } from '../src/runtime-address-initialization.js'
+import { openAgentMuxStorageRecovery } from '../src/storage-recovery-maintenance.js'
 
 const roots: string[] = []
 async function temporary() { const path = await mkdtemp(join(tmpdir(), 'amx-namespace-')); roots.push(path); return path }
@@ -75,7 +82,7 @@ it('a new namespace never reaches a Runtime client after directory confirmation 
   const directory = await temporary(), before = control.clientConstructions
   control.directoryFailure = true
   await expect(startHeadlessAgentMux({ store: new AgentMuxFileAgentSessionStore(join(directory, 'sessions.sqlite')), stateDirectory: directory,
-    socketPath: join(directory, 'control.sock') })).rejects.toMatchObject({ code: 'EIO' })
+    socketPath: join(directory, 'control.sock') })).rejects.toMatchObject({ code: 'AGENT_SESSION_STORE_UNAVAILABLE' })
   expect(control.clientConstructions).toBe(before)
 })
 
@@ -109,34 +116,76 @@ it('the retained incarnation also constrains read-only inspection after primary 
   await expect(new AgentMuxFileAgentSessionStore(path).loadMetadata()).rejects.toMatchObject({ code: 'AGENT_SESSION_STORE_UNAVAILABLE' })
 })
 
-it('restarts the same semantic identity and original lazy signing preparation after losing either primary', async () => {
-  const directory = await temporary(), options = { store: new AgentMuxFileAgentSessionStore(join(directory, 'sessions.sqlite')),
-    stateDirectory: directory, socketPath: join(directory, 'control.sock') }
+it('transfers an original unmaterialized signer with the Runtime address, then starts without its legacy record', async () => {
+  const stateDirectory = await temporary(), storePath = join(stateDirectory, 'sessions.sqlite')
+  const options = { store: new AgentMuxFileAgentSessionStore(storePath), stateDirectory, socketPath: join(stateDirectory, 'control.sock') }
+  const identityPath = join(stateDirectory, 'semantic-runtime.json')
+  const source = await temporary(), runtimeId = 'legacy-runtime'
+  await new AgentMuxCreationAuthority({ stateDirectory: source, runtimeId }).identity()
+  const original = await inspectCreationSigner(source)
+  const { schema: _schema, ...creationIdentity } = original!
+  await writeFile(identityPath, JSON.stringify({ schema: 'agentmux.semantic-runtime.v1', runtimeId,
+    authority: semanticRuntimeAuthority(stateDirectory, storePath), creationIdentity }), { mode: 0o600 })
   await expect(startHeadlessAgentMux(options)).rejects.toThrow('TEST_STOP_BEFORE_RUNTIME')
-  const original = JSON.parse(await readFile(join(directory, 'semantic-runtime.json'), 'utf8'))
-  expect(original.creationIdentity.runtimeId).toBe(original.runtimeId)
-  const signer = () => new AgentMuxCreationAuthority({ stateDirectory: directory, runtimeId: original.runtimeId,
-    requireOriginalIdentity: true, recoveryIdentity: async () => original.creationIdentity })
-  const first = await signer().identity()
-  await unlink(join(directory, 'agent-creation-identity.json'))
-  await unlink(join(directory, 'semantic-runtime.json'))
+  expect(await inspectRuntimeAddress(storePath)).toBe(runtimeId)
+  expect(await inspectCreationSigner(stateDirectory)).toEqual(original)
+  await unlink(identityPath)
   await expect(startHeadlessAgentMux(options)).rejects.toThrow('TEST_STOP_BEFORE_RUNTIME')
-  expect(JSON.parse(await readFile(join(directory, 'semantic-runtime.json'), 'utf8'))).toEqual(original)
-  expect(await signer().identity()).toEqual(first)
+  expect(await inspectRuntimeAddress(storePath)).toBe(runtimeId)
+  expect(await readdir(stateDirectory)).not.toContain('semantic-runtime.json')
 })
 
-it('retains a known signer when both semantic copies are absent instead of changing its runtime address', async () => {
-  const directory = await temporary(), options = { store: new AgentMuxFileAgentSessionStore(join(directory, 'sessions.sqlite')),
-    stateDirectory: directory, socketPath: join(directory, 'control.sock') }
+it('reuses an existing desktop signer corroborated by its original Store and Node', async () => {
+  const stateDirectory = await temporary(), storePath = join(stateDirectory, 'agent-sessions.json')
+  const store = new AgentMuxFileAgentSessionStore(storePath)
+  await store.loadMetadata()
+  const options = { store, stateDirectory, socketPath: join(stateDirectory, 'control.sock') }
+  const runtimeId = 'desktop-original-runtime'
+  const original = await new AgentMuxCreationAuthority({ stateDirectory, runtimeId }).identity()
+  await new NodePublishingOwner({ stateDirectory, runtimeId, ownerInstanceId: 'original-owner' }).meshProfile()
   await expect(startHeadlessAgentMux(options)).rejects.toThrow('TEST_STOP_BEFORE_RUNTIME')
-  const first = JSON.parse(await readFile(join(directory, 'semantic-runtime.json'), 'utf8'))
-  const authority = new AgentMuxCreationAuthority({ stateDirectory: directory, runtimeId: first.runtimeId, recoveryIdentity: async () => first.creationIdentity })
-  const original = await authority.identity()
-  await unlink(join(directory, 'semantic-runtime.json'))
-  await unlink(join(directory, 'semantic-runtime.json.original'))
-  await expect(startHeadlessAgentMux(options)).rejects.toMatchObject({ code: 'IDENTITY_SOURCE_MISSING' })
-  expect(await authority.identity()).toEqual(original)
-  expect(await readdir(directory)).not.toContain('semantic-runtime.json')
+  expect(await inspectRuntimeAddress(storePath)).toBe(runtimeId)
+  expect(await new AgentMuxCreationAuthority({ stateDirectory, runtimeId }).identity()).toEqual(original)
+  expect((await readdir(stateDirectory)).filter(name => name.startsWith('semantic-runtime.json'))).toEqual([])
+})
+
+it('does not transfer the original signer to another Store after a legacy binding mismatch', async () => {
+  const stateDirectory = await temporary(), originalStore = join(stateDirectory, 'original.sqlite'), storePath = join(stateDirectory, 'replacement.sqlite')
+  const runtimeId = 'original-runtime'
+  const original = await new AgentMuxCreationAuthority({ stateDirectory, runtimeId }).identity()
+  const identityPath = join(stateDirectory, 'semantic-runtime.json')
+  await writeFile(identityPath, JSON.stringify({ schema: 'agentmux.semantic-runtime.v1', runtimeId,
+    authority: semanticRuntimeAuthority(stateDirectory, originalStore) }), { mode: 0o600 })
+  const store = new AgentMuxFileAgentSessionStore(storePath)
+  expect(await inspectInstalledRuntimeAddress({ stateDirectory, storePath })).toBeNull()
+  await expect(startHeadlessAgentMux({ store, stateDirectory, socketPath: join(stateDirectory, 'control.sock') })).rejects.toThrow('TEST_STOP_BEFORE_RUNTIME')
+  expect(await inspectRuntimeAddress(storePath)).not.toBe(runtimeId)
+  expect(await new AgentMuxCreationAuthority({ stateDirectory, runtimeId }).identity()).toEqual(original)
+})
+
+it('retains the original address and signing key from a backup of the same Store incarnation', async () => {
+  const stateDirectory = await temporary(), storePath = join(stateDirectory, 'sessions.sqlite')
+  const runtimeId = 'original-backed-runtime', store = new AgentMuxFileAgentSessionStore(storePath)
+  await store.loadMetadata()
+  const source = await temporary()
+  const expected = await new AgentMuxCreationAuthority({ stateDirectory: source, runtimeId }).identity()
+  const { schema: _schema, ...creationIdentity } = (await inspectCreationSigner(source))!
+  const identityPath = join(stateDirectory, 'semantic-runtime.json')
+  await writeFile(identityPath, JSON.stringify({ schema: 'agentmux.semantic-runtime.v1', runtimeId,
+    authority: semanticRuntimeAuthority(stateDirectory, storePath), creationIdentity }), { mode: 0o600 })
+  const directory = join(stateDirectory, 'recovery')
+  const recovery = new AgentMuxStorageRecovery(directory, runtimeId, [sessionRecoverySource(store),
+    semanticRecoverySource(stateDirectory, directory, [identityPath], runtimeId)])
+  const generationId = (await recovery.capture()).generationId
+  await recovery.dispose()
+  await unlink(identityPath)
+  await expect(startHeadlessAgentMux({ store, stateDirectory, socketPath: join(stateDirectory, 'control.sock') })).rejects.toThrow('TEST_STOP_BEFORE_RUNTIME')
+  expect(await inspectRuntimeAddress(storePath)).toBe(runtimeId)
+  expect(await new AgentMuxCreationAuthority({ stateDirectory, runtimeId }).identity()).toEqual(expected)
+  const maintenance = await openAgentMuxStorageRecovery({ stateDirectory, storePath, generationId })
+  try { expect((await maintenance.recovery.list()).map(item => item.generationId)).toContain(generationId) }
+  finally { await maintenance.close() }
+  expect(await readdir(stateDirectory)).not.toContain('semantic-runtime.json')
 })
 
 it('does not recreate a lost signer when the namespace requires the original and no exact source remains', async () => {

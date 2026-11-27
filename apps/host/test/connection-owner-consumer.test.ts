@@ -109,7 +109,7 @@ async function independentHost() {
     owner: async () => { const client = await rpc(); try { return (await client.call('runtime.owner.identity', {})).owner } finally { await client.dispose() } },
     noDesktop: async () => expect(stat(join(original.root, 'never-created-desktop.sock'))).rejects.toMatchObject({ code: 'ENOENT' }),
     client: () => host!.client, native: async (id: string, body: string) => appendFile(transcript, native(id, body)),
-    identity: async () => JSON.parse(await readFile(join(original.root, 'semantic-runtime.json'), 'utf8')) }
+    identity: async () => JSON.parse(await readFile(join(original.root, 'agent-creation-identity.json'), 'utf8')) }
 }
 
 it('actual Host receives and publishes with every Desktop client absent, then reopens the same original owner', async () => {

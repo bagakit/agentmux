@@ -393,9 +393,9 @@ it('Grok retains the whole summary-qualified cohort and detects late members or 
 })
 
 it('semantic sources scan only the composing owner roots, preserving unrelated application data', async () => {
-  const path = await root(), output = join(path, 'output'), identity = join(path, 'semantic-runtime.json')
+  const path = await root(), output = join(path, 'output'), identity = join(path, 'host-executors.json')
   await mkdir(output); await writeFile(identity, 'original-identity'); await mkdir(join(path, 'browser-profile')); await writeFile(join(path, 'browser-profile/large-private-file'), 'unrelated')
-  const source = semanticRecoverySource(path, join(path, 'recovery'), [identity])
+  const source = semanticRecoverySource(path, join(path, 'recovery'), [identity], 'original-runtime')
   const result = await source.capture(output)
   expect(result.members.map(member => member.target)).toEqual([identity]); expect(result.gaps).toEqual([])
   expect(await readFile(join(path, 'browser-profile/large-private-file'), 'utf8')).toBe('unrelated')

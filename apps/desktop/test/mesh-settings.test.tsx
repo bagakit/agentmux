@@ -12,6 +12,8 @@ const dom = composerDOM()
 const configuration: MeshNetworkConfiguration = { role: 'participant', networkId: 'original-network', members: [], peers: [], advertisedIngress: [], publishers: [], endpointAccess: { allowedClientKeys: [] } }
 const settings: MeshNetworkSettings = { owner: { runtimeId: 'original-runtime', ownerInstanceId: 'original-process' }, identity: null, revision: 'r1', configuration, operation: null }
 const observation = (value = settings): MeshNetworkInspection => ({ owner: value.owner, identity: value.identity, source: 'managed', activeRevision: value.revision, desiredRevision: value.revision, apply: { state: 'active' }, gateway: { state: 'disabled' } as never, network: null, endpoint: { state: 'not-provided' }, observedAt: 1000, coverage: { configuredOrigins: 0, observedOrigins: 0, complete: true } })
+const unverifiedMesh = (): MeshNetworkInspection => ({ ...observation(),
+  apply: { state: 'unavailable', issue: { code: 'MESH_IDENTITY_UNCONFIRMED', message: 'This Mesh identity needs attention.' } } })
 let dispose: (() => void) | undefined
 beforeAll(async () => { dispose = await useAppStore.getState().initialize() })
 afterAll(() => dispose?.())
@@ -272,14 +274,17 @@ it('shows the result of the manual gateway check even when a network read is alr
 })
 
 it('verifies a separate identity and keeps the chosen gateway in the current wizard', async () => {
-  vi.spyOn(api.ui, 'readLocalRuntimeRecovery').mockResolvedValue({ state: 'needs-backup', code: 'IDENTITY_SOURCE_MISSING' })
+  vi.spyOn(api.ui, 'readLocalRuntimeRecovery').mockResolvedValue(null)
   const owner = { runtimeId: 'separate-runtime', ownerInstanceId: 'separate-process' }
   const separate = { ...settings, owner }
   let ready!: (value: typeof owner) => void
   const preparation = new Promise<typeof owner>(resolve => { ready = resolve })
   const prepare = vi.spyOn(api.ui, 'prepareMeshIdentity').mockReturnValue(preparation)
   const call = vi.spyOn(api.mesh, 'call').mockImplementation(async (method, _params, context) => {
-    if (context?.separateRuntimeId !== owner.runtimeId) throw Error('The original Host is unavailable')
+    if (context?.separateRuntimeId !== owner.runtimeId) {
+      if (method === 'mesh.inspect') return unverifiedMesh() as never
+      throw Error('Mesh settings unavailable')
+    }
     return (method === 'mesh.inspect' ? observation(separate) : separate) as never
   })
   useAppStore.setState({ meshGatewayCode: gatewayCode })
@@ -308,10 +313,10 @@ it('verifies a separate identity and keeps the chosen gateway in the current wiz
   expect(dom.container.querySelector<HTMLInputElement>(guidedInput)?.value).toBe(gatewayCode)
 })
 
-it('opens the original identity picker directly and restores the same gateway draft', async () => {
-  const read = vi.spyOn(api.ui, 'readLocalRuntimeRecovery').mockResolvedValue({ state: 'needs-backup', code: 'IDENTITY_SOURCE_MISSING' })
+it('reconnects the original Host and restores the same gateway draft', async () => {
+  const read = vi.spyOn(api.ui, 'readLocalRuntimeRecovery').mockResolvedValue({ state: 'connecting', code: 'CONTROL_UNAVAILABLE' })
   let restored = false
-  const choose = vi.spyOn(api.ui, 'restoreLocalRuntimeIdentity').mockImplementation(async () => { restored = true; return { state: 'restored' } })
+  const choose = vi.spyOn(api.ui, 'retryLocalRuntimeRecovery').mockImplementation(async () => { restored = true; return { state: 'restored' } })
   vi.spyOn(api.mesh, 'call').mockImplementation(async method => {
     if (!restored) throw Error('The original Host is unavailable')
     return (method === 'mesh.inspect' ? observation() : settings) as never
@@ -319,7 +324,7 @@ it('opens the original identity picker directly and restores the same gateway dr
   useAppStore.setState({ meshGatewayCode: gatewayCode })
   await dom.render(<Editor active join />)
   await settled(() => Boolean(dom.container.querySelector('.mesh-join-identity-flag')))
-  await clickRecovery('Import original backup…')
+  await clickRecovery('Reconnect')
   expect(choose).toHaveBeenCalledOnce()
   expect(document.querySelector('[data-confirm-label="Choose backup…"]')).toBeNull()
   await settled(() => dom.container.querySelector(guidedSubmit)?.textContent === 'Connect')
@@ -329,8 +334,8 @@ it('opens the original identity picker directly and restores the same gateway dr
 })
 it('Mesh shows the App recovery action before Host answers, and reopens setup after recovery', async () => {
   let restored = false
-  const read = vi.spyOn(api.ui, 'readLocalRuntimeRecovery').mockResolvedValue({ state: 'needs-backup', code: 'IDENTITY_SOURCE_MISSING' })
-  const choose = vi.spyOn(api.ui, 'restoreLocalRuntimeIdentity').mockResolvedValueOnce({ state: 'needs-backup', code: 'IDENTITY_BACKUP_UNVERIFIED' })
+  const read = vi.spyOn(api.ui, 'readLocalRuntimeRecovery').mockResolvedValue({ state: 'connecting', code: 'CONTROL_UNAVAILABLE' })
+  const choose = vi.spyOn(api.ui, 'retryLocalRuntimeRecovery').mockResolvedValueOnce({ state: 'connecting', code: 'ETIMEDOUT' })
     .mockImplementationOnce(async () => { restored = true; return { state: 'restored' } })
   const call = vi.spyOn(api.mesh, 'call').mockImplementation(async (method, _params, context) => {
     if (!restored) return await new Promise((_resolve, reject) => {
@@ -340,11 +345,11 @@ it('Mesh shows the App recovery action before Host answers, and reopens setup af
   })
   try {
     await dom.render(<Editor active onConnections={vi.fn()} />)
-    await settled(() => dom.container.textContent?.includes('Couldn’t verify this Mac’s identity') ?? false)
+    await settled(() => dom.container.textContent?.includes('Reconnect this Mac’s Node') ?? false)
     expect(dom.container.textContent).toContain('Open saved connections')
-    await clickRecovery('Import original backup…')
-    expect(dom.container.textContent).toContain('That backup could not verify this Mac’s original identity')
-    await clickRecovery('Import original backup…')
+    await clickRecovery('Reconnect')
+    expect(dom.container.textContent).toContain('ETIMEDOUT')
+    await clickRecovery('Reconnect')
     await ready()
     expect(choose.mock.calls).toEqual([[], []])
     expect(call.mock.calls.filter(([method]) => method === 'settings.mesh.inspect')).toHaveLength(2)
@@ -352,20 +357,20 @@ it('Mesh shows the App recovery action before Host answers, and reopens setup af
   } finally { read.mockRestore(); choose.mockRestore(); call.mockRestore() }
 })
 it('refreshing Mesh after the offline owner lease releases shows the App recovery action', async () => {
-  const read = vi.spyOn(api.ui, 'readLocalRuntimeRecovery').mockResolvedValue({ state: 'deferred' })
+  const read = vi.spyOn(api.ui, 'readLocalRuntimeRecovery').mockResolvedValue(null)
   const call = vi.spyOn(api.mesh, 'call').mockRejectedValue(Error('The original Host is unavailable'))
   try {
     await dom.render(<Editor active />)
     await settled(() => dom.container.textContent?.includes('Refresh Mesh') ?? false)
-    const retry = vi.spyOn(api.ui, 'retryLocalRuntimeRecovery').mockResolvedValue({ state: 'needs-backup', code: 'IDENTITY_SOURCE_MISSING' })
+    const retry = vi.spyOn(api.ui, 'retryLocalRuntimeRecovery').mockResolvedValue({ state: 'connecting', code: 'CONTROL_UNAVAILABLE' })
     await dom.click('[data-mesh-settings] .primary-button')
-    await settled(() => dom.container.textContent?.includes('Couldn’t verify this Mac’s identity') ?? false)
+    await settled(() => dom.container.textContent?.includes('Reconnect this Mac’s Node') ?? false)
     expect(retry).toHaveBeenCalledOnce()
   } finally { read.mockRestore(); call.mockRestore() }
 })
-it.each(['restored', 'unchanged'] as const)('Mesh reopens setup when identity resolves to %s after its refresh already failed', async state => {
+it('Mesh reopens setup after the original Host reconnects', async () => {
   let restored = false, finish!: () => void
-  const read = vi.spyOn(api.ui, 'readLocalRuntimeRecovery').mockResolvedValue({ state: 'deferred' })
+  const read = vi.spyOn(api.ui, 'readLocalRuntimeRecovery').mockResolvedValue(null)
   const call = vi.spyOn(api.mesh, 'call').mockImplementation(async method => {
     if (!restored) throw Error('The original Host is unavailable')
     return structuredClone(method === 'mesh.inspect' ? observation() : settings) as never
@@ -374,7 +379,7 @@ it.each(['restored', 'unchanged'] as const)('Mesh reopens setup when identity re
     await dom.render(<Editor active />)
     await settled(() => dom.container.textContent?.includes('Refresh Mesh') ?? false)
     vi.spyOn(api.ui, 'retryLocalRuntimeRecovery').mockImplementation(async () => await new Promise(resolve => {
-      finish = () => { restored = true; resolve({ state }) }
+      finish = () => { restored = true; resolve({ state: 'restored' }) }
     }))
     await dom.click('[data-mesh-settings] .primary-button')
     expect(dom.container.textContent).toContain('Refresh Mesh')
@@ -384,26 +389,26 @@ it.each(['restored', 'unchanged'] as const)('Mesh reopens setup when identity re
   } finally { read.mockRestore(); call.mockRestore() }
 })
 it('Mesh describes an unconfirmed local identity without asking for a different backup', async () => {
-  const read = vi.spyOn(api.ui, 'readLocalRuntimeRecovery').mockResolvedValue({ state: 'blocked', code: 'IDENTITY_TARGET_UNCONFIRMED' })
-  const pick = vi.spyOn(api.ui, 'restoreLocalRuntimeIdentity')
-  const retry = vi.spyOn(api.ui, 'retryLocalRuntimeRecovery').mockResolvedValue({ state: 'blocked', code: 'IDENTITY_TARGET_UNCONFIRMED' })
+  const read = vi.spyOn(api.ui, 'readLocalRuntimeRecovery').mockResolvedValue({ state: 'connecting', code: 'RUNTIME_OWNER_MISMATCH' })
+  const retry = vi.spyOn(api.ui, 'retryLocalRuntimeRecovery').mockResolvedValue({ state: 'connecting', code: 'RUNTIME_OWNER_MISMATCH' })
   const call = vi.spyOn(api.mesh, 'call').mockRejectedValue(Error('The original Host is unavailable'))
   try {
     await dom.render(<Editor active onConnections={vi.fn()} />)
-    await settled(() => dom.container.textContent?.includes('Couldn’t verify this Mac’s identity') ?? false)
-    await clickRecovery('Check again')
+    await settled(() => dom.container.textContent?.includes('Reconnect this Mac’s Node') ?? false)
+    await clickRecovery('Reconnect')
     expect(retry).toHaveBeenCalledOnce()
-    expect(pick).not.toHaveBeenCalled()
     expect(dom.container.textContent).not.toContain('Import original backup')
     expect(dom.container.textContent).toContain('Open saved connections')
-    expect(dom.container.textContent).toContain('IDENTITY_TARGET_UNCONFIRMED')
-  } finally { read.mockRestore(); pick.mockRestore(); call.mockRestore() }
+    expect(dom.container.textContent).toContain('RUNTIME_OWNER_MISMATCH')
+  } finally { read.mockRestore(); call.mockRestore() }
 })
 it('keeps recovery in the wizard after failed preparation and exposes the same retry', async () => {
-  vi.spyOn(api.ui, 'readLocalRuntimeRecovery').mockResolvedValue({ state: 'needs-backup', code: 'IDENTITY_SOURCE_UNCONFIRMED' })
-  const pick = vi.spyOn(api.ui, 'restoreLocalRuntimeIdentity')
+  vi.spyOn(api.ui, 'readLocalRuntimeRecovery').mockResolvedValue(null)
   const prepare = vi.spyOn(api.ui, 'prepareMeshIdentity').mockRejectedValue(Error('Separate identity could not be verified'))
-  vi.spyOn(api.mesh, 'call').mockRejectedValue(Error('The original Host is unavailable'))
+  vi.spyOn(api.mesh, 'call').mockImplementation(async method => {
+    if (method === 'mesh.inspect') return unverifiedMesh() as never
+    throw Error('Mesh settings unavailable')
+  })
   await dom.render(<Editor active join />)
   await settled(() => Boolean(dom.container.querySelector('.mesh-join-identity-flag')))
   await clickRecovery('Create a new identity…')
@@ -412,9 +417,8 @@ it('keeps recovery in the wizard after failed preparation and exposes the same r
   await clickRecovery('Retry new identity…')
   await act(async () => document.querySelector<HTMLButtonElement>('[data-confirm-label="Create identity"]')!.click())
   expect(prepare).toHaveBeenCalledTimes(2)
-  expect(pick).not.toHaveBeenCalled()
   expect(useAppStore.getState().meshGatewayRuntimeId).toBeNull()
-  expect(dom.container.textContent).toContain('Import original backup…')
+  expect(dom.container.textContent).not.toContain('Import original backup')
 })
 it('the original Gateway address reaches the editor in Node and Mesh still opens its topology', async () => {
   inspectOnly()

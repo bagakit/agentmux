@@ -13,7 +13,7 @@ import { OrdinaryWorkspaceFiles } from '../src/ordinary-files.js'
 import { rpcOwnerFixture } from '../../../packages/core/test/helpers/public-rpc-owner.js'
 import { objectCliEnvironment, runCompiledObjectCli } from '../../../packages/core/test/helpers/object-cli-rpc.js'
 import type { FileMkdirParams, FileMutationInspectParams } from '@agentmux/core/files'
-import { semanticRuntimeAuthority, semanticRuntimeIdentityName } from '../../../packages/core/src/semantic-runtime-identity.js'
+import { semanticRuntimeAuthority, semanticRuntimeIdentityName } from '../../../packages/core/src/legacy-runtime-address.js'
 
 const diskFault = vi.hoisted(() => ({ directory: '', failAt: 0, opened: 0 }))
 vi.mock('node:fs/promises', async original => {
