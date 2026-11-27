@@ -26,7 +26,7 @@ type MarkdownProps = Omit<ComponentProps<typeof AgentMarkdown>, 'content' | 'cla
  * Full Copy continues to use the original content, independently of this face.
  */
 export function ConversationInputText({ text, prefix, declaredTrigger, inputContext, inputContextSource, a2aReferenceScope, a2aNotificationId, a2aProtocolInMessageDetails = false, triggerInHeading = false, describeSpeaker, moteSender,
-  primaryMessageBody = false, declarationsInHeader = false, directEnvelope = false, ...markdown }: MarkdownProps & {
+  primaryMessageBody = false, declarationsInHeader = false, directEnvelope = false, unverifiedEnvelope = false, ...markdown }: MarkdownProps & {
   text: string
   prefix?: AgentMuxMessagePrefix | null
   triggerInHeading?: boolean
@@ -36,6 +36,7 @@ export function ConversationInputText({ text, prefix, declaredTrigger, inputCont
   a2aReferenceScope?: ConversationRef | undefined
   a2aNotificationId?: string | undefined
   a2aProtocolInMessageDetails?: boolean | undefined
+  unverifiedEnvelope?: boolean
   directEnvelope?: boolean
   declarationsInHeader?: boolean
   describeSpeaker?: DescribeSpeaker | undefined
@@ -78,6 +79,7 @@ export function ConversationInputText({ text, prefix, declaredTrigger, inputCont
   return <>
     {originals ? <>{originals}{a2aDetails}</>
       : prefix?.kind === 'references' ? a2aDetails
+      : unverifiedEnvelope ? <div className="conversation-protocol" data-protocol-kind="a2a">{reading}{a2aDetails}</div>
       : directEnvelope ? reading
       : a2a ? <ConversationProtocolCard title={moteSender ? 'Mote 来信' : 'Agent 来信'} kind="a2a"
         icon="conversation.incoming">{reading}{a2aDetails}</ConversationProtocolCard>

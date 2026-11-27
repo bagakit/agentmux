@@ -24,7 +24,7 @@ export function ConversationProtocolCard({ title, kind, icon = 'file.code', raw,
   </section>
 }
 
-export function ConversationProtocolOriginal({ raw, label = 'Original protocol', children }: {
+export function ConversationProtocolOriginal({ raw, label = '原始协议', children }: {
   raw: string
   label?: ReactNode
   children?: ReactNode
@@ -36,17 +36,19 @@ export function ConversationProtocolOriginal({ raw, label = 'Original protocol',
 }
 
 /** The notification and sender owners supply the prefix. This view only presents its declarations. */
-export function ConversationA2AProtocolDetails({ prefix, raw, inMessageDetails = false, showReferences = true }: {
+export function ConversationA2AProtocolDetails({ prefix, raw, inMessageDetails = false, declaredIdentity, showReferences = true }: {
   prefix: AgentMuxMessagePrefix
   raw: string
   inMessageDetails?: boolean
+  declaredIdentity?: ReactNode
   showReferences?: boolean
 }) {
   const inspector = <section className="conversation-a2a-protocol-details" aria-label="AMUX protocol details">
-    {inMessageDetails ? <h4 className="conversation-a2a-protocol-details__title">AMUX protocol</h4> : null}
+    {inMessageDetails ? <h4 className="conversation-a2a-protocol-details__title">AMUX 协议</h4> : null}
     {prefix.kind === 'content' ? <dl className="conversation-protocol__attributes">
-      <div><dt>Declared source</dt><dd><code>{prefix.declaredAgentSessionId}</code></dd></div>
-      <div><dt>Message</dt><dd><code>{prefix.declaredMessageId}</code></dd></div>
+      <div><dt>声明的会话</dt><dd>{declaredIdentity ?? <code>{prefix.declaredAgentSessionId}</code>}</dd></div>
+      {prefix.packet?.name ? <div><dt>声明的名字</dt><dd>{prefix.packet.name}</dd></div> : null}
+      <div><dt>消息编号</dt><dd><code>{prefix.declaredMessageId}</code></dd></div>
     </dl> : showReferences ? <section className="log-turn__references" aria-label="A2A message references">
       <ul>{prefix.references.map((reference, index) => <li key={index}>
         <span>Declared source <code>{reference.declaredAgentSessionId}</code></span>
@@ -55,7 +57,7 @@ export function ConversationA2AProtocolDetails({ prefix, raw, inMessageDetails =
       <p className="log-turn__references-hint">Read originals via <code>{`"$AGENTMUX_CLI" ${prefix.references[0]!.readVia}`}</code></p>
     </section> : null}
     {prefix.reminder ? <section className="log-turn__reminder">
-      <h4>Collaboration reminder</h4>
+      <h4>协作提醒</h4>
       <p>{prefix.reminder.text}</p>
     </section> : null}
     <ConversationProtocolOriginal raw={raw} />
