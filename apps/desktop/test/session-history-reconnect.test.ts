@@ -7,6 +7,7 @@ import { useAppStore } from '../src/renderer/src/store'
 import { composerConfig, composerSession } from './helpers/composer-dom-fixture'
 
 const initial = useAppStore.getState()
+const consumers: Array<() => void> = []
 const config = { ...composerConfig, hosts: [...composerConfig.hosts,
   { id: 'remote', kind: 'ssh' as const, label: 'Remote Host', hostname: 'remote.invalid' },
   { id: 'neighbor', kind: 'ssh' as const, label: 'Neighbor Host', hostname: 'neighbor.invalid' }] }
@@ -29,6 +30,14 @@ function timeline(source: SessionHistoryReference, content = `Recorded history o
   }] }
 }
 
+function observe(session: ReturnType<typeof agent>, previouslyRead = false) {
+  if (previouslyRead) {
+    useAppStore.setState(state => ({ timelines: { ...state.timelines,
+      [session.id]: { agentSessionId: session.control.agentSessionId, revision: 0, items: [] } } }))
+  }
+  consumers.push(useAppStore.getState().observeTimeline(session.id, session.control))
+}
+
 function restore(hostId: string) {
   useAppStore.getState().applyEvent({ type: 'core', hostId, event: { type: 'connection-state', state: 'restored',
     observationOrigin: { kind: 'runtime-connection', boundary: 'consumer-core' }, evidence: { source: 'run-process', observedAt: 20 } } })
@@ -37,6 +46,15 @@ function restore(hostId: string) {
 function observeUnknown(session: ReturnType<typeof agent>) {
   useAppStore.getState().applyEvent({ type: 'core', hostId: session.hostId, event: { type: 'agent-status', state: 'working',
     agentSessionId: session.control.agentSessionId, evidence: { source: 'native-hook', run: session.control.run, observedAt: 20 } } })
+}
+
+function historyGap(original: ReturnType<typeof agent>, revision: number, item = timeline(original.control).items[0]!) {
+  useAppStore.getState().applyEvent({ type: 'core', hostId: original.hostId, event: { type: 'agent-timeline',
+    agentSessionId: original.control.agentSessionId, sourceHostId: original.hostId, revision,
+    mutation: { type: 'append', agentSessionId: original.control.agentSessionId, item },
+    stream: { epoch: 'original-timeline', sequence: revision, revision, origin: 'beginning', gaps: [] },
+    position: { id: item.id, sequence: revision, firstSequence: revision, revision: conversationRevision(item) },
+    evidence: { source: 'native-hook', observedAt: revision, run: original.control.run } } })
 }
 
 function harness(sessions: RuntimeSnapshot['sessions']) {
@@ -51,38 +69,130 @@ function harness(sessions: RuntimeSnapshot['sessions']) {
 }
 
 afterEach(() => {
+  for (const release of consumers.splice(0)) release()
   useAppStore.setState(initial, true)
   vi.restoreAllMocks()
 })
 
-it('restoring one Host repairs only its original timelines, including an aliased Session', async () => {
+it('restoring one Host repairs only its observed original timeline, including an aliased Session', async () => {
   const original = agent('saved-alias', 'local', 'canonical-local'), sameHost = agent('local-peer')
   const unrelated = agent('remote-agent', 'remote', 'canonical-local')
   const { histories, reconciled } = harness([original, sameHost, unrelated])
   const retained = timeline(unrelated.control, 'Original remote history')
   useAppStore.setState({ timelines: { [unrelated.id]: retained } })
+  observe(original, true)
 
   restore(original.hostId)
 
   await vi.waitFor(() => expect(reconciled).toHaveBeenCalledOnce())
   await vi.waitFor(() => expect(useAppStore.getState().timelines[original.id]).toEqual(timeline(original.control)))
   expect(histories.mock.calls).toEqual([[
-    [{ hostId: 'local', agentSessionId: 'canonical-local' }, { hostId: 'local', agentSessionId: sameHost.id }]
+    [{ hostId: 'local', agentSessionId: 'canonical-local' }]
   ]])
-  expect(useAppStore.getState().timelines).toMatchObject({ [sameHost.id]: timeline(sameHost.control) })
+  expect(useAppStore.getState().timelines[sameHost.id]).toBeUndefined()
   expect(useAppStore.getState().timelines[unrelated.id]).toBe(retained)
 })
 
-it('reads newly discovered membership without pulling other histories even on the same Host', async () => {
+it('discovers membership without reading history until an exact consumer opens it', async () => {
   const existing = agent('existing'), remote = agent('existing-remote', 'remote'), discovered = agent('new-original')
   const { value, snapshot, histories } = harness([existing, remote])
+  const read = vi.spyOn(api.sessions, 'timeline').mockResolvedValue(timeline(discovered.control))
   snapshot.mockResolvedValue({ ...value, sessions: [...value.sessions, discovered] })
 
   observeUnknown(discovered)
 
+  await vi.waitFor(() => expect(useAppStore.getState().sessions.map(session => session.id)).toEqual([existing.id, remote.id, discovered.id]))
+  expect(histories).not.toHaveBeenCalled()
+  expect(read).not.toHaveBeenCalled()
+
+  observe(discovered)
   await vi.waitFor(() => expect(useAppStore.getState().timelines[discovered.id]).toEqual(timeline(discovered.control)))
-  expect(histories).toHaveBeenCalledExactlyOnceWith([{ hostId: discovered.hostId, agentSessionId: discovered.id }])
-  expect(useAppStore.getState().sessions.map(session => session.id)).toEqual([existing.id, remote.id, discovered.id])
+  expect(read).toHaveBeenCalledExactlyOnceWith(discovered.control)
+})
+
+it('keeps a cold gap by exact source without pulling background histories', async () => {
+  const cold = Array.from({ length: 64 }, (_, index) => agent(`cold-${index}`))
+  const target = cold[20]!, sibling = agent('remote-same-canonical-id', 'remote', target.control.agentSessionId)
+  const { histories, reconciled } = harness([...cold, sibling])
+  const accepted = timeline(target.control, 'Previously read original result')
+  const recovered = { ...timeline(target.control, 'The quiet source after its gap'), revision: 20 }
+  const read = vi.spyOn(api.sessions, 'timeline').mockResolvedValue(recovered)
+  useAppStore.setState({ timelines: { [target.id]: accepted }, agentComposerDrafts: { [target.id]: 'Original unsent draft' } })
+
+  for (const source of [...cold, sibling]) historyGap(source, 20)
+  restore(sibling.hostId)
+  await vi.waitFor(() => expect(reconciled).toHaveBeenCalledOnce())
+  expect(histories).not.toHaveBeenCalled()
+  expect(read).not.toHaveBeenCalled()
+  expect(useAppStore.getState().timelines[target.id]).toBe(accepted)
+
+  observe(target)
+  await vi.waitFor(() => expect(useAppStore.getState().timelines[target.id]).toEqual(recovered))
+  expect(read).toHaveBeenCalledExactlyOnceWith(target.control)
+  expect(Object.keys(useAppStore.getState().timelines)).toEqual([target.id])
+  expect(useAppStore.getState().agentComposerDrafts[target.id]).toBe('Original unsent draft')
+})
+
+it('rechecks a previously read Session on reveal after its Host reconnected while hidden', async () => {
+  const original = agent('hidden-on-reconnect'), { histories, reconciled } = harness([original])
+  const held = timeline(original.control, 'Original accepted history')
+  const reopened = { ...timeline(original.control, 'After reconnect'), revision: 2 }
+  const read = vi.spyOn(api.sessions, 'timeline').mockResolvedValueOnce(held).mockResolvedValue(reopened)
+  const hide = useAppStore.getState().observeTimeline(original.id, original.control)
+  await vi.waitFor(() => expect(useAppStore.getState().timelines[original.id]).toEqual(held))
+  hide()
+  read.mockClear()
+
+  restore(original.hostId)
+  await vi.waitFor(() => expect(reconciled).toHaveBeenCalledOnce())
+  expect(histories).not.toHaveBeenCalled()
+  expect(read).not.toHaveBeenCalled()
+  expect(useAppStore.getState().timelines[original.id]).toEqual(held)
+
+  observe(original)
+  await vi.waitFor(() => expect(useAppStore.getState().timelines[original.id]).toEqual(reopened))
+  expect(read).toHaveBeenCalledExactlyOnceWith(original.control)
+})
+
+it('keeps a failed demand visible on its original Run and keeps the reader retryable', async () => {
+  const original = agent('failed-observation')
+  harness([original])
+  const accepted = timeline(original.control)
+  const read = vi.spyOn(api.sessions, 'timeline').mockRejectedValueOnce(Error('Original history owner is busy')).mockResolvedValue(accepted)
+  const hide = useAppStore.getState().observeTimeline(original.id, original.control)
+  try {
+    await vi.waitFor(() => expect(useAppStore.getState().sessions[0]).toMatchObject({ control: original.control, processState: 'running',
+      timelineObservation: { run: original.control.run, message: 'Original history owner is busy' } }))
+  } finally { hide() }
+  observe(original)
+  expect(read).toHaveBeenCalledOnce()
+
+  await useAppStore.getState().resyncTimeline(original.id, { observationOnly: true })
+  expect(useAppStore.getState().timelines[original.id]).toEqual(accepted)
+  expect(useAppStore.getState().sessions[0]).not.toHaveProperty('timelineObservation')
+})
+
+it('opens an already identified source while its membership read is still pending', async () => {
+  const original = agent('open-during-membership'), { value, snapshot, histories, reconciled } = harness([original])
+  const pending = deferred<RuntimeSnapshot>()
+  snapshot.mockReturnValueOnce(pending.promise)
+  const accepted = timeline(original.control)
+  const read = vi.spyOn(api.sessions, 'timeline').mockResolvedValue(accepted)
+
+  restore(original.hostId)
+  observe(original)
+  try {
+    await vi.waitFor(() => expect(useAppStore.getState().timelines[original.id]).toEqual(accepted))
+    expect(read).toHaveBeenCalledExactlyOnceWith(original.control)
+    expect(reconciled).not.toHaveBeenCalled()
+  } finally { pending.resolve(value) }
+  await vi.waitFor(() => expect(reconciled).toHaveBeenCalledOnce())
+  expect(histories).not.toHaveBeenCalled()
+
+  useAppStore.setState({ timelines: {} })
+  observe(original)
+  await vi.waitFor(() => expect(useAppStore.getState().timelines[original.id]).toEqual(accepted))
+  expect(read).toHaveBeenCalledTimes(2)
 })
 
 it('keeps established placement-only members without reading their histories', async () => {
@@ -90,14 +200,14 @@ it('keeps established placement-only members without reading their histories', a
     bindingId: 'original-binding', resourceHostId: 'remote', resourceRuntimeId: 'original-remote-runtime', workspacePath: '/source/project'
   } }
   const idle = agent('idle-remote', 'remote')
-  const { value, snapshot, histories, reconciled } = harness([known, idle])
+  const { value, snapshot, histories } = harness([known, idle])
   const placed = { ...known, workPlacement: { agentHostId: 'local', resourceHostId: 'neighbor' } }
   snapshot.mockResolvedValue({ ...value, sessions: [placed, idle] })
 
   useAppStore.getState().setConfig({ ...config, hosts: config.hosts.filter(host => host.id !== 'remote') })
 
-  await vi.waitFor(() => expect(reconciled).toHaveBeenCalledOnce())
-  expect(useAppStore.getState().sessions[0]).toMatchObject({ workPlacement: placed.workPlacement, control: known.control })
+  await vi.waitFor(() => expect(useAppStore.getState().sessions[0]).toMatchObject({ workPlacement: placed.workPlacement, control: known.control }))
+  expect(snapshot).toHaveBeenCalled()
   expect(histories).not.toHaveBeenCalled()
 })
 
@@ -128,6 +238,8 @@ it('publishes confirmed work through partial and overflow cuts and retains the l
   const { snapshot, histories, value } = harness([local, remote, untouched])
   const partial = deferred<RuntimeSnapshot>(), complete = deferred<RuntimeSnapshot>()
   snapshot.mockReturnValueOnce(partial.promise).mockReturnValueOnce(complete.promise)
+  observe(local, true)
+  observe(remote, true)
 
   restore(local.hostId)
   restore(remote.hostId)
@@ -142,9 +254,9 @@ it('publishes confirmed work through partial and overflow cuts and retains the l
     step: 'Reading Runtime state', code: 'RUNTIME_UNAVAILABLE', message: 'Original Runtime unavailable', recovery: 'Retry its connection' }] })
 
   await vi.waitFor(() => expect(useAppStore.getState().timelines[local.id]).toEqual(timeline(local.control)))
-  await vi.waitFor(() => expect(snapshot).toHaveBeenCalledTimes(2))
+  await vi.waitFor(() => expect(snapshot.mock.calls.length).toBeGreaterThanOrEqual(2))
   expect(histories).toHaveBeenCalledExactlyOnceWith([{ hostId: local.hostId, agentSessionId: local.id }])
-  expect(useAppStore.getState().timelines[remote.id]).toBeUndefined()
+  expect(useAppStore.getState().timelines[remote.id]?.revision).toBe(0)
 
   complete.resolve(value)
   await vi.waitFor(() => expect(useAppStore.getState().timelines[remote.id]).toEqual(timeline(remote.control)))
@@ -157,15 +269,18 @@ it('admits history returned by one Host while another Host is still reading', as
   const fast = agent('fast-member'), slow = agent('slow-member', 'remote')
   const { snapshot, histories } = harness([])
   snapshot.mockResolvedValue({ sessions: [fast, slow], recoveryCandidates: [] })
+  observe(fast)
+  observe(slow)
   const waiting = deferred<SessionTimelineObservation[]>()
   histories.mockImplementation(sources => sources.some(source => source.hostId === slow.hostId) ? waiting.promise
     : Promise.resolve(sources.map(source => ({ source, timeline: timeline(source) }))))
 
   restore(fast.hostId)
+  restore(slow.hostId)
 
   try {
     await vi.waitFor(() => expect(useAppStore.getState().timelines[fast.id]).toEqual(timeline(fast.control)))
-    expect(histories).toHaveBeenCalledTimes(2)
+    await vi.waitFor(() => expect(histories).toHaveBeenCalledTimes(2))
     expect(useAppStore.getState().timelines[slow.id]).toBeUndefined()
   } finally {
     waiting.resolve([{ source: slow.control, timeline: timeline(slow.control) }])
@@ -181,6 +296,7 @@ it('coalesces a reconnect with an exact in-flight observation and still checks t
   const history = vi.spyOn(api.sessions, 'timeline').mockReturnValueOnce(pending.promise).mockResolvedValue(newer)
 
   const observation = useAppStore.getState().resyncTimeline(original.id, { observationOnly: true })
+  observe(original)
   restore(original.hostId)
   try {
     await vi.waitFor(() => expect(reconciled).toHaveBeenCalledOnce())
@@ -197,17 +313,14 @@ it('coalesces a reconnect with an exact in-flight observation and still checks t
 it('uses one exact read when the same cut has a reconnect and a timeline gap', async () => {
   const original = agent('buffered-original')
   const { histories } = harness([original])
+  observe(original, true)
   const first = timeline(original.control)
   const item = { ...first.items[0]!, id: 'buffered-reply', content: 'After the missing revision' }
   const page = { ...first, items: [...first.items, item], revision: 2 }
   const history = vi.spyOn(api.sessions, 'timeline').mockResolvedValue(page)
 
   restore(original.hostId)
-  useAppStore.getState().applyEvent({ type: 'core', hostId: original.hostId, event: { type: 'agent-timeline',
-    agentSessionId: original.id, sourceHostId: original.hostId, revision: 2, mutation: { type: 'append', agentSessionId: original.id, item },
-    stream: { epoch: 'original-timeline', sequence: 2, revision: 2, origin: 'beginning', gaps: [] },
-    position: { id: item.id, sequence: 2, firstSequence: 2, revision: conversationRevision(item) },
-    evidence: { source: 'native-hook', observedAt: 2, run: original.control.run } } })
+  historyGap(original, 2, item)
 
   await vi.waitFor(() => expect(useAppStore.getState().timelines[original.id]).toEqual(page))
   expect(history).toHaveBeenCalledExactlyOnceWith(original.control)
@@ -217,6 +330,7 @@ it('uses one exact read when the same cut has a reconnect and a timeline gap', a
 it('preserves the newer exact Host history when an older reconnect result returns later', async () => {
   const original = agent('reconnected-twice')
   const { histories } = harness([original])
+  observe(original, true)
   const pending = deferred<SessionTimelineObservation[]>()
   histories.mockReturnValueOnce(pending.promise)
 
@@ -238,6 +352,8 @@ it.each(['failure', 'equal revision', 'higher revision', 'previous source'] as c
   'keeps a newer independent read while publishing a late batch %s to its own aliases', async outcome => {
     const first = agent('visible', 'local', 'original'), sibling = agent('second-slot', 'local', 'original')
     const { histories } = harness([first, sibling])
+    observe(first, true)
+    observe(sibling, true)
     const pending = deferred<SessionTimelineObservation[]>()
     histories.mockReturnValueOnce(pending.promise)
     restore(first.hostId)

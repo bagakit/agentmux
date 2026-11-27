@@ -10,8 +10,10 @@ const initial = useAppStore.getState()
 const state = useAppStore.getState
 const observe = () => state().resyncTimeline(presentationId, { observationOnly: true })
 const history = () => state().timelines[presentationId]
+const consumers: Array<() => void> = []
 
 afterEach(() => {
+  for (const release of consumers.splice(0)) release()
   useAppStore.setState(initial, true)
   vi.restoreAllMocks()
 })
@@ -59,7 +61,7 @@ const historyTransports = ['single', 'membership'] as const
 const runReplacement = session(original.hostId, original.control.agentSessionId, 'replacement-run')
 
 async function beginQueuedHistoryRead(transport: typeof historyTransports[number], flushAgentSteerQueue: typeof initial.flushAgentSteerQueue) {
-  useAppStore.setState({ sessions: [original], flushAgentSteerQueue })
+  useAppStore.setState({ sessions: transport === 'single' ? [original] : [], flushAgentSteerQueue })
   if (transport === 'single') {
     const pending = pendingHistory()
     const read = vi.spyOn(api.sessions, 'timeline').mockReturnValue(pending.promise)
@@ -74,6 +76,7 @@ async function beginQueuedHistoryRead(transport: typeof historyTransports[number
   vi.spyOn(api.sessions, 'snapshot').mockResolvedValue({ sessions: [original], recoveryCandidates: [] })
   const read = vi.spyOn(api.sessions, 'timelineObservations').mockReturnValue(pending.promise)
   reconnectToOriginalHost()
+  consumers.push(state().observeTimeline(presentationId, original.control))
   await vi.waitFor(() => expect(read).toHaveBeenCalledExactlyOnceWith([source]))
   useAppStore.setState({ agentSteerQueues: { [presentationId]: originalQueue } })
   return async (value: AgentTimelineSnapshot) => { pending.resolve([{ source, timeline: value }]); await pending.promise }
@@ -193,8 +196,9 @@ it.each(conflictingReplies)('keeps the queue and Run notices after membership re
   const batch = vi.spyOn(api.sessions, 'timelineObservations').mockReturnValue(pending.promise)
   const reportError = vi.spyOn(state(), 'reportError')
   const flushAgentSteerQueue = vi.fn().mockResolvedValue(undefined)
-  useAppStore.setState({ sessions: [original], flushAgentSteerQueue })
+  useAppStore.setState({ sessions: [], flushAgentSteerQueue })
   reconnectToOriginalHost()
+  consumers.push(state().observeTimeline(presentationId, original.control))
 
   try {
     await vi.waitFor(() => expect(batch).toHaveBeenCalledExactlyOnceWith([source]))

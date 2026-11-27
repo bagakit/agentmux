@@ -56,6 +56,7 @@ it('real membership resync preserves equal facts for mounted Focus and admits sa
     pendingAgentLaunches: {}, agentSteerQueues: {}, scratchTopicSnapshots: {}, runtimeEndpointWarnings: [],
     mainSurface: 'agents', agentComposerDrafts: { [agent.id]: 'Original unsent draft' },
     agentFocus: { execution: { sessionId: null, history: [] }, pmo: { sessionId: null } } })
+  const releaseHistory = useAppStore.getState().observeTimeline(agent.id, agent.control)
   const container = document.createElement('div'); document.body.append(container); const root = createRoot(container)
   async function resync() {
     const expected = reads.mock.calls.length + 1
@@ -135,6 +136,7 @@ it('real membership resync preserves equal facts for mounted Focus and admits sa
     try {
       if (process.env.AGENTMUX_MEMBERSHIP_FACTS) writeFileSync(process.env.AGENTMUX_MEMBERSHIP_FACTS, JSON.stringify({ facts, snapshotReads: reads.mock.calls.length }, null, 2))
     } finally {
+      releaseHistory()
       await act(async () => root.unmount()); container.remove(); useAppStore.setState(initial, true)
       vi.restoreAllMocks(); project.mockClear(); vi.unstubAllGlobals()
     }

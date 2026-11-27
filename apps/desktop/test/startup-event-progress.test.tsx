@@ -127,27 +127,32 @@ async function boot(snapshot: RuntimeSnapshot = complete()) {
   retained()
 }
 
-it('publishes original membership before history and preserves an independent history failure', async () => {
+it('publishes original membership before the requested history and defers the hidden Session until opened', async () => {
   const history = deferred<Awaited<ReturnType<typeof api.sessions.timelineObservations>>>()
   releases.push(() => history.resolve([]))
+  const visible = composerSession(ids[0]!), hidden = composerSession(ids[1]!)
+  releases.push(useAppStore.getState().observeTimeline(visible.id, visible.control))
   const read = vi.spyOn(api.sessions, 'timelineObservations').mockReturnValue(history.promise)
+  const openHistory = vi.spyOn(api.sessions, 'timeline').mockResolvedValue({ agentSessionId: hidden.id, revision: 3, items: [] })
   vi.spyOn(api.sessions, 'snapshot').mockResolvedValue(complete())
   dispose = await useAppStore.getState().initialize()
   expect(useAppStore.getState().loading).toBe(false)
   await vi.waitFor(() => expect(read).toHaveBeenCalledOnce())
-  expect(read).toHaveBeenCalledWith(ids.map(agentSessionId => ({ hostId: 'local', agentSessionId })))
+  expect(read).toHaveBeenCalledExactlyOnceWith([{ hostId: 'local', agentSessionId: visible.id }])
   expect(useAppStore.getState().sessions.map(({ id, processState }) => ({ id, processState }))).toEqual(
     ids.map(id => ({ id, processState: 'running' })))
   expect(useAppStore.getState().timelines).toEqual({})
+  expect(openHistory).not.toHaveBeenCalled()
   retained()
 
-  history.resolve([
-    { source: { hostId: 'local', agentSessionId: ids[0]! }, issue: { code: 'HISTORY_READ_FAILED', message: 'Original history unavailable' } },
-    { source: { hostId: 'local', agentSessionId: ids[1]! }, timeline: { agentSessionId: ids[1]!, revision: 3, items: [] } }
-  ])
-  await vi.waitFor(() => expect(useAppStore.getState().timelines[ids[1]!]?.revision).toBe(3))
-  expect(useAppStore.getState().sessions[0]).toMatchObject({ id: ids[0], processState: 'running',
-    timelineObservation: { code: 'HISTORY_READ_FAILED', run: composerSession(ids[0]!).control.run } })
+  history.resolve([{ source: { hostId: 'local', agentSessionId: visible.id },
+    issue: { code: 'HISTORY_READ_FAILED', message: 'Original history unavailable' } }])
+  await vi.waitFor(() => expect(useAppStore.getState().sessions[0]).toMatchObject({ id: visible.id, processState: 'running',
+    timelineObservation: { code: 'HISTORY_READ_FAILED', run: visible.control.run } }))
+  expect(useAppStore.getState().timelines[hidden.id]).toBeUndefined()
+  releases.push(useAppStore.getState().observeTimeline(hidden.id, hidden.control))
+  await vi.waitFor(() => expect(useAppStore.getState().timelines[hidden.id]?.revision).toBe(3))
+  expect(openHistory).toHaveBeenCalledExactlyOnceWith(hidden.control)
   retained()
 })
 
@@ -201,6 +206,8 @@ it('adopts each overflowing background pass and compensates quiet history while 
   const snapshot = vi.mocked(api.sessions.snapshot).mockReturnValueOnce(read.promise).mockReturnValue(later.promise)
   const history: AgentTimelineSnapshot = { agentSessionId: ids[0]!, revision: 3, items: [item(ids[0]!, 2), item(ids[0]!, 3)] }
   const timeline = vi.spyOn(api.sessions, 'timeline').mockResolvedValue(history)
+  useAppStore.setState({ timelines: { [ids[0]!]: { agentSessionId: ids[0]!, revision: 0, items: [] } } })
+  releases.push(useAppStore.getState().observeTimeline(ids[0]!, composerSession(ids[0]!).control))
   listener(reconnect())
   listener(status(ids[0]!, 50, 'done')); listener(timelineEvent(2)); listener(timelineEvent(3)); storm()
   read.resolve(complete()); await ticks()
