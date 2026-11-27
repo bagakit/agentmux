@@ -27,10 +27,14 @@ it('the shared live reader delivers a captured update while the observed native 
     readAgentConversation: f.client.readAgentConversation.bind(f.client),
     readConversationChanges: f.client.readConversationChanges.bind(f.client),
     releaseConversationView: f.client.releaseConversationView.bind(f.client),
-    observeConversation: async (request, listener) => {
-      const controller = new AbortController()
-      if (request.view) { notify = listener; startup.resolve() }
-      return { ...opening, closed: controller.signal, dispose: () => controller.abort() }
+    observeConversation: async (request, listener, options) => {
+      // Let the real opening join. After both initial records arrive, the test supplies the two live invalidations in order.
+      const handle = await f.client.observeConversation(request, event => { if (!notify) listener(event) }, options)
+      if (request.view && handle.scope.sources.some(source => source.kind === 'captured' && source.epoch)) {
+        notify = listener
+        startup.resolve()
+      }
+      return handle
     }
   }
   const target = document.createElement('div'), root = createRoot(target)
@@ -42,6 +46,12 @@ it('the shared live reader delivers a captured update while the observed native 
   try {
     await act(async () => root.render(createElement(Probe)))
     await act(async () => startup.promise)
+    await vi.waitFor(async () => {
+      await act(async () => {})
+      expect(target.textContent).toContain('initial-native')
+      expect(target.textContent).toContain('initial-captured')
+      expect(view?.loading).toBe(false)
+    })
     const originalView = view!.snapshot!.window.id
     await appendFile(f.path, jsonl([row('new-native')]))
     await captured('new-captured')
