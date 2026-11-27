@@ -12,22 +12,28 @@ import { ensureMacosHostService, inspectMacosHostProcess, macosHostService, maco
   reloadReplacedMacosHost } from '../../host/dist/macos-service.js'
 
 assert.equal(process.platform + '-' + process.arch, 'darwin-arm64')
-assert.ok(process.argv.slice(2).every(arg => arg === '--foreground' || arg === '--slow-host'))
+assert.ok(process.argv.slice(2).every(arg => arg === '--foreground' || arg === '--slow-host' || arg === '--separate-mesh'))
 const foreground = process.argv.includes('--foreground')
 const slowHost = process.argv.includes('--slow-host')
+const separateMesh = process.argv.includes('--separate-mesh')
 const exec = promisify(execFile)
 const root = await mkdtemp(join(await realpath(tmpdir()), 'amux-reload-'))
-const runtime = join(root, 'r'), state = join(root, 's'), socket = join(runtime, 'control.sock')
-const store = join(state, 'sessions.json')
+const runtime = join(root, 'r'), profile = join(root, separateMesh ? 'profile.new-identity' : 's'), socket = join(runtime, 'control.sock')
+const state = separateMesh ? join(profile, 'runtime-state') : profile
+const store = join(profile, 'sessions.json')
 const app = join(root, 'AgentMux.app'), backup = join(root, 'Previous.app'), staged = join(root, 'Candidate.app')
 const relativeExecutable = 'Contents/MacOS/AgentMux', relativeEntry = 'Contents/Resources/app/out/main/agentmux-host.js'
 const host = pathToFileURL(resolve(import.meta.dirname, '../../host/dist/index.js')).href
 const daemonPath = resolve(import.meta.dirname, '../../../packages/core/vendor/ctxmux/darwin-arm64/bin/ctxmuxd')
 for (const key of Object.keys(process.env)) if (/^(AGENTMUX_|CTXMUX_)/u.test(key)) delete process.env[key]
-Object.assign(process.env, { AGENTMUX_RUNTIME_DIRECTORY: runtime, AGENTMUX_STATE_DIRECTORY: state,
-  AGENTMUX_MESSAGE_QUEUE_PATH: join(state, 'messages.ndjson') })
+const environment = { AGENTMUX_RUNTIME_DIRECTORY: runtime, AGENTMUX_STATE_DIRECTORY: state,
+  AGENTMUX_MESSAGE_QUEUE_PATH: join(profile, 'messages.ndjson') }
+Object.assign(process.env, separateMesh ? {
+  AGENTMUX_RUNTIME_DIRECTORY: join(root, 'ambient-runtime'), AGENTMUX_STATE_DIRECTORY: join(root, 'ambient-state')
+} : environment)
 const service = macosHostService({ executable: join(app, relativeExecutable), entrypoint: join(app, relativeEntry),
-  socketPath: socket, storePath: store, mobileBuildDirectory: join(app, 'Contents/Resources/app/out/mobile') })
+  socketPath: socket, storePath: store, mobileBuildDirectory: join(app, 'Contents/Resources/app/out/mobile'),
+  ...(separateMesh ? { environment } : {}) })
 let daemon, previousHost, rpc, client
 const delay = ms => new Promise(done => setTimeout(done, ms))
 async function observe(read, matches, label) {
@@ -80,7 +86,8 @@ try {
   await rename(staged, app)
   const wrongStore = { ...service, storePath: join(state, 'unrelated-sessions.json') }
   await assert.rejects(reloadReplacedMacosHost(wrongStore), /not confirmed for this installation and Store/u)
-  const identities = ['semantic-runtime.json', 'semantic-runtime.json.original'].map(name => join(state, name))
+  if (separateMesh) await assert.rejects(reloadReplacedMacosHost(service, 'another-saved-runtime'), { code: 'RUNTIME_OWNER_MISMATCH' })
+  const identities = ['semantic-runtime.json', 'semantic-runtime.json.original'].map(name => join(profile, name))
   for (const held of [identities.slice(0, 1), identities]) {
     for (const identity of held) await rename(identity, identity + '.fixture-held')
     try {
@@ -92,14 +99,13 @@ try {
   }
   const wrongRuntime = join(root, 'wrong-runtime')
   await mkdir(wrongRuntime, { mode: 0o700 })
-  process.env.AGENTMUX_RUNTIME_DIRECTORY = wrongRuntime
-  try { await assert.rejects(reloadReplacedMacosHost(service), /original CtxMux Runtime could not be confirmed/u) }
-  finally { process.env.AGENTMUX_RUNTIME_DIRECTORY = runtime }
+  const wrongNative = { ...service, environment: { ...service.environment, AGENTMUX_RUNTIME_DIRECTORY: wrongRuntime } }
+  await assert.rejects(reloadReplacedMacosHost(wrongNative, before.runtimeId), /original CtxMux Runtime could not be confirmed/u)
   await connect()
   assert.equal((await owner()).processId, before.processId, 'An unconfirmed installation leaves the original Host available')
   await disconnect()
   const reloadStartedAt = Date.now()
-  await reloadReplacedMacosHost(service)
+  await reloadReplacedMacosHost(service, separateMesh ? before.runtimeId : undefined)
   const reloadMs = Date.now() - reloadStartedAt
   if (slowHost) assert.ok(reloadMs >= 12_500, 'The concrete replacement endpoint opened after the old readiness window')
   await connect()
@@ -114,7 +120,7 @@ try {
   assert.equal(resumed.run.pid, baseline.run.pid)
   assert.equal(resumed.run.state, 'running')
   const input = 'after-finder-swap\n'
-  await client.writeTerminal(run, { operationId: 'finder-original-pty-input', ownerInstanceId: after.ctxmux.instanceId,
+  await client.writeTerminal({ runId: run.runId }, { operationId: 'finder-original-pty-input', ownerInstanceId: after.ctxmux.instanceId,
     expectedByte: resumed.run.acceptedInputBytes, data: input })
   await observe(() => client.readRunReplay(run, 0, 'raw'),
     replay => replay.replay.some(chunk => Buffer.from(chunk.dataBytes).toString().includes(input.trim())),
@@ -125,7 +131,7 @@ try {
   await reloadReplacedMacosHost(service)
   await connect()
   assert.equal((await owner()).processId, after.processId, 'The refreshed Host is stable on another opening')
-  console.log(JSON.stringify({ mode: foreground ? 'foreground' : 'launchd', reloadMs, originalRuntime: before.runtimeId,
+  console.log(JSON.stringify({ mode: foreground ? 'foreground' : 'launchd', scope: separateMesh ? 'separate-mesh' : 'default', reloadMs, originalRuntime: before.runtimeId,
     hostPidBefore: before.processId, hostPidAfter: after.processId, nativeInstance: after.ctxmux.instanceId,
     nativePid: daemon.pid, originalRun: run.runId, originalPtyPid: resumed.run.pid, mesh: 'ready' }))
 } finally {

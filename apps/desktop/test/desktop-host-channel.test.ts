@@ -1,4 +1,5 @@
 import { join } from 'node:path'
+import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { Socket } from 'node:net'
 import { afterEach, expect, it, vi } from 'vitest'
 import { rpcOwnerFixture } from '../../../packages/core/test/helpers/public-rpc-owner.js'
@@ -9,6 +10,10 @@ import { AgentMuxError } from '../../../packages/core/src/errors.js'
 import type { RpcForwardingAuthority } from '../../../packages/core/src/rpc-forwarding.js'
 import { RuntimeController } from '../src/main/runtime-controller.js'
 import { connectDesktopAgentMuxHost, configuredDesktopAgentMuxHost, callOriginalDesktopHost, subscribeOriginalDesktopHost } from '../src/main/desktop-host.js'
+import { localMeshIdentity } from '../src/main/local-identity-setup.js'
+import { localMeshIdentityNamespace } from '../src/main/local-mesh-namespace.js'
+import { semanticRuntimeAuthority } from '../../../packages/core/src/semantic-runtime-identity.js'
+import { WorkbenchUserStateStore } from '../src/main/workbench-user-state.js'
 import type { AppConfig, SessionControl } from '../src/shared/contracts.js'
 
 const platform = vi.hoisted(() => ({ probes: 0, start: undefined as undefined | (() => Promise<unknown>), reload: vi.fn() }))
@@ -78,8 +83,61 @@ it.each(['installed', 'development', 'mounted'])('only an installed Desktop prep
   if (location !== 'installed') {
     expect(platform.reload).not.toHaveBeenCalled()
   } else {
-    expect(platform.reload).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ executable, storePath: f.store.path, socketPath: f.socketPath }))
+    expect(platform.reload).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ executable, storePath: f.store.path, socketPath: f.socketPath }), undefined)
   }
+})
+
+it('uses the saved separate Mesh Runtime for startup maintenance and leaves its healthy reads available after an unconfirmed upgrade', async () => {
+  const f = await fixture()
+  const profile = join(f.root, 'desktop-profile')
+  await mkdir(profile, { mode: 0o700 })
+  const scope = await localMeshIdentityNamespace(profile)
+  await mkdir(scope.runtime, { mode: 0o700 }); cleanup.push(() => rm(scope.runtime, { recursive: true }))
+  await mkdir(scope.profile, { mode: 0o700 })
+  const identity = { schema: 'agentmux.semantic-runtime.v1', runtimeId: f.owner.runtimeId,
+    authority: semanticRuntimeAuthority(scope.profile, scope.storePath, scope.environment) }
+  await writeFile(join(scope.profile, 'semantic-runtime.json'), JSON.stringify(identity), { mode: 0o600 })
+  const hosted = new AgentMuxHostedRuntimeService(f.client, scope.storePath, () => f.owner)
+  cleanup.push(() => hosted.dispose())
+  const server = new AgentMuxControlServer({ socketPath: scope.socketPath,
+    hostedRuntime: () => hosted,
+    meshState: { directory: scope.profile, owner: { runtimeId: f.owner.runtimeId, ownerInstanceId: f.owner.ownerInstanceId } } })
+  cleanup.push(() => server.stop())
+  const workbench = new WorkbenchUserStateStore(join(profile, 'workbench-user-state.json'))
+  await workbench.write(JSON.stringify({ version: 1, state: { meshGatewayRuntimeId: f.owner.runtimeId, meshDeviceLinks: 'broken other setting' } }))
+  const selected = await workbench.readSavedMeshRuntimeId()
+  expect(selected).toBe(f.owner.runtimeId)
+  await expect(workbench.meshDiagnosticSettings()).rejects.toThrow()
+
+  const executable = '/Applications/AgentMux.app/Contents/MacOS/AgentMux'
+  const previous = Object.getOwnPropertyDescriptor(process, 'execPath')!
+  Object.defineProperty(process, 'execPath', { ...previous, value: executable })
+  cleanup.push(() => { Object.defineProperty(process, 'execPath', previous) })
+  platform.reload.mockRejectedValueOnce(new AgentMuxError('Private Native was not confirmed', 'HOST_SERVICE_UNCONFIRMED'))
+  const warning = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  const separate = localMeshIdentity(profile, true)
+  await separate.maintainSelected(f.owner.runtimeId)
+  expect(platform.reload).not.toHaveBeenCalled()
+  Object.defineProperty(process, 'execPath', previous)
+  await server.start()
+  Object.defineProperty(process, 'execPath', { ...previous, value: executable })
+  const source = () => separate.call(f.owner.runtimeId, 'mesh.inspect', {}, { signal: AbortSignal.timeout(3000) })
+  expect((await source()).owner.runtimeId).toBe(f.owner.runtimeId)
+  expect(platform.reload).not.toHaveBeenCalled()
+  await Promise.all([separate.maintainSelected(selected!), separate.maintainSelected(selected!)])
+  expect(platform.reload).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    executable, socketPath: scope.socketPath, storePath: scope.storePath, environment: scope.environment
+  }), f.owner.runtimeId)
+  expect(warning).toHaveBeenCalledOnce()
+  expect((await source()).owner.runtimeId).toBe(f.owner.runtimeId)
+  await expect(separate.prepare('another-runtime')).rejects.toMatchObject({ code: 'RUNTIME_OWNER_MISMATCH' })
+  expect(platform.reload).toHaveBeenCalledOnce()
+
+  await expect(separate.prepare(f.owner.runtimeId)).resolves.toMatchObject({ runtimeId: f.owner.runtimeId })
+  expect(platform.reload).toHaveBeenCalledTimes(2)
+  expect(platform.reload).toHaveBeenLastCalledWith(expect.objectContaining({
+    socketPath: scope.socketPath, storePath: scope.storePath, environment: scope.environment
+  }), f.owner.runtimeId)
 })
 
 it('prepares the real Desktop channel once for cold startup and all warm input and reader consumers', async () => {
