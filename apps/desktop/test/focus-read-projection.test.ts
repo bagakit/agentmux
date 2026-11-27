@@ -3,7 +3,9 @@ import { beforeEach, expect, it, vi } from 'vitest'
 import { createWorkspaceLayout } from '@agentmux/layout'
 import { folderSpaceFacts } from '@agentmux/core/space-folder'
 import { parseFocusResult } from '@agentmux/core/focus-control'
+import { msUntilSemanticStatusStale } from '@agentmux/core/agent-status'
 import { readFocusGroups } from '../src/renderer/src/lib/focus-read-projection'
+import * as projectLanes from '../src/renderer/src/lib/focus-project-lanes'
 import { api } from '../src/renderer/src/lib/api'
 import { useAppStore, agentRegionExecution, agentRegionLocationsKnown, currentCoreSpatialGraph } from '../src/renderer/src/store'
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
@@ -81,6 +83,36 @@ it('content updates retain continuation while source or member changes explicitl
   const changed = read(params)
   expect(changed).toMatchObject({ status: 'changed', items: [], nextCursor: null })
   expect(changed.issues).toContainEqual(expect.objectContaining({ code: 'FOCUS_CONTINUATION_CHANGED' }))
+})
+
+it('the original focus.read control pages hold membership without rereading unrelated groups or aging status', async () => {
+  const at = Date.now()
+  const status = { state: 'working' as const, source: 'native-hook' as const, observedAt: at }
+  const derive = vi.spyOn(projectLanes, 'deriveFocusProjectLanes')
+  vi.useFakeTimers({ toFake: ['Date'] })
+  try {
+    useAppStore.setState(state => ({ sessions: state.sessions.map(session => session.id === 'b' ? { ...session, status } : session) }))
+    const execute = async (params: Parameters<typeof readFocusGroups<'focus.read'>>[1]['params']) => {
+      const result = await useAppStore.getState().executeControl({ schemaVersion: 5, requestId: 'original-read', operation: 'focus.read',
+        input: params, source })
+      if (result.operation !== 'focus.read') throw new Error('Expected the actual focus.read control')
+      return result.page
+    }
+    const first = await execute({ ...all, limit: 1 })
+    const known = await execute({ scope, selection: { kind: 'members', references: [ref('b')] } })
+    expect(known.items[0]?.state?.semantic).toBe('active')
+    expect(first.nextCursor).toBeTypeOf('string')
+    expect(derive).toHaveBeenCalledTimes(1)
+    useAppStore.setState({ agentComposerDrafts: { unrelated: 'Keep this original unsent input' } })
+    vi.setSystemTime(at + msUntilSemanticStatusStale(status, at) + 1)
+    const next = await execute({ ...all, limit: 1, cursor: first.nextCursor! })
+    expect(next.status).toBe('observed')
+    expect(next.items[0]).toMatchObject({ reference: ref('b'), availability: 'observed', state: { process: 'running', semantic: 'unknown' } })
+    expect(derive).toHaveBeenCalledTimes(1)
+  } finally {
+    vi.useRealTimers()
+    derive.mockRestore()
+  }
 })
 
 it('unrelated unavailable sources do not withdraw a confirmed project read', () => {
