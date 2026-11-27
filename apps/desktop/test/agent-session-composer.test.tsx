@@ -98,6 +98,7 @@ import type { AgentComposerProps, ComposerSuggestion } from '@agentmux/client-ui
 import { AgentComposer } from '@agentmux/client-ui/components/AgentComposer'
 import { SessionMailbox } from '../src/renderer/src/components/SessionMailbox.js'
 import { PosturePicker } from '../src/renderer/src/components/PosturePicker.js'
+import { postureControlDigest } from '@agentmux/core/agent-posture'
 import { parseComposerDraft } from '@agentmux/client-ui/composer-semantic-reference'
 
 function mailboxBoundary(props: ComponentProps<typeof AgentSessionComposer>): ReactElement<ComponentProps<typeof SessionMailbox>> {
@@ -572,7 +573,12 @@ describe('AgentSessionComposer adapter', () => {
     const clear = renderComponentBoundary(AgentSessionComposer, { sessionId: 'agent-1' })
     expect(posturePicker(clear)?.props.onSet, '没有卡片时姿态该是可用的').toBeTypeOf('function')
     posturePicker(clear)?.props.onSet('always-approve')
-    expect(fixture.state.setPosture).toHaveBeenCalledWith('agent-1', 'always-approve')
+    expect(fixture.state.setPosture).toHaveBeenCalledWith(fixture.state.sessions[0]!.control, {
+      modeId: 'always-approve',
+      providerId: 'grok',
+      controlId: 'approval',
+      expectedControlDigest: postureControlDigest(postureCatalogEntry().postureControl!)
+    })
   })
 
   it('offers an explicit restore-and-send attempt without claiming a disconnected Agent already accepts input', () => {

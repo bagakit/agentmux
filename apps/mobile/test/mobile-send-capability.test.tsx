@@ -12,6 +12,7 @@ import { AgentMuxHostedRuntimeService } from '../../../packages/core/src/hosted-
 import { connectHostedAgentMux } from '../../../packages/core/src/hosted-client'
 import { AgentTerminalScreen } from '../../../packages/core/src/agent-terminal-screen'
 import { AgentMuxError } from '../../../packages/core/src/errors'
+import { postureControlDigest } from '../../../packages/core/src/agent-posture'
 import type { AgentInputSubmissionReceipt } from '../../../packages/core/src/agent-input-wait'
 import type { AgentPromptExecutionEvidence } from '../../../packages/core/src/types'
 import type { AgentScreenEvidenceStore } from '../../../packages/core/src/screen-evidence'
@@ -314,6 +315,58 @@ describe('public Provider capability controls one fresh explicit mobile Send', (
     await click(button(view.element, 'Interrupt the current turn'))
     expect(f.signalAgent).toHaveBeenCalledTimes(2)
     expect(view.element.textContent).toContain('对话已变化，没有发送中断')
+  })
+
+  it('submits the posture declaration displayed before a Host changes its description', async () => {
+    const f = fixture(), current = f.sessions.get('session-original')!
+    f.sessions.set(current.agentSessionId, { ...current, providerId: 'grok' })
+    const declared = new AgentProviderRegistry().get('grok').catalog.postureControl!
+    const changed = { ...declared, modes: declared.modes.map(mode => ({ ...mode, description: 'The original mode changed' })) }
+    const freshDigest = postureControlDigest(changed)
+    const inspect = f.inspectAgentPosture.getMockImplementation()!
+    f.inspectAgentPosture.mockImplementation(async input => {
+      const result = await inspect(input)
+      return result.kind === 'declaration' ? { ...result, control: changed, controlDigest: freshDigest } : result
+    })
+    const apply = f.setAgentPosture.getMockImplementation()!
+    f.setAgentPosture.mockImplementation(async input => {
+      if (input.expectedControlDigest !== freshDigest) throw new AgentMuxError('The Provider posture declaration changed.', 'STALE_POSTURE_CONTROL')
+      return apply(input)
+    })
+    const view = await originalSurface(f, current.agentSessionId)
+    await paste(view.element, 'Original draft remains')
+    await click(view.element.querySelector<HTMLButtonElement>('.mobile-posture-picker button')!)
+    await click(document.querySelector<HTMLButtonElement>('.mobile-posture-menu__item')!)
+    expect(f.setAgentPosture).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      expectedControlDigest: postureControlDigest(declared),
+      target: expect.objectContaining({ agentSessionId: current.agentSessionId, expectedRun: current.run })
+    }))
+    expect(view.element.textContent).toContain('The Provider posture declaration changed.')
+    expect(editor(view.element).textContent).toBe('Original draft remains')
+    expect(f.submit).not.toHaveBeenCalled()
+  })
+
+  it('checks the same original posture receipt without resending after a reply is lost', async () => {
+    const f = fixture(), session = f.sessions.get('session-original')!
+    f.sessions.set(session.agentSessionId, { ...session, providerId: 'grok' })
+    f.setAgentPosture.mockRejectedValueOnce(new Error('Original Host reply was lost.'))
+    let view = await originalSurface(f, session.agentSessionId)
+    await paste(view.element, '原草稿保持可用')
+    const choose = async () => {
+      await click(view.element.querySelector<HTMLButtonElement>('.mobile-posture-picker button')!)
+      await click(document.querySelector<HTMLButtonElement>('.mobile-posture-menu__item')!)
+    }
+    await choose()
+    expect(f.setAgentPosture).toHaveBeenCalledTimes(1)
+    const operationId = f.setAgentPosture.mock.calls[0]![0].operationId
+    expect(view.element.textContent).toContain(operationId)
+    await view.render(null)
+    view = await originalSurface(f, session.agentSessionId)
+    await choose()
+    expect(f.inspectAgentPosture).toHaveBeenLastCalledWith({ hostId: 'local', agentSessionId: session.agentSessionId, operationId })
+    expect(f.setAgentPosture).toHaveBeenCalledTimes(1)
+    expect(editor(view.element).textContent).toBe('原草稿保持可用')
+    expect(f.submit).not.toHaveBeenCalled()
   })
 
   it.each(['exited', 'interrupted'] as const)('omits raw posture on an authoritatively %s Run while typed Send and draft remain usable', async process => {

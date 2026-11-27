@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { spawn } from 'node:child_process'
 import { afterEach, expect, it, vi } from 'vitest'
-import { postureControlDigest } from '../src/agent-posture.js'
+import { postureChoice, postureControlDigest } from '../src/agent-posture.js'
 import { AgentMuxError } from '../src/errors.js'
 import { isObjectId } from '../src/object-id.js'
 import type { AgentProvider } from '../src/agent-provider.js'
@@ -240,6 +240,24 @@ it.each(['paste', 'posture'] as const)('records the actual public %s entry and e
   else expect(actual.transaction).toBeNull()
   expect(snapshot.byteLength).toBe(typeof actual.data === 'string' ? Buffer.byteLength(actual.data) : actual.data.byteLength)
   expect(JSON.stringify(snapshot)).not.toContain('private pasted')
+})
+
+it('checks the posture declaration the user selected before planning any input', async () => {
+  const h = await fixture()
+  const provider = h.client.providers.get('codex')
+  const previous = Object.getOwnPropertyDescriptor(provider, 'catalog')!
+  const selected = { id: 'original-control', label: 'Permission', modes: [{ id: 'once', label: 'Ask each time' }] }
+  Object.defineProperty(provider, 'catalog', { ...previous, value: { ...provider.catalog,
+    postureControl: { ...selected, modes: [{ id: 'once', label: 'Allow future use' }] } } })
+  cleanup.push(async () => { Object.defineProperty(provider, 'catalog', previous) })
+  const plan = vi.spyOn(provider, 'planPostureSet')
+  const operationId = 'stale-posture-choice'
+  const { providerId, ...choice } = postureChoice('codex', selected, 'once')
+  await expect(h.client.setAgentPosture({ target: { ...h.target, hostId: 'local', runtimeId: 'private-runtime', providerId },
+    operationId, ...choice },
+  { actor: { kind: 'user', id: 'private-user' } })).rejects.toMatchObject({ code: 'STALE_POSTURE_CONTROL' })
+  expect(plan).not.toHaveBeenCalled()
+  expect(h.writes).toEqual([])
 })
 
 it('keeps empty/wrong-Run inputs and protocol handoff unchanged', async () => {
