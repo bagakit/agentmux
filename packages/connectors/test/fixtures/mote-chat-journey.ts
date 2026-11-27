@@ -278,7 +278,7 @@ export async function moteChatJourneyFixture(strangerMessageLimit = 1, conversat
     const headless = { get server() { return server }, client: hosting.client, ownerIdentity: () => execution === 'remote'
       ? { runtimeId: 'fixture-hosting-runtime', ownerInstanceId: hostingOwnerInstanceId } : { runtimeId: 'fixture-original-core', ownerInstanceId: hostingOwnerInstanceId } } as core.AgentMuxHeadlessRuntime
     if (mainMode) {
-      connectionOwner = createHostConnectionOwner({ directory: join(original.root, 'connectors'), adapters: [adapter], spatial, moteMain: () => main, ...(executionReader ? { clients: () => [{ hostId: mainHostId, client: executionReader! }, { hostId: 'same-runtime-alias', client: executionReader! }] } : {}),
+      connectionOwner = createHostConnectionOwner({ directory: join(original.root, 'connectors'), adapters: [adapter], spatial, moteConfigurationPath: configurationPath, moteMain: () => main, ...(executionReader ? { clients: () => [{ hostId: mainHostId, client: executionReader! }, { hostId: 'same-runtime-alias', client: executionReader! }] } : {}),
         moteChat: { agents, assertTarget: desktopAgents.assertTarget, assertReady: desktopAgents.assertReady, member: createHostMoteMembership(spatial) } })
       await connectionOwner.start(headless)
       services = await connectionOwner.services()

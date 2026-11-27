@@ -1,7 +1,15 @@
 import { expect, it, vi } from 'vitest'
+import { realpath, unlink, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { connectAgentMuxRpc } from '@agentmux/core'
 import { moteChatDiagnosisKey } from '@agentmux/core/mote-chat'
+import { ScratchTopics } from '@agentmux/host/mote-resources'
+import { saveObjectAvatarFile } from '../../../apps/host/src/object-avatar-files.js'
+import { imagePng } from '../../../apps/desktop/test/fixtures/mote-identity-image.js'
+import { FeishuAdapter } from '../src/adapters/feishu/index.js'
 import { moteChatJourneyFixture as journey } from './fixtures/mote-chat-journey.js'
+import { feishuConfig, feishuPayload, feishuSdkTransport } from './fixtures/feishu.js'
+import { feishuCardElements, feishuPublicationHttp } from './fixtures/feishu-publication.js'
 import { objectCliEnvironment, runCompiledObjectCli } from '../../core/test/helpers/object-cli-rpc.js'
 
 const fixture = (protocol: 'feishu' | 'signed-room' = 'feishu') => journey(4, 60_000, 'headless', false, 'grok', undefined, 'bound', protocol)
@@ -71,6 +79,83 @@ it('discovers the exact reply capability in trusted input and sends through the 
   expect(speechEffects()).toHaveLength(1)
   expect(f.inner.kernel.input).toHaveBeenCalledOnce()
 })
+
+it('keeps the exact renamed Main author in Feishu private replies while its optional avatar is slow or missing', async () => {
+  const socket = feishuSdkTransport(), author = 'original-external-user', room = 'oc_original_private'
+  const platform = await feishuPublicationHttp(call => {
+    if (call.path.includes('/application/v6/')) return { status: 200, body: { code: 0, data: { app: { app_id: feishuConfig.application.appId, creator_id: author } } } }
+    if (call.path.endsWith('/im/v1/images')) return { status: 200, body: { code: 0, data: { image_key: 'img_original_mote' } } }
+  })
+  try {
+    const f = await journey(0, 60_000, 'headless', false, 'grok', undefined, 'bound', 'signed-room', 'local', {
+      adapter: new FeishuAdapter({ http: platform.http }), application: feishuConfig.application, credential: 'fixture-credential',
+    }, false)
+    await vi.waitFor(() => expect(socket.sockets).toHaveLength(1))
+    const { configuration } = await f.cli('inspect', { target: f.target })
+    const saved = await f.cli('configure', { operationId: 'confirm-original-creator', target: f.target,
+      expectedRevision: configuration.revision, expectedConnectionRevision: 1, refreshCreator: true, values: configuration.values })
+    expect(saved.configuration.creator).toMatchObject({ userId: author })
+    const originalDirectory = await realpath(f.topic.physicalDirectoryPath!)
+    const image = await saveObjectAvatarFile(originalDirectory, imagePng())
+    await writeFile(f.configurationPath, JSON.stringify({ ...f.config, appearance: { spaceObjectIcons: { [f.target.spaceId]: image } } }))
+    const rename = (name: string, expectedNameRevision: number) => f.sdk.call('agent.rename', {
+      agentSessionId: 'original-main', name, expectedNameRevision, operationId: 'name-' + expectedNameRevision,
+    })
+    async function send(id: string) {
+      const event = feishuPayload({ chat_type: 'p2p', chat_id: room, message_id: id, mentions: [], content: JSON.stringify({ text: 'Original private question' }) })
+      event.header.event_id = 'event-' + id
+      platform.seedParent(id, room)
+      await socket.receive(event)
+      const source = await vi.waitFor(async () => {
+        const intake = (await f.records()).find(record => record.externalMessageId === id)
+        expect(intake?.input?.agentSessionId).toBe('original-main')
+        return intake!
+      })
+      await delivered(f, source.ingressId)
+      const selector = ['--source', source.input!.messageId, '--operation-id', 'reply-' + id]
+      const body = 'Original reply for ' + id.replaceAll('-', ' ')
+      expect(await connectionReplyCli(f, f.endpoint.path, [...selector, '--text', body])).toMatchObject({ ok: true })
+      await vi.waitFor(async () => {
+        expect(await connectionReplyCli(f, f.endpoint.path, ['inspect', ...selector])).toMatchObject({
+          ok: true, result: { deliveries: [{ state: 'confirmed', address: { replyToMessageId: source.externalMessageId } }] },
+        })
+      })
+      const replies = platform.messageCalls().filter(call => call.method === 'POST' && call.path === '/open-apis/im/v1/messages/' + encodeURIComponent(id) + '/reply')
+      expect(replies).toHaveLength(1)
+      const card = JSON.parse(JSON.parse(replies[0]!.body).content)
+      const elements = feishuCardElements(card)
+      expect(elements.map(element => element.content)).toContain(body)
+      return elements[0]
+    }
+
+    await rename('Original Main', 0)
+    expect(await send('before-rename')).toMatchObject({ text: { content: 'Original Main · Agent' }, icon: { tag: 'custom_icon', img_key: 'img_original_mote' } })
+    await rename('Renamed Main', 1)
+    expect(await send('after-rename')).toMatchObject({ text: { content: 'Renamed Main · Agent' }, icon: { tag: 'custom_icon', img_key: 'img_original_mote' } })
+    await unlink(join(originalDirectory, '.agentmux', 'avatars', image.fileName))
+    expect(await send('missing-avatar')).toMatchObject({ text: { content: 'Renamed Main · Agent' }, icon: { tag: 'standard_icon', token: 'robot_outlined' } })
+    expect(platform.calls.filter(call => call.path.endsWith('/im/v1/images'))).toHaveLength(1)
+    await saveObjectAvatarFile(originalDirectory, imagePng())
+
+    const pending = Promise.withResolvers<void>()
+    const read = ScratchTopics.prototype.avatarTargetDirectory
+    const slow = vi.spyOn(ScratchTopics.prototype, 'avatarTargetDirectory').mockImplementation(async function (this: ScratchTopics, ...args) {
+      await pending.promise
+      return read.apply(this, args)
+    })
+    try {
+      expect(await send('avatar-reading')).toMatchObject({ text: { content: 'Renamed Main · Agent' } })
+      await rename('Latest Main', 2)
+      expect(await send('renamed-during-avatar-read')).toMatchObject({
+        text: { content: 'Latest Main · Agent' }, icon: { tag: 'standard_icon', token: 'robot_outlined' },
+      })
+      expect(slow).toHaveBeenCalledOnce()
+    } finally {
+      pending.resolve()
+      slow.mockRestore()
+    }
+  } finally { await platform.close() }
+}, 30_000)
 
 it('retains confirmed Feishu body delivery when the native address details are missing or different', async () => {
   let room: string | undefined

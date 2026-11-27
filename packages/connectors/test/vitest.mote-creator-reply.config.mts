@@ -11,6 +11,7 @@ const variants: Record<string, { path: string; before: string; after: string; al
   hint: { path: 'packages/core/src/agent-message-input.ts', before: "moteReply ? renderAmuxProtocol('channel-input', 'private-reply', { mid: envelope.messageId })", after: "moteReply ? undefined" },
   'private-reply-diagnosis': { path: 'packages/connectors/src/mote-chat-diagnosis.ts', before: 'reply = owner.replyStatus(target, record.ingressId)', after: 'reply = undefined' },
   'connection-reply': { path: 'packages/core/src/public-rpc-service.ts', before: 'if (isConnectionReplyMethod(method)) {', after: 'if (false && isConnectionReplyMethod(method)) {' },
+  'discard-known-name': { path: 'packages/connectors/src/publication-host.ts', before: 'catch { signal.throwIfAborted(); return observed }', after: 'catch { signal.throwIfAborted(); return {} }' },
   'original-message-route': { path: 'packages/core/src/public-rpc-service.ts', before: "if ('sourceMessageId' in input && input.sourceMessageId !== undefined &&", after: "if (false && 'sourceMessageId' in input && input.sourceMessageId !== undefined &&" },
   'source-ingress': { path: 'packages/core/src/public-rpc-service.ts', before: ' || original.ingressId !== ingress.ingressId', after: '' },
   consumer: { path: 'packages/connectors/src/connection-services.ts', before: 'publication: () => publication', after: 'publication: () => undefined' },
