@@ -27,7 +27,7 @@ const NO_PATHS: ReadonlySet<string> = new Set()
 /** Provider ids name capabilities within the original execution Host's catalog. */
 export function sessionProviderCatalogEntry(state: {
   providerCatalogsByHost: Readonly<Record<string, readonly AgentCatalogEntry[]>>
-}, session: SessionSnapshot | undefined): AgentCatalogEntry | undefined {
+}, session: Pick<AgentSessionSnapshot, 'kind' | 'control' | 'providerId'> | { kind: 'terminal' } | undefined): AgentCatalogEntry | undefined {
   if (session?.kind === 'agent') {
     return state.providerCatalogsByHost[session.control.hostId]?.find(entry => entry.id === session.providerId)
   }
