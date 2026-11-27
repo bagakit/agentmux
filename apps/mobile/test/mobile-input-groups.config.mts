@@ -20,9 +20,10 @@ export default defineConfig({ ...base, cacheDir: '.cache/mobile-input-groups', p
       'discard-reading': ['const selectedOriginal = selection?.scope === historyScope ? selection.message : null', 'const selectedOriginal = null as AgentSessionUserMessage | null'],
       'ignore-consensus': ['inputGroup={item => mailboxGroups.get(inputMailboxItemKey(hostId, item))}', 'inputGroup={() => undefined}'],
       'duplicate-copy': ['<ConversationMessage {...reading} copyInParent', '<ConversationMessage {...reading}'],
-      'retain-other-host': ['<MobileMailbox key={historyConnection.current.generation} client={client}', '<MobileMailbox client={client}']
+      'retain-other-host': ['<MobileMailbox key={historyConnection.current.generation} client={client}', '<MobileMailbox client={client}'],
+      'repeat-observed-wait': ['!representedByConversation(attempt) ? renderPromptAttempt', 'true ? renderPromptAttempt']
     }
-    if (mutation && file === (mutation === 'retain-other-host' ? surface : mailbox)) {
+    if (mutation && file === (['retain-other-host', 'repeat-observed-wait'].includes(mutation) ? surface : mailbox)) {
       const change = changes[mutation]
       if (!change || source.split(change[0]).length !== 2) throw Error('Unknown or non-unique Mobile input mutation: ' + mutation)
       code = source.replace(...change)
@@ -33,5 +34,5 @@ export default defineConfig({ ...base, cacheDir: '.cache/mobile-input-groups', p
     return code === source ? undefined : { code, map: null }
   }
 }, ...base.plugins!], test: { ...base.test, setupFiles: ['apps/mobile/test/device-locks.ts'], include: [
-  'apps/mobile/test/mobile-input-groups.test.tsx', 'apps/mobile/test/mobile-input-history.test.tsx'
+  'apps/mobile/test/mobile-input-groups.test.tsx', 'apps/mobile/test/mobile-input-history.test.tsx', 'apps/mobile/test/mobile-mailbox-receipts.test.tsx'
 ] } })

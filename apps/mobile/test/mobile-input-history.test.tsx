@@ -15,12 +15,12 @@ import { button, click, deferred, editor, fixture, history, mount, mounted, past
 import { installConversationReading } from './conversation-reading-fixture'
 
 const connection = { state: 'connected' as const, message: '原 Host' }
-const STORAGE = 'agentmux-mobile-workface-v1'
+const originalAttempts = () => getDeviceWorkface().snapshot().record.conversation.attempts
 const closeActual: Array<() => Promise<unknown>> = []
 function ownsNativeHistoryPage(provider: AgentProvider): provider is AgentProvider & Required<Pick<AgentProvider, 'readSessionHistoryPage'>> {
   return typeof provider.readSessionHistoryPage === 'function'
 }
-beforeEach(async () => { vi.stubEnv('AGENTMUX_MESSAGE_QUEUE_PATH', ''); localStorage.clear(); await getDeviceWorkface().replaceBackup(emptyDeviceWorkface()) })
+beforeEach(async () => { localStorage.clear(); await getDeviceWorkface().replaceBackup(emptyDeviceWorkface()) })
 afterEach(async () => {
   for (const item of mounted.splice(0)) { await act(async () => item.root.unmount()); item.element.remove() }
   for (const close of closeActual.splice(0).reverse()) await close()
@@ -116,7 +116,7 @@ describe('Mobile input history consumes the original shared reader and draft own
     const view = await mount(<MobileConversationSurface client={f.client} agentSessionId={sid} connection={connection}
       platform={createBrowserPlatform({ clipboard: { writeText: copy } })} />)
     await paste(view.element, 'Original unsent draft')
-    const attempts = JSON.parse(localStorage.getItem(STORAGE)!).conversation.attempts
+    const attempts = originalAttempts()
     const sheet = await openHistory(view.element); await query(sheet, readable)
     await vi.waitFor(() => expect(sheet.querySelector('[data-input-history-id]')).not.toBeNull())
     const page = await f.client.readAgentSessionHistory({ ...f.reference, source: 'native', kind: 'user-message', query: readable, limit: 30 })
@@ -145,7 +145,7 @@ describe('Mobile input history consumes the original shared reader and draft own
     expect(window.getSelection()!.toString()).toBe('Readable'); expect(range.startContainer).toBe(node)
     await click(button(original, '填入草稿'))
     expect(editor(view.element).textContent).toBe(readingText.replaceAll('\n', ''))
-    expect(JSON.parse(localStorage.getItem(STORAGE)!).conversation.attempts).toEqual(attempts)
+    expect(originalAttempts()).toEqual(attempts)
     await click(button(sheet, '关闭通信记录'))
     await act(async () => { editor(view.element).focus(); editor(view.element).dispatchEvent(new KeyboardEvent('keydown', {
       bubbles: true, cancelable: true, key: 'z', ...(navigator.platform.includes('Mac') ? { metaKey: true } : { ctrlKey: true }) })) })
@@ -210,24 +210,24 @@ describe('Mobile input history consumes the original shared reader and draft own
     f.submit.mockRejectedValueOnce(new Error('原输入回执未知'))
     const view = await mount(<MobileConversationSurface {...f.props} />)
     await paste(view.element, '当前原稿'); await click(button(view.element, 'Send'))
-    const before = JSON.parse(localStorage.getItem(STORAGE)!).conversation.attempts
+    const before = originalAttempts()
     expect(before[0][1].phase).toBe('unknown')
     const sheet = await openHistory(view.element); await click(button(row(sheet, item), '填入草稿'))
     expect(editor(view.element).textContent).toBe('历史正文第一行第二行')
-    expect(JSON.parse(localStorage.getItem(STORAGE)!).conversation.attempts).toEqual(before)
+    expect(originalAttempts()).toEqual(before)
     expect(f.submit).toHaveBeenCalledOnce(); expect(f.respond).not.toHaveBeenCalled()
     await click(button(sheet, '关闭通信记录'))
     await act(async () => { editor(view.element).focus(); editor(view.element).dispatchEvent(new KeyboardEvent('keydown', {
       bubbles: true, cancelable: true, key: 'z', ...(navigator.platform.includes('Mac') ? { metaKey: true } : { ctrlKey: true }) })) })
     expect(editor(view.element).textContent).toBe('当前原稿')
-    expect(JSON.parse(localStorage.getItem(STORAGE)!).conversation.attempts).toEqual(before)
+    expect(originalAttempts()).toEqual(before)
   })
 
   it('keeps fresh device intent recall separate from delivery and never reassigns it to a different Host', async () => {
     const f = consumer(); f.submit.mockRejectedValueOnce(new Error('本次原输入结果未知'))
     const view = await mount(<MobileConversationSurface {...f.props} />)
     await paste(view.element, '刚提交而尚无原生记录的原正文'); await click(button(view.element, 'Send'))
-    const before = JSON.parse(localStorage.getItem(STORAGE)!).conversation.attempts
+    const before = originalAttempts()
     await paste(view.element, '之后新增的草稿')
     const sheet = await openHistory(view.element), local = sheet.querySelector<HTMLElement>('.input-history__local')!
     expect(local).not.toBeNull(); expect(local.textContent).toContain('不代表已经发送')
@@ -236,13 +236,13 @@ describe('Mobile input history consumes the original shared reader and draft own
     expect(fill.textContent).toBe('填入草稿'); expect(fill.querySelector('svg')).toBeNull()
     await click(fill)
     expect(editor(view.element).textContent).toBe('刚提交而尚无原生记录的原正文')
-    expect(JSON.parse(localStorage.getItem(STORAGE)!).conversation.attempts).toEqual(before)
+    expect(originalAttempts()).toEqual(before)
     const changed = { ...f.sessions.get('session-original')!, hostId: 'another-execution-host' }
     f.sessions.set(changed.agentSessionId, changed)
     await act(async () => f.emit({ type: 'agent-session', session: changed }))
     expect(sheet.querySelector('.input-history__local')).toBeNull()
-    expect(view.element.textContent).toContain('本次原输入结果未知')
-    expect(JSON.parse(localStorage.getItem(STORAGE)!).conversation.attempts).toEqual(before)
+    expect(view.element.querySelector('.mobile-send-status[data-phase="unknown"]')?.textContent).toContain('发送结果待核实')
+    expect(originalAttempts()).toEqual(before)
     expect(f.submit).toHaveBeenCalledOnce()
   })
 

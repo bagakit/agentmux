@@ -8,7 +8,7 @@ import type { AgentInputMailboxItem, AgentInputMailboxPage } from '@agentmux/cor
 import { MobileConversationHeaderFixture as MobileConversationSurface } from './conversation-header-fixture'
 import { createBrowserPlatform } from '../src/platform/browser'
 import { emptyDeviceWorkface, getDeviceWorkface } from '../src/recovery/device-workface'
-import { acceptedPrompt, button, click, deferred, fixture, mount, mounted, paste, waitForElement } from './conversation-fixture'
+import { acceptedPrompt, button, click, deferred, fixture, history, mount, mounted, paste, waitForElement } from './conversation-fixture'
 
 beforeEach(async () => {
   localStorage.clear()
@@ -132,4 +132,54 @@ it('shows exact native adoption on the mobile history row without promoting anot
   await vi.waitFor(() => expect(row(adopted.id)?.textContent).toContain('原对话已接收'))
   expect(row(independent.id)?.textContent).toContain('请核对这条原消息。')
   expect(row(independent.id)?.textContent).not.toContain('原对话已接收')
+})
+
+it('absorbs the original local wait into the accepted conversation input after intervening Agent output', async () => {
+  const f = fixture(), agentSessionId = 'session-original'
+  const text = '保留这次原输入和回执。'
+  const page = { ...history(agentSessionId), nextCursor: null }
+  f.setPage(page)
+  const first = { id: 'earlier-output', agentSessionId, kind: 'assistant_message' as const, source: 'native-hook' as const, status: 'complete' as const,
+    title: 'Earlier output', content: '此前已读的输出', createdAt: fixtureEpoch(0, 0, 0), updatedAt: fixtureEpoch(0, 0, 0) }
+  f.setTimeline({ agentSessionId, revision: 1, items: [first] })
+  let saved: NonNullable<Awaited<ReturnType<typeof acceptedPrompt>>>
+  f.submit.mockImplementation(async input => {
+    const original = await acceptedPrompt(input)
+    if (!original) throw new Error('Expected the mounted composer to submit an original input')
+    saved = { ...original, status: 'waiting', observation: 'owned', admission: null,
+      control: { ref: original.ref, at: original.control.at, state: 'enabled' } }
+    return saved
+  })
+  const conversation = <MobileConversationSurface client={f.client} agentSessionId={agentSessionId}
+    connection={{ state: 'connected', message: 'Original connection' }} platform={createBrowserPlatform()} />
+  let view = await mount(conversation)
+  await paste(view.element, text)
+  await click(button(view.element, 'Send'))
+  await waitForElement(view.element, '.mobile-send-status[data-manual]')
+  const acceptedAt = fixtureEpoch(0, 0, 1500), sentAt = fixtureEpoch(0, 0, 50)
+  const recorded = { id: 'original-message', agentSessionId, kind: 'user_message' as const, source: 'user' as const, status: 'complete' as const,
+    title: 'Original message', content: text, createdAt: sentAt, updatedAt: sentAt, publicContent: 'confirmed' as const, authorHuman: true,
+    inputRef: saved!.key, inputOrigin: { queueId: 'original-input-journal', incarnation: 'original-incarnation', sequence: 1 },
+    inputSubmission: { status: 'waiting' as const, observation: 'owned' as const } }
+  const native = (key: typeof saved.key) => ({ id: 'adopted-message', kind: 'user-message' as const, turnId: 'adopted-turn', startedAt: acceptedAt,
+    contentParts: [{ kind: 'text' as const, text }], conversation: { adoptedInput: { key }, nativeInput: { source: page.source,
+      turnId: 'adopted-turn', semanticItemId: 'adopted-input', clientCorrelation: createNativeInputCorrelation(key) } } })
+  const publish = async (key: typeof saved.key, revision: number) => {
+    f.setPage({ ...page, items: [...page.items, native(key)] })
+    f.setTimeline({ agentSessionId, revision, items: [first, recorded] })
+    const previous = mounted.pop()!
+    await act(async () => previous.root.unmount())
+    previous.element.remove()
+    view = await mount(conversation)
+  }
+  const matchingBodies = () => [...view.element.querySelectorAll('.log-turn__body')].filter(body => body.textContent === text)
+  await publish({ ...saved!.key, expectedRun: { runId: 'another-run' } }, 2)
+  await vi.waitFor(() => expect(matchingBodies(), view.element.textContent ?? undefined).toHaveLength(2))
+  await waitForElement(view.element, '.mobile-send-status[data-manual]')
+  await publish(saved!.key, 3)
+  await vi.waitFor(() => expect(matchingBodies()).toHaveLength(1))
+  expect(view.element.querySelector('.mobile-send-status[data-manual]')).toBeNull()
+  expect(view.element.querySelector('[data-semantic-icon="conversation.delivery-admitted"]')).not.toBeNull()
+  expect(f.submit).toHaveBeenCalledOnce()
+  expect(f.stopInput).not.toHaveBeenCalled()
 })
