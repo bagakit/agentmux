@@ -112,6 +112,33 @@ it.each(['handoff-unconfirmed', 'run-replaced', 'stop-reply-lost'] as const)('an
   expect(f.started).toHaveLength(1)
 })
 
+it.each([true, false])('recipient retirement keeps source Stop evidence independent (Stop completed: %s)', async stopped => {
+  const f = await fixture(), operationId = 'handoff-with-independent-stop', closeOperationId = 'stop-exact-source'
+  const source = { hostId: 'local', agentSessionId: f.source.agentSessionId, expectedRuntimeId: f.owner.runtimeId,
+    expectedRun: f.source.run, organization: null, closeOperationId }
+  const input = { operationId, content: { kind: 'takeover-agent' as const, executorId: 'codex', source },
+    destination: { spaceId: f.b.spaceId, zoneId: f.b.zoneId, newTab: true }, focus: false }
+  if (!stopped) vi.spyOn(f.client, 'stopAgent').mockRejectedValueOnce(Error('The source Stop was not dispatched.'))
+  const opened = await f.rpc.call('agent.open', input)
+  expect(opened).toMatchObject({ outcome: 'opened', agent: { initialPrompt: 'confirmed' } })
+  if (stopped) expect(opened.sourceStop).toMatchObject({ operationId: closeOperationId })
+  else expect(opened.sourceStop).toBeUndefined()
+  const recipient = opened.agent!
+  await f.client.stopAgent(recipient.agentSessionId, { runId: recipient.runId! }, { operationId: 'stop-recipient-separately' })
+  const stop = vi.spyOn(f.client, 'stopAgent').mockClear()
+  const read = await f.rpc.call('space.inspect', { target: { operationId } })
+  const report = read.request?.report
+  expect(report).toMatchObject({ outcome: 'retired', agent: { agentSessionId: recipient.agentSessionId, createOperationId: operationId } })
+  if (stopped) expect(report?.sourceStop).toEqual({ ...opened.sourceStop, admission: 'retained' })
+  else {
+    expect(report?.sourceStop).toBeUndefined()
+    expect(await f.rpc.call('agent.open', input)).toMatchObject({ outcome: 'retired' })
+    expect(await f.client.readAgentSession(f.source.agentSessionId)).toEqual(f.source)
+  }
+  expect(stop).not.toHaveBeenCalled()
+  expect(f.started).toHaveLength(1)
+})
+
 it('the actual CLI parser supplies the same typed source and cannot submit a nature or authored takeover prompt', async () => {
   const f = await fixture(), source = { hostId: 'local', agentSessionId: f.source.agentSessionId, organization: { runtimeId: f.owner.runtimeId, spaceId: f.a.spaceId } }
   const path = join(f.root, 'source.json'); await writeFile(path, JSON.stringify(source))
