@@ -81,7 +81,7 @@ async function inspectScope(scope: Scope, signal: AbortSignal) {
 type Source = {
   profile: string; storePath: string; build: DesktopPackageIdentity | null; appVersion: string | null; rendererId: string | null
   lastRecoveryCheck: { observedAt: number; result: SemanticIdentityRecoveryResult } | null
-  lastDevicesRouteRead: { observedAt: number; state: 'read' | 'unavailable'; codes?: string[] } | null
+  lastLocalRouteRead: { observedAt: number; state: 'read' | 'unavailable'; codes?: string[] } | null
   savedDevices: WorkbenchUserStateStore['meshDiagnosticSettings']
 }
 export async function readMeshLocalDiagnostics(source: Source, signal?: AbortSignal) {
@@ -107,5 +107,5 @@ export async function readMeshLocalDiagnostics(source: Source, signal?: AbortSig
   signal?.throwIfAborted()
   return JSON.stringify({ schema: 'agentmux.mesh-local-diagnostics.v1', collectedAt, finishedAt: Date.now(), build: source.build,
     appVersion: source.appVersion, rendererId: source.rendererId, original, separate, savedDevices,
-    lastRecoveryCheck: source.lastRecoveryCheck, lastDevicesRouteRead: source.lastDevicesRouteRead }, null, 2)
+    lastRecoveryCheck: source.lastRecoveryCheck, lastLocalRouteRead: source.lastLocalRouteRead }, null, 2)
 }

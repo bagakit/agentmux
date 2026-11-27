@@ -1153,22 +1153,22 @@ export async function registerIpc(args: {
     if (!args.meshIdentity) throw new Error('The separate local Mesh identity is unavailable.')
     return args.meshIdentity.node(target.expectedRuntimeId, method, params, context)
   } })
-  let lastDevicesRouteRead: { observedAt: number; state: 'read' | 'unavailable'; codes?: string[] } | null = null
+  let lastLocalRouteRead: { observedAt: number; state: 'read' | 'unavailable'; codes?: string[] } | null = null
   const hostRouteReads = registerHostRoutesIpc({ handle: handleWithEvent, call: async (target, method, params, signal) => {
     const localEdges = method === 'route.edges' && target.hostId === 'local' && !target.via
     try {
       const result = await args.runtime.callHostRoute(target, method, params, signal)
-      if (localEdges && !signal.aborted) lastDevicesRouteRead = { state: 'read', observedAt: Date.now() }
+      if (localEdges && !signal.aborted) lastLocalRouteRead = { state: 'read', observedAt: Date.now() }
       return result
     } catch (error) {
-      if (localEdges && !signal.aborted) lastDevicesRouteRead = { ...localDiagnosticFailure(error), observedAt: Date.now() }
+      if (localEdges && !signal.aborted) lastLocalRouteRead = { ...localDiagnosticFailure(error), observedAt: Date.now() }
       throw error
     }
   } })
   const localMeshReport = (signal?: AbortSignal) => readMeshLocalDiagnostics({
     profile: app.getPath('userData'), storePath: desktopAgentSessionStorePath(), build: args.loadedPackage ?? null,
     appVersion: args.loadedAppVersion ?? null, rendererId: args.loadedRenderer?.()?.id ?? null,
-    lastRecoveryCheck: args.runtimeIdentityRecovery?.lastCheck() ?? null, lastDevicesRouteRead,
+    lastRecoveryCheck: args.runtimeIdentityRecovery?.lastCheck() ?? null, lastLocalRouteRead,
     savedDevices: () => workbenchUserState.meshDiagnosticSettings()
   }, signal)
   handleWithEvent('ui:readMeshLocalDiagnostics', () => localMeshReport())
