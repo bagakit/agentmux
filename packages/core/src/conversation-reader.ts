@@ -70,7 +70,7 @@ type OpeningPage = { source: ConversationSourceRef; position: Position; loaded: 
 type PendingOpening = { original: Promise<OpeningPage>; source: ConversationSourceRef; controller: AbortController; listeners: Set<() => void>; result?: OpeningPage }
 type RelativeFrame = { update: ConversationRelativeUpdate; items: (ConversationUnit | ConversationBaseRange | ConversationGroupEntry)[] }
 type Snapshot = { outline?: ConversationOutlineFrame; groupNext?: number; groupOffset?: number; rows: ConversationReadRecord[]; batch: Batch; units: ConversationUnit[]; deferredUnits?: ConversationUnit[];
-  pendingFragment?: { unit: ConversationUnit; bytes: Buffer }; coverage: ConversationSourceCoverage[]; capturedBodyGap?: CapturedBodyGap;
+  pendingFragment?: { unit: ConversationUnit | ConversationGroupEntry; bytes: Buffer }; coverage: ConversationSourceCoverage[]; capturedBodyGap?: CapturedBodyGap;
   order: ReturnType<typeof projection>['order']; revision: number; checkpoint: ConversationFrontier; acceptedWindow?: ConversationReadWindow; relative?: RelativeFrame;
   completesOpening?: PendingOpening; relocations?: ReadonlyMap<string, NativeLocation>; requestKey: string; outside: ConversationReadWindow['outside']; history: HistoryPosition[]; anchor?: ConversationReadWindow['anchor']; inputAdoption: ConversationInputAdoptionEvidence; inputRecords: ConversationReadRecord[]; navigation: ReturnType<typeof historyNavigation> }
 /** Accepted source position. The view's lookup borrows the ID and witness of its measured history page. */
@@ -135,7 +135,7 @@ const readBodySizes = new WeakMap<ConversationReadRecord | ConversationUnit, num
 const historyPositionSizes = new WeakMap<HistoryPosition, number>()
 const nativeLiveMemberIndexes = new WeakMap<NativeLiveReceipt['members'], Map<string, number>>()
 const deferredUnits = new WeakMap<ConversationUnit, ConversationUnit>()
-const wireDigests = new WeakMap<ConversationUnit, string>()
+const wireDigests = new WeakMap<ConversationUnit | ConversationGroupEntry, string>()
 function wireUnits(snapshot: Snapshot, processDetails: Cursor['processDetails'], nativeRecordAvailable: boolean): ConversationUnit[] {
   if (processDetails === undefined) return snapshot.units
   return snapshot.deferredUnits ??= snapshot.units.map(unit => deferredUnit(unit, nativeRecordAvailable))
@@ -1571,23 +1571,23 @@ async function read(input: ConversationTimelineReadInput | ConversationChangesIn
     let index = state.batch!.index, offset = state.batch!.offset
     while (index < units.length && items.length < (input.limit ?? 30)) {
       const unit = units[index]!
-      if ('kind' in unit) {
+      if ('kind' in unit && unit.kind === 'base') {
         const size = entryBytes(unit)
         if (!fits(size, index + 1, 0)) break
         append(unit, size); index++; continue
       }
       if (!offset) {
-        const whole: ConversationUnitEntry = { kind: 'item', item: unit }, size = entryBytes(whole)
+        const whole: ConversationUnitEntry = 'kind' in unit ? unit : { kind: 'item', item: unit }, size = entryBytes(whole)
         if (fits(size, index + 1, 0)) {
           if (snapshot.pendingFragment?.unit === unit) delete snapshot.pendingFragment
           append(whole, size); index++; continue
         }
       }
       const pending = snapshot.pendingFragment?.unit === unit ? snapshot.pendingFragment : undefined
-      const buffer = pending?.bytes ?? Buffer.from(JSON.stringify(unit))
+      const buffer = pending?.bytes ?? Buffer.from(JSON.stringify('kind' in unit ? { ...unit.group, read: undefined } : unit))
       // Hex and base64 are JSON-safe ASCII. A fixed-width digest and an empty
       // payload measure the header once; only the admitted fragment needs bytes.
-      const fragment: ConversationUnitEntry = { kind: 'fragment', itemId: unit.event.id, encoding: 'json-utf8-base64', sha256: FRAGMENT_DIGEST_PLACEHOLDER, offsetBytes: offset, totalBytes: buffer.length, dataBase64: '' }
+      const fragment: ConversationUnitEntry = { kind: 'fragment', ...('kind' in unit ? { itemId: unit.group.id, groupRead: unit.group.read } : { itemId: unit.event.id }), encoding: 'json-utf8-base64', sha256: FRAGMENT_DIGEST_PLACEHOLDER, offsetBytes: offset, totalBytes: buffer.length, dataBase64: '' }
       const headerBytes = entryBytes(fragment)
       const fragmentBytes = (length: number) => headerBytes + 4 * Math.ceil(length / 3)
       let low = 0, high = buffer.length - offset
@@ -1737,8 +1737,9 @@ export function forwardConversationPage<T extends AgentConversationReadPage>(pag
       sourceHostId: page.sourceHostId, cursor: relative ?? cursor })
     return relative ? requestRelativeConversationView(wrapped) : wrapped
   }
-  return { ...page, ...(page.items.some(entry => entry.kind === 'group') ? {
-    items: page.items.map(entry => entry.kind === 'group' ? { ...entry, group: { ...entry.group, read: wrap(entry.group.read) } } : entry)
+  return { ...page, ...(page.items.some(entry => entry.kind === 'group' || entry.kind === 'fragment' && entry.groupRead) ? {
+    items: page.items.map(entry => entry.kind === 'group' ? { ...entry, group: { ...entry.group, read: wrap(entry.group.read) } }
+      : entry.kind === 'fragment' && entry.groupRead ? { ...entry, groupRead: wrap(entry.groupRead) } : entry)
   } : {}), hostId: input.hostId, budgetBytes: input.maxBytes ?? CONVERSATION_DEFAULT_READ_BYTES,
     nextCursor: page.nextCursor === null ? null : wrap(page.nextCursor),
     window: { ...page.window, ...(page.window.anchor ? { anchor: { ...page.window.anchor, frontier: { ...page.window.anchor.frontier, hostId: input.hostId } } } : {}), view: page.window.view === null ? null : wrap(page.window.view), replay: wrap(page.window.replay), navigation: { older: page.window.navigation.older ? wrap(page.window.navigation.older) : null, newer: page.window.navigation.newer ? wrap(page.window.navigation.newer) : null,
@@ -1763,7 +1764,8 @@ export async function readRoutedConversation<T extends AgentConversationReadPage
       if (!input.cursor && !input.view) unreturnedView ??= page.window.view ?? page.window.replay
       const overflow = Buffer.byteLength(JSON.stringify(result)) - budget
       if (overflow <= 0) return parseRoutedConversationPage(page, result, input) as T
-      sourceBudget -= overflow + 32; replay = page.window.replay
+      // Whole entries can leave unused bytes below the requested ceiling. Shrink the actual envelope so a retry makes progress.
+      sourceBudget = Buffer.byteLength(JSON.stringify(page)) - overflow - 32; replay = page.window.replay
     }
     return fail('The original source unit and complete route envelope cannot fit this byte budget. Increase maxBytes; its original input and cut remain valid.', 'AGENT_SESSION_HISTORY_BUDGET')
   } catch (error) {

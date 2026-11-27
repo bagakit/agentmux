@@ -59,7 +59,10 @@ export type ConversationTimelineReadInput = ConversationRef & { limit?: number; 
   preserveCurrent?: boolean; retainLatest?: true; processDetails?: 'deferred' | 'outline'; inputProjection?: 'committed' }
 export type ConversationUnit = { event: ConversationEvent; records: readonly ConversationReadRecord[] }
 export type ConversationBaseRange = { kind: 'base'; from: number; count: number }
-export type ConversationUnitEntry = JsonReadEntry<ConversationUnit> | ConversationBaseRange | ConversationGroupEntry
+/** The route wraps a group's capability outside the hashed JSON bytes. */
+type ConversationReadEntry = Extract<JsonReadEntry<ConversationUnit>, { kind: 'item' }> |
+  (Extract<JsonReadEntry<ConversationUnit>, { kind: 'fragment' }> & { groupRead?: string })
+export type ConversationUnitEntry = ConversationReadEntry | ConversationBaseRange | ConversationGroupEntry
 export type ConversationRelativeUpdate = { kind: 'relative'; base: { id: string; revision: number } }
 export type ConversationWindowBoundary = { record: ConversationItemRef; revision: string }
 /** One backend-owned window transaction. Relative entries reconstruct its complete replacement. */
@@ -183,8 +186,16 @@ export function consumeConversationWindowPage(page: AgentConversationReadPage, p
       }
       continue
     }
-    const consumed = consumeJsonReadEntry({ entry, scopeKey: JSON.stringify([scopeKey, page.window.id, page.window.revision]), ...(fragment ? { pending: fragment } : {}), maxTotalBytes: CONVERSATION_MAX_UNIT_BYTES })
+    const groupRead = entry.kind === 'fragment' ? entry.groupRead : undefined
+    const consumed = consumeJsonReadEntry({ entry, scopeKey: JSON.stringify([scopeKey, page.window.id, page.window.revision, groupRead]), ...(fragment ? { pending: fragment } : {}), maxTotalBytes: CONVERSATION_MAX_UNIT_BYTES })
     if (consumed.kind === 'pending') { fragment = consumed.pending; continue }
+    if (entry.kind === 'fragment' && groupRead !== undefined) {
+      const data = rpcRecord(consumed.value)
+      if (!outline || data.id !== entry.itemId || data.read !== undefined) return bad('The group fragment changed its original identity.')
+      fragment = undefined
+      appendGroup(immutablePageValue(parseGroupEntry({ kind: 'group', group: { ...data, read: groupRead } }, acceptedScope)))
+      continue
+    }
     const unit = validated && entry.kind === 'item' ? entry.item
       : immutablePageValue(parseConversationUnit(consumed.value, { hostId: page.sourceHostId, agentSessionId: page.agentSessionId }, page.scope))
     if (page.processDetails === undefined && unit.records.some(record => !isCompleteConversationRecord(record))) return bad('Deferred process body was not requested.')
@@ -626,13 +637,13 @@ function basePage(value: unknown, input: ConversationTimelineReadInput, changes 
       if (from + count > CONVERSATION_MAX_WINDOW_RECORDS) return bad()
       return { kind: 'base' as const, from, count }
     }
-    const entry = rpcRecord(value, ['kind', 'item', 'itemId', 'encoding', 'sha256', 'offsetBytes', 'totalBytes', 'dataBase64'], 'CONTROL_PROTOCOL_ERROR')
+    const entry = rpcRecord(value, ['kind', 'item', 'itemId', 'encoding', 'sha256', 'offsetBytes', 'totalBytes', 'dataBase64', ...(p.processDetails === 'outline' ? ['groupRead'] : [])], 'CONTROL_PROTOCOL_ERROR')
     if (entry.kind === 'item') { rpcRecord(value, ['kind', 'item'], 'CONTROL_PROTOCOL_ERROR'); return { kind: 'item' as const, item: parseConversationUnit(entry.item, source, accepted) } }
-    rpcRecord(value, ['kind', 'itemId', 'encoding', 'sha256', 'offsetBytes', 'totalBytes', 'dataBase64'], 'CONTROL_PROTOCOL_ERROR')
+    rpcRecord(value, ['kind', 'itemId', 'encoding', 'sha256', 'offsetBytes', 'totalBytes', 'dataBase64', ...(p.processDetails === 'outline' ? ['groupRead'] : [])], 'CONTROL_PROTOCOL_ERROR')
     if (entry.kind !== 'fragment' || entry.encoding !== 'json-utf8-base64' || typeof entry.dataBase64 !== 'string' || !entry.dataBase64 || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/u.test(entry.dataBase64)) return bad()
     const offsetBytes = integer(entry.offsetBytes), totalBytes = integer(entry.totalBytes, 1, CONVERSATION_MAX_UNIT_BYTES)
     if (offsetBytes >= totalBytes) return bad()
-    return { kind: 'fragment' as const, itemId: text(entry.itemId, 131_072), encoding: 'json-utf8-base64' as const, sha256: revision(entry.sha256), offsetBytes, totalBytes, dataBase64: entry.dataBase64 }
+    return { kind: 'fragment' as const, ...(entry.groupRead === undefined ? {} : { groupRead: text(entry.groupRead, 131_072) }), itemId: text(entry.itemId, 131_072), encoding: 'json-utf8-base64' as const, sha256: revision(entry.sha256), offsetBytes, totalBytes, dataBase64: entry.dataBase64 }
   })
   if (p.processDetails === undefined && items.some(entry => entry.kind === 'item' && entry.item.records.some(record => !isCompleteConversationRecord(record)))) return bad('Deferred process body was not requested.')
   const w = rpcRecord(p.window, ['id', 'revision', 'itemCount', 'complete', 'view', 'replay', 'checkpoint', 'outside', 'navigation', 'anchor', 'group'], 'CONTROL_PROTOCOL_ERROR')
