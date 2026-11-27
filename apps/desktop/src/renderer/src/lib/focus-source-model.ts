@@ -1,15 +1,98 @@
+import { FOCUS_AGENT_RECAP_MAX } from '@agentmux/core/focus-control'
+import { spaceMountKey } from '../../../shared/space-mount'
 import type { SpaceSnapshot } from '@agentmux/core'
 import type { SourceAgentLocation, SpaceMountRecord } from '../../../shared/space-mount'
 import type { AppConfig, WorkspaceRecord } from '../../../shared/contracts'
 import type { FocusContext } from './focus-context'
 import type { FocusContextAccess } from './focus-context-access'
 import type { AgentFocusHistoryEntry } from './agent-focus'
-import type { MountedSpaceRegion } from './space-mount-view'
+import { mountedSpaceRegions, type MountedSpaceObservation, type MountedSpaceRegion } from './space-mount-view'
+import { mountedSessionFacts, type MountedSessionObservation } from './space-mount-sessions'
 
 /** Stable semantic identity; presentation, Run and access route never mint another task. */
 export const focusSourceKey = (runtimeId: string, agentSessionId: string) => JSON.stringify([runtimeId, agentSessionId])
 export const focusSourceContextId = (runtimeId: string, agentSessionId: string) => JSON.stringify(['source-agent', runtimeId, agentSessionId])
 export const focusSourceHostId = (runtimeId: string) => JSON.stringify(['source-runtime', runtimeId])
+
+/** A small reading projection of an already opened Source. It grants no access. */
+export type FocusSourceDirectoryReading = { name: string; recap: string | null; lastActivityAt: number | null }
+export type FocusSourceDirectoryReadings = ReadonlyMap<string, ReadonlyMap<string, FocusSourceDirectoryReading>>
+export function boundedFocusAgentRecap(raw: string | null | undefined): string | null {
+  return raw && raw.length > FOCUS_AGENT_RECAP_MAX ? raw.slice(0, FOCUS_AGENT_RECAP_MAX - 1).trimEnd() + '…' : raw ?? null
+}
+
+export function focusSourceReadingKey(snapshot: SpaceSnapshot, member: MountedSpaceRegion, runtimeId: string) {
+  const region = member.region
+  return JSON.stringify([snapshot.reference.runtimeId, snapshot.reference.spaceId, snapshot.source.ownerInstanceId,
+    region.regionId, region.association?.operationId, region.creationOperationId, runtimeId, region.agentSessionId])
+}
+
+export function retainedFocusSnapshot(observation: MountedSpaceObservation) {
+  return observation.snapshot?.scope.space === null
+    ? observation.lastPresentSnapshot ?? observation.snapshot : observation.snapshot
+}
+
+/** A retained Region alone does not prove current Tab membership. The execution
+ * Host in each accepted member belongs to the answering Source's namespace. */
+function observedFocusSourceMembers(snapshot: SpaceSnapshot, metadata: MountedSessionObservation | undefined) {
+  const facts = mountedSessionFacts(snapshot, metadata)
+  return mountedSpaceRegions(snapshot).flatMap(member => {
+    const sid = member.region.agentSessionId
+    if (member.region.kind !== 'agent' || !sid || !member.tab.regionIds.includes(member.region.regionId)) return []
+    const fact = facts.get(member.key), current = fact?.current?.state
+    const receipt = current?.status === 'observed' ? current : fact?.last?.state.status === 'observed' ? fact.last.state : undefined
+    const runtimeId = member.region.execution?.runtimeId ?? fact?.current?.member.runtimeId ??
+      (member.region.execution?.hostId === 'local' ? snapshot.reference.runtimeId : undefined)
+    const observed = runtimeId && receipt?.authority.runtimeId === runtimeId && receipt.session.agentSessionId === sid ? receipt : undefined
+    const identity = runtimeId ? focusSourceKey(runtimeId, sid) : JSON.stringify(['unconfirmed-region', snapshot.reference, member.region.regionId])
+    return [{ member, sid, runtimeId, current, observed, identity }]
+  })
+}
+
+const loadedMembers = new WeakMap<SpaceSnapshot, { metadata: MountedSessionObservation | undefined; members: ReturnType<typeof observedFocusSourceMembers> }>()
+export function focusSourceMembers(snapshot: SpaceSnapshot, metadata: MountedSessionObservation | undefined) {
+  const previous = loadedMembers.get(snapshot)
+  if (previous && previous.metadata === metadata) return previous.members
+  const members = observedFocusSourceMembers(snapshot, metadata)
+  loadedMembers.set(snapshot, { metadata, members })
+  return members
+}
+
+/** Replace only readings whose original member or authority has left this loaded Space. */
+export function retainFocusSourceReadings(prior: FocusSourceDirectoryReadings, snapshot: SpaceSnapshot, metadata: MountedSessionObservation | undefined) {
+  const key = spaceMountKey(snapshot.reference), readings = prior.get(key)
+  if (!readings) return prior
+  const valid = new Set<string>()
+  if (snapshot.scope.space) for (const { member, runtimeId } of focusSourceMembers(snapshot, metadata)) {
+    if (runtimeId) valid.add(focusSourceReadingKey(snapshot, member, runtimeId))
+  }
+  const retained = new Map([...readings].filter(([key]) => valid.has(key)))
+  if (retained.size === readings.size) return prior
+  const next = new Map(prior)
+  if (retained.size) next.set(key, retained)
+  else next.delete(key)
+  return next
+}
+
+/** A reader contributes only its observed members. Hidden surfaces and other readers keep theirs. */
+export function mergeFocusSourceReadings(prior: FocusSourceDirectoryReadings, observations: Record<string, MountedSpaceObservation>,
+  contribution: ReadonlyMap<SpaceSnapshot, ReadonlyMap<string, FocusSourceDirectoryReading>>) {
+  let result = prior
+  for (const [snapshot, batch] of contribution) {
+    const space = spaceMountKey(snapshot.reference)
+    if (observations[space]?.snapshot !== snapshot) continue
+    const original = result.get(space)
+    let updated: Map<string, FocusSourceDirectoryReading> | undefined
+    for (const [member, value] of batch) {
+      const old = original?.get(member)
+      if (old && old.name === value.name && old.recap === value.recap && old.lastActivityAt === value.lastActivityAt) continue
+      updated ??= new Map(original)
+      updated.set(member, value)
+    }
+    if (updated) result = new Map(result).set(space, updated)
+  }
+  return result
+}
 
 /** A reading/diagnostic label never decides whether an Agent can receive input. */
 export function focusSourceObservationLabel(observation: FocusContextAccess['observation']) {
@@ -33,7 +116,7 @@ export function focusSourceHistoryNames(history: readonly AgentFocusHistoryEntry
 const resourceIndexes = new WeakMap<AppConfig, Map<string, WorkspaceRecord[]>>()
 
 /** These resources are the answering Source's own facts, never a path-name guess. */
-export function focusSourceWorkspace(target: SpaceMountRecord, member: MountedSpaceRegion, snapshot: SpaceSnapshot | undefined,
+export function focusSourceWorkspace(target: Pick<SpaceMountRecord, 'reference'>, member: MountedSpaceRegion, snapshot: SpaceSnapshot | undefined,
   config: AppConfig | null, runtimeByHost: ReadonlyMap<string, string> = new Map(), originalSpace?: SourceAgentLocation['space']): WorkspaceRecord | undefined {
   const zone = member.zone, space = snapshot?.scope.space ?? originalSpace
   if (!zone?.directoryPath || !zone.hostId || !space || space.kind !== 'folder') return

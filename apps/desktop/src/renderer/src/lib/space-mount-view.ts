@@ -134,7 +134,7 @@ export function projectMountedSpaceView(saved: SpaceMountView | undefined, snaps
   return composition === saved.composition && tabLayouts === saved.tabLayouts ? saved : { ...saved, composition, tabLayouts }
 }
 /** Both namespace and original semantic Runtime must agree; a route alias never becomes identity. */
-export function acceptsMountedSnapshot(target: SpaceMountRecord, snapshot: SpaceSnapshot): boolean {
+export function acceptsMountedSnapshot(target: Pick<SpaceMountRecord, 'reference'>, snapshot: SpaceSnapshot): boolean {
   return snapshot.reference.runtimeId === target.reference.runtimeId && snapshot.reference.spaceId === target.reference.spaceId &&
     snapshot.source.runtimeId === target.reference.runtimeId && (snapshot.scope.space === null || snapshot.scope.space.spaceId === target.reference.spaceId)
 }

@@ -140,7 +140,7 @@ export function readFocusAgents(state: AppState, input: FocusParams['focus.agent
   const status = state.loading ? 'unconfirmed' : 'observed'
   return parseFocusResult('focus.agents', { schemaVersion: 1, source: origin, readAt: Date.now(), status: changed ? 'changed' : status,
     items, nextCursor, coverage: { complete: !changed && !state.loading && nextCursor === null, total: agents.length, selected: keys.length, returned: items.length,
-      sourceStatuses: [{ source: 'loaded-sessions', status }] },
+      sourceStatuses: [{ source: 'loaded-sessions', status }, { source: 'loaded-focus-sources', status }] },
     issues: changed ? [{ code: 'FOCUS_CONTINUATION_CHANGED', message: 'The Focus source, query or ranked Agent list changed. Read the first page again.' }] : []
   }, params)
 }

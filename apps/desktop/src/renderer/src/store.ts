@@ -24,6 +24,7 @@ import type { SourceFilesLocator, SourceFilesResolution } from '../../shared/sou
 import type { FolderDirectoryRegistration } from '@agentmux/core/space-folder'
 import { folderDirectoryFacts } from '@agentmux/core/space-folder-resources'
 import type { FileMutationEffect, FileMutationInspectResult, FileReadIdentity } from '@agentmux/core/files'
+import { retainFocusSourceReadings, type FocusSourceDirectoryReadings } from './lib/focus-source-model'
 import { openSourceFolderInput } from './lib/space-mount-view'
 import { observeMountedSpaceWindow } from './lib/mounted-space-observation'
 import { editMountedAgentOpen, editMountedLauncherSelection, type MountedAgentOpenInput, type MountedLauncherSelection, type MountedLauncherSlot } from './lib/space-mount-launch'
@@ -1338,6 +1339,7 @@ export type AppState = GitReadingActions & {
   inspectFilesMutation(operationId: string): Promise<FileMutationInspectResult | undefined>
   inspectFileCreation(key: string): Promise<void>
   observeFilesSource(workspaceId: string): Promise<() => void>
+  focusSourceDirectoryReadings: FocusSourceDirectoryReadings
   mountedSpaceObservations: Record<string, MountedSpaceObservation>
   mountedSpaceSessions: Record<string, MountedSessionObservation>
   observeSpaceMountSessions(target: SpaceMountRecord, update: MountedSessionUpdate): void
@@ -7162,6 +7164,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
   return persist<AppState, [], [], PersistedAppState>((set, get) => ({
   restoredWorkbench: null,
   mountedSpaceInputs: {},
+  focusSourceDirectoryReadings: new Map(),
   mountedSpaceObservations: {},
   mountedSpaceSessions: {},
   observeSpaceMountSessions(target, update) {
@@ -7317,7 +7320,9 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       const ordinaryLocalOccurrence = confirmedOriginalRawLocations(state, target).length > 0
       const reconciled = snapshot?.scope.space ? reconcileOriginalSourceProjection(state, target, snapshot, position) : {}
       const projection = ordinaryLocalOccurrence ? { mountedSpaceInputs: reconciled.mountedSpaceInputs ?? state.mountedSpaceInputs } : reconciled
-      return { ...projection, mountedSpaceObservations: { ...state.mountedSpaceObservations, [key]: { ...before, ...observation,
+      const readings = state.focusSourceDirectoryReadings
+      const retained = snapshot && snapshot !== before?.snapshot ? retainFocusSourceReadings(readings, snapshot, state.mountedSpaceSessions[key]) : readings
+      return { ...projection, ...(retained !== readings ? { focusSourceDirectoryReadings: retained } : {}), mountedSpaceObservations: { ...state.mountedSpaceObservations, [key]: { ...before, ...observation,
         ...(snapshot?.scope.space ? { lastPresentSnapshot: snapshot } : {}) } } }
     })
   },

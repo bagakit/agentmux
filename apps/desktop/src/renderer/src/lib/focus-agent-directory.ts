@@ -1,17 +1,19 @@
 import { agentTaskStateTime, projectAgentTimelineTimes } from '@agentmux/core/agent-time'
-import { FOCUS_AGENT_RECAP_MAX, type AgentMuxFocusAgent } from '@agentmux/core/focus-control'
+import type { AgentMuxFocusAgent } from '@agentmux/core/focus-control'
 import { formatHostAddress, formatSessionAddress } from '@agentmux/core/sharing'
 import type { AgentProviderId } from '@agentmux/core'
 import type { AppState } from '../store'
 import { createConversationSpeakerMetadataReader } from './conversation-sender-details'
 import { FOCUS_AGENT_PIN_SCOPE, resolveFocusAgentPins } from './focus-agent-pins'
 import { focusTimelineReadingFacts } from './focus-context'
+import { focusAgentDirectorySources } from './focus-agent-directory-sources'
+import { boundedFocusAgentRecap, focusSourceKey } from './focus-source-model'
 import { uniqueSessionPresentation } from './session-presentation'
 import { savedMeshDevices } from './saved-mesh-devices'
 
 type Metadata = NonNullable<ReturnType<ReturnType<typeof createConversationSpeakerMetadataReader>>>
 export type FocusAgentDirectoryEntry = AgentMuxFocusAgent & {
-  providerId: AgentProviderId; project: Metadata['project']; mote: Metadata['mote']; searchText: string
+  providerId: AgentProviderId | undefined; project: Metadata['project']; mote: Metadata['mote']; searchText: string
 }
 
 const same = (a: readonly unknown[], b: readonly unknown[]) => a.length === b.length && a.every((v, i) => Object.is(v, b[i]))
@@ -26,9 +28,16 @@ const order = (a: FocusAgentDirectoryEntry, b: FocusAgentDirectoryEntry) => a.pr
 export function createFocusAgentDirectorySelector() {
   let previous: readonly unknown[] = [], entries: FocusAgentDirectoryEntry[] = []
   let rows = new Map<string, Row>()
+  let sourceDeps: readonly unknown[] = [], sources: ReturnType<typeof focusAgentDirectorySources>
   const times = new WeakMap<AppState['timelines'][string], { stamp: readonly unknown[]; at: number | null }>()
   return (state: AppState): readonly FocusAgentDirectoryEntry[] => {
-    const deps = [state.sessions, state.timelines, state.agentNames, state.pinnedItems, state.config?.hosts, state.config?.workspaces,
+    const sourceInputs = [state.mountedSpaceInputs, state.mountedSpaceObservations, state.mountedSpaceSessions, state.focusSourceDirectoryReadings, state.agentFocus.execution.history,
+      state.config?.hosts, state.config?.workspaces, state.hostTransports]
+    if (!same(sourceDeps, sourceInputs)) {
+      sources = focusAgentDirectorySources(state)
+      sourceDeps = sourceInputs
+    }
+    const deps = [sources, state.sessions, state.timelines, state.agentNames, state.pinnedItems, state.config?.hosts, state.config?.workspaces,
       state.scratchTopicSnapshots, state.spaceZoneBindings, state.spaceObjectIcons, state.hostTransports, state.meshDeviceLinks]
     if (same(deps, previous)) return entries
     const pinned = new Set<string>()
@@ -38,11 +47,14 @@ export function createFocusAgentDirectorySelector() {
       }
     }
     const subjects = new Map<string, Agent>(), hosts = new Map<string, Set<string>>()
+    const represented = new Set<string>()
     const timelines: AppState['timelines'] = {}
     for (const agent of state.sessions) {
       if (agent.kind !== 'agent') continue
       const { hostId, agentSessionId } = agent.control
       const key = JSON.stringify([hostId, agentSessionId])
+      const runtimeId = sources.runtimeByHost.get(hostId)
+      if (runtimeId) represented.add(focusSourceKey(runtimeId, agentSessionId))
       const prior = subjects.get(key)
       if (!prior || compare(agent.id, prior.id) < 0) subjects.set(key, agent)
       const owners = hosts.get(agentSessionId) ?? new Set()
@@ -51,11 +63,39 @@ export function createFocusAgentDirectorySelector() {
       if (timeline?.agentSessionId === agentSessionId && (!timeline.sourceHostId || timeline.sourceHostId === hostId) &&
         uniqueSessionPresentation(state.sessions, agent.id)) timelines[agent.id] = timeline
     }
+    const sourceOnly = [...sources.members].filter(([identity]) => !represented.has(identity))
+    for (const [, source] of sourceOnly) {
+      const owners = hosts.get(source.agentSessionId) ?? new Set()
+      owners.add(source.hostId)
+      hosts.set(source.agentSessionId, owners)
+    }
     let readMetadata: ReturnType<typeof createConversationSpeakerMetadataReader> | undefined
-    let devices: ReturnType<typeof savedMeshDevices> | undefined
+    let aliases: Map<string, Set<string>> | undefined
+    const publishedAlias = (runtimeId: string | null) => {
+      if (!runtimeId) return
+      if (!aliases) {
+        aliases = new Map()
+        for (const device of savedMeshDevices(state.meshDeviceLinks.saved, state.meshDeviceLinks.bindings)) {
+          if (!device.runtimeId || !device.alias) continue
+          const known = aliases.get(device.runtimeId) ?? new Set()
+          known.add(device.alias)
+          aliases.set(device.runtimeId, known)
+        }
+      }
+      const known = aliases.get(runtimeId)
+      return known?.size === 1 ? [...known][0] : undefined
+    }
+    const qualifiedReference = (runtimeId: string | null, agentSessionId: string) => {
+      const alias = publishedAlias(runtimeId)
+      if (alias && runtimeId) {
+        try { return formatHostAddress({ alias, runtimeId, resource: { kind: 'agent', agentSessionId } }) }
+        catch { /* A saved publication with an invalid alias cannot qualify this subject. */ }
+      }
+      return null
+    }
     const labels = new Map(state.config?.hosts.map(host => [host.id, host.label]))
     const next = new Map<string, Row>()
-    let changed = subjects.size !== rows.size, orderChanged = changed
+    let changed = subjects.size + sourceOnly.length !== rows.size, orderChanged = changed
     const now = Date.now()
     for (const [key, agent] of subjects) {
       const { hostId, agentSessionId } = agent.control, old = rows.get(key), timeline = timelines[agent.id]
@@ -70,21 +110,12 @@ export function createFocusAgentDirectorySelector() {
       }
       const name = metadata?.mote?.name ?? metadata?.label ?? agent.label
       const hostLabel = labels.get(hostId) ?? hostId, projectName = metadata?.project?.name ?? agent.workspacePath
-      const runtimeId = state.hostTransports?.[hostId]?.runtimeId ?? null
+      const runtimeId = sources.runtimeByHost.get(hostId) ?? null
       const isPinned = pinned.has(JSON.stringify(['host', hostId, agentSessionId])) ||
         !!runtimeId && pinned.has(JSON.stringify(['runtime', runtimeId, agentSessionId]))
-      let reference: string | null = null
-      if (hosts.get(agentSessionId)?.size === 1) reference = formatSessionAddress(agentSessionId)
-      else if (runtimeId) {
-        devices ??= savedMeshDevices(state.meshDeviceLinks.saved, state.meshDeviceLinks.bindings)
-        const aliases = new Set(devices.filter(device => device.runtimeId === runtimeId && device.alias).map(device => device.alias!))
-        if (aliases.size === 1) {
-          try { reference = formatHostAddress({ alias: [...aliases][0]!, runtimeId, resource: { kind: 'agent', agentSessionId } }) }
-          catch { /* An obsolete saved publication cannot qualify a colliding SID. */ }
-        }
-      }
+      const reference = hosts.get(agentSessionId)?.size === 1 ? formatSessionAddress(agentSessionId) : qualifiedReference(runtimeId, agentSessionId)
       const raw = reading?.recap?.displayText ?? reading?.recap?.text
-      const recap = raw && raw.length > FOCUS_AGENT_RECAP_MAX ? raw.slice(0, FOCUS_AGENT_RECAP_MAX - 1).trimEnd() + '…' : raw ?? null
+      const recap = boundedFocusAgentRecap(raw)
       let timelineAt: number | null = null
       if (timeline) {
         const stamp = [hostId, agentSessionId, timeline.items, timeline.revision, timeline.stream]
@@ -106,6 +137,22 @@ export function createFocusAgentDirectorySelector() {
       changed = true
       if (!old || order(old.entry, entry) !== 0) orderChanged = true
       next.set(key, { identity, metadata, entry })
+    }
+    for (const [, source] of sourceOnly) {
+      const { runtimeId, agentSessionId, hostId } = source
+      const key = JSON.stringify([hostId, agentSessionId]), old = rows.get(key)
+      const isPinned = !!runtimeId && pinned.has(JSON.stringify(['runtime', runtimeId, agentSessionId]))
+      const reference = qualifiedReference(runtimeId, agentSessionId)
+      const hostLabel = publishedAlias(runtimeId) ?? source.hostLabel
+      const identity = [source.name, source.providerId, source.projectName, source.workspacePath, source.recap, source.lastActivityAt,
+        isPinned, reference, hostLabel]
+      if (old && same(identity, old.identity)) { next.set(key, old); continue }
+      const entry: FocusAgentDirectoryEntry = { ...source, hostLabel, pinned: isPinned, priority: isPinned ? 0 : 1,
+        reference, project: undefined, mote: undefined,
+        searchText: [source.name, agentSessionId, runtimeId, hostLabel, source.projectName, source.workspacePath, source.providerId].join(' ') }
+      changed = true
+      if (!old || order(old.entry, entry) !== 0) orderChanged = true
+      next.set(key, { identity, metadata: undefined, entry })
     }
     previous = deps
     rows = next

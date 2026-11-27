@@ -17,15 +17,15 @@ import { requestDesktopFocusWorkfaceReveal } from './desktop-presentation'
 import { agentRegionLocationBindings, confirmedOriginalRawLocations, ordinaryAgentSpaceMember, useAppStore, type AppState } from '../store'
 import { workbenchSelectionCatalog } from './desktop-focus-navigation'
 import { workbenchNavigationTabs } from './workbench-navigation-catalog'
-import { acceptsMountedSnapshot, mountedRegionKey, mountedSpaceInputs, mountedSpaceRegions, mountedSpaceTarget, type MountedSpaceObservation, type MountedSpaceRegion } from './space-mount-view'
-import { mountedSessionFacts, type MountedSessionObservation } from './space-mount-sessions'
+import { acceptsMountedSnapshot, mountedRegionKey, mountedSpaceInputs, mountedSpaceTarget, type MountedSpaceObservation, type MountedSpaceRegion } from './space-mount-view'
+import type { MountedSessionObservation } from './space-mount-sessions'
 import { useSpaceSourceReader } from '../components/SpaceSourceReaders'
 import { agentContextForSession, agentContextForConversation, focusRecordFacts, type FocusContext } from './focus-context'
 import type { FocusContextAccess } from './focus-context-access'
 import type { FocusNameEditor } from './focus-name-edit'
 import { focusContextIdentityKey, type FocusContextIdentity, type FocusContextOccurrence, type FocusSourceObject } from './focus-context-identity'
 import type { WorkbenchProjectionSelection } from './workbench-projection'
-import { focusSourceContextId, focusSourceHistoryNames, focusSourceHostId, focusSourceKey, focusSourceWorkspace, matchingFocusContext, unobservedFocusContext } from './focus-source-model'
+import { focusSourceContextId, focusSourceHistoryNames, focusSourceHostId, focusSourceKey, focusSourceMembers, boundedFocusAgentRecap, focusSourceReadingKey, mergeFocusSourceReadings, retainedFocusSnapshot, type FocusSourceDirectoryReading, focusSourceWorkspace, matchingFocusContext, unobservedFocusContext } from './focus-source-model'
 import { readSourceConversationRecap, sourceConversationPort } from './focus-source-conversation'
 import { originalSpaceResource, originalSourceDisplayGroup, originalSourceGroupProjectionId, originalSourceRegionProjectionId, originalSourceTabProjectionId, originalSourceWorkspaceId } from './original-space-navigation'
 import { originalLocationReaderKey, useFocusSourceLocations, type FocusSourceLocationObservation } from './focus-source-locations'
@@ -233,8 +233,7 @@ function appendCandidate(candidate: Candidate, contribution: Candidate) {
 function snapshotCandidates(target: SpaceMountRecord, observation: MountedSpaceObservation | undefined,
   metadata: MountedSessionObservation | undefined, ordinary: readonly OrdinaryLocation[]) {
   const result = new Map<string, Candidate>()
-  const snapshot = observation?.snapshot?.scope.space === null
-    ? observation.lastPresentSnapshot ?? observation.snapshot : observation?.snapshot
+  const snapshot = observation && retainedFocusSnapshot(observation)
   if (!snapshot) return result
   const referenceKey = (tabId: string, regionId: string) => JSON.stringify([tabId, regionId])
   const references = new Map<string, WorkbenchProjectionSelection[]>()
@@ -242,17 +241,7 @@ function snapshotCandidates(target: SpaceMountRecord, observation: MountedSpaceO
     const key = referenceKey(location.reference.tabId, location.reference.regionId), previous = references.get(key) ?? []
     previous.push(location.reference); references.set(key, previous)
   }
-  const sessionFacts = mountedSessionFacts(snapshot, metadata)
-  for (const member of mountedSpaceRegions(snapshot)) {
-    const sid = member.region.agentSessionId
-    // A Source can retain Region facts for execution recovery after the Tab's current member changed.
-    if (!sid || !member.tab.regionIds.includes(member.region.regionId)) continue
-    const fact = sessionFacts.get(member.key), current = fact?.current?.state
-    const observed = current?.status === 'observed' ? current : fact?.last?.state.status === 'observed' ? fact.last.state : undefined
-    // Source-local is explicitly defined by the original Core member contract.
-    const runtimeId = member.region.execution?.runtimeId ?? fact?.current?.member.runtimeId ??
-      (member.region.execution?.hostId === 'local' ? snapshot.reference.runtimeId : undefined)
-    const identity = runtimeId ? focusSourceKey(runtimeId, sid) : JSON.stringify(['unconfirmed-region', snapshot.reference, member.region.regionId])
+  for (const { member, sid, current, observed, runtimeId, identity } of focusSourceMembers(snapshot, metadata)) {
     const located = references.get(referenceKey(member.tab.tabId, member.region.regionId)) ?? []
     const locations: Location[] = (located.length ? located : [undefined]).map(reference => ({ source: target,
       tabId: member.tab.tabId, regionId: member.region.regionId, member, snapshot, ...(reference ? { reference } : {}) }))
@@ -262,12 +251,12 @@ function snapshotCandidates(target: SpaceMountRecord, observation: MountedSpaceO
     if (runtimeId && admission) contribution.readingTarget = { hostId: target.hostId, target: {
       kind: 'conversation', reference: target.reference, regionId: member.region.regionId, runtimeId, agentSessionId: sid, expectedAdmission: admission } }
 
-    if (runtimeId && observed?.authority.runtimeId === runtimeId && observed.session.agentSessionId === sid)
+    if (runtimeId && observed)
       contribution.target = { hostId: target.hostId, target: { reference: target.reference, regionId: member.region.regionId,
         runtimeId, agentSessionId: sid, expectedRun: observed.session.run,
         ...(member.region.creationOperationId ? { expectedAdmission: { kind: 'creation', operationId: member.region.creationOperationId } } : {}) } }
     if (runtimeId === target.reference.runtimeId) {
-      const createOperationId = observed?.authority.runtimeId === runtimeId && observed.session.agentSessionId === sid ? observed.session.creation?.createOperationId : undefined
+      const createOperationId = observed?.session.creation?.createOperationId
       contribution.directName = { hostId: target.hostId, target: { runtimeId, agentSessionId: sid },
         ...(createOperationId ? { changeTarget: { runtimeId, agentSessionId: sid, createOperationId } } : {}) }
     }
@@ -762,6 +751,7 @@ export function useFocusSources({ visible, contexts, onSelectLocation, onChooseL
   }, [facts, visible, clock])
   const presentations = useRef<SourcePresentations | undefined>(undefined)
   const result = useMemo(() => {
+    const directoryReadings = new Map<SpaceSnapshot, Map<string, FocusSourceDirectoryReading>>()
     const rows: FocusContext[] = [], identities = new Map<string, FocusContextIdentity>()
     const aliases = new Map<string, FocusContextAccess>()
     const issues: FocusSourceIssue[] = [], readers: ReactNode[] = []
@@ -809,12 +799,32 @@ export function useFocusSources({ visible, contexts, onSelectLocation, onChooseL
       if (row.alias) aliases.set(row.key, row.alias)
       if (row.context) {
         rows.push(row.context)
+        if (candidate.runtimeId && current && (current.name || current.reading || current.session)) {
+          const { name, recap, lastActivityAt } = row.context
+          const text = recap?.displayText ?? recap?.text
+          const summary = { name, lastActivityAt, recap: boundedFocusAgentRecap(text) }
+          for (const { snapshot, member } of candidate.locations) {
+            if (!snapshot) continue
+            const batch = directoryReadings.get(snapshot) ?? new Map()
+            batch.set(focusSourceReadingKey(snapshot, member, candidate.runtimeId), summary)
+            directoryReadings.set(snapshot, batch)
+          }
+        }
         readers.push(<SessionReader key={'session:' + candidate.key} candidate={candidate} visible={visible} publish={publish} refresh={refreshes.get(candidate.key) ?? 0} />)
         readers.push(<MemberReader key={'member:' + candidate.key} candidate={candidate} visible={visible} publish={publish} refresh={refreshes.get(candidate.key) ?? 0} />)
       }
     }
     presentations.current = { rows: next, config, runtimes, layouts, actions }
-    return { contexts: rows.length ? rows : NO_SOURCE_CONTEXTS, identities: identities.size ? identities : NO_SOURCE_IDENTITIES, aliases, issues, readers: <Fragment>{readers}</Fragment> }
+    return { directoryReadings, contexts: rows.length ? rows : NO_SOURCE_CONTEXTS, identities: identities.size ? identities : NO_SOURCE_IDENTITIES, aliases, issues, readers: <Fragment>{readers}</Fragment> }
   }, [sources, observations, metadata, candidates, mountedCandidates, mountedSourceKeys, ordinaryContexts, runtimes, facts, historyNames, refreshes, layouts, config, visible, clock, publish, refresh, actions, locationDemands, originalLocations, publishLocations])
+  useEffect(() => {
+    if (!visible) return
+    const next = result.directoryReadings
+    useAppStore.setState(state => {
+      const prior = state.focusSourceDirectoryReadings
+      const merged = mergeFocusSourceReadings(prior, state.mountedSpaceObservations, next)
+      return prior === merged ? state : { focusSourceDirectoryReadings: merged }
+    })
+  }, [visible, result.directoryReadings])
   return result
 }
