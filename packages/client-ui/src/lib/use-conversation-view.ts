@@ -905,5 +905,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
   const reading = useMemo(() => snapshot ? projectConversationWindowReading(snapshot) : null, [snapshot])
   const attempt = owner.current?.key === key && owner.current.inFlight && !owner.current.request?.signal.aborted ? owner.current.attempt : null
   const progress = attempt?.localProgress
-  return { ...state, ...progress, error: state.error ?? state.sourceError, errorOperation: state.error ? state.errorOperation : null, snapshot, reading, loading: active && (state.loading || Boolean(progress)), explicitReading: active && attempt?.explicit === true, hasMore: Boolean(snapshot?.window.navigation.older), hasNewer: Boolean(snapshot?.window.navigation.newer), readProcessDetail, earlier, newer, readDirection, refresh, returnToLatest, resume, settle, changes, retry, inspect, acceptHeld, selectSource, selectRecord, reveal, noteDiagnostic }
+  const earlierWindowFull = state.errorOperation === 'older' &&
+    (state.error as (Error & { code?: string }) | null)?.code === 'AGENT_CONVERSATION_WINDOW_FULL'
+  return { ...state, ...progress, earlierWindowFull, error: state.error ?? state.sourceError, errorOperation: state.error ? state.errorOperation : null, snapshot, reading, loading: active && (state.loading || Boolean(progress)), explicitReading: active && attempt?.explicit === true, hasMore: Boolean(snapshot?.window.navigation.older), hasNewer: Boolean(snapshot?.window.navigation.newer), readProcessDetail, earlier, newer, readDirection, refresh, returnToLatest, resume, settle, changes, retry, inspect, acceptHeld, selectSource, selectRecord, reveal, noteDiagnostic }
 }

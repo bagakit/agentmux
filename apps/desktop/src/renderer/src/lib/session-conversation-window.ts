@@ -179,7 +179,7 @@ export function useSessionConversationWindow(reading: ConversationReading | unde
   }
   const readErrorCode = (view.error as (Error & { code?: string }) | null)?.code
   const staleWindow = readErrorCode === 'AGENT_CONVERSATION_VIEW_EXPIRED' || readErrorCode === 'AGENT_CONVERSATION_BASE_MISMATCH'
-  const coverageFull = view.errorOperation === 'older' && readErrorCode === 'AGENT_CONVERSATION_WINDOW_FULL'
+  const coverageFull = view.earlierWindowFull
   // A full window is the normal end of background coverage, not a read failure.
   const automaticReadError = intent.current === 'coverage' && view.errorOperation === 'older' && !coverageFull ? view.error : null
   const acceptedViewExpired = view.errorOperation !== 'latest' && view.errorOperation !== 'reopen' && readErrorCode === 'AGENT_CONVERSATION_VIEW_EXPIRED'

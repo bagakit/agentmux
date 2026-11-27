@@ -17,7 +17,7 @@ const emptyReading: Reading = {
   id: null, metadataClient: null, agentIssue: null, session: null, metadata: { state: 'loading', issue: null }, notice: null, disconnected: false, activity: null,
   readProcessDetail: async () => { throw new Error('还没确认对话的来源。') },
   held: false, acceptHeld: () => {}, page: null, timeline: null, projection: null, readError: null,
-  frame: null, readDirection: () => null, failedOperation: null,
+  frame: null, readDirection: () => null, failedOperation: null, earlierWindowFull: false,
   readActivity: { sourceRead: null, loading: false }, pageOwner: null, answerContext: null, reading: false, explicitReading: false,
   olderWindow: false, capturedHasMore: false, newerAvailable: false, refresh: async () => {}, retryReading: null, returnToLatest: async () => {}, older: unavailable, newer: unavailable, hasNewer: false
 }
