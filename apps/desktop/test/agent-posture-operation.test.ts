@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, expect, it, vi } from 'vitest'
+import { AgentMuxError, AgentProviderRegistry } from '@agentmux/core'
 import { postureChoice, type PostureReceipt, type PostureSet } from '@agentmux/core/agent-posture'
 import { RuntimeController } from '../src/main/runtime-controller'
 import { api } from '../src/renderer/src/lib/api'
@@ -12,6 +13,19 @@ afterEach(() => {
   vi.restoreAllMocks()
   useAppStore.setState(initial, true)
 })
+
+function mountHostRoute(hostId: string, forwardRpc: (method: string, params: unknown, context: unknown) => Promise<unknown>) {
+  const decoy = vi.fn()
+  const runtime = Object.assign(Object.create(RuntimeController.prototype), {
+    hosts: new Map([
+      [hostId, { client: { connect: vi.fn(), forwardRpc }, activeOperations: 0, operationRevision: 0 }],
+      ['local', { client: { connect: vi.fn(), forwardRpc: decoy }, activeOperations: 0, operationRevision: 0 }]
+    ]),
+    hostSignatures: new Map(), hostReconfigurationReservations: new Set()
+  }) as RuntimeController
+  const bridge = vi.spyOn(api.sessions, 'setPosture').mockImplementation(runtime.setPosture.bind(runtime))
+  return { bridge, decoy }
+}
 
 it('reads only the original Desktop posture operation after its apply receipt is lost', async () => {
   const session = composerSession('original-posture-session')
@@ -58,15 +72,7 @@ it('reads only the original Desktop posture operation after its apply receipt is
     }
     throw new Error('Unexpected original host method ' + method)
   })
-  const decoy = vi.fn()
-  const runtime = Object.assign(Object.create(RuntimeController.prototype), {
-    hosts: new Map([
-      [control.hostId, { client: { connect: vi.fn(), forwardRpc }, activeOperations: 0, operationRevision: 0 }],
-      ['local', { client: { connect: vi.fn(), forwardRpc: decoy }, activeOperations: 0, operationRevision: 0 }]
-    ]),
-    hostSignatures: new Map(), hostReconfigurationReservations: new Set()
-  }) as RuntimeController
-  const bridge = vi.spyOn(api.sessions, 'setPosture').mockImplementation(runtime.setPosture.bind(runtime))
+  const { bridge, decoy } = mountHostRoute(control.hostId, forwardRpc)
   const selectMode = () => useAppStore.getState().setPosture(control, choice)
 
   const initialResult = expect(selectMode()).rejects.toThrow('Original apply reply lost')
@@ -101,4 +107,44 @@ it('reads only the original Desktop posture operation after its apply receipt is
   expect(useAppStore.getState().agentComposerDrafts).toBe(drafts)
   expect(useAppStore.getState().sessions).toBe(sessions)
   expect(useAppStore.getState().tabs[tab.id]).toBe(tab)
+})
+
+it.each(['available', 'unavailable'] as const)('a stale-mode refusal reads the %s original Host catalog without applying again', async catalogStatus => {
+  const session = composerSession('stale-posture-session')
+  const control = { ...session.control, hostId: 'original-host-route' }
+  const original = { hostId: 'local', agentSessionId: control.agentSessionId }
+  const target = { ...original, runtimeId: 'original-runtime', expectedRun: control.run, providerId: session.providerId }
+  const declaration = { id: 'private-controls', label: 'Modes', modes: [
+    { id: 'baseline', label: 'Baseline' }, { id: 'selected', label: 'Previous option' }
+  ] }
+  const current = { ...declaration, modes: [{ id: 'baseline', label: 'Baseline' }, { id: 'new', label: 'Current option' }] }
+  const provider = new AgentProviderRegistry().get(session.providerId).catalog
+  const oldCatalog = [{ ...provider, postureControl: declaration }]
+  const otherCatalog = [provider]
+  const newCatalog = [{ ...provider, postureControl: current }]
+  useAppStore.setState({ providerCatalog: otherCatalog, providerCatalogsByHost: { local: otherCatalog, [control.hostId]: oldCatalog } })
+  const choice = postureChoice(session.providerId, declaration, 'selected')
+  const forwardRpc = vi.fn()
+    .mockResolvedValueOnce({ kind: 'declaration', target, control: declaration, controlDigest: choice.expectedControlDigest, currentMode: { status: 'unknown' } })
+    .mockRejectedValueOnce(new AgentMuxError('Original declaration has changed', 'STALE_POSTURE_CONTROL'))
+  if (catalogStatus === 'available') forwardRpc.mockResolvedValueOnce({ catalog: newCatalog })
+  else forwardRpc.mockRejectedValueOnce(new Error('Original Host catalog observation failed'))
+  const { bridge, decoy } = mountHostRoute(control.hostId, forwardRpc)
+
+  await expect(useAppStore.getState().setPosture(control, choice)).rejects.toThrow(
+    catalogStatus === 'available' ? 'Choose from its current options' : 'Its current options are unavailable'
+  )
+
+  expect(bridge).toHaveBeenCalledExactlyOnceWith(control, choice, expect.any(String), 'apply')
+  const operationId = bridge.mock.calls[0]![2]
+  expect(forwardRpc.mock.calls).toEqual([
+    ['agent.posture.inspect', { ...original, expectedRun: control.run }, { transport: 'unix' }, undefined],
+    ['agent.posture.set', { target, operationId, controlId: choice.controlId, modeId: choice.modeId,
+      expectedControlDigest: choice.expectedControlDigest }, { transport: 'unix' }, undefined],
+    ['agent.provider.ls', { hostId: 'local' }, {}, undefined]
+  ])
+  expect(decoy).not.toHaveBeenCalled()
+  expect(useAppStore.getState().providerCatalogsByHost[control.hostId]).toEqual(catalogStatus === 'available' ? newCatalog : oldCatalog)
+  expect(useAppStore.getState().providerCatalogsByHost.local).toBe(otherCatalog)
+  expect(useAppStore.getState().providerCatalog).toBe(otherCatalog)
 })

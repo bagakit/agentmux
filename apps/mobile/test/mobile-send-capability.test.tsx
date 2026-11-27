@@ -341,8 +341,14 @@ describe('public Provider capability controls one fresh explicit mobile Send', (
       expectedControlDigest: postureControlDigest(declared),
       target: expect.objectContaining({ agentSessionId: current.agentSessionId, expectedRun: current.run })
     }))
-    expect(view.element.textContent).toContain('The Provider posture declaration changed.')
+    expect(view.element.textContent).toContain('原 Provider 的权限选项已更新')
     expect(editor(view.element).textContent).toBe('Original draft remains')
+    await click(view.element.querySelector<HTMLButtonElement>('.mobile-posture-picker button')!)
+    const currentMode = document.querySelector<HTMLButtonElement>('.mobile-posture-menu__item')!
+    expect(currentMode.textContent).toContain('The original mode changed')
+    await click(currentMode)
+    expect(f.setAgentPosture).toHaveBeenCalledTimes(2)
+    expect(f.setAgentPosture).toHaveBeenLastCalledWith(expect.objectContaining({ expectedControlDigest: freshDigest }))
     expect(f.submit).not.toHaveBeenCalled()
   })
 

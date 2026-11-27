@@ -135,9 +135,8 @@ it('only shows and submits the posture declaration from the original execution H
     expectedControlDigest: postureControlDigest(remoteControl)
   }, expect.any(String), 'apply')
 
-  await act(async () => useAppStore.setState({
-    providerCatalog: [remoteProvider], providerCatalogsByHost: { local: [localProvider] }
-  }))
+  await act(async () => useAppStore.setState({ providerCatalog: [remoteProvider] }))
+  await act(async () => useAppStore.setState({ providerCatalogsByHost: { local: [localProvider] } }))
   expect(container.querySelector('.posture-menu')).toBeNull()
   expect(container.querySelector('button[aria-label="Original approvals"]')).toBeNull()
   expect(container.querySelector('button[aria-label="Local approvals"]')).toBeNull()

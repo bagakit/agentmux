@@ -42,6 +42,7 @@ vi.mock('../src/main/browser-view-manager', () => ({ BrowserViewManager: class {
 vi.mock('../src/main/native-overlay-windows', () => ({ NativeOverlayWindows: class { dispose() {} resourceProcessIds() { return [] } } }))
 vi.mock('../src/main/agent-notifier', () => ({ createAgentNotifier: () => ({ dispose() {} }) }))
 import { AgentMuxMemoryAgentSessionStore, AgentProviderRegistry, type AgentMuxClient, type AgentMuxClientEvent } from '@agentmux/core'
+import { postureChoice } from '@agentmux/core/agent-posture'
 import { ConfigOwner } from '../src/main/config-owner'
 import { RuntimeController } from '../src/main/runtime-controller'
 import { registerIpc } from '../src/main/ipc'
@@ -49,6 +50,32 @@ import { DEFAULT_CONFIG } from '../src/main/config-store'
 import '../src/preload/index'
 
 afterAll(async () => { vi.restoreAllMocks(); vi.unstubAllEnvs(); await rm(bridge.directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 }) })
+
+async function registerTestBridge(controller: RuntimeController, config: typeof DEFAULT_CONFIG) {
+  vi.spyOn(controller, 'prepare').mockResolvedValue({ hosts: [], removedHostIds: [], reservedHostIds: [], hostSignatures: new Map() })
+  const sender = Object.assign(new EventEmitter(), { id: 79, isDestroyed: () => false, send: vi.fn() })
+  const dispose = await registerIpc({
+    workbenchUserState: testWorkbenchUserState(), appDocumentSources: testAppDocumentSources(sender), initialConfig: config,
+    window: { setBackgroundColor: vi.fn(), webContents: sender, isDestroyed: () => false } as unknown as BrowserWindow,
+    runtime: controller, applicationAccess: {} as never, workbenchWindows: { setNativeOwner: () => () => {} } as never,
+    configStore: { get: async () => config, validate: (value: typeof config) => value, save: async (value: typeof config) => value } as never,
+    scratchTopics: { setNameAudit: vi.fn() } as never, workspaceFiles: { listFiles: async () => [], readDirectory: async () => [], dispose: async () => {} } as never
+  })
+  try {
+    const event = { senderFrame: Reflect.get(sender as object, 'mainFrame'), sender }
+    // Settle the unrelated bootstrap writer before the private fixture is removed.
+    await bridge.handlers.get('notebook:read')!(event)
+    bridge.invoke.mockImplementation(async (channel: string, ...args: unknown[]) => {
+      const handler = bridge.handlers.get(channel)
+      expect(handler).toBeTypeOf('function')
+      return structuredClone(await handler!(event, ...args))
+    })
+    return dispose
+  } catch (error) {
+    await dispose()
+    throw error
+  }
+}
 
 it('actual preload reads the cached Main connection cut before Renderer startup without a Session or Runtime read', async () => {
   const controller = new RuntimeController(new AgentMuxMemoryAgentSessionStore(), localRuntimeConnector)
@@ -65,21 +92,10 @@ it('actual preload reads the cached Main connection cut before Renderer startup 
     evidence: { source: 'run-process', observedAt: 1 } })
   const original = controller.endpointWarningSnapshot()
   expect(original).toHaveLength(1)
-  vi.spyOn(controller, 'prepare').mockResolvedValue({ hosts: [], removedHostIds: [], reservedHostIds: [], hostSignatures: new Map() })
-  const sender = Object.assign(new EventEmitter(), { id: 79, isDestroyed: () => false, send: vi.fn() })
   const config = structuredClone(DEFAULT_CONFIG)
   let dispose: (() => Promise<void>) | undefined
   try {
-    dispose = await registerIpc({ workbenchUserState: testWorkbenchUserState(), appDocumentSources: testAppDocumentSources(sender), initialConfig: config, window: { setBackgroundColor: vi.fn(), webContents: sender, isDestroyed: () => false } as unknown as BrowserWindow,
-      runtime: controller, applicationAccess: {} as never, workbenchWindows: { setNativeOwner: () => () => {} } as never,
-      configStore: { get: async () => config, validate: (value: typeof config) => value, save: async (value: typeof config) => value } as never,
-      scratchTopics: { setNameAudit: vi.fn() } as never, workspaceFiles: { listFiles: async () => [], readDirectory: async () => [], dispose: async () => {} } as never })
-    // Settle the unrelated bootstrap writer before the private fixture is removed.
-    await bridge.handlers.get('notesStorage:inspect')!({ senderFrame: Reflect.get(sender as object, 'mainFrame'), sender })
-    bridge.invoke.mockImplementation(async (channel: string, ...args: unknown[]) => {
-      const handler = bridge.handlers.get(channel); expect(handler).toBeTypeOf('function')
-      return structuredClone(await handler!({ senderFrame: Reflect.get(sender as object, 'mainFrame'), sender }, ...args))
-    })
+    dispose = await registerTestBridge(controller, config)
     await expect(bridge.api!.sessions.endpointWarnings()).resolves.toEqual(original)
     publish({ type: 'connection-state', state: 'restored', observationOrigin: { kind: 'runtime-connection', boundary: 'consumer-core' }, evidence: { source: 'agentmux', observedAt: 2 } })
     await expect(bridge.api!.sessions.endpointWarnings()).resolves.toEqual(original)
@@ -107,5 +123,40 @@ it('actual preload reads the cached Main connection cut before Renderer startup 
       await expect(binding).resolves.toEqual([expect.objectContaining({ hostId: 'remote-reader', scope: 'observation', availability: 'connected' })])
       await expect(bridge.api!.sessions.endpointWarnings()).resolves.toEqual(await binding)
     } finally { write.resolve(config); queued.mockRestore() }
+  } finally { if (dispose) await dispose(); else await controller.dispose() }
+})
+
+it('actual preload and registered Main IPC preserve the original posture inspect action and operation', async () => {
+  const controller = new RuntimeController(new AgentMuxMemoryAgentSessionStore(), localRuntimeConnector)
+  const control = { kind: 'agent' as const, hostId: 'local', agentSessionId: 'original-session', run: { runId: 'original-run' } }
+  const original = { hostId: 'local', agentSessionId: control.agentSessionId }
+  const target = { ...original, expectedRun: control.run, runtimeId: 'original-runtime', providerId: 'codex' }
+  const declaration = { id: 'private-controls', label: 'Modes', modes: [
+    { id: 'baseline', label: 'Baseline' }, { id: 'selected', label: 'Selected' }
+  ] }
+  const choice = postureChoice(target.providerId, declaration, 'selected')
+  const operationId = 'original-posture-operation'
+  const forwardRpc = vi.fn()
+    .mockResolvedValueOnce({ kind: 'declaration', target, control: declaration, controlDigest: choice.expectedControlDigest, currentMode: { status: 'unknown' } })
+    .mockRejectedValueOnce(new Error('Original apply reply lost'))
+    .mockResolvedValueOnce({ kind: 'operation', agentSessionId: control.agentSessionId, operationId, operation: null })
+  const client = { providers: new AgentProviderRegistry(), connect: vi.fn(), dispose: vi.fn(), onEvent: () => () => {}, forwardRpc }
+  controller.commit({ hosts: [{ id: 'local', config: { id: 'local', kind: 'local', label: 'Local' },
+    client: client as unknown as AgentMuxClient, executionHost: { kind: 'local', dispose: vi.fn() } as never }],
+    removedHostIds: [], reservedHostIds: [], hostSignatures: new Map() })
+  let dispose: (() => Promise<void>) | undefined
+  try {
+    dispose = await registerTestBridge(controller, structuredClone(DEFAULT_CONFIG))
+    await expect(bridge.api!.sessions.setPosture(control, choice, operationId, 'apply')).rejects.toThrow('Original apply reply lost')
+    await expect(bridge.api!.sessions.setPosture(control, choice, operationId, 'inspect')).resolves.toBeNull()
+    expect(bridge.invoke.mock.calls.filter(([channel]) => channel === 'sessions:setPosture')).toEqual([
+      ['sessions:setPosture', control, choice, operationId, 'apply'],
+      ['sessions:setPosture', control, choice, operationId, 'inspect']
+    ])
+    expect(forwardRpc.mock.calls.map(([method, params]) => [method, params])).toEqual([
+      ['agent.posture.inspect', { ...original, expectedRun: control.run }],
+      ['agent.posture.set', { target, operationId, controlId: choice.controlId, modeId: choice.modeId, expectedControlDigest: choice.expectedControlDigest }],
+      ['agent.posture.inspect', { ...original, operationId }]
+    ])
   } finally { if (dispose) await dispose(); else await controller.dispose() }
 })
