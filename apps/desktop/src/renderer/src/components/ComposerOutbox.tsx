@@ -46,6 +46,8 @@ export type ComposerQueuedMessage = {
   preparationWait?: PromptPreparationRetryProgress
   /** The original control binding, including before its first typed receipt arrives. */
   inputControlled?: boolean
+  /** Core observation for reading this queue entry in the original mailbox. */
+  nativeAdmitted?: true
   inputReceipt?: AgentInputSubmissionReceipt
   resumeInputReceipt?: NonNullable<NonNullable<import('@agentmux/core').AgentMuxAgentSession['continuity']>['launchInput']>
   inputStopReceipt?: AgentInputWaitStopReceipt
@@ -78,6 +80,10 @@ export function queuedSendDetail(entry: ComposerQueuedMessage): string {
 
 /** Labels describe the queue owner's facts, not native CLI rendering or model progress. */
 export function queuedMessageState(entry: ComposerQueuedMessage, pendingInteraction = false) {
+  if (entry.nativeAdmitted || entry.inputReceipt?.nativeAdoption?.state === 'observed') {
+    const outcome = presentMessageDeliveryFailure({ error: null, inputReceipt: entry.inputReceipt, nativeAdmitted: entry.nativeAdmitted })
+    if (outcome.kind === 'native-admitted') return { label: entry.archived ? '已归档 · ' + outcome.title : outcome.title, detail: outcome.state, busy: false }
+  }
   if (entry.inputReceipt?.persistence === 'observed') return { label: '已读到原输入 · 保存未确认',
     detail: '原记录仍可核对。保存确认和投递结果分别记录。', busy: Boolean(entry.preparing || entry.sending) }
   if (!entry.archived && entry.inputReceipt?.continuation === 'continue-handoff') return { label: '可继续原投递',
@@ -171,11 +177,11 @@ export function queuedInputFailure(entry: ComposerQueuedMessage) {
 }
 
 export function queuedMessageDiagnostic(entry: ComposerQueuedMessage): MessageDeliveryDiagnostic | undefined {
-  if (!entry.inputReceipt && !entry.error && !entry.errorCode && !entry.logId && !entry.unconfirmed) return undefined
+  if (!entry.inputReceipt && !entry.nativeAdmitted && !entry.error && !entry.errorCode && !entry.logId && !entry.unconfirmed) return undefined
   const original = queuedInputFailure(entry)
   return { error: original ?? entry.error, errorCode: original?.code ?? entry.errorCode,
     logId: original?.logId ?? entry.logId, inputUnconfirmed: entry.unconfirmed, inputReceipt: entry.inputReceipt,
-    originalDeliveryRunChanged: entry.originalDeliveryRunChanged,
+    nativeAdmitted: entry.nativeAdmitted, originalDeliveryRunChanged: entry.originalDeliveryRunChanged,
     inputStopReceipt: entry.inputStopReceipt, preparationReason: entry.preparationWait?.reason }
 }
 

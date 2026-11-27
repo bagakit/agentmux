@@ -15,21 +15,31 @@ export function projectMailboxInputs({ hostId, sourceHostId, groups, queued, ret
   hostId: string; sourceHostId?: string | undefined; groups: readonly SessionInputGroup[]; queued: readonly ComposerQueuedMessage[]; retainedLocal?: ComposerQueuedMessage | undefined
 }) {
   const originalKey = (item: ComposerQueuedMessage) => item.inputOrigin ? inputMailboxKey(item.inputOrigin.hostId, item.inputOrigin.key) : undefined
-  const localByInput = new Map<string, ComposerQueuedMessage[]>()
-  for (const item of queued) {
-    const key = originalKey(item)
-    if (key === undefined) continue
-    const originals = localByInput.get(key) ?? []
-    originals.push(item); localByInput.set(key, originals)
-  }
+  const nativeInputs = new Set<string>()
   const originalHistory = new Map<string, AgentSessionUserMessage | null>()
   for (const group of groups) for (const message of group.messages) {
     if (!group.primary || !sourceHostId || message.source.kind !== 'captured' || message.publicContent !== 'confirmed' ||
       !message.inputRef || message.sourceRecord?.record.hostId !== sourceHostId ||
       message.sourceRecord.record.agentSessionId !== message.inputRef.agentSessionId) continue
     const key = inputMailboxKey(hostId, message.inputRef)
+    if (group.nativeAdmitted) nativeInputs.add(key)
     const previous = originalHistory.get(key)
     originalHistory.set(key, previous === undefined || previous === group.primary ? group.primary : null)
+  }
+  for (const group of groups) if (group.nativeAdmitted) {
+    for (const item of group.mailbox) nativeInputs.add(inputMailboxItemKey(hostId, item))
+  }
+  // The queue and all action keys stay with their owner. Only the reading projection gains the fact.
+  const visibleQueue = queued.map(item => {
+    const key = originalKey(item)
+    return key && nativeInputs.has(key) ? { ...item, nativeAdmitted: true as const } : item
+  })
+  const localByInput = new Map<string, ComposerQueuedMessage[]>()
+  for (const item of visibleQueue) {
+    const key = originalKey(item)
+    if (key === undefined) continue
+    const originals = localByInput.get(key) ?? []
+    originals.push(item); localByInput.set(key, originals)
   }
   const journalKeys = new Set<string>()
   const rows: MailboxInputRow[] = []
@@ -40,25 +50,25 @@ export function projectMailboxInputs({ hostId, sourceHostId, groups, queued, ret
       journalKeys.add(key)
       const row: Extract<MailboxInputRow, { kind: 'journal' }> = { kind: 'journal', key, time: item.recordedAt, item, group, local: localByInput.get(key) ?? [] }
       journalRows.push(row)
-      if (!retainedLocal || !row.local.includes(retainedLocal)) rows.push(row)
+      if (!retainedLocal || !row.local.some(item => item.id === retainedLocal.id)) rows.push(row)
     }
     if (!group.mailbox.length && group.primary) rows.push({ kind: 'history',
       key: mailboxMessageKey({ message: group.primary }), time: group.primary.recordedAt, group })
   }
   const pendingIntents: ComposerQueuedMessage[] = [], pending: ComposerQueuedMessage[] = []
-  for (const item of queued) {
+  for (const item of visibleQueue) {
     const key = originalKey(item)
     const journaled = key !== undefined && journalKeys.has(key)
     if (item.archived) {
-      if (!journaled || item === retainedLocal) {
+      if (!journaled || item.id === retainedLocal?.id) {
         const history = key === undefined ? undefined : originalHistory.get(key)
         rows.push({ kind: 'local', key: `queue:${item.id}`, time: item.enqueuedAt, item, ...(history ? { history } : {}) })
       }
     } else if (item.inputControlled || !item.confirmed) {
       pendingIntents.push(item)
-      if (!journaled || item === retainedLocal) pending.push(item)
+      if (!journaled || item.id === retainedLocal?.id) pending.push(item)
     }
   }
   rows.sort((a, b) => a.time === undefined ? b.time === undefined ? 0 : 1 : b.time === undefined ? -1 : b.time - a.time)
-  return { rows, journalRows, pending, pendingIntents }
+  return { rows, journalRows, pending, pendingIntents, visibleQueue }
 }

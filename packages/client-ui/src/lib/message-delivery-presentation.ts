@@ -19,6 +19,8 @@ export type MessageDeliveryDiagnostic = {
   inputReceipt?: AgentInputSubmissionReceipt | undefined
   /** Core's typed conversation projection; it does not invent the omitted operation or waiting phase. */
   inputSubmission?: AgentSessionUserMessage['inputSubmission'] | undefined
+  /** Core's unique native adoption of this original input, independent of its transport receipt. */
+  nativeAdmitted?: boolean | undefined
   inputStopReceipt?: AgentInputWaitStopReceipt | undefined
   /** A mailbox read's current failure can accompany a previously confirmed receipt. */
   originalReadFailure?: { item: AgentInputMailboxItem; retained: boolean } | undefined
@@ -41,7 +43,7 @@ export function isOriginalInputWaitStopped(input: AgentInputSubmissionReceipt | 
 /** Presentation only: no input admission, error-string protocol interpretation or replay decision. */
 export function presentMessageDeliveryFailure(input: MessageDeliveryDiagnostic) {
   const reading = input.originalReadFailure
-  if (reading && !input.inputReceipt && !input.inputSubmission) return {
+  if (reading && !input.inputReceipt && !input.inputSubmission && !input.nativeAdmitted) return {
     kind: 'unknown', title: '原输入观察未确认', state: '本次没有读到原回执，原记录保留。', action: '可刷新核对原记录。'
   }
   const outcome = presentDeliveryOutcome(input)
@@ -64,6 +66,15 @@ function presentDeliveryOutcome(input: MessageDeliveryDiagnostic) {
   const control = fields(failure?.controlFailure)
   const receipt = input.inputReceipt
   const status = receipt?.status ?? input.inputSubmission?.status
+  if ((status == null || status === 'unknown' || status === 'waiting') &&
+      (input.nativeAdmitted || receipt?.nativeAdoption?.state === 'observed')) {
+    const prior = !input.nativeAdmitted && receipt?.nativeAdoption?.state === 'observed' && receipt.nativeAdoption.refresh === 'unavailable'
+    return { kind: 'native-admitted', title: prior ? '上次已确认接收' : '原对话已接收',
+      state: prior ? '上次已在原对话找到这条输入。本次未能重新读取记录，原传输回执仍待核实。'
+        : status === 'waiting' ? '原对话已接收这条输入。原传输回执仍为等待确认。'
+        : '已在原对话找到这条输入，原传输回执仍待核实。',
+      action: '可在原对话查看后续回复。' }
+  }
   if (receipt?.persistence === 'observed') return { kind: 'unknown', title: '已读到原输入 · 保存未确认',
     state: 'Core 读到了原记录，尚未确认它的耐久性。原消息和投递记录会保留。',
     action: '可以再次核对原输入。' }
@@ -94,15 +105,11 @@ function presentDeliveryOutcome(input: MessageDeliveryDiagnostic) {
   if (code === 'AGENT_PROMPT_CONDITION_CHANGED') return { kind: 'condition-changed', title: '发送条件已变化',
     state: '本次尝试未写入输入；原消息此前的投递结果仍需核对。',
     action: '请先查看 Agent 回复。可将原文移至草稿，核对后作为新消息发送；原记录会保留。' }
-  if (status === 'unknown' && receipt?.nativeAdoption) {
-    if (receipt.nativeAdoption.state === 'observed' && receipt.nativeAdoption.refresh === 'unavailable') return {
-      kind: 'unknown', title: '上次已确认接收', state: '上次已在原对话找到这条输入。本次未能重新读取记录，原传输回执仍待核实。',
-      action: '可再次核对原投递。' }
+  if (status === 'unknown' && receipt?.nativeAdoption && receipt.nativeAdoption.state !== 'observed') {
     const checked = receipt.nativeAdoption.state
-    const title = { observed: '原对话已接收', ambiguous: '找到多条候选记录', unavailable: '原生记录暂不可读',
+    const title = { ambiguous: '找到多条候选记录', unavailable: '原生记录暂不可读',
       unconfirmed: '已核对，接收仍待确认' }[checked]
-    const state = { observed: '已在原对话找到这条输入，原传输回执仍待核实。',
-      ambiguous: '原对话有多条匹配记录，无法唯一确认这次投递。',
+    const state = { ambiguous: '原对话有多条匹配记录，无法唯一确认这次投递。',
       unavailable: '本次未能读取原投递的原生证据，原传输回执仍待核实。',
       unconfirmed: '本次未找到能确认这条原输入的记录，原传输回执仍待核实。' }[checked]
     return { kind: 'unknown', title, state, action: '可在原对话查看后续回复。' }

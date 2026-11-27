@@ -67,6 +67,7 @@ export function MobileMailbox({ client, session, connected, messages, inputs, so
       // An open original version stays readable until released; its newer version cannot reuse that row.
       : !group.mailbox.length && group.primary && group.primary.id !== selectedOriginal?.id ? [group.primary] : [])]
   const groupedHistory = { ...history, messages: groupedMessages }
+  const adoptedMessages = new Set(groups.filter(group => group.nativeAdmitted).flatMap(group => group.messages))
   const relatedMessages = new Map(groups.flatMap(group => {
     const primary = group === selectedGroup ? selectedOriginal : !group.mailbox.length ? group.primary : null
     return primary ? [[primary.id, group.messages.filter(message => !sameOriginalReading(message, primary))] as const] : []
@@ -141,7 +142,7 @@ export function MobileMailbox({ client, session, connected, messages, inputs, so
             const key = inputMailboxItemKey(hostId, item)
             const messages = mailboxGroups.get(key)?.messages.filter(message => !selectedOriginal || !selectedJournalKeys.has(key) || !sameOriginalReading(message, selectedOriginal))
             return <InputHistoryOriginalRecords messages={messages ?? []} {...historyActions} />
-          }} renderRecords={records => <InputHistoryList history={groupedHistory} relatedMessages={relatedMessages}
+          }} renderRecords={records => <InputHistoryList history={groupedHistory} relatedMessages={relatedMessages} nativeAdmitted={adoptedMessages}
             relatedContent={new Map(selectedOriginal && selectedJournalKeys.size ? [[selectedOriginal.id,
               <ol className="input-history__records" aria-label="这次输入的记录与确认">{records.filter(record => selectedJournalKeys.has(record.key)).map(record => record.node)}</ol>]] : [])}
             onReadingChange={message => setSelection(message ? { scope: historyScope, message } : null)}

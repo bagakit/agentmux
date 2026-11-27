@@ -45,21 +45,21 @@ const idleCopy = { kind: 'summary', state: 'idle' } as const
 
 export function MessageDeliveryFailure({ copyText, onRetry, onDismiss, compact = false, embedded = false, originalActions, originalRecord,
   error, errorCode, logId, log, preparationReason, inputUnconfirmed, originalDeliveryRunChanged,
-  inputReceipt, inputSubmission, inputStopReceipt, originalReadFailure, context
+  inputReceipt, inputSubmission, nativeAdmitted, inputStopReceipt, originalReadFailure, context
 }: MessageDeliveryFailureProps) {
   const failedItem = originalReadFailure?.item
   const retainedItem = originalReadFailure?.retained
   const { diagnostic, readSummary, readFull } = useMemo(() => {
     const diagnostic = { error, errorCode, logId, log, preparationReason, inputUnconfirmed, originalDeliveryRunChanged,
-      inputReceipt, inputSubmission, inputStopReceipt, context,
+      inputReceipt, inputSubmission, nativeAdmitted, inputStopReceipt, context,
       originalReadFailure: failedItem ? { item: failedItem, retained: retainedItem === true } : undefined }
     let summary: string | undefined, full: string | undefined
     return { diagnostic, readSummary: () => summary ??= messageDeliveryDiagnosticReport(diagnostic),
       readFull: () => full ??= messageDeliveryDiagnosticExport(diagnostic) }
   }, [error, errorCode, logId, log, preparationReason, inputUnconfirmed, originalDeliveryRunChanged,
-    inputReceipt, inputSubmission, inputStopReceipt, failedItem, retainedItem, context])
+    inputReceipt, inputSubmission, nativeAdmitted, inputStopReceipt, failedItem, retainedItem, context])
   const summary = presentMessageDeliveryFailure(diagnostic)
-  const informational = summary.kind === 'saved-waiting' || summary.kind === 'stopped' || summary.kind === 'admitted' || summary.kind === 'terminal-confirmed' || summary.kind === 'launch-carried'
+  const informational = summary.kind === 'native-admitted' || summary.kind === 'saved-waiting' || summary.kind === 'stopped' || summary.kind === 'admitted' || summary.kind === 'terminal-confirmed' || summary.kind === 'launch-carried'
   const compactCause = 'compactCause' in summary ? summary.compactCause : undefined
   const continueHandoff = diagnostic.inputReceipt?.persistence === 'confirmed' && diagnostic.inputReceipt.continuation === 'continue-handoff'
   const retryLabel = continueHandoff ? '继续原投递' : summary.kind === 'saved-waiting' || summary.kind === 'stopped' ? '继续确认' : compact ? '重试' : '重试此操作'

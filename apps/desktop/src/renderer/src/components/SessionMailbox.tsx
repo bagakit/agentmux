@@ -141,19 +141,19 @@ function MessageHistory({ hostId, mailboxOrigin, items, selectedKey, onOpen, onC
   const authorLabel = (item: MailboxDisplayItem) => identity(item).name
   const time = (item: MailboxDisplayItem) => item.message.recordedAt
   const state = (item: MailboxDisplayItem) => item.message.deliveryStatus
-  const submission = (item: MailboxDisplayItem) => item.message.source.kind === 'captured' && item.message.inputSubmission
-    ? presentMessageDeliveryFailure({ error: null, inputSubmission: item.message.inputSubmission }) : undefined
+  const submission = (item: MailboxDisplayItem) => item.group?.nativeAdmitted || item.message.source.kind === 'captured' && item.message.inputSubmission
+    ? presentMessageDeliveryFailure({ error: null, inputSubmission: item.message.inputSubmission, nativeAdmitted: item.group?.nativeAdmitted }) : undefined
   const selected = selectedKey ? recent.find(item => messageKey(item) === selectedKey) : undefined
   const selectedInput = selected?.message.source.kind === 'captured' ? originalInput : undefined
   const receipt = selectedInput?.kind === 'controlled' ? selectedInput.receipt : undefined
   const observation = selected ? submission(selected) : undefined
-  const retainCaptured = Boolean(inputFailure && observation && (!receipt || receipt.status === 'unknown'))
+  const retainCaptured = Boolean(inputFailure && observation && receipt?.nativeAdoption?.state !== 'observed' && (!receipt || receipt.status === 'unknown'))
   const deliveryReceipt = retainCaptured ? undefined : receipt
   const moteObservationId = receipt?.moteObservationId ?? (selectedInput?.kind === 'submission' ? selectedInput.moteObservationId : undefined)
   const moteMemberId = receipt?.key.agentSessionId ?? (selectedInput?.kind === 'submission' ? selectedInput.key.agentSessionId : undefined)
   const originalReadFailure = selectedInput && inputFailure
     ? { item: inputFailure, retained: selectedInput !== inputFailure || retainCaptured } : undefined
-  const delivery = selectedInput ? inputFailure
+  const delivery = observation?.kind === 'native-admitted' ? observation.title : selectedInput ? inputFailure
     ? inputMailboxReadFailure(inputFailure) === 'admission' ? '本次接纳读取未确认' : '原输入观察未确认'
     : inputMailboxPresentation(selectedInput).state : observation?.title
   if (selected) return <MailboxLocationContext origin={mailboxOrigin} sessionId={sessionId}>{(locationSummary, locationDetails) => <article className="composer-mailbox__detail" data-record-key={messageKey(selected)}>
@@ -178,7 +178,7 @@ function MessageHistory({ hostId, mailboxOrigin, items, selectedKey, onOpen, onC
     {moteObservationId && moteMemberId ? <MoteInputReceipt reference={{ hostId, agentSessionId: moteMemberId }} observationId={moteObservationId} /> : null}
     {deliveryReceipt || observation || originalReadFailure ? <MessageDeliveryDisclosure summary={delivery ?? '原输入观察未确认'}>
       <MessageDeliveryFailure embedded error={selectedInput?.failure ?? null} inputReceipt={deliveryReceipt ?? undefined}
-        originalReadFailure={originalReadFailure} inputSubmission={observation ? selected.message.inputSubmission : undefined}
+        nativeAdmitted={selected.group?.nativeAdmitted} originalReadFailure={originalReadFailure} inputSubmission={observation ? selected.message.inputSubmission : undefined}
         originalActions={renderReceiptAction?.(deliveryReceipt, hostId)}
         copyText={onCopy ?? (text => platform.copyText(text, () => {}))} />
     </MessageDeliveryDisclosure> : (inputFailure || state(selected) !== 'complete') && selected.message.source.kind !== 'native'
@@ -511,7 +511,7 @@ export function SessionMailbox({ pendingLayout, pendingDeliveryObscured = false,
   const inputProjection = useMemo(() => projectMailboxInputs({ hostId: inputMailboxHost, sourceHostId, groups: inputGroups, queued, retainedLocal: selectedQueue }),
     [inputMailboxHost, sourceHostId, inputGroups, queued, selectedQueue])
   const { pending, pendingIntents } = inputProjection
-  const pendingCount = pendingIntents.length
+  const pendingCount = pendingIntents.filter(item => !item.nativeAdmitted && item.inputReceipt?.nativeAdoption?.state !== 'observed' && item.inputReceipt?.status !== 'admitted').length
   const hasUserInputs = pending.length + inputProjection.rows.length > 0
   // Re-evaluate priority only on opening. A new arrival never moves the reader's selected folder.
   function openFolder(): Folder {
@@ -539,7 +539,7 @@ export function SessionMailbox({ pendingLayout, pendingDeliveryObscured = false,
   const selectedGroup = selectedOriginal ? inputGroups.find(group => group.messages.some(message => sameOriginalReading(message, selectedOriginal))) : undefined
   const selectedMessage = selectedOriginal ? mailboxInputMessages([{ id: selectedGroup?.id ?? selectedOriginal.id,
     primary: selectedOriginal, messages: [selectedOriginal, ...selectedGroup?.messages.filter(message => !sameOriginalReading(message, selectedOriginal)) ?? []],
-    mailbox: [], author: selectedGroup?.author ?? selectedOriginal.author }], sourceHostId)[0] : undefined
+    ...(selectedGroup?.nativeAdmitted ? { nativeAdmitted: true } : {}), mailbox: [], author: selectedGroup?.author ?? selectedOriginal.author }], sourceHostId)[0] : undefined
   const selectedJournal = wanted && folder === 'user' ? journalRows.find(row => row.key === wanted) : undefined
   const detail = Boolean(selectedNotice || selectedQueue || selectedMessage || selectedJournal || (folder === 'inbox' || folder === 'outbox') && wanted?.startsWith('a2a:'))
   const channelGroups = folder !== 'user' ? [] : selectedJournal ? [selectedJournal.group] : selectedMessage?.group ? [selectedMessage.group]
@@ -592,7 +592,8 @@ export function SessionMailbox({ pendingLayout, pendingDeliveryObscured = false,
       onRead={message => {
         const group = inputGroups.find(group => group.messages.some(original => sameOriginalReading(original, message)))
         const originalInput = group?.mailbox.length === 1 ? group.mailbox[0] : undefined
-        const original = mailboxInputMessages([{ id: message.id, primary: message, messages: [message], mailbox: [], author: message.author }], sourceHostId)[0]
+        const original = mailboxInputMessages([{ id: message.id, primary: message, messages: [message], mailbox: [], author: message.author,
+          ...(group?.nativeAdmitted ? { nativeAdmitted: true } : {}) }], sourceHostId)[0]
         return original ? <MessageHistory hostId={inputMailboxHost} mailboxOrigin={mailboxOrigin} items={[original]} selectedKey={messageKey(original)} copyInParent
           originalInput={originalInput} inputFailure={originalInput ? journalFailures.get(inputMailboxItemKey(inputMailboxHost, originalInput)) : undefined}
           onOpen={selectRecord} reading={reading} sessionId={mailboxSessionId} renderNavigation={item => renderReveal(item)}
@@ -864,7 +865,7 @@ export function SessionMailbox({ pendingLayout, pendingDeliveryObscured = false,
         {readingMounted && folder === 'user' ? <>
           <InputMailboxFrame compact refreshInParent={Boolean(inputHistory)} coverageInParent={Boolean(inputHistory)}
             selected={Boolean(selectedJournal || selectedQueue)} mailbox={groupedMailbox} hostId={inputMailboxHost}>
-          {selectedQueue ? renderPending(queued) : selectedJournal ? renderJournal(selectedJournal, true) : selectedMessage ? <MessageHistory hostId={inputMailboxHost} mailboxOrigin={mailboxOrigin} items={[selectedMessage]} selectedKey={wanted}
+          {selectedQueue ? renderPending(inputProjection.visibleQueue) : selectedJournal ? renderJournal(selectedJournal, true) : selectedMessage ? <MessageHistory hostId={inputMailboxHost} mailboxOrigin={mailboxOrigin} items={[selectedMessage]} selectedKey={wanted}
             originalInput={selectedGroup?.mailbox.length === 1 ? selectedGroup.mailbox[0] : undefined}
             renderReceiptAction={renderReceiptAction}
             inputFailure={selectedGroup?.mailbox.length === 1 ? journalFailures.get(inputMailboxItemKey(inputMailboxHost, selectedGroup.mailbox[0]!)) : undefined}

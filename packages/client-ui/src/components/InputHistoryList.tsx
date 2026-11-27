@@ -20,11 +20,12 @@ export type InputHistoryView = Omit<ReturnType<typeof useAgentInputHistory>, 'me
 export type InputHistoryLocalEntry = { id: string; text: string; inputOrigin?: { hostId: string; key: import('@agentmux/core/prompt-condition').AgentPromptInputKey } }
 
 /** Pure presentation: query and actions are injected from the original read/draft owners. */
-export function InputHistoryList({ history, localEntries = [], onRead, onFill, onCopy, onFillLocal, beforeRecords, children, additionalRecords = [], onRefresh, refreshing, coverage, relatedMessages, relatedContent, onReadingChange }: {
+export function InputHistoryList({ history, localEntries = [], onRead, onFill, onCopy, onFillLocal, beforeRecords, children, additionalRecords = [], onRefresh, refreshing, coverage, relatedMessages, nativeAdmitted, relatedContent, onReadingChange }: {
   history: InputHistoryView; localEntries?: readonly InputHistoryLocalEntry[]
   additionalRecords?: readonly InputMailboxDisplayRow[]
   /** Core-confirmed contributions to a primary input, preserving each original action target. */
   relatedMessages?: ReadonlyMap<string, readonly AgentSessionUserMessage[]>
+  nativeAdmitted?: ReadonlySet<AgentSessionUserMessage>
   relatedContent?: ReadonlyMap<string, ReactNode>
   onReadingChange?(message: AgentSessionUserMessage | null): void
   beforeRecords?: ReactNode
@@ -91,6 +92,7 @@ export function InputHistoryList({ history, localEntries = [], onRead, onFill, o
         return <li key={record.key} data-input-history-id={message.id}>
         <p className="input-history__excerpt">{message.content.slice(0, 320) || '包含资源的输入记录'}</p>
         <div className="input-history__meta"><span title={describeConversationInputSource(message.source).title}>{describeConversationInputSource(message.source).caption}</span>
+          {nativeAdmitted?.has(message) && <span>原对话已接收</span>}
           {message.recordedAt !== undefined && Number.isFinite(message.recordedAt) && Math.abs(message.recordedAt) <= 8.64e15 ? <time dateTime={new Date(message.recordedAt).toISOString()}>{new Date(message.recordedAt).toLocaleString()}</time> : <span>时间未记录</span>}</div>
         {onRead ? <details open={readingId === message.id} onToggle={event => {
           if (event.currentTarget.open) { setReadingId(message.id); onReadingChange?.(message) }

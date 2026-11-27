@@ -10,7 +10,7 @@ export function MobileDeliveryDetails({ body, submittingLabel, ...diagnostic }: 
   const kind = outcome?.kind
   const icon = kind === 'saved-waiting' ? 'status.queued'
     : kind === 'stopped' || kind === 'launch-carried' ? 'status.info'
-    : kind === 'admitted' || kind === 'terminal-confirmed' ? 'action.confirm'
+    : kind === 'native-admitted' || kind === 'admitted' || kind === 'terminal-confirmed' ? 'action.confirm'
     : kind === 'unknown' ? 'status.unknown' : 'status.warning'
   return <MessageDeliveryDisclosure className="mobile-delivery-details" contentClassName="mobile-delivery-details__content"
     kind={kind ?? 'submitting'} summary={<>

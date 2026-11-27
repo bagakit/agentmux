@@ -283,14 +283,14 @@ export function ComposerPendingDelivery({ queued, pendingInteraction, composerRe
             const diagnostic = queuedMessageDiagnostic(entry)
             const presentation = diagnostic && !entry.archived ? presentMessageDeliveryFailure({ ...diagnostic,
               ...(entry.id === selected?.id && selectedLog ? { log: selectedLog } : {}) }) : undefined
-            const outcome = entry.inputReceipt ? presentation : undefined
+            const outcome = entry.inputReceipt || entry.nativeAdmitted ? presentation : undefined
             const label = outcome?.title ?? state.label
             const description = presentation?.state ?? state.detail
             const hasDetails = Boolean(diagnostic) || Boolean(entry.preparationWait || entry.storageWait || entry.recoveryNotSent || entry.status === 'failed' || !entry.deliverable || pendingInteraction)
             const detailsOpen = !editing && hasDetails && detailsId === entry.id
             const canStop = !isOriginalInputWaitStopped(entry.inputReceipt, entry.inputStopReceipt) &&
               (entry.inputReceipt ? entry.inputReceipt.status === 'waiting' : entry.preparationWait?.state === 'waiting')
-            const confirmed = outcome?.kind === 'admitted' || outcome?.kind === 'terminal-confirmed'
+            const confirmed = outcome?.kind === 'native-admitted' || outcome?.kind === 'admitted' || outcome?.kind === 'terminal-confirmed'
             const unknown = outcome ? outcome.kind === 'unknown' : entry.unconfirmed
             const attention = outcome && !['saved-waiting', 'stopped', 'launch-carried'].includes(outcome.kind)
             const Icon = state.busy ? ThemeStatusLoadingIcon : confirmed ? ThemeStatusConfirmedIcon : unknown ? ThemeStatusUnknownIcon

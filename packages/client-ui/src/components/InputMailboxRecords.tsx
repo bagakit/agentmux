@@ -14,7 +14,7 @@ import { inputMailboxItemKey, inputMailboxReadFailure, type useAgentInputMailbox
 import { AGENTMUX_SYSTEM_SPEAKER_ID, speakerOfUserMessage, externalSpeakerLabel, type ConversationSpeaker } from '../lib/conversation-speaker.js'
 import { conversationInputTextBoundary } from '../lib/conversation-input-source.js'
 
-export function inputMailboxPresentation(item: AgentInputMailboxItem): Pick<ConversationMessageProps, 'inputContext' | 'inputContextSource' | 'copyText'> & { text: string | null; previewText?: string; contentBoundary: ConversationContentBoundary; speaker: ConversationSpeaker; source: string; state: string; a2aNotificationId?: string } {
+export function inputMailboxPresentation(item: AgentInputMailboxItem, nativeAdmitted?: boolean): Pick<ConversationMessageProps, 'inputContext' | 'inputContextSource' | 'copyText'> & { text: string | null; previewText?: string; contentBoundary: ConversationContentBoundary; speaker: ConversationSpeaker; source: string; state: string; a2aNotificationId?: string } {
   const author = sessionInputMailboxAuthor(item)
   const speaker = author.kind === 'system' ? { role: 'system' as const, id: AGENTMUX_SYSTEM_SPEAKER_ID } : speakerOfUserMessage({ author })
   if (item.kind === 'controlled') {
@@ -25,7 +25,7 @@ export function inputMailboxPresentation(item: AgentInputMailboxItem): Pick<Conv
       ...(quoted ? { previewText: item.message!.body } : {}), contentBoundary: quoted ? 'wire' : 'body', speaker,
       ...(original.kind === 'prompt' ? { inputContext: original.inputContext, inputContextSource: original.inputContextSource, ...(original.promptWire === undefined ? {} : { copyText: original.promptWire }) } : originalWire === undefined ? {} : { copyText: originalWire }),
       source: sender?.kind === 'external' ? sender.actor.application.domain : original.kind === 'prompt' ? original.sourceChannel ?? '原提交' : item.sourceChannel ?? '原消息',
-      state: item.receipt ? presentMessageDeliveryFailure({ error: null, inputReceipt: item.receipt }).title : '原输入观察未确认' }
+      state: item.receipt || nativeAdmitted ? presentMessageDeliveryFailure({ error: null, inputReceipt: item.receipt ?? undefined, nativeAdmitted }).title : '原输入观察未确认' }
   }
   const { record } = item, admission = record?.admission
   const message = admission?.intent?.message ?? record?.launch?.message
@@ -34,7 +34,7 @@ export function inputMailboxPresentation(item: AgentInputMailboxItem): Pick<Conv
     contentBoundary: conversationInputTextBoundary(item.key, message?.userContent !== undefined),
     inputContext: message?.inputContext, inputContextSource: message?.inputContextSource,
     ...(admission?.intent?.prompt !== undefined ? { copyText: admission.intent.prompt } : record?.launch?.prompt !== undefined ? { copyText: record.launch.prompt } : {}),
-    speaker, source: message?.sourceChannel ?? '原提交', state: item.record ? '原提交已登记' : '原提交观察未确认',
+    speaker, source: message?.sourceChannel ?? '原提交', state: nativeAdmitted ? presentMessageDeliveryFailure({ error: null, nativeAdmitted }).title : item.record ? '原提交已登记' : '原提交观察未确认',
     ...(author.kind === 'system' ? { a2aNotificationId: message!.a2aNotificationId } : {}) }
 }
 
@@ -58,7 +58,8 @@ function OriginalInputFacts({ item, failed }: Pick<InputMailboxRecordProps, 'ite
 export function InputMailboxRecord({ item, hostId, failed, reading, onCopy, compact = false, expanded = false,
   externalSelection = false, detailOnly = false, group, local, related, receiptActions, onOpen, onExpand }: InputMailboxRecordProps) {
   const id = useId(), platform = useClientUiPlatform()
-  const key = inputMailboxItemKey(hostId, item), view = inputMailboxPresentation(item)
+  const nativeAdmitted = group?.nativeAdmitted
+  const key = inputMailboxItemKey(hostId, item), view = inputMailboxPresentation(item, nativeAdmitted)
   if (group) view.speaker = group.author.kind === 'system' ? { role: 'system', id: AGENTMUX_SYSTEM_SPEAKER_ID } : speakerOfUserMessage({ author: group.author })
   const author = view.speaker.role === 'external' ? externalSpeakerLabel(view.speaker) : view.speaker.role === 'agent' ? view.speaker.id : view.speaker.role === 'system' ? 'AgentMux' : view.speaker.role === 'human' ? 'Human' : 'Author unknown'
   const described = compact && view.speaker.role !== 'unknown' ? reading?.describeSpeaker?.(view.speaker, 18) : undefined
@@ -73,10 +74,11 @@ export function InputMailboxRecord({ item, hostId, failed, reading, onCopy, comp
   const readFailureLabel = readFailure === 'admission' ? '本次接纳读取未确认' : '本次读取未确认'
   const retained = Boolean(failed && failed !== item)
   const originalReadFailure = readFailure ? { item: failed ?? item, retained } : undefined
-  const state = readFailure ? `${retained ? '此前已读 · ' : ''}${readFailureLabel}`
+  const nativeReceipt = nativeAdmitted || item.kind === 'controlled' && item.receipt?.nativeAdoption?.state === 'observed'
+  const state = nativeReceipt ? view.state : readFailure ? `${retained ? '此前已读 · ' : ''}${readFailureLabel}`
     : item.kind === 'controlled' ? item.receipt?.status === 'admitted' ? null : view.state
     : item.failure ? '原提交读取未确认' : !item.record ? view.state : null
-  const unconfirmed = Boolean(readFailure || (item.kind === 'controlled' ? !item.receipt || item.receipt.status === 'unknown' : !item.record))
+  const unconfirmed = Boolean(!nativeReceipt && (readFailure || (item.kind === 'controlled' ? !item.receipt || item.receipt.status === 'unknown' : !item.record)))
   const originalFacts = <OriginalInputFacts item={item} failed={failed} />
   const recordId = agentPromptLogicalInputId(item.kind === 'controlled' ? item.intent.key : item.key)
   const detail = expanded ? <>
@@ -87,15 +89,16 @@ export function InputMailboxRecord({ item, hostId, failed, reading, onCopy, comp
         <dt>Source</dt><dd>{view.source}{channelContext}</dd>
         <dt>Record</dt><dd><code>{recordId}</code></dd>
         {item.kind === 'submission' ? <><dt>Recorded state</dt><dd>{view.state}</dd></> : null}
+        {readFailure && <><dt>读取状态</dt><dd>{readFailureLabel}</dd></>}
         <dt>Time</dt><dd>{observed.toLocaleString()}</dd>
       </dl>{item.kind === 'submission' ? originalFacts : null}</> } : {})} /> : null}
     {item.kind === 'controlled' ? compact
       ? <MessageDeliveryDisclosure summary={state ?? view.state} preserveOnClose={Boolean(receiptActions)}>
-          <MessageDeliveryFailure embedded error={item.failure ?? null} inputReceipt={item.receipt ?? undefined}
+          <MessageDeliveryFailure embedded error={item.failure ?? null} inputReceipt={item.receipt ?? undefined} nativeAdmitted={nativeAdmitted}
             originalReadFailure={originalReadFailure} originalActions={receiptActions} originalRecord={originalFacts}
             copyText={onCopy ?? (text => platform.copyText(text, () => {}))} />
         </MessageDeliveryDisclosure>
-      : <MessageDeliveryFailure compact error={item.failure ?? null} inputReceipt={item.receipt ?? undefined}
+      : <MessageDeliveryFailure compact error={item.failure ?? null} inputReceipt={item.receipt ?? undefined} nativeAdmitted={nativeAdmitted}
           originalReadFailure={originalReadFailure} copyText={onCopy ?? (text => platform.copyText(text, () => {}))} /> : null}
     {item.kind === 'submission' && item.failure ? <p role="status">{item.failure.message}</p> : null}
     {local ? <details><summary>此设备的保留操作</summary>{local}</details> : null}
