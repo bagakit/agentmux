@@ -4,6 +4,7 @@ import { fileUploadRevision } from '@agentmux/core/files'
 import type { AgentSessionHistoryContentPart, AgentTimelineItem } from '@agentmux/core'
 import type { ConversationSourceRecord } from '@agentmux/core/conversation'
 import { conversationAdoptedImages } from '../src/lib/conversation-adopted-images.js'
+import { encodeSelectedImageReference, expandComposerInput } from '../src/lib/composer-semantic-reference.js'
 
 const path = posix.join(posix.sep, 'fixture', '.agentmux', 'pasted', 'selected.png'), token = '@' + path
 const scope = { hostId: 'local', agentSessionId: 'image-reader' }, source = { providerId: 'codex', nativeSessionId: 'thread' }
@@ -30,6 +31,16 @@ describe('the selected upload inside one adopted native message', () => {
     const {parts,native,captured}=sample()
     expect(conversationAdoptedImages([native,captured],'native',parts)?.get(path)).toEqual({part:parts[1],index:1})
     expect(parts).toHaveLength(2)
+  })
+  it('places a pasted attachment at the token when the composer froze its trailing separator', () => {
+    const upload = sample().selected.inputImages![0]!.upload
+    const frozen = expandComposerInput(encodeSelectedImageReference(token + ' ', upload) + ' 说明')
+    const { parts, native, captured, selected } = sample(frozen.text)
+    selected.inputImages = frozen.inputImages.map(image => ({ ...image, observation: 'confirmed' }))
+    expect(conversationAdoptedImages([native, captured], 'native', parts)?.get(path)).toEqual({ part: parts[1], index: 1 })
+    expect(parts[0]).toMatchObject({ text: token + '  说明' })
+    selected.inputImages[0]!.end = frozen.text.length
+    expect(conversationAdoptedImages([native, captured], 'native', parts)).toBeUndefined()
   })
   it('leaves a different input, changed upload bytes, changed text revision or missing original separate', () => {
     const {parts,native,captured,selected}=sample()
