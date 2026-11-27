@@ -88,6 +88,25 @@ it.each(['unchanged', 'advancing'] as const)('the mounted hidden pane and compos
   expect(terminal.dataset.activeAt).toBe('12')
 })
 
+it('checks local name metadata only when the retained Session Pane and Composer can present it', async () => {
+  await show(true)
+  const editor = dom.container.querySelector<HTMLElement & { editor: Editor }>('.tiptap')!
+  const terminal = dom.container.querySelector('[data-run]')
+  await act(async () => { editor.editor.commands.setTextSelection({ from: 3, to: 6 }) })
+  await show(false)
+  const before = rendererPerformance.snapshot().consumers
+  await act(async () => useAppStore.setState(state => ({ agentNames: { ...state.agentNames, [session.id]: 'Current original name' } })))
+  const after = rendererPerformance.snapshot().consumers
+  expect(after.sessionPane.hidden).toEqual(before.sessionPane.hidden)
+  expect(after.composer.hidden).toEqual(before.composer.hidden)
+  await show(true)
+  expect(dom.container.textContent).toContain('Current original name')
+  expect(dom.container.querySelector('.tiptap')).toBe(editor)
+  expect(dom.container.querySelector('[data-run]')).toBe(terminal)
+  expect(editor.editor.state.selection).toMatchObject({ from: 3, to: 6 })
+  expect(dom.draft()).toBe('Keep my draft')
+})
+
 it.each(['original status clock', 'another Session status clock', 'parent refresh'] as const)('keeps the mounted Composer stable through %s updates', async source => {
   const started = Date.now()
   useAppStore.setState({ sessions: [session, other], viewModes: { [session.id]: 'terminal' }, timelines: {} })
