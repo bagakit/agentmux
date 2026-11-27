@@ -10,7 +10,7 @@ import { reportMessageDeliveryDiagnostics } from '../lib/message-delivery-diagno
 import { scratchTopicsForConfig } from '../lib/scratch-topic-snapshots'
 import { NativeConfigurationPicker, PosturePicker } from './PosturePicker'
 import { useAgentNativeConfiguration } from '../lib/use-agent-native-configuration'
-import { createFirstPromptSelector, createSessionViewModeSelector, sessionPresentationById } from '../lib/session-presentation'
+import { createFirstPromptSelector, createSessionViewModeSelector, sessionPresentationById, sessionProviderCatalogEntry } from '../lib/session-presentation'
 import type { SessionViewMode } from '../lib/session-state'
 import { useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { useShallow } from 'zustand/react/shallow'
@@ -348,8 +348,8 @@ export function AgentSessionComposer({
   )
   // Mounted foreign sources use their original metadata, independently of the local catalogue.
   const observedProviderCatalogEntry = useObservedAppStore('composer', visible, consumerScope, (state) =>
-    !source && providerCatalogEntry === undefined && session?.kind === 'agent'
-      ? state.providerCatalog.find((entry) => entry.id === session.providerId)
+    !source && providerCatalogEntry === undefined
+      ? sessionProviderCatalogEntry(state, session)
       : undefined
   )
   const originalProviderCatalogEntry = providerCatalogEntry === undefined ? observedProviderCatalogEntry : providerCatalogEntry ?? undefined

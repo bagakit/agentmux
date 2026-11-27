@@ -2,6 +2,7 @@ import { agentPresentationState, agentStatusLabel } from '@agentmux/client-ui/ag
 import { observeAgentSession } from './agent-observation'
 import { scratchTopicsForConfig } from './scratch-topic-snapshots'
 import type { AppConfig, SessionSnapshot } from '../../../shared/contracts'
+import type { AgentCatalogEntry } from '@agentmux/core'
 import { isNeedsYouState } from '@agentmux/client-ui/attention-vocabulary'
 import { focusLaneForSession } from './agent-focus'
 import { scratchTopicsForWorkspace, type ScratchTopicsSnapshot } from './scratch-topic-snapshots'
@@ -22,6 +23,15 @@ type SessionPaths = {
 const pathIndexes = new WeakMap<readonly SessionSnapshot[], SessionPaths>()
 const NO_SESSIONS: readonly SessionSnapshot[] = []
 const NO_PATHS: ReadonlySet<string> = new Set()
+
+/** Provider ids name capabilities within the original execution Host's catalog. */
+export function sessionProviderCatalogEntry(state: {
+  providerCatalogsByHost: Readonly<Record<string, readonly AgentCatalogEntry[]>>
+}, session: SessionSnapshot | undefined): AgentCatalogEntry | undefined {
+  if (session?.kind === 'agent') {
+    return state.providerCatalogsByHost[session.control.hostId]?.find(entry => entry.id === session.providerId)
+  }
+}
 
 function sessionPresentations(sessions: readonly SessionSnapshot[]): SessionPresentationIndex {
   let index = sessionIndexes.get(sessions)

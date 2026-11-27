@@ -23,7 +23,7 @@ import type { AgentDerivedAction } from '@agentmux/core/agent-derived-actions'
 import { sessionNameMetadataFor } from '../lib/session-name-metadata'
 import { useShallow } from 'zustand/react/shallow'
 import { retainActivityControls } from '../lib/retained-activity'
-import { createFirstPromptSelector, createSessionViewModeSelector, createSessionWorkfaceSelector, effectiveSessionViewMode, sessionPresentationById } from '../lib/session-presentation'
+import { createFirstPromptSelector, createSessionViewModeSelector, createSessionWorkfaceSelector, effectiveSessionViewMode, sessionPresentationById, sessionProviderCatalogEntry } from '../lib/session-presentation'
 import type { AgentMuxRunExitReason, AgentSessionUserMessage } from '@agentmux/core'
 import { TERMINAL_FONT_SIZE_DEFAULT, type AgentSessionControl } from '../../../shared/contracts'
 import type { OpenHttpLinkOrigin } from '../lib/open-destination'
@@ -354,7 +354,7 @@ export function SessionPane({
   const agentControl = session?.kind === 'agent' ? session.control : undefined
   const agentProviderId = session?.kind === 'agent' ? session.providerId : undefined
   const composerProviderCatalogEntry = useObservedAppStore('sessionPane', observationVisible, consumerScope, state =>
-    agentProviderId === undefined ? undefined : state.providerCatalog.find(entry => entry.id === agentProviderId))
+    sessionProviderCatalogEntry(state, session))
   // All local Composer presentations use this same confirmed original owner.
   const paneSession = useMemo(() => agentControl ? { hostId: agentControl.hostId, agentSessionId: agentControl.agentSessionId } : null,
     [agentControl?.hostId, agentControl?.agentSessionId])
