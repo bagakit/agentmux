@@ -51,7 +51,7 @@ it('reads the exact notice through the original card and separates sending from 
   const timing = card.querySelector('.conversation-a2a-letter__mark')!
   expect(timing.querySelector('summary')!.getAttribute('aria-label')).toContain('通知确认')
   expect(timing.querySelector('summary')!.textContent).toBe('')
-  expect(timing.querySelector('[data-semantic-icon="conversation.delivery-waiting"]')).not.toBeNull()
+  expect(timing.querySelector('[data-semantic-icon="conversation.delivery-admitted"]')).not.toBeNull()
   expect(card.querySelector('.conversation-a2a-sent')?.textContent).toBe(clockText(sentAt).slice(0, 5))
   expect([...card.querySelectorAll('time')].map(t => t.dateTime)).toEqual([new Date(sentAt).toISOString()])
   expect(timing.textContent).not.toContain('空闲后通知')
@@ -234,6 +234,12 @@ it('shares one qualified batch notification after a first member fails and retri
   expect(host.querySelector('[data-a2a-original-message-id="second-mid"] .log-turn__body')).toBe(retained)
   expect(host.querySelectorAll('.conversation-a2a-batch__head summary.conversation-receipt-mark')).toHaveLength(1)
   expect(host.querySelectorAll('.conversation-a2a-sent')).toHaveLength(2)
+  const marks = [...host.querySelectorAll('[data-a2a-original-message-id] .conversation-a2a-member-receipt > summary')]
+  expect(marks).toHaveLength(2)
+  for (const mark of marks) {
+    expect(mark.getAttribute('aria-label')).toBe('本批通知确认 · 本封已入箱')
+    expect(mark.querySelector('[data-semantic-icon="conversation.delivery-admitted"]')).not.toBeNull()
+  }
   expect(read.mock.calls.map(call => call[1])).toEqual(['original-mid', 'second-mid', 'original-mid'])
   await click('.conversation-a2a-batch__head .conversation-a2a-notice__details > summary')
   expect(host.querySelector('.conversation-a2a-batch__head .conversation-a2a-receipt-facts')?.textContent).toContain('通知确认' + clockText(confirmedAt))
