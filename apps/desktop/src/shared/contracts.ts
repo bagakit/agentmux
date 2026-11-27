@@ -1814,6 +1814,8 @@ export const DESKTOP_GOAL_DELEGATION_METHODS = ['goal.delegations', 'goal.collec
   'goal.plan.review', 'goal.plan', 'goal.plan.assignment', 'goal.plan.active'] as const
 export type DesktopGoalDelegationMethod = typeof DESKTOP_GOAL_DELEGATION_METHODS[number]
 
+export type DesktopPostureResult = import('@agentmux/core').PostureReceipt | { kind: 'declaration-changed'; catalog: AgentCatalogEntry[] | null } | null
+
 export type AgentMuxDesktopApi = {
   capsules: import('@agentmux/core/capsule').CapsulePort
   /** Trusted App chrome addresses an exact Browser's original Capsule, never a page-supplied Host. */
@@ -2314,7 +2316,7 @@ export type AgentMuxDesktopApi = {
     inspectInformation(session: AgentSessionControl): Promise<import('@agentmux/core').AgentInformationInspection>
     inspectConfiguration(session: AgentSessionControl, operationId?: string): Promise<import('@agentmux/core').AgentConfigurationInspection>
     setConfiguration(session: AgentSessionControl, request: import('@agentmux/core').AgentConfigurationSet): Promise<import('@agentmux/core').AgentConfigurationReceipt>
-    setPosture(session: AgentSessionControl, choice: import('@agentmux/core').PostureChoice, operationId: string, action: 'apply' | 'inspect'): Promise<import('@agentmux/core').PostureReceipt | null>
+    setPosture(session: AgentSessionControl, choice: import('@agentmux/core').PostureChoice, operationId: string, action: 'apply' | 'inspect'): Promise<DesktopPostureResult>
     reopen(reference: SessionHistoryReference, expectedRetiredAt: number, operationId: string): Promise<SessionSnapshot>
     reconcileReopen(reference: SessionHistoryReference, expectedRetiredAt: number, operationId: string): Promise<SessionSnapshot>
     resume(session: AgentSessionControl, prompt: string, operationId: string, agentMuxNote?: string, inputEpoch?: string): Promise<SessionSnapshot>

@@ -6,7 +6,7 @@ import type { ConversationReadingGeometry } from '@agentmux/client-ui/conversati
 import { MobileDeliveryDetails } from './MobileDeliveryDetails'
 import { isOriginalInputWaitStopped } from '@agentmux/client-ui/message-delivery-presentation'
 import { originalInputAcceptance } from '@agentmux/core/input-receipt-projection'
-import { postureChoice, postureReceiptMatches, type PostureChoice } from '@agentmux/core/agent-posture'
+import { postureChoice, postureControlDigest, postureReceiptMatches, type PostureChoice } from '@agentmux/core/agent-posture'
 import { projectSessionInputs } from '@agentmux/core/conversation'
 import { SemanticIcon } from '@agentmux/client-ui/icons'
 import { mobileQuestionReplyState, reconcileMobileQuestionReplies, submitMobileQuestionReply } from './question-replies'
@@ -22,7 +22,7 @@ import { createPortal } from 'react-dom'
 import { agentLocationKey } from '../navigation/mobile-agent-locations'
 import { mobileCapability, type MobileConversationClient } from './mobile-conversation-client'
 import { mintObjectId } from '@agentmux/core/object-id'
-import type { AgentInputMoteSource, AgentSessionUserMessage } from '@agentmux/core'
+import type { AgentInputMoteSource, AgentPostureControl, AgentSessionUserMessage } from '@agentmux/core'
 import type { InputHistoryRead } from '@agentmux/client-ui/use-agent-input-history'
 import { inputHistoryText } from '@agentmux/client-ui/input-history-text'
 import { ClientUiProvider, type ClientUiPlatform } from '@agentmux/client-ui/platform'
@@ -280,7 +280,14 @@ export function MobileConversationSurface({ client, agentSessionId, draftScope, 
     } catch (error) { return { route: undefined, postureControl: undefined, commands: undefined, issue: errorMessage(error) } }
   })()
   const questionCapability = { route: providerCapabilities.route, issue: providerCapabilities.issue }
-  const postureControl = providerCapabilities.postureControl
+  const catalogPosture = providerCapabilities.postureControl
+  const [postureCorrection, setPostureCorrection] = useState<(typeof current.current & {
+    previousDigest: string; control: AgentPostureControl | null
+  }) | null>(null)
+  const activeCorrection = postureCorrection && postureCorrection.client === client && postureCorrection.agentSessionId === agentSessionId &&
+    postureCorrection.runId === runId && catalogPosture && postureControlDigest(catalogPosture) === postureCorrection.previousDigest
+    ? postureCorrection : null
+  const postureControl = activeCorrection ? activeCorrection.control ?? undefined : catalogPosture
   const [commandMenuOpen, setCommandMenuOpen] = useState(false)
   const [composerFocused, setComposerFocused] = useState(false)
   const mobileCommands = useMobileCommands({ client, agentSessionId, providerId: session?.providerId,
@@ -367,6 +374,18 @@ export function MobileConversationSurface({ client, agentSessionId, draftScope, 
           throw new Error(`原模式操作 ${receipt.outcome}，回执存储 ${receipt.diskDurability}。${receipt.issue ?? ''}`)
         }
       } catch (error) {
+        if (!prior && error instanceof Error && 'code' in error && error.code === 'STALE_POSTURE_CONTROL') {
+          attempts.delete(key)
+          const latest = await mobileCapability(client, 'inspectAgentPosture')({ hostId: 'local', agentSessionId, expectedRun: originalSession.run }).catch(() => null)
+          const target = current.current
+          if (latest?.kind === 'declaration' && latest.target.agentSessionId === agentSessionId && latest.target.providerId === providerId &&
+              latest.target.expectedRun.runId === runId && target.client === client && target.agentSessionId === agentSessionId && target.runId === runId &&
+              mounted.current && version === postureFeedbackVersion.current) {
+            setPostureCorrection({ ...target, previousDigest: activeCorrection?.previousDigest ?? choice.expectedControlDigest, control: latest.control })
+            throw new Error('原 Provider 的权限选项已更新，请从当前选项重新选择。')
+          }
+          throw new Error('原 Provider 的权限选项已变化，当前选项未能读取。再次选择可重新核对。')
+        }
         throw new Error(`原操作 ${attempt.operationId} · ${errorMessage(error)}`)
       } finally { attempt.pending = false }
       showResult(null)

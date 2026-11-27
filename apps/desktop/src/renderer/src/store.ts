@@ -15607,8 +15607,17 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     postureAttempts.set(key, attempt)
     attempt.pending = (async () => {
       try {
+        const originalCatalog = get().providerCatalogsByHost[control.hostId]
         const receipt = await api.sessions.setPosture(control, choice, attempt.operationId, prior ? 'inspect' : 'apply')
         if (!receipt) throw new Error('The original mode receipt is still unconfirmed. Select this mode again to check its receipt.')
+        if ('kind' in receipt) {
+          const { catalog } = receipt
+          if (catalog) set(state => state.providerCatalogsByHost[control.hostId] === originalCatalog
+            ? { providerCatalogsByHost: { ...state.providerCatalogsByHost, [control.hostId]: catalog } } : state)
+          postureAttempts.delete(key)
+          throw new Error(catalog ? 'The original Provider changed its permission modes. Choose from its current options.'
+            : 'The original Provider changed its permission modes. Its current options are unavailable. Select a mode to check again.')
+        }
         if (!postureReceiptMatches(receipt, attempt.operationId, control.agentSessionId, control.run.runId, choice)) {
           throw new Error('Received a different mode receipt. Select this mode again to check the original.')
         }

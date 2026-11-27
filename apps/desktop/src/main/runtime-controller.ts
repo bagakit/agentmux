@@ -2386,7 +2386,7 @@ export class RuntimeController {
   async setPosture(
     control: Extract<SessionControl, { kind: 'agent' }>, { providerId, ...choice }: import('@agentmux/core').PostureChoice,
     operationId: string, action: 'apply' | 'inspect'
-  ): Promise<import('@agentmux/core').PostureReceipt | null> {
+  ): Promise<import('../shared/contracts').DesktopPostureResult> {
     return await this.trackHostOperation(control.hostId, async () => {
       const client = await this.connectedClient(control.hostId)
       if (action === 'inspect') {
@@ -2397,10 +2397,17 @@ export class RuntimeController {
       const observed = await callOriginalDesktopHost(client, 'agent.posture.inspect', { hostId: 'local', agentSessionId: control.agentSessionId, expectedRun: control.run }, { transport: 'unix' })
       if (observed.kind !== 'declaration')
         throw new AgentMuxError('The original Provider declares no addressable posture intent.', 'STALE_POSTURE_CONTROL')
-      return await callOriginalDesktopHost(client, 'agent.posture.set', {
-        target: { hostId: 'local', runtimeId: observed.target.runtimeId,
-          agentSessionId: control.agentSessionId, expectedRun: control.run, providerId }, operationId, ...choice
-      }, { transport: 'unix' })
+      try {
+        return await callOriginalDesktopHost(client, 'agent.posture.set', {
+          target: { hostId: 'local', runtimeId: observed.target.runtimeId,
+            agentSessionId: control.agentSessionId, expectedRun: control.run, providerId }, operationId, ...choice
+        }, { transport: 'unix' })
+      } catch (error) {
+        if (!(error instanceof AgentMuxError) || error.code !== 'STALE_POSTURE_CONTROL') throw error
+        const latest = await callOriginalDesktopHost(client, 'agent.provider.ls', { hostId: 'local' }, {}).catch(() => null)
+        const catalog = this.hosts.get(control.hostId)?.client === client ? latest?.catalog ?? null : null
+        return { kind: 'declaration-changed', catalog }
+      }
     })
   }
 
