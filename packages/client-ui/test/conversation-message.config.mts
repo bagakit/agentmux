@@ -15,6 +15,8 @@ export default defineConfig({ ...base, cacheDir: '.cache/conversation-message',
       'source-fence': ['mounted.current && latestOwner.current === owner && actionRef.current === action && !action.controller.signal.aborted', 'true'],
       'strict-receipt': ['const accepted = await write(text, failed) === true', 'const accepted = (await write(text, failed), true)'],
       'nested-intent': ['onIntent?.()', 'void 0'],
+      'invent-person-profile': ['identified={person.identified}', 'identified={true}'],
+      'separate-person-avatar': ['personInHeading={Boolean(person)}', 'personInHeading={false}'],
       'system-source': ['expanded?.identity === identity && expanded.open', 'Boolean(expanded?.open)'],
       'collaboration-retention': ['current.presented || open', 'open']
     }

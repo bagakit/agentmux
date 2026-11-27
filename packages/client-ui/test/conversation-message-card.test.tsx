@@ -81,3 +81,23 @@ it('stacks only the person’s own bubble, and only when the client asks; the de
     expect(host.querySelector('.log-turn')?.getAttribute('data-message-layout'), JSON.stringify(props)).toBeNull()
   }
 })
+
+it('groups a recorded person into one profile target and keeps an unattributed input read-only', async () => {
+  const speaker = { role: 'human' as const, id: 'human', humanName: '林岚' }
+  await render({ speaker })
+  const trigger = host.querySelector<HTMLButtonElement>('button.conversation-person')!
+  expect(trigger?.getAttribute('aria-label')).toBe('查看林岚的资料')
+  expect(trigger.querySelector('.conversation-person__face')).not.toBeNull()
+  expect(trigger.querySelector('.log-turn__who')?.textContent).toBe('林岚')
+  expect(host.querySelectorAll('.log-turn__node')).toHaveLength(0)
+  const body = host.querySelector('.log-turn__body')
+  await click('button.conversation-person')
+  expect(host.querySelector('[role="dialog"][aria-label="发言人"]')).not.toBeNull()
+  await click('.conversation-person-profile button')
+  expect(copy).toHaveBeenLastCalledWith('林岚', expect.any(Function))
+  expect(host.querySelector('.log-turn__body')).toBe(body)
+  await render({ speaker: { role: 'unknown', id: 'unknown' } })
+  expect(host.querySelector('[aria-label="发言人"]')).toBeNull()
+  expect(host.querySelector('button.conversation-person')).toBeNull()
+  expect(host.querySelector('.conversation-person .log-turn__who')?.textContent).toBe('You')
+})
