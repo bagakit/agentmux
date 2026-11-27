@@ -298,7 +298,7 @@ export const AGENTMUX_CLI_COMMANDS: readonly AgentMuxCliCommand[] = [
   ...SPACE_LINK_CLI_COMMANDS, ...SPACE_MEMBER_CLI_COMMANDS, ...SPACE_FOLDER_CLI_COMMANDS, ...SPACE_AUTHORITY_CLI_COMMANDS,
   ...NODE_PUBLISHING_CLI_COMMANDS,
   ...MESH_NETWORK_CLI_COMMANDS,
-  empty('mesh.diagnose', 'Read this Mac’s Mesh and Node diagnostic report from its running Desktop over local Unix. Returns {report} containing the same JSON text as Copy diagnostics. Each unavailable source retains its own result. No network connection is attempted to another machine.'),
+  empty('mesh.diagnose', 'Read this Mac’s Mesh and Node diagnostic report from its running Desktop over local Unix. Returns {report} containing the same JSON text as Copy local diagnostics. Each unavailable source retains its own result. No network connection is attempted to another machine.'),
   NODE_LOCATOR_CLI_COMMAND,
   ...AGENTMUX_CAPSULE_CLI_COMMANDS,
   ...(['list','create','action','update'] as const).map(action => ({ method: `agent.progress.${action}` as AgentProgressMethod,

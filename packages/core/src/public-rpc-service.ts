@@ -1401,7 +1401,7 @@ export class AgentMuxRpcService {
           if (locals.length !== 1) throw new AgentMuxError('The original local Agent owner is unavailable.', 'AGENT_CALLER_UNAVAILABLE')
           await locals[0]!.client.authorizeRetainedAgentCaller(context.caller.capability, context.caller.agentSessionId)
         } catch (cause) {
-          const error = new AgentMuxError('The original local Agent could not be verified. Use Copy diagnostics in the Mesh or Node settings on this Mac.', cause instanceof AgentMuxError ? cause.code : 'AGENT_CALLER_UNAVAILABLE')
+          const error = new AgentMuxError('The original local Agent could not be verified. Use Copy local diagnostics in the Mesh or Node settings on this Mac.', cause instanceof AgentMuxError ? cause.code : 'AGENT_CALLER_UNAVAILABLE')
           error.cause = cause
           throw error
         }
@@ -1457,7 +1457,7 @@ export class AgentMuxRpcService {
       if (!routes) throw new AgentMuxError('This Core has no composed route owner; original capabilities remain available.', 'CONTROL_UNAVAILABLE')
       const input = parseHostRouteParams(method as keyof typeof HOST_ROUTE_METHODS, params)
       if (method === 'route.identity') return await routes.identity() as AgentMuxRpcResult<M>
-      if (method === 'route.edges') return await routes.edges(context) as AgentMuxRpcResult<M>
+      if (method === 'route.edges') return await routes.edges(context, (input as import('./host-route.js').HostRouteParams['route.edges']).observationOnly) as AgentMuxRpcResult<M>
       if (method === 'route.choices') return await routes.choices(context) as AgentMuxRpcResult<M>
       if (method === 'route.executors') return await routes.executors(parseHostRouteParams('route.executors', params), context) as AgentMuxRpcResult<M>
       if (method === 'route.edge.inspect') return await routes.inspectEdge(input as import('./host-route.js').HostRouteParams['route.edge.inspect'], context) as AgentMuxRpcResult<M>

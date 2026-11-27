@@ -1,5 +1,5 @@
 import { cpus, freemem, totalmem, uptime, loadavg, platform, arch } from 'node:os';
-import { mkdir, readFile, realpath, stat, statfs } from 'node:fs/promises';
+import { mkdir, opendir, readFile, realpath, stat, statfs } from 'node:fs/promises';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
@@ -79,7 +79,8 @@ export class NodePublishingOwner implements NodePublishingPort {
             throw new Error('Wrong publication roots');
         return { ...v, policy };
     }
-    private state(): Promise<State> {
+    private state(observationOnly = false): Promise<State> {
+        if (observationOnly) return this.readState(true);
         if (!this.reading) {
             const work = this.readState();
             this.reading = work;
@@ -87,14 +88,22 @@ export class NodePublishingOwner implements NodePublishingPort {
         }
         return this.reading;
     }
-    private async readState(): Promise<State> {
+    private async readState(observationOnly = false): Promise<State> {
         try {
             return this.parse(JSON.parse(await readFile(this.file, 'utf8')));
         }
         catch (error) {
             if ((error as NodeJS.ErrnoException).code !== 'ENOENT')
                 return denied('The original Node publication is unreadable. Restore its owner settings; existing Agent and owner capabilities remain available.', 'NODE_PUBLICATION_UNAVAILABLE');
-            const state: State = { schema: 'agentmux.node-publication.v1', runtimeId: this.options.runtimeId, revision: mintObjectId(), policy: defaultPolicy(), roots: [], denied: [], operationId: null };
+            if (observationOnly) {
+                try {
+                    for await (const _ of await opendir(join(this.options.stateDirectory, 'node-publication-operations')))
+                        return denied('An original Node policy operation exists but its publication is missing.', 'NODE_PUBLICATION_UNAVAILABLE');
+                } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
+            }
+            // A diagnostic default has no committed revision and cannot satisfy configure's CAS.
+            const state: State = { schema: 'agentmux.node-publication.v1', runtimeId: this.options.runtimeId, revision: observationOnly ? 'unconfigured' : mintObjectId(), policy: defaultPolicy(), roots: [], denied: [], operationId: null };
+            if (observationOnly) return state;
             try { await this.write(this.file, state); }
             catch { return denied('The Node publication could not be initialized durably. Its owner can inspect storage; existing Agent and owner capabilities remain available.', 'NODE_PUBLICATION_UNAVAILABLE'); }
             return state;
@@ -188,7 +197,7 @@ export class NodePublishingOwner implements NodePublishingPort {
         return { node: this.node(state), policyRevision: state.revision, resourcesShared: state.policy.shareResources, roots,
             landing: selected ? { root: this.root(state, selected), path: relative(selected.configured, state.policy.defaultPath!).split(sep).join('/') } : null };
     }
-    private async resources(state: State, owner: boolean, signal?: AbortSignal): Promise<NodeResources> {
+    private async resources(state: State, owner: boolean, signal?: AbortSignal, observationOnly = false): Promise<NodeResources> {
         signal?.throwIfAborted();
         const node = this.node(state), policyRevision = state.revision;
         if (!owner && !state.policy.shareResources)
@@ -233,7 +242,7 @@ export class NodePublishingOwner implements NodePublishingPort {
             }, 'NODE_PROCESS_IO_UNAVAILABLE')
         ]);
         signal?.throwIfAborted();
-        const after = await this.state();
+        const after = await this.state(observationOnly);
         if (!owner && !after.policy.shareResources)
             return { node: this.node(after), policyRevision: after.revision, status: 'withheld' };
         if (!owner && after.revision !== state.revision)
@@ -300,7 +309,8 @@ export class NodePublishingOwner implements NodePublishingPort {
             this.tail = work.then(() => {}, () => {});
             return await work as NodePublishingResults[M];
         }
-        const state = await this.state().catch(error => { if (method.startsWith('settings.node.') || error instanceof AgentMuxError)
+        const observationOnly = (method === 'node.inspect' || method === 'settings.node.resources') && 'observationOnly' in input && input.observationOnly === true;
+        const state = await this.state(observationOnly).catch(error => { if (method.startsWith('settings.node.') || error instanceof AgentMuxError)
             throw error; return denied('The original Node publication is unavailable. Ask its owner to inspect the saved settings.', 'NODE_PUBLICATION_UNAVAILABLE'); }), route = input as NodePublishingParams['node.inspect'];
         if (route.expectedRuntimeId !== undefined && route.expectedRuntimeId !== this.options.runtimeId)
             return denied('This route reached a different original Node Runtime.', 'NODE_RUNTIME_MISMATCH');
@@ -313,7 +323,7 @@ export class NodePublishingOwner implements NodePublishingPort {
             return { node: this.node(current), location: published, ...(meshPeer ? { meshPeer } : {}) } as NodePublishingResults[M];
         }
         if (method === 'node.resources' || method === 'settings.node.resources')
-            return await this.resources(state, method === 'settings.node.resources', signal) as NodePublishingResults[M];
+            return await this.resources(state, method === 'settings.node.resources', signal, observationOnly) as NodePublishingResults[M];
         if (method === 'node.files.list' || method === 'node.files.read') {
             try {
                 return await this.files(method, input as NodePublishingParams['node.files.list'], state, signal) as NodePublishingResults[M];

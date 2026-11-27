@@ -184,10 +184,10 @@ export class HostRouteGateway {
     } finally { reader.dispose() }
   }
   async identity(): Promise<HostRouteIdentity> { return await this.options.authority.identity() }
-  private async discovery(context: AgentMuxRpcCallContext) {
+  private async discovery(context: AgentMuxRpcCallContext, observationOnly = false) {
     if (context.caller) denied('Managed callers retain their original limited capabilities.', 'HOST_ROUTE_ACTOR_REQUIRED')
     context.signal?.throwIfAborted(); await context.assertCurrent?.()
-    const identity = await this.identity(), delegated = delegatedHostRouteActor(context)
+    const identity = await this.options.authority.identity(observationOnly), delegated = delegatedHostRouteActor(context)
     const principal = delegated ? undefined : this.originalUser(context)
     const actor = delegated ?? { source: identity, kind: principal!.kind, id: principal!.id }
     return { identity, actor }
@@ -198,8 +198,8 @@ export class HostRouteGateway {
     return [...(await this.options.edges?.() ?? []).map(parseHostRouteEdge), ...(state.relayEdges ?? []).map(edge =>
       ({ edgeId: edge.edgeId, label: edge.label, kind: 'relay' as const, runtimeId: edge.target.runtimeId }))]
   }
-  async edges(context: AgentMuxRpcCallContext): Promise<HostRouteEdges> {
-    const source = await this.discovery(context), edges = await this.savedEdges()
+  async edges(context: AgentMuxRpcCallContext, observationOnly = false): Promise<HostRouteEdges> {
+    const source = await this.discovery(context, observationOnly), edges = await this.savedEdges()
     await context.assertCurrent?.(); context.signal?.throwIfAborted()
     return { ...source, edges, observedAt: Date.now() }
   }

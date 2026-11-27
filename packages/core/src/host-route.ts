@@ -133,7 +133,7 @@ export const HOST_ROUTE_METHODS = {
 export type HostRouteParams = {
   'route.identity': Record<string, never>
   'route.inspect': Record<string, never>
-  'route.edges': Record<string, never>
+  'route.edges': { observationOnly?: true }
   'route.edge.inspect': { edgeId: string }
   'route.choices': Record<string, never>
   'route.executors': HostRouteExecutorRead
@@ -359,7 +359,12 @@ export function parseHostRouteEnvelope(value: unknown, parent = false): HostRout
 }
 
 export function parseHostRouteParams<M extends keyof HostRouteParams>(method: M, value: unknown): HostRouteParams[M] {
-  if (method === 'route.identity' || method === 'route.inspect' || method === 'route.edges' || method === 'route.choices') return rpcRecord(value, []) as HostRouteParams[M]
+  if (method === 'route.edges') {
+    const p = rpcRecord(value, ['observationOnly'])
+    if (p.observationOnly !== undefined && p.observationOnly !== true) invalid('observationOnly must be true when supplied.')
+    return (p.observationOnly === true ? { observationOnly: true } : {}) as HostRouteParams[M]
+  }
+  if (method === 'route.identity' || method === 'route.inspect' || method === 'route.choices') return rpcRecord(value, []) as HostRouteParams[M]
   if (method === 'route.executors') {
     const p = rpcRecord(value, ['agentTarget','executorId','refresh'])
     if (p.refresh !== undefined && typeof p.refresh !== 'boolean') invalid('Executor refresh must be boolean.')

@@ -5,7 +5,7 @@ import { link, lstat, mkdir, open, readFile, readdir, unlink } from 'node:fs/pro
 import { dirname, join } from 'node:path'
 import { AgentMuxError } from './errors.js'
 import { durableWriteFile } from './durable-write.js'
-import { immutableIdentityFile } from './immutable-identity-file.js'
+import { immutableIdentityFile, inspectImmutableIdentity } from './immutable-identity-file.js'
 import { parseHostRouteEnvelope, parseHostRouteCall, parseHostRouteExecutionAuthorization, type HostRouteExecutionAuthorization, type HostRouteEnvelope, type HostRouteIdentity, type HostRouteStatement, type HostRouteCall } from './host-route.js'
 import { assertExecutionChild, assertExecutionParent } from './host-route-execution.js'
 import { parseMoteGroupThreadProof, type MoteGroupThreadProof, type MoteGroupThreadRequest } from './mote/group-thread-call.js'
@@ -188,7 +188,7 @@ export class AgentMuxCreationAuthority {
       failure('Agent creation authority needs its original Runtime identity.', 'AGENT_CREATION_AUTHORITY_INVALID')
     }
   }
-  private async loadIdentity(): Promise<{ identity: AgentMuxCreationAuthorityIdentity; privateKey: KeyObject }> {
+  private async loadIdentity(observationOnly = false): Promise<{ identity: AgentMuxCreationAuthorityIdentity; privateKey: KeyObject }> {
     try {
       const expected = await this.recoveryIdentity?.()
       const parse = (bytes: string) => {
@@ -197,7 +197,7 @@ export class AgentMuxCreationAuthority {
           throw new Error('Original namespace signing binding changed')
         return value
       }
-      const value = await immutableIdentityFile(this.identityPath, {
+      const value = observationOnly ? await inspectImmutableIdentity(this.identityPath, parse, { maxBytes: 16 * 1024 }) : await immutableIdentityFile(this.identityPath, {
         parse,
         recover: async () => {
           return expected ? parse(JSON.stringify({ schema: 'agentmux.agent-creation-authority.v1', ...expected })) : null
@@ -221,12 +221,16 @@ export class AgentMuxCreationAuthority {
         },
         onRecoveryIssue: issue => process.emitWarning('The original signing identity remains usable, but its recovery copy is unavailable. Retry this owner recovery without replacing the key.', { code: issue.code })
       })
+      if (!value) throw new AgentMuxError('No retained original signing identity was observed.', 'IDENTITY_SOURCE_MISSING')
       const pub = publicKey(value.publicKey)
       const privateKey = createPrivateKey({ key: Buffer.from(value.privateKey, 'base64url'), format: 'der', type: 'pkcs8' })
       return { identity: { runtimeId: this.runtimeId, publicKey: pub.encoded, fingerprint: pub.fingerprint }, privateKey }
-    } catch (error) { return failure('The original Agent creation identity cannot be verified. Its file was retained; restore that identity before creating a new attestation.', 'AGENT_CREATION_AUTHORITY_INVALID', error) }
+    } catch (error) {
+      if (observationOnly) return failure('The saved original route signing identity is unavailable for this observation.', 'HOST_ROUTE_IDENTITY_UNAVAILABLE', error)
+      return failure('The original Agent creation identity cannot be verified. Its file was retained; restore that identity before creating a new attestation.', 'AGENT_CREATION_AUTHORITY_INVALID', error)
+    }
   }
-  async identity(): Promise<AgentMuxCreationAuthorityIdentity> { return (await this.loadIdentity()).identity }
+  async identity(observationOnly = false): Promise<AgentMuxCreationAuthorityIdentity> { return (await this.loadIdentity(observationOnly)).identity }
   async prepareGoalTicketSigner(owner: { runtimeId: string; namespace: string }): Promise<GoalTicketSigner> {
     const { identity, privateKey } = await this.loadIdentity()
     if (identity.runtimeId !== owner.runtimeId) return failure('The requested Goal namespace belongs to another Runtime.', 'GOAL_TICKET_OWNER_MISMATCH')

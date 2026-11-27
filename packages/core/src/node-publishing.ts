@@ -185,9 +185,9 @@ export type NodePublishingParams = {
         operationId: string;
         policy: NodePublishingPolicy;
     };
-    'settings.node.resources': Record<string, never>;
+    'settings.node.resources': { observationOnly?: true };
     'node.location': NodeRoute;
-    'node.inspect': NodeRoute;
+    'node.inspect': NodeRoute & { observationOnly?: true };
     'node.resources': NodeRoute | NodeRelayResourceRoute;
     'node.files.list': NodeFileTarget & {
         offset?: number;
@@ -273,15 +273,20 @@ export function parseNodePublishingParams<M extends NodePublishingMethod>(method
             ...(p.target === undefined ? {} : { target: parseNodeOwnerTarget(p.target) }) } as NodePublishingParams[M];
     }
     if (method === 'settings.node.resources') {
-        rpcRecord(value, []);
-        return {} as NodePublishingParams[M];
+        const p = rpcRecord(value, ['observationOnly']);
+        if (p.observationOnly !== undefined && p.observationOnly !== true) failure('observationOnly must be true when supplied.');
+        return (p.observationOnly === true ? { observationOnly: true } : {}) as NodePublishingParams[M];
     }
     if (method === 'node.resources' && Object.hasOwn(rpcRecord(value), 'relayEdgeId')) {
         const p = rpcRecord(value, ['relayEdgeId', 'expectedRuntimeId']);
         return { relayEdgeId: rpcString(p.relayEdgeId, 'Exact saved Relay edge'), expectedRuntimeId: rpcString(p.expectedRuntimeId, 'Expected original Node Runtime') } as NodePublishingParams[M];
     }
-    const p = rpcRecord(value, ['hostId', 'expectedRuntimeId', ...(method === 'node.resolve' ? ['alias'] : []), ...(method.startsWith('node.files.') ? ['root', 'path', ...(method === 'node.files.list' ? ['offset', 'limit', 'expectedRevision'] : ['offset', 'maxBytes', 'expectedRevision'])] : [])]);
+    const p = rpcRecord(value, ['hostId', 'expectedRuntimeId', ...(method === 'node.inspect' ? ['observationOnly'] : []), ...(method === 'node.resolve' ? ['alias'] : []), ...(method.startsWith('node.files.') ? ['root', 'path', ...(method === 'node.files.list' ? ['offset', 'limit', 'expectedRevision'] : ['offset', 'maxBytes', 'expectedRevision'])] : [])]);
     const result: Record<string, unknown> = { hostId: rpcString(p.hostId, 'Exact Node route') };
+    if (p.observationOnly !== undefined) {
+        if (p.observationOnly !== true) failure('observationOnly must be true when supplied.');
+        result.observationOnly = true;
+    }
     if (p.expectedRuntimeId !== undefined)
         result.expectedRuntimeId = rpcString(p.expectedRuntimeId, 'Expected original Node Runtime');
     if (method === 'node.resolve' && p.alias !== undefined)
