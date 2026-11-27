@@ -392,6 +392,37 @@ it('shows the Takeover nature as unconfirmed when its preview read fails and sti
   expect(await f.client.readAgentSession(f.source.agentSessionId)).toEqual(f.source)
 }, 15000)
 
+it('updates the open Takeover nature when Core publishes a changed organization binding without changing the choice', async () => {
+  await dom.render(<SessionTakeoverSurface source={source} active onClose={() => {}} />)
+  await chooseDestination(f.b.spaceId)
+  const route = dom.container.querySelector('.session-takeover__route')!
+  const destination = route.querySelector<HTMLButtonElement>('[aria-label="Takeover destination"]')!
+  const selected = destination.dataset.value
+  const nature = () => route.querySelector('[role="status"]')?.textContent
+  await vi.waitFor(() => expect(nature()).toBe('Transfer'))
+
+  const previous = (await f.spatial.read())!, withoutMembership = structuredClone(previous.graph)
+  withoutMembership.bindings = withoutMembership.bindings.filter(binding => binding.zoneId !== f.b.zoneId)
+  const changed = await f.spatial.commit({ expectedRevision: previous.revision, graph: withoutMembership })
+  // The accepted graph can change when the renderer's displayed tabs/layouts don't.
+  const notifyAcceptedGraph = async (accepted: typeof changed) => {
+    vi.mocked(storeModule.currentCoreSpatialGraph).mockReturnValue(accepted.graph)
+    await act(async () => useAppStore.setState({ nameAuthorityRevision: accepted.revision }))
+  }
+  await notifyAcceptedGraph(changed)
+  expect(nature()).toBe('Nature unconfirmed')
+  expect(destination.dataset.value).toBe(selected)
+  expect(dom.container.querySelector<HTMLButtonElement>('button.agent-pick[data-executor-id="codex"]')?.disabled).toBe(false)
+
+  const restored = await f.spatial.commit({ expectedRevision: changed.revision, graph: previous.graph })
+  await notifyAcceptedGraph(restored)
+  expect(nature()).toBe('Transfer')
+  expect(destination.dataset.value).toBe(selected)
+  expect(api.spatial.owner).toHaveBeenCalledTimes(1)
+  expect(api.spatial.read).not.toHaveBeenCalled()
+  expect(api.spatial.openAgent).not.toHaveBeenCalled()
+})
+
 it('an unsupported SSH directory stays visible without disabling a local Takeover', async () => {
   const state = useAppStore.getState(), config = state.config!
   const ssh = { id: 'ssh-target', kind: 'ssh' as const, hostname: 'fixture.invalid', label: 'SSH target' }
@@ -1076,7 +1107,7 @@ it('destination menus grow by resource rather than unrelated display combination
   await act(async () => useAppStore.setState({ executorDetections: {} }))
   expect(JSON.parse(trigger.dataset.value!).zoneId).toBe(f.b.zoneId)
   const display = document.querySelector<HTMLButtonElement>('[aria-label="Takeover display location"]')!
-  await act(async () => display.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })))
+  await act(async () => { display.closest('details')!.open = true; display.click() })
   const place = [...document.querySelectorAll<HTMLElement>('[role="option"][data-value]')]
     .find(item => item.dataset.value === JSON.stringify(['unrelated-0', 'unrelated-0-group']))!
   expect(place).toBeDefined()
@@ -1098,3 +1129,15 @@ it('Resume fills its local default when the original spatial facts arrive after 
     zoneId: f.a.zoneId, displayWorkspaceId: 'project-a', groupId: 'original-group' })
   expect(document.querySelector('button.agent-pick[data-executor-id="codex"]')).not.toBeNull()
 })
+  const config = useAppStore.getState().config!, retainedValue = trigger.dataset.value
+  await act(async () => useAppStore.setState({ config: { ...config, workspaces: config.workspaces.filter(workspace => workspace.id !== 'project-b') } }))
+  expect(trigger.textContent).toContain('Selected destination unavailable')
+  expect(trigger.dataset.value).toBe(retainedValue)
+  await act(async () => useAppStore.setState({ config }))
+  expect(trigger.dataset.value).toBe(retainedValue)
+  expect(trigger.textContent).toContain('Target Project')
+  await act(async () => trigger.click())
+  const clear = document.querySelector<HTMLButtonElement>('.selection-field__menu [role="option"][data-value=""]')!
+  await act(async () => clear.click())
+  expect(trigger.hasAttribute('data-value')).toBe(false)
+  expect(trigger.textContent).toContain('Choose a destination')
