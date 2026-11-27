@@ -1229,7 +1229,7 @@ export class AgentMuxRpcService {
   }
   private inputCallContext(context: AgentMuxRpcCallContext): AgentInputCallContext {
     const assertCurrent = context.assertCurrent ?? (context.principal?.kind === 'device' ? () => {
-      throw new AgentMuxError('The original Host device authorization is unconfirmed; the saved input remains waiting.', 'CONTROL_UNAVAILABLE')
+      throw new AgentMuxError('The original Host device authorization is unconfirmed. Check the device on its original Host.', 'CONTROL_UNAVAILABLE')
     } : undefined)
     return { ...(context.signal ? { requestSignal: context.signal } : {}), ...(assertCurrent ? { assertCurrent } : {}),
       ...(context.retainAcceptedInputAuthority ? { retainAcceptedInputAuthority: context.retainAcceptedInputAuthority } : {}) }
