@@ -34,9 +34,17 @@ const render = async (content: string) => { await act(async () => root.render(pr
 
 it('places Find with the available document controls and keeps it reachable without headings or layout settings', async () => {
   useAppStore.setState({ config: config() })
-  await render('# Field notes')
+  await render('# Field notes\n\n## Archive')
   const labels = () => [...host.querySelectorAll('.md-document-tools button')].map(button => button.getAttribute('aria-label'))
   expect(labels()).toEqual(['Reading layout', 'Show document outline', 'Find in loaded Markdown preview'])
+  const viewport = host.querySelector('.file-markdown-preview')!
+  const toolbar = host.querySelector('.md-document-tools')!
+  expect(host.querySelectorAll('[data-markdown-root]')).toHaveLength(1)
+  expect(toolbar.closest('[data-markdown-root]')?.contains(viewport)).toBe(true)
+  expect(viewport.contains(toolbar)).toBe(false)
+  await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Show document outline"]')!.click()); await tick()
+  await act(async () => host.querySelector<HTMLButtonElement>('[data-md-outline-anchor="archive"]')!.click()); await tick()
+  expect(document.activeElement).toBe(viewport.querySelector('h2'))
   await act(async () => useAppStore.setState({ config: null }))
   await render('Just the text')
   expect(labels()).toEqual(['Find in loaded Markdown preview'])
