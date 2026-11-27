@@ -165,7 +165,12 @@ it('keeps an unattributed reference in additional records alongside a saved noti
   expect(host.querySelector('.conversation-detail-summary button'), 'the open disclosure must keep its place while the only extra record has focus').toBe(disclosure)
   expect(trigger.closest('.log-turn__identity .log-turn__title'), 'the reference uses the content-sized heading beside its time').not.toBeNull()
   await click('[data-reference-evidence] [aria-label="原信引用"]')
-  expect(evidence.querySelector('[role="dialog"] pre')?.textContent).toBe(batch)
+  const panel = evidence.querySelector<HTMLElement>('[role="dialog"]')!
+  expect(panel.querySelector('header strong')?.textContent).toBe('AMUX 协议')
+  expect(panel.querySelector('h4, .log-turn__references-hint')).toBeNull()
+  const references = [...panel.querySelectorAll('.log-turn__references li')]
+  expect(references.map(row => row.textContent)).toEqual(records.map(record => '声明的会话 ' + record.senderSessionId + '消息编号 ' + record.messageId))
+  expect(panel.querySelector('pre')?.textContent).toBe(batch)
   expect(readMail.mock.calls).toHaveLength(readCount)
   await act(async () => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })) })
   await click('[data-reference-evidence] [aria-label="Copy message"]')

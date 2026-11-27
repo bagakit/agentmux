@@ -1,4 +1,6 @@
 export const primaryReadingMutations = [
+  { name: 'repeat-reference-inspector-heading', path: 'packages/client-ui/src/components/ConversationAmuxProtocol.tsx',
+    before: "{placement === 'message-details' ? <h4", after: "{placement !== 'disclosure' ? <h4" },
   { name: 'move-focused-additional-record', path: 'packages/client-ui/src/components/ConversationView.tsx',
     before: '(showAdditional ? additionalKeys.size : additionalCount) > 0', after: 'additionalCount > 0' },
   { name: 'attribute-independent-reference', path: 'packages/client-ui/src/lib/conversation-records.ts',
