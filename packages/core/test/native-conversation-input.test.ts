@@ -103,8 +103,14 @@ it.each(['native-conversation', 'session-conversation'] as const)('preserves the
   expect(h.inner.kernel.input).not.toHaveBeenCalled()
   expect(h.rawInput).not.toHaveBeenCalled()
   // The healthy original terminal remains independently writable after that lane is released.
-  await h.client.writeTerminalBytes(key('unused').expectedRun, 'x')
-  expect(h.rawInput).toHaveBeenCalledWith('run-recipient', 'x')
+  const originalRun = key('unused').expectedRun
+  await expect(h.client.writeTerminalBytes(originalRun, 'x')).rejects.toMatchObject({ code: 'RUN_KIND_MISMATCH' })
+  expect(h.rawInput).not.toHaveBeenCalled()
+  const ack = await h.client.writeAgent({ agentSessionId: 'recipient', expectedRun: originalRun, source: 'user', data: 'x' })
+  expect(ack).toMatchObject({ runId: originalRun.runId, appliedByteRange: { startByte: 0, endByte: 1 } })
+  expect(h.inner.kernel.input).toHaveBeenCalledTimes(1)
+  expect(h.inner.kernel.input).toHaveBeenCalledWith(originalRun.runId, expect.objectContaining({ expectedByte: 0, data: 'x' }))
+  expect((await h.store.readMetadata('recipient'))?.pendingInteraction?.request).toEqual(pending.request)
   expect(h.inner.kernel.stop).not.toHaveBeenCalled()
 })
 
@@ -153,6 +159,9 @@ it('refuses an unsupported private idle-only restriction on controlled input ins
 
 it.each([false, true])('keeps exact default input pending with a prepared queue qualifier and idle-only=%s', async nativeIdleOnly => {
   const h = await owner('admitted', ['recipient'], true), pending = await retainOriginalRequest(h)
+  const stored = (await h.store.readMetadata('recipient'))!
+  await h.store.compareAndSwapMetadata(stored, { ...stored, nativeBinding: { source: 'user-selected', run: stored.run, observedAt: stored.updatedAt } })
+  await h.inner.registry.load('local')
   await expect(h.client.submitAgentPrompt({ agentSessionId: 'recipient', operationId: 'pending-exact-idle-' + nativeIdleOnly,
     expectedRun: key('unused').expectedRun, afterSubmissionId: null, prompt: 'Original automatic/default input', authorHuman: true },
     nativeIdleOnly ? { nativeIdleOnly: true } : undefined)).rejects.toMatchObject({ code: 'AGENT_INTERACTION_PENDING' })
@@ -363,11 +372,28 @@ it('default authenticated A2A saves the original Inbox body by reference without
   expect(h.inner.kernel.input).not.toHaveBeenCalled()
 })
 
-it.each(['no-source', 'source-unknown', 'source-ambiguous', 'changed-source', 'observed-other-source'] as const)('keeps default user terminal capability when its native target is unqualified: %s', async missing => {
+it('checks the original actor and thread when only its transcript location is unknown', async () => {
+  const h = await owner(), before = (await h.store.readMetadata('recipient'))!
+  await h.store.compareAndSwap(before, { ...before,
+    nativeHandle: { kind: 'provider', providerId: target.providerId, sessionId: target.nativeSessionId },
+    nativeSourceObservation: { state: 'unknown', run: before.run, observedAt: before.updatedAt, reason: 'transcript-location-unconfirmed' } })
+  await h.inner.registry.load('local')
+  const rpc = new AgentMuxRpcService({ coreClients: h.coreClients })
+  const receipt = await rpc.call('agent.send', { operationId: 'retained-thread', target: { kind: 'agent-session', agentSessionId: 'recipient' },
+    text: 'Original selected thread' }, { principal: { kind: 'user', id: 'local' } }) as { messageId: string }
+  expect(h.prepare).toHaveBeenCalledWith(expect.objectContaining({ nativeActor: actor, processId: 1234 }), target)
+  const key = { kind: 'message' as const, agentSessionId: 'recipient', expectedRun: before.run, messageId: receipt.messageId }
+  expect((await h.client.inspectAgentPromptSubmission(key))?.admission).toMatchObject({
+    inputKey: key, transport: 'native', native: { outcome: 'admitted', plan: { actorId: actor.actorId, threadId: target.nativeSessionId } } })
+  expect(h.send).toHaveBeenCalledTimes(1)
+  expect(h.inner.kernel.input).not.toHaveBeenCalled()
+})
+
+it.each(['no-source', 'source-ambiguous', 'changed-source', 'observed-other-source'] as const)('keeps default user terminal capability when its native target is unqualified: %s', async missing => {
   const h = await owner(), before = (await h.store.readMetadata('recipient'))!
   const next: AgentMuxStoredAgentSession = { ...before, nativeHandle: { kind: 'provider', providerId: 'codex', sessionId: target.nativeSessionId } }
   if (missing === 'no-source') delete next.nativeHandle
-  if (missing === 'source-unknown' || missing === 'source-ambiguous') next.nativeSourceObservation = { state: missing === 'source-unknown' ? 'unknown' : 'ambiguous', run: next.run, observedAt: fixtureEpoch(0, 0, 1), reason: 'original-source-unconfirmed' }
+  if (missing === 'source-ambiguous') next.nativeSourceObservation = { state: 'ambiguous', run: next.run, observedAt: fixtureEpoch(0, 0, 1), reason: 'original-source-unconfirmed' }
   if (missing === 'observed-other-source') next.observedNativeHandle = { kind: 'provider', providerId: 'codex', sessionId: 'observed-other' }
   if (missing === 'changed-source') { next.nativeSourceObservation = { state: 'changed', run: next.run, observedAt: fixtureEpoch(0, 0, 1), reason: 'original-source-changed' }; next.observedNativeHandle = { kind: 'provider', providerId: 'codex', sessionId: 'other-source' } }
   await h.store.compareAndSwap(before, next); await h.inner.registry.load('local')
