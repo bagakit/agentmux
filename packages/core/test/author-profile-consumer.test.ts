@@ -5,6 +5,10 @@ import { AgentMuxRpcService } from '../src/public-rpc-service.js'
 import { preparePublicUserProfile } from '../../../apps/host/src/public-author-profile.js'
 import { DatabaseSync } from 'node:sqlite'
 import { join } from 'node:path'
+import { readFile, rename } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { crc32 } from 'node:zlib'
+import { DurableAgentMuxMessageQueue } from '../src/agent-global-message-queue.js'
 import { parseAgentInputMailboxItem } from '../src/agent-input-mailbox-codec.js'
 import { AgentMuxHostedRuntimeService } from '../src/hosted-runtime-service.js'
 import { AgentMuxControlServer } from '../src/public-rpc-server.js'
@@ -15,15 +19,123 @@ import { rpcOwnerFixture } from './helpers/public-rpc-owner.js'
 const cleanup: Array<() => unknown | Promise<unknown>> = []
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); vi.restoreAllMocks(); vi.unstubAllEnvs() })
 const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg=='
-async function fixture() {
+function largePng(character = 'x'): string {
+  const original = Buffer.from(png, 'base64')
+  const payload = Buffer.from('Comment\0' + character.repeat(12_288))
+  const chunk = Buffer.alloc(payload.length + 12)
+  chunk.writeUInt32BE(payload.length)
+  chunk.write('tEXt', 4)
+  payload.copy(chunk, 8)
+  chunk.writeUInt32BE(crc32(chunk.subarray(4, -4)), chunk.length - 4)
+  return Buffer.concat([original.subarray(0, -12), chunk, original.subarray(-12)]).toString('base64')
+}
+async function fixture(data = png) {
   const h = await rpcOwnerFixture(['recipient','other'], { AgentMuxClient, AgentMuxFileAgentSessionStore }); cleanup.push(h.close)
   h.inner.connected = false; h.inner.kernel.isConnected = () => false
-  const profile = preparePublicUserProfile({ displayName: 'Original person', avatar: 'data:image/png;base64,' + png })!
+  const profile = preparePublicUserProfile({ displayName: 'Original person', avatar: 'data:image/png;base64,' + data })!
   const input = { agentSessionId: 'recipient', expectedRun: { runId: 'run-recipient' }, operationId: 'profile-input', prompt: 'Original human words',
     admissionIntent: { kind: 'manual-actor' as const }, execution: 'immediate' as const, authorHuman: true, authorProfile: profile, sourceChannel: 'message-tool' as const }
   const key = { kind: 'prompt' as const, agentSessionId: 'recipient', expectedRun: input.expectedRun, submissionId: input.operationId }
   return { ...h, profile, input, key }
 }
+
+it('writes repeated large avatars once, retains inline records and serves their exact original resources', async () => {
+  const avatar = largePng(), h = await fixture(avatar), path = join(h.root, 'messages.ndjson')
+  const queue = new DurableAgentMuxMessageQueue(path)
+  await h.client.submitAgentPrompt(h.input)
+  const [original] = await queue.readJournal()
+  expect(original).toMatchObject({ kind: 'input-intent', intent: { source: { authorProfile: h.profile } } })
+  const before = new DatabaseSync(path)
+  try {
+    // Seed the exact pre-upgrade SQLite representation. Its other indexes and original key remain real.
+    before.prepare('UPDATE records SET json=? WHERE sequence=?').run(JSON.stringify(original), original!.sequence)
+    before.exec('DROP TABLE IF EXISTS input_author_avatars')
+  } finally { before.close() }
+
+  const profiles = Array.from({ length: 16 }, (_, index) => ({ ...h.profile, name: `Person ${index}` }))
+  for (const [index, authorProfile] of profiles.entries()) {
+    await h.client.submitAgentPrompt({ ...h.input, operationId: `compact-${index}`, authorProfile })
+  }
+
+  const reopened = new DurableAgentMuxMessageQueue(path)
+  const logical = (await reopened.readJournal()).filter(record => record.kind === 'input-intent')
+  const compact = logical.slice(1)
+  expect(logical[0]).toEqual(original)
+  expect(compact.map(record => record.intent.source.kind === 'prompt' && record.intent.source.authorProfile?.name)).toEqual(profiles.map(profile => profile.name))
+  expect(compact.filter(record => record.intent.source.kind === 'prompt' && record.intent.source.authorProfile?.avatar?.dataBase64 === avatar)).toHaveLength(profiles.length)
+  const db = new DatabaseSync(path, { readOnly: true })
+  try {
+    expect(db.prepare('SELECT json FROM records WHERE sequence=?').get(original!.sequence)?.json).toBe(JSON.stringify(original))
+    const payloads = db.prepare("SELECT json FROM records WHERE sequence>? AND json_extract(json,'$.kind')='input-intent' ORDER BY sequence").all(original!.sequence).map(row => String(row.json))
+    expect(payloads).toHaveLength(profiles.length)
+    expect(payloads.filter(json => json.includes(avatar))).toHaveLength(0)
+    expect(db.prepare('SELECT revision, length(bytes) AS size FROM input_author_avatars').all()).toEqual([
+      { revision: h.profile.avatar!.revision, size: h.profile.avatar!.byteLength }
+    ])
+    expect(payloads.map(json => JSON.parse(json).intent.source.authorProfile)).toEqual(profiles.map(({ name }) => ({ name })))
+    const storedBytes = payloads.reduce((sum, json) => sum + Buffer.byteLength(json), h.profile.avatar!.byteLength)
+    const inlineBytes = compact.reduce((sum, record) => sum + Buffer.byteLength(JSON.stringify(record)), 0)
+    expect(storedBytes).toBeLessThan(inlineBytes / 10)
+  } finally { db.close() }
+
+  const rpc = new AgentMuxRpcService({ coreClients: h.coreClients })
+  for (const key of [h.key, { ...h.key, submissionId: 'compact-15' }]) {
+    const request = { key, purpose: 'author-avatar', index: 0, revision: h.profile.avatar!.revision, maxBytes: 20_000 }
+    expect(await rpc.call('agent.input.resource', request, { principal: { kind: 'user', id: 'original-person' } })).toMatchObject({ status: 'available', dataBase64: avatar })
+  }
+  expect(await h.client.readAgentInputMailbox({ agentSessionId: 'recipient', limit: 1 })).toMatchObject({ items: [{ kind: 'item', item: {
+    kind: 'controlled', intent: { key: { submissionId: 'compact-15' }, source: { prompt: h.input.prompt, authorProfile: profiles[15] } }
+  } }] })
+  expect(h.inner.kernel.input).not.toHaveBeenCalled()
+})
+
+it('restores the original avatar and requires its exact bytes for a repeated restore', async () => {
+  const avatar = largePng(), h = await fixture(avatar), path = join(h.root, 'messages.ndjson')
+  const queue = new DurableAgentMuxMessageQueue(path)
+  const save = (key: typeof h.key, authorProfile: typeof h.profile) => queue.savePromptInput({
+    key, admissionIntent: { kind: 'manual-actor', expectedRun: h.key.expectedRun }, execution: 'immediate',
+    environment: { providerId: 'codex', executorId: 'codex' },
+    source: { kind: 'prompt', authorHuman: true, prompt: h.input.prompt, authorProfile }
+  })
+  await save(h.key, h.profile)
+  const cut = await queue.storageRecoverySource().capture(join(h.root, 'profile-cut'))
+  expect(cut.gaps).toEqual([])
+  const journal = cut.members.find(member => member.id === 'journal')!, mutex = cut.members.find(member => member.id === 'mutex')!
+  const prepared = await queue.prepareRecoveryRestore({ sourcePath: journal.file, sourceMutexPath: mutex.file,
+    stagingPath: join(h.root, 'profile-restore'), operationId: 'original-profile-restore', expectedIncarnation: JSON.parse(cut.revision)[0] })
+  const member = { ...journal, file: prepared.file, sha256: createHash('sha256').update(await readFile(prepared.file)).digest('hex'),
+    operationId: prepared.operationId, originalSHA256: prepared.sourceSHA256 }
+  await rename(path, path + '.lost')
+  expect(await queue.restoreRecoveryMember(member)).toBe('restored')
+  const request = { key: h.key, purpose: 'author-avatar' as const, index: 0, revision: h.profile.avatar!.revision, maxBytes: 20_000 }
+  expect(await h.client.readAgentInputResource(request)).toMatchObject({ status: 'available', dataBase64: avatar })
+
+  const another = preparePublicUserProfile({ displayName: 'Later person', avatar: 'data:image/png;base64,' + largePng('y') })!
+  const newer = { ...h.key, submissionId: 'independent-after-restore' }
+  await save(newer, another)
+  expect(await queue.restoreRecoveryMember(member)).toBe('same')
+  const tampered = new DatabaseSync(path)
+  try {
+    expect(tampered.prepare('UPDATE input_author_avatars SET bytes=zeroblob(length(bytes)) WHERE revision=?').run(request.revision).changes).toBe(1)
+  } finally { tampered.close() }
+  expect(await queue.restoreRecoveryMember(member)).toBe('conflict')
+  expect(await h.client.readAgentInputResource(request)).toMatchObject({ status: 'unavailable', code: 'INPUT_AUTHOR_AVATAR_UNAVAILABLE' })
+  const mailbox = await h.client.readAgentInputMailbox({ agentSessionId: 'recipient' })
+  expect(mailbox.items[1]).toMatchObject({ kind: 'item', item: { intent: { key: h.key,
+    source: { authorHuman: true, authorProfile: { name: h.profile.name }, prompt: h.input.prompt } } } })
+  expect(await h.client.readAgentInputResource({ ...request, key: newer, revision: another.avatar!.revision }))
+    .toMatchObject({ status: 'available', dataBase64: another.avatar!.dataBase64 })
+  const inline = { ...h.key, submissionId: 'another-input-with-same-avatar' }
+  // A bad shared BLOB cannot take a later producer's valid original bytes away.
+  await save(inline, h.profile)
+  const missing = new DatabaseSync(path)
+  try {
+    expect(missing.prepare('DELETE FROM input_author_avatars WHERE revision=?').run(request.revision).changes).toBe(1)
+  } finally { missing.close() }
+  expect(await queue.restoreRecoveryMember(member)).toBe('conflict')
+  expect(await h.client.readAgentInputResource({ ...request, key: inline })).toMatchObject({ status: 'available', dataBase64: avatar })
+  expect(h.inner.kernel.input).not.toHaveBeenCalled()
+})
 it('retains the original public human profile while waiting and exposes only exact avatar bytes through public input resources', async () => {
   const h = await fixture(); await h.client.submitAgentPrompt(h.input)
   const rpc = new AgentMuxRpcService({ coreClients: h.coreClients })
@@ -46,13 +158,13 @@ it('optional malformed display data keeps the original body and human role witho
 })
 
 it('transfers only the original prepared human profile through authenticated Hosted input and exact public resource reads', async()=>{
- const h=await fixture(), path=join(h.root,'profile-hosted.sock'), service=new AgentMuxHostedRuntimeService(h.client,h.store.path,()=>hostedTestOwner(h.client));cleanup.push(()=>service.dispose())
+ const avatar=largePng(), h=await fixture(avatar), path=join(h.root,'profile-hosted.sock'), service=new AgentMuxHostedRuntimeService(h.client,h.store.path,()=>hostedTestOwner(h.client));cleanup.push(()=>service.dispose())
  const server=new AgentMuxControlServer({socketPath:path,coreClients:h.coreClients,hostedRuntime:()=>service});await server.start();cleanup.push(()=>server.stop())
  const rpc=await connectAgentMuxRpc({endpoint:{transport:'unix',path}});cleanup.push(()=>rpc.dispose())
  const hosted=await connectHostedAgentMux({rpc,waitForReady:false});cleanup.push(()=>hosted.dispose())
  await hosted.submitAgentPrompt(h.input)
  expect((await hosted.sessionTimeline('recipient')).items.find(item=>item.content===h.input.prompt)).toMatchObject({authorHuman:true,authorProfile:{name:'Original person'}})
- expect(await hosted.readAgentInputResource({key:h.key,purpose:'author-avatar',index:0,revision:h.profile.avatar!.revision,maxBytes:1024})).toMatchObject({status:'available',dataBase64:png})
+ expect(await hosted.readAgentInputResource({key:h.key,purpose:'author-avatar',index:0,revision:h.profile.avatar!.revision,maxBytes:20_000})).toMatchObject({status:'available',dataBase64:avatar})
  expect(h.inner.kernel.input).not.toHaveBeenCalled()
 })
 

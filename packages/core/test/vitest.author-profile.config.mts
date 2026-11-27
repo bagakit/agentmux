@@ -5,6 +5,8 @@ import { appendFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 const changes: Record<string, [string, string, string]> = {
   'drop-profile': ['apps/host/src/public-author-profile.ts', 'return result.name || result.avatar ? parsePreparedAuthorProfile(result) : undefined', 'return undefined'],
+  'write-inline-avatar': ['packages/core/src/agent-global-message-queue.ts', 'encodeAppendedInputRecord(this.db, record)', 'JSON.stringify(record)'],
+  'skip-avatar-restore-check': ['packages/core/src/agent-message-journal.ts', "        if(!matchesOriginalJournalAvatars(candidate,existing))return 'conflict'\n", ''],
   'freeze-media-failure': ['packages/connectors/src/publication-store.ts', "IN ('confirmed','dispatching')", "IN ('confirmed','dispatching','unknown')"]
 }
 export default defineConfig({ ...original, cacheDir: '.cache/author-profile', plugins: [...(original.plugins ?? []), {
