@@ -37,8 +37,19 @@ export function ConversationDetailPopover({ anchor, title, id, onClose, children
       if (!placed && anchor === anchor.ownerDocument.activeElement && anchor.matches(':focus-visible')) surface.focus({ preventScroll: true })
       placed = true
     }
+    // A kept-mounted Tab or Region can become inert without moving the button.
+    const inspectOwner = () => {
+      if (!anchor.isConnected || anchor.closest('[hidden], [inert], [aria-hidden="true"]') ||
+          anchor.checkVisibility?.({ visibilityProperty: true }) === false) dismiss.current()
+    }
+    const observer = new MutationObserver(records => {
+      if (!anchor.isConnected || records.some(record => record.type === 'attributes')) inspectOwner()
+    })
+    for (let node: Element | null = anchor; node; node = node.parentElement) {
+      observer.observe(node, { attributes: true, attributeFilter: ['hidden', 'inert', 'aria-hidden', 'style', 'class'], childList: true })
+    }
     const stop = autoUpdate(anchor, surface, () => { void place() })
-    return () => { active = false; stop() }
+    return () => { active = false; stop(); observer.disconnect() }
   }, [anchor])
   function closeWithFocus() { onClose(); anchor.focus({ preventScroll: true }) }
   return <DismissableLayer asChild onEscapeKeyDown={event => { event.preventDefault(); if (!isImeOwnedKeyboardEvent(event)) closeWithFocus() }}
