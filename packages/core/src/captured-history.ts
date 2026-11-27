@@ -1,6 +1,6 @@
 import { encodeCapturedDirectoryItem } from './session-directory-store.js'
 import { mintObjectId } from './object-id.js'
-import type { DatabaseSync, StatementSync } from 'node:sqlite';
+import type { DatabaseSync } from 'node:sqlite';
 import { AgentMuxError } from './errors.js';
 import { conversationRevision } from './conversation-stream.js';
 import { canReadCapturedProcessHeader, capturedConversationProcessHeader, type CapturedConversationProcessHeader } from './conversation-process-detail.js'
@@ -211,50 +211,54 @@ function selectCapturedPage(db: DatabaseSync, id: string, input: AgentCapturedTi
     [input.beforeFirstSequence, input.afterSequence].some(v => v !== undefined && (!Number.isSafeInteger(v) || v < 0)) || input.recordRevision !== undefined && !input.recordId) {
     throw new AgentMuxError('Captured continuation does not identify this original stream/cut.', 'AGENT_SESSION_HISTORY_SOURCE_CHANGED');
   }
-  // SQLite reads octet_length from the record header. The original four-byte
-  // retirement sentinel is authoritative even when an older writer retired it.
-  const columns = processDetails === 'deferred'
-    ? 'v.sequence,v.record_id,v.revision,CASE WHEN octet_length(v.item_json)<=4 THEN v.item_json ELSE NULL END AS small_body,h.first_sequence'
-    : 'v.*,h.first_sequence'
-  let rows: Record<string, unknown>[];
+  let from: string, where: string, parameters: Array<number | string>
   if (input.afterSequence !== undefined) {
-    rows = db.prepare(`SELECT ${columns} FROM captured_record_versions v JOIN captured_record_heads h USING(session_id,epoch,record_id)
-   WHERE v.session_id=? AND v.epoch=? AND v.sequence>? AND v.sequence<=? ORDER BY v.sequence LIMIT ?`).all(id, stream.epoch, input.afterSequence, cut, limit + 1);
+    from = 'captured_record_versions v JOIN captured_record_heads h USING(session_id,epoch,record_id)'
+    where = 'v.session_id=? AND v.epoch=? AND v.sequence>? AND v.sequence<=? ORDER BY v.sequence LIMIT ?'
+    parameters = [id, stream.epoch, input.afterSequence, cut, limit + 1]
+  } else if (input.recordId !== undefined && input.recordRevision !== undefined) {
+    from = 'captured_record_versions v INDEXED BY captured_exact_version JOIN captured_record_heads h USING(session_id,epoch,record_id)'
+    where = 'v.session_id=? AND v.epoch=? AND v.record_id=? AND v.revision=? AND v.sequence<=? ORDER BY v.sequence DESC LIMIT 1'
+    parameters = [id, stream.epoch, input.recordId, input.recordRevision, cut]
+  } else {
+    from = `captured_record_heads h JOIN captured_record_versions v
+      ON v.session_id=h.session_id AND v.epoch=h.epoch AND v.sequence=(SELECT MAX(x.sequence) FROM captured_record_versions x
+        WHERE x.session_id=h.session_id AND x.epoch=h.epoch AND x.record_id=h.record_id AND x.sequence<=?)`
+    where = `h.session_id=? AND h.epoch=? AND h.first_sequence<? ${input.recordId === undefined ? '' : 'AND h.record_id=?'}
+      ORDER BY h.first_sequence DESC LIMIT ?`
+    parameters = [cut, id, stream.epoch, Math.min(input.beforeFirstSequence ?? Number.MAX_SAFE_INTEGER, cut + 1),
+      ...(input.recordId === undefined ? [] : [input.recordId]), limit + 1]
   }
-  else if (input.recordId !== undefined && input.recordRevision !== undefined) {
-    rows = db.prepare(`SELECT ${columns} FROM captured_record_versions v INDEXED BY captured_exact_version JOIN captured_record_heads h USING(session_id,epoch,record_id)
-   WHERE v.session_id=? AND v.epoch=? AND v.record_id=? AND v.revision=? AND v.sequence<=? ORDER BY v.sequence DESC LIMIT 1`)
-      .all(id, stream.epoch, input.recordId, input.recordRevision, cut);
+  if (processDetails === 'deferred') {
+    try {
+      if (db.prepare("SELECT 1 FROM sqlite_schema WHERE name='captured_process_headers'").get()) {
+        // No matched projection: the ordinary body travels in the same result set.
+        // For matched versions SQLite obtains octet_length from the record header.
+        // An older writer may have left a valid-looking projection over a retired body.
+        const rows = db.prepare(`SELECT v.sequence,v.record_id,v.revision,h.first_sequence,p.header_json,p.header_revision,
+          CASE WHEN p.sequence IS NULL OR octet_length(v.item_json)<=4 THEN v.item_json END AS item_json
+          FROM ${from} LEFT JOIN captured_process_headers p ON p.session_id=v.session_id AND p.epoch=v.epoch
+            AND p.sequence=v.sequence AND p.record_id=v.record_id AND p.revision=v.revision
+          WHERE ${where}`).all(...parameters)
+        return { cut, rows, limit, epoch: stream.epoch }
+      }
+    } catch { /* An unavailable derived table leaves the original batch readable. */ }
   }
-  else {
-    rows = db.prepare(`SELECT ${columns} FROM captured_record_heads h JOIN captured_record_versions v
-   ON v.session_id=h.session_id AND v.epoch=h.epoch AND v.sequence=(SELECT MAX(x.sequence) FROM captured_record_versions x
-    WHERE x.session_id=h.session_id AND x.epoch=h.epoch AND x.record_id=h.record_id AND x.sequence<=?)
-   WHERE h.session_id=? AND h.epoch=? AND h.first_sequence<? ${input.recordId === undefined ? '' : 'AND h.record_id=?'}
-   ORDER BY h.first_sequence DESC LIMIT ?`).all(cut, id, stream.epoch, Math.min(input.beforeFirstSequence ?? Number.MAX_SAFE_INTEGER, cut + 1), ...(input.recordId === undefined ? [] : [input.recordId]), limit + 1);
-  }
-  return { cut, rows, limit, epoch: stream.epoch };
+  const rows = db.prepare(`SELECT v.*,h.first_sequence FROM ${from} WHERE ${where}`).all(...parameters)
+  return { cut, rows, limit, epoch: stream.epoch }
 }
 function processVersionDecoder(db: DatabaseSync, id: string, epoch: string) {
-  let indexed: StatementSync | undefined
-  try {
-    if (db.prepare("SELECT 1 FROM sqlite_schema WHERE name='captured_process_headers'").get())
-      indexed = db.prepare('SELECT header_json,header_revision FROM captured_process_headers WHERE session_id=? AND epoch=? AND sequence=? AND record_id=? AND revision=?')
-  } catch { /* The exact original remains readable if the derived schema is unavailable. */ }
-  const body = db.prepare('SELECT item_json FROM captured_record_versions WHERE session_id=? AND epoch=? AND sequence=? AND record_id=? AND revision=?')
   return (row: Record<string, unknown>): AgentCapturedTimelineRecord | CapturedProcessVersion => {
-    if (row.small_body === 'null') return decode({ ...row, item_json: 'null' })
+    if (row.item_json !== null) return decode(row)
     const sequence = Number(row.sequence), recordId = String(row.record_id), revision = String(row.revision)
     try {
-      const value = indexed?.get(id, epoch, sequence, recordId, revision)
-      if (value) {
-        const header = JSON.parse(String(value.header_json)) as CapturedConversationProcessHeader
-        if (header.kind === 'captured' && header.item.agentSessionId === id && header.item.id === recordId &&
-            conversationRevision(header) === value.header_revision)
-          return { sequence, recordId, revision, firstSequence: Number(row.first_sequence), processHeader: header, summaryRevision: String(value.header_revision) }
-      }
-    } catch { /* An absent or damaged projection cannot take away the selected original. */ }
-    const value = body.get(id, epoch, sequence, recordId, revision)
+      const header = JSON.parse(String(row.header_json)) as CapturedConversationProcessHeader
+      if (header.kind === 'captured' && header.item.agentSessionId === id && header.item.id === recordId &&
+          conversationRevision(header) === row.header_revision)
+        return { sequence, recordId, revision, firstSequence: Number(row.first_sequence), processHeader: header, summaryRevision: String(row.header_revision) }
+    } catch { /* A damaged projection cannot take away the selected original. */ }
+    const value = db.prepare('SELECT item_json FROM captured_record_versions WHERE session_id=? AND epoch=? AND sequence=? AND record_id=? AND revision=?')
+      .get(id, epoch, sequence, recordId, revision)
     if (!value) throw new AgentMuxError('The selected original captured version is unavailable.', 'AGENT_CONVERSATION_VERSION_UNAVAILABLE')
     return decode({ ...row, ...value })
   }
