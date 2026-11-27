@@ -105,7 +105,7 @@ it.each(FOCUS_GROUP_TASKS)('actual Focus $id delivers the selected task and exac
   const prompt = queue![0]!.text
   expect(prompt).toBe(preview)
   expect(prompt).toContain({
-    organize: '误关会漏掉什么、能否恢复',
+    organize: '已 Pin 或 Pin 未确认的会话保留',
     analyze: '同一件事被多人转述只算一次',
     learn: '与你职责相关、下次还能用的方法'
   }[action.id])
@@ -143,8 +143,12 @@ it('New Agent prepares the exact non-active project Launcher with its own prompt
   const state = useAppStore.getState(), added = Object.values(state.tabs).filter(tab => !before.tabs[tab.id])
   expect(added).toHaveLength(1); const tab = added[0]!, surface = tab.regions[tab.layout.activeRegionId]!
   expect(tab.workspaceId).toBe(project.id); expect(surface).toMatchObject({ kind: 'launcher', workspaceId: project.id })
-  expect(state.agentComposerDrafts[surface.regionId]).toBe(getAmuxProtocolTemplate('focus-task', 'organize'))
-  expect(state.agentComposerDrafts[surface.regionId]).not.toContain('core-first')
+  const prompt = state.agentComposerDrafts[surface.regionId]
+  expect(prompt).toBe(getAmuxProtocolTemplate('focus-task', 'organize'))
+  expect(prompt).toContain('哪个项目或 Collection、选中和核实了多少会话')
+  expect(prompt).toContain('有明确重复交付才建议合并')
+  expect(prompt).toContain('沿用原编号，复列更新后的清单')
+  expect(prompt).not.toContain('core-first')
   expect(state.agentComposerNotes[surface.regionId], 'The prepared Launcher retains fixed original Focus read guidance').toEqual(expect.stringContaining('read-via="focus read --ref -"'))
   expect(parseFocusHandoffNote(state.agentComposerNotes[surface.regionId]!)).toEqual({
     scope: { kind: 'project', hostId: project.hostId, projectSpaceId: folderSpaceFacts(project).space.spaceId },
