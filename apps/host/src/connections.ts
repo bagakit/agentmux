@@ -1,7 +1,7 @@
 import { AgentMuxError, AgentMuxSpatialStateStore, spatialCatalog, type AgentMuxHeadlessRuntime, type AgentMuxClient } from '@agentmux/core'
 import { createHash } from 'node:crypto'
 import { displayLabel, type AgentMuxSpatialGraph } from '@agentmux/core/spatial-graph'
-import { createConnectionServices, createPublicationConversationPort, createHostedIngressCorePort, type ConnectionServices } from '@agentmux/connectors'
+import { createConnectionServices, createPublicationConversationPort, createHostedIngressCorePort, type ConnectionServices, type PublicationSpeakerDetails, type PublicationSpeakerPortrait } from '@agentmux/connectors'
 import type { AgentMuxHostedClient } from '@agentmux/core/hosted'
 import type { ConnectionPort } from '@agentmux/core/connections'
 import type { MoteChatPort, MoteChatTarget } from '@agentmux/core/mote-chat'
@@ -16,6 +16,13 @@ import { homeZoneId } from './mote-model.js'
 import { rasterizeStaticAvatar, savedAgentAvatarDrawing } from './static-avatar.js'
 
 type ExecutionClient = AgentMuxClient | AgentMuxHostedClient
+type SpeakerAvatar = NonNullable<PublicationSpeakerDetails['avatar']>
+
+function publicationAvatarImage(image: { dataUrl: string; width: number; height: number }): NonNullable<SpeakerAvatar['image']> {
+  const dataBase64 = image.dataUrl.slice('data:image/png;base64,'.length), bytes = Buffer.from(dataBase64, 'base64')
+  return { dataBase64, byteLength: bytes.length, mimeType: 'image/png', width: image.width, height: image.height,
+    sha256: createHash('sha256').update(bytes).digest('hex') }
+}
 
 /** Current display affiliation only; it never changes the original Session author or execution. */
 function groupSpeakerMote(graph: AgentMuxSpatialGraph, reference: { hostId: string; agentSessionId: string }) {
@@ -115,7 +122,7 @@ export function createHostConnectionOwner(options: HostConnectionOptions) {
         if (matches.length !== 1) return {}
         const client = matches[0]!.client, session = await client.readAgentSession(reference.agentSessionId)
         if (!session || session.agentSessionId !== reference.agentSessionId || session.hostId !== 'local' && session.hostId !== reference.hostId) return {}
-        const details: import('@agentmux/connectors').PublicationSpeakerDetails = {}
+        const details: PublicationSpeakerDetails = {}
         let affiliation: ReturnType<typeof groupSpeakerMote>
         try {
           if (reference.hostId === 'local') {
@@ -129,52 +136,45 @@ export function createHostConnectionOwner(options: HostConnectionOptions) {
             }
           }
         } catch { signal.throwIfAborted() /* Original role remains known without a display label. */ }
-        const read = async () => {
-          const result: import('@agentmux/connectors').PublicationSpeakerDetails = {}
-          const agentPortrait = async () => {
-            try {
-              if (!session.providerId || reference.hostId !== 'local' || !options.moteConfigurationPath) {
-                result.avatar = { observation: 'unavailable', code: 'AGENT_AVATAR_SOURCE_UNCONFIRMED' }; return result
-              }
-              const raw = await readOriginalMoteConfiguration(options.moteConfigurationPath)
-              const artwork = savedAgentAvatarDrawing(raw, session.providerId, session.executorId)
-              const image = await rasterizeStaticAvatar(artwork.svg, 64, signal)
-              const after = savedAgentAvatarDrawing(await readOriginalMoteConfiguration(options.moteConfigurationPath), session.providerId, session.executorId)
-              if (after.revision !== artwork.revision) { result.avatar = { revision: artwork.revision, observation: 'changed' }; return result }
-              const dataBase64 = image.dataUrl.slice('data:image/png;base64,'.length), bytes = Buffer.from(dataBase64, 'base64')
-              result.avatar = { revision: artwork.revision, observation: 'available', image: { dataBase64, byteLength: bytes.length,
-                mimeType: 'image/png', width: image.width, height: image.height, sha256: createHash('sha256').update(bytes).digest('hex') } }
-            } catch { signal.throwIfAborted(); result.avatar = { observation: 'unavailable', code: 'AGENT_AVATAR_SOURCE_UNCONFIRMED' } }
-            return result
+        const portrait = async (): Promise<PublicationSpeakerPortrait> => {
+          const configurationPath = options.moteConfigurationPath, provider = session.providerId
+          let targetMote = mote
+          if (!targetMote && affiliation && configurationPath) {
+            const { workspace } = await readMoteResourceConfiguration(configurationPath, affiliation)
+            if (workspace) targetMote = { spaceId: affiliation.spaceId, zoneId: affiliation.zoneId,
+              expectedResource: { hostId: reference.hostId, workspaceId: workspace.id, workspacePath: workspace.path } }
           }
-          if (!resources || !avatars) return await agentPortrait()
-          try {
-            let portrait = mote
-            if (!portrait && affiliation) {
-              const configuration = await readMoteResourceConfiguration(options.moteConfigurationPath!, affiliation)
-              if (configuration.workspace) portrait = { spaceId: affiliation.spaceId, zoneId: affiliation.zoneId,
-                expectedResource: { hostId: reference.hostId, workspaceId: configuration.workspace.id, workspacePath: configuration.workspace.path } }
+          if (targetMote && resources && avatars) {
+            const original = await resources.read(targetMote)
+            const target = { workspaceId: original.workspace.id, topicId: original.topic.id, objectKey: targetMote.spaceId }
+            const { revision, read } = await avatars.prepare(target)
+            return {
+              details: { ...(mote ? { name: original.topic.title } : {}), mote: targetMote, avatar: { target, revision, observation: 'unconfirmed' } },
+              image: { key: JSON.stringify([target, revision]), async read() {
+                try {
+                  const avatar = await read()
+                  return { target, revision, observation: avatar.image ? 'available' : avatar.source?.state === 'changed' ? 'changed' : 'unavailable',
+                    ...(avatar.image ? { image: publicationAvatarImage(avatar.image) } : {}) }
+                } catch (error) {
+                  signal.throwIfAborted()
+                  return { target, revision, observation: 'unavailable', ...(error instanceof AgentMuxError ? { code: error.code } : {}) }
+                }
+              } },
             }
-            if (!portrait) return await agentPortrait()
-            const original = await resources.read(portrait)
-            if (mote) result.name = original.topic.title
-            result.mote = portrait
-            const target = { workspaceId: original.workspace.id, topicId: original.topic.id, objectKey: portrait.spaceId }
-            result.avatar = { target, observation: 'unavailable' }
+          }
+          if (!provider || reference.hostId !== 'local' || !configurationPath) return { details: { avatar: { observation: 'unconfirmed' } } }
+          const artwork = savedAgentAvatarDrawing(await readOriginalMoteConfiguration(configurationPath), provider, session.executorId)
+          const { revision } = artwork
+          return { details: { avatar: { revision, observation: 'unconfirmed' } }, image: { key: revision, async read() {
             try {
-              const avatar = await avatars.read(target)
-              result.avatar = { target, revision: avatar.revision, observation: avatar.image ? 'available' : avatar.source?.state === 'changed' ? 'changed' : 'unavailable' }
-              if (avatar.image) {
-                const dataBase64 = avatar.image.dataUrl.slice('data:image/png;base64,'.length), bytes = Buffer.from(dataBase64, 'base64')
-                result.avatar.image = { dataBase64, byteLength: bytes.length, mimeType: 'image/png', width: avatar.image.width, height: avatar.image.height,
-                  sha256: createHash('sha256').update(bytes).digest('hex') }
-              }
-            } catch (error) { if (error instanceof AgentMuxError) result.avatar.code = error.code }
-          } catch { signal.throwIfAborted() /* A missing original Mote resource does not take away its Agent identity. */ }
-          signal.throwIfAborted()
-          return result
+              const image = await rasterizeStaticAvatar(artwork.svg, 64, signal)
+              const after = savedAgentAvatarDrawing(await readOriginalMoteConfiguration(configurationPath), provider, session.executorId)
+              if (after.revision !== revision) return { revision, observation: 'changed' }
+              return { revision, observation: 'available', image: publicationAvatarImage(image) }
+            } catch { signal.throwIfAborted(); return { revision, observation: 'unavailable' } }
+          } } }
         }
-        return { ...details, portrait: { key: JSON.stringify([mote ?? affiliation, session.providerId, session.executorId]), read } }
+        return { ...details, portrait }
       },
       // Local calls retain the original in-process authority callback, including rejoin.
       // Remote clients preserve the existing public endpoint admission contract.

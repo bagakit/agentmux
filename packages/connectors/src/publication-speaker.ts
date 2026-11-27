@@ -16,16 +16,18 @@ export type PublicationSpeaker = {
     input?: import('@agentmux/core').AgentPromptInputKey
     target?: MoteAvatarTarget
     revision?: string
-    observation: 'available' | 'unavailable' | 'changed'
+    observation: 'available' | 'unavailable' | 'changed' | 'unconfirmed'
     code?: string
     image?: PublicationImage
   }
 }
 export type PublicationSpeakerDetails = Pick<PublicationSpeaker, 'name' | 'nameRevision' | 'mote' | 'avatar'>
+export type PublicationSpeakerPortrait = {
+  details: PublicationSpeakerDetails
+  image?: { key: string; read(): Promise<NonNullable<PublicationSpeaker['avatar']>> }
+}
 export type PublicationSpeakerReader = (reference: ConversationRef, signal: AbortSignal, mote?: MoteChatTarget) =>
-  Promise<PublicationSpeakerDetails & {
-    portrait?: { key: string; read(): Promise<PublicationSpeakerDetails> }
-  }>
+  Promise<PublicationSpeakerDetails & { portrait?: () => Promise<PublicationSpeakerPortrait> }>
 
 /** The accepted Core author selects a role. Text, recipient, profile and current focus never do. */
 export function publicationSpeaker(unit: ConversationUnit, reference: ConversationRef): PublicationSpeaker {

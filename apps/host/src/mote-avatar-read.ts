@@ -30,8 +30,7 @@ export function createHostMoteAvatarRead(options: { configurationPath: string })
     const drawing = savedMoteAvatarDrawing(snapshot.choice, appearance)
     return { workspace, drawing, current: drawing ? savedMoteAvatarSnapshot(appearance, target.objectKey, drawing) : snapshot }
   }
-  return { async read(raw: MoteAvatarTarget, operationId?: string): Promise<MoteAvatarRead> {
-    const target = parseMoteAvatarTarget(raw), original = await configuration(target)
+  async function readOriginal(target: MoteAvatarTarget, original: Awaited<ReturnType<typeof configuration>>, operationId?: string): Promise<MoteAvatarRead> {
     const directory = await topics.avatarTargetDirectory(original.workspace, target.topicId, target.objectKey)
     const result: MoteAvatarRead = { target, ...original.current, issues: [] }
     if (operationId !== undefined) {
@@ -64,5 +63,10 @@ export function createHostMoteAvatarRead(options: { configurationPath: string })
       result.source = { state: 'unavailable', issue }; result.issues.push(issue)
     }
     return result
-  } }
+  }
+  async function prepare(raw: MoteAvatarTarget) {
+    const target = parseMoteAvatarTarget(raw), original = await configuration(target)
+    return { revision: original.current.revision, read: (operationId?: string) => readOriginal(target, original, operationId) }
+  }
+  return { prepare, async read(raw: MoteAvatarTarget, operationId?: string) { return (await prepare(raw)).read(operationId) } }
 }

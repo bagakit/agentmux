@@ -55,7 +55,7 @@ export class PublicationHost implements ConnectionDeliveryPort {
   private readonly lanes = new Map<string, Lane>()
   private readonly notices = new Map<string, Lane>()
   private readonly resourcePreparations = new Map<string, Promise<unknown>>()
-  private readonly portraitReads = new Map<string, Promise<PublicationSpeakerDetails>>()
+  private readonly portraitReads = new Map<string, Promise<NonNullable<PublicationSpeaker['avatar']>>>()
   private readonly speakerLifetime = new AbortController()
   private closed = false
   private readonly timer: ReturnType<typeof setInterval>
@@ -533,13 +533,17 @@ export class PublicationHost implements ConnectionDeliveryPort {
       const { portrait, ...details } = await this.until(this.options.speaker(reference, this.speakerLifetime.signal, mote), budget)
       observed = details
       if (!portrait) return observed
-      const key = JSON.stringify([reference.hostId, reference.agentSessionId, portrait.key])
+      observed = { ...details, avatar: { observation: 'unconfirmed' } }
+      const selected = await this.until(portrait(), budget)
+      observed = { ...selected.details, ...details }
+      if (!selected.image) return observed
+      const key = JSON.stringify([reference.hostId, reference.agentSessionId, selected.image.key])
       let reading = this.portraitReads.get(key)
       if (!reading) {
-        reading = portrait.read().finally(() => { this.portraitReads.delete(key) })
+        reading = selected.image.read().finally(() => { this.portraitReads.delete(key) })
         this.portraitReads.set(key, reading)
       }
-      return { ...await this.until(reading, budget), ...observed }
+      return { ...observed, avatar: await this.until(reading, budget) }
     } catch { signal.throwIfAborted(); return observed }
   }
   private async speakers(reference: ConversationRef, units: readonly ConversationUnit[], signal: AbortSignal): Promise<Map<string, PublicationSpeaker>> {
