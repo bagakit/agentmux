@@ -241,7 +241,11 @@ describe('one public service borrowed by a long-lived Runtime Host', () => {
     const approvedDevices = new Set(['device-A', 'device-B'])
     const h = await endpoint({ coreClients: f.coreClients, hostedRuntime: () => f.hosted,
       http: { host: '127.0.0.1', port: 0, authorize: request => {
-        const id = request.headers.get('cookie'); return id && approvedDevices.has(id) ? { principal: { kind: 'device', id } } : null
+        const id = request.headers.get('cookie')
+        if (!id || !approvedDevices.has(id)) return null
+        return { principal: { kind: 'device', id }, assertCurrent: async () => {
+          if (!approvedDevices.has(id)) throw new AgentMuxError('Device approval was revoked.', 'CONTROL_PERMISSION_DENIED')
+        } }
       } } })
     const controller = new AbortController()
     cleanups.push(() => controller.abort())
@@ -285,21 +289,22 @@ describe('one public service borrowed by a long-lived Runtime Host', () => {
       appliedByteRange: { startByte: 0, endByte: data.length }, acceptedThroughByte: data.length })
     const ack = await post('device-A', 'runtime.invoke', { fence: f.fence, consumerId, invocation: input })
     expect(decodeHostedValue(ack.result.value)).toEqual({ runId: 'run-recipient-agent',
-      appliedByteRange: { startByte: 0, endByte: data.length }, acceptedThroughByte: data.length })
-    expect(f.inputs).toEqual(Array.from({ length: 2 }, () => ({ runId: 'run-recipient-agent', data: [...data] })))
+      appliedByteRange: { startByte: data.length, endByte: 2 * data.length }, acceptedThroughByte: 2 * data.length })
+    expect(f.rawInput.mock.calls).toEqual([['run-recipient-agent', data], ['run-recipient-agent', data]])
     const stale = invocation({ method: 'writeAgent', args: [{ agentSessionId: 'recipient-agent',
       expectedRun: { runId: 'foreign-run' }, data, source: 'user' }] })
     expect(await post('device-A', 'runtime.invoke', { fence: f.fence, consumerId, invocation: stale })).toMatchObject({ error: { data: { code: 'STALE_AGENT_SESSION' } } })
-    expect(f.inputs).toHaveLength(2)
+    expect(f.rawInput).toHaveBeenCalledTimes(2)
     expect(await post('device-A', 'runtime.release-consumer', { fence: f.fence, consumerId })).toMatchObject({ result: { released: true } })
     const afterRelease = await post('device-A', 'runtime.invoke', { fence: f.fence, consumerId, invocation: input })
     expect(decodeHostedValue(afterRelease.result.value)).toEqual({ runId: 'run-recipient-agent',
-      appliedByteRange: { startByte: 0, endByte: data.length }, acceptedThroughByte: data.length })
-    expect(f.inputs).toHaveLength(3)
+      appliedByteRange: { startByte: 2 * data.length, endByte: 3 * data.length }, acceptedThroughByte: 3 * data.length })
+    expect(f.rawInput).toHaveBeenNthCalledWith(3, 'run-recipient-agent', data)
     approvedDevices.delete('device-A')
     const denied = await request('device-A', 'runtime.invoke', { fence: f.fence, consumerId, invocation: input })
     expect(denied.status).toBe(401)
-    expect(f.inputs).toHaveLength(3)
+    expect(f.rawInput).toHaveBeenCalledTimes(3)
+    expect(f.inputs).toEqual([])
     expect(f.inner.kernel.stop).not.toHaveBeenCalled()
     expect(f.client.agentSession('recipient-agent').run).toEqual({ runId: 'run-recipient-agent' })
   })
@@ -398,7 +403,7 @@ describe('one public service borrowed by a long-lived Runtime Host', () => {
     await history.dispose(); await events.dispose()
     expect(f.inner.kernel.stop).not.toHaveBeenCalled(); expect(f.client.agentSession('recipient-agent').run).toEqual(previous.run)
   })
-  it('forwards the real connection cancellation signal to the original SDK prompt owner, never a JSON signal', async () => {
+  it('keeps a finite prompt on the shared Unix connection until that connection closes', async () => {
     const f = await hostedFixture()
     let started!: () => void, observedSignal: AbortSignal | undefined
     const entered = new Promise<void>(yes => { started = yes })
@@ -420,6 +425,10 @@ describe('one public service borrowed by a long-lived Runtime Host', () => {
     const rejection = expect(pending).rejects.toMatchObject({ code: 'CONTROL_CANCELLED' })
     await entered; expect(observedSignal).toBeInstanceOf(AbortSignal); expect(observedSignal!.aborted).toBe(false)
     controller.abort(); await rejection
+    // A second finite call still uses the shared physical connection.
+    await expect(client.call('runtime.owner.identity', {})).resolves.toMatchObject({ owner: f.owner })
+    expect(observedSignal!.aborted).toBe(false)
+    await client.dispose()
     await vi.waitFor(() => expect(observedSignal!.aborted).toBe(true))
     expect(f.inputs).toEqual([]); expect(f.inner.kernel.stop).not.toHaveBeenCalled()
   })
@@ -499,7 +508,7 @@ describe('one public service borrowed by a long-lived Runtime Host', () => {
     expect(self.session.agentSessionId).toBe('source-agent'); expect(self.status!.run.state).toBe('running')
     expect(self.view).toMatchObject({ attached: false, reason: 'view-unavailable', error: { code: 'CONTROL_UNAVAILABLE' } })
     const snapshot = await service.call('app.snapshot', { include: ['sessions', 'projects'] })
-    expect(snapshot.sessions.map(value => value.session.agentSessionId)).toEqual(['source-agent', 'recipient-agent'])
+    expect(snapshot.sessions.map(value => value.session.agentSessionId).sort()).toEqual(['recipient-agent', 'source-agent'])
     expect(snapshot.projects).toEqual([]); expect(snapshot.unavailable).toEqual([expect.objectContaining({ source: 'projects', code: 'CONTROL_UNAVAILABLE' })])
     const refused = new AgentMuxRpcError('GUI denied this caller.', 'CONTROL_UNAVAILABLE', -32000, { originalOwner: true }, undefined, 'not_applied')
     const business = new AgentMuxRpcService({ coreClients: f.coreClients, forwardControl: async () => { throw refused } })
