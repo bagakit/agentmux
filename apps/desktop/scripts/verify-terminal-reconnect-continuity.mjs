@@ -37,6 +37,7 @@ if (reading) sources.push('apps/desktop/test/terminal-reconnect-reading.test.tsx
   'apps/desktop/test/terminal-checkpoint-continuation.test.tsx',
   'apps/desktop/test/tsconfig.terminal-reconnect-reading.json', 'apps/desktop/src/renderer/src/global.d.ts',
   'apps/desktop/src/renderer/src/lib/terminal-viewport-memory.ts', 'apps/desktop/src/renderer/src/lib/terminal-viewport-sync.ts',
+  'apps/desktop/src/renderer/src/lib/terminal-region-reading.ts', 'apps/desktop/src/renderer/src/store.ts',
   'apps/desktop/src/renderer/src/lib/terminal-replay.ts', 'packages/core/src/terminal-continuation.ts')
 const inputs = Object.fromEntries(await Promise.all(sources.map(async file => [file, hash(await readFile(join(root, file)))])))
 const receiptPath = join(evidence, 'receipt.json')
@@ -46,6 +47,9 @@ const attempts = reading ? [
   { name: 'baseline-reading', target: 'reading', pattern: 'live reconnect' },
   { name: 'baseline-checkpoint', target: 'checkpoint', pattern: 'retains the existing drain|held reconnect suffix|keeps the canvas on|reports an invalid reconnect' },
   { name: 'baseline-native', target: 'native', pattern: 'live reconnect preserves the original Native' },
+  { name: 'baseline-cold-reading', target: 'native', pattern: 'cold rebuild' },
+  { name: 'skip-cold-reading', target: 'native', mutation: 'skip-cold-reading', pattern: 'cold rebuild preserves' },
+  { name: 'restore-cold-reading', target: 'native', pattern: 'cold rebuild preserves' },
   { name: 'replace-reading', target: 'reading', mutation: 'replace-reading', pattern: 'live reconnect keeps the original reading intent' },
   { name: 'restore-replace-reading', target: 'reading', pattern: 'live reconnect keeps the original reading intent' },
   { name: 'false-recovery', target: 'reading', mutation: 'false-recovery', pattern: 'honest ahead continuation' },
@@ -135,11 +139,20 @@ for (const attempt of attempts) {
     if (attempt.mutation) {
       assert.equal(code, 1, 'Source mutant must fail')
       assert.ok(consumed.some(row => row.mutation === attempt.mutation && row.loadedSHA256 !== row.sourceSHA256), 'Actual production mutant loaded')
-      assert.ok(assertions.some(test => test.status === 'failed' && test.fullName.includes(reading ? 'live reconnect' : 'connection restoration') &&
+      const behavior = attempt.mutation === 'skip-cold-reading' ? 'cold rebuild' : reading ? 'live reconnect' : 'connection restoration'
+      assert.ok(assertions.some(test => test.status === 'failed' && test.fullName.includes(behavior) &&
         test.failureMessages.some(message => /AssertionError|expected/iu.test(message))), 'Named behavior kills the mutant')
     } else {
       assert.equal(code, 0, log); assert.equal(suite.success, true)
-      if (attempt.target === 'native') assert.ok(activity.some(row =>
+      if (attempt.pattern.startsWith('cold rebuild')) {
+        const rebuilt = activity.filter(row => row.event === 'reading-rebuilt')
+        assert.ok(rebuilt.some(row => row.originalDisposed && row.liveOutput && row.acceptedInputBytes === 0 &&
+          row.row === 300 && row.line === 'ORIGINAL299' && row.selection === 'ORIGINAL299'),
+        'The original Run preserves the same position and selected cells across actual xterm disposal')
+        if (attempt.name === 'baseline-cold-reading') assert.ok(rebuilt.some(row =>
+          row.scenario === 'leaves replaced history unselected' && row.originalDisposed && row.liveOutput && row.selection === ''),
+        'Replaced history stays readable without an unrelated selection')
+      } else if (attempt.target === 'native') assert.ok(activity.some(row =>
         reading ? row.event === 'reading-reconnected' && row.snapshots > 0 && row.selected === true &&
           row.originalReading === true && row.liveOutput === true && row.acceptedInputBytes === 0
         : row.event === 'connection-restored' && row.liveOutput === true && row.acceptedInputBytes === 0 && row.reads === 4),
@@ -156,7 +169,7 @@ for (const [file, digest] of Object.entries(inputs)) assert.equal(hash(await rea
 const receipt = { schema: 'agentmux.terminal-reconnect-continuity.v1', scope, status: 'passed',
   candidateHead: execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim(), inputs, results,
   typecheck: { command: 'tsc --project ' + project + ' --noEmit', sha256: hash(typecheck) },
-  limitations: [reading ? 'Actual private semantic owner process restart; official Native/PTY, Run, xterm and read intent retained.'
+  limitations: [reading ? 'Separate proofs for semantic owner restart with retained xterm and actual xterm replacement with retained Native/PTY and Run.'
     : 'Typed restored fact is injected only at the actual IPC transport fixture boundary; this does not claim a physical disconnect.',
     'Private official Native/PTY and actual Main/preload/API/TerminalView; no user Session or original historical acceptance is signed.',
     'Only named API dispatch cases are selected; the unrelated Store.initialize fixture is outside this Task.'] }

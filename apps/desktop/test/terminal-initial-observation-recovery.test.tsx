@@ -472,6 +472,75 @@ it('live reconnect preserves the original Native Agent history and selection aft
   } finally { releaseEvents() }
 }, 30000)
 
+it.each(['preserves the retained reading', 'leaves replaced history unselected'] as const)(
+  'cold rebuild %s in the original Region', async scenario => {
+    const preserves = scenario === 'preserves the retained reading'
+    const output = join(scope.root, 'cold-reading-output.txt')
+    const session = await create('agent', output)
+    const client = owner.client as Awaited<ReturnType<typeof scope.client>>
+    const nativePid = scope.nativeProcessId
+    const original = await mount(session)
+    await act(async () => await until(() => observation(session)?.liveReady, Boolean, 'original reader ready'))
+    const numberedLines = (prefix: string) => Array.from({ length: 800 }, (_, index) =>
+      prefix + String(index).padStart(3, '0')).join('\r\n')
+    await writeFile(output, numberedLines('ORIGINAL'))
+    await act(async () => await until(() => text(original), value => value.includes('ORIGINAL799'), 'original retained history'))
+    const reading = (terminal: BrowserTerminal) => ({
+      row: terminal.buffer.active.viewportY,
+      line: terminal.buffer.active.getLine(terminal.buffer.active.viewportY)?.translateToString(true),
+      selection: terminal.getSelection()
+    })
+    await act(async () => {
+      if (preserves) {
+        original.scrollToLine(300)
+        original.select(0, 300, 11)
+      } else {
+        const buffer = original.buffer.active
+        original.select(0, buffer.baseY + buffer.cursorY, 11)
+      }
+    })
+    if (preserves) expect(reading(original)).toEqual({ row: 300, line: 'ORIGINAL299', selection: 'ORIGINAL299' })
+    else expect(original.getSelection()).toBe('ORIGINAL799')
+
+    const disposed = vi.spyOn(original, 'dispose')
+    await act(async () => root.unmount())
+    expect(disposed).toHaveBeenCalledOnce()
+    expect(original.element?.isConnected ?? false).toBe(false)
+    expect(observation(session)).toBeFalsy()
+    root = createRoot(container)
+    const whileCold = 'LIVE-WHILE-XTERM-ABSENT'
+    await writeFile(output, (preserves ? '' : '\r\x1b[2KREPLACED799') + '\r\n' + whileCold)
+    await until(() => client.readRunReplay(session.control.run),
+      value => value.replay.map(chunk => chunk.data).join('').includes(whileCold), 'original Run advances with no view')
+    expect(fixture.terminals).toEqual([original])
+
+    const began = performance.now()
+    await mount(session)
+    await act(async () => await until(() => observation(session)?.liveReady, Boolean, 'rebuilt reader ready'))
+    const replacement = fixture.terminals[1]!
+    expect(replacement).not.toBe(original)
+    expect(text(replacement)).toContain(whileCold)
+    const rebuildMs = performance.now() - began
+    if (preserves) expect(reading(replacement)).toEqual({ row: 300, line: 'ORIGINAL299', selection: 'ORIGINAL299' })
+    else {
+      expect(text(replacement)).toContain('REPLACED799')
+      expect(text(replacement)).not.toContain('ORIGINAL799')
+      expect(reading(replacement).row).toBe(replacement.buffer.active.baseY)
+      expect(replacement.getSelection()).toBe('')
+    }
+    await writeFile(output, '\r\nLIVE-AFTER-XTERM-REBUILD')
+    await act(async () => await until(() => text(replacement),
+      value => value.includes('LIVE-AFTER-XTERM-REBUILD'), 'original live output after cold rebuild'))
+    const afterLive = reading(replacement)
+    if (preserves) expect(afterLive).toEqual({ row: 300, line: 'ORIGINAL299', selection: 'ORIGINAL299' })
+    else expect(afterLive).toMatchObject({ row: replacement.buffer.active.baseY, selection: '' })
+    expect(scope.nativeProcessId).toBe(nativePid)
+    await originalRunRemains(session)
+    resource({ event: 'reading-rebuilt', scenario, runId: run.runId, pid: run.pid, nativePid,
+      originalDisposed: true, ...afterLive, rebuildMs, liveOutput: true, acceptedInputBytes: 0 })
+  }, 40000
+)
+
 it('cancels a hidden or replaced consumer wake', async () => {
   const session = await create('terminal')
   vi.spyOn(owner.runtime, 'attachSession').mockRejectedValue(failure())

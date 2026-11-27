@@ -17,6 +17,7 @@ const variants = {
   'replace-reading': { file: terminal, from: 'const continued = await applyContinuation(snapshot, true)', to: 'const continued = await applyContinuation(snapshot)' },
   'false-recovery': { file: terminal, from: 'if (!continued) continue', to: 'if (!continued) setContinuationAbsence(null)' },
   'clear-history-gap': { file: terminal, from: '// A continuous suffix confirms this canvas', to: 'setRuntimeHistoryGap(false)\n              setReplayGap(false)\n              // A continuous suffix confirms this canvas' },
+  'skip-cold-reading': { file: terminal, from: 'if (continued && !revealed && regionId)', to: 'if (continued && revealed && regionId)' },
   'missing-kitty-parser': { file: terminal, from: 'installTerminalKittyInputMode(terminal)', to: '{ isActive: () => false, dispose: () => {} }' },
   'kitty-unbounded-stack': { file: kittyInputMode, from: 'if (stack.length === KITTY_KEYBOARD_STACK_LIMIT) stack.shift()', to: '' },
   'kitty-evicts-newest': { file: kittyInputMode, from: 'stack.shift()', to: 'stack.pop()' },
