@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { AgentSessionHistoryPage } from '@agentmux/core'
 import { projectConversationReading } from '../src/lib/conversation-records'
 import { ConversationView } from '../src/components/ConversationView'
+import { ConversationMessageDisclosure } from '../src/components/ConversationMessageDisclosure'
 import { NativeProcessObservation } from '../src/components/NativeProcessObservation'
 import * as coreConversation from '@agentmux/core/conversation'
 import * as sequenceModule from '../src/lib/conversation-record-sequence'
@@ -47,6 +48,39 @@ function delaySelectionEvents() {
 async function release() { await act(async () => { getSelection()!.removeAllRanges(); document.dispatchEvent(new Event('selectionchange')) }) }
 beforeEach(() => { vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true); host = document.createElement('div'); document.body.append(host); root = createRoot(host) })
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); getSelection()?.removeAllRanges(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
+
+it.each([1, 48])('protects an original selected receipt without reading Selection.isCollapsed across %i disclosures', async count => {
+  const render = async (hidden: boolean, open: boolean) => act(async () => {
+    root.render(<ClientUiProvider platform={platform}><section>
+      {Array.from({ length: count }, (_, index) => <ConversationMessageDisclosure key={index} preview="Preview" summary="Original receipt" reveal={false}
+        hidden={hidden} open={open}><p>{'Original input ' + index}</p></ConversationMessageDisclosure>)}
+    </section></ClientUiProvider>)
+  })
+  await render(false, true)
+  const receipts = Array.from(host.querySelectorAll('details'))
+  expect(receipts).toHaveLength(count)
+  const original = receipts[0]!, originalText = original.querySelector('p')!.firstChild!
+  const selection = getSelection()!
+  const range = select(originalText)
+  const synchronousLayout = vi.spyOn(selection, 'isCollapsed', 'get')
+  await render(true, false)
+  expect(original.open).toBe(true)
+  expect(original.hidden).toBe(false)
+  expect(receipts.slice(1).every(row => row.hidden && !row.open)).toBe(true)
+  expect(selection.getRangeAt(0)).toBe(range)
+  expect(selection.toString()).toBe('Original input 0')
+  await act(async () => {
+    // A caret is not selected text and must allow the preference to take effect.
+    range.collapse(true)
+    selection.removeAllRanges()
+    selection.addRange(range)
+    document.dispatchEvent(new Event('selectionchange'))
+  })
+  expect(original.hidden).toBe(true)
+  expect(original.open).toBe(false)
+  expect(original.querySelector('p')!.firstChild).toBe(originalText)
+  expect(synchronousLayout).toHaveBeenCalledTimes(0)
+})
 
 it('protects a direct-props selected record when a message splits its process parent', async () => {
   const a = item('first', 'activity'), b = item('selected', 'activity')
