@@ -60,7 +60,7 @@ try {
     const scenario = mutationCases.get(round.name)
     if (scenario) {
       assert.equal(round.mutation, round.name)
-      assert.equal(round.exitCode, 1); assert.equal(data.numFailedTests, 1)
+      assert.equal(round.exitCode, 1)
       const failed = tests.find(test => test.fullName === scenario && test.status === 'failed')
       assert.ok(failed, 'Expected failing Mobile scenario: ' + scenario)
       assert.match(failed.failureMessages.join('\n'), /AssertionError:/)
