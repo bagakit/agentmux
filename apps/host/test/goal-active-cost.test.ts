@@ -51,7 +51,8 @@ it('reads only current work at the original owner after a cold restart and keeps
     expect(await owner.call('worker', working)).toEqual(initial)
     expect(await owner.call('observer', working)).toMatchObject({ goals: [] })
     const managed = await owner.call(null, [...working, '--goal', goalId])
-    expect(managed.goals[0].nodes).toEqual([{ nodeId: id, title: node.title, state: 'ready', unknown: [], predecessors: [] }])
+    expect(managed.goals[0]).toMatchObject({ title: 'Active work', projectId: null, projectName: null, done: 0, total: 2 })
+    expect(managed.goals[0].nodes).toEqual([{ nodeId: id, title: node.title, state: 'ready', next: 'claim', unknown: [], predecessors: [] }])
     const allManaged = await owner.call(null, [...working, '--view', 'manage'])
     expect(allManaged.goals.map((entry: { goalId: string }) => entry.goalId)).toEqual([goalId, secondId].sort())
     expect(allManaged.goals.find((entry: { goalId: string }) => entry.goalId === goalId)).toEqual(managed.goals[0])
@@ -62,6 +63,8 @@ it('reads only current work at the original owner after a cold restart and keeps
   } finally { fullRead.mockRestore() }
   await owner.call('worker', ['goal', 'plan', 'claim', '--goal', goalId, '--node', id, '--claim-token', claimToken, '--operation-id', 'claim-work'])
   expect(await owner.call('worker', working)).toMatchObject({ goals: [] })
+  const assigned = await owner.call(null, [...working, '--goal', goalId])
+  expect(assigned.goals[0].nodes[0]).toMatchObject({ nodeId: id, next: 'dispatch', executor: { hostId: 'local', agentSessionId: 'worker' } })
   expect((await owner.call(null, ['goal', 'plan', '--goal', goalId])).plan.nodes).toHaveLength(3)
   const archiveId = archives[0]!.demand.id
   expect((await owner.call(null, ['goal', 'inspect', '--goal', archiveId])).goal.id).toBe(archiveId)
