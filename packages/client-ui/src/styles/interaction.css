@@ -102,9 +102,11 @@
   line-height: 1.4;
   text-align: left;
 }
-.agent-interaction__grant-text { min-width: 0; display: grid; gap:var(--sp-1); }
+.agent-interaction__actions button:has(.agent-interaction__grant-text) { max-width: 100%; padding-block: var(--sp-2); }
+.agent-interaction__grant-text { min-width: 0; display: grid; gap:var(--sp-1); line-height: 1.4; overflow-wrap: anywhere; white-space: normal; }
+.agent-interaction__scope { display: inline-block; border-radius: var(--radius-sm); padding-inline: var(--sp-2); font-size: var(--fs-micro); font-weight: 550; background: color-mix(in srgb, currentColor 10%, transparent); }
 .agent-interaction__grant-text small { color: var(--text-3); font-size: var(--fs-micro); line-height: 1.4; }
-.agent-interaction button.is-primary .agent-interaction__grant-text small { color: inherit; }
+button.is-primary .agent-interaction__grant-text small { color: inherit; }
 /* The original declared tier selects its drawing; absence stays unclassified. */
 .agent-interaction__tier { flex: 0 0 auto; width: 6px; height: 6px; margin-top:var(--sp-2); background: var(--text-3); mask: var(--native-permission-unknown-mask) center / contain no-repeat; }
 .agent-interaction__tier--safe { background: var(--success); mask-image: var(--native-permission-safe-mask); }

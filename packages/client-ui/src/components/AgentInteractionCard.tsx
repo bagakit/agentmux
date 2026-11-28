@@ -8,6 +8,7 @@ import type {
   AgentMuxInteractionResponse,
   AgentMuxInteractionOperationIntent,
   AgentMuxInteractionOperationReceipt,
+  AgentMuxPermissionOption,
   AgentMuxQuestionAnswer,
   AgentMuxQuestionRequest
 } from '@agentmux/core'
@@ -32,7 +33,21 @@ const defaultRecoveryLabels = {
   inspectionUnavailable: 'Original-operation inspection is unavailable here. Delivery remains unconfirmed.',
   writeAlongsideOptions: 'Or write an answer', writeAnswer: 'Your answer', sendAnswers: 'Send answers', decline: 'Decline'
 }
-export type AgentInteractionLabels = { [K in keyof typeof defaultLabels]: string } & Partial<typeof defaultRecoveryLabels>
+const permissionScopeLabels = { once: 'This request', always: 'Always', scopeUnknown: 'Scope unknown' }
+const permissionScope = {
+  'allow-once': 'once', 'reject-once': 'once', 'allow-always': 'always', 'reject-always': 'always'
+} as const satisfies Record<AgentMuxPermissionOption['kind'], keyof typeof permissionScopeLabels>
+export type AgentInteractionLabels = { [K in keyof typeof defaultLabels]: string } & Partial<typeof defaultRecoveryLabels & typeof permissionScopeLabels>
+
+/** Keep native option text intact. The protocol, never that text or a risk tier, determines scope. */
+export function PermissionOptionText({ option, labels }: { option: AgentMuxPermissionOption; labels: AgentInteractionLabels }) {
+  const scope = permissionScope[option.kind] ?? 'scopeUnknown'
+  return <span className="agent-interaction__grant-text">
+    <span><span className="agent-interaction__label">{option.label}</span> <span className="agent-interaction__scope">{labels[scope] ?? permissionScopeLabels[scope]}</span></span>
+    {option.description ? <small>{option.description}</small> : null}
+  </span>
+}
+
 type InteractionObservation = {
   receipt: AgentMuxInteractionOperationReceipt | null
   failure: string | null
@@ -262,10 +277,7 @@ export function AgentInteractionCard({
                   className={permissionTierClassName(option)}
                   aria-hidden="true"
                 />
-                <span className="agent-interaction__grant-text">
-                  <span>{option.label}</span>
-                  {option.description ? <small>{option.description}</small> : null}
-                </span>
+                <PermissionOptionText option={option} labels={labels} />
               </button>
             ))}
           </div>
@@ -292,7 +304,7 @@ export function AgentInteractionCard({
               onClick={() => void respond(response)}
             >
               {isAffirmative(option) ? <SemanticIcon name="action.confirm" size={12} /> : <SemanticIcon name="action.reject" size={12} />}
-              {option.label}
+              <PermissionOptionText option={option} labels={labels} />
             </button>
           ))}
         </div>
