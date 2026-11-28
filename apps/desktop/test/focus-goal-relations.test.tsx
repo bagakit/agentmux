@@ -2,8 +2,10 @@
 import { act } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createWorkspaceLayout } from '@agentmux/layout'
+import { formatGoalAddress } from '@agentmux/core/sharing'
 import { fixtureEpoch } from '../../../test/fixture-values.mjs'
 import * as relations from '@agentmux/demand/relations'
+import type { GoalPlan, GoalPlanNodeInput, GoalPlanState, GoalPlanStateNode } from '@agentmux/demand/goal-plan'
 import type { DemandRecord } from '../src/renderer/src/lib/global-demand-board'
 import { api } from '../src/renderer/src/lib/api'
 import { desktopSpatialGraph } from '../src/renderer/src/lib/desktop-spatial-state'
@@ -30,6 +32,24 @@ const participation = (id: string, hostId = 'local', kind: 'create' | 'discussio
   id, operationId: id, hostId, agentSessionId, kind, entryPoint: 'original-goal-entry', recordedAt: fixtureEpoch(0, 0, 1) })
 const dispatch = { operationId: 'original-dispatch', hostId: 'local', agentSessionId: first.control.agentSessionId, runId: first.control.run.runId,
   execution: 'finite' as const, prompt: 'Original request', stage: 'unknown' as const, preparedAt: fixtureEpoch(0, 0, 1) }
+const ticket = (id: string, title: string, executor: GoalPlanNodeInput['executor'], dependsOn: string[] = []): GoalPlanNodeInput => ({
+  id, title, executor, dependsOn, criterionIds: ['result'], outcome: title, check: 'Review the recorded result'
+})
+const ticketState = (id: string, state: GoalPlanStateNode['state'], column: number, operationId?: string): GoalPlanStateNode => ({
+  id, state, column, attempts: operationId ? 1 : 0, unknown: [], staleCriteria: [],
+  attempt: operationId ? { delegationOperationId: operationId, reported: false } : null
+})
+const ticketPlan = (nodes: GoalPlanNodeInput[], orderedStates: GoalPlanStateNode[]): { plan: GoalPlan; planState: GoalPlanState } => ({
+  plan: { revision: 1, alignmentRevision: 1, nodes, reviews: [], history: [] },
+  planState: { revision: 1, nodes: orderedStates, done: orderedStates.filter(node => node.state === 'done').length,
+    total: nodes.length, next: orderedStates.filter(node => node.state === 'ready').map(node => node.id) }
+})
+const delegation = (id: string, planNodeId: string, worker: NonNullable<GoalPlanNodeInput['executor']>): NonNullable<DemandRecord['delegations']>[number] => ({
+  operationId: id, sourceMessageId: `message-${id}`, planNodeId, hostId: first.control.hostId, workerHostId: worker.hostId,
+  workerAgentSessionId: worker.agentSessionId, ownerAgentSessionId: 'supervisor', ownerRunId: 'supervisor-run',
+  workerRunId: 'worker-run', threadId: `thread-${id}`, text: 'Work on the original ticket', alignmentRevision: 1,
+  criterionIds: ['result'], capturedCriteria: [], preparedAt: fixtureEpoch(0, 0, 1)
+})
 const forbidden = ['readHistory', 'historyPage', 'historyResource', 'launchAgent', 'recover', 'resume', 'stop', 'write', 'interrupt'] as const
 const card = (id = first.id) => dom.container.querySelector<HTMLButtonElement>(`.focus-context[data-session-id="${id}"]`)!
 const trigger = (id = first.id) => card(id)?.parentElement?.querySelector<HTMLButtonElement>('.focus-goal__trigger')!
@@ -59,7 +79,7 @@ beforeEach(async () => {
   vi.spyOn(api.spatial, 'read').mockResolvedValue({ schemaVersion: 1, revision: 1, graph: desktopSpatialGraph(useAppStore.getState(), []) })
   await initializeSpatialControlFixture()
   expect(agentRegionExecution({ tabId: tab.id, regionId: 'original-region', agentSessionId: first.id })?.hostId).toBe('local')
-  vi.spyOn(api.sessions, 'historySources').mockResolvedValue([])
+  vi.spyOn(api.sessions, 'historySources').mockResolvedValue({ sources: [], warnings: [] })
   vi.spyOn(api.workspaces, 'listBranches').mockResolvedValue({ kind: 'not-a-git-repository', hostId: 'local', workspacePath: workspace.path })
   for (const name of forbidden) vi.spyOn(api.sessions, name)
 })
@@ -159,10 +179,82 @@ describe('actual Focus Goal relationships', () => {
     expect(currentDemandIndex(demands).has(currentDemandKey('local', first.id))).toBe(false)
   })
 
-  it('projects business facts once for many cards and retains links and DOM across unrelated bytes, statuses and browser updates', async () => {
+  it('matches current tickets to each exact Agent and shows their positions in a shared Goal plan', async () => {
+    const nodes = [
+      ticket('completed', 'Completed setup', first.control),
+      ticket('review', 'Verify the result', first.control, ['completed']),
+      ticket('integrate', 'Integrate the result', other.control, ['review']),
+      ticket('deliver', 'Report the rollout', null, ['integrate'])
+    ]
+    const original = goal('shared-plan', {
+      ...ticketPlan(nodes, [ticketState('completed', 'done', 0), ticketState('review', 'working', 1, 'local-review'),
+        ticketState('integrate', 'waiting', 2), ticketState('deliver', 'working', 3, 'remote-deliver')]),
+      supervisorSessionId: first.id,
+      delegations: [delegation('old-integration', 'integrate', first.control), delegation('local-review', 'review', first.control),
+        delegation('remote-deliver', 'deliver', other.control)]
+    })
+    useAppStore.setState({ demands: { [original.id]: original } }); await mount()
+    expect(trigger().querySelector('.focus-goal__ticket-count')?.textContent).toBe('1 Ticket')
+    expect(trigger(other.id).querySelector('.focus-goal__ticket-count')?.textContent).toBe('2 Tickets')
+    const before = useAppStore.getState()
+    await inspect()
+    expect([...menu().querySelectorAll('[data-focus-ticket-id]')].map(item => item.textContent)).toEqual(['Verify the resultIn progress'])
+    const graph = menu().querySelector('[data-goal-workflow-preview]')!
+    expect([...graph.querySelectorAll('[data-ticket-node]')].map(node => node.getAttribute('data-ticket-node'))).toEqual(nodes.map(node => node.id))
+    expect(graph.querySelector('[data-ticket-highlight] + [data-ticket-node]')?.getAttribute('data-ticket-node')).toBe('review')
+    const row = menu().querySelector<HTMLElement>('[data-focus-ticket-id="review"]')!
+    expect(row.getAttribute('aria-description')).toBe('Depends on Completed setup')
+    await act(async () => row.focus())
+    expect(graph.querySelector('[data-ticket-highlight="active"] + [data-ticket-node]')?.getAttribute('data-ticket-node')).toBe('review')
+    unchanged(before)
+    await inspect(other.id)
+    expect([...menu().querySelectorAll('[data-focus-ticket-id]')].map(item => item.textContent)).toEqual(['Integrate the resultWaiting on dependencies', 'Report the rolloutIn progress'])
+    expect(menu().querySelectorAll('[data-ticket-highlight]')).toHaveLength(2)
+  })
+
+  it('keeps a ticket assignment readable when the current attempt is unconfirmed', async () => {
+    const original = goal('incomplete-tickets', { ...ticketPlan([ticket('exact-assignment', 'Verify deployment', first.control)],
+      [ticketState('exact-assignment', 'working', 0, 'missing-attempt')]) })
+    useAppStore.setState({ demands: { [original.id]: original } }); await mount()
+    expect(trigger().querySelector('.focus-goal__ticket-count')?.textContent).toBe('Tickets ?')
+    expect(trigger(other.id)).toBeNull()
+    await inspect()
+    expect(menu().textContent).toContain('Ticket count unconfirmed')
+    expect(menu().textContent).not.toContain('0 current Tickets')
+    expect(menu().querySelector('[data-focus-ticket-id]')).toBeNull()
+  })
+
+  it('opens the precise original ticket from Focus and preserves the input workface', async () => {
+    const address = formatGoalAddress('original-plan', 'original-runtime', 'original-namespace')
+    const reading = ticketPlan([ticket('verification', 'Verify artifacts', first.control)], [ticketState('verification', 'ready', 0)])
+    const original = goal('original-plan', { address, ...reading })
+    const read = vi.spyOn(api.goals, 'execute').mockResolvedValue({
+      operation: 'demand.show', goalContinuations: [], demand: {
+        id: original.id, title: original.title, description: original.description, status: original.status, priority: original.priority,
+        source: original.source, projectId: null, projectName: null, createdAt: original.createdAt, updatedAt: original.updatedAt,
+        address, ...reading, executorId: null, sessionIds: [], assigneeSessionIds: [], supervisorSessionId: null, participations: [],
+        activities: [], decisions: [], tags: [], plannedStartAt: null, targetAt: null, parentDemandId: null
+      }
+    })
+    try {
+      useAppStore.setState({ demands: { [original.id]: original } }); await mount()
+      const before = useAppStore.getState(); await inspect()
+      expect(read).not.toHaveBeenCalled()
+      const item = menu().querySelector<HTMLElement>('[data-focus-ticket-id="verification"]')!
+      await act(async () => item.click()); await settle()
+      expect(read).toHaveBeenCalledWith(expect.objectContaining({ operation: 'demand.show', demandId: 'original-plan' }))
+      expect(useAppStore.getState().goalReadingEntry).toMatchObject({ goalId: original.id, runtimeId: address.runtimeId,
+        namespace: address.namespace, section: 'plan', ticketNodeId: 'verification', phase: 'ready' })
+      expect(dom.container.querySelector('[data-goal-plan-node="verification"] [aria-expanded="true"]')).not.toBeNull()
+      unchanged(before)
+    } finally { read.mockRestore() }
+  })
+
+  it('projects business facts and ticket assignments once for many cards and retains links and DOM across unrelated bytes, statuses and browser updates', async () => {
     const subjects = Array.from({ length: 48 }, (_, index) => composerSession(`cost-subject-${index}`))
     const demands = Object.fromEntries(subjects.map((session, index) => [`cost-goal-${index}`, goal(`cost-goal-${index}`, {
-      participations: [participation(`cost-record-${index}`, 'local', 'discussion', session.control.agentSessionId)] })]))
+      participations: [participation(`cost-record-${index}`, 'local', 'discussion', session.control.agentSessionId)],
+      ...ticketPlan([ticket(`cost-ticket-${index}`, 'Verify the work', session.control)], [ticketState(`cost-ticket-${index}`, 'ready', 0)]) })]))
     const project = vi.spyOn(relations, 'projectDemandRelations'), original = linksOwner.createFocusGoalLinksSelector, outputs: ReadonlyMap<string, linksOwner.FocusGoalLinks>[] = []
     vi.spyOn(linksOwner, 'createFocusGoalLinksSelector').mockImplementation(() => { const select = original(); return (input, active) => {
       const value = select(input, active); outputs.push(value); return value
