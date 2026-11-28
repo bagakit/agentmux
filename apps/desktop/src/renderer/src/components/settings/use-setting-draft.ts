@@ -2,17 +2,32 @@ import { useEffect, useState } from 'react'
 
 type Scalar = string | number | boolean
 
+export type SettingDraftState<T> = { value: T; expected: T; saving: boolean }
+
 /** Each scalar field retains its own expectation while its draft is dirty or saving. */
 export function useSettingDraftRecord<T extends object>(saved: T, equal: (a: unknown, b: unknown) => boolean = Object.is) {
   const [draft, setDraft] = useState({ value: saved, expected: saved, saving: false })
+  return useSettingDraftFields(saved, draft, setDraft, equal)
+}
+
+/** A preview and its editor can share one state while only the mounted editor runs draft effects. */
+export function useSettingDraftFields<T extends object>(
+  saved: T,
+  draft: SettingDraftState<T>,
+  setDraft: (update: (current: SettingDraftState<T>) => SettingDraftState<T>) => void,
+  equal: (a: unknown, b: unknown) => boolean = Object.is
+) {
   const keys = Object.keys({ ...saved, ...draft.expected, ...draft.value }) as (keyof T)[]
   useEffect(() => {
+    const needsRefresh = ({ value, expected }: SettingDraftState<T>, key: keyof T) =>
+      equal(value[key], expected[key]) && !equal(expected[key], saved[key])
+    if (draft.saving || !keys.some(key => needsRefresh(draft, key))) return
     setDraft((current) => {
       if (current.saving) return current
       const value = { ...current.value }, expected = { ...current.expected }
       let changed = false
       for (const key of Object.keys({ ...saved, ...current.expected, ...current.value }) as (keyof T)[]) {
-        if (equal(value[key], expected[key]) && !equal(expected[key], saved[key])) {
+        if (needsRefresh(current, key)) {
           value[key] = expected[key] = saved[key]
           changed = true
         }

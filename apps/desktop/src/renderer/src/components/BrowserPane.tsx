@@ -28,7 +28,6 @@ import { createRef, useCallback, useContext, useEffect, useLayoutEffect, useMemo
 import { flushSync } from 'react-dom'
 import {
   type BrowserSnapshot,
-  type BrowserToolbarConfig,
   type AgentSessionControl,
   type BrowserReplayPlan,
   type BrowserScriptRunReport
@@ -74,6 +73,7 @@ import { workbenchTabDisplayName } from '../lib/workbench-tab-presentation'
 import { readPmoTeamsTopicFloatingState, subscribePmoTeamsTopicFloatingState } from '../lib/pmo-teams-topic-floating'
 import { FullPageLoadingSurface } from './FullPageLoadingSurface'
 import { BrowserToolsPanel } from './BrowserToolsPanel'
+import { browserToolbarValue, useBrowserToolbarEdit, type BrowserToolbarEdit } from './BrowserToolbarPreferences'
 import { BrowserTrafficPanel } from './BrowserTrafficPanel'
 import type { SurveyBrowserPreparation } from '../lib/survey-browser-creation'
 import { BrowserWorkfaceBoundary, type BrowserWorkfaceAddressDraft } from './BrowserWorkfaceBoundary'
@@ -185,8 +185,7 @@ type BrowserOccurrenceChrome = {
   focusManagement: RefObject<boolean>
   management: 'unvisited' | 'open' | 'hidden'
   setManagement(value: 'open' | 'hidden'): void
-  toolbarPreview: BrowserToolbarConfig | undefined
-  setToolbarPreview(value: BrowserToolbarConfig | undefined): void
+  toolbarEdit: BrowserToolbarEdit
 }
 type RenderBrowserOccurrence = (presentation: WorkbenchBrowserPresentation | undefined, chrome: BrowserOccurrenceChrome) => ReactNode
 
@@ -200,9 +199,9 @@ function BrowserPaneOccurrence({ presentation, render }: { presentation?: Workbe
   const managementRail = useRef<HTMLElement>(null)
   const focusManagement = useRef(false)
   const [management, setManagement] = useState<BrowserOccurrenceChrome['management']>('unvisited')
-  const [toolbarPreview, setToolbarPreview] = useState<BrowserToolbarConfig>()
+  const toolbarEdit = useBrowserToolbarEdit()
   return render(presentation, { capsuleToolbarHost, setCapsuleToolbarHost, profileNoticeHost, setProfileNoticeHost, previewNoticeHost, setPreviewNoticeHost,
-    moreTrigger, moreOpeningPointer, managementRail, focusManagement, management, setManagement, toolbarPreview, setToolbarPreview })
+    moreTrigger, moreOpeningPointer, managementRail, focusManagement, management, setManagement, toolbarEdit })
 }
 
 type BrowserPaneProps = Omit<Parameters<typeof BrowserPaneContent>[0], 'addressDraft' | 'connection'>
@@ -1070,7 +1069,7 @@ function BrowserPaneContent({
   const defaultPresentationVisible = visible
   const renderPane: RenderBrowserOccurrence = (presentation, {
     capsuleToolbarHost, setCapsuleToolbarHost, profileNoticeHost, setProfileNoticeHost, previewNoticeHost, setPreviewNoticeHost,
-    moreTrigger, moreOpeningPointer, managementRail, focusManagement, management, setManagement, toolbarPreview, setToolbarPreview
+    moreTrigger, moreOpeningPointer, managementRail, focusManagement, management, setManagement, toolbarEdit
   }) => {
     const stagePresentation = presentation ?? primaryStage
     const key = presentation?.occurrence.presentationId ?? tab.browserId
@@ -1081,7 +1080,8 @@ function BrowserPaneContent({
     if (!startInput) { startInput = createRef<BrowserAddressInputHandle>(); addressInputs.current.set(startInputKey, startInput) }
     const visible = stagePresentation?.visible ?? defaultPresentationVisible
     const managementOpen = management === 'open'
-    const toolbar = visible && managementOpen ? toolbarPreview ?? savedToolbar : savedToolbar
+    const toolbar = visible && managementOpen && savedToolbar && toolbarEdit.open
+      ? browserToolbarValue(savedToolbar, toolbarEdit.record) : savedToolbar
     const regionSurface = presentation?.target.surface ?? regionSplitSurface
     const inSurvey = regionSurface === 'survey'
     const startPageConfig = presentation ? presentation.target.browserStartPage : startPage
@@ -1478,7 +1478,7 @@ function BrowserPaneContent({
           if (moreTrigger.current?.getClientRects().length) moreTrigger.current.focus()
           else addressInput.current?.focus()
         }}><ThemeActionCloseIcon size={14} /></button></header>
-        {resourceWorkspace ? <BrowserToolsPanel workspace={resourceWorkspace} visible={visible && managementOpen} onToolbarPreviewChange={setToolbarPreview} /> : <p role="status">The browser resource is still restoring. Your page remains available.</p>}
+        <BrowserToolsPanel workspace={resourceWorkspace} visible={visible && managementOpen} toolbarEdit={toolbarEdit} />
       </aside> : null}
       {traceViews[key] ? (
         <BrowserTraceReadingHost mode={traceViews[key].mode} open={traceViews[key].open} held={!traceCanDock} visible={visible}

@@ -8,15 +8,32 @@ import { workbenchSurfaces } from '../lib/workbench-tabs'
 import { useAppStore } from '../store'
 import { BrowserAnnotationsPanel } from './BrowserAnnotationsPanel'
 import { BrowserProfilesPanel } from './BrowserProfilesPanel'
-import { BrowserToolbarPreferences } from './BrowserToolbarPreferences'
+import { BrowserToolbarPreferences, BrowserToolbarPreview, type BrowserToolbarEdit } from './BrowserToolbarPreferences'
 import { saveConfigSlice } from './settings/save-config-slice'
 
-export const BrowserToolsPanel = memo(function BrowserToolsPanel({ workspace, visible = true, onToolbarPreviewChange }: {
-  workspace: WorkspaceRecord
+async function saveBrowserToolbar(toolbar: BrowserToolbarConfig, expected: BrowserToolbarConfig): Promise<void> {
+  await saveConfigSlice((current, value) => ({ ...current, browser: { ...current.browser, toolbar: value } }), toolbar, expected)
+}
+
+export const BrowserToolsPanel = memo(function BrowserToolsPanel({ workspace, visible = true, toolbarEdit }: {
+  workspace: WorkspaceRecord | undefined
   visible?: boolean
-  onToolbarPreviewChange?: (toolbar: BrowserToolbarConfig | undefined) => void
+  toolbarEdit?: BrowserToolbarEdit
 }) {
-  const config = useAppStore((state) => state.config)
+  const toolbar = useAppStore(state => state.config?.browser.toolbar)
+  return (
+    <section className="browser-tools-panel" aria-label="Browser Tools">
+      {toolbar && (toolbarEdit
+        ? <BrowserToolbarPreview toolbar={toolbar} onSave={saveBrowserToolbar} visible={visible} edit={toolbarEdit} />
+        : <BrowserToolbarPreferences toolbar={toolbar} onSave={saveBrowserToolbar} />)}
+      {workspace ? <WorkspaceTools workspace={workspace} visible={visible} />
+        : <p role="status">The browser resource is still restoring. Your page remains available.</p>}
+    </section>
+  )
+})
+
+// Toolbar edits should not enumerate workspace sessions, pages or annotations.
+const WorkspaceTools = memo(function WorkspaceTools({ workspace, visible }: { workspace: WorkspaceRecord; visible: boolean }) {
   const layout = useAppStore((state) => state.layouts[workspace.id])
   // Keep the original controls' local drafts while the visited browser controls are hidden.
   // Its data still comes from the same Store; hidden tools do not subscribe to runtime updates.
@@ -45,18 +62,8 @@ export const BrowserToolsPanel = memo(function BrowserToolsPanel({ workspace, vi
     session.kind === 'agent' && workspaceOwnsSessionPath(workspace, session, topicFacts) ? [session] : []
   )), [sessions, workspace, topicFacts])
 
-  async function saveBrowserToolbar(toolbar: BrowserToolbarConfig, expected: BrowserToolbarConfig): Promise<void> {
-    await saveConfigSlice((current, value) => ({ ...current, browser: { ...current.browser, toolbar: value } }), toolbar, expected)
-  }
-
   return (
-    <section className="browser-tools-panel" aria-label="Browser Tools">
-      {config ? <BrowserToolbarPreferences
-        toolbar={config.browser.toolbar}
-        onSave={saveBrowserToolbar}
-        visible={visible}
-        onPreviewChange={onToolbarPreviewChange}
-      /> : null}
+    <>
       <BrowserProfilesPanel />
       <BrowserAnnotationsPanel
         annotations={browserAnnotations}
@@ -73,6 +80,6 @@ export const BrowserToolsPanel = memo(function BrowserToolsPanel({ workspace, vi
           selectSession(sessionId, layout?.activeGroupId)
         }}
       />
-    </section>
+    </>
   )
 })
