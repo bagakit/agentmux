@@ -1,9 +1,13 @@
 // @vitest-environment happy-dom
 import '../../../apps/mobile/test/device-locks'
 import { act } from 'react'
+import { appendFile, mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { AgentSessionHistoryPage } from '@agentmux/core'
+import { AgentProviderRegistry } from '../../core/src/agent-provider'
 import { ConversationView } from '../src/components/ConversationView'
 import { ClientUiProvider, type ClientUiPlatform } from '../src/platform'
 import { projectConversationReading } from '../src/lib/conversation-records'
@@ -16,7 +20,6 @@ import { MobileConversationSurface } from '../../../apps/mobile/src/conversation
 import { createBrowserPlatform } from '../../../apps/mobile/src/platform/browser'
 import { emptyDeviceWorkface, getDeviceWorkface } from '../../../apps/mobile/src/recovery/device-workface'
 import { fixture, session } from '../../../apps/mobile/test/conversation-fixture'
-import { installConversationReading } from '../../../apps/mobile/test/conversation-reading-fixture'
 
 const source = { providerId: 'codex', nativeSessionId: 'native-session-original' }
 const platform: ClientUiPlatform = { copyText: async () => true, overlayContainer: () => document.body, bindComposerFocus: () => () => {},
@@ -126,17 +129,26 @@ it('a focused control inside a record that only gains a new version does not fre
   expect(document.activeElement).toBe(button)
 })
 
-/** Native pages and invalidations are controlled public SDK ports. Both production
+/** The Provider supplies both frozen pages and cuts. Only window replacement
+ * and invalidation are controlled at the public SDK port. Both production
  * hosts, their original Reader hooks and the common presentation transaction run.
  * This does not claim a naturally occurring 1200-record eviction or native GUI proof. */
 it.each(['Desktop', 'Mobile'])('%s follows an original accepted replacement through its real Reader and common presentation', async kind => {
-  const f = fixture()
-  f.sessions.set('session-original', { ...session(), hostId: 'local' })
-  f.setPage(page(item('visible-head'), item('retained-tail')))
-  installConversationReading(f)
-  let notify: Parameters<typeof f.client.observeConversation>[1] | undefined
-  const observe = f.client.observeConversation.bind(f.client)
-  vi.spyOn(f.client, 'observeConversation').mockImplementation(async (...args) => { notify = args[1]; return observe(...args) })
+  const f = fixture(), agentSessionId = 'session-original'
+  const cwd = await mkdtemp(join(tmpdir(), 'amux-follow-'))
+  closes.push(() => rm(cwd, { recursive: true, force: true }))
+  const transcriptPath = join(cwd, 'original.jsonl'), provider = new AgentProviderRegistry().get(source.providerId)
+  const row = (id: string) => JSON.stringify({ type: 'response_item', payload: { type: 'message', id, role: 'assistant',
+    phase: 'final_answer', content: [{ type: 'output_text', text: id }] } }) + '\n'
+  await appendFile(transcriptPath, JSON.stringify({ type: 'session_meta', payload: {
+    id: source.nativeSessionId, cwd, history_mode: 'paginated' } }) + '\n' + row('visible-head') + row('retained-tail'))
+  const currentPage = async () => ({ agentSessionId, ...await provider.readSessionHistoryPage!({
+    agentSessionId, source, transcriptPath, workspacePath: cwd, command: 'codex', args: [], env: {},
+    signal: new AbortController().signal, limit: 2 }) })
+  const initial = await currentPage()
+  expect(initial.changesCursor).toBeTruthy()
+  f.sessions.set(agentSessionId, { ...session(), hostId: 'local', workspacePath: cwd })
+  f.setPage(initial)
   const changes = vi.spyOn(f.client, 'readConversationChanges')
   if (kind === 'Desktop') {
     vi.spyOn(api.conversation, 'readAgentConversation').mockImplementation(f.client.readAgentConversation)
@@ -146,22 +158,38 @@ it.each(['Desktop', 'Mobile'])('%s follows an original accepted replacement thro
   }
   const x = mounted(kind === 'Desktop')
   const content = kind === 'Desktop'
-    ? <ActivityView {...activityReadingProps({ control: { hostId: 'local', agentSessionId: 'session-original', run: { runId: 'run-original' } } })} />
-    : <MobileConversationSurface client={f.client} agentSessionId="session-original" connection={{ state: 'connected', message: 'Original Host' }} platform={createBrowserPlatform()} />
+    ? <ActivityView {...activityReadingProps({ control: { hostId: 'local', agentSessionId, run: { runId: 'run-original' } } })} />
+    : <MobileConversationSurface client={f.client} agentSessionId={agentSessionId} connection={{ state: 'connected', message: 'Original Host' }} platform={createBrowserPlatform()} />
   await act(async () => x.root.render(content))
   const settle = (assertion: () => void) => vi.waitFor(async () => {
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) }); assertion()
   }, { timeout: 3000, interval: 10 })
-  await settle(() => { expect(x.host.querySelector('[data-native-record-id="visible-head"]')).not.toBeNull(); expect(changes).toHaveBeenCalled(); expect(notify).toBeTypeOf('function') })
+  await settle(() => {
+    expect(x.host.querySelector('[data-native-record-id="visible-head"]')).not.toBeNull()
+    expect(changes).toHaveBeenCalled()
+    expect(f.activeSubscriptions().history).toBeGreaterThan(0)
+  })
   const viewport = x.host.querySelector<HTMLElement>(kind === 'Desktop' ? '.activity-feed' : '.mobile-conversation__reading')!
   const visible = x.host.querySelector<HTMLElement>('[data-native-record-id="visible-head"]')!
   readingGeometry(viewport, visible)
-  f.setPage(page(item('retained-tail'), item('new-original')))
-  await act(async () => { notify!({ hostId: 'local', agentSessionId: 'session-original', sourceHostId: 'local', kind: 'invalidated', source: { kind: 'native', ...source } }) })
+  const cut = (cursor?: string) => ({ kind: 'native', checkpoint: { agentSessionId, source, cursor } })
+  expect(changes.mock.calls[0]![0].checkpoint.frontier.cuts).toContainEqual(cut(initial.changesCursor))
+  await appendFile(transcriptPath, row('new-original'))
+  const replacement = await currentPage()
+  expect(replacement.changesCursor).toBeTruthy()
+  expect(replacement.changesCursor).not.toBe(initial.changesCursor)
+  const beforeAppend = changes.mock.calls.length
+  f.setPage(replacement)
+  await act(async () => f.observe({ agentSessionId, kind: 'invalidated', source }))
   await settle(() => {
     expect(x.host.querySelector('[data-native-record-id="new-original"]'), 'The original host must render the accepted current frame').not.toBeNull()
+    expect(x.host.querySelector('[data-native-record-id="retained-tail"]')).not.toBeNull()
     expect(visible.isConnected).toBe(false)
   })
+  expect(changes.mock.calls[beforeAppend]?.[0].checkpoint.frontier.cuts).toContainEqual(cut(initial.changesCursor))
+  const changed = await changes.mock.results[beforeAppend]!.value
+  expect(changed.checkpoint).toEqual(changed.window.checkpoint)
+  expect(changed.checkpoint.frontier.cuts).toContainEqual(cut(replacement.changesCursor))
   expect(changes.mock.calls.every(([input]) => input.hostId === 'local' && input.agentSessionId === 'session-original')).toBe(true)
   expect(f.submit).not.toHaveBeenCalled(); expect(f.respond).not.toHaveBeenCalled()
 })

@@ -10,7 +10,7 @@ const mutation = process.env.AGENTMUX_FOLLOW_POLICY_MUTATION
 const owner = 'packages/client-ui/src/lib/use-conversation-record-layout.ts'
 const edits: Record<string, [string, string]> = {
   'ignore-following-render': ['Object.is(prior.intent, intent) && !geometry?.following()', 'Object.is(prior.intent, intent)'],
-  'ignore-following-admission': ['options?.preserveAnchor !== false && !geometry?.following()', 'options?.preserveAnchor !== false']
+  'ignore-following-admission': ['preserveAnchor && !geometry?.following()', 'preserveAnchor']
 }
 if (mutation && !edits[mutation]) throw new Error('Unknown follow-policy mutation')
 export default defineConfig({ ...base, root, cacheDir: resolve(root, '.cache/conversation-follow-policy-' + (mutation ?? 'base')),

@@ -26,7 +26,9 @@ export function installConversationReading(f: ReturnType<typeof fixture>) {
         stream: { epoch: 'original-mobile-stream', sequence: captured.items.length, revision, origin: 'beginning', gaps: [],
           positions: captured.items.map((item, index) => ({ id: item.id, firstSequence: index + 1, sequence: index + 1, revision: conversationRevision(item) })) } } })
     const reference = { hostId: input.hostId, agentSessionId: input.agentSessionId }
-    const checkpoint = { ...reference, sourceHostId, frontier: { ...reference, scope: timeline.scope, cuts: [] } }
+    const cuts = historyPage.changesCursor ? [{ kind: 'native' as const, checkpoint: {
+      agentSessionId: historyPage.agentSessionId, source: historyPage.source, cursor: historyPage.changesCursor } }] : []
+    const checkpoint = { ...reference, sourceHostId, frontier: { ...reference, scope: timeline.scope, cuts } }
     const frame = { ...reference, sourceHostId, scope: timeline.scope, coverage: timeline.coverage,
       order: { ...timeline.order, direction: 'newest-first' }, budgetBytes: input.maxBytes ?? 128 * 1024, nextCursor: null,
       items: [...timeline.events].reverse().map(event => ({ kind: 'item', item: { event,
@@ -39,7 +41,10 @@ export function installConversationReading(f: ReturnType<typeof fixture>) {
   }
   Object.assign(f.client, {
     readAgentConversation: read,
-    readConversationChanges: async (input: Parameters<AgentMuxHostedClient['readConversationChanges']>[0]) => ({ ...await read(input), checkpoint: input.checkpoint, more: false }),
+    readConversationChanges: async (input: Parameters<AgentMuxHostedClient['readConversationChanges']>[0]) => {
+      const page = await read(input)
+      return { ...page, checkpoint: page.window.checkpoint, more: false }
+    },
     observeConversation: async (input: Parameters<AgentMuxHostedClient['observeConversation']>[0], listener: Parameters<AgentMuxHostedClient['observeConversation']>[1]) => {
       const frame = frames.get(JSON.stringify([input.agentSessionId, input.view ?? 'original-mobile-view'])), reference = { hostId: input.hostId, agentSessionId: input.agentSessionId }, sourceHostId = f.sessions.get(input.agentSessionId)!.hostId
       const scope = frame?.scope ?? { sources: [] }, coverage = frame?.coverage ?? []
