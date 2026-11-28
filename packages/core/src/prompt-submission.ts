@@ -609,7 +609,7 @@ export class AgentPromptSubmissionCoordinator {
     // Reuse the durable decoder before any journal dispatch claim. The selected
     // carrier plan and complete producer content must remain readable together.
     const messageId = rejoiningFrozenPlan ? frozen.intent?.messageId : control?.messageId
-    const textHandle = messageId && !this.deps.registry.isDurabilityUnconfirmed(session.agentSessionId) &&
+    const textHandle = messageId && !message?.questionReply && !this.deps.registry.isDurabilityUnconfirmed(session.agentSessionId) &&
       session.nativeHandle?.kind === 'provider' && session.nativeHandle.providerId === session.providerId &&
       (!session.nativeBinding || sameRun(session.nativeBinding.run, session.run)) &&
       (!session.observedNativeHandle || sameNativeHandle(session.observedNativeHandle, session.nativeHandle)) ? session.nativeHandle : undefined

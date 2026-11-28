@@ -10,6 +10,7 @@ import type {
   AgentTimelineSnapshot
 } from './types.js'
 import { recordedConversationAuthor } from './conversation-author.js'
+import { readCapturedHumanQuestionReply } from './agent-message-render.js'
 import type { AgentPromptInputKey } from './agent-prompt-condition.js'
 
 export function sessionUserMessageMoteInputKey(message: AgentSessionUserMessage): AgentPromptInputKey | undefined {
@@ -124,6 +125,7 @@ export function projectSessionUserMessages(params: {
       seenCapturedIds.add(rawId)
 
       const author = recordedConversationAuthor(item)
+      const questionAnswers = readCapturedHumanQuestionReply(item)?.answers
 
       const source: AgentSessionUserMessageSource = {
         kind: 'captured',
@@ -156,8 +158,9 @@ export function projectSessionUserMessages(params: {
         author,
         ...(item.declaredTrigger ? { declaredTrigger: item.declaredTrigger } : {}),
         publicContent: item.publicContent === 'confirmed' ? 'confirmed' : 'unknown',
-        content: item.content ?? '',
+        content: questionAnswers?.map(answer => answer.answer).join('\n\n') ?? item.content ?? '',
         contentParts: [{ kind: 'text', text: item.content ?? '' }],
+        ...(questionAnswers ? { questionAnswers } : {}),
         recordedAt: item.createdAt,
         deliveryStatus
       })

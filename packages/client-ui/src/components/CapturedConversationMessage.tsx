@@ -2,6 +2,7 @@ import { capturedDirectMessage, conversationAutomaticTrigger, type ConversationR
 import { COLLECTED_REPLY_TITLE, describeCapturedConversationSource } from '../lib/conversation-sources.js'
 import { ConversationSourceLabels } from './ConversationSourceLabels.js'
 import type { AgentTimelineItem } from '@agentmux/core'
+import { readCapturedHumanQuestionReply } from '@agentmux/core/agent-message-render'
 import { ConversationMessage, type ConversationMessageProps } from './ConversationMessage.js'
 import { conversationA2ANotificationId, conversationItemRef } from '@agentmux/core/conversation'
 import { useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
@@ -49,10 +50,12 @@ export function CapturedConversationMessage({ item, record, inputReadPending = f
   const primary = !props.expandedContent && sendReceipt && (direct || trigger || (item.inputRef?.kind === 'prompt' && speaker?.role === 'human'))
   const observation = record?.role === 'observation'
   const eventTitle = !a2aNotificationId && (item.kind === 'system_message' || item.declaredTrigger) ? item.title : undefined
+  const answers = record?.input?.questionAnswers ?? readCapturedHumanQuestionReply(item)?.answers
   const message = <ConversationMessage {...(eventTitle ? { recordTitle: eventTitle } : {})} {...props} {...(speaker ? { speaker } : {})}
     {...(direct ? { directMessage: direct, conversationSessionId: props.conversationSessionId ?? item.agentSessionId } : {})} sendReceipt={Boolean(sendReceipt && !primary)} {...(primary && !direct ? { primarySubmission: { record: sendReceipt, nativeAccepted } } : {})} {...(record?.executionHostId ? { executionHostId: record.executionHostId } : {})} sources={record?.sources ?? props.sources}
     {...(observation ? { recordedIdentity: true, originalRole: 'observation' as const } : {})} {...(record?.event ? { conversationEvent: record.event } : {})} {...(itemRef ? { itemRef } : {})} {...(record?.input ? { inputSource: record.input.source, publicContent: record.input.publicContent } : {})} messageId={record?.input?.id ?? (record?.source.kind === 'native' && a2aNotificationId ? record.id : item.id)} content={record?.contentParts ?? item.content ?? ''} status={item.inputSubmission ? item.status : record?.input?.deliveryStatus ?? item.status} createdAt={item.createdAt}
     declaredTrigger={item.kind === 'user_message' ? input.declaredTrigger : undefined}
+    {...(answers ? { questionAnswers: answers } : {})}
     {...(input.inputContext ? { inputContext: input.inputContext, inputContextSource: input.inputContextSource } : {})}
     a2aNotificationId={a2aNotificationId} notificationRecords={record?.records} contentBoundary={a2aNotificationId ? 'wire'
       : conversationInputTextBoundary(input.inputRef, item.kind === 'user_message' && input.publicContent === 'confirmed', item.authorExternal !== undefined, props.contentBoundary)}

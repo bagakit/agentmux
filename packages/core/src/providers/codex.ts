@@ -18,7 +18,7 @@ import { normalizeNativeSessionId } from '../agent-native-locator.js'
 import { inspectCodexHookActivation, withCodexLaunchHooks } from './codex-hook-services.js'
 import { codexMainNativeRecord } from '@agentmux/providers/codex/native-record-role'
 import { observeNativeJsonlHistory } from '../native-history-source-observer.js'
-import { discoverAppServerNativeSession, planCodexQuestionReply, readAppServerSessionHistoryPage,
+import { codexQuestionAnswers, discoverAppServerNativeSession, planCodexQuestionReply, readAppServerSessionHistoryPage,
   readAppServerSessionHistoryRecord } from './app-server.js'
 import { readCodexInputCandidates, readCodexSavedSessionHistoryPage, readCodexSavedSessionHistoryRecord, readCodexSavedConversationChanges } from './codex-history-reader.js'
 import { createNumberedTerminalInteractionProtocol } from '../agent-interaction.js'
@@ -52,6 +52,7 @@ export function createCodexProvider(defineAgentProvider: ProviderFactory): Agent
     setConfiguration: setCodexConfiguration,
     observeConfiguration: observeCodexConfiguration,
     planQuestionReply: planCodexQuestionReply,
+    readQuestionReply: wire => codexQuestionAnswers([{ type: 'text', text: wire }]),
     observeTerminalFrontend: observeCodexTerminalFrontend,
     reconnectTerminalFrontend: reconnectCodexTerminalFrontend,
     inspectPromptExecution: inspectCodexPromptExecution,

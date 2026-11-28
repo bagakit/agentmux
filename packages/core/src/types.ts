@@ -2216,6 +2216,8 @@ export type AgentTimelineItem = ConversationCapturedItem & {
   contentEligibility?: AgentSessionHistoryContentEligibility
   /** Set by the original userContent writer, never inferred from legacy content or author. Not sharing authority. */
   publicContent?: 'confirmed'
+  /** The original input owner wrote a structured question reply into this record. */
+  questionReply?: true
   /** Reading declaration from the separately frozen system context of this automatic input. */
   declaredTrigger?: import('./amux-protocol-definition.js').AmuxTriggerKind
   /** Immutable membership in the original saved-input journal. */

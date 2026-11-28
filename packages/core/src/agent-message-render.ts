@@ -2,6 +2,7 @@ import { encodeAmuxAttribute, encodeAmuxText, renderAmuxProtocol } from './amux-
 import { sameConnectionApplication } from './connections-contract.js'
 import { DOMParser, onWarningStopParsing, type Element } from '@xmldom/xmldom'
 import type { AgentMuxMessageEnvelope } from './agent-message-envelope.js'
+import type { AgentSessionHistoryQuestionAnswer, AgentTimelineItem } from './types.js'
 import { channelTranscriptQuoteJson, parseChannelTranscriptQuote, type ChannelTranscriptQuote } from './channel-quote.js'
 import { parseChannelActorProfileObservation, type ChannelActorProfile } from './channel-profile.js'
 import { parseConnectionActor } from './room-binding-codec.js'
@@ -63,6 +64,36 @@ function renderMessageFrame(nodes: readonly string[], reminder?: string, body?: 
 
 export function renderHumanMessage(id: string, body: string): string {
   return renderAmuxProtocol('a2a', 'human', { mid: encodeAmuxAttribute(id), body })
+}
+
+export function renderHumanQuestionReply(id: string, answers: readonly AgentSessionHistoryQuestionAnswer[]): string {
+  return renderAmuxProtocol('a2a', 'human-answer', { mid: encodeAmuxAttribute(id), answers: answers.map(({ questionId, prompt, answer }) =>
+    renderAmuxProtocol('a2a', 'answer', { questionId: encodeAmuxAttribute(questionId), prompt: encodeAmuxText(prompt ?? ''), answer: encodeAmuxText(answer) })
+  ).join('\n') })
+}
+
+/** A distinct whole frame. Ordinary H2A bodies stay opaque even when they contain a QA tag. */
+export function readHumanQuestionReply(text: string): { messageId: string; answers: AgentSessionHistoryQuestionAnswer[] } | undefined {
+  const head = /^<amux><msg h2a id="([^"\r\n]+)" answer>\n/u.exec(text)
+  const end = '\n</msg></amux>'
+  if (!head || !text.endsWith(end)) return
+  const messageId = decodeMessageAttribute(head[1]!)
+  if (!messageId) return
+  try {
+    const root = new DOMParser({ onError: onWarningStopParsing }).parseFromString(
+      '<answers>' + text.slice(head[0].length, -end.length) + '</answers>', 'text/xml').documentElement
+    if (!root) return
+    const answers = Array.from(root.childNodes).filter((node): node is Element => node.nodeType === 1).flatMap(node => {
+      const questionId = node.getAttribute('id'), prompt = node.firstChild?.textContent ?? '', answer = node.lastChild?.textContent ?? ''
+      return questionId && answer.trim() ? [{ questionId, ...(prompt ? { prompt } : {}), answer }] : []
+    })
+    if (answers.length && new Set(answers.map(answer => answer.questionId)).size === answers.length &&
+      renderHumanQuestionReply(messageId, answers) === text) return { messageId, answers }
+  } catch { return }
+}
+
+export function readCapturedHumanQuestionReply(item: AgentTimelineItem) {
+  return item.questionReply && item.content ? readHumanQuestionReply(item.content) : undefined
 }
 
 type AgentMuxMessageReading = {
@@ -310,6 +341,9 @@ function parseReminder(raw: string): AgentMuxMessageReading['reminder'] | null {
 
 /** Read a whole message frame without interpreting declarations in its body. */
 export function parseAgentMuxMessageFrame(text: string): AgentMuxMessagePrefix | null {
+  const reply = readHumanQuestionReply(text)
+  if (reply) return { kind: 'content', sourceLabel: '', declaredAgentSessionId: null,
+    declaredHumanMessageId: reply.messageId, body: reply.answers.map(item => item.answer).join('\n\n') }
   const humanOpening = /^<amux><msg h2a id="([^"\r\n]+)">\n/u.exec(text)
   if (humanOpening) {
     const closing = '\n</msg></amux>'

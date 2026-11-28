@@ -167,7 +167,7 @@ import {
   type AgentMuxMessageReceipt
 } from './agent-global-message-queue.js'
 import { sessionSemanticResumeSourceRuns, originalInputResumeEnvironment } from './agent-session-resume-sources.js'
-import { renderAgentMuxMessageEnvelope, renderHumanMessage } from './agent-message-render.js'
+import { renderAgentMuxMessageEnvelope, renderHumanMessage, renderHumanQuestionReply } from './agent-message-render.js'
 import { agentInputSubmissionStatus, agentInputJournalKey, agentInputDeliveryKey, validateAgentInputWaitRef, isHumanPromptAdmission, isRestorableLocalPromptInput,
   type AgentInputJournalIntent, type AgentInputJournalEntry, type AgentInputSelector, type AgentInputSubmissionReceipt,
   type AgentInputWaitRef, type AgentInputWaitStopReceipt, type AgentInputSavedEnvironment, type AgentInputCallContext, type AgentRawInputCallContext } from './agent-input-wait.js'
@@ -9814,7 +9814,7 @@ export class AgentMuxClient {
       Boolean(content.trim()) && !content.trimStart().startsWith('/')
     const directMessage = producer === 'message' && (message.authorAgentSessionId !== undefined || message.authorHuman === true)
     const messageId = retainWire ? frozen.messageId
-      : humanPrompt || directMessage ? promptMessageId(inputControl?.sourceKey ?? inputKey) : undefined
+      : humanPrompt || directMessage || questionReply ? promptMessageId(inputControl?.sourceKey ?? inputKey) : undefined
     const outbound = retainWire ? frozen.prompt : humanPrompt && messageId
       ? renderHumanMessage(messageId, preparedBody) : preparedBody
     const provider = this.providers.get(session.providerId)
@@ -12268,8 +12268,11 @@ export class AgentMuxClient {
         }
       } catch (error) { this.publishInputConversationFailure(inputRef, error); return }
     }
-    if (message.userContent) await this.recordMessageAfterSideEffect(session, `prompt:${operationId}`,
-      title, message.userContent, now, 'user', { status, publicContent: 'confirmed', ...(declaredTrigger ? { declaredTrigger } : {}), ...(inputRef ? { inputRef } : {}),
+    const answers = message.questionReply && message.userContent && inputRef?.kind === 'prompt'
+      ? this.providers.get(session.providerId).readQuestionReply?.(message.userContent) : undefined
+    const readingContent = answers && inputRef ? renderHumanQuestionReply(promptMessageId(inputRef), answers) : message.userContent
+    if (readingContent) await this.recordMessageAfterSideEffect(session, `prompt:${operationId}`,
+      title, readingContent, now, 'user', { status, publicContent: 'confirmed', ...(answers ? { questionReply: true } : {}), ...(declaredTrigger ? { declaredTrigger } : {}), ...(inputRef ? { inputRef } : {}),
         ...(message.authorProfile ? { authorProfile: publicAuthorProfile(message.authorProfile) } : {}),
         ...(message.inputImages === undefined ? {} : { inputImages: message.inputImages }),
         ...(message.inputContext ? { inputContext: message.inputContext, inputContextSource: message.inputContextSource, ...(message.inputContextCaptureProof ? { inputContextCaptureProof: message.inputContextCaptureProof } : {}) } : {}),
@@ -12333,7 +12336,7 @@ export class AgentMuxClient {
     observedAt: number,
     source: 'user' | 'agentmux',
     delivery: { declaredTrigger?: AmuxTriggerKind; a2aNotificationId?: string; sourceDevice?: import('./types.js').AgentOperationDevice; sourceChannel?: import('./types.js').AgentMessageChannel; authorAgentSessionId?: string; authorHuman?: boolean; authorExternal?: import('./external-author.js').AgentExternalMessageAuthor; status?: 'complete' | 'failed'; publicContent?: 'confirmed'; inputRef?: AgentPromptInputKey;
-      authorProfile?: import('./author-profile.js').AgentAuthorProfile; inputImages?: import('./agent-input-resource.js').AgentInputImage[]; inputContext?: import('./browser-input-context.js').BrowserInputContext; inputContextSource?: import('./browser-input-context.js').BrowserInputContextSource; inputContextCaptureProof?: AgentInputContextCaptureProof } = {}
+      authorProfile?: import('./author-profile.js').AgentAuthorProfile; questionReply?: true; inputImages?: import('./agent-input-resource.js').AgentInputImage[]; inputContext?: import('./browser-input-context.js').BrowserInputContext; inputContextSource?: import('./browser-input-context.js').BrowserInputContextSource; inputContextCaptureProof?: AgentInputContextCaptureProof } = {}
   ): Promise<void> {
     const mutation: AgentTimelineMutation = {
       type: 'append',
@@ -12354,6 +12357,7 @@ export class AgentMuxClient {
         ...(source === 'user' && delivery.inputContext ? { inputContext: delivery.inputContext, ...(delivery.inputContextSource ? { inputContextSource: delivery.inputContextSource } : {}), ...(delivery.inputContextCaptureProof ? { inputContextCaptureProof: delivery.inputContextCaptureProof } : {}) } : {}),
         ...(source === 'user' && delivery.declaredTrigger ? { declaredTrigger: delivery.declaredTrigger } : {}),
         ...(source === 'user' && delivery.publicContent ? { publicContent: delivery.publicContent } : {}),
+        ...(source === 'user' && delivery.questionReply ? { questionReply: true } : {}),
         ...((source === 'user' || delivery.a2aNotificationId !== undefined) && delivery.inputRef ? { inputRef: delivery.inputRef } : {}),
         ...(delivery.sourceDevice ? { sourceDevice: delivery.sourceDevice } : {}),
         ...(delivery.sourceChannel ? { sourceChannel: delivery.sourceChannel } : {}),

@@ -224,6 +224,8 @@ export const AMUX_PROTOCOL_TEMPLATES = {
     "agent": "<msg a2a id=\"{{mid}}\" from=\"{{sender}}\" />",
     "human": "<amux><msg h2a id=\"{{mid}}\">\n{{body}}\n</msg></amux>",
     "reminder": "<reminder>{{text}}</reminder>",
+    "human-answer": "<amux><msg h2a id=\"{{mid}}\" answer>\n{{answers}}\n</msg></amux>",
+    "answer": "<qa id=\"{{questionId}}\"><q>{{prompt}}</q><a>{{answer}}</a></qa>",
     "direct": "{{header}}\n\n{{body}}"
   },
   "agent-learning": {
@@ -487,6 +489,15 @@ export const AMUX_PROTOCOL_PARAMETERS = {
     ],
     "reminder": [
       "text"
+    ],
+    "human-answer": [
+      "mid",
+      "answers"
+    ],
+    "answer": [
+      "questionId",
+      "prompt",
+      "answer"
     ],
     "direct": [
       "header",
@@ -1069,6 +1080,14 @@ export const AMUX_PROTOCOL_EXAMPLES = {
       "parameters": {
         "mid": "MID",
         "body": "Original human message."
+      }
+    },
+    {
+      "label": "Human question answer",
+      "template": "human-answer",
+      "parameters": {
+        "mid": "MID",
+        "answers": "<qa id=\"QID\"><q>Which view should we check?</q><a>The narrow view.</a></qa>"
       }
     }
   ],

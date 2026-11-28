@@ -242,6 +242,7 @@ export function normalizeAgentTimelineItem(value: unknown): AgentTimelineItem {
     ...(contentEligibility === undefined ? {} : { contentEligibility }),
     ...(source.publicContent === 'confirmed' && isAmuxTriggerKind(source.declaredTrigger) ? { declaredTrigger: source.declaredTrigger } : {}),
     ...(source.publicContent === undefined ? {} : { publicContent: 'confirmed' as const }),
+    ...(source.publicContent === 'confirmed' && inputRef?.kind === 'prompt' && source.questionReply === true ? { questionReply: true as const } : {}),
     ...(inputRef ? { inputRef } : {}),
     ...(externalInput ? { externalInput } : {}),
     ...(inputOrigin ? { inputOrigin, inputSubmission: inputSubmission! } : {}),

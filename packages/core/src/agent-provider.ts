@@ -294,6 +294,8 @@ export type AgentProvider = {
   prepareManagedLaunch?(plan: AgentLaunchPlan, lifecycleOperationId: string, context: { kind: 'create' | 'resume' | 'fork'; workspacePath: string; invocationArgs: readonly string[]; prompt?: string; launchOptions?: import('./agent-launch-option.js').LaunchOptionSelection; originalResume?: { nativeHandle: AgentNativeSessionHandle; launchOptions?: import('./agent-launch-option.js').LaunchOptionSelection } }): Promise<AgentProviderManagedLaunch>
   /** Encode replies from an exact Provider-read record; no caller-supplied display text. */
   planQuestionReply?(record: AgentSessionHistoryItem, answers: readonly AgentSessionHistoryQuestionAnswer[]): string
+  /** Read the Provider's own frozen question reply as original structured answers. */
+  readQuestionReply?(wire: string): AgentSessionHistoryQuestionAnswer[] | undefined
   /** Qualify this exact operation, independently of healthy terminal input.
    * @see ../../../docs/design/behavior/agent-capabilities-and-messaging.md#输入环境判定与复用边界
    */
@@ -381,6 +383,7 @@ export type AgentProviderDefinition = {
   readManagedLaunchRelease?: AgentProvider['readManagedLaunchRelease']
   prepareManagedLaunch?: AgentProvider['prepareManagedLaunch']
   planQuestionReply?: AgentProvider['planQuestionReply']
+  readQuestionReply?: AgentProvider['readQuestionReply']
   prepareNativeInput?: AgentProvider['prepareNativeInput']
   observeTerminalFrontend?: AgentProvider['observeTerminalFrontend']
   observeConfiguration?: AgentProvider['observeConfiguration']
@@ -579,6 +582,7 @@ export function defineAgentProvider(definition: AgentProviderDefinition): AgentP
     ...(definition.prepareManagedLaunch ? { prepareManagedLaunch: definition.prepareManagedLaunch } : {}),
     ...(definition.launchOptionsForReopen ? { launchOptionsForReopen: definition.launchOptionsForReopen } : {}),
     ...(definition.planQuestionReply ? { planQuestionReply: definition.planQuestionReply } : {}),
+    ...(definition.readQuestionReply ? { readQuestionReply: definition.readQuestionReply } : {}),
     ...(definition.prepareNativeInput ? { prepareNativeInput: definition.prepareNativeInput } : {}),
     ...(definition.promptPayloadConsumption ? { promptPayloadConsumption: definition.promptPayloadConsumption } : {}),
     ...(definition.readInformation ? { readInformation: definition.readInformation } : {}),

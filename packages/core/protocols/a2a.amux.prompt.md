@@ -13,6 +13,11 @@ examples:
   parameters:
     mid: 'MID'
     body: 'Original human message.'
+- label: Human question answer
+  template: human-answer
+  parameters:
+    mid: 'MID'
+    answers: '<qa id="QID"><q>Which view should we check?</q><a>The narrow view.</a></qa>'
 ---
 
 # AMUX message
@@ -43,6 +48,20 @@ examples:
 
 ~~~text
 <reminder>{{text}}</reminder>
+~~~
+
+## human-answer
+
+~~~text
+<amux><msg h2a id="{{mid}}" answer>
+{{answers}}
+</msg></amux>
+~~~
+
+## answer
+
+~~~text
+<qa id="{{questionId}}"><q>{{prompt}}</q><a>{{answer}}</a></qa>
 ~~~
 
 ## direct
