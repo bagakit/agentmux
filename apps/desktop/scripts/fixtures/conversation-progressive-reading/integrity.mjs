@@ -320,6 +320,18 @@ export async function exerciseIntegrity({ read, click, shot, until, native, appe
     result.nativeRuler = { group: nativeHeader.window.group, anchor: nativeOriginal.window.anchor, nativeRelease, calibration, fraction,
       firstPointer, firstNativePosition, pointer, nativePosition }
     await shot('ruler-native')
+    const sharedControl = `${nativeCall}.querySelector(':scope > button')`
+    await click(sharedControl)
+    await ready(`${sharedControl}.getAttribute('aria-expanded') === 'false' && !integrityNativeBody.checkVisibility()`,
+      'A normal disclosure can close the exact result after ruler navigation')
+    await click(sharedControl)
+    await ready(`${sharedControl}.getAttribute('aria-expanded') === 'true' && integrityNativeBody.checkVisibility()
+      && ${callBody}.textContent.includes(${JSON.stringify(integrityNativeCallPayload)})`,
+      'The same disclosure reopens the preserved result and reads the explicitly requested call')
+    const openedCall = await read(`readingProof.reads.findLast(read => read.window.anchor?.record.source.recordId === ${JSON.stringify(integrityNativeCallId)})`)
+    assert.deepEqual(openedCall.input.anchor, { record: nativeCallRecord.reference, revision: nativeCallRecord.revision, frontier: nativeHeader.window.checkpoint })
+    assert.deepEqual((await requests()).slice(nativeOpen), [request(nativeHeader.input), request(nativeOriginal.input), request(openedCall.input)])
+    result.nativeRuler.reopenedFromSharedControl = { originalResult: nativeRecord.reference, callAnchor: openedCall.input.anchor }
 
     if (phase === 'restore') {
       const oldCount = (await rulerSelection(read)).count
