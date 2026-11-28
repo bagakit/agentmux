@@ -21,17 +21,31 @@ beforeEach(() => {
     error: null, lastError: null, errorNoticeContext: null, noticeReadReceipts: {}, desktopNavigationNotice: null })
 })
 const mount = () => dom.render(<SettingsNavigation.Provider value={{ open: vi.fn(), openToolkit: vi.fn(), openHost }}><GlobalSystemNotices /></SettingsNavigation.Provider>)
+
+function currentNotice(...identity: string[]) {
+  const id = JSON.stringify(identity)
+  const matches = currentNotificationRows(dom.container).filter(row => row.dataset.noticeId === id)
+  expect(matches, `Current notice ${id}`).toHaveLength(1)
+  return matches[0]!
+}
+
+async function originalDetails(row: HTMLElement) {
+  await toggleNotificationDetails(row)
+  return row.querySelector('.notification-item__original')!.textContent
+}
+
 it('explains the exact Host on the first surface and uses real settings navigation without changing healthy inputs', async () => {
   const drafts = useAppStore.getState().agentComposerDrafts, tabs = useAppStore.getState().tabs
   await mount()
   await toggleNotificationCenter(dom.container, 'open')
-  await toggleNotificationDetails(currentNotificationRows(dom.container)[0]!)
-  const notice = dom.container.querySelector('.service-window')!
-  expect(currentNotificationRows(dom.container)[0]!.querySelector('.notification-item__title')!.textContent).toBe('Remote service needs an update')
-  expect(dom.container.querySelector('.notification-group__heading')!.textContent).toContain('Build server')
-  expect(notice.querySelector('.service-window__mode')!.textContent).toContain('REMOTE_CORE_UPGRADE_REQUIRED: Original technical receipt problem')
-  expect(currentNotificationRows(dom.container)[0]!.querySelector('.notification-item__original')!.textContent).toContain('Original technical receipt problem')
-  await dom.click('.notification-item__action')
+  const row = currentNotice('remote-id', 'Connecting to Runtime')
+  expect(row.dataset.kind).toBe('indeterminate')
+  expect(row.querySelector('.notification-item__title')!.textContent).toBe('Remote service needs an update')
+  expect(row.closest('.notification-group')!.querySelector('.notification-group__heading')!.textContent).toContain('Build server')
+  const details = await originalDetails(row)
+  expect(details).toContain('REMOTE_CORE_UPGRADE_REQUIRED: Original technical receipt problem')
+  expect(details).toContain('Original recovery facts')
+  await act(async () => row.querySelector<HTMLButtonElement>('.notification-item__action')!.click())
   expect(openHost).toHaveBeenCalledExactlyOnceWith('remote-id')
   expect(useAppStore.getState().agentComposerDrafts).toBe(drafts)
   expect(useAppStore.getState().tabs).toBe(tabs)
@@ -41,13 +55,14 @@ it('keeps an unknown handshake distinct from a version update and retains its or
     code: 'CONTROL_PROTOCOL_ERROR', message: 'Arbitrary malformed result', recovery: 'Retry observation' }] })
   await mount()
   await toggleNotificationCenter(dom.container, 'open')
-  await toggleNotificationDetails(currentNotificationRows(dom.container)[0]!)
-  const notice = dom.container.querySelector('.service-window')!
-  expect(currentNotificationRows(dom.container)[0]!.querySelector('.notification-item__title')!.textContent).toBe('Connection could not be verified')
-  expect(dom.container.querySelector('.notification-group__heading')!.textContent).toContain('Build server')
-  expect(notice.querySelector('.service-window__mode')!.textContent).toContain('CONTROL_PROTOCOL_ERROR: Arbitrary malformed result')
-  expect(notice.querySelector('.service-window__mode')!.textContent).not.toContain('older')
-  expect(currentNotificationRows(dom.container)[0]!.querySelector('.notification-item__original')!.textContent).toContain('Arbitrary malformed result')
+  const row = currentNotice('remote-id', 'Connecting to Runtime')
+  expect(row.dataset.kind).toBe('indeterminate')
+  expect(row.querySelector('.notification-item__title')!.textContent).toBe('Connection could not be verified')
+  expect(row.closest('.notification-group')!.querySelector('.notification-group__heading')!.textContent).toContain('Build server')
+  const details = await originalDetails(row)
+  expect(details).toContain('CONTROL_PROTOCOL_ERROR: Arbitrary malformed result')
+  expect(details).toContain('Retry observation')
+  expect(details).not.toContain('older')
 })
 
 it('consumes typed Native and semantic connection observations in the real global inbox without classifying old running markers as alive', async () => {
@@ -55,21 +70,26 @@ it('consumes typed Native and semantic connection observations in the real globa
     message: 'Original Native connection is lost', recovery: 'Refresh original observation', availability: 'unverified' as const,
     observationOrigin: { kind: 'runtime-connection' as const, boundary: 'core-ctxmux' as const }, evidence: { source: 'run-process' as const, observedAt: _reshape_fixtureEpoch(0, 0, 123) } }
   const original = { ...composerSession(), status: { state: 'working' as const, source: 'native-hook' as const, observedAt: Date.now() } }
-  useAppStore.setState({ runtimeEndpointWarnings: [native, { ...native, step: 'Core control connection',
+  useAppStore.setState({ runtimeEndpointWarnings: [native, { ...native, step: 'Core control connection', message: 'Original control connection is lost',
     observationOrigin: { kind: 'runtime-connection', boundary: 'consumer-core' }, evidence: { source: 'agentmux', observedAt: _reshape_fixtureEpoch(0, 0, 124) } }],
     sessions: [{ ...original, hostId: 'local', control: { ...original.control, hostId: 'local' },
       terminalCapability: { state: 'unknown', reason: 'handshake-timeout', run: original.control.run, observedAt: _reshape_fixtureEpoch(0, 0, 1), mode: 'degraded' } }] })
   await mount()
   await toggleNotificationCenter(dom.container, 'open')
   await expandNotificationGroups(dom.container)
-  for (const row of currentNotificationRows(dom.container)) await toggleNotificationDetails(row)
-  const rows = dom.container.querySelectorAll('.notification-item[data-notice-id]')
-  expect(rows).toHaveLength(3)
-  expect(dom.container.textContent).toContain('Original Native connection is lost')
-  expect(dom.container.textContent).toContain('by run-process')
-  expect(dom.container.textContent).toContain('Core control connection')
-  expect(rows[2]!.querySelector('.service-window')?.getAttribute('data-kind')).toBe('indeterminate')
-  expect(rows[2]!.textContent).not.toContain('Agent is still usable')
+  expect(currentNotificationRows(dom.container)).toHaveLength(3)
+  const nativeDetails = await originalDetails(currentNotice('local', 'Core to ctxmux connection'))
+  expect(nativeDetails).toContain('RUNTIME_UNAVAILABLE: Original Native connection is lost')
+  expect(nativeDetails).toContain('by run-process')
+  const controlDetails = await originalDetails(currentNotice('local', 'Core control connection'))
+  expect(controlDetails).toContain('Core control connection')
+  expect(controlDetails).toContain('RUNTIME_UNAVAILABLE: Original control connection is lost')
+  expect(controlDetails).toContain('by agentmux')
+  const connection = currentNotice('local', original.id, 'connection')
+  expect(connection.dataset.kind).toBe('indeterminate')
+  const details = await originalDetails(connection)
+  expect(details).toContain('Current Agent availability is unconfirmed')
+  expect(details).not.toContain('Agent is still usable')
 })
 
 it('keeps compatibility and unknown connection issues in one collapsed entry with exact Host settings actions', async () => {
