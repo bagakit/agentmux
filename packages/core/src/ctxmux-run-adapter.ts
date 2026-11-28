@@ -37,6 +37,7 @@ import {
   type OutputChunk,
   type AttachedSnapshot,
   type InputChannel,
+  type RecoverableInputOperation,
   type RecoverableStopOperation,
   type AttachmentEvent,
   type AttachmentGapEvent,
@@ -79,6 +80,7 @@ const CTXMUX_TREE = ctxmuxArtifactSource().tree
 export const CTXMUX_VERSION = ctxmuxArtifacts.version
 // Runtime SDK values reach published consumers through this bundled adapter.
 export const CTXMUX_MAX_FRAME_BYTES = MAX_FRAME_BYTES
+export const DEFAULT_CTXMUX_INPUT_CURSOR_POLICY = 'exact' satisfies RecoverableInputOperation['cursorPolicy']
 
 /** Immutable Run qualification and ordered input share one physical connection. */
 export type CtxmuxAdapterInputChannel = {
@@ -243,6 +245,7 @@ export type CtxmuxAdapterInputOperation = {
   ownerInstanceId: string
   operationId: string
   expectedByte: number
+  cursorPolicy?: RecoverableInputOperation['cursorPolicy']
   // string 走 UTF-8、Uint8Array 逐字节透传：旧式鼠标上报的 latin1 坐标字节只能走后者，
   // 否则 SDK 的 bytes() 会把 ≥128 的字节 UTF-8 编码成两字节、坐标就错了。
   data: AgentMuxRunInputData
@@ -1850,6 +1853,7 @@ export class CtxmuxRunAdapter {
       operationKey: operation.operationId,
       runId,
       expectedByte: operation.expectedByte,
+      cursorPolicy: operation.cursorPolicy ?? DEFAULT_CTXMUX_INPUT_CURSOR_POLICY,
       data: operation.data
     }
     try {

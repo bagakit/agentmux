@@ -1,14 +1,13 @@
 {
   "schema": "ctxmux.local-artifacts.v1",
   "source": {
-    "commit": "de2ce2f8c74e295230dfe6d8fd06b8d28f1d526f",
-    "tree": "44a43311ad4487f5c3fbd7166e8bee76ac626fce",
-    "commit_time_unix": "1796482004",
+    "commit": "2bdb993213470b6e8db39d22020e788cf0e4d820",
+    "tree": "d2518621061255bad6f326446d3f4742eddf3c8d",
     "worktree_clean": true
   },
   "product": {
     "version": "0.1.0",
-    "protocol": 25
+    "protocol": 31
   },
   "support": {
     "platform": "darwin",
@@ -19,22 +18,21 @@
   "build": {
     "profile": "release",
     "locked": true,
-    "source_date_epoch": "1796482004",
     "rustc": "1.96.0",
-    "cargo": "cargo 1.96.0 (30a34c682 2026-05-25)",
+    "cargo": "cargo 1.96.0",
     "node": "v24.14.1",
     "npm": "11.12.1"
   },
   "sdk": {
     "name": "@ctxmux/sdk",
     "version": "0.0.0",
-    "protocol": 25,
-    "entry_count": 386,
-    "unpacked_bytes": 649863,
+    "protocol": 31,
+    "entry_count": 406,
+    "unpacked_bytes": 670944,
     "archive": {
       "path": "ctxmux-sdk-0.0.0.tgz",
-      "sha256": "910075ea8f23c2c412ed426583f1d21bf67601ae2191002ca31b5d206db8035e",
-      "bytes": 142815,
+      "sha256": "3397e7b87b772aab07608083ab5716e4b5ea7c03bd076f0c18c375756250eced",
+      "bytes": 147192,
       "mode": "0644"
     }
   },
@@ -42,19 +40,19 @@
     {
       "name": "ctxmux",
       "version": "0.1.0",
-      "protocol": 25,
+      "protocol": 31,
       "path": "bin/ctxmux",
-      "sha256": "a4d1d57e1776fb6f8380878493babd59c253bb62edb5a9624a9b6a94a8f9eed9",
-      "bytes": 4210752,
+      "sha256": "09de2c0b7f2d76a3644fac7b347c5d64ddef5978ab2497104ac9d02904f448a3",
+      "bytes": 4384592,
       "mode": "0755"
     },
     {
       "name": "ctxmuxd",
       "version": "0.1.0",
-      "protocol": 25,
+      "protocol": 31,
       "path": "bin/ctxmuxd",
-      "sha256": "4875fb5652ee3ec1e95ab04f6de258d4cb2614c31b0fac44770d0e2659b6ce50",
-      "bytes": 8802784,
+      "sha256": "14638385c97e8aec4fd691cfb782d408b8965030081409170f91fb11637e2f6a",
+      "bytes": 9107408,
       "mode": "0755"
     }
   ],

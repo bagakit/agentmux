@@ -6267,7 +6267,10 @@ export class AgentMuxClient {
       // This is the dispatch boundary. Cancellation afterward only ends the
       // caller's observation; the original native operation must settle once.
       call.check()
-      const accepted = await diagnostic.measure('operation', () => diagnostic.measure('native-input', () => this.kernel.input(ref.runId, operation)))
+      const accepted = await diagnostic.measure('operation', () => diagnostic.measure('native-input', () => this.kernel.input(ref.runId, {
+        ownerInstanceId: operation.ownerInstanceId, operationId: operation.operationId,
+        expectedByte: operation.expectedByte, data: operation.data
+      })))
       const acceptedThroughByte = accepted.run.acceptedInputBytes
       if (acceptedThroughByte === null) {
         throw new AgentMuxError('CtxMux omitted its accepted Input byte cursor.', 'CTXMUX_INPUT_CURSOR_MISSING')

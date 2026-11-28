@@ -1,16 +1,19 @@
 import type { ClientFrame } from '@ctxmux/sdk'
-import { CTXMUX_MAX_FRAME_BYTES as MAX_FRAME_BYTES } from './ctxmux-run-adapter.js'
-import type { AgentMuxRunInputOperation } from './types.js'
+import {
+  CTXMUX_MAX_FRAME_BYTES as MAX_FRAME_BYTES,
+  DEFAULT_CTXMUX_INPUT_CURSOR_POLICY,
+  type CtxmuxAdapterInputOperation
+} from './ctxmux-run-adapter.js'
 import { AgentMuxError } from './errors.js'
 
-type InputIdentity = Omit<AgentMuxRunInputOperation, 'data'>
+type InputIdentity = Omit<CtxmuxAdapterInputOperation, 'data'>
 
 // The public recoverableInput contract encodes bytes as JSON numbers. Reserve
 // the exact identity envelope and the largest cursor for a stable byte layout.
 export function inputEnvelopeBytes(runId: string, operation: InputIdentity, expectedByte: number): number {
   const envelope: ClientFrame = { type: 'request', request: { type: 'recoverable_input', operation: {
     daemon_instance: operation.ownerInstanceId, operation_key: operation.operationId, id: runId,
-    expected_byte: expectedByte, data: [] } } }
+    expected_byte: expectedByte, cursor_policy: operation.cursorPolicy ?? DEFAULT_CTXMUX_INPUT_CURSOR_POLICY, data: [] } } }
   return Buffer.byteLength(JSON.stringify(envelope))
 }
 
