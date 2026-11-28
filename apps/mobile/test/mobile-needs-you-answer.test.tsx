@@ -11,7 +11,7 @@ import type { MobileAgentPresentation } from '../src/navigation/mobile-agent-sta
 import { DEVICE_WORKFACE_KEY, DeviceWorkfaceStore, emptyDeviceWorkface, getDeviceWorkface } from '../src/recovery/device-workface'
 import { button, click, deferred, editor, evidence, fixture, mount, mounted, paste, session } from './conversation-fixture'
 
-const permission = (options: Extract<AgentMuxInteractionRequest, { kind: 'permission' }>['options'] = [{ id: 'allow', label: '允许本次', kind: 'allow-once' }, { id: 'deny', label: '拒绝', kind: 'reject-once' }]): AgentMuxInteractionRequest => ({
+const permission = (options: Extract<AgentMuxInteractionRequest, { kind: 'permission' }>['options'] = [{ id: 'allow', label: '允许本次', kind: 'allow-once' }, { id: 'deny', label: '拒绝', kind: 'reject-once' }]): Extract<AgentMuxInteractionRequest, { kind: 'permission' }> => ({
   kind: 'permission', id: 'request-1', agentSessionId: 'waiting', title: '读取 ~/资料 目录', options, permissionHook: { receiptId: 'hook-1' },
   evidence: { ...evidence, run: { runId: 'run-waiting' } } })
 const question = (count: number, questions = 1): AgentMuxInteractionRequest => ({
@@ -66,6 +66,49 @@ describe('which requests fit one tap', () => {
 })
 
 describe('the one-tap answer on a needs-you ticket', () => {
+  it('lets the person inspect the original permission on Focus and answer only the current same-title request', async () => {
+    const described = (id: string, description: string, command: string): ReturnType<typeof permission> => ({
+      ...permission(), id, title: '检查工作区', toolName: 'Shell',
+      permissionHook: { receiptId: id }, toolDescription: description,
+      toolInputShape: 'command-and-description', toolInput: JSON.stringify({ command, description })
+    })
+    const original = described('read-1', '核对源文件', 'git status --short')
+    const next = described('read-2', '核对变更摘要', 'git diff --stat')
+    const f = await focus(original)
+    f.respond.mockImplementation(async input => receipt(input, 'hook-written'))
+    expect(f.card.textContent).toContain('Shell · 来自工具请求')
+    expect(f.card.textContent).toContain('核对源文件')
+    expect(f.card.querySelector('pre')?.textContent).toBe('git status --short')
+    const summary = f.card.querySelector('details summary')!
+    await click(summary)
+    expect(f.card.querySelector('details')?.open).toBe(true)
+    expect(f.card.querySelector('details pre')?.textContent).toBe(JSON.stringify({ command: 'git status --short', description: '核对源文件' }))
+    expect(f.respond).not.toHaveBeenCalled()
+    expect(f.open).not.toHaveBeenCalled()
+    const choice = f.choice('允许本次')
+    choice.focus()
+    await act(async () => f.emit({ type: 'agent-session', session: waiting(next) }))
+    expect(f.card.querySelector('details')?.open).toBe(false)
+    expect(f.card.textContent).not.toContain('核对源文件')
+    expect(f.card.textContent).toContain('核对变更摘要')
+    expect(f.card.querySelector('pre')?.textContent).toBe('git diff --stat')
+    expect(document.activeElement).toBe(choice)
+    await click(choice)
+    expect(f.respond).toHaveBeenCalledOnce()
+    expect(f.respond.mock.calls[0]![0]).toMatchObject({ expectedRequest: next,
+      response: { kind: 'permission', requestId: 'read-2', decision: { outcome: 'selected', optionId: 'allow' } } })
+    await vi.waitFor(() => expect(f.card.querySelector('.mobile-ticket-answer')?.getAttribute('data-phase')).toBe('confirmed'))
+    expect(f.card.querySelector('pre')).toBeNull()
+  })
+
+  it('keeps every parameter visible on the ticket when the command alone would omit a field', async () => {
+    const toolInput = JSON.stringify({ command: 'git status', description: '确认目录', cwd: '/other' })
+    const f = await focus({ ...permission(), toolDescription: '确认目录', toolInput, toolInputShape: 'command-and-description' })
+    expect(f.card.querySelector('pre')?.textContent).toBe(toolInput)
+    expect(f.card.querySelector('details')).toBeNull()
+    expect(f.respond).not.toHaveBeenCalled()
+  })
+
   it('shows both scopes before submitting a same-name native permission choice', async () => {
     const f = await focus(permission([
       { id: 'once', label: '同意', kind: 'allow-once' },
