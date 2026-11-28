@@ -67,7 +67,7 @@ try {
   const green = run(process.execPath, [
     '--test',
     `--test-name-pattern=${mutations.map(({ test }) => test).join('|')}`,
-    'test/runtime.test.mjs',
+    'test/runtime.node-test.mjs',
   ])
   if (green.status !== 0 || !green.stdout.includes('pass 2'))
     throw new Error(green.stdout + green.stderr)
@@ -80,7 +80,7 @@ try {
     const mutant = run(process.execPath, [
       '--test',
       `--test-name-pattern=${mutation.test}`,
-      'test/runtime.test.mjs',
+      'test/runtime.node-test.mjs',
     ])
     if (
       mutant.status === 0 ||

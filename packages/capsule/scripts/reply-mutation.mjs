@@ -14,4 +14,4 @@ const mutations = [
     test: 'trusted reply saves exact answer',
   },
 ]
-await runIsolatedCapsuleMutations('src/node.ts', 'test/reply.test.mjs', mutations)
+await runIsolatedCapsuleMutations('src/node.ts', 'test/reply.node-test.mjs', mutations)

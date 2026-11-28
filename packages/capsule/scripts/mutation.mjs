@@ -13,4 +13,4 @@ const mutations = [
     test: 'actual successful HTTP responses',
   },
 ]
-await runIsolatedCapsuleMutations('src/http.ts', 'test/owner.test.mjs', mutations)
+await runIsolatedCapsuleMutations('src/http.ts', 'test/owner.node-test.mjs', mutations)
