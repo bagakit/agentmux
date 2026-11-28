@@ -300,12 +300,14 @@ async function daemonDeclaration(selected) {
   return { declaration: { version: declared[1], protocol: Number(declared[2]), handoff: declared[3] }, image }
 }
 
-async function handoffFormats(old, candidate) {
+async function handoffMismatch(old, candidate) {
   const declarations = await Promise.allSettled([daemonDeclaration(old), daemonDeclaration(candidate)])
-  return declarations.map(result => {
+  const [source, target] = declarations.map(result => {
     if (result.status === 'rejected') throw result.reason
-    return result.value.declaration.handoff
+    return result.value.declaration
   })
+  if (source.protocol !== target.protocol) return `protocol ${source.protocol} -> protocol ${target.protocol}`
+  return source.handoff === target.handoff ? null : `${source.handoff} -> ${target.handoff}`
 }
 
 async function qualifyColdState(old, candidate, freshOnly) {
@@ -322,8 +324,7 @@ async function qualifyColdState(old, candidate, freshOnly) {
   if (entries.length === 0) return
   fail(old && !freshOnly, 'Cold Runtime installation requires an empty state directory. Preserve the original Runtime and review its recovery first.')
   if (old.daemonSha256 === candidate.daemonSha256) return
-  const [outgoing, incoming] = await handoffFormats(old, candidate)
-  fail(outgoing === incoming,
+  fail(await handoffMismatch(old, candidate) === null,
     'Cold Runtime state qualification is unavailable for this replacement. Preserve the original Runtime and use a verified cold migration.')
 }
 
@@ -1049,9 +1050,9 @@ export async function prepareRuntimeUpgrade(currentApp, candidateApp, { coldOnly
   const owner = await processOwner(old.socketPath, old)
   assertServingOwner(observed, owner)
   fail(observed.imageIdentity.cdHash === owner.imageIdentity.cdHash, 'The serving Runtime image changed during upgrade preparation.')
-  const [outgoing, incoming] = await handoffFormats(old, candidate)
-  if (outgoing !== incoming) throw Object.assign(new Error(
-    `Runtime handoff is unsupported: ${outgoing} -> ${incoming}. ` +
+  const mismatch = await handoffMismatch(old, candidate)
+  if (mismatch) throw Object.assign(new Error(
+    `Runtime handoff is unsupported: ${mismatch}. ` +
     'The existing application, healthy Runs and durable state were kept. Review a cold restart before switching formats.'),
     { code: 'HANDOFF_FORMAT_MISMATCH' })
   const temporary = await mkdtemp(join(tmpdir(), 'agentmux-install-sdk-'))
@@ -1097,7 +1098,6 @@ export async function alignInstalledRuntime(appPath, runtimeEnvironment) {
     plan = await prepareRuntimeUpgrade(appPath, appPath, { runtimeEnvironment })
     if (!plan) return { status: 'absent' }
     if (plan.old.daemonCdHash === plan.candidate.daemonCdHash) return { status: 'current' }
-    if (plan.old.manifest.product.protocol !== plan.candidate.manifest.product.protocol) return { status: 'incompatible' }
     return await finishRuntimeUpgrade(plan, appPath)
   } catch (error) {
     return { status: error.code === 'HANDOFF_FORMAT_MISMATCH' ? 'incompatible' : 'unknown', reason: error.message }
