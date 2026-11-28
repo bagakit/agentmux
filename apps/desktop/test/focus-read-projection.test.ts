@@ -131,6 +131,34 @@ it('unrelated unavailable sources do not withdraw a confirmed project read', () 
   expect(read(all).status).toBe('observed')
 })
 
+it('exact selections reuse the loaded identity index without deriving unrelated project groups', async () => {
+  const derive = vi.spyOn(projectLanes, 'deriveFocusProjectLanes')
+  const selection = { scope: { kind: 'selection' as const }, selection: { kind: 'members' as const,
+    references: [ref('b'), ref('b', 'different-host')] }, limit: 1 }
+  const execute = async (params: Parameters<typeof readFocusGroups<'focus.read'>>[1]['params']) => {
+    const result = await useAppStore.getState().executeControl({ schemaVersion: 5, requestId: 'checked-members',
+      operation: 'focus.read', input: params, source })
+    if (result.operation !== 'focus.read') throw new Error('Expected the original Focus control')
+    return result.page
+  }
+  try {
+    const missing = await execute(selection)
+    expect(missing.items).toEqual([expect.objectContaining({ reference: ref('b', 'different-host'), availability: 'unconfirmed', agent: null })])
+    expect(missing.coverage).toMatchObject({ complete: false, total: 2, selected: 2, returned: 1 })
+    expect(missing.nextCursor).toBeTypeOf('string')
+    useAppStore.setState(state => ({ sessions: [...state.sessions, composerSession('unrelated')] }))
+    const found = await execute({ ...selection, cursor: missing.nextCursor! })
+    expect(found.items).toEqual([expect.objectContaining({ reference: ref('b'), availability: 'observed',
+      locations: { status: 'confirmed', occurrences: [expect.objectContaining({ tabId: 'b', regionId: 'region-b' })] } })])
+    expect(derive.mock.calls.length, 'Exact reads stay independent of the group directory').toBe(0)
+    expect(read(all).items).toContainEqual(expect.objectContaining({ reference: ref('b'), availability: 'observed' }))
+    await execute(selection)
+    expect(derive).toHaveBeenCalledTimes(1)
+  } finally {
+    derive.mockRestore()
+  }
+})
+
 it('Collection scope is the complete original Category set, including an explicit unconfirmed bucket', async () => {
   const topic = { ...moteTopic('launcher:public-focus-topic', 'Same display title', false), kind: 'topic' as const }
   const categories = ['alpha', 'beta'].map(categoryId => ({ categoryId, hostId: 'local', title: 'Same display title',

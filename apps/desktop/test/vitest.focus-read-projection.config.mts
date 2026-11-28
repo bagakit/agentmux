@@ -5,7 +5,8 @@ const root = resolve(import.meta.dirname, '../../..')
 const selected = process.env.AGENTMUX_FOCUS_READ_MUTANT
 const mutations = {
   'widen-selection': ['explicitSelection ? selection.references', 'false ? selection.references'],
-  'ignore-host': ['byScope.get(JSON.stringify(read.scope))', "[...byScope.values()].find(candidate => candidate.group.scope.kind === read.scope.kind)"],
+  'ignore-host': ['grouped?.byScope.get(JSON.stringify(read.scope))', "[...grouped?.byScope.values() ?? []].find(candidate => candidate.group.scope.kind === read.scope.kind)"],
+  'group-exact-selection': ['const grouped = exactSelection ? undefined : index.groups(now)', 'const grouped = index.groups(now)'],
   'rebuild-directory': ['if (previous && facts.every', 'if (false && previous && facts.every'],
   'reuse-aged-page': ['pageContexts.get(key)', 'retainedContexts.get(key)']
 } as const
@@ -25,8 +26,8 @@ export default defineConfig({ ...base, cacheDir: '.tmp/focus-read-projection-cac
       const retained = 'const byReference = new Set(contexts.map(context => focusContextIdentityKey(context.hostId, context.id)))'
       if (loaded.split(retained).length !== 2) throw Error('One frozen Focus member context source required')
       loaded = loaded.replace(retained, retained + '\n  const retainedContexts = new Map(contexts.map(context => [focusContextIdentityKey(context.hostId, context.id), context]))')
-        .replace('return { byScope, byReference, directory,', 'return { byScope, byReference, retainedContexts, directory,')
-        .replace('const { byScope, byReference, directory,', 'const { byScope, byReference, retainedContexts, directory,')
+        .replace('return { byReference, identities, sessions, groups(now:', 'return { byReference, identities, sessions, retainedContexts, groups(now:')
+        .replace('const { byReference, identities, sessions } = index', 'const { byReference, identities, sessions, retainedContexts } = index')
     }
     return { code: loaded, map: null }
   }, buildEnd() { if (selected && !applied) throw Error('Actual Focus read source inverse not consumed') } }],
