@@ -48,6 +48,8 @@ it('keeps untouched Workspace Context and identity references during scoped byte
   expect(observed.size).toBe(3)
   const before = new Map(observed)
   for (const value of before.values()) expect(value.identity).toBeDefined()
+  const heading = () => dom.container.querySelector(`button[data-session-id="${sessions[0]!.id}"] .focus-context__identity strong`)!
+  expect(heading().getAttribute('data-agent-title-source')).toBe('fallback')
 
   const changed = sessions.map((session, index) => index === 0
     ? { ...session, latestOutputBytes: session.latestOutputBytes + 100 } : session)
@@ -59,6 +61,8 @@ it('keeps untouched Workspace Context and identity references during scoped byte
     expect(dom.container.querySelector(`button[data-session-id="${session.id}"]`)).not.toBeNull()
   }
   expect(open).not.toHaveBeenCalled()
+  await act(async () => useAppStore.setState({ agentNames: { [sessions[0]!.id]: sessions[0]!.label } }))
+  expect(heading().getAttribute('data-agent-title-source')).toBe('')
 })
 
 it('keeps Host subjects separate, invalidates the exact Run and prunes removed projections', () => {
@@ -112,5 +116,5 @@ it('retains confirmed Mote members and their original open action in the real Wo
   const button = dom.container.querySelector<HTMLButtonElement>(`button[data-session-id="${mote.id}"]`)
   expect(button).not.toBeNull()
   await act(async () => button!.click())
-  expect(open).toHaveBeenCalledExactlyOnceWith(mote.id)
+  expect(open).toHaveBeenCalledExactlyOnceWith(mote.id, expect.objectContaining({ start: expect.any(Number) }))
 })

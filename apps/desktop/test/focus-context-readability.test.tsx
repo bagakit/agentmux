@@ -8,7 +8,15 @@ import type { AgentTimelineItem, AgentTimelineSnapshot } from '@agentmux/core'
 import { api } from '../src/renderer/src/lib/api'
 import { useAppStore } from '../src/renderer/src/store'
 const draws = vi.hoisted(() => ({ counts: {} as Record<string, number>, consumers: {} as Record<string, number> }))
-vi.mock('../src/renderer/src/components/AgentAvatar', () => ({ AgentAvatar: ({ sessionId, size }: { sessionId: string; size: number }) => { draws.counts[sessionId] = (draws.counts[sessionId] ?? 0) + 1; const consumer = `${sessionId}:${size}`; draws.consumers[consumer] = (draws.consumers[consumer] ?? 0) + 1; return createElement('span', { 'data-avatar': sessionId, 'data-avatar-size': size }) } }))
+vi.mock('../src/renderer/src/components/AgentAvatar', async original => ({
+  ...await original<typeof import('../src/renderer/src/components/AgentAvatar')>(),
+  AgentAvatar: ({ sessionId, size }: { sessionId: string; size: number }) => {
+    draws.counts[sessionId] = (draws.counts[sessionId] ?? 0) + 1
+    const consumer = `${sessionId}:${size}`
+    draws.consumers[consumer] = (draws.consumers[consumer] ?? 0) + 1
+    return createElement('span', { 'data-avatar': sessionId, 'data-avatar-size': size })
+  }
+}))
 vi.mock('../src/renderer/src/components/SessionPane', () => ({ SessionPane: () => null }))
 import { GlobalFocusSurface } from '../src/renderer/src/components/GlobalFocusSurface'
 import { agentContextForSession } from '../src/renderer/src/lib/focus-context'
@@ -41,10 +49,22 @@ it('shows distinguishable task names, real result content and explicit idle/unkn
   expect(row('a').textContent).toContain('Repair scrolling'); expect(row('a').textContent).toContain('Scrolling repaired and checked'); expect(row('a').dataset.bucket).toBe('results')
   expect(row('b').textContent).toContain('Measure frame latency'); expect(row('b').dataset.bucket).toBe('working')
   expect(row('c').dataset.activity).toBe('unknown'); expect(row('c').dataset.bucket).toBe('idle')
-  expect(row('d').dataset.bucket).toBe('attention'); expect(row('e').dataset.bucket).toBe('attention'); expect(row('e').textContent).toContain('Failed')
+  expect(row('d').dataset.bucket).toBe('attention'); expect(row('e').dataset.bucket).toBe('attention'); expect(row('e').textContent).toMatch(/fail/i)
   expect(container.querySelectorAll('.focus-context')).toHaveLength(5)
   expect(row('a').textContent).not.toContain(useAppStore.getState().sessions[0]!.workspacePath)
   expect(container.textContent).not.toContain('PMO context is isolated'); expect(container.querySelector('.global-board-toolbar__scope')).toBeNull(); expect(container.querySelector('.focus-project-lanes__header')).toBeNull(); expect(container.querySelector('.global-board-footer')).toBeNull()
+})
+
+it('keeps title emphasis tied to the original source even when the visible text matches', async () => {
+  await act(async () => useAppStore.getState().setFocusTaskLayout('list'))
+  const title = (id: string) => row(id).querySelector('.focus-task-list__title')!
+  expect(title('b').getAttribute('data-agent-title-source')).toBe('prompt')
+  expect(title('c').getAttribute('data-agent-title-source')).toBe('fallback')
+  await act(async () => useAppStore.setState({ agentNames: { b: 'Measure frame latency', c: 'Codex · demo' } }))
+  expect(title('b').textContent).toBe('Measure frame latency')
+  expect(title('c').textContent).toBe('Codex · demo')
+  expect(title('b').getAttribute('data-agent-title-source')).toBe('')
+  expect(title('c').getAttribute('data-agent-title-source')).toBe('')
 })
 it('invalidates a completed result on a new prompt and authoritative working state, while retaining the Run and original reply context', async () => {
   const run = useAppStore.getState().sessions[0]!.control.run

@@ -10,14 +10,15 @@ import { readFileSync } from 'node:fs'
 import ts from 'typescript'
 import { AgentMuxSpatialStateStore, displayLabel, type AgentMuxNameContext } from '../../../packages/core/src/spatial-state'
 import { createWorkbenchTab, addWorkbenchRegion } from '../src/renderer/src/lib/workbench-tabs'
+import { workbenchTabDisplayTitle } from '../src/renderer/src/lib/workbench-tab-presentation'
 import { tabRenameTargets, useWorkbenchTabRename, WorkbenchTabRenameFeedback, type TabNameTarget } from '../src/renderer/src/components/WorkbenchTabNaming'
 import { useWorkbenchNameTooltip } from '../src/renderer/src/components/WorkbenchNameTooltip'
 import { WorkbenchTabContextMenu } from '../src/renderer/src/components/WorkbenchTabContextMenu'
 import { ServiceWindowNotice } from '../src/renderer/src/components/ServiceWindowNotice'
-import type { SessionSnapshot } from '../src/shared/contracts'
+import { composerSession } from './helpers/composer-dom-fixture'
 
 const sid = 'tab-naming-original-agent', tabId = 'tab-naming-original-tab'
-const session = { id: sid, kind: 'agent', providerId: 'codex', label: 'Original name' } as SessionSnapshot
+const session = { ...composerSession(sid), label: 'Original name' }
 const surface = { kind: 'agent', phase: 'attached', regionId: 'original-region', workspaceId: 'original-workspace', sessionId: sid } as const
 const single = (name?: string) => createWorkbenchTab(tabId, surface, name)
 const facts = [session], names = { [sid]: 'Original name' }
@@ -76,6 +77,16 @@ it('uses actual Region count, full naming facts and explicit overrides for the r
   expect(tabRenameTargets(single(), [], names, {})).toEqual([{ kind: 'tab', id: tabId }])
   const file = createWorkbenchTab(tabId, { kind: 'file', regionId: 'file-region', workspaceId: 'original-workspace', path: 'README.md' })
   expect(tabRenameTargets(file, facts, names, {})).toEqual([{ kind: 'tab', id: tabId }])
+})
+
+it('carries through the winning single Agent source and keeps equal explicit and family titles separate', () => {
+  expect(workbenchTabDisplayTitle(single(), facts, {}, {})).toMatchObject({ name: 'Original name', agent: { nameSource: 'fallback' } })
+  expect(workbenchTabDisplayTitle(single(), facts, names, {}).agent?.nameSource).toBeUndefined()
+  expect(workbenchTabDisplayTitle(single('Original name'), facts, {}, {})).toEqual({ name: 'Original name', agent: undefined })
+  const family = addWorkbenchRegion(single(), 'original-region', 'right', { ...surface, regionId: 'second-region' })!
+  expect(workbenchTabDisplayTitle(family, facts, {}, {}).agent).toBeUndefined()
+  const file = createWorkbenchTab(tabId, { kind: 'file', regionId: 'file-region', workspaceId: 'original-workspace', path: 'README.md' })
+  expect(workbenchTabDisplayTitle(file, [], {}, {})).toEqual({ name: 'README.md', agent: undefined })
 })
 
 it.each([false, true])('the actual menu renders one accurate rename action (combined=%s)', async combined => {
