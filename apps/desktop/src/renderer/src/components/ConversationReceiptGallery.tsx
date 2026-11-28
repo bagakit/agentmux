@@ -19,7 +19,7 @@ const phases = [
 ] as const
 const descriptions: Record<ReceiptPhase, string> = {
   waiting: '原输入正在等待 Agent；此示例保留原文与等待反馈。',
-  'terminal-confirmed': '已确认送入终端，尚未确认 Agent 接收；默认收为可展开的一行。',
+  'terminal-confirmed': '点开气泡旁的回执图标，可查看终端写入和 Agent 接收状态。',
   admitted: '原输入已确认被 Agent 接收；这不表示任务已完成。',
 }
 const preferenceLabels: Record<ConversationConfirmedSendReceipt, string> = { keep: '保持卡片', compact: '安静一行（默认）', hide: '隐藏正常回执' }

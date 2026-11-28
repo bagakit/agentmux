@@ -103,11 +103,11 @@ export const AUTHORED_ICON_DEFINITIONS = {
   },
   "receipt-question": {
     shapes: [
-      ["path", { d: "M6.8 8c.45-2.45 2.45-3.9 5.2-3.9 2.95 0 5.15 1.65 5.15 4.2 0 3.35-5.15 3.55-5.15 5.7" }],
-      ["circle", { cx: "12", cy: "19.75", r: "1.3", fill: "currentColor", stroke: "none", "data-semantic-icon-part": "receipt-question-dot" }]
+      ["path", { d: "M5.5 8.2C6 5 8.5 3 12.1 3c3.8 0 6.4 2.2 6.4 5.4 0 2.7-1.6 4.1-3.5 5.3-1.1.7-1.5 1.2-1.5 1.6H9.9c0-1.9.8-3.2 2.7-4.5 1.5-1 2.1-1.6 2.1-2.6 0-1.2-1-2-2.6-2-1.5 0-2.5.9-2.9 2.4Z", fill: "currentColor", stroke: "none" }],
+      ["circle", { cx: "11.7", cy: "20.8", r: "1.9", fill: "currentColor", stroke: "none", "data-semantic-icon-part": "receipt-question-dot" }]
     ],
     design: {
-      rest: "An open question with a separate dot marks an unconfirmed delivery outcome.",
+      rest: "A filled open hook with an angled end and a separate dot stays legible at receipt size.",
       motion: { kind: "once", animation: "feedback", description: "The dot lifts once and settles under the fixed curve.", trigger: "The receipt control gains hover or keyboard focus, or its owner explicitly starts a recheck." }
     }
   },
