@@ -17,6 +17,7 @@ type AgentPresentationPositions = ReadonlyMap<string, readonly number[]>
 const agentPresentationPositions = new WeakMap<readonly SessionSnapshot[], AgentPresentationPositions>()
 type SessionPresentationIndex = { byId: ReadonlyMap<string, SessionSnapshot>; duplicates: ReadonlySet<string>; takeovers: readonly AgentSessionSnapshot[] }
 const sessionIndexes = new WeakMap<readonly SessionSnapshot[], SessionPresentationIndex>()
+const sessionReplacements = new WeakMap<readonly SessionSnapshot[], { before: WeakRef<readonly SessionSnapshot[]>; id: string }>()
 type SessionPaths = {
   paths: ReadonlyMap<string, ReadonlyMap<string, readonly SessionSnapshot[]>>
   children: ReadonlyMap<string, ReadonlyMap<string, ReadonlySet<string>>>
@@ -135,8 +136,15 @@ export function retainAgentPresentationPositions(previous: readonly SessionSnaps
 export function replaceSessionPresentation(sessions: SessionSnapshot[], current: SessionSnapshot, next: SessionSnapshot): SessionSnapshot[] {
   const updated = sessions.slice()
   updated[sessions.indexOf(current)] = next
-  return current.id === next.id && presentedAgentId(current) === presentedAgentId(next)
-    ? retainAgentPresentationPositions(sessions, updated) : updated
+  if (current.id !== next.id) return updated
+  sessionReplacements.set(updated, { before: new WeakRef(sessions), id: next.id })
+  return presentedAgentId(current) === presentedAgentId(next) ? retainAgentPresentationPositions(sessions, updated) : updated
+}
+
+/** Only the exact preceding collection can use a single-row replacement. */
+export function sessionPresentationReplacementOwner(before: readonly SessionSnapshot[], next: readonly SessionSnapshot[]): string | undefined {
+  const replacement = sessionReplacements.get(next)
+  return replacement?.before.deref() === before ? replacement.id : undefined
 }
 
 /** Directory consumers lazily share one path projection per immutable Session snapshot. */

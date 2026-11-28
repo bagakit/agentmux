@@ -3,7 +3,7 @@ import { useCallback, useLayoutEffect, useMemo, useRef, useSyncExternalStore } f
 import { useAppStore, currentCoreSpatialGraph } from '../store'
 import { composerDraftEditOwner } from './composer-draft-edits'
 import { rendererPerformance } from './renderer-performance'
-import { agentSessionPresentationIndex, onlyAgentActivityTimeChanged, sessionPresentationById } from './session-presentation'
+import { agentSessionPresentationIndex, onlyAgentActivityTimeChanged, sessionPresentationById, sessionPresentationReplacementOwner } from './session-presentation'
 import { workbenchNavigationTabs } from './workbench-navigation-catalog'
 import { desktopAgentPresentationFromSpatial } from './desktop-agent-presentation'
 import { sessionNameMetadataKey } from './session-name-metadata'
@@ -108,9 +108,15 @@ function notify(current: State, previous: State): void {
     }
   }
   if (current.sessions !== previous.sessions) {
-    const before = sessionPresentationById(previous.sessions), after = sessionPresentationById(current.sessions)
-    for (const [id, scopes] of scopesBySession) {
-      const previousSession = before.get(id), nextSession = after.get(id)
+    const owner = sessionPresentationReplacementOwner(previous.sessions, current.sessions)
+    const ids = owner === undefined ? scopesBySession.keys() : [owner]
+    let before: ReturnType<typeof sessionPresentationById> | undefined
+    let after: ReturnType<typeof sessionPresentationById> | undefined
+    for (const id of ids) {
+      const scopes = scopesBySession.get(id)
+      if (!scopes) continue
+      const previousSession = (before ??= sessionPresentationById(previous.sessions)).get(id)
+      const nextSession = (after ??= sessionPresentationById(current.sessions)).get(id)
       if (previousSession === nextSession) continue
       let onlyClockChanged: boolean | undefined
       for (const scope of scopes) {
