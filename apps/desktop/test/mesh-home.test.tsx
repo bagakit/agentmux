@@ -30,7 +30,8 @@ beforeEach(() => {
   })
   config = { ...structuredClone(composerConfig), hosts: [...composerConfig.hosts, { id: 'selected-farm', kind: 'ssh', label: 'Farm same label', hostname: 'farm-original.internal' }, { id: 'neighbor-farm', kind: 'ssh', label: 'Farm same label', hostname: 'neighbor.internal', runtimeId: 'neighbor-original-runtime', transport: 'ssh-tailcat', tailcat: { address: 'fixture-private-credential', keyFile: 'fixture-client-key-path' } }] }
   useAppStore.setState({ config, meshDeviceLinks: { draft: '', saved: [] }, meshGatewayRuntimeId: null, sessions: [], hostChecks: {}, hostTransports: {}, tailcatConnectionDrafts: {}, meshSettingsDrafts: {} })
-  vi.spyOn(api.mesh, 'call').mockImplementation(async method => structuredClone(method === 'mesh.inspect' ? observed : saved) as never)
+  vi.spyOn(api.mesh, 'call').mockImplementation(async method => structuredClone(method === 'mesh.networks'
+    ? { owner: saved.owner, networks: [] } : method === 'mesh.inspect' ? observed : saved) as never)
   save.mockClear()
 })
 async function input(element: HTMLInputElement, value: string) { await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(element, value); element.dispatchEvent(new Event('input', { bubbles: true })) }) }
@@ -945,7 +946,64 @@ it('keeps Mesh scope, direct neighbors and reachable endpoints separate', async 
   expect(facts()).toBe('1')
   expect(topology()).toContain('3 known peers · 0 confirmed links · 1 reachable endpoint')
   expect(dom.container.textContent).not.toContain('Manual peer network.')
-  expect(vi.mocked(api.mesh.call).mock.calls.every(([method]) => method === 'mesh.inspect' || method === 'settings.mesh.inspect')).toBe(true)
+  expect(vi.mocked(api.mesh.call).mock.calls.every(([method]) => method === 'mesh.networks' || method === 'mesh.inspect' || method === 'settings.mesh.inspect')).toBe(true)
+})
+
+it('shows independent Mesh domains in Settings and opens the shared endpoint through the selected domain', async () => {
+  const self = '1'.repeat(64), target = '2'.repeat(64), hop = '3'.repeat(64)
+  const daemonPublicKeyB64 = 'Hx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8='
+  const identity = { peerId: self, publicKey: daemonPublicKeyB64, epoch: 1 }
+  const first = 'workspace', other = 'laboratory'
+  const offer = { v: 2 as const, serverId: 'shared-endpoint', daemonPublicKeyB64, originPeerId: target, relay: { endpoint: '127.0.0.1:8444', useTls: false } }
+  const url = connectionOfferUrl('http://127.0.0.1:8444/', offer)
+  const endpoint = { runtimeId: 'shared-runtime', daemonPublicKeyB64 }
+  const snapshot = (domain: string): MeshNetworkInspection => {
+    const path = domain === first ? [self, target] : [self, hop, target]
+    return { ...observed, domain, identity, apply: { state: 'active' }, network: { protocol: 1, state: 'active', networkId: domain, identity,
+      membership: { revision: 1, validUntil: Date.now() + 60_000, members: path },
+      peers: [], records: [], circuits: [], routes: [{ originPeerId: target, serverId: offer.serverId, publisherGeneration: 'p', hops: path.length - 1, path, rttMs: 20, advertisedIngress: [], endpoint }],
+      publishedNodes: [{ peerId: target, viaPeerId: target, runtimeId: endpoint.runtimeId, displayName: 'Shared Mac', location: null },
+        ...(domain === other ? [{ peerId: hop, viaPeerId: hop, runtimeId: 'relay-runtime', displayName: 'Lab Relay', location: null }] : [])] } }
+  }
+  const second = snapshot(other)
+  let secondReadFails = false
+  const networks = [first, other].map(domain => ({ domain, role: 'participant', mode: 'signed', apply: { state: 'active' } }))
+  vi.mocked(api.mesh.call).mockImplementation(async (method, input) => {
+    if (method === 'mesh.networks') return { owner: saved.owner, originalDomain: first, networks } as never
+    const domain = 'domain' in input ? input.domain : undefined
+    if (method === 'mesh.inspect') {
+      if (domain === other && secondReadFails) throw Error('The laboratory observation failed.')
+      return snapshot(domain ?? first) as never
+    }
+    if (method === 'mesh.group.link') return { offer, url } as never
+    return { ...saved, domain, configuration: { ...configuration, networkId: domain ?? first } } as never
+  })
+  vi.spyOn(api.hostRoutes, 'call').mockResolvedValue({ edges: [] } as never)
+  const open = vi.spyOn(api.ui, 'openMeshDevice').mockResolvedValue({ runtimeId: endpoint.runtimeId, link: url })
+  await dom.render(pane())
+  await vi.waitFor(() => expect(dom.container.querySelector('[aria-label="Mesh domains connection diagram"]')).not.toBeNull())
+  const list = dom.container.querySelector('[aria-label="Joined Mesh networks"]')!
+  expect(list.querySelectorAll('article')).toHaveLength(2)
+  expect(list.querySelector('[aria-label="Configure laboratory"]')).not.toBeNull()
+  await dom.click('[aria-label="Inspect laboratory paths"]')
+  await vi.waitFor(() => expect(dom.container.querySelector('.mesh-paths-pane .mesh-explorer__heading')?.textContent).toContain(other))
+  expect(api.mesh.call).toHaveBeenCalledWith('settings.mesh.inspect', { domain: other }, expect.anything())
+  secondReadFails = true
+  await dom.click('.mesh-domain-diagram [data-settings-observation-refresh]')
+  await vi.waitFor(() => expect(list.querySelector('article:last-child')?.textContent).toContain('Observation unavailable'))
+  expect(list.querySelector('article:first-child')?.textContent).toContain('Active')
+  expect(dom.container.querySelector('.mesh-paths-pane [role="status"]')?.textContent).toContain('Network observation unavailable')
+  secondReadFails = false
+
+  await dom.click(devicesNav)
+  await vi.waitFor(() => expect(dom.container.querySelector('[aria-label="Devices across Mesh networks"]')).not.toBeNull())
+  const device = dom.container.querySelector('[aria-label="Remote View Shared Mac on laboratory"]')!.closest('li')!
+  expect(device.textContent).toContain('workspace · Mesh direct')
+  expect(device.textContent).toContain('laboratory · Mesh via Lab Relay')
+  expect(device.querySelectorAll('button')).toHaveLength(2)
+  await dom.click('[aria-label="Remote View Shared Mac on laboratory"]')
+  expect(api.mesh.call).toHaveBeenCalledWith('mesh.group.link', { networkId: other, domain: other, peerId: target, serverId: offer.serverId, ...endpoint }, { expectedOwner: second.owner })
+  expect(open).toHaveBeenCalledOnce()
 })
 
 it('keeps manual access link sharing and its original endpoint on the Gateway page', async () => {

@@ -10,7 +10,7 @@ process.env.AGENTMUX_RESOURCE_LIBRARY_SECTION = 'hosts'
 process.env.AGENTMUX_FOCUS_IDENTITY_SLICE = 'mote-avatar'
 const edits: Record<string, [string, string, string]> = {
   'join-rereads-observed-topology': ['renderer/src/components/settings/MeshNetworkSettings.tsx', 'if (active && signedRevisionToRead) void inspect(undefined, { settingsOnly: true })', 'if (active && signedRevisionToRead) void inspect()'],
-  'join-ignores-signed-group': ['renderer/src/components/settings/MeshGroupControls.tsx', 'if (joinView && (signed || !sameOwner || issue))', 'if (false)'],
+  'join-ignores-signed-group': ['renderer/src/components/settings/MeshGroupControls.tsx', 'if (settings && joinView && canInspect && (signed || !sameOwner || issue || suppliedInvitation !== undefined))', 'if (settings && joinView && false)'],
   'foreign-observation': ['renderer/src/components/settings/MeshNetworkSettings.tsx', 'const snapshot = networkSnapshot && (!settings || networkSnapshot.owner.runtimeId === settings.owner.runtimeId && networkSnapshot.owner.ownerInstanceId === settings.owner.ownerInstanceId) ? networkSnapshot : undefined', 'const snapshot = networkSnapshot'],
   'save-on-entry': ['renderer/src/components/settings/MeshNetworkSettings.tsx', "api.mesh.call('settings.mesh.configure', { ...destination, expectedRevision:", "api.mesh.call('settings.mesh.configure', { expectedRevision:"],
   'join-drops-listener': ['renderer/src/components/settings/MeshNetworkSettings.tsx', "role: form.role === 'gateway' ? 'gateway' : 'participant'", "role: 'participant'"],

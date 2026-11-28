@@ -16,6 +16,7 @@ let settings: MeshNetworkSettings = { owner: { runtimeId: 'core-original-review'
  configuration: { role: 'gateway', networkId: 'work-machines', endpointAccess: { allowedClientKeys: [] }, members: [], peers: [{ peerId: 'saved-gateway-original', endpoints: [{ endpoint: 'regional-gateway.internal:8444', useTls: true }] }], publishers: [], listen: { host: '127.0.0.1', port: 8444 }, advertisedIngress: [{ endpoint: 'cn1.example.com', useTls: true }] } }
 const originalOffer = { v: 2 as const, serverId: target, daemonPublicKeyB64: 'Hx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8=', relay: { endpoint: 'original-edge.local:7443', useTls: true } }
 const scenario = new URLSearchParams(location.search).get('scenario') ?? 'active'
+const secondary = 'studio-lab'
 let state = scenario === 'mac-location' || scenario === 'ip-location' ? 'initial' : scenario
 if (state === 'initial') settings = { ...settings, configuration: { ...settings.configuration, role: 'disabled', networkId: 'my-devices', listen: undefined, advertisedIngress: [] } }
 function observation(): MeshNetworkInspection {
@@ -28,8 +29,40 @@ function observation(): MeshNetworkInspection {
 api.mesh.call = (async (method: string, params: any) => {
  if (state === 'unavailable') throw Object.assign(Error('This original Core has no durable Mesh settings owner.'), { code: 'MESH_OWNER_UNAVAILABLE' })
  if (state === 'settings-error' && method === 'settings.mesh.inspect') throw Error('The original settings reader is unavailable. The authenticated network is still observed.')
- if (method === 'mesh.inspect') { const result = observation(); return ['initial','empty'].includes(state) ? { ...result, apply: { state: 'disabled' }, gateway: { state: 'disabled' }, network: null, coverage: { configuredOrigins: 0, observedOrigins: 0, complete: true } } : result }
- if (method === 'settings.mesh.inspect') return settings
+ if (method === 'mesh.networks') {
+  if (scenario !== 'multi-domain') return { owner: settings.owner, networks: [] }
+  return { owner: settings.owner, originalDomain: settings.configuration.networkId, networks: [
+    { domain: settings.configuration.networkId, role: 'gateway', mode: 'manual', apply: { state: 'active' } },
+    { domain: secondary, role: 'participant', mode: 'signed', apply: { state: 'active' } },
+  ] }
+ }
+ if (method === 'mesh.inspect') {
+  const result = observation()
+  if (['initial','empty'].includes(state)) return { ...result, apply: { state: 'disabled' }, gateway: { state: 'disabled' }, network: null, coverage: { configuredOrigins: 0, observedOrigins: 0, complete: true } }
+  if (!params?.domain || scenario !== 'multi-domain') return result
+  const domain = params.domain
+  const source = result.network!
+  const endpoint = { runtimeId: 'shared-studio-runtime', daemonPublicKeyB64: originalOffer.daemonPublicKeyB64 }
+  const labId = '7'.repeat(64), labPath = [ids[0]!, labId, ids[2]!]
+  if (domain === secondary) {
+   const [local, gateway, studio] = source.records
+   const edge = (peerId: string, id: string) => ({ peerId, peerEpoch: own.epoch, connectionId: id, rttMs: 23 })
+   return { ...result, domain, network: { ...source, networkId: domain, circuits: [],
+    peers: [{ peerId: labId, state: 'connected', connectionId: 'lab-entry', rttMs: 23 }],
+    membership: { revision: 1, validUntil: Date.now() + 60_000, members: labPath },
+    records: [{ ...local, networkId: domain, neighbors: [edge(labId, 'lab-entry')] },
+      { ...gateway, networkId: domain, originPeerId: labId, neighbors: [edge(ids[0]!, 'lab-entry'), edge(ids[2]!, 'lab-studio')] },
+      { ...studio, networkId: domain, neighbors: [edge(labId, 'lab-studio')] }],
+    routes: [{ ...source.routes[0], path: labPath, endpoint }],
+    publishedNodes: [{ peerId: labId, viaPeerId: labId, runtimeId: 'lab-relay-runtime', displayName: 'Lab Relay', location: null },
+      { peerId: ids[2], viaPeerId: labId, runtimeId: endpoint.runtimeId, displayName: 'Shared Studio Mac', location: null }] } }
+  }
+  return { ...result, domain, network: { ...source, routes: [{ ...source.routes[0], endpoint }], publishedNodes: [
+    { peerId: ids[1], viaPeerId: ids[1], runtimeId: 'work-relay-runtime', displayName: 'Work Relay', location: null },
+    { peerId: ids[2], viaPeerId: ids[1], runtimeId: endpoint.runtimeId, displayName: 'Shared Studio Mac', location: null }] } }
+ }
+ if (method === 'settings.mesh.inspect') return params?.domain && params.domain !== settings.configuration.networkId
+  ? { ...settings, domain: params.domain, configuration: { ...settings.configuration, networkId: params.domain, role: 'participant', listen: undefined, advertisedIngress: [] } } : settings
  if (method === 'mesh.link') { const offer = { ...params.offer, relay: { endpoint: 'cn1.example.com', useTls: true } }; return { offer, url: connectionLinkUrl('https://cn1.example.com', offer), observation: { owner: settings.owner, identity: own, activeRevision: 'saved-8', observedAt: Date.now(), route: observation().network!.routes[0], ingress: offer.relay } } }
  if (method === 'settings.mesh.configure') {
   settings = { ...settings, revision: 'saved-9', configuration: params.configuration, operation: { operationId: params.operationId, expectedRevision: params.expectedRevision, revision: 'saved-9', status: 'confirmed', updatedAt: Date.now() } }

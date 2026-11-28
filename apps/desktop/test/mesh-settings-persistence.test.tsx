@@ -9,7 +9,8 @@ import type { MeshNetworkConfiguration, MeshNetworkSettings, MeshNetworkInspecti
 import { AgentMuxSpatialStateStore } from '@agentmux/core/spatial-state'
 import { WorkbenchUserStateStore } from '../src/main/workbench-user-state'
 import { MeshNetworkSettings as Editor } from '../src/renderer/src/components/settings/MeshNetworkSettings'
-import { meshDraftForRuntime } from '../src/renderer/src/lib/mesh-settings-draft'
+import { meshDomainSettingsField } from '../src/renderer/src/components/SettingsNavigation'
+import { meshDraftForRuntime, meshDraftKey, meshForm, restoredMeshDrafts } from '../src/renderer/src/lib/mesh-settings-draft'
 import { useAppStore } from '../src/renderer/src/store'
 import { api } from '../src/renderer/src/lib/api'
 import { createClientUiRoot } from './helpers/client-ui-render'
@@ -28,6 +29,134 @@ const observation: MeshNetworkInspection = { owner: settings.owner, identity: nu
   apply: { state: 'disabled' }, gateway: { state: 'disabled' }, network: null, endpoint: { state: 'not-provided' }, observedAt: 1, coverage: { configuredOrigins: 0, observedOrigins: 0, complete: true } }
 
 type Call = { method: string; input: unknown }
+if (!phase) it('a scoped Mesh network keeps its selected separate Runtime', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const separateRuntimeId = 'separate-mesh-runtime'
+  const domain = 'separate-network'
+  const owner = { runtimeId: separateRuntimeId, ownerInstanceId: 'separate-process' }
+  const before = useAppStore.getState().meshGatewayRuntimeId
+  useAppStore.setState({ meshGatewayRuntimeId: separateRuntimeId })
+  const call = vi.spyOn(api.mesh, 'call').mockImplementation(async (method, input, options) => {
+    expect(options?.separateRuntimeId).toBe(separateRuntimeId)
+    if (method === 'mesh.networks') return { owner, networks: [{ domain, role: 'disabled', mode: 'manual', apply: { state: 'disabled' } }] } as never
+    expect(input).toMatchObject({ domain })
+    if (method === 'settings.mesh.inspect') return { ...settings, owner, domain, configuration: { ...configuration, networkId: domain } } as never
+    if (method === 'mesh.inspect') return { ...observation, owner, domain } as never
+    throw Error('Unexpected Mesh request ' + method)
+  })
+  const container = document.createElement('div'); document.body.append(container)
+  const root = createClientUiRoot(container)
+  try {
+    await act(async () => root.render(<Editor active operatorRequest={{ section: 'network-node', field: meshDomainSettingsField(domain, separateRuntimeId) }} />))
+    await vi.waitFor(() => expect(container.querySelector<HTMLInputElement>('[aria-label="Mesh network"]')?.value).toBe(domain))
+    const sent = call.mock.calls.length
+    await act(async () => useAppStore.setState({ meshGatewayRuntimeId: 'replacement-runtime' }))
+    expect(container.textContent).toContain('The separate Mesh identity is unavailable.')
+    expect(call.mock.calls).toHaveLength(sent)
+  } finally {
+    await act(async () => root.unmount())
+    container.remove(); call.mockRestore(); useAppStore.setState({ meshGatewayRuntimeId: before }); vi.unstubAllGlobals()
+  }
+})
+
+if (!phase) it('scoped Mesh invitation reads and joins only the invited domain', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const domain = 'new-signed-network', other = configuration.networkId
+  const entry = { endpoint: 'relay.example:8443', useTls: true }
+  const invitation = { networkId: domain, entry, authorityPublicKey: 'test-authority-key', entryPeerId: 'test-relay-peer' }
+  const fresh = { ...settings, domain, revision: 'new-signed-revision', configuration: { ...configuration, networkId: domain } }
+  const calls: Call[] = []
+  let joining: { input: unknown; expectedOwner: unknown } | undefined
+  const rpc = vi.spyOn(api.mesh, 'call').mockImplementation(async (method, input, options) => {
+    calls.push({ method, input })
+    if (method === 'mesh.networks') return { owner: settings.owner, originalDomain: other,
+      networks: [{ domain: other, role: 'gateway', mode: 'manual', apply: { state: 'active' } }] } as never
+    expect(input).toMatchObject({ domain })
+    if (method === 'settings.mesh.inspect') return fresh as never
+    if (method === 'mesh.inspect') return { ...observation, domain } as never
+    if (method === 'mesh.group.inspect') return { owner: settings.owner, domain, identity: null, group: null } as never
+    if (method === 'mesh.group.join') {
+      joining = { input, expectedOwner: options?.expectedOwner }
+      return { owner: settings.owner, domain, configuration: 'unchanged', receipt: { state: 'pending' } } as never
+    }
+    throw Error('Unexpected Mesh request ' + method)
+  })
+  const container = document.createElement('div'); document.body.append(container)
+  const root = createClientUiRoot(container)
+  const button = (label: string) => [...container.querySelectorAll('button')].find(element => element.textContent?.trim() === label)
+  try {
+    await act(async () => root.render(<Editor active addNetwork />))
+    const input = container.querySelector('textarea')!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, JSON.stringify(invitation))
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    expect(calls).toHaveLength(0)
+    await act(async () => button('Review network')!.click())
+    await vi.waitFor(() => expect(button('Join group')).toBeDefined())
+    expect(calls.some(({ method }) => method === 'mesh.group.join')).toBe(false)
+    await act(async () => button('Join group')!.click())
+    expect(joining).toMatchObject({ expectedOwner: settings.owner, input: {
+      domain, expectedRevision: fresh.revision, configuration: { ...fresh.configuration, role: 'participant' },
+      invitation: { entry, authorityPublicKey: invitation.authorityPublicKey, entryPeerId: invitation.entryPeerId },
+    } })
+    expect(calls.some(({ method }) => method === 'settings.mesh.configure')).toBe(false)
+  } finally {
+    await act(async () => root.unmount())
+    container.remove(); rpc.mockRestore(); vi.unstubAllGlobals()
+  }
+})
+
+if (!phase) it('scoped Mesh editors retain the original pending save and isolated draft inputs', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const domainA = configuration.networkId, domainB = 'second-network'
+  const configurationB = { ...configuration, networkId: domainB }
+  const settingsB = { ...settings, domain: domainB, revision: 'second-revision', configuration: configurationB }
+  const original = {
+    baseline: settings, form: { ...meshForm(configuration), peers: 'original unsubmitted text' },
+    pending: { operationId: 'original-save', expectedRevision: settings.revision, submitted: configuration,
+      submittedForm: meshForm(configuration), phase: 'in-flight' as const }
+  }
+  const second = {
+    baseline: settingsB, form: { ...meshForm(configurationB), peers: 'second unsubmitted text' },
+    pending: { operationId: 'second-save', expectedRevision: settingsB.revision, submitted: configurationB,
+      submittedForm: meshForm(configurationB), phase: 'in-flight' as const }
+  }
+  const before = useAppStore.getState().meshSettingsDrafts
+  const retained = restoredMeshDrafts({ [runtimeId]: original, [meshDraftKey(runtimeId, domainB)]: second })
+  useAppStore.setState({ meshSettingsDrafts: retained })
+  const reads: Array<{ domain?: string | undefined; operationId?: string | undefined }> = []
+  const rpc = vi.spyOn(api.mesh, 'call').mockImplementation(async (method, input) => {
+    if (method === 'mesh.networks') return { owner: settings.owner, originalDomain: domainA,
+      networks: [domainA, domainB].map(domain => ({ domain, role: 'disabled', mode: 'manual', apply: { state: 'disabled' } })) } as never
+    const { domain, operationId } = input as (typeof reads)[number]
+    if (method === 'settings.mesh.inspect') {
+      reads.push({ domain, operationId })
+      return (domain === domainB ? settingsB : { ...settings, domain: domainA }) as never
+    }
+    if (method === 'mesh.inspect') return { ...observation, domain } as never
+    throw Error('Unexpected Mesh request ' + method)
+  })
+  const container = document.createElement('div'); document.body.append(container)
+  const root = createClientUiRoot(container)
+  const show = (domain: string) => act(async () => root.render(<Editor active operatorRequest={{ section: 'network-node', field: meshDomainSettingsField(domain) }} />))
+  const editedPeers = () => container.querySelector<HTMLTextAreaElement>('[aria-label="Mesh peer codes"]')?.value
+  try {
+    await show(domainA)
+    await vi.waitFor(() => expect(editedPeers()).toBe(original.form.peers))
+    await vi.waitFor(() => expect(reads).toContainEqual({ domain: domainA, operationId: original.pending.operationId }))
+    await show(domainB)
+    await vi.waitFor(() => expect(editedPeers()).toBe(second.form.peers))
+    await vi.waitFor(() => expect(reads).toContainEqual({ domain: domainB, operationId: second.pending.operationId }))
+    expect(meshDraftForRuntime(useAppStore.getState().meshSettingsDrafts, runtimeId)?.pending).toEqual({ ...original.pending, phase: 'unknown' })
+    expect(meshDraftForRuntime(useAppStore.getState().meshSettingsDrafts, runtimeId, domainB)?.pending).toEqual({ ...second.pending, phase: 'unknown' })
+    expect(rpc.mock.calls.some(([method]) => method === 'settings.mesh.configure')).toBe(false)
+  } finally {
+    await act(async () => root.unmount())
+    container.remove(); rpc.mockRestore(); useAppStore.setState({ meshSettingsDrafts: before }); vi.unstubAllGlobals()
+  }
+})
+
 if (phase) it('Mesh settings restart phase uses the original native user document', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const directory = process.env.MESH_EDIT_ROOT!, user = new WorkbenchUserStateStore(join(directory, 'workbench-user-state.json'))
