@@ -20,6 +20,16 @@ Agent-first workflow:
    For File open, retain the original resource and inspect its actual File Regions as
    amux space --skill describes. An unknown original operation stays unconfirmed; do not blindly repeat.
 
+On a Source that reports `contracts.localDerivation:1` in `agent open describe`,
+use `agent open --fork-from SID --fork-source FILE|-` with an existing local
+Zone and an exact new Tab or split destination. Keep the original Session, Run
+and native conversation locator from that Session. The source JSON contains
+`{agentSessionId,expectedRun,expectedNativeHandle}`. The existing Agent stays
+available, and the child keeps its original execution directory even when
+placed in another local Zone. `--prompt` supplies an optional first instruction.
+Check the original operation with `space inspect --operation-id ID`. The
+opening receipt and `agent inspect` expose the confirmed direct parent.
+
 Submitting a Takeover requires the original person or device. A managed Agent can
 discover candidates with its own credential. For Takeover, use
 `agent open --executor EXECUTOR --takeover-source FILE|-` with an
