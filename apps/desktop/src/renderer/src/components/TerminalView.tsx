@@ -1207,6 +1207,7 @@ function TerminalViewOwner({
     inputGeometryRef.current = inputGeometry
     let cursor = 0
     let parserAppliedBytes: number | undefined
+    let unconfirmedLiveWriteThrough: number | null = null
     let readingCutKnown = false
     let newReadingIntent = false
     const caretAtMount = revealedCaretNonceRef.current
@@ -1672,12 +1673,20 @@ function TerminalViewOwner({
       }
     }
 
+    const liveOutputCanDrain = (): boolean => {
+      if (unconfirmedLiveWriteThrough === null) return true
+      // A confirmed checkpoint is queued ahead of bytes after its original cut.
+      const first = liveOutputQueue[Symbol.iterator]().next().value
+      return first !== undefined && 'snapshot' in first && first.snapshot.terminal.type === 'basic-vt' &&
+        first.snapshot.run.latestOutputBytes >= unconfirmedLiveWriteThrough
+    }
+
     const drainLiveOutput = async (): Promise<void> => {
       // Let same-turn IPC events accumulate so xterm sees one visual write instead of one write
       // per RuntimeEvent. The loop remains bounded and yields between batches when output is large.
       await yieldTerminalWork()
       let geometrySteps = 0
-      while (!disposed && liveOutputQueue.length > 0) {
+      while (!disposed && liveOutputQueue.length > 0 && liveOutputCanDrain()) {
         const taken = liveOutputQueue.take()
         if (taken.snapshot) {
           const { snapshot } = taken.snapshot
@@ -1702,6 +1711,10 @@ function TerminalViewOwner({
               console.warn('[terminal] reconnect state could not be continued', error)
             } finally {
               viewport.endReplay(true)
+              if (!disposed && unconfirmedLiveWriteThrough !== null && cursor >= unconfirmedLiveWriteThrough) {
+                unconfirmedLiveWriteThrough = null
+                setAttachmentFailure(null)
+              }
             }
           } else if (snapshot.terminal.type === 'unknown' || snapshot.terminal.type === 'unavailable') {
             // A raw suffix cannot prove the missing historical geometry. Preserve the canvas
@@ -1761,14 +1774,20 @@ function TerminalViewOwner({
         geometrySteps = 0
         const data = composed.dataBytes
         const nextCursor = composed.cursor
-        await writeOutput(data, 'live')
+        try {
+          await writeOutput(data, 'live')
+        } catch (error) {
+          // xterm may have consumed part of this write. Raw backfill cannot prove which part.
+          unconfirmedLiveWriteThrough = nextCursor
+          throw error
+        }
         if (!disposed) parserAppliedBytes = nextCursor
         cursor = nextCursor
         if (liveOutputQueue.length > 0) await yieldTerminalWork()
       }
       // The bounded startup queue can retain only geometry after dropping its byte prefix.
       // Leading owner sizes have now landed even when no live byte batch remains.
-      if (!disposed && droppedPendingThrough > cursor) await backfillRetainedOutput(droppedPendingThrough)
+      if (!disposed && unconfirmedLiveWriteThrough === null && droppedPendingThrough > cursor) await backfillRetainedOutput(droppedPendingThrough)
       if (liveGapRedrawPending && canControlRunRef.current && !disposed) {
         liveGapRedrawPending = false
         try {
@@ -1788,11 +1807,19 @@ function TerminalViewOwner({
       if (output) {
         liveOutputQueue.admit(output)
       }
-      if (liveDrain || observationPending) return
+      if (liveDrain || observationPending || !liveOutputCanDrain()) return
       const drain = drainLiveOutput()
       liveDrain = drain
-      outputTail = drain
-      void drain.finally(() => {
+      const finished = drain.catch((error) => {
+        if (disposed) return
+        readingCutKnown = continuationKnown = false
+        incidents?.capture('terminal-continuation-unavailable', 'observation-unavailable', error)
+        setAttachmentFailure({ step: 'Applying this Region’s live output',
+          message: presentError(error).replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ') })
+      })
+      // Refresh waits for prior parser work to finish, then reads the original Run at its own cut.
+      outputTail = finished
+      void finished.finally(() => {
         if (liveDrain !== drain) return
         liveDrain = null
         // A late event can arrive in the same turn the drain observes an empty queue. Keep the
@@ -1809,10 +1836,10 @@ function TerminalViewOwner({
         incidents?.capture(core.state === 'restored' ? 'terminal-recovered' : 'terminal-attach-failed',
           core.state === 'restored' ? 'observation-restored' : 'observation-unavailable',
           core.state === 'restored' ? undefined : { code: core.diagnostic.code })
-        setAttachmentFailure(core.state === 'restored' ? null : {
-          step: 'Observing this Region’s output',
-          message: `${core.diagnostic.code}: ${core.diagnostic.message} Last confirmed output byte: ${core.afterByte}.`
-        })
+        if (core.state === 'restored') {
+          if (unconfirmedLiveWriteThrough === null) setAttachmentFailure(null)
+        } else setAttachmentFailure({ step: 'Observing this Region’s output',
+          message: `${core.diagnostic.code}: ${core.diagnostic.message} Last confirmed output byte: ${core.afterByte}.` })
         return
       }
       const snapshot = event.hostId === session.hostId && core.type === 'terminal-snapshot' &&
@@ -2105,8 +2132,9 @@ function TerminalViewOwner({
         }, preserve, requestedPosition ? restoreReading : undefined)
         applyingReplay = false
         if (disposed) return
+        if (unconfirmedLiveWriteThrough !== null && cursor >= unconfirmedLiveWriteThrough) unconfirmedLiveWriteThrough = null
         setAttachFailed(false)
-        setAttachmentFailure(null)
+        if (unconfirmedLiveWriteThrough === null) setAttachmentFailure(null)
         if (preserve) {
           const anchored = readingMarker && terminal.buffer.active === readingBuffer && terminal.cols === readingCols
             ? { kind: 'line' as const, line: Math.max(0, readingMarker.line) } : remembered
