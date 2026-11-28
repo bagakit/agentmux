@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'vitest'
 import { runInNewContext } from 'node:vm'
+import { patternWheelStart } from './anchor-sample.mjs'
 import { continueReading, visiblePassage } from './directional-reading.mjs'
 import { directionImages } from './scene.mjs'
 import { adjacentOriginalReply, directionEdge, directionalPageReceipt, withDirectionWitness } from './directional-input.mjs'
@@ -8,6 +9,32 @@ import { adjacentOriginalReply, directionEdge, directionalPageReceipt, withDirec
 const expected = { hostId: 'local', agentSessionId: 'original-session', id: 'original-view', revision: 2, readIndex: 0,
   direction: 'older', cursors: ['original-older-cursor', 'relative:original-older-cursor'] }
 const gesture = { at: 20, detail: { trusted: true } }
+
+test('the single pattern wheel waits for the original answer and an unobstructed scrollable tail', () => {
+  const selector = '[data-workbench-region-id="reading-region"] .activity-feed', id = 'dense-answer-96'
+  let original = null, tail = 782
+  const feed = { scrollTop: 0, scrollHeight: 782, clientHeight: 782, checkVisibility: () => true,
+    getBoundingClientRect: () => ({ left: 0, top: 80, width: 800, height: 782 }),
+    querySelector: key => key === '[data-conversation-reading-tail]' && { getBoundingClientRect: () => ({ top: 80 + tail }) } }
+  const body = { closest: () => feed, parentElement: feed }
+  const document = { querySelector: key => key === selector && feed, elementFromPoint: () => body }
+  const readingProof = { events: [], nativeReadingWitness: (key, visible) => key === id && visible ? original : null }
+  const inspect = runInNewContext('(' + patternWheelStart + ')', { document, readingProof, getComputedStyle: () => ({ overflowY: 'auto' }) })
+  assert.equal(inspect(selector, id), null)
+  original = { recordId: id, windowId: 'original', cut: 'native-cut' }
+  assert.equal(inspect(selector, id), null)
+  Object.assign(feed, { scrollTop: 206, scrollHeight: 1004 })
+  assert.equal(inspect(selector, 'other-answer'), null)
+  assert.deepEqual({ ...inspect(selector, id).point }, { x: 400, y: 471 })
+  tail += 80
+  assert.equal(inspect(selector, id), null)
+  tail -= 80
+  document.elementFromPoint = () => ({ closest: () => null })
+  assert.equal(inspect(selector, id), null)
+  document.elementFromPoint = () => ({ ...body, scrollHeight: 400, clientHeight: 80 })
+  assert.equal(inspect(selector, id), null)
+})
+
 function page({ cursor = 'relative:original-older-cursor', preserveCurrent, started = 21, ended = 29,
   id = expected.id, revision = 3, complete = true, agentSessionId = expected.agentSessionId } = {}) {
   return { method: 'readAgentConversation', input: { hostId: expected.hostId, agentSessionId, cursor, preserveCurrent },
