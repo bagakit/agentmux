@@ -58,21 +58,39 @@ it('keeps multiple answers with their recorded questions at the first text posit
     content: [{ kind: 'resource', resourceType: 'file', reference: 'original:before' }, { kind: 'text', text: wire },
       { kind: 'text', text: 'Original trailing text' }, { kind: 'resource', resourceType: 'file', reference: 'original:after' }] })
   const body = container.querySelector('.log-turn__body')!
-  expect([...body.children].map(child => child.className)).toEqual([
-    'log-turn__resource', 'log-turn__question-reply', 'log-turn__text', 'log-turn__resource'
-  ])
+  const parts = [...body.children]
+  expect(parts).toHaveLength(4)
+  expect(parts[0]?.querySelector('summary')?.textContent).toBe('Reference')
+  expect(parts[1]?.hasAttribute('data-recorded-question-reply')).toBe(true)
+  expect(parts[2]?.textContent).toBe('Original trailing text')
+  expect(parts[3]?.querySelector('summary')?.textContent).toBe('Reference')
   expect([...body.querySelectorAll('.log-turn__question-reply .log-turn__text')].map(node => node.textContent)).toEqual([answer, '第二个答复。'])
   expect([...body.querySelectorAll('.log-turn__reply-detail p')].map(node => node.textContent)).toEqual([prompt, '第二个问题？'])
+  await act(async () => {
+    for (const part of [parts[0]!, parts[3]!]) {
+      part.querySelector('details')!.open = true
+      part.querySelector<HTMLButtonElement>('[aria-label="Copy file reference"]')!.click()
+    }
+  })
   await act(async () => container.querySelector<HTMLButtonElement>('[title="Copy message"]')!.click())
-  expect(copy).toHaveBeenCalledExactlyOnceWith(`original:before\n${wire}\nOriginal trailing text\noriginal:after`)
+  expect(copy.mock.calls.map(([text]) => text)).toEqual([
+    'original:before', 'original:after', `original:before\n${wire}\nOriginal trailing text\noriginal:after`
+  ])
 })
 
-it('shows recorded answers without a text part or question prompt and preserves original resource reading', async () => {
+it('shows recorded answers without a text part or question prompt and preserves the exact file reference', async () => {
+  const copy = vi.spyOn(api.ui, 'writeClipboardText').mockResolvedValue(undefined)
   await renderMessage({ questionAnswers: [{ questionId: 'original-question', answer }],
     content: [{ kind: 'resource', resourceType: 'file', reference: 'original:file' }] })
   expect(container.querySelector('.log-turn__question-reply .log-turn__text')?.textContent).toBe(answer)
   expect(container.querySelector('.log-turn__reply-detail')).toBeNull()
-  expect(container.querySelector('.log-turn__resource code')?.textContent).toBe('original:file')
+  const reference = container.querySelector<HTMLDetailsElement>('.conversation-resource-file details')!
+  expect(reference.querySelector('summary')?.textContent).toBe('Reference')
+  await act(async () => {
+    reference.open = true
+    reference.querySelector<HTMLButtonElement>('[aria-label="Copy file reference"]')!.click()
+  })
+  expect(copy).toHaveBeenCalledExactlyOnceWith('original:file')
   expect(container.querySelector('.log-turn')?.getAttribute('data-trace-only')).toBeNull()
 })
 

@@ -233,12 +233,23 @@ it('a malformed optional question keeps original body and its service notice', a
   expect(container.querySelector('[data-native-record-id="' + nativeQuestion.id + '"] .log-turn__body')?.textContent).toBe(nativeQuestion.text)
   expect(page.items.find(item => item.id === nativeQuestion.id)?.questionDiagnostic?.code).toBeDefined()
 })
-it('Main original reply method reports terminal recovery instead of pausing progress or injecting input', async () => {
+it('Main reports terminal recovery when the original Provider lacks direct question replies', async () => {
   const h = await fixture('unanswered')
+  const { planQuestionReply: _directReply, ...provider } = h.client.providers.get('codex')
+  const { asyncQuestionReply: _replyCapability, ...capabilities } = provider.catalog.capabilities
+  h.client.providers.replace({ ...provider, catalog: { ...provider.catalog, capabilities } })
+  const localConfig: AppConfig = { ...config, executors: { codex: { ...config.executors.codex!,
+    command: h.invocation.commandOverride, args: h.invocation.args } } }
   const runtime = new RuntimeController(h.store, async () => { throw new Error('No Runtime replacement is allowed') })
-  Object.assign(runtime, { hosts: new Map([['local', { client: h.client, config: config.hosts[0] }]]) })
+  Object.assign(runtime, { hosts: new Map([['local', { client: h.client, config: localConfig.hosts[0] }]]) })
   vi.spyOn(runtime as unknown as { connectedClient(hostId: string): Promise<DesktopRuntimeClient> }, 'connectedClient')
     .mockResolvedValue(h.client as unknown as DesktopRuntimeClient)
-  await expect(runtime.replyQuestion(control, h.input, config)).rejects.toMatchObject({ code: 'AGENT_QUESTION_REPLY_UNSUPPORTED' })
+  const original = await h.store.readMetadata(control.agentSessionId)
+  const status = vi.spyOn(h.inner.kernel, 'status')
+  await expect(runtime.replyQuestion(control, h.input, localConfig)).rejects.toMatchObject({
+    code: 'AGENT_QUESTION_REPLY_UNSUPPORTED', message: expect.stringContaining('terminal remain available')
+  })
+  expect(status).not.toHaveBeenCalled()
   expect(h.writes).toEqual([])
+  expect(await h.store.readMetadata(control.agentSessionId)).toEqual(original)
 })
