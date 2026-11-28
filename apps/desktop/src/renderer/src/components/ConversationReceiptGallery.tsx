@@ -36,27 +36,27 @@ const readHistoryResource = async (request: AgentSessionHistoryResourceRequest) 
     byteLength: image.byteLength, width: pngHeader.getUint32(16), height: pngHeader.getUint32(20) } }
 }
 const phases = [
-  { value: 'waiting', label: '等待' },
+  { value: 'waiting', label: '等待发送' },
   { value: 'terminal-confirmed', label: '待核实' },
   { value: 'admitted', label: '已接收' },
   { value: 'merged', label: '合并后' },
-  { value: 'file-references', label: '引用' },
-  { value: 'missing-image', label: '需换图' },
+  { value: 'file-references', label: '文件引用' },
+  { value: 'missing-image', label: '附件待补' },
 ] as const
 const descriptions: Record<ReceiptPhase, string> = {
-  waiting: '原输入正在等待 Agent；此示例保留原文与等待反馈。',
-  'terminal-confirmed': '点开气泡旁的回执图标，可查看终端写入和 Agent 接收状态。',
-  admitted: '原输入已确认被 Agent 接收；这不表示任务已完成。',
-  merged: '点小勾查看投递状态与详情。',
-  'file-references': '原生附件发送前无法读取，Agent 已接收可用的文件引用。',
-  'missing-image': '这张图片无法发送，原消息仍可从发送队列移回草稿。',
+  waiting: '原消息已排队，等待发送。',
+  'terminal-confirmed': '输入已送入终端，等待核实 Agent 是否接收。',
+  admitted: 'Agent 已接收原消息。点小勾查看完整回执。',
+  merged: '原消息与接收记录已合为一张卡。点小勾查看投递详情。',
+  'file-references': '原生附件无法读取，Agent 已接收文件引用。',
+  'missing-image': '附件无法读取，可将原消息移回草稿后换图。',
 }
 const preferenceLabels: Record<ConversationConfirmedSendReceipt, string> = { keep: '保持卡片', compact: '安静一行（默认）', hide: '隐藏正常回执' }
 
 /** Local illustrative records, rendered by the original shared reader without sending or saving. */
 export function ConversationReceiptGallery() {
   const host = useClientUiPlatform()
-  const [phase, setPhase] = useState<ReceiptPhase>('waiting')
+  const [phase, setPhase] = useState<ReceiptPhase>('merged')
   const [showReceipts, setShowReceipts] = useState(true)
   const [confirmedReceipt, setConfirmedReceipt] = useState<ConversationConfirmedSendReceipt>('compact')
   const platform = useMemo(() => ({ ...host, conversationShowSendReceipts: showReceipts, conversationConfirmedSendReceipt: confirmedReceipt }), [host, showReceipts, confirmedReceipt])
@@ -89,18 +89,22 @@ export function ConversationReceiptGallery() {
       <h2 id="receipt-gallery-title"><SemanticIcon name="action.send" size={17} />发送回执对照</h2>
     </header>
     <SurfaceModeSwitch value={phase} options={phases} onChange={setPhase} active ariaLabel="发送回执阶段" />
-    <p className="receipt-gallery__explanation" role="status">{descriptions[phase]}</p>
-    <div className="receipt-gallery__preferences">
-      <label><input type="checkbox" checked={showReceipts} onChange={event => setShowReceipts(event.target.checked)} />显示发送回执</label>
-      <label>确认后<select aria-label="确认后回执呈现" value={confirmedReceipt} disabled={!showReceipts}
-        onChange={event => setConfirmedReceipt(event.target.value as ConversationConfirmedSendReceipt)}>
-        {CONVERSATION_CONFIRMED_SEND_RECEIPTS.map(value => <option key={value} value={value}>{preferenceLabels[value]}</option>)}
-      </select></label>
-    </div>
     <div className="receipt-gallery__conversation" aria-label="同一原输入的共享对话示例"><ClientUiProvider platform={platform}>
-      <ConversationView sessionId={sessionId} executionHostId={hostId} page={historyPage ?? null} records={reading.records} originalRecords={reading.originalRecords}
+      {/* A reviewer can move to an earlier snapshot. The live reader retains newer accepted history within one reading. */}
+      <ConversationView key={phase} sessionId={sessionId} executionHostId={hostId} page={historyPage ?? null} records={reading.records} originalRecords={reading.originalRecords}
         coverage={reading.timeline.coverage} active detailsOnlyMetadata sourceLabelsInDetails coverageSummary="示例来源"
         readPastedImage={readPastedImage} readHistoryResource={readHistoryResource} describeSpeaker={() => ({ name: 'You' })} />
     </ClientUiProvider></div>
+    <p className="receipt-gallery__explanation" role="status">{descriptions[phase]}</p>
+    <details className="receipt-gallery__display">
+      <summary>回执显示设置</summary>
+      <div className="receipt-gallery__preferences">
+        <label><input type="checkbox" checked={showReceipts} onChange={event => setShowReceipts(event.target.checked)} />显示发送回执</label>
+        <label>确认后<select aria-label="确认后回执呈现" value={confirmedReceipt} disabled={!showReceipts}
+          onChange={event => setConfirmedReceipt(event.target.value as ConversationConfirmedSendReceipt)}>
+          {CONVERSATION_CONFIRMED_SEND_RECEIPTS.map(value => <option key={value} value={value}>{preferenceLabels[value]}</option>)}
+        </select></label>
+      </div>
+    </details>
   </section>
 }
