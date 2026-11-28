@@ -200,8 +200,20 @@ it.each(['card', 'list'] as const)('keeps the original Result and a separate pen
   expect(focusMatchesState(context, ['recovery'])).toBe(true)
   await act(async () => root.render(<FocusContextRow context={context} selected={false} onSelect={choose} list={layout === 'list'} />))
   expect(container.querySelector('[data-focus-state-icon="results"]')).not.toBeNull()
-  expect(container.querySelector('[data-recovery="pending"]')?.textContent).toBe('Pending resume')
-  await act(async () => container.querySelector<HTMLButtonElement>(layout === 'list' ? 'button[data-session-id]' : '.focus-context__recovery-route')?.click())
+  const mark = container.querySelector('[data-recovery="pending"]')!
+  const route = container.querySelector<HTMLButtonElement>(layout === 'list' ? 'button[data-session-id]' : '.focus-context__recovery-route')!
+  expect(mark.querySelector('[data-semantic-icon="object.session-recovery"]')).not.toBeNull()
+  expect(mark.textContent).toBe('')
+  expect(route.getAttribute('aria-label')).toContain('Pending resume')
+  expect(route.getAttribute('aria-description')).toContain('confirmed idle window has expired')
+  expect(document.querySelector('[role="tooltip"]')).toBeNull()
+  await act(async () => {
+    mark.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
+    await new Promise(resolve => setTimeout(resolve, 325))
+  })
+  expect(document.querySelector('[role="tooltip"]')?.textContent).toContain('Pending resume')
+  expect(document.querySelector('[role="tooltip"]')?.textContent).toContain('confirmed idle window has expired')
+  await act(async () => route.click())
   expect(choose).toHaveBeenCalledWith(target.id, expect.anything())
   const updated = project({ ...state, sessions: [{ ...session, continuity: { ...continuation, kind: 'starting' } }] }).contexts[0]!
   expect(updated).toMatchObject({ bucket: 'results', stateLabel: 'Result', recovery: 'restoring' })

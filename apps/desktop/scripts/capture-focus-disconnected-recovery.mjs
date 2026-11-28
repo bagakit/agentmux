@@ -11,7 +11,7 @@ import { runProbeProcess, listProbeProcesses } from './probe-process.mjs'
 assert.equal(process.argv[2], '--evidence'); assert.ok(process.argv[3])
 const resumeMarks = process.argv[4] === '--resume-marks'
 assert.ok(process.argv.length === 4 || process.argv.length === 5 && resumeMarks)
-const expected = resumeMarks ? ['pending-resume-cards-wide.png','pending-resume-list-narrow.png']
+const expected = resumeMarks ? ['pending-resume-cards-wide.png','pending-resume-list-narrow.png','pending-resume-list-hover.png']
   : ['exited-placeless-wide.png','exited-close-wide.png','exited-stop-unconfirmed-narrow.png','unknown-stop-unconfirmed-narrow.png']
 const root = resolve(import.meta.dirname, '../../..'), desktop = join(root, 'apps/desktop'), evidence = resolve(process.argv[3])
 const fixture = join(desktop, 'scripts/fixtures/focus-disconnected-recovery')

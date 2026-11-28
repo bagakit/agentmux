@@ -33,7 +33,34 @@ app.whenReady().then(async () => { try {
     win.setContentSize(480, 760)
     await read('window.recoveryProof.showResumeMarks("list")')
     await until('compact Result row shows its own pending mark', `Boolean(document.querySelector('button[data-session-id="saved-result"] [data-recovery="pending"]'))`)
+    await until('the List view selector is painted', `[...document.querySelectorAll('button[aria-pressed="true"]')].some(node => node.textContent.trim() === 'List')`)
     await shot('pending-resume-list-narrow.png')
+    const mark = 'button[data-session-id="saved-result"] [data-recovery="pending"]'
+    const point = await read(`(() => { const rect = document.querySelector(${JSON.stringify(mark)}).getBoundingClientRect()
+      return { x: Math.round(rect.x + rect.width / 2), y: Math.round(rect.y + rect.height / 2) } })()`)
+    win.webContents.sendInputEvent({ type: 'mouseMove', ...point })
+    const hasPrompt = `[...document.querySelectorAll('[role="tooltip"]')].some(node => node.textContent.includes('Pending resume') && node.textContent.includes('confirmed idle window has expired'))`
+    await until('hover explains the original pending decision', hasPrompt)
+    await shot('pending-resume-list-hover.png')
+    await read(`document.querySelector('button[data-session-id="saved-result"]').blur()`)
+    win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' })
+    await until('the keyboard can dismiss the tooltip', `!(${hasPrompt})`)
+    win.webContents.sendInputEvent({ type: 'mouseMove', x: 2, y: 2 })
+    await read(`document.querySelector('button[data-bucket="working"][data-session-id]').focus()`)
+    const debuggerApi = win.webContents.debugger
+    debuggerApi.attach('1.3')
+    await debuggerApi.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true })
+    await debuggerApi.sendCommand('Input.dispatchKeyEvent', {
+      type: 'keyDown', key: 'ArrowDown', code: 'ArrowDown', windowsVirtualKeyCode: 40
+    })
+    try { await until('keyboard focus exposes the same reason', hasPrompt) } catch (error) {
+      result.keyboard = await read(`({ active: document.activeElement?.outerHTML.slice(0, 400),
+        documentFocused: document.hasFocus(), focusVisible: document.activeElement?.matches(':focus-visible'),
+        tooltips: [...document.querySelectorAll('[role="tooltip"]')].map(node => node.textContent) })`)
+      throw error
+    } finally {
+      debuggerApi.detach()
+    }
     result.passed = true
     return
   }
