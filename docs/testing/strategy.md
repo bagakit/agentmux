@@ -273,7 +273,9 @@ live daemon `SIGKILL` 发生在 Run 与 Attachment 仍活跃时；fixture 证明
 
 每次迭代开始时按 [定向成本方法](#资源与故障证据)审视受影响的维度，沿现有任务验收写清场景、负载、成本判据和命令。完成后核对清单的检查与覆盖，运行 `pnpm verify:quality-gates --update <模块目录>` 并提交该文件。已沿用的检查也要显式刷新。检查命令打印过期的模块；多个模块共同引用的验证入口变更后，各自复核更新。
 
-`pnpm verify:quality-gates` 是本机与 Verify CI 共用的入口。它检查模块是否有清单、指定测试或验证脚本文件是否存在，以及 `revision` 是否对应当前内容。指纹由模块文件的 Git 内容身份、直接引用的入口与验收维度生成。模块根 README 和 `docs/` 中的说明性 Markdown 沿文档验收，实际运行的 `.amux.prompt.md` 仍计入指纹。忽略构建产物随 Git 排除规则处理。具名验证的实际执行、收集非空、缺口是否可接受，以及结果对应的候选版本，继续由原验证和回执负责。
+`pnpm verify:quality-gates` 是本机与 Verify CI 共用的入口。它检查模块是否有清单、指定测试或验证脚本文件是否存在，以及 `revision` 是否对应当前内容。指纹由模块文件的 Git 内容身份、直接引用的入口与验收维度生成。模块根 README、`docs/` 中的说明性 Markdown 和 [Core 指南导航](../../packages/core/guides/README.md#maintaining-system-guides)走文档验收。实际生成指南的正文及 `.amux.prompt.md` 仍计入指纹。构建产物按 Git 忽略规则处理。
+
+稀疏检出时，未展开的普通文件按当前工作树索引里的 `skip-worktree` 记录核对。实际删除或被目录替换的文件不能沿用原记录。`--update` 只写已检出的清单。具名验证的实际执行、收集非空、缺口是否可接受，以及结果对应的候选版本，继续由原验证和回执负责。
 
 ## 任务验收与假绿防护
 
