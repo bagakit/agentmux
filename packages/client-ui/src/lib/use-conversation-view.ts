@@ -48,7 +48,7 @@ type ReadAttempt = { id: string; operation: Operation; background: boolean; expl
   localProgress?: { operation: Operation; sourceRead: ConversationSourceRead | null; loading: true } }
 type ObservationFailure = { error: Error; reobserved?: true }
 type RetainedFrame = { client: ConversationViewClient; key: string; snapshot: ConversationWindowSnapshot; historical: boolean; pending: PendingFrame | null; failures?: Map<string, ObservationFailure>; releaseView(): void }
-type ViewState = { snapshot: ConversationWindowSnapshot | null; loading: boolean; settledReads: number; operation: Operation | null; sourceRead: ConversationSourceRead | null; error: Error | null; errorOperation: { kind: Operation; retry?: ReadIntent } | null; sourceError: Error | null; observationError: Error | null; held: boolean; historical: boolean; newerAvailable: boolean }
+type ViewState = { snapshot: ConversationWindowSnapshot | null; loading: boolean; settledReads: number; operation: Operation | null; sourceRead: ConversationSourceRead | null; error: Error | null; errorOperation: { kind: Operation; retry?: ReadIntent | null } | null; sourceError: Error | null; observationError: Error | null; held: boolean; historical: boolean; newerAvailable: boolean }
 const empty = (): ViewState => ({ snapshot: null, loading: false, settledReads: 0, operation: null, sourceRead: null, error: null, errorOperation: null, sourceError: null, observationError: null, held: false, historical: false, newerAvailable: false })
 const errorOf = (error: unknown) => error instanceof Error ? error : new Error(String(error))
 /** Cancellation settles the owned opening even when transport returns its handle later. */
@@ -212,7 +212,10 @@ export function useConversationView(client: ConversationViewClient | null, refer
       ? { ...value, ...(!sameReader ? { error: null, errorOperation: null } : {}), loading: true, operation: parked ? 'resume' : 'latest', sourceRead: null } : { ...empty(), loading: true, operation: 'latest' })
     const signal = current.controller.signal
     const alive = () => owner.current === current && !signal.aborted
-    const latest = retainLatest ? prepareConversationLatest({ client, reference: ref,
+    // A parked frame can still be displayed after its Core window is gone.
+    // Only an accepted historical read enables preparation and cursor reuse.
+    let latest: ReturnType<typeof prepareConversationLatest> | undefined
+    const createLatest = () => retainLatest ? prepareConversationLatest({ client, reference: ref,
       limit: options.limit ?? 100, processDetails, inputProjection,
       hold: window => custody(client, ref, window),
       failed: error => {
@@ -280,6 +283,9 @@ export function useConversationView(client: ConversationViewClient | null, refer
         else resumeInterruptedCatchUp = false
         void read('changes', liveSource ? { liveSource } : {})
       }, 50)
+    }
+    const cancelReconnect = () => {
+      if (current.retryTimer) { clearTimeout(current.retryTimer); current.retryTimer = null }
     }
     const reconnect = () => {
       if (!alive() || current.retryTimer) return
@@ -433,7 +439,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
         note({ phase: 'watch-opened', watchId, attemptId, ...conversationDiagnosticFrame(snapshot) })
         reportObservationError(watchError(failures))
         current.retryDelay = 100
-        if (current.retryTimer) { clearTimeout(current.retryTimer); current.retryTimer = null }
+        cancelReconnect()
         if (oldHandle && oldWatchId) note({ phase: 'watch-closed', watchId: oldWatchId, reason: 'navigation', ...oldObserved?.frame })
         oldHandle?.dispose()
         installed.closed.addEventListener('abort', () => {
@@ -510,7 +516,6 @@ export function useConversationView(client: ConversationViewClient | null, refer
       }
       if (kind !== 'latest' && !current.snapshot || kind === 'older' && !current.snapshot?.window.navigation.older || kind === 'newer' && !current.snapshot?.window.navigation.newer) return Promise.resolve()
       if (kind !== 'changes' && kind !== 'resume' && !readOptions.background && !readOptions.sourceSupplement?.discovery) current.intent++
-      if (kind === 'latest' && sourceNotice) { sourceNotice = null; reportObservationError(watchError(current.failures)) }
       // An explicit navigation replaces only the related read, never its Run or
       // accepted frame. A late superseded reply cannot bind or commit a window.
       if (current.attempt && current.inFlight && !current.attempt.superseded) {
@@ -540,9 +545,9 @@ export function useConversationView(client: ConversationViewClient | null, refer
       const { latestOfAcceptedSource, liveSource, ...wireSelection } = selection
       const preparedLatest = kind === 'latest' && latestOfAcceptedSource && prior ? latest?.get(prior) : undefined
       const openingCursor = kind === 'changes' && !liveSource ? firstContentCursor(prior) : undefined
-      const retainedLatest = latestOfAcceptedSource ? prior?.window.navigation.latest : undefined
-      const originalScope = latestOfAcceptedSource ? committed.current.snapshot?.scope : prior?.scope
-      const originalNative = originalScope?.sources.find(source => source.kind === 'native')
+      const retainedLatest = latestOfAcceptedSource && latest ? prior?.window.navigation.latest : undefined
+      const originalFrame = latestOfAcceptedSource ? committed.current.snapshot : kind === 'reopen' ? prior : null
+      const originalNative = (originalFrame ?? prior)?.scope.sources.find(source => source.kind === 'native')
       // This consumer assembles a complete bounded frame before committing it.
       // Use the existing wire budget instead of fragmenting it into CLI-sized pages.
       const limit = options.limit ?? 100
@@ -713,12 +718,12 @@ export function useConversationView(client: ConversationViewClient | null, refer
               }
             }
             // A source can open across complete frames. Wire fragments have already been consumed.
-            let openingCursor = kind === 'reopen' && prior ? reopenedEpochCursor(prior, result.snapshot) : undefined
+            let openingCursor = originalFrame ? reopenedEpochCursor(originalFrame, result.snapshot) : undefined
             if (readOptions.sourceSupplement) {
               openingCursor = result.snapshot.coverage.flatMap(entry => entry.gaps).find(gap => gap.code === 'AGENT_CONVERSATION_SOURCE_OPENING')?.continuation
             } else if (kind === 'latest' && (prior || latestOfAcceptedSource)) {
               // Keep the displayed frame through an empty source opening. A settled empty source can replace it.
-              openingCursor = firstContentCursor(result.snapshot)
+              openingCursor ??= firstContentCursor(result.snapshot)
             }
             if (openingCursor) { sourceCursor = openingCursor; continue }
             complete = result.snapshot; frameSources.current.set(complete, { client, reference: ref })
@@ -736,13 +741,14 @@ export function useConversationView(client: ConversationViewClient | null, refer
           if (selection.record && !complete.units.some(unit => unit.records.some(record => record.id === conversationRecordId(selection.record!))))
             throw Object.assign(new Error('The requested original record is absent from this complete location window. The displayed window is retained.'), { code: 'CONTROL_PROTOCOL_ERROR' })
           note({ phase: 'assembly-complete', attemptId: attempt.id, operation: kind, ...conversationDiagnosticFrame(complete) })
-          if (base && kind !== 'latest') {
-            // Exact Host, source epoch and view identity precede revision arithmetic.
-            if ((kind !== 'reopen' && complete.window.id !== base.window.id) || !continuesOriginalScope(base, complete, kind === 'changes' || recovery === 'replay'))
-              throw Object.assign(new Error('The original conversation scope changed. Its displayed frame and position are retained.'), { code: 'CONTROL_PROTOCOL_ERROR' })
-            if (kind !== 'reopen' && (complete.window.revision < base.window.revision || recovery === 'continue' && complete.window.revision === base.window.revision))
-              throw Object.assign(new Error('This response did not advance the original conversation frame. Its displayed originals are retained.'), { code: 'CONTROL_PROTOCOL_ERROR' })
-          }
+          // Returning to the displayed source may bind an unknown captured
+          // epoch, but cannot replace a confirmed one, even on a fresh view.
+          const sameView = kind !== 'latest' && kind !== 'reopen' && base
+          if (originalFrame && !sameConversationReadingScope(originalFrame, complete, true) ||
+              sameView && (complete.window.id !== sameView.window.id || !continuesOriginalScope(sameView, complete, kind === 'changes' || recovery === 'replay')))
+            throw Object.assign(new Error('The original conversation scope changed. Its displayed frame and position are retained.'), { code: 'CONTROL_PROTOCOL_ERROR' })
+          if (sameView && (complete.window.revision < sameView.window.revision || recovery === 'continue' && complete.window.revision === sameView.window.revision))
+            throw Object.assign(new Error('This response did not advance the original conversation frame. Its displayed originals are retained.'), { code: 'CONTROL_PROTOCOL_ERROR' })
           if (!recovery) confirmSource(complete.coverage)
           // Core replays a frozen frame on resume. Keep the admitted object and its
           // presentation when the exact view and revision are already committed.
@@ -770,7 +776,8 @@ export function useConversationView(client: ConversationViewClient | null, refer
           current.snapshot = complete
           const wasHistorical = current.historical
           current.historical = Boolean(complete.window.anchor || complete.window.navigation.newer)
-          if (!current.historical) latest?.clear()
+          if (current.historical) latest ??= createLatest()
+          else latest?.clear()
           // Preloading older pages does not close a still-retained source head.
           // Returning from an evicted-head window must catch up its original cut.
           if (wasHistorical && !current.historical) current.dirty = true
@@ -830,6 +837,10 @@ export function useConversationView(client: ConversationViewClient | null, refer
             retireFirstViewWatch(complete.window.id)
           }
           replaceRetained({ client, key, snapshot: complete, historical: current.historical, pending: current.pending })
+          // An earlier discovery may finish during explicit refresh. Resolve its
+          // notice only with the accepted page, preserving any other watch error.
+          const resolvedNotice = kind === 'latest' ? sourceNotice : null
+          if (resolvedNotice) sourceNotice = null
           attempt.error = sourceError
           if (sourceError) { note({ phase: 'read-failed', attemptId: attempt.id, operation: kind, reason: 'source-unavailable', ...conversationDiagnosticFrame(complete) }); flush('failure') }
           // Resume replays the retained frame. It cannot replace the failed cut's
@@ -843,6 +854,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
             // The exact full-window recovery resolves its relative base failure.
             const recoveredBase = kind === 'resume' && (value.error as { code?: string } | null)?.code === 'AGENT_CONVERSATION_BASE_MISMATCH'
             return { ...value, ...(current.held ? {} : { snapshot: complete, historical: frame.historical, sourceError }), held: current.held,
+              ...(resolvedNotice && value.observationError === resolvedNotice ? { observationError: null } : {}),
               ...(current.held && sourceError ? { error: sourceError, errorOperation: { kind } }
                 : sourceError || kind === 'latest' || kind === 'reopen' || value.errorOperation?.kind === kind || recoveredBase ? { error: null, errorOperation: null } : {}),
               newerAvailable: kind === 'latest' || kind === 'changes' && !more && !current.held && !current.historical ? false : value.newerAvailable }
@@ -871,15 +883,31 @@ export function useConversationView(client: ConversationViewClient | null, refer
           releaseComplete()
           // A rejected operation takes precedence only while its error is visible.
           // It must not replace a failed source's intent on the accepted window.
-          let retry: ReadIntent = { kind, selection, directional: readOptions.directional }
+          let retry: ReadIntent | null = { kind, selection, directional: readOptions.directional }
           const code = (error as { code?: string })?.code
           if (code === 'AGENT_CONVERSATION_BASE_MISMATCH') retry = { kind: 'resume' }
+          if (code === 'AGENT_CONVERSATION_VIEW_EXPIRED' && current.historical && (request.view || adjacent || retainedLatest || change)) {
+            // This cursor no longer denotes a readable operation. The
+            // displayed source is still available for an explicit new read.
+            retry = null
+            latest?.clear()
+            latest = undefined
+          }
           // A parked current view is a disposable reader, not a durable source.
           // Rebuild it once from the original source; the normal commit guard
           // still owns reading position, selection and the displayed frame.
           if (code === 'AGENT_CONVERSATION_VIEW_EXPIRED' && !current.historical) {
             retry = { kind: 'reopen' }
             reopenExpired = kind === 'resume' || readOptions.reactivating === true
+            // Reactivation reads and observes the same parked view in parallel.
+            // Once the read confirms expiry, only the replacement can reconnect.
+            if (reopenExpired) {
+              if (firstViewWatch && firstViewWatch.viewId === prior?.window.id) {
+                firstViewWatch.controller.abort()
+                firstViewWatch = null
+              }
+              cancelReconnect()
+            }
             if (readOptions.yieldLiveSource && liveSource) {
               pendingLiveSources.set(conversationSourceKey(liveSource), liveSource)
               current.dirty = true
@@ -932,7 +960,6 @@ export function useConversationView(client: ConversationViewClient | null, refer
       void read('changes', {}, false, { reactivating: true })
       void openFirstViewWatch(parked.snapshot, String(attempts), undefined)
     } else {
-      prepareLatestWhileReadingHistory()
       if (!parked && initialRecord) void read('latest', { record: initialRecord })
       else void read(parked ? 'resume' : 'latest')
     }
@@ -946,7 +973,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
       current.pending?.admission?.cancel()
       if (retained.current && sameObservedWindow(retained.current.snapshot)) retained.current.failures = current.failures
       latest?.clear()
-      current.controller.abort(); if (current.timer) clearTimeout(current.timer); if (current.retryTimer) clearTimeout(current.retryTimer)
+      current.controller.abort(); if (current.timer) clearTimeout(current.timer); cancelReconnect()
       current.handle?.dispose()
       if (owner.current === current) owner.current = null
     }
@@ -989,7 +1016,8 @@ export function useConversationView(client: ConversationViewClient | null, refer
   const selectRecord = useCallback((record: NonNullable<ConversationTimelineReadInput['record']>, readOptions?: ConversationReadOptions) => operation.current('latest', { record }, false, readOptions), [])
   const reveal = useCallback((anchor: NonNullable<ConversationTimelineReadInput['anchor']>) => operation.current('latest', { anchor }), [])
   const refresh = useCallback((options?: { afterActivation?: boolean }) => readExplicitly({ kind: 'latest' }, options?.afterActivation), [readExplicitly])
-  const returnToLatest = useCallback(() => operation.current('latest', { latestOfAcceptedSource: true }), [])
+  const returnToLatest = useCallback((options?: { afterActivation?: boolean }) =>
+    readExplicitly({ kind: 'latest', selection: { latestOfAcceptedSource: true } }, options?.afterActivation), [readExplicitly])
   const resume = useCallback(() => operation.current(owner.current?.snapshot ? 'resume' : 'latest'), [])
   const settle = useCallback(async () => {
     const current = owner.current, request = current?.request, attempt = current?.attempt, pending = current?.inFlight
@@ -1036,6 +1064,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
     // A Retry retained by a previous reader cannot act on its replacement.
     if (committed.current.key !== key || committed.current.client !== client) return Promise.resolve()
     const { state: value, snapshot } = committed.current
+    if (value.errorOperation?.retry === null) return Promise.resolve()
     const recoverObservation = Boolean(value.observationError)
     const intent: ReadIntent = (snapshot || !options?.afterActivation) && recoverObservation && !value.error && !value.sourceError
       ? { kind: 'resume' }
@@ -1069,5 +1098,5 @@ export function useConversationView(client: ConversationViewClient | null, refer
   const errorOperation = state.errorOperation?.kind ?? null
   const fullOperation = (state.error as (Error & { code?: string }) | null)?.code === 'AGENT_CONVERSATION_WINDOW_FULL' ? errorOperation : null
   const windowFullDirection = fullOperation === 'older' ? 'earlier' as const : fullOperation === 'newer' ? 'newer' as const : null
-  return { ...state, ...progress, windowFullDirection, error: state.error ?? state.sourceError, errorOperation, snapshot, reading, loading: active && (state.loading || Boolean(progress)), explicitReading: active && attempt?.explicit === true, hasMore: Boolean(snapshot?.window.navigation.older), hasNewer: Boolean(snapshot?.window.navigation.newer), openProcessGroup, readProcessDetail, earlier, newer, readDirection, refresh, returnToLatest, resume, settle, changes, retry, inspect, acceptHeld, selectSource, completeFirstSource, selectRecord, reveal, noteDiagnostic }
+  return { ...state, ...progress, windowFullDirection, error: state.error ?? state.sourceError, errorOperation, snapshot, reading, loading: active && (state.loading || Boolean(progress)), explicitReading: active && attempt?.explicit === true, hasMore: Boolean(snapshot?.window.navigation.older), hasNewer: Boolean(snapshot?.window.navigation.newer), openProcessGroup, readProcessDetail, earlier, newer, readDirection, refresh, returnToLatest, resume, settle, changes, retry: state.errorOperation?.retry === null ? null : retry, inspect, acceptHeld, selectSource, completeFirstSource, selectRecord, reveal, noteDiagnostic }
 }

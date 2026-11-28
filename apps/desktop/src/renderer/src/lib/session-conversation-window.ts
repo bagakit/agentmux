@@ -317,7 +317,15 @@ export function useSessionConversationWindow(reading: ConversationReading | unde
   const canOpenFreshCurrent = Boolean(view.snapshot && (staleWindow || originalVersionUnavailable(readErrorCode)
     || observationSourceChanged
     || view.sourceError && view.snapshot.coverage.some(source => source.current === 'unavailable' && source.gaps.some(gap => originalVersionUnavailable(gap.code)))))
-  const expiredHistorical = view.historical && (view.error as { code?: string } | null)?.code === 'AGENT_CONVERSATION_VIEW_EXPIRED'
+  const showCurrent = () => {
+    binding.current.requested = bindingKey
+    cancelCoverage()
+    markNavigation('latest')
+    const retainedLatest = view.snapshot?.window.navigation.latest && !previousSource && !bindingChanged
+    const discover = view.retry && !retainedLatest && error && (!staleWindow || previousSource || bindingChanged)
+    void (discover ? view.refresh() : view.returnToLatest())
+  }
+  const retry = view.retry ?? showCurrent
   const boundaryIndex = nativeMetadata.findIndex(item => item.id === boundary.current)
   const previousRecord = nativeMetadata[boundaryIndex - 1]
   const session = { page, projection, settledReads: view.settledReads, acceptHeld: view.acceptHeld, presentationIntent: presentationIntent.current, snapshot: view.snapshot, readActivity: { sourceRead: view.sourceRead, loading: view.loading }, openProcessGroup: view.openProcessGroup, readProcessDetail: view.readProcessDetail, inspect: view.inspect, noteDiagnostic: view.noteDiagnostic, capturedSnapshot: projection?.captured,
@@ -333,28 +341,17 @@ export function useSessionConversationWindow(reading: ConversationReading | unde
     windowFullDirection, readEarlier, readNewer: () => { cancelCoverage(); void navigate('newer') },
     refreshOriginal: () => {
       cancelCoverage()
-      if (error || view.observationError) void view.retry()
+      if (error || view.observationError) retry()
       else { intent.current = 'live'; void view.returnToLatest() }
     },
     canReadDirection, prepareDirection, cancelCoverage,
-    retryLabel: expiredHistorical ? 'Read current records' : 'Retry',
-    retry: () => {
-      if (expiredHistorical) {
-        const original = view.snapshot?.scope.sources.find(source => source.kind === 'native')
-        selectSource(original?.kind === 'native' ? { providerId: original.providerId, nativeSessionId: original.nativeSessionId } : undefined)
-      } else void view.retry()
-    }, showLatestAutomatically: () => { if (view.held) view.acceptHeld(); else if (!view.error && !view.historical && view.newerAvailable) void navigate('changes') },
+    retryLabel: view.retry ? 'Retry' : 'Read current records',
+    retry, showLatestAutomatically: () => { if (view.held) view.acceptHeld(); else if (!view.error && !view.historical && view.newerAvailable) void navigate('changes') },
     selectRecord: (record: ConversationItemRef, readOptions?: ConversationReadOptions) => {
       intent.current = 'record'; boundary.current = null; cancelCoverage()
       return view.selectRecord(record, readOptions)
     },
-    showCurrent: () => {
-      binding.current.requested = bindingKey
-      cancelCoverage()
-      markNavigation('latest')
-      const retainedLatest = view.snapshot?.window.navigation.latest && !previousSource && !bindingChanged
-      void (!retainedLatest && error && (!staleWindow || previousSource || bindingChanged) ? view.refresh() : view.returnToLatest())
-    },
+    showCurrent,
     showCurrentSource: () => selectSource(currentSource), showPreviousSource: () => selectSource(handleSource(reading?.nativeSourceFacts?.nativeConfirmation?.previousNativeHandle)) }
   if (!range) return session
   // Activity presents the range Reader's accepted frame while its live view stays inactive.

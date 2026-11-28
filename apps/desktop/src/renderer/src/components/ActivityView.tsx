@@ -1120,7 +1120,8 @@ export function ActivityView({
     id: 'question-answers', label: 'Current question answers',
     kind: answers.error ? 'read' : conversationObservationKind(answers.observationError!, answers.inspect().watch.closed),
     reasons: [(answers.error ?? answers.observationError)!.message], loading: answers.loading,
-    ...(answers.error ? { actionLabel: 'Retry current question answers' } : {}), onAction: answers.retry
+    ...(answers.error ? { actionLabel: answers.retry ? 'Retry current question answers' : 'Read current question answers' } : {}),
+    onAction: answers.retry ?? answers.returnToLatest
   })
   const readFailure = conversationReading && readingIssues.length > 0 ? <ConversationReadingFeedback phase="interrupted"
     scope={JSON.stringify(['conversation-reading', executionHostId, sessionId, conversationReading.identity])}

@@ -248,7 +248,7 @@ function MobileMoteGroupThread({ client, thread, openHttpLink }: {
   const issue = reading.error ?? reading.observationError
   return <section className="mobile-mote-groups__thread" aria-label="群内 Agent 原会话">
     {issue && <Notice tone="warning" density="compact" messageRole="status"
-      actions={<Button type="button" onClick={() => void reading.refresh()}>重读原会话</Button>}>{issue.message}</Notice>}
+      actions={<Button type="button" onClick={() => void (reading.retry ?? reading.returnToLatest)()}>{reading.retry ? '重读原会话' : '读取当前记录'}</Button>}>{issue.message}</Notice>}
     {content ? <ConversationView sessionId={thread.agentSessionId} executionHostId={thread.hostId} records={content.records} originalRecords={content.originalRecords}
       page={content.historyPage ?? null} coverage={content.timeline.coverage} coverageSummary="阅读范围与来源" showInputSource={false}
       detailsOnlyMetadata sourceLabelsInDetails active={Boolean(client)} readProcessDetail={reading.readProcessDetail}

@@ -20,7 +20,7 @@ export function mobileConversationStatusLabel(status: MobileConversationStatus |
   if (!status) return null
   if (status.connection.state !== 'connected' || status.connection.issue) return 'Mac 连接需要查看'
   if (status.metadata.issue || status.metadata.state === 'unconfirmed') return '对话信息待确认'
-  if (status.readingIssue) return '对话记录读取需要重试'
+  if (status.readingIssue) return status.retryReading ? '对话记录读取需要重试' : '对话记录暂未更新'
   if (status.agentIssue) return 'Agent 有状态说明'
   if (status.metadata.state === 'retired') return '历史对话'
   if (status.metadata.state === 'deleted') return '对话记录已删除'
@@ -36,7 +36,7 @@ export function MobileConversationStatusDetails({ status, onConnection, returnTo
     void action(Boolean(returnToConversation))
     returnToConversation?.()
   }
-  const readLabel = retryReading ? '读取当前记录' : '重新读取对话'
+  const readLabel = status.readingIssue ? '读取当前记录' : '重新读取对话'
   return <section className="mobile-session-diagnostic" data-conversation-status={status.metadata.state}>
     <h3>{historical ? '历史对话' : status.metadata.state === 'deleted' ? '对话记录已删除' : '对话状态'}</h3>
     {historical ? <p>这段对话已转入历史，内容仍可阅读。对话身份和当前草稿仍保留。</p>

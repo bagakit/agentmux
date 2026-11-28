@@ -716,7 +716,7 @@ export function MobileConversationSurface({ client, agentSessionId, draftScope, 
         {reading.hasNewer && <button className="mobile-reading-action" disabled={reading.reading} onClick={() => { gesture.cancel(); void reading.newer() }}>较新消息</button>}
         {inShellSlot(statusTarget, visible && reading.explicitReading
           ? <span className="mobile-conversation-read-status" role="status">正在重读…</span>
-          : reading.retryReading ? <span className="mobile-conversation-read-status" role="status">{reading.failedOperation ? '读取失败' : '读取未确认'}</span>
+          : reading.notice ? <span className="mobile-conversation-read-status" role="status">{reading.failedOperation ? '读取失败' : '读取未确认'}</span>
           : conversationStatus.metadata.state === 'retired' ? <span className="mobile-conversation-history-state">历史对话</span> : workingObservedAt !== undefined ? <span className="mobile-active-state" role="status" data-activity-current={currentActivity}
           title={`最后观察：${new Date(workingObservedAt).toLocaleString()}`}><SemanticIcon name="status.presence-working" size={5} />{currentActivity ? '正在执行' : '最近观察：执行中'}</span> : null)}
         {inShellSlot(noticeTarget, !moteDirectAgent && moteTarget ? <MobileMoteSourceNotice roleIssue={moteMainIssue} readingIssue={moteDialogue?.issue} configurationIssue={moteConfigurationIssue}

@@ -133,15 +133,18 @@ export function useHostedConversation(client: MobileConversationClient | null, i
     void sessionMetadata()
     return () => { live = false; if (expiry) clearTimeout(expiry); document.removeEventListener('visibilitychange', foreground); unlisten?.() }
   }, [client, id, active, activityOwner, view.resume, answers.resume, hasQuestion, readMetadata])
-  const refresh = useCallback(async (includeMetadata = true, afterActivation = false) => {
-    await Promise.all([view.refresh({ afterActivation }), ...(includeMetadata ? [readMetadata()] : [])])
-  }, [view.refresh, readMetadata])
   const readError = view.windowFullDirection ? view.sourceError : view.error
-  const failedRead = Boolean(readError || view.observationError)
-  const failedAnswers = Boolean(answers.error || answers.observationError)
+  // An expired history operation can only return within its accepted source.
+  // Ordinary explicit refresh must still discover a newly confirmed source.
+  const readCurrent = view.retry === null ? view.returnToLatest : view.refresh
+  const refresh = useCallback(async (includeMetadata = true, afterActivation = false) => {
+    await Promise.all([readCurrent({ afterActivation }), ...(includeMetadata ? [readMetadata()] : [])])
+  }, [readCurrent, readMetadata])
+  const retryView = readError || view.observationError ? view.retry : null
+  const retryAnswers = answers.error || answers.observationError ? answers.retry : null
   const retryReading = useCallback(async (afterActivation = false) => {
-    await Promise.all([failedRead && view.retry({ afterActivation }), failedAnswers && answers.retry({ afterActivation })])
-  }, [failedRead, view.retry, failedAnswers, answers.retry])
+    await Promise.all([retryView?.({ afterActivation }), retryAnswers?.({ afterActivation })])
+  }, [retryView, retryAnswers])
   const activity = active && selected.activity?.owner === activityOwner &&
     selected.activity.hostId === selected.session?.hostId && selected.activity.runId === selected.session?.run.runId ? selected.activity.observation : null
   return { id: selected.id, metadataClient: selected.owner, agentIssue: selected.agentIssue, session: selected.session, metadata: selected.metadata, disconnected: selected.disconnected, activity, openProcessGroup: view.openProcessGroup, readProcessDetail: view.readProcessDetail, held: view.held, acceptHeld: view.acceptHeld, page: reading?.historyPage ?? null, timeline: reading?.captured ?? null, projection: reading,
@@ -150,5 +153,5 @@ export function useHostedConversation(client: MobileConversationClient | null, i
     pageOwner: view.snapshot ? pageOwner.current?.owner ?? null : null, answerContext, reading: view.loading, explicitReading: view.explicitReading || answers.explicitReading,
     olderWindow: view.historical, capturedHasMore: view.hasMore, newerAvailable: view.newerAvailable || view.held,
     notice: [readError, view.observationError, answers.error, answers.observationError].flatMap(error => error ? [error.message] : []).join('\n') || null,
-    refresh, retryReading: failedRead || failedAnswers ? retryReading : null, returnToLatest: view.returnToLatest, older: view.earlier, newer: view.newer, hasNewer: view.hasNewer }
+    refresh, retryReading: retryView || retryAnswers ? retryReading : null, returnToLatest: view.returnToLatest, older: view.earlier, newer: view.newer, hasNewer: view.hasNewer }
 }
