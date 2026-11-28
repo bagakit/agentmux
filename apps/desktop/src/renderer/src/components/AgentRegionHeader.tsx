@@ -154,7 +154,7 @@ export function AgentRegionHeader({ name, executorLabel, sessionId, sessionKind,
     nativeSourceRecoveryLabel={nativeSource.recoveryLabel}
     extensions={{ controls: currentConversationActions, forkAction,
       workface: entries.some(entry => ['layout', 'swaps', 'promote', 'window'].includes(entry.kind))
-        ? <AgentWorkfaceMenu entries={entries} /> : null,
+        ? <AgentWorkfaceMenu entries={entries} mode={sessionKind} /> : null,
       connections: entries.some(entry => entry.kind === 'connector-group') ? entries.filter(entry => entry.kind === 'connector-group')
         .map((entry, index) => <RegionMenuEntryView key={index} entry={entry} index={index} nested
           Item={Menu.Item} Separator={Menu.Separator} Group={Menu.Group} Label={Menu.Label}

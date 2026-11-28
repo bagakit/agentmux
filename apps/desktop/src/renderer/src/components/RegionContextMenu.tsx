@@ -167,7 +167,7 @@ export function RegionSwapMenuRows({ entries, Item }: {
 }) {
   return <>{entries.map(target => <Item key={target.targetRegionId} className="tab-context-menu__item"
     textValue={target.label} title={target.label} onSelect={target.onSelect}>
-    <span>{target.label}</span>
+    <ThemeActionReplaceIcon size={14} aria-hidden="true" /><span>{target.label}</span>
   </Item>)}</>
 }
 
