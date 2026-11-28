@@ -10,8 +10,10 @@ export default defineConfig({ ...base, cacheDir: '.cache/conversation-detail-lev
     const mutant = process.env.AGENTMUX_DETAIL_LEVEL_MUTANT
     const edit: [string, string] | null = mutant === '1' && file.endsWith('/lib/conversation-detail-level.ts')
       ? ["native?.item.recordPurpose === 'system-event'", 'false']
-      : mutant === 'scan-unrelated-range' && file.endsWith('/components/ConversationDetailRecord.tsx')
-        ? ['if (range && conversationRangeIntersects(reader, range))', 'if (range)']
+      : mutant === 'lose-parked-protection' && file.endsWith('/components/ConversationView.tsx')
+        ? ['    if (parkedDetail) return parkedDetail.keys\n', '']
+        : mutant === 'requery-reading-selection' && file.endsWith('/components/ConversationDetailRecord.tsx')
+          ? ['  protectAncestors(selection.focused)', '  reader.ownerDocument.defaultView?.getSelection()\n  protectAncestors(reader.ownerDocument.activeElement)']
         : mutant === 'rebuild-original-index' && file.endsWith('/components/ConversationView.tsx')
           ? [' : []), [showReading, layout.originalRecords])', ' : []))']
           : mutant === 'keep-old-original-index' && file.endsWith('/components/ConversationView.tsx')

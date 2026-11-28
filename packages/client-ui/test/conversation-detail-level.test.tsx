@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { AgentSessionHistoryPage, AgentSessionHistoryItem, AgentTimelineItem } from '@agentmux/core'
 import { ConversationView } from '../src/components/ConversationView.js'
+import { protectedConversationDetailRecords } from '../src/components/ConversationDetailRecord.js'
 import { NativeProcessObservation } from '../src/components/NativeProcessObservation.js'
 import { ClientUiProvider, type ClientUiPlatform } from '../src/platform.js'
 import { projectConversationReading } from '../src/lib/conversation-records.js'
@@ -25,8 +26,8 @@ let host: HTMLDivElement, root: Root
 const platform: ClientUiPlatform = { copyText: async () => true, overlayContainer: () => document.body, bindComposerFocus: () => () => {}, renderMessageAvatar: () => null, renderProjectIcon: () => null, renderProjectLabel: () => null, renderIcon: () => null }
 beforeEach(() => { vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true); host = document.createElement('div'); document.body.append(host); root = createRoot(host) })
 afterEach(async () => { await act(async () => { getSelection()?.removeAllRanges(); root.unmount() }); host.remove(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
-async function draw(level: ConversationDetailLevel, value = frame()) {
-  await act(async () => root.render(<ClientUiProvider platform={{ ...platform, conversationDetailLevel: level }}><ConversationView sessionId={sid} executionHostId="local" {...value}
+async function draw(level: ConversationDetailLevel, value = frame(), active = true) {
+  await act(async () => root.render(<ClientUiProvider platform={{ ...platform, conversationDetailLevel: level }}><ConversationView sessionId={sid} executionHostId="local" {...value} active={active}
     renderProcess={props => <NativeProcessObservation {...props} compact />} /><textarea aria-label="Original draft" defaultValue="Unsent original" /></ClientUiProvider>))
 }
 function node(id: string) { const row = host.querySelector<HTMLElement>(`[data-native-record-id="${id}"],[data-timeline-id="${id}"]`); expect(row, id).not.toBeNull(); return row! }
@@ -162,6 +163,47 @@ it.each(['within a record', 'across the reader boundary'])('keeps selected raw d
   if (scope === 'within a record') {
     expect(queries.mock.calls.filter(([selector]) => selector === '[data-conversation-layout-key]')).toHaveLength(0)
   }
+})
+
+it('protects the original detail from reading facts without querying document selection again', async () => {
+  await draw('system')
+  await openUsageProcess()
+  const reader = host.querySelector<HTMLElement>('.conversation-native-thread')!
+  const original = node('system').closest<HTMLElement>('[data-conversation-layout-key]')!
+  const target = original.querySelector<HTMLButtonElement>('button')!
+  const key = original.dataset.conversationLayoutKey!
+  const selection = vi.spyOn(window, 'getSelection')
+  const focus = vi.spyOn(document, 'activeElement', 'get')
+  expect(protectedConversationDetailRecords(reader, new Set([key]), {
+    focused: null, isCollapsed: false, rangeCount: 1,
+    ranges: [{ start: target, startOffset: 0, end: target, endOffset: target.childNodes.length }],
+  })).toEqual(new Set([key]))
+  expect(protectedConversationDetailRecords(reader, new Set([key]), {
+    focused: target, isCollapsed: true, rangeCount: 0, ranges: [],
+  })).toEqual(new Set([key]))
+  expect(selection).not.toHaveBeenCalled()
+  expect(focus).not.toHaveBeenCalled()
+})
+
+it.each(['before', 'while'])('retains the selected original detail when the preference changes %s parking', async timing => {
+  const value = frame([system, peer], [])
+  await draw('system', value)
+  await openUsageProcess()
+  const row = node('system')
+  await act(async () => row.querySelector<HTMLButtonElement>('[data-observation-step-id]')!.click())
+  const body = row.querySelector('.log-turn__body')!
+  const range = document.createRange()
+  range.selectNodeContents(body.querySelector('p')!.firstChild!)
+  await act(async () => { getSelection()!.addRange(range); document.dispatchEvent(new Event('selectionchange')) })
+  if (timing === 'before') await draw('simple', value)
+  expect(shown(row)).toBe(true)
+  await draw('simple', value, false)
+  expect(shown(row)).toBe(true)
+  await draw('simple', value)
+  expect(row.querySelector('.log-turn__body')).toBe(body)
+  expect(getSelection()!.getRangeAt(0)).toBe(range)
+  await act(async () => { getSelection()!.removeAllRanges(); document.dispatchEvent(new Event('selectionchange')) })
+  expect(shown(row)).toBe(false)
 })
 
 it('does no record enumeration for outside selection and keeps local keyboard focus', async () => {
