@@ -1,6 +1,7 @@
 import type { AgentInteractionLabels } from '@agentmux/client-ui/components/AgentInteractionCard'
 
 export const mobileInteractionLabels: AgentInteractionLabels = {
+  once: '仅本次', always: '持续', scopeUnknown: '效力未知',
   readOnly: '只读 · 请回到对应对话答复', sending: '正在发送答复…', completed: '请求已完成',
   unknown: '答复是否送达尚未确认', saved: '答复已保存 · 投递待确认', awaiting: '已答复 · 等待确认',
   pending: '等待确认', unavailable: '暂时无法答复 · 可查看对话', needed: '需要你答复',

@@ -1,8 +1,10 @@
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 import type { AgentMuxHostedClient } from '@agentmux/core/hosted'
-import type { AgentMuxAgentSession, AgentMuxInteractionRequest, AgentMuxInteractionResponse } from '@agentmux/core'
+import type { AgentMuxAgentSession, AgentMuxInteractionRequest, AgentMuxInteractionResponse, AgentMuxPermissionOption } from '@agentmux/core'
 import { mintObjectId } from '@agentmux/core/object-id'
 import { isAffirmative, permissionPlan, questionPlan } from '@agentmux/client-ui/agent-interaction-plan'
+import { PermissionOptionText } from '@agentmux/client-ui/components/AgentInteractionCard'
+import { mobileInteractionLabels } from '../presentation/interaction'
 import { SemanticIcon } from '@agentmux/client-ui/icons'
 import type { MobileObjectIdentity } from './MobileIdentity'
 import { mobileMoteInputSource } from '../conversation/mote-input-source'
@@ -13,7 +15,7 @@ import { useMobileWebUpdateSafetyOwner } from '../mobile-web/update-safety'
 /** Choices that fit one tap on a ticket; anything larger opens the conversation. */
 const MAX_PERMISSION_OPTIONS = 3, MAX_QUESTION_OPTIONS = 4
 
-export type MobileTicketChoice = { id: string; label: string; primary: boolean; response: AgentMuxInteractionResponse }
+export type MobileTicketChoice = { id: string; label: string; permission?: AgentMuxPermissionOption; primary: boolean; response: AgentMuxInteractionResponse }
 
 /** The open request's choices from the shared answer plan; null when one tap cannot hold them. */
 export function mobileTicketChoices(request: AgentMuxInteractionRequest | undefined): { title: string; choices: MobileTicketChoice[] } | null {
@@ -22,7 +24,7 @@ export function mobileTicketChoices(request: AgentMuxInteractionRequest | undefi
     if (!request.options.length || request.options.length > MAX_PERMISSION_OPTIONS) return null
     const once = request.options.some(option => option.kind === 'allow-once')
     return { title: request.title, choices: permissionPlan(request).choices.map(({ option, response }) => ({
-      id: option.id, label: option.label, primary: once ? option.kind === 'allow-once' : isAffirmative(option), response })) }
+      id: option.id, label: option.label, permission: option, primary: once ? option.kind === 'allow-once' : isAffirmative(option), response })) }
   }
   if (request.canDecline || request.questions.length !== 1 || request.questions[0]?.acceptsText) return null
   const { question, choices } = questionPlan(request)
@@ -94,7 +96,9 @@ export function MobileNeedsYouAnswer({ client, connected, agentSessionId, identi
       <p className="mobile-ticket-answer__title">{plan.title}</p>
       <div className="mobile-ticket-answer__choices" role="group" aria-label={plan.title}>
         {plan.choices.map(choice => <button key={choice.id} type="button" className={choice.primary ? 'is-primary' : undefined}
-          aria-pressed={phase !== 'rejected' && chosen?.requestKey === requestKey && chosen?.choiceId === choice.id} disabled={responseDisabled || sending} onClick={() => { void choose(choice) }}>{choice.label}</button>)}
+          aria-pressed={phase !== 'rejected' && chosen?.requestKey === requestKey && chosen?.choiceId === choice.id} disabled={responseDisabled || sending} onClick={() => { void choose(choice) }}>
+          {choice.permission ? <PermissionOptionText option={choice.permission} labels={mobileInteractionLabels} /> : choice.label}
+        </button>)}
       </div>
       {phase === 'rejected' && <p className="mobile-ticket-answer__issue" role="status">没能答复，可以再试一次</p>}
     </div>

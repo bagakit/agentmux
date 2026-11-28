@@ -31,6 +31,7 @@
   border: 1px solid var(--mobile-hairline); border-radius: 999px; background: var(--mobile-group); color: var(--text); font-size: var(--fs-meta); font-weight: 600;
   transition: transform var(--dur-fast) ease, background-color var(--dur-fast) ease, opacity var(--dur-fast) ease; }
 .mobile-ticket-answer__choices > button.is-primary { border-color: transparent; background: var(--mobile-accent); color: var(--bg); }
+.mobile-ticket-answer__choices > button:has(.agent-interaction__grant-text) { flex-basis: 116px; border-radius: var(--mobile-radius); padding-block: var(--sp-2); white-space: normal; }
 .mobile-ticket-answer__choices > button:active:not(:disabled) { transform: scale(.96); }
 .mobile-ticket-answer__choices > button:disabled { opacity: .5; }
 .mobile-ticket-answer__choices > button[aria-pressed='true']:disabled { opacity: 1; }
