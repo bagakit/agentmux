@@ -48,7 +48,7 @@ try {
   ] : [
     ['ordinary ensureMote', 'apps/desktop/src/main/scratch-topics.ts', /api\.scratch\.ensureMote\(SCRATCH_WORKSPACE_ID, PMO_TEAMS_TOPIC_ID\)/],
     ['delete final service', 'apps/desktop/src/main/workspace-files.ts', /(?:await )?files\.delete\(/],
-    ['Renderer deletePath', 'apps/desktop/src/renderer/src/store.ts', /(?:await |void )?deletePath\(/]
+    ['Renderer prepareDeletePath', 'apps/desktop/src/renderer/src/store.ts', /prepareDeletePath\(/]
   ]
   for (const [symbol, definition, pattern] of callers) {
     const hits = []

@@ -220,7 +220,7 @@ describe('每个写入面真的让目标 Workspace 的计数前进，且只动�
     await useAppStore.getState().createPath({ path: 'doomed', kind: 'directory' })
     const afterCreate = revisions()[SCRATCH_WORKSPACE_ID]!
 
-    await useAppStore.getState().deletePath('doomed')
+    await useAppStore.getState().prepareDeletePath('doomed', 'directory').then(commit => commit())
 
     expect(
       revisions()[SCRATCH_WORKSPACE_ID],

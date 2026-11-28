@@ -373,7 +373,7 @@ describe('file mutation resource reconciliation', () => {
     expect(explorerProjectionWrites).toBe(2)
     unsubscribe()
 
-    await useAppStore.getState().deletePath('src/final')
+    await useAppStore.getState().prepareDeletePath('src/final', 'directory').then(commit => commit())
     const deleted = useAppStore.getState()
     expect(deleted.tabs[neighbor.id]).toEqual(neighbor)
     expect(deleted.tabs[child.id]).toBeUndefined()
@@ -434,7 +434,7 @@ describe('file mutation resource reconciliation', () => {
       content: ''
     })
     expect(useAppStore.getState().dirtyDocuments[documentKey(workspace.id, path)]).toBeUndefined()
-    await useAppStore.getState().deletePath(path)
+    await useAppStore.getState().prepareDeletePath(path, 'file').then(commit => commit())
   })
 
   it('reveals a directory in the file tree instead of opening it as a document', async () => {
@@ -482,6 +482,6 @@ describe('file mutation resource reconciliation', () => {
     expect(state.workspaceTool).toBe('files-branches')
     expect(state.toolsOpen).toBe(true)
 
-    await useAppStore.getState().deletePath(directoryPath.split('/')[0]!)
+    await useAppStore.getState().prepareDeletePath(directoryPath.split('/')[0]!, 'directory').then(commit => commit())
   })
 })

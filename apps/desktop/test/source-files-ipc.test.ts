@@ -125,7 +125,7 @@ it.each([
   })
   cleanup.push(() => reply.resolve())
   const original = action === 'mkdir' ? owner.mkdir(workspace.id, destination)
-    : action === 'move' ? owner.move(workspace.id, path, destination) : owner.delete(workspace.id, path)
+    : action === 'move' ? owner.move(workspace.id, path, destination) : owner.prepareDelete(workspace.id, path, 'file').then(commit => commit())
   const finished = vi.fn()
   void original.then(finished, () => {})
   await produced.promise

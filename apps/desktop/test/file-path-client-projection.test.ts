@@ -617,7 +617,7 @@ it.runIf(business)('original GUI mkdir, file creation, directory move and delete
   expect(f.store.getState().tabs[tab.id]?.regions[regionId]).toMatchObject({ path: 'moved/child.txt' })
   expect(f.store.getState().documents[key]).toBeUndefined()
   expect(await readFile(join(f.source.project, 'moved', 'child.txt'), 'utf8')).toBe('Original nested body')
-  await f.store.getState().deletePath('moved', f.workspace.id)
+  await f.store.getState().prepareDeletePath('moved', 'directory', f.workspace.id).then(commit => commit())
   expect(f.store.getState().documents[movedKey]?.content).toBe('Original unsaved nested draft')
   expect(f.store.getState().documentIssues[movedKey]?.kind).toBe('deleted')
   expect(f.store.getState().tabs[tab.id]?.regions[regionId]).toMatchObject({ path: 'moved/child.txt' })
@@ -949,7 +949,7 @@ it.runIf(business)('GUI directory move and Note deletion borrow the same origina
   cleanup.push(() => { releaseDelete(); return deletingLease })
   const deleteDispatched = new Promise<void>(resolve => { dispatchedDelete = resolve })
   vi.mocked(f.api.sourceFiles.call).mockImplementation(async (target, method, params, signal) => { if (method === 'file.delete') dispatchedDelete(); return await call(target, method, params, signal) })
-  const deleting = f.store.getState().deletePath('deleted.recall.md', f.workspace.id); await deleteDispatched
+  const deleting = f.store.getState().prepareDeletePath('deleted.recall.md', 'file', f.workspace.id).then(commit => commit()); await deleteDispatched
   expect(await readFile(join(f.source.project, 'deleted.recall.md'), 'utf8')).toContain('Original Note body')
   releaseDelete(); await deletingLease; await deleting
   await expect(readFile(join(f.source.project, 'deleted.recall.md'))).rejects.toMatchObject({ code: 'ENOENT' })
@@ -1280,6 +1280,29 @@ it.runIf(business)('a confirmed Source write retains its namespace when its fres
   expect(mainRead).not.toHaveBeenCalled(); expect(mainWrite).not.toHaveBeenCalled()
 }, 60000)
 
+it.runIf(business).each(['directory', 'file', 'revision', 'symlink'] as const)(
+  'keeps the original delete witness when the confirmed file changes to %s', async replacement => {
+    const f = await fixture()
+    await connectFolder(f)
+    const app = f.store.getState(), path = 'original.txt', target = join(f.source.project, path)
+    const commit = await app.prepareDeletePath(path, 'file', f.workspace.id)
+    const original = await readFile(target)
+    if (replacement === 'revision') await writeFile(target, 'new contents')
+    else {
+      await rename(target, target + '.original')
+      if (replacement === 'directory') {
+        await mkdir(target)
+        await writeFile(join(target, 'keep.txt'), original)
+      } else if (replacement === 'symlink') await symlink(target + '.original', target)
+      else await writeFile(target, original)
+    }
+    await expect(commit()).rejects.toThrow()
+    if (replacement === 'directory') {
+      await expect(app.prepareDeletePath(path, 'file', f.workspace.id)).rejects.toThrow(/entry changed/)
+      expect(await readFile(join(target, 'keep.txt'))).toEqual(original)
+    } else expect(await readFile(target)).toEqual(replacement === 'revision' ? Buffer.from('new contents') : original)
+  }, 60000)
+
 it.runIf(business).each(['file', 'directory'] as const)('a confirmed delete of a replacement %s cannot consume the old buffer generation', async kind => {
   const f = await fixture(); await connectFolder(f)
   const path = kind === 'file' ? 'original.txt' : 'original/child.txt'
@@ -1291,7 +1314,7 @@ it.runIf(business).each(['file', 'directory'] as const)('a confirmed delete of a
   if (kind === 'directory') await mkdir(join(f.source.project, 'original'))
   await writeFile(join(f.source.project, path), original.content)
   expect(String((await stat(join(f.source.project, path), { bigint: true })).ino)).not.toBe(original.readIdentity?.entry.inode)
-  await f.store.getState().deletePath(from, f.workspace.id)
+  await f.store.getState().prepareDeletePath(from, kind, f.workspace.id).then(commit => commit())
   await expect(readFile(join(f.source.project, path))).rejects.toMatchObject({ code: 'ENOENT' })
   expect(f.store.getState().documents[key]).toEqual(original)
   expect(f.store.getState().documentIssues[key]?.kind).not.toBe('deleted')
@@ -1323,7 +1346,7 @@ it.runIf(business)('a full Source read opened before a real deletion cannot clea
   cleanup.push(() => release())
   vi.mocked(f.api.sourceFiles.call).mockImplementation(async (...args) => { const reply = await call(...args); if (args[1] === 'file.read') { entered(); await gate } return reply })
   const reading = f.store.getState().refreshDocument(f.workspace.id, 'original.txt'); await held
-  await f.store.getState().deletePath('original.txt', f.workspace.id)
+  await f.store.getState().prepareDeletePath('original.txt', 'file', f.workspace.id).then(commit => commit())
   await vi.waitFor(() => expect(f.store.getState().documentIssues[key]?.kind).toBe('deleted'))
   expect(f.store.getState().documentObservationGenerations[key]).toBeGreaterThan(before)
   release(); await reading
@@ -1560,7 +1583,7 @@ it.runIf(business)('Topic and Mote mutations use their own directory when the co
   expect(f.store.getState().documents[movedKey]?.readSource).toBeUndefined()
   expect(await readFile(join(aPath, 'moved.txt'), 'utf8')).toBe('the first original')
   expect(await readFile(join(bPath, 'entry.txt'), 'utf8')).toBe('the second original')
-  await app.deletePath(first + '/moved.txt', workspace.id, first)
+  await app.prepareDeletePath(first + '/moved.txt', 'file', workspace.id, first).then(commit => commit())
   expect(f.store.getState().documentIssues[movedKey]?.kind).toBe('deleted')
   expect(f.store.getState().documents[movedKey]?.content).toBe('unsaved first draft')
   await expect(stat(join(aPath, 'moved.txt'))).rejects.toMatchObject({ code: 'ENOENT' })
@@ -1602,7 +1625,7 @@ it.runIf(business)('Topic and Mote mutations use their own directory when the co
   await writeFile(join(f.source.project, first, 'new.txt'), 'Source file')
   await app.renamePath(first + '/new.txt', first + '/source.txt', workspace.id)
   expect(await readFile(join(f.source.project, first, 'source.txt'), 'utf8')).toBe('Source file')
-  await app.deletePath(first + '/source.txt', workspace.id)
+  await app.prepareDeletePath(first + '/source.txt', 'file', workspace.id).then(commit => commit())
   expect(invalidate).not.toHaveBeenCalled()
   expect(f.store.getState().documents[mainKey]).toBe(mainDraft)
   expect(f.store.getState().documentIssues[mainKey]).toBeUndefined()
