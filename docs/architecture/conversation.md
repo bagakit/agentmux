@@ -42,6 +42,7 @@
 - [完整帧读取](../../packages/client-ui/src/lib/read-conversation-frame.ts)只沿当前帧的分片游标读到收齐。会话窗、Mote 时段和精确原文共用这一步。换页、重放或补开来源在完整帧之间发生，取消和临时窗口的释放由发起读取的消费者负责。
 - [呈现准入](../../packages/client-ui/src/lib/use-conversation-record-layout.ts)按具体记录判断新窗口是否会替换正在选择或操作的 DOM。保留阅读位置的可见行只用于恢复几何位置。用户明确越过分页边缘时，普通行被逐出可以继续翻页。
 - [滚动观察](../../packages/client-ui/src/lib/reading-scroll.ts)用宿主视口的实际高度识别浏览器夹取，并区分程序恢复、显式定位和读者移动。Desktop、Mobile、Mote 共用这一入口；正文末尾与输入框、诊断浮层的几何关系仍由宿主提供。
+- [锚点恢复](../../packages/client-ui/src/lib/conversation-reading-anchor.ts)保留原记录并给出视口实际接纳的偏移。已有的布局观察传递尺寸变化，宿主保存该偏移和实际滚动位置，后续布局沿这里继续。跟随意图和显式定位仍由宿主原入口管理。
 
 实时合同是：来源的 `invalidated`／`unavailable` 通知唤醒读取，再交付新版的完整窗口。`ConversationEvent` 保留贡献版本与关系，没有一个同时代表身份、正文结束、投递和采用的 `final` 位；每项确认都来自对应的协议事实。晚到的关系由同一语义流更新事件与 coalescence；关联缺证时保留独立记录，不能从相同正文、时间或终端 ACK 补造。
 
