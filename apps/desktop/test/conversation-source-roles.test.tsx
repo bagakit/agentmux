@@ -55,10 +55,14 @@ it('presents the exact independent original Hook reply as a compact observation 
   const captured = observation.querySelector<HTMLElement>('[data-message-id]')!
   expect(captured.dataset.messageId).toBe(hook.id)
   await click(captured.querySelector<HTMLButtonElement>('[aria-label="Copy message"]'))
-  expect(clipboard).toHaveBeenLastCalledWith(hook.content)
+  expect(clipboard).toHaveBeenCalledExactlyOnceWith(hook.content)
+  const path = 'apps/desktop/release/mac/AgentMux-0.1.0-darwin-arm64.dmg'
+  expect(hook.content).toContain(path)
   const fileButton = captured.querySelector<HTMLButtonElement>('.conversation-file')!
   expect(fileButton).not.toBeNull(); await click(fileButton)
-  expect(file).toHaveBeenCalledWith(fileButton.title, undefined, expect.anything())
+  expect(file).toHaveBeenCalledExactlyOnceWith(path, undefined, expect.objectContaining({ type: 'click' }))
+  await click(captured.querySelector<HTMLButtonElement>(`[aria-label="Copy path ${path}"]`))
+  expect(clipboard.mock.calls.map(([value]) => value)).toEqual([hook.content, path])
   expect(actions.mock.calls.map(call => call[0])).toEqual(expect.arrayContaining([
     expect.objectContaining({ source: { kind: 'captured', recordId: hook.id } }),
     expect.objectContaining({ source: expect.objectContaining({ kind: 'native', recordId: page.items[0]!.id }) })

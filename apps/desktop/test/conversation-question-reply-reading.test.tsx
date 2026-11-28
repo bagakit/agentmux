@@ -60,16 +60,20 @@ it('keeps multiple answers with their recorded questions at the first text posit
   const body = container.querySelector('.log-turn__body')!
   const parts = [...body.children]
   expect(parts).toHaveLength(4)
-  expect(parts[0]?.querySelector('summary')?.textContent).toBe('Reference')
+  const references = [parts[0]!, parts[3]!].map(part => {
+    const details = part.querySelector<HTMLDetailsElement>('.conversation-resource-file__reference')!
+    expect(details.querySelector('summary')).not.toBeNull()
+    expect(details.open).toBe(false)
+    return details
+  })
   expect(parts[1]?.hasAttribute('data-recorded-question-reply')).toBe(true)
   expect(parts[2]?.textContent).toBe('Original trailing text')
-  expect(parts[3]?.querySelector('summary')?.textContent).toBe('Reference')
   expect([...body.querySelectorAll('.log-turn__question-reply .log-turn__text')].map(node => node.textContent)).toEqual([answer, '第二个答复。'])
   expect([...body.querySelectorAll('.log-turn__reply-detail p')].map(node => node.textContent)).toEqual([prompt, '第二个问题？'])
   await act(async () => {
-    for (const part of [parts[0]!, parts[3]!]) {
-      part.querySelector('details')!.open = true
-      part.querySelector<HTMLButtonElement>('[aria-label="Copy file reference"]')!.click()
+    for (const reference of references) {
+      reference.open = true
+      reference.querySelector<HTMLButtonElement>('[aria-label="Copy file reference"]')!.click()
     }
   })
   await act(async () => container.querySelector<HTMLButtonElement>('[title="Copy message"]')!.click())
@@ -85,7 +89,8 @@ it('shows recorded answers without a text part or question prompt and preserves 
   expect(container.querySelector('.log-turn__question-reply .log-turn__text')?.textContent).toBe(answer)
   expect(container.querySelector('.log-turn__reply-detail')).toBeNull()
   const reference = container.querySelector<HTMLDetailsElement>('.conversation-resource-file details')!
-  expect(reference.querySelector('summary')?.textContent).toBe('Reference')
+  expect(reference.querySelector('summary')).not.toBeNull()
+  expect(reference.open).toBe(false)
   await act(async () => {
     reference.open = true
     reference.querySelector<HTMLButtonElement>('[aria-label="Copy file reference"]')!.click()

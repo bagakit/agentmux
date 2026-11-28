@@ -115,11 +115,38 @@ describe('One recorded input origin across common reading surfaces',()=>{
   try{await dom.render(<FocusMessagePreview message={message} sender={undefined} recipient={recipient} lane={undefined} hierarchy={undefined} interactive anchor={anchor} describeSpeaker={describeSpeaker} onSelect={()=>{}} onClose={()=>{}}/>);await openInfo();expect(fact(dom.container,'输入渠道')).toBe('API');expect(fact(dom.container,'来源 Host')).toBe('source-host');expect(fact(dom.container,'当前执行 Host')).toBe(receivingHost);expect(read).not.toHaveBeenCalled()}finally{frame.remove()}
  })
  it('preserves the original body, Range and draft through details and unrelated output',async()=>{
-  const{message}=await submit('terminal');await dom.render(card(message))
-  const body=dom.container.querySelector('.log-turn__text')!,text=body.querySelector('.md-paragraph')!.firstChild!,range=document.createRange();range.setStart(text,0);range.setEnd(text,8);const selection=window.getSelection()!;selection.removeAllRanges();selection.addRange(range)
-  const before=selection.toString();expect(before).toBe('Original')
-  await openInfo();expect(dom.container.querySelector('.log-turn__text')).toBe(body);expect(selection.toString()).toBe(before)
-  await dom.render(<>{card(message)}<ConversationMessage messageId="unrelated" content="Unrelated output"/></>);expect(dom.container.querySelector('.log-turn__text')).toBe(body);expect(selection.toString()).toBe(before);expect(dom.draft()).toBe('Keep my draft')
+  const { message, timeline } = await submit('terminal')
+  const renderTimeline = (snapshot: typeof timeline) => dom.render(<ActivityView sessionId="agent-1"
+    executionHostId={receivingHost} capability="complete-events" items={snapshot.items} timelineSnapshot={snapshot} />)
+  await renderTimeline(timeline)
+  const selector = `[data-message-id="${message.id}"] .log-turn__text`
+  const body = dom.container.querySelector(selector)!
+  const text = body.querySelector('.md-paragraph')!.firstChild!
+  const range = document.createRange()
+  range.setStart(text, 0)
+  range.setEnd(text, 8)
+  const selection = window.getSelection()!
+  selection.removeAllRanges()
+  selection.addRange(range)
+  function expectOriginalSelection() {
+    expect(dom.container.querySelector(selector)).toBe(body)
+    expect(selection.toString()).toBe('Original')
+    const selected = selection.getRangeAt(0)
+    expect(selected.startContainer).toBe(text)
+    expect(selected.endContainer).toBe(text)
+    expect([selected.startOffset, selected.endOffset]).toEqual([0, 8])
+  }
+  await openInfo()
+  expectOriginalSelection()
+  expect(fact(dom.container, '输入渠道')).toBe('终端')
+  const time = Math.max(...timeline.items.map(item => item.updatedAt)) + 1
+  await renderTimeline({ ...timeline, revision: timeline.revision + 1, items: [...timeline.items, {
+    id: 'unrelated', agentSessionId: 'agent-1', kind: 'assistant_message', source: 'agentmux', status: 'complete',
+    title: 'Assistant reply', content: 'Unrelated output', createdAt: time, updatedAt: time
+  }] })
+  expect(dom.container.querySelector('[data-message-id="unrelated"] .log-turn__text')?.textContent).toBe('Unrelated output')
+  expectOriginalSelection()
+  expect(dom.draft()).toBe('Keep my draft')
  })
  it('keeps incoming Agent provenance visible and system origin only inside Info',async()=>{
   const{message}=await submit('agent-message')
