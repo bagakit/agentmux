@@ -87,7 +87,10 @@ async function actualApp(policy: 'idle' | 'executor-change' = 'idle', observatio
     spaceZoneBindings: { ...desktopBindingsFromSpatial(graph), [f.target.zoneId]: { spaceId: f.target.spaceId, workspaceId: workspace.id, topicId: topic.id, contentKind: 'mote',
       relations: { [f.target.spaceId]: true, [spaceId]: true } } },
     scratchTopicSnapshots: { [workspace.id]: { scope: scratchTopicsScope(workspace), revision: 0, topics, error: null, reading: false } },
-    send: originalSend, enqueueAgentSteer: originalEnqueue, agentSteerQueues: {}, agentComposerDrafts: {}, moteMainCreationReferences: {},
+    // These scenarios exercise a directed rollover retained from the original Session input path.
+    send: (id, text, reject, origin, note, options) =>
+      originalSend(id, text, reject, origin, note, options?.mainThread ? { ...options, mainThread: undefined } : options),
+    enqueueAgentSteer: originalEnqueue, agentSteerQueues: {}, agentComposerDrafts: {}, moteMainCreationReferences: {},
     refreshScratchTopics: vi.fn(async () => {}), dirtyDocuments: {}, documentIssues: {} }))
   if (issue) vi.mocked(api.scratch.listTopics).mockRejectedValue(new Error(issue))
   else vi.mocked(api.scratch.listTopics).mockResolvedValue(topics)

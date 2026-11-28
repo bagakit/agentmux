@@ -330,7 +330,7 @@ it('an accepted different manual start with the same original Query is not proof
     moteMain: { target: f.target, baseline: moteMainBaseline(baseline), expectedRoleRevision: idle.snapshot.roleRevision,
       sourceOperationId: unrelated + ':source', bindOperationId: unrelated + ':bind', handover: true,
       deferredInput: { operationId, prompt, sourceChannel: 'api' } } })
-  const manual = await f.setup(unrelated)
+  const manual = await f.settledSetup(unrelated)
   expect(agentPromptSubmissionOutcome(manual.deferredInput?.record ?? null)).toBe('terminal-confirmed')
   expect(manual.record?.moteMain?.rollover).toBeUndefined()
   // A real saved configuration gap keeps this a read/reconcile, rather than allowing
@@ -893,11 +893,22 @@ it('an unconfirmed Focus task reference shows its original recovery notice witho
 })
 
 
-it('typed Focus rollover preserves the exact original reference through Composer, automatic Main and archive', async () => {
+it('typed Focus rollover preserves the exact original reference through reordered setup receipts and archive', async () => {
   const focusTask: AgentMuxFocusTaskReference = { scope: { kind: 'project', hostId: 'original-host', projectSpaceId: 'original-project-space' },
     selection: { kind: 'members', references: [{ hostId: 'original-host', contextId: 'original-presentation-context' }] } }
   const { f, session, operationId, prompt, due, node } = await originalAutomatic(focusTask)
   expect(due.focusTask).toEqual(focusTask)
+  const reorderDecision = (setup: Awaited<ReturnType<typeof f.setup>>) => {
+    const record = setup.record, main = record?.moteMain, decision = main?.rollover
+    if (!record || !main || !decision) return setup
+    const { hostId, workspaceId, workspacePath } = decision.target.expectedResource
+    return { ...setup, record: { ...record, moteMain: { ...main,
+      rollover: { ...decision, target: { ...decision.target, expectedResource: { workspacePath, workspaceId, hostId } } } } } }
+  }
+  const advance = f.advance.getMockImplementation()!
+  f.advance.mockImplementation(async input => reorderDecision(await advance(input)))
+  const inspect = vi.mocked(api.moteDialogue.inspectSetup), read = inspect.getMockImplementation()!
+  inspect.mockImplementation(async input => reorderDecision(await read(input)))
   const archive = vi.spyOn(useAppStore.getState(), 'archiveAgentSteer')
   const view = await mounted(node())
   await continueQueuedRollover(view.element, operationId)
@@ -905,6 +916,8 @@ it('typed Focus rollover preserves the exact original reference through Composer
   // A recorded API call is not its response; do not race a second observation ahead of creation.
   const originalResponse = await f.advance.mock.results[0]!.value
   expect(originalResponse.record?.requestId).toBe(due.mainRollover!.creationOperationId)
+  expect(originalResponse.record?.moteMain?.rollover).toEqual(due.mainRollover)
+  expect(JSON.stringify(originalResponse.record?.moteMain?.rollover)).not.toBe(JSON.stringify(due.mainRollover))
   // Positive protocol fixtures await this original worker, not a new submission.
   const settled = await f.settledSetup(due.mainRollover!.creationOperationId)
   expect(agentPromptSubmissionOutcome(settled.deferredInput?.record ?? null)).toBe('terminal-confirmed')
