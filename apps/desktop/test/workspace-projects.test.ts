@@ -9,6 +9,7 @@ import {
   projectGroupKey,
   projectRailNavigation,
   projectRailTree,
+  type WorkspaceProject,
   projectWorkspaces,
   railGroupAddress,
   workspaceProjectId
@@ -102,12 +103,27 @@ describe('project rail tree', () => {
   /** 把树压成一份可读的快照：每行 `<缩进><名字>`，分组头写成 `[label]`。 */
   function outline(records: WorkspaceRecord[]): string[] {
     const lines: string[] = []
-    for (const group of projectRailTree(projectWorkspaces(records))) {
-      if (group.label) lines.push(`[${group.label}]`)
-      for (const node of group.nodes) lines.push(`${'  '.repeat(node.depth)}${node.project.name}`)
+    function visit(groups: ReturnType<typeof projectRailTree<WorkspaceProject>>, depth: number) {
+      for (const group of groups) {
+        if (group.label) lines.push(`${'  '.repeat(depth)}[${group.label}]`)
+        for (const node of group.nodes) {
+          lines.push(`${'  '.repeat(node.depth)}${node.project.name}`)
+          visit(node.children, node.depth + 1)
+        }
+      }
     }
+    visit(projectRailTree(projectWorkspaces(records)), 0)
     return lines
   }
+
+  it('keeps an unregistered common parent visible under a registered home', () => {
+    expect(outline([
+      folder('home', _hygiene_fixturePath('home')),
+      folder('open-lark', _hygiene_fixturePath('home/code/nwverse/open-lark')),
+      folder('other', _hygiene_fixturePath('home/solo/other')),
+      folder('persona', _hygiene_fixturePath('home/code/nwverse/persona'))
+    ])).toEqual(['home', '  [nwverse]', '  open-lark', '  persona', '  other'])
+  })
 
   it('groups siblings under their common parent directory but leaves a lone project flat', () => {
     // 用户：「假设两个 projects 在同一个目录下，就在界面中显示它们的分组」。
