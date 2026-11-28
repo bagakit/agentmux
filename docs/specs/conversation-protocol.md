@@ -293,6 +293,8 @@ Client adapters must carry this resource reader to the actual shared message con
 
 `agent.conversation.watch` observes the exact scope through the original Provider observation pool and relevant captured commits. Notifications are source invalidations or unavailable observations, never a message log or delivery receipt. Desktop, Hosted clients and public readers share the original source observations. Cancelling one reader leaves the others and the Run intact.
 
+After a native observation reports `unavailable`, Core marks the first subsequent `invalidated` from that same live native observation with `code: AGENT_CONVERSATION_NATIVE_OBSERVATION_RESUMED`. The code confirms that the observer can report changes again for its original source. A writer exit, an unmarked invalidation or `AGENT_CONVERSATION_SOURCE_OPENING_READY` can wake a read but cannot confirm observation recovery. This signal grants no new source identity and does not advance a checkpoint. A changed source still requires verification from the accepted cut or an explicit choice of a new window.
+
 ```sh
 amux agent conversation watch --host HOST --session SESSION
 amux agent conversation checkpoint --host HOST --session SESSION
