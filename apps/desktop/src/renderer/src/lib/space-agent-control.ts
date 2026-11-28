@@ -123,10 +123,25 @@ export function createSpatialSessionSelector(tabs: WorkbenchNavigationTabs | nul
   }
 }
 
+type Location = AgentMuxSpaceCatalog['locations'][number]
+const locationsByAgent = new WeakMap<AgentMuxSpaceCatalog, Map<string, Location[]>>()
+
+/** Full live directories share the original Location objects. A scoped Tab can be read directly. */
+export function spatialAgentLocations(catalog: AgentMuxSpaceCatalog, sessionId: string | null): readonly Location[] {
+  if (sessionId === null) return []
+  const index = locationsByAgent.get(catalog)
+  if (index) return index.get(sessionId) ?? []
+  const ids = new Set(catalog.regions.filter(region => region.agentSessionId === sessionId).map(region => region.regionId))
+  return catalog.locations.filter(location => ids.has(location.regionId))
+}
+
 /** Keep the original source directory when projecting a single known Tab. */
 export function spatialCatalog(state: SpatialReadFacts, topics: readonly ScratchTopicSnapshot[],
-  { sources = readSpatialSources(state, topics), onlyTabId }: { sources?: ReturnType<typeof readSpatialSources>; onlyTabId?: string | undefined } = {}): AgentMuxSpaceCatalog {
+  { sources = readSpatialSources(state, topics), onlyTabId, indexAgents }: {
+    sources?: ReturnType<typeof readSpatialSources>; onlyTabId?: string | undefined; indexAgents?: boolean
+  } = {}): AgentMuxSpaceCatalog {
   const catalog: AgentMuxSpaceCatalog = { ...sources, ...(state.projectGroups ? { projectGroups: state.projectGroups } : {}), tabs: [], regions: [], locations: [] }
+  const regionAgents = indexAgents ? new Map<string, Set<string>>() : null
   const zonesById = new Map(sources.zones.map(zone => [zone.zoneId, zone]))
   const sessions = sessionPresentationById(state.sessions)
   const originalRegions = new Map<string, AgentMuxSpatialGraph['regions'][number]>()
@@ -182,15 +197,21 @@ export function spatialCatalog(state: SpatialReadFacts, topics: readonly Scratch
           file.zoneRelativePath = relativePath
         } catch (error) { file.issue = error instanceof Error ? error.message : String(error) }
       }
-      catalog.regions.push({ tabId: tab.id, regionId: id, kind: surface.kind,
-        agentSessionId: surface.kind === 'agent' ? session?.control.kind === 'agent' ? session.control.agentSessionId
-          : state.originalSpatialGraph !== undefined ? retained?.agentSessionId ?? null : surface.sessionId : null,
+      const agentSessionId = surface.kind === 'agent' ? session?.control.kind === 'agent' ? session.control.agentSessionId
+        : state.originalSpatialGraph !== undefined ? retained?.agentSessionId ?? null : surface.sessionId : null
+      if (regionAgents && agentSessionId !== null) {
+        const agents = regionAgents.get(id) ?? new Set<string>()
+        agents.add(agentSessionId)
+        regionAgents.set(id, agents)
+      }
+      catalog.regions.push({ tabId: tab.id, regionId: id, kind: surface.kind, agentSessionId,
         runId: session?.control.run.runId ?? retained?.runId ?? null,
         execution: session ? { hostId: session.hostId, cwd: session.workspacePath, ...(originalRuntime === undefined ? {} : { runtimeId: originalRuntime }) } : retained?.execution ?? null,
         ...(surface.kind === 'browser' ? { browserId: surface.browserId } : {}), ...(file ? { file } : {}) })
     }
   }
   const locationIds = new Set<string>()
+  const byAgent = regionAgents ? new Map<string, Location[]>() : null
   for (const [displayWorkspaceId, layout] of Object.entries(state.layouts)) {
     const inTree = new Set(groupIds(layout.root))
     for (const group of layout.groups) {
@@ -202,11 +223,20 @@ export function spatialCatalog(state: SpatialReadFacts, topics: readonly Scratch
         for (const spaceId of members.length ? members : [null]) for (const regionId of tab.regionIds) {
           const location = { spaceId, zoneId: tab.zoneId, workspaceId: tab.workspaceId, displayWorkspaceId, groupId: group.id, tabId, regionId }
           const key = JSON.stringify(location)
-          if (!locationIds.has(key)) { locationIds.add(key); catalog.locations.push(location) }
+          if (!locationIds.has(key)) {
+            locationIds.add(key)
+            catalog.locations.push(location)
+            if (byAgent && regionAgents) for (const agent of regionAgents.get(regionId) ?? []) {
+              const locations = byAgent.get(agent) ?? []
+              locations.push(location)
+              byAgent.set(agent, locations)
+            }
+          }
         }
       }
     }
   }
+  if (byAgent) locationsByAgent.set(catalog, byAgent)
   return catalog
 }
 

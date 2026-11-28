@@ -63,7 +63,7 @@ import { FullPageLoadingSurface } from './components/FullPageLoadingSurface'
 import { beginRendererStartup } from './lib/startup-progress'
 import { StartupLoadingSurface } from './components/StartupLoadingSurface'
 import { surveySelectReference, surveyResolvedZoneSelection, surveyInitialZoneSelection } from './lib/survey-workface'
-import { createSpatialSessionSelector, spatialCatalog } from './lib/space-agent-control'
+import { spatialCatalog } from './lib/space-agent-control'
 import { scratchTopicsForWorkspace } from './lib/scratch-topic-snapshots'
 import { resolveWorkbenchZone, workbenchProjectionMatches, sameWorkbenchProjectionSelection, projectWorkbenchProjection, workbenchProjectionSlotId, workbenchRegionProjectionSlotId, type WorkbenchProjection, type WorkbenchProjectionSelection } from './lib/workbench-projection'
 import type { AgentMuxSpaceCatalog } from '@agentmux/core/control'
@@ -72,7 +72,7 @@ import { ordinaryWorkbenchViewTargets, workbenchResourceTabs, workbenchDisplayRe
 import { useWorkbenchObjectLayout } from './hooks/useWorkbenchObjectLayout'
 import { useDeferredSurface } from './hooks/useDeferredSurface'
 import { SurveyOpeningPage } from './components/SurveyOpeningPage'
-import { workbenchNavigationTabs } from './lib/workbench-navigation-catalog'
+import { workbenchNavigationTabs, workbenchSessionCatalog, workbenchSessionSelector } from './lib/workbench-navigation-catalog'
 import { mainRegionReference, workbenchZoneProjection } from './lib/desktop-focus-navigation'
 import { layoutForLogicalRegionFocus } from './lib/region-focus'
 import { effectiveSessionViewMode, sessionPresentationById } from './lib/session-presentation'
@@ -305,7 +305,7 @@ function DesktopApp() {
   const spatialDirectoryVisible = observeSurvey || observeRecall || focusSurfaceVisible || moteFloating.open || Boolean(moteFloating.preview)
   const surveyCategories = useAppStore(state => spatialDirectoryVisible ? state.topicCategories : null)
   const surveyGroups = useAppStore(state => spatialDirectoryVisible ? state.projectGroups : null)
-  const selectSpatialSessions = useMemo(() => createSpatialSessionSelector(spatialDirectoryVisible ? tabs : null), [spatialDirectoryVisible, tabs])
+  const selectSpatialSessions = useMemo(() => workbenchSessionSelector(spatialDirectoryVisible ? tabs : null), [spatialDirectoryVisible, tabs])
   const surveySessions = useAppStore(selectSpatialSessions)
   const topicsWorkspace = config?.workspaces.find(workspace => workspace.id === SCRATCH_WORKSPACE_ID)
   const surveyTopics = scratchTopicsForWorkspace(surveyTopicSnapshots, topicsWorkspace)
@@ -313,7 +313,7 @@ function DesktopApp() {
   const spatialDirectory = useMemo(() => {
     if (!spatialDirectoryVisible) return { catalog: retainedSurveyCatalog.current, issue: null }
     try {
-      const catalog = spatialCatalog(useAppStore.getState(), surveyTopics ?? [])
+      const catalog = workbenchSessionCatalog(useAppStore.getState(), surveyTopics)
       retainedSurveyCatalog.current = catalog
       return { catalog, issue: null }
     } catch (error) {

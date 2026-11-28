@@ -186,6 +186,7 @@ import { workbenchProjectionMatches, sameWorkbenchProjectionSelection, type Work
 import { projectWorkspaces, workspaceProjectId } from './lib/workspace-projects'
 import { goalProjectContext, goalProjectContextText } from '@agentmux/host/goal-project-context'
 import { executeSpatialControl, spatialCatalog, createSpatialZone, planSpatialZone, zoneContext, type SpatialControlOptions } from './lib/space-agent-control'
+import { workbenchSessionCatalog } from './lib/workbench-navigation-catalog'
 import { executeWorkfaceAgentView } from './lib/workface-agent-view'
 import { changeSurveyCollection, executeSurveyList, moveSurveyListItem, restoreSurveyOrganization, surveyCollectedZoneIds } from './lib/survey-list'
 import { executeWorkspaceAgentOrder, restoreWorkspaceAgentOrder, workspaceAgentOrderMembers } from './lib/workspace-agent-order'
@@ -11501,8 +11502,11 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     if (!id || options?.navigate === false) return true
     const original = uniqueSessionPresentation(state.sessions, id)
     let catalog: ReturnType<typeof spatialCatalog>
-    try { catalog = spatialCatalog(state, scratchTopicsForConfig(state.config, state.scratchTopicSnapshots) ?? [],
-      { onlyTabId: agentFocus.execution.reference?.tabId }) }
+    try {
+      const topics = scratchTopicsForConfig(state.config, state.scratchTopicSnapshots)
+      const onlyTabId = agentFocus.execution.reference?.tabId
+      catalog = onlyTabId === undefined ? workbenchSessionCatalog(state, topics) : spatialCatalog(state, topics ?? [], { onlyTabId })
+    }
     catch (error) {
       state.reportError(error, { kind: 'indeterminate' })
       return false

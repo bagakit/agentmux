@@ -5,6 +5,7 @@ import type { AgentMuxDesktopSpaceSelection, AgentMuxSpaceCatalog } from '@agent
 import type { AgentFocusContext } from './agent-focus'
 import { sameWorkbenchProjectionSelection, type WorkbenchProjection, type WorkbenchProjectionSelection } from './workbench-projection'
 import { mainRegionReference } from './desktop-focus-navigation'
+import { spatialAgentLocations } from './space-agent-control'
 
 export const FOCUS_WORKBENCH_PRESENTATION_ID = 'focus-workbench'
 
@@ -70,11 +71,10 @@ export function executionFocusLocation(
 ): { reference?: WorkbenchProjectionSelection; issue: string | null; references: readonly WorkbenchProjectionSelection[] } {
   if (!execution.sessionId) return { issue: null, references: [] }
   if (!catalog) return { issue: 'The original work surface directory is still restoring. Its Session and exact reference are kept.', references: [] }
-  const semanticRegions = new Set(catalog.regions.filter(region => canonicalAgentSessionId !== null && region.agentSessionId === canonicalAgentSessionId).map(region => region.regionId))
   const references = new Map<string, WorkbenchProjectionSelection>()
-  for (const location of catalog.locations) {
+  for (const location of spatialAgentLocations(catalog, canonicalAgentSessionId)) {
     const surface = tabs[location.tabId]?.regions[location.regionId]
-    if (!semanticRegions.has(location.regionId) || !surface || !isSessionSurface(surface) || surface.sessionId !== execution.sessionId) continue
+    if (!surface || !isSessionSurface(surface) || surface.sessionId !== execution.sessionId) continue
     const reference = { displayWorkspaceId: location.displayWorkspaceId, groupId: location.groupId,
       tabId: location.tabId, regionId: location.regionId }
     references.set(JSON.stringify(reference), reference)

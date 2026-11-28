@@ -1,6 +1,6 @@
 import type { AgentMuxSpaceCatalog } from '@agentmux/core'
 import type { ScratchTopicSnapshot } from '@agentmux/host/mote-model'
-import { readSpatialSources, spatialCatalog } from './space-agent-control'
+import { createSpatialSessionSelector, readSpatialSources, spatialCatalog } from './space-agent-control'
 import { spatialCategorySeeds } from '../../../shared/space-addresses'
 import { navigationSourceTabs, shareNavigationTabAddresses, type WorkbenchNavigationSurface,
   type WorkbenchNavigationTab, type WorkbenchNavigationTabs } from './workbench-tabs'
@@ -67,7 +67,8 @@ export function workbenchNavigationTabs(tabs: WorkbenchNavigationTabs): Workbenc
   return value.tabs
 }
 
-type Facts = Omit<Parameters<typeof spatialCatalog>[0], 'sessions' | 'tabs'> & { tabs: WorkbenchNavigationTabs }
+type SessionFacts = Parameters<typeof spatialCatalog>[0]
+type Facts = Omit<SessionFacts, 'sessions'>
 
 function sameNavigationLayouts(left: Facts['layouts'], right: Facts['layouts']): boolean {
   if (left === right) return true
@@ -94,11 +95,13 @@ function sameNavigationLayouts(left: Facts['layouts'], right: Facts['layouts']):
 const NO_TOPICS: readonly ScratchTopicSnapshot[] = []
 const NO_CATEGORIES: NonNullable<Facts['topicCategories']> = []
 type SourceFacts = Parameters<typeof readSpatialSources>[0]
+type CatalogEntry = { inputs: readonly unknown[]; value: AgentMuxSpaceCatalog }
 type SourceEntry = {
   inputs: readonly unknown[]
   retained: ReturnType<typeof navigationSourceTabs>
   sources: ReturnType<typeof readSpatialSources>
-  catalog?: { inputs: readonly unknown[]; value: AgentMuxSpaceCatalog }
+  catalog?: CatalogEntry
+  sessionCatalog?: CatalogEntry
 }
 const catalogs = new WeakMap<readonly ScratchTopicSnapshot[], SourceEntry>()
 let categorySeeds: { bindings: Facts['spaceZoneBindings']; categories: NonNullable<Facts['topicCategories']>; value: ReadonlyMap<string, string | null> } | null = null
@@ -123,19 +126,41 @@ export function workbenchNavigationSources(state: SourceFacts, topics?: readonly
   return navigationSourceEntry(state, topics ?? NO_TOPICS).sources
 }
 
-/** One shared structural graph per immutable input set, independent of mounted Pane count. */
+const sessionSelectors = new WeakMap<WorkbenchNavigationTabs, ReturnType<typeof createSpatialSessionSelector>>()
+
+/** The App subscription and a synchronous Focus click compare the same Session facts. */
+export function workbenchSessionSelector(tabs: WorkbenchNavigationTabs | null) {
+  if (!tabs) return createSpatialSessionSelector(null)
+  let select = sessionSelectors.get(tabs)
+  if (!select) {
+    select = createSpatialSessionSelector(tabs)
+    sessionSelectors.set(tabs, select)
+  }
+  return select
+}
+
+/** Structural navigation never borrows an execution identity from the live directory. */
 export function workbenchNavigationCatalog(state: Facts, topics?: readonly ScratchTopicSnapshot[] | null): AgentMuxSpaceCatalog {
+  return readCatalog(state, topics)
+}
+
+export function workbenchSessionCatalog(state: SessionFacts, topics: readonly ScratchTopicSnapshot[] | null): AgentMuxSpaceCatalog {
+  return readCatalog(state, topics, state.sessions)
+}
+
+function readCatalog(state: Facts, topics: readonly ScratchTopicSnapshot[] | null | undefined, sessions?: SessionFacts['sessions']): AgentMuxSpaceCatalog {
   const topicFacts = topics ?? NO_TOPICS
   const entry = navigationSourceEntry(state, topicFacts)
   const tabs = workbenchNavigationTabs(state.tabs)
-  const inputs = [tabs, state.originalSpatialGraph, state.layouts, state.projectGroups]
-  const known = entry.catalog
+  const key = sessions ? 'sessionCatalog' : 'catalog'
+  const inputs = [tabs, state.originalSpatialGraph, state.layouts, state.projectGroups, sessions && workbenchSessionSelector(tabs)({ sessions })]
+  const known = entry[key]
   if (known && inputs.every((input, index) => input === known.inputs[index] ||
     index === 2 && sameNavigationLayouts(state.layouts, known.inputs[index] as Facts['layouts']))) {
     known.inputs = inputs
     return known.value
   }
-  const value = spatialCatalog({ ...state, tabs, sessions: [] }, topicFacts, { sources: entry.sources })
-  entry.catalog = { inputs, value }
+  const value = spatialCatalog({ ...state, tabs, sessions: sessions ?? [] }, topicFacts, { sources: entry.sources, indexAgents: Boolean(sessions) })
+  entry[key] = { inputs, value }
   return value
 }
