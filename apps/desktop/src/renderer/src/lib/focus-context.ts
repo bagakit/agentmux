@@ -74,7 +74,7 @@ export function groupFocusContexts(rows: readonly FocusContext[]): Record<FocusB
   for (const row of rows) groups[row.bucket].push(row)
   return groups
 }
-type Inputs = { sessions: readonly SessionSnapshot[]; timelines: Record<string, AgentTimelineSnapshot>; agentNames: Record<string, string>; nameLabels?: Record<string, AgentDisplayLabelProvenance>; config: AppConfig | null; scratchTopicSnapshots: Record<string, ScratchTopicsSnapshot>; sessionNameMetadata?: SessionNameMetadata | undefined }
+type Inputs = { sessions: readonly SessionSnapshot[]; timelines: Record<string, AgentTimelineSnapshot>; agentNames: Record<string, string>; nameLabels?: Record<string, AgentDisplayLabelProvenance> | undefined; config: AppConfig | null; scratchTopicSnapshots: Record<string, ScratchTopicsSnapshot>; sessionNameMetadata?: SessionNameMetadata | undefined }
 function focusInputs({ sessions, timelines, agentNames, nameLabels, config, scratchTopicSnapshots, sessionNameMetadata }: Inputs): Inputs {
   return { sessions, timelines, agentNames, nameLabels, config, scratchTopicSnapshots, sessionNameMetadata }
 }
