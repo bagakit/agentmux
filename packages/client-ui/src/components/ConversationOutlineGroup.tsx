@@ -1,6 +1,6 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import type { ConversationProcessGroup } from '@agentmux/core/conversation'
-import type { ConversationGroupReader, ConversationGroupTargets, OpenConversationGroup } from '../lib/read-conversation-group.js'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { conversationRecordId, type ConversationProcessGroup } from '@agentmux/core/conversation'
+import type { ConversationGroupReader, ConversationGroupTargets, OpenConversationGroup, RegisterConversationGroup } from '../lib/read-conversation-group.js'
 import { projectConversationWindow, type ConversationRecord } from '../lib/conversation-records.js'
 import { conversationPresentationKey, type ConversationOutlinePeer } from '../lib/conversation-record-sequence.js'
 import { processMembers } from '../lib/conversation-process-members.js'
@@ -10,11 +10,12 @@ type Page = { revision: string; count: number; nextOffset: number; byPosition: R
 type Request = { cursor: string; revision: string; count: number; offset: number; append: boolean }
 
 /** A disclosed group reads one admitted page of step headers per request, using its own frozen child view. */
-export function ConversationOutlineGroup({ group, active, visible, indexExpanded, revealIndex, openReader, peers, targets, renderAnchor, renderBoundary, renderProcess, renderRecord, isRecordVisible, locatedRecordId }: {
+export function ConversationOutlineGroup({ group, active, visible, indexExpanded, revealIndex, openReader, peers, targets, registerGroup, renderAnchor, renderBoundary, renderProcess, renderRecord, isRecordVisible, locatedRecordId }: {
   group: ConversationProcessGroup; active: boolean; visible: boolean; openReader?: OpenConversationGroup | undefined
   indexExpanded?: boolean | undefined; revealIndex?: ((groupId: string) => void) | undefined
   renderAnchor(key: string): ReactNode; renderBoundary(): ReactNode
   peers?: readonly ConversationOutlinePeer[] | undefined; targets?: ConversationGroupTargets | undefined
+  registerGroup?: RegisterConversationGroup | undefined
   renderProcess: ConversationProcessRenderer; renderRecord: ConversationRecordRenderer
   isRecordVisible?: ConversationProcessProps['isRecordVisible']
   locatedRecordId?: string | undefined
@@ -28,23 +29,27 @@ export function ConversationOutlineGroup({ group, active, visible, indexExpanded
   const [error, setError] = useState<string | null>(null)
   const reader = useRef<ConversationGroupReader | null>(null)
   useEffect(() => () => { reader.current?.close(); reader.current = null }, [openReader])
+  const reveal = useCallback((record: ConversationRecord) => {
+    const key = conversationPresentationKey(record)
+    revealIndex?.(group.id)
+    setLocated(key)
+    setExpanded(true)
+    setSteps(previous => previous.get(key) ? previous : new Map(previous).set(key, true))
+  }, [group.id, revealIndex])
   useLayoutEffect(() => {
     if (!targets || !active) return
     targets.set(group.id, (revision, offset, record) => {
       if (revision !== group.revision || page && page.revision !== revision) return false
-      revealIndex?.(group.id)
       setPage(previous => {
         const byPosition = new Map(previous?.byPosition)
         byPosition.set(group.count - 1 - offset, record)
         return { byPosition, revision, count: group.count, nextOffset: previous?.nextOffset ?? 0, hasLatest: previous?.hasLatest ?? false, older: previous?.older ?? null }
       })
-      setLocated(conversationPresentationKey(record))
-      setExpanded(true)
-      setSteps(previous => new Map(previous).set(conversationPresentationKey(record), true))
+      reveal(record)
       return true
     })
     return () => { targets.delete(group.id) }
-  }, [targets, group.id, group.count, group.revision, page?.revision, active, visible, revealIndex])
+  }, [targets, group.id, group.count, group.revision, page?.revision, active, reveal])
   const cursor = request?.cursor ?? (!page ? group.read : null)
   const revision = request?.revision ?? group.revision
   const append = request?.append ?? false
@@ -74,16 +79,28 @@ export function ConversationOutlineGroup({ group, active, visible, indexExpanded
     }).catch(reason => { if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : String(reason)) })
     return () => { controller.abort(); if (!retained && !accepted) child.close() }
   }, [active, showGroup, expanded, cursor, revision, count, offset, append, error, openReader, group.id])
+  const members = useMemo(() => {
+    const ordered: { order: number; record: ConversationRecord; position?: number; peer?: ConversationOutlinePeer }[] =
+      [...(page?.byPosition ?? [])].map(([position, record]) => ({ order: 2 * position + 1, position, record }))
+    for (const peer of peers ?? []) ordered.push({ order: 2 * peer.after, record: peer.record, peer })
+    return ordered.sort((left, right) => left.order - right.order)
+  }, [page?.byPosition, peers])
+  useLayoutEffect(() => {
+    if (!registerGroup || !active || !page?.byPosition.size || page.revision !== group.revision || page.count !== group.count) return
+    return registerGroup({ id: group.id, revision: page.revision, count: page.count, byPosition: page.byPosition, members, reveal(position, reference) {
+      const record = page.byPosition.get(position)
+      if (!record?.deferred?.records.some(member => member.id === conversationRecordId(reference))) return false
+      reveal(record)
+      return true
+    } })
+  }, [registerGroup, active, page, group.id, group.revision, group.count, members, reveal])
   type Entry = ConversationProcessProps['entries'][number]
-  const positioned: { order: number; entry: Entry }[] = [...(page?.byPosition ?? [])].map(([position, record]) => ({ order: 2 * position + 1, entry: { kind: 'record', record } }))
-  for (const peer of peers ?? []) {
-    const order = 2 * peer.after
-    for (const key of peer.before) positioned.push({ order, entry: { kind: 'anchor', key, content: renderAnchor(key) } })
-    if (peer.boundary) positioned.push({ order, entry: { kind: 'boundary', content: renderBoundary() } })
-    positioned.push({ order, entry: { kind: 'record', record: peer.record } })
-  }
-  const entries = positioned.sort((left, right) => left.order - right.order).map(row => row.entry)
-  const records = entries.flatMap(entry => entry.kind === 'record' ? [entry.record] : [])
+  const entries = members.flatMap<Entry>(({ record, peer }) => [
+    ...(peer?.before.map(key => ({ kind: 'anchor' as const, key, content: renderAnchor(key) })) ?? []),
+    ...(peer?.boundary ? [{ kind: 'boundary' as const, content: renderBoundary() }] : []),
+    { kind: 'record', record }
+  ])
+  const records = members.map(member => member.record)
   const disclosure = {
     expanded, onExpandedChange: (open: boolean) => { setExpanded(open); if (!open) setLocated(null) }, steps,
     onStepExpandedChange: (key: string, open: boolean) => setSteps(previous => new Map(previous).set(key, open))

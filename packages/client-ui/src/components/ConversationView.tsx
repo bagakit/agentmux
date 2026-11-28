@@ -1,12 +1,13 @@
 export type { ConversationGroupTargets } from '../lib/read-conversation-group.js'
-import type { ConversationGroupTargets, OpenConversationGroup } from '../lib/read-conversation-group.js'
+export type { AcceptedConversationGroup, RegisterConversationGroup } from '../lib/read-conversation-group.js'
+import type { ConversationGroupTargets, OpenConversationGroup, RegisterConversationGroup } from '../lib/read-conversation-group.js'
 import type { ConversationOutlineRow, ConversationWindowSnapshot } from '@agentmux/core/conversation'
 import { ConversationRetainedDetails } from './ConversationRetainedDetails.js'
 import { NativeProcessObservation, NativeProcessStep } from './NativeProcessObservation.js'
 import { DeferredConversationProcess } from './DeferredConversationProcess.js'
 import type { ConversationProcessDetailReader } from '../lib/use-conversation-view.js'
 import { projectConversationWindow } from '../lib/conversation-records.js'
-import { conversationPresentationKey } from '../lib/conversation-record-sequence.js'
+import { conversationPresentationKey, type ConversationSequence } from '../lib/conversation-record-sequence.js'
 import { ConversationBodyWorkContext } from './ConversationProgressiveBody.js'
 import { ConversationReadingCommit } from './ConversationReadingCommit.js'
 import { ConversationDetailRecord, protectedConversationDetailRecords } from './ConversationDetailRecord.js'
@@ -20,7 +21,7 @@ import { conversationDeferredMountKey, useConversationRecordLayout, type Convers
 import type { AgentCapabilities, AgentMuxRunRef, AgentSessionHistorySource, AgentSessionHistoryItem, AgentSessionHistoryPage, AgentTimelineSnapshot } from '@agentmux/core'
 import { conversationMessageEvidence, conversationRecordTurnOutcome, type ConversationRecord } from '../lib/conversation-records.js'
 import { ConversationTurnFailure } from './ConversationTurnFailure.js'
-import { memo, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { memo, useContext, useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from 'react'
 import type { ConversationReplySource } from '@agentmux/core/prompt-reaction'
 import { buildNativeContinuationPrompt } from '../lib/native-continuation.js'
 import { ConversationSpeakerScope, type DescribeSpeaker } from '../lib/conversation-speaker.js'
@@ -48,6 +49,8 @@ export type ConversationReadActivity = {
 
 type Props = ReadingProps & {
   groupTargets?: ConversationGroupTargets
+  registerGroup?: RegisterConversationGroup
+  onReadingSequence?: (sequence: ConversationReadingSequence | null) => void
   groupPinned?: ((groupId: string) => boolean) | undefined
   openProcessGroup?: OpenConversationGroup | undefined
   outline?: readonly ConversationOutlineRow[] | undefined
@@ -92,9 +95,11 @@ type Props = ReadingProps & {
   insertions?: readonly ConversationRecordInsertion[]
 }
 
+export type ConversationReadingSequence = { sequence: ConversationSequence; records: readonly ConversationRecord[] }
+
 /** Continuous source-order reading over the committed page; no reader or independent body cache. */
 export const ConversationView = memo(function ConversationView({
-  presentation, readingGeometry, outline, openProcessGroup, groupTargets, groupPinned, readProcessDetail, page: acceptedPage, timeline, records: acceptedRecords, originalRecords: acceptedOriginals, coverage, coverageSummary, coverageDetail, onLocateRecord, renderCapturedRecord, readActivity, questionAnswerContext, sessionId, describeSpeaker: describeCurrentSpeaker, onContinue, locatedMessageKey, renderProcess, recordBoundary: acceptedBoundary, renderMessageActions, renderRecordActions, messageIdForRecord, showSource = false, insertions: acceptedInsertions, questionReplyRoute, questionReplyTarget, questionReplyContext, questionDraftNotice, onOpenQuestionTerminal, questionReplyState, questionReplyDraft, onQuestionDraftChange, onQuestionReply, renderQuestionNotice, ...reading
+  presentation, readingGeometry, outline, openProcessGroup, groupTargets, registerGroup, onReadingSequence, groupPinned, readProcessDetail, page: acceptedPage, timeline, records: acceptedRecords, originalRecords: acceptedOriginals, coverage, coverageSummary, coverageDetail, onLocateRecord, renderCapturedRecord, readActivity, questionAnswerContext, sessionId, describeSpeaker: describeCurrentSpeaker, onContinue, locatedMessageKey, renderProcess, recordBoundary: acceptedBoundary, renderMessageActions, renderRecordActions, messageIdForRecord, showSource = false, insertions: acceptedInsertions, questionReplyRoute, questionReplyTarget, questionReplyContext, questionDraftNotice, onOpenQuestionTerminal, questionReplyState, questionReplyDraft, onQuestionDraftChange, onQuestionReply, renderQuestionNotice, ...reading
 }: Props) {
   const scopedSpeaker = useContext(ConversationSpeakerScope)
   const describeSpeaker = describeCurrentSpeaker ?? (scopedSpeaker?.sessionId === sessionId ? scopedSpeaker.describeSpeaker : undefined)
@@ -111,6 +116,11 @@ export const ConversationView = memo(function ConversationView({
     ...(acceptedInsertions ? { anchors: acceptedInsertions } : {}), active: reading.active !== false, ...(readingGeometry ? { geometry: readingGeometry } : {}), ...(presentation ? { presentation, intent: presentation.intent } : {}) })
   const bodyScope = useMemo(() => ({ work: layout.bodyWork, active: reading.active !== false }), [layout.bodyWork, reading.active])
   const { records: describedRecords, page, recordBoundary, insertions } = layout
+  useLayoutEffect(() => {
+    if (!onReadingSequence || reading.active === false) return
+    onReadingSequence({ sequence: layout.sequence, records: describedRecords })
+    return () => onReadingSequence(null)
+  }, [onReadingSequence, reading.active, layout.sequence, describedRecords])
   const additionalKeys = useMemo(() => new Set(describedRecords
     .filter(record => !conversationRecordVisibleAtLevel(record, detailLevel)).map(conversationPresentationKey)
     .concat(detailLevel === 'system' ? [] : (layout.outline ?? []).flatMap(row => row.kind === 'group' && row.group.systemOnly ? [JSON.stringify(['anchor', row.group.id])] : []))), [describedRecords, layout.outline, detailLevel])
@@ -379,7 +389,7 @@ export const ConversationView = memo(function ConversationView({
       <span>{page.source.providerId} · Native conversation</span>
       <span>{recordCount} {recordCount === 1 ? 'record' : 'records'} · Current window</span>
     </div> : null}
-    <ConversationRecordSequence records={describedRecords} sequence={layout.sequence} sourceKey={sourceKey} openProcessGroup={openProcessGroup} groupTargets={groupTargets} groupPinned={groupPinned} active={reading.active !== false}
+    <ConversationRecordSequence records={describedRecords} sequence={layout.sequence} sourceKey={sourceKey} openProcessGroup={openProcessGroup} groupTargets={groupTargets} registerGroup={registerGroup} groupPinned={groupPinned} active={reading.active !== false}
       groupVisible={id => { const key = JSON.stringify(['anchor', id]); return showAdditional || !additionalKeys.has(key) || protectedRecords.has(key) }} isRecordVisible={isRecordVisible}
       locatedRecordId={locatedRecord ? locatedRecord.presentationKey ?? locatedRecord.id : undefined}
       {...(page ? { nativeSourceKey: JSON.stringify([page.source.providerId, page.source.nativeSessionId]) } : {})}

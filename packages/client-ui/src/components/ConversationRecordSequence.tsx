@@ -1,5 +1,5 @@
 import { ConversationOutlineGroup } from './ConversationOutlineGroup.js'
-import type { ConversationGroupTargets, OpenConversationGroup } from '../lib/read-conversation-group.js'
+import type { ConversationGroupTargets, OpenConversationGroup, RegisterConversationGroup } from '../lib/read-conversation-group.js'
 import type { ConversationProcessGroup } from '@agentmux/core/conversation'
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { conversationPresentationKey, conversationProcessPeer, indexConversationProcessGroups, type ConversationProcessIndex, type ConversationSequence, type ConversationSequenceInsertion } from '../lib/conversation-record-sequence.js'
@@ -44,7 +44,7 @@ export type ConversationRecordInsertion = ConversationSequenceInsertion & { cont
 
 /** Only accepted rows enter this renderer. Disclosure uses one presentation identity. */
 export function ConversationRecordSequence({ records, sequence, sourceKey, renderRecord, renderProcess, recordBoundary,
-  insertions = [], nativeSourceKey, locatedRecordId, isRecordVisible, openProcessGroup, groupTargets, groupVisible, groupPinned, active = true
+  insertions = [], nativeSourceKey, locatedRecordId, isRecordVisible, openProcessGroup, groupTargets, registerGroup, groupVisible, groupPinned, active = true
 }: {
   records: readonly ConversationRecord[]
   sequence: ConversationSequence
@@ -54,6 +54,7 @@ export function ConversationRecordSequence({ records, sequence, sourceKey, rende
   recordBoundary?: ConversationRecordBoundary
   insertions?: readonly ConversationRecordInsertion[]
   groupTargets?: ConversationGroupTargets | undefined
+  registerGroup?: RegisterConversationGroup | undefined
   openProcessGroup?: OpenConversationGroup | undefined
   groupVisible?: (id: string) => boolean
   groupPinned?: ((id: string) => boolean) | undefined
@@ -197,7 +198,7 @@ export function ConversationRecordSequence({ records, sequence, sourceKey, rende
       if (!group || !renderProcess) return renderAnchor(key)
       const index = indices.get(group.id)
       const expanded = index ? openIndices.has(index.head) : false
-      const original = <ConversationOutlineGroup key={key} group={group} openReader={openProcessGroup} active={active} targets={groupTargets} peers={row.insertion.peers} renderAnchor={renderAnchor} renderBoundary={renderBoundary}
+      const original = <ConversationOutlineGroup key={key} group={group} openReader={openProcessGroup} active={active} targets={groupTargets} registerGroup={registerGroup} peers={row.insertion.peers} renderAnchor={renderAnchor} renderBoundary={renderBoundary}
         visible={groupVisible?.(group.id) !== false} indexExpanded={index && expanded} revealIndex={index ? revealIndex : undefined}
         renderProcess={renderProcess} renderRecord={renderRecord} isRecordVisible={isRecordVisible} locatedRecordId={locatedRecordId} />
       return renderIndexed(group.id, original)

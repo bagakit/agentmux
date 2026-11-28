@@ -1,4 +1,6 @@
 import type { AgentSessionHistoryItem, AgentSessionHistoryPage } from '@agentmux/core'
+import { conversationItemRef, type ConversationItemRef } from '@agentmux/core/conversation'
+import type { AcceptedConversationGroup, ConversationReadingSequence } from '@agentmux/client-ui/components/ConversationView'
 import { conversationAutomaticTrigger, projectConversationRecords, type ConversationRecord } from '@agentmux/client-ui/conversation-records'
 import { parseAgentMuxMessagePrefix, type AmuxTriggerKind } from '@agentmux/core/agent-message-render'
 import { speakerOfUserMessage, type ConversationSpeaker } from '@agentmux/client-ui/conversation-speaker'
@@ -18,11 +20,22 @@ export type RulerRecord = {
   /** Existing Core source revisions survive IPC object reallocation. */
   revision?: string
   target: { kind: 'native'; source: string; recordId: string } | { kind: 'observed'; index: number }
+    | { kind: 'outline'; groupId: string; revision: string; count: number; position: number; reference: ConversationItemRef }
   record: AgentSessionHistoryItem | Exclude<ConversationAxisItem, RulerRecord> | import('@agentmux/core/conversation').ConversationProcessHeader['item']
 }
 export const RULER_WINDOWS = { '6h': 6 * 3_600_000, '12h': 12 * 3_600_000, '24h': 24 * 3_600_000,
   '3d': 3 * 86_400_000, '7d': 7 * 86_400_000, all: Infinity }
 export type RulerWindow = keyof typeof RULER_WINDOWS
+
+function rulerRecord(record: ConversationRecord, target: RulerRecord['target']): RulerRecord {
+  return { id: record.id, kind: 'ruler-record', target,
+    record: record.original.kind === 'deferred' ? record.original.item.item : record.original.item,
+    sourceKey: conversationMessageSourceKey(record.agentSessionId, record.source),
+    ...(record.event ? { revision: record.event.revision } : record.records?.length ? { revision: JSON.stringify(record.records.map(source => [source.id, source.revision])) } : {}),
+    ...(record.recordedAt === undefined ? {} : { recordedAt: record.recordedAt }),
+    speaker: record.role === 'message' || record.role === 'notice' ? record.speaker ?? null : null,
+    trigger: record.role === 'message' ? conversationAutomaticTrigger(record.input?.declaredTrigger, record.speaker) : undefined }
+}
 
 /** References only. The committed reading surfaces keep their own source order and bodies. */
 export function conversationRulerRecords(sessionId: string | undefined, page: AgentSessionHistoryPage | null | undefined,
@@ -32,14 +45,9 @@ export function conversationRulerRecords(sessionId: string | undefined, page: Ag
   const projected = accepted ?? projectConversationRecords({ agentSessionId: sessionId ?? '', historyPage: native,
     timeline: { agentSessionId: sessionId ?? '', revision: 0, items: [...captured] } })
   const indices = new Map(observed.map((item, index) => [item.id, index]))
-  const records: RulerRecord[] = projected.map(record => ({ id: record.id, kind: 'ruler-record', record: record.original.kind === 'deferred' ? record.original.item.item : record.original.item,
-    sourceKey: conversationMessageSourceKey(sessionId, record.source),
-    ...(record.event ? { revision: record.event.revision } : record.records?.length ? { revision: JSON.stringify(record.records.map(source => [source.id, source.revision])) } : {}),
-    ...(record.recordedAt === undefined ? {} : { recordedAt: record.recordedAt }),
-    speaker: record.role === 'message' || record.role === 'notice' ? record.speaker ?? null : null,
-    trigger: record.role === 'message' ? conversationAutomaticTrigger(record.input?.declaredTrigger, record.speaker) : undefined,
-    target: record.source.kind === 'native' ? { kind: 'native', source: JSON.stringify([record.source.providerId, record.source.nativeSessionId]), recordId: record.rawId }
-      : { kind: 'observed', index: indices.get(record.rawId)! } }))
+  const records = projected.map(record => rulerRecord(record, record.source.kind === 'native'
+    ? { kind: 'native', source: JSON.stringify([record.source.providerId, record.source.nativeSessionId]), recordId: record.rawId }
+    : { kind: 'observed', index: indices.get(record.rawId)! }))
   observed.forEach((record, index) => {
     if (!('author' in record)) return
     const speaker = speakerOfUserMessage(record)
@@ -49,6 +57,38 @@ export function conversationRulerRecords(sessionId: string | undefined, page: Ag
       trigger: conversationAutomaticTrigger(record.declaredTrigger, speaker), target: { kind: 'observed', index } })
   })
   return records
+}
+
+/** Insert only admitted child members where their group owns the committed sequence. */
+export function withAcceptedProcessSteps(records: readonly RulerRecord[], presentation: ConversationReadingSequence | null,
+  groups: ReadonlyMap<string, AcceptedConversationGroup>): readonly RulerRecord[] {
+  if (!presentation || !groups.size) return records
+  const parent = new Map(records.map(record => [record.id, record]))
+  const ordered: RulerRecord[] = [], used = new Set<string>()
+  function append(id: string, point: RulerRecord | undefined = parent.get(id)): void {
+    if (!point || used.has(id)) return
+    used.add(id); ordered.push(point)
+  }
+  for (const row of presentation.sequence.rows) {
+    if (row.kind === 'record') append(row.record.id)
+    else if (row.kind === 'process') for (const record of row.records) append(record.id)
+    else if (row.kind === 'anchor' && row.insertion.group) {
+      const { group, peers } = row.insertion, page = groups.get(group.id)
+      if (!page || page.revision !== group.revision || page.count !== group.count) {
+        for (const peer of peers ?? []) append(peer.record.id)
+        continue
+      }
+      for (const { record, position } of page.members) {
+        if (position === undefined) { append(record.id); continue }
+        const reference = conversationItemRef(record)
+        if (!reference) continue
+        const point = rulerRecord(record, { kind: 'outline', groupId: group.id, revision: group.revision, count: group.count, position, reference })
+        append(record.id, { ...point, id: JSON.stringify(['outline', group.id, group.revision, record.id]) })
+      }
+    }
+  }
+  for (const record of records) append(record.id, record)
+  return ordered
 }
 
 export function conversationRulerWindow(records: readonly RulerRecord[], window: RulerWindow, visible?: ReadonlySet<string>) {

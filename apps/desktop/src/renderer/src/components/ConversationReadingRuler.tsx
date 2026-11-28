@@ -44,11 +44,18 @@ export function ConversationReadingRuler({ feedEl, sessionId, readingEnabled, ru
   useEffect(() => {
     if (!readingEnabled || !feedEl) return
     const expected = new Map<string, string[]>()
+    const outline = new Map<string, Map<string, string>>()
     const recordIds = new Set(rulerRecords.map(record => record.id))
     const segmentsByIndex = new Map<number, string>()
     for (const segment of placed) for (let index = segment.from; index <= segment.to; index++) segmentsByIndex.set(index, segment.key)
     for (const record of rulerRecords) {
       const target = record.target
+      if (target.kind === 'outline') {
+        const members = outline.get(target.groupId) ?? new Map<string, string>()
+        if (record.sourceKey) members.set(record.sourceKey, record.id)
+        outline.set(target.groupId, members)
+        continue
+      }
       const key = target.kind === 'native' ? JSON.stringify([target.source, target.recordId]) : segmentsByIndex.get(target.index)
       if (key) { const ids = expected.get(key) ?? []; ids.push(record.id); expected.set(key, ids) }
     }
@@ -94,14 +101,18 @@ export function ConversationReadingRuler({ feedEl, sessionId, readingEnabled, ru
       const key = id && source ? JSON.stringify([source, id]) : node.dataset.segmentKey
       // Only a folded header represents the group's records. Expanded steps keep their own visibility.
       const group = node.matches('.wf-head[aria-expanded="false"]') ? node.closest<HTMLElement>('[data-conversation-process-members]') : null
-      const records = group
-        ? (JSON.parse(group.dataset.conversationProcessMembers!) as ConversationProcessMember[]).flatMap(member => recordIds.has(member.id) ? [member.id] : [])
-        : key ? expected.get(key) : undefined
+      const groupId = node.closest<HTMLElement>('[data-conversation-process-group]')?.dataset.conversationProcessGroup
+      const children = groupId ? outline.get(groupId) : undefined
+      const step = node.dataset.deferredProcessId && node.dataset.messageSourceKey ? children?.get(node.dataset.messageSourceKey) : undefined
+      const records = group ? [
+        ...(JSON.parse(group.dataset.conversationProcessMembers!) as ConversationProcessMember[]).flatMap(member => recordIds.has(member.id) ? [member.id] : []),
+        ...(children?.values() ?? [])
+      ] : step ? [step] : key ? expected.get(key) : undefined
       if (!records?.length) { unregister(node); return }
       mapping.set(node, records)
       observer.observe(node)
     }
-    const selector = '[data-native-record-id], [data-native-step-id], [data-segment-key], [data-conversation-process-members] .wf-head'
+    const selector = '[data-native-record-id], [data-native-step-id], [data-segment-key], [data-deferred-process-id], [data-conversation-process-members] .wf-head'
     feedEl.querySelectorAll<HTMLElement>(selector).forEach(register)
     for (const node of onscreen) if (!mapping.has(node) || !node.isConnected) onscreen.delete(node)
     recompute()
