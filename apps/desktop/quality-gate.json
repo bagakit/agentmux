@@ -162,7 +162,8 @@
     "provider-comparison": "apps/desktop/test/provider-comparison-pane.test.tsx",
     "review-submission": "apps/desktop/test/git-commit-workbench.test.tsx",
     "review-resource": "apps/desktop/test/git-project-identity-ipc.test.ts",
-    "review-cli": "apps/desktop/test/git-public-control.test.ts"
+    "review-cli": "apps/desktop/test/git-public-control.test.ts",
+    "survey-agent-input": "apps/desktop/test/mote-discussion-threads.test.tsx"
   },
   "coverage": {
     "performance": [
@@ -182,6 +183,7 @@
       "conversation-opening-context",
       "ruler-preview-cost",
       "survey-opening-latency",
+      "survey-agent-input",
       "composer-image-preparation",
       "timeline-return-cost",
       "conversation-block-png",
@@ -278,6 +280,7 @@
       "derive-reader-navigation",
       "terminal-menu-first-level",
       "survey-opening-latency",
+      "survey-agent-input",
       "composer-image-preparation-frames",
       "timeline-return-reader",
       "conversation-block-png",
@@ -373,5 +376,5 @@
       "file-thumbnail-lifetime"
     ]
   },
-  "revision": "4239f6f5480c7a9bb8ed4a297f18fc35ff50958d0d7bb94ceb01da1c3a62014e"
+  "revision": "51ba92984a2bd5414521167e8aaf3b54bc2b74051494dd3a6fc431283b891d59"
 }

@@ -271,8 +271,15 @@ export function StableWorkbenchView({ homeId, targetId, primaryTabId, nativeRegi
   }) // The original layout can replace a slot without changing its exact address.
   useLayoutEffect(() => () => host.remove(), [host])
   const windowNotice = windowPlacement && originalTarget ? <WorkbenchWindowPlaceholder target={originalTarget} placement={windowPlacement} /> : null
+  // Only the home workbench and its Space view belong to the surrounding Mote.
+  // Other destinations own their context, even when they reuse this exact Session.
+  const inheritWorkspaceMote = surface === undefined || surface === 'space'
   const content = <WorkbenchDocumentContext.Provider value={documentContext}><WorkbenchPresentationContext.Provider value={presentation}>
-    <div ref={parking} className="retained-workbench-parking" aria-hidden="true" inert />{createPortal(<DesktopClientUiProvider document={hostDocument}><MotePresentationContext contextKey={moteContextKey} isolated={surface === 'mote'}>{spatialChrome ? <SpatialWindowGrip chrome={spatialChrome} /> : null}{children}</MotePresentationContext></DesktopClientUiProvider>, host)}
+    <div ref={parking} className="retained-workbench-parking" aria-hidden="true" inert />{createPortal(<DesktopClientUiProvider document={hostDocument}>
+      <MotePresentationContext contextKey={moteContextKey} isolated={!inheritWorkspaceMote}>
+        {spatialChrome ? <SpatialWindowGrip chrome={spatialChrome} /> : null}{children}
+      </MotePresentationContext>
+    </DesktopClientUiProvider>, host)}
     {noticeHome && (windowNotice ? createPortal(windowNotice, noticeHome)
       : targetId !== null && homeNotice ? createPortal(homeNotice, noticeHome) : null)}
     {windowNotice && noticeProjection && noticeProjection !== noticeHome ? createPortal(windowNotice, noticeProjection) : null}

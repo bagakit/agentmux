@@ -732,6 +732,7 @@ function WorkbenchRegionLeaf({ regionTarget, ...props }: WorkbenchRegionLeafProp
   const independentDocument = useWorkbenchDocument() !== document
   const parent = useWorkbenchBrowserPresentation()
   const target = confirmedRegionTarget(regionTarget, props.tab.id, props.node.regionId)
+  const destination = target ?? parent
   const homeId = `${parent.tabHostId}:region:${props.node.regionId}`
   const detached = workbenchWindowPlacement(windowTarget ?? (parent.reference
     ? { kind: 'region', displayWorkspaceId: parent.reference.displayWorkspaceId, groupId: parent.reference.groupId, tabId: props.tab.id, regionId: props.node.regionId } : null))
@@ -739,7 +740,7 @@ function WorkbenchRegionLeaf({ regionTarget, ...props }: WorkbenchRegionLeafProp
   return <StableWorkbenchView kind="region" nativeRegionId={props.node.regionId} homeId={homeId} targetId={target?.hostId ?? null} active={target?.active ?? parent.active}
       visible={visible}
       retainedRegionId={target?.retainedRegionId ?? parent.retainedRegionId}
-      surface={target?.surface ?? parent.surface} moteInputIntent={target?.moteInputIntent ?? parent.moteInputIntent} moteContextKey={target ? target.moteContextKey : parent.moteContextKey}
+      surface={destination.surface} moteInputIntent={destination.moteInputIntent} moteContextKey={destination.moteContextKey}
       survey={target ? target.surface === 'survey' : parent.survey} controlsOpen={target?.controlsOpen ?? parent.controlsOpen}
       onBrowserControlConfirmation={parent.onBrowserControlConfirmation} onSelectRegion={target?.onSelectRegion ?? parent.onSelectRegion}
       projection={target?.projection ?? parent.projection} reference={target?.reference ?? parent.reference} returnSelection={target?.returnSelection ?? parent.returnSelection} windowTarget={windowTarget}
