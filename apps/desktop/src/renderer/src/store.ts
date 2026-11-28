@@ -6171,9 +6171,11 @@ let spatialSaveRequest = 0
 let localSaveRequest = 0
 async function requestWorkbenchStorageFlush(includeSpatial = true, includeFileViewReading = false): Promise<void> {
   ++workbenchSaveRequest
+  const spatial = coreSpatialPersistence
   const failureRevision = workbenchSaveFailureRevision
   const request = includeSpatial ? ++spatialSaveRequest : ++localSaveRequest
-  const current = () => request === (includeSpatial ? spatialSaveRequest : localSaveRequest)
+  const current = () => request === (includeSpatial ? spatialSaveRequest : localSaveRequest) &&
+    failureRevision === workbenchSaveFailureRevision && (!includeSpatial || spatial === coreSpatialPersistence)
   try {
     const flushMain = () => includeFileViewReading ? api.ui.requestStorageFlush({ includeFileViewReading: true }) : api.ui.requestStorageFlush()
     let failure: { error: unknown } | undefined
@@ -6194,7 +6196,8 @@ async function requestWorkbenchStorageFlush(includeSpatial = true, includeFileVi
       await flushMain()
     } catch (error) { failure ??= { error } }
     if (failure) throw failure.error
-    if (current() && failureRevision === workbenchSaveFailureRevision &&
+    // Main can finish after a replacement spatial owner or a later unconfirmed edit.
+    if (current() && (!includeSpatial || !spatial?.pendingChanges) &&
         (__AGENTMUX_WEB_PREVIEW__ || !desktopUserDocument.pending() && !desktopUserDocument.hasReadFailure()) &&
         (includeSpatial || useAppStore.getState().workbenchSaveWarningOwner === 'local-storage')) {
       useAppStore.setState({ workbenchSaveWarning: null, workbenchSaveWarningOwner: null })
@@ -8402,7 +8405,10 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
   },
   async retryWorkbenchSave() {
     try { await handoffOriginalGoalDiscussions() } catch { /* The original handoff owner keeps its exact notice and saved source. */ }
-    try { await prepareRendererUpdate() } catch (error) { get().reportWorkbenchSaveFailure(error) }
+    const failureRevision = workbenchSaveFailureRevision
+    try { await saveRendererState('retry') } catch (error) {
+      if (failureRevision === workbenchSaveFailureRevision) get().reportWorkbenchSaveFailure(error)
+    }
   },
   async refreshSpatialState() {
     const owner = coreSpatialPersistence
@@ -17282,6 +17288,10 @@ export async function checkpointFileViewReading(): Promise<void> {
 
 /** Capture current workfaces and await native spatial/user-document writers. */
 export async function prepareRendererUpdate(intent: 'reload' | 'quit' = 'reload'): Promise<void> {
+  await saveRendererState(intent)
+}
+
+async function saveRendererState(intent: 'reload' | 'quit' | 'retry'): Promise<void> {
   const questionDrafts = Promise.all([checkpointSideQuestionDrafts(), checkpointAttentionQuestionDrafts(), checkpointKnowledgeDrafts()])
     .then(() => null, error => error as unknown)
   // No writes have been admitted during cold hydration. Quitting must preserve that durable record,
@@ -17295,7 +17305,12 @@ export async function prepareRendererUpdate(intent: 'reload' | 'quit' = 'reload'
   if (useAppStore.getState().loading) throw new Error('The interface is still loading; retry the update when ready.')
   if (Object.values(useAppStore.getState().savingDocuments).some(Boolean)) throw new Error('A file save is in progress; retry the update after it completes.')
   await Promise.all([checkpointFileViewReading(), checkpointTerminalViewReadings()])
-  await requestWorkbenchStorageFlush(true, true)
+  try { await requestWorkbenchStorageFlush(true, true) } catch (error) {
+    // The flush owns its warning, including whether a newer request superseded it.
+    // Reload and Quit still require the original rejection.
+    if (intent !== 'retry') throw error
+    return
+  }
   const questionDraftError = await questionDrafts
   if (questionDraftError) throw questionDraftError
 }

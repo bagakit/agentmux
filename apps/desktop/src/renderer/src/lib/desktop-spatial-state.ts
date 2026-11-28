@@ -485,8 +485,10 @@ export class DesktopSpatialPersistence {
   }
   stage(graph: AgentMuxSpatialGraph): void {
     if (!this.ready) {
+      // A captured edit belongs to the existing bootstrap. Its read/write or
+      // watchdog reports failures. Staging it again during Retry is no new failure.
       if (this.startup) { this.startup.graph = graph; this.markPending(); }
-      this.warn(new Error('Core spatial state has not been confirmed. Original work is retained; restore storage and retry.'));
+      else this.warn(new Error('Core spatial state has not been confirmed. Original work is retained; restore storage and retry.'));
       return;
     }
     // Compare with the latest intent: returning to the confirmed graph can undo
