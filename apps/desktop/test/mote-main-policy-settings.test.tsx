@@ -237,7 +237,7 @@ it('Desktop saves unrelated edits without installing a policy and displays an un
   const description = () => document.querySelector('.mote-quick-mode-dialog [id^="radix-"][id$="-description"], .mote-quick-mode-dialog .mote-behavior-header p')?.textContent
   expect(description()).toContain('Saved settings loaded'); expect(description()).not.toContain('ready')
   expect(document.body.textContent).toContain('No rollover policy is configured')
-  await moteClick(document.querySelector<HTMLInputElement>('[aria-label="Enable automatic Mote maintenance"]')!)
+  await moteClick(document.querySelector<HTMLInputElement>('[aria-label="Check in automatically"]')!)
   await moteClick(button(document.body, 'Save')); await waitFor(() => expect(v.close, document.body.textContent ?? '').toHaveBeenCalled())
   expect((await f.read()).defaults).toMatchObject({ presence: { enabled: false, intervalMs: 1800000 } }); expect((await f.read()).defaults).not.toHaveProperty('conversationRollover')
   await v.render(null)

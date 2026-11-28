@@ -282,12 +282,21 @@ describe('quick-mode original consumer counterexamples', () => {
     const save = vi.spyOn(api.motePreferences, 'save')
     useAppStore.setState({ toolsOpen: true, explorerCollapsed: { [SCRATCH_WORKSPACE_ID]: false } })
     await app.mount()
-    await moteClick(app.container.querySelector<HTMLElement>('[aria-label="Edit quick mode"]')!)
+    await moteClick(app.container.querySelector<HTMLElement>('[aria-label="Mote settings"]')!)
     await vi.waitFor(() => expect(document.querySelector('.mote-executor-priority .selection-field')).not.toBeNull())
     const current = document.querySelector<HTMLElement>('.mote-quick-mode__main')!
     expect(current.textContent).toContain('Current conversation')
     expect(current.querySelector('strong')?.textContent).toBe(neighborAgent.label)
-    const priority = document.querySelector<HTMLFieldSetElement>('.mote-executor-priority')!
+    const disclosure = document.querySelector<HTMLDetailsElement>('.mote-settings__priority')!
+    const summary = disclosure.querySelector('summary')!
+    expect(disclosure.open).toBe(false)
+    expect(summary.textContent).toContain('Fixture')
+    const reads = read.mock.calls.length, drafts = useLauncherState.getState().drafts
+    await moteClick(summary)
+    expect(disclosure.open).toBe(true)
+    expect(read).toHaveBeenCalledTimes(reads)
+    expect(useLauncherState.getState().drafts).toBe(drafts)
+    const priority = disclosure.querySelector<HTMLFieldSetElement>('.mote-executor-priority')!
     const add = priority.querySelector<HTMLButtonElement>('[aria-label="Add Executor"]')!
     const order = () => [...priority.querySelectorAll('li > span')].map(row => row.textContent)
     expect(order()).toEqual(['Fixture'])
@@ -297,10 +306,15 @@ describe('quick-mode original consumer counterexamples', () => {
     expect(order()).toEqual(['Fixture', 'Codex'])
     await moteClick(priority.querySelector<HTMLElement>('[aria-label="Move Codex up"]')!)
     expect(order()).toEqual(['Codex', 'Fixture'])
+    await moteClick(summary)
+    expect(disclosure.open).toBe(false)
+    expect(summary.textContent).toContain('Codex +1')
+    await moteClick(summary)
+    expect(order()).toEqual(['Codex', 'Fixture'])
     await moteClick(priority.querySelector<HTMLElement>('[aria-label="Remove Fixture"]')!)
     expect(order()).toEqual(['Codex'])
     expect(read).toHaveBeenCalled()
-    await moteClick(document.querySelector<HTMLElement>('[aria-label="Close quick mode"]')!)
+    await moteClick(document.querySelector<HTMLElement>('[aria-label="Close Mote settings"]')!)
     expect(save).not.toHaveBeenCalled(); expect(app.launch).not.toHaveBeenCalled()
   })
   it.each([
@@ -320,7 +334,7 @@ describe('quick-mode original consumer counterexamples', () => {
     const save = vi.spyOn(api.motePreferences, 'save')
     useAppStore.setState({ toolsOpen: true, explorerCollapsed: { [SCRATCH_WORKSPACE_ID]: false } })
     await app.mount()
-    await moteClick(app.container.querySelector<HTMLElement>('[aria-label="Edit quick mode"]')!)
+    await moteClick(app.container.querySelector<HTMLElement>('[aria-label="Mote settings"]')!)
     const current = () => document.querySelector<HTMLElement>('.mote-quick-mode__main')
     await vi.waitFor(() => expect(current()?.textContent).toContain(expected))
     if (observed === 'unknown') {

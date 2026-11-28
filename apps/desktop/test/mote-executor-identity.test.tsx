@@ -51,7 +51,8 @@ afterEach(async () => {
 })
 async function mount() { await act(async () => root.render(<MoteQuickMode scope={{ workspace, topic, rootPath: topic.directoryPath.slice(workspace.path.length + 1) }} active onOpenPath={async () => false} />)); await settleMoteApp() }
 async function openExecutorChoices() {
-  await moteClick(container.querySelector<HTMLElement>('[aria-label="Edit quick mode"]')!)
+  await moteClick(container.querySelector<HTMLElement>('[aria-label="Mote settings"]')!)
+  await moteClick(document.querySelector<HTMLElement>('.mote-settings__priority summary')!)
   const add = await vi.waitFor(() => {
     const trigger = document.querySelector<HTMLButtonElement>('[aria-label="Add Executor"]')
     expect(trigger).not.toBeNull()

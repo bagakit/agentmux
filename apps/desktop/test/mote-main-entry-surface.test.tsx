@@ -195,9 +195,9 @@ it('quick mode opened from the Main menu returns focus to the Main trigger when 
   const trigger = buttonIn(element, '主 Agent')!
   await act(async () => { trigger.focus(); trigger.click() })
   const menu = await vi.waitFor(() => { const node = document.querySelector<HTMLElement>('.mote-main-actions__menu'); expect(node).not.toBeNull(); return node! })
-  await act(async () => buttonIn(menu, '选择已有主 Agent／设置')!.click())
+  await act(async () => buttonIn(menu, 'Mote 设置')!.click())
   await wait(() => expect(document.querySelector('.mote-quick-mode-dialog')).not.toBeNull())
-  await act(async () => buttonIn(document.querySelector('.mote-quick-mode-dialog')!, 'Close quick mode')!.click())
+  await act(async () => buttonIn(document.querySelector('.mote-quick-mode-dialog')!, 'Close Mote settings')!.click())
   await wait(() => expect(document.querySelector('.mote-quick-mode-dialog')).toBeNull())
   await wait(() => expect(document.activeElement).toBe(trigger))
 }, 60_000)

@@ -63,7 +63,7 @@ it('the compact team opens its original members in the shared overlay and closes
   expect(panel).not.toBeNull()
   expect(panel.querySelectorAll('[data-mote-member]')).toHaveLength(2)
   expect(panel.querySelector('.mote-cooperation__identity')).toBeNull()
-  expect(button(panel, '协作设置')).toBeDefined()
+  expect(button(panel, 'Mote 设置')).toBeDefined()
   await moteClick(button(panel, '关闭对话切换'))
   expect(document.querySelector('.mote-cooperation__popover')).toBeNull()
   expect(useAppStore.getState().agentComposerDrafts).toBe(before.agentComposerDrafts)

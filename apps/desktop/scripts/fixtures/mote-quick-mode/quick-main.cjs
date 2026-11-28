@@ -30,8 +30,12 @@ app.whenReady().then(async () => {
     }
     const priority = () => read(`[...document.querySelectorAll('.mote-executor-priority li > span')].map(row=>row.textContent)`)
     const edit = async () => {
-      await click('[aria-label="Edit quick mode"]')
+      await click('[aria-label="Mote settings"]')
       for (let i = 0; i < 100 && !(await read('!!document.querySelector(".mote-executor-priority .selection-field")')); i++) await pause(30)
+      if (executorPicker && !await read('document.querySelector(".mote-settings__priority").open')) {
+        await click('.mote-settings__priority summary')
+        assert.equal(await read('document.querySelector(".mote-settings__priority").open'), true)
+      }
       assert.ok((await priority()).length > 0)
       assert.equal(await read(`!!document.querySelector('.selection-field[aria-label="Main Agent"]')`), false)
     }
@@ -84,7 +88,7 @@ app.whenReady().then(async () => {
           await key('Escape')
           assert.equal(await read(`document.activeElement?.getAttribute('aria-label')`), 'Add Executor')
         }
-        await click('[aria-label="Close quick mode"]')
+        await click('[aria-label="Close Mote settings"]')
       }
       await edit(); assert.deepEqual(await priority(), ['Research partner', 'Thoughtful colleague'])
       await read(`(() => { const button = [...document.querySelectorAll('.mote-quick-mode-dialog button')].find(node => node.textContent === 'Save'); button.dataset.captureSave = 'true' })()`)
@@ -98,7 +102,7 @@ app.whenReady().then(async () => {
       assert.deepEqual(await priority(), ['Research partner', 'Thoughtful colleague'])
       await capture('executor-priority-saved')
       assert.ok((await read(`document.querySelector('.mote-quick-mode__main').textContent`)).includes('Current conversationOur ongoing discussion'))
-      await click('[aria-label="Close quick mode"]')
+      await click('[aria-label="Close Mote settings"]')
       await read('moteQuick.firstConversation()')
       await edit()
       const first = await read(`document.querySelector('.mote-quick-mode__main').textContent`)
@@ -157,14 +161,14 @@ app.whenReady().then(async () => {
     assert.equal(await read('moteQuick.facts().defaults.defaults.executorId'),'analyst')
     assert.equal(await read('Object.values(moteQuick.facts().disk).some(v=>v.includes("# User notes\\nKeep this paragraph."))'),true)
     await capture('saved-profile-original-editor')
-    await click('[aria-label="Edit quick mode"]'); await pause(180)
+    await click('[aria-label="Mote settings"]'); await pause(180)
     assert.equal(await read(`document.querySelector('[aria-label="Executor for new chat"]').dataset.value`),'analyst'); await capture('saved-settings-reopened'); await key('Escape')
     await read('moteQuick.enter()'); await pause(140)
     assert.equal(await read('moteQuick.facts().selection.tabId'),'original-discussion')
     result.restartInputs.push({ name: 'quick-default-retained', state: await read('moteQuick.restartInput()') })
     const pin = '[title="Default conversation · unset in Profile to close"]'
     await click(pin); assert.equal(await read('!!moteQuick.facts().tabs["original-discussion"]'),true); await capture('original-default-close-kept')
-    await read('moteQuick.unknown()'); await click('[aria-label="Edit quick mode"]'); await pause(180); await capture('settings-unconfirmed-original-work-kept')
+    await read('moteQuick.unknown()'); await click('[aria-label="Mote settings"]'); await pause(180); await capture('settings-unconfirmed-original-work-kept')
     assert.equal(await read('moteQuick.facts().calls.filter(c=>c.operation==="write").length'),1)
     result.passed = true
   } catch (error) { result.error={message:error.message,stack:error.stack}; if(win){result.failedFrame=await win.webContents.executeJavaScript('({text:document.body.textContent,facts:window.moteQuick?.facts()})').catch(()=>null);await fs.writeFile(path.join(evidence,'failed.png'),(await win.webContents.capturePage()).toPNG())} }

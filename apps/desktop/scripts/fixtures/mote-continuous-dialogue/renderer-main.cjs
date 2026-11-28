@@ -51,11 +51,11 @@ app.whenReady().then(async()=>{try{
  const header='document.querySelector(".mote-space-frame__header")'
  await click('js:[...'+header+'.querySelectorAll("[role=tab]")].find(n=>n.textContent==="Profile")')
  await click('js:document.querySelector(".mote-profile__preferences > summary")');
- await click(`js:[...document.querySelectorAll('button')].find(n=>n.checkVisibility() && n.getAttribute('aria-label')==='Edit quick mode')`)
+ await click(`js:[...document.querySelectorAll('button')].find(n=>n.checkVisibility() && n.getAttribute('aria-label')==='Mote settings')`)
  await until('!!document.querySelector("[aria-label=\\"Heartbeat interval (minutes)\\"]")')
  assert.equal(await read('document.querySelector("[aria-label=\\"Heartbeat interval (minutes)\\"]").value'),'30')
  await capture('04-heartbeat-settings-narrow-light')
- await click('js:document.querySelector("[aria-label=\\"Close quick mode\\"]")')
+ await click('js:document.querySelector("[aria-label=\\"Close Mote settings\\"]")')
  await click('js:[...'+header+'.querySelectorAll("[role=tab]")].find(n=>n.textContent==="Discussion")')
  await until('!!'+visibleConversation)
  await read('window.moteDialogueCapture.switchMain()');await read(visibleConversation+'.scrollIntoView({block:"start"})');await settle()

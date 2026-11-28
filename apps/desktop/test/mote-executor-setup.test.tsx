@@ -113,7 +113,7 @@ it('retains an absent saved Executor when editing unrelated preferences', async 
   await mount(<MoteQuickModeDialog scope={m.scope} onOpenPath={async () => false} onClose={close} returnFocus={() => null} />)
   await wait(() => expect(document.querySelector('.mote-quick-mode-dialog')?.textContent).toContain('Saved settings loaded'))
   expect(document.querySelector('[aria-label="Executor for new chat"]')?.textContent).toContain('retained-original')
-  await click(document.querySelector<HTMLElement>('[aria-label="Enable automatic Mote maintenance"]')!)
+  await click(document.querySelector<HTMLElement>('[aria-label="Check in automatically"]')!)
   await click(button(document.querySelector('.mote-quick-mode-dialog')!, 'Save'))
   await wait(() => expect(close).toHaveBeenCalledTimes(1))
   expect(m.saves.mock.calls[0]![0]).toMatchObject({ kind: 'quick', values: { executorId: 'retained-original' } })

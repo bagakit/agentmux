@@ -51,7 +51,7 @@ api.scratch.readTopic = async (_workspace, id) => id === topicId ? topic() : nul
 api.motePreferences.read = async input => {
   const source = readPublic({ ...input.target, path: 'MOTE.md' })
   return { kind: 'quick', target: input.target, status: 'ready', source, defaults: defaults(), main: true, issue: null,
-    choices: input.includeChoices === false ? null : { executors: input.includeChoices === 'locations' ? null : [{ id: 'cck3', name: 'cck3', providerId: 'codex' }], conversations: input.includeChoices === 'executors' ? null : [], destinations: input.includeChoices === 'executors' ? null : [] },
+    choices: input.includeChoices === false ? null : { executors: input.includeChoices === 'locations' ? null : [{ id: 'cck3', name: 'cck3', providerId: 'codex' }, { id: 'research', name: '研究助手 · 长文整理与资料分析', providerId: 'codex' }], conversations: input.includeChoices === 'executors' ? null : [], destinations: input.includeChoices === 'executors' ? null : [] },
     maintenance: { status: 'unbound', schedule: null, issue: null } }
 }
 api.motePreferences.save = async input => {

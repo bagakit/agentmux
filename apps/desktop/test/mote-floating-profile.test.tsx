@@ -42,7 +42,7 @@ it('closed Profile does no material reads; opening mounts the original Profile d
   expect(document.querySelector('.mote-profile-popover')).toBeNull()
 })
 it('retargeting the original header keeps the open Profile and its original Quick mode editor', async () => {
-  await mount(); await click('Show Mote profile'); await click('Edit quick mode')
+  await mount(); await click('Show Mote profile'); await click('Mote settings')
   const dialog = document.querySelector('.mote-quick-mode-dialog')
   expect(dialog).not.toBeNull()
   await mount(moteTopics[0]!.id)
@@ -51,7 +51,7 @@ it('retargeting the original header keeps the open Profile and its original Quic
   expect(document.querySelector('.mote-profile-popover')!.textContent).not.toContain('original Profile resource changed')
 })
 it('a same-ID resource rebind keeps the original editor and admits no reads from the foreign resource', async () => {
-  await mount(); await click('Show Mote profile'); await click('Edit quick mode')
+  await mount(); await click('Show Mote profile'); await click('Mote settings')
   const dialog = document.querySelector('.mote-quick-mode-dialog')
   expect(dialog).not.toBeNull()
   const reads = vi.mocked(api.files.readDirectory).mock.calls.length

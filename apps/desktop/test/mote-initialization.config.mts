@@ -5,6 +5,9 @@ import { defineConfig } from 'vitest/config'
 import owning from '../scripts/fixtures/mote-navigation-footer/vitest.owning.config.mts'
 const root = resolve(import.meta.dirname, '../../..')
 const mutations: Record<string, { file: string; before: string; after: string }> = {
+  'wrong-settings-file': { file: 'MoteSettingsSections.tsx', before: 'onClick={() => onOpen(path)}', after: 'onClick={() => onOpen(MOTE_QUICK_MODE_PATH)}' },
+  'ignore-priority-edit': { file: 'MoteSettingsSections.tsx', before: 'moteExecutorPriority(props.defaults)', after: 'moteExecutorPriority({ executorId: "fixture" })' },
+  'ignore-care-switch': { file: 'MoteQuickMode.tsx', before: 'enabled: event.target.checked', after: 'enabled: presence.enabled' },
   'profile-navigation': { file: 'MoteDetailsPanel.tsx', before: 'setProfileOpen(true)', after: "void onOpenPath(scope.rootPath + '/topic.md')" },
   'clear-newer-draft': { file: 'MoteProfileDialog.tsx', before: 'latest.current === submitted && !moved', after: '!moved' },
   'skip-first-continuation': { file: 'MoteQuickMode.tsx', before: 'if (firstConversation) continueToConversation?.()', after: 'void firstConversation' }
@@ -27,6 +30,7 @@ export default defineConfig({ ...owning, root, plugins: [{ name: 'mote-initializ
     return loaded === source ? null : { code: loaded, map: null }
   }
 }], resolve: { ...owning.resolve, alias: [
+  { find: /^@agentmux\/terminal-semantics\/headless$/, replacement: resolve(import.meta.dirname, '../../../packages/terminal-semantics/dist/headless.js') },
   { find: /^@agentmux\/identity\/runtime-source$/, replacement: resolve(import.meta.dirname, '../../../packages/identity/dist/runtime-source.js') },
   ...owning.resolve!.alias as import('vite').Alias[]
 ] }, test: { ...owning.test, include: ['apps/desktop/test/mote-initialization.test.tsx', 'apps/desktop/test/mote-quick-mode.test.tsx'], testTimeout: 15000 } })

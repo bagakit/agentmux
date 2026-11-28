@@ -90,7 +90,7 @@ it('introduces personality before current work and preserves the new-discussion 
   expect(personality.compareDocumentPosition(work) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   expect(work.compareDocumentPosition(question) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   expect(question.closest('[aria-label="Work together"]')?.textContent).toContain('Start a new discussion')
-  const secondary = ['[aria-label="Quick mode"]', '[aria-label="Mote bot"]'].map(selector => node(selector))
+  const secondary = ['[aria-label="Cooperation preferences"]', '[aria-label="Mote bot"]'].map(selector => node(selector))
   expect(secondary).toHaveLength(2)
   for (const section of secondary) {
     expect(question.compareDocumentPosition(section) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()

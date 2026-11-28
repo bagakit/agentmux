@@ -107,24 +107,69 @@ it('a late save cannot close or clear newer profile input', async () => {
   expect(dialog()).not.toBeNull(); expect(dialog().querySelector<HTMLInputElement>('input')!.value).toBe('Later name')
   expect(Object.values(useLauncherState.getState().drafts).some(d => d.moteProfile?.name === 'Later name')).toBe(true)
 })
+it.each([['Personality', 'SOUL.md'], ['Memory', 'MEMORY.md'], ['Settings file', 'MOTE.md']])(
+  'grouped Mote settings open %s in the original Mote editor without writing or launching', async (name, file) => {
+    const save = vi.spyOn(api.motePreferences, 'save')
+    await app.mount()
+    await moteClick(button('Profile'))
+    await moteClick(button('Mote settings'))
+    const settings = document.querySelector<HTMLElement>('.mote-quick-mode-dialog')!
+    const action = [...settings.querySelectorAll('button')].find(node => node.textContent?.startsWith(name))!
+    expect(action.textContent).toContain(file)
+    const before = useAppStore.getState()
+    await moteClick(action)
+    await vi.waitFor(() => {
+      const state = useAppStore.getState(), selected = state.workbenchSpaceSelection
+      expect(selected?.topicId, settings.textContent ?? '').toBe(PMO_TEAMS_TOPIC_ID)
+      const region = state.tabs[selected!.tabId!]?.regions[selected!.regionId!]
+      expect(region).toMatchObject({ kind: 'file', path: rootPath + '/' + file, workspaceId: SCRATCH_WORKSPACE_ID })
+      expect(document.querySelector('.mote-quick-mode-dialog')).toBeNull()
+    })
+    expect(useAppStore.getState().sessions).toBe(before.sessions)
+    expect(save).not.toHaveBeenCalled()
+    expect(api.files.write).not.toHaveBeenCalled()
+    expect(app.launch).not.toHaveBeenCalled()
+    expect(app.send).not.toHaveBeenCalled()
+    expect(app.stop).not.toHaveBeenCalled()
+  }
+)
+
 it('first-use Quick mode saves without a Main and continues to its original welcome without launching or sending', async () => {
   const state = useAppStore.getState(), topic = moteTopics[0]!, spaceId = directoryIdentity('local', topic.directoryPath), zoneId = homeZoneId(spaceId)
   useAppStore.setState({ tabs: {}, layouts: { ...state.layouts, [SCRATCH_WORKSPACE_ID]: { ...state.layouts[SCRATCH_WORKSPACE_ID]!, groups: state.layouts[SCRATCH_WORKSPACE_ID]!.groups.map(g => ({ ...g, activeTabId: null, tabOrder: [] })) } },
     spaceZoneBindings: { ...state.spaceZoneBindings, [zoneId]: { workspaceId: SCRATCH_WORKSPACE_ID, spaceId } },
     workbenchSpaceSelection: { spaceId, zoneId, workspaceId: SCRATCH_WORKSPACE_ID, groupId: 'mote-group', topicId: topic.id } })
-  vi.spyOn(api.motePreferences, 'read').mockImplementation(async params => ({ ...params, kind: 'quick', status: 'ready', main: true, issue: null,
+  vi.spyOn(api.motePreferences, 'read').mockImplementation(async params => ({ target: params.target, kind: 'quick', status: 'ready', main: true, issue: null,
     defaults: { executorId: 'fixture' }, source: { resource: { ...params.target.expectedResource, zoneId, zonePath: topic.directoryPath, path: rootPath + '/MOTE.md' }, result: { status: 'deleted' } },
-    choices: { executors: [{ id: 'fixture', name: 'Fixture', providerId: 'fixture' }], conversations: [], destinations: [] } }))
+    choices: params.includeChoices === false ? null : { executors: [{ id: 'fixture', name: 'Fixture', providerId: 'fixture' }], conversations: null, destinations: null },
+    maintenance: { status: 'unbound', schedule: null, issue: null } }))
   vi.spyOn(api.motePreferences, 'save').mockImplementation(async params => ({ kind: 'quick', target: params.target, operationId: params.operationId, status: 'saved', message: null,
     source: { resource: params.baseline.resource, document: { path: rootPath + '/MOTE.md', content: 'saved', revision }, defaults: effectiveMoteQuickSave(params) } }))
-  await app.mount(); await moteClick(button('Profile')); await moteClick(document.querySelector<HTMLElement>('[aria-label="Edit quick mode"]')!)
-  await vi.waitFor(() => expect(button('Save and continue')).toBeDefined())
+  await app.mount(); await moteClick(button('Profile')); await moteClick(document.querySelector<HTMLElement>('[aria-label="Mote settings"]')!)
+  await vi.waitFor(() => expect(button('Save and continue'), document.querySelector('.mote-quick-mode-dialog')?.textContent).toBeDefined())
   expect(document.querySelector('.mote-quick-mode-dialog [aria-label="Main Agent"]')).toBeNull()
-  expect(document.querySelector<HTMLDetailsElement>('.mote-quick-mode__advanced')!.open).toBe(false)
+  const settings = document.querySelector<HTMLElement>('.mote-quick-mode-dialog')!
+  expect(settings.querySelector('h2')?.textContent).toBe('Mote settings')
+  expect(settings.querySelector('header p')?.textContent).toContain(topic.title)
+  const care = settings.querySelector<HTMLInputElement>('[role="switch"]')!
+  const enabled = care.checked
+  expect(settings.textContent).toContain('Checks are waiting for a main Agent')
+  await moteClick(care)
+  expect(settings.textContent).toContain('Unsaved changes')
+  await moteClick(care)
+  expect(settings.textContent).not.toContain('Unsaved changes')
+  await moteClick(care)
+  await input('Heartbeat interval (minutes)', '45')
+  expect(care.checked).toBe(!enabled)
+  expect(settings.querySelector('[data-mote-maintenance-status]')?.getAttribute('data-mote-maintenance-status')).toBe('unbound')
+  expect(api.motePreferences.save).not.toHaveBeenCalled()
   expect(document.querySelector('.mote-quick-mode-dialog')!.textContent).toContain('first message')
   await moteClick(button('Save and continue'))
   await vi.waitFor(() => expect(document.querySelector('.mote-quick-mode-dialog')).toBeNull())
   expect(api.motePreferences.save).toHaveBeenCalledTimes(1)
+  expect(api.motePreferences.save).toHaveBeenCalledWith(expect.objectContaining({
+    values: { executorId: 'fixture', presence: { enabled: !enabled, intervalMs: 45 * 60000 } }
+  }))
   expect(document.querySelector('[data-mote-space]')?.getAttribute('data-mote-page')).toBe('discussion')
   expect(app.launch).not.toHaveBeenCalled(); expect(app.send).not.toHaveBeenCalled(); expect(app.stop).not.toHaveBeenCalled()
 })

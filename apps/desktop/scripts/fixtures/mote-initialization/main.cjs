@@ -66,23 +66,58 @@ app.whenReady().then(async () => {
       win.setContentSize(width, height); await read(`window.moteInit.theme(${JSON.stringify(theme)})`); await pause(180)
       if (!profileOnly) {
         await click(button('Discussion', 'document.querySelector(".mote-space-frame__header")'))
-        await click(button('Mote 快捷配置'), 25)
+        await click(button('Mote 设置'), 25)
         await until('document.querySelector(".mote-quick-mode-dialog") && [...document.querySelectorAll(".mote-quick-mode-dialog button")].some(e=>e.textContent==="Save and continue"&&!e.disabled)')
         if (theme === 'dark' && width === 1180) await capture('quick-opening-intermediate-dark-wide', 0)
         await capture('quick-' + theme + '-' + (width > 600 ? 'wide' : 'narrow'))
         if (theme === 'dark' && width === 1180) {
-          await click('document.querySelector(".mote-quick-mode__advanced summary")')
-          await capture('quick-advanced-dark-wide')
+          await click('document.querySelector(".mote-settings__priority summary")')
+          await until('document.querySelector(".mote-settings__priority[open] .mote-executor-priority")')
+          await click(button('Add Executor'))
+          await until('document.querySelector("[role=option][data-value=research]")')
+          await click('document.querySelector("[role=option][data-value=research]")')
+          await click(button('Move 研究助手 · 长文整理与资料分析 up'))
+          await until('document.querySelector(".mote-settings__priority summary").textContent.includes("研究助手 · 长文整理与资料分析 +1")')
+          await capture('quick-executors-dark-wide')
+          win.setContentSize(332, 610)
+          await capture('quick-executors-dark-narrow')
+          await click(button('Remove 研究助手 · 长文整理与资料分析'))
+          win.setContentSize(width, height)
+          await click('document.querySelector(".mote-settings__priority summary")')
+          const care = 'document.querySelector(".mote-quick-mode-dialog [role=switch]")'
+          const enabled = await read(care + '.checked')
+          await click(care)
+          assert.equal(await read(care + '.checked'), !enabled)
+          await capture('quick-edited-dark-wide')
+          await click(care)
+          assert.equal(await read('document.querySelector(".mote-quick-mode-dialog header").textContent.includes("Unsaved changes")'), false)
         }
         await key('Escape')
       }
-      await profile(); await click(button('Edit profile'))
+      await profile()
+      if (!profileOnly && theme === 'light') {
+        await read(button('Mote settings') + '.scrollIntoView({block:"center"})')
+        await capture('settings-entry-light-' + (width > 600 ? 'wide' : 'narrow'))
+      }
+      await click(button('Edit profile'))
       await until('document.querySelector(".mote-profile-dialog input")?.value==="Mote"')
       assert.equal(await read('window.moteInit.facts().profilePage'), 'profile')
       await capture('profile-' + theme + '-' + (width > 600 ? 'wide' : 'narrow'))
       await key('Escape')
     }
     await input('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] })
+    if (!profileOnly) {
+      await click(button('Mote settings'))
+      await until('document.querySelector(".mote-quick-mode-dialog")')
+      await capture('quick-reduced-motion-light-narrow')
+      win.setContentSize(332, 480)
+      await click('document.querySelector(".mote-settings__priority summary")')
+      await capture('quick-executors-light-short')
+      await read('document.querySelector(".mote-quick-mode-dialog__body").scrollTo(0,10000)')
+      await capture('quick-files-light-short')
+      await key('Escape')
+      win.setContentSize(420, 740)
+    }
     await click(button('Edit profile')); await until('document.querySelector(".mote-profile-dialog")')
     await capture('profile-reduced-motion-light-narrow')
     const fill = async (selector, value) => {
@@ -94,7 +129,7 @@ app.whenReady().then(async () => {
     await fill('[aria-label="Mote profile and working notes"]', 'Original draft survives the process restart.\n\n## Original context\nKeep the same Mote and its original workface.')
     await click(button('Cancel', 'document.querySelector(".mote-profile-dialog")'))
     if (!profileOnly) {
-      await click(button('Discussion', 'document.querySelector(".mote-space-frame__header")')); await click(button('Mote 快捷配置'))
+      await click(button('Discussion', 'document.querySelector(".mote-space-frame__header")')); await click(button('Mote 设置'))
       await until('[...document.querySelectorAll(".mote-quick-mode-dialog button")].some(e=>e.textContent==="Save and continue"&&!e.disabled)')
       await click(button('Save and continue', 'document.querySelector(".mote-quick-mode-dialog")'))
       await until('!document.querySelector(".mote-quick-mode-dialog") && document.querySelector("[data-mote-page=discussion]")')

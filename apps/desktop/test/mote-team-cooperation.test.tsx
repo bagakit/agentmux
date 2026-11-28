@@ -96,7 +96,7 @@ it('keeps the pending affordance out of a quiet floating header', async () => {
   expect(button(panel, '主对话').getAttribute('role')).toBe('tab')
   await moteClick(button(panel, '主 Agent'))
   const menu = document.querySelector('.mote-main-actions__menu')!
-  expect(button(menu, '设置 Executor 优先级')).toBeDefined()
+  expect(button(menu, 'Mote 设置')).toBeDefined()
   expect(button(menu, '原工作区')).toBeDefined()
   expect(menu.querySelector('summary')?.textContent).toBe('New discussion')
 })

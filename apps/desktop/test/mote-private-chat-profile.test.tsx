@@ -154,7 +154,7 @@ it('keeps a refused enable draft and opens the original Executor preference with
   await button('Mote preferences')
   expect(document.querySelector('.mote-quick-mode-dialog')).not.toBeNull()
   expect(document.querySelector('.mote-quick-mode-dialog')!.textContent).toContain('Executor priority')
-  await f.click('Close quick mode'); missingExecutor = false
+  await f.click('Close Mote settings'); missingExecutor = false
   await button('Save chat settings')
   await ready(() => expect(chat().textContent).toContain('Original chat settings save confirmed.'))
   expect(f.chatAgentCalls).toEqual({ prepare: 0, create: 0, inspect: 0, prepareInput: 0, activity: 0 })
