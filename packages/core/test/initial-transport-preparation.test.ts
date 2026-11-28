@@ -28,7 +28,7 @@ async function inputAckWithin<T>(pending: Promise<T>): Promise<T> {
 }
 
 /** Public Client and real coordinator/store; Runtime bytes are explicitly synthetic here. */
-async function fixture(storePath?: string) {
+async function fixture(storePath?: string, nativeReplies = false) {
   const store = storePath ? new AgentMuxFileAgentSessionStore(storePath) : new AgentMuxMemoryAgentSessionStore()
   const stored = (id: string): AgentMuxStoredAgentSession => ({ kind: 'agent', agentSessionId: id, providerId: 'fixture',
     executorId: 'fixture', hostId: 'local', workspacePath: fixturePath("private/preparation"), run: { runId: `${id}-run` },
@@ -72,7 +72,8 @@ async function fixture(storePath?: string) {
   const writes: Array<{ run: string; data: string }> = [], receipts = new Map<string, { startByte: number; endByte: number }>()
   const run = (id = 'prepare-run') => ({ nativeService: null, runId: id, lifecycleOperationId: null,
     program: 'fixture', args: [], workspacePath: fixturePath("private/preparation"), pid, state: { type: 'running' as const },
-    cols: 80, rows: 24, latestOutputBytes: screen.throughByte, firstAvailableByte: 0, acceptedInputBytes: id === 'prepare-run' ? cursor : 0 })
+    cols: 80, rows: 24, latestOutputBytes: screen.throughByte, firstAvailableByte: 0, acceptedInputBytes: id === 'prepare-run' ? cursor : 0,
+    ...(nativeReplies && id === 'prepare-run' ? { terminalReplyProfile: 'native_dsr_da' as const } : {}) })
   owner.kernel.isConnected = () => true
   owner.kernel.connect = async () => {}
   owner.kernel.identity = () => ({ daemonInstanceId: 'prepare-daemon', protocolVersion: 1, buildIdentity: 'test' })
@@ -120,6 +121,7 @@ async function fixture(storePath?: string) {
     afterSubmissionId: null, operationId, prompt: 'ORIGINAL_BODY', execution: 'immediate', ...(signal ? { signal } : {}) })
   return { client, owner, store, provider, preparation, entered, release, writes, submit,
     observeComposer: (value: typeof terminalComposer) => { terminalComposer = value },
+    nativeReply: (data: string) => { const startByte = cursor; cursor += Buffer.byteLength(data); return { startByte, endByte: cursor } },
     finalVerify: (hook: typeof finalVerify) => { finalVerify = hook },
     finalStatusFault: (kind: string) => { finalStatusFault = kind }, rawDuringFinalStatus: () => rawDuringFinalStatus,
     change: (kind: string) => { if (kind === 'source') source = 'source-other'; if (kind === 'pid') pid++; if (kind === 'cursor') cursor++;
@@ -130,7 +132,7 @@ async function fixture(storePath?: string) {
 describe('original immediate transport preparation', () => {
   it('retains a public submission across unknown composer evidence and rejoins the native receipt once', async () => {
     const f = await fixture()
-    const display = vi.spyOn(f.provider, 'inspectPromptExecution').mockReturnValue('idle')
+    const display = vi.spyOn(f.provider as Required<Pick<typeof f.provider, 'inspectPromptExecution'>>, 'inspectPromptExecution').mockReturnValue('idle')
     try {
       f.release(); f.change('lost-ack')
       await expect(f.submit()).rejects.toMatchObject({ code: 'AGENT_PROMPT_IMMEDIATE_CONTEXT_UNCONFIRMED' })
@@ -336,7 +338,7 @@ describe('original immediate transport preparation', () => {
       sent = f.submit().then(() => null, error => error)
       await f.entered
       let once = true
-      f.store.readMetadata = async id => {
+      f.store.readMetadata = async (id: string) => {
         const value = await read(id)
         if (id === 'prepare' && once) { once = false; entered(); await held; returned() }
         return value
@@ -367,9 +369,10 @@ describe('original immediate transport preparation', () => {
     let sent: Promise<unknown> | undefined, writer: Promise<unknown> | undefined, human: Promise<unknown> | undefined
     try {
       sent = f.submit().then(() => null, error => error); await f.entered
-      f.store.compareAndSwapMetadata = async (expected, next, ...rest) => {
+      f.store.compareAndSwapMetadata = async (...args: Parameters<AgentMuxFileAgentSessionStore['compareAndSwapMetadata']>) => {
+        const [, next] = args
         if (next?.updatedAt === 7) { entered(); await held }
-        return await cas(expected, next, ...rest)
+        return await cas(...args)
       }
       writer = registry.update('prepare', { runId: 'prepare-run' }, current => ({ ...current, updatedAt: 7 }))
       await writing
@@ -417,12 +420,13 @@ describe('original immediate transport preparation', () => {
     const f = await fixture()
     const cas = f.store.compareAndSwapMetadata.bind(f.store)
     let protocol: Promise<unknown> | undefined, frozen: unknown
-    f.store.compareAndSwapMetadata = async (expected, next, ...scope) => {
+    f.store.compareAndSwapMetadata = async (...args: Parameters<AgentMuxFileAgentSessionStore['compareAndSwapMetadata']>) => {
+      const [, next] = args
       if (!protocol && next?.agentSessionId === 'prepare' && next.promptCompletionAdmission?.frameRefresh) {
         frozen = structuredClone(next.promptCompletionAdmission)
         protocol = f.client.writeAgent({ agentSessionId: 'prepare', expectedRun: { runId: 'prepare-run' }, data: '\x1b[?1;2c', source: 'terminal-protocol' })
       }
-      return await cas(expected, next, ...scope)
+      return await cas(...args)
     }
     try {
       const sent = f.submit().then(() => null, error => error)
@@ -454,7 +458,7 @@ describe('original immediate transport preparation', () => {
       const reply = '\x1b[?1;2c'
       const ack = await inputAckWithin(f.client.writeAgent({ agentSessionId: 'prepare', expectedRun: { runId: 'prepare-run' },
         data: reply, source: 'terminal-protocol' }))
-      expect(ack.appliedByteRange.startByte).toBe(original.endByte)
+      expect(ack.appliedByteRange?.startByte).toBe(original.endByte)
       expect(f.client.agentSession('prepare').promptCompletionAdmission).toEqual(original)
       expect(f.writes.map(write => write.data)).toEqual(['\x1b[I', 'ORIGINAL_BODY', '\r', reply])
       expect(completeFrame).not.toHaveBeenCalled()
@@ -488,6 +492,41 @@ describe('original immediate transport preparation', () => {
       const admission = f.client.agentSession('prepare').promptCompletionAdmission!
       expect(admission.frameRefresh!.inputByteRange).toEqual({ startByte: 13, endByte: 16 })
       expect(f.writes.map(write => write.data)).toEqual(['\x1b[?1;2c', '\x1b[1;1R', '\x1b[I', 'ORIGINAL_BODY', '\r'])
+    } finally { await f.close() }
+  })
+
+  it.each([true, false])('only credits a preclaim gap with an exact Native reply receipt (covered %s)', async covered => {
+    const f = await fixture(undefined, true)
+    const write = (data: string) => f.client.writeAgent({ agentSessionId: 'prepare', expectedRun: { runId: 'prepare-run' },
+      data, source: 'terminal-protocol' })
+    try {
+      const submitted = f.submit().then(() => null, error => error)
+      await f.entered
+      const before = await inputAckWithin(write('\x1b[?1;2c'))
+      const condition = f.nativeReply('\x1b[1;1R')
+      const confirm = vi.fn(async (_run: unknown, intervals: readonly unknown[], signal: AbortSignal) => {
+        expect(signal.aborted).toBe(false)
+        expect(intervals).toEqual([condition])
+        return covered
+      })
+      f.owner.kernel.confirmNativeTerminalReplyInput = confirm
+      const after = await inputAckWithin(write('\x1b[?0u'))
+      expect(before.appliedByteRange?.endByte).toBe(condition.startByte)
+      expect(after.appliedByteRange?.startByte).toBe(condition.endByte)
+      expect(confirm).not.toHaveBeenCalled()
+
+      f.release()
+      const result = await submitted
+      expect(confirm).toHaveBeenCalledOnce()
+      if (covered) {
+        expect(result).toBeNull()
+        expect(f.client.agentSession('prepare').promptCompletionAdmission?.frameRefresh?.inputByteRange?.startByte)
+          .toBe(after.appliedByteRange?.endByte)
+      } else {
+        expect(result).toMatchObject({ code: 'AGENT_PROMPT_INPUT_UNCONFIRMED' })
+        expect(f.client.agentSession('prepare').promptCompletionAdmission).toBeUndefined()
+      }
+      expect(f.writes.filter(write => write.data === 'ORIGINAL_BODY')).toHaveLength(covered ? 1 : 0)
     } finally { await f.close() }
   })
 
