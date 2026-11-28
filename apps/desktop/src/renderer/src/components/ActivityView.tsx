@@ -40,6 +40,7 @@ import { ConversationReadingFeedback, type ConversationReadIssue } from './Conve
 import { useWorkbenchDocument } from '../lib/workbench-document'
 import { useWorkbenchDocumentVisibility } from '../lib/workbench-window-registry'
 import { ConversationReadingRuler, type ConversationVisibleShells } from './ConversationReadingRuler'
+import { ConversationHistoryWindowMenu } from './ConversationRulerControls'
 export { Ruler } from './ConversationRuler'
 import { RULER_WINDOWS, conversationRulerRecords, type RulerRecord, type RulerWindow } from '../lib/conversation-ruler'
 import { projectAgentActivityHistory } from '@agentmux/core/timeline'
@@ -1040,7 +1041,11 @@ export function ActivityView({
       {moteMainService ? <>{readingNotice}{readFailure}</> : null}
       {rulerContent ?? (moteInitialReading ? null : emptyReadStatus)}
       {readingEntry}
-      {!rulerContent ? <div className="reading-find__floating-trigger">{tools}</div> : null}
+      {!rulerContent ? <div className="reading-find__floating-trigger">
+        {readingActive && hasAcceptedFrame && hasConversationContent && !conversationReading?.range
+          ? <ConversationHistoryWindowMenu window={rulerWindow} onWindow={setRulerWindow} /> : null}
+        {tools}
+      </div> : null}
     </div>
     return moteConversation ? <>{readingAction && !moteMainService ? <div className="activity-feed__session-actions" aria-label="原 Agent 会话操作" data-original-session-actions><span>原 Agent 会话</span>{readingAction}</div> : null}{moteInitialReading && !moteMainService ? <div className="activity-feed__reading-header" data-mote-initial-reading data-initial-reading={initialReading || undefined}>{emptyReadStatus}</div> : null}<details className="mote-conversation__reading-tools"><summary>{moteMainService ? '详情与原会话' : '阅读与来源'}</summary>{header}</details></> : header
   }
