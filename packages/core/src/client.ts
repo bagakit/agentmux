@@ -305,6 +305,7 @@ type NativeHistoryBinding = {
 type NativeHistoryObservationResource = { controller: AbortController; binding: NativeHistoryBinding | null }
 
 const PROVIDER_READ_MAX_CONCURRENT = 4
+type ProviderReadPriority = 'ordinary' | 'interactive'
 const AGENTMUX_CLI_PATH = resolveCoreBinPath('amux')
 
 type AgentCreationAdmission = { intentDigest: string; origin?: AgentMuxCreationOrigin; threadId?: string; executorRevision?: string }
@@ -1444,7 +1445,8 @@ export class AgentMuxClient {
   private readonly agentInputLanes = new Map<string, AgentInputLane>()
   private readonly rawInputAdmissions = new Map<string, Promise<void>>()
   private readonly providerReads = new Set<AbortController>()
-  private readonly providerReadWaiters = new Map<AbortController, () => void>()
+  private interactiveProviderRead: AbortController | undefined
+  private readonly providerReadWaiters = new Map<AbortController, { priority: ProviderReadPriority; admit(): void }>()
   private readonly providerReadSubjects = new WeakMap<AbortController, string>()
   private readonly conversationReadState = new ConversationReaderState()
   private readingDiagnosticSource: CoreReadingDiagnosticSource | undefined
@@ -1866,7 +1868,7 @@ export class AgentMuxClient {
         ? Boolean(await this.messageQueue.inspectInput({key:origin.key}) || await this.inspectAgentPromptSubmission(origin.key))
         : Boolean(await this.inspectAgentInteractionOperation({agentSessionId:origin.agentSessionId,operationId:origin.operationId})),
       checkpoint: async (agentSessionId,signal) => (await this.conversationCheckpoint({hostId:'local',agentSessionId},signal ? {signal} : {})).checkpoint,
-      original: (input,signal) => this.readAgentConversation(input,{signal}),
+      original: (input, signal) => this.inspectConversation(input, { signal }, 'ordinary'),
       release: (input) => this.releaseConversationView(input),
       changes: (input,signal) => this.readConversationChanges(input,{signal}),
       watch: (agentSessionId,changed) => this.observeConversation({hostId:'local',agentSessionId},() => changed()),
@@ -2960,7 +2962,7 @@ export class AgentMuxClient {
       }
       if (this.providerReadsDisposed) return { ...disk, workspacePath, status: 'error', code: 'AGENT_HOOK_READ_CANCELLED',
         action: 'The inspection client was disposed. Inspect with an active client.' }
-      if (this.providerReads.size >= PROVIDER_READ_MAX_CONCURRENT) return { ...disk, workspacePath, status: 'error', code: 'AGENT_HOOK_READ_BUSY',
+      if (!this.providerReadAvailable()) return { ...disk, workspacePath, status: 'error', code: 'AGENT_HOOK_READ_BUSY',
         action: 'Native reading is busy. Retry after a current read finishes.' }
       const lifetime = this.providerReadLifetime('hooks')
       const { controller } = lifetime
@@ -3839,10 +3841,15 @@ export class AgentMuxClient {
 
   /** One source-qualified timeline over the original native and captured owners. */
   async readAgentConversation(input: ConversationTimelineReadInput, options: ConversationReadOptions = {}): Promise<AgentConversationReadPage> {
+    return this.inspectConversation(input, options, 'interactive')
+  }
+
+  private async inspectConversation(input: ConversationTimelineReadInput, options: ConversationReadOptions,
+    priority: ProviderReadPriority): Promise<AgentConversationReadPage> {
     input = parseConversationTimelineReadInput(input)
     return await this.withSessionRecordRead(input.agentSessionId, async () => {
       return this.observeConversationRead(input, input.cursor || input.record || input.anchor || input.view ? undefined : 'latest', async () => {
-        const owner = await this.conversationReader(input, options, 'inspect')
+        const owner = await this.conversationReader(input, options, priority)
         if (input.anchor) { parseConversationCheckpoint(input.anchor.frontier, input); parseConversationFrontier(input.anchor.frontier.frontier, owner.reference) }
         const anchor = input.anchor ? { ...input.anchor, frontier: { ...input.anchor.frontier, ...owner.reference } } : undefined
         const page = await readUnifiedConversation({ ...input, ...owner.reference, ...(anchor ? { anchor } : {}) }, owner.port)
@@ -3913,12 +3920,12 @@ export class AgentMuxClient {
   }
 
   private async conversationReader(input: ConversationTimelineReadInput | ConversationChangesInput, options: ConversationReadOptions,
-    operation?: 'inspect'): Promise<{ reference: ConversationRef; port: ConversationReaderPort }> {
+    inspectPriority?: ProviderReadPriority): Promise<{ reference: ConversationRef; port: ConversationReaderPort }> {
     parseConversationRef({ hostId: input.hostId, agentSessionId: input.agentSessionId })
     options.signal?.throwIfAborted()
     const openingStore = this.store instanceof AgentMuxFileAgentSessionStore && !('checkpoint' in input) &&
       !('record' in input && input.record) ? this.store : undefined
-    const held = operation === 'inspect' && openingStore && !('nativeSource' in input && input.nativeSource) && input.inputProjection === 'committed' && !('anchor' in input && input.anchor) && !input.view
+    const held = inspectPriority && openingStore && !('nativeSource' in input && input.nativeSource) && input.inputProjection === 'committed' && !('anchor' in input && input.anchor) && !input.view
       ? await openingStore[readConversationDuringCapturedWrite](input.agentSessionId, input.cursor ? undefined : input.limit ?? 30, options.signal, input.processDetails && 'deferred', input.maxBytes)
       : undefined
     const storedDescriptor = held?.descriptor ?? await this.historyDescriptor(input.agentSessionId, options.signal)
@@ -3978,19 +3985,20 @@ export class AgentMuxClient {
         return { ...opening, stream: applyInputCut(opening.stream, cut) }
       } } : {}),
       nativePage: (cursor, limit, signal = options.signal) => this.readSessionHistoryPage(input.agentSessionId, { ...sourceOptions, limit, ...(cursor === undefined ? {} : { cursor }), ...(signal ? { signal } : {}) }, source, 'conversation',
-        active || previous ? undefined : { descriptor: storedDescriptor, ...(held?.captured ? { held } : {}) }),
+        active || previous ? undefined : { descriptor: storedDescriptor, ...(held?.captured ? { held } : {}) }, inspectPriority),
       nativeCheckpoint: async (position, snapshot) => (await this.nativeHistoryChangesPage(input.agentSessionId, { ...sourceOptions,
-        ...(position === 'beginning' ? { head: true as const } : { tail: true as const }), ...(snapshot ? { snapshot } : {}), ...(options.signal ? { signal: options.signal } : {}) }, source)).checkpoint,
-      nativeChanges: (checkpoint, limit, through, recover, supplementalRecords, signal = options.signal) => this.nativeHistoryChangesPage(input.agentSessionId, { ...sourceOptions, checkpoint, limit, ...(through ? {through} : {}), ...(recover ? {recover} : {}), ...(supplementalRecords ? { supplementalRecords } : {}), ...(signal ? { signal } : {}) }, source),
-      nativeRecord: (source, id, checkpoint) => this.readConversationNativeRecord(input.agentSessionId, source, id, options.signal, checkpoint ? { nativeSnapshotCursor: checkpoint.cursor } : {}) } }
+        ...(position === 'beginning' ? { head: true as const } : { tail: true as const }), ...(snapshot ? { snapshot } : {}), ...(options.signal ? { signal: options.signal } : {}) }, source, inspectPriority)).checkpoint,
+      nativeChanges: (checkpoint, limit, through, recover, supplementalRecords, signal = options.signal) => this.nativeHistoryChangesPage(input.agentSessionId, { ...sourceOptions, checkpoint, limit, ...(through ? {through} : {}), ...(recover ? {recover} : {}), ...(supplementalRecords ? { supplementalRecords } : {}), ...(signal ? { signal } : {}) }, source, inspectPriority),
+      nativeRecord: (source, id, checkpoint) => this.readConversationNativeRecord(input.agentSessionId, source, id, options.signal, checkpoint ? { nativeSnapshotCursor: checkpoint.cursor } : {}, inspectPriority) } }
   }
 
   /** Exact-record lookup reuses the original Provider binding, resource signer and read lifetime. */
   private async readConversationNativeRecord(agentSessionId: string, source: AgentSessionHistorySource, recordId: string, signal?: AbortSignal,
-    invocation: Pick<AgentMuxSessionQuestionReplyInput, 'commandOverride' | 'args' | 'env'> & { turnId?: string; nativeSnapshotCursor?: string } = {}): Promise<AgentSessionHistoryItem> {
+    invocation: Pick<AgentMuxSessionQuestionReplyInput, 'commandOverride' | 'args' | 'env'> & { turnId?: string; nativeSnapshotCursor?: string } = {},
+    priority: ProviderReadPriority = 'ordinary'): Promise<AgentSessionHistoryItem> {
     if (this.providerReadsDisposed) throw new AgentMuxError('Conversation reader was disposed.', 'AGENT_SESSION_HISTORY_CANCELLED')
-    if (this.providerReads.size >= PROVIDER_READ_MAX_CONCURRENT) throw new AgentMuxError('Conversation reading is busy; retry this exact original record.', 'AGENT_SESSION_HISTORY_BUSY')
-    const lifetime = this.providerReadLifetime('history', agentSessionId), { controller, read } = lifetime
+    if (!this.providerReadAvailable(priority)) throw new AgentMuxError('Conversation reading is busy; retry this exact original record.', 'AGENT_SESSION_HISTORY_BUSY')
+    const lifetime = this.providerReadLifetime('history', agentSessionId, priority), { controller, read } = lifetime
     const cancel = () => controller.abort(signal?.reason); signal?.addEventListener('abort', cancel, { once: true })
     try {
       signal?.throwIfAborted()
@@ -4852,7 +4860,7 @@ export class AgentMuxClient {
 
   private async readSessionHistoryPage(agentSessionId: string, options: AgentSessionHistoryPageOptions,
     originalSource?: AgentSessionHistorySource, purpose: 'history' | 'conversation' = 'history',
-    conversationRead?: ConversationNativeRead): Promise<AgentSessionHistoryPage & Pick<AgentProviderSessionHistoryPage, 'supplementalRecords' | 'revisionedIds'>> {
+    conversationRead?: ConversationNativeRead, priority: ProviderReadPriority = 'ordinary'): Promise<AgentSessionHistoryPage & Pick<AgentProviderSessionHistoryPage, 'supplementalRecords' | 'revisionedIds'>> {
     if (this.providerReadsDisposed) {
       throw new AgentMuxError('History reading client was disposed.', 'AGENT_SESSION_HISTORY_CANCELLED')
     }
@@ -4868,14 +4876,14 @@ export class AgentMuxClient {
       (options.refreshNativeSource === true && options.cursor !== undefined)) {
       throw new AgentMuxError('History page requires a finite limit from 1 to 100 and an opaque cursor.', 'INVALID_AGENT_SESSION_HISTORY_OPTIONS')
     }
-    const providerBusy = this.providerReads.size >= PROVIDER_READ_MAX_CONCURRENT
+    const providerBusy = !this.providerReadAvailable(priority)
     if (providerBusy && purpose !== 'conversation') {
       throw new AgentMuxError('History reading is busy; retry after the current page finishes.', 'AGENT_SESSION_HISTORY_BUSY')
     }
     options.signal?.throwIfAborted()
     const lifetime = providerBusy
-      ? await this.awaitProviderHistorySlot(agentSessionId, options.signal)
-      : this.providerReadLifetime('history', agentSessionId)
+      ? await this.awaitProviderHistorySlot(agentSessionId, priority, options.signal)
+      : this.providerReadLifetime('history', agentSessionId, priority)
     const { controller, read } = lifetime
     const cancelled = () => controller.abort(options.signal?.reason)
     options.signal?.addEventListener('abort', cancelled, { once: true })
@@ -4939,13 +4947,13 @@ export class AgentMuxClient {
   }
 
   private async nativeHistoryChangesPage(agentSessionId: string, options: Pick<AgentSessionHistoryPageOptions, 'signal' | 'commandOverride' | 'args' | 'env' | 'limit' | 'nativeSource'> & { checkpoint?: NativeConversationCheckpoint; through?: NativeConversationCheckpoint; recover?: NativeConversationCheckpoint; tail?: true; head?: true; snapshot?: 'scope' | 'range'; supplementalRecords?: Readonly<Record<string, string>> },
-    originalSource?: AgentSessionHistorySource): Promise<ConversationNativeChangesPage> {
+    originalSource?: AgentSessionHistorySource, priority: ProviderReadPriority = 'ordinary'): Promise<ConversationNativeChangesPage> {
     if (this.providerReadsDisposed) throw new AgentMuxError('Conversation reader was disposed.', 'AGENT_SESSION_HISTORY_CANCELLED')
     const limit = options.limit ?? 30
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) throw new AgentMuxError('Changes require a finite limit from 1 to 100.', 'INVALID_AGENT_SESSION_HISTORY_OPTIONS')
-    if (this.providerReads.size >= PROVIDER_READ_MAX_CONCURRENT) throw new AgentMuxError('Conversation reading is busy; retry this original checkpoint.', 'AGENT_SESSION_HISTORY_BUSY')
+    if (!this.providerReadAvailable(priority)) throw new AgentMuxError('Conversation reading is busy; retry this original checkpoint.', 'AGENT_SESSION_HISTORY_BUSY')
     options.signal?.throwIfAborted()
-    const lifetime = this.providerReadLifetime('history', agentSessionId), { controller, read } = lifetime
+    const lifetime = this.providerReadLifetime('history', agentSessionId, priority), { controller, read } = lifetime
     const cancel = () => controller.abort(options.signal?.reason)
     options.signal?.addEventListener('abort', cancel, { once: true })
     try {
@@ -5021,7 +5029,7 @@ export class AgentMuxClient {
     input = { ...checked, source: { ...checked.source },
       ...(checked.args ? { args: [...checked.args] } : {}), ...(checked.env ? { env: { ...checked.env } } : {}) }
     if (this.providerReadsDisposed) throw new AgentMuxError('History reading client was disposed.', 'AGENT_SESSION_HISTORY_CANCELLED')
-    if (this.providerReads.size >= PROVIDER_READ_MAX_CONCURRENT) throw new AgentMuxError('History reading is busy; retry this resource.', 'AGENT_SESSION_HISTORY_BUSY')
+    if (!this.providerReadAvailable()) throw new AgentMuxError('History reading is busy; retry this resource.', 'AGENT_SESSION_HISTORY_BUSY')
     input.signal?.throwIfAborted()
     const lifetime = this.providerReadLifetime('history', agentSessionId), { controller, read } = lifetime
     const cancel = (): void => controller.abort(input.signal?.reason)
@@ -5282,7 +5290,7 @@ export class AgentMuxClient {
   }
 
   /** Admit the original conversation page on physical release without reissuing it. */
-  private awaitProviderHistorySlot(agentSessionId: string, signal?: AbortSignal): Promise<ReturnType<AgentMuxClient['providerReadLifetime']>> {
+  private awaitProviderHistorySlot(agentSessionId: string, priority: ProviderReadPriority, signal?: AbortSignal): Promise<ReturnType<AgentMuxClient['providerReadLifetime']>> {
     return new Promise((resolve, reject) => {
       const waiter = new AbortController()
       const deadline = setTimeout(() => waiter.abort(new AgentMuxError(
@@ -5295,26 +5303,44 @@ export class AgentMuxClient {
       }
       waiter.signal.addEventListener('abort', () => { cleanup(); reject(waiter.signal.reason) }, { once: true })
       this.providerReadSubjects.set(waiter, agentSessionId)
-      this.providerReadWaiters.set(waiter, () => {
+      this.providerReadWaiters.set(waiter, { priority, admit: () => {
         cleanup()
-        try { resolve(this.providerReadLifetime('history', agentSessionId)) } catch (error) { reject(error) }
-      })
+        try { resolve(this.providerReadLifetime('history', agentSessionId, priority)) } catch (error) { reject(error) }
+      } })
       signal?.addEventListener('abort', callerCancelled, { once: true })
     })
   }
 
-  private releaseProviderRead(controller: AbortController): void {
-    if (this.providerReads.delete(controller) && this.providerReads.size < PROVIDER_READ_MAX_CONCURRENT)
-      this.providerReadWaiters.values().next().value?.()
+  private ordinaryProviderReadCount(): number {
+    return this.providerReads.size - Number(this.interactiveProviderRead !== undefined)
   }
 
-  private providerReadLifetime(purpose: 'history' | 'hooks', agentSessionId?: string) {
+  private providerReadAvailable(priority: ProviderReadPriority = 'ordinary'): boolean {
+    return this.ordinaryProviderReadCount() < PROVIDER_READ_MAX_CONCURRENT ||
+      (priority === 'interactive' && !this.interactiveProviderRead)
+  }
+
+  private releaseProviderRead(controller: AbortController): void {
+    if (!this.providerReads.delete(controller)) return
+    if (this.interactiveProviderRead === controller) this.interactiveProviderRead = undefined
+    for (const waiter of this.providerReadWaiters.values()) {
+      if (this.providerReadAvailable(waiter.priority)) {
+        waiter.admit()
+        break
+      }
+    }
+  }
+
+  private providerReadLifetime(purpose: 'history' | 'hooks', agentSessionId?: string, priority: ProviderReadPriority = 'ordinary') {
     const prefix = purpose === 'history' ? 'AGENT_SESSION_HISTORY' : 'AGENT_HOOK_READ'
     if (this.providerReadsDisposed) throw new AgentMuxError('Provider reading client was disposed.', `${prefix}_CANCELLED`)
-    if (this.providerReads.size >= PROVIDER_READ_MAX_CONCURRENT) {
+    if (!this.providerReadAvailable(priority)) {
       throw new AgentMuxError('Provider reading is busy; retry after a current read finishes.', `${prefix}_BUSY`)
     }
     const controller = new AbortController()
+    // Keep all four ordinary slots available in either arrival order. Further
+    // interactive reads use ordinary capacity, under the same physical lifetime.
+    if (priority === 'interactive' && !this.interactiveProviderRead) this.interactiveProviderRead = controller
     this.providerReads.add(controller)
     if (agentSessionId !== undefined) this.providerReadSubjects.set(controller, agentSessionId)
     // Times out only after a stall: every completed physical read of this page restarts the wait.
