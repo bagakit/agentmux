@@ -8,6 +8,15 @@ import { splitPastedImageReferences } from './pasted-image-reference.js'
 type ImagePart = Extract<AgentSessionHistoryContentPart, { kind: 'resource' }>
 export type AdoptedImagePart = { part: ImagePart; index: number }
 
+export function sameAdoptedImageParts(left: ReadonlyMap<string, AdoptedImagePart> | undefined, right: ReadonlyMap<string, AdoptedImagePart> | undefined) {
+  if (left === right) return true
+  if (!left || !right || left.size !== right.size) return false
+  return [...left].every(([path, image]) => {
+    const next = right.get(path)
+    return next?.index === image.index && next.part.reference === image.part.reference
+  })
+}
+
 /** In a Core-coalesced input, place an exact native resource at its original selected upload token. */
 export function conversationAdoptedImages(records: readonly ConversationSourceRecord[], recordId: string,
   parts: readonly AgentSessionHistoryContentPart[], authoredText: string): Map<string, AdoptedImagePart> | undefined {

@@ -18,7 +18,7 @@ import { describeConversationInputSource } from '../lib/conversation-input-sourc
 import { ConversationInputDetails } from './ConversationInputDetails.js'
 import type { LinkClickModifiers, OpenWorkspaceFile } from './AgentMarkdown.js'
 import type { ReadPastedImage } from './ConversationImage.js'
-import { conversationAdoptedImages } from '../lib/conversation-adopted-images.js'
+import { conversationAdoptedImages, sameAdoptedImageParts } from '../lib/conversation-adopted-images.js'
 import { ConversationResourceImage, readConversationResourceImage, type ConversationHistoryResourceReader, type ConversationNativeResourceRecord } from './ConversationResourceImage.js'
 import { ConversationResourceText } from './ConversationResourceText.js'
 import { ConversationA2AReferences } from './ConversationA2AReferences.js'
@@ -304,18 +304,28 @@ export function ConversationMessage({
           {...(openWorkspaceFile ? { openWorkspaceFile } : {})} {...(readPastedImage ? { readPastedImage } : {})}
           {...(openHttpLink ? { openHttpLink } : {})} {...(timeFormatter ? { timeFormatter } : {})} /> : null
   const adoptedImageBody = prefix ? prefix.kind === 'content' && prefix.declaredHumanMessageId !== undefined ? prefix.body : undefined : firstText
+  const providerIdForImages = nativeResourceRecord?.source.providerId
+  const nativeSessionIdForImages = nativeResourceRecord?.source.nativeSessionId
+  const recordIdForImages = nativeResourceRecord?.recordId
+  const turnIdForImages = nativeResourceRecord?.turnId
+  const observedImages = useMemo(() => {
+    if (adoptedImageBody === undefined || !adoptedImageRecords?.length || !recordIdForImages || typeof content === 'string') return
+    return conversationAdoptedImages(adoptedImageRecords, recordIdForImages, content, adoptedImageBody)
+  }, [adoptedImageBody, adoptedImageRecords, recordIdForImages, content])
+  // Original pages can supply fresh record and part objects for the same attachment.
+  const [adoptedImages, setAdoptedImages] = useState(observedImages)
+  if (!sameAdoptedImageParts(adoptedImages, observedImages)) setAdoptedImages(observedImages)
   const inlineAdoptedImages = useMemo(() => {
-    if (adoptedImageBody === undefined || !adoptedImageRecords?.length || !readHistoryResource || !nativeResourceRecord || typeof content === 'string') return
-    const images = conversationAdoptedImages(adoptedImageRecords, nativeResourceRecord.recordId, content, adoptedImageBody)
-    if (!images) return
+    if (!adoptedImages || !readHistoryResource || !providerIdForImages || !nativeSessionIdForImages || !recordIdForImages) return
+    const record = { source: { providerId: providerIdForImages, nativeSessionId: nativeSessionIdForImages },
+      recordId: recordIdForImages, ...(turnIdForImages === undefined ? {} : { turnId: turnIdForImages }) }
     const read: ReadPastedImage = async path => {
-      const hit = images.get(path)
-      return hit ? readConversationResourceImage(readHistoryResource, nativeResourceRecord, hit.index, hit.part.reference)
+      const hit = adoptedImages.get(path)
+      return hit ? readConversationResourceImage(readHistoryResource, record, hit.index, hit.part.reference)
         : readPastedImage?.(path) ?? null
     }
-    return { read, indices: new Set(Array.from(images.values(), image => image.index)) }
-  }, [adoptedImageBody, adoptedImageRecords, readHistoryResource, nativeResourceRecord?.recordId, nativeResourceRecord?.turnId,
-    nativeResourceRecord?.source.providerId, nativeResourceRecord?.source.nativeSessionId, content, readPastedImage])
+    return { read, indices: new Set(Array.from(adoptedImages.values(), image => image.index)) }
+  }, [adoptedImages, readHistoryResource, providerIdForImages, nativeSessionIdForImages, recordIdForImages, turnIdForImages, readPastedImage])
   const directEnvelope = directMessage && recordedSpeaker?.role === 'agent' && recordedSpeaker.id === directMessage.senderSessionId &&
     prefix?.kind === 'content' && prefix.declaredMessageId === directMessage.messageId && prefix.declaredAgentSessionId === directMessage.senderSessionId ? prefix : null
   const envelopeDetails = !directEnvelope && firstText !== undefined && prefix?.kind === 'content' && prefix.declaredMessageId !== undefined
