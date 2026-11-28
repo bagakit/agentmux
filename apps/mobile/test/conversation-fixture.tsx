@@ -122,7 +122,8 @@ export async function waitForElement<T extends Element = HTMLElement>(element: P
   return found!
 }
 export function button(element: HTMLElement, label: string): HTMLButtonElement {
-  const match = [...element.querySelectorAll<HTMLButtonElement>('button')].find(value => value.getAttribute('aria-label') === label || value.textContent?.trim() === label)
+  const match = [...element.querySelectorAll<HTMLButtonElement>('button')].find(value => value.getAttribute('aria-label') === label || value.textContent?.trim() === label ||
+    value.querySelector('.agent-interaction__label')?.textContent === label)
   expect(match, `Actual mounted action ${label}`).toBeDefined()
   return match!
 }

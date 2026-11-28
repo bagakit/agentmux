@@ -11,7 +11,7 @@ import type { MobileAgentPresentation } from '../src/navigation/mobile-agent-sta
 import { DEVICE_WORKFACE_KEY, DeviceWorkfaceStore, emptyDeviceWorkface, getDeviceWorkface } from '../src/recovery/device-workface'
 import { button, click, deferred, editor, evidence, fixture, mount, mounted, paste, session } from './conversation-fixture'
 
-const permission = (options = [{ id: 'allow', label: '允许本次', kind: 'allow-once' as const }, { id: 'deny', label: '拒绝', kind: 'reject-once' as const }]): AgentMuxInteractionRequest => ({
+const permission = (options: Extract<AgentMuxInteractionRequest, { kind: 'permission' }>['options'] = [{ id: 'allow', label: '允许本次', kind: 'allow-once' }, { id: 'deny', label: '拒绝', kind: 'reject-once' }]): AgentMuxInteractionRequest => ({
   kind: 'permission', id: 'request-1', agentSessionId: 'waiting', title: '读取 ~/资料 目录', options, permissionHook: { receiptId: 'hook-1' },
   evidence: { ...evidence, run: { runId: 'run-waiting' } } })
 const question = (count: number, questions = 1): AgentMuxInteractionRequest => ({
@@ -47,7 +47,7 @@ async function focus(request: AgentMuxInteractionRequest, mote = false) {
   const card = () => view.element.querySelector<HTMLElement>('.mobile-needs-you-card')!
   return { ...f, ...view, open, reads, context, get local() { return local }, get card() { return card() },
     show: (visible: boolean) => view.render(scene(visible)),
-    choice: (label: string) => [...card().querySelectorAll<HTMLButtonElement>('.mobile-ticket-answer__choices button')].find(value => value.textContent === label)! }
+    choice: (label: string) => [...card().querySelectorAll<HTMLButtonElement>('.mobile-ticket-answer__choices button')].find(value => value.textContent === label || value.querySelector('.agent-interaction__label')?.textContent === label)! }
 }
 
 describe('which requests fit one tap', () => {
@@ -66,6 +66,21 @@ describe('which requests fit one tap', () => {
 })
 
 describe('the one-tap answer on a needs-you ticket', () => {
+  it('shows both scopes before submitting a same-name native permission choice', async () => {
+    const f = await focus(permission([
+      { id: 'once', label: '同意', kind: 'allow-once' },
+      { id: 'persist', label: '同意', kind: 'allow-always' },
+      { id: 'deny', label: '拒绝', kind: 'reject-always', description: '此目录' }
+    ]))
+    f.respond.mockImplementation(async input => receipt(input, 'hook-written'))
+    const choices = [...f.card.querySelectorAll<HTMLButtonElement>('.mobile-ticket-answer__choices button')]
+    expect(choices.map(node => node.textContent)).toEqual(['同意 仅本次', '同意 持续', '拒绝 持续此目录'])
+    await click(choices[1]!)
+    expect(f.respond.mock.calls.map(([input]) => input.response)).toEqual([
+      { kind: 'permission', requestId: 'request-1', decision: { outcome: 'selected', optionId: 'persist' } }
+    ])
+  })
+
   it('saves on the device, answers the exact request once through Core, then collapses and refreshes the directory', async () => {
     const f = await focus(permission())
     f.respond.mockImplementation(async input => {
