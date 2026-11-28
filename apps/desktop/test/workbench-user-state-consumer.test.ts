@@ -253,11 +253,12 @@ it('a failed native user save leaves the latest draft and healthy original Agent
   expect(JSON.parse((await f.user.read())!).state.agentComposerDrafts['original-region']).toBe('Retain after save failure')
 })
 
-it('an explicit checkpoint retains current input when the original database disappears', async () => {
+it('an explicit checkpoint and recovery retry retain current input when the original database disappears', async () => {
   const f = await fixture()
-  const { prepareRendererUpdate } = await import('../src/renderer/src/store')
+  const { prepareRendererUpdate, retryOriginalWorkbenchStorage } = await import('../src/renderer/src/store')
   await prepareRendererUpdate('quit')
   await unlink(f.user.databasePath)
+  await expect(retryOriginalWorkbenchStorage()).rejects.toMatchObject({ code: 'WORKBENCH_USER_DATABASE_UNAVAILABLE' })
   await expect(prepareRendererUpdate('quit')).rejects.toMatchObject({ code: 'WORKBENCH_USER_DATABASE_UNAVAILABLE' })
   await expect(access(f.user.databasePath)).rejects.toHaveProperty('code', 'ENOENT')
   expect(f.store.getState().agentComposerDrafts['original-region']).toBe('Original unsent draft')
@@ -538,6 +539,56 @@ it('repairing an overlapping unread input preserves both the original file and c
   expect(savedQueue).toEqual(originalQueue)
   expect(f.store.getState().agentComposerDrafts['original-region']).toBe('Current new text cannot silently replace unseen text')
   expect(f.api.sessions.stop).not.toHaveBeenCalled()
+})
+
+it.each(['Tab', 'split Region'] as const)('keeps the accepted %s close when original storage returns before the Core save receipt', async target => {
+  const f = await fixture('Original protected bytes', true)
+  const { checkpointSpatialWorkbench, retryOriginalWorkbenchStorage } = await import('../src/renderer/src/store')
+  const { createWorkbenchTab, addWorkbenchRegion } = await import('../src/renderer/src/lib/workbench-tabs')
+  const { DesktopControlIpcBridge } = await import('../src/main/control-ipc-bridge')
+  const { createDesktopWorkbenchCloseOwner } = await import('../src/main/workbench-close-owner')
+  const workspaceId = 'original-workspace', groupId = 'original-group', survivor = 'original-tab'
+  const extra = createWorkbenchTab('closing-tab', { kind: 'launcher', workspaceId, regionId: 'closing-tab-region' })
+  f.store.setState(state => ({ tabs: { ...state.tabs, [extra.id]: extra,
+    [survivor]: addWorkbenchRegion(state.tabs[survivor]!, 'original-region', 'right', { kind: 'launcher', workspaceId, regionId: 'closing-split' }) },
+    layouts: { ...state.layouts, [workspaceId]: createWorkspaceLayout(groupId, [survivor, extra.id]) } }))
+  await checkpointSpatialWorkbench()
+
+  const bridge = new DesktopControlIpcBridge({ isAvailable: () => true, sendCancellation() {}, sendRequest(request) {
+    void f.store.getState().executeWorkbenchClose(request as import('../src/shared/workbench-close-control').WorkbenchCloseRendererRequest).then(
+      result => bridge.accept({ requestId: request.requestId, ok: true, result }),
+      error => bridge.accept({ requestId: request.requestId, ok: false, error: { code: 'CONTROL_FAILED', message: error.message } }))
+  } })
+  const unexpectedLifecycle = vi.fn(async () => { throw Error('Closing a Launcher does not control the running Agent') })
+  const closeOwner = createDesktopWorkbenchCloseOwner({ store: f.user, bridge, runtime: { prepareWorkbenchCloseTerminal: unexpectedLifecycle,
+    callOriginalCore: unexpectedLifecycle }, closeBrowser: unexpectedLifecycle,
+    authority: () => ({ ownerId: 'close-owner', endpoint: 'original-endpoint', documentGeneration: 'original-window' }) })
+  vi.spyOn(f.api.workbenchClose, 'call').mockImplementation((method, input) => closeOwner.call(method, input, { actor: { kind: 'user', id: 'original-user' } }))
+
+  const held = Promise.withResolvers<void>()
+  const commit = vi.mocked(f.api.spatial.commit)
+  commit.mockImplementation(async input => { await held.promise; return f.spatial.commit(input) })
+  const closing = target === 'Tab' ? f.store.getState().closeTab(workspaceId, groupId, extra.id)
+    : f.store.getState().closeRegion(workspaceId, survivor, 'closing-split')
+  const removed = target === 'Tab' ? { tabId: extra.id, regionId: 'closing-tab-region' } : { tabId: survivor, regionId: 'closing-split' }
+  const current = () => f.store.getState().tabs[removed.tabId]?.regions[removed.regionId]
+  try {
+    await vi.waitFor(() => expect(current()).toBeUndefined())
+    expect((await f.spatial.readForLayout())?.graph.regions.some(region => region.regionId === removed.regionId)).toBe(true)
+    f.repairRead()
+    await retryOriginalWorkbenchStorage()
+    expect(current()).toBeUndefined()
+    if (target === 'Tab') expect(f.store.getState().tabs[extra.id]).toBeUndefined()
+    expect(f.store.getState().tabs[survivor]?.regions['original-region']).toMatchObject({ sessionId: f.session.id, phase: 'attached' })
+    expect(f.store.getState().sessions.find(session => session.id === f.session.id)?.control).toEqual(f.session.control)
+  } finally {
+    held.resolve()
+    await closing
+    bridge.dispose()
+  }
+  await checkpointSpatialWorkbench()
+  expect((await f.spatial.readForLayout())?.graph.regions.some(region => region.regionId === removed.regionId)).toBe(false)
+  expect(unexpectedLifecycle).not.toHaveBeenCalled()
 })
 
 it('the original legacy layout can seed Core after a failed read without saving a disposable shell', async () => {

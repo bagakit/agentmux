@@ -36,6 +36,11 @@ export default defineConfig({ ...base,
         if (source.split(anchor).length !== 2) throw Error('Missing unread legacy workbench seed mutation anchor')
         source = source.replace(anchor, '')
       }
+      if (mutation === 'recover-closed-tab') {
+        const anchor = '    if (tabs[tabId] || removed?.has(tabId)) continue'
+        if (source.split(anchor).length !== 2) throw Error('Missing original workbench close evidence mutation anchor')
+        source = source.replace(anchor, '    if (tabs[tabId]) continue')
+      }
       return { code: source, map: null }
     }
     if (mutation === 'checkpoint-waits-for-drain' && file === 'apps/desktop/src/renderer/src/lib/persisted-ui-writer.ts') {
