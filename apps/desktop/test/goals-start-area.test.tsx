@@ -2,6 +2,8 @@
 import { act } from 'react'
 import { expect, it, vi } from 'vitest'
 import { GlobalBoardSurface } from '../src/renderer/src/components/GlobalBoardSurface'
+import { PMO_TEAMS_TOPIC_ID } from '@agentmux/host/mote-model'
+import { readPmoTeamsTopicFloatingState, requestPmoTeamsTopicFloatingClose } from '../src/renderer/src/lib/pmo-teams-topic-floating'
 import { api } from '../src/renderer/src/lib/api'
 import type { DemandRecord } from '../src/renderer/src/lib/global-demand-board'
 import { useAppStore } from '../src/renderer/src/store'
@@ -56,4 +58,38 @@ it('a visibility save failure remains inside the unified banner with its origina
   expect(common.querySelector('.goals-entry__request')!.textContent).toBe(prompt)
   expect(common.getAttribute('data-common-collapsed')).toBe('false')
   expect(launch).not.toHaveBeenCalled()
+})
+
+it('an empty Goals collection shares the unconfirmed Mote note and keeps first actions', async () => {
+  await mount()
+  await act(async () => useAppStore.setState(state => ({ demands: {}, config: { ...state.config!, goalsCommonActions: { items: [
+    { kind: 'builtin', id: 'understand' }, { kind: 'builtin', id: 'ideas' }
+  ], collapsed: false } } })))
+  const actions = dom.container.querySelector('[aria-label="Common actions"]')!
+  expect(actions.querySelectorAll('[data-common-action]')).toHaveLength(2)
+  expect(actions.textContent?.match(/Primary Mote Agent unconfirmed/g)).toHaveLength(1)
+  expect(dom.container.querySelector('.goals-page-header h1')?.textContent).toBe('No goals yet')
+  expect(dom.container.querySelector('[aria-label="New Goal"]')).not.toBeNull()
+  expect(dom.container.querySelector('[data-surface-mode="tickets"]')).not.toBeNull()
+  expect(dom.container.querySelector('[aria-label="Goal filters"], [aria-label="Review all goals"]')).toBeNull()
+  const launch = vi.spyOn(useAppStore.getState(), 'openScratchTopic')
+  const open = [...actions.querySelectorAll('button')].find(button => button.textContent === 'Check primary Mote')!
+  await act(async () => open.click())
+  expect(readPmoTeamsTopicFloatingState()).toMatchObject({ open: true, targetTopicId: PMO_TEAMS_TOPIC_ID })
+  expect(launch).not.toHaveBeenCalled()
+  requestPmoTeamsTopicFloatingClose()
+})
+
+it('existing goals filtered to zero keep the original reset affordance', async () => {
+  await mount()
+  const field = dom.container.querySelector<HTMLInputElement>('[aria-label="Search goals"]')!
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, 'No matching name')
+    field.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  expect(dom.container.querySelector('.goals-empty')?.textContent).toContain('No goals match this view.')
+  const reset = [...dom.container.querySelectorAll('button')].find(button => button.textContent === 'Clear search & filters')!
+  await act(async () => reset.click())
+  expect(dom.container.querySelector(`[data-demand-id="${goal.id}"]`)).not.toBeNull()
+  expect(dom.container.querySelector('[aria-label="Goal filters"]')).not.toBeNull()
 })

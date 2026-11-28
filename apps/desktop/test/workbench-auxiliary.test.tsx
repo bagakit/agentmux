@@ -107,7 +107,7 @@ it('actual root and all five consumers import exact original bytes into the same
   const f = await fixture(true)
   const { GlobalGoalPatrolControl } = await import('../src/renderer/src/components/GlobalGoalPatrolControl')
   const { AgentInformationPreviewHost } = await import('../src/renderer/src/components/AgentInformationPreview')
-  await render(h('div', null, h(GlobalGoalPatrolControl), h(AgentInformationPreviewHost)))
+  await render(h('div', null, h(GlobalGoalPatrolControl, { hasGoals: true }), h(AgentInformationPreviewHost)))
   await act(async () => {
     await vi.waitFor(() => expect(f.patrol.globalGoalPatrolSnapshot()?.operationId).toBe('original-patrol-operation'))
     await vi.waitFor(() => expect(f.bookmarks.agentBookmarks.get().bookmarks[0]?.excerpt).toBe('Original protected excerpt'))
@@ -137,7 +137,7 @@ it('opens the original workbench while the original patrol reader waits for dema
     const execute = vi.fn()
     f.store.setState({ executeControl: execute })
     const { GlobalGoalPatrolControl } = await import('../src/renderer/src/components/GlobalGoalPatrolControl')
-    const control = await render(h(GlobalGoalPatrolControl))
+    const control = await render(h(GlobalGoalPatrolControl, { hasGoals: true }))
     await entered.promise
     await act(async () => release.resolve())
     await vi.waitFor(() => expect(control.textContent).toContain('Check this review'))
