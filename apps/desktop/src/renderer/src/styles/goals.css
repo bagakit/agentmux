@@ -483,6 +483,8 @@
 .goal-card-workflow :is([data-ticket-state='review'], [data-ticket-state='changes'], [data-ticket-state='unknown']) { stroke: var(--amber-text); }
 .goal-card-workflow [data-ticket-state='cancelled'] { stroke: var(--text-3); stroke-dasharray: 2 2; }
 .goal-card-workflow__pulse { fill: none; stroke: var(--blue); stroke-width: .8; opacity: .6; }
+.goal-card-workflow__highlight { fill: none; stroke: var(--blue); stroke-width: 1.25; }
+.goal-card-workflow__highlight[data-ticket-highlight='active'] { stroke: var(--text); stroke-width: 2; }
 @media (prefers-reduced-motion: no-preference) {
   .goal-card-workflow__pulse { animation: goal-card-ticket-pulse 2.2s ease-in-out infinite; }
 }

@@ -8,6 +8,7 @@
     "conversation-fluency-gate": "apps/desktop/scripts/verify-conversation-continuity-costs.mjs",
     "mote-group-refusal-source": "apps/desktop/scripts/fixtures/mote-memory-profile/capture.mjs",
     "focus-consumer-cost": "apps/desktop/test/focus-consumer-cost.test.tsx",
+    "focus-ticket-reading": "apps/desktop/test/focus-goal-relations.test.tsx",
     "focus-card-order": "apps/desktop/scripts/capture-focus-source-unification.mjs",
     "mote-quick-settings": "apps/desktop/test/mote-settings-save.test.tsx",
     "mesh-device-entry": "apps/desktop/scripts/fixtures/mesh-settings/capture.cjs",
@@ -17,6 +18,7 @@
     "performance": [
       "local-render-work",
       "focus-consumer-cost",
+      "focus-ticket-reading",
       "workbench-diagnostics"
     ],
     "fluency": [
@@ -24,6 +26,7 @@
       "terminal-input-response",
       "conversation-fluency-gate",
       "focus-card-order",
+      "focus-ticket-reading",
       "mote-quick-settings",
       "mesh-device-entry",
       "workbench-diagnostics"
@@ -35,5 +38,5 @@
       "resource-lifetime"
     ]
   },
-  "revision": "cf6b9e9c1eb0fb91fd9809ed19b5d21ca3dbc63815e98c35484463bdaa6b0c70"
+  "revision": "fdbfc136158aeda6acd1a50ef0577d9ac13e63355bd7598a4aac8072ea0a39e5"
 }

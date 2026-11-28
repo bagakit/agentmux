@@ -43,7 +43,13 @@ function thumbnail(nodes: readonly GraphNode[]) {
 }
 
 /** The thumbnail reads the owner layout directly, without mounting the interactive detail graph. */
-export function GoalPlanThumbnail({ demand: { plan, planState }, stage, cancelled = false }: { demand: Pick<DemandProjection, 'plan' | 'planState'>; stage?: GoalStage; cancelled?: boolean }) {
+export function GoalPlanThumbnail({ demand: { plan, planState }, stage, cancelled = false, highlightedTickets, activeTicket }: {
+  demand: Pick<DemandProjection, 'plan' | 'planState'>
+  stage?: GoalStage
+  cancelled?: boolean
+  highlightedTickets?: ReadonlySet<string>
+  activeTicket?: string | undefined
+}) {
   const graph = useMemo(() => {
     if (!plan?.nodes.length) return thumbnail([{ id: '', column: 0, state: wholeGoalNodeState(stage, cancelled), dependsOn: [] }])
     if (!planState) return null
@@ -58,13 +64,15 @@ export function GoalPlanThumbnail({ demand: { plan, planState }, stage, cancelle
   }, [plan, planState, stage, cancelled])
   if (!graph) return null
   return <svg className={`goal-card-workflow${graph.singleRow ? ' goal-card-workflow--single' : ''}`} data-goal-workflow-preview role="img"
-    aria-label={plan?.nodes.length ? 'Goal workflow preview' : 'Single-step Goal workflow'}
+    aria-label={highlightedTickets ? 'Goal workflow with this Agent’s Tickets highlighted' : plan?.nodes.length ? 'Goal workflow preview' : 'Single-step Goal workflow'}
     viewBox={`0 0 ${graph.width} ${graph.height}`} preserveAspectRatio="xMinYMid meet">
     <path d={graph.edges} className="goal-card-workflow__edges" />
     <circle cx={graph.start.x} cy={graph.start.y} r="2" className="goal-card-workflow__boundary" />
     {graph.points.map(node => <Fragment key={node.id}>
-      {node.state === 'working' ? <circle cx={node.x} cy={node.y} r="4.7" className="goal-card-workflow__pulse" aria-hidden="true" /> : null}
-      <circle cx={node.x} cy={node.y} r="3.2" data-ticket-state={node.state ?? 'whole-goal'} />
+      {highlightedTickets?.has(node.id) ? <circle cx={node.x} cy={node.y} r="5.2" className="goal-card-workflow__highlight"
+        data-ticket-highlight={node.id === activeTicket ? 'active' : 'assigned'} aria-hidden="true" /> : null}
+      {!highlightedTickets && node.state === 'working' ? <circle cx={node.x} cy={node.y} r="4.7" className="goal-card-workflow__pulse" aria-hidden="true" /> : null}
+      <circle cx={node.x} cy={node.y} r="3.2" data-ticket-state={node.state ?? 'whole-goal'} data-ticket-node={highlightedTickets ? node.id : undefined} />
     </Fragment>)}
     <rect x={graph.finish.x - 2} y={graph.finish.y - 2} width="4" height="4" rx=".5" className="goal-card-workflow__boundary" data-finish-state={stage === 'finished' && !cancelled ? 'done' : undefined} />
   </svg>

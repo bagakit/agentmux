@@ -48,6 +48,7 @@
   transition: background-color var(--dur-fast) var(--ease-enter);
 }
 .focus-context--list[data-focus-list-goal] { padding-inline-end: 30px; }
+.focus-context-card:has(> .focus-goal__trigger[data-focus-ticket-count]) > .focus-context--list[data-focus-list-goal] { padding-inline-end: 92px; }
 .focus-context-group__cards[data-focus-card-layout='list'] > [data-focus-card-key] .focus-goal__trigger {
   inset-inline-end: 6px;
   top: 8px;
