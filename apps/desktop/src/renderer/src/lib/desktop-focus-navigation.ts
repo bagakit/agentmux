@@ -16,6 +16,7 @@ import type { AgentMuxSpatialGraph } from '@agentmux/core/spatial-graph'
 import { homeZoneId } from '../../../shared/space-addresses'
 import { categoriesFromSpatial } from '@agentmux/host/topic-categories'
 import { surveySelectionPresentation, type SurveySelection } from './survey-page-references'
+import { isOriginalSourceWorkspaceProjection, originalSourceEntryForSelection, originalSourceProjectionAt } from './original-space-navigation'
 
 export const desktopMainSurface = { space: 'workbench', focus: 'agents', goals: 'board', survey: 'survey', recall: 'recall' } as const
 export const desktopSurface: Record<AgentMuxDesktopMainSurface, AgentMuxDesktopSurface> = {
@@ -27,11 +28,12 @@ export function agentWorkfaceLocationLabel(summary: AgentWorkLocationSummary): s
   if (!summary.count) return 'No open workface'
   return `${summary.count} ${summary.count === 1 ? 'location' : 'locations'}`
 }
+type WorkbenchSpaceSelection = AgentMuxDesktopSpaceSelection & { sourceRuntimeId?: string }
 export type DesktopSelectionState = {
   activeWorkspaceId: string | null
   mainSurface: AgentMuxDesktopMainSurface
   selectedDemandId: string | null
-  workbenchSpaceSelection: AgentMuxDesktopSpaceSelection | null
+  workbenchSpaceSelection: WorkbenchSpaceSelection | null
   surveyZoneSelection?: SurveySelection | null
   tabs: WorkbenchNavigationTabs
   layouts: Readonly<Record<string, WorkspaceLayout>>
@@ -156,10 +158,27 @@ export function sessionWorkbenchLocationSummary(
   return summarizeAgentWorkLocations({ state: 'confirmed', positions })
 }
 
+type OccurrenceAddress = { workspaceId: string; groupId: string; tabId: string; regionId?: string }
+function projectedOccurrence(state: DesktopPlacementFacts, reference: OccurrenceAddress, choice?: WorkbenchSpaceSelection | null): WorkbenchSpaceSelection | undefined {
+  const tab = state.tabs[reference.tabId]
+  if (!tab?.source) return undefined
+  const regionId = reference.regionId ?? tab.layout.activeRegionId
+  const source = originalSourceProjectionAt(tab, reference.workspaceId, reference.tabId, regionId)
+  const layout = state.layouts[reference.workspaceId]
+  if (!source || !layout?.groups.some(group => group.id === reference.groupId && group.tabOrder.includes(reference.tabId)) ||
+    choice && (choice.workspaceId !== reference.workspaceId || choice.spaceId && choice.spaceId !== source.reference.spaceId ||
+      choice.zoneId && choice.zoneId !== source.zoneId || choice.sourceRuntimeId && choice.sourceRuntimeId !== source.reference.runtimeId))
+    reject('SPACE_SCOPE_UNCONFIRMED', 'The original Source position changed. Its workface and unsent input are kept.')
+  return { workspaceId: reference.workspaceId, groupId: reference.groupId, tabId: reference.tabId, regionId,
+    sourceRuntimeId: source.reference.runtimeId, spaceId: source.reference.spaceId, zoneId: source.zoneId, topicId: tab.topicId ?? null }
+}
+
 /** A local focus keeps its explicit parent; an explicit jump can resolve another object. */
 export function resolveWorkbenchOccurrenceSelection(state: DesktopPlacementFacts & Pick<DesktopSelectionState, 'workbenchSpaceSelection'>, catalog: AgentMuxSpaceCatalog,
-  reference: { workspaceId: string; groupId: string; tabId: string; regionId?: string }, intent: 'local' | 'navigation' = 'local'): AgentMuxDesktopSpaceSelection {
+  reference: OccurrenceAddress, intent: 'local' | 'navigation' = 'local'): WorkbenchSpaceSelection {
   const choice = state.workbenchSpaceSelection
+  const projected = projectedOccurrence(state, reference, intent === 'local' ? choice : null)
+  if (projected) return projected
   const tab = catalog.tabs.find(tab => tab.tabId === reference.tabId)
   const sameSpace = choice?.spaceId && catalog.bindings.some(binding => binding.spaceId === choice.spaceId && binding.zoneId === tab?.zoneId)
   const originalSpace = state.tabs[reference.tabId]?.space?.spaceId
@@ -250,7 +269,13 @@ export function workbenchZoneProjection(state: NavigationState, choice: AgentMux
 /** Project original Zone membership, including legal foreign bindings, without changing entities. */
 export function projectWorkbenchSpaceSelection(layout: WorkspaceLayout | undefined,
   tabs: WorkbenchNavigationTabs, catalog: AgentMuxSpaceCatalog,
-  choice: AgentMuxDesktopSpaceSelection): { layout: WorkspaceLayout | null; issues: string[]; confirmed: boolean } {
+  choice: WorkbenchSpaceSelection): { layout: WorkspaceLayout | null; issues: string[]; confirmed: boolean } {
+  if (layout && isOriginalSourceWorkspaceProjection(choice.workspaceId) && choice.groupId && choice.tabId && choice.regionId) {
+    const source = originalSourceProjectionAt(tabs[choice.tabId], choice.workspaceId, choice.tabId, choice.regionId)
+    if (source && source.reference.runtimeId === choice.sourceRuntimeId && source.zoneId === choice.zoneId && source.reference.spaceId === choice.spaceId &&
+      layout.groups.some(group => group.id === choice.groupId && group.tabOrder.includes(choice.tabId!)))
+      return { layout, issues: [], confirmed: true }
+  }
   if (choice.zoneId === null && choice.spaceId !== null && catalog.spaces.some(space => space.spaceId === choice.spaceId)) {
     return layout ? { layout: createWorkspaceLayout(layout.activeGroupId), issues: [], confirmed: true }
       : { layout: null, issues: ['The original Category workface is still restoring.'], confirmed: false }
@@ -331,8 +356,13 @@ export function resolveDesktopSpaceSelection(state: DesktopPlacementFacts, catal
     }
     return { spaceId: category.spaceId, zoneId: null, workspaceId: workspace.id, topicId: null, tabId: null, groupId: null, regionId: null }
   }
+  // A public focus can round-trip a displayed Source address. The observer catalog
+  // locates the occurrence, while only the Source projection can check its parents.
+  const projected = target.tabId ? state.tabs[target.tabId]?.source : undefined
+  if (projected && (target.spaceId && target.spaceId !== projected.reference.spaceId || target.zoneId && target.zoneId !== projected.zoneId))
+    reject('SPACE_SCOPE_UNCONFIRMED', 'The requested parents do not match this original Source Tab.')
   const selected = selectSpatialCatalog(catalog, {
-    ...(target.spaceId ? { spaceId: target.spaceId } : {}), ...(target.zoneId ? { zoneId: target.zoneId } : {}),
+    ...(!projected && target.spaceId ? { spaceId: target.spaceId } : {}), ...(!projected && target.zoneId ? { zoneId: target.zoneId } : {}),
     ...(target.tabId ? { tabId: target.tabId } : {}), ...(target.regionId ? { regionId: target.regionId } : {}),
     ...(target.displayWorkspaceId ? { displayWorkspaceId: target.displayWorkspaceId } : {}), ...(target.groupId ? { groupId: target.groupId } : {})
   })
@@ -343,7 +373,7 @@ export function resolveDesktopSpaceSelection(state: DesktopPlacementFacts, catal
   const zone = selected.zones.find(zone => zone.zoneId === zoneId)
   const members = selected.bindings.filter(binding => binding.zoneId === zoneId)
   if (!target.spaceId && members.length > 1) reject('SPACE_LOCATION_REQUIRED', 'Choose the exact Space reference.', members)
-  const spaceId = target.spaceId ?? members[0]?.spaceId ?? null
+  const spaceId = projected ? null : target.spaceId ?? members[0]?.spaceId ?? null
   const workspaceId = target.displayWorkspaceId ?? zone?.workspaceId ?? tab?.workspaceId
   if (!workspaceId) reject('SPACE_RESOURCE_UNKNOWN', 'The original entity context is not currently confirmed.')
   const layout = state.layouts[workspaceId]
@@ -368,7 +398,8 @@ export function resolveDesktopSpaceSelection(state: DesktopPlacementFacts, catal
     ...(location.spaceId ? { spaceId: location.spaceId } : {}), ...(location.zoneId ? { zoneId: location.zoneId } : {}),
     tabId: location.tabId, regionId: location.regionId, displayWorkspaceId: location.displayWorkspaceId, groupId: location.groupId })))
   const location = candidates[0]!
-  return { ...base, workspaceId: location.displayWorkspaceId, tabId: location.tabId, groupId: location.groupId, regionId: location.regionId }
+  const address = { workspaceId: location.displayWorkspaceId, tabId: location.tabId, groupId: location.groupId, regionId: location.regionId }
+  return projectedOccurrence(state, address) ?? { ...base, ...address }
 }
 
 export function desktopSelection(state: DesktopSelectionState & { focusView: 'list' | 'map' }, catalog: AgentMuxSpaceCatalog, includeSurvey = false): AgentMuxDesktopSelection {
@@ -385,8 +416,8 @@ export function desktopSelection(state: DesktopSelectionState & { focusView: 'li
         regionId: state.tabs[tab.tabId]?.layout.activeRegionId ?? null, topicId: catalog.spaces.find(space => space.spaceId === spaceId)?.topicId ?? null }
     }
   }
-  if ((space as (AgentMuxDesktopSpaceSelection & { sourceRuntimeId?: string }) | null)?.sourceRuntimeId) {
-    const { sourceRuntimeId: _privateRuntime, ...ordinary } = space as AgentMuxDesktopSpaceSelection & { sourceRuntimeId: string }
+  if (space?.sourceRuntimeId) {
+    const { sourceRuntimeId: _privateRuntime, ...ordinary } = space
     space = ordinary
   }
   return { surface: desktopSurface[state.mainSurface], mainSurface: state.mainSurface, focusView: state.mainSurface === 'agents' ? state.focusView : null, space, goalId: state.selectedDemandId,
@@ -421,7 +452,7 @@ export function desktopSpaceSelectionAfterClose(choice: AgentMuxDesktopSpaceSele
 }
 
 /** Missing discovery/Runtime snapshots retain this exact durable choice; they never select a peer. */
-export function restoreWorkbenchSpaceSelection(value: unknown): AgentMuxDesktopSpaceSelection | null {
+export function restoreWorkbenchSpaceSelection(value: unknown, mountedSpaceInputs?: unknown): WorkbenchSpaceSelection | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null
   const source = value as Record<string, unknown>
   if (Object.keys(source).some(key => !['spaceId', 'zoneId', 'workspaceId', 'tabId', 'groupId', 'regionId', 'topicId', 'sourceRuntimeId'].includes(key))) return null
@@ -430,5 +461,11 @@ export function restoreWorkbenchSpaceSelection(value: unknown): AgentMuxDesktopS
   for (const key of ['spaceId', 'zoneId']) if (source[key] !== null && (typeof source[key] !== 'string' || !source[key])) return null
   for (const key of ['tabId', 'groupId', 'regionId', 'topicId']) if (source[key] !== null && (typeof source[key] !== 'string' || !source[key])) return null
   if ((source.tabId === null) !== (source.groupId === null) || (source.regionId !== null && source.tabId === null)) return null
-  return source as AgentMuxDesktopSpaceSelection
+  const choice = source as AgentMuxDesktopSpaceSelection
+  if (isOriginalSourceWorkspaceProjection(choice.workspaceId) && (!choice.zoneId || !choice.spaceId || !source.sourceRuntimeId)) {
+    const entry = originalSourceEntryForSelection({ workbenchSpaceSelection: choice, mountedSpaceInputs })
+    if (entry) return { ...choice, sourceRuntimeId: entry.target.reference.runtimeId,
+      spaceId: entry.target.reference.spaceId, zoneId: entry.target.zoneId }
+  }
+  return choice
 }

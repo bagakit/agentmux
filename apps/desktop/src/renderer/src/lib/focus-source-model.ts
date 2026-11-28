@@ -1,6 +1,7 @@
 import { FOCUS_AGENT_RECAP_MAX } from '@agentmux/core/focus-control'
 import { spaceMountKey } from '../../../shared/space-mount'
 import type { SpaceSnapshot } from '@agentmux/core'
+import { spaceSessionExecutionRuntime } from '@agentmux/core/space-sessions'
 import type { SourceAgentLocation, SpaceMountRecord } from '../../../shared/space-mount'
 import type { AppConfig, WorkspaceRecord } from '../../../shared/contracts'
 import type { FocusContext } from './focus-context'
@@ -41,8 +42,7 @@ function observedFocusSourceMembers(snapshot: SpaceSnapshot, metadata: MountedSe
     if (member.region.kind !== 'agent' || !sid || !member.tab.regionIds.includes(member.region.regionId)) return []
     const fact = facts.get(member.key), current = fact?.current?.state
     const receipt = current?.status === 'observed' ? current : fact?.last?.state.status === 'observed' ? fact.last.state : undefined
-    const runtimeId = member.region.execution?.runtimeId ?? fact?.current?.member.runtimeId ??
-      (member.region.execution?.hostId === 'local' ? snapshot.reference.runtimeId : undefined)
+    const runtimeId = spaceSessionExecutionRuntime(snapshot.reference.runtimeId, member.region.execution) ?? fact?.current?.member.runtimeId ?? undefined
     const observed = runtimeId && receipt?.authority.runtimeId === runtimeId && receipt.session.agentSessionId === sid ? receipt : undefined
     const identity = runtimeId ? focusSourceKey(runtimeId, sid) : JSON.stringify(['unconfirmed-region', snapshot.reference, member.region.regionId])
     return [{ member, sid, runtimeId, current, observed, identity }]

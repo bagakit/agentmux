@@ -1,6 +1,7 @@
 import { fileSourceWorkspace } from './file-source-workspace'
 import { spatialAgentOpenRecord, type AgentMuxSpatialGraph } from '@agentmux/core/spatial-graph'
 import type { SpaceSnapshot } from '@agentmux/core'
+import { spaceSessionExecutionRuntime } from '@agentmux/core/space-sessions'
 import type { AgentMuxDesktopSpaceSelection } from '@agentmux/core/control'
 import { folderDirectoryFacts } from '@agentmux/core/space-folder-resources'
 import type { FolderSpaceResource } from '@agentmux/core/space-folder'
@@ -9,8 +10,8 @@ import { createWorkbenchViewLayout, closeWorkbenchRegion, regionIds, splitWorkbe
 import type { AppConfig, WorkspaceRecord, FileDocument } from '../../../shared/contracts'
 import type { SourceAgentLocation, SpaceMountRecord, SpaceMountView } from '../../../shared/space-mount'
 import { spaceMountKey } from '../../../shared/space-mount'
-import { mountedSpaceInput, mountedSpaceInputs, mountedSpaceRegions, mountedSpaceTarget, editMountedSpaceInput, type MountedSpaceInput } from './space-mount-view'
-import { documentKey, sourceRegionProjectionReference, type WorkbenchTab, type FileWorkbenchSurface, fileDocumentKey } from './workbench-tabs'
+import { mountedSpaceInput, mountedSpaceInputs, mountedSpaceRegions, mountedRegionKey, acceptsMountedSnapshot, mountedSpaceTarget, editMountedSpaceInput, type MountedSpaceInput } from './space-mount-view'
+import { documentKey, sourceRegionProjectionReference, type WorkbenchTab, type WorkbenchNavigationTab, type FileWorkbenchSurface, fileDocumentKey } from './workbench-tabs'
 import type { LauncherSourceExecution } from './launcher-source'
 import type { OrdinaryMemberReference, OrdinarySpaceMember } from './ordinary-space-member'
 
@@ -49,6 +50,15 @@ export const originalSourceRegionProjectionId = (target: SourceProjectionLocatio
 export const originalSourceGroupProjectionId = (target: SpaceMountRecord, groupId: string) => qualified(sourceGroupPrefix, target, groupId)
 export const originalSourceDisplayGroup = (position: NonNullable<SourceAgentLocation['position']>) => JSON.stringify([position.displayWorkspaceId, position.groupId])
 export const isOriginalSourceWorkspaceProjection = (workspaceId: string) => workspaceId.startsWith(sourceWorkspacePrefix)
+/** A projected Workspace is a private display address. Its local catalog deliberately has no original Zone. */
+export function originalSourceProjectionAt(tab: WorkbenchNavigationTab | undefined, workspaceId: string, tabId: string, regionId: string) {
+  const source = tab?.source, region = sourceRegionProjectionReference(tab?.regions[regionId])
+  if (!source || !region || tab?.workspaceId !== workspaceId || tab.id !== tabId ||
+    originalSourceWorkspaceId(source) !== workspaceId || originalSourceTabProjectionId(source, source.tabId) !== tabId ||
+    region.tabId !== source.tabId || originalSourceWorkspaceId(region) !== workspaceId ||
+    originalSourceRegionProjectionId(region, region.regionId) !== regionId) return undefined
+  return region
+}
 type SourceProjectionState = { tabs: Record<string, Pick<WorkbenchTab, 'workspaceId' | 'source'>>; layouts: Record<string, WorkspaceLayout> }
 export function preserveOriginalSourceProjection<C extends SourceProjectionState, R extends { tabs: C['tabs']; layouts: Record<string, WorkspaceLayout> }>(current: C, restored: R): R {
   const tabs = Object.fromEntries(Object.entries(current.tabs).filter(([, tab]) => tab.source)) as C['tabs']
@@ -208,7 +218,8 @@ function cached<T extends object>(store: WeakMap<object, Map<string, OriginalSou
   return result
 }
 function readableEntry(value: unknown, key: string): OriginalSourceEntry | undefined {
-  if (value && typeof value === 'object') return cached(readableEntryCache, value, key, () => {
+  if (!value || typeof value !== 'object') return undefined
+  return cached(readableEntryCache, value, key, () => {
     try {
       const target = mountedSpaceTarget(value, key)
       if (!target) return undefined
@@ -216,24 +227,35 @@ function readableEntry(value: unknown, key: string): OriginalSourceEntry | undef
       catch (cause) { return { key, target, input: undefined, issue: cause instanceof Error ? cause.message : String(cause) } }
     } catch { return undefined }
   })
-  try {
-    const target = mountedSpaceTarget(value, key)
-    if (!target) return undefined
-    try { return { key, target, input: mountedSpaceInput(value, key) } }
-    catch (cause) { return { key, target, input: undefined, issue: cause instanceof Error ? cause.message : String(cause) } }
-  } catch { return undefined }
 }
-export function originalSourceEntryForSelection(state: OriginalSpaceSelectionState, workspaceId = state.workbenchSpaceSelection?.workspaceId): OriginalSourceEntry | undefined {
+export function originalSourceEntryForSelection(state: Pick<OriginalSpaceSelectionState, 'workbenchSpaceSelection' | 'mountedSpaceInputs'>, workspaceId = state.workbenchSpaceSelection?.workspaceId): OriginalSourceEntry | undefined {
   const choice = state.workbenchSpaceSelection
-  if (!choice?.spaceId || !choice.zoneId || !workspaceId) return undefined
+  if (!choice || !workspaceId) return undefined
   try {
+    if (isOriginalSourceWorkspaceProjection(workspaceId)) {
+      if (choice.workspaceId !== workspaceId) return undefined
+      // Older Focus choices lost some parent fields. The qualified address identifies
+      // the exact saved locator, never a Host or a Session inferred from a path.
+      let runtimeId = choice.sourceRuntimeId, spaceId = choice.spaceId
+      if (!runtimeId || !spaceId) {
+        const address: unknown = JSON.parse(workspaceId.slice(sourceWorkspacePrefix.length))
+        if (!Array.isArray(address) || address.length !== 4 || !address.every(value => typeof value === 'string' && value)) return undefined
+        runtimeId ??= address[0]
+        spaceId ??= address[1]
+      }
+      if (!runtimeId || !spaceId) return undefined
+      const entry = readableEntry(state.mountedSpaceInputs, spaceMountKey({ runtimeId, spaceId }))
+      return entry && (!choice.zoneId || choice.zoneId === entry.target.zoneId) &&
+        originalSourceWorkspaceId(entry.target) === workspaceId ? entry : undefined
+    }
+    if (!choice.spaceId || !choice.zoneId) return undefined
     const cacheKey = JSON.stringify([choice.spaceId, choice.zoneId, workspaceId, choice.sourceRuntimeId ?? null])
     const read = () => {
       const matches = Object.keys(mountedSpaceInputs(state.mountedSpaceInputs)).flatMap(key => {
         const entry = readableEntry(state.mountedSpaceInputs, key)
         return entry && entry.target.reference.runtimeId !== '' && (!choice.sourceRuntimeId || entry.target.reference.runtimeId === choice.sourceRuntimeId) &&
           entry.target.reference.spaceId === choice.spaceId && entry.target.zoneId === choice.zoneId &&
-          (entry.target.workspaceId === workspaceId || originalSourceWorkspaceId(entry.target) === workspaceId) ? [entry] : []
+          entry.target.workspaceId === workspaceId ? [entry] : []
       })
       return matches.length === 1 ? matches[0] : undefined
     }
@@ -274,7 +296,7 @@ export function originalRawSourceOccurrenceConfirmed(state: OriginalSpaceSelecti
 }
 function graphFolder(target: SpaceMountRecord, graph: AgentMuxSpatialGraph | null | undefined, workspaceId: string): FolderSpaceResource | undefined {
   if (!graph) return undefined
-  const scope = originalSourceScopeFromGraph(target, graph)
+  const scope = sourceGraphSnapshot(target, graph)
   const direct = scope ? snapshotResource(target, scope, workspaceId) : undefined
   if (direct) return direct
   const matches = folderDirectoryFacts(graph).folders.filter(fact => fact.runtimeId === target.reference.runtimeId && fact.spaceId === target.reference.spaceId &&
@@ -412,7 +434,7 @@ export function originalSourceSessionId(target: SpaceMountRecord, tabId: string,
   return sourceSessionPrefix + JSON.stringify([target.reference.runtimeId, target.reference.spaceId, tabId, regionId, agentSessionId])
 }
 type OriginalSourceSnapshot = Pick<SpaceSnapshot, 'reference' | 'scope'>
-function sourceObservation(state: OriginalSpaceSelectionState, key: string): OriginalSourceSnapshot | undefined {
+function sourceObservation(state: OriginalSpaceSelectionState, key: string): SpaceSnapshot | undefined {
   const observation = state.mountedSpaceObservations?.[key]
   return observation?.snapshot?.scope.space === null ? observation.lastPresentSnapshot ?? observation.snapshot : observation?.snapshot
 }
@@ -427,38 +449,53 @@ function sourceGraphSnapshot(target: SpaceMountRecord, graph: AgentMuxSpatialGra
   entries.set(key, snapshot)
   return snapshot
 }
-const sourceMemberCache = new WeakMap<OriginalSourceSnapshot, Map<string, OrdinarySpaceMember>>()
+const sourceMemberCache = new WeakMap<OriginalSourceSnapshot, {
+  regions: Map<string, ReturnType<typeof mountedSpaceRegions>[number]>
+  zones: Set<string>
+  members: Map<string, OrdinarySpaceMember>
+}>()
 export function originalSourceMember(state: OriginalSpaceSelectionState, reference: OrdinaryMemberReference, graph?: AgentMuxSpatialGraph | null): OrdinarySpaceMember | undefined {
   if (!reference.sessionId?.startsWith(sourceSessionPrefix)) return undefined
-  let parsed: unknown
-  try { parsed = JSON.parse(reference.sessionId.slice(sourceSessionPrefix.length)) } catch { return unconfirmedSourceMember }
-  if (!Array.isArray(parsed) || parsed.length !== 5 || !parsed.every(value => typeof value === 'string' && value.length > 0)) return unconfirmedSourceMember
-  const [runtimeId, spaceId, tabId, regionId, agentSessionId] = parsed as [string, string, string, string, string]
-  const key = spaceMountKey({ runtimeId, spaceId }), entry = originalSourceEntryByKey(state, key), observed = sourceObservation(state, key)
-  const snapshot = observed ?? (entry && graph ? sourceGraphSnapshot(entry.target, graph) : undefined)
-  if (!snapshot) return unconfirmedSourceMember
+  const tab = state.tabs?.[reference.tabId], surface = tab?.regions[reference.regionId]
+  if (!tab || surface?.kind !== 'agent' || surface.sessionId !== reference.sessionId) return unconfirmedSourceMember
+  const source = originalSourceProjectionAt(tab, tab.workspaceId, reference.tabId, reference.regionId)
+  if (!source?.agentSessionId) return unconfirmedSourceMember
+  const { tabId, regionId, agentSessionId } = source
+  const key = spaceMountKey(source.reference), entry = originalSourceEntryByKey(state, key)
+  if (!entry || originalSourceWorkspaceId(entry.target) !== tab.workspaceId ||
+    originalSourceSessionId(entry.target, tabId, regionId, agentSessionId) !== reference.sessionId) return unconfirmedSourceMember
+  const observed = sourceObservation(state, key)
+  if (observed && !acceptsMountedSnapshot(entry.target, observed)) return unconfirmedSourceMember
+  const snapshot = observed ?? (graph ? sourceGraphSnapshot(entry.target, graph) : undefined)
+  if (!snapshot?.scope.space) return unconfirmedSourceMember
   let cache = sourceMemberCache.get(snapshot)
-  if (!cache) { cache = new Map(); sourceMemberCache.set(snapshot, cache) }
-  const cacheKey = JSON.stringify([entry?.target.hostId, entry?.target.zoneId, entry?.target.workspaceId, reference])
-  const prior = cache.get(cacheKey)
-  if (prior) return prior
-  const project = (): OrdinarySpaceMember => {
-    const tab = snapshot.scope.tabs.find(tab => tab.tabId === tabId), region = snapshot.scope.regions.find(region => region.tabId === tabId && region.regionId === regionId)
-    const projectedTab = state.tabs?.[reference.tabId], projectedRegion = projectedTab?.regions[reference.regionId], projectedRegionSource = sourceRegionProjectionReference(projectedRegion)
-    const occurrenceMatches = projectedTab?.source && projectedRegionSource
-      ? projectedTab.source.tabId === tabId && projectedRegionSource.regionId === regionId && projectedRegionSource.agentSessionId === agentSessionId
-      : reference.tabId === tabId && reference.regionId === regionId
-    if (!entry || entry.target.reference.runtimeId !== runtimeId || entry.target.reference.spaceId !== spaceId || !tab || !region || region.kind !== 'agent' ||
-      !occurrenceMatches || region.agentSessionId !== agentSessionId || !region.creationOperationId ||
-      !region.execution?.runtimeId || tab.zoneId !== entry.target.zoneId || tab.workspaceId !== entry.target.workspaceId) return unconfirmedSourceMember
-    const presentation = mountedSpaceRegions(snapshot).find(member => member.tab.tabId === tabId && member.region.regionId === regionId)
-    if (!presentation) return unconfirmedSourceMember
-    return { kind: 'foreign', source: entry.target, creationOperationId: region.creationOperationId, presentation,
-      metadataMember: { hostId: region.execution.hostId, runtimeId: region.execution.runtimeId, agentSessionId },
-      member: { hostId: entry.target.hostId, target: { reference: entry.target.reference, regionId, runtimeId: region.execution.runtimeId, agentSessionId,
-        expectedRun: { runId: region.runId ?? '' }, expectedAdmission: { kind: 'creation', operationId: region.creationOperationId } } } }
+  if (!cache) {
+    const spaceId = snapshot.reference.spaceId
+    cache = { regions: new Map(mountedSpaceRegions(snapshot).map(member => [member.key, member])),
+      zones: new Set(snapshot.scope.bindings.filter(binding => binding.spaceId === spaceId).map(binding => binding.zoneId)), members: new Map() }
+    sourceMemberCache.set(snapshot, cache)
   }
-  const result = project(); cache.set(cacheKey, result); return result
+  const cacheKey = JSON.stringify([entry.target.hostId, tab.workspaceId, reference.sessionId])
+  const prior = cache.members.get(cacheKey)
+  if (prior) return prior
+  const presentation = cache.regions.get(mountedRegionKey(snapshot.reference, tabId, regionId))
+  const region = presentation?.region, execution = region?.execution, creationOperationId = region?.creationOperationId
+  const runtimeId = spaceSessionExecutionRuntime(snapshot.reference.runtimeId, execution)
+  // A Source-local execution can use the original Run-fenced member protocol without
+  // a creation pin. A foreign executor still needs its actual Source admission.
+  if (!presentation || !cache.zones.has(source.zoneId) || presentation.tab.zoneId !== source.zoneId ||
+    presentation.tab.workspaceId !== source.workspaceId || presentation.zone?.workspaceId !== source.workspaceId ||
+    !presentation.tab.regionIds.includes(regionId) || region?.kind !== 'agent' || region.association ||
+    region.agentSessionId !== agentSessionId || !execution || !runtimeId ||
+    (execution.hostId === 'local' ? runtimeId !== snapshot.reference.runtimeId : !creationOperationId)) return unconfirmedSourceMember
+  const member: OrdinarySpaceMember = { kind: 'foreign', source: entry.target, presentation,
+    ...(creationOperationId ? { creationOperationId } : {}),
+    metadataMember: { hostId: execution.hostId, runtimeId, agentSessionId },
+    member: { hostId: entry.target.hostId, target: { reference: entry.target.reference, regionId, runtimeId, agentSessionId,
+      expectedRun: { runId: region.runId ?? '' },
+      ...(creationOperationId ? { expectedAdmission: { kind: 'creation', operationId: creationOperationId } } : {}) } } }
+  cache.members.set(cacheKey, member)
+  return member
 }
 
 export function originalSourceActionUnavailable(state: OriginalSpaceSelectionState, workspaceId: string, action: string, tab?: WorkbenchTab): Error | undefined {

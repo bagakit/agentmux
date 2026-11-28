@@ -52,10 +52,11 @@ function Viewport({ tabId, regionId, sessionId, visible, active, interactiveResi
   const sessionState = current?.state
   const priorSessionRecovery = retainedSessionRecovery.current
   const recoverSession = sourceProjection && !observedRun && (sessionState?.status === 'missing' ||
+    !occurrence.creationOperationId && !occurrence.member.target.expectedRun.runId ||
     Boolean(priorSessionRecovery && priorSessionRecovery.witness === recoveryWitness && priorSessionRecovery.active))
   retainedSessionRecovery.current = { witness: recoveryWitness, active: recoverSession }
   const priorRecovery = retainedCreationRecovery.current
-  const recoverCreation = sourceProjection && !observedRun && (!occurrence.member.target.expectedRun.runId ||
+  const recoverCreation = sourceProjection && Boolean(occurrence.creationOperationId) && !observedRun && (!occurrence.member.target.expectedRun.runId ||
     Boolean(priorRecovery && priorRecovery.witness === recoveryWitness && priorRecovery.active))
   retainedCreationRecovery.current = { witness: recoveryWitness, active: recoverCreation }
   const issue = sourceError ?? (sessionState?.status === 'unknown' || sessionState?.status === 'unavailable' ? sessionState.issue.message : undefined)

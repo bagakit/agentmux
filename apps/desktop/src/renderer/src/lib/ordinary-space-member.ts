@@ -9,7 +9,7 @@ import { mountedRegionKey, type MountedSpaceRegion } from './space-mount-view'
 export type OrdinaryMemberReference = { tabId: string; regionId: string; sessionId: string | null }
 type ExistingPresentation = { id: string; hostId: string; control: { kind: 'agent'; hostId: string; agentSessionId: string } }
 export type OrdinarySpaceMember = { kind: 'existing' } | { kind: 'unconfirmed'; issue: string } | {
-  kind: 'foreign'; source: SpaceMountRecord; member: SpaceMountMemberTarget; metadataMember: SpaceSessionMember; presentation: MountedSpaceRegion; creationOperationId: string
+  kind: 'foreign'; source: SpaceMountRecord; member: SpaceMountMemberTarget; metadataMember: SpaceSessionMember; presentation: MountedSpaceRegion; creationOperationId?: string
 }
 const existing: OrdinarySpaceMember = Object.freeze({ kind: 'existing' })
 const unknown = (): OrdinarySpaceMember => ({ kind: 'unconfirmed', issue: 'The original Space member reference is unconfirmed. Its Region and unsent inputs are kept; no other Session was selected.' })

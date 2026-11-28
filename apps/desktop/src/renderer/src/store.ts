@@ -34,7 +34,7 @@ import { associateCreatedSourceCoordinator } from './lib/source-coordinator-requ
 import { launcherSourceMatches, type SourceCoordinatorStart } from './lib/launcher-source'
 import { editMountedSpaceInput, editMountedRegistration, mountedSpaceInput, mountedSpaceInputs as mountedSpaceInputEntries, mountedSpaceTarget, acceptsMountedSnapshot, type MountedSpaceObservation, type MountedSpaceRegistrationInput } from './lib/space-mount-view'
 import { ordinarySpaceMember, type OrdinaryMemberReference } from './lib/ordinary-space-member'
-import { originalSourceMember, originalSpaceResource, originalSpaceWorkspace, originalSourceFileSurface, ensureOriginalSourceFilesInput, originalSourceActionUnavailable, isOriginalSourceFileWorkspace, isOriginalSourceWorkspaceProjection, reconcileOriginalSourceProjection, originalSourceScopeFromGraph, preserveOriginalSourceProjection, originalSourceEntryForSelection, originalRawSourceOccurrenceConfirmed, originalSourceWorkspaceId, originalSourceLauncherTabId, originalSourceTabProjectionId, originalSourceRegionProjectionId, originalSourceGroupProjectionId, originalSourceLauncherRegionId, originalSourceInputOwnerKey, type OriginalSpaceLocation } from './lib/original-space-navigation'
+import { originalSourceMember, originalSourceProjectionAt, originalSpaceResource, originalSpaceWorkspace, originalSourceFileSurface, ensureOriginalSourceFilesInput, originalSourceActionUnavailable, isOriginalSourceFileWorkspace, isOriginalSourceWorkspaceProjection, reconcileOriginalSourceProjection, originalSourceScopeFromGraph, preserveOriginalSourceProjection, originalSourceEntryForSelection, originalRawSourceOccurrenceConfirmed, originalSourceWorkspaceId, originalSourceLauncherTabId, originalSourceTabProjectionId, originalSourceRegionProjectionId, originalSourceGroupProjectionId, originalSourceLauncherRegionId, originalSourceInputOwnerKey, type OriginalSpaceLocation } from './lib/original-space-navigation'
 import { observeMountedSessions, type MountedSessionObservation, type MountedSessionUpdate } from './lib/space-mount-sessions'
 import { spaceMountKey, type SourceAgentLocation, type SpaceMountRecord, type SpaceMountView, type SpaceMountMemberTarget } from '../../shared/space-mount'
 import type { SpaceSnapshot } from '@agentmux/core'
@@ -503,7 +503,6 @@ import {
   renameWorkbenchTab,
   replaceWorkbenchRegion,
   sessionTabId,
-  sourceRegionProjectionReference,
   swapWorkbenchTabRegions,
   tabStillOpen,
   titleWorkbenchSurface,
@@ -5413,7 +5412,7 @@ export function restorePersistedUiState(
 ): RestoredUiState {
   const surveyPages = readSurveyPagePreferences(persisted.surveyPageReferences)
   const surveyView = readSurveyProfileView(persisted.surveyProfileView)
-  const persistedSelection: AppState['workbenchSpaceSelection'] = restoreWorkbenchSpaceSelection(persisted.workbenchSpaceSelection)
+  const persistedSelection: AppState['workbenchSpaceSelection'] = restoreWorkbenchSpaceSelection(persisted.workbenchSpaceSelection, persisted.mountedSpaceInputs)
   const workbenchSpaceSelection: AppState['workbenchSpaceSelection'] = (() => {
     const choice = persistedSelection
     if (!choice?.sourceRuntimeId || isOriginalSourceWorkspaceProjection(choice.workspaceId) ||
@@ -7767,24 +7766,17 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     const reference = selected ? { displayWorkspaceId: selected.displayWorkspaceId, groupId: selected.groupId, tabId: selected.tabId, regionId: selected.regionId } : (() => {
       if (!requested || requested.displayWorkspaceId && requested.displayWorkspaceId !== target.workspaceId && requested.displayWorkspaceId !== projectionWorkspaceId) return undefined
       const tabId = originalSourceTabProjectionId(target, requested.tabId)
-      const regionId = originalSourceRegionProjectionId(target, requested.regionId), tab = before.tabs[tabId], region = tab?.regions[regionId]
-      const source = tab?.source, regionSource = sourceRegionProjectionReference(region), layout = before.layouts[projectionWorkspaceId]
+      const regionId = originalSourceRegionProjectionId(target, requested.regionId), layout = before.layouts[projectionWorkspaceId]
       const groups = layout?.groups.filter(group => group.tabOrder.includes(tabId)) ?? []
       const group = (requested.groupId ? groups.find(group => group.id === originalSourceGroupProjectionId(target, requested.groupId!)) : undefined) ?? (groups.length === 1 ? groups[0] : undefined)
-      if (!group || tab?.workspaceId !== projectionWorkspaceId || !source || !regionSource || source.reference.runtimeId !== target.reference.runtimeId ||
-        source.reference.spaceId !== target.reference.spaceId || source.zoneId !== target.zoneId || source.workspaceId !== target.workspaceId || source.tabId !== requested.tabId ||
-        regionSource.reference.runtimeId !== target.reference.runtimeId || regionSource.reference.spaceId !== target.reference.spaceId ||
-        regionSource.zoneId !== target.zoneId || regionSource.workspaceId !== target.workspaceId || regionSource.tabId !== requested.tabId || regionSource.regionId !== requested.regionId) return undefined
+      if (!group || !originalSourceProjectionAt(before.tabs[tabId], projectionWorkspaceId, tabId, regionId)) return undefined
       return { displayWorkspaceId: projectionWorkspaceId, groupId: group.id, tabId, regionId }
     })()
     if (reference) {
       try {
         const tab = before.tabs[reference.tabId]!, surface = tab.regions[reference.regionId]
-        const resolved = tab.source ? { spaceId: target.reference.spaceId, zoneId: target.zoneId, workspaceId: reference.displayWorkspaceId,
-          topicId: tab.topicId ?? null, groupId: reference.groupId, tabId: reference.tabId, regionId: reference.regionId } satisfies AgentMuxDesktopSpaceSelection
-          : resolveWorkbenchOccurrenceSelection(before, catalog, { workspaceId: reference.displayWorkspaceId, groupId: reference.groupId,
-            tabId: reference.tabId, regionId: reference.regionId }, 'navigation')
-        const choice = tab.source ? { ...resolved, spaceId: target.reference.spaceId, zoneId: target.zoneId } : resolved
+        const choice = resolveWorkbenchOccurrenceSelection(before, catalog, { workspaceId: reference.displayWorkspaceId, groupId: reference.groupId,
+          tabId: reference.tabId, regionId: reference.regionId }, 'navigation')
         const agentFocus = surface && isSessionSurface(surface) ? focusSessionContext(before, surface.sessionId, undefined, reference) : before.agentFocus
         const nextTab = tab.layout.activeRegionId === reference.regionId ? tab : focusWorkbenchTabRegion(tab, reference.regionId)
         const layout = before.layouts[reference.displayWorkspaceId]!, group = layout.groups.find(group => group.id === reference.groupId)
@@ -9105,7 +9097,6 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       { workspaceId, groupId: tabGroupId, tabId }, intent) }
     catch (error) { current.reportError(error, { kind: 'indeterminate' }); return }
     const tab = current.tabs[tabId]
-    if (tab?.source) choice = { ...choice, sourceRuntimeId: tab.source.reference.runtimeId } as AgentMuxDesktopSpaceSelection
     const surface = tab ? titleWorkbenchSurface(tab) : null
     const activeRegion = tab?.regions[tab.layout.activeRegionId]
     const focusedSessionId = activeRegion && isSessionSurface(activeRegion) ? activeRegion.sessionId : null
@@ -11001,7 +10992,6 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     try { choice = resolveWorkbenchOccurrenceSelection(get(), workbenchSelectionCatalog(get()),
       { workspaceId, groupId: tabGroupId, tabId, regionId }, cause === 'navigation' ? 'navigation' : 'local') }
     catch (error) { get().reportError(error, { kind: 'indeterminate' }); return }
-    if (tab.source) choice = { ...choice, sourceRuntimeId: tab.source.reference.runtimeId } as AgentMuxDesktopSpaceSelection
     set((state) => ({
       workbenchSpaceSelection: choice, activeWorkspaceId: choice.workspaceId, workbenchNavigationInputPolicy: null, retainedSpatialFocus: null,
       recentMoteAgents,
