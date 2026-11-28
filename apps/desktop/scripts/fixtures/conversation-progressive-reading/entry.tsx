@@ -342,10 +342,13 @@ function nativeReadingWitness(recordId: string, inViewport: boolean) {
   const at = performance.now()
   return { at, epochAt: performance.timeOrigin + at, recordId, windowId: accepted.id, revision: accepted.revision, cut: cut.checkpoint.cursor }
 }
-function directionState() {
+function directionState(approaching = false) {
   const consumer = readingConsumer(), accepted = consumer?.accepted
-  if (!accepted || !consumer.matchesExpectedRun || !consumer.watch.bound || consumer.watch.binding ||
-    consumer.inFlight || consumer.loading || consumer.dirty || consumer.held || ('directionalReadPending' in consumer && consumer.directionalReadPending)) return null
+  if (!accepted || !consumer.matchesExpectedRun || !consumer.watch.bound || consumer.watch.binding || consumer.dirty || consumer.held) return null
+  const heldApproach = approaching && held?.received && held.consumerId === consumer.consumerId &&
+    held.id === accepted.id && held.revision === accepted.revision
+  if (!heldApproach && (consumer.inFlight || consumer.loading ||
+    ('directionalReadPending' in consumer && consumer.directionalReadPending))) return null
   const activityReads = reads as { window: ConversationReadWindow; method: string; input: ConversationTimelineReadInput }[]
   const entry = activityReads.findLast(({ window }) =>
     window.complete && window.id === accepted.id && window.revision === accepted.revision)
@@ -356,6 +359,8 @@ function directionState() {
     originals, readIndex: reads.length, eventIndex: events.length, navigationReadCount: activityReads.filter(({ method, input }) =>
       method === 'readAgentConversation' && input.cursor && !input.preserveCurrent).length }
 }
+// The separate selection trial positions a short wheel. The direction trial
+// only receives the hit point and can never use this positioning helper.
 function prepareDirection(direction: 'older' | 'newer', focusRecord: boolean) {
   const viewport = feed()!
   const bounds = viewport.getBoundingClientRect()
@@ -364,6 +369,11 @@ function prepareDirection(direction: 'older' | 'newer', focusRecord: boolean) {
   viewport.scrollTop = direction === 'older' ? Math.min(160, Math.max(0, extent - bounds.height))
     : Math.max(0, extent - bounds.height - 160)
   markProgrammaticReadingScroll(viewport, 'navigation')
+  return directionPoint(focusRecord)
+}
+function directionPoint(focusRecord: boolean) {
+  const viewport = feed()!
+  const bounds = viewport.getBoundingClientRect()
   if (focusRecord) {
     const target = [...viewport.querySelectorAll<HTMLElement>('.log-turn[tabindex="-1"]')].find(node => {
       const rect = node.getBoundingClientRect()
@@ -385,7 +395,7 @@ function prepareDirection(direction: 'older' | 'newer', focusRecord: boolean) {
   inFlightCalls() { return [...pendingCalls] },
   consumer: readingConsumer,
   directionState,
-  prepareDirection,
+  ...(setup.directionInput ? { directionPoint } : { prepareDirection }),
   inputHistoryReads,
   originalInput(recordId: string) {
     const original = inputHistoryReads.findLast(({ reference, input, page }) => reference.hostId === 'local' &&
@@ -435,6 +445,7 @@ function prepareDirection(direction: 'older' | 'newer', focusRecord: boolean) {
       accepted: { id: window.id, revision: window.revision }, publishedOlderCursor: window.navigation.older })
   },
   heldEarlier() { return held?.received === true },
+  discardUnusedHold() { if (!held?.received) held = undefined },
   releaseEarlier() { if (!held?.release || !held.pending) throw new Error('No original response to release'); released = { pending: held.pending }; mark('release-earlier-response'); held.release(); held = undefined },
   releasedEarlier() {
     if (!released?.returned) return null

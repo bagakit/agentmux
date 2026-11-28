@@ -49,13 +49,14 @@ export async function continueReading({ read, ready, native }, id, passages, dir
   const inspect = passageExpression(id, passages)
   const prepared = await read(inspect)
   let observed = prepared
-  // Approach the lower marker without crossing it. The next measured wheel
-  // must still be the one that spends the original return cursor.
-  const approach = goal === 'newer-edge'
-  const pending = () => approach ? observed.tail > 240 : !observed.readable || goal === 'tail' && observed.tail > 1
+  // Leave room for the measured gesture and the wheel delta projected by
+  // the reader when Chromium has already scrolled the compositor.
+  const approach = goal === 'newer-edge' || goal === 'older-edge'
+  const remaining = () => direction === 'older' ? observed.top : observed.tail
+  const pending = () => approach ? remaining() > 240 : !observed.readable || goal === 'tail' && observed.tail > 1
   for (let i = 0; pending(); i++) {
     assert.ok(i < (goal === 'passage' ? 12 : 240), `Did not reach ${direction} ${id}: ${JSON.stringify(observed)}`)
-    const distance = approach ? Math.min(observed.tail * .4, observed.height * .75)
+    const distance = approach ? Math.min((remaining() - (direction === 'older' ? 180 : 0)) * .4, observed.height * .75)
       : observed.height * (goal === 'tail' ? .8 : .35)
     const deltaY = (direction === 'older' ? -1 : 1) * Math.floor(distance)
     await native('Input.dispatchMouseEvent', { type: 'mouseWheel', ...observed.point, deltaX: 0, deltaY })
@@ -65,5 +66,5 @@ export async function continueReading({ read, ready, native }, id, passages, dir
     wheels.push({ at: wheel.at, top: wheel.top, deltaY: wheel.detail.deltaY })
     observed = await read(`new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(${inspect}))))`)
   }
-  return { prepared, startedAt: prepared.startedAt, wheels, readable: observed.readable, tail: observed.tail }
+  return { prepared, startedAt: prepared.startedAt, wheels, readable: observed.readable, top: observed.top, tail: observed.tail }
 }

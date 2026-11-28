@@ -83,29 +83,30 @@ export async function exerciseDirectionalInput({ read, ready, shot, scene, phase
   const agentSessionId = await read('readingProof.ids.sessionId')
   const state = () => ready('readingProof.directionState()')
   const demand = async (direction, kind) => {
-    const start = await state()
-    const approach = direction === 'newer' ? await advance(head, direction, 'newer-edge') : undefined
-    const idle = approach ? await state() : start
-    assert.equal(idle.id, start.id)
-    assert.equal(idle.revision, start.revision, 'Approaching the historical tail preserves the accepted window')
+    const idle = await state()
+    // A real uphill wheel can already start the preserve request. Keep its
+    // reply on the existing transport gate until the measured input adopts it.
+    if (direction === 'older') await read('readingProof.holdEarlier()')
+    const approach = await advance(head, direction, direction + '-edge')
+    if (direction === 'older' && approach.prepared.top > 240)
+      assert.ok(approach.wheels.length && approach.wheels.every(wheel => wheel.deltaY < 0),
+        'The original reader must receive the upward wheels')
     const eventType = kind === 'keyboard' ? 'keydown' : kind === 'touch' ? 'touchmove' : 'wheel'
     const { before, point } = await ready(`(async () => {
-      const positioned = readingProof.directionState();
+      const positioned = readingProof.directionState(true);
       const feed = document.querySelector('[data-workbench-region-id="reading-region"] .activity-feed');
       if (!positioned || !feed) return null;
       const geometry = ${directionEdge};
       const direction = ${JSON.stringify(direction)};
-      const bounds = feed.getBoundingClientRect();
-      const point = direction === 'newer' ? { x: bounds.left + bounds.width * .44, startY: bounds.top + bounds.height * .5,
-        top: feed.scrollTop } : readingProof.prepareDirection(direction, ${kind === 'keyboard'});
+      const point = readingProof.directionPoint(${kind === 'keyboard'});
       await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-      const before = readingProof.directionState();
+      const before = readingProof.directionState(true);
       const edge = geometry(feed, direction);
       if (before?.id !== positioned.id || before.revision !== positioned.revision ||
         !edge?.near || Math.abs(edge.top - point.top) > 1 ||
         (${kind === 'keyboard'} && !feed.contains(document.activeElement))) return null;
 
-      if (${kind === 'keyboard'}) readingProof.holdEarlier();
+      if (${kind !== 'keyboard'}) readingProof.discardUnusedHold();
       const listener = new AbortController();
       const original = readingProof.consumer();
       let gesture = null, actualEdge = null, acceptedAt = null;
@@ -134,6 +135,7 @@ export async function exerciseDirectionalInput({ read, ready, shot, scene, phase
     const cursor = before.navigation[direction]
     const { gesture, witness } = await withDirectionWitness(async () => {
       assert.equal(before.id, idle.id)
+      assert.equal(before.revision, idle.revision, 'Approaching an edge preserves the original accepted window')
       assert.equal(before.navigationReadCount, idle.navigationReadCount, 'Positioning before the gesture cannot start another direction read')
       assert.ok(cursor, `The exact original view exposes a ${direction} cursor before ${kind}`)
       if (kind === 'keyboard') {
@@ -175,6 +177,8 @@ export async function exerciseDirectionalInput({ read, ready, shot, scene, phase
         return { recordId: ${JSON.stringify(first)}, before: passage };
       })()`, 'Visible original anchor before releasing PageUp')
     }
+    if (direction === 'older' && kind !== 'keyboard' && await read('readingProof.heldEarlier()'))
+      await read('readingProof.releaseEarlier()')
     const expected = { hostId: 'local', agentSessionId, direction, readIndex: before.readIndex, id: before.id,
       revision: before.revision, cursors: originalCursorForms(cursor) }
     const page = await ready(`(${directionalPageReceipt})(readingProof.reads, ${JSON.stringify(expected)}, ${JSON.stringify(gesture)}, ${JSON.stringify(witness.acceptedAt)})`)
@@ -202,6 +206,8 @@ export async function exerciseDirectionalInput({ read, ready, shot, scene, phase
   let touch
   try { touch = await demand('older', 'touch') }
   finally { await native('Emulation.setTouchEmulationEnabled', { enabled: false }) }
+  assert.ok(touch.approach.wheels.length && touch.request.revision > keyboard.readable.revision,
+    'The second edge must follow the first visible answer through physical scrolling')
   await shot('touch-earlier')
 
   const older = [], newer = []
