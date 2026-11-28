@@ -230,6 +230,68 @@ it('reuses the accepted native body when an independently opened captured stream
   } finally { resume.resolve(); await server.stop(); await f.close() }
 })
 
+it('joins the native first page after a read slot opens on the original Unix view', async () => {
+  const f = await nativeHistoryFixture('claude', jsonl([{ type: 'user', uuid: 'native-first', sessionId: 'native-main',
+    message: { role: 'user', content: 'Native first page' } }]))
+  const ref = { hostId: 'local', agentSessionId: f.session.agentSessionId }
+  const server = new AgentMuxControlServer({ socketPath: join(f.root, 'control.sock'), coreClients: () => [{ hostId: ref.hostId, client: f.client }] })
+  const blockers = Array.from({ length: 4 }, holdSourceOpening)
+  const background: Promise<unknown>[] = []
+  try {
+    await f.store.applyTimelineMutation({ type: 'append', agentSessionId: ref.agentSessionId, item: {
+      id: 'captured-first', agentSessionId: ref.agentSessionId, kind: 'assistant_message', source: 'native-hook', status: 'complete',
+      title: 'Captured first page', content: 'Captured first page', createdAt: fixtureEpoch(0, 0, 1), updatedAt: fixtureEpoch(0, 0, 1) } })
+    const provider = f.client.providers.get('claude'), original = provider.readSessionHistoryPage!.bind(provider)
+    let occupied = 0
+    const providerReads = vi.spyOn(provider, 'readSessionHistoryPage')
+    for (const blocker of blockers) {
+      providerReads.mockImplementationOnce(async request => {
+        occupied++
+        await blocker.promise
+        return original(request)
+      })
+      background.push(f.client.sessionHistoryPage(ref.agentSessionId, { limit: 1 }))
+    }
+    await vi.waitFor(() => expect(occupied).toBe(4))
+    await expect(f.client.sessionHistoryPage(ref.agentSessionId)).rejects.toMatchObject({ code: 'AGENT_SESSION_HISTORY_BUSY' })
+
+    await server.start()
+    const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: server.path } })
+    let view: string | undefined, watch: { dispose(): Promise<void> } | undefined
+    try {
+      const first = await rpc.call('agent.conversation.inspect', ref)
+      view = first.window.view!
+      expect(first.coverage.find(source => source.source.kind === 'native')).toMatchObject({
+        current: 'partial', gaps: [{ code: 'AGENT_CONVERSATION_SOURCE_OPENING', continuation: expect.any(String) }]
+      })
+      expect(bodies(first)).toEqual(['Captured first page'])
+      const events = vi.fn()
+      watch = await rpc.subscribe('agent.conversation.watch', { ...ref, view }, { onInitial() {}, onEvent: events })
+      expect(providerReads).toHaveBeenCalledTimes(4)
+      blockers[0]!.resolve()
+      await vi.waitFor(() => expect(events).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({
+        kind: 'invalidated', code: 'AGENT_CONVERSATION_SOURCE_OPENING_READY', source: expect.objectContaining({ kind: 'native' })
+      }) })))
+
+      const joined = await rpc.call('agent.conversation.changes', { ...ref, view, checkpoint: first.window.checkpoint })
+      view = joined.window.view!
+      expect(joined.window.id).toBe(first.window.id)
+      expect(bodies(joined).sort()).toEqual(['Captured first page', 'Native first page'])
+      expect(joined.window.checkpoint.frontier.cuts).toEqual(expect.arrayContaining([...first.window.checkpoint.frontier.cuts]))
+      expect(joined.coverage.find(source => source.source.kind === 'native')?.gaps).toEqual([])
+      expect(providerReads.mock.calls.slice(4).map(([request]) => request.cursor)).toEqual([undefined])
+    } finally {
+      try { await watch?.dispose(); if (view) await rpc.call('agent.conversation.release', { ...ref, view }) }
+      finally { await rpc.dispose() }
+    }
+  } finally {
+    for (const blocker of blockers) blocker.resolve()
+    await Promise.allSettled(background)
+    await server.stop()
+    await f.close()
+  }
+})
+
 it('Earlier waits for a native read slot without losing its original Unix cursor', async () => {
   const rows = Array.from({ length: 6 }, (_, index) => ({
     type: 'user', uuid: 'original-' + index, sessionId: 'native-main',
