@@ -203,21 +203,40 @@ it.each([false, true])('shows original captured records before native discovery 
     delayed.hold(native)
     for (let index = 0; index < count; index++) {
       const agentSessionId = native.retained.agentSessionId, content = `Original captured answer ${index}`
+      // Attributed replies bracket the page boundary. Unattributed Hook snapshots share a disclosure.
+      const reply = index === 0 || index === count - 1
       await native.store.applyTimelineMutation({ type: 'append', agentSessionId, item: { id: `captured-${index}`, agentSessionId,
+        ...(reply ? { authorAgentSessionId: agentSessionId } : {}),
         kind: 'assistant_message', source: 'native-hook', status: 'complete', title: 'Original captured reply', content, createdAt: index + 1, updatedAt: index + 1 } })
     }
   } })
   try {
-    await waitOriginal(() => { expect(f.discover).toHaveBeenCalledOnce(); expect(f.host.textContent).toContain(`Original captured answer ${count - 1}`) })
+    const replyBody = (index: number) => f.host.querySelector(`[data-message-id="captured-${index}"] .log-turn__body`)
+    await waitOriginal(() => {
+      expect(f.discover).toHaveBeenCalledOnce()
+      expect(replyBody(count - 1)?.textContent).toContain(`Original captured answer ${count - 1}`)
+    })
+    expect(replyBody(count - 1)?.closest('[hidden],[inert]')).toBeNull()
     const seed = f.reading()!.accepted!
     expect(seed.scope.sources).toContainEqual({ kind: 'native-unavailable', providerId: f.source.providerId })
     expect(seed.scope.sources.some(source => source.kind === 'native')).toBe(false)
     expect(f.host.querySelector('[data-native-record-id="original"]')).toBeNull()
     if (navigate) {
+      const snapshots = f.host.querySelector<HTMLButtonElement>('[data-conversation-reply-snapshot-summary]')!
+      expect(snapshots.getAttribute('aria-expanded')).toBe('false')
+      expect(replyBody(100)).toBeNull()
+      expect(replyBody(0)).toBeNull()
       const earlier = [...f.host.querySelectorAll('button')].find(button => button.textContent?.trim() === 'Earlier')
       expect(earlier).toBeDefined()
       await act(async () => earlier!.click())
-      await waitOriginal(() => expect(f.host.textContent).toContain('Original captured answer 0'))
+      await waitOriginal(() => expect(replyBody(0)?.textContent).toContain('Original captured answer 0'))
+      expect(replyBody(0)?.closest('[hidden],[inert]')).toBeNull()
+      await act(async () => snapshots.click())
+      const original = f.host.querySelector<HTMLButtonElement>('[data-captured-reply-observation="captured-100"] button')!
+      expect(original.closest('[hidden],[inert]')).toBeNull()
+      await act(async () => original.click())
+      expect(replyBody(100)?.textContent).toContain('Original captured answer 100')
+      expect(replyBody(101)?.textContent).toContain('Original captured answer 101')
     } else {
       const observe = vi.mocked(api.conversation.observeConversation), original = observe.getMockImplementation()!
       observe.mockImplementation(async (...args) => {
