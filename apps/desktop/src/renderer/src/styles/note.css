@@ -215,6 +215,12 @@
 .note-version-history__empty p { margin: 0; }
 .note-version-history__preview { min-width: 0; }
 .note-version-history .note-version-history__viewing { display: inline; margin-left: var(--sp-3); }
+.note-version-history__modes { display: flex; gap: 2px; padding: 3px; background: var(--wash-1); border-radius: var(--radius-sm); width: fit-content; max-width: 100%; margin-block: var(--sp-3); }
+.note-version-history__modes button { border: 0; border-radius: var(--radius-sm); padding: var(--sp-2) var(--sp-3); background: transparent; color: var(--text-2); font: 500 var(--fs-meta)/1.4 var(--font-sans); cursor: pointer; }
+.note-version-history__modes button[aria-pressed=true] { color: var(--text); background: var(--surface-1); box-shadow: 0 0 0 1px var(--line); }
+.note-version-history__modes button:hover { color: var(--text); }
+.note-version-history__modes button:focus-visible { outline: 1px solid var(--focus-line); }
+.note-version-history__baseline { margin-bottom: var(--sp-2); }
 .note-version-history__excerpts > summary { display: grid; grid-template-columns: 12px minmax(0, 1fr); gap: var(--sp-2); align-items: baseline; cursor: pointer; color: var(--text); font-weight: 550; }
 .note-version-history__excerpts > summary > svg { align-self: center; color: var(--text-3); }
 .note-version-history__excerpts[open] > summary > svg { transform: rotate(90deg); }
