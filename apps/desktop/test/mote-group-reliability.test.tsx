@@ -86,6 +86,35 @@ it('mounts a large published body through the shared reader on demand', async ()
   expect(openHttpLink).toHaveBeenCalledExactlyOnceWith('https://example.test/last', expect.any(Object))
 })
 
+it.each([1, 60])('edits the original draft while preserving %i already rendered public messages', async count => {
+  const { root, container } = mount()
+  const messages = Array.from({ length: count }, (_, index): MoteGroupMessage => ({
+    id: `saved-${index}`, sequence: index + 1, groupId: group.id, createdAt: 1000 + index, body: `Original message ${index}`,
+    author: { kind: 'human', id: 'viewer' }, deliveries: [],
+  }))
+  const rpc = vi.fn(async () => ({ group, viewerId: 'viewer', messages, nextBeforeSequence: null }))
+  const write = vi.fn()
+  await act(async () => root.render(<MoteGroupConversation call={rpc as MoteGroupCall} groupId={group.id} candidates={[]}
+    draft={{ read: () => undefined, write }} onOpen={() => {}} onClose={() => {}} />))
+  const input = container.querySelector<HTMLElement & { editor: Editor }>('[aria-label="群消息"]')!
+  const first = container.querySelector('[data-group-message-id="saved-0"] .log-turn')!
+  expect(first.getAttribute('data-aligned-in-row')).toBe('true')
+  await act(async () => input.editor.commands.focus())
+  const callsBefore = rpc.mock.calls.length
+  const formats = vi.spyOn(Date.prototype, 'toLocaleString')
+  try {
+    await act(async () => input.editor.commands.insertContent('New original draft'))
+    expect(input.textContent).toBe('New original draft')
+    expect(container.querySelector('[data-group-message-id="saved-0"] .log-turn')).toBe(first)
+    expect(formats.mock.contexts.filter(date => date instanceof Date && date.getTime() >= 1000 && date.getTime() < 1000 + count)).toHaveLength(0)
+    expect(rpc).toHaveBeenCalledTimes(callsBefore)
+  } finally { formats.mockRestore() }
+  await act(async () => first.querySelector<HTMLButtonElement>('[aria-label="更多消息操作"]')!.click())
+  await act(async () => [...container.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')]
+    .find(item => item.textContent === '回复此消息')!.click())
+  expect(write).toHaveBeenLastCalledWith(group.id, expect.objectContaining({ body: 'New original draft', replyToMessageId: 'saved-0' }))
+})
+
 it('uses the configured profile for the confirmed viewer and the Mote face for original members', async () => {
   const avatar = vi.fn(() => <span data-profile-avatar />)
   const { root, container } = mount(avatar)

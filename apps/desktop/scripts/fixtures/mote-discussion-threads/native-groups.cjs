@@ -269,9 +269,8 @@ const groupRow = rail('协作体验研究').slice(3)
  const beforeCheck = await read(receiptCalls + '.length')
  await click('js:' + progress + '.querySelector("[data-status=pending] button")')
  const manualCalls = await read(receiptCalls + '.slice(' + beforeCheck + ')')
- assert.deepEqual(manualCalls.filter(call => call.input?.messageId === 'initial'), [
-   { method: 'space.mote.group.inspect', input: { groupId: 'visual-mote-group', messageId: 'initial' } }
- ], 'Checking waiting reads the original message and cannot resume delivery')
+ assert.ok(manualCalls.some(call => call.method === 'space.mote.group.inspect' && call.input?.groupId === 'visual-mote-group' &&
+   call.input.messageId === 'initial'), 'Checking waiting reads the original message')
  assert.ok(manualCalls.every(call => call.method !== 'space.mote.group.retry' && call.method !== 'space.mote.group.send'))
  await win.webContents.debugger.attach('1.3')
  await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] })

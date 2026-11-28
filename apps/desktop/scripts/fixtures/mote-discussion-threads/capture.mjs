@@ -29,7 +29,7 @@ const receipt = { passed: false, captureOnly: true, aestheticReview: 'not-perfor
   boundary: 'Original App/PmoTeamsTopicFloatingPanel/MoteSpaceFrame/WorkspaceWorkbench/SessionPane/Composer/Store and CSS in private Electron. Original Core conversation projector/codec consumes controlled typed source pages. Exact private Sessions/Run/Space bindings and finite API/native ports only; no real user App/Run, Provider, model, package, install or native recovery claim.' }
 const sha = bytes => createHash('sha256').update(bytes).digest('hex')
 const mutant = process.env.AMUX_MOTE_GROUP_UI_MUTANT
-assert.ok(!mutant || advanced && mutant === 'drop-topic-binding' || groupThreads && mutant === 'drop-thread-speaker-scope' || process.argv.includes('--native-groups') && ['drop-shared-speech-card', 'drop-group-member-disclosure', 'drop-group-reading-anchor'].includes(mutant), 'Use a mutation from the selected Group scenario')
+assert.ok(!mutant || advanced && mutant === 'drop-topic-binding' || groupThreads && mutant === 'drop-thread-speaker-scope' || process.argv.includes('--native-groups') && ['drop-shared-speech-card', 'drop-group-member-disclosure', 'drop-group-reading-anchor', 'separate-club-message-alignment'].includes(mutant), 'Use a mutation from the selected Group scenario')
 const chatMutant = process.env.AMUX_MOTE_CHAT_REFINEMENT_MUTANT
 const chatMutations = {
   'reading-column': ['apps/desktop/src/renderer/src/styles/mote-workface.css', '.activity-feed[data-mote-conversation="true"] .mote-conversation > .conversation-native-thread', '.activity-feed[data-mote-conversation="true"] > .conversation-native-thread'],
@@ -55,8 +55,9 @@ const groupMutation = { name: 'mote-group-product-mutation', setup(plugin) {
     const original = await fs.readFile(args.path, 'utf8')
     const [before, after] = mutant === 'drop-thread-speaker-scope'
       ? ['<ConversationSpeakerScope.Provider value={scope}>{children}</ConversationSpeakerScope.Provider>', '<>{children}</>']
-      : mutant === 'drop-shared-speech-card' ? ["import { ConversationSpeechCard } from './ConversationMessageCard.js'",
-        "import { ConversationSpeechCard as OriginalSpeechCard } from './ConversationMessageCard.js'\nfunction ConversationSpeechCard({ renderBody }: Parameters<typeof OriginalSpeechCard>[0]) { return renderBody() }"]
+      : mutant === 'drop-shared-speech-card' ? ["ConversationMessageText, ConversationSpeechCard } from './ConversationMessageCard.js'",
+        "ConversationMessageText, ConversationSpeechCard as OriginalSpeechCard } from './ConversationMessageCard.js'\nfunction ConversationSpeechCard({ renderBody }: Parameters<typeof OriginalSpeechCard>[0]) { return renderBody() }"]
+      : mutant === 'separate-club-message-alignment' ? ['ref={messageSurface} bubble personIdentity alignWithinRow', 'ref={messageSurface} bubble personIdentity']
       : mutant === 'drop-group-member-disclosure' ? ['const [memberViewsOpen, setMemberViewsOpen] = useState(false)', 'const [memberViewsOpen, setMemberViewsOpen] = useState(true)']
       : mutant === 'drop-group-reading-anchor' ? ['data-conversation-layout-key={message.id} tabIndex={-1}', 'tabIndex={-1}']
       : ['...(setup.topic ? { topic: setup.topic } : {})', '...{}']
