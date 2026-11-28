@@ -5,6 +5,7 @@
     "persistent-write-cost": "packages/core/test/agent-session-local-persistence.test.ts",
     "reader-release": "packages/core/test/conversation-reader-lifetime.test.ts",
     "exact-frontstage-response": "apps/desktop/scripts/verify-terminal-product-response.mjs",
+    "local-input-reader-isolation": "packages/core/test/public-rpc-hosted-runtime.test.ts",
     "mote-diagnosis-codec": "packages/core/test/mote-chat-diagnosis.test.ts",
     "codex-async-messages": "packages/core/test/codex-saved-question-request.test.ts"
   },
@@ -14,7 +15,8 @@
       "wire-budget"
     ],
     "fluency": [
-      "exact-frontstage-response"
+      "exact-frontstage-response",
+      "local-input-reader-isolation"
     ],
     "disk": [
       "persistent-write-cost"
@@ -23,5 +25,5 @@
       "reader-release"
     ]
   },
-  "revision": "6e2b6cd9819835c8e9d66a01bf6b6437faf41d9a1a65dd0214056e9687ccab6f"
+  "revision": "507f8430558cdf1e3f99531976eb86a5cd06791d898be5af2513e1dd36fd09be"
 }

@@ -121,8 +121,8 @@ export async function connectHostedAgentMux<P extends AgentMuxHostedSessionProje
   }
   const connectControl = async (refresh = false): Promise<void> => {
     if (disposed) throw new AgentMuxError('Hosted consumer is disposed.', 'CONTROL_CANCELLED')
-    if (controlConnecting) return await controlConnecting
     if (controlOwner && !refresh && !controlOwnerRejected) return
+    if (controlConnecting) return await controlConnecting
     const epoch = controlEpoch, previous = controlOwner, controller = new AbortController()
     controlDiscovery = controller
     const flight: Promise<void> = (async () => {
@@ -319,8 +319,11 @@ export async function connectHostedAgentMux<P extends AgentMuxHostedSessionProje
       }
     }
     const invocationOwner = controlOwner
+    const terminalInput = method === 'writeAgent' || method === 'pasteAgent' || method === 'writeTerminal' || method === 'writeTerminalBytes'
     const response = await rpc.call('runtime.invoke', { consumerId, fence: fence(),
-      invocation: encodeHostedValue({ method, args: wireArgs }) as AgentMuxHostedInvocation }, { signal: observationSignal(signal) }).catch(error => {
+      invocation: encodeHostedValue({ method, args: wireArgs }) as AgentMuxHostedInvocation }, {
+      signal: observationSignal(signal), ...(terminalInput && { traffic: 'terminal-input' as const })
+    }).catch(error => {
       // A definite owner refusal only prepares discovery for a later independent
       // intent. Never replay this invocation, or let an old refusal revoke a newer
       // observed owner. Retain runtimeId to reject a different Runtime at this endpoint.

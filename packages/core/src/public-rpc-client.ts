@@ -83,7 +83,7 @@ export interface AgentMuxRpcClient {
     options: AgentMuxRpcSubscriptionOptions<M>): Promise<AgentMuxRpcSubscription>
   dispose(): Promise<void>
 }
-export type AgentMuxRpcCallOptions = { signal?: AbortSignal; credentials?: AgentMuxRpcCredentials; runtimeFence?: AgentMuxRuntimeFence; forwarding?: RpcForwardingSource }
+export type AgentMuxRpcCallOptions = { signal?: AbortSignal; credentials?: AgentMuxRpcCredentials; runtimeFence?: AgentMuxRuntimeFence; forwarding?: RpcForwardingSource; traffic?: 'terminal-input' }
 /** The original CLI caller claim and capability travel together; absence never repairs a partial claim. */
 export function agentMuxRpcEnvironmentCredentials(env: Readonly<Record<string, string | undefined>> = process.env): AgentMuxRpcCredentials | undefined {
   const agentSessionId = env.AGENTMUX_AGENT_SESSION_ID, capability = env.AGENTMUX_AGENT_CAPABILITY
@@ -354,7 +354,8 @@ function streamEvent(method: AgentMuxRpcStreamMethod, value: unknown, initial: u
   }
   throw new AgentMuxError('Reader received an event from another domain.', 'CONTROL_PROTOCOL_ERROR')
 }
-type RpcRoute = { endpoint: AgentMuxRpcEndpoint; stdio?: AgentMuxRpcRemoteTransport; closedRemote?: RemoteTransportObservation; unix?: AgentMuxRpcStreamTransport; relay?: AgentMuxRpcRelayClient }
+type RpcRoute = { endpoint: AgentMuxRpcEndpoint; stdio?: AgentMuxRpcRemoteTransport; closedRemote?: RemoteTransportObservation;
+  unix?: AgentMuxRpcStreamTransport; unixInput?: AgentMuxRpcStreamTransport; relay?: AgentMuxRpcRelayClient }
 // Local transport provenance is intentionally not accepted from wire error fields.
 // It grants only original-operation reconciliation, never authority to replay input.
 const unconfirmedReplies = new WeakSet<object>()
@@ -517,7 +518,10 @@ class RpcClient implements AgentMuxRpcClient {
             opening = route.stdio.open(payload, receive, end, controller.signal, () => { sharedDispatch = 'dispatched'; armDeadline() },
               { cancelOpening: true, ...(typeof runtimeId === 'string' && runtimeId ? { runtimeId } : {}) })
           } else if (route.endpoint.transport === 'unix' && !(options.forwarding ?? this.forwarding)) {
-            if (!route.unix) {
+            // One ordered input writer per local Host connection. A retained
+            // output reader may back up its socket in either direction.
+            const lane = options.traffic === 'terminal-input' ? 'unixInput' : 'unix'
+            if (!route[lane]) {
               const socket = new Socket(), lifetime = new AbortController(), path = route.endpoint.path
               let connected = false
               const ready = Promise.resolve().then(async () => {
@@ -529,17 +533,17 @@ class RpcClient implements AgentMuxRpcClient {
                 })
               })
               const channel = new AgentMuxRpcStreamTransport({ input: socket, output: socket, close: () => socket.destroy() },
-                () => { lifetime.abort(); if (route.unix === channel) delete route.unix }, { ready, failure: error => {
+                () => { lifetime.abort(); if (route[lane] === channel) delete route[lane] }, { ready, failure: error => {
                   const failure = transportError(error, connected ? 'connection' : 'unix-connect')
                   return !connected && failure instanceof AgentMuxError
                     ? new AgentMuxError(failure.message, failure.code, failure.detail,
                       { disposition: 'not_applied', confirmedInputBytes: null }, failure.logId)
                     : failure
                 } })
-              route.unix = channel
+              route[lane] = channel
             }
             sharedDispatch = 'queued'
-            opening = route.unix.open(payload, receive, end, controller.signal, () => { sharedDispatch = 'dispatched'; armDeadline() }, { cancelOpening: true })
+            opening = route[lane].open(payload, receive, end, controller.signal, () => { sharedDispatch = 'dispatched'; armDeadline() }, { cancelOpening: true })
           } else if (route.endpoint.transport === 'relay' && !(options.forwarding ?? this.forwarding)) {
             route.relay ??= createAgentMuxRpcRelayClient({ offer: route.endpoint.offer, ...(this.relayKeyPair ? { keyPair: this.relayKeyPair } : {}) })
             armDeadline()
@@ -631,7 +635,7 @@ class RpcClient implements AgentMuxRpcClient {
     } catch (error) { await dispose(); throw error }
   }
   async dispose(): Promise<void> { if (this.closed) return; this.closed = true
-    for (const route of [this.route, ...this.candidates]) { route.stdio?.dispose(); route.unix?.dispose(); route.relay?.dispose() }
+    for (const route of [this.route, ...this.candidates]) { route.stdio?.dispose(); route.unix?.dispose(); route.unixInput?.dispose(); route.relay?.dispose() }
     this.candidates.clear()
     await Promise.all([...this.readers].map(reader => reader.dispose())); this.readers.clear() }
 }
