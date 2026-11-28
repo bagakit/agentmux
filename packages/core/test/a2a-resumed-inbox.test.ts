@@ -386,6 +386,67 @@ it('reports the excluded original recovery scope once and preserves current qual
   expect((await f.queue.readByMessageId('unconfirmed-history'))?.notification).toEqual({ state: 'pending' }); query.mockRestore()
 })
 
+it('pending automatic receipt explains only the released batch across CLI, RPC and reopen until another notice takes over', async () => {
+  const f = await fixture(), first = await f.append('first')
+  await f.append('second')
+  const target = { agentSessionId: 'recipient', condition: agentPromptCondition(f.old),
+    idle: { nativeEvidence: { sourceId: 'private-native-source', id: 'idle' }, inputByte: 0 } }
+  const refused = await f.queue.prepareNotification({ ...target, notificationId: 'failed-idle' })
+  expect(refused?.messageIds).toEqual(['first', 'second'])
+  await f.queue.recordNotificationResult('failed-idle', 'not-applied', 'Original queue source unavailable')
+  await f.append('fresh')
+  const reopened = new DurableAgentMuxMessageQueue(f.queue.path)
+  const pending = { state: 'pending', reason: 'The last automatic notification was not applied. Original queue source unavailable' }
+  expect((await reopened.readByOperationId('send-first'))?.notification).toEqual(pending)
+  expect((await reopened.readByMessageId('fresh'))?.notification).toEqual({ state: 'pending' })
+  const listed = await f.rpc.call('message.ls', { hostId: 'local', participantSessionId: 'recipient', direction: 'incoming' })
+  expect(listed.messages.filter(item => item.notification?.reason === pending.reason)).toHaveLength(2)
+  const read = await f.cli(['message', 'read', '--host', 'local', '--message-id', 'second'])
+  expect(read.message.notification).toMatchObject(pending)
+  expect(read.message.notification).not.toHaveProperty('notificationId')
+  const replacement = await reopened.prepareNotification({ ...target, notificationId: 'retry-idle' })
+  expect(replacement?.messageIds).toEqual(['first', 'second', 'fresh'])
+  expect((await reopened.readByMessageId('first'))?.notification).not.toHaveProperty('reason')
+  await reopened.recordNotificationResult('retry-idle', 'submitted')
+  expect((await reopened.readByMessageId('second'))?.notification).toMatchObject({ state: 'submitted', notificationId: 'retry-idle' })
+  const historical = await reopened.readByMessageId('first', undefined, 'failed-idle')
+  expect(historical?.notification).toMatchObject({ state: 'not-applied', reason: 'Original queue source unavailable', key: refused?.key })
+  expect(historical?.envelope).toEqual(first.envelope)
+  expect(f.native).not.toHaveBeenCalled()
+  expect(f.terminalInput).not.toHaveBeenCalled()
+})
+
+it('pending automatic receipt costs one indexed lookup and one live position independent of unrelated mail and attempt history', async () => {
+  const f = await fixture()
+  await f.append('fixed')
+  const target = { agentSessionId: 'recipient', condition: agentPromptCondition(f.old),
+    idle: { nativeEvidence: { sourceId: 'private-native-source', id: 'idle' }, inputByte: 0 } }
+  for (const count of [0, 24]) {
+    for (let i = 0; i < count; i++) await f.append('unrelated-' + i, 'other')
+    for (let i = 0; i <= count / 4; i++) {
+      const notificationId = 'attempt-' + count + '-' + i
+      expect((await f.queue.prepareNotification({ ...target, notificationId }))?.messageIds).toEqual(['fixed'])
+      await f.queue.recordNotificationResult(notificationId, 'not-applied', notificationId)
+    }
+    const spy = vi.spyOn(DatabaseSync.prototype, 'prepare')
+    const read = await new DurableAgentMuxMessageQueue(f.queue.path).readByMessageId('fixed')
+    const lookups = spy.mock.calls.map(([sql]) => sql).filter(sql => sql.includes('JOIN a2a_pending_notice_failures'))
+    spy.mockRestore()
+    expect(read?.notification?.reason).toContain('attempt-' + count + '-' + count / 4)
+    expect(lookups).toHaveLength(1)
+    const db = new DatabaseSync(f.queue.path, { readOnly: true })
+    try {
+      expect(db.prepare('SELECT count(*) AS n FROM a2a_pending_notice_failures').get()?.n).toBe(1)
+      const plan = db.prepare('EXPLAIN QUERY PLAN ' + lookups[0]).all('fixed').map(row => String(row.detail))
+      expect(plan.filter(detail => /^SEARCH (m|f|result) /u.test(detail))).toHaveLength(3)
+      expect(plan.some(detail => /^SCAN /u.test(detail))).toBe(false)
+    } finally { db.close() }
+  }
+  await f.queue.prepareNotification({ ...target, notificationId: 'replacement' })
+  const db = new DatabaseSync(f.queue.path, { readOnly: true })
+  try { expect(db.prepare('SELECT count(*) AS n FROM a2a_pending_notice_failures').get()?.n).toBe(0) } finally { db.close() }
+})
+
 it('uses recipient and exact MID indexes for eligible, excluded and bounded selection queries independently of unrelated Sessions', async () => {
   const f = await fixture(); await f.append('indexed-original'); const current = await f.resume()
   const captured: Array<{ sql: string; params: unknown[] }> = [], prepare = DatabaseSync.prototype.prepare

@@ -1,4 +1,11 @@
 export const resumedInboxMutations = [
+  { name: 'erase-pending-reason', file: 'agent-global-message-queue.ts',
+    before: "if (previous) return { state: 'pending', reason:", after: "if (false) return { state: 'pending', reason:",
+    test: '^pending automatic receipt explains' },
+  { name: 'scan-pending-mail', file: 'agent-global-message-queue.ts',
+    before: 'FROM a2a_message_notifications m\n        JOIN a2a_pending_notice_failures',
+    after: 'FROM a2a_message_notifications m NOT INDEXED\n        JOIN a2a_pending_notice_failures',
+    test: '^pending automatic receipt costs' },
   { name: 'new-notice-uses-envelope-run', file: 'client.ts',
     before: 'condition: agentPromptCondition(session), messageIds: input.messageIds,',
     after: 'condition: { ...agentPromptCondition(session), expectedRun: { runId: first.recipientRunId! } }, messageIds: input.messageIds,',
