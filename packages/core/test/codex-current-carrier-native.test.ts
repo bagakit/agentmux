@@ -328,7 +328,7 @@ it.runIf(process.platform === 'darwin').each(['0.172.0', '0.174.0'])('Codex %s s
     const receipt = await h.receipt(input.operationId, 'admitted')
     expect(receipt.admission?.admission?.intent?.message?.inputImages).toMatchObject([{ upload }])
     const wire = receipt.admission!.admission!.intent!.prompt
-    expect(parseAgentMuxMessagePrefix(wire)).toMatchObject({ declaredHumanMessageId: input.operationId, body: prompt })
+    expect(parseAgentMuxMessagePrefix(wire)).toMatchObject({ declaredHumanMessageId: receipt.admission?.admission?.intent?.messageId, body: prompt })
     const image = { type: 'input_image', image_url: 'data:image/png;base64,' + selectedImage }
     const modelImage = await vi.waitFor(() => {
       const users = h.requests.flatMap(request => Array.isArray(request.input) ? request.input.filter(item => item.role === 'user') : [])
@@ -494,12 +494,18 @@ it.runIf(process.platform === 'darwin')('AMUX message IDs join same-text sends t
   try {
     const prompt = 'PRIVATE_QUEUE_EQUAL_TERMINAL_MESSAGE 原正文'
     const ids = ['first-terminal-message', 'second-terminal-message']
+    const messageIds = new Set<string>()
     for (const id of ids) {
       await h.rpc.call('agent.input.submit', { ...publicInput(h, id, prompt), admissionIntent: { kind: 'manual-actor' } })
       const input = await h.receipt(id, 'terminal-confirmed')
       const original = input.admission?.admission
       expect(original?.native).toBeUndefined()
-      expect(parseAgentMuxMessagePrefix(original!.intent!.prompt)).toMatchObject({ declaredHumanMessageId: id, body: prompt, inputReference: expect.any(String) })
+      const messageId = original!.intent!.messageId!
+      expect(messageId).toMatch(/^[1-9A-HJ-NP-Za-km-z]{12}$/u)
+      expect(messageId).not.toBe(id)
+      messageIds.add(messageId)
+      expect(original!.intent!.prompt).toBe(`<amux>\n<msg h2a id="${messageId}" />\n</amux>\n\n${prompt}`)
+      await h.rpc.call('agent.input.submit', { ...publicInput(h, id, prompt), admissionIntent: { kind: 'manual-actor' } })
       await vi.waitFor(async () => {
         expect(h.inputs.filter(text => text === original!.intent!.prompt)).toHaveLength(1)
         const page = await h.client.sessionHistoryPage('original', { limit: 50 })
@@ -507,6 +513,7 @@ it.runIf(process.platform === 'darwin')('AMUX message IDs join same-text sends t
         expect((await h.client.statusAgent('original')).session.semanticStatus?.state).toBe('done')
       }, { timeout: 20_000, interval: 100 })
     }
+    expect(messageIds.size).toBe(ids.length)
     const read = await readOriginalConversation(h)
     const messages = read.inputs.filter(message => message.content === prompt)
     expect(messages).toHaveLength(2)

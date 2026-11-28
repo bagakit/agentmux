@@ -9,7 +9,10 @@ if (mutation && !['restore-old-version', 'corrupt-raw-busy-draft', 'abort-origin
   throw new Error('Unknown prompt carrier mutation')
 }
 export default defineConfig({ root,
-  resolve: { alias: { '@agentmux/providers/codex/native-queue': resolve(root, 'packages/providers/src/codex/native-queue.ts') } },
+  resolve: { alias: {
+    '@agentmux/providers/codex/native-queue': resolve(root, 'packages/providers/src/codex/native-queue.ts'),
+    '@agentmux/conversation/semantics': resolve(root, 'packages/conversation/src/conversation-stream.ts'),
+  } },
   cacheDir: resolve(root, '.local/channel-current-session-regression/codex-current-carrier/cache', mutation ?? 'candidate'),
   plugins: [{ name: 'prompt-carrier-loaded-source', enforce: 'pre', transform(code, id) {
     const path = relative(root, id.split('?')[0]!)

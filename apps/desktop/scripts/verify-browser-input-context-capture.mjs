@@ -53,7 +53,7 @@ const nativeMutants = [
   { id: 'hosted-reader-port', file: 'packages/core/src/hosted-runtime-service.ts',
     from: "...(this.inputContextCaptureReader ? { captureReader: this.inputContextCaptureReader } : {}),", to: '/* private mutation: omit the installed Host reader */', expected: 'actual Hosted reader reaches original capture' },
   { id: 'skip-identity-with-saved-context', file: 'packages/core/src/client.ts',
-    from: "const identifiedHumanText = !retainWire && producer === 'prompt'", to: "const identifiedHumanText = !retainWire && !waitingSource?.promptWire && producer === 'prompt'",
+    from: "const humanPrompt = producer === 'prompt' && message.authorHuman === true", to: "const humanPrompt = !waitingSource?.promptWire && producer === 'prompt' && message.authorHuman === true",
     expected: 'Managed Browser input carries the human message ID' }
 ]
 for (const mutant of [...unitMutants, ...nativeMutants]) {

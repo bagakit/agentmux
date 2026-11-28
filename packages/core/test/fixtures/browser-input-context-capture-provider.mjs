@@ -87,8 +87,8 @@ export async function runBrowserInputContextCaptureProvider({ api, apiEntry, roo
       return record?.admission ? record.admission.intent : null
     }, 'original human claim with a frozen Browser scene')
     const humanWire = api.parseAgentMuxMessagePrefix(human.prompt)
-    assert.equal(humanWire?.declaredHumanMessageId, humanOperation, 'Managed Browser input carries the human message ID')
-    assert.deepEqual(api.nativeInputCorrelationKey(humanWire.inputReference), humanReceipt.key, 'Browser input refers to the original claim')
+    assert.match(humanWire?.declaredHumanMessageId ?? '', /^[1-9A-HJ-NP-Za-km-z]{12}$/u, 'Managed Browser input carries the human message ID')
+    assert.equal(humanWire.declaredHumanMessageId, human.messageId, 'Browser input refers to the original claim')
     assert.equal(humanWire.body, api.composeAgentPrompt(prompt, undefined, human.message.inputContext).text, 'Identity preserves the frozen context and authored body')
     assert.equal(human.message.authorHuman, true)
     assert.equal(human.message.userContent, prompt)

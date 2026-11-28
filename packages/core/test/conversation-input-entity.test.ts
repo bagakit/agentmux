@@ -4,7 +4,8 @@ import { appendFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { paginatedFixture, user, source, turn, jsonl } from './helpers/codex-paginated.js'
 import { createNativeInputCorrelation } from '../src/native-input-correlation.js'
-import { renderHumanMessage } from '../src/agent-message-render.js'
+import { renderAgentMuxMessageEnvelope, renderHumanMessage } from '../src/agent-message-render.js'
+import { promptMessageId } from '../src/agent-message-identity.js'
 import { AgentMuxControlServer } from '../src/public-rpc-server.js'
 import { connectAgentMuxRpc } from '../src/public-rpc-client.js'
 import { fileUploadRevision } from '../src/public-rpc-files.js'
@@ -35,23 +36,28 @@ async function complete(read: (input: ConversationTimelineReadInput) => Promise<
   throw Error('The original bounded conversation frame did not complete')
 }
 
-async function fixture({ textCarrier = false, selectedImage = false } = {}) {
+async function fixture({ textCarrier = false, selectedImage = false, peer = false } = {}) {
   const f = await paginatedFixture([]); closes.push(f.close)
-  const key = { kind: 'prompt' as const, agentSessionId: f.session.agentSessionId, expectedRun: f.session.run, submissionId: 'original-input' }
+  const binding = { agentSessionId: f.session.agentSessionId, expectedRun: f.session.run }
+  const operationId = 'original-input'
+  const key = peer ? { ...binding, kind: 'message' as const, messageId: operationId } : { ...binding, kind: 'prompt' as const, submissionId: operationId }
   const correlation = createNativeInputCorrelation(key), plan = { kind: 'native-rpc' as const, protocolId: 'original-protocol', actorId: 'original-actor',
     sourceId: JSON.stringify(['codex', source.nativeSessionId]), threadId: source.nativeSessionId, operation: 'start-or-steer' as const, clientCorrelation: correlation }
   const originalText = 'Original user content'
-  const wire = renderHumanMessage(key.submissionId, originalText, correlation)
+  const messageId = promptMessageId(key)
+  const author = peer ? { authorAgentSessionId: 'original-peer' } : { authorHuman: true as const }
+  const wire = peer ? renderAgentMuxMessageEnvelope({ messageId, senderSessionId: 'original-peer',
+    sender: { kind: 'agent-session', agentSessionId: 'original-peer' }, body: originalText }) : renderHumanMessage(messageId, originalText)
   const image = { observation: 'confirmed' as const, start: 0, end: originalText.length, bodyRevision: fileUploadRevision(Buffer.from(originalText)),
     upload: { hostId: 'local', agentSessionId: key.agentSessionId, expectedRun: key.expectedRun, operationId: 'original-upload',
       name: 'photo.png', mimeType: 'image/png', byteLength: 1, revision: fileUploadRevision(Buffer.from([0])) } }
   const inputImages = selectedImage ? { inputImages: [image] } : {}
   const admission: NonNullable<AgentPromptSubmissionRecord['admission']> = textCarrier ? {
-    submissionId: key.submissionId, operationId: key.submissionId, inputKey: key,
+    submissionId: operationId, operationId, inputKey: key,
     transport: 'pty', startByte: 0, endByte: Buffer.byteLength(wire), acknowledged: true,
-    intent: { run: f.session.run, ownerInstanceId: 'original-owner', prompt: wire, textInputSource: source,
-      plan: { kind: 'single-phase', data: wire + '\r' }, execution: 'immediate', message: { userContent: originalText, authorHuman: true, ...inputImages } }
-  } : { submissionId: key.submissionId, operationId: key.submissionId, inputKey: key,
+    intent: { run: f.session.run, ownerInstanceId: 'original-owner', prompt: wire, messageId, textInputSource: source,
+      plan: { kind: 'single-phase', data: wire + '\r' }, execution: 'immediate', message: { userContent: originalText, ...author, ...inputImages } }
+  } : { submissionId: operationId, operationId, inputKey: key,
     transport: 'native', acknowledged: true,
     intent: { run: f.session.run, ownerInstanceId: 'original-owner', prompt: 'Generated context\nOriginal user content', plan, execution: 'immediate',
       message: { userContent: 'Original user content', systemContext: 'Generated context', authorHuman: true }, admissionIntent: { kind: 'native-conversation', source, expectedRun: f.session.run } },
@@ -59,7 +65,7 @@ async function fixture({ textCarrier = false, selectedImage = false } = {}) {
   const next = { ...f.session, promptCompletionAdmission: admission }
   await f.store.compareAndSwap(f.session, next); Object.assign(f.session, next)
   const captured: AgentTimelineItem = { id: 'original-captured', agentSessionId: f.session.agentSessionId, kind: 'user_message', source: 'user', status: 'complete',
-    title: 'Original input', content: 'Original user content', inputRef: key, publicContent: 'confirmed', authorHuman: true, ...inputImages,
+    title: 'Original input', content: 'Original user content', inputRef: key, publicContent: 'confirmed', ...author, ...inputImages,
     createdAt: _tailFixtureEpoch(0, 0, 1), updatedAt: _tailFixtureEpoch(0, 0, 1) }
   await f.store.applyTimelineMutation({ type: 'append', agentSessionId: f.session.agentSessionId, item: captured })
   const server = new AgentMuxControlServer({ socketPath: join(f.root, 'entity.sock'), coreClients: () => [{ hostId: 'local', client: f.client }] })
@@ -75,7 +81,7 @@ async function fixture({ textCarrier = false, selectedImage = false } = {}) {
   const changes = (prior: ConversationWindowSnapshot) => complete(input => rpc.call('agent.conversation.changes', {
     ...input, view: prior.window.view!, checkpoint: prior.window.checkpoint
   }), { ...reference, limit: 100 })
-  return { ...f, rpc, reference, key, captured, native, read, changes, wire }
+  return { ...f, rpc, reference, key, captured, native, read, changes, wire, messageId }
 }
 
 it('authorizes only exact AMUX text in the original source and withdraws a duplicate witness', async () => {
@@ -100,6 +106,17 @@ it('authorizes only exact AMUX text in the original source and withdraws a dupli
   expect(ambiguous.inputs.some(input => input.event.coalesces?.length)).toBe(false)
 })
 
+it('joins a direct Agent message without Provider correlation and keeps a different declared sender separate', async () => {
+  const f = await fixture({ textCarrier: true, peer: true })
+  const unrelated = user('foreign-declaration', [{ type: 'text', text: f.wire.replace('from="original-peer"', 'from="other-peer"') }])
+  await appendFile(f.transcriptPath, jsonl([f.native('exact-peer-wire', false), unrelated]))
+  const reading = projectConversationWindow(await f.read())
+  const joined = reading.inputs.find(input => input.records.length === 2)
+  expect(reading.inputs.map(input => input.records.length).sort()).toEqual([1, 2])
+  expect(joined?.content).toBe(f.captured.content)
+  expect(joined?.author).toMatchObject({ kind: 'agent', agentSessionId: 'original-peer' })
+})
+
 it('retains the original attachment when native history records only the exact AMUX text', async () => {
   const f = await fixture({ textCarrier: true, selectedImage: true })
   await appendFile(f.transcriptPath, jsonl([f.native('text-without-original-image', false)]))
@@ -111,14 +128,14 @@ it('retains the original attachment when native history records only the exact A
 
 it('keeps claim lookups fixed when a fresh Reader view includes more unrelated native inputs', async () => {
   const f = await fixture({ textCarrier: true })
-  const claim = vi.spyOn(f.client, 'inspectAgentPromptSubmission')
+  const claim = vi.spyOn(f.store, 'readPromptMessageClaim')
   const write = vi.spyOn(f.store, 'applyTimelineMutation')
+  const settle = vi.spyOn(f.store, 'settlePromptAdmission')
   await appendFile(f.transcriptPath, jsonl([f.native('original-text-witness', false)]))
   const first = projectConversationWindow(await f.read())
   expect(first.inputs[0]?.records).toHaveLength(2)
-  const originalReads = claim.mock.calls.map(([key]) => key)
-  expect(originalReads.length).toBeGreaterThan(0)
-  expect(originalReads).toEqual(Array.from({ length: originalReads.length }, () => f.key))
+  const originalReads = claim.mock.calls.map(([query]) => query)
+  expect(originalReads).toEqual([{ agentSessionId: f.key.agentSessionId, messageId: f.messageId, source, wire: f.wire }])
   claim.mockClear()
 
   const unrelated = Array.from({ length: 24 }, (_, index) => user(`ordinary-input-${index}`))
@@ -126,8 +143,9 @@ it('keeps claim lookups fixed when a fresh Reader view includes more unrelated n
   const reopened = projectConversationWindow(await f.read())
   expect(reopened.inputs).toHaveLength(unrelated.length + 1)
   expect(reopened.inputs.find(input => input.id === first.inputs[0]?.id)?.records).toHaveLength(2)
-  expect(claim.mock.calls.map(([key]) => key)).toEqual(originalReads)
+  expect(claim.mock.calls.map(([query]) => query)).toEqual(originalReads)
   expect(write).not.toHaveBeenCalled()
+  expect(settle).not.toHaveBeenCalled()
 })
 
 it('the public Reader projects one exact input entity after late adoption with canonical author and all original contributions', async () => {

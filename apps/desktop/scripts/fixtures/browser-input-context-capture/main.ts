@@ -14,7 +14,6 @@ import { AgentMuxControlServer } from '../../../../../packages/core/src/public-r
 import { AgentMuxHostedRuntimeService } from '../../../../../packages/core/src/hosted-runtime-service'
 import { composeAgentPrompt } from '../../../../../packages/core/src/agent-outbound-message'
 import { parseAgentMuxMessagePrefix } from '../../../../../packages/core/src/agent-message-render'
-import { nativeInputCorrelationKey } from '../../../../../packages/core/src/native-input-correlation'
 import { createDesktopInputContextCaptureReader } from '../../../../host/src/input-context-capture-reader'
 
 app.on('window-all-closed', () => {})
@@ -74,7 +73,7 @@ async function run() {
     assert.equal(browsers.inputContext('original-browser', 'local')?.page.url, nextUrl)
     receipt.scene = scene
     receipt.provider = await runBrowserInputContextCaptureProvider({ api: { ...coreApi, AgentMuxControlServer, AgentMuxHostedRuntimeService,
-      composeAgentPrompt, parseAgentMuxMessagePrefix, nativeInputCorrelationKey, createDesktopInputContextCaptureReader }, root: directory, sourceRoot, node,
+      composeAgentPrompt, parseAgentMuxMessagePrefix, createDesktopInputContextCaptureReader }, root: directory, sourceRoot, node,
       apiEntry: join(directory, 'package/dist/api.mjs'), captures,
       freeze: async (intent: any) => {
         const input = { scene: scene.reference,
