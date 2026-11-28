@@ -14,6 +14,7 @@ const io = vi.hoisted(() => ({
   before: null as DesktopClientObservation | null,
   after: null as DesktopClientObservation | null,
   failAfterRead: false, failEveryRead: false, outgoingMisses: 0, outgoingReads: 0, missesAfterLaunch: 0,
+  firstSavePending: false,
   tick: 0, nativePlan: null as any, nativeConfirmation: null as any,
   copies: 0, quits: 0, signaturePaths: [] as string[], hashInputs: [] as string[], signatureFailure: false, foreignStage: '', copyTarget: '', resultFacts: null as Record<string, unknown> | null,
   copyFailure: false, cleanupFailure: false, cutoverFailure: false, sourceChange: '' as '' | 'missing' | 'seal', replaceStage: false,
@@ -95,7 +96,12 @@ vi.mock('../scripts/package-runtime-upgrade.mjs', async original => ({
     if (io.pid === 201) {
       io.outgoingReads++
       if (io.outgoingMisses > 0) { io.outgoingMisses--; throw new Error('CONTROL_TIMEOUT') }
-      return parseDesktopClientObservationForInstall(structuredClone(io.before))
+      const current = structuredClone(io.before)!
+      if (io.firstSavePending && io.outgoingReads === 1) {
+        current.workbench.persistence!.userStatePending = true
+        current.workbench.focus.executionSessionId = null
+      }
+      return parseDesktopClientObservationForInstall(current)
     }
     io.reads++
     if (io.missesAfterLaunch > 0) { io.missesAfterLaunch--; throw new Error('CONTROL_TIMEOUT') }
@@ -117,6 +123,7 @@ afterEach(async () => {
 async function fixture() {
   const root = await mkdtemp(join(tmpdir(), 'agentmux-install-continuity-')); roots.push(root)
   const home = join(root, 'home'), app = join(home, 'Applications/AgentMux.app'), candidate = join(root, 'candidate.app')
+  io.firstSavePending = false
   Object.assign(io, { app, candidate, pid: 201, reads: 0, cutovers: 0, failEveryRead: false, failAfterRead: false, outgoingMisses: 0, outgoingReads: 0, missesAfterLaunch: 0, tick: 0, nativePlan: null, nativeConfirmation: null, copies: 0, quits: 0, signaturePaths: [], hashInputs: [], signatureFailure: false, foreignStage: '', copyTarget: '', resultFacts: null, copyFailure: false, cleanupFailure: false, cutoverFailure: false, sourceChange: '', replaceStage: false, cleanupProbeUnavailable: '' })
   const identity = { schema: 'agentmux.package-identity.v1' as const, sourceCommit: 'a'.repeat(40), sourceTree: 'b'.repeat(40),
     appVersion: '0.1.0', platform: process.platform, arch: process.arch }
@@ -666,6 +673,34 @@ it('a missed outgoing read is retried and the original workbench still installs'
   expect(result.ui.status).toBe('committed')
   expect(io.cutovers).toBe(1)
 })
+it('rechecks a pending outgoing save before quitting and uses the confirmed workbench', async () => {
+  const f = await fixture()
+  io.firstSavePending = true
+  const result = await install(f)
+  expect(io.outgoingReads).toBe(2)
+  expect(io.quits).toBe(1)
+  expect(io.cutovers).toBe(1)
+  expect(result.ui.status).toBe('committed')
+})
+
+it.each(['pending', 'mismatch'] as const)('never quits on an unconfirmed outgoing save (%s)', async cause => {
+  const f = await fixture()
+  const saved = io.before!.workbench.persistence!
+  saved.userStatePending = true
+  if (cause === 'mismatch') saved.userStateContentDigest = 'f'.repeat(64)
+  const error = await install(f).catch(error => error)
+  expect(error.transaction.ui.status).toBe('not-started')
+  expect(error.transaction.ui.continuity).toEqual({ before: null, after: io.before })
+  if (cause === 'mismatch') expect(io.outgoingReads).toBe(1)
+  else {
+    expect(io.outgoingReads).toBeGreaterThan(1)
+    expect(error.message).toContain('save is still pending')
+  }
+  expect(io.quits).toBe(0)
+  expect(io.cutovers).toBe(0)
+  expect(io.pid).toBe(201)
+})
+
 it('an outgoing read that stays unavailable rejects without requesting quit', async () => {
   const f = await fixture(); io.outgoingMisses = Infinity
   const error = await install(f).catch(error => error)
