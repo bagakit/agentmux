@@ -4,7 +4,7 @@ import { MobileDeliveryDetails } from './MobileDeliveryDetails'
 import type { ClientDeliveryDiagnostics } from '@agentmux/client-ui/delivery-diagnostics'
 import type { MobileConversationClient } from './mobile-conversation-client'
 import { projectSessionInputs, type ConversationInputEntity } from '@agentmux/core/conversation'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import * as Dialog from '@agentmux/client-ui/components/Modal'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import type { AgentMuxAgentSession, AgentSessionUserMessage } from '@agentmux/core'
@@ -22,10 +22,11 @@ const ThemeObjectTerminalIcon = semanticIconComponent('object.terminal')
 
 /** A client presentation of original Core messages and state, never a second mailbox owner. */
 export function MobileMailbox({ client, session, connected, messages, inputs, sourceHostId, platform, describeSpeaker, refresh, terminal,
-  historyScope, readHistory, onHistoryFill, onHistoryCopy, localEntries = [], onHistoryFillLocal, promptAttempts = [], diagnostics, reading, visible = true }: {
+  historyScope, readHistory, onHistoryFill, onHistoryCopy, localEntries = [], onHistoryFillLocal, promptAttempts = [], diagnostics, reading, visible = true, onBackChange }: {
   client?: MobileConversationClient | null; session: AgentMuxAgentSession | null; connected: boolean; messages: readonly AgentSessionUserMessage[]; platform: ClientUiPlatform;
   inputs?: readonly ConversationInputEntity[]; sourceHostId?: string
   describeSpeaker: DescribeSpeaker; refresh(): void; terminal?: () => void
+  onBackChange?: ((back: (() => void) | null) => void) | undefined
   historyScope: string; readHistory: InputHistoryRead; reading?: ConversationReadingProps; visible?: boolean
   onHistoryFill(message: AgentSessionUserMessage, signal: AbortSignal): Promise<string | void>
   onHistoryCopy(message: AgentSessionUserMessage, signal: AbortSignal): Promise<boolean>
@@ -84,11 +85,16 @@ export function MobileMailbox({ client, session, connected, messages, inputs, so
     action.current?.abort()
     return () => { action.current?.abort() }
   }, [historyScope])
-  function changeOpen(next: boolean) {
+  const changeOpen = useCallback((next: boolean) => {
     if (!next) action.current?.abort()
     setOpen(next)
-  }
-  useEffect(() => { if (!visible) changeOpen(false) }, [visible])
+  }, [])
+  useLayoutEffect(() => {
+    if (!open || !visible || !onBackChange) return
+    onBackChange(() => changeOpen(false))
+    return () => onBackChange(null)
+  }, [open, visible, onBackChange, changeOpen])
+  useEffect(() => { if (!visible) changeOpen(false) }, [visible, changeOpen])
   function originalAction<T>(message: AgentSessionUserMessage, run: (message: AgentSessionUserMessage, signal: AbortSignal) => Promise<T>) {
     action.current?.abort()
     const controller = new AbortController(); action.current = controller

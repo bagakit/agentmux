@@ -392,6 +392,8 @@ function MobileAppContent({ client, connection, platform: basePlatform, native =
   const registerTopicsBack = useCallback((back: (() => void) | null) => setTopicsBack(() => back), [])
   const registerSourceBack = useCallback((back: (() => void) | null) => setSourceBack(() => back), [])
   const registerSurveyBack = useCallback((back: (() => void) | null) => setSurveyBack(() => back), [])
+  const mailboxBack = useRef<(() => void) | null>(null)
+  const registerMailboxBack = useCallback((back: (() => void) | null) => { mailboxBack.current = back }, [])
   const registerGoalsBack = useCallback((back: (() => void) | null) => setGoalsBack(() => back), [])
   const moteSection = moteView && moteView.spaceId === objectIdentity?.mote?.spaceId ? moteView.section : moteDirectAgent ? 'threads' : 'discussion'
   const threadDetail = Boolean(moteSection === 'threads' && moteView && moteView.spaceId === objectIdentity?.mote?.spaceId && moteView.detail)
@@ -408,7 +410,8 @@ function MobileAppContent({ client, connection, platform: basePlatform, native =
       else if (sheet === 'groups' && groupBack) groupBack()
       else setSheet(null)
     } else if (current.session) {
-      if (current.goal) setShowGoalWork(false)
+      if (mailboxBack.current) mailboxBack.current()
+      else if (current.goal) setShowGoalWork(false)
       else if (current.terminal) setWorkface(value => ({ ...value, panel: 'conversation' }))
       // A thread opened inside Mote returns to its Threads list, one layer up.
       else if (current.kind === 'thread') setMoteView({ spaceId: objectIdentity!.mote!.spaceId, section: 'threads', detail: false })
@@ -860,7 +863,7 @@ function MobileAppContent({ client, connection, platform: basePlatform, native =
             onShowMoteThreads={() => { if (teamSpaceId) { navigationRevision.current++; setMoteView({ spaceId: teamSpaceId, section: 'threads', detail: false }) } }}
             moteConfigurationIssue={moteEntryIssue?.client === client && moteEntryIssue.spaceId === teamSpaceId ? moteEntryIssue.message : null} onRefreshMoteConfiguration={() => { void refreshMoteConfiguration() }}
             moteSource={mobileMoteInputSource(objectIdentity, workface.selectedSessionId, identityRecipient)} connection={connection} platform={platform} toolbarTarget={conversationToolsTarget} statusTarget={conversationStatusTarget} noticeTarget={moteNoticeTarget} {...(sessionTitle ? { displayName: sessionTitle } : {})} visible={exposed && conversationVisible && !welcomeVisible && !historyVisible} onShowTerminal={() => { navigationRevision.current++; setWorkface(value => ({ ...value, panel: 'terminal' })) }}
-            onShowGoals={showConversationGoals} openHttpLink={openBrowserHttpLink} />}
+            onMailboxBackChange={registerMailboxBack} onShowGoals={showConversationGoals} openHttpLink={openBrowserHttpLink} />}
         </div>
         </MobileMoteComposer>
       </section><section className="mobile-terminal-panel" hidden={!workspaceVisible || !current.terminal}>
