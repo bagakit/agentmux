@@ -30,22 +30,28 @@ export async function nativeHistoryFixture(
     nativeHandle: { kind: 'provider', providerId, sessionId: options.nativeSessionId ?? 'native-main', transcriptPath: path } }
   await store.compareAndSwap(null, session)
   const before = { native: await readFile(path), store: await readFile(storePath) }
-  // Core cancellation settles the logical request before the physical FileStore read/sweep.
-  // Trace the real reads so fixture removal waits for exactly those owned operations to drain.
-  const physicalReads: Array<Promise<readonly unknown[]>> = []
+  // Cancellation stops delivery before the fixture's physical I/O has settled.
+  const pendingIo = new Set<Promise<unknown>>()
+  function trackIo<T>(operation: Promise<T>): Promise<T> {
+    pendingIo.add(operation)
+    const settled = () => { pendingIo.delete(operation) }
+    void operation.then(settled, settled)
+    return operation
+  }
   const read = store.load.bind(store)
-  vi.spyOn(store, 'load').mockImplementation(() => {
-    const reading = read()
-    physicalReads.push(reading)
-    return reading
-  })
+  vi.spyOn(store, 'load').mockImplementation(() => trackIo(read()))
   // The public queue override takes precedence over an explicitly supplied
   // Session store. Bind the fixture's queue during synchronous construction.
-  const createClient = <T>(construct: () => T): T => {
+  const createClient = <T extends AgentMuxClient>(construct: () => T): T => {
     const inheritedQueue = process.env.AGENTMUX_MESSAGE_QUEUE_PATH
     try {
       process.env.AGENTMUX_MESSAGE_QUEUE_PATH = join(root, 'global-messages.ndjson')
-      return construct()
+      const client = construct()
+      // The queue's promise includes work already enqueued for its SQLite mutex.
+      const queue = client['messageQueue']
+      const withLock = queue['withLock'].bind(queue)
+      queue['withLock'] = (operation, durableReceipt, transaction) => trackIo(withLock(operation, durableReceipt, transaction))
+      return client
     } finally {
       if (inheritedQueue === undefined) delete process.env.AGENTMUX_MESSAGE_QUEUE_PATH
       else process.env.AGENTMUX_MESSAGE_QUEUE_PATH = inheritedQueue
@@ -56,11 +62,11 @@ export async function nativeHistoryFixture(
   const controls = ['start', 'input', 'resize', 'stop', 'attach', 'status'].map((name) => vi.spyOn(kernel, name as 'start'))
   return { root, path, storePath, store, session, client, createClient, controls, before,
     bytes: async () => ({ native: await readFile(path), store: await readFile(storePath) }),
-    close: async () => {
+    close: async (removeDirectory: typeof rm = rm) => {
       const failures: unknown[] = []
       try { await client.dispose() } catch (error) { failures.push(error) }
-      await Promise.allSettled(physicalReads)
-      try { await rm(root, { recursive: true, force: true }) } catch (error) { failures.push(error) }
+      while (pendingIo.size) await Promise.allSettled([...pendingIo])
+      try { await removeDirectory(root, { recursive: true, force: true }) } catch (error) { failures.push(error) }
       if (failures.length) throw new AggregateError(failures, 'Native history fixture cleanup failed')
     } }
 }
