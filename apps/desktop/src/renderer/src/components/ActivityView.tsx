@@ -8,7 +8,7 @@ import { ContentCopyButton } from '@agentmux/client-ui/components/ContentCopyBut
 import type { ConversationPresentationController } from '@agentmux/client-ui/use-conversation-record-layout'
 import { type AgentConversationRecord, type ConversationItemRef } from '@agentmux/core/conversation'
 import { projectConversationWindow, type ConversationRecord } from '@agentmux/client-ui/conversation-records'
-import { conversationReadSourceKey, unreadSubmissionReadSource } from '@agentmux/client-ui/conversation-sources'
+import { conversationReadSourceKey, unreadSubmissionReadSources } from '@agentmux/client-ui/conversation-sources'
 import { clearSelectionForReadingNavigation, observeReadingScroll, markProgrammaticReadingScroll } from '@agentmux/client-ui/reading-scroll'
 import { CapturedConversationMessage, type CapturedMessagePresentation } from '@agentmux/client-ui/components/CapturedConversationMessage'
 import { ReadingFind } from '@agentmux/client-ui/components/ReadingFind'
@@ -285,6 +285,7 @@ export function ActivityView({
   }, RULER_WINDOWS[rulerWindow], feedEl?.ownerDocument ?? null, () => followRef.current.following, documentVisible)
   function readEarlierRecords(): void {
     readAhead.cancel()
+    if (feedEl) takeReadingPosition(feedEl)
     followRef.current = { ...followRef.current, following: false }
     if (feedEl) anchorRef.current = captureReadingAnchor(feedEl)
     if (!readingWindow.canReadDirection('earlier')) readingWindow.readEarlier()
@@ -292,6 +293,7 @@ export function ActivityView({
   }
   function readNewerRecords(): void {
     readAhead.cancel()
+    if (feedEl) takeReadingPosition(feedEl)
     followRef.current = { ...followRef.current, following: false }
     if (feedEl) anchorRef.current = captureReadingAnchor(feedEl)
     if (!readingWindow.canReadDirection('newer')) readingWindow.readNewer()
@@ -306,6 +308,7 @@ export function ActivityView({
       const direction = ['ArrowUp', 'PageUp', 'Home'].includes(event.key) ? -1
         : ['ArrowDown', 'PageDown', 'End'].includes(event.key) ? 1 : 0
       if (direction) {
+        takeReadingPosition(event.currentTarget)
         if (event.target !== event.currentTarget && (direction < 0 || !followingCurrent())) {
           anchorRef.current = captureReadingAnchor(event.currentTarget, event.target)
         }
@@ -346,8 +349,9 @@ export function ActivityView({
   const capturedItems = readingWindow.captured
   const items = capturedItems ?? []
   const readingEnabled = conversationReading?.enabled !== false
-  const readingActive = conversationReading?.enabled === true && documentVisible && conversationReading.consumer?.visible !== false &&
-    conversationReading.consumer?.activityShown !== false
+  const readingVisible = readingEnabled && documentVisible && conversationReading?.consumer?.visible !== false &&
+    conversationReading?.consumer?.activityShown !== false
+  const readingActive = readingVisible && conversationReading?.enabled === true
   useEffect(() => { onReadingSpeakers?.(speakerOwner, readingActive ? readingSpeakers : null) }, [onReadingSpeakers, speakerOwner, readingSpeakers, readingActive])
   useEffect(() => () => onReadingSpeakers?.(speakerOwner, null), [onReadingSpeakers, speakerOwner])
   const sameQuestionSource = (page: AgentSessionHistoryPage) => Boolean(nativeHistoryPage &&
@@ -438,24 +442,33 @@ export function ActivityView({
     return registerConversationConsumer(consumerId, query => inspectConsumer.current?.(query) ?? null)
   }, [consumerId, Boolean(conversationReading)])
   const positionedFrame = useRef<{ page: typeof nativeHistoryPage; items: typeof capturedItems;
-    feed: HTMLElement; document: Document; enabled: boolean } | null>(null)
-  useLayoutEffect(() => {
-    const previous = positionedFrame.current, enabled = conversationReading?.enabled === true
-    positionedFrame.current = feedEl ? { page: nativeHistoryPage, items: capturedItems, feed: feedEl, document: feedEl.ownerDocument, enabled } : null
-    if (!enabled || !feedEl) return
-    const frameChanged = !previous?.enabled || previous.feed !== feedEl || previous.document !== feedEl.ownerDocument ||
-      previous.page !== nativeHistoryPage || previous.items !== capturedItems
-    // A notice alone can move a retained anchor; the same commit may also contain a new frame.
-    if (anchorRef.current) {
-      restoreConversationAnchor(feedEl, anchorRef.current)
-      markProgrammaticReadingScroll(feedEl)
-    } else if (frameChanged) {
-      if (!followRef.current.following) markProgrammaticReadingScroll(feedEl)
-      // Mote can already display its own messages while the original Reader waits.
-      else if (hasAcceptedFrame || moteConversation) pinToBottom()
+    error: typeof readingWindow.error; newerOutside: boolean;
+    feed: HTMLElement; document: Document; phase: 'parked' | 'awaiting-layout' | 'positioned' } | null>(null)
+  function takeReadingPosition(viewport: HTMLElement): void {
+    const placement = positionedFrame.current
+    if (placement?.phase !== 'awaiting-layout' || placement.feed !== viewport) return
+    placement.phase = 'positioned'
+    anchorRef.current = null
+    physicalScrollRef.current = null
+    followRef.current = { ...followRef.current, lastScrollTop: viewport.scrollTop }
+  }
+  function acceptObservedLayout(): boolean {
+    const placement = positionedFrame.current
+    if (placement?.phase !== 'awaiting-layout') return true
+    if (!feedEl?.clientHeight) return false
+    placement.phase = 'positioned'
+    return true
+  }
+  function restoreAfterObservedLayout(): void {
+    const reopening = positionedFrame.current?.phase === 'awaiting-layout'
+    if (!feedEl || !acceptObservedLayout()) return
+    if (anchorRef.current) restoreConversationAnchor(feedEl, anchorRef.current)
+    if (anchorRef.current || reopening) markProgrammaticReadingScroll(feedEl)
+    if (reopening) {
+      physicalScrollRef.current = null
+      followRef.current = { ...followRef.current, lastScrollTop: feedEl.scrollTop }
     }
-  }, [nativeHistoryPage, capturedItems, readingWindow.error, readingWindow.newerOutside, feedEl, consumerDocument,
-    conversationReading?.enabled, hasAcceptedFrame, moteConversation])
+  }
   useEffect(() => {
     if (!conversationReading?.enabled || !conversationReading.opened || !conversationReading.onClose) return
     returnRef.current?.focus({ preventScroll: true })
@@ -466,14 +479,8 @@ export function ActivityView({
   const showWorking = useMemo(() => !readingWindow.historical &&
     showWorkingIndicator(displayState, conversationRecords, readingWindow.workingTurnId, nativeHandle),
     [readingWindow.historical, displayState, conversationRecords, readingWindow.workingTurnId, nativeHandle])
-  const submissionReadSources = useMemo(() => {
-    const sources = new Set<string>()
-    for (const records of [conversationRecords, originalConversationRecords]) for (const record of records) {
-      const source = unreadSubmissionReadSource(record, conversationCoverage)
-      if (source) sources.add(source)
-    }
-    return sources
-  }, [conversationRecords, originalConversationRecords, conversationCoverage])
+  const submissionReadSources = useMemo(() => unreadSubmissionReadSources(conversationCoverage, conversationRecords, originalConversationRecords),
+    [conversationCoverage, conversationRecords, originalConversationRecords])
   const channelAuthors = useMemo(() => [...conversationRecords, ...originalConversationRecords].flatMap(record =>
     record.author?.kind === 'external' ? [record.author] : []), [conversationRecords, originalConversationRecords])
   const channelOwner = useMemo(() => {
@@ -572,7 +579,7 @@ export function ActivityView({
   }
   function syncTailAfterLayout(cause?: 'resize', pinned = false): void {
     // Only a pin in this same layout already sampled the tail. Historical restore can still have follow intent.
-    if (pinned) return
+    if (pinned || positionedFrame.current?.phase === 'awaiting-layout') return
     if (followRef.current.following || atLoadedTail || cause === 'resize') syncTailPosition()
   }
 
@@ -591,6 +598,7 @@ export function ActivityView({
 
   const jumpToLatest = (): void => {
     readAhead.cancel()
+    if (feedEl) takeReadingPosition(feedEl)
     anchorRef.current = null
     const geometry = pinToBottom()
     if (geometry) followRef.current = onScroll(followRef.current, geometry)
@@ -610,6 +618,7 @@ export function ActivityView({
     if (!event.currentTarget.contains(event.target as Node)) return
     const el = event.currentTarget
     const delta = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? el.clientHeight : 1)
+    if (delta) takeReadingPosition(el)
     if (delta < 0 || delta > 0 && !followingCurrent()) anchorRef.current = captureReadingAnchor(el, event.target)
     requestReadingEdge(Math.sign(delta), el, delta)
   }
@@ -654,6 +663,7 @@ export function ActivityView({
     const el = feedEl ?? logRef.current?.closest('.activity-feed')
     if (!(el instanceof HTMLElement)) return
     const handle = (): void => {
+      if (positionedFrame.current?.phase === 'awaiting-layout') return
       const { geometry: physical, origin } = observeReadingScroll(el, physicalScrollRef)
       const geometry = { ...physical, scrollHeight: readingHeight(el) }
       const direction = Math.sign(geometry.scrollTop - followRef.current.lastScrollTop)
@@ -678,7 +688,7 @@ export function ActivityView({
 
   // The frame's layout effect owns its pin. The shared BodyWork handles later mounted or resized bodies.
   useEffect(() => {
-    if (!readingEnabled || readingWindow.historical) return
+    if (!readingEnabled || readingWindow.historical || positionedFrame.current?.phase === 'awaiting-layout') return
     if (!followRef.current.following || !conversationReading?.enabled) syncTailAfterLayout()
     setShowJump(shouldShowJumpToLatest(followRef.current))
   }, [unifiedItems, nativeHistoryPage, sessionId, feedEl, readingWindow.historical, readingEnabled, conversationReading?.enabled])
@@ -1007,6 +1017,33 @@ export function ActivityView({
   const hasConversationContent = Boolean(readingWindow.snapshot?.outline?.length) || conversationRecords.length > 0 || Boolean(readingWindow.projection?.inputs.length)
     || nativeHistoryPage?.agentSessionId === sessionId && nativeHistoryPage.items.length > 0
     || conversationCoverage.some(source => source.gaps.some(isCapturedProcessDetailGap))
+  useLayoutEffect(() => {
+    const previous = positionedFrame.current
+    if (!readingActive || !feedEl) {
+      if (previous) previous.phase = 'parked'
+      return
+    }
+    const sameViewport = previous?.feed === feedEl && previous.document === feedEl.ownerDocument
+    const frameChanged = !sameViewport || previous.page !== nativeHistoryPage || previous.items !== capturedItems
+    const noticeChanged = previous?.error !== readingWindow.error || previous?.newerOutside !== readingWindow.newerOutside
+    // A retained cut needs position repair after the browser places the real viewport.
+    // Reuse the body observer; changed frames and notices still restore in their commit.
+    const awaitingLayout = !frameChanged && !noticeChanged && previous.phase !== 'positioned' &&
+      hasConversationContent && !moteConversation && Boolean(feedEl.ownerDocument.defaultView?.ResizeObserver)
+    positionedFrame.current = { page: nativeHistoryPage, items: capturedItems, error: readingWindow.error,
+      newerOutside: readingWindow.newerOutside, feed: feedEl, document: feedEl.ownerDocument,
+      phase: awaitingLayout ? 'awaiting-layout' : 'positioned' }
+    if (awaitingLayout) return
+    if (anchorRef.current) {
+      restoreConversationAnchor(feedEl, anchorRef.current)
+      markProgrammaticReadingScroll(feedEl)
+    } else if (frameChanged || previous?.phase === 'parked') {
+      if (!followRef.current.following) markProgrammaticReadingScroll(feedEl)
+      // Mote can already display its own messages while the original Reader waits.
+      else if (hasAcceptedFrame || moteConversation) pinToBottom()
+    }
+  }, [nativeHistoryPage, capturedItems, readingWindow.error, readingWindow.newerOutside, feedEl, consumerDocument,
+    readingActive, hasAcceptedFrame, hasConversationContent, moteConversation])
   const readPending = readingEnabled && readingWindow.loading
   const initialReadPending = readPending && !hasAcceptedFrame || readingEnabled && conversationAwaitingFirstContent(readingWindow.snapshot)
   const earlierReadPending = readingWindow.loadingEarlier || readingWindow.coverageLoading
@@ -1240,7 +1277,9 @@ export function ActivityView({
   return renderSurface(findTrigger => {
     const tools = <>{collapseTraces}{findTrigger}{renderReadingTools?.(readingEnabled, revealLoadedRecord)}</>
     return <div className="activity-feed" role="region" tabIndex={0} aria-label="对话消息" data-workbench-reading-scroll data-initial-reading={initialReadingInFeed || undefined} onKeyDown={handleReadingKey} data-mote-conversation={moteConversation ? 'true' : undefined} ref={setFeedEl}
-        onWheel={handleReadingWheel}>
+      onWheel={handleReadingWheel} onPointerDownCapture={event => {
+        if (event.currentTarget.contains(event.target as Node)) takeReadingPosition(event.currentTarget)
+      }}>
       {moteMainService ? null : readingNotice}
       {fileReferenceNotice}
       {capability === 'unavailable' ? (
@@ -1258,9 +1297,11 @@ export function ActivityView({
       {renderMoteBody(moteInsertions => (
       <ConversationView detailsOnlyMetadata sourceLabelsInDetails showInputSource={false} coverageSummary={coverageSummary} coverageNotice={coverageNotice}
         readingGeometry={{ viewport: () => feedEl, content: () => logRef.current,
-          following: followingCurrent, pinToBottom: () => pinToBottom() !== null,
-          captureAnchor: () => { if (feedEl) anchorRef.current = captureReadingAnchor(feedEl) },
-          restoreAnchor: () => { if (feedEl && anchorRef.current) { restoreConversationAnchor(feedEl, anchorRef.current); markProgrammaticReadingScroll(feedEl) } },
+          following: followingCurrent, pinToBottom: () => acceptObservedLayout() && pinToBottom() !== null,
+          captureAnchor: () => {
+            if (feedEl && positionedFrame.current?.phase !== 'awaiting-layout') anchorRef.current = captureReadingAnchor(feedEl)
+          },
+          restoreAnchor: restoreAfterObservedLayout,
           onLayout: syncTailAfterLayout }}
         presentation={{ controller: presentation, pending: readingWindow.held, onRelease: readingWindow.showLatestAutomatically,
           watchSelection: readingWindow.newerOutside && !readingWindow.historical && followRef.current.following,
@@ -1295,7 +1336,7 @@ export function ActivityView({
         {...(questionReplyDraft ? { questionReplyDraft } : {})}
         {...(onQuestionReply ? { onQuestionReply } : {})}
         {...(onQuestionDraftChange ? { onQuestionDraftChange } : {})}
-        active={readingEnabled}
+        active={readingVisible}
         {...(renderRecordActions ? { renderRecordActions } : {})}
         {...(renderMessageActions ? { renderMessageActions } : {})}
         renderProcess={props => <ConversationProcessObservation process={props} scope={processScope}
