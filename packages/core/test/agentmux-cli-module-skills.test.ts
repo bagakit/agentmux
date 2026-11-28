@@ -282,9 +282,11 @@ describe('local progressive AgentMux module skills', () => {
 
   it('PMO operational references use the actual registered command syntax', () => {
     const manual = agentMuxPmoPlaybook().document
-    // Keep all indented syntax alternatives with their registered command.
-    const lines = manual.match(/^amux [^\n]*(?:\n[ \t]+\| [^\n]*)*/gmu) ?? []
+    // Preserve wrapped selectors and shared options as well as alternative modes.
+    const lines = manual.split('\n\n').filter(block => block.startsWith('amux '))
+      .flatMap(block => block.split(/\n(?=amux )/u))
     expect(lines.length).toBeGreaterThan(0)
+    expect(lines.length).toBe(manual.match(/^amux /gmu)?.length)
     const referenced = new Set<string>()
     for (const line of lines) {
       const command = AGENTMUX_CLI_COMMANDS.find(item => {
