@@ -1306,11 +1306,16 @@ function historyNavigation(rows: readonly ConversationReadRecord[], history: rea
     const available: { source: HistorySource; older: number | null; newer: number | null } | null = source === 'native' || source === 'captured' ? { source, older: adjacent(0, 1, source), newer: null } : null
     return { older: adjacent(0, 1), newer: null, evicted, ...(unavailable ? { available } : {}) }
   }
-  const returnPage = (source: HistorySource, side: HistoryDirection) => {
+  const returnPage = (source: HistorySource, side: HistoryDirection, at?: number) => {
     const edge = evicted[side]?.[source]
     if (edge === undefined) return null
-    const index = history.findIndex(page => typeof edge === 'number' ? page.captured && (page.captured.orderedMembers?.includes(edge) ??
-      (page.captured.first <= edge && edge <= page.captured.last)) : page.native?.witness === edge.witness)
+    const matches = (page: HistoryPosition) => typeof edge === 'number' ? page.captured && (page.captured.orderedMembers?.includes(edge) ??
+      (page.captured.first <= edge && edge <= page.captured.last)) : page.native?.witness === edge.witness
+    if (at !== undefined) {
+      const page = history[at]
+      return page && matches(page) ? at : null
+    }
+    const index = history.findIndex(matches)
     return index < 0 ? null : index
   }
   const edges = (['native', 'captured'] as const).flatMap(source => {
@@ -1335,8 +1340,13 @@ function historyNavigation(rows: readonly ConversationReadRecord[], history: rea
     }
   }
   const select = (direction: HistoryDirection): [number | null, HistoryPages?] => {
-    const native = edges.find(edge => edge.source === 'native')?.[direction]
-    const captured = edges.find(edge => edge.source === 'captured')?.[direction]
+    let native = edges.find(edge => edge.source === 'native')?.[direction]
+    let captured = edges.find(edge => edge.source === 'captured')?.[direction]
+    // Trimming marks the displaced edge of the whole window. A peer's evicted
+    // member still belongs to its exact original page when that page is revisited.
+    const opposite = direction === 'older' ? 'newer' : 'older'
+    if (native == null && captured != null) native = returnPage('native', opposite, captured)
+    if (captured == null && native != null) captured = returnPage('captured', opposite, native)
     if (native == null) return captured == null ? [null] : [captured, { captured }]
     return native === captured ? [native] : [native, { native, ...(captured != null ? { captured } : {}) }]
   }
