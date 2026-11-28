@@ -6,6 +6,8 @@ import source from '../../../apps/desktop/scripts/fixtures/agent-schedules/vites
 const root = resolve(import.meta.dirname, '../../..')
 const owner = 'packages/providers/src/codex/native-queue.ts'
 export const mutations: Record<string, [string, string]> = {
+  'lose-owner-recheck': ['const sourceStores = await ownerStores()', "const sourceStores = await stores(await nativeProcessFiles(owner, signal, 'process'), 'helper')"],
+  'lose-session-recheck': ['if (!current) throw sourceUnconfirmed()', 'if (!current) throw unavailable()'],
   'drop-external-queue': ["...(allowIdleQueue ? { allowIdleQueue: true } : {})", '...{}'],
   'version-gate': ['  await assertFile(executable)\n', "  await assertFile(executable)\n  if ((await import('node:child_process')).execFileSync(executable.path, ['--version'], { encoding: 'utf8', signal }).trim() !== 'codex-cli 0.167.0') throw unavailable()\n"],
   'skip-queue-contract': ["const queue = await helper.request('thread/queue/list', { threadId: original.id, limit: 1 })", 'const queue = { data: [] }'],

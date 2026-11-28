@@ -13,12 +13,14 @@ import { AgentMuxRpcService } from '../src/public-rpc-service.js'
 import { AgentMuxFileAgentSessionStore } from '../src/agent-session-store.js'
 
 const os = vi.hoisted(() => ({ original: undefined as any, binary: undefined as any, stores: [] as NativeProcessFile[],
-  ownerQueueAbsent: false, ownerStateAbsent: false, helperStateAbsent: false, stateReadOnly: false,
+  ownerQueueAbsent: false, ownerScans: 0, missingOwnerScan: 0, sessionScans: 0, missingSessionScan: 0,
+  ownerStateAbsent: false, helperStateAbsent: false, stateReadOnly: false,
   helperStateAfterReadMarker: undefined as string | undefined,
   sourceChanged: false, multi: false, queueChanged: false, helperChanged: false, helperStateChanged: false, birthChanged: false }))
 vi.mock(import('../src/providers/app-server.js'), async importOriginal => ({
   ...await importOriginal(),
   locateAppServerNativeSession: async (_context: unknown, _role: unknown, _scope: unknown, target?: { id: string; path?: string }) => {
+  if (++os.sessionScans === os.missingSessionScan) return null
   if (os.multi && (!target || target.id !== os.original.id || target.path !== undefined && target.path !== os.original.file.path)) throw new Error('Multiple roots require the exact frozen target')
   return os.sourceChanged ? { ...os.original, id: 'foreign-thread' } : os.original
 } }))
@@ -27,7 +29,8 @@ vi.mock('../src/agent-native-process.js', () => ({
   nativeProcessBirth: async (pid: number) => `kernel-generation-${pid}-${os.birthChanged ? 'changed' : 'original'}`,
   nativeProcessFiles: async (pid: number) => {
     const readCompleted = os.helperStateAfterReadMarker && await readFile(os.helperStateAfterReadMarker).then(() => true, () => false)
-    return os.stores.filter(file => !(os.ownerQueueAbsent && pid === 700002 && basename(file.path) === 'queue_1.sqlite'))
+    const missingQueue = pid === 700002 && (++os.ownerScans === os.missingOwnerScan || os.ownerQueueAbsent)
+    return os.stores.filter(file => !(missingQueue && basename(file.path) === 'queue_1.sqlite'))
       .filter(file => basename(file.path) !== 'state_5.sqlite' ||
     !(pid === 700002 ? os.ownerStateAbsent : os.helperStateAbsent)).map(file => ({ ...file, processId: pid,
     access: os.stateReadOnly && basename(file.path) === 'state_5.sqlite' ? 'r' : file.access,
@@ -44,6 +47,7 @@ const correlation = createNativeInputCorrelation({ kind: 'prompt', agentSessionI
 async function fixture() {
   os.multi = os.sourceChanged = os.queueChanged = os.helperChanged = os.helperStateChanged = os.birthChanged = false
   os.ownerQueueAbsent = os.ownerStateAbsent = os.helperStateAbsent = os.stateReadOnly = false
+  os.ownerScans = os.missingOwnerScan = os.sessionScans = os.missingSessionScan = 0
   os.helperStateAfterReadMarker = undefined
   const root = await mkdtemp(join(tmpdir(), 'amux-queue-contract-'))
   closes.push(async () => await rm(root, { recursive: true }))
@@ -113,6 +117,42 @@ it('reports a missing writable owner queue as an observation gap and qualifies t
   expect((await f.readTrace()).filter(row => row.method === 'thread/queue/add')).toEqual([])
 })
 
+// The owner descriptor can disappear on the first read, either side of the helper's
+// queue/list, or the Input owner's final verification before claiming the submission.
+it.each([['queue', 1], ['queue', 2], ['queue', 3], ['queue', 4], ['queue', 5], ['session', 2], ['session', 3]] as const)(
+  'automatic A2A survives one missing %s on owner scan %i', async (source, scan) => {
+    // The isolated RPC owner clears ambient AGENTMUX_* variables before the
+    // private queue helper installs its own control path.
+    const h = await rpcOwnerFixture(['sender', 'recipient'])
+    const f = await fixture(); closes.push(h.close)
+    const original = (await h.store.readMetadata('recipient'))!
+    await h.store.compareAndSwapMetadata(original, { ...original, workspacePath: f.root, nativeHandle: f.context.nativeHandle, updatedAt: Date.now() })
+    await h.inner.registry.load('local')
+    h.inner.kernel.status = vi.fn(async (id: string) => ({ ...h.run(id), pid: 700001, workspacePath: f.root }))
+    const rpc = new AgentMuxRpcService({ coreClients: h.coreClients }), actor = { caller: h.credentials }
+    if (source === 'queue') os.missingOwnerScan = scan
+    else os.missingSessionScan = scan
+    const { messageId } = await rpc.call('agent.send', { target: { kind: 'agent-session', agentSessionId: 'recipient' },
+      operationId: 'original-send', text: 'Body stays in the Inbox' }, actor)
+    const events = await vi.waitFor(async () => {
+      const page = await rpc.call('message.events', { messageId }, actor)
+      const outcomes = page.events.filter(event => event.kind === 'a2a-notification-result')
+      expect(outcomes.map(event => event.state)).toEqual(['not-applied', 'submitted'])
+      return outcomes
+    }, { timeout: 12_000, interval: 150 })
+    expect(await h.client.inspectAgentPromptSubmission({ kind: 'prompt', agentSessionId: 'recipient',
+      expectedRun: original.run, submissionId: events[0]!.notificationId! })).toBeNull()
+    const received = await rpc.call('message.read', { messageId }, actor)
+    expect(received.message?.notification).toMatchObject({ state: 'submitted', notificationId: events[1]!.notificationId })
+    const trace = await f.readTrace()
+    expect(trace.filter(row => row.launch)).toHaveLength(scan === 1 ? 1 : 2)
+    const writes = trace.filter(row => row.method === 'thread/queue/add')
+    expect(writes).toHaveLength(1)
+    expect(writes[0].params.input[0].text).toContain('id="' + messageId + '"')
+    expect(h.inner.kernel.input).not.toHaveBeenCalled()
+    expect(h.inner.kernel.stop).not.toHaveBeenCalled()
+  })
+
 it('qualifies a nonempty queue without changing its existing native input', async () => {
   const f = await fixture()
   const queueReadResult = { data: [{ id: 'existing-native-item', clientUserMessageId: 'existing-correlation',
@@ -176,10 +216,10 @@ it.each(['lost-ack', 'partial-ack', 'wire', 'correlation', 'reject', 'unsupporte
     const h = await rpcOwnerFixture(['recipient']); closes.push(h.close)
     const f = await fixture(); await f.update({ failure })
     const original = (await h.store.readMetadata('recipient'))!
-    await h.store.compareAndSwapMetadata(original, { ...original, workspacePath: f.root, nativeHandle: f.context.nativeHandle,
+    await h.store.compareAndSwapMetadata(original, { ...original, nativeHandle: f.context.nativeHandle,
       semanticStatus: { state: 'done', source: 'native-hook', observedAt: Date.now() }, updatedAt: Date.now() })
     await h.inner.registry.load('local')
-    h.inner.kernel.status = vi.fn(async (id: string) => ({ ...h.run(id), pid: 700001, workspacePath: f.root }))
+    h.inner.kernel.status = vi.fn(async (id: string) => ({ ...h.run(id), pid: 700001 }))
     const rpc = new AgentMuxRpcService({ coreClients: h.coreClients }), principal = { principal: { kind: 'user' as const, id: 'private-test-user' } }
     const prompt = 'Original future input 原文', operationId = 'original-queue-' + failure
     await h.client.saveAgentFuturePromptIntent({ agentSessionId: 'recipient', intentId: 'original-future', operationId: 'save-future', prompt, active: true })
@@ -208,7 +248,8 @@ it.each(['lost-ack', 'partial-ack', 'wire', 'correlation', 'reject', 'unsupporte
     else expect(inspected.record).toEqual(await h.client.inspectAgentPromptSubmission(key))
     expect(h.inner.kernel.input).not.toHaveBeenCalled()
     expect(h.inner.kernel.stop).not.toHaveBeenCalled()
-    await h.client.writeTerminalBytes(original.run, 'x')
+    await h.client.writeAgent({ agentSessionId: 'recipient', expectedRun: original.run, source: 'user', data: 'x' })
+    expect(h.rawInput).toHaveBeenCalledOnce()
     expect(h.rawInput).toHaveBeenCalledWith(original.run.runId, 'x')
     expect((await h.client.statusAgent('recipient')).run).toMatchObject({ state: 'running', pid: 700001 })
   })

@@ -36,7 +36,7 @@ it.runIf(process.platform === 'darwin').each([
   { carrier: 'wrapper', title: 'public A2A reference reaches the original wrapper native thread and MID remains queryable' },
   { carrier: 'direct', title: 'public A2A reference reaches the original direct native thread and MID remains queryable' },
   { carrier: 'browser', title: 'Browser task reaches the original native conversation and retains its input claim' }
-] as const)('$title', async ({ carrier }) => {
+] as const)('$carrier $title', async ({ carrier }) => {
   const command = process.env.AGENTMUX_TEST_CODEX_BINARY ?? 'codex'
   const version = process.env.AGENTMUX_TEST_CODEX_VERSION ?? '0.169.0'
   const h = await rpcOwnerFixture(['sender', 'recipient']), root = h.root, home = join(root, 'native-home'), helper = join(root, 'native-process-proof')

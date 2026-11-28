@@ -53,6 +53,8 @@ async function suite(name, files, { mutation, pattern, binary, version } = {}) {
 
 await suite('contract-and-authenticated-actor', [unit, actor])
 for (const [mutation, pattern] of [
+  ['lose-owner-recheck', 'automatic A2A .*queue on owner scan 2'],
+  ['lose-session-recheck', 'automatic A2A .*session on owner scan 2'],
   ['version-gate', 'independently of the 0.169.0'],
   ['skip-queue-contract', 'changed native queue read contract'],
   ['require-peer-correlation', 'does not require platform correlation on an existing'],
@@ -68,7 +70,7 @@ const oldBinary = process.env.AGENTMUX_TEST_CODEX_0167_BINARY
 assert.ok(oldBinary, 'Set AGENTMUX_TEST_CODEX_0167_BINARY to an isolated complete Codex 0.167.0 installation; do not replace the user CLI.')
 for (const [version, binary] of [['0.167.0', oldBinary], ['0.169.0', process.env.AGENTMUX_TEST_CODEX_0169_BINARY ?? 'codex']]) {
   await suite('native-' + version, [native], { binary, version,
-    pattern: 'public A2A reference reaches the original direct native thread' })
+    pattern: 'direct.*public A2A reference' })
 }
 for (const [file, digest] of Object.entries(inputs)) assert.equal(sha(await readFile(resolve(root, file))), digest, 'Proof input changed: ' + file)
 const receipt = { status: 'passed', inputs, suites,
