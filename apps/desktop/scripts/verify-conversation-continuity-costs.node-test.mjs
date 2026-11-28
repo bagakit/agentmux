@@ -128,17 +128,48 @@ test('rejects a frame gap in the fixed observation after Earlier even when the f
   assert.deepEqual(result.regressions.sort(), ['afterEarlier.frameExcessMs', 'afterEarlier.maxFrameGapMs'])
 })
 
-test('compares adjacent reading and subsequent blocking without inventing a gesture for visible text', () => {
-  const side = (continuationToTextMs, blockingMs) => ({ ...measuredSide(),
-    nextScreen: { continuationToTextMs, phases: { continueReading: { blockingMs: 0 }, afterVisible: { blockingMs } } } })
-  const pairs = [35, 43, 38].map(ms => ({ baseline: side(ms, 0), candidate: side(ms + 20, 65) }))
+function adjacentSide(startedAt, continuationToTextMs, blockingMs = 0, gap = 16) {
+  return { ...measuredSide(), startedAt, nextScreen: { continuationToTextMs, phases: {
+    continueReading: { maxFrameGapMs: 16, frameExcessMs: 0, blockingMs: 0 },
+    afterVisible: { maxFrameGapMs: gap, frameExcessMs: Math.max(0, gap - 50), blockingMs },
+  } } }
+}
+
+test('only comparable gestures count toward a repeated regression in both run orders', () => {
+  const pairs = [[0, 1, 35], [3, 2, 43], [4, 5, 38]].map(([before, after, ms]) => ({
+    baseline: adjacentSide(before, ms), candidate: adjacentSide(after, ms + 20, 65),
+  }))
   assert.deepEqual(compareReadingTrials(pairs).regressions.sort(), ['afterVisible.blockingMs', 'continuationToTextMs'])
-  pairs[0].candidate = side(null, 0)
-  const mixed = compareReadingTrials(pairs)
-  assert.equal(mixed.metrics.continuationToTextMs, undefined)
-  assert.deepEqual(mixed.regressions, [])
-  const prepared = pairs.map(() => ({ baseline: side(null, 0), candidate: side(null, 65) }))
-  assert.deepEqual(compareReadingTrials(prepared).regressions, ['afterVisible.blockingMs'])
+  const candidateVisible = { baseline: adjacentSide(7, 90), candidate: adjacentSide(6, null) }
+  const baselineVisible = { baseline: adjacentSide(8, null), candidate: adjacentSide(9, 1000) }
+  const mixed = compareReadingTrials([pairs[0], candidateVisible, pairs[1], baselineVisible, pairs[2]])
+  assert.deepEqual(mixed.regressions, ['continuationToTextMs'])
+  assert.deepEqual(mixed.continuation, { trialIndexes: [0, 2, 4], canAssessRegression: true })
+  assert.deepEqual(mixed.metrics.continuationToTextMs.baseline, [35, 43, 38])
+  assert.deepEqual(mixed.metrics.continuationToTextMs.candidate, [55, 63, 58])
+  assert.deepEqual(mixed.metrics['afterVisible.blockingMs'].candidate, [65, 0, 65, 0, 65])
+  assert.deepEqual(mixed.metrics['continueReading.blockingMs'].candidate, [0, 0, 0])
+  const few = compareReadingTrials([pairs[0], pairs[1], candidateVisible])
+  assert.deepEqual(few.metrics.continuationToTextMs.candidate, [55, 63])
+  assert.equal(few.continuation.canAssessRegression, false)
+  assert.deepEqual(few.regressions, [])
+  const oneOrder = compareReadingTrials([pairs[0], pairs[2], candidateVisible,
+    { baseline: adjacentSide(8, 36), candidate: adjacentSide(9, 56) }])
+  assert.deepEqual(oneOrder.metrics.continuationToTextMs.candidate, [55, 58, 56])
+  assert.equal(oneOrder.continuation.canAssessRegression, false)
+  assert.deepEqual(oneOrder.regressions, [])
+})
+
+test('reports a single visible-frame spike but only rejects repeated gaps, including already visible text', () => {
+  const pairs = [[0, 1], [3, 2], [4, 5]].map(([before, after]) =>
+    ({ baseline: adjacentSide(before, null), candidate: adjacentSide(after, null, 65, 110) }))
+  const repeated = compareReadingTrials(pairs)
+  assert.equal(repeated.metrics.continuationToTextMs, undefined)
+  assert.deepEqual(repeated.regressions.sort(), ['afterVisible.blockingMs', 'afterVisible.frameExcessMs', 'afterVisible.maxFrameGapMs'])
+  const isolated = compareReadingTrials(pairs.map((pair, i) => i === 2 ? pair : { ...pair, candidate: adjacentSide(pair.candidate.startedAt, null) }))
+  assert.deepEqual(isolated.metrics['afterVisible.maxFrameGapMs'].candidate, [16, 16, 110])
+  assert.deepEqual(isolated.metrics['afterVisible.frameExcessMs'].candidate, [0, 0, 60])
+  assert.deepEqual(isolated.regressions, [])
 })
 
 test('still rejects latency and wire regressions with complete frame-phase evidence', () => {
@@ -191,6 +222,13 @@ test('the next-screen witness requires the adjacent visible passage after the fr
   assert.equal(result.continuationToTextMs, 45)
   assert.equal(result.wheelToTextIncludingObservationMs, 375)
   assert.equal(result.phases.afterVisible.blockingMs, 20)
+  assert.equal(result.phases.afterVisible.maxFrameGapMs, 80)
+  assert.equal(result.phases.afterVisible.frameExcessMs, 50)
+  const crossing = structuredClone(sample)
+  crossing.nextScreen.observation.frameEnds = [1020, 1070, 1120, 1170, 1220, 1228]
+  const visible = nextScreenCosts('dense', crossing).phases.afterVisible
+  assert.equal(visible.maxFrameGapMs, 110, 'Keep the full interval crossing the visible text witness')
+  assert.equal(visible.frameExcessMs, 45, 'Only excess after the text became visible counts')
   assert.equal(result.layoutMs, 11)
   assert.throws(() => nextScreenCosts('dense', { ...sample, nextScreen: null }), /adjacent visible screen/)
   const alreadyVisible = structuredClone(sample)

@@ -32,19 +32,26 @@ export function earlierReadTiming(read, wheelAt) {
   return { waitMs: Math.max(0, read.ended - wheelAt), prefetchedMs: Math.max(0, wheelAt - read.ended) }
 }
 
+// A crossing frame keeps its full duration. Only excess wait and long-task
+// blocking inside this stage count toward its cumulative cost.
+function stageCosts(gaps, tasks, start, end) {
+  const overlap = (from, to) => Math.max(0, Math.min(to, end) - Math.max(from, start))
+  const maxFrameGapMs = gaps.reduce((max, [from, to]) => overlap(from, to) ? Math.max(max, to - from) : max, 0)
+  const frameExcessMs = gaps.reduce((total, [from, to]) => total + overlap(from + 50, to), 0)
+  const blockingMs = tasks.reduce((total, task) => total + overlap(task.startTime + 50, task.startTime + task.duration), 0)
+  assert.ok(Number.isFinite(blockingMs))
+  return { elapsedMs: end - start, maxFrameGapMs, frameExcessMs, blockingMs }
+}
+
 function readingPhaseCosts({ frames, frameEnds, longTaskEntries }, phases) {
   if (!frameEnds) return undefined
   assertFrameTimeline(frames, frameEnds)
-  const overlap = (start, end, low, high) => Math.max(0, Math.min(end, high) - Math.max(start, low))
+  const gaps = frameEnds.map((end, index) => [end - frames[index], end])
   return Object.fromEntries(Object.entries(phases).map(([name, [start, end]]) => {
     assert.ok(Number.isFinite(start) && Number.isFinite(end) && start <= end, `Invalid reading phase: ${name}`)
-    const intervals = frames.map((duration, index) => overlap(frameEnds[index] - duration, frameEnds[index], start, end))
-      .filter(duration => duration > 0)
-    const blockingMs = longTaskEntries.reduce((total, task) =>
-      total + overlap(task.startTime + 50, task.startTime + task.duration, start, end), 0)
-    assert.ok(Number.isFinite(blockingMs))
-    return [name, { elapsedMs: end - start, frames: intervals.length,
-      frameP95: quantile(intervals, 0.95), frameP99: quantile(intervals, 0.99), blockingMs }]
+    const intervals = gaps.map(([from, to]) => Math.min(to, end) - Math.max(from, start)).filter(duration => duration > 0)
+    return [name, { ...stageCosts(gaps, longTaskEntries, start, end), frames: intervals.length,
+      frameP95: quantile(intervals, 0.95), frameP99: quantile(intervals, 0.99) }]
   }))
 }
 
@@ -85,15 +92,8 @@ export function readingObservationCosts(metrics, observation, { activityAt, late
   const intervals = { activityToLatest: [activityAt, latestAt], latestToAppend: [latestAt, appendAt],
     appendToDom: [appendAt, liveAt], afterAppend: [liveAt, appendDeadline], wheelToEarlier: [wheelAt, earlierAt],
     afterEarlier: [earlierAt, deadline] }
-  const overlap = (start, end, low, high) => Math.max(0, Math.min(end, high) - Math.max(start, low))
   return { firstFrameWaitMs, deadline, observedThrough: observation.observedThrough,
-    stages: Object.fromEntries(Object.entries(intervals).map(([name, [start, end]]) => {
-      const maxFrameGapMs = gaps.reduce((max, [from, to]) => overlap(from, to, start, end) ? Math.max(max, to - from) : max, 0)
-      const frameExcessMs = gaps.reduce((total, [from, to]) => total + overlap(from + 50, to, start, end), 0)
-      const blockingMs = tasks.reduce((total, task) =>
-        total + overlap(task.startTime + 50, task.startTime + task.duration, start, end), 0)
-      return [name, { elapsedMs: end - start, maxFrameGapMs, frameExcessMs, blockingMs }]
-    })) }
+    stages: Object.fromEntries(Object.entries(intervals).map(([name, [start, end]]) => [name, stageCosts(gaps, tasks, start, end)])) }
 }
 
 function fixtureInputs(receipt) {
@@ -299,46 +299,52 @@ function trial(receipt, scene) {
     nextScreen: nextScreenCosts(scene, actual), olderReservePx, earlierRead, longTasks, records: [latest.recordId, live.recordId, older.recordId] }
 }
 
-function distributions(pairs) {
-  return Object.fromEntries(Object.keys(pairs[0].candidate.costs).map(metric => {
-    const baseline = pairs.map(pair => pair.baseline.costs[metric]), candidate = pairs.map(pair => pair.candidate.costs[metric])
+function distributions(pairs, measure, canAssessRegression = true) {
+  const left = pairs.map(pair => measure(pair.baseline)), right = pairs.map(pair => measure(pair.candidate))
+  return Object.fromEntries(Object.keys(right[0]).map(metric => {
+    const baseline = left.map(costs => costs[metric]), candidate = right.map(costs => costs[metric])
     const variation = Math.max(...baseline) - Math.min(...baseline)
     return [metric, { baseline, candidate, variation, baselineP95: quantile(baseline, 0.95), baselineP99: quantile(baseline, 0.99),
       candidateP95: quantile(candidate, 0.95), candidateP99: quantile(candidate, 0.99),
-      sustainedRegression: candidate.every((value, index) => value - baseline[index] > variation) }]
+      sustainedRegression: canAssessRegression && candidate.every((value, index) => value - baseline[index] > variation) }]
   }))
 }
 
-function readingCosts({ costs, absolutePhases, nextScreen }, compareContinuation) {
+function stageMetrics(stage, values) {
+  return Object.fromEntries(['maxFrameGapMs', 'frameExcessMs', 'blockingMs'].map(metric => [`${stage}.${metric}`, values[metric]]))
+}
+
+function readingCosts({ costs, absolutePhases, nextScreen }) {
   if (!absolutePhases) return costs
   const result = { ...costs, firstFrameWaitMs: absolutePhases.firstFrameWaitMs }
   for (const [stage, values] of Object.entries(absolutePhases.stages)) {
-    for (const metric of ['maxFrameGapMs', 'frameExcessMs', 'blockingMs']) {
-      result[`${stage}.${metric}`] = values[metric]
-    }
+    Object.assign(result, stageMetrics(stage, values))
   }
-  if (nextScreen) {
-    result['afterVisible.blockingMs'] = nextScreen.phases.afterVisible.blockingMs
-    if (compareContinuation) {
-      result.continuationToTextMs = nextScreen.continuationToTextMs
-      result['continueReading.blockingMs'] = nextScreen.phases.continueReading.blockingMs
-    }
-  }
+  if (nextScreen) Object.assign(result, stageMetrics('afterVisible', nextScreen.phases.afterVisible))
   return result
+}
+
+function bothRunOrders(pairs) {
+  return pairs.some(pair => pair.baseline.startedAt < pair.candidate.startedAt) &&
+    pairs.some(pair => pair.candidate.startedAt < pair.baseline.startedAt)
 }
 
 export function compareReadingTrials(trials) {
   const phasesObserved = trials[0].candidate.absolutePhases !== undefined
-  // Already visible text has no second gesture. Keep those trials in the
-  // fixed post-visible window without assigning them a zero gesture latency.
-  const compareContinuation = trials.every(({ baseline, candidate }) =>
-    Number.isFinite(baseline.nextScreen?.continuationToTextMs) && Number.isFinite(candidate.nextScreen?.continuationToTextMs))
-  const metrics = distributions(trials.map(({ baseline, candidate }) => ({
-    baseline: { costs: readingCosts(baseline, compareContinuation) }, candidate: { costs: readingCosts(candidate, compareContinuation) },
-  })))
+  const metrics = distributions(trials, readingCosts)
+  // Only paired gestures share a start event. Keep the original trial indexes
+  // so a spike in this subset can be traced back to both physical executions.
+  const trialIndexes = trials.flatMap(({ baseline, candidate }, index) =>
+    Number.isFinite(baseline.nextScreen?.continuationToTextMs) && Number.isFinite(candidate.nextScreen?.continuationToTextMs) ? [index] : [])
+  const gestures = trialIndexes.map(index => trials[index])
+  const canAssessRegression = gestures.length >= 3 && bothRunOrders(gestures)
+  if (gestures.length) Object.assign(metrics, distributions(gestures, ({ nextScreen }) => ({
+    continuationToTextMs: nextScreen.continuationToTextMs,
+    ...stageMetrics('continueReading', nextScreen.phases.continueReading),
+  }), canAssessRegression))
   const regressions = Object.keys(metrics).filter(metric =>
     metrics[metric].sustainedRegression && !(phasesObserved && (metric === 'frameP95' || metric === 'frameP99')))
-  return { metrics, regressions }
+  return { metrics, regressions, continuation: { trialIndexes, canAssessRegression } }
 }
 
 // The manifest binds paths to executed receipts. It cannot supply the measurements or verdict.
@@ -381,12 +387,11 @@ async function compare(input, expectedCandidate) {
     for (const pair of trials) for (const trial of [pair.baseline, pair.candidate]) {
       assert.equal(trial.electron, electron, 'All paired executions must use the same Electron version')
     }
-    assert.ok(trials.some(pair => pair.baseline.startedAt < pair.candidate.startedAt) &&
-      trials.some(pair => pair.candidate.startedAt < pair.baseline.startedAt), 'Use repeated trials in both execution orders')
+    assert.ok(bothRunOrders(trials), 'Use repeated trials in both execution orders')
     return { scene, trials, ...compareReadingTrials(trials) }
   })
   return { schema: 'agentmux.conversation-continuity-costs.v1', passed: summary.every(scene => !scene.regressions.length),
-    ...(phaseObservations[0] ? { absolutePhaseBoundary: 'Each readable append, Earlier preparation and adjacent passage has a fixed observation window. Compare post-visible blocking in every trial and continuation latency and blocking when all trials needed further input. The first wheel to visible text includes the preparation observation. Whole-flow frame percentiles remain diagnostic.' } : {}),
+    ...(phaseObservations[0] ? { absolutePhaseBoundary: 'Each readable append, Earlier preparation and adjacent passage has a fixed observation window for frame gaps, excess wait and blocking. Continuation metrics include pairs where both sides needed input. A sustained regression requires at least three such pairs covering both run orders. The first wheel to visible text includes the preparation observation. Whole-flow frame percentiles remain diagnostic.' } : {}),
     scenes: summary, restored, fixtureInputs: harness, boundary: 'Nearest-rank percentiles over local controlled trials. Latest entry timing starts at the exact App rendering intent for the prepared Activity. Latest read timing also reports the original request-to-reply and request-to-visible intervals. Frame timing uses the final read reply; DOM timing uses the original exposed record and accepted revision.' }
 }
 
