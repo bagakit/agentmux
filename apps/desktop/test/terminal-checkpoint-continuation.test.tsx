@@ -373,7 +373,7 @@ it('restores both buffers and declared mouse modes from an independent seed afte
   expect(contents(terminal)).toContain('normal-44')
   await act(async () => terminal.input('z'))
   expect(write).toHaveBeenCalledExactlyOnceWith(session.control,'z','user', expect.objectContaining({ source: 'user' }))
-  expect(attach).toHaveBeenCalledExactlyOnceWith(session.control,0)
+  expect(attach).toHaveBeenCalledExactlyOnceWith(session.control, 0, { kind: 'terminal-read' })
 })
 
 it('parses original tail and every same-byte resize at the checkpoint source grid', async () => {
@@ -628,7 +628,7 @@ it('preserves the same history reading line through ordered row shrink and growt
   expect(terminal.buffer.active.viewportY).toBe(terminal.buffer.active.baseY)
   expect(populated()).toEqual(before)
   expect(write).not.toHaveBeenCalled()
-  expect(attach).toHaveBeenCalledExactlyOnceWith(session.control, 0)
+  expect(attach).toHaveBeenCalledExactlyOnceWith(session.control, 0, { kind: 'terminal-read' })
 })
 
 
@@ -676,7 +676,7 @@ it('keeps the tracked reading line when a successful observation refresh applies
   expect(terminal.buffer.active.getLine(285)!.translateToString(true)).toBe('LONG1277')
   expect(terminal.markers).toEqual([])
   expect(write).not.toHaveBeenCalled()
-  expect(attach).toHaveBeenCalledExactlyOnceWith(session.control, 0)
+  expect(attach).toHaveBeenCalledExactlyOnceWith(session.control, 0, { kind: 'terminal-read' })
 })
 
 
@@ -762,7 +762,7 @@ it.each([['normal', null], ['alternate', null], ['normal', 6000], ['alternate', 
   const terminal=await ready(result)
   expect(terminal.buffer.normal.getLine(0)?.translateToString(true),'Original imported normal history prefix is retained').toBe('ORIGINAL-0000')
   expect(terminal.options.scrollback).toBe(7331)
-  expect(attach).toHaveBeenCalledExactlyOnceWith(session.control,0)
+  expect(attach).toHaveBeenCalledExactlyOnceWith(session.control, 0, { kind: 'terminal-read' })
   expect(write).not.toHaveBeenCalled()
 })
 
@@ -869,7 +869,10 @@ it('cancels the View after actual prefix parsing without clipping its normal buf
   expect(cancelled.options.scrollback).toBe(10_000)
   await render(result.session)
   await act(async()=>{await vi.waitFor(()=>expect(readTerminalViewObservation({regionId:origin.regionId,sessionId:session.id,runId:session.control.run.runId})).toMatchObject({liveReady:true}))})
-  expect(attach.mock.calls).toEqual([[session.control,0],[session.control,0]])
+  expect(attach.mock.calls).toEqual([
+    [session.control, 0, { kind: 'terminal-read' }],
+    [session.control, 0, { kind: 'terminal-read' }]
+  ])
   expect(fixture.terminals[1]!.buffer.normal.getLine(0)?.translateToString(true)).toBe('ORIGINAL-0000')
   expect(write).not.toHaveBeenCalled();expect(recover).not.toHaveBeenCalled()
 })
