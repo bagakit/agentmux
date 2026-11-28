@@ -270,11 +270,11 @@ function normalizePersistedLayout(layout: WorkspaceLayout): WorkspaceLayout {
  *
  * 这是 {@link reconcilePersistedTab} 在工作区这一层的对偶，两者存在的理由逐字相同：
  * `assertGroupInvariant`（workbench-layout.ts）是无条件 throw 的生产断言，而 `removeTab` 在
- * **两个持久化入口**上都会被调用（`keepTabsInLayout`，见其两个调用点）。用户状态文档里的内容是
+ * **两个持久化入口**上都会被调用（共用 `projectPersistedLayouts`）。用户状态文档里的内容是
  * 用户数据，那道断言是本轮才装上的，所以磁盘上完全可能已经躺着一个漂移的布局。
  *
  * 实测过的爆法（探针；不是推理）——树 `[main | main-2]`、`groups` 多一条 off-tree 的 `floating`：
- *   - `projectPersistedWorkbench`（zustand `partialize`，**每次写入都跑**）：`keepTabsInLayout` 把
+ *   - `projectPersistedLayouts`（zustand `partialize` 更新本地布局时）：`keepTabsInLayout` 把
  *     `main-2` 的最后一张 Tab 摘掉 → `removeTab` 走收组出口 → 尾部断言看到 `floating` 记录没有对应
  *     叶子，抛。抛在 `set()` 里，于是**任意一次用户操作变成崩溃，且此后再也写不进去**。
  *   - 同一形状经 `restorePersistedWorkbench`（启动恢复）同样抛 → 整个 Workbench 落回空白。
@@ -335,7 +335,7 @@ function reconcilePersistedLayout(layout: WorkspaceLayout): WorkspaceLayout {
   for (const orphanId of orphanLeafIds) root = removeLeaf(root, groupLeafId, orphanId) ?? root
   const groups = groups0.filter((group) => !ghostRecordIds.includes(group.id))
   // `activeGroupId` 原样带走，**刻意不在这里重座**：那件事恰好只有一个正确答案，而它已经有主了。
-  // 两个调用点都是 `normalizePersistedLayout(keepTabsInLayout(...))`（:362 与 :487），那一处按
+  // 存取共用 `normalizePersistedLayout(keepTabsInLayout(...))`，那一处按
   // 「树 ∩ groups」重座，而本函数刚把两侧拉成同一个集合，所以它算出的答案与这里能算的逐点相同；
   // 中间夹的 `removeTab` 也不会让它失效——收组出口自己就重写 `activeGroupId`
   // （workbench-layout.ts:418），且它绝不摘掉最后一片叶，故那次重座恒有得选。
@@ -352,7 +352,7 @@ function reconcilePersistedLayout(layout: WorkspaceLayout): WorkspaceLayout {
  * 用户状态文档里的内容是**用户数据**：这道断言是本轮才装上的，此前发货的版本没有任何 reducer 守着
  * 这条不变量，所以磁盘上完全可能已经躺着一张漂移的 Tab。若不先抢救，那条断言会在
  *   - `restorePersistedWorkbench`（启动恢复）→ 启动路径抛出，整个 Workbench 落回空白；
- *   - `projectPersistedWorkbench`（zustand `partialize`，**每次写入都跑**）→ 在 `set()` 里抛出，
+ *   - `projectPersistedWorkbench`（zustand `partialize` 重新投影本地 Tab 时）→ 在 `set()` 里抛出，
  *     把任意一次用户操作变成崩溃，且此后再也写不进去。
  * 两条都实测抛过（探针：树 [r1]、表 [r1,r2]，两个入口同一条消息）。**修法必须落在边界上，
  * 不能把断言削成 dev-only**——削掉它就等于把守卫从唯一真正需要它的环境（生产）里拿走。
@@ -536,17 +536,17 @@ function sessionOnlyTab(tab: WorkbenchTab): WorkbenchTab | null {
 /**
  * 从一个持久化布局里摘掉不再在场的 Tab。
  *
- * `reconcilePersistedLayout` 必须排在 `removeTab` **之前**（两个调用点都是）：`removeTab` 尾部那条
+ * 保存与恢复都必须先执行 `reconcilePersistedLayout` 再执行 `removeTab`。`removeTab` 尾部那条
  * 无条件断言对一个已漂移的布局会抛，而抢救本身不调任何带断言的 reducer。反序等于让断言先炸。
  */
 function keepTabsInLayout(
   layout: WorkspaceLayout,
-  tabIds: ReadonlySet<string>
+  tabs: PersistedWorkbench['tabs']
 ): WorkspaceLayout {
   let next = reconcilePersistedLayout(layout)
   for (const group of next.groups) {
     for (const tabId of group.tabOrder) {
-      if (!tabIds.has(tabId)) next = removeTab(next, group.id, tabId)
+      if (!Object.hasOwn(tabs, tabId)) next = removeTab(next, group.id, tabId)
     }
   }
   return next
@@ -566,14 +566,19 @@ export function projectPersistedWorkbench(input: PersistedWorkbench): PersistedW
       return projected ? [[projected.id, reducePersistedTab(projected)]] : []
     })
   )
-  const tabIds = new Set(Object.keys(tabs))
-  const layouts = Object.fromEntries(
-    Object.entries(input.layouts).map(([workspaceId, layout]) => [
+  return { tabs, layouts: projectPersistedLayouts(tabs, input.layouts) }
+}
+
+/** Filter the current Group selection and order against the already reconciled Tabs. */
+export function projectPersistedLayouts(tabs: PersistedWorkbench['tabs'], layouts: PersistedWorkbench['layouts'],
+  previous?: PersistedWorkbench): PersistedWorkbench['layouts'] {
+  return Object.fromEntries(
+    Object.entries(layouts).map(([workspaceId, layout]) => [
       workspaceId,
-      normalizePersistedLayout(keepTabsInLayout(layout, tabIds))
+      previous?.tabs === tabs && previous.layouts[workspaceId] === layout
+        ? layout : normalizePersistedLayout(keepTabsInLayout(layout, tabs))
     ])
   )
-  return { tabs, layouts }
 }
 
 function restoreTab(
@@ -668,14 +673,6 @@ export function restorePersistedWorkbench(input: {
       return normalized ? [[normalized.id, normalized]] : []
     })
   )
-  const layouts: Record<string, WorkspaceLayout> = {}
-  for (const [workspaceId, persistedLayout] of Object.entries(input.persisted.layouts)) {
-    // Preserve every live entity reference in this exact durable display layout. Zero occurrences
-    // are intentional after unbinding; resource membership never invents a display layout.
-    const layout = normalizePersistedLayout(
-      keepTabsInLayout(persistedLayout, new Set(Object.keys(tabs)))
-    )
-    layouts[workspaceId] = layout
-  }
-  return { tabs, layouts, repairs }
+  // Zero occurrences are intentional after unbinding. Never invent a display layout from resource membership.
+  return { tabs, layouts: projectPersistedLayouts(tabs, input.persisted.layouts), repairs }
 }

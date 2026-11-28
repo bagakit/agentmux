@@ -392,6 +392,7 @@ import {
 import {
   describePersistedTabRepairs,
   hydratePersistedTab,
+  projectPersistedLayouts,
   projectPersistedWorkbench,
   persistedSessionSurfaceIds,
   restorePersistedWorkbench,
@@ -5700,7 +5701,8 @@ function partializeAppState(state: AppState): PersistedAppState {
   previousReadSourceCount = readSourceCount
   const readSources: NonNullable<SourceFilesInputs['readSources']> = readingChanged ? {} : previousPersistedProjection?.sourceFilesInputs?.readSources ?? {}
   const holdsReferences = Object.keys(legacyMainNoteReferences).length > 0
-  if (holdsReferences || readingChanged && (readSourceCount || Object.keys(inputPointers ?? {}).length)) for (const occurrence of fileViewOccurrences(tabs)) {
+  const needsFileViews = holdsReferences || readingChanged && (readSourceCount > 0 || Object.keys(inputPointers ?? {}).length > 0)
+  if (needsFileViews) for (const occurrence of fileViewOccurrences(tabs)) {
     if (holdsReferences) referenceKeys.add(occurrence.key)
     if (readingChanged) {
       const source = documents[occurrence.key]?.readSource ??
@@ -5708,16 +5710,34 @@ function partializeAppState(state: AppState): PersistedAppState {
       if (source) readSources[occurrence.pointerKey] = { workspaceId: occurrence.workspaceId, path: occurrence.path, source }
     }
   }
-  // Body edits share the existing structural projection; only topology or its owner transition invalidates it.
-  const sameTopology = previousPersistedInputs?.tabs === tabs &&
-    previousPersistedInputs.layouts === layouts && previousCoreSpatialReady === coreSpatialReady
-  const restoredWorkbench = sameTopology ? previousPersistedProjection?.restoredWorkbench :
-    !coreSpatialReady || Object.values(tabs).some(tab => tab.source) || Object.keys(layouts).some(isOriginalSourceWorkspaceProjection)
-      ? projectPersistedWorkbench({ tabs, layouts }) : undefined
+  const sameTabs = previousPersistedInputs?.tabs === tabs && previousCoreSpatialReady === coreSpatialReady
+  let restoredWorkbench = sameTabs ? previousPersistedProjection?.restoredWorkbench : undefined
+  if (!sameTabs || previousPersistedInputs?.layouts !== layouts) {
+    let local = !coreSpatialReady || Object.keys(layouts).some(isOriginalSourceWorkspaceProjection)
+    if (!local && (!sameTabs || restoredWorkbench)) {
+      // A retained copy without a Source layout proves that these same Tabs include a Source.
+      // Losing the last Source layout needs a fresh check for an unplaced Source Tab.
+      local = restoredWorkbench && !Object.keys(restoredWorkbench.layouts).some(isOriginalSourceWorkspaceProjection) ||
+        Object.values(tabs).some(tab => tab.source)
+    }
+    restoredWorkbench = !local ? undefined : restoredWorkbench
+      ? { tabs: restoredWorkbench.tabs, layouts: projectPersistedLayouts(restoredWorkbench.tabs, layouts, restoredWorkbench) }
+      : projectPersistedWorkbench({ tabs, layouts })
+  }
   const retainedSshTargets = previousPersistedInputs?.tabs === tabs && previousPersistedInputs.sshFileTargets === sshFileTargets
     ? previousPersistedProjection?.sshFileTargets
     : Object.keys(sshFileTargets).length ? Object.fromEntries(fileViewOccurrences(tabs)
       .filter(({ key }) => Object.hasOwn(sshFileTargets, key)).map(({ key }) => [key, sshFileTargets[key]!])) : undefined
+  // Core-only Tab snapshots (including transient Browser state) have no local payload unless
+  // an original file reference depends on them. Keep the latest inputs for the next ownership change.
+  if (previousPersistedInputs && previousPersistedProjection && coreSpatialReady && previousCoreSpatialReady &&
+    (previousPersistedInputs.tabs !== tabs || previousPersistedInputs.layouts !== layouts) &&
+    !restoredWorkbench && !previousPersistedProjection.restoredWorkbench && !needsFileViews &&
+    retainedSshTargets === previousPersistedProjection.sshFileTargets &&
+    shallow({ ...previousPersistedInputs, tabs, layouts }, inputs)) {
+    previousPersistedInputs = inputs
+    return previousPersistedProjection
+  }
   const projection: PersistedAppState = {
     ...presentation,
     ...(retainedSshTargets ? { sshFileTargets: retainedSshTargets } : {}),
