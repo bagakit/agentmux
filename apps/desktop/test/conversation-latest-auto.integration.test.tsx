@@ -43,9 +43,10 @@ function record(n: number) {
  return { uuid: `original-${n}`, type: role, sessionId: native, timestamp: new Date(_hygiene_fixtureTime(-37225600000) + n * 7200000).toISOString(),
   message: { role, content: role === 'user' ? `Original input ${n}` : [{ type: 'thinking', thinking: `Original thought ${n}` }, { type: 'text', text: `Original reply ${n}` }] } }
 }
-function Reading({ visible = true, identity = control.run.runId, facts = stored, opened = false }: { visible?: boolean; identity?: string; facts?: AgentNativeSourceFacts; opened?: boolean }) {
+function Reading({ visible = true, identity = control.run.runId, facts = stored, opened = false, runId = control.run.runId }: { visible?: boolean; identity?: string; facts?: AgentNativeSourceFacts; opened?: boolean; runId?: string }) {
  return <Profiler id="current-reading" onRender={() => commits.push(currentButton() !== null)}><ActivityView sessionId={sid} executionHostId="local" capability="complete-events" displayState="working"
-  conversationReading={{ reference: control, identity, enabled: visible, opened, nativeSourceFacts: facts }} /></Profiler>
+  conversationReading={{ reference: control, identity, enabled: visible, opened, nativeSourceFacts: facts,
+   consumer: { runId, visible, activityShown: visible, viewMode: 'activity' } }} /></Profiler>
 }
 async function flush() { for (let i = 0; i < 8; i++) await act(async () => { await Promise.allSettled([...reads]); await new Promise(resolve => setTimeout(resolve, 15)) }) }
 const sample = () => inspectConversationConsumers({ hostId: 'local', agentSessionId: sid }).consumers[0]
@@ -264,6 +265,205 @@ it.each([true, false])('keeps the empty first source opening until the other sou
   else await waitReading(() => expect(container.textContent).toContain('No structured activity yet'))
   expect(container.querySelector('.activity-feed__empty-reading')).toBeNull()
  } finally { release() }
+})
+
+async function openBeforeFirstBinding() {
+ const { nativeHandle, ...waiting } = stored
+ if (nativeHandle?.kind !== 'provider') throw new Error('The original reading fixture needs a native Provider source')
+ await store.compareAndSwap(stored, waiting)
+ await store.applyTimelineMutation({ type: 'append', agentSessionId: sid, item: {
+  id: 'saved-prompt', agentSessionId: sid, kind: 'user_message', source: 'user', status: 'complete',
+  title: 'Original input', content: 'Captured before discovery', createdAt: 1, updatedAt: 1
+ } })
+ originalStore = await readFile(store.path)
+ await mountReading(true, control.run.runId, {})
+ await waitReading(() => {
+  expect(sample()).toMatchObject({ loading: false, dirty: false, watch: { bound: true } })
+  expect(sample()?.accepted?.scope.sources).toContainEqual({ kind: 'native-unavailable', providerId: 'claude' })
+  expect(container.textContent).toContain('Captured before discovery')
+  expect(container.textContent).toContain('Conversation reading interrupted')
+  expect(vi.mocked(client.observeSessionHistory).mock.settledResults.some(result => result.type === 'rejected')).toBe(true)
+ })
+ const current = (await store.readMetadata(sid))!
+ const bound = { ...current, nativeHandle, nativeBinding: { source: 'native-hook' as const, run: control.run, observedAt: 2 }, updatedAt: 2 }
+ await store.compareAndSwap(current, bound)
+ originalStore = await readFile(store.path)
+ return bound
+}
+
+it.each([true, false])('completes source opening when the first confirmed binding arrives after discovery (visible: %s)', async visible => {
+ const bound = await openBeforeFirstBinding()
+ const original = sample()!.accepted!
+ const count = consumerRequests.length
+ await act(async () => root.render(<Reading visible={visible} runId="other-run" facts={{ ...bound, nativeBinding: { ...bound.nativeBinding, run: { runId: 'other-run' } } }} />))
+ await mountReading(visible, control.run.runId, { ...bound, nativeBinding: { ...bound.nativeBinding, run: { runId: 'other-run' } } })
+ await flush()
+ expect(consumerRequests).toHaveLength(count)
+ if (!visible) {
+  await mountReading(false, control.run.runId, bound)
+  await flush()
+  expect(consumerRequests).toHaveLength(count)
+ }
+ await mountReading(true, control.run.runId, bound)
+ await waitReading(() => {
+  expect(ids().at(-1)).toBe('original-59')
+  expect(container.textContent).toContain('Captured before discovery')
+  expect(container.textContent).not.toContain('Conversation reading interrupted')
+  expect(container.textContent).not.toContain('Native source changed')
+  expect(sample()?.accepted?.scope.sources).toContainEqual(original.scope.sources.find(source => source.kind === 'captured'))
+ })
+ for (let i = 0; i < 8; i++) await mountReading(true, control.run.runId, { ...bound, nativeBinding: { ...bound.nativeBinding, observedAt: i + 3 } })
+ await flush()
+ expect(consumerRequests.slice(count).filter(input => !input.view && !input.cursor).map(input => input.nativeSource))
+  .toEqual([{ providerId: 'claude', nativeSessionId: native }])
+ expect(client.observeSessionHistory).toHaveBeenCalledTimes(1)
+ const accepted = sample()!.accepted!, reads = consumerRequests.length
+ const changed = { ...bound, nativeHandle: { kind: 'provider' as const, providerId: 'claude' as const, sessionId: 'other-confirmed-source' } }
+ await store.compareAndSwap(bound, changed)
+ originalStore = await readFile(store.path)
+ await mountReading(true, control.run.runId, changed)
+ await flush()
+ expect(container.textContent).toContain('Native source changed')
+ expect(sample()?.accepted?.id).toBe(accepted.id)
+ expect(ids().at(-1)).toBe('original-59')
+ expect(consumerRequests).toHaveLength(reads)
+})
+
+function holdFirstSourcePage() {
+ let start!: (signal: AbortSignal) => void, release!: () => void
+ const started = new Promise<AbortSignal>(resolve => { start = resolve })
+ const pending = new Promise<void>(resolve => { release = resolve })
+ const read = vi.mocked(api.conversation.readAgentConversation), original = read.getMockImplementation()!
+ read.mockImplementationOnce(async (...args) => {
+  const result = await original(...args)
+  start(args[1]!.signal!); await pending
+  return result
+ })
+ return { started, release }
+}
+
+it.each(['reading', 'held'] as const)('retains the original captured selection when the target changes during source opening (%s)', async phase => {
+ const bound = await openBeforeFirstBinding()
+ const accepted = sample()!.accepted!
+ await followAt(900); await followAt(300)
+ const body = [...container.querySelectorAll('p')].find(node => node.textContent === 'Captured before discovery')!
+ expect(body).toBeTruthy()
+ const range = document.createRange(), selection = window.getSelection()!
+ range.selectNodeContents(body); await act(async () => selection.addRange(range))
+ const page = holdFirstSourcePage()
+ try {
+  await store.applyTimelineMutation({ type: 'update', agentSessionId: sid, itemId: 'saved-prompt', content: 'Revised original prompt', updatedAt: 2 })
+  originalStore = await readFile(store.path)
+  await mountReading(true, control.run.runId, bound)
+  const signal = await act(async () => page.started)
+  if (phase === 'held') {
+   await act(async () => page.release())
+   await waitReading(() => expect(sample()).toMatchObject({ held: true, inFlight: false, watch: { windowId: accepted.id } }))
+  }
+  const changed = { ...bound, nativeHandle: { kind: 'provider' as const, providerId: 'claude' as const, sessionId: 'changed-source' } }
+  await store.compareAndSwap(bound, changed)
+  originalStore = await readFile(store.path)
+  await mountReading(true, control.run.runId, changed)
+  await act(async () => page.release())
+  await flush()
+  expect(signal.aborted).toBe(true)
+  expect(ids()).toEqual([])
+  expect(sample()?.accepted?.id).toBe(accepted.id)
+  expect(container.textContent).toContain('Conversation reading interrupted')
+  expect(body.isConnected).toBe(true)
+  expect(selection.getRangeAt(0)).toBe(range)
+  expect(selection.toString()).toBe('Captured before discovery')
+  expect(viewport().scrollTop).toBe(300)
+  await act(async () => { selection.removeAllRanges(); document.dispatchEvent(new Event('selectionchange')) })
+  await flush()
+  expect(sample()).toMatchObject({ held: false, accepted: { id: accepted.id }, watch: { bound: true, windowId: accepted.id } })
+  expect(ids()).toEqual([])
+  await act(async () => client['persistAndPublishTimeline']({ type: 'append', agentSessionId: sid, item: {
+   id: 'after-replacement', agentSessionId: sid, kind: 'user_message', source: 'user', status: 'complete',
+   title: 'Saved input', content: 'Still reading original captured updates', createdAt: 3, updatedAt: 3
+  } }, { source: 'agentmux', observedAt: 3 }, 'local'))
+  originalStore = await readFile(store.path)
+  await waitReading(() => expect(container.textContent).toContain('Still reading original captured updates'))
+  expect(sample()?.accepted?.id).toBe(accepted.id)
+  expect(ids()).toEqual([])
+  expect(consumerRequests.filter(input => input.nativeSource && !input.cursor).map(input => input.nativeSource?.nativeSessionId)).toEqual([native])
+ } finally { page.release() }
+})
+
+it('advances the bounded captured tail after source opening without an active selection', async () => {
+ const bound = await openBeforeFirstBinding()
+ await followAt(900)
+ for (let i = 1; i <= 101; i++) await store.applyTimelineMutation({ type: 'append', agentSessionId: sid, item: {
+  id: 'tail-' + i, agentSessionId: sid, kind: 'user_message', source: 'user', status: 'complete',
+  title: 'Saved input', content: 'Tail input ' + i, createdAt: i + 1, updatedAt: i + 1
+ } })
+ originalStore = await readFile(store.path)
+ await mountReading(true, control.run.runId, bound)
+ await waitReading(() => {
+  expect(ids().at(-1)).toBe('original-59')
+  expect(container.textContent).toContain('Tail input 101')
+  expect(container.textContent).not.toContain('Captured before discovery')
+  expect(sample()).toMatchObject({ held: false, inFlight: false, dirty: false, watch: { bound: true } })
+ })
+ await publishReadable(60, 2)
+})
+
+it('resumes source opening only on renewed visibility after the first binding read was cancelled', async () => {
+ const bound = await openBeforeFirstBinding()
+ const page = holdFirstSourcePage()
+ try {
+  await mountReading(true, control.run.runId, bound)
+  const signal = await act(async () => page.started)
+  await mountReading(false, control.run.runId, bound)
+  await act(async () => page.release())
+  await flush()
+  expect(signal.aborted).toBe(true)
+  expect(ids()).toEqual([])
+  expect(consumerRequests.filter(input => input.nativeSource)).toHaveLength(1)
+  await mountReading(true, control.run.runId, bound)
+  await waitReading(() => expect(ids().at(-1)).toBe('original-59'))
+  expect(container.textContent).not.toContain('Native source changed')
+  expect(consumerRequests.filter(input => input.nativeSource && !input.cursor)).toHaveLength(2)
+ } finally { page.release() }
+})
+
+it('keeps explicit Current authoritative when the late source opening receipt arrives', async () => {
+ const bound = await openBeforeFirstBinding()
+ const page = holdFirstSourcePage()
+ try {
+  await mountReading(true, control.run.runId, { ...bound, nativeConfirmation: { operationId: 'current-binding', run: control.run,
+   previousNativeHandle: bound.nativeHandle, nativeHandle: bound.nativeHandle, candidateObservedAt: 1, observedAt: 2, basis: 'current-main' } })
+  const signal = await act(async () => page.started)
+  const current = [...container.querySelectorAll('button')].find(button => button.textContent?.trim() === 'Current source')!
+  await act(async () => current.click())
+  await waitReading(() => expect(ids().at(-1)).toBe('original-59'))
+  const accepted = sample()!.accepted!
+  await act(async () => page.release())
+  await flush()
+  expect(signal.aborted).toBe(true)
+  expect(sample()?.accepted?.id).toBe(accepted.id)
+  expect(container.textContent).not.toContain('Native source changed')
+  expect(consumerRequests.filter(input => input.nativeSource && !input.cursor)).toHaveLength(2)
+ } finally { page.release() }
+})
+
+it('keeps failed source opening actionable and retries only the confirmed native target', async () => {
+ const bound = await openBeforeFirstBinding()
+ const accepted = sample()!.accepted!
+ const read = vi.mocked(api.conversation.readAgentConversation)
+ read.mockRejectedValueOnce(new Error('Confirmed source could not be read'))
+ await mountReading(true, control.run.runId, bound)
+ await waitReading(() => expect(container.textContent).toContain('Confirmed source could not be read'))
+ const count = read.mock.calls.length
+ await mountReading(true, control.run.runId, { ...bound, nativeBinding: { ...bound.nativeBinding, observedAt: 3 } })
+ await flush()
+ expect(sample()?.accepted?.id).toBe(accepted.id)
+ expect(read.mock.calls).toHaveLength(count)
+ expect(container.textContent).toContain('Confirmed source could not be read')
+ await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Retry reading"]')!.click())
+ await waitReading(() => expect(ids().at(-1)).toBe('original-59'))
+ expect(read.mock.calls[count]?.[0].nativeSource).toEqual({ providerId: 'claude', nativeSessionId: native })
+ expect(container.textContent).not.toContain('Native source changed')
 })
 
 it('renders the confirmed original page before a slow current-source watch completes', async () => {
