@@ -91,6 +91,14 @@ function ticketDeliveryHash(goalId: string, attempt: DemandDelegation, report: D
     report.operationId, report.replyMessageId, report.grounding])).digest('hex')
 }
 
+/** Verify the original report bytes against the frozen Ticket, owner and execution. */
+export function matchesGoalTicketDelivery(goalId: string, attempt: DemandDelegation, owner: GoalPlanOwner): boolean {
+  const report = attempt.report, delivery = report?.delivery
+  return !!(attempt.predecessors && report && delivery && ticketDeliveryHash(goalId, attempt, report, {
+    ownerRuntimeId: owner.runtimeId, namespace: owner.namespace, authorRuntimeId: delivery.authorRuntimeId
+  }) === delivery.hash)
+}
+
 export type OpenDemandStoreOptions = {
   /** Original Runtime authority for signed Goal plan writes. */
   goalTicketSigner?: () => Promise<GoalTicketSigner>
@@ -1200,7 +1208,8 @@ export class DemandStore {
    * Record one node verdict on its current attempt. The reviewer is admitted by the host and must
    * not be the attempt's executor; a pass carries the check that was actually run.
    */
-  async reviewPlanNode(id: string, input: GoalPlanReviewInput, reviewer: GoalPlanReviewer): Promise<DemandReceipt> {
+  async reviewPlanNode(id: string, input: GoalPlanReviewInput, reviewer: GoalPlanReviewer,
+    admission?: { runId?: string; workflowOperationId?: string; owner?: GoalPlanOwner }): Promise<DemandReceipt> {
     let review: GoalPlanReviewInput
     try { review = parseGoalPlanReviewInput(input) } catch (error) { this.rejectDelegation(error instanceof Error ? error.message : String(error)) }
     const signing = review.verdict === 'pass' ? await this.readTicketSigner() : undefined
@@ -1208,6 +1217,27 @@ export class DemandStore {
       const demand = findDemand(snapshot, id, this.storePath), plan = demand.plan
       if (!plan) this.rejectDelegation('This Goal has no plan to review.')
       const original = plan.reviews.find(item => item.operationId === review.operationId)
+      // A manual review may still use its own operation. The frozen verdict operation
+      // belongs exclusively to the reviewer and Run selected for that exact delivery.
+      const reserved = demand.delegations?.find(entry => entry.collection?.workflowReview &&
+        entry.collection.workflowReview.operationId + '-verdict' === review.operationId)
+      if (reserved || admission?.workflowOperationId) {
+        const grant = reserved?.collection?.workflowReview, delivery = reserved?.report?.delivery
+        if (reviewer.kind === 'agent' && reviewer.runtimeId === delivery?.authorRuntimeId && reviewer.id === reserved?.workerAgentSessionId)
+          this.rejectDelegation('The executor of a node cannot review its own work.')
+        if (!grant || !reserved?.report || !delivery || !reserved.predecessors || !admission?.owner ||
+            grant.input?.attemptedAt === undefined || grant.input.runId !== admission.runId ||
+            reviewer.kind !== 'agent' || reviewer.runtimeId !== grant.reviewer.runtimeId ||
+            reviewer.hostId !== grant.reviewer.hostId || reviewer.id !== grant.reviewer.agentSessionId ||
+            admission.workflowOperationId !== undefined && admission.workflowOperationId !== grant.operationId ||
+            reserved.operationId !== review.delegationOperationId || reserved.planNodeId !== review.nodeId ||
+            delivery.hash !== grant.deliveryHash || grant.deliveryHash !== review.deliveryHash ||
+            !matchesGoalTicketDelivery(id, reserved, admission.owner))
+          this.rejectDelegation('Use the original workflow reviewer, Run and delivery for this operation. A manual review needs its own operation.')
+        if (!original && (!demand.alignment || demand.status === 'done' || demand.status === 'cancelled' || !review.check.command.trim() ||
+            !review.check.result.trim() || !review.check.evidence.length))
+          this.rejectDelegation('A workflow verdict requires the current reported delivery, actual check, result and evidence.')
+      }
       if (original) {
         const before = original.reviewer
         const ownerHost = demand.delegations?.find(entry => entry.operationId === review.delegationOperationId)?.hostId
@@ -1237,7 +1267,7 @@ export class DemandStore {
         const report = attempt.report, delivery = report?.delivery
         if (!execution || !review.deliveryHash || !report || !delivery || !attempt.predecessors)
           this.rejectDelegation('Ticket completion needs the original signed execution and delivery evidence')
-        if (ticketDeliveryHash(id, attempt, report, { ownerRuntimeId: signer.owner.runtimeId, namespace: signer.owner.namespace, authorRuntimeId: delivery.authorRuntimeId }) !== delivery.hash)
+        if (!matchesGoalTicketDelivery(id, attempt, signer.owner))
           this.rejectDelegation('The original delivery contents fail the Ticket digest check')
         signer.verify(execution)
         if (execution.record.scope.goalId !== id || (execution.record.kind !== 'claim' && execution.record.kind !== 'dispatch') || execution.record.ticketId !== review.nodeId ||

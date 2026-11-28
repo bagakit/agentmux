@@ -216,23 +216,25 @@ export function validateGoalPlanNodes(nodes: readonly GoalPlanNodeInput[], exist
   for (const node of nodes) visit(node.id, [])
 }
 
+export function parseGoalPlanReview(value: unknown): GoalPlanReview {
+  const item = object(value, 'plan review', ['operationId', 'nodeId', 'delegationOperationId', 'verdict', 'check', 'note', 'reviewer', 'reviewedAt', 'deliveryHash', 'completion'], ['deliveryHash', 'completion'])
+  const { reviewer, reviewedAt, completion: proof, ...input } = item
+  const review = parseGoalPlanReviewInput(input), author = actor(reviewer, 'plan reviewer')
+  const completion = proof === undefined ? undefined : parseGoalTicketProof(proof)
+  if (completion && (review.verdict !== 'pass' || completion.record.kind !== 'completed' || completion.record.ticketId !== review.nodeId ||
+      completion.record.operationId !== review.operationId || completion.record.attemptId !== review.delegationOperationId || completion.record.deliveryHash !== review.deliveryHash ||
+      JSON.stringify(completion.record.actor) !== JSON.stringify(author) || JSON.stringify(completion.record.check) !== JSON.stringify(review.check) || completion.record.note !== review.note))
+    throw new Error('Goal Ticket completion belongs to another verdict or delivery')
+  return { ...review, reviewer: author, reviewedAt: positive(reviewedAt, 'plan review reviewedAt'), ...(completion ? { completion } : {}) }
+}
+
 export function parseGoalPlan(value: unknown): GoalPlan {
   const data = object(value, 'plan', ['revision', 'alignmentRevision', 'nodes', 'reviews', 'history'])
   if (!Array.isArray(data.nodes) || !Array.isArray(data.reviews) || !Array.isArray(data.history)) throw new Error('plan nodes, reviews and history must be arrays')
   const nodes = data.nodes.map(parseGoalPlanNode)
   validateGoalPlanNodes(nodes)
   const ids = new Set(nodes.map(node => node.id)), issued = new Set<string>()
-  const reviews = data.reviews.map(value => {
-    const item = object(value, 'plan review', ['operationId', 'nodeId', 'delegationOperationId', 'verdict', 'check', 'note', 'reviewer', 'reviewedAt', 'deliveryHash', 'completion'], ['deliveryHash', 'completion'])
-    const { reviewer, reviewedAt, completion: proof, ...input } = item
-    const review = parseGoalPlanReviewInput(input), author = actor(reviewer, 'plan reviewer')
-    const completion = proof === undefined ? undefined : parseGoalTicketProof(proof)
-    if (completion && (review.verdict !== 'pass' || completion.record.kind !== 'completed' || completion.record.ticketId !== review.nodeId ||
-        completion.record.operationId !== review.operationId || completion.record.attemptId !== review.delegationOperationId || completion.record.deliveryHash !== review.deliveryHash ||
-        JSON.stringify(completion.record.actor) !== JSON.stringify(author) || JSON.stringify(completion.record.check) !== JSON.stringify(review.check) || completion.record.note !== review.note))
-      throw new Error('Goal Ticket completion belongs to another verdict or delivery')
-    return { ...review, reviewer: author, reviewedAt: positive(reviewedAt, 'plan review reviewedAt'), ...(completion ? { completion } : {}) }
-  })
+  const reviews = data.reviews.map(parseGoalPlanReview)
   if (new Set(reviews.map(review => review.operationId)).size !== reviews.length) throw new Error('plan reviews repeat an operation')
   if (reviews.some(review => !ids.has(review.nodeId))) throw new Error('plan review names an absent node')
   const history = data.history.map(value => {
