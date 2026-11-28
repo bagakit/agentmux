@@ -262,7 +262,7 @@ describe('actual Explorer shared header and interactions', () => {
     const changes = element<HTMLButtonElement>('[role="tab"][aria-selected="true"]')
     expect(changes.textContent).toBe('Changes')
     expect(document.activeElement).toBe(changes)
-    expect(element('[aria-label="Change actions"]').textContent!.trim()).toBe('1 files')
+    expect(element('[aria-label="Change actions"]').textContent!.trim()).toBe('1 file')
     expect(element('.changes-repository-context').textContent).toContain('main')
     expect(element('.changes-repository-context [title="Fetch from remote"]')).toBeDefined()
     expect(element('.changes-repository-context [aria-label="Open a pull request"]')).toBeDefined()
