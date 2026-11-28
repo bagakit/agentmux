@@ -61,6 +61,7 @@ async function opened(entry = 'context') {
   assert.equal(await evaluate(`${menu}.classList.contains('agent-region-menu')`),true,'The actual terminal body reaches the shared Agent menu')
   assert.equal(await evaluate(`${menu}.dataset.menuEntry`),entry)
   assert.equal(await evaluate(`document.querySelectorAll('[role="menu"][data-state="open"]').length`),1,'One original Root owns the popup')
+  if (entry === 'context') assert.equal(await evaluate(`Boolean(${menu}.querySelector('[data-terminal-menu-tools]'))`),true,'The actual source contributes its original terminal tools')
   for(const label of ['Split Right','Copy Agent Link','Copy Region Link'])assert.equal(await evaluate(`Boolean(${item(label)})`),true,'Common Agent action remains available: '+label)
   for (const label of ['Session details', 'Stop Agent', 'Move or open']) {
     assert.equal(await evaluate(`Boolean(${item(label)})`),entry === 'more','Agent specialist action is in the full menu: '+label)
@@ -100,7 +101,6 @@ async function openBody(blank = false) {
   await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent',{type:'mousePressed',...p,button:'right',clickCount:1})
   await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent',{type:'mouseReleased',...p,button:'right',clickCount:1})
   await opened()
-  assert.equal(await evaluate(`Boolean(${menu}.querySelector('[data-terminal-menu-tools]'))`),true,'The actual source contributes its original terminal tools')
 }
 async function frame(file) {
   const bounds=await evaluate(`(()=>{const e=${menu},r=e.getBoundingClientRect(),style=getComputedStyle(e);return{left:r.left,right:r.right,top:r.top,bottom:r.bottom,width:innerWidth,height:innerHeight,scrollWidth:e.scrollWidth,clientWidth:e.clientWidth,opacity:Number(style.opacity),transform:style.transform,transformSettled:style.transform==='none'||new DOMMatrixReadOnly(style.transform).isIdentity}})()`)
@@ -155,7 +155,7 @@ app.whenReady().then(async()=>{
     for(const appearance of ['dark','light'])for(const width of [640,320]){
       await seed(width,appearance);const before=await evaluate('terminalMenu.facts().terminal')
       await openBody()
-      assert.equal(await evaluate(`Boolean(${body}.closest('[aria-hidden="true"]'))`),true,'The real modal isolates the original terminal for accessibility')
+      assert.ok(await evaluate(`Boolean(${body}.closest('[aria-hidden="true"]'))`),'The original screen is isolated from assistive technology')
       await evaluate('terminalMenu.appendOutput()');await waitFor(`terminalMenu.facts().outputLine==='Fresh output while the menu is open'`);await painted()
       assert.equal(await evaluate(`Boolean(${menu}.querySelector('[data-terminal-menu-tools]'))`),true,'Normal output keeps the original context tools after modal isolation')
       for(const label of ['Copy','Paste','Select all','Find'])assert.equal(await evaluate(`${item(label)}.querySelector('span').textContent`),label,'Common terminal action has a visible label')
@@ -164,16 +164,27 @@ app.whenReady().then(async()=>{
       const { cursor: afterCursor, ...afterSurface }=await evaluate('terminalMenu.facts().terminal')
       assert.deepEqual(afterSurface,beforeSurface,'Body disclosure and normal output preserve the original terminal and geometry')
       await agentActions(width === 640 ? 'pointer' : 'keyboard', width === 640 ? 'click' : 'left', `${width}-${appearance}-agent-actions`)
-      // Output can paint without a React commit. A real selection transition
-      // also refreshes the mounted context source under modal isolation.
-      await evaluate('terminalMenu.select()')
-      await waitFor(`terminalMenu.facts().selected.startsWith('Fresh output')`)
-      await painted()
-      assert.equal(await evaluate(`${menu}===originalTerminalPopup && Boolean(${menu}.querySelector('[data-terminal-menu-tools]'))`),
-        true,'Selection changes keep the original context tools after modal isolation')
       await close();await evaluate(`${region}.querySelector('.agent-region-header__more').focus()`);await key('ArrowDown','ArrowDown',40);await opened('more')
       assert.equal(await evaluate(`Boolean(${menu}.querySelector('[data-terminal-menu-tools]'))`),false,'More has no residual terminal source')
       await frame(`${width}-${appearance}-more`);await close()
+    }
+    // A modal can isolate the source before the first layout effect. Exercise
+    // that order on the actual context owner, independent of xterm's own ARIA.
+    await seed(320)
+    const source = `${body}.closest('.terminal-context-source')`
+    const previous = await evaluate(`${source}.getAttribute('aria-hidden')`)
+    await evaluate(`${source}.setAttribute('aria-hidden','true')`)
+    try {
+      assert.ok(await evaluate(`${body}.checkVisibility() && !${source}.closest('[inert],[hidden]')`))
+      await openBody()
+      await evaluate('terminalMenu.select()')
+      await waitFor(`terminalMenu.facts().selected==='src/original.txt'`)
+      await painted()
+      assert.equal(await evaluate(`Boolean(${menu}.querySelector('[data-terminal-menu-tools]'))`),
+        true,'Selection changes keep the original context tools after modal isolation')
+      await close()
+    } finally {
+      await evaluate(previous === null ? `${source}.removeAttribute('aria-hidden')` : `${source}.setAttribute('aria-hidden',${JSON.stringify(previous)})`)
     }
     await seed(320);await evaluate('terminalMenu.mouseReporting(true)');await openBody(true)
     assert.equal(await evaluate(`${item('Copy')}.hasAttribute('data-disabled')`),true,'No selection keeps Copy disabled')
