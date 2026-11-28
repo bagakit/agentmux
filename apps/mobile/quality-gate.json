@@ -12,7 +12,9 @@
     "mobile-question-navigation": "apps/mobile/test/mobile-focus-request.test.tsx",
     "mote-thread-recovery": "apps/mobile/test/mobile-mote-default-entry.test.tsx",
     "original-reading-window": "apps/mobile/test/mobile-mote-reading-protection.test.tsx",
-    "reading-return-geometry": "apps/mobile/scripts/fixtures/mobile-product-redesign/conversation-status.cjs"
+    "reading-return-geometry": "apps/mobile/scripts/fixtures/mobile-product-redesign/conversation-status.cjs",
+    "reading-return-hit": "apps/mobile/scripts/fixtures/mobile-product-redesign/auxiliary-density.cjs",
+    "hosted-reading-continuity": "apps/mobile/scripts/fixtures/conversation-progressive-reading/exercise.mjs"
   },
   "coverage": {
     "performance": [
@@ -28,5 +30,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "d66ead2dc625c505b05a43acb4e0e87209f170bb800bf73106bdf90613d0dae9"
+  "revision": "47dd60061e51f07af0433b5bf8f099649c2adf396b0bf3b7ab632ba293407d13"
 }

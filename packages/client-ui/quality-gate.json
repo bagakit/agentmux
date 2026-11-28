@@ -39,7 +39,8 @@
     "history-passage": "apps/desktop/test/reading-find.test.tsx",
     "expired-view-catch-up": "apps/desktop/test/conversation-expired-window.test.tsx",
     "original-input-projection": "apps/desktop/test/composer-history-merge-cost.test.tsx",
-    "terminal-live-ownership": "apps/desktop/test/terminal-live-output.test.ts"
+    "terminal-live-ownership": "apps/desktop/test/terminal-live-output.test.ts",
+    "conversation-reconnected-focus": "packages/client-ui/test/conversation-first-frame.test.tsx"
   },
   "coverage": {
     "performance": [
@@ -93,7 +94,8 @@
       "history-passage",
       "draft-image-identity",
       "expired-view-catch-up",
-      "reading-activation-cost"
+      "reading-activation-cost",
+      "conversation-reconnected-focus"
     ],
     "disk": {
       "notApplicable": "本模块没有持久写入或缓存文件。"
@@ -102,5 +104,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "0f66ab585f15e1def315acd4b2e23962b3dd2f527a67084c9a61a0089cff1ff3"
+  "revision": "a6fb1316f33211c085dbf1cd77225513a9dbae93ac96977a0556ebe582b21e2f"
 }
