@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { LocalExecutionHost, type ExecutionHost } from '@agentmux/core'
 import type { AppConfig } from '../src/shared/contracts.js'
 import { GitService } from '../src/main/git-service.js'
-import { buildFileDiff, assertInWorktree } from '@agentmux/git'
+import { buildFileDiff, assertInWorktree, parseGitStatusPorcelain } from '@agentmux/git'
 
 const config: AppConfig = {
   version: 9,
@@ -42,6 +42,7 @@ type ShowHandler = (args: readonly string[]) => ReturnType<typeof gitResult> | P
  * ExecutionHost that rejects (output-limit, transport failure) rather than returning a nonzero exit.
  */
 function gitHost(handlers: {
+  status?: string
   show?: ShowHandler
   restore?: (args: readonly string[]) => ReturnType<typeof gitResult>
   clean?: (args: readonly string[]) => ReturnType<typeof gitResult>
@@ -53,6 +54,9 @@ function gitHost(handlers: {
     exposeLoopbackPort: vi.fn(async (port: number) => port),
     dispose: vi.fn(async () => {}),
     run: vi.fn(async (_command: string, args: readonly string[]) => {
+      if (_command === 'sh') return gitResult(args, 'entry-generation')
+      if (args.includes('status')) return gitResult(args, handlers.status)
+      if (args.includes('HEAD^{commit}')) return gitResult(args, 'a'.repeat(40))
       if (args.includes('rev-parse')) return gitResult(args, (_hygiene_fixturePath("srv/repo") + "\n"))
       if (args.includes('show')) return await (handlers.show?.(args) ?? gitResult(args, ''))
       if (args.includes('restore')) return handlers.restore?.(args) ?? gitResult(args)
@@ -285,24 +289,30 @@ describe('GitService.unstage / discard (argv, fake executor)', () => {
     )
   })
 
-  it('discards a tracked file with restore --worktree --source=HEAD', async () => {
-    const host = gitHost()
+  const target = (status: string, config: AppConfig) => ({ hostId: 'remote', repoPath: config.workspaces[0]!.path, change: parseGitStatusPorcelain(status).changes[0]! })
+
+  it('discards a tracked file with restore pinned to the reviewed HEAD', async () => {
+    const status = ' M tracked.txt\0'
+    const host = gitHost({ status })
     const { service, config: cfg } = withWorkspace(host)
 
-    await service.discard('repo', 'tracked.txt', false, cfg)
+    const reviewed = await service.prepareDiscard('repo', target(status, cfg), cfg)
+    await service.discard('repo', reviewed, cfg)
 
     expect(host.run).toHaveBeenCalledWith(
       'git',
-      ['-C', _hygiene_fixturePath("srv/repo"), 'restore', '--worktree', '--source=HEAD', '--', ':(literal)tracked.txt'],
+      ['-C', _hygiene_fixturePath("srv/repo"), 'restore', '--worktree', '--source=' + 'a'.repeat(40), '--', ':(literal)tracked.txt'],
       RUN_OPTIONS
     )
   })
 
   it('discards an untracked file with clean --force scoped to that literal path', async () => {
-    const host = gitHost({ clean: (args) => gitResult(args, 'Removing junk.txt\n') })
+    const status = '?? junk.txt\0'
+    const host = gitHost({ status, clean: (args) => gitResult(args, 'Removing junk.txt\n') })
     const { service, config: cfg } = withWorkspace(host)
 
-    await service.discard('repo', 'junk.txt', true, cfg)
+    const reviewed = await service.prepareDiscard('repo', target(status, cfg), cfg)
+    await service.discard('repo', reviewed, cfg)
 
     expect(host.run).toHaveBeenCalledWith(
       'git',
@@ -315,7 +325,7 @@ describe('GitService.unstage / discard (argv, fake executor)', () => {
     const host = gitHost()
     const { service, config: cfg } = withWorkspace(host)
 
-    await expect(service.discard('repo', '../escape.txt', true, cfg)).rejects.toThrow(/outside the worktree/)
+    await expect(service.prepareDiscard('repo', target('?? ../escape.txt\0', cfg), cfg)).rejects.toThrow(/outside the worktree/)
     const cleanCalls = vi.mocked(host.run).mock.calls.filter(([, args]) => args.includes('clean'))
     expect(cleanCalls).toHaveLength(0)
   })
@@ -399,6 +409,13 @@ describe('GitService.diff / discard (real git, temporary repository)', { timeout
     return new GitService(() => new LocalExecutionHost())
   }
 
+  async function review(svc: GitService, root: string, name: string) {
+    const status = await svc.status('repo', cfgFor(root))
+    if (status.kind !== 'git-repository') throw new Error('Missing repository')
+    const change = status.changes.find(row => row.path === name)!
+    return svc.prepareDiscard('repo', { hostId: status.hostId, repoPath: status.repoPath, change }, cfgFor(root))
+  }
+
   function cfgFor(root: string): AppConfig {
     return { ...config, workspaces: [{ id: 'repo', name: 'repo', hostId: 'local', path: root, kind: 'folder' }] }
   }
@@ -417,7 +434,7 @@ describe('GitService.diff / discard (real git, temporary repository)', { timeout
     const svc = service()
     const before = await svc.diff('repo', 'kept.txt', cfgFor(root))
     expect(before.change).toBe('modified')
-    await svc.discard('repo', 'kept.txt', false, cfgFor(root))
+    await svc.discard('repo', await review(svc, root, 'kept.txt'), cfgFor(root))
     const after = await svc.diff('repo', 'kept.txt', cfgFor(root))
     expect(after.change).toBe('unchanged')
   })
@@ -426,7 +443,7 @@ describe('GitService.diff / discard (real git, temporary repository)', { timeout
     const root = await makeRepo()
     await writeFile(join(root, 'junk.txt'), 'delete me\n')
     const svc = service()
-    await svc.discard('repo', 'junk.txt', true, cfgFor(root))
+    await svc.discard('repo', await review(svc, root, 'junk.txt'), cfgFor(root))
     const diff = await svc.diff('repo', 'junk.txt', cfgFor(root))
     expect(diff.new).toEqual({ present: false })
   })
