@@ -24,7 +24,7 @@ import { beginAnchorSample } from './anchor-sample.mjs'
 import { surfaceRows, surfaceCaptured, exerciseSurfaces } from './surfaces.mjs'
 import { exerciseIsolation } from './isolation.mjs'
 import { integrityCaptured, exerciseIntegrity } from './integrity.mjs'
-import { exerciseDirectionalInput } from './directional-input.mjs'
+import { directionEdge, exerciseDirectionalInput } from './directional-input.mjs'
 
 const [html, privateRoot, phase, preload, evidence, nodeExecutable, scene, mobileExercise, mobilePreload, proofMode] = process.argv.slice(2)
 app.on('window-all-closed', () => {})
@@ -287,7 +287,7 @@ app.whenReady().then(async () => {
     assert.ok(action.receipt.events.every((event: any) => event.trusted && event.contains && event.pathIncludesTarget && event.button === 0),
       'One complete trusted native click reaches the exact original target')
   }
-  const selectOriginal = () => read(`(() => {
+  const selectOriginal = () => ready(`(() => {
       const feed=document.querySelector('.activity-feed'), bounds=feed.getBoundingClientRect();
       let body,text,range;
       for(const candidateBody of feed.querySelectorAll('.log-turn__body')){
@@ -298,10 +298,22 @@ app.whenReady().then(async () => {
           const r=candidate.getBoundingClientRect();if(r.top>=bounds.top&&r.bottom<=bounds.bottom){range=candidate;body=candidateBody;break}
         }if(range)break}if(range)break;
       }
-      if(!range)throw new Error('No visible original text range');
+      if(!range)return null;
       const selection=getSelection();selection.removeAllRanges();selection.addRange(range);
-      window.readingSelectedNode=text;window.readingSelectedBody=body;window.readingSelectedTop=body.getBoundingClientRect().top;
-      return {text:selection.toString(),top:window.readingSelectedTop,source:body.closest('[data-message-source-key]')?.dataset.messageSourceKey}; })()`)
+      window.readingSelectedNode=text;window.readingSelectedBody=body;
+      window.readingSelectedOffsets={start:range.startOffset,end:range.endOffset};
+      return {text:selection.toString(),top:range.getBoundingClientRect().top,bodyTop:body.getBoundingClientRect().top,
+        source:body.closest('[data-message-source-key]')?.dataset.messageSourceKey}; })()`, 'A presented original record offers a visible text range')
+  const inspectSelection = () => read(`(() => {
+    const selection=getSelection(),range=selection.rangeCount===1?selection.getRangeAt(0):null;
+    const node=readingSelectedNode,body=readingSelectedBody,offsets=readingSelectedOffsets;
+    return {text:selection.toString(),sameNode:node.isConnected,sameBody:body.isConnected&&body.contains(node),
+      sameRange:range?.startContainer===node&&range.endContainer===node&&range.startOffset===offsets.start&&range.endOffset===offsets.end,
+      top:range?.getBoundingClientRect().top??null,bodyTop:body.getBoundingClientRect().top};
+  })()`)
+  const retainsSelection = (before: Awaited<ReturnType<typeof selectOriginal>>, after: Awaited<ReturnType<typeof inspectSelection>>) =>
+    after.text === before.text && after.sameRange && after.sameNode && after.sameBody &&
+      Math.abs(after.top - before.top) <= 2 && Math.abs(after.bodyTop - before.bodyTop) <= 2
   const taskMetrics = async () => {
     const { metrics } = await win.webContents.debugger.sendCommand('Performance.getMetrics')
     const names = ['Timestamp', 'TaskDuration', 'ScriptDuration', 'LayoutDuration', 'RecalcStyleDuration',
@@ -488,8 +500,8 @@ app.whenReady().then(async () => {
     result.inflightSelection = { before: await selectOriginal() }
     await read('readingProof.mark("inflight-selection")')
     await read('new Promise(resolve => {let frames=0;function next(){readingProof.mark("selected-frame");if(++frames===18)resolve(true);else requestAnimationFrame(next)}requestAnimationFrame(next)})')
-    result.inflightSelection.after = await read('({text:getSelection().toString(),sameNode:readingSelectedNode.isConnected,sameBody:readingSelectedBody.isConnected,top:readingSelectedBody.getBoundingClientRect().top})')
-    result.inflightSelection.passed = result.inflightSelection.after.text === result.inflightSelection.before.text && result.inflightSelection.after.sameNode && Math.abs(result.inflightSelection.after.top-result.inflightSelection.before.top)<=2
+    result.inflightSelection.after = await inspectSelection()
+    result.inflightSelection.passed = retainsSelection(result.inflightSelection.before, result.inflightSelection.after)
     await read('getSelection().removeAllRanges();readingProof.mark("inflight-selection-cleared")')
     await read(`new Promise((resolve,reject) => {
       let previous='',stable=0,frames=0;
@@ -501,20 +513,41 @@ app.whenReady().then(async () => {
     })`)
     await sample('settled-earlier')
     await shot('earlier')
-    await read('readingProof.holdEarlier()')
-    await read(`document.querySelector('.activity-feed__reading-action[title="Read earlier conversation and process records in the original sequence"]').scrollIntoView({block:'nearest'})`)
-    const earlierPoint = await read('(() => { const r=document.querySelector(".activity-feed").getBoundingClientRect(); return {x:r.x+r.width/2,y:r.y+r.height/2} })()')
-    const wheelCount = await read('readingProof.events.filter(event => event.type === "wheel").length')
-    await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseWheel', ...earlierPoint, deltaX: 0, deltaY: -620 })
-    await ready(`(() => { const events=readingProof.events.filter(event=>event.type==='wheel').slice(${wheelCount}); return events.length===1&&events[0].detail.trusted&&events[0].detail.deltaY===-620 })()`)
+    const earlier = await read(`(async () => {
+      const before = readingProof.directionState();
+      if (!before?.navigation?.older) throw Error('The settled original window must have earlier history');
+      const point = readingProof.prepareDirection('older', false);
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const active = readingProof.directionState();
+      const pageStarted = readingProof.events.slice(before.eventIndex).some(event => event.type === 'read-start' &&
+        event.detail.method === 'readAgentConversation' && event.detail.input.cursor !== undefined);
+      if (pageStarted || active?.id !== before.id || active.revision !== before.revision)
+        throw Error('Positioning must leave the original window idle without starting an earlier page');
+      const edge = (${directionEdge})(document.querySelector('.activity-feed'), 'older');
+      if (!edge?.near || edge.distance < 4) throw Error('The wheel needs room before the original earlier boundary');
+      readingProof.holdEarlier();
+      // Chromium can move the compositor before dispatching the wheel. Leave
+      // space for both that movement and the reader's projection of the delta.
+      return { x: point.x, y: point.startY, deltaY: -Math.min(32, Math.floor(edge.distance / 4)),
+        eventIndex: readingProof.events.length };
+    })()`)
+    const { eventIndex, ...wheel } = earlier
+    await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseWheel', ...wheel, deltaX: 0 })
     await read('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => { readingProof.mark("delayed-wheel-painted"); resolve(true) })))')
     await ready('readingProof.heldEarlier()')
+    const delayed = await read(`(() => {
+      const events = readingProof.events.slice(${eventIndex});
+      return { wheels: events.filter(event => event.type === 'wheel'), held: events.find(event => event.type === 'held-earlier-response') };
+    })()`)
+    assert.equal(delayed.wheels.length, 1)
+    assert.deepEqual(delayed.wheels[0].detail, { trusted: true, deltaY: wheel.deltaY })
+    assert.ok(delayed.held?.detail.started >= delayed.wheels[0].at, 'The trusted wheel starts the exact held earlier request')
     result.delayedPageSelection = { before: await selectOriginal() }
     await read('readingProof.releaseEarlier()')
     result.delayedPageSelection.disposition = await ready('readingProof.releasedEarlier()')
     await read('new Promise(resolve => {let n=0;function next(){readingProof.mark("delayed-page-frame");if(++n===18)resolve(true);else requestAnimationFrame(next)}requestAnimationFrame(next)})')
-    result.delayedPageSelection.after = await read('({text:getSelection().toString(),sameNode:readingSelectedNode.isConnected,top:readingSelectedBody.getBoundingClientRect().top})')
-    result.delayedPageSelection.passed = result.delayedPageSelection.before.text === result.delayedPageSelection.after.text && result.delayedPageSelection.after.sameNode && Math.abs(result.delayedPageSelection.before.top-result.delayedPageSelection.after.top)<=2
+    result.delayedPageSelection.after = await inspectSelection()
+    result.delayedPageSelection.passed = retainsSelection(result.delayedPageSelection.before, result.delayedPageSelection.after)
     await read('getSelection().removeAllRanges()')
     await read('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))')
     result.selected = await selectOriginal()
@@ -526,11 +559,9 @@ app.whenReady().then(async () => {
     await append([appended])
     result.appendDisposition = await ready(`readingProof.appendDisposition(${JSON.stringify(beforeAppend)},${JSON.stringify(appended.payload.id)})`)
     await read('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))')
-    result.afterAppend = await read('({text:getSelection().toString(),sameNode:readingSelectedNode.isConnected,sameBody:readingSelectedBody.isConnected,top:readingSelectedBody.getBoundingClientRect().top})')
+    result.afterAppend = await inspectSelection()
     result.appendCost.after = await appendedMounts()
-    assert.equal(result.afterAppend.text, result.selected.text, 'The original selected text survives appends')
-    assert.equal(result.afterAppend.sameNode, true); assert.equal(result.afterAppend.sameBody, true)
-    assert.ok(Math.abs(result.afterAppend.top - result.selected.top) <= 2, 'The selected original anchor remains in place')
+    assert.ok(retainsSelection(result.selected, result.afterAppend), 'Appending preserves the exact original selected range and its visible position')
     await shot('selected'); await sample('selected-append')
     if (proofMode === 'cost') {
       await read('getSelection().removeAllRanges()')
