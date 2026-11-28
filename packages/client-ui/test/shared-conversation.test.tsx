@@ -4,7 +4,10 @@ import { act, useState, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { AgentMuxInteractionRequest, AgentMuxInteractionResponse, AgentMuxInteractionOperationIntent } from '@agentmux/core'
-import { AgentComposer, AgentInteractionCard, ConversationMessage, ClientUiProvider, type ClientUiPlatform } from '../src'
+import { AgentComposer } from '../src/components/AgentComposer.js'
+import { AgentInteractionCard } from '../src/components/AgentInteractionCard.js'
+import { ConversationMessage } from '../src/components/ConversationMessage.js'
+import { ClientUiProvider, type ClientUiPlatform } from '../src/platform.js'
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 const mounted: { root: Root; element: HTMLElement }[] = []
@@ -49,11 +52,13 @@ describe('one shared conversation composition with explicit client IO', () => {
       workspaceRoot={fixturePath("project")} openWorkspaceFile={openFile} openHttpLink={openHttp}
       inputSource={{ kind: 'native', providerId: 'codex', nativeSessionId: 'native-session', recordId: 'record-1' }} />)
     expect(element.textContent).toContain('You')
-    expect(element.querySelector('a, script, iframe')).toBeNull()
-    await click(button(element, 'source'))
-    await click(button(element, 'docs'))
+    expect(element.querySelector('a[href], script, iframe')).toBeNull()
+    const links = [...element.querySelectorAll('a[role="link"]')]
+    expect(links.map(link => link.textContent)).toEqual(['source', 'docs'])
+    await click(links[0]!)
+    await click(links[1]!)
     expect(openFile).toHaveBeenCalledExactlyOnceWith('src/main.ts', { line: 7 }, expect.objectContaining({ metaKey: false, ctrlKey: false }))
-    expect(openHttp).toHaveBeenCalledWith('https://example.test/docs', expect.objectContaining({ metaKey: false, ctrlKey: false }))
+    expect(openHttp).toHaveBeenCalledExactlyOnceWith('https://example.test/docs', expect.objectContaining({ metaKey: false, ctrlKey: false }))
     expect([...element.querySelectorAll('button')].some(candidate => candidate.textContent === 'unsafe')).toBe(false)
     await click(button(element, 'Message details'))
     expect(element.textContent).toContain('Not recorded · shown as You')
