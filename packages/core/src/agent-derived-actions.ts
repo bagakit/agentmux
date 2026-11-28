@@ -39,7 +39,7 @@ export function parseAgentDeriveHandoffDefaults(actionId: AgentBuiltInDerivedAct
 
 /** A user-authored action. Its instruction belongs to the action, not to the composer Prompt library. */
 export type AgentDerivedAction = { id: string; label: string; base: AgentDerivedActionBase; instruction: string; sourceCount?: AgentDerivedActionSourceCount
-  executorId?: string; allowedExecutorIds?: string[]; skipDerivePage?: boolean }
+  executorId?: string | undefined; allowedExecutorIds?: string[] | undefined; skipDerivePage?: boolean | undefined }
 /** Saved preferences. Built-ins are never copied into the user list; hiding is not deleting. */
 export type AgentDerivedActionsConfig = { actions?: AgentDerivedAction[]; hidden?: AgentBuiltInDerivedActionId[];
   handoffDefaults?: Partial<Record<AgentBuiltInDerivedActionId, AgentDeriveHandoffChoiceId[]>> }
@@ -63,7 +63,7 @@ export function supportsAgentDerivedActionSources(action: Pick<AgentDerivedActio
 }
 
 export function allowsAgentDerivedExecutor(action: Pick<AgentDerivedAction, 'allowedExecutorIds'>, executorId: string): boolean {
-  return action.allowedExecutorIds === undefined || action.allowedExecutorIds.includes(executorId)
+  return action.allowedExecutorIds === undefined || Array.isArray(action.allowedExecutorIds) && action.allowedExecutorIds.includes(executorId)
 }
 
 export function requireAgentDerivedExecutor(action: Pick<AgentDerivedAction, 'allowedExecutorIds'>, executorId: string): void {

@@ -1,14 +1,14 @@
 import { semanticIconComponent, type SemanticIconId } from '@agentmux/client-ui/icons'
 import { ComposerTextarea, Switch, TextInput } from '@agentmux/client-ui/input'
 import {
-  AGENT_BUILT_IN_DERIVED_ACTIONS, AGENT_DERIVED_ACTION_LIMITS, agentDeriveHandoffChoices, parseAgentDerivedActionFields, resolveAgentDerivedActions, supportsAgentDerivedActionSources,
+  AGENT_BUILT_IN_DERIVED_ACTIONS, AGENT_DERIVED_ACTION_LIMITS, agentDeriveHandoffChoices, allowsAgentDerivedExecutor, parseAgentDerivedActionFields, resolveAgentDerivedActions, supportsAgentDerivedActionSources,
   type AgentBuiltInDerivedActionId, type AgentDerivedAction, type AgentDerivedActionsConfig, type AgentDerivedActionSourceCount
 } from '@agentmux/core/agent-derived-actions'
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Button } from '@agentmux/client-ui/components/Button'
 import type { AppConfig } from '../../../../shared/contracts'
 import { configValuesEqual } from '../../../../shared/config-edit'
-import { configuredExecutors } from '../../lib/executors'
+import { configuredExecutors, executorsForHost, type ExecutorChoice } from '../../lib/executors'
 import { FOCUS_GROUP_TASKS, focusGroupTaskPrompt } from '../../lib/focus-group-task'
 import { AgentExecutorPicker } from '../AgentExecutorPicker'
 import { DERIVE_OFFICIAL_ICONS, DeriveActionLabel, deriveTriggerProps, DeriveHeading, DeriveInstruction, DerivePanel } from '../DerivePanel'
@@ -18,6 +18,7 @@ import { useResourceDrafts } from './use-resource-drafts'
 import { useSettingDraftRecord } from './use-setting-draft'
 import { useSettingsDetailHeading } from './use-settings-detail-heading'
 import { useSettingsLibraryView } from './use-settings-library-view'
+import { useAppStore } from '../../store'
 import '../../styles/settings-prompts.css'
 import './settings-derived-actions.css'
 
@@ -56,6 +57,50 @@ const STARTING_POINTS = [
 
 type Draft = AgentDerivedAction
 const nameOf = (action: Pick<Draft, 'label'>) => action.label.trim() || 'Untitled action'
+
+function DerivedExecutorSettings({ action, config, update }: {
+  action: Draft; config: AppConfig; update(patch: Partial<Draft>): void
+}) {
+  const inventories = useAppStore(state => state.hostExecutorInventories)
+  const executors = useMemo(() => {
+    const candidates = new Map<string, ExecutorChoice>(configuredExecutors(config).map(executor => [executor.id, executor]))
+    for (const host of config.hosts) {
+      if (host.kind !== 'ssh') continue
+      for (const executor of executorsForHost(config, host.id, {}, inventories[host.id])) {
+        if (!candidates.has(executor.id)) candidates.set(executor.id, executor)
+      }
+    }
+    return candidates
+  }, [config, inventories])
+  const allowed = action.allowedExecutorIds
+  const eligible = [...executors.values()].filter(executor => allowsAgentDerivedExecutor(action, executor.id))
+  const defaultEligible = action.executorId !== undefined && eligible.some(executor => executor.id === action.executorId)
+  return <fieldset className="derived-actions__agent"><legend>Executors</legend>
+    <label className="derived-actions__toggle"><Switch checked={allowed === undefined}
+      onChange={event => update({ allowedExecutorIds: event.target.checked ? undefined : action.executorId ? [action.executorId] : [] })} />
+      <span><strong>Allow all Executors</strong><small>Use the available configurations on the destination Host.</small></span>
+    </label>
+    {allowed ? <div className="derived-actions__executor-scope" role="group" aria-label="Allowed Executors">
+      {[...new Set([...executors.keys(), ...allowed])].map(id => <label key={id}>
+        <input type="checkbox" checked={allowed.includes(id)} onChange={event => update({
+          allowedExecutorIds: event.target.checked ? [...allowed, id] : allowed.filter(current => current !== id)
+        })} />{executors.get(id)?.label ?? id}
+        {executors.has(id) ? null : <small>Configuration unavailable</small>}
+      </label>)}
+    </div> : null}
+    <div className="derived-actions__agent">
+      <span aria-hidden="true">Default Agent</span>
+      <AgentExecutorPicker presentation="field" label="Default Agent" unsetLabel="Ask each time"
+        executors={eligible} selected={action.executorId ?? null} onSelect={id => update({ executorId: id || undefined })} />
+    </div>
+    {defaultEligible || action.skipDerivePage ? <label className="derived-actions__toggle"><Switch checked={action.skipDerivePage ?? false}
+      onChange={event => update({ skipDerivePage: event.target.checked || undefined })} />
+      <span><strong>Skip Derive page</strong><small>{defaultEligible
+        ? 'Start with the saved default when the original source, destination and Executor are confirmed.'
+        : 'The saved default is unavailable. Open Derive to review the current choices.'}</small></span>
+    </label> : null}
+  </fieldset>
+}
 
 type PreviewEntry = { id: string; label: string; menuLabel?: string; body: string; icon: SemanticIconId }
 
@@ -116,7 +161,6 @@ export function DerivedActionsSettingsPane({ config, active, onSave }: {
   const focusName = useRef(false)
   const describedBy = useId()
   const saveState = useSettingsSave()
-  const executors = configuredExecutors(config)
   const official = AGENT_BUILT_IN_DERIVED_ACTIONS.find(action => action.id === selected)
   const handoffChoices = official ? agentDeriveHandoffChoices(official.id) : []
   const custom = Object.hasOwn(resource.value, selected) ? resource.value[selected] : undefined
@@ -153,6 +197,8 @@ export function DerivedActionsSettingsPane({ config, active, onSave }: {
       const next = { ...current[id]!, ...patch }
       // A fork continues its own Provider, so it never keeps a default Agent; "Ask each time" clears it.
       if (next.base === 'fork' || !next.executorId) delete next.executorId
+      if (next.base === 'fork' || next.allowedExecutorIds === undefined) delete next.allowedExecutorIds
+      if (!next.executorId || !next.skipDerivePage) delete next.skipDerivePage
       if (next.base === 'fork' && next.sourceCount !== 'single') delete next.sourceCount
       return { ...current, [id]: next }
     })
@@ -274,9 +320,7 @@ export function DerivedActionsSettingsPane({ config, active, onSave }: {
               onValueChange={value => update(custom.id, { instruction: value })} />
             <small id={`${describedBy}-instruction`}>{custom.base === 'fork'
               ? 'Sent first to the forked conversation, exactly as written.' : 'The recipient also gets a reference to the selected work and how to read it.'}</small></label>
-          {custom.base === 'new-agent' ? <div className="derived-actions__agent"><span aria-hidden="true">Default Agent</span><AgentExecutorPicker presentation="field" label="Default Agent" unsetLabel="Ask each time"
-            executors={executors} selected={custom.executorId ?? null} onSelect={id => update(custom.id, id ? { executorId: id } : { executorId: '' })} />
-            <small>Listed first when you start the action. You still choose before anything starts.</small></div> : null}
+          {custom.base === 'new-agent' ? <DerivedExecutorSettings action={custom} config={config} update={patch => update(custom.id, patch)} /> : null}
           <section className="derived-actions__block derived-actions__preview-grid" aria-label="Menu placement">
             {supportsAgentDerivedActionSources(custom, 1) ? <div><h4>Agent menu</h4>{preview(`custom:${custom.id}`, 1)}</div> : null}
             {supportsAgentDerivedActionSources(custom, 2) ? <div><h4>Focus with multiple Agents selected</h4>{preview(`custom:${custom.id}`, 2)}</div> : null}
