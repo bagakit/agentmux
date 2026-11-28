@@ -160,7 +160,8 @@ function readCatalog(state: Facts, topics: readonly ScratchTopicSnapshot[] | nul
     known.inputs = inputs
     return known.value
   }
-  const value = spatialCatalog({ ...state, tabs, sessions: sessions ?? [] }, topicFacts, { sources: entry.sources, indexAgents: Boolean(sessions) })
+  const value = spatialCatalog({ ...state, tabs, sessions: sessions ?? [] }, topicFacts,
+    { sources: entry.sources, index: sessions ? 'agents' : 'tabs' })
   entry[key] = { inputs, value }
   return value
 }

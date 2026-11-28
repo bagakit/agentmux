@@ -5,7 +5,7 @@ import type { AgentMuxDesktopMainSurface, AgentMuxDesktopSelection, AgentMuxDesk
 import type { WorkspaceLayout } from '@agentmux/layout'
 import type { WorkbenchNavigationTabs } from './workbench-tabs'
 import { isSessionSurface } from './workbench-surface-kinds'
-import { spatialCatalog, type SpatialWorkbench } from './space-agent-control'
+import { spatialCatalog, spatialTabCatalog, type SpatialWorkbench } from './space-agent-control'
 import { SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
 import { scratchTopicsForWorkspace, type ScratchTopicsSnapshot } from './scratch-topic-snapshots'
 import { projectWorkbenchProjection, resolveWorkbenchZone, sameWorkbenchProjectionSelection, workbenchProjectionLocationsMatchOwner,
@@ -174,11 +174,12 @@ function projectedOccurrence(state: DesktopPlacementFacts, reference: Occurrence
 }
 
 /** A local focus keeps its explicit parent; an explicit jump can resolve another object. */
-export function resolveWorkbenchOccurrenceSelection(state: DesktopPlacementFacts & Pick<DesktopSelectionState, 'workbenchSpaceSelection'>, catalog: AgentMuxSpaceCatalog,
+export function resolveWorkbenchOccurrenceSelection(state: DesktopPlacementFacts & Pick<DesktopSelectionState, 'workbenchSpaceSelection'>, directory: AgentMuxSpaceCatalog,
   reference: OccurrenceAddress, intent: 'local' | 'navigation' = 'local'): WorkbenchSpaceSelection {
   const choice = state.workbenchSpaceSelection
   const projected = projectedOccurrence(state, reference, intent === 'local' ? choice : null)
   if (projected) return projected
+  const catalog = spatialTabCatalog(directory, reference.tabId, reference.regionId)
   const tab = catalog.tabs.find(tab => tab.tabId === reference.tabId)
   const sameSpace = choice?.spaceId && catalog.bindings.some(binding => binding.spaceId === choice.spaceId && binding.zoneId === tab?.zoneId)
   const originalSpace = state.tabs[reference.tabId]?.space?.spaceId

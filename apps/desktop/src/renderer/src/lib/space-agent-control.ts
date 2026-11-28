@@ -125,6 +125,29 @@ export function createSpatialSessionSelector(tabs: WorkbenchNavigationTabs | nul
 
 type Location = AgentMuxSpaceCatalog['locations'][number]
 const locationsByAgent = new WeakMap<AgentMuxSpaceCatalog, Map<string, Location[]>>()
+type TabIndex = {
+  tabs: Map<string, AgentMuxSpaceCatalog['tabs'][number]>
+  // A repeated Region or Tab ID has an undefined entry. An unplaced unique Tab has [].
+  regions: Map<string, AgentMuxSpaceRegionFact | undefined>
+  locations: Map<string, Location[] | undefined>
+}
+const tabIndexes = new WeakMap<AgentMuxSpaceCatalog, TabIndex>()
+
+/** Keep all parents and occurrences for Core. Unknown or conflicting identities
+ * use the full directory so the original selection errors remain authoritative. */
+export function spatialTabCatalog(catalog: AgentMuxSpaceCatalog, tabId: string, regionId?: string): AgentMuxSpaceCatalog {
+  const index = tabIndexes.get(catalog)
+  const tab = index?.tabs.get(tabId)
+  const locations = index?.locations.get(tabId)
+  if (!index || !tab || !locations || regionId && index.regions.get(regionId)?.tabId !== tabId) return catalog
+  const regions: AgentMuxSpaceRegionFact[] = []
+  for (const id of tab.regionIds) {
+    const region = index.regions.get(id)
+    if (!region) return catalog
+    regions.push(region)
+  }
+  return { ...catalog, tabs: [tab], regions, locations }
+}
 
 /** Full live directories share the original Location objects. A scoped Tab can be read directly. */
 export function spatialAgentLocations(catalog: AgentMuxSpaceCatalog, sessionId: string | null): readonly Location[] {
@@ -137,11 +160,11 @@ export function spatialAgentLocations(catalog: AgentMuxSpaceCatalog, sessionId: 
 
 /** Keep the original source directory when projecting a single known Tab. */
 export function spatialCatalog(state: SpatialReadFacts, topics: readonly ScratchTopicSnapshot[],
-  { sources = readSpatialSources(state, topics), onlyTabId, indexAgents }: {
-    sources?: ReturnType<typeof readSpatialSources>; onlyTabId?: string | undefined; indexAgents?: boolean
+  { sources = readSpatialSources(state, topics), onlyTabId, index }: {
+    sources?: ReturnType<typeof readSpatialSources>; onlyTabId?: string | undefined; index?: 'agents' | 'tabs'
   } = {}): AgentMuxSpaceCatalog {
   const catalog: AgentMuxSpaceCatalog = { ...sources, ...(state.projectGroups ? { projectGroups: state.projectGroups } : {}), tabs: [], regions: [], locations: [] }
-  const regionAgents = indexAgents ? new Map<string, Set<string>>() : null
+  const regionAgents = index === 'agents' ? new Map<string, Set<string>>() : null
   const zonesById = new Map(sources.zones.map(zone => [zone.zoneId, zone]))
   const sessions = sessionPresentationById(state.sessions)
   const originalRegions = new Map<string, AgentMuxSpatialGraph['regions'][number]>()
@@ -149,6 +172,7 @@ export function spatialCatalog(state: SpatialReadFacts, topics: readonly Scratch
     if (onlyTabId === undefined || region.tabId === onlyTabId) originalRegions.set(JSON.stringify([region.tabId, region.regionId]), region)
   }
   const tabs = new Map<string, AgentMuxSpaceCatalog['tabs'][number]>()
+  const byTab: TabIndex | undefined = index === 'tabs' ? { tabs, regions: new Map(), locations: new Map() } : undefined
   const spacesByZone = new Map<string, string[]>()
   for (const binding of catalog.bindings) {
     const members = spacesByZone.get(binding.zoneId) ?? []
@@ -171,6 +195,7 @@ export function spatialCatalog(state: SpatialReadFacts, topics: readonly Scratch
     const contextIssue = zoneId === null ? 'The original Zone membership is unknown or contradicts its resource Workspace; the Tab identity is retained.' : undefined
     const ids = regionIds(tab.layout.root).filter(id => Object.hasOwn(tab.regions, id))
     const fact = { tabId: tab.id, workspaceId: tab.workspaceId, zoneId, name: tab.name ?? null, regionIds: ids, ...(contextIssue ? { issue: contextIssue } : {}) }
+    byTab?.locations.set(tab.id, tabs.has(tab.id) ? undefined : [])
     tabs.set(tab.id, fact)
     catalog.tabs.push(fact)
     for (const id of ids) {
@@ -204,10 +229,12 @@ export function spatialCatalog(state: SpatialReadFacts, topics: readonly Scratch
         agents.add(agentSessionId)
         regionAgents.set(id, agents)
       }
-      catalog.regions.push({ tabId: tab.id, regionId: id, kind: surface.kind, agentSessionId,
+      const region: AgentMuxSpaceRegionFact = { tabId: tab.id, regionId: id, kind: surface.kind, agentSessionId,
         runId: session?.control.run.runId ?? retained?.runId ?? null,
         execution: session ? { hostId: session.hostId, cwd: session.workspacePath, ...(originalRuntime === undefined ? {} : { runtimeId: originalRuntime }) } : retained?.execution ?? null,
-        ...(surface.kind === 'browser' ? { browserId: surface.browserId } : {}), ...(file ? { file } : {}) })
+        ...(surface.kind === 'browser' ? { browserId: surface.browserId } : {}), ...(file ? { file } : {}) }
+      catalog.regions.push(region)
+      byTab?.regions.set(id, byTab.regions.has(id) ? undefined : region)
     }
   }
   const locationIds = new Set<string>()
@@ -219,6 +246,7 @@ export function spatialCatalog(state: SpatialReadFacts, topics: readonly Scratch
       for (const tabId of group.tabOrder) {
         const tab = tabs.get(tabId)
         if (!tab) continue
+        const occurrences = byTab?.locations.get(tabId)
         const members = tab.zoneId ? spacesByZone.get(tab.zoneId) ?? [] : []
         for (const spaceId of members.length ? members : [null]) for (const regionId of tab.regionIds) {
           const location = { spaceId, zoneId: tab.zoneId, workspaceId: tab.workspaceId, displayWorkspaceId, groupId: group.id, tabId, regionId }
@@ -226,6 +254,7 @@ export function spatialCatalog(state: SpatialReadFacts, topics: readonly Scratch
           if (!locationIds.has(key)) {
             locationIds.add(key)
             catalog.locations.push(location)
+            occurrences?.push(location)
             if (byAgent && regionAgents) for (const agent of regionAgents.get(regionId) ?? []) {
               const locations = byAgent.get(agent) ?? []
               locations.push(location)
@@ -237,6 +266,7 @@ export function spatialCatalog(state: SpatialReadFacts, topics: readonly Scratch
     }
   }
   if (byAgent) locationsByAgent.set(catalog, byAgent)
+  if (byTab) tabIndexes.set(catalog, byTab)
   return catalog
 }
 
