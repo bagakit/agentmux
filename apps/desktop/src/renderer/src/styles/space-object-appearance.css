@@ -41,7 +41,10 @@
 
 /* Articulated silhouette rig driven exclusively by shared MoteIdentityMotion */
 .mote-silhouette-art { display: block; width: 100%; height: 100%; overflow: visible; }
-.mote-silhouette__press, .mote-silhouette__gesture-head, .mote-silhouette__head, .mote-silhouette__eyes, .mote-silhouette__gesture-eyes, .mote-silhouette__gesture-gaze { transform-box: view-box; }
+.mote-silhouette__articulation, .mote-silhouette__bone, .mote-silhouette__drawing { overflow: visible; }
+.mote-silhouette__bone, .mote-silhouette__drawing { position: absolute; inset: 0; }
+.mote-silhouette__bone { width: 24px; height: 24px; }
+.mote-silhouette__drawing { display: block; }
 .mote-silhouette__press { transform-origin: 12px 21px; }
 .mote-silhouette__gesture-head, .mote-silhouette__head { transform-origin: 12px 18px; }
 .mote-silhouette__eyes, .mote-silhouette__gesture-eyes, .mote-silhouette__gesture-gaze, .mote-silhouette__sleep-eyes { transform-origin: 12px 12px; }
@@ -78,6 +81,7 @@
 .mote-face--part { width: 100%; height: 100%; }
 .space-object-icon > .mote-face { width: 20px; height: 20px; }
 .mote-chooser__name .space-object-icon > .mote-face { width: 26px; height: 26px; }
+.mote-identity-motion > .space-object-icon[data-space-icon-source="manual"] { display: inline-flex; width: 100%; height: 100%; }
 .mote-avatar-source { display: flex; gap: var(--sp-3); }
 .mote-face-editor fieldset button { position: relative; text-transform: capitalize; min-height: 28px; }
 .mote-avatar-selection-mark { position: absolute; top: -3px; right: -3px; width: 12px; height: 12px; border-radius: 50%; background: var(--surface-2); pointer-events: none; visibility: hidden; }

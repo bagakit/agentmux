@@ -1,4 +1,4 @@
-import { useId } from 'react'
+import { useId, type ReactNode } from 'react'
 import type { MoteAvatarSeriesLocator, MoteAvatarSeriesParameters } from '@agentmux/core/mote-avatar-series'
 import type { MoteExpression } from '@agentmux/client-ui/components/MoteFace'
 
@@ -70,21 +70,7 @@ export function MoteSilhouetteArt({ id, expression = 'identity', parameters, int
   const hasCrop = zoom !== 1 || tx !== 0 || ty !== 0
   const cropTransform = hasCrop ? `translate(${(12 + tx).toFixed(2)} ${(12 + ty).toFixed(2)}) scale(${zoom.toFixed(3)}) translate(-12 -12)` : undefined
 
-  const renderEyes = (children: React.ReactNode) => sleepy ? (
-    <g className="mote-silhouette__sleep-eyes" fill="none" stroke={sleepInk} strokeWidth="1.35" strokeLinecap="round">
-      <path d="M7.1 12.1Q8.5 13.5 9.9 12.1M14.1 11.7Q15.6 13.1 17.1 11.7" />
-    </g>
-  ) : (
-    <g className="mote-silhouette__gaze">
-      <g className="mote-silhouette__gesture-gaze">
-        <g className="mote-silhouette__eyes">
-          <g className="mote-silhouette__gesture-eyes">{children}</g>
-        </g>
-      </g>
-    </g>
-  )
-
-  let body: React.ReactNode
+  let body: ReactNode, eyes: ReactNode, eyeClip: string | undefined
   switch (id) {
     case 'retro-future':
       body = <>
@@ -97,8 +83,8 @@ export function MoteSilhouetteArt({ id, expression = 'identity', parameters, int
         <path d="M4.7 2.8C7.1 3.05 9.1 4.05 10.45 5.3C13.5 4.4 17.8 5.2 20.1 8.4C16.2 7.2 10.6 7.5 4.2 10.2L4.7 2.8Z" fill="#f3ebd3" opacity=".65" />
         <path d="M4.2 15.8C8.2 18.8 15.6 18.8 19.8 15.5C18.2 19.1 15.2 21 11.95 21C7.6 21 4.3 18.9 3.2 15.8Z" fill="#c76744" opacity=".85" />
         <rect x="5.8" y="9.2" width="12.6" height="5.2" rx="2.6" fill="#162624" stroke="#d8efe6" strokeWidth=".6" />
-        {renderEyes(<g fill="#7ff0c3"><circle cx="8.7" cy="11.8" r="1.25" /><circle cx="15.3" cy="11.5" r="1.35" /></g>)}
       </>
+      eyes = <g fill="#7ff0c3"><circle cx="8.7" cy="11.8" r="1.25" /><circle cx="15.3" cy="11.5" r="1.35" /></g>
       break
     case 'low-poly':
       body = <>
@@ -109,8 +95,8 @@ export function MoteSilhouetteArt({ id, expression = 'identity', parameters, int
         <polygon points="12.2,10.2 18.2,14.5 15.8,20.2 7.2,16.5" fill="#53796d" />
         <polygon points="18.2,14.5 21.2,12.8 19.2,18.4 15.8,20.2" fill="#3a5950" />
         <polygon points="2.8,13.2 7.2,16.5 15.8,20.2 11.8,21 5.6,19.4" fill="#416157" />
-        {renderEyes(<g fill="#16221f"><polygon points="7.3,10.8 9.7,10.6 9.9,13.4 7.1,13.2" /><polygon points="14.2,10.2 16.9,10.1 17.1,13.1 14.1,12.9" /></g>)}
       </>
+      eyes = <g fill="#16221f"><polygon points="7.3,10.8 9.7,10.6 9.9,13.4 7.1,13.2" /><polygon points="14.2,10.2 16.9,10.1 17.1,13.1 14.1,12.9" /></g>
       break
     case 'dada':
       body = <>
@@ -121,8 +107,9 @@ export function MoteSilhouetteArt({ id, expression = 'identity', parameters, int
           <polygon points="2,4 16,2 10,22 2,18" fill="#e6cfa3" opacity=".9" />
           <circle cx="16.5" cy="16.5" r="5.5" fill="#b84a36" />
         </g>
-        {renderEyes(<><circle cx="8.5" cy="12" r="2.1" fill="#1a1d20" /><circle cx="8.5" cy="12" r=".8" fill="#f5e9d0" /><rect x="13.8" y="9.8" width="3.6" height="3.6" rx=".6" fill="#f5e9d0" /><circle cx="15.6" cy="11.6" r="1.1" fill="#1a1d20" /></>)}
       </>
+      eyes = <><circle cx="8.5" cy="12" r="2.1" fill="#1a1d20" /><circle cx="8.5" cy="12" r=".8" fill="#f5e9d0" /><rect x="13.8" y="9.8" width="3.6" height="3.6" rx=".6" fill="#f5e9d0" /><circle cx="15.6" cy="11.6" r="1.1" fill="#1a1d20" /></>
+      eyeClip = `dada-${uid}`
       break
     case 'polka-dot':
       body = <>
@@ -135,8 +122,9 @@ export function MoteSilhouetteArt({ id, expression = 'identity', parameters, int
           <circle cx="18.5" cy="17.5" r="4.2" fill="#1d3330" />
           <circle cx="12" cy="19.5" r="2" fill="#b85b3f" />
         </g>
-        {renderEyes(<g fill="#172422"><circle cx="8.5" cy="12" r="1.75" /><circle cx="15.5" cy="11.6" r="1.95" /><circle cx="9" cy="11.4" r=".55" fill="#fff" /><circle cx="16" cy="11" r=".6" fill="#fff" /></g>)}
       </>
+      eyes = <g fill="#172422"><circle cx="8.5" cy="12" r="1.75" /><circle cx="15.5" cy="11.6" r="1.95" /><circle cx="9" cy="11.4" r=".55" fill="#fff" /><circle cx="16" cy="11" r=".6" fill="#fff" /></g>
+      eyeClip = `polka-${uid}`
       break
     case 'ukiyo-e':
       body = <>
@@ -148,16 +136,17 @@ export function MoteSilhouetteArt({ id, expression = 'identity', parameters, int
           <path d="M2 17.5Q7.5 14.5 13 17.5T23 16.5V22H2Z" fill="#183247" />
           <path d="M2 14.5Q6 12 10.5 14.5" fill="none" stroke="#f3ebd8" strokeWidth="1.1" strokeLinecap="round" />
         </g>
-        {renderEyes(<g fill="#142330"><path d={EYE_L} /><path d={EYE_R} /></g>)}
       </>
+      eyes = <g fill="#142330"><path d={EYE_L} /><path d={EYE_R} /></g>
+      eyeClip = `ukiyo-${uid}`
       break
     case 'cyberpunk':
       body = <>
         <path d={COMPANION_BODY} fill="#1b2234" stroke="#48d8d0" strokeWidth=".9" />
         <path d="M4.7 2.8L10.4 5.3L6.2 10.2L3.8 8.2Z" fill="#e04f8b" />
         <path d="M4.5 15.5H19.5" stroke="#e04f8b" strokeWidth=".9" strokeDasharray="3 1.5" />
-        {renderEyes(<><path d={EYE_L} fill="#53f6ec" /><path d={EYE_R} fill="#ff5d9e" /></>)}
       </>
+      eyes = <><path d={EYE_L} fill="#53f6ec" /><path d={EYE_R} fill="#ff5d9e" /></>
       break
     case 'flat':
       body = <>
@@ -167,8 +156,9 @@ export function MoteSilhouetteArt({ id, expression = 'identity', parameters, int
           <rect x="12" y="0" width="12" height="24" fill="#e0b96c" />
           <path d="M12 4.8V21" stroke="#223138" strokeWidth=".8" opacity=".25" />
         </g>
-        {renderEyes(<><path d={EYE_L} fill="#f6ebd6" /><path d={EYE_R} fill="#223138" /></>)}
       </>
+      eyes = <><path d={EYE_L} fill="#f6ebd6" /><path d={EYE_R} fill="#223138" /></>
+      eyeClip = `flat-${uid}`
       break
     case 'neo-classical':
       body = <>
@@ -179,8 +169,8 @@ export function MoteSilhouetteArt({ id, expression = 'identity', parameters, int
         </defs>
         <path d={COMPANION_BODY} fill={`url(#neo-${uid})`} />
         <path d="M5.8 16.5C8.5 19.2 15.5 19.2 18.2 16.5" fill="none" stroke="#dce5df" strokeWidth=".85" opacity=".65" strokeLinecap="round" />
-        {renderEyes(<g fill="#23322c"><path d={EYE_L} /><path d={EYE_R} /></g>)}
       </>
+      eyes = <g fill="#23322c"><path d={EYE_L} /><path d={EYE_R} /></g>
       break
     case 'vaporwave':
       body = <>
@@ -191,15 +181,15 @@ export function MoteSilhouetteArt({ id, expression = 'identity', parameters, int
         </defs>
         <path d={COMPANION_BODY} fill={`url(#vw-${uid})`} />
         <path d="M3.5 15.5H20.5M4.5 17.8H19.5" stroke="#18152c" strokeWidth=".8" opacity=".45" />
-        {renderEyes(<g fill="#18152c"><path d={EYE_L} /><path d={EYE_R} /></g>)}
       </>
+      eyes = <g fill="#18152c"><path d={EYE_L} /><path d={EYE_R} /></g>
       break
     case 'klei':
       body = <>
         <path d={COMPANION_BODY} fill="#cfc7aa" stroke="#232925" strokeWidth="1.4" strokeLinejoin="round" />
         <path d="M5.2 4.2L8.8 6.2M4.5 16.2L7.2 18.5M17.5 17.8L19.5 15.2" stroke="#535c4c" strokeWidth=".9" strokeLinecap="round" />
-        {renderEyes(<><ellipse cx="8.5" cy="12.1" rx="1.6" ry="2.1" fill="#232925" /><ellipse cx="15.5" cy="11.7" rx="1.7" ry="2.2" fill="#232925" /><circle cx="8.2" cy="11.5" r=".55" fill="#e9e2c8" /><circle cx="15.2" cy="11.1" r=".55" fill="#e9e2c8" /></>)}
       </>
+      eyes = <><ellipse cx="8.5" cy="12.1" rx="1.6" ry="2.1" fill="#232925" /><ellipse cx="15.5" cy="11.7" rx="1.7" ry="2.2" fill="#232925" /><circle cx="8.2" cy="11.5" r=".55" fill="#e9e2c8" /><circle cx="15.2" cy="11.1" r=".55" fill="#e9e2c8" /></>
       break
     case 'ink':
       body = <>
@@ -211,15 +201,15 @@ export function MoteSilhouetteArt({ id, expression = 'identity', parameters, int
         <path d={COMPANION_BODY} fill={`url(#ink-${uid})`} />
         <path d="M5 4C7.5 4.5 9.2 5.4 10.4 6.2C14.8 5 19.6 7.8 20.2 12.8" fill="none" stroke="#151d1a" strokeWidth="1.35" strokeLinecap="round" />
         <circle cx="17.8" cy="16.8" r="1.1" fill="#b5493a" opacity=".85" />
-        {renderEyes(<g fill="#121917"><path d={EYE_L} /><path d={EYE_R} /></g>)}
       </>
+      eyes = <g fill="#121917"><path d={EYE_L} /><path d={EYE_R} /></g>
       break
     case 'fallout-four':
       body = <>
         <path d={COMPANION_BODY} fill="#486b85" stroke="#d9bd6a" strokeWidth="1.2" />
         <path d="M3.2 13.8H20.8" stroke="#d9bd6a" strokeWidth="1.4" />
-        {renderEyes(<g fill="#17242e"><circle cx="8.5" cy="11.8" r="1.9" stroke="#e8cf82" strokeWidth=".7" /><circle cx="15.5" cy="11.5" r="2.0" stroke="#e8cf82" strokeWidth=".7" /></g>)}
       </>
+      eyes = <g fill="#17242e"><circle cx="8.5" cy="11.8" r="1.9" stroke="#e8cf82" strokeWidth=".7" /><circle cx="15.5" cy="11.5" r="2.0" stroke="#e8cf82" strokeWidth=".7" /></g>
       break
     case 'dragon':
       body = <>
@@ -280,21 +270,46 @@ export function MoteSilhouetteArt({ id, expression = 'identity', parameters, int
           <polygon points="17.5,29.5 32,31.2 46.5,29.2 48,40.2 32,42 16,40.4" fill={`url(#dvs-${uid})`} />
           <polygon points="17.5,29.5 32,31.2 46.5,29.2 45.2,30.5 32,32.1 18.8,30.7" fill="#63e2a5" opacity=".48" />
         </g>
-        {renderEyes(<>
-          <polygon points="7.53,12.45 9.95,12.3 10.18,14.19 7.38,14.19" fill={`url(#deg-${uid})`} />
-          <polygon points="13.81,12.23 16.46,12.07 16.69,14.12 13.66,14.12" fill={`url(#deg-${uid})`} />
-          <circle cx="8.25" cy="12.91" r=".44" fill="#ffffff" />
-          <circle cx="14.68" cy="12.76" r=".46" fill="#ffffff" />
-        </>)}
+      </>
+      eyes = <>
+        <polygon points="7.53,12.45 9.95,12.3 10.18,14.19 7.38,14.19" fill={`url(#deg-${uid})`} />
+        <polygon points="13.81,12.23 16.46,12.07 16.69,14.12 13.66,14.12" fill={`url(#deg-${uid})`} />
+        <circle cx="8.25" cy="12.91" r=".44" fill="#ffffff" />
+        <circle cx="14.68" cy="12.76" r=".46" fill="#ffffff" />
       </>
       break
   }
 
-  const articulated = <g className="mote-silhouette__press">
-    <g className="mote-silhouette__gesture-head">
-      <g className="mote-silhouette__head">{body}</g>
+  const eyeArt = sleepy ? (
+    <g className="mote-silhouette__sleep-eyes" fill="none" stroke={sleepInk} strokeWidth="1.35" strokeLinecap="round">
+      <path d="M7.1 12.1Q8.5 13.5 9.9 12.1M14.1 11.7Q15.6 13.1 17.1 11.7" />
     </g>
-  </g>
+  ) : eyes
+  const clippedEyes = eyeClip ? <g clipPath={`url(#${eyeClip})`}>{eyeArt}</g> : eyeArt
+  const drawing = (content: ReactNode) => <svg className="mote-silhouette__drawing" width="24" height="24" viewBox="0 0 24 24"
+    style={{ width: 24, height: 24 }} aria-hidden="true">{content}</svg>
+  // Keep the authored drawings in SVG and animate HTML bones in the same 24-unit model.
+  // Animated SVG groups require main-thread style service even during the ambient rest.
+  const articulated = interactive ? (
+    <foreignObject className="mote-silhouette__articulation" x="0" y="0" width="24" height="24">
+      <div className="mote-silhouette__bone mote-silhouette__press">
+        <div className="mote-silhouette__bone mote-silhouette__gesture-head">
+          <div className="mote-silhouette__bone mote-silhouette__head">
+            {drawing(body)}
+            {sleepy ? drawing(clippedEyes) : (
+              <div className="mote-silhouette__bone mote-silhouette__gaze">
+                <div className="mote-silhouette__bone mote-silhouette__gesture-gaze">
+                  <div className="mote-silhouette__bone mote-silhouette__eyes">
+                    <div className="mote-silhouette__bone mote-silhouette__gesture-eyes">{drawing(clippedEyes)}</div>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    </foreignObject>
+  ) : <>{body}{clippedEyes}</>
 
   return <svg className="mote-silhouette-art" width={14} height={14} viewBox="-2 -2 28 28" aria-hidden="true"
     data-silhouette-art={id} data-mote-silhouette-expression={expression}
