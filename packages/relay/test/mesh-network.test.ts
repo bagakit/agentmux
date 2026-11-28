@@ -11,10 +11,10 @@ import { connect as connectSocket } from 'node:net';
 import { afterEach, expect, it, vi } from 'vitest';
 import { WebSocket, WebSocketServer } from 'ws';
 import { createClientChannel, exportPublicKey, generateKeyPair, type Transport } from '../src/e2ee.js';
-import { createRelayGateway, createRelayMeshIdentity, hashPublisherToken, startRelayGateway, type RelayMeshConfiguration } from '../src/gateway.js';
+import { createRelayGateway, createRelayMeshIdentity, hashPublisherToken, parseRelayMeshObservation, signRelayMeshDirectory, startRelayGateway, type RelayMeshConfiguration, type RelayMeshDeviceAccessIdentity } from '../src/gateway.js';
 import { startRelayTransport, type RelayLogger } from '../src/server-transport.js';
 import { buildRelayWebSocketUrl } from '../src/daemon-endpoints.js';
-import { meshCanonical, signMesh, type RelayMeshIdentity, type RelayMeshRecord } from '../src/mesh-protocol.js';
+import { meshCanonical, signMesh, verifyMeshDeviceAccess, type RelayMeshIdentity, type RelayMeshRecord } from '../src/mesh-protocol.js';
 const cleanup: Array<() => void | Promise<void>> = [];
 const facts: unknown[] = [], privateRoots: string[] = [], assemblyPids: number[] = [];
 afterEach(async ({ task }) => {
@@ -144,6 +144,107 @@ async function publisher(port: number, serverId: string, reply: (text: string) =
 async function client(port: number, serverId: string, publicKey: Uint8Array) {
   return encryptedSocket(new WebSocket(buildRelayWebSocketUrl({ endpoint: '127.0.0.1:' + port, useTls: false, serverId, role: 'client' })), publicKey);
 }
+it('forwards signed device access across three edges, replays to a late member, and preserves a legacy encrypted circuit', async () => {
+  const [a, g1, g2, b, legacy] = [keys(), keys(), keys(), keys(), keys()] as const;
+  const authority = keys(), networkId = 'access-declaration';
+  const members = [a, g1, g2, b, legacy].map(({ peerId, publicKey }) => ({ peerId, publicKey }));
+  const directory = signRelayMeshDirectory({ networkId, revision: 1, validUntil: Date.now() + 120_000, members }, authority);
+  const nativeKey = () => exportPublicKey(generateKeyPair().publicKey);
+  const first = { runtimeId: 'fixture-runtime-a', displayName: 'Original device', clientPublicKey: nativeKey() };
+  let identity: RelayMeshDeviceAccessIdentity | null = first;
+  const readIdentity = vi.fn(async () => identity);
+  const endpoint = { runtimeId: first.runtimeId, daemonPublicKeyB64: nativeKey() };
+  const captured: { socket: WebSocket; data: string }[] = [];
+  const legacyDeviceFrames: string[] = [];
+  const originalSend = WebSocket.prototype.send;
+  const sent = vi.spyOn(WebSocket.prototype, 'send').mockImplementation(function(this: WebSocket, ...args: Parameters<typeof originalSend>) {
+    const data = args[0];
+    if (typeof data === 'string' && data.startsWith('{"type":"device-access"')) captured.push({ socket: this, data });
+    if (typeof data === 'string' && data.startsWith('{"type":"hello"') && JSON.parse(data).peerId === legacy.peerId) {
+      this.on('message', raw => {
+        const frame = JSON.parse(raw.toString());
+        if (frame.type === 'device-access') legacyDeviceFrames.push(frame.type);
+      });
+    }
+    return Reflect.apply(originalSend, this, args);
+  });
+  cleanup.push(() => { sent.mockRestore(); });
+  async function start(peer: RelayMeshIdentity, parent?: { peerId: string; port: number }) {
+    const mesh = { networkId, identity: peer, members: [], membership: { authorityPublicKey: authority.publicKey, directory, acceptMembers: true },
+      peers: parent ? [{ peerId: parent.peerId, endpoints: [{ endpoint: '127.0.0.1:' + parent.port, useTls: false }] }] : [] };
+    const original = peer.peerId === a.peerId;
+    const gateway = createRelayGateway({ mesh, publishers: original ? [{ serverId: 'alpha', tokenHash: hashPublisherToken('alpha-private') }] : [] },
+      undefined, original ? { deviceAccessIdentity: readIdentity, publisherEndpoint: () => endpoint } : {});
+    const server = createHttpServer();
+    gateway.attach(server);
+    // Represent the previous protocol version on just its actual WebSocket upgrade.
+    server.prependListener('upgrade', request => {
+      if (request.headers['x-agentmux-mesh-peer'] === legacy.peerId) delete request.headers['x-agentmux-mesh-device-access'];
+    });
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+    const address = server.address();
+    if (!address || typeof address === 'string') throw Error('Missing private device access listener');
+    cleanup.push(async () => { await gateway.stop(); await new Promise<void>(resolve => server.close(() => resolve())); });
+    return { ...gateway, port: address.port, peerId: peer.peerId };
+  }
+  const gate1 = await start(g1), origin = await start(a, gate1), gate2 = await start(g2, gate1);
+  const candidates = (reader: typeof gate2) => parseRelayMeshObservation(reader.inspectMesh()).deviceAccessCandidates ?? [];
+  await vi.waitFor(() => expect(gate2.inspectMesh().records.some(record => record.originPeerId === a.peerId)).toBe(true));
+  expect(gate2.resolvePublisher('alpha')).toBeNull();
+  expect(candidates(gate2)).toEqual([]);
+  const host = await publisher(origin.port, 'alpha');
+  const expected = { ...first, networkId, peerId: a.peerId, authorityPublicKey: authority.publicKey, epoch: a.epoch, revision: 1,
+    keyFingerprint: 'sha256:' + createHash('sha256').update(first.clientPublicKey).digest('hex') };
+  await vi.waitFor(() => expect(candidates(gate2)).toEqual([expected]), { timeout: 5000 });
+  const reader = await start(b, gate2), old = await start(legacy, gate2);
+  await vi.waitFor(() => {
+    expect(candidates(reader)).toEqual([expected]);
+    expect(reader.resolvePublisher('alpha')?.path).toEqual([b.peerId, g2.peerId, g1.peerId, a.peerId]);
+    expect(old.resolvePublisher('alpha')?.hops).toBe(3);
+  }, { timeout: 5000 });
+  const delayed = captured.find(item => item.socket.url === 'ws://127.0.0.1:' + gate1.port + '/mesh');
+  expect(delayed).toBeDefined();
+  const { signature, ...signed } = JSON.parse(delayed!.data).record;
+  const group = { networkId, authorityPublicKey: authority.publicKey };
+  expect(verifyMeshDeviceAccess(signed, signature, group, a.publicKey)).toBe(true);
+  expect(verifyMeshDeviceAccess(signed, signature, { ...group, authorityPublicKey: keys().publicKey }, a.publicKey)).toBe(false);
+  expect(verifyMeshDeviceAccess(signed, signature, group, g1.publicKey)).toBe(false);
+  expect(candidates(old)).toEqual([]);
+  const established = await client(old.port, 'alpha', host.daemon.publicKey);
+  await established.channel.send('original-before');
+  await vi.waitFor(() => expect(established.messages).toEqual(['original-before']));
+  const connections = old.inspectMesh().circuits.map(c => c.circuitId);
+  expect(connections).toHaveLength(1);
+  const reads = readIdentity.mock.calls.length, sentFrames = captured.length;
+  for (let i = 0; i < 32; i++) { candidates(reader); candidates(origin); }
+  expect(readIdentity).toHaveBeenCalledTimes(reads);
+  expect(captured).toHaveLength(sentFrames);
+  identity = { ...first, clientPublicKey: nativeKey() };
+  origin.refreshDeviceAccessIdentity();
+  await vi.waitFor(() => expect(candidates(reader)[0]).toMatchObject({ clientPublicKey: identity!.clientPublicKey, revision: 2 }));
+  // Deliver a genuine pre-rotation message late, and wait for the receiver's subsequent protocol pong.
+  delayed!.socket.send(delayed!.data);
+  const pong = once(delayed!.socket, 'pong');
+  delayed!.socket.ping();
+  await pong;
+  expect(candidates(gate1)[0]?.revision).toBe(2);
+  identity = { ...first, runtimeId: 'unpublished-runtime' };
+  origin.refreshDeviceAccessIdentity();
+  await vi.waitFor(() => expect(candidates(reader)).toEqual([]));
+  expect(reader.resolvePublisher('alpha')?.originPeerId).toBe(a.peerId);
+  identity = first;
+  origin.refreshDeviceAccessIdentity();
+  await vi.waitFor(() => expect(candidates(reader)[0]?.revision).toBe(4));
+  identity = null;
+  origin.refreshDeviceAccessIdentity();
+  await vi.waitFor(() => expect(candidates(reader)).toEqual([]));
+  expect(candidates(old)).toEqual([]);
+  expect(old.inspectMesh().circuits.map(c => c.circuitId)).toEqual(connections);
+  await established.channel.send('original-after');
+  await vi.waitFor(() => expect(established.messages).toEqual(['original-before', 'original-after']));
+  expect(host.received).toEqual(['original-before', 'original-after']);
+  expect(legacyDeviceFrames).toEqual([]);
+});
 async function encryptedSocket(ws: WebSocket, publicKey: Uint8Array) {
   const messages: string[] = [];
   cleanup.push(() => ws.terminate());
