@@ -25,6 +25,7 @@ import { AgentComposerTools } from './AgentComposerTools'
 import { SessionMailbox } from './SessionMailbox'
 import { useServiceNotices } from '../lib/use-service-notices'
 import type { RenderableServiceNotice } from '../lib/service-window-notice'
+import { ConversationProcessExample } from './workflow/ConversationProcessExample'
 
 // 画廊里那条示例 prompt。它是**一份 fixture**，不是第二套注册表：画廊要画出「用户自己的 prompt
 // 混在 Provider 命令里长什么样」，而画廊没有 store、读不到真实配置。形状用真类型，所以字段一改
@@ -108,6 +109,7 @@ export function ObservationSurfaceGallery() {
           <small>{draft ? '草稿已输入，交付仍由宿主负责。' : '受控输入与 IME 处理仍由原有组件负责。'}</small>
         </article>
       </div>
+      <ConversationProcessExample />
       <article id="composer-details" className="observation-sample observation-sample--composer observation-sample--full">
         <div className="observation-sample__label">Agent workspace composer</div>
         <AgentComposer
