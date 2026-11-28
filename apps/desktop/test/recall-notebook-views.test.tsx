@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { AgentMuxSpatialStateStore } from '../../../packages/core/src/spatial-state'
 import { AgentMuxNotebookStore } from '../../../packages/core/src/notebook-store'
+import { NoteTitleFileWriter } from '@agentmux/host/note-title-file-writer'
 import { WorkspaceFiles } from '../src/main/workspace-files'
 import { createNotebookObservationServices } from '../src/main/notebook-observation-requests'
 import { installNoteCanvasGeometry } from './helpers/note-canvas-dom'
@@ -216,7 +217,13 @@ async function openNotebookCreation() {
 }
 async function switchNotebook(name: string) {
   await openNotebookMenu()
-  await act(async () => document.querySelector<HTMLElement>(`[aria-label="Switch to notebook: ${name}"]`)!.click())
+  const option = await vi.waitFor(async () => {
+    await act(async () => {})
+    const item = document.querySelector<HTMLElement>(`[aria-label="Switch to notebook: ${name}"]`)
+    expect(item).not.toBeNull()
+    return item!
+  }, { timeout: 5000 })
+  await act(async () => option.click())
 }
 
 async function startNotebookWithPage() {
@@ -243,8 +250,14 @@ async function withActualNotes(run: (owner: AgentMuxNotebookStore, files: Worksp
     const path = join(root, 'notes'); await mkdir(path)
     const notesWorkspace = { ...scratchWorkspace, path }
     useAppStore.setState({ config: { ...useAppStore.getState().config!, workspaces: useAppStore.getState().config!.workspaces.map(item => item.id === NOTES_WORKSPACE_ID ? notesWorkspace : item) } })
-    const notebooks = new AgentMuxNotebookStore(join(path, 'notebooks.json'))
     const files = new WorkspaceFiles(() => new LocalExecutionHost())
+    let titles!: NoteTitleFileWriter
+    const notebooks = new AgentMuxNotebookStore(join(path, 'notebooks.json'), undefined, { title: {
+      inspect: id => titles.inspect(id),
+      current: (id, resource) => titles.current(notesWorkspace, id, resource),
+      write: intent => titles.write(notesWorkspace, intent)
+    } })
+    titles = new NoteTitleFileWriter(files, notebooks)
     const observation = createNotebookObservationServices(notebooks, { files, workspace: () => notesWorkspace })
     vi.spyOn(api.notebooks, 'graph').mockImplementation(async (params, options) => { const catalog = await notebooks.read(); return { catalog, graph: await observation.owner.graph(catalog, params, options) } })
     vi.spyOn(api.notebooks, 'content').mockImplementation(async (noteId, options) => observation.owner.content(await notebooks.read(), noteId, options))
@@ -389,6 +402,10 @@ it('shows only current Notebook search and archive scope in cards and graph usin
   expect(useAppStore.getState().recallNotebookId).toBe(firstBook)
   await dom.click('[aria-label="Cards view"]')
   expect([...dom.container.querySelectorAll('.recall-note-card')].map(item => item.getAttribute('data-note-id'))).toEqual([firstId])
+  // The unfiltered Graph intentionally expands a first layer of adjacent pages.
+  // Test search scope with a real title filter before entering the Graph.
+  await fill(dom.container.querySelector<HTMLInputElement>('[aria-label="Find pages in Research notebook"]')!, 'Visible parent')
+  expect(dom.container.querySelector('.recall-note-card')?.textContent).toContain('Visible parent')
   await dom.click('[aria-label="Graph view"]')
   await vi.waitFor(() => expect([...dom.container.querySelectorAll('.note-canvas-title[data-note-id]')].map(item => item.getAttribute('data-note-id'))).toEqual([firstId]))
   expect(dom.container.querySelector(`[data-note-id="${foreignId}"]`)).toBeNull()
@@ -424,7 +441,10 @@ it('distinguishes original saved hierarchy and exact block references while keep
   await directory(); await dom.click('[aria-label="Graph view"]')
   await vi.waitFor(() => expect(dom.container.querySelector('[aria-label="Inspect 1 reference: Block → block"]')).not.toBeNull())
   expect(dom.container.querySelector('[aria-label="Inspect parent and subpage relationship: Page → page"]')).not.toBeNull()
-  expect(dom.container.querySelector('.note-canvas-caption')?.textContent).toContain('Partial coverage · 2/2 originals read')
+  expect(dom.container.querySelector('.note-canvas-caption [role="status"]')?.textContent).toContain('Partial coverage')
+  await dom.click('.note-canvas-source-details summary')
+  expect(dom.container.querySelector<HTMLDetailsElement>('.note-canvas-source-details')?.open).toBe(true)
+  expect(dom.container.querySelector('.note-canvas-source-details')?.textContent).toContain('2/2 originals read')
   await dom.click('[aria-label="Inspect 1 reference: Block → block"]')
   expect(dom.container.querySelector('.note-canvas-inspector')?.textContent).toContain('source-block')
   expect(dom.container.querySelector('.note-canvas-inspector')?.textContent).toContain('confirmed-target')

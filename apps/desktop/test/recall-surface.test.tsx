@@ -680,11 +680,16 @@ it('requires a name and deliberate submission to create a Notebook and cancels w
 
 it('organizes a real Notebook wiki tree through rename, subpage creation, search and subtree move without copying Note blocks', async () => {
   const files = noteTransport()
+  const titleRevisions = new Map<string, string>()
+  vi.mocked(api.files.read).mockImplementation(async (_workspaceId, path) => ({
+    status: 'read', document: { path, content: files.get(path)!, revision: titleRevisions.get(path) ?? 'note-written' }
+  }))
   const apply = vi.mocked(api.notebooks.apply).getMockImplementation()!
   vi.mocked(api.notebooks.apply).mockImplementation(async input => {
     if (input.change.kind === 'rename-page') {
       const original = (await api.notebooks.read()).pages[input.change.noteId]!
       files.set(original.resource.path, rewriteNoteMarkdownTitle(files.get(original.resource.path)!, input.change.title))
+      titleRevisions.set(original.resource.path, input.operationId)
     }
     return apply(input)
   })
@@ -913,6 +918,7 @@ it('keeps one exact named creation after a lost reply and does not navigate over
 
 
 it('keeps Browser research and the original Recall page independent through public focus and visible navigation', async () => {
+  await realNameOwner()
   browserProfiles.reset()
   vi.spyOn(api.browser, 'readProfiles').mockResolvedValue({ revision: 1, sequence: 1,
     profiles: [{ id: 'default', label: 'Default', createdAt: 1, isDefault: true, source: null }], folders: [], views: [] })
