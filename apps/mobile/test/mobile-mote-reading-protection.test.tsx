@@ -8,7 +8,7 @@ import { MobileConversationSurface, type MobileConversationSurfaceProps } from '
 import type { MobileMoteDialogue } from '../src/conversation/MobileMoteConversation'
 import { createBrowserPlatform } from '../src/platform/browser'
 import { emptyDeviceWorkface, getDeviceWorkface } from '../src/recovery/device-workface'
-import { button, click, editor, fixture, history, mount, mounted, paste } from './conversation-fixture'
+import { button, click, deferred, editor, evidence, fixture, history, mount, mounted, paste } from './conversation-fixture'
 import { fixturePath } from '../../../test/fixture-values.mjs'
 
 const sid = 'session-original', member = 'other', hostId = 'host-original'
@@ -37,8 +37,11 @@ beforeEach(async () => {
   if (process.env.AGENTMUX_MOBILE_READING_TRACE) for (const value of loaded) appendFileSync(process.env.AGENTMUX_MOBILE_READING_TRACE, JSON.stringify({ phase: 'evaluated', ...value }) + '\n')
   localStorage.clear(); await getDeviceWorkface().replaceBackup(emptyDeviceWorkface())
 })
-afterEach(async () => {
+async function unmountReaders() {
   for (const item of mounted.splice(0)) { await act(async () => item.root.unmount()); item.element.remove() }
+}
+afterEach(async () => {
+  await unmountReaders()
   vi.restoreAllMocks(); vi.unstubAllGlobals()
 })
 
@@ -46,10 +49,12 @@ it('keeps the empty first source opening visible until the original hosted Reade
   const { nativeHistoryFixture, jsonl } = await import('../../../packages/core/test/fixtures/native-history-session')
   const native = await nativeHistoryFixture('claude', jsonl([{ type: 'assistant', uuid: 'source-opening-original', sessionId: 'native-main',
     message: { role: 'assistant', content: [{ type: 'text', text: '迟到来源的原始正文' }] } }]), { agentSessionId: sid })
-  const provider = native.client.providers.get('claude'), original = provider.readSessionHistoryPage!.bind(provider)
+  const provider = native.client.providers.get('claude')
+  const original = provider.readSessionHistoryPage!
+  const readPage = original.bind(provider)
   let release!: () => void
   const held = new Promise<void>(resolve => { release = resolve })
-  vi.spyOn(provider, 'readSessionHistoryPage').mockImplementationOnce(async input => { await held; return original(input) })
+  provider.readSessionHistoryPage = vi.fn(readPage).mockImplementationOnce(async input => { await held; return readPage(input) })
   const f = fixture()
   Object.assign(f.client, { readAgentConversation: native.client.readAgentConversation.bind(native.client),
     readConversationChanges: native.client.readConversationChanges.bind(native.client), observeConversation: native.client.observeConversation.bind(native.client),
@@ -66,13 +71,13 @@ it('keeps the empty first source opening visible until the original hosted Reade
     expect(view.element.querySelector('.mobile-conversation__reading')?.textContent).not.toContain('正在读取对话')
     expect(editor(view.element)).toBe(originalEditor)
     expect(originalEditor.textContent).toBe('保留等待中的草稿')
-  } finally { release(); await native.close() }
+  } finally { release(); provider.readSessionHistoryPage = original; await unmountReaders(); await native.close() }
 })
 
 it('shows an explicit reread in the original header after the first read fails without a frame', async () => {
   const f = fixture(), options = props(f)
   const originalRead = f.client.readAgentConversation.bind(f.client)
-  const first = Promise.withResolvers<void>(), retry = Promise.withResolvers<void>()
+  const first = deferred<void>(), retry = deferred<void>()
   const reads = vi.spyOn(f.client, 'readAgentConversation')
     .mockImplementationOnce(async input => { await first.promise; return originalRead(input) })
     .mockImplementationOnce(async input => { await retry.promise; return originalRead(input) })
@@ -105,8 +110,11 @@ it('shows an explicit reread in the original header after the first read fails w
 it('mobile reading navigation retries its failed cursor and returns to its accepted native source', async () => {
   const f = fixture(), originalRead = f.client.readAgentConversation.bind(f.client)
   let failed = false
-  const retry = Promise.withResolvers<void>()
+  const retry = deferred<void>()
   const read = vi.spyOn(f.client, 'readAgentConversation').mockImplementation(async input => {
+    // Force an actual foreground return even when a separate latest page
+    // could normally satisfy it without another read.
+    if (input.background && input.retainLatest) throw new Error('Latest preparation deferred')
     if (input.cursor && !failed) { failed = true; throw new Error('Original reading cursor failed') }
     if (input.cursor) await retry.promise
     return originalRead(input)
@@ -136,7 +144,9 @@ it('mobile reading navigation retries its failed cursor and returns to its accep
   expect(view.element.querySelector('.mobile-conversation-read-status')?.textContent).toBe('正在重读…')
   await act(async () => retry.resolve())
   await wait(() => expect(button(view.element, '较新消息')).toBeDefined())
-  expect(read).toHaveBeenCalledTimes(1)
+  expect(read.mock.calls.map(([input]) => [input.cursor, input.background, input.nativeSource])).toEqual([
+    [failedCursor, undefined, undefined], [undefined, true, history().source]
+  ])
   expect(view.element.querySelector('.mobile-session-diagnostic')).toBeNull()
   read.mockClear()
   const originalObserve = f.client.observeConversation.bind(f.client)
@@ -175,7 +185,7 @@ it('mobile reading navigation retries historical question answers without replac
   })
   const reads = vi.spyOn(f.client, 'readAgentConversation').mockImplementation(async input => {
     if (input.cursor) historical = true
-    else if (historical && failAnswers) { failAnswers = false; throw new Error('Original answer context unavailable') }
+    else if (historical && !input.background && !input.retainLatest && failAnswers) { failAnswers = false; throw new Error('Original answer context unavailable') }
     return read(input)
   })
   const status = vi.fn()
@@ -187,7 +197,7 @@ it('mobile reading navigation retries historical question answers without replac
   await click(button(diagnostics.element, '重试原读取'))
   await wait(() => expect(status.mock.calls.at(-1)?.[0].readingIssue).toBeNull())
   expect(reads.mock.calls.length).toBeGreaterThan(0)
-  expect(reads.mock.calls.every(([input]) => input.agentSessionId === sid && input.cursor === undefined)).toBe(true)
+  expect(reads.mock.calls.every(([input]) => input.agentSessionId === sid && !input.background && !input.retainLatest && input.cursor === undefined)).toBe(true)
   expect(button(view.element, '较新消息')).toBeDefined()
   expect(view.element.textContent).toContain('如何继续？')
 })
@@ -195,9 +205,9 @@ it('mobile reading navigation retries historical question answers without replac
 it('mobile reading navigation shows sliding history in both directions after touch input and leaves passive layout alone', async () => {
   const f = fixture(), read = vi.spyOn(f.client, 'readAgentConversation')
   f.readHistory.mockImplementation(async (id, input) => {
-    const page = history(id)
+    const page: AgentSessionHistoryPage = history(id)
     if (input?.cursor) {
-      delete page.nextCursor
+      page.nextCursor = null
       page.items.unshift({ id: 'older-body', kind: 'assistant-message', contentParts: [{ kind: 'text', text: '较早一页里的原话' }] })
     }
     return page
@@ -271,15 +281,23 @@ it('mobile bidirectional prefetch keeps a full window until an actual edge gestu
 
     let openingView = full.window.view
     const requests: Array<Parameters<typeof read>[0]> = []
+    const preparations: Parameters<typeof read>[0][] = [], continuations: string[] = []
     const failures: unknown[] = []
     let completedReads = 0
     const mountedRead: typeof read = async (input, options) => {
       const view = openingView
       openingView = null
-      requests.push(input)
+      if (input.background && input.retainLatest) preparations.push(input)
+      else requests.push(input)
       try {
         const packet = await read({ ...input, ...(view ? { view } : {}) }, options)
-        if (packet.window.complete) completedReads++
+        if (packet.window.complete && !input.background) completedReads++
+        if (input.background && !options?.signal?.aborted) {
+          // A completed frame's ordinary older cursor is not a wire continuation.
+          const next = !packet.window.complete ? packet.nextCursor : (!packet.window.itemCount
+            ? packet.coverage.flatMap(source => source.gaps).find(gap => gap.code === 'AGENT_CONVERSATION_SOURCE_OPENING')?.continuation : undefined)
+          if (next) continuations.push(next)
+        }
         return packet
       }
       catch (error) { failures.push(error); throw error }
@@ -328,6 +346,8 @@ it('mobile bidirectional prefetch keeps a full window until an actual edge gestu
     expect(requests[before + 1]?.preserveCurrent).toBeUndefined()
     const older = view.element.querySelector('[data-native-record-id="native-step-130"]')!
     expect(view.element.textContent).not.toContain(latestText)
+    expect(preparations.filter(input => !input.cursor)).toHaveLength(1)
+    expect(preparations[0]).toMatchObject({ agentSessionId: sid, nativeSource: { providerId: 'claude', nativeSessionId: 'native-main' } })
     const returnStart = requests.length
     await swipe(5500, 1)
     await wait(() => {
@@ -352,7 +372,7 @@ it('mobile bidirectional prefetch keeps a full window until an actual edge gestu
     await wait(() => expect(view.element.textContent).toContain(olderText))
     const source = native.client as unknown as { readSessionHistoryPage: typeof native.client.sessionHistoryPage }
     const originalRead = source.readSessionHistoryPage.bind(source)
-    const stalled = Promise.withResolvers<void>()
+    const stalled = deferred<void>()
     const physical = vi.spyOn(source, 'readSessionHistoryPage').mockImplementation(async (...args) => {
       await stalled.promise
       return originalRead(...args)
@@ -362,15 +382,17 @@ it('mobile bidirectional prefetch keeps a full window until an actual edge gestu
       await wait(() => expect(view.element.textContent).toContain(latestText))
       expect(physical).not.toHaveBeenCalled()
     } finally { stalled.resolve(); physical.mockRestore() }
+    expect(preparations.filter(input => !input.cursor)).toHaveLength(2)
+    expect(preparations.filter(input => input.cursor).map(input => input.cursor)).toEqual(continuations)
     expect(editor(view.element)).toBe(field)
     expect(field.textContent).toBe('保留原草稿')
     for (const control of native.controls) expect(control).not.toHaveBeenCalled()
-  } finally { await native.close() }
+  } finally { await unmountReaders(); await native.close() }
 })
 
 it('keeps an observed Discussion role after its current Main becomes unknown, freezing the original public input instead of generic input', async () => {
   const f = fixture(), options = props(f), owner = getDeviceWorkface()
-  const rpc = vi.fn(async (method: string, input: any) => {
+  const rpc = vi.fn().mockImplementation(async (method: string, input: any) => {
     if (method === 'message.delivery.report') return
     expect(method).toBe('space.mote.dialogue.input.submit')
     const retained = owner.snapshot().record.conversation.attempts.find(([, attempt]) => attempt.operationId === input.input.operationId)?.[1]
@@ -412,13 +434,13 @@ it('shows the known Main handoff without turning old Discussion input into direc
 it('parks original Main and member Readers through round trips, retaining each window, scroll, follow state and draft without hidden reads', async () => {
   const f = fixture(), options = props(f)
   f.readHistory.mockImplementation(async (id, input) => {
-    const original = history(id)
+    const original: AgentSessionHistoryPage = history(id)
     const label = id === sid ? 'Main' : 'Thread'
     const older = Boolean(input?.cursor)
     const result: AgentSessionHistoryPage = { ...original, items: [...(older ? [{ id: label + '-older', kind: 'assistant-message' as const,
       startedAt: 1, contentParts: [{ kind: 'text' as const, text: label + ' 原历史窗口' }] }] : []),
       ...original.items.map(item => ({ ...item, contentParts: [{ kind: 'text' as const, text: label + ' 原最新窗口' }] }))] }
-    if (older) delete result.nextCursor
+    if (older) result.nextCursor = null
     return result
   })
   const read = vi.fn(f.client.readAgentConversation), release = vi.fn(f.client.releaseConversationView)
@@ -438,14 +460,23 @@ it('parks original Main and member Readers through round trips, retaining each w
   await wait(() => expect(view.element.textContent).toContain('Thread 原最新窗口'))
   await scroll(1200); await scroll(780); await paste(view.element, 'Thread 原草稿')
   expect(read.mock.calls.filter(([input]) => input.agentSessionId === sid)).toHaveLength(mainRequests)
-  await act(async () => { f.emit({ type: 'agent-timeline', agentSessionId: sid, revision: 9 }) })
+  await act(async () => { f.emit({ type: 'agent-timeline', agentSessionId: sid, revision: 9, evidence, sourceHostId: hostId,
+    mutation: { type: 'update', agentSessionId: sid, itemId: 'parked-input', updatedAt: evidence.observedAt },
+    stream: { epoch: 'original-mobile-stream', sequence: 9, revision: 9, origin: 'beginning', gaps: [] },
+    position: { id: 'parked-input', firstSequence: 8, sequence: 9, revision: 'parked-revision' } }) })
   expect(read.mock.calls.filter(([input]) => input.agentSessionId === sid)).toHaveLength(mainRequests)
-  expect(release).not.toHaveBeenCalled()
+  const prepared = () => read.mock.results.flatMap((result, n) => read.mock.calls[n]![0].background ? [result.value] : [])
+  const firstHead = await Promise.all(prepared())
+  expect(firstHead).toHaveLength(1)
+  expect(release.mock.calls.map(([input]) => input.view)).toEqual([firstHead[0]!.window.view])
   const beforeMainReturn = read.mock.calls.length
   await view.render(<MobileConversationSurface {...options} />)
   await wait(() => expect(view.element.textContent).toContain('Main 原历史窗口'))
   await wait(() => expect(read.mock.calls.length).toBeGreaterThan(beforeMainReturn))
-  expect(read.mock.calls.slice(beforeMainReturn).filter(([input]) => input.agentSessionId === sid).every(([input]) => Boolean(input.view))).toBe(true)
+  const resumed = read.mock.calls.slice(beforeMainReturn).map(([input]) => input)
+  expect(resumed).toHaveLength(2)
+  expect(resumed[0]).toMatchObject({ agentSessionId: sid, view: expect.any(String) })
+  expect(resumed[1]).toMatchObject({ agentSessionId: sid, background: true, retainLatest: true, nativeSource: history().source })
   expect(editor(view.element).textContent).toBe('Main 原草稿')
   expect(feed.scrollTop).toBe(350)
   expect(button(view.element, '滚动到最新')).toBeDefined()
@@ -455,7 +486,10 @@ it('parks original Main and member Readers through round trips, retaining each w
   expect(feed.scrollTop).toBe(780)
   expect(button(view.element, '滚动到最新')).toBeDefined()
   expect(f.submit).not.toHaveBeenCalled(); expect(f.respond).not.toHaveBeenCalled()
-  expect(release).not.toHaveBeenCalled()
+  const heads = await Promise.all(prepared())
+  expect(heads).toHaveLength(2)
+  expect(release.mock.calls.map(([input]) => input.view)).toEqual(heads.map(head => head.window.view))
+  release.mockClear()
   await view.render(<MobileConversationSurface {...options} moteTarget={{ ...target, spaceId: 'another-mote' }} />)
   await wait(() => expect(release).toHaveBeenCalledTimes(2))
 })
