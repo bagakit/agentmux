@@ -4518,7 +4518,7 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
       return opening;
     }
     opening.stream.gaps.push(...gaps);
-    return { stream: opening.stream, error: sessionStorageFailure(opening.error, 'read') };
+    return { ...opening, error: sessionStorageFailure(opening.error, 'read') };
   }
 
   /** A separate read connection can still see the preceding acknowledged cut before this exact writer commits. */

@@ -4,6 +4,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { AgentMuxError } from './errors.js';
 import { conversationRevision } from './conversation-stream.js';
 import { canReadCapturedProcessHeader, capturedConversationProcessHeader, type CapturedConversationProcessHeader } from './conversation-process-detail.js'
+import { advanceCapturedOrder, capturedOrderCut, selectCapturedOrder, type CapturedOrderPosition } from './captured-history-order.js'
 import { normalizeAgentTimelineItem } from './session-timeline.js';
 import { applyNormalizedTimelineMutation, MAX_TIMELINE_ITEMS_PER_WINDOW, TIMELINE_ACTIVITY_STATE_KIND, timelineItemKinds } from './session-timeline-reducer.js';
 import { parseAgentInputJournalCut, type AgentInputJournalCut } from './agent-input-conversation.js'
@@ -183,6 +184,7 @@ export function commitCapturedMutation(db: DatabaseSync, mutation: AgentTimeline
   db.prepare('UPDATE captured_streams SET sequence=?,revision=? WHERE session_id=?').run(sequence, revision, id);
   if (!preparing) writeProcessHeader(db, id, stream.epoch, sequence, itemRevision, item,
     head && retirementAfter !== undefined && head.sequence > retirementAfter ? head.sequence : undefined)
+  advanceCapturedOrder(db, id, stream, head?.firstSequence ?? sequence, item)
   return { agentSessionId: id, revision, changed: true, mutation, stream: { ...header, sequence, revision },
     position: { id: recordId, firstSequence: head?.firstSequence ?? sequence, sequence, revision: itemRevision } };
 }
@@ -211,8 +213,27 @@ function selectCapturedPage(db: DatabaseSync, id: string, input: AgentCapturedTi
     [input.beforeFirstSequence, input.afterSequence].some(v => v !== undefined && (!Number.isSafeInteger(v) || v < 0)) || input.recordRevision !== undefined && !input.recordId) {
     throw new AgentMuxError('Captured continuation does not identify this original stream/cut.', 'AGENT_SESSION_HISTORY_SOURCE_CHANGED');
   }
+  const order = input.order
+  if (order && (!Number.isSafeInteger(order.through) || order.through < 0 || order.through > cut))
+    throw new AgentMuxError('Captured continuation does not identify this original stream/cut.', 'AGENT_SESSION_HISTORY_SOURCE_CHANGED')
+  const ordered = order && selectCapturedOrder(db, id, stream, order.through, order.before, limit)
+  const result = (rows: Record<string, unknown>[]) => {
+    if (ordered && rows.length !== ordered.records.length)
+      throw new AgentMuxError('A selected original captured version is missing.', 'AGENT_CONVERSATION_VERSION_UNAVAILABLE')
+    return { cut, rows, limit, epoch: stream.epoch, nextOrderBefore: ordered?.next }
+  }
   let from: string, where: string, parameters: Array<number | string>
-  if (input.afterSequence !== undefined) {
+  if (ordered) {
+    // Both projections materialize only these selected members at the body cut.
+    from = `json_each(?) member CROSS JOIN captured_record_versions v
+      ON v.session_id=? AND v.epoch=? AND v.sequence=(SELECT MAX(x.sequence) FROM captured_record_versions x
+        WHERE x.session_id=? AND x.epoch=? AND x.record_id=json_extract(member.value,'$[0]') AND x.sequence<=?)
+      CROSS JOIN captured_record_heads h ON h.session_id=v.session_id AND h.epoch=v.epoch AND h.record_id=v.record_id
+        AND h.first_sequence=json_extract(member.value,'$[1]')`
+    where = '1 ORDER BY CAST(member.key AS INTEGER)'
+    parameters = [JSON.stringify(ordered.records.map(member => [member.record_id, member.first_sequence])),
+      id, stream.epoch, id, stream.epoch, cut]
+  } else if (input.afterSequence !== undefined) {
     from = 'captured_record_versions v JOIN captured_record_heads h USING(session_id,epoch,record_id)'
     where = 'v.session_id=? AND v.epoch=? AND v.sequence>? AND v.sequence<=? ORDER BY v.sequence LIMIT ?'
     parameters = [id, stream.epoch, input.afterSequence, cut, limit + 1]
@@ -229,23 +250,23 @@ function selectCapturedPage(db: DatabaseSync, id: string, input: AgentCapturedTi
     parameters = [cut, id, stream.epoch, Math.min(input.beforeFirstSequence ?? Number.MAX_SAFE_INTEGER, cut + 1),
       ...(input.recordId === undefined ? [] : [input.recordId]), limit + 1]
   }
+  let rows: Record<string, unknown>[] | undefined
   if (processDetails === 'deferred') {
     try {
       if (db.prepare("SELECT 1 FROM sqlite_schema WHERE name='captured_process_headers'").get()) {
         // No matched projection: the ordinary body travels in the same result set.
         // For matched versions SQLite obtains octet_length from the record header.
         // An older writer may have left a valid-looking projection over a retired body.
-        const rows = db.prepare(`SELECT v.sequence,v.record_id,v.revision,h.first_sequence,p.header_json,p.header_revision,
+        rows = db.prepare(`SELECT v.sequence,v.record_id,v.revision,h.first_sequence,p.header_json,p.header_revision,
           CASE WHEN p.sequence IS NULL OR octet_length(v.item_json)<=4 THEN v.item_json END AS item_json
           FROM ${from} LEFT JOIN captured_process_headers p ON p.session_id=v.session_id AND p.epoch=v.epoch
             AND p.sequence=v.sequence AND p.record_id=v.record_id AND p.revision=v.revision
           WHERE ${where}`).all(...parameters)
-        return { cut, rows, limit, epoch: stream.epoch }
       }
     } catch { /* An unavailable derived table leaves the original batch readable. */ }
   }
-  const rows = db.prepare(`SELECT v.*,h.first_sequence FROM ${from} WHERE ${where}`).all(...parameters)
-  return { cut, rows, limit, epoch: stream.epoch }
+  rows ??= db.prepare(`SELECT v.*,h.first_sequence FROM ${from} WHERE ${where}`).all(...parameters)
+  return result(rows)
 }
 function processVersionDecoder(db: DatabaseSync, id: string, epoch: string) {
   return (row: Record<string, unknown>): AgentCapturedTimelineRecord | CapturedProcessVersion => {
@@ -263,21 +284,24 @@ function processVersionDecoder(db: DatabaseSync, id: string, epoch: string) {
     return decode({ ...row, ...value })
   }
 }
-function capturedPage<Record extends AgentCapturedTimelineRecord | CapturedProcessVersion>(id: string, stream: AgentCapturedTimelineStream, records: Record[], more: boolean, forward: boolean) {
+function capturedPage<Record extends AgentCapturedTimelineRecord | CapturedProcessVersion>(id: string, stream: AgentCapturedTimelineStream,
+  records: Record[], more: boolean, forward: boolean, nextOrderBefore?: CapturedOrderPosition | null) {
+  const ordered = nextOrderBefore !== undefined
   return { agentSessionId: id, stream: { ...stream, gaps: [...stream.gaps, ...capturedBodyGaps(records)] }, records,
-    nextBeforeFirstSequence: more && !forward ? records.at(-1)!.firstSequence : null, more };
+    nextBeforeFirstSequence: more && !forward && !ordered ? records.at(-1)!.firstSequence : null,
+    more: ordered ? nextOrderBefore !== null : more, ...(ordered ? { nextOrderBefore } : {}) };
 }
 export function readCapturedPage(db: DatabaseSync, id: string, input: AgentCapturedTimelineRead = {}): AgentCapturedTimelinePage {
-  const { cut, rows, limit } = selectCapturedPage(db, id, input);
+  const { cut, rows, limit, nextOrderBefore } = selectCapturedPage(db, id, input);
   const records = rows.slice(0, limit).map(decode);
-  return capturedPage(id, capturedStreamMetadata(db, id, cut), records, rows.length > limit, input.afterSequence !== undefined);
+  return capturedPage(id, capturedStreamMetadata(db, id, cut), records, rows.length > limit, input.afterSequence !== undefined, nextOrderBefore);
 }
 
 export const readCapturedProcessHistory = Symbol('readCapturedProcessHistory')
 export function readCapturedProcessPage(db: DatabaseSync, id: string, input: AgentCapturedTimelineRead = {}): CapturedConversationPage {
-  const { cut, rows, limit, epoch } = selectCapturedPage(db, id, input, 'deferred')
+  const { cut, rows, limit, epoch, nextOrderBefore } = selectCapturedPage(db, id, input, 'deferred')
   const records = rows.slice(0, limit).map(processVersionDecoder(db, id, epoch))
-  return capturedPage(id, capturedStreamMetadata(db, id, cut), records, rows.length > limit, input.afterSequence !== undefined)
+  return capturedPage(id, capturedStreamMetadata(db, id, cut), records, rows.length > limit, input.afterSequence !== undefined, nextOrderBefore)
 }
 
 /** An internal exact record read at a previously accepted, committed cut. */
@@ -285,8 +309,14 @@ export const readCommittedCapturedRecord = Symbol('readCommittedCapturedRecord')
 /** The SQLite Store can confirm the opening cut even when a later row cannot decode. */
 export const readCapturedHistoryOpening = Symbol('readCapturedHistoryOpening');
 export const readConversationDuringCapturedWrite = Symbol('readConversationDuringCapturedWrite');
-export type CapturedHistoryOpening = { page: CapturedConversationPage } | { stream: AgentCapturedTimelineStream; error: unknown };
+export type CapturedHistoryOpening = { page: CapturedConversationPage } | { stream: AgentCapturedTimelineStream; error: unknown; ordered?: true };
 export function readCapturedOpening(db: DatabaseSync, id: string, requestedLimit: number, processDetails?: 'deferred'): CapturedHistoryOpening {
+  const original = accepted(db, id);
+  if (capturedOrderCut(db, id, original)) {
+    const read = processDetails === 'deferred' ? readCapturedProcessPage : readCapturedPage
+    try { return { page: read(db, id, { limit: requestedLimit, order: { through: original.sequence, before: [] } }) }; }
+    catch (error) { return { stream: capturedStreamMetadata(db, id), error, ordered: true }; }
+  }
   const { cut, rows, limit, epoch } = selectCapturedPage(db, id, { limit: requestedLimit }, processDetails);
   const read = processDetails === 'deferred' ? processVersionDecoder(db, id, epoch) : decode;
   // Preserve the original narrow probe's proof. Only later rows can fail after it.

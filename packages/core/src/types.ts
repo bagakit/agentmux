@@ -2275,12 +2275,15 @@ export type AgentCapturedTimelineRead = {
   recordId?: string
   recordRevision?: string
   limit?: number
+  /** Logical membership at a frozen opening cut. Body versions have their own physical cut. */
+  order?: { through: number; before: import('./captured-history-order.js').CapturedOrderPosition }
 }
 export type AgentCapturedTimelinePage = {
   agentSessionId: string
   stream: AgentCapturedTimelineStream
   records: AgentCapturedTimelineRecord[]
   nextBeforeFirstSequence: number | null
+  nextOrderBefore?: import('./captured-history-order.js').CapturedOrderPosition | null
   more: boolean
 }
 
