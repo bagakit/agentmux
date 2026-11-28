@@ -31,6 +31,9 @@ export type ConversationReading = {
 }
 export type ConversationReadingIntent = 'current' | 'record' | 'seed' | 'earlier' | 'newer' | 'coverage' | 'live'
 type ReadingDirection = 'earlier' | 'newer'
+const coveragePageSize = 100
+const openingContextPageLimit = Math.ceil(CONVERSATION_MAX_WINDOW_RECORDS / coveragePageSize) - 1
+type CoverageDemand = { key: string; duration: number; remaining: number; openingContext: 'measure' | number }
 export function conversationObservationKind(error: Error, closed: boolean | null) {
   if (closed) return 'disconnected' as const
   if ((error as Error & { code?: string }).code === 'AGENT_INPUT_CONVERSATION_UNCONFIRMED') return 'saved-input' as const
@@ -53,7 +56,7 @@ function remainingReadLimit(snapshot: ConversationWindowSnapshot | null): number
   const count = (snapshot?.units.reduce((total, unit) => total + unit.records.length, 0) ?? 0)
     + (snapshot?.outline?.reduce((total, row) => total + (row.kind === 'group' ? row.group.recordCount : 0), 0) ?? 0)
   const sources = snapshot?.scope.sources.filter(source => source.kind === 'native' || source.kind === 'captured').length ?? 1
-  return Math.min(100, Math.floor((CONVERSATION_MAX_WINDOW_RECORDS - count) / Math.max(1, sources)))
+  return Math.min(coveragePageSize, Math.floor((CONVERSATION_MAX_WINDOW_RECORDS - count) / Math.max(1, sources)))
 }
 
 function needsNativeTimeCoverage(snapshot: ConversationWindowSnapshot | null, records: readonly { startedAt?: number }[], duration: number): boolean {
@@ -77,7 +80,7 @@ export function useSessionConversationWindow(reading: ConversationReading | unde
   beforeCommit: (frame: ReturnType<typeof projectConversationWindow>, intent: ConversationReadingIntent, beforeRecordId?: string) => boolean,
   coverageDuration = 24 * 3_600_000,
   coverageDocument: Document | null = typeof document === 'undefined' ? null : document,
-  followingTail?: () => boolean, documentVisible = true) {
+  followingTail?: () => boolean, documentVisible = true, openingFitsViewport?: () => boolean) {
   const presentationIntent = useRef(0)
   const boundary = useRef<string | null>(null)
   const intent = useRef<ConversationReadingIntent>('seed')
@@ -88,7 +91,7 @@ export function useSessionConversationWindow(reading: ConversationReading | unde
   const requestedBinding = useRef({ key, bindingKey })
   if (requestedBinding.current.key !== key) requestedBinding.current = { key, bindingKey }
   const acceptedBinding = useRef(requestedBinding.current)
-  const coverageDemand = useRef({ key, duration: coverageDuration, remaining: 2 })
+  const coverageDemand = useRef<CoverageDemand>({ key, duration: coverageDuration, remaining: 2, openingContext: 0 })
   const [directionProgress] = useState(createConversationDirectionProgress)
   const displacedTail = useRef<ConversationWindowSnapshot['window'] | null>(null)
   const protectionReason = useRef<ReadingDiagnosticReason>('unknown')
@@ -127,9 +130,12 @@ export function useSessionConversationWindow(reading: ConversationReading | unde
       }
       // Opening a new current view can start coverage. Returning to the same
       // view only resumes its live cut.
-      if (operation === 'latest')
-        coverageDemand.current.remaining = snapshot.window.anchor || snapshot.window.id === displayed?.window.id ? 0 : 2
-      if (operation === 'latest') presentationIntent.current++
+      if (operation === 'latest') {
+        const newTail = !snapshot.window.anchor && snapshot.window.id !== displayed?.window.id
+        coverageDemand.current.remaining = newTail ? 2 : 0
+        coverageDemand.current.openingContext = newTail && openingFitsViewport ? 'measure' : 0
+        presentationIntent.current++
+      }
       // Catch-up and paging continue the accepted source even if a new binding has appeared.
       if (operation === 'latest') acceptedBinding.current = requestedBinding.current
       return true
@@ -171,14 +177,21 @@ export function useSessionConversationWindow(reading: ConversationReading | unde
   useEffect(() => {
     const previous = coverageDemand.current
     coverageDemand.current = { key, duration: coverageDuration, remaining: previous.key !== key ? 2
-      : coverageDuration > previous.duration ? 3 : coverageDuration < previous.duration ? 0 : previous.remaining }
+      : coverageDuration > previous.duration ? 3 : coverageDuration < previous.duration ? 0 : previous.remaining,
+      openingContext: previous.key === key && previous.duration === coverageDuration ? previous.openingContext : 0 }
   }, [key, coverageDuration])
+  const cancelCoverage = () => {
+    coverageDemand.current.remaining = 0
+    coverageDemand.current.openingContext = 0
+  }
   // A fast unchanged catch-up can start and settle in one React commit. Its
   // settlement allows any unspent coverage demand to run at the next paint.
   useEffect(() => {
-    if (view.error || view.held || !reading?.enabled || bindingChanged) { coverageDemand.current.remaining = 0; return }
-    if (!coverageDemand.current.remaining || view.loading || !page) return
-    if (!view.hasMore || view.snapshot?.window.outside.newer) { coverageDemand.current.remaining = 0; return }
+    if (view.error || view.held || !reading?.enabled || bindingChanged) { cancelCoverage(); return }
+    const demand = coverageDemand.current
+    if (!documentVisible) demand.openingContext = 0
+    if ((!demand.openingContext && (!demand.remaining || !page)) || view.loading || !view.snapshot) return
+    if (!view.hasMore || view.snapshot.window.outside.newer) { cancelCoverage(); return }
     const owner = coverageDocument?.defaultView
     if (!coverageDocument || !owner) return
     // Let the accepted shell paint before optional work. The existing Reader
@@ -186,21 +199,27 @@ export function useSessionConversationWindow(reading: ConversationReading | unde
     let frame = owner.requestAnimationFrame(() => {
       frame = owner.requestAnimationFrame(() => {
         const current = view.inspect()
-        if (coverageDocument.visibilityState === 'hidden' || !coverageDemand.current.remaining ||
+        if (coverageDocument.visibilityState === 'hidden' || (!demand.remaining && !demand.openingContext) ||
           current.snapshot !== view.snapshot || current.inFlight || current.dirty) return
         const limit = remainingReadLimit(current.snapshot)
-        if (limit <= 0 || (coverageDuration !== Infinity && !needsNativeTimeCoverage(current.snapshot, nativeMetadata, coverageDuration))) {
-          coverageDemand.current.remaining = 0; return
+        if (limit <= 0) { cancelCoverage(); return }
+        if (demand.openingContext === 'measure') demand.openingContext = openingFitsViewport?.() ? openingContextPageLimit : 0
+        if (demand.openingContext && projection?.records.some(record => record.kind === 'user-message' && record.role === 'message' && !record.deferred &&
+          (record.author?.kind === 'human' || record.author?.kind === 'unknown' && record.original.kind === 'native' &&
+            !record.original.item.collaboration && !record.referenceEvidence && !record.input?.declaredTrigger))) demand.openingContext = 0
+        const needsTime = demand.remaining && page && (coverageDuration === Infinity || needsNativeTimeCoverage(current.snapshot, nativeMetadata, coverageDuration))
+        if (!demand.openingContext && !needsTime) {
+          cancelCoverage(); return
         }
-        coverageDemand.current.remaining--
+        if (demand.openingContext) demand.openingContext--
+        if (needsTime) demand.remaining--
         intent.current = 'coverage'
         void view.earlier(limit, { preserveCurrent: true, background: true })
       })
     })
     return () => owner.cancelAnimationFrame(frame)
-  }, [page, nativeMetadata, view.loading, view.settledReads, view.held, view.hasMore, view.error, view.snapshot, view.inspect, view.earlier,
-    reading?.enabled, bindingChanged, coverageDuration, coverageDocument])
-  const cancelCoverage = () => { coverageDemand.current.remaining = 0 }
+  }, [page, projection, nativeMetadata, view.loading, view.settledReads, view.held, view.hasMore, view.error, view.snapshot, view.inspect, view.earlier,
+    reading?.enabled, bindingChanged, coverageDuration, coverageDocument, documentVisible, openingFitsViewport])
   const selectSource = (source?: AgentSessionHistorySource) => {
     requestedBinding.current = { key, bindingKey }
     intent.current = 'current'; boundary.current = null; cancelCoverage()

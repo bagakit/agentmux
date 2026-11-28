@@ -270,11 +270,17 @@ export function ActivityView({
   const nativeTailRef = useRef<HTMLDivElement>(null)
   const nativeTailMarker = useMemo(() => <div ref={nativeTailRef} data-conversation-native-tail aria-hidden="true" />, [])
   const readingTailRef = useRef<HTMLDivElement>(null)
+  // The shared reading tail excludes clearance for floating controls.
+  const readingContentEnd = useCallback((el: HTMLElement): number => readingTailRef.current
+    ? el.scrollTop + readingTailRef.current.getBoundingClientRect().top - el.getBoundingClientRect().top
+    : el.scrollHeight, [])
   const physicalScrollRef = useRef<ScrollGeometry | null>(null)
   const [rulerWindow, setRulerWindow] = useState<RulerWindow>('24h')
   const presentation = useRef<ConversationPresentationController | null>(null)
   const consumerDocument = useWorkbenchDocument()
   const documentVisible = useWorkbenchDocumentVisibility(consumerDocument)
+  const openingFitsViewport = useCallback(() => Boolean(feedEl?.isConnected && feedEl.clientHeight > 0 &&
+    readingContentEnd(feedEl) <= feedEl.clientHeight), [feedEl, readingContentEnd])
   const readingWindow = useSessionConversationWindow(conversationReading, (frame, intent, beforeRecordId) => {
     const paging = intent === 'earlier' || intent === 'newer'
     if (paging || intent === 'record') followRef.current = { ...followRef.current, following: false }
@@ -285,7 +291,7 @@ export function ActivityView({
       followRef.current = { ...followRef.current, following: true }
     }
     return true
-  }, RULER_WINDOWS[rulerWindow], feedEl?.ownerDocument ?? null, () => followRef.current.following, documentVisible)
+  }, RULER_WINDOWS[rulerWindow], feedEl?.ownerDocument ?? null, () => followRef.current.following, documentVisible, openingFitsViewport)
   function readEarlierRecords(): void {
     readAhead.cancel()
     if (feedEl) takeReadingPosition(feedEl)
@@ -575,10 +581,6 @@ export function ActivityView({
     }
   }, [currentSessionId, readingEnabled])
 
-  // The shared reading tail excludes clearance for floating controls.
-  const readingContentEnd = (el: HTMLElement): number => readingTailRef.current
-    ? el.scrollTop + readingTailRef.current.getBoundingClientRect().top - el.getBoundingClientRect().top
-    : el.scrollHeight
   const readingHeight = (el: HTMLElement): number => Math.max(el.clientHeight, readingContentEnd(el))
   const feedGeometry = (): ScrollGeometry | null => {
     const el = feedEl ?? logRef.current?.closest('.activity-feed')
