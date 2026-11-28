@@ -6,6 +6,7 @@ import { SettingsPanel } from '../../../src/renderer/src/components/SettingsPane
 import { DesktopClientUiProvider } from '../../../src/renderer/src/components/DesktopClientUiProvider'
 import { useAppStore } from '../../../src/renderer/src/store'
 import { api } from '../../../src/renderer/src/lib/api'
+import { installWorkbenchRecoveryScenario } from './workbench-recovery'
 import { meshPeerCode } from '@agentmux/core/mesh-peer-code'
 import { connectionLinkUrl } from '@agentmux/relay/offer'
 import type { MeshNetworkInspection, MeshNetworkSettings } from '@agentmux/core/mesh-network'
@@ -232,6 +233,10 @@ async function mountInputReview() {
 const workflowCode = meshPeerCode({ identity: { peerId: ids[1]!, publicKey: 'fixture-public-peer', epoch: 1 }, configuration: { ...settings.configuration, networkId: 'work-machines', advertisedIngress: [{ endpoint: 'gateway.example', useTls: true }] } })
 const workflowDeviceCode = meshPeerCode({ identity: { peerId: ids[2]!, publicKey: 'fixture-device-public-peer', epoch: 1 }, configuration: settings.configuration }, false)
 if (state.startsWith('local-node-') || state === 'settings-inputs' || state === 'cluster-settings' || state === 'mesh-device-directory' || state === 'mesh-device-pairing' || state === 'mesh-geography-overlay') void mountInputReview()
+else if (state.startsWith('workbench-recovery-')) {
+  installWorkbenchRecoveryScenario(state)
+  render({ section: 'overview' })
+}
 else if (new URLSearchParams(location.search).has('local-diagnostics')) {
   api.ui.readMeshLocalDiagnostics = async () => JSON.stringify({ fixture: true, observed: state })
   api.ui.writeClipboardText = async () => {}

@@ -17,6 +17,11 @@ app.whenReady().then(async()=>{try{
  }
  const paint=async()=>{await evaluate('document.fonts.ready');await delay(400)}
  const frame=async name=>{await paint();const file=name+'.png';await fs.writeFile(path.join(output,file),(await window.webContents.capturePage()).toPNG());receipt.frames.push(file)}
+ if (scenario === '--workbench-recovery') {
+   await require('./capture-workbench-recovery.cjs')({ window, url, evaluate, frame, receipt })
+   receipt.passed = true
+   return
+ }
  if (scenario === '--mesh-access-entry') {
    const wait = async expression => {
      for (let i = 0; i < 120; i++) { if (await evaluate(expression)) return; await delay(50) }
