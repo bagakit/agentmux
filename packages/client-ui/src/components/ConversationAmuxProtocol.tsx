@@ -54,7 +54,7 @@ export function ConversationA2AProtocolDetails({ prefix, raw, placement = 'discl
         <span>声明的会话 <code>{reference.declaredAgentSessionId}</code></span>
         <span>消息编号 <code>{reference.declaredMessageId}</code></span>
       </li>)}</ul>
-      {placement === 'disclosure' ? <p className="log-turn__references-hint">查看原信的命令 <code>{`"$AGENTMUX_CLI" ${prefix.references[0]!.readVia}`}</code></p> : null}
+      {placement === 'disclosure' ? <p className="log-turn__references-hint">查看原信的命令 <code>{'"$AGENTMUX_CLI" message --skill'}</code></p> : null}
     </section> : null}
     {prefix.reminder ? <section className="log-turn__reminder">
       <h4>协作提醒</h4>

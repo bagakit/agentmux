@@ -1,28 +1,43 @@
 ---
-tag: amux:a2a
+tag: amux
 form: envelope
-title: A2A message
-description: One unchanged message body with declared sender and message IDs. The original journal owns authentication
-  and delivery.
+title: AMUX message
+description: Stable original messages, optional shared guidance, and an unchanged direct message body.
 examples:
-- label: Original message
-  template: wire
+- label: Original message reference
+  template: envelope
   parameters:
-    sender: SID
-    mid: MID
-    body: Original message body.
-    reminder: <reminder>Original collaboration guidance.</reminder>
+    items: '<msg a2a id="MID" from="SID" />'
 ---
 
-# A2A message
+# AMUX message
 
-## wire
+## envelope
 
 ~~~text
-<amux:a2a from="{{sender}}" msg-id="{{mid}}">
-{{body}}
-{{reminder}}
-</amux:a2a>
+<amux>
+{{items}}
+</amux>
+~~~
+
+## agent
+
+~~~text
+<msg a2a id="{{mid}}" from="{{sender}}" />
+~~~
+
+## human
+
+~~~text
+<msg h2a id="{{mid}}" />
+~~~
+
+## identified-envelope
+
+~~~text
+<amux input-ref="{{reference}}">
+{{items}}
+</amux>
 ~~~
 
 ## reminder

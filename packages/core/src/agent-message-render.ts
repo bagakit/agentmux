@@ -37,12 +37,9 @@ function reminderText(text: string): string {
 
 export function renderAgentMuxMessageEnvelope(envelope: Pick<AgentMuxMessageEnvelope, 'messageId' | 'sender' | 'senderSessionId' | 'body' | 'channelProfile' | 'channelQuote'>): string {
   if (envelope.sender.kind === 'agent-session' && envelope.senderSessionId !== null) {
-    // The authored body is opaque. Only the fixed final reminder is escaped, so
-    // tags, code and even complete example envelopes inside the body stay exact.
-    return renderAmuxProtocol('a2a', 'wire', { sender: encodeAmuxAttribute(envelope.senderSessionId),
-      mid: encodeAmuxAttribute(envelope.messageId), body: envelope.body,
-      reminder: reminderText(AGENTMUX_A2A_REMINDER) })
+    return renderMessageFrame([agentMessageNode(envelope.senderSessionId, envelope.messageId)], AGENTMUX_A2A_REMINDER, envelope.body)
   }
+  if (envelope.sender.kind === 'human') return renderHumanMessage(envelope.messageId, envelope.body)
   if (envelope.sender.kind === 'external') {
     const sender = envelope.sender
     const attributes = channelAttributes({ actor: sender.actor, externalConversationId: sender.externalConversationId,
@@ -50,11 +47,28 @@ export function renderAgentMuxMessageEnvelope(envelope: Pick<AgentMuxMessageEnve
     const body = renderAmuxProtocol('channel', 'wire', { attributes, body: envelope.body })
     return envelope.channelQuote ? renderChannelTranscriptQuote(envelope.channelQuote) + '\n' + body : body
   }
-  // Human input and unverified text cannot acquire an Agent sender by formatting.
+  // Unverified text cannot acquire an author by formatting.
   return envelope.body
 }
 
+function agentMessageNode(sender: string, id: string): string {
+  return renderAmuxProtocol('a2a', 'agent', { sender: encodeAmuxAttribute(sender), mid: encodeAmuxAttribute(id) })
+}
+
+function renderMessageFrame(nodes: readonly string[], reminder?: string, body?: string, reference?: string): string {
+  const items = [...nodes, ...(reminder === undefined ? [] : [reminderText(reminder)])].join('\n')
+  const frame = reference === undefined ? renderAmuxProtocol('a2a', 'envelope', { items })
+    : renderAmuxProtocol('a2a', 'identified-envelope', { items, reference })
+  return body === undefined ? frame : frame + '\n\n' + body
+}
+
+export function renderHumanMessage(id: string, body: string, reference?: string): string {
+  return renderMessageFrame([renderAmuxProtocol('a2a', 'human', { mid: encodeAmuxAttribute(id) })], undefined, body, reference)
+}
+
 type AgentMuxMessageReading = {
+  declaredHumanMessageId?: string
+  inputReference?: string
   declaredTrigger?: AmuxTriggerKind
   protocol?: AmuxProtocolDeclaration
   reminder?: { raw: string; text: string }
@@ -131,7 +145,6 @@ export type AgentMuxMessageReference = {
   /** These remain declarations; authorization belongs to the original journal reader. */
   declaredAgentSessionId: string
   declaredMessageId: string
-  readVia: 'message --skill'
   raw: string
 }
 
@@ -149,12 +162,7 @@ export type AgentMuxMessagePacket = {
 /** Only a reading wire; the caller owns the original records and notice input identity. */
 export function renderAgentMuxMessageReferences(references: readonly { senderSessionId: string; messageId: string }[], reminder?: string): string {
   if (references.length === 0) return ''
-  const single = references.length === 1 && reminder === undefined
-  const items = references.map(reference => renderAmuxProtocol('a2a-reference', single ? 'wire' : 'row',
-    { sender: encodeAmuxAttribute(reference.senderSessionId), mid: encodeAmuxAttribute(reference.messageId) }))
-  if (single) return items[0]!
-  if (reminder !== undefined) items.push(reminderText(reminder))
-  return renderAmuxProtocol('a2a-reference', 'batch', { items: items.join('\n') })
+  return renderMessageFrame(references.map(reference => agentMessageNode(reference.senderSessionId, reference.messageId)), reminder)
 }
 
 function attributes(element: Element, required: readonly string[], optional: readonly string[] = []): boolean {
@@ -201,10 +209,8 @@ function parseDeclaredContexts(text: string): AgentMuxMessagePrefix | null {
   const declaredContexts: { raw: string; inputContext?: BrowserInputContext }[] = []
   let start = 0, previousEnd = 0
   while (text.startsWith(opening, start)) {
-    // An A2A body may itself contain closing amux tags. Recognize its exact
-    // terminal grammar before inspecting a text-only platform declaration.
-    const a2a = parseA2aContainer(text.slice(start))
-    if (a2a) return declaredContexts.length ? { ...a2a, declaredContexts } : a2a
+    const message = parseMessageFrame(text.slice(start))
+    if (message) return declaredContexts.length ? { ...message, declaredContexts } : message
     const closing = text.indexOf('</amux>', start + opening.length)
     if (closing < 0) return null
     const end = closing + '</amux>'.length
@@ -259,10 +265,11 @@ function parseDeclaredContexts(text: string): AgentMuxMessagePrefix | null {
 
 /** Native inputs and captured deliveries share this reading grammar; copying keeps original bytes. */
 export function parseAgentMuxMessagePrefix(text: string): AgentMuxMessagePrefix | null {
+  if (text.startsWith('<amux input-ref=')) return parseMessageFrame(text)
   const hasPlatformContext = text.startsWith('<amux>')
   const contexts = hasPlatformContext ? parseDeclaredContexts(text) : null
   if (hasPlatformContext && !contexts) return null
-  if (contexts?.kind === 'references' || contexts?.declaredMessageId !== undefined) return contexts
+  if (contexts?.kind === 'references' || contexts?.declaredMessageId !== undefined || contexts?.declaredHumanMessageId !== undefined) return contexts
   if (contexts?.declaredTrigger || contexts?.declaredContexts?.some(context => context.inputContext)) return contexts
   // Only newline separators join a following declaration; indentation remains authored text.
   const remainder = contexts ? contexts.body.replace(/^(?:\r?\n)*/u, '') : text
@@ -273,13 +280,11 @@ export function parseAgentMuxMessagePrefix(text: string): AgentMuxMessagePrefix 
   return sender && contexts?.declaredContexts ? { ...sender, declaredContexts: contexts.declaredContexts } : sender ?? contexts
 }
 
-function parseA2aMetadata(sender: string, messageId: string): { sender: string; messageId: string } | null {
+function decodeMessageAttribute(encoded: string): string | null {
   try {
-    const metadata = new DOMParser({ onError: onWarningStopParsing }).parseFromString(`<a2a from="${sender}" msg-id="${messageId}"/>`, 'text/xml').documentElement
-    if (!metadata || !attributes(metadata, ['from', 'msg-id']) || metadata.childNodes.length) return null
-    const decodedSender = metadata.getAttribute('from')!, decodedMessageId = metadata.getAttribute('msg-id')!
-    if (encodeAmuxAttribute(decodedSender) !== sender || encodeAmuxAttribute(decodedMessageId) !== messageId) return null
-    return { sender: decodedSender, messageId: decodedMessageId }
+    const root = new DOMParser({ onError: onWarningStopParsing }).parseFromString(`<attribute value="${encoded}" />`, 'text/xml').documentElement
+    const value = root?.getAttribute('value')
+    return value?.trim() && encodeAmuxAttribute(value) === encoded ? value : null
   } catch { return null }
 }
 
@@ -295,53 +300,41 @@ function parseReminder(raw: string): AgentMuxMessageReading['reminder'] | null {
   } catch { return null }
 }
 
-function parseA2a(text: string, tag: 'amux:a2a' | 'a2a' = 'amux:a2a'): AgentMuxMessagePrefix | null {
-  const header = (tag === 'amux:a2a'
-    ? /^<amux:a2a from="([^"\r\n]+)" msg-id="([^"\r\n]+)">\n/u
-    : /^<a2a from="([^"\r\n]+)" msg-id="([^"\r\n]+)">\n/u).exec(text)
-  const closing = `\n</${tag}>`
-  if (!header || !text.endsWith(closing)) return null
-  const boundary = text.lastIndexOf('\n<reminder>')
-  if (boundary < header[0].length) return null
-  const metadata = parseA2aMetadata(header[1]!, header[2]!)
-  const reminder = parseReminder(text.slice(boundary + 1, -closing.length))
-  if (!metadata || !reminder) return null
-  const body = text.slice(header[0].length, boundary)
-  const packet = parsePacket(body)
-  return { kind: 'content', sourceLabel: `Agent ${metadata.sender}`, declaredAgentSessionId: metadata.sender, declaredMessageId: metadata.messageId,
-    body: packet ? packet.parts.map(part => part.text).join('') : body, reminder, ...(packet ? { packet } : {}) }
-}
-
-function parseReference(text: string, tag: 'a2a' | 'amux:a2a'): AgentMuxMessageReference | null {
-  const match = (tag === 'a2a'
-    ? /^<a2a from="([^"\r\n]+)" msg-id="([^"\r\n]+)" read-via="message --skill" \/>$/u
-    : /^<amux:a2a from="([^"\r\n]+)" msg-id="([^"\r\n]+)" read-via="message --skill" \/>$/u).exec(text)
-  if (!match || match[0] !== text) return null
-  const metadata = parseA2aMetadata(match[1]!, match[2]!)
-  return metadata ? { declaredAgentSessionId: metadata.sender, declaredMessageId: metadata.messageId, readVia: 'message --skill', raw: text } : null
-}
-
-function referenceReading(references: readonly AgentMuxMessageReference[], reminder?: AgentMuxMessageReading['reminder']): AgentMuxMessagePrefix {
-  return { kind: 'references', sourceLabel: '', declaredAgentSessionId: null, body: '', references, ...(reminder ? { reminder } : {}) }
-}
-
-function parseA2aContainer(text: string): AgentMuxMessagePrefix | null {
-  const opening = '<amux>\n', closing = '\n</amux>'
-  if (!text.startsWith(opening) || !text.endsWith(closing)) return null
-  const content = text.slice(opening.length, -closing.length)
-  const full = parseA2a(content, 'a2a')
-  if (full) return full
-  const boundary = content.indexOf('\n<reminder>')
-  const reminder = boundary < 0 ? undefined : parseReminder(content.slice(boundary + 1))
+function parseMessageFrame(text: string): AgentMuxMessagePrefix | null {
+  const identified = /^<amux input-ref="(amux-input-v1\.[A-Za-z0-9_-]{1,8178})">\n/u.exec(text)
+  const opening = identified?.[0] ?? '<amux>\n', closing = '\n</amux>'
+  if (!text.startsWith(opening + '<msg ')) return null
+  const boundary = text.indexOf(closing, opening.length)
+  if (boundary < 0) return null
+  const tail = text.slice(boundary + closing.length)
+  if (tail && !tail.startsWith('\n\n')) return null
+  const content = text.slice(opening.length, boundary)
+  const reminderOffset = content.indexOf('\n<reminder>')
+  const reminder = reminderOffset < 0 ? undefined : parseReminder(content.slice(reminderOffset + 1))
   if (reminder === null) return null
-  const rows = (boundary < 0 ? content : content.slice(0, boundary)).split('\n')
+  const rows = (reminderOffset < 0 ? content : content.slice(0, reminderOffset)).split('\n')
+  const body = tail.slice(2)
+  const human = rows.length === 1 && /^<msg h2a id="([^"\r\n]+)" \/>$/u.exec(rows[0]!)
+  if (human) {
+    const id = decodeMessageAttribute(human[1]!)
+    return id && tail ? { kind: 'content', sourceLabel: '', declaredAgentSessionId: null,
+      declaredHumanMessageId: id, body, ...(identified ? { inputReference: identified[1]! } : {}), ...(reminder ? { reminder } : {}) } : null
+  }
+  if (identified) return null
   const references: AgentMuxMessageReference[] = []
   for (const row of rows) {
-    const reference = parseReference(row, 'a2a')
-    if (!reference) return null
-    references.push(reference)
+    const match = /^<msg a2a id="([^"\r\n]+)" from="([^"\r\n]+)" \/>$/u.exec(row)
+    const id = match && decodeMessageAttribute(match[1]!)
+    const sender = match && decodeMessageAttribute(match[2]!)
+    if (!id || !sender) return null
+    references.push({ declaredAgentSessionId: sender, declaredMessageId: id, raw: row })
   }
-  return referenceReading(references, reminder)
+  if (!tail) return { kind: 'references', sourceLabel: '', declaredAgentSessionId: null, body: '', references, ...(reminder ? { reminder } : {}) }
+  if (references.length !== 1) return null
+  const { declaredAgentSessionId, declaredMessageId } = references[0]!
+  const packet = parsePacket(body)
+  return { kind: 'content', sourceLabel: `Agent ${declaredAgentSessionId}`, declaredAgentSessionId, declaredMessageId,
+    body: packet ? packet.parts.map(part => part.text).join('') : body, ...(reminder ? { reminder } : {}), ...(packet ? { packet } : {}) }
 }
 
 export function renderChannelTranscriptQuote(quote: ChannelTranscriptQuote): string {
@@ -377,11 +370,6 @@ function parseSenderPrefix(text: string): AgentMuxMessagePrefix | null {
   if (text.startsWith(quoteStart) && /^[\s/>]|^$/u.test(text.slice(quoteStart.length, quoteStart.length + 1))) return parseQuotedChannel(text)
   const channelStart = `<${AMUX_PROTOCOL_DEFINITIONS.channel.tag}`
   if (text.startsWith(channelStart) && /^[\s/>]|^$/u.test(text.slice(channelStart.length, channelStart.length + 1))) return parseChannel(text)
-  const a2aStart = `<${AMUX_PROTOCOL_DEFINITIONS.a2a.tag}`
-  if (text.startsWith(a2aStart) && /^[\s/>]|^$/u.test(text.slice(a2aStart.length, a2aStart.length + 1))) {
-    const reference = parseReference(text, 'amux:a2a')
-    return reference ? referenceReading([reference]) : parseA2a(text)
-  }
   const packet = parsePacket(text)
   if (packet) return { kind: 'content', sourceLabel: packet.name, declaredAgentSessionId: null,
     body: packet.parts.map(part => part.text).join(''), packet }
@@ -409,7 +397,7 @@ function parseStandaloneProtocol(text: string): AmuxProtocolDeclaration | null {
   if (!header) return null
   const tag = `amux:${header[1]}`
   // A malformed known format cannot borrow the generic card's validity.
-  if (Object.values(AMUX_PROTOCOL_DEFINITIONS).some(definition => definition.tag === tag)) return null
+  if (tag === 'amux:a2a' || Object.values(AMUX_PROTOCOL_DEFINITIONS).some(definition => definition.tag === tag)) return null
   const selfClosing = header[3] === '/'
   const closing = `</${tag}>`
   if (selfClosing ? text.length !== header[0].length : !text.endsWith(closing)) return null
