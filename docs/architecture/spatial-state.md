@@ -124,6 +124,8 @@ Focus 的 [`mainFocusPresentation`](../../apps/desktop/src/renderer/src/lib/focu
 
 [`GlobalFocusSurface`](../../apps/desktop/src/renderer/src/components/GlobalFocusSurface.tsx) 依原访问历史取得相关 Timeline ID。相邻 Timeline 版本消费[原 Renderer 写入的变更 ID](../../apps/desktop/src/renderer/src/lib/session-timeline-patch.ts)，与相关 ID 相交才重读。首次读取、目录替换或观察跨过版本时重新读取准确的相关 ID。版本关系随投影释放，项目归属和可读性继续核对原 Host、Session 与 Timeline 事实。
 
+空间目录优先使用 Tab 已记录的原 Zone。缺少该引用时才解析 Topic 的 Category 展示地址。Focus 来源说明从当前 Context 的原 Zone 查找同 Host 的绑定，在遇到需要判断 Category 的绑定时读取 Category 身份。共享目录仍提供完整对象，Collection 菜单打开时沿当前原 Category 校验动作。
+
 文件打开由 Store 的 `defaultFileOpenTarget` 捕获 UI 导航上下文，显式公共请求及工作面 projection 保原目标；两条路径消费 [`resolveFileOpenTarget`](../../apps/desktop/src/renderer/src/lib/workface-file-open.ts) 的资源／空间解析。既有准确 File reference 与新建 destination 分别沿原公共机制确认，`FileOpenPlacement` 传递本次目标，`FileOpenResult` 返回实际落点；重开与 Diff 沿本次目标与结果，不全局查找文档，也不读取之后的选择来推定结果。文档数据共享仍由 [`FileWorkbenchState`](../../apps/desktop/src/renderer/src/lib/file-workbench-state.ts) 持有。局部导航只从 App owner 读取必要的遮挡状态，不以前端完整 DOM 呈现探测作为选择资格。
 
 这里核对空间底座和既有 Work 导航接缝；Mote／Work／Know 的产品分组及 Survey／Recall 的独立导航要求归[导航上下文合同](../design/behavior/spaces-and-layout.md#worksurveyrecall-与-mote-的导航上下文)，分组本身不新增 Core 实体或自动同步器。公共服务、JSON-RPC 与 CLI 的原接线见[系统职责地图](system-ownership.md#当前执行与展示链路)，精确参数沿[公共能力源码入口](../specs/public-capabilities.md)。
