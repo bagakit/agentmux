@@ -30,8 +30,10 @@ export default defineConfig({ ...original, cacheDir: '.cache/conversation-page-b
       if (!change || code.split(change[0]).length !== 2) throw Error('Missing unique actual page budget mutation: ' + mutation)
       code = code.replace(...change)
     }
+    const trials = 'JSON.stringify(result('
+    if (code.split(trials).length !== 4) throw Error('Expected all three original Reader trial encodings')
+    code = code.replaceAll(trials, 'observedBudgetStringify(false, result(')
     const counters = [
-      ['JSON.stringify(result(index, offset,', 'observedBudgetStringify(false, result(index, offset,'],
       ['if (Buffer.byteLength(JSON.stringify(page)) > budgetBytes',
         'if (Buffer.byteLength(observedBudgetStringify(true, page)) > budgetBytes'],
       ['Buffer.byteLength(JSON.stringify(entry))', 'observedWireEntryBytes(entry)'],
