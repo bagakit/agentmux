@@ -32,7 +32,8 @@
     "agent-menu-object-sections": "apps/desktop/test/agent-menu-product.test.tsx",
     "agent-menu-section-navigation": "apps/desktop/scripts/capture-focus-project-appearance.mjs",
     "timeline-return-cost": "apps/desktop/test/conversation-ruler-place.test.ts",
-    "timeline-return-reader": "apps/desktop/scripts/fixtures/conversation-reading-density/ruler-return.cjs"
+    "timeline-return-reader": "apps/desktop/scripts/fixtures/conversation-reading-density/ruler-return.cjs",
+    "composer-follow-up-selection": "apps/desktop/test/agent-information-surface.test.tsx"
   },
   "coverage": {
     "performance": [
@@ -71,7 +72,8 @@
       "fork-derived-capture",
       "agent-menu-object-sections",
       "agent-menu-section-navigation",
-      "timeline-return-reader"
+      "timeline-return-reader",
+      "composer-follow-up-selection"
     ],
     "disk": {
       "gap": "缺少物理写入量与稳定占用对照。"
@@ -81,5 +83,5 @@
       "timeline-return-cost"
     ]
   },
-  "revision": "d8a373f8e34ee1b335b8f70911cf735c5bfb2017c4c94d264b8b940cf7607e85"
+  "revision": "b90d92c568ee46aa8b3abab7bca8e9c0aa9d8b9b28bdeebcf055270d20e49fd5"
 }
