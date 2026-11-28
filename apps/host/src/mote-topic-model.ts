@@ -163,22 +163,45 @@ export function scratchWorkspaceFilePath(workspace: { id: string; path: string }
   return parts.length ? directoryChild(physical, parts.join('/')) : physical
 }
 
+type ScratchTopicPathIndex = (scratchRoot: string, workspacePath: string) => string | null
+
+/** For readers sharing one immutable publication. Raw arrays stay live on every lookup. */
+export function indexScratchTopicPaths(topics: readonly ScratchTopicSnapshot[]): ScratchTopicPathIndex {
+  const byPath = new Map<string, string | null>(), firstById = new Map<string, ScratchTopicSnapshot>()
+  for (const topic of topics) {
+    if (!firstById.has(topic.id)) firstById.set(topic.id, topic)
+    const paths = new Set(topic.confirmedDirectoryPaths)
+    if (topic.identityDirectoryPath !== undefined) paths.add(topic.identityDirectoryPath)
+    if (topic.physicalDirectoryPath !== undefined) paths.add(topic.physicalDirectoryPath)
+    for (const path of paths) byPath.set(path, byPath.has(path) ? null : topic.id)
+  }
+  return (root, path) => {
+    const exact = byPath.get(path)
+    return exact !== undefined ? exact : logicalTopicId(root, path, id => firstById.get(id))
+  }
+}
+
 export function scratchTopicIdFromWorkspacePath(
   scratchRoot: string,
   workspacePath: string,
-  topics?: readonly ScratchTopicSnapshot[] | null
+  topics?: readonly ScratchTopicSnapshot[] | ScratchTopicPathIndex | null
 ): string | null {
+  if (typeof topics === 'function') return topics(scratchRoot, workspacePath)
   if (topics) {
     const matches = topics.filter(topic => topic.confirmedDirectoryPaths?.includes(workspacePath) || topic.identityDirectoryPath === workspacePath || topic.physicalDirectoryPath === workspacePath)
     if (matches.length) return matches.length === 1 ? matches[0]!.id : null
   }
+  return logicalTopicId(scratchRoot, workspacePath, topics ? id => topics.find(item => item.id === id) : undefined)
+}
+
+function logicalTopicId(scratchRoot: string, workspacePath: string, firstById?: (id: string) => ScratchTopicSnapshot | undefined): string | null {
   for (const root of Object.values(scratchTopicStorageRoots(scratchRoot))) {
     if (!workspacePath.startsWith(`${root}/`) && !workspacePath.startsWith(`${root}\\`)) continue
     const relative = workspacePath.slice(root.length + 1)
     if (!relative || relative.includes('/') || relative.includes('\\')) return null
     const id = scratchTopicIdFromDirectoryName(relative)
-    if (topics) {
-      const topic = topics.find(item => item.id === id)
+    if (id && firstById) {
+      const topic = firstById(id)
       return topic && topic.confirmedDirectoryPaths === undefined && !topic.readError ? id : null
     }
     return id
@@ -189,7 +212,7 @@ export function scratchTopicIdFromWorkspacePath(
 export function workspaceOwnsSessionPath(
   workspace: { id: string; hostId: string; path: string },
   session: { hostId: string; workspacePath: string },
-  topics?: readonly ScratchTopicSnapshot[] | null
+  topics?: readonly ScratchTopicSnapshot[] | ScratchTopicPathIndex | null
 ): boolean {
   if (workspace.hostId !== session.hostId) return false
   if (workspace.path === session.workspacePath) return true
