@@ -687,7 +687,9 @@ const api: AgentMuxPreloadApi = {
     prepare: input => ipcRenderer.invoke('workbenchRecovery:prepare', input),
     apply: input => ipcRenderer.invoke('workbenchRecovery:apply', input),
     check: input => ipcRenderer.invoke('workbenchRecovery:check', input),
-    rebuild: owner => ipcRenderer.invoke('workbenchRecovery:rebuild', owner)
+    rebuild: owner => ipcRenderer.invoke('workbenchRecovery:rebuild', owner),
+    signingInspect: input => ipcRenderer.invoke('workbenchRecovery:signingInspect', input),
+    signingReplace: input => ipcRenderer.invoke('workbenchRecovery:signingReplace', input)
   },
   continuousProgress: {
     goals: goalId => ipcRenderer.invoke('continuousProgress:goals', goalId),

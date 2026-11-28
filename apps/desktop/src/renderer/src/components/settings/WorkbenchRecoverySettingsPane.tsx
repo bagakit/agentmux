@@ -8,6 +8,7 @@ import { api } from '../../lib/api'
 import { retryOriginalWorkbenchStorage } from '../../store'
 import { ConfirmationDialog } from '../ConfirmationDialog'
 import { RecoveryRetentionSettings } from './RecoveryRetentionSettings'
+import { AgentSigningRecoverySettings } from './AgentSigningRecoverySettings'
 import type { SettingsPaneProps } from './settings-catalog'
 import './general-settings.css'
 import './workbench-recovery-settings.css'
@@ -205,6 +206,7 @@ export function WorkbenchRecoverySettingsPane({ active, onClose, onReturnToEdit,
       })}>{copied ? 'Diagnostics copied' : 'Copy diagnostics'}</Button>
     </details> : null}
 
+    <AgentSigningRecoverySettings active={active} />
     <details ref={retention} className="workbench-recovery-details" onToggle={event => setRetentionOpen(event.currentTarget.open)}>
       <summary>Recovery point retention</summary>
       <RecoveryRetentionSettings active={active && retentionOpen} />

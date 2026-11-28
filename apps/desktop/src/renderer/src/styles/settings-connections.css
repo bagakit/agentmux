@@ -131,7 +131,7 @@
 .host-creation-trust__verify input { margin: 2px 0 0; flex-shrink: 0; }
 .host-creation-trust__actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 
-.host-creation-trust [role="alert"], .host-creation-trust__conflict { color: var(--red); font-size: var(--fs-meta); line-height: 1.6; overflow-wrap: anywhere; }
+.host-creation-trust [role="alert"] { color: var(--red); font-size: var(--fs-meta); line-height: 1.6; overflow-wrap: anywhere; }
 .host-creation-trust [role="status"] { display: flex; align-items: center; gap: var(--sp-2); }
 .host-message-trust { margin-top: 16px; }
 .host-message-trust__identities { margin-top: 12px; font-size: var(--fs-meta); }

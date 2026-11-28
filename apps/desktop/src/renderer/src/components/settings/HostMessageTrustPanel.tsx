@@ -64,10 +64,13 @@ export function HostMessageTrustPanel({ host, committed, active }: {
         const conflict = pin !== undefined && pin.publicKey !== source.publicKey
         return <div className="host-message-trust__direction" key={direction}>
           <strong>{from} → {to}</strong>
-          <p role="status" className={conflict ? 'host-creation-trust__conflict' : 'field-hint'}>{conflict ? 'A different source key is saved. The original trust is retained.' : pin ? <><CompletedIcon size={13} /> Messages from this source are trusted.</> : 'Message source approval required.'}</p>
-          {!pin && !state.unconfirmed ? <>
-            <label className="host-creation-trust__verify"><input type="checkbox" checked={verified[direction] === true} disabled={busy} onChange={event => setVerified(previous => ({ ...previous, [direction]: event.target.checked }))} />I verified both fingerprints for this direction.</label>
-            <div className="host-creation-trust__actions"><Button type="button" disabled={!verified[direction] || busy || Boolean(state.error)} onClick={() => void refresh(direction)}>Allow messages to {to}</Button></div>
+          {conflict ? <div className="host-creation-trust__identities" aria-label="Source key change">
+            <div><span>Previously approved fingerprint</span><code>{pin.fingerprint}</code></div>
+            <div><span>Current source fingerprint</span><code>{source.fingerprint}</code></div>
+          </div> : <p role="status" className="field-hint">{pin ? <><CompletedIcon size={13} /> Messages from this source are trusted.</> : 'Message source approval required.'}</p>}
+          {(!pin || conflict) && !state.unconfirmed ? <>
+            <label className="host-creation-trust__verify"><input type="checkbox" checked={verified[direction] === true} disabled={busy} onChange={event => setVerified(previous => ({ ...previous, [direction]: event.target.checked }))} />{conflict ? 'I verified the old and new source fingerprints for this direction.' : 'I verified both fingerprints for this direction.'}</label>
+            <div className="host-creation-trust__actions"><Button type="button" disabled={!verified[direction] || busy || Boolean(state.error)} onClick={() => void refresh(direction)}>{conflict ? 'Replace trusted message key' : `Allow messages to ${to}`}</Button></div>
           </> : null}
         </div>
       })}

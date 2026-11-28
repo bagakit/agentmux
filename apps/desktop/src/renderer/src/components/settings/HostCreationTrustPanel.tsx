@@ -33,12 +33,13 @@ export function HostCreationTrustPanel({ host, committed, active }: {
   const snapshot = same(state.input, host) && saved ? state.snapshot : undefined
   const pin = snapshot?.target.sources.find(item => item.sourceRuntimeId === snapshot.source.runtimeId)
   const conflict = pin !== undefined && pin.publicKey !== snapshot?.source.publicKey
+  const needsApproval = !pin || conflict
   const busy = state.busy === true
   const error = same(state.input, host) && saved ? state.error : undefined
   const unconfirmedApproval = same(state.input, host) && saved ? state.unconfirmedApproval : undefined
 
   async function refresh(approve = false, entering = false): Promise<void> {
-    if (!active || !saved || !entering && busy || approve && (!verified || !snapshot || pin)) return
+    if (!active || !saved || !entering && busy || approve && (!verified || !snapshot || !needsApproval)) return
     const input = structuredClone(host), request = ++epoch.current
     const expected = snapshot
     setState(previous => ({ ...previous, input, busy: true }))
@@ -74,17 +75,22 @@ export function HostCreationTrustPanel({ host, committed, active }: {
     {!saved ? <p className="field-hint">Save this connection before reviewing source trust.</p> : null}
     {snapshot ? <>
       <div className="host-creation-trust__identities">
-        {([['Source · This computer', snapshot.source], [`Target · ${host.label}`, snapshot.target.authority]] as const).map(([label, identity]) =>
-          <div key={label}><strong>{label}</strong><span>Service ID</span><code>{identity.runtimeId}</code><span>Key fingerprint</span><code>{identity.fingerprint}</code></div>)}
+        <div><strong>Source · This computer</strong><span>Service ID</span><code>{snapshot.source.runtimeId}</code>
+          {conflict ? <><span>Previously approved fingerprint</span><code>{pin.fingerprint}</code></> : null}
+          <span>{conflict ? 'Current source fingerprint' : 'Key fingerprint'}</span><code>{snapshot.source.fingerprint}</code>
+        </div>
+        <div><strong>Target · {host.label}</strong><span>Service ID</span><code>{snapshot.target.authority.runtimeId}</code>
+          <span>Key fingerprint</span><code>{snapshot.target.authority.fingerprint}</code>
+        </div>
       </div>
-      <p role="status" className={conflict ? 'host-creation-trust__conflict' : 'field-hint'}>{conflict ? 'A different source key is already trusted. The original key will be retained.' : pin ? <><ThemeStatusCompletedIcon size={13} /> This source is trusted on {host.label}.</> : 'This source is not yet trusted on this target.'}</p>
-      {!pin ? <label className="host-creation-trust__verify"><input type="checkbox" checked={verified} disabled={busy} onChange={event => setVerified(event.target.checked)} />I have verified the source and target fingerprints.</label> : null}
+      <p role="status" className="field-hint">{conflict ? 'Review the source key change.' : pin ? <><ThemeStatusCompletedIcon size={13} /> This source is trusted on {host.label}.</> : 'This source is not yet trusted on this target.'}</p>
+      {needsApproval ? <label className="host-creation-trust__verify"><input type="checkbox" checked={verified} disabled={busy} onChange={event => setVerified(event.target.checked)} />{conflict ? 'I verified the old and new source fingerprints and the target fingerprint.' : 'I have verified the source and target fingerprints.'}</label> : null}
     </> : null}
     {unconfirmedApproval ? <p className="field-error" role="alert">Approval result unconfirmed. Review the saved trust before trying again. {unconfirmedApproval.message}</p> : null}
     {error ? <p className="field-error" role="alert">{error.message}</p> : null}
     <div className="host-creation-trust__actions">
       <Button type="button" disabled={!saved || busy} onClick={() => void refresh()}>{busy ? <ThemeStatusLoadingIcon animation="spin" size={13} /> : null} Review source trust</Button>
-      {snapshot && !pin && !error && !unconfirmedApproval ? <Button type="button" variant="primary" disabled={!verified || busy} onClick={() => void refresh(true)}>Trust this computer</Button> : null}
+      {snapshot && needsApproval && !error && !unconfirmedApproval ? <Button type="button" variant="primary" disabled={!verified || busy} onClick={() => void refresh(true)}>{conflict ? 'Replace trusted source key' : 'Trust this computer'}</Button> : null}
     </div>
   </section>
 }

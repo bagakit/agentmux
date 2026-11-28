@@ -36,9 +36,11 @@ export async function approveHostCreationTrust(host: HostConfig, expected: HostC
     throw new Error('Source or target identity changed. Review the current fingerprints before approving.')
   }
   const { source, target } = current
+  const previous = expected.target.sources.find(pin => pin.sourceRuntimeId === source.runtimeId)
   const result = await ports.call('settings.hosts.trust-source', { hostId: host.id, input: {
     sourceRuntimeId: source.runtimeId, publicKey: source.publicKey,
-    targetRuntimeId: target.authority.runtimeId, targetKeyFingerprint: target.authority.fingerprint
+    targetRuntimeId: target.authority.runtimeId, targetKeyFingerprint: target.authority.fingerprint,
+    ...(previous && previous.fingerprint !== source.fingerprint ? { expectedSourceKeyFingerprint: previous.fingerprint } : {})
   } })
   assertSaved(host, ports)
   return { source, target: { routeHostId: result.routeHostId, authority: result.authority,

@@ -2239,7 +2239,7 @@ export type AgentMuxDesktopApi = {
   }
   workbenchClose: { call<M extends import('@agentmux/core').SpaceCloseMethod>(method: M, input: import('@agentmux/core').SpaceCloseParams[M]): Promise<import('@agentmux/core').SpaceCloseResults[M]> }
   storageRetention: import('./storage-recovery').DesktopStorageRetentionApi
-  workbenchRecovery: import('./workbench-recovery').DesktopWorkbenchRecoveryApi
+  workbenchRecovery: import('./workbench-recovery').DesktopWorkbenchRecoveryApi & import('./workbench-recovery').DesktopSigningRecoveryApi
   continuousProgress: ContinuousProgressApi
   schedule: {
     readResult(params: AgentMuxRpcParams<'schedule.result.read'>): Promise<AgentMuxRpcResult<'schedule.result.read'>>

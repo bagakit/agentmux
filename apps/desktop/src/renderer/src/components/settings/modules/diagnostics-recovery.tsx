@@ -5,11 +5,12 @@ import type { SettingsModule } from '../settings-catalog'
 export const diagnosticsRecoverySettingsModule = {
   id: 'diagnostics-recovery', archetype: 'console', group: 'preferences',
   title: 'Diagnostics & recovery',
-  description: 'Check this Mac’s saved workbench and recover its original data.',
+  description: 'Check this Mac’s workbench, recovery points, and Agent signing key.',
   icon: semanticIconComponent('object.session-recovery'),
   keywords: 'local data storage restore backup repair workbench sqlite diagnostics launcher bookmarks mesh 诊断 恢复 存储 修复',
   searchTargets: [
     { id: 'original-workbench-recovery', title: 'Recover the original workbench' },
+    { id: 'agent-signing-key', title: 'Agent signing key', keywords: 'fingerprint route trust replace 签名 指纹 换钥' },
     { id: 'recovery-point-retention', title: 'Recovery point retention', keywords: 'backups ordinary restore window disk space 保留 恢复点 存储' },
   ],
   savedSummary: () => 'This Mac',

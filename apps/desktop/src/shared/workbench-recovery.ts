@@ -1,4 +1,4 @@
-import type { AgentMuxRuntimeFence } from '@agentmux/core'
+import type { AgentMuxRpcParams, AgentMuxRpcResult, AgentMuxRuntimeFence } from '@agentmux/core'
 
 export const WORKBENCH_RECOVERY_SELECTOR = { sourceId: 'desktop.workbench', memberId: 'desktop.user-state/document' } as const
 
@@ -48,6 +48,11 @@ export type DesktopWorkbenchRecoveryApi = {
   apply(input: WorkbenchRecoveryRequest): Promise<WorkbenchRecoveryResult>
   check(input: WorkbenchRecoveryRequest): Promise<WorkbenchRecoveryResult>
   rebuild(owner: AgentMuxRuntimeFence): Promise<WorkbenchRebuildResult>
+}
+
+export type DesktopSigningRecoveryApi = {
+  signingInspect(input: AgentMuxRpcParams<'storage.signing.inspect'>): Promise<AgentMuxRpcResult<'storage.signing.inspect'>>
+  signingReplace(input: AgentMuxRpcParams<'storage.signing.replace'>): Promise<AgentMuxRpcResult<'storage.signing.replace'>>
 }
 
 export type WorkbenchRebuildResult = { state: 'created'; checkedAt: number }

@@ -40,10 +40,13 @@ export async function approveHostMessageTrust(host: HostConfig, expected: HostMe
   }
   const source = direction === 'outbound' ? current.local.authority : current.remote.authority
   const target = direction === 'outbound' ? current.remote : current.local
+  const reviewedTarget = direction === 'outbound' ? expected.remote : expected.local
+  const previous = reviewedTarget.sources.find(pin => pin.sourceRuntimeId === source.runtimeId)
   const result = await ports.call('settings.hosts.trust-message-source', {
     hostId: direction === 'outbound' ? host.id : 'local', input: {
       sourceRuntimeId: source.runtimeId, publicKey: source.publicKey,
-      targetRuntimeId: target.authority.runtimeId, targetKeyFingerprint: target.authority.fingerprint
+      targetRuntimeId: target.authority.runtimeId, targetKeyFingerprint: target.authority.fingerprint,
+      ...(previous && previous.fingerprint !== source.fingerprint ? { expectedSourceKeyFingerprint: previous.fingerprint } : {})
     }
   })
   assertSaved(host, ports)
