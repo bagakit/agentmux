@@ -6,7 +6,7 @@ import { displayLabelDocument, nameTargetKey } from '@agentmux/core/spatial-grap
 import { currentAgentSemanticStatus } from '@agentmux/core/agent-status'
 import { projectRunProcessStatus, runExitFacts } from '@agentmux/core/run-status'
 import { projectConversationSummary } from '@agentmux/core/conversation'
-import { resolveAgentName, firstPromptFromTimeline } from '@agentmux/client-ui/display-name'
+import { resolveAgentPresentationName, firstPromptFromTimeline } from '@agentmux/client-ui/display-name'
 import { launcherTimelineRecap } from '@agentmux/client-ui/conversation-recap'
 import { agentPresentationState } from '@agentmux/client-ui/agent-presentation'
 import { focusStateMarkKind } from '@agentmux/client-ui/focus-state-mark'
@@ -155,11 +155,12 @@ export function createHostSpatialPresentation(options: { configurationPath?: str
       const lastActivityAt = hostId ? projectAgentTimelineTimes({ hostId, agentSessionId }, timeline, original?.semanticStatus).lastActivityAt : null
       const executor = original ? configuration.executors[original.executorId] : undefined
       const avatar = executor?.avatar ?? (original ? configuration.appearance.agentAvatars?.[original.executorId] : undefined)
-      const label = (namedHosts.get(agentSessionId)?.size ?? 0) <= 1 ? names[nameTargetKey({ kind: 'agent-session', id: agentSessionId })]?.value : undefined
+      const durableLabel = (namedHosts.get(agentSessionId)?.size ?? 0) <= 1 ? (names[nameTargetKey({ kind: 'agent-session', id: agentSessionId })] ?? null) : null
       const retainedNames = [...new Set(regions.flatMap(region => tabs.get(region.tabId)?.name ? [tabs.get(region.tabId)!.name!] : []))]
       const fallback = original ? configuredAgentFallbackLabel(configuration, { ...original, hostId: hostId! }, projectGroup?.name)
         : retainedNames.length === 1 ? retainedNames[0]! : '会话信息未确认'
-      return { hostId, agentSessionId, name: resolveAgentName({ userName: label, firstPrompt: firstPromptFromTimeline(timeline), fallback }).name,
+      const { name, nameSource } = resolveAgentPresentationName({ durableLabel, firstPrompt: firstPromptFromTimeline(timeline), fallback })
+      return { hostId, agentSessionId, name, ...(nameSource ? { nameSource } : {}),
         project, detail: issue ?? statusFact.detail ?? recap?.text ?? presentation.stateLabel, group: presentation.bucket,
         state: presentation.state, providerId: original?.providerId ?? '', recap: recap ? { text: recap.text, source: recap.source } : null,
         stateLabel: presentation.stateLabel, presenceUnknown: !exact, lastActivityAt,

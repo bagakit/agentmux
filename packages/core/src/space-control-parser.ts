@@ -18,9 +18,8 @@ import { SPLIT_DIRECTIONS, isSplitDirection } from './split-direction-ssot.js'
 import { parseAgentMuxCreationOrigin } from './agent-creation-admission.js'
 import { parseMoteQuickDefaults, parseMoteDefaultConversation, parseMotePreferencesReadInput, parseMotePreferencesSaveInput,
   parseMotePreferencesReadResult, parseMotePreferencesSaveResult, moteExecutorPriority } from './mote/preferences.js'
-import type {
-  AgentMuxSpaceAddress, AgentMuxSpaceCatalog, AgentMuxSpaceControlRequest, AgentMuxSpaceControlResult,
-  AgentMuxSpaceDestination, AgentMuxSpaceMutationReport, AgentMuxSpaceSelector, AgentMuxSpatialSave, AgentMuxSpaceBindingTarget, AgentMuxSpaceBindingReport, AgentMuxSpaceRegionFact, AgentMuxMotePresentation, AgentMuxMoteConversationReference, AgentMuxSurveyOrganization
+import { AGENTMUX_AGENT_PRESENTATION_NAME_SOURCES, type AgentMuxAgentPresentationNameSource, type AgentMuxSpaceAddress, type AgentMuxSpaceCatalog, type AgentMuxSpaceControlRequest, type AgentMuxSpaceControlResult,
+  type AgentMuxSpaceDestination, type AgentMuxSpaceMutationReport, type AgentMuxSpaceSelector, type AgentMuxSpatialSave, type AgentMuxSpaceBindingTarget, type AgentMuxSpaceBindingReport, type AgentMuxSpaceRegionFact, type AgentMuxMotePresentation, type AgentMuxMoteConversationReference, type AgentMuxSurveyOrganization
 } from './space-control.js'
 
 const MAX_SPATIAL_ID_BYTES = 16 * 1024
@@ -497,17 +496,20 @@ function catalog(value: unknown, code: Code): AgentMuxSpaceCatalog {
       ...(Object.hasOwn(item, 'issue') ? { issue: string(item.issue, 'Appearance issue', code) } : {}) }
   }, 'Appearance', code), item => item.spaceId, 'Appearance', code) : undefined
   const agentPresentation = Object.hasOwn(source, 'agentPresentation') ? unique(list(source.agentPresentation, value => {
-    const item = fields(value, ['hostId', 'agentSessionId', 'name', 'project', 'detail', 'group', 'state', 'providerId', 'recap', 'avatar', 'stateMark', 'stateLabel', 'presenceUnknown', 'lastActivityAt', 'projectGroup'], code)
+    const item = fields(value, ['hostId', 'agentSessionId', 'name', 'nameSource', 'project', 'detail', 'group', 'state', 'providerId', 'recap', 'avatar', 'stateMark', 'stateLabel', 'presenceUnknown', 'lastActivityAt', 'projectGroup'], code)
     const recap = item.recap === null ? null : fields(item.recap, ['text', 'source'], code)
     const avatar = Object.hasOwn(item, 'avatar') ? fields(item.avatar, ['tint', 'badge'], code) : undefined
     const grouping = Object.hasOwn(item, 'projectGroup') ? fields(item.projectGroup, ['key', 'projectId', 'hostId', 'name', 'spaceId'], code) : undefined
+    if (Object.hasOwn(item, 'nameSource') && (typeof item.nameSource !== 'string' || !(AGENTMUX_AGENT_PRESENTATION_NAME_SOURCES as readonly string[]).includes(item.nameSource))) fail('Agent presentation name source is invalid.', code)
     if (Object.hasOwn(item, 'stateMark') && (typeof item.stateMark !== 'string' || !['error', 'attention', 'working', 'results', 'unknown', 'interrupted', 'recovery', 'idle'].includes(item.stateMark))) fail('Agent presentation state mark is invalid.', code)
     if (Object.hasOwn(item, 'presenceUnknown') && typeof item.presenceUnknown !== 'boolean') fail('Agent presence presentation is invalid.', code)
     if (Object.hasOwn(item, 'lastActivityAt') && item.lastActivityAt !== null && (typeof item.lastActivityAt !== 'number' || !Number.isFinite(item.lastActivityAt) || item.lastActivityAt <= 0)) fail('Agent task activity time is invalid.', code)
 
     return { ...(Object.hasOwn(item, 'hostId') ? { hostId: item.hostId === null ? null : spaceControlId(item.hostId, 'Execution Host', code) } : {}),
       agentSessionId: spaceControlId(item.agentSessionId, 'Agent presentation', code),
-      name: string(item.name, 'Agent name', code), project: string(item.project, 'Project name', code),
+      name: string(item.name, 'Agent name', code),
+      ...(Object.hasOwn(item, 'nameSource') ? { nameSource: item.nameSource as AgentMuxAgentPresentationNameSource } : {}),
+      project: string(item.project, 'Project name', code),
       detail: string(item.detail, 'Activity detail', code), group: string(item.group, 'Presentation group', code),
       state: string(item.state, 'Presentation state', code), providerId: string(item.providerId, 'Provider', code),
       recap: recap ? { text: string(recap.text, 'Recap excerpt', code), source: string(recap.source, 'Recap source', code) } : null,

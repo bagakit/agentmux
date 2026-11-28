@@ -9,7 +9,8 @@ import { type ScratchTopicSnapshot, scratchTopicIdFromWorkspacePath } from '@age
 import { focusLaneForSession, type AgentFocusLane } from './agent-focus'
 import { scratchTopicsForWorkspace, type ScratchTopicsSnapshot } from './scratch-topic-snapshots'
 import { agentDisplayName, workspaceForSession } from './workbench-tabs'
-import { firstPromptFromTimeline } from '@agentmux/client-ui/display-name'
+import { firstPromptFromTimeline, resolveAgentPresentationName, type AgentDisplayLabelProvenance, type AgentPresentationNameSource } from '@agentmux/client-ui/display-name'
+import { nameTargetKey } from '@agentmux/core/spatial-graph'
 import { isNeedsYouState } from '@agentmux/client-ui/attention-vocabulary'
 import { clampStep } from '@agentmux/client-ui/activity-step-summary'
 import { sessionRecentActivity } from './session-recency'
@@ -32,7 +33,7 @@ export type FocusContext = {
   resourceUnobserved?: boolean | undefined
   /** Original semantic control, independent of a client's presentation id. */
   control?: Extract<SessionSnapshot, { kind: 'agent' }>['control']
-  id: string; name: string; detail: string; state: SessionSnapshot['status']['state']; stateLabel: string
+  id: string; name: string; nameSource?: AgentPresentationNameSource; detail: string; state: SessionSnapshot['status']['state']; stateLabel: string
   processState: SessionSnapshot['processState']
   runUnobserved?: boolean
   bucket: FocusBucket; kind: SessionSnapshot['kind']; providerId: string | null
@@ -73,9 +74,9 @@ export function groupFocusContexts(rows: readonly FocusContext[]): Record<FocusB
   for (const row of rows) groups[row.bucket].push(row)
   return groups
 }
-type Inputs = { sessions: readonly SessionSnapshot[]; timelines: Record<string, AgentTimelineSnapshot>; agentNames: Record<string, string>; config: AppConfig | null; scratchTopicSnapshots: Record<string, ScratchTopicsSnapshot>; sessionNameMetadata?: SessionNameMetadata | undefined }
-function focusInputs({ sessions, timelines, agentNames, config, scratchTopicSnapshots, sessionNameMetadata }: Inputs): Inputs {
-  return { sessions, timelines, agentNames, config, scratchTopicSnapshots, sessionNameMetadata }
+type Inputs = { sessions: readonly SessionSnapshot[]; timelines: Record<string, AgentTimelineSnapshot>; agentNames: Record<string, string>; nameLabels?: Record<string, AgentDisplayLabelProvenance>; config: AppConfig | null; scratchTopicSnapshots: Record<string, ScratchTopicsSnapshot>; sessionNameMetadata?: SessionNameMetadata | undefined }
+function focusInputs({ sessions, timelines, agentNames, nameLabels, config, scratchTopicSnapshots, sessionNameMetadata }: Inputs): Inputs {
+  return { sessions, timelines, agentNames, nameLabels, config, scratchTopicSnapshots, sessionNameMetadata }
 }
 type FocusScope = { workspace: WorkspaceRecord | undefined; topicId: string | null; lane: AgentFocusLane | null; archived: boolean }
 
@@ -246,7 +247,7 @@ export function agentContextForSession(session: SessionSnapshot, timeline: Agent
   const ownTimeline = focusTimelineForSession(timeline, session.kind === 'agent' ? session.control.agentSessionId : undefined)
   return agentContextWithConversation(session, ownTimeline, userName, workspace, topicId, focusConversationFacts(ownTimeline), promptTitle)
 }
-function agentContextWithConversation(session: SessionSnapshot, timeline: AgentTimelineSnapshot | undefined, userName: string | undefined, workspace: WorkspaceRecord | undefined, topicId: string | null, conversation: FocusConversationFacts | undefined, promptTitle?: string): FocusContext {
+function agentContextWithConversation(session: SessionSnapshot, timeline: AgentTimelineSnapshot | undefined, userName: string | undefined, workspace: WorkspaceRecord | undefined, topicId: string | null, conversation: FocusConversationFacts | undefined, promptTitle?: string, durableLabel?: AgentDisplayLabelProvenance | null): FocusContext {
   const state = session.status.state, items = (conversation ? conversation.items : timeline?.items) ?? [], recap = conversation?.recap, latest = conversation?.latest
   const result = latest?.currentResult
   const pending = session.kind === 'agent' && Boolean(session.pendingInteraction)
@@ -257,7 +258,16 @@ function agentContextWithConversation(session: SessionSnapshot, timeline: AgentT
   const presentation = agentPresentationState(session, observation, Boolean(result))
   const { bucket, stateLabel } = presentation
   const nativeSubagents = session.kind === 'agent' ? focusNativeSubagents(session, now) : undefined
-  const name = session.kind === 'agent' ? agentDisplayName({ userName, firstPrompt: conversation ? conversation.firstPrompt : firstPromptFromTimeline(timeline), promptTitle, fallbackLabel: session.label, providerLabel: session.providerId }) : userName ?? session.label
+  const resolvedName = session.kind === 'agent'
+    ? resolveAgentPresentationName({
+        userName,
+        durableLabel,
+        firstPrompt: conversation ? conversation.firstPrompt : firstPromptFromTimeline(timeline),
+        promptTitle,
+        fallback: session.label.trim() || session.providerId
+      })
+    : null
+  const name = resolvedName ? resolvedName.name : userName ?? session.label
   const { lastActivityAt, lastHumanInputAt } = session.kind === 'agent'
     ? projectAgentTimelineTimes(session.control, timeline, session.semanticStatus, now)
     : { lastActivityAt: null, lastHumanInputAt: undefined }
@@ -303,7 +313,7 @@ function agentContextWithConversation(session: SessionSnapshot, timeline: AgentT
   const displayState = presentation.state
   const interruptionOnly = bucket === 'idle' && !session.runUnobserved && session.processState === 'interrupted'
   const retainedRunIds = [...new Set(items.flatMap(item => item.activityState ? [item.activityState.run.runId] : []))]
-  return { ...(retainedRunIds.length ? { retainedRunIds } : {}), id: session.id, ...(session.kind === 'agent' && (session.nativeHandle?.sessionId ?? session.nativeSessionId) ? { nativeSessionId: session.nativeHandle?.sessionId ?? session.nativeSessionId } : {}), name, detail, state: displayState, stateLabel, processState: session.processState, runUnobserved: session.runUnobserved === true, bucket, kind: session.kind, providerId: session.providerId,
+  return { ...(retainedRunIds.length ? { retainedRunIds } : {}), id: session.id, ...(session.kind === 'agent' && (session.nativeHandle?.sessionId ?? session.nativeSessionId) ? { nativeSessionId: session.nativeHandle?.sessionId ?? session.nativeSessionId } : {}), name, ...(resolvedName?.nameSource ? { nameSource: resolvedName.nameSource } : {}), detail, state: displayState, stateLabel, processState: session.processState, runUnobserved: session.runUnobserved === true, bucket, kind: session.kind, providerId: session.providerId,
     ...(session.kind === 'agent' ? { executorId: session.executorId, control: session.control, ...(session.workPlacement ? { workPlacement: session.workPlacement } : {}), ...(session.toolExecution ? { toolExecution: session.toolExecution } : {}) } : {}),
     hostId: session.hostId, topicId, workspace, workspaceId: workspace?.id ?? `${session.hostId}:${session.workspacePath}`, workspaceName: workspace?.name ?? session.workspacePath.split('/').filter(Boolean).at(-1) ?? 'Unassigned', workspacePath: session.workspacePath,
     liveAgent: session.kind === 'agent' && session.processState === 'running', actionable: pending || isNeedsYouState(state) || session.kind === 'agent' && state === 'error', lastActivityAt,
@@ -370,7 +380,7 @@ function sameLaneFacts(a: FocusContext, b: FocusContext): boolean {
 /** One per-surface cache owns execution, the compact PMO reminder and explicitly
  * requested coordination metadata. Coordination never enters execution history. */
 function createFocusProjectionCache() {
-  const cache = new Map<string, { session: SessionSnapshot | undefined; activitySemantic: AgentObservation['semantic']; timeline: AgentTimelineSnapshot | undefined; stamp: FocusTimelineStamp | undefined; deferred: boolean; conversation: FocusConversationFacts | undefined; name: string | undefined; promptTitle: string | undefined; config: AppConfig | null; workspace: WorkspaceRecord | undefined; topicId: string | null; lane: AgentFocusLane | null; archived: boolean; model: FocusContext | null; laneModel: FocusContext | null; coordinationModel: FocusContext | null }>()
+  const cache = new Map<string, { session: SessionSnapshot | undefined; activitySemantic: AgentObservation['semantic']; timeline: AgentTimelineSnapshot | undefined; stamp: FocusTimelineStamp | undefined; deferred: boolean; conversation: FocusConversationFacts | undefined; name: string | undefined; durableLabel: AgentDisplayLabelProvenance | null; promptTitle: string | undefined; config: AppConfig | null; workspace: WorkspaceRecord | undefined; topicId: string | null; lane: AgentFocusLane | null; archived: boolean; model: FocusContext | null; laneModel: FocusContext | null; coordinationModel: FocusContext | null }>()
   let previous: Inputs | undefined
   let previousMode: 'full' | 'metadata' | undefined
   let previousCoordination = false
@@ -393,9 +403,10 @@ function createFocusProjectionCache() {
     if (previous?.sessions === input.sessions && previous.config === input.config && previous.scratchTopicSnapshots === input.scratchTopicSnapshots
         && previousMode === mode && previousCoordination === coordination) {
       const sameNames = previous.agentNames === input.agentNames
+      const sameLabels = previous.nameLabels === input.nameLabels
       const sameTimelines = previous.timelines === input.timelines
       const sameMetadata = previous.sessionNameMetadata === input.sessionNameMetadata
-      if (sameNames && sameTimelines && sameMetadata) return result
+      if (sameNames && sameLabels && sameTimelines && sameMetadata) return result
       // Only accepted facts for held subjects can affect this projection. A
       // Timeline published in a new Store slice still needs its copied stamp,
       // even if its producer reused the individual Timeline object.
@@ -404,7 +415,8 @@ function createFocusProjectionCache() {
         const timeline = focusTimelineForSession(input.timelines[id], row.session?.kind === 'agent' ? row.session.control.agentSessionId : undefined)
         const metadataChanged = !sameMetadata && row.session?.kind === 'agent' &&
           row.promptTitle !== originalSessionNameMetadata(input.sessionNameMetadata, row.session.control)?.promptTitle
-        if (metadataChanged || (!sameNames && row.name !== input.agentNames[id]) || row.timeline !== timeline || (mode !== undefined
+        const labelChanged = !sameLabels && row.durableLabel !== (input.nameLabels?.[nameTargetKey({ kind: 'agent-session', id })] ?? null)
+        if (metadataChanged || labelChanged || (!sameNames && row.name !== input.agentNames[id]) || row.timeline !== timeline || (mode !== undefined
           ? !sameTimelineStamp(row.stamp, timeline) : row.conversation && !sameConversationFacts(row.conversation, timeline))) {
           subjectsChanged = true
           break
@@ -428,12 +440,13 @@ function createFocusProjectionCache() {
       retained.add(session.id)
       const activitySemantic = observeAgentSession(session, now).semantic
       const timeline = focusTimelineForSession(input.timelines[session.id], session.control.agentSessionId), name = input.agentNames[session.id], old = cache.get(session.id)
+      const durableLabel = input.nameLabels?.[nameTargetKey({ kind: 'agent-session', id: session.id })] ?? null
       const promptTitle = originalSessionNameMetadata(input.sessionNameMetadata, session.control)?.promptTitle
       // These exact subjects always take the original idle/service branch;
       // their result classification and detail never consume conversation text.
       const deferred = mode === 'metadata' && (session.processState === 'interrupted' || session.runUnobserved === true)
         && !session.pendingInteraction && !isNeedsYouState(session.status.state) && session.status.state !== 'error'
-      if (old?.session && now < (old.model?.nativeSubagents?.refreshAt ?? old.coordinationModel?.nativeSubagents?.refreshAt ?? Infinity) && (!coordination || old.lane !== 'pmo' || old.coordinationModel) && old.deferred === deferred && old.activitySemantic === activitySemantic && sameSessionPresentation(old.session, session, now) && old.timeline === timeline && (mode !== undefined ? sameTimelineStamp(old.stamp, timeline) : !old.conversation || sameConversationFacts(old.conversation, timeline)) && old.name === name && old.promptTitle === promptTitle && old.config === input.config && previous?.scratchTopicSnapshots === input.scratchTopicSnapshots) {
+      if (old?.session && now < (old.model?.nativeSubagents?.refreshAt ?? old.coordinationModel?.nativeSubagents?.refreshAt ?? Infinity) && (!coordination || old.lane !== 'pmo' || old.coordinationModel) && old.deferred === deferred && old.activitySemantic === activitySemantic && sameSessionPresentation(old.session, session, now) && old.timeline === timeline && (mode !== undefined ? sameTimelineStamp(old.stamp, timeline) : !old.conversation || sameConversationFacts(old.conversation, timeline)) && old.name === name && old.durableLabel === durableLabel && old.promptTitle === promptTitle && old.config === input.config && previous?.scratchTopicSnapshots === input.scratchTopicSnapshots) {
         old.session = session
         if (old.model) { rows.push(old.model); laneRows.push(old.laneModel!) }
         else if (old.lane === 'pmo') {
@@ -453,13 +466,13 @@ function createFocusProjectionCache() {
         if (coordination) {
           // Metadata only: no first prompt, retained body or new conversation
           // projection. Explicit null also prevents an unsolicited card recap read.
-          const next = agentContextWithConversation(session, undefined, name, workspace, topicId, focusConversationFacts(undefined), promptTitle)
+          const next = agentContextWithConversation(session, undefined, name, workspace, topicId, focusConversationFacts(undefined), promptTitle, durableLabel)
           coordinationModel = old?.coordinationModel && Object.keys(next).length === Object.keys(old.coordinationModel).length && Object.keys(next).every(key => next[key as keyof FocusContext] === old.coordinationModel![key as keyof FocusContext]) ? old.coordinationModel : next
           coordinationRows.push(coordinationModel)
         }
       } else {
         conversation = deferred ? undefined : focusConversationFacts(timeline, old)
-        const next = agentContextWithConversation(session, timeline, name, workspace, topicId, conversation, promptTitle)
+        const next = agentContextWithConversation(session, timeline, name, workspace, topicId, conversation, promptTitle, durableLabel)
         if (lane === null) {
           next.sourceIssueLabel = 'Mote identity is not confirmed'
           next.detail = `${next.sourceIssueLabel} · ${next.detail}`
@@ -473,7 +486,7 @@ function createFocusProjectionCache() {
         laneModel = old?.laneModel && sameLaneFacts(old.laneModel, model) ? old.laneModel : model
         laneRows.push(laneModel)
       }
-      cache.set(session.id, { session, activitySemantic, timeline, stamp: conversation ?? (mode !== undefined ? focusTimelineStamp(timeline) : undefined), deferred, conversation, name, promptTitle, config: input.config, workspace, topicId, lane, archived, model, laneModel, coordinationModel })
+      cache.set(session.id, { session, activitySemantic, timeline, stamp: conversation ?? (mode !== undefined ? focusTimelineStamp(timeline) : undefined), deferred, conversation, name, durableLabel, promptTitle, config: input.config, workspace, topicId, lane, archived, model, laneModel, coordinationModel })
     }
     for (const id of cache.keys()) if (!retained.has(id)) cache.delete(id)
     const contexts = sameItems(result.contexts, rows) ? result.contexts : rows

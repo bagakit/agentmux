@@ -105,10 +105,14 @@ export type AgentMuxSpaceAppearance = {
   image?: { dataUrl: string | null; revision?: string }
   issue?: string
 }
+export const AGENTMUX_AGENT_PRESENTATION_NAME_SOURCES = ['manual', 'launch', 'derived', 'retained', 'prompt', 'fallback'] as const
+/** Read-only provenance of `AgentMuxAgentPresentation.name`; absent when unobserved. Never grants identity or naming authority. */
+export type AgentMuxAgentPresentationNameSource = (typeof AGENTMUX_AGENT_PRESENTATION_NAME_SOURCES)[number]
 export type AgentMuxAgentPresentation = {
   /** Execution Host observed for this Session, independent of its display project. */
   hostId?: string | null
   agentSessionId: string; name: string; project: string; detail: string
+  nameSource?: AgentMuxAgentPresentationNameSource
   group: string; state: string; providerId: string
   recap: { text: string; source: string } | null
   avatar?: { tint?: string; badge?: string }

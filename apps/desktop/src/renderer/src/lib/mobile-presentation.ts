@@ -23,6 +23,7 @@ import { directoryIdentity } from '../../../shared/space-addresses'
 import { originalTopicAddress } from '../../../shared/space-addresses'
 import { orderFocusPresentation } from '@agentmux/client-ui/focus-order'
 import { resolveFocusRecentActivityHours } from '../../../shared/focus-preferences'
+import { displayLabelDocument } from '@agentmux/core/spatial-graph'
 import { resolveMoteDefaultConversation, moteDefaultCatalog } from './mote-default-conversation'
 type State = { tabs?: Record<string, WorkbenchTab> } & Omit<Parameters<ReturnType<typeof createFocusProjectionSelector>>[0], 'timelines'> & { timelines: Record<string, RendererAgentTimelineSnapshot> } & { spaceObjectIcons: SpaceIconOverrides; spaceZoneBindings: SpaceZoneBindings }
 const originalFocus = createFocusProjectionSelector()
@@ -32,7 +33,8 @@ export function readAgentPresentation(state: State, locations?: { catalog: Agent
   layouts: Readonly<Record<string, WorkspaceLayout>>; executionFor: Parameters<ReturnType<typeof createFocusContextIdentitySelector>>[5]; known: boolean;
   originalGraph?: Parameters<ReturnType<typeof createFocusContextIdentitySelector>>[7] }): NonNullable<AgentMuxSpaceCatalog['agentPresentation']> {
   const sessions = new Map(state.sessions.map(value => [focusContextIdentityKey(value.hostId, value.id), value]))
-  const projection = originalFocus(state)
+  const nameLabels = state.nameLabels ?? (locations?.originalGraph ? displayLabelDocument(locations.originalGraph).labels : undefined)
+  const projection = originalFocus(nameLabels === state.nameLabels ? state : { ...state, nameLabels })
   const identities = locations ? originalLocations(locations.catalog, workbenchNavigationTabs(state.tabs ?? {}), projection.laneContexts,
     state.config, locations.layouts, locations.executionFor, locations.known, locations.originalGraph) : new Map()
   const lanes = deriveFocusProjectLanes(projection.laneContexts, state.config, undefined, identities, Date.now(), state.scratchTopicSnapshots)
@@ -48,7 +50,7 @@ export function readAgentPresentation(state: State, locations?: { catalog: Agent
       spaceId: objectLane ? lane.objectIconKey ?? null : lane.projectSpaceId ?? null } : undefined
     const executorId = original?.kind === 'agent' ? original.executorId : undefined
     const avatar = executorId ? state.config?.executors[executorId]?.avatar ?? state.config?.appearance.agentAvatars?.[executorId] : undefined
-    return { hostId: original?.control.kind === 'agent' ? original.control.hostId : row.hostId, agentSessionId: original?.control.kind === 'agent' ? original.control.agentSessionId : row.id, name: row.name, project: row.workspace ? row.workspaceName : 'Project unconfirmed',
+    return { hostId: original?.control.kind === 'agent' ? original.control.hostId : row.hostId, agentSessionId: original?.control.kind === 'agent' ? original.control.agentSessionId : row.id, name: row.name, ...(row.nameSource ? { nameSource: row.nameSource } : {}), project: row.workspace ? row.workspaceName : 'Project unconfirmed',
       detail: row.detail, group: row.bucket, state: row.state, providerId: row.providerId ?? '',
       stateMark: focusStateMarkKind(row), stateLabel: row.stateLabel, presenceUnknown: row.runUnobserved === true, lastActivityAt: row.lastActivityAt ?? null, ...(projectGroup ? { projectGroup } : {}),
       recap: row.recap ? { text: row.recap.text, source: row.recap.source } : null, ...(avatar ? { avatar } : {}) }

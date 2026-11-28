@@ -62,6 +62,42 @@ export function resolveAgentName(input: {
   return { name: input.fallback, source: 'fallback' }
 }
 
+export type AgentPresentationNameSource = 'manual' | 'launch' | 'derived' | 'retained' | 'prompt' | 'fallback'
+export type AgentDisplayLabelProvenance = {
+  value: string | null
+  source: 'manual' | 'launch' | 'derived' | 'retained'
+}
+
+/**
+ * Single evaluation entry for an Agent's displayed name and read-only public `nameSource`.
+ * Reuses `resolveAgentName` and leaves `nameSource` omitted when a displayed override lacks
+ * matching durable provenance, rather than fabricating `'manual'`.
+ */
+export function resolveAgentPresentationName(input: {
+  userName?: string | null | undefined
+  durableLabel?: AgentDisplayLabelProvenance | null | undefined
+  launchName?: string | null | undefined
+  firstPrompt?: string | null | undefined
+  promptTitle?: string | null | undefined
+  fallback: string
+}): { name: string; nameSource?: AgentPresentationNameSource } {
+  const userName = Object.hasOwn(input, 'userName') ? input.userName : input.durableLabel?.value
+  const resolved = resolveAgentName({
+    userName,
+    launchName: input.launchName,
+    firstPrompt: input.firstPrompt,
+    promptTitle: input.promptTitle,
+    fallback: input.fallback
+  })
+  if (resolved.source === 'fallback') return { name: resolved.name, nameSource: 'fallback' }
+  if (resolved.source === 'derived') return { name: resolved.name, nameSource: 'prompt' }
+  if (resolved.source === 'launch') return { name: resolved.name, nameSource: 'launch' }
+  if (input.durableLabel && present(input.durableLabel.value) === resolved.name) {
+    return { name: resolved.name, nameSource: input.durableLabel.source }
+  }
+  return { name: resolved.name }
+}
+
 /** 一张 View 里的一个 Agent 成员，供 Tab 家族名派生。只带派生所需的两项，不泄露 id 或寻址身份。 */
 export type TabAgentMember = {
   /** 这个 Agent 自己经链求值后的显示名。 */
