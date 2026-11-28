@@ -3,7 +3,8 @@ import { useShallow } from 'zustand/react/shallow'
 import type { SessionSnapshot } from '../../../shared/contracts'
 import { scratchTopicIdentityPath, scratchTopicLogicalPath, scratchTopicPhysicalPath } from '@agentmux/host/mote-model'
 import { useAppStore } from '../store'
-import { scratchTopicKind, scratchTopicsForWorkspace } from './scratch-topic-snapshots'
+import { sessionPresentationSettings } from './session-presentation'
+import { publishedTopicDirectory, scratchTopicKind, scratchTopicsScope } from './scratch-topic-snapshots'
 import { topicSpaceIconTarget, type SpaceIconChoice } from './space-object-appearance'
 
 export type MoteConversationIdentity = {
@@ -15,18 +16,19 @@ export type MoteConversationOwner = MoteConversationIdentity & {
 
 /** Original Tab/Topic facts work even when the retained View paints in another portal. */
 export function useMoteConversationOwner(workspaceId: string, tabId: string | undefined, visible: boolean): MoteConversationOwner | null {
-  const facts = useAppStore(useShallow(state => ({
-    topicId: visible && tabId ? state.tabs[tabId]?.topicId : undefined,
-    tabWorkspaceId: visible && tabId ? state.tabs[tabId]?.workspaceId : undefined,
-    config: visible ? state.config : null,
-    snapshot: visible ? state.scratchTopicSnapshots[workspaceId] : undefined,
-    bindings: state.spaceZoneBindings
-  })))
+  const facts = useAppStore(useShallow(state => {
+    const tab = visible && tabId ? state.tabs[tabId] : undefined
+    const topicId = tab?.workspaceId === workspaceId ? tab.topicId : undefined
+    const snapshot = topicId ? publishedTopicDirectory(state.scratchTopicSnapshots[workspaceId]) : undefined
+    return { topicId, scope: snapshot?.scope, topics: snapshot?.topics,
+      workspaces: topicId ? sessionPresentationSettings(state)?.workspaces : undefined,
+      bindings: topicId ? state.spaceZoneBindings : undefined }
+  }))
   const owner = useMemo(() => {
-    const workspace = facts.config?.workspaces.find(item => item.id === workspaceId)
-    const topics = workspace && facts.snapshot ? scratchTopicsForWorkspace({ [workspaceId]: facts.snapshot }, workspace) : null
+    const workspace = facts.workspaces?.find(item => item.id === workspaceId)
+    const topics = workspace && facts.scope === scratchTopicsScope(workspace) ? facts.topics : null
     const topic = topics?.find(item => item.id === facts.topicId)
-    if (facts.tabWorkspaceId !== workspaceId || !workspace || !topic || !topics || scratchTopicKind(topic.id, topics) !== 'mote' ||
+    if (!workspace || !topic || !topics || scratchTopicKind(topic.id, topics) !== 'mote' ||
       scratchTopicLogicalPath(workspace, topic) === null) return null
     const target = topicSpaceIconTarget(workspace, topic, facts.bindings)
     if (!target) return null

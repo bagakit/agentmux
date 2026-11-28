@@ -1,5 +1,5 @@
 import type { AppConfig, ScratchTopicSnapshot, WorkspaceRecord } from '../../../shared/contracts'
-import { isMoteDirectoryEntry, moteArchiveIssue, moteDirectoryTopics, PMO_TEAMS_TOPIC_ID, PMO_TEAMS_TOPIC_TITLE, scratchTopicDirectoryName, scratchTopicIdFromDirectoryName, scratchTopicStorageRoots } from '@agentmux/host/mote-model'
+import { indexScratchTopicPaths, isMoteDirectoryEntry, moteArchiveIssue, moteDirectoryTopics, PMO_TEAMS_TOPIC_ID, PMO_TEAMS_TOPIC_TITLE, scratchTopicDirectoryName, scratchTopicIdFromDirectoryName, scratchTopicStorageRoots } from '@agentmux/host/mote-model'
 
 /** Latest filesystem read; never persisted or copied into Tab/Session identity. */
 export type ScratchTopicsSnapshot = {
@@ -9,6 +9,11 @@ export type ScratchTopicsSnapshot = {
   error: string | null
   discoveryError?: string | null
   reading: boolean
+}
+
+// An in-flight read has no directory yet. A published empty array is a real result.
+export function publishedTopicDirectory(snapshot: ScratchTopicsSnapshot | undefined) {
+  return snapshot?.topics ? snapshot : undefined
 }
 
 export function scratchTopicsScope(workspace: Pick<WorkspaceRecord, 'hostId' | 'path'>): string {
@@ -53,6 +58,19 @@ export function scratchTopicKind(topicId: string, topics: readonly ScratchTopicS
 /** Consume the current original Scratch observation, including its exact address facts. */
 export function scratchTopicsForConfig(config: AppConfig | null | undefined, snapshots: Readonly<Record<string, ScratchTopicsSnapshot>> | undefined): readonly ScratchTopicSnapshot[] | null {
   return snapshots ? scratchTopicsForWorkspace(snapshots, config?.workspaces.find(workspace => workspace.id === '__scratch__')) : null
+}
+
+// The Store replaces the published array for each directory result. Readers
+// of that immutable publication share only its exact Host path lookup.
+const pathsByPublication = new WeakMap<readonly ScratchTopicSnapshot[], ReturnType<typeof indexScratchTopicPaths>>()
+export function publishedScratchTopicPaths(topics: readonly ScratchTopicSnapshot[] | null) {
+  if (!topics) return null
+  let index = pathsByPublication.get(topics)
+  if (!index) {
+    index = indexScratchTopicPaths(topics)
+    pathsByPublication.set(topics, index)
+  }
+  return index
 }
 
 /** Classify an original file mutation, without reading or maintaining another catalog. */

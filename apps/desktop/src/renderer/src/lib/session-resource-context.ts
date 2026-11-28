@@ -1,6 +1,6 @@
 import type { AppConfig, SessionSnapshot, WorkspaceRecord } from '../../../shared/contracts'
 import { agentWorkPlacement } from './agent-work-mode'
-import { workspaceOwnsSessionPath, type ScratchTopicSnapshot } from '@agentmux/host/mote-model'
+import { workspaceOwnsSessionPath } from '@agentmux/host/mote-model'
 
 export type SessionResourceContext = {
   workspace?: WorkspaceRecord
@@ -14,7 +14,7 @@ type ResourceSession = Pick<SessionSnapshot, 'hostId' | 'workspacePath'> & (
 
 /** Project-file address only; native input, Skills and history retain their Session owner. */
 export function sessionResourceContext(config: AppConfig | null, session: ResourceSession | undefined,
-  topics?: readonly ScratchTopicSnapshot[] | null, preferredWorkspaceId?: string): SessionResourceContext {
+  topics?: Parameters<typeof workspaceOwnsSessionPath>[2], preferredWorkspaceId?: string): SessionResourceContext {
   if (!session) return {}
   if (session.kind !== 'agent' || !session.toolExecution) {
     const workspace = config?.workspaces.find(item => workspaceOwnsSessionPath(item, session, topics))

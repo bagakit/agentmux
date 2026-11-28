@@ -4,7 +4,7 @@ import type { DemandRecord } from './global-demand-board'
 import { agentDisplayName, topicIdForSession, workspaceForSession } from './workbench-tabs'
 import { firstPromptFromTimeline } from '@agentmux/client-ui/display-name'
 import { projectWorkspaces, workspaceProjectId, type WorkspaceProject } from './workspace-projects'
-import { sessionPresentationById } from './session-presentation'
+import { sessionPresentationById, sessionPresentationSettings } from './session-presentation'
 import { scratchTopicKind, scratchTopicsForConfig, scratchTopicsForWorkspace, type ScratchTopicsSnapshot } from './scratch-topic-snapshots'
 import { topicSpaceIconTarget, type SpaceIconOverrides } from './space-object-appearance'
 import type { MoteConversationIdentity } from './mote-conversation-identity'
@@ -31,7 +31,8 @@ export function createConversationSpeakerFactsSelector(speakerIds: readonly stri
   return (state: { sessions: readonly SessionSnapshot[]; config: AppConfig | null;
     agentNames: Readonly<Record<string, string>>; timelines: Readonly<Record<string, AgentTimelineSnapshot>> }): readonly unknown[] => {
     const sessions = sessionPresentationById(state.sessions)
-    const facts: unknown[] = [state.config?.workspaces]
+    const membership = sessionPresentationSettings(state)?.workspaces
+    const facts: unknown[] = [membership]
     for (const id of speakerIds) {
       const sender = sessions.get(id)
       const timeline = state.timelines[id]
@@ -43,10 +44,10 @@ export function createConversationSpeakerFactsSelector(speakerIds: readonly stri
     previous = facts
     // The original project resolver also consumes sibling order/closeout when
     // choosing a preferred workface. Preserve that immutable metadata boundary.
-    value = [state.config?.workspaces, ...speakerIds.flatMap(id => {
+    value = [membership, ...speakerIds.flatMap(id => {
       const sender = sessions.get(id)
       if (!sender || sender.kind !== 'agent') return [id, state.agentNames[id]]
-      const workspaces = state.config?.workspaces ?? []
+      const workspaces = membership ?? []
       const workspace = workspaces.find(item => item.hostId === sender.hostId && item.path === sender.workspacePath)
       const projectRoot = workspace ? workspaces.find(item => item.hostId === workspace.hostId &&
         item.path === (workspace.repoPath ?? workspace.path) && item.kind === 'folder') : undefined

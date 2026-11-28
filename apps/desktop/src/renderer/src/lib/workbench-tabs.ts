@@ -487,7 +487,7 @@ export function fileDocumentKey(surface: Pick<FileWorkbenchSurface, 'workspaceId
   return documentKey(fileDocumentWorkspace(surface), surface.path)
 }
 
-export function workspaceForSession(config: AppConfig | null, session: Pick<SessionSnapshot, 'hostId' | 'workspacePath'>, topics?: readonly import('@agentmux/host/mote-model').ScratchTopicSnapshot[] | null) {
+export function workspaceForSession(config: AppConfig | null, session: Pick<SessionSnapshot, 'hostId' | 'workspacePath'>, topics?: Parameters<typeof workspaceOwnsSessionPath>[2]) {
   return config?.workspaces.find((workspace) => workspaceOwnsSessionPath(workspace, session, topics))
 }
 
@@ -521,9 +521,14 @@ export function workspaceRootForPath(config: AppConfig | null, session: Pick<Ses
   return best
 }
 
-export function topicIdForSession(config: AppConfig | null, session: SessionSnapshot, topics?: readonly import('@agentmux/host/mote-model').ScratchTopicSnapshot[] | null): string | null {
+export function workspaceTopicForSession(config: AppConfig | null, session: SessionSnapshot, topics?: Parameters<typeof workspaceOwnsSessionPath>[2]) {
   const workspace = workspaceForSession(config, session, topics)
-  return workspace ? scratchTopicIdFromWorkspacePath(workspace.path, session.workspacePath, topics) : null
+  const topicId = workspace ? scratchTopicIdFromWorkspacePath(workspace.path, session.workspacePath, topics) : null
+  return { workspace, topicId }
+}
+
+export function topicIdForSession(config: AppConfig | null, session: SessionSnapshot, topics?: Parameters<typeof workspaceOwnsSessionPath>[2]): string | null {
+  return workspaceTopicForSession(config, session, topics).topicId
 }
 
 /**

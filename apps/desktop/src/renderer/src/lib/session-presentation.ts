@@ -1,16 +1,35 @@
 import { agentPresentationState, agentStatusLabel } from '@agentmux/client-ui/agent-presentation'
 import { observeAgentSession } from './agent-observation'
-import { scratchTopicsForConfig } from './scratch-topic-snapshots'
+import { SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
 import type { AppConfig, SessionSnapshot } from '../../../shared/contracts'
 import type { AgentCatalogEntry } from '@agentmux/core'
 import { isNeedsYouState } from '@agentmux/client-ui/attention-vocabulary'
 import { focusLaneForSession } from './agent-focus'
-import { scratchTopicsForWorkspace, type ScratchTopicsSnapshot } from './scratch-topic-snapshots'
-import { topicIdForSession, workspaceForSession } from './workbench-tabs'
+import { publishedScratchTopicPaths, publishedTopicDirectory, scratchTopicsForConfig, scratchTopicsForWorkspace, type ScratchTopicsSnapshot } from './scratch-topic-snapshots'
+import { workspaceTopicForSession } from './workbench-tabs'
 import { firstPromptFromTimeline } from '@agentmux/client-ui/display-name'
 import { shallow } from 'zustand/shallow'
 import type { AgentTimelineSnapshot } from '../../../shared/contracts'
 import type { SessionViewMode } from './session-state'
+
+type PresentationSettings = Pick<AppConfig, 'hosts' | 'executors' | 'workspaces'> & {
+  completion: Pick<AppConfig, 'messageToolCompletion' | 'composerShortcuts'>
+}
+
+// IPC replaces the whole tree. Preserve only references to equal display sections
+// so that the next unrelated notification cannot replay the same settings edit.
+const settingsByReceipt = new WeakMap<AppConfig, PresentationSettings>()
+export function sessionPresentationSettings({ config }: { config: AppConfig | null }) {
+  if (!config) return null
+  let settings = settingsByReceipt.get(config)
+  if (!settings) {
+    const { hosts, executors, composerShortcuts, messageToolCompletion } = config
+    const completion = { ...(composerShortcuts && { composerShortcuts }), ...(messageToolCompletion && { messageToolCompletion }) }
+    settings = { hosts, executors, workspaces: config.workspaces, completion }
+    settingsByReceipt.set(config, settings)
+  }
+  return settings
+}
 
 type AgentSessionSnapshot = Extract<SessionSnapshot, { kind: 'agent' }>
 type AgentPresentationPositions = ReadonlyMap<string, readonly number[]>
@@ -234,26 +253,38 @@ export function effectiveSessionViewMode(state: {
   const session = sessionPresentationById(state.sessions).get(sessionId)
   const structured = structuredSessionViewMode(session)
   if (structured !== null) return structured
-  return session && focusLaneForSession(topicIdForSession(state.config, session, scratchTopicsForConfig(state.config, state.scratchTopicSnapshots)),
-    scratchTopicsForWorkspace(state.scratchTopicSnapshots, workspaceForSession(state.config, session, scratchTopicsForConfig(state.config, state.scratchTopicSnapshots)))) === 'pmo'
-    ? 'activity' : 'terminal'
+  return workspaceViewMode(state, session).mode
+}
+
+function workspaceViewMode(state: Parameters<typeof effectiveSessionViewMode>[0], session: SessionSnapshot | undefined) {
+  if (!session) return { mode: 'terminal' as const, workspaceId: undefined }
+  const paths = publishedScratchTopicPaths(scratchTopicsForConfig(state.config, state.scratchTopicSnapshots))
+  const { workspace, topicId } = workspaceTopicForSession(state.config, session, paths)
+  const mode: SessionViewMode = focusLaneForSession(topicId, scratchTopicsForWorkspace(state.scratchTopicSnapshots, workspace)) === 'pmo' ? 'activity' : 'terminal'
+  return { mode, workspaceId: workspace?.id }
 }
 
 /** A retained consumer checks cheap facts first, before walking directory observations. */
 export function createSessionViewModeSelector(sessionId: string) {
   let previous: readonly unknown[] | undefined
-  let mode: SessionViewMode = 'terminal'
+  let selected: ReturnType<typeof workspaceViewMode> | undefined
+  let owner: ScratchTopicsSnapshot | undefined
   return (state: Parameters<typeof effectiveSessionViewMode>[0]): SessionViewMode => {
     const explicit = storedSessionViewMode(state.viewModes, sessionId)
     if (explicit !== null) return explicit
     const session = sessionPresentationById(state.sessions).get(sessionId)
-    const facts = [state.config, state.scratchTopicSnapshots, session?.kind, session?.hostId, session?.workspacePath,
-      structuredSessionViewMode(session)]
-    if (!previous || facts.some((fact, i) => fact !== previous![i])) {
-      mode = effectiveSessionViewMode(state, sessionId)
+    const structured = structuredSessionViewMode(session)
+    if (structured !== null) return structured
+    const scratch = publishedTopicDirectory(state.scratchTopicSnapshots[SCRATCH_WORKSPACE_ID])
+    const current = selected?.workspaceId ? publishedTopicDirectory(state.scratchTopicSnapshots[selected.workspaceId]) : undefined
+    const facts = [sessionPresentationSettings(state)?.workspaces, scratch?.scope, scratch?.topics, session?.kind, session?.hostId, session?.workspacePath]
+    if (!selected || !previous || facts.some((fact, i) => fact !== previous![i]) ||
+      current?.topics !== owner?.topics || current?.scope !== owner?.scope) {
+      selected = workspaceViewMode(state, session)
+      owner = selected.workspaceId ? publishedTopicDirectory(state.scratchTopicSnapshots[selected.workspaceId]) : undefined
       previous = facts
     }
-    return mode
+    return selected.mode
   }
 }
 

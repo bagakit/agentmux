@@ -4,7 +4,7 @@ import { useAppStore, currentCoreSpatialGraph } from '../store'
 import { configValuesEqual } from '../../../shared/config-edit'
 import { composerDraftEditOwner } from './composer-draft-edits'
 import { rendererPerformance } from './renderer-performance'
-import { agentSessionPresentationIndex, onlyAgentActivityTimeChanged, sessionPresentationById, sessionPresentationReplacementOwner } from './session-presentation'
+import { agentSessionPresentationIndex, onlyAgentActivityTimeChanged, sessionPresentationById, sessionPresentationReplacementOwner, sessionPresentationSettings } from './session-presentation'
 import { workbenchNavigationTabs } from './workbench-navigation-catalog'
 import { desktopAgentPresentationFromSpatial } from './desktop-agent-presentation'
 import { sessionNameMetadataKey } from './session-name-metadata'
@@ -57,36 +57,17 @@ let observedGoalGraph: CurrentGraph = null
 const timelineRevisions = new Map<string, number | undefined>()
 const nameAliasesByGraph = new WeakMap<NonNullable<CurrentGraph>, Map<string, Set<string>>>()
 
-type Config = NonNullable<State['config']>
-type PresentationSettings = Pick<Config, 'hosts' | 'executors'> & {
-  completion: Pick<Config, 'messageToolCompletion' | 'composerShortcuts'>
-}
-
-// IPC replaces the whole tree. Preserve only references to equal display sections
-// so that the next unrelated notification cannot replay the same settings edit.
-const settingsByReceipt = new WeakMap<Config, PresentationSettings>()
-export function sessionPresentationSettings({ config }: Pick<State, 'config'>) {
-  if (!config) return null
-  let settings = settingsByReceipt.get(config)
-  if (!settings) {
-    const { hosts, executors, composerShortcuts, messageToolCompletion } = config
-    const completion = { ...(composerShortcuts && { composerShortcuts }), ...(messageToolCompletion && { messageToolCompletion }) }
-    settings = { hosts, executors, completion }
-    settingsByReceipt.set(config, settings)
-  }
-  return settings
-}
-
 function changedConfiguration(before: State['config'], after: State['config']): Partial<Record<ConsumerKind, boolean>> | undefined {
   if (before === after) return undefined
   const prior = sessionPresentationSettings({ config: before })
   const next = sessionPresentationSettings({ config: after })
-  const workspace = !configValuesEqual(before?.workspaces, after?.workspaces)
   if (prior && next) {
+    if (configValuesEqual(prior.workspaces, next.workspaces)) next.workspaces = prior.workspaces
     if (configValuesEqual(prior.hosts, next.hosts)) next.hosts = prior.hosts
     if (configValuesEqual(prior.executors, next.executors)) next.executors = prior.executors
     if (configValuesEqual(prior.completion, next.completion)) next.completion = prior.completion
   }
+  const workspace = prior?.workspaces !== next?.workspaces
   const executor = prior?.executors !== next?.executors
   return {
     sessionPane: workspace || executor || prior?.hosts !== next?.hosts ||
@@ -112,6 +93,15 @@ function namePresentationAliases(graph: NonNullable<CurrentGraph>): Map<string, 
   }
   nameAliasesByGraph.set(graph, aliases)
   return aliases
+}
+
+function topicDirectoriesChanged(previous: State['scratchTopicSnapshots'], current: State['scratchTopicSnapshots']): boolean {
+  if (previous === current) return false
+  for (const key of Object.keys(current)) {
+    const next = current[key], prior = previous[key]
+    if (next?.topics && (next.topics !== prior?.topics || next.scope !== prior.scope)) return true
+  }
+  return Object.keys(previous).some(key => previous[key]?.topics && !current[key]?.topics)
 }
 
 function notify(current: State, previous: State): void {
@@ -143,8 +133,11 @@ function notify(current: State, previous: State): void {
   const navigationChanged = navigationFacts.some(key => current[key] !== previous[key])
   const tabsChanged = current.tabs !== previous.tabs && workbenchNavigationTabs(current.tabs) !== workbenchNavigationTabs(previous.tabs)
   const configuration = changedConfiguration(previous.config, current.config)
+  // These readers consume the published directory, never its in-flight indicator.
+  const directoryChanged = topicDirectoriesChanged(previous.scratchTopicSnapshots, current.scratchTopicSnapshots)
   const sharedChanged = new Set<ConsumerKind>((Object.keys(sharedFacts) as ConsumerKind[])
-    .filter(kind => sharedFacts[kind].some(key => key === 'config' ? configuration?.[kind] : current[key] !== previous[key])))
+    .filter(kind => sharedFacts[kind].some(key => key === 'scratchTopicSnapshots' ? directoryChanged :
+      key === 'config' ? configuration?.[kind] : current[key] !== previous[key])))
   if (sharedChanged.size || tabsChanged || navigationChanged) {
     for (const [scope, group] of listenersByScope) {
       if (sharedChanged.has(group.kind) || (group.kind === 'sessionPane' || group.kind === 'workbenchTab') && tabsChanged ||

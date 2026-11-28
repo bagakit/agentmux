@@ -5,12 +5,12 @@ import { useMoteDialogueView } from '../lib/mote-dialogue-view'
 import { moteInputSource } from '../lib/mote-input-source'
 import type { PendingDeliveryLayout } from '../lib/pending-delivery-layout'
 import { useWorkbenchWindowDocument } from '../lib/workbench-document'
-import { sessionPresentationSettings, useObservedAppStore, useObservedConsumerCommit } from '../lib/use-observed-app-store'
+import { useObservedAppStore, useObservedConsumerCommit } from '../lib/use-observed-app-store'
 import { reportMessageDeliveryDiagnostics } from '../lib/message-delivery-diagnostics'
-import { scratchTopicsForConfig } from '../lib/scratch-topic-snapshots'
+import { publishedScratchTopicPaths, publishedTopicDirectory, scratchTopicsForConfig } from '../lib/scratch-topic-snapshots'
 import { NativeConfigurationPicker, PosturePicker } from './PosturePicker'
 import { useAgentNativeConfiguration } from '../lib/use-agent-native-configuration'
-import { createFirstPromptSelector, createSessionViewModeSelector, sessionPresentationById, sessionProviderCatalogEntry } from '../lib/session-presentation'
+import { createFirstPromptSelector, createSessionViewModeSelector, sessionPresentationById, sessionPresentationSettings, sessionProviderCatalogEntry } from '../lib/session-presentation'
 import type { SessionViewMode } from '../lib/session-state'
 import { useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { useShallow } from 'zustand/react/shallow'
@@ -23,7 +23,7 @@ import type { AgentCatalogEntry } from '@agentmux/core'
 import { postureChoice } from '@agentmux/core/agent-posture'
 import { agentInputDeliveryKey } from '@agentmux/core/agent-input-receipt'
 import type { SpaceMountMemberTarget } from '../../../shared/space-mount'
-import { workspaceOwnsSessionPath } from '@agentmux/host/mote-model'
+import { SCRATCH_WORKSPACE_ID, workspaceOwnsSessionPath, type ScratchTopicSnapshot } from '@agentmux/host/mote-model'
 import { sessionResourceContext } from '../lib/session-resource-context'
 import { api } from '../lib/api'
 import { useComposerAttachments, type ComposerImageRetention } from '../lib/use-composer-attachments'
@@ -98,18 +98,24 @@ function createComposerResourceReader(session: Parameters<typeof sessionResource
       return { runtimeWorkspace: undefined, resource: workspace ? { workspace, address: { hostId: workspace.hostId, path: workspace.path } }
         : { issue: 'The original project file Workspace is unconfirmed. Your draft and message queue are kept; open the original project to reference its files.' } }
     }
-    const runtimeWorkspace = config?.workspaces.find(item =>
-      session?.kind === 'agent' && workspaceOwnsSessionPath(item, session, topics))
-    return { runtimeWorkspace, resource: sessionResourceContext(config, session, topics, resourceWorkspaceId) }
+    const paths = publishedScratchTopicPaths(topics)
+    const resource = sessionResourceContext(config, session, paths, resourceWorkspaceId)
+    const runtimeWorkspace = session?.kind !== 'agent' ? undefined : session.toolExecution
+      ? config?.workspaces.find(item => workspaceOwnsSessionPath(item, session, paths)) : resource.workspace
+    return { runtimeWorkspace, resource }
   }
   let workspaces: AppConfig['workspaces'] | undefined
-  let snapshots: Facts['scratchTopicSnapshots'] | undefined
+  let directory: readonly ScratchTopicSnapshot[] | null | undefined
+  let scope: string | undefined
   let previous: ReturnType<typeof read> | undefined
   return ({ config, scratchTopicSnapshots }: Facts) => {
-    if (!previous || workspaces !== config?.workspaces || snapshots !== scratchTopicSnapshots) {
-      workspaces = config?.workspaces
-      snapshots = scratchTopicSnapshots
-      const next = read(config, scratchTopicsForConfig(config, scratchTopicSnapshots))
+    const current = sessionPresentationSettings({ config })?.workspaces
+    const scratch = mountedSource ? undefined : publishedTopicDirectory(scratchTopicSnapshots[SCRATCH_WORKSPACE_ID])
+    if (!previous || workspaces !== current || directory !== scratch?.topics || scope !== scratch?.scope) {
+      workspaces = current
+      directory = scratch?.topics
+      scope = scratch?.scope
+      const next = read(config, scratch ? scratchTopicsForConfig(config, scratchTopicSnapshots) : null)
       if (!previous || !configValuesEqual(previous, next)) previous = next
     }
     return previous
@@ -358,8 +364,11 @@ export function AgentSessionComposer({
     userName, firstPrompt, fallbackLabel: tabName || session.label, providerLabel: agentProviderLabel(session.providerId)
   }) : undefined
   const config = useObservedAppStore('composer', visible, consumerScope, state => sessionPresentationSettings(state)?.completion ?? null)
+  const toolExecution = session?.kind === 'agent' ? session.toolExecution : undefined
   const readResources = useMemo(() => createComposerResourceReader(session, Boolean(source), resourceWorkspaceId),
-    [session, Boolean(source), resourceWorkspaceId])
+    [session?.kind, session?.hostId, session?.workspacePath, Boolean(source), resourceWorkspaceId,
+      toolExecution?.bindingId, toolExecution?.workspacePath, toolExecution?.resourceHostId,
+      session?.kind === 'agent' ? session.workPlacement?.resourceHostId : undefined])
   const { runtimeWorkspace, resource } = useObservedAppStore('composer', visible, consumerScope, readResources)
   const workspace = resource.workspace
   const activeFile = useObservedAppStore('composer', visible, consumerScope, (state) =>

@@ -6,8 +6,8 @@ import { resolveComposerShortcuts } from '../../../shared/composer-shortcut-libr
 import { api } from './api'
 import { useAppStore, type AgentSteerQueueEntry } from '../store'
 import { pendingSteerInput } from './steer-queue-delivery'
-import { sessionPresentationSettings, useObservedAppStore } from './use-observed-app-store'
-import { sessionPresentationById } from './session-presentation'
+import { useObservedAppStore } from './use-observed-app-store'
+import { sessionPresentationById, sessionPresentationSettings } from './session-presentation'
 const NO_PENDING: readonly AgentSteerQueueEntry[] = Object.freeze([])
 
 /** Explicit click reads the current ConfigOwner snapshot; background rendering does no I/O. */
