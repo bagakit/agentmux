@@ -42,7 +42,7 @@ export function AgentMenuIdentityActions({ links, session, providerId, executorI
         (native.kind === 'provider' && providerId && native.providerId !== providerId)) {
         useAppStore.getState().reportError(new Error('This Agent’s native provider Session ID is not confirmed. Nothing was copied.'), {
           kind: 'indeterminate', ...(session ? { subject: session.control } : {}),
-          summary: 'The Agent, original conversation and draft are kept. Check native source in Maintenance, then retry copying its native Session ID.'
+          summary: 'The Agent, original conversation and draft are kept. Find Check native source in the Agent menu or Session details, then retry the copy.'
         })
         return
       }

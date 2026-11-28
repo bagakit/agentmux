@@ -57,7 +57,7 @@ export function nativeSourceLabel(session: Agent): string | undefined {
 
 /** Information and an explicit two-step action in the existing Region menu. Raw input is independent. */
 export function useAgentNativeSourceControls({ session, readOnly }: { session: Agent | null; readOnly: boolean }): {
-  details: ReactNode; checkAction: ReactNode
+  details: ReactNode; checkAction: ReactNode; recoveryLabel?: string | undefined
 } {
   const [review, setReview] = useState<AgentMuxNativeSessionConfirmationInput | null>(null)
   const [busy, setBusy] = useState(false)
@@ -104,7 +104,8 @@ export function useAgentNativeSourceControls({ session, readOnly }: { session: A
     }
   }
   if (!session) return { details: null, checkAction: null }
-  return { details: <WorkbenchMenuScope.Consumer>{DropdownMenu => <>
+  return { recoveryLabel: nativeSourceUnconfirmed(session) ? nativeSourceLabel(session) : undefined,
+    details: <WorkbenchMenuScope.Consumer>{DropdownMenu => <>
     <DropdownMenu.Label className="agent-region-menu__context agent-native-source" data-native-source-state={observation?.state ?? (session.nativeHandle ? 'confirmed' : 'unknown')}>
       <span>Conversation target: {session.nativeHandle?.sessionId ?? 'Unknown'}</span>
       {targetSelected ? <span>Explicitly selected for AgentMux conversation input and recovery.</span> : null}

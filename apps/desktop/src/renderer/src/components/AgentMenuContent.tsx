@@ -13,6 +13,7 @@ import type { CurrentForkMenuAction } from './AgentCurrentForkControls'
 import { WorkbenchMenuScope } from './WorkbenchMenuScope'
 import { WorkbenchMenuHeading } from './WorkbenchMenuHeading'
 import { WorkbenchMenuSubmenu } from './WorkbenchMenuSubmenu'
+import { AgentWorkfaceClose } from './AgentWorkfaceMenu'
 
 const Customize = semanticIconComponent('object.settings')
 const Edit = semanticIconComponent('action.edit')
@@ -21,14 +22,12 @@ const Information = semanticIconComponent('status.info')
 const Next = semanticIconComponent('navigation.submenu')
 const Restart = semanticIconComponent('action.restart-session')
 const Stop = semanticIconComponent('action.stop')
-const Close = semanticIconComponent('action.close')
 const Refresh = semanticIconComponent('action.refresh')
 const Connections = semanticIconComponent('object.conversations')
 const Promotion = semanticIconComponent('object.promotion')
 
 /** Slots contain already-targeted actions. They never resolve a Session or grant control. */
 export type AgentMenuExtensions = {
-  context?: ReactNode
   /** Concise recovery beside the identity; complete diagnostics stay in details. */
   observation?: ReactNode
   details?: ReactNode
@@ -39,7 +38,6 @@ export type AgentMenuExtensions = {
   forkAction?: ((action: AgentDerivedAction) => CurrentForkMenuAction | null) | undefined
   workface?: ReactNode
   connections?: ReactNode
-  maintenance?: ReactNode
 }
 
 type DeriveControls = {
@@ -173,10 +171,23 @@ function AgentMenuDerive({ deriveControl, canControl, onTakeOver, onLearn, onDer
   </Menu.Group>
 }
 
+export function AgentMenuIdentity({ name, executionHost, readOnly = false, links }: {
+  name: string; executionHost: RegionExecutionHost; readOnly?: boolean; links: ReactNode
+}) {
+  const Menu = useContext(WorkbenchMenuScope)
+  return <div className="agent-region-menu__identity">
+    <Menu.Label className="agent-region-menu__summary">
+      <strong title={name}>{name}</strong>
+      <span>{executionHost.label}{readOnly ? ' · Read-only' : ''}</span>
+    </Menu.Label>
+    {links}
+  </div>
+}
+
 /** One Agent menu body for cards, Region context menus and Header More. */
 export function AgentMenuContent({ name, executorLabel, sessionId, sessionKind = 'agent', executionHost, readOnly = false,
   links, onHistory, onTakeOver, onLearn, onDerived, deriveControl, onCustomize, onPromote, promotionAvailable, onRestart, onStop, onCloseWorkface, onRefreshObservation, refreshing = false,
-  nativeSourceDetails, nativeSourceCheck, refreshPlacement = 'maintenance', extensions = {} }: {
+  nativeSourceDetails, nativeSourceCheck, nativeSourceRecoveryLabel, refreshPlacement = 'details', extensions = {} }: {
   name: string; executorLabel: string; sessionId: string | undefined; sessionKind?: 'agent' | 'terminal'
   executionHost: RegionExecutionHost; readOnly?: boolean
   links: ReactNode
@@ -190,8 +201,9 @@ export function AgentMenuContent({ name, executorLabel, sessionId, sessionKind =
   onRestart?: (() => void) | undefined; onStop?: (() => void) | undefined
   onCloseWorkface?: (() => void) | undefined
   onRefreshObservation?: (() => void) | undefined; refreshing?: boolean
-  refreshPlacement?: 'maintenance' | 'primary'
+  refreshPlacement?: 'details' | 'primary'
   nativeSourceDetails?: ReactNode; nativeSourceCheck?: ReactNode
+  nativeSourceRecoveryLabel?: string | undefined
   extensions?: AgentMenuExtensions
 }) {
   const Menu = useContext(WorkbenchMenuScope)
@@ -200,20 +212,17 @@ export function AgentMenuContent({ name, executorLabel, sessionId, sessionKind =
   const refresh = onRefreshObservation ? <Menu.Item className="tab-context-menu__item" disabled={refreshing} onSelect={onRefreshObservation}>
     <Refresh size={14} /><span>{refreshing ? 'Refreshing observation…' : 'Refresh observation'}</span>
   </Menu.Item> : null
-  const maintenance = nativeSourceCheck || refreshPlacement === 'maintenance' && refresh || extensions.maintenance
   return <>
-    {extensions.context}
-    {extensions.context ? <Menu.Separator className="tab-context-menu__separator" /> : null}
-    <div className="agent-region-menu__identity">
-      <Menu.Label className="agent-region-menu__summary">
-        <strong title={name}>{name}</strong>
-        <span>{executionHost.label}{readOnly ? ' · Read-only' : ''}</span>
-      </Menu.Label>
-      {links}
-    </div>
+    <AgentMenuIdentity name={name} executionHost={executionHost} readOnly={readOnly} links={links} />
     {links ? <Menu.Separator className="tab-context-menu__separator" /> : null}
     {extensions.observation}
     {refreshPlacement === 'primary' ? refresh : null}
+    {nativeSourceRecoveryLabel ? <>
+      <Menu.Label className="agent-region-menu__notice" role="status">
+        <Information size={14} /><span>{nativeSourceRecoveryLabel}</span>
+      </Menu.Label>
+      {nativeSourceCheck}
+    </> : null}
     <Menu.Group aria-label="Conversation">
       {extensions.identityActions}
       {canControl && onPromote && promotionAvailable?.() ? <Menu.Item className="tab-context-menu__item" data-agent-promotion onSelect={onPromote}><Promotion size={14} /><span>Promotion…</span></Menu.Item> : null}
@@ -231,6 +240,8 @@ export function AgentMenuContent({ name, executorLabel, sessionId, sessionKind =
         </Menu.Label>
         {nativeSourceDetails}
         {extensions.details}
+        {!nativeSourceRecoveryLabel ? nativeSourceCheck : null}
+        {refreshPlacement === 'details' ? refresh : null}
       </WorkbenchMenuSubmenu>
     </Menu.Group>
     {sessionKind === 'agent' ? <AgentMenuDerive canControl={canControl} deriveControl={deriveControl} onTakeOver={onTakeOver} onLearn={onLearn}
@@ -243,20 +254,14 @@ export function AgentMenuContent({ name, executorLabel, sessionId, sessionKind =
     {extensions.workface || onCloseWorkface ? <Menu.Group aria-label="Workface">
       <WorkbenchMenuHeading label="Workface" icon="object.workface" />
       {extensions.workface}
-      {onCloseWorkface ? <Menu.Item className="tab-context-menu__item" onSelect={onCloseWorkface}><Close size={14} /><span>Close workface…</span></Menu.Item> : null}
+      {onCloseWorkface ? <AgentWorkfaceClose onClose={onCloseWorkface} /> : null}
     </Menu.Group> : null}
-    {extensions.connections || maintenance ? <>
+    {extensions.connections ? <>
       <Menu.Separator className="tab-context-menu__separator" />
-      {extensions.connections ? <WorkbenchMenuSubmenu label="Connections" icon={<Connections size={14} />}
+      <WorkbenchMenuSubmenu label="Connections" icon={<Connections size={14} />}
         Sub={Menu.Sub} SubTrigger={Menu.SubTrigger} SubContent={Menu.SubContent} Portal={Menu.Portal}>
         {extensions.connections}
-      </WorkbenchMenuSubmenu> : null}
-      {maintenance ? <WorkbenchMenuSubmenu label="Maintenance" icon={<Refresh size={14} />}
-        Sub={Menu.Sub} SubTrigger={Menu.SubTrigger} SubContent={Menu.SubContent} Portal={Menu.Portal}>
-        {nativeSourceCheck}
-        {refreshPlacement === 'maintenance' ? refresh : null}
-        {extensions.maintenance}
-      </WorkbenchMenuSubmenu> : null}
+      </WorkbenchMenuSubmenu>
     </> : null}
   </>
 }

@@ -13,7 +13,9 @@ import { SettingsNavigation } from './SettingsNavigation'
 import { createPortal } from 'react-dom'
 import * as DropdownMenu from './HoverDropdownMenu'
 import { RegionCopyLinkRow, regionCopyLinkActions, RegionMenuEntryView, useRegionMenuEntries, useRegionMenuObservation, type RegionContextContribution } from './RegionContextMenu'
-import { AgentMenuContent } from './AgentMenuContent'
+import { AgentMenuContent, AgentMenuIdentity } from './AgentMenuContent'
+import { AgentWorkfaceMenu } from './AgentWorkfaceMenu'
+import { AgentRegionContextMenu } from './AgentRegionContextMenu'
 import type { CurrentForkMenuAction } from './AgentCurrentForkControls'
 import { AgentMenuIdentityActions } from './AgentMenuIdentityActions'
 import { useSessionStop } from './SessionStop'
@@ -21,7 +23,6 @@ import { useWorkbenchPresentationActive, WorkbenchPresentationContext } from '..
 import { useAgentPromotion } from '../lib/use-agent-promotion'
 import { WorkbenchMenuScope, WorkbenchMenuSubmit } from './WorkbenchMenuScope'
 import * as ContextMenu from '@radix-ui/react-context-menu'
-import { DocumentOverlayPortal } from './WindowOverlayHost'
 import { HostBadge } from './HostBadge'
 import type { RegionExecutionHost } from '../lib/region-execution-host'
 import { useAgentNativeSourceControls, nativeSourceLabel, type AgentNativeSourceReference } from './AgentNativeSourceControls'
@@ -124,15 +125,19 @@ export function AgentRegionHeader({ name, executorLabel, sessionId, sessionKind,
     return () => observer.disconnect()
   }, [host, targetId])
   useLayoutEffect(() => createRegionHeaderCleanup(host, home.current?.parentElement), [host])
-  const content = (Menu: typeof ContextMenu | typeof DropdownMenu, contextual?: RegionContextContribution | null) => <AgentMenuContent
-    name={name} executorLabel={executorLabel} sessionId={nativeSession?.control.agentSessionId ?? sessionId}
-    sessionKind={sessionKind} executionHost={executionHost} readOnly={readOnly} deriveControl={deriveControl}
-    links={sessionKind === 'agent' ? <AgentMenuIdentityActions
+  const menuLinks = (Menu: typeof ContextMenu | typeof DropdownMenu, contextual?: RegionContextContribution | null) =>
+    sessionKind === 'agent' ? <AgentMenuIdentityActions
       links={regionCopyLinkActions([...(contextual?.agentLink ? [{ kind: 'action' as const, action: contextual.agentLink }] : []), ...entries])}
       session={nativeSession ?? null} providerId={connectorSession?.providerId} executorId={connectorSession?.executorId}
       executorLabel={executorLabel} Item={Menu.Item} Group={Menu.Group} Label={Menu.Label} />
       : entries.some(entry => entry.kind === 'action') ? <RegionCopyLinkRow entries={entries}
-        Item={Menu.Item} Group={Menu.Group} Label={Menu.Label} labelPresentation="tooltip" /> : null}
+        Item={Menu.Item} Group={Menu.Group} Label={Menu.Label} labelPresentation="tooltip" /> : null
+  const contextual = menuObservation.contextualMenu
+  const contextLinks = menuLinks(ContextMenu, contextual)
+  const content = (Menu: typeof ContextMenu | typeof DropdownMenu, links: ReactNode) => <AgentMenuContent
+    name={name} executorLabel={executorLabel} sessionId={nativeSession?.control.agentSessionId ?? sessionId}
+    sessionKind={sessionKind} executionHost={executionHost} readOnly={readOnly} deriveControl={deriveControl}
+    links={links}
     promotionAvailable={promotion.available}
     onPromote={promotion.open ? () => { handoffFocus.current = true; promotion.open?.(moreTrigger.current ?? undefined) } : undefined}
     onRestart={entries.find(entry => entry.kind === 'restart')?.onSelect}
@@ -146,12 +151,10 @@ export function AgentRegionHeader({ name, executorLabel, sessionId, sessionKind,
     onHistory={onHistory ? () => { handoffFocus.current = true; onHistory(moreTrigger.current ?? undefined) } : undefined}
     onRefreshObservation={onRefreshObservation} refreshing={refreshing}
     nativeSourceDetails={nativeSource.details} nativeSourceCheck={nativeSource.checkAction}
-    extensions={{ context: contextual?.tools, controls: currentConversationActions, forkAction,
-      workface: entries.some(entry => ['layout', 'swaps', 'promote', 'window'].includes(entry.kind)) ? entries
-        .filter(entry => ['layout', 'swaps', 'promote', 'window'].includes(entry.kind))
-        .map((entry, index) => <RegionMenuEntryView key={index} entry={entry} index={index}
-          Item={Menu.Item} Separator={Menu.Separator} Group={Menu.Group} Label={Menu.Label}
-          Sub={Menu.Sub} SubTrigger={Menu.SubTrigger} SubContent={Menu.SubContent} Portal={Menu.Portal} />) : null,
+    nativeSourceRecoveryLabel={nativeSource.recoveryLabel}
+    extensions={{ controls: currentConversationActions, forkAction,
+      workface: entries.some(entry => ['layout', 'swaps', 'promote', 'window'].includes(entry.kind))
+        ? <AgentWorkfaceMenu entries={entries} /> : null,
       connections: entries.some(entry => entry.kind === 'connector-group') ? entries.filter(entry => entry.kind === 'connector-group')
         .map((entry, index) => <RegionMenuEntryView key={index} entry={entry} index={index} nested
           Item={Menu.Item} Separator={Menu.Separator} Group={Menu.Group} Label={Menu.Label}
@@ -193,19 +196,20 @@ export function AgentRegionHeader({ name, executorLabel, sessionId, sessionKind,
         data-menu-entry="more" data-owner-region-id={regionId} data-agent-session-id={sessionKind === 'agent' ? sessionId : undefined} side="bottom" align="end" sideOffset={0} collisionPadding={8}
         onPointerDown={(event) => event.stopPropagation()}
         onCloseAutoFocus={closeMenuFocus}>
-        <WorkbenchMenuScope.Provider value={DropdownMenu}><WorkbenchMenuSubmit.Provider value={submitMenu}>{content(DropdownMenu)}</WorkbenchMenuSubmit.Provider></WorkbenchMenuScope.Provider>
+        <WorkbenchMenuScope.Provider value={DropdownMenu}><WorkbenchMenuSubmit.Provider value={submitMenu}>{content(DropdownMenu, menuLinks(DropdownMenu))}</WorkbenchMenuSubmit.Provider></WorkbenchMenuScope.Provider>
       </DropdownMenu.Content></DropdownMenu.Portal>
     </DropdownMenu.Root>
-    {sessionKind === 'agent' && menuObservation.setAgentMenuAvailable ? <DocumentOverlayPortal component={ContextMenu.Portal}>
-      <ContextMenu.Content className="tab-context-menu agent-region-menu" data-menu-entry="context"
-        data-owner-region-id={regionId} data-agent-session-id={sessionId} collisionPadding={8}
-        onPointerDown={event => event.stopPropagation()} onCloseAutoFocus={event => {
-          closeMenuFocus(event)
-          menuObservation.onContextCloseAutoFocus?.(event)
-        }}>
-        <WorkbenchMenuScope.Provider value={ContextMenu}><WorkbenchMenuSubmit.Provider value={submitMenu}>{content(ContextMenu, menuObservation.contextualMenu)}</WorkbenchMenuSubmit.Provider></WorkbenchMenuScope.Provider>
-      </ContextMenu.Content>
-    </DocumentOverlayPortal> : null}
+    {sessionKind === 'agent' && menuObservation.setAgentMenuAvailable ? <WorkbenchMenuScope.Provider value={ContextMenu}>
+      <WorkbenchMenuSubmit.Provider value={submitMenu}>
+        <AgentRegionContextMenu regionId={regionId} sessionId={sessionId} tools={contextual?.tools}
+          identity={<AgentMenuIdentity name={name} executionHost={executionHost} readOnly={readOnly} links={contextLinks} />}
+          layout={<AgentWorkfaceMenu entries={entries} mode="layout" />} actions={content(ContextMenu, contextLinks)}
+          onCloseAutoFocus={event => {
+            closeMenuFocus(event)
+            menuObservation.onContextCloseAutoFocus?.(event)
+          }} />
+      </WorkbenchMenuSubmit.Provider>
+    </WorkbenchMenuScope.Provider> : null}
   </header>
   return <>{host ? <><div ref={home} className="agent-region-header-home" />{createPortal(header, host)}</> : header}{active ? <>{stop.dialog}{promotion.dialog}</> : null}</>
 }
