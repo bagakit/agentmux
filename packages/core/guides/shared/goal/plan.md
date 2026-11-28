@@ -3,7 +3,8 @@
 <!-- amux:content -->
 1. **Read.** Use `goal plan --goal ID`. Read the owner's `planState`, then match
    the node's current `delegationOperationId` to its original report, worker and thread.
-   To find active Tickets across Goals, use `goal plan active --view manage`.
+   To find active Tickets across Goals, use `goal plan active --view manage` at one
+   owner or `goal plan discover --view manage` across configured Hosts.
    If `planStateIssue` is present, read the Goal again or update its serving Host.
    Node states stay unknown while the derivation is unavailable. Keep the saved plan,
    delegations and any write receipt. For all state fields use `goal plan --help`.
@@ -53,7 +54,8 @@ collection, independent review and rework while independent ready work continues
 ### Claim an open node
 
 The Supervisor or a person opens a ready node with `goal plan assignment --input FILE`.
-An authorized Agent can find it with `goal plan active`. For one Goal use
+An authorized Agent can find it with `goal plan active` or discover eligible work on
+other Hosts with `goal plan discover`. For one Goal use
 `--goal ID --view claimable`. Pin reads and claims to the original address with
 `--runtime RUNTIME --namespace NS`. If the active index is rebuilding, read the original
 plan for history and retry the active query.

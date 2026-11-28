@@ -66,7 +66,8 @@ and the specific decision they require.
 ## Execute and supervise
 
 - **Executor** reads the original assignment and frozen criteria. Use `goal plan active`
-  and `goal plan claim` for open Tickets, then wait for dispatch. Record progress or a blocker
+  for this owner or `goal plan discover` across configured Hosts. Claim at the original
+  owner with `goal plan claim`, then wait for dispatch. Record progress or a blocker
   with `goal progress`, and file evidence with `goal report`. Read `goal report --help` for
   report fields and `amux --help --full goal report` for handoff and original Run closeout.
 - **Supervisor** uses `goal plan assignment` for a Ticket and `goal assign` or `goal handoff` for

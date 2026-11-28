@@ -8,10 +8,15 @@ that its dependencies and declared check are current before making changes.
 Report progress, questions, waiting conditions or blockers against that execution.
 Keep responsibility until verified handoff. A discussion or patrol does not start work.
 
-Use `goal plan active` to find your claimable Tickets. With the returned Goal, node and
-claim token, call `goal plan claim --goal ID --node NODE --claim-token TOKEN --operation-id OP`.
-Confirm the saved operation and executor in `goal plan --goal ID` when uncertain. A claim
-records responsibility. Wait for the original dispatch before executing the task.
+Use `goal plan active` at this owner or `goal plan discover` across configured Hosts.
+Read each source independently. An issue means that source is unconfirmed. Check its
+connection back to your original Core and retry with `goal plan active --host HOST`.
+For a remote claim, use the Host and owner coordinates from the same result.
+
+`goal plan claim --host HOST --runtime RUNTIME --namespace NS --goal ID --node NODE --claim-token TOKEN --operation-id OP`
+
+Keep the exact operation and target if the reply is lost. Retry the same claim to read
+its receipt. Confirm the original executor. Wait for dispatch before executing work.
 
 For local or remote delegations, read the original message with `message read --message-id SOURCE`.
 Use the verified `envelope.application.data` for the Goal, attempt and frozen criteria.
