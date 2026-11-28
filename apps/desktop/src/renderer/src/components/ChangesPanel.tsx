@@ -1,5 +1,5 @@
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
-import { useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { IconButton } from '@agentmux/client-ui/components/IconButton'
 import { Button } from '@agentmux/client-ui/components/Button'
 import type { WorkspaceRecord } from '../../../shared/contracts'
@@ -9,7 +9,7 @@ import { usePrReadiness } from '../hooks/usePrReadiness'
 import { api } from '../lib/api'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import { gitBridge } from '../lib/git-bridge'
-import { describeGitRemote, discardIntent, type GitRemoteVerb } from '../lib/git-remote-outcome'
+import { describeGitRemote, type GitRemoteVerb } from '../lib/git-remote-outcome'
 import { workspaceRelativeGitPath } from '../lib/git-path-coordinates'
 import { gitChangeClass, gitChangeLabel, type GitChangeClass } from '../lib/git-porcelain-status'
 import { beginPrLaunch, type PrLaunchPlan } from '../lib/pr-launch'
@@ -74,9 +74,9 @@ export function ChangesPanel({ workspace, active = true }: { workspace: Workspac
   // 成功回执与失败横幅刻意是两个状态：远端动作成功时那句话是回执不是错误，去的地方不同
   // （见 git-remote-outcome.ts 里 GitRemoteOutcome 分两个形状的理由）。折成一个会让调用方自己再判一次。
   const [actionNotice, setActionNotice] = useState<string | null>(null)
-  // 被武装的那一行。discard 对未跟踪文件走 `git clean --force`——从磁盘删除、无 reflog、不可撤销，
-  // 而那个按钮就挨在 Stage 旁边。判定本身在 discardIntent 里，这里只存它要的那一个值。
-  const [armedDiscard, setArmedDiscard] = useState<string | null>(null)
+  // A Git observation owns its rows. Even the same path in a later status needs fresh consent.
+  const [armedDiscard, setArmedDiscard] = useState<GitFileChange | null>(null)
+  useEffect(() => { setArmedDiscard(null) }, [active, draftKey, status, loading])
   /**
    * 那一次 readiness 读出来的**完整**计划。存计划而不是存 readiness，是因为标题草稿、按钮能不能按、
    * 送出去的 token 必须全部出自**同一次**读——分别从 readiness 各算一次就是两处派生，而这里的漂移
@@ -143,16 +143,10 @@ export function ChangesPanel({ workspace, active = true }: { workspace: Workspac
     }
   }
 
-  /**
-   * 丢弃一行的改动。**两步**：第一次点是武装，第二次点同一行才真的执行。
-   *
-   * 判定不在这里，在 {@link discardIntent}——「不可能一次点击就删掉文件」必须是一条能被质询的断言，
-   * 而不是藏在事件处理里的顺序假设。武装着 A 又去点 B 时，那次点是给 B 武装（不是删 B）。
-   */
-  async function discardFile(change: GitFileChange): Promise<void> {
+  async function discardFile(change: GitFileChange, confirmed: boolean): Promise<void> {
     if (busyPath) return
-    if (discardIntent(armedDiscard, change.path) === 'arm') {
-      setArmedDiscard(change.path)
+    if (!confirmed) {
+      setArmedDiscard(change)
       return
     }
     const lookup = beginAction()
@@ -283,11 +277,7 @@ export function ChangesPanel({ workspace, active = true }: { workspace: Workspac
   function changeRow(change: GitFileChange, canStage: boolean) {
     const name = change.path.split('/').pop() || change.path
     const dir = change.path.slice(0, change.path.length - name.length)
-    // 「这一行武装了吗」经 discardIntent 取，与点击时那次判定是**同一个**决定。写成
-    // `armedDiscard === change.path` 也对，但那是把同一个判断算了两次：两侧一旦漂移，按钮上写着
-    // 「再点一次就删」而那次点击去的是武装分支——用户永远删不掉，而两侧各自都「对」。
-    // （记忆 read-key-and-write-key-must-be-one-decision。）
-    const armed = discardIntent(armedDiscard, change.path) === 'discard'
+    const armed = canStage && active && armedDiscard === change
     // 这一行的两个坐标系。`change.path` 是 porcelain 的坐标（仓库根相对），三个写动词就要这一个；
     // 而打开 diff 走的是编辑器那条路（openFile / 文档键 / 页签身份），要的是 workspace 相对。
     // 仓库根 == workspace 时两者逐字相同，所以此前混用不报错也不显形——它静默打开仓库里另一处
@@ -341,19 +331,25 @@ export function ChangesPanel({ workspace, active = true }: { workspace: Workspac
             <button
               type="button"
               className={`icon-button change-row__discard${armed ? ' change-row__discard--armed' : ''}`}
-              aria-label={armed ? `Confirm discard ${change.path}` : `Discard ${change.path}`}
+              aria-label={armed ? `Confirm ${change.untracked ? 'delete untracked file' : 'discard'} ${change.path}` : `Discard ${change.path}`}
               title={armed
                 ? change.untracked
                   ? 'Click again to delete this untracked file from disk — this cannot be undone'
                   : 'Click again to throw away these changes — this cannot be undone'
                 : 'Discard changes'}
               disabled={busyPath !== null}
-              onClick={() => void discardFile(change)}
+              onClick={() => void discardFile(change, armed)}
+              onKeyDown={event => {
+                if (armed && event.key === 'Escape') { event.stopPropagation(); setArmedDiscard(null) }
+              }}
             >
-              {change.untracked ? <ThemeActionRemoveIcon size={12} /> : <ThemeGitDiscardIcon size={12} />}
+              {armed ? change.untracked ? 'Delete file' : 'Discard' : change.untracked ? <ThemeActionRemoveIcon size={12} /> : <ThemeGitDiscardIcon size={12} />}
             </button>
           ) : null}
-          {canStage ? (
+          {armed ? (
+            <button type="button" className="icon-button change-row__cancel" aria-label="Cancel discard"
+              title="Cancel" onClick={() => setArmedDiscard(null)}>×</button>
+          ) : canStage ? (
             <IconButton
               type="button"
               className="change-row__stage"

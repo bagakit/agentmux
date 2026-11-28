@@ -146,7 +146,9 @@
 /* 武装态：这一行的下一次点击会从磁盘删东西（未跟踪文件走 `git clean --force`，无 reflog）。
    所以武装必须在**不 hover 时**也看得出来——只在 hover 里变色等于把闸的可见性绑在指针位置上。 */
 .change-row__discard--armed { opacity: 1; color: var(--red-text); background: var(--red-bg); box-shadow: inset 0 0 0 1px var(--red-line); }
-.change-row:has(.change-row__discard--armed) { background: var(--red-bg); }
+.change-row:has(.change-row__discard--armed) { grid-template-columns: 16px minmax(0, 1fr) 16px max-content; background: var(--red-bg); }
+.change-row .change-row__discard--armed { width: auto; padding-inline: var(--sp-2); font-size: var(--fs-micro); white-space: nowrap; }
+.change-row__cancel { width: 22px; height: 22px; }
 /* 远端三键跟在分支名后面：它们作用于整个仓库，所以落在仓库那一行而不是任何一个文件行上。 */
 .changes-remote { display: inline-flex; align-items: center; gap:1px; margin-left:auto; }
 .changes-remote__action { width: auto; height: 20px; padding: 0 var(--sp-1); gap: var(--sp-1); font-size: var(--fs-micro); white-space: nowrap; }

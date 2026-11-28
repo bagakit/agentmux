@@ -1,7 +1,7 @@
 import type { GitRemoteResult } from '../../../shared/git-contracts'
 
 /**
- * 远端 git 动作（push / pull / fetch）的结果说给用户听的那一句，以及破坏性操作的「先武装再执行」判定。
+ * 远端 git 动作（push / pull / fetch）的结果说给用户听的那一句。
  *
  * 为什么需要这一层（#206）：`git-service.ts` 把每个远端失败**分类**成了 5 个 kind——`ok` /
  * `no-upstream` / `non-fast-forward` / `diverged` / `error`，每个 message 都已脱敏（远端 URL 可能带
@@ -89,25 +89,4 @@ export function describeGitRemote(verb: GitRemoteVerb, result: GitRemoteResult):
   if (result.kind !== 'error') return { ok: false, kind: result.kind, message: copy }
   const detail = result.message.trim()
   return { ok: false, kind: 'error', message: detail ? `${copy} ${detail}` : copy }
-}
-
-/**
- * 「丢弃一个文件的改动」这个破坏性动作的两步判定。
- *
- * 为什么要两步：`discard` 在 main 侧对未跟踪文件走的是 `git clean --force`——**从磁盘上删文件**，
- * 没有 reflog、没有 stash、无法撤销（见 `git-service.ts` 的 discard 注释）。一次误点就是永久丢失。
- * 而这一族按钮就挨在 Stage 旁边。
- *
- * 为什么不用 `window.confirm`：它阻塞渲染进程，在测试里不可达，而且本仓渲染层至今没有任何一处用它
- * （唯一提到它的地方是 xterm 库自己的默认行为，见 TerminalView 注释）。这里改成**行内武装**：第一次
- * 点是「武装这一行」，第二次点同一行才真的执行。判定做成纯函数，这样「不可能一次点击就删掉文件」是一条
- * 能被质询的断言，而不是藏在组件事件处理里的顺序假设。
- *
- * @param armed 当前被武装的那一行的 path，没有则为 null
- * @param clicked 这次点的那一行的 path
- */
-export function discardIntent(armed: string | null, clicked: string): 'arm' | 'discard' {
-  // 只有**同一行**已被武装才执行。武装着 A 又去点 B 时是给 B 武装，不是删 B——否则「武装」这一步
-  // 就只挡住了第一次点击，挡不住点错行。
-  return armed === clicked ? 'discard' : 'arm'
 }
