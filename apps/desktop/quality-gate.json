@@ -30,7 +30,9 @@
     "fork-derived-page": "apps/desktop/test/current-agent-fork-ui.test.tsx",
     "fork-derived-capture": "apps/desktop/scripts/capture-focus-context-recap-menu.mjs",
     "agent-menu-object-sections": "apps/desktop/test/agent-menu-product.test.tsx",
-    "agent-menu-section-navigation": "apps/desktop/scripts/capture-focus-project-appearance.mjs"
+    "agent-menu-section-navigation": "apps/desktop/scripts/capture-focus-project-appearance.mjs",
+    "timeline-return-cost": "apps/desktop/test/conversation-ruler-place.test.ts",
+    "timeline-return-reader": "apps/desktop/scripts/fixtures/conversation-reading-density/ruler-return.cjs"
   },
   "coverage": {
     "performance": [
@@ -43,7 +45,8 @@
       "workbench-diagnostics",
       "workbench-reading-cost",
       "conversation-tail-intent",
-      "ruler-preview-cost"
+      "ruler-preview-cost",
+      "timeline-return-cost"
     ],
     "fluency": [
       "conversation-frames",
@@ -67,14 +70,16 @@
       "fork-derived-page",
       "fork-derived-capture",
       "agent-menu-object-sections",
-      "agent-menu-section-navigation"
+      "agent-menu-section-navigation",
+      "timeline-return-reader"
     ],
     "disk": {
       "gap": "缺少物理写入量与稳定占用对照。"
     },
     "memory": [
-      "resource-lifetime"
+      "resource-lifetime",
+      "timeline-return-cost"
     ]
   },
-  "revision": "d0a73c25cf421f193a1b559e438997ea935d08ea2cdb27309c8a26a6ae4c40fd"
+  "revision": "d8a373f8e34ee1b335b8f70911cf735c5bfb2017c4c94d264b8b940cf7607e85"
 }

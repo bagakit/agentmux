@@ -44,6 +44,7 @@ import { ConversationReadingRuler, type ConversationVisibleShells } from './Conv
 import { ConversationHistoryWindowMenu } from './ConversationRulerControls'
 export { Ruler } from './ConversationRuler'
 import { RULER_WINDOWS, conversationRulerRecords, withAcceptedProcessSteps, type RulerRecord, type RulerWindow } from '../lib/conversation-ruler'
+import { captureRulerPlace, restoreRulerPlace, type RulerPlace } from '../lib/conversation-ruler-place'
 import { projectAgentActivityHistory } from '@agentmux/core/timeline'
 import type { DescribeSpeaker } from './ConversationAxis'
 import { ConversationView, type AcceptedConversationGroup, type ConversationGroupTargets, type ConversationReadingSequence, type RegisterConversationGroup } from '@agentmux/client-ui/components/ConversationView'
@@ -538,6 +539,11 @@ export function ActivityView({
     [parentRulerRecords, rulerSequence, acceptedGroups])
   const activity = useMemo(() => projectAgentActivityHistory(items), [items])
   const [selectedRecordId, setSelectedRecordId] = useState<string | null>(null)
+  const readingScope = JSON.stringify([executionHostId, sessionId, conversationReading?.identity])
+  const [previousPlace, setPreviousPlace] = useState<{
+    scope: string; place: RulerPlace; selected: string | null; following: boolean; unavailable?: boolean
+  } | null>(null)
+  useEffect(() => { setPreviousPlace(null) }, [readingScope])
   const selectedRecord = rulerRecords.find(record => record.id === selectedRecordId)
   const selectedIndex = selectedRecord?.target.kind === 'observed' ? selectedRecord.target.index : null
 
@@ -950,9 +956,18 @@ export function ActivityView({
   locateRef.current.source = rulerParent
   locateRef.current.enabled = readingEnabled
   useEffect(() => () => { if (locateRef.current.frame !== null) cancelAnimationFrame(locateRef.current.frame) }, [sessionId])
-  function selectRulerRecord(record: RulerRecord): void {
+  function selectRulerRecord(record: RulerRecord, rememberPlace = false): void {
     if (locateRef.current.frame !== null) cancelAnimationFrame(locateRef.current.frame)
     if (!readingEnabled || !feedEl) return
+    const observed = visibleShells.current
+    const place = rememberPlace && observed?.feed === feedEl && observed.sessionId === sessionId
+      ? captureRulerPlace(feedEl, observed.shells) : undefined
+    const startTop = feedEl.scrollTop
+    const following = followingCurrent()
+    const didLocate = () => {
+      if (place && Math.abs(feedEl.scrollTop - startTop) > 1)
+        setPreviousPlace({ scope: readingScope, place, selected: selectedRecordId, following })
+    }
     const target = record.target
     if (target.kind === 'outline') {
       const page = currentAcceptedGroups.current.get(target.groupId)
@@ -968,7 +983,8 @@ export function ActivityView({
         const current = currentAcceptedGroups.current.get(target.groupId)
         return !controller.signal.aborted && current?.revision === target.revision && current.count === target.count && current.byPosition.get(target.position) === step
       }
-      void revealDeferredStep(step, sourceKey, controller.signal, isCurrent, page.id, false).then(() => {
+      void revealDeferredStep(step, sourceKey, controller.signal, isCurrent, page.id, false).then(located => {
+        if (located && isCurrent()) didLocate()
         if (localReveal.current?.controller === controller) localReveal.current = null
       })
       return
@@ -999,7 +1015,7 @@ export function ActivityView({
       locateRef.current.frame = null
       if (!current()) return
       if (target.kind === 'observed' && source !== conversationRecords && sourceKey) {
-        locateLoadedRecord(sourceKey, current, false)
+        if (locateLoadedRecord(sourceKey, current, false)) didLocate()
         return
       }
       findNode()?.querySelector<HTMLButtonElement>('.wf-tool-row[aria-expanded="false"]')?.click()
@@ -1012,6 +1028,7 @@ export function ActivityView({
         node.scrollIntoView({ block: 'nearest' })
         anchorRef.current = captureReadingAnchor(feedEl, node)
         markProgrammaticReadingScroll(feedEl, 'navigation')
+        didLocate()
       })
     })
   }
@@ -1135,9 +1152,38 @@ export function ActivityView({
     || needsCurrentWindow)
   const currentActionLabel = needsCurrentWindow && readingWindow.error ? '读取当前记录' : '滚动到最新'
   const floatingFailure = moteMainService ? null : readFailure
-  const readingOverlay = (floatingFailure || needsReturnToLatest) ? (
+  const returnPlace = previousPlace?.scope === readingScope && readingEnabled ? previousPlace : null
+  function returnToReadingPlace(): void {
+    if (!returnPlace || !feedEl) return
+    const original = restoreRulerPlace(feedEl, returnPlace.place)
+    if (!original) {
+      setPreviousPlace({ ...returnPlace, unavailable: true })
+      return
+    }
+    if (locateRef.current.frame !== null) cancelAnimationFrame(locateRef.current.frame)
+    localReveal.current?.controller.abort()
+    readAhead.cancel()
+    const geometry = feedGeometry()!
+    const following = returnPlace.following && !readingWindow.historical && isAtReadingTail(geometry)
+    followRef.current = { ...followRef.current, following, lastScrollTop: geometry.scrollTop }
+    anchorRef.current = following ? null : conversationReadingAnchor(feedEl, undefined, false, [original])
+    markProgrammaticReadingScroll(feedEl)
+    setShowJump(!following)
+    setAtLoadedTail(isAtReadingTail(geometry))
+    setSelectedRecordId(returnPlace.selected)
+    setLocateRequest(null)
+    setPreviousPlace(null)
+    const track = feedEl.querySelector<HTMLElement>('.activity-ruler__track')
+    const focusTarget = track?.getClientRects().length ? track : feedEl
+    focusTarget.focus({ preventScroll: true })
+  }
+  const readingOverlay = (floatingFailure || needsReturnToLatest || returnPlace) ? (
     <div className="activity-feed__overlay">
       {floatingFailure}
+      {returnPlace ? <div className="conversation-ruler__return">
+        <button type="button" onClick={returnToReadingPlace}><SemanticIcon name="navigation.back" size={14} />返回刚才阅读处</button>
+        {returnPlace.unavailable ? <span role="status">原位置当前未显示。回到该段记录后可重试。</span> : null}
+      </div> : null}
       {needsReturnToLatest ? <ConversationLatestButton className="activity-feed__jump" data-conversation-current-entry
         label={currentActionLabel} disabled={!readingEnabled}
         title={readingWindow.held ? '原阅读位置和选区已保留，取消选择或移开当前阅读位置后可滚动到最新' : currentActionLabel}
@@ -1293,7 +1339,7 @@ export function ActivityView({
         feedEl={feedEl} sessionId={sessionId} readingEnabled={readingEnabled} rulerRecords={rulerRecords} placed={placed}
         visibleShells={visibleShells} rulerWindow={rulerWindow} onWindow={setRulerWindow} selectedRecordId={selectedRecordId}
         atCurrentTail={readingEnabled && atLoadedTail && !readingWindow.historical && !readingWindow.currentOutside}
-        selectRulerRecord={selectRulerRecord} hasMore={conversationReading ? readingWindow.hasMore : undefined}
+        selectRulerRecord={record => selectRulerRecord(record, true)} hasMore={conversationReading ? readingWindow.hasMore : undefined}
         pending={readPending && !earlierReadPending} activity={activity.segments} describeSpeaker={describeSpeaker}
         tools={tools} /> : undefined)}
       {renderMoteBody(moteInsertions => (

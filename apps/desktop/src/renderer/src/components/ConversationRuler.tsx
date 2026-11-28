@@ -60,6 +60,7 @@ export function Ruler({
   selectedIndex,
   visible = true,
   band,
+  visibleRange,
   onSelect,
   axes,
   controls,
@@ -73,6 +74,7 @@ export function Ruler({
   selectedIndex: number | null
   visible?: boolean
   band: ReturnType<typeof rulerBand>
+  visibleRange?: { from: number; to: number } | null
   onSelect: (index: number) => void
   /**
    * 与 track 共用一个坐标盒的那些轴，摆在 track 之上。见 render 里的注释。
@@ -115,6 +117,8 @@ export function Ruler({
   const axisLabel = describeRulerAxis(scale)
   const span = describeSpan(scale)
   const range = band ? describeRulerRange(scale, band) : null
+  const firstInView = visibleRange ? visibleRange.from + 1 : band?.startOrdinal
+  const lastInView = visibleRange ? visibleRange.to + 1 : band?.endOrdinal
 
   const feedRect = (): DOMRect | null =>
     trackRef.current?.closest('.activity-feed')?.getBoundingClientRect() ?? null
@@ -215,7 +219,7 @@ export function Ruler({
       if (closeReadout()) { event.preventDefault(); event.stopPropagation() }
       return
     }
-    const next = stepRulerSelection(selectedIndex, event.key, scale.count)
+    const next = stepRulerSelection(selectedIndex ?? (firstInView ? firstInView - 1 : null), event.key, scale.count)
     if (next === null || next === selectedIndex) {
       // Home/End with an existing selection can equal current; still consume the navigation keys so
       // the surrounding scroll container does not also act on them.
@@ -268,8 +272,8 @@ export function Ruler({
         aria-label={axisLabel}
         aria-valuemin={1}
         aria-valuemax={scale.count}
-        aria-valuenow={(selectedIndex ?? 0) + 1}
-        aria-valuetext={selectedText ?? axisLabel}
+        aria-valuenow={selectedIndex !== null ? selectedIndex + 1 : firstInView ?? 1}
+        aria-valuetext={selectedText ?? (firstInView ? `已载入 ${scale.count} 条，正在看第 ${firstInView} 至 ${lastInView} 条` : axisLabel)}
         onClick={handleClick}
         onPointerMove={handlePointerMove}
         onPointerLeave={closeReadout}
@@ -319,9 +323,12 @@ export function Ruler({
 
         </span> : <span className="activity-ruler__span">Record order</span>}
         <span className="activity-ruler__record-state">
-          <span className="activity-ruler__count" title="Loaded records on this timeline" data-loading={pending ? 'true' : undefined}>
-            {scale.count} loaded
+          <span className="activity-ruler__count" title="当前时间尺已载入的记录" data-loading={pending ? 'true' : undefined}>
+            已载入 {scale.count} 条
           </span>
+          {firstInView ? <span className="activity-ruler__in-view" title="当前可见区间在已载入记录中的位置">
+            正在看第 <b>{firstInView}{firstInView !== lastInView ? `–${lastInView}` : ''}</b> 条
+          </span> : null}
           <span className="activity-ruler__pending" role={pending ? 'status' : undefined} aria-live="polite"
             title={pending ? 'Reading records…' : undefined}>
             {pending ? <SemanticIcon name="status.loading" animation="spin" size={12} /> : null}
@@ -340,6 +347,7 @@ export function Ruler({
         onToggle={event => { if (event.target === event.currentTarget) setLegendOpen(event.newState === 'open') }}>
         <h3 id={`${legendId}-title`}>Timeline guide</h3>
         <p className="activity-ruler__guide-scope">Only loaded records appear here. Each source can have unread records between the times shown.</p>
+        <p className="activity-ruler__guide-scope">Select a marker or use the arrow keys on the track to read its original record.</p>
         {reading?.hasMore ? <p className="activity-ruler__guide-scope">Earlier original records remain unread. The edge has no time width or completion percentage.</p> : null}
         <dl className="activity-ruler__guide-keys">
           <div><dt><span className="activity-ruler__guide-swatch" data-key="range" data-axis={scale.axis} />Reading range</dt><dd>The conversation currently in view</dd></div>

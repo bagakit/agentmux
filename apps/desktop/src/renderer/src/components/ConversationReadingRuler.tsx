@@ -36,10 +36,11 @@ export function ConversationReadingRuler({ feedEl, sessionId, readingEnabled, ru
   const ruler = useMemo(() => conversationRulerWindow(rulerRecords, rulerWindow, atCurrentTail ? undefined : visible), [rulerRecords, rulerWindow, visible, atCurrentTail])
   const rulerSelectedIndex = ruler.items.findIndex(record => record.id === selectedRecordId)
   const scale = ruler.scale
-  const band = useMemo(() => {
-    const indices = ruler.items.flatMap((record, index) => visible.has(record.id) ? [index] : [])
-    return rulerBand(scale, indices.length ? { from: Math.min(...indices), to: Math.max(...indices) } : null)
-  }, [ruler.items, scale, visible])
+  const visibleRange = useMemo(() => {
+    const from = ruler.items.findIndex(record => visible.has(record.id))
+    return from < 0 ? null : { from, to: ruler.items.findLastIndex(record => visible.has(record.id)) }
+  }, [ruler.items, visible])
+  const band = rulerBand(scale, visibleRange)
   // Retain confirmed DOM visibility through observation handoff, never message bodies.
   // Register committed shells once. Disclosure registers only added descendants, never a scroll-frame scan.
   useEffect(() => {
@@ -152,6 +153,7 @@ export function ConversationReadingRuler({ feedEl, sessionId, readingEnabled, ru
         scale={scale}
         selectedIndex={rulerSelectedIndex < 0 ? null : rulerSelectedIndex}
         band={band}
+        visibleRange={visibleRange}
         {...(hasMore === undefined ? {} : { reading: { hasMore } })}
         pending={pending}
         recentFraction={ruler.recentFraction}
