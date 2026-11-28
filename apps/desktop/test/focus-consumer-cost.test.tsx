@@ -3,8 +3,10 @@ import { act, useLayoutEffect, useRef } from 'react'
 import type { Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { createWorkspaceLayout } from '@agentmux/layout'
+import { AgentMuxMemoryAgentSessionStore } from '@agentmux/core'
+import { AgentMuxClientEventPublisher } from '../../../packages/core/src/client-event-publisher'
 import type { TopicCategory } from '@agentmux/core/control'
-import type { AppConfig, ScratchTopicSnapshot, SessionSnapshot } from '../src/shared/contracts'
+import type { AgentTimelineItem, AppConfig, ScratchTopicSnapshot, SessionSnapshot } from '../src/shared/contracts'
 import { directoryIdentity, homeZoneId, type SpaceZoneBindings } from '../src/shared/space-addresses'
 import { createClientUiRoot } from './helpers/client-ui-render'
 import { composerConfig, composerSession } from './helpers/composer-dom-fixture'
@@ -20,13 +22,14 @@ import { scratchTopicsScope } from '../src/renderer/src/lib/scratch-topic-snapsh
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
 import { chooseFocusFilter, openFocusFilters } from './fixtures/focus-filter-menu'
 import { focusProjectKey } from '../src/renderer/src/lib/focus-project-lanes'
+import * as focusProjects from '../src/renderer/src/lib/focus-project-lanes'
 import * as focusOrigin from '../src/renderer/src/lib/focus-lane-origin'
 import { mainFocusPresentation } from '../src/renderer/src/lib/focus-tab-projection'
 import { workbenchSelectionCatalog } from '../src/renderer/src/lib/desktop-focus-navigation'
 import { formatSpaceAddress } from '@agentmux/core/sharing'
 
 const observed = vi.hoisted(() => {
-  const counts = { renders: 0, derive: 0, index: 0, project: 0, zones: 0, spaces: 0, bindings: 0, categories: 0, bindingEntries: 0, cachedIndexEntries: 0, indexLookups: 0, menuCategories: 0, categoryFindCalls: 0, categoryComparisons: 0 }
+  const counts = { renders: 0, derive: 0, index: 0, project: 0, zones: 0, spaces: 0, bindings: 0, categories: 0, bindingEntries: 0, cachedIndexEntries: 0, indexLookups: 0, menuCategories: 0, categoryFindCalls: 0, categoryComparisons: 0, visitRows: 0 }
   const arrays = new WeakMap<object, Map<string, object>>(), objects = new WeakMap<object, Map<string, object>>()
   function counted<T extends object>(value: T, name: string): T {
     const cache = arrays.get(value) ?? new Map(); arrays.set(value, cache)
@@ -131,6 +134,72 @@ beforeEach(() => {
   host = document.createElement('div'); document.body.append(host); root = createClientUiRoot(host)
 })
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); document.getElementById('agentmux-window-overlay-host')?.remove(); useAppStore.setState(initial, true); vi.restoreAllMocks(); vi.unstubAllGlobals() })
+
+it.each([16, 1024])('does not reread %i Focus visits after unrelated Store updates and still consumes the original Timeline', async count => {
+  const id = 'original-history-subject', now = Date.now(), original = useAppStore.getState()
+  const history = observed.counted(Array.from({ length: count }, (_, index) => ({ sessionId: id, focusedAt: now - index - 1,
+    identity: { kind: 'agent' as const, hostId: 'local', providerId: 'codex', name: 'Original history subject',
+      workspacePath: original.config!.workspaces[0]!.path, project: { id: 'original-history-project', name: 'Original history project' } } })), 'visitRows')
+  useAppStore.setState({ agentFocus: { ...original.agentFocus, execution: { ...original.agentFocus.execution, history } } })
+  const projection = vi.spyOn(focusProjects, 'deriveRetainedFocusProjects')
+  await render()
+  expect(card('alpha')).not.toBeNull()
+  expect(observed.counts.visitRows).toBeGreaterThanOrEqual(count)
+  observed.reset(); projection.mockClear()
+  const sameDrafts = useAppStore.getState().agentComposerDrafts
+  await act(async () => {
+    for (let index = 0; index < 4; index++) useAppStore.setState({ environmentWarning: `Independent diagnostic ${index}` })
+    useAppStore.setState(state => ({ timelines: { ...state.timelines,
+      unrelated: { agentSessionId: 'unrelated', sourceHostId: 'local', revision: 1, items: [] } } }))
+  })
+  expect(observed.counts.visitRows).toBe(0)
+  expect(projection).not.toHaveBeenCalled()
+  expect(useAppStore.getState().agentComposerDrafts).toBe(sameDrafts)
+  const timeline = { agentSessionId: id, sourceHostId: 'local', revision: 1, items: [] }
+  await act(async () => useAppStore.setState(state => ({ timelines: { ...state.timelines, [id]: timeline } })))
+  expect(projection.mock.calls.some(([, , input]) => input?.timelines?.[id] === timeline)).toBe(true)
+})
+
+it.each([16, 1024])('does not read any of %i distinct Focus Timeline keys for an unrelated Runtime update', async count => {
+  const state = useAppStore.getState(), now = Date.now()
+  const ids = Array.from({ length: count }, (_, index) => `retained-session-${index}`)
+  const related = composerSession(ids.at(-1)!), unrelated = composerSession('outside-retained-visits')
+  const history = ids.map((sessionId, index) => ({ sessionId, focusedAt: now - index - 1,
+    identity: { kind: 'agent' as const, hostId: 'local', providerId: 'codex', name: sessionId,
+      project: { id: 'retained-project', name: 'Retained visits' } } }))
+  const timelines = Object.fromEntries([...ids, unrelated.id].map(id => [id, { agentSessionId: id, sourceHostId: 'local', revision: 0, items: [] }]))
+  const reads = vi.fn(), projection = vi.spyOn(focusProjects, 'deriveRetainedFocusProjects')
+  vi.stubGlobal('__agentmuxFocusTimelineRead', reads)
+  useAppStore.setState({ sessions: [...state.sessions, related, unrelated], timelines,
+    agentFocus: { ...state.agentFocus, execution: { ...state.agentFocus.execution, history } } })
+  await render()
+  expect(reads.mock.calls.map(([id]) => id)).toEqual(ids)
+  reads.mockClear(); projection.mockClear()
+  const owner = new AgentMuxMemoryAgentSessionStore()
+  async function append(session: typeof related) {
+    await owner.compareAndSwap(null, { kind: 'agent', agentSessionId: session.id, hostId: session.hostId, providerId: 'codex',
+      executorId: 'codex', workspacePath: session.workspacePath, run: session.control.run, retiredRuns: [],
+      hookBindingId: `binding-${session.id}`, hookToken: `test-token-${session.id}`, createdAt: now, updatedAt: now })
+    const item: AgentTimelineItem = { id: `item-${session.id}`, agentSessionId: session.id, kind: 'assistant_message',
+      source: 'native-hook', status: 'complete', title: 'Assistant response', createdAt: now, updatedAt: now, content: 'Original message' }
+    const commit = await owner.applyTimelineMutation({ type: 'append', agentSessionId: session.id, item })
+    const publisher = new AgentMuxClientEventPublisher()
+    try {
+      publisher.onEvent(event => { if (event.type === 'agent-timeline') useAppStore.getState().applyEvent({ type: 'core', hostId: session.hostId, event }) })
+      publisher.publishTimeline(commit, { source: 'native-hook', observedAt: now, run: session.control.run }, session.hostId)
+    } finally { publisher.dispose() }
+  }
+  await act(async () => append(unrelated))
+  expect(useAppStore.getState().timelines[unrelated.id]?.revision).toBe(1)
+  expect(reads).not.toHaveBeenCalled()
+  expect(useAppStore.getState().agentComposerDrafts).toBe(state.agentComposerDrafts)
+
+  await act(async () => append(related))
+  const saved = useAppStore.getState().timelines[related.id]
+  expect(saved).toMatchObject({ agentSessionId: related.id, sourceHostId: related.hostId, revision: 1 })
+  expect(reads.mock.calls.map(([id]) => id)).toEqual([related.id])
+  expect(projection.mock.calls.some(([, , input]) => input?.timelines?.[related.id] === saved)).toBe(true)
+})
 
 it('only wakes the original Focus board for Browser names it actually displays', async () => {
   const original = useAppStore.getState()
