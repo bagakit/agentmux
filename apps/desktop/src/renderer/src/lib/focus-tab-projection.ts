@@ -61,17 +61,15 @@ export function mainFocusPresentation(
       : 'The original Space or Zone membership is no longer confirmed. The exact Tab and Region remain available.', references }
 }
 
-/** Resolve an occurrence from authoritative membership, never from the first Session Tab. */
-export function executionFocusPresentation(
-  execution: AgentFocusContext['execution'],
+/** Resolve the original occurrence once for both navigation and rendering. */
+export function executionFocusLocation(
+  execution: Pick<AgentFocusContext['execution'], 'sessionId' | 'reference'>,
   tabs: WorkbenchNavigationTabs,
   catalog: AgentMuxSpaceCatalog | null,
-  onSelect: WorkbenchProjection['onSelect'],
-  level: 'tab' | 'region' = 'tab',
   canonicalAgentSessionId: string | null = execution.sessionId
-): ExecutionFocusPresentation {
-  if (!execution.sessionId) return { projection: null, issue: null, references: [] }
-  if (!catalog) return { projection: null, issue: 'The original work surface directory is still restoring. Its Session and exact reference are kept.', references: [] }
+): { reference?: WorkbenchProjectionSelection; issue: string | null; references: readonly WorkbenchProjectionSelection[] } {
+  if (!execution.sessionId) return { issue: null, references: [] }
+  if (!catalog) return { issue: 'The original work surface directory is still restoring. Its Session and exact reference are kept.', references: [] }
   const semanticRegions = new Set(catalog.regions.filter(region => canonicalAgentSessionId !== null && region.agentSessionId === canonicalAgentSessionId).map(region => region.regionId))
   const references = new Map<string, WorkbenchProjectionSelection>()
   for (const location of catalog.locations) {
@@ -85,18 +83,31 @@ export function executionFocusPresentation(
   const reference = execution.reference ?? (choices.length === 1 ? choices[0] : undefined)
   const confirmed = reference && choices.some(choice => sameWorkbenchProjectionSelection(choice, reference))
   if (!confirmed) return {
-    projection: null, references: choices,
+    references: choices,
     issue: execution.reference
       ? 'The selected Tab or Region occurrence is no longer confirmed. Its exact reference and Session are kept; choose an available location.'
       : choices.length > 1
         ? 'This Session has more than one work surface. Choose the exact location to open in Focus.'
         : 'No work surface occurrence is currently confirmed for this Session. Its identity is kept.'
   }
+  return { reference, issue: null, references: choices }
+}
+
+export function executionFocusPresentation(
+  execution: AgentFocusContext['execution'],
+  tabs: WorkbenchNavigationTabs,
+  catalog: AgentMuxSpaceCatalog | null,
+  onSelect: WorkbenchProjection['onSelect'],
+  level: 'tab' | 'region' = 'tab',
+  canonicalAgentSessionId: string | null = execution.sessionId
+): ExecutionFocusPresentation {
+  const { reference, ...location } = executionFocusLocation(execution, tabs, catalog, canonicalAgentSessionId)
+  if (!reference || !catalog) return { ...location, projection: null }
   return { projection: { entity: level === 'region' ? { kind: 'region', regionId: reference.regionId } : { kind: 'tab', tabId: reference.tabId }, presentationId: FOCUS_WORKBENCH_PRESENTATION_ID,
     displayWorkspaceId: reference.displayWorkspaceId,
     catalog: selectSpatialCatalog(catalog, { displayWorkspaceId: reference.displayWorkspaceId, groupId: reference.groupId, tabId: reference.tabId }),
     selection: [reference], onSelect },
-    issue: null, references: choices }
+    ...location }
 }
 
 /** Resolve the durable Tab that owns a focused execution session. */

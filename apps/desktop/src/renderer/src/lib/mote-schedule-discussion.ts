@@ -2,7 +2,7 @@ import type { ContinuousProgressLoop, ContinuousProgressTarget } from '@agentmux
 import type { ScheduleHistoryEntry } from '@agentmux/core/schedule-rpc'
 import type { SessionSnapshot } from '../../../shared/contracts'
 import type { useAppStore } from '../store'
-import { executionFocusPresentation } from './focus-tab-projection'
+import { executionFocusLocation } from './focus-tab-projection'
 import { scratchTopicsForConfig } from './scratch-topic-snapshots'
 import { agentSessionPresentationIndex } from './session-presentation'
 import { spatialCatalog } from './space-agent-control'
@@ -28,8 +28,8 @@ export function locateScheduleDiscussion(state: ReturnType<typeof useAppStore.ge
     : 'The original discussion is unconfirmed in this workface. Its arrangement is kept.' }
   const sessionId = candidates[0]!.id
   const original = reference ? state.tabs[reference.tabId]?.regions[reference.regionId] : undefined
-  const located = executionFocusPresentation({ sessionId, history: [],
+  const located = executionFocusLocation({ sessionId,
     ...(reference && original?.kind === 'agent' && original.sessionId === sessionId ? { reference } : {}) },
-    state.tabs, spatialCatalog(state, scratchTopicsForConfig(state.config, state.scratchTopicSnapshots) ?? []), () => {}, 'tab', agentSessionId)
-  return { location: located.projection?.selection[0], issue: located.issue }
+    state.tabs, spatialCatalog(state, scratchTopicsForConfig(state.config, state.scratchTopicSnapshots) ?? []), agentSessionId)
+  return { location: located.reference, issue: located.issue }
 }

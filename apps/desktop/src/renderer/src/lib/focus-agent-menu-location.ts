@@ -1,7 +1,7 @@
 import type { AgentMuxSpaceCatalog } from '@agentmux/core/control'
 import type { AgentMenuTarget } from './agent-menu-target'
 import { agentMenuRunMatches, agentMenuSession } from './agent-menu-target'
-import { executionFocusPresentation } from './focus-tab-projection'
+import { executionFocusLocation } from './focus-tab-projection'
 import { scratchTopicsForConfig, type ScratchTopicsSnapshot } from './scratch-topic-snapshots'
 import { spatialCatalog, type SpatialWorkbench } from './space-agent-control'
 import type { WorkbenchProjectionSelection } from './workbench-projection'
@@ -12,9 +12,9 @@ export type FocusAgentSpatialState = SpatialWorkbench & { scratchTopicSnapshots:
 export function focusAgentMenuLocation(state: FocusAgentSpatialState, target: AgentMenuTarget,
   reference?: WorkbenchProjectionSelection) {
   const catalog = spatialCatalog(state, scratchTopicsForConfig(state.config, state.scratchTopicSnapshots) ?? [])
-  const presentation = executionFocusPresentation({ sessionId: target.id, history: [], ...(reference ? { reference } : {}) },
-    state.tabs, catalog, () => {}, 'region', target.control?.agentSessionId ?? null)
-  return { ...presentation, catalog, reference: presentation.projection?.selection[0] }
+  const location = executionFocusLocation({ sessionId: target.id, ...(reference ? { reference } : {}) },
+    state.tabs, catalog, target.control?.agentSessionId ?? null)
+  return { ...location, catalog }
 }
 
 /** Every deferred callback rechecks its original Agent, Run and exact occurrence. */

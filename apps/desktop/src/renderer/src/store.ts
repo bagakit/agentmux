@@ -178,7 +178,7 @@ import type { FileOpenPlacement, FileOpenResult, ConfirmedExistingFileSpace } fr
 import type { EditorRegionMode } from './lib/file-region-presentation'
 import { effectiveFileRegionMode } from './lib/file-region-presentation'
 import { fileSourceEditorWasRequested, prepareFileSurface } from './lib/file-surface-loading'
-import { executionFocusPresentation, FOCUS_WORKBENCH_PRESENTATION_ID } from './lib/focus-tab-projection'
+import { executionFocusLocation, FOCUS_WORKBENCH_PRESENTATION_ID } from './lib/focus-tab-projection'
 import { workbenchProjectionMatches, sameWorkbenchProjectionSelection, type WorkbenchProjection } from './lib/workbench-projection'
 import { projectWorkspaces, workspaceProjectId } from './lib/workspace-projects'
 import { goalProjectContext, goalProjectContextText } from '@agentmux/host/goal-project-context'
@@ -11169,7 +11169,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     if (id && reference && !confirmedFocusReference(state, id, reference)) return false
     const agentFocus = id !== null && !state.sessions.some(session => session.id === id)
       ? focusExecution(state.agentFocus, id, Date.now(), options?.identity) : focusSessionContext(state, id, undefined, reference)
-    set({ agentFocus })
+    if (agentFocus !== state.agentFocus) set({ agentFocus })
     if (!id || options?.navigate === false) return true
     const original = uniqueSessionPresentation(state.sessions, id)
     let catalog: ReturnType<typeof spatialCatalog>
@@ -11178,11 +11178,14 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       state.reportError(error, { kind: 'indeterminate' })
       return false
     }
-    const result = executionFocusPresentation(agentFocus.execution, state.tabs, catalog, () => {}, 'tab',
+    const result = executionFocusLocation(agentFocus.execution, state.tabs, catalog,
       original?.control.kind === 'agent' ? original.control.agentSessionId : original?.id ?? id)
-    const target = result.projection?.selection[0]
+    const target = result.reference
     if (target && get().selectMainRegion(target, state.workbenchSpaceSelection)) {
-      set(current => ({ agentFocus: { ...current.agentFocus, execution: { ...current.agentFocus.execution, reference: target } } }))
+      const currentFocus = get().agentFocus
+      if (!sameWorkbenchProjectionSelection(currentFocus.execution.reference ?? null, target)) {
+        set({ agentFocus: { ...currentFocus, execution: { ...currentFocus.execution, reference: target } } })
+      }
       return true
     }
     if (options?.placeRunning && agentFocus.execution.sessionId === id && !agentFocus.execution.reference &&
