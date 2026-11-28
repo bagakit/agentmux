@@ -48,6 +48,8 @@ import { ConfigOwner } from '../src/main/config-owner'
 import { RuntimeController } from '../src/main/runtime-controller'
 import { registerIpc } from '../src/main/ipc'
 import { DEFAULT_CONFIG } from '../src/main/config-store'
+import { reduceAgentMembershipSnapshot, reduceTerminalMembershipSnapshot } from '../src/renderer/src/lib/session-state'
+import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
 import '../src/preload/index'
 
 afterAll(async () => { vi.restoreAllMocks(); vi.unstubAllEnvs(); await rm(bridge.directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 }) })
@@ -170,23 +172,42 @@ it('actual preload and Main keep healthy Runtime membership available when the s
   const client = { providers: new AgentProviderRegistry(), connectRuntime: vi.fn(), dispose: vi.fn(), onEvent: () => () => {},
     agentSessions: () => [], runtimeIdentity: () => ({ ownership: 'owned' }), runtimeProjection: vi.fn(async () => ({ hostId: 'local',
       subjects: [{ subjectId: 'terminal:local:original-live-terminal', kind: 'terminal', hostId: 'local', workspacePath: bridge.directory, run }] })) }
-  controller.commit({ hosts: [{ id: 'local', config: { id: 'local', kind: 'local', label: 'Local' },
-    client: client as unknown as AgentMuxClient, executionHost: { kind: 'local', dispose: vi.fn() } as never }],
+  const sharedRun = 'same-run-on-two-hosts'
+  const foreignHost = { id: 'other-host', kind: 'local' as const, label: 'Other Host' }
+  const foreignClient = { ...client, runtimeProjection: vi.fn(async () => ({ hostId: 'local', subjects: [{ subjectId: 'terminal:local:' + sharedRun,
+    kind: 'terminal', hostId: 'local', workspacePath: bridge.directory, run: { ...run, runId: sharedRun } }] })) }
+  const config = structuredClone(DEFAULT_CONFIG)
+  config.hosts.push(foreignHost)
+  controller.commit({ hosts: [
+    { id: 'local', config: { id: 'local', kind: 'local', label: 'Local' },
+      client: client as unknown as AgentMuxClient, executionHost: { kind: 'local', dispose: vi.fn() } as never },
+    { id: foreignHost.id, config: foreignHost,
+      client: foreignClient as unknown as AgentMuxClient, executionHost: { kind: 'local', dispose: vi.fn() } as never }],
     removedHostIds: [], reservedHostIds: [], hostSignatures: new Map() })
   controller.reportBindingSaveFailure({ runtimeBindings: new Map([['local', 'original-runtime']]) }, new Error('Independent binding write failed'))
   const path = join(bridge.directory, 'spatial-state.json')
   let dispose: (() => Promise<void>) | undefined
   try {
-    dispose = await registerTestBridge(controller, structuredClone(DEFAULT_CONFIG))
+    dispose = await registerTestBridge(controller, config)
     await writeFile(path, '{')
-    const result = await bridge.api!.sessions.snapshot('local')
+    const result = await bridge.api!.sessions.snapshot()
     expect(client.runtimeProjection).toHaveBeenCalledExactlyOnceWith({ retainedTerminalRunIds: [] })
-    expect(result.observedHostIds).toEqual(['local'])
+    expect(result.observedHostIds).toEqual(['local', foreignHost.id])
     expect(result.sessions).toContainEqual(expect.objectContaining({ id: run.runId, processState: 'running' }))
     expect(result.runtimeEndpointWarnings).toEqual(expect.arrayContaining([
       expect.objectContaining({ hostId: 'local', step: SAVED_TERMINAL_READ_STEP, scope: 'observation', availability: 'connected', code: 'SPATIAL_STATE_READ_UNCONFIRMED' }),
       expect.objectContaining({ hostId: 'local', step: RUNTIME_BINDING_SAVE_STEP, message: 'Independent binding write failed' })
     ]))
     expect(await readFile(path, 'utf8')).toBe('{')
+    const foreign = result.sessions.find(session => session.id === sharedRun)
+    if (foreign?.kind !== 'terminal') throw new Error('The independent Host Terminal must reach the real IPC response')
+    expect(foreign).toMatchObject({ hostId: foreignHost.id, processState: 'running', control: { hostId: foreignHost.id } })
+    const original = { ...foreign, hostId: 'local', processState: 'exited' as const, control: { ...foreign.control, hostId: 'local' } }
+    const tab = createWorkbenchTab('original-ended-tab', { regionId: 'original-ended-region', kind: 'terminal', phase: 'attached',
+      sessionId: sharedRun, workspaceId: 'display-on-other-host' })
+    const state = { sessions: [original], tabs: { [tab.id]: tab }, layouts: {}, timelines: {}, pendingAgentLaunches: {}, viewModes: {} }
+    const merged = reduceTerminalMembershipSnapshot(reduceAgentMembershipSnapshot(state, result), result, new Map([[sharedRun, 'local']]))
+    expect(merged.sessions.find(session => session.id === sharedRun)).toBe(original)
+    expect(merged.tabs[tab.id]).toBe(tab)
   } finally { await rm(path, { force: true }); if (dispose) await dispose(); else await controller.dispose() }
 })

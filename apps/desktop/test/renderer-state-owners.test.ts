@@ -3,6 +3,7 @@ import { fixturePath as _hygiene_fixturePath } from "../scripts/lib/fixture-valu
 import { describe, expect, it } from 'vitest'
 import type { AgentNativeSessionHandle } from '@agentmux/core'
 import type { AgentTimelineItem, RuntimeEvent, SessionSnapshot } from '../src/shared/contracts.js'
+import { SAVED_TERMINAL_READ_STEP } from '../src/shared/contracts.js'
 import { reduceBrowserEvent } from '../src/renderer/src/lib/browser-state.js'
 import {
   reduceDocumentContent,
@@ -1153,5 +1154,24 @@ describe('运行时成员快照收敛 Terminal projection', () => {
 
     expect(next.sessions).toEqual([canonical])
     expect(next.tabs['terminal-view']).toBe(state.tabs['terminal-view'])
+  })
+
+  it('keeps the original ended Run and unconfirmed Regions when another Host has the same Terminal ID', () => {
+    const original = { ...terminal, processState: 'exited' as const }
+    const foreign = { ...terminal, hostId: 'other-host', control: { ...terminal.control, hostId: 'other-host' } }
+    const tab = terminalTab(), state = { sessions: [original], timelines: {}, pendingAgentLaunches: {},
+      tabs: { [tab.id]: tab }, layouts: { 'workspace-1': createWorkspaceLayout('pane', [tab.id]) }, viewModes: {} }
+    const snapshot = { sessions: [foreign], recoveryCandidates: [], runtimeEndpointWarnings: [{ hostId: original.hostId,
+      step: SAVED_TERMINAL_READ_STEP, scope: 'observation' as const, availability: 'connected' as const,
+      code: 'SPATIAL_STATE_READ_UNCONFIRMED', message: 'Original Terminal index unreadable', recovery: 'Retry the original index' }] }
+    const savedHost = new Map([[original.id, original.hostId]])
+    const updated = reduceTerminalMembershipSnapshot(reduceAgentMembershipSnapshot(state, snapshot), snapshot, savedHost)
+    expect(updated.sessions).toEqual([original])
+    expect(updated.tabs[tab.id]).toBe(tab)
+    const unconfirmed = { ...state, sessions: [] }
+    expect(reduceTerminalMembershipSnapshot(unconfirmed, snapshot)).toBe(unconfirmed)
+    expect(reduceTerminalMembershipSnapshot(unconfirmed, snapshot, savedHost)).toBe(unconfirmed)
+    const restored = reduceTerminalMembershipSnapshot(unconfirmed, { ...snapshot, sessions: [foreign, original] }, savedHost)
+    expect(restored.sessions).toEqual([original])
   })
 })
