@@ -55,6 +55,17 @@ export function installTerminalProbe(terminal) {
   }
 }
 
+export function installHiddenProtocolProbe(terminal, expectedReply) {
+  terminal.select(0, terminal.buffer.active.viewportY, 6)
+  let parsed = 0, drawn = 0, replies = 0
+  const observations = [terminal.onWriteParsed(() => parsed++), terminal.onRender(() => drawn++),
+    terminal.onData(bytes => { if (bytes === expectedReply) replies++ })]
+  return {
+    read: () => ({ parsed, drawn, replies, selection: terminal.getSelection(), range: terminal.getSelectionPosition() }),
+    dispose() { for (const observation of observations) observation.dispose() },
+  }
+}
+
 // The passive pixel callback uses the private Main clock, as does the original
 // PTY echo observed by the SDK. It has no OS presentation timestamp.
 export async function installFrameProbe({ payload, sdkPath, socketPath, runId }) {
