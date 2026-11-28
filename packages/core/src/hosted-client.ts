@@ -101,6 +101,7 @@ export async function connectHostedAgentMux<P extends AgentMuxHostedSessionProje
   type Reading = { run: AgentMuxRunRef; afterByte: number; view: 'raw' | 'terminal'; target: AgentMuxHostedAttachmentTarget;
     stream: AgentMuxHostedSubscription; recovering?: Promise<void>; automaticRecoveryAttempted?: boolean; unavailable?: { code: string; message: string } }
   const attached = new Map<string, Reading>()
+  let relayReadingsAwaitingEvents: Map<string, Reading> | undefined
   const fence = (): AgentMuxRuntimeFence => {
     if (!controlOwner) throw new AgentMuxError('Confirm the original semantic owner before another Runtime intent.', 'RUNTIME_UNAVAILABLE')
     return { runtimeId: controlOwner.runtimeId, ownerInstanceId: controlOwner.ownerInstanceId }
@@ -615,6 +616,13 @@ export async function connectHostedAgentMux<P extends AgentMuxHostedSessionProje
       observeSessions('ready')
       reconnectDelay = 100
       reconnectAttempts = 0
+      const relayReadings = relayReadingsAwaitingEvents
+      relayReadingsAwaitingEvents = undefined
+      if (relayReadings) {
+        emit({ type: 'connection-state', state: 'restored', observationOrigin: { kind: 'runtime-connection', boundary: 'consumer-core' },
+          evidence: { source: 'agentmux', observedAt: Date.now() } })
+        void renewRelayAttachments(relayReadings, () => !disposed && !ended && epoch === eventEpoch && admittedControlEpoch === controlEpoch)
+      }
       // Metadata and this event lease are ready. Native projection and reattachment are
       // separate cancellable observations; they cannot hold the durable opening hostage.
       const observeProjection = async (): Promise<void> => {
@@ -831,33 +839,36 @@ export async function connectHostedAgentMux<P extends AgentMuxHostedSessionProje
     } catch (error) { await subscription?.dispose(); throw error }
     finally { clearTimeout(timer); if (openingReaders.get(key) === admission) openingReaders.delete(key) }
   }
+  const renewRelayAttachments = async (readings: ReadonlyMap<string, Reading>, current: () => boolean): Promise<void> => {
+    for (const [key, reading] of readings) {
+      if (!current()) return
+      if (attached.get(key) !== reading || reading.recovering || openingReaders.has(key)) continue
+      try {
+        const afterByte = reading.afterByte
+        const observed = await watchAttachment(reading.target, afterByte, reading.view, false, undefined, key)
+        if (!current()) return
+        if (!attached.has(key)) continue
+        const observation = 'attachment' in observed ? observed.attachment : observed
+        emit({ type: 'terminal-snapshot', ...observation, afterByte,
+          ...('session' in observed ? { agentSessionId: observed.session.agentSessionId } : {}) })
+      } catch (error) {
+        if (!current() || attached.get(key) !== reading) continue
+        emit({ type: 'agent-error', code: 'RUNTIME_ATTACHMENT_UNAVAILABLE', ...(reading.target.kind === 'agent-session' ? { agentSessionId: reading.target.agentSessionId } : {}),
+          message: `Renewing the original output reader is unconfirmed. Its Run and retained output are available for retry. ${error instanceof Error ? error.message : String(error)}`,
+          evidence: { source: 'agentmux', observedAt: Date.now() } })
+      }
+    }
+  }
   const client: Record<string, unknown> = {
     connect,
     ...(options.recheckRelayReader ? { recheckRelayReader: async () => {
+      const epoch = controlEpoch
       const result = await options.recheckRelayReader!()
-      if (result !== 'moved' || disposed) return result
-      const retained = [...attached.entries()]
-      // The original consumer admits a fresh directory before refreshing exact
-      // output readers. A failed replacement leaves existing output readers alive.
+      if (result !== 'moved' || disposed || epoch !== controlEpoch) return result
+      // The previous server-side event lease may still be releasing. Keep the exact
+      // output readers until the same consumer's first successful replacement.
+      relayReadingsAwaitingEvents = new Map(attached)
       await connect()
-      if (disposed || !stream) return
-      emit({ type: 'connection-state', state: 'restored', observationOrigin: { kind: 'runtime-connection', boundary: 'consumer-core' },
-        evidence: { source: 'agentmux', observedAt: Date.now() } })
-      for (const [key, reading] of retained) {
-        if (disposed || attached.get(key) !== reading || reading.recovering || openingReaders.has(key)) continue
-        try {
-          const afterByte = reading.afterByte
-          const observed = await watchAttachment(reading.target, afterByte, reading.view, false, undefined, key)
-          const observation = 'attachment' in observed ? observed.attachment : observed
-          emit({ type: 'terminal-snapshot', ...observation, afterByte,
-            ...('session' in observed ? { agentSessionId: observed.session.agentSessionId } : {}) })
-        } catch (error) {
-          if (disposed || attached.get(key) !== reading) continue
-          emit({ type: 'agent-error', code: 'RUNTIME_ATTACHMENT_UNAVAILABLE', ...(reading.target.kind === 'agent-session' ? { agentSessionId: reading.target.agentSessionId } : {}),
-            message: `Renewing the original output reader is unconfirmed. Its Run and retained output are available for retry. ${error instanceof Error ? error.message : String(error)}`,
-            evidence: { source: 'agentmux', observedAt: Date.now() } })
-        }
-      }
       return result
     } } : {}),
     sessionObservation,
@@ -876,6 +887,7 @@ export async function connectHostedAgentMux<P extends AgentMuxHostedSessionProje
     },
     disconnect: () => {
       observationEnabled = false
+      relayReadingsAwaitingEvents = undefined
       if (retry) { clearTimeout(retry); retry = undefined }
       runtimePreparing = undefined; publicReaderEpoch++
       for (const controller of publicOpenings) controller.abort()
@@ -1011,6 +1023,7 @@ export async function connectHostedAgentMux<P extends AgentMuxHostedSessionProje
     },
     dispose: async () => {
       if (disposed) return
+      relayReadingsAwaitingEvents = undefined
       disposed = true; runtimePreparing = undefined; publicReaderEpoch++; for (const controller of publicOpenings) controller.abort(); publicOpenings.clear(); eventEpoch++; controlEpoch++; openingReaders.clear()
       observationLifetime.abort()
       if (retry) clearTimeout(retry)
