@@ -8,12 +8,14 @@ import { editComposerDraft } from '../src/renderer/src/lib/composer-draft-edits'
 import { useObservedAppStore } from '../src/renderer/src/lib/use-observed-app-store'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { createWorkspaceLayout } from '@agentmux/layout'
+import { indexScratchTopicPaths, scratchTopicDirectoryName, scratchTopicIdFromWorkspacePath } from '@agentmux/host/mote-model'
 import { AgentSessionComposer } from '../src/renderer/src/components/AgentSessionComposer'
 import { ComposerResubmitGuard, RESUBMIT_WINDOW_MS } from '../src/renderer/src/lib/composer-resubmit-guard'
 import { SessionPane } from '../src/renderer/src/components/SessionPane'
 import { WorkspaceWorkbench } from '../src/renderer/src/components/WorkspaceWorkbench'
 import { useAppStore } from '../src/renderer/src/store'
 import { useWorkspaceZoneContext } from '../src/renderer/src/lib/workspace-zone-context'
+import { useLauncherMotePreferences } from '../src/renderer/src/lib/workbench-session-subscriptions'
 import { workbenchNavigationTabs } from '../src/renderer/src/lib/workbench-navigation-catalog'
 import { useWorkbenchObjectLayout } from '../src/renderer/src/hooks/useWorkbenchObjectLayout'
 import { api } from '../src/renderer/src/lib/api'
@@ -535,7 +537,9 @@ it('the mounted Workbench uses its cheap-facts mode cache and preserves invalida
   for (let n = 0; n < 8; n++) await act(async () => useAppStore.setState(state => ({ sessions: state.sessions.map(session => ({ ...session, updatedAt: n + 2 })) })))
   expect(speakerMetadataReads.count).toBe(0)
   expect(walks.mock.calls.length).toBe(0)
-  await act(async () => useAppStore.setState({ config: { ...composerConfig, workspaces: [...composerConfig.workspaces] } }))
+  await act(async () => useAppStore.setState({ config: structuredClone(composerConfig) }))
+  expect(walks.mock.calls.length).toBe(0)
+  await act(async () => useAppStore.setState({ config: { ...composerConfig, workspaces: [scratchWorkspace, ...composerConfig.workspaces] } }))
   expect(walks.mock.calls.length).toBeGreaterThan(0)
   await act(async () => useAppStore.setState(state => ({ viewModes: { ...state.viewModes, [ids[0]!]: 'activity' } })))
   expect(dom.container.querySelector('.activity-feed')).not.toBeNull()
@@ -771,6 +775,155 @@ it.each([1, 16])('retained configuration avoids unrelated Topic refresh commits 
   console.log(JSON.stringify({ count, publication: 'topic', pane: after.pane - before.pane, composer: after.composer - before.composer }))
   expect(after).toEqual(before)
   retained()
+})
+
+it('retained configuration keeps foreground speaker facts stable after a cloned receipt and the next notification', async () => {
+  const { config, retained, render } = await retainedConfigurationScene(1)
+  await render(true)
+  const count = () => rendererPerformance.snapshot().consumers.sessionPane.visible.commits
+  const before = count()
+  await act(async () => useAppStore.getState().setConfig(structuredClone({ ...config, gitHistoryShowTime: false })))
+  const published = count()
+  await act(async () => useAppStore.setState(state => ({ providerCatalogsByHost: { ...state.providerCatalogsByHost } })))
+  console.log(JSON.stringify({ foregroundReceipt: published - before, foregroundFollowing: count() - published }))
+  expect(count()).toBe(before)
+  const changed = structuredClone(config)
+  changed.workspaces[0]!.name = 'Renamed original project'
+  await act(async () => useAppStore.getState().setConfig(changed))
+  expect(count()).toBeGreaterThan(before)
+  retained()
+})
+
+it('retained configuration keeps Host path ambiguity and first logical match semantics confined to each publication', () => {
+  const topic = moteTopic(ordinaryTopicId, 'Original', false)
+  const logical = `${scratchWorkspace.path}/${scratchTopicDirectoryName(topic.id)}`
+  const alias = _hygiene_fixturePath('alias')
+  const original = { ...topic, confirmedDirectoryPaths: [alias, alias], identityDirectoryPath: alias, physicalDirectoryPath: alias }
+  for (const [rows, path, expected] of [
+    [[original], alias, topic.id],
+    [[original, { ...original }], alias, null],
+    [[original, { ...original, id: 'other' }], alias, null],
+    [[topic, { ...topic, readError: 'Unknown' }], logical, topic.id],
+    [[{ ...topic, readError: 'Unknown' }, topic], logical, null],
+    [[{ ...topic, confirmedDirectoryPaths: [] }], logical, null],
+    [[{ ...topic, confirmedDirectoryPaths: [logical] }, { ...topic, physicalDirectoryPath: logical }], logical, null]
+  ] as const) {
+    expect(scratchTopicIdFromWorkspacePath(scratchWorkspace.path, path, rows)).toBe(expected)
+    expect(scratchTopicIdFromWorkspacePath(scratchWorkspace.path, path, indexScratchTopicPaths(rows))).toBe(expected)
+  }
+  const rows = [{ ...topic, physicalDirectoryPath: alias }]
+  const read = () => scratchTopicIdFromWorkspacePath(scratchWorkspace.path, alias, rows)
+  expect(read()).toBe(topic.id)
+  rows[0]!.physicalDirectoryPath = logical
+  expect(read()).toBeNull()
+  rows.push({ ...topic, physicalDirectoryPath: alias })
+  expect(read()).toBe(topic.id)
+})
+
+it('retained configuration follows Launcher Topics outside Scratch, including owner scope changes', async () => {
+  const workspace = composerConfig.workspaces[0]!
+  const snapshot = { scope: topics.scratchTopicsScope(workspace), revision: 1, reading: false, error: null,
+    topics: [moteTopic(ordinaryTopicId, 'Original Mote', true)] }
+  function Launcher() {
+    return <output>{useLauncherMotePreferences(undefined, workspace.id, ordinaryTopicId).moteId}</output>
+  }
+  useAppStore.setState({ config: composerConfig, scratchTopicSnapshots: { [workspace.id]: { ...snapshot, topics: [] } } })
+  await dom.render(<Launcher />)
+  expect(dom.container.textContent).toBe('')
+  await act(async () => useAppStore.setState({ scratchTopicSnapshots: { [workspace.id]: snapshot } }))
+  expect(dom.container.textContent).toBe(ordinaryTopicId)
+  await act(async () => useAppStore.setState({ scratchTopicSnapshots: { [workspace.id]: { ...snapshot, scope: topics.scratchTopicsScope(scratchWorkspace) } } }))
+  expect(dom.container.textContent).toBe('')
+})
+
+it('retained configuration keeps the visible Mote stable during a directory read and follows its new identity', async () => {
+  seedMoteWorkface()
+  const workspaceId = scratchWorkspace.id
+  const snapshot = useAppStore.getState().scratchTopicSnapshots[workspaceId]!
+  await dom.render(<SessionPane sessionId={defaultAgent.id} surfaceKind="agent" interactiveResize={false} visible
+    linkOrigin={{ workspaceId, tabId: defaultTab.id, regionId: defaultTab.layout.activeRegionId }} />)
+  const commits = () => rendererPerformance.snapshot().consumers.sessionPane.visible.commits
+  const before = commits()
+  await act(async () => useAppStore.setState({ scratchTopicSnapshots: { [workspaceId]: { ...snapshot, reading: true } } }))
+  expect(commits()).toBe(before)
+  const changed = moteTopics.map(topic => topic.id === defaultTab.topicId ? { ...topic, title: 'Renamed Mote' } : topic)
+  await act(async () => useAppStore.setState({ scratchTopicSnapshots: { [workspaceId]: { ...snapshot, topics: changed } } }))
+  expect(commits()).toBeGreaterThan(before)
+  expect(dom.draft(defaultAgent.id)).toBe('Default unsent')
+})
+
+it('retained configuration resolves tool and mounted Source file references on their original Hosts', async () => {
+  const runtime = composerConfig.workspaces[0]!
+  const resource = { ...runtime, id: 'resource', hostId: 'remote' }
+  const session = { ...composerSession('bound'), workPlacement: { agentHostId: 'local', resourceHostId: resource.hostId },
+    toolExecution: { bindingId: 'original', resourceHostId: resource.hostId, resourceRuntimeId: 'resource-runtime', workspacePath: resource.path } }
+  useAppStore.setState({ config: { ...composerConfig, messageToolInitialLayout: 'two-line',
+    hosts: [...composerConfig.hosts, { id: resource.hostId, kind: 'ssh', label: 'Remote host', hostname: 'resource-proof' }],
+    workspaces: [runtime, resource] }, sessions: [session], lastActiveFileByWorkspace: { workspace: 'local.txt', resource: 'remote.txt' } })
+  const reference = (name: string) => dom.container.querySelector(`button[aria-label="Reference ${name}.txt"]`)
+  await dom.render(<AgentSessionComposer sessionId={session.id} visible />)
+  expect(reference('remote')).not.toBeNull()
+  expect(reference('local')).toBeNull()
+  await act(async () => useAppStore.setState({ sessions: [{ ...session, workPlacement: { ...session.workPlacement, resourceHostId: null } }] }))
+  expect(reference('remote')).toBeNull()
+  expect(reference('local')).toBeNull()
+  const target = { hostId: 'source', target: { reference: { runtimeId: 'source', spaceId: 'original-space' },
+    regionId: 'original-region', runtimeId: 'source', agentSessionId: session.id, expectedRun: session.control.run } }
+  await dom.render(<AgentSessionComposer sessionId={session.id} source={{ target, session }} resourceWorkspaceId={runtime.id} visible />)
+  expect(reference('local')).not.toBeNull()
+  expect(reference('remote')).toBeNull()
+})
+
+it.each([1, 16])('retained configuration shares the first Scratch lookup across %i Composers and skips reading and status changes', async count => {
+  const sessions = Array.from({ length: count }, (_, index) => composerSession(`scratch-owner-${index}`))
+  const config = { ...composerConfig, workspaces: [scratchWorkspace, ...composerConfig.workspaces] }
+  let paths = 0
+  const directory = Array.from({ length: 128 }, (_, index) => ({
+    ...moteTopic(`launcher:probe-${index}`, 'Probe', false),
+    get confirmedDirectoryPaths() { paths++; return [_hygiene_fixturePath(`other-${index}`)] }
+  }))
+  const snapshot = { scope: topics.scratchTopicsScope(scratchWorkspace), revision: 1, reading: false, error: null, topics: directory }
+  useAppStore.setState({ config, sessions, scratchTopicSnapshots: {},
+    viewModes: {},
+    agentComposerDrafts: Object.fromEntries(sessions.map(({ id }) => [id, `Draft ${id}`])) })
+  const lookups = vi.spyOn(topics, 'scratchTopicsForConfig')
+  const present = (visible: boolean) => dom.render(<>{sessions.map(({ id }) => <AgentSessionComposer key={id} sessionId={id} visible={visible} />)}</>)
+  await present(true)
+  await present(false)
+  const editors = [...dom.container.querySelectorAll('.ProseMirror')]
+  expect(editors).toHaveLength(count)
+  lookups.mockClear()
+  const idle = checks().composer
+  const initialRead = { ...snapshot, reading: true, topics: null }
+  await act(async () => useAppStore.setState({ scratchTopicSnapshots: { [scratchWorkspace.id]: initialRead } }))
+  expect.soft(checks().composer).toBe(idle)
+  await act(async () => useAppStore.setState(state => ({ providerCatalogsByHost: { ...state.providerCatalogsByHost } })))
+  expect.soft(lookups.mock.calls.length).toBe(0)
+  await act(async () => useAppStore.setState({ scratchTopicSnapshots: { [scratchWorkspace.id]: snapshot } }))
+  const first = paths
+  paths = 0
+  lookups.mockClear()
+  await act(async () => useAppStore.getState().setConfig(structuredClone({ ...config, gitHistoryShowTime: false })))
+  await act(async () => useAppStore.setState(state => ({ providerCatalogsByHost: { ...state.providerCatalogsByHost } })))
+  expect.soft(lookups.mock.calls.length).toBe(0)
+  lookups.mockClear()
+  const before = checks()
+  await act(async () => useAppStore.setState({ scratchTopicSnapshots: { [scratchWorkspace.id]: { ...snapshot, reading: true } } }))
+  const reading = paths, readingChecks = checks().composer - before.composer
+  paths = 0
+  await act(async () => useAppStore.getState().applyEvent({ type: 'core', hostId: sessions[0]!.hostId, event: {
+    type: 'agent-status', agentSessionId: sessions[0]!.id, state: 'working',
+    evidence: { source: 'native-hook', observedAt: Date.now(), run: sessions[0]!.control.run }
+  } }))
+  expect(dom.container.querySelectorAll('[aria-label="Interrupt the current turn"]')).toHaveLength(1)
+  const status = paths, rereads = lookups.mock.calls.length
+  paths = 0
+  await act(async () => useAppStore.setState({ scratchTopicSnapshots: { [scratchWorkspace.id]: { ...snapshot, topics: [...directory] } } }))
+  console.log(JSON.stringify({ count, first, reading, readingChecks, status, rereads, refreshed: paths }))
+  expect({ first, reading, readingChecks, status, rereads, refreshed: paths }).toEqual({
+    first: directory.length, reading: 0, readingChecks: 0, status: 0, rereads: 0, refreshed: directory.length
+  })
+  expect([...dom.container.querySelectorAll('.ProseMirror')]).toEqual(editors)
 })
 
 it('retained configuration refreshes the original prompt menu without replacing active input', async () => {

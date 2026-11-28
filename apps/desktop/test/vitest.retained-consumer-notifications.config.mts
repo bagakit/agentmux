@@ -11,7 +11,13 @@ const configurationInverses = {
   'raw-topic-snapshot': ['components/AgentSessionComposer.tsx', 'const { runtimeWorkspace, resource } = useObservedAppStore',
     "useObservedAppStore('composer', visible, consumerScope, state => state.scratchTopicSnapshots)\n  const { runtimeWorkspace, resource } = useObservedAppStore"],
   'ignore-host': ['lib/use-observed-app-store.ts', 'prior?.hosts !== next?.hosts', 'false'],
-  'ignore-topic': ['components/AgentSessionComposer.tsx', ' || snapshots !== scratchTopicSnapshots', '']
+  'ignore-topic': ['components/AgentSessionComposer.tsx', ' || directory !== scratch?.topics', ''],
+  'raw-mode-workspaces': ['lib/session-presentation.ts', 'const facts = [sessionPresentationSettings(state)?.workspaces,', 'const facts = [state.config?.workspaces,'],
+  'read-empty-directory': ['lib/scratch-topic-snapshots.ts', 'return snapshot?.topics ? snapshot : undefined', 'return snapshot'],
+  'notify-empty-directory': ['lib/use-observed-app-store.ts', 'if (previous === current) return false', 'return previous !== current'],
+  'raw-workspaces': ['lib/conversation-sender-details.ts', 'const membership = sessionPresentationSettings(state)?.workspaces', 'const membership = state.config?.workspaces'],
+  'repeat-directories': ['components/AgentSessionComposer.tsx', 'const paths = publishedScratchTopicPaths(topics)', 'const paths = topics'],
+  'repeat-status': ['components/AgentSessionComposer.tsx', '[session?.kind, session?.hostId, session?.workspacePath, Boolean(source)', '[session, session?.kind, session?.hostId, session?.workspacePath, Boolean(source)']
 } as const
 const configurationInverse = process.env.AGENTMUX_RETAINED_CONFIGURATION_INVERSE as keyof typeof configurationInverses | undefined
 if (configurationInverse) assert.ok(Object.hasOwn(configurationInverses, configurationInverse))
@@ -100,7 +106,7 @@ export default defineConfig({ ...base, cacheDir: '.tmp/retained-consumer-notific
     }
     if (path === 'apps/desktop/src/renderer/src/lib/conversation-sender-details.ts') {
       if (speakerInverse === 'forget-project-membership') {
-        const membership = 'value = [state.config?.workspaces, ...speakerIds.flatMap(id => {'
+        const membership = 'value = [membership, ...speakerIds.flatMap(id => {'
         assert.equal(code.split(membership).length - 1, 1)
         code = code.replace(membership, 'value = [undefined, ...speakerIds.flatMap(id => {')
         speakerMutated = true
