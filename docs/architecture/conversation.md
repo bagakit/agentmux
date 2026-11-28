@@ -290,7 +290,7 @@ Core 语义窗口、已呈现布局与视口是三个不同的范围。取得完
 - **首窗与时间范围的覆盖补读**（[session-conversation-window.ts](../../apps/desktop/src/renderer/src/lib/session-conversation-window.ts)）。首次打开 Current 后，在默认 24 小时的覆盖时长内最多再补 2 页（连同首页共 3 页）；用户扩大时间范围时最多再补 3 页。每页的条数为 `min(100, floor((1200 − 已接受记录数) ÷ 来源数))`。补读使用 `preserveCurrent`：只扩展较早的上下文，绝不逐出读者正在看的最新记录；窗口装不下时这一批就结束。出现错误、保护中（held）、阅读停用、来源绑定改变、没有更多记录、已覆盖所选时长、窗口已满、窗口之外已有更新的记录或用户缩小时间范围时，剩余额度清零。回到 Current、显式切换 Current／Previous source、记录定位与显式的 Earlier／Newer 也先清零当前批次。新打开的普通当前窗按首次打开开始一批；回到同一窗和按版本 anchor 读取沿各自的续读位置。
 - **方向性补读**（[`useConversationReadAhead`](../../packages/client-ui/src/lib/use-conversation-read-ahead.ts)）。Desktop 和 Mobile 根据各自视口判断手势是否接近阅读边缘，并同时上报正文高度及距边缘的距离。贴边时距离可保持不变，正文高度仍能证明读到了新的可读空间。共同 Reader 依据已接纳窗的游标串行读取。一份需求最多读取一个 Core 窗口对应的页数，双向预读都使用 `preserveCurrent`。可读储备没有增长、达到保留预算或已移动窗口时，结束当前预读。共同 Reader 把 Core 的 `AGENT_CONVERSATION_WINDOW_FULL` 映射到发起预读的方向，两端继续消费原窗和该方向的原游标。需求的取消与正文保护归[连续回翻的渐进加载](../design/behavior/conversation-mode.md#连续回翻的渐进加载)。
 
-一个阅读位置只有一个在途读取，显式返程优先。Desktop 和 Mobile 的会话阅读入口用 `retainLatest` 打开 Core 窗口。在 Earlier 返回前重新贴底，Desktop 依据结果的游标决定是否接入较早正文或恢复已保留的最新页。共享 Reader 消费 `navigation.latest` 先接纳最新正文，随后沿原切点补齐新增。合法页提交后的几何反馈只推进原有的方向阅读。行为约束见 [History 阅读面](../design/behavior/conversation-mode.md#history-使用共同对话阅读面)。
+一个阅读位置只有一个在途读取。主动反向且已展示的原窗有对应游标时，共享 Reader 用该游标接替在途的方向读页。被接替的页若先到 Core，Reader 重放同一窗并沿其已确认的新游标继续。Desktop 和 Mobile 的会话阅读入口用 `retainLatest` 打开 Core 窗口。共享 Reader 消费 `navigation.latest` 先接纳最新正文，随后沿原切点补齐新增。合法页提交后的几何反馈只推进原有的方向阅读。行为约束见 [History 阅读面](../design/behavior/conversation-mode.md#history-使用共同对话阅读面)。
 
 覆盖补读从实际阅读区所属 document 的呈现机会之后开始，沿同一 Reader 读取。显式 Earlier 接管已经发出的同向页时沿用原在途操作和窗版本，同时推进当前用户意图，阻止迟到的首次来源发现替换窗口。仅当 Core 确认原页因保留当前记录的预算无法接纳时，才沿同一原游标续一次普通 Earlier。
 
@@ -299,6 +299,8 @@ Core 语义窗口、已呈现布局与视口是三个不同的范围。取得完
 Core Reader 为每个 view 保留一份位置索引（[conversation-reader.ts](../../packages/core/src/conversation-reader.ts) 的 `HistoryPosition`），只记录实际访问过的页：该页的输入位置（Provider 提供 `replayCursor` 时带上它）、limit、切点和各来源的原序边界。已访问的历史页保存 native 首末记录 ID、条数和原序记录版本摘要，以及 captured 首末序号、条数和原序记录位置摘要。没有 `replayCursor` 的原生首页保留原先读到的页快照对象。
 
 按原序选取的 captured 页记录准确的原物理成员和每个来源的继续位置。续页以首窗已确认的切点冻结成员，补录或后到归属仍沿原 changes 路径推进。向下返程及返回最新使用同一批已接纳成员。
+
+新 captured 流在首次原写提交后建立原序根，后续沿原写增量维护。普通首窗由 Store 推进未建或落后的派生原序，每次最多处理一个有界区间，后台区间之间交还执行机会。旧库某条历史正文已退休时，可从仍有确证的当前记录版本建立新切点。准备期间首窗保留可读原文并标明原序未确认，已接纳的旧窗沿原切点和原游标续读。`conversation.inspect`、CLI 和两种正文投影复用同一 Store 选择。派生写在单独的 SQLite 连接提交，原写的回执不依赖索引工作。
 
 源的原页可以在独立首窗接入或活跃变化时加入位置索引。窗内不再有该源的正文时，Reader 沿实际淘汰的一侧找回该源最近的原位置，继续使用该页的原成员；已确认但未访问的 Earlier 尾部仍使用原页的续位。方向游标绑定原 view、修订和实际相邻页号，完整读取位置从这个 view 的索引取得。两个来源的相邻位置相同才共读原页，其余分别沿各自位置读取。已保留最新页仍沿原窗直接返回。
 
