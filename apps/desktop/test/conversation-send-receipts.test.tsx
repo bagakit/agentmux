@@ -88,8 +88,8 @@ it('renders the selected screenshot once from the exact resource in the new huma
   const native: AgentSessionHistoryPage = { ...page(), items: [{ ...page().items[0]!, contentParts: [{ kind: 'text', text: wire }, { kind: 'resource', resourceType: 'image', reference }],
     conversation: { adoptedInput: { key }, nativeInput: { source: nativeSource, semanticItemId: target.source.recordId, textMessage: true, messageId, images: [evidence] } } }] }
   const readPastedImage = vi.fn(async () => ({ dataUrl: reference }))
-  const readHistoryResource = vi.fn(async (request: AgentSessionHistoryResourceRequest) => ({ ...request, reference,
-    result: { status: 'read' as const, mimeType: evidence.mimeType, dataBase64: png } }))
+  const readHistoryResource = vi.fn(async (request: AgentSessionHistoryResourceRequest) => ({ ...request, reference: request.expectedReference,
+    result: { status: 'read' as const, mimeType: evidence.mimeType, dataBase64: png, byteLength: evidence.byteLength, width: 1, height: 1 } }))
   await draw(item, {}, { native, images: { readPastedImage, readHistoryResource } })
   const body = element.querySelector('.log-turn__body')!
   expect(element.querySelectorAll('.log-turn')).toHaveLength(1)
@@ -109,8 +109,6 @@ it('renders the selected screenshot once from the exact resource in the new huma
   const reread: AgentSessionHistoryPage = { ...native, items: native.items.map(record => ({
     ...record, contentParts: record.contentParts.map((part, index) => index === 1 && part.kind === 'resource' ? { ...part, reference: newReference } : part)
   })) }
-  readHistoryResource.mockImplementation(async request => ({ ...request, reference: request.expectedReference,
-    result: { status: 'read' as const, mimeType: evidence.mimeType, dataBase64: png } }))
   await draw(structuredClone(item), {}, { native: reread, images: { readPastedImage, readHistoryResource } })
   expect(readHistoryResource).toHaveBeenCalledTimes(2)
   expect(readHistoryResource).toHaveBeenLastCalledWith(expect.objectContaining({ expectedReference: newReference }))
