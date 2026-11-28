@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { existsSync } from 'node:fs'
+import { closeSync, existsSync, openSync, writeSync } from 'node:fs'
 import { chmod, lstat, mkdtemp, mkdir, readFile, readdir, realpath, rename, rm, symlink, unlink, writeFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { basename, dirname, join } from 'node:path'
@@ -12,8 +12,21 @@ const control = vi.hoisted(() => ({ directoryFailure: '', afterTarget: '', avail
   beforeRecord: undefined as ((path: string) => Promise<void>) | undefined,
   backupRate: undefined as number | undefined,
   backupProgress: undefined as ((info: import('node:sqlite').BackupProgressInfo) => void) | undefined,
-  afterBackup: undefined as (() => void) | undefined,
+  afterBackup: undefined as ((file: string) => void) | undefined,
+  holdCheck: undefined as ((worker: import('node:worker_threads').Worker) => void) | undefined,
   beforeBackup: undefined as undefined | (() => Promise<void>) }))
+// Hold the real worker at startup. Its original entry, candidate and result stay unchanged.
+vi.mock('node:worker_threads', async original => {
+  const threads = await original<typeof import('node:worker_threads')>()
+  return { ...threads, Worker: class extends threads.Worker {
+    constructor(entry: URL, options: import('node:worker_threads').WorkerOptions) {
+      const hold = basename(options.workerData) === 'mutex.sqlite' ? undefined : control.holdCheck
+      const pause = "import { parentPort } from 'node:worker_threads'; await new Promise(resolve => parentPort.once('message', resolve))"
+      super(entry, hold ? { ...options, execArgv: ['--import', 'data:text/javascript,' + encodeURIComponent(pause)] } : options)
+      if (hold) this.once('online', () => hold(this))
+    }
+  } }
+})
 vi.mock('node:fs', async original => {
   const fs = await original<typeof import('node:fs')>()
   return { ...fs, statfsSync: (path: string, options: { bigint: true }) => control.availableBytes === undefined ? fs.statfsSync(path, options)
@@ -39,7 +52,7 @@ vi.mock('node:sqlite', async original => {
       ...options, ...(control.backupRate === undefined ? {} : { rate: control.backupRate }),
       progress(info) { control.backupProgress?.(info); options?.progress?.(info) }
     })
-    control.afterBackup?.()
+    control.afterBackup?.(path)
     return pages
   } }
 })
@@ -53,6 +66,7 @@ import { grokRecoveryFiles } from '../src/providers/grok-history.js'
 import { recoveryDirectorySource, recoveryDigest, hashRecoveryFile } from '../src/storage-recovery.js'
 import { semanticRecoverySource } from '../src/storage-recovery-sources.js'
 import { mintObjectId } from '../src/object-id.js'
+import { DurableAgentMuxMessageQueue } from '../src/agent-global-message-queue.js'
 import { AgentMuxControlServer } from '../src/public-rpc-server.js'
 import { connectAgentMuxRpc } from '../src/public-rpc-client.js'
 
@@ -68,7 +82,7 @@ function fileSource(id: string, path: string) {
 }
 afterEach(async () => {
   control.directoryFailure = ''; control.afterTarget = ''; control.availableBytes = undefined; control.beforeBackup = undefined; control.beforeRecord = undefined
-  control.backupRate = undefined; control.backupProgress = undefined; control.afterBackup = undefined
+  control.backupRate = undefined; control.backupProgress = undefined; control.afterBackup = undefined; control.holdCheck = undefined
   for (const value of owners.splice(0)) await value.dispose()
   for (const path of roots.splice(0)) await rm(path, { recursive: true, force: true })
 })
@@ -227,6 +241,78 @@ it('backs off repeatedly stalled SQLite while a newly dirty owner still captures
       expect(copy.prepare('SELECT value FROM original WHERE id = 0').get()?.value).toBe(totalWrites)
     } finally { copy.close() }
   } finally { vi.useRealTimers(); writer.close() }
+})
+
+it.each(['sessions', 'messages'])('admits original input while %s backup integrity verification is held', async source => {
+  const path = await root(), store = new AgentMuxFileAgentSessionStore(join(path, 'sessions.sqlite'))
+  const queue = new DurableAgentMuxMessageQueue(join(path, 'messages.ndjson'))
+  const expectedRun = { runId: 'original-run' }
+  const save = (submissionId: string) => queue.savePromptInput({
+    key: { kind: 'prompt', agentSessionId: 'recipient', expectedRun, submissionId },
+    admissionIntent: { kind: 'manual-actor', expectedRun }, execution: 'immediate',
+    environment: { providerId: 'codex', executorId: 'codex' }, source: { kind: 'prompt', authorHuman: true, prompt: 'Original' }
+  })
+  await store.loadMetadata()
+  await save('prior')
+  const live = source === 'sessions' ? store.path : queue.path
+  const db = new DatabaseSync(live)
+  try { db.exec('CREATE TABLE unrelated (payload BLOB); INSERT INTO unrelated VALUES (zeroblob(4194304))') }
+  finally { db.close() }
+  const recovery = owner(path, [source === 'sessions' ? sessionRecoverySource(store) : queue.storageRecoverySource()])
+  const checks: string[] = []
+  const prepare = DatabaseSync.prototype.prepare
+  const spy = vi.spyOn(DatabaseSync.prototype, 'prepare').mockImplementation(function (this: DatabaseSync, sql) {
+    if (/quick_check/i.test(sql)) checks.push(sql)
+    return prepare.call(this, sql)
+  })
+  let signal!: (worker: import('node:worker_threads').Worker) => void
+  const checking = new Promise<import('node:worker_threads').Worker>(resolve => { signal = resolve })
+  control.holdCheck = signal
+  const capture = recovery.capture()
+  const worker = await Promise.race([checking, capture.then(() => null)])
+  try {
+    expect(worker, 'the Host may not scan the whole database on its input thread').toBeTruthy()
+    expect(recovery.status().state).toBe('capturing')
+    const saved = await save('during-check')
+    expect(saved?.intent.key).toMatchObject({ submissionId: 'during-check', expectedRun })
+    const reopened = new DurableAgentMuxMessageQueue(queue.path)
+    expect(await reopened.inspectInput({ key: saved!.intent.key })).toEqual(saved)
+    expect(recovery.status().state).toBe('capturing')
+  } finally {
+    control.holdCheck = undefined
+    worker?.postMessage('continue')
+    spy.mockRestore()
+  }
+  expect((await capture).gaps).toEqual([])
+  expect(checks).toEqual([])
+})
+
+it.each(['sessions', 'messages'])('rejects a %s candidate whose identity is intact but integrity is broken', async source => {
+  const path = await root(), store = new AgentMuxFileAgentSessionStore(join(path, 'sessions.sqlite'))
+  const queue = new DurableAgentMuxMessageQueue(join(path, 'messages.ndjson'))
+  await store.loadMetadata()
+  await queue.readConversationInputCut('recipient')
+  const recovery = owner(path, [source === 'sessions' ? sessionRecoverySource(store) : queue.storageRecoverySource()])
+  const original = await recovery.capture()
+  expect(original.gaps).toEqual([])
+  const target = source === 'sessions' ? 'database' : 'journal'
+  control.afterBackup = file => {
+    if (basename(file) !== target + '.sqlite') return
+    // Break a private B-tree page, keeping the application ID, schema and identity readable.
+    const db = new DatabaseSync(file)
+    let offset: number
+    try {
+      db.exec('CREATE TABLE probe (n INTEGER)')
+      const rootPage = db.prepare("SELECT rootpage FROM sqlite_schema WHERE name='probe'").get()!.rootpage
+      offset = (Number(rootPage) - 1) * Number(db.prepare('PRAGMA page_size').get()!.page_size)
+    } finally { db.close() }
+    const fd = openSync(file, 'r+')
+    try { writeSync(fd, Buffer.from([0]), 0, 1, offset) } finally { closeSync(fd) }
+  }
+  const broken = await recovery.capture()
+  expect(broken.gaps).toEqual([expect.objectContaining({ sourceId: source === 'sessions' ? 'core.sessions' : 'core.message-intents' })])
+  expect((await recovery.readManifest(broken.generationId)).manifest.sources.flatMap(item => item.members.map(m => m.id))).not.toContain(target)
+  expect((await recovery.inspect(original.generationId)).manifestHash).toBe(original.manifestHash)
 })
 
 it('captures the full original physical database including private future tables, incarnation and historical rows', async () => {
