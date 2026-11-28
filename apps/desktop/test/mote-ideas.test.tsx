@@ -42,6 +42,20 @@ beforeEach(() => {
 afterEach(async () => { await app.dispose() })
 
 describe('original Ideas request and feedback owners', () => {
+  it('names the current Mote in an empty Ideas library', async () => {
+    vi.spyOn(api.files, 'readPublic').mockImplementation(async params => publicRead(params))
+    vi.mocked(api.files.listPublic).mockImplementation(async params => {
+      const topic = moteTopics.find(value => params.zoneId === homeZoneId(directoryIdentity(scratchWorkspace.hostId, value.directoryPath)))!
+      return moteDirectoryListing(params, scratchTopicDirectoryName(topic.id), [])
+    })
+    await app.mount()
+    await ideas()
+    const empty = panel().querySelector('.mote-ideas__empty')!
+    const primary = moteTopics.find(topic => topic.id === PMO_TEAMS_TOPIC_ID)!
+    expect(empty.textContent).toContain('No notes yet')
+    expect(empty.textContent).toContain(primary.title)
+    expect(empty.textContent).not.toContain('Club')
+  })
   it('reads only on explicit preparation and creates a real editable sourced request, preserving original work', async () => {
     const read = vi.spyOn(api.files, 'readPublic').mockImplementation(async params => publicRead(params))
     const history = vi.spyOn(api.sessions, 'historyPage'), goals = vi.spyOn(api.demands, 'list')

@@ -209,6 +209,17 @@ it.each([false, true])('actual chooser keyboard menu archives only its explicit 
   await moteClick(button('Restore Mote', app.panel()))
   expect(choice(customMoteId)).not.toBeNull(); expect(target()).toEqual(saved); quiet(before)
 })
+it('the real chooser names its archive toggle for Motes', async () => {
+  selected(); await app.mount()
+  const before = useAppStore.getState()
+  const showArchived = button('Show archived Motes', app.panel())
+  expect(showArchived.getAttribute('aria-pressed')).toBe('false')
+  await moteClick(showArchived)
+  expect(showArchived.getAttribute('aria-pressed')).toBe('true')
+  expect(api.scratch.setMoteArchived).not.toHaveBeenCalled()
+  quiet(before)
+})
+
 it('keyboard menu cancellation returns the original row and late Archive does not steal a newer input focus', async () => {
   selected(); await app.mount(); const original = choice(customMoteId)!
   await act(async () => original.focus()); let content = await menu(original, true)
