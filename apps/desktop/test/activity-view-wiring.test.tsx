@@ -46,6 +46,11 @@ async function fixture() {
   const openGroup = async () => {
     await vi.waitFor(async () => { await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)) }); expect(host.querySelector('.wf-head'), host.textContent ?? '').not.toBeNull() })
     await act(async () => host.querySelector<HTMLButtonElement>('.wf-head')!.click())
+    // The expanded group mounts its original steps on a later frame.
+    await vi.waitFor(async () => {
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)) })
+      expect(host.querySelector('[data-observation-step-id]')).not.toBeNull()
+    })
   }
   return { ...f, host, root, item, draw, openGroup, copied }
 }

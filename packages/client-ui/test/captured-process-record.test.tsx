@@ -86,14 +86,25 @@ it('shows truncation only for a bounded diff and keeps visible add/remove marker
   }
 })
 
-it('opens a large original edit with a bounded preview and complete original Copy', async () => {
+it.each(['large write', 'long context'])('opens a %s with a bounded preview and complete original Copy', async scenario => {
   const { host, render } = surface(), original = recordedToolEdit('original-session')
   const copy = vi.spyOn(platform, 'copyText').mockResolvedValue(true)
-  const item = { ...original, toolInput: JSON.stringify({ file_path: 'src/answer.ts', old_string: '', new_string: 'x\n'.repeat(180000) }) }
+  const prefix = 'kept line\n'.repeat(220)
+  const change = scenario === 'large write' ? { old_string: '', new_string: 'x\n'.repeat(180000) }
+    : { old_string: prefix + 'original answer', new_string: prefix + 'revised answer' }
+  const item = { ...original, toolInput: JSON.stringify({ file_path: 'src/answer.ts', ...change }) }
   const record = projectConversationReading({ agentSessionId: item.agentSessionId, timeline: { agentSessionId: item.agentSessionId, revision: 1, items: [item] } }).records[0]!
   await render(<CapturedProcessRecord record={record} located />)
-  expect(host.querySelectorAll('.log-diff__line')).toHaveLength(200)
-  expect(host.querySelector('.log-diff__truncated')?.textContent).toBe('Diff truncated at 200 lines.')
+  if (scenario === 'large write') {
+    expect(host.querySelectorAll('.log-diff__line')).toHaveLength(200)
+    expect(host.querySelector('.log-diff__truncated')?.textContent).toBe('Diff truncated at 200 lines.')
+  } else {
+    expect(host.querySelectorAll('.log-diff__line')).toHaveLength(6)
+    expect(host.querySelector('.log-diff__line--hunk')?.textContent).toContain('217 unchanged lines')
+    expect(host.querySelector('.log-diff__line--removed')?.textContent).toBe('-original answer')
+    expect(host.querySelector('.log-diff__line--added')?.textContent).toBe('+revised answer')
+    expect(host.querySelector('.log-diff__truncated')).toBeNull()
+  }
   expect(host.querySelector('[aria-label="Copy tool input"]')).toBeNull()
   await act(async () => { const details = host.querySelector('details')!; details.open = true; details.dispatchEvent(new Event('toggle')) })
   await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Copy tool input"]')!.click())

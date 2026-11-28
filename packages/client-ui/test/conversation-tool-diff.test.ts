@@ -87,6 +87,37 @@ it('formats requested replacements and keeps shared prefix and suffix as context
   expect(diff.lines).toEqual([{ kind: 'context', text: 'prefix' }, { kind: 'removed', text: 'old' }, { kind: 'added', text: 'new' }, { kind: 'context', text: 'suffix' }])
   expect(diff.filePath).toBe('src/answer.ts'); expect(diff.truncated).toBe(false)
 })
+
+it('reserves the preview for changes even after a long shared prefix and before a long tail', () => {
+  const text = (value: string) => 'same\n'.repeat(180000) + `a\nb\nc\n${value}\nd\ne\nf\n` + 'tail\n'.repeat(250)
+  const preview = toolEditDiff({ edits: [{ before: text('old'), after: text('new') }] })!
+  expect(preview.truncated).toBe(false)
+  expect(preview.lines.map(line => line.text)).toEqual([
+    '… 180000 unchanged lines', 'a', 'b', 'c', 'old', 'new', 'd', 'e', 'f', '… 250 unchanged lines'
+  ])
+  expect(changes(preview.lines)).toEqual([{ kind: 'removed', text: 'old' }, { kind: 'added', text: 'new' }])
+})
+
+it('does not paint an unchanged middle as a replacement or lose the second edit', () => {
+  const text = (value: string) => value + '\n' + 'kept\n'.repeat(220) + value + '2'
+  const preview = toolEditDiff({ edits: [{ before: text('old'), after: text('new') }] })!
+  expect(preview.truncated).toBe(false)
+  expect(preview.lines.filter(line => line.kind === 'hunk')).toEqual([{ kind: 'hunk', text: '… 214 unchanged lines' }])
+  expect(preview.lines.filter(line => line.kind === 'context')).toHaveLength(6)
+  expect(changes(preview.lines).map(line => line.text)).toEqual(['old', 'new', 'old2', 'new2'])
+})
+
+it('keeps short context, a one-sided final newline and genuine truncation distinct', () => {
+  const short = 'a\nb\nc\nd'
+  const preview = toolEditDiff({ edits: [{ before: short, after: short + '\n' }] })!
+  expect(preview.lines).toEqual([...short.split('\n').map(text => ({ kind: 'context', text })), { kind: 'added', text: '' }])
+  const prefix = 'common\n'.repeat(300)
+  const large = toolEditDiff({ edits: [{ before: prefix, after: prefix + 'new\n'.repeat(200) }] })!
+  expect(large.truncated).toBe(true)
+  expect(large.lines).toHaveLength(MAX_DIFF_LINES)
+  expect(large.lines[0]).toEqual({ kind: 'hunk', text: '… 297 unchanged lines' })
+  expect(large.lines.at(-1)).toEqual({ kind: 'added', text: 'new' })
+})
 it('keeps ordered edit boundaries and declares the bounded preview', () => {
   expect(toolEditDiff({ edits: [{ before: 'a', after: 'A' }, { before: 'b', after: 'B' }] })!.lines.filter(line => line.kind === 'hunk').map(line => line.text)).toEqual(['@@ edit 1 @@', '@@ edit 2 @@'])
   for (const extra of [0, 1]) {
