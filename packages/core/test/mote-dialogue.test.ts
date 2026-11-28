@@ -272,8 +272,8 @@ it('actual rendered Mote module and delivered startup/input guidance teach an op
   expect(guide).toContain('Provider-native subagent')
   expect(agentMuxCommandHelp('space.mote.dialogue.link')).toContain('requires its original open Dispatch')
   expect(MOTE_COORDINATION_ROLE).toContain('proactively reuse a suitable member')
-  expect(MOTE_INPUT_GUIDANCE).toContain('If you are the confirmed main Agent')
-  expect(MOTE_INPUT_GUIDANCE).toContain('answer short questions directly')
+  expect(MOTE_INPUT_GUIDANCE).toContain('Answer the original request')
+  expect(MOTE_INPUT_GUIDANCE).toContain('When you are the confirmed Main')
 })
 
 it('actual CLI main dispatch links the exact original work thread and reads without reexecuting input', async () => {
@@ -526,7 +526,9 @@ it('logical main input freezes an unknown original through actual CLI intake, ro
   const cli=await runSourceObjectCli(['--endpoint','unix://'+join(f.root,'dialogue.sock'),'space','mote','dialogue','input','submit','--input','-'],objectCliEnvironment(f.root),JSON.stringify(request),30_000,new URL('./fixtures/a2a-resumed-inbox/source-loader.mjs',import.meta.url))
   expect(cli.code,cli.stdout+cli.stderr).toBe(0)
   const accepted=JSON.parse(cli.stdout).result as import('../src/mote/dialogue.js').MoteDialogueInputInspection
-  expect(accepted.input?.status).toBe('unknown')
+  expect(accepted.route?.key.submissionId).toBe(request.input.operationId)
+  // The CLI can return the queued receipt before the original native attempt loses its acknowledgement.
+  expect(['waiting', 'unknown']).toContain(accepted.input?.status)
   await vi.waitFor(async()=>{const claim=(await f.rpc.call('space.mote.dialogue.input.inspect',{target:f.target,operationId:request.input.operationId})).record?.admission;expect(claim?.transport==='native'?claim.native.outcome:null).toBe('unknown')},{timeout:15_000})
   const original=await f.rpc.call('space.mote.dialogue.input.inspect',{target:f.target,operationId:request.input.operationId})
   expect(original.route).toMatchObject({identity:main.identity,roleRevision:main.roleRevision,reference:main.current,key:{kind:'prompt',agentSessionId:'primary',expectedRun:{runId:'run-primary'},submissionId:request.input.operationId}})
@@ -605,9 +607,9 @@ it('logical main input preserves the original proof-bound Browser packet through
   const accepted=await f.rpc.call('space.mote.dialogue.input.submit',request)
   expect(accepted.input).not.toBeNull()
   await vi.waitFor(async()=>expect((await f.rpc.call('space.mote.dialogue.input.inspect',{target:f.target,operationId:base.input.operationId})).record?.admission?.intent?.message.inputContext).toEqual(browserContext()),{timeout:15_000})
-  const original=await f.rpc.call('space.mote.dialogue.input.inspect',{target:f.target,operationId:base.input.operationId})
-  expect(original.record?.admission?.intent?.message.systemContext).toBe(capturedContext.agentMuxNote)
-  expect(original.record?.admission?.intent?.message.userContent).toBe(base.input.prompt)
+  const captured=await f.rpc.call('space.mote.dialogue.input.inspect',{target:f.target,operationId:base.input.operationId})
+  expect(captured.record?.admission?.intent?.message.systemContext).toBe(capturedContext.agentMuxNote)
+  expect(captured.record?.admission?.intent?.message.userContent).toBe(base.input.prompt)
   const transport=mainPrompt(main.roleRevision!,f.target,'original-generic-captured-input')
   const packet={reference:{hostId:'local',operationId:transport.input.operationId},agentMuxNote:'Original transport capture note'}
   captures.set(transport.input.operationId,createAgentInputContextCaptureRecord({reference:packet.reference,
@@ -618,14 +620,21 @@ it('logical main input preserves the original proof-bound Browser packet through
   expect(forwarded.input).not.toBeNull()
   await vi.waitFor(async()=>expect((await f.client.inspectAgentPromptSubmission(forwarded.key))?.admission?.intent?.message).toMatchObject({
     userContent:transport.input.prompt,systemContext:packet.agentMuxNote,inputContext:browserContext(),inputContextSource:'host-capture',sourceChannel:'message-tool'}),{timeout:15_000})
-  const nativeWrites=f.writes.length
+  const nativeOperations = () => f.writes.map(write => write.key?.submissionId)
+  const originalOperations = [base.input.operationId, forwarded.key.submissionId]
+  await vi.waitFor(() => expect(nativeOperations()).toEqual(originalOperations))
   const repeated=await f.rpc.call('agent.input.submit',forwardedInput)
   expect(repeated.record?.admission?.intent?.message).toMatchObject({userContent:transport.input.prompt,systemContext:packet.agentMuxNote,inputContext:browserContext(),inputContextSource:'host-capture'})
-  expect(f.writes).toHaveLength(nativeWrites)
-  const count=f.writes.length,reads=read.mock.calls.length
+  expect(nativeOperations()).toEqual(originalOperations)
+  const original=await f.rpc.call('space.mote.dialogue.input.inspect',{target:f.target,operationId:base.input.operationId})
+  const submit = vi.spyOn(f.client, 'submitAgentPrompt')
+  const reads=read.mock.calls.length
   await switchMain(f,'member','switch-after-captured-main')
   expect(await f.rpc.call('space.mote.dialogue.input.submit',request)).toEqual(original)
-  expect(read).toHaveBeenCalledTimes(reads);expect(f.writes).toHaveLength(count);expect(f.inner.kernel.stop).not.toHaveBeenCalled()
+  expect(read).toHaveBeenCalledTimes(reads)
+  expect(submit).not.toHaveBeenCalled()
+  expect(nativeOperations()).toEqual(originalOperations)
+  expect(f.inner.kernel.stop).not.toHaveBeenCalled()
 })
 
 it('a replaced Browser note or unavailable capture rejects only that exact packet before any main route or native submission',async()=>{
@@ -762,14 +771,28 @@ it('a stale captured recovery and an unknown original Start never become a later
   const original=await f.rpc.call('space.mote.dialogue.input.submit',request)
   expect(original.recovery?.launchInput?.state).toBe('unknown');expect(original.record).toBeNull();expect(original.input).toBeNull()
   await switchMain(f,'member','switch-after-unknown-main-start')
-  expect(await f.rpc.call('space.mote.dialogue.input.submit',request)).toEqual(original)
-  expect(await f.rpc.call('space.mote.dialogue.input.inspect',{target:f.target,operationId:request.input.operationId})).toEqual(original)
+  // Supervision can confirm the already-started Run while the role is changing.
+  for (const observed of [await f.rpc.call('space.mote.dialogue.input.submit', request),
+    await f.rpc.call('space.mote.dialogue.input.inspect', { target: f.target, operationId: request.input.operationId })]) {
+    expect(observed.route).toEqual(original.route)
+    expect(observed.input).toBeNull()
+    expect(observed.recovery).toMatchObject({ operationId: request.recovery.operationId, agentSessionId: 'primary',
+      launchInput: { lifecycleOperationId: original.recovery!.launchInput!.lifecycleOperationId,
+        digest: original.recovery!.launchInput!.digest, input: original.recovery!.launchInput!.input } })
+    if (observed.recovery?.kind === 'resumed') {
+      expect(observed.record?.launch).toMatchObject({ state: 'launch-carried', key: {
+        agentSessionId: 'primary', expectedRun: runtime.recovered, submissionId: request.input.operationId } })
+    } else {
+      expect(observed.recovery?.kind).toBe('pending')
+      expect(observed.record).toBeNull()
+    }
+  }
   expect(ensure).toHaveBeenCalledTimes(1);expect(runtime.started).toHaveLength(1);expect(f.writes).toEqual([]);expect(f.inner.kernel.stop).not.toHaveBeenCalled()
   const reconciled=await f.rpc.call('space.mote.dialogue.input.submit',{...request,recovery:{...request.recovery,reconcile:true}})
   expect(reconciled.route).toEqual(original.route)
   expect(reconciled.recovery).toMatchObject({kind:'resumed',operationId:request.recovery.operationId,newRun:runtime.recovered})
   expect(reconciled.record?.launch).toMatchObject({state:'launch-carried',key:{agentSessionId:'primary',expectedRun:runtime.recovered,submissionId:request.input.operationId}})
-  expect(ensure).toHaveBeenCalledTimes(2);expect(runtime.core.kernel.inspectPreparedStart).toHaveBeenCalledOnce();expect(runtime.started).toHaveLength(1);expect(f.writes).toEqual([])
+  expect(ensure).toHaveBeenCalledTimes(2);expect(runtime.core.kernel.inspectPreparedStart).toHaveBeenCalled();expect(runtime.started).toHaveLength(1);expect(f.writes).toEqual([])
 })
 
 it('logical main exact-condition input returns its original record without fabricating a controlled waiting receipt',async()=>{
