@@ -14,8 +14,9 @@ const file = 'packages/client-ui/src/components/SelectionField.tsx'
 const consumer = 'apps/desktop/src/renderer/src/components/SelectionField.tsx'
 const edits = {
   'saved-inference': { before: "missingOptionLabel = 'Not in current options'", after: "missingOptionLabel = 'Saved selection · not in current options'" },
-  'drop-description': { before: 'aria-describedby={describedByIds} aria-labelledby={labelledBy}', after: 'aria-describedby={descriptionId} aria-labelledby={labelledBy}' },
-  'disable-missing': { before: 'row({ value, label: labelForValue }, true)', after: 'row({ value, label: labelForValue, disabled: true }, true)' },
+  'drop-description': { before: "aria-describedby={[describedBy, descriptionId].filter(Boolean).join(' ')}", after: 'aria-describedby={descriptionId}' },
+  'disable-missing': { before: 'aria-disabled={disabled || option.disabled || undefined} disabled={disabled || option.disabled}',
+    after: 'aria-disabled={disabled || option.disabled || missing || undefined} disabled={disabled || option.disabled || missing}' },
   'menu-roles': { before: "role: hasDialog ? 'dialog' : 'listbox'", after: "role: hasDialog ? 'dialog' : 'menu'" },
   'missing-return-focus': { before: 'if (!restoreSelectionFocus.current) return', after: 'if (!restoreSelectionFocus.current) { event.preventDefault(); return }' },
 }
