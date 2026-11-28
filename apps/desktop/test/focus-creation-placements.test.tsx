@@ -163,6 +163,32 @@ it('waits for measured text, then keeps the same route across equivalent relatio
   expect(geometryReads).toBe(0)
 })
 
+it('keeps the same focused relationship and moves its hint when the route changes', async () => {
+  await act(async () => root.render(<Board />))
+  await selectCard(210)
+  await ring(210)
+  const edge = host.querySelector<SVGGElement>('.focus-creation-edge')!
+  const line = edge.querySelector<SVGPathElement>('.focus-creation-line')!
+  const originalRoute = line.getAttribute('d')
+  line.getTotalLength = () => 100
+  line.getPointAtLength = distance => new DOMPoint(distance, line.getAttribute('d') === originalRoute ? 50 : 80)
+  await act(async () => edge.focus())
+  const anchor = host.querySelector<SVGRectElement>('.focus-creation-connections > rect')!
+  expect(anchor.getAttribute('y')).toBe('50')
+
+  host.querySelector<HTMLElement>('[data-focus-card-key="child"]')!.dataset.x = '380'
+  await act(async () => host.querySelector('.focus-project-lanes__rows')!.dispatchEvent(new Event('scroll')))
+  await vi.waitFor(async () => { await renderedFrame(); expect(line.getAttribute('d')).not.toBe(originalRoute) })
+  expect(document.activeElement).toBe(edge)
+  expect(edge.getAttribute('data-preview')).toBe('true')
+  expect(host.querySelector('.focus-creation-connections > rect')).toBe(anchor)
+  expect(anchor.getAttribute('y')).toBe('80')
+
+  await act(async () => edge.blur())
+  expect(edge.hasAttribute('data-preview')).toBe(false)
+  expect(host.querySelector('.focus-creation-connections > rect')).toBeNull()
+})
+
 it('removes a clipped endpoint while new text still awaits its first observation', async () => {
   await act(async () => root.render(<Board />))
   await selectCard(210)

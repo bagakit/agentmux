@@ -294,12 +294,21 @@ module.exports = async function exerciseCreationRelations({ win, read, until, se
   await until('keyboard focus reads the same relation', async () => await preview() === hintText)
   assert.equal(await read(`(${edge}).parentElement.querySelector('.focus-creation-pulse').getAnimations().length`), 0)
   await capture('cards-creation-keyboard-reduced.png', 'Keyboard focus reads the same relation in a narrower light pane with reduced motion')
+  const focusedRoute = await read(`(${edge}).getAttribute('d')`)
+  await read(`window.originalFocusedCreationEdge = (${edge}).parentElement`)
+  win.setContentSize(1260, 1000)
+  await until('the original focused edge reroutes as the pane grows', () => read(`(${edge}).getAttribute('d') !== ${JSON.stringify(focusedRoute)}`))
+  await settle()
+  assert.equal(await read(`document.activeElement === window.originalFocusedCreationEdge && (${edge}).parentElement === document.activeElement && document.activeElement.dataset.preview === 'true'`), true)
+  assert.equal(await preview(), hintText)
+  assert.equal(await read(`(${edge}).parentElement.querySelector('.focus-creation-pulse').getAnimations().length`), 0)
+  await capture('cards-creation-keyboard-reflow.png', 'The same keyboard-focused relationship stays readable when its curve moves')
   const lightPaint = await expectRelatedPaint('coverage', 'audit')
   await key('Escape', 27)
   await until('Escape dismisses the relation preview', async () => await preview() === null)
   assert.deepEqual(await read('window.taskLayoutProof.topology()'), topology)
   assert.deepEqual(await read('window.taskLayoutProof.selection()'), selection)
-  result.linkReading = { hover: true, keyboard: true, motion: animation, reducedMotion: true, exactNames: names }
+  result.linkReading = { hover: true, keyboard: true, keyboardReflow: true, motion: animation, reducedMotion: true, exactNames: names }
   result.routing = { staggered: true, clearedTextAndHeadings: true, reflow: true }
   win.setContentSize(1440, 900)
   await settle()
