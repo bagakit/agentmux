@@ -31,3 +31,35 @@ it('changing width and resetting inspection retain original component nodes and 
   expect(examples()).toBe(original); expect(host.contains(button)).toBe(true); expect(button.getAttribute('aria-expanded')).not.toBe(before)
   expect(width().value).toBe('fit'); expect(examples().style.width).toBe(''); expect(bounds().checked).toBe(false)
 })
+
+it('the Gallery recreates the mixed process regression and lets readers reach each original', async () => {
+  const example = host.querySelector('#mixed-conversation-process')!
+  expect(example).not.toBeNull()
+  const outline = '[data-conversation-process-index] button'
+  const record = (id: string) => example.querySelector(`[data-native-record-id="${id}"]`)!
+  const originalGroup = example.querySelector('[data-conversation-process-group="record-inspection"]')!
+  const toggle = example.querySelector<HTMLButtonElement>('.conversation-detail-summary button')!
+  const reply = record('process-reply')
+  expect(example.querySelector(outline)?.textContent).toContain('4 段 · 5 条记录')
+  expect(record('system-notice').closest('[hidden]')).not.toBeNull()
+  expect(reply.closest('[hidden]')).toBeNull()
+  expect(originalGroup.closest('[hidden]')).not.toBeNull()
+  expect(record('inspect-original')).toBeNull()
+
+  await act(async () => example.querySelector<HTMLButtonElement>(outline)!.click())
+  expect(originalGroup.closest('[hidden]')).toBeNull()
+  expect(record('inspect-original')).toBeNull()
+  const usage = [...example.querySelectorAll<HTMLButtonElement>('.wf-head')].find(button => button.textContent?.includes('输出 13 tokens'))!
+  expect(usage).toBeDefined()
+  await act(async () => usage.click())
+  expect(example.querySelector('.native-process-observation__metrics')?.textContent).toContain('60 tokens')
+  expect(record('inspect-original')).toBeNull()
+  await act(async () => originalGroup.querySelector<HTMLButtonElement>('.wf-head')!.click())
+  expect(record('inspect-original')).not.toBeNull()
+  expect(record('review-order')).toBeNull()
+  await act(async () => toggle.click())
+  expect(record('system-notice').closest('[hidden]')).toBeNull()
+  expect(example.querySelector(outline)?.textContent).toContain('3 段 · 4 条记录')
+  expect(record('system-notice').compareDocumentPosition(example.querySelector(outline)!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  expect(record('process-reply')).toBe(reply)
+})

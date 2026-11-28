@@ -7,12 +7,15 @@ const exports = JSON.parse(readFileSync(resolve(root, 'packages/core/package.jso
 const coreAliases = Object.entries(exports).map(([key, value]) => ({ find: key === '.' ? '@agentmux/core' : `@agentmux/core/${key.slice(2)}`,
   replacement: resolve(root, 'packages/core', (value as { import: string }).import.replace('/dist/', '/src/').replace(/\.js$/, '.ts')) })).sort((a,b) => b.find.length-a.find.length)
 const gallery = 'apps/desktop/src/renderer/src/components/WorkflowComponentGallery.tsx'
+const sequence = 'packages/client-ui/src/components/ConversationRecordSequence.tsx'
 const changes = {
  width: [gallery, "width: previewWidth === 'fit' ? undefined : `${previewWidth}px`", "width: undefined"],
  bounds: [gallery, 'data-inspect-bounds={boundaries}', 'data-inspect-bounds={false}'],
  reset: [gallery, "setPreviewWidth('fit'); setBoundaries(false)", "setPreviewWidth('fit')"],
  reading: [gallery, 'className="wf-gallery__examples"', 'key={previewWidth} className="wf-gallery__examples"'],
- observation: [gallery, '<div id="existing-surfaces"><ObservationSurfaceGallery /></div>', '{null}']
+ observation: [gallery, '<div id="existing-surfaces"><ObservationSurfaceGallery /></div>', '{null}'],
+ 'hidden-process-boundary': [sequence, "if (row.kind === 'record') return recordVisible(row.record) ? undefined : 'hidden'", "if (row.kind === 'record') return undefined"],
+ 'loaded-process-boundary': [sequence, 'return { id: row.id, count: visible.length, recordCount: visible.length, loaded: true }', 'return undefined']
 } as const
 export default defineConfig({ root, define: { __AGENTMUX_WEB_PREVIEW__: 'true' }, resolve: { conditions: ['browser'], alias: coreAliases },
   plugins: [{ name: 'actual-reference-surface-mutation', enforce: 'pre', transform(source,id) {
