@@ -38,6 +38,12 @@ function restoreReadingSelection(host: HTMLElement, saved: ReadingSelection | nu
   const restoreInput = active && currentInput === document.body && isHtmlElement(activeElement) && host.contains(activeElement) &&
     (activeElement.isContentEditable || activeElement.matches('input, textarea, [contenteditable="true"]')) &&
     !activeElement.closest('[hidden], [inert], [aria-hidden="true"]')
+  if (currentInput && currentInput !== document.body) {
+    if (currentInput !== activeElement && isHtmlElement(currentInput)) return
+    // Restoring a collapsed caret can focus its editor. A control outside that
+    // caret can already hold focus before the move and still own it afterward.
+    if (saved && saved.anchor === saved.focus && saved.anchorOffset === saved.focusOffset && !currentInput.contains(saved.anchor)) return
+  }
   // A scroll-only snapshot has no selection to repair. Keep the original input
   // repair path below, including its protection for a later selection elsewhere.
   if (!saved && !restoreInput) return
@@ -45,8 +51,6 @@ function restoreReadingSelection(host: HTMLElement, saved: ReadingSelection | nu
   if (!selection) return
   const hasRange = selection.rangeCount > 0
   if (!saved && hasRange) return
-  if (currentInput !== activeElement && isHtmlElement(currentInput) &&
-    currentInput !== document.body) return
   // A later selection is the user's current intent. Only repair a DOM-induced
   // collapse, or preserve the exact same already-restored endpoints.
   const unchanged = saved && hasRange && selection.anchorNode === saved.anchor && selection.anchorOffset === saved.anchorOffset &&
