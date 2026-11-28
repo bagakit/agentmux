@@ -88,3 +88,33 @@ it.runIf(process.platform==='darwin')('a prepared exact Stop lease blocks the fi
   expect((await f.store.readLifecycleReservation(f.original.agentSessionId))?.reservationId).toBe(lease.reservationId)
  }finally{await writeFile(join(directory,'release-stop'),'release test-only prepared lease');await until(async()=>JSON.parse(await readFile(result,'utf8')),value=>value.released===true,'private prepared Stop lease released')}
 })
+
+it('manually reconnects only the original signalled TUI through the hosted client', async () => {
+  const f = await frontendRecoveryFixture(cleanups, 'code', false)
+  const { agentSessionId, run } = f.original
+  const first = await f.starts()
+  expect(first).toHaveLength(1)
+  const frontendPid = first[0].pid
+  expect(Number.isSafeInteger(frontendPid) && frontendPid > 1 && frontendPid !== f.before.run.pid).toBe(true)
+  // This private fixture records the child PID at the TUI entry point.
+  process.kill(frontendPid, 'SIGTERM')
+  const status = () => f.sdk.statusAgent(agentSessionId)
+  const detached = await until(status, value => value.session.terminalFrontend?.state === 'detached', 'signalled frontend')
+  expect(detached.session.terminalFrontend).toMatchObject({ exitSignal: 'SIGTERM', backendState: 'running' })
+  expect(detached.session.terminalFrontend?.exitCode).toBeUndefined()
+  expect(await f.starts()).toHaveLength(1)
+  const input = { agentSessionId, expectedRun: run, operationId: 'explicit-signalled-resume', trigger: 'manual' as const }
+  const result = await f.sdk.ensureAgentContinuity(input)
+  expect(result.continuity).toMatchObject({ operationId: input.operationId, reason: 'frontend-reconnected' })
+  await f.sdk.ensureAgentContinuity(input)
+  const after = await until(status, value => value.session.terminalFrontend?.state === 'attached' &&
+    value.session.terminalHandshake?.acknowledged === true, 'same backend with a reconnected TUI')
+  expect(after.session.agentSessionId).toBe(agentSessionId)
+  expect(after.run).toMatchObject({ runId: run.runId, pid: f.before.run.pid, state: 'running' })
+  expect(after.session.nativeHandle).toEqual(f.before.session.nativeHandle)
+  expect(after.session.terminalFrontend?.frontendId).not.toEqual(detached.session.terminalFrontend?.frontendId)
+  const starts = await f.starts()
+  expect(starts).toHaveLength(2)
+  expect(starts[1].args).toContain(f.before.session.nativeHandle!.sessionId)
+  expect(JSON.stringify(starts[1])).not.toContain('ORIGINAL_PROMPT_DO_NOT_REPLAY')
+}, 90_000)
