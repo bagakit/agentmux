@@ -17,8 +17,10 @@ Non-Git and unavailable are distinct; preserve the old workface and treat older 
 as historical while retrying the same exact resource. Registration names are not current branches.
 
 Use git review with the original resource and HTTPS URL for a read-only remote
-request and its first discussion page. Keep the returned review revision distinct
-from local files. If a page is unavailable, check service access and retry.
+pull or merge request. Keep the review revision distinct from local files. Feedback
+can include general comments, submitted reviews and discussion threads. Read page
+limits, partial results and outdated line positions before acting on a comment.
+If a page is unavailable, check service access and retry.
 
 Use git worktree close for product closeout after integrating the work. It gathers the
 original Tabs into the same project's default workspace while retaining Session/Run and
