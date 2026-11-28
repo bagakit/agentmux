@@ -26,6 +26,45 @@ module.exports = async ({ win, read, until, resize, tap, button, capture, result
     await until(`document.querySelector('${header}')?.textContent === '读取失败'`)
     assert.ok(await read('statusOriginalEditor.textContent.includes("状态变化")'))
     await capture('first-reread-failed-320-dark')
+    await read('mobileProductScene.recoverConversationHistory()')
+    await button('当前对话操作')
+    await button('返回并重试原读取', '.mobile-session-diagnostic')
+    await button('更早消息')
+    const oldPage = `document.body.innerText.includes('最初的两份资料都留下')`
+    await until(oldPage)
+    await button('较新消息')
+    await until(`document.querySelector('${header}')?.textContent === '读取失败'`)
+    assert.ok(await read(oldPage))
+    const photos = async state => {
+      for (const [width, height, appearance] of [[320, 660, 'dark'], [390, 844, 'light']]) {
+        await resize(width, height)
+        await read(`mobileProductScene.setAppearance(${JSON.stringify(appearance)})`)
+        await capture(`expired-history-${state}-${width}-${appearance}`)
+      }
+    }
+    await photos('held')
+    await button('当前对话操作')
+    const status = '.mobile-session-diagnostic'
+    await until(`document.querySelector('${status}')?.textContent.includes('返回并读取当前记录')`)
+    assert.equal(await read(`document.querySelector('${status}').textContent.includes('重试原读取')`), false)
+    await photos('actions')
+    const start = await read('mobileProductScene.facts().calls.length')
+    await read('mobileProductScene.holdConversationRead()')
+    await button('返回并读取当前记录', status)
+    await until(`!document.querySelector('[role=dialog]') && document.querySelector('${header}')?.textContent === '正在重读…'`)
+    assert.ok(await read(oldPage))
+    await capture('expired-history-returning-390-light')
+    await read('mobileProductScene.releaseConversationRead()')
+    await until(`!document.querySelector('${header}') && document.body.innerText.includes('这两个想法')`)
+    assert.equal(await read(oldPage), false)
+    assert.ok(await read('statusOriginalEditor.isConnected && statusOriginalEditor.textContent === "保留这份草稿，状态变化不挤动阅读。"'))
+    const reads = await read(`mobileProductScene.facts().calls.slice(${start}).filter(c=>c.method==='sdk.readHistoryWindow').map(c=>c.params)`)
+    const fresh = reads.filter(input => input.nativeSource && !input.view && !input.cursor)
+    assert.equal(fresh.length, 1)
+    assert.equal(fresh[0].nativeSource.nativeSessionId, 'native-' + fresh[0].agentSessionId)
+    assert.ok(reads.every(input => !input.cursor && input.view !== 'history-view'))
+    result.operations.push({ action: 'expired-history-current-source-restored-with-original-draft', reads })
+    await capture('expired-history-current-390-light')
     return
   }
   const start = await read('mobileProductScene.facts().calls.length')

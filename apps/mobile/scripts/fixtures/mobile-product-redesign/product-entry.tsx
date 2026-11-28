@@ -229,6 +229,7 @@ const responsiveSource = { kind: 'file' as const, hostId: 'host-original', path:
 const responsiveKnowledge = () => responsiveWorkfaces ? { ...knowledge, sources: [responsiveSource] } : knowledge
 const responsiveSecondKnowledge = () => ({ ...knowledge, entryId: '33333333-3333-4333-8333-333333333333', title: '第二周的对照观察', content: '# 对照观察\n\n这是另一个准确条目的正文，左侧选择它后应回到本条阅读。', form: 'derived', sources: [] })
 let failConversationRead = false
+let historyNavigation: 'current' | 'older' | 'expired' | undefined
 let pendingConversationRead: ReturnType<typeof Promise.withResolvers<void>> | undefined
 let conversationStatusScene: 'active' | 'retired' | 'retired-reading' | 'unconfirmed' | 'parallel' = 'active'
 let agentMenuScene = false, densityScene = false, copyFails = false, auxiliaryDensityScene = false
@@ -428,10 +429,22 @@ const client = {
   readAgentConversation: async (input: Parameters<AgentMuxHostedClient['readAgentConversation']>[0]) => {
     if (pendingConversationRead && input.agentSessionId === main.agentSessionId) await pendingConversationRead.promise
     if ((failConversationRead || ['parallel', 'retired-reading'].includes(conversationStatusScene)) && input.agentSessionId === main.agentSessionId) throw Error('Original history read failed [HISTORY_READ_FAILED]')
+    const history = historyNavigation && input.agentSessionId === main.agentSessionId
+    if (history) {
+      record('sdk.readHistoryWindow', input)
+      if (input.cursor === 'history-older') historyNavigation = 'older'
+      if (input.cursor === 'history-newer') historyNavigation = 'expired'
+      if (historyNavigation === 'expired' && (input.cursor || input.view === 'history-view'))
+        throw Object.assign(Error('历史阅读窗口已过期，原始记录仍保留。'), { code: 'AGENT_CONVERSATION_VIEW_EXPIRED' })
+    }
     const sourceHostId = sessions.find(session => session.agentSessionId === input.agentSessionId)?.hostId ?? 'host-original'
     if (joinedNotice) record('sdk.noticeFrameIdentity', { routeHostId: input.hostId, sourceHostId, recipientAgentSessionId: input.agentSessionId })
     const rawHistory = await client.sessionHistoryPage(input.agentSessionId)
-    const historyPage = densityScene ? { ...rawHistory, ...normalizeSessionHistoryPage(rawHistory.source, rawHistory, 100) } : rawHistory
+    const earlier = history && historyNavigation === 'older' && (input.cursor === 'history-older' || input.view === 'history-view')
+    const historyPage = earlier ? { ...rawHistory, items: [
+      { id: 'older-original', kind: 'user-message' as const, contentParts: [{ kind: 'text' as const, text: '最初的两份资料都留下，便于后面比较。' }] },
+      { id: 'older-answer', kind: 'assistant-message' as const, contentParts: [{ kind: 'text' as const, text: '我会先整理每份资料的依据，再列出需要验证的问题。' }] }
+    ] } : densityScene ? { ...rawHistory, ...normalizeSessionHistoryPage(rawHistory.source, rawHistory, 100) } : rawHistory
     const captured = await client.sessionTimeline(input.agentSessionId)
     const timeline = projectConversationTimeline({ agentSessionId: input.agentSessionId, executionHostId: sourceHostId,
       historyPage: { ...historyPage, sourceHostId }, timeline: { ...captured, sourceHostId,
@@ -447,6 +460,12 @@ const client = {
       window: { id: 'original-mobile-window', revision: captured.revision, itemCount: timeline.events.length, complete: true,
         view: 'original-mobile-view', replay: 'original-mobile-replay-' + captured.revision, checkpoint,
         outside: { older: null, newer: null }, navigation: { older: auxiliaryDensityScene ? historyPage.nextCursor : null, newer: null } } } satisfies AgentConversationReadPage
+    if (history) {
+      const view = input.view ?? (input.background ? 'prepared-view' : historyNavigation === 'expired' ? 'current-view' : 'history-view')
+      const revision = earlier ? 2 : 1
+      return { ...page, window: { ...page.window, view, revision, id: view + '-window', replay: view + '-replay-' + revision,
+        navigation: earlier ? { older: null, newer: 'history-newer' } : { older: 'history-older', newer: null } } }
+    }
     return page
   },
   readConversationChanges: async (input: Parameters<AgentMuxHostedClient['readConversationChanges']>[0]) => ({ ...await client.readAgentConversation(input), checkpoint: input.checkpoint, more: false }),
@@ -827,6 +846,7 @@ function Scene() {
     releaseAgentLocation: () => heldAgentLocation?.release(),
     invalidateAgentLocation: () => { catalog.locations = catalog.locations.filter(place => place.regionId !== 'region-other') },
     failConversationRead: () => { failConversationRead = true },
+    recoverConversationHistory: () => { failConversationRead = false; historyNavigation = 'current' },
     holdConversationRead: () => { pendingConversationRead = Promise.withResolvers<void>() },
     releaseConversationRead: () => { pendingConversationRead?.resolve(); pendingConversationRead = undefined },
     setConversationStatus: (state: typeof conversationStatusScene) => {
