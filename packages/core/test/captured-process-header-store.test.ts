@@ -127,7 +127,7 @@ it('keeps mixed reads and older writers faithful to the exact original version, 
   expect(f.db.prepare("SELECT 1 FROM sqlite_schema WHERE name='captured_process_headers'").get()).toBeUndefined()
 })
 
-it('commits originals on a derived write failure and rolls the projection back with an uncommitted original', async () => {
+it('publishes headers only for committed originals and keeps a derived failure isolated', async () => {
   const f = await fixture()
   const original = await f.write(f.step)
   f.db.exec("CREATE TRIGGER fail_header BEFORE INSERT ON captured_process_headers BEGIN SELECT RAISE(ABORT,'derived write'); END")
@@ -138,23 +138,13 @@ it('commits originals on a derived write failure and rolls the projection back w
   expect(latest.records).toMatchObject([{ item: { toolOutput: 'changed original' }, revision: changed.position.revision }])
   f.db.exec('DROP TRIGGER fail_header; BEGIN')
   const pending = commitCapturedMutation(f.db, { type: 'append', agentSessionId: f.id, item: f.state })
-  expect(f.db.prepare('SELECT 1 FROM captured_process_headers WHERE session_id=? AND sequence=?').get(f.id, pending.stream.sequence)).toBeDefined()
+  expect(f.db.prepare('SELECT 1 FROM captured_process_headers WHERE session_id=? AND sequence=?').get(f.id, pending.stream.sequence)).toBeUndefined()
   f.db.exec('ROLLBACK')
   const reopened = new AgentMuxFileAgentSessionStore(f.path)
   expect((await reopened[readCapturedProcessHistory](f.id, {})).records).toEqual(latest.records)
   expect(f.db.prepare('SELECT 1 FROM captured_process_headers WHERE session_id=? AND sequence=?').get(f.id, pending.stream.sequence)).toBeUndefined()
 })
 
-
-it('reports loss of the original transaction when a derived SQLite failure rolls it back', async () => {
-  const f = await fixture()
-  await f.write(f.step)
-  f.db.exec("CREATE TRIGGER rollback_original BEFORE INSERT ON captured_process_headers BEGIN SELECT RAISE(ROLLBACK,'lost original transaction'); END")
-  f.db.exec('BEGIN')
-  expect(() => commitCapturedMutation(f.db, { type: 'append', agentSessionId: f.id, item: f.state })).toThrow('lost original transaction')
-  expect(f.db.isTransaction).toBe(false)
-  expect((await f.store.readCapturedHistory(f.id)).records).toHaveLength(1)
-})
 
 it('removes derived versions only with the confirmed deletion of their exact Session', async () => {
   const f = await fixture()

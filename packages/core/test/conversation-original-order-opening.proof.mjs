@@ -365,6 +365,68 @@ async function proveSparseNavigation(processDetails) {
   })
 }
 
+async function proveProcessHeadOwner() {
+  for (const fault of ['ROLLBACK', 'ABORT', 'FULL', 'hook-delete', 'original']) await withIsolatedStore(async ({ store, client, db }) => {
+    const item = { ...reply('step', 1).item, kind: 'tool_call', toolName: 'shell', toolOutput: 'x'.repeat(48 * 1024) }
+    const mutation = item => ({ type: 'upsert', agentSessionId, item })
+    const first = await store.applyTimelineMutation(mutation(item))
+    prepare(db)
+    const next = mutation({ ...item, toolOutput: item.toolOutput + '!', updatedAt: 2 })
+    const insert = fault === 'original' ? 'captured_record_versions' : 'captured_process_headers'
+    const originalPrepare = DatabaseSync.prototype.prepare
+    let full
+    if (fault === 'FULL') {
+      db.exec('CREATE TABLE pressure(body BLOB); CREATE TRIGGER inject BEFORE INSERT ON captured_process_headers BEGIN INSERT INTO pressure VALUES(zeroblob(1048576)); END')
+      DatabaseSync.prototype.prepare = function(sql) {
+        if (!sql.startsWith('INSERT INTO captured_process_headers')) return originalPrepare.call(this, sql)
+        const pages = originalPrepare.call(this, 'PRAGMA page_count').get().page_count
+        this.exec('PRAGMA max_page_count=' + (pages + 4))
+        const stmt = originalPrepare.call(this, sql), run = stmt.run.bind(stmt)
+        Object.defineProperty(stmt, 'run', { value: (...args) => {
+          try { return run(...args) } catch (error) { full = error.errcode; throw error }
+        } })
+        return stmt
+      }
+    } else {
+      const operation = fault === 'hook-delete' ? 'DELETE' : 'INSERT'
+      db.exec(`CREATE TRIGGER inject BEFORE ${operation} ON ${insert} BEGIN SELECT RAISE(${fault === 'ABORT' ? 'ABORT' : 'ROLLBACK'},'injected'); END`)
+    }
+    const before = await store.readMetadata(agentSessionId)
+    try {
+      if (fault === 'original') {
+        await assert.rejects(store.applyTimelineMutation(next), { code: 'AGENT_SESSION_STORE_UNAVAILABLE' })
+      } else {
+        const commit = fault === 'hook-delete'
+          ? (await store.compareAndSwapMetadataWithTimeline(before, { ...before, updatedAt: 2 }, next)).timeline
+          : await store.applyTimelineMutation(next)
+        assert.equal(commit.position.sequence, 2)
+        assert.equal(commit.changed, true)
+        if (fault === 'hook-delete') assert.equal((await store.readMetadata(agentSessionId)).updatedAt, 2)
+      }
+    } finally { DatabaseSync.prototype.prepare = originalPrepare }
+    if (fault === 'FULL') assert.equal(full, 13)
+    const raw = await store.readCapturedHistory(agentSessionId)
+    const expected = fault === 'original' ? 1 : 2
+    assert.equal(raw.stream.sequence, expected)
+    assert.equal(raw.records[0].item.toolOutput, expected === 1 ? item.toolOutput : next.item.toolOutput)
+    const cut = db.prepare('SELECT indexed_through FROM captured_order_cuts WHERE session_id=? AND epoch=?').get(agentSessionId, first.stream.epoch)
+    assert.equal(cut.indexed_through, expected)
+    assert.equal(db.prepare('SELECT 1 FROM captured_process_headers WHERE sequence=2').get(), undefined)
+    db.exec('DROP TRIGGER inject')
+    const retry = await store.applyTimelineMutation(next)
+    assert.equal(retry.changed, fault === 'original')
+    assert.equal(retry.position.sequence, 2)
+    const narrow = await store[readCapturedProcessHistory](agentSessionId, { limit: 1 })
+    assert.equal(narrow.records[0].processHeader.item.id, item.id)
+    assert.equal(narrow.records[0].revision, retry.position.revision)
+    const old = await store.readCapturedHistory(agentSessionId, { throughSequence: 1, epoch: first.stream.epoch, recordId: item.id, recordRevision: first.position.revision })
+    assert.equal(old.records[0].item, null)
+    const outline = await complete(client, { ...reference, limit: 1, processDetails: 'outline', inputProjection: 'committed' })
+    assert(outline.items.some(entry => entry.kind === 'group'))
+    console.log(JSON.stringify({ fault, rawSequence: expected, replayChanged: retry.changed, recovered: retry.position.sequence }))
+  })
+}
+
 async function proveOrderedProcessHeader() {
   await withIsolatedStore(async ({ client, store, db }) => {
     await capture(store, 'original-reply', 1)
@@ -1697,7 +1759,7 @@ const scenarios = new Map([
   ['existing-outline', () => proveOpening(2, false, 'outline')], ['incremental-outline', () => proveOpening(100, true, 'outline')],
   ['reclassification', proveReclassification], ['fault', proveFaultAndRollback],
   ['navigation', proveSparseNavigation], ['navigation-outline', () => proveSparseNavigation('outline')],
-  ['ordered-process', proveOrderedProcessHeader], ['scale', proveScale], ['merge-empty-lane', proveEmptyLane]
+  ['process-head-owner', proveProcessHeadOwner], ['ordered-process', proveOrderedProcessHeader], ['scale', proveScale], ['merge-empty-lane', proveEmptyLane]
 ])
 const selected = process.argv[2] ? [scenarios.get(process.argv[2])] : [...scenarios.values()]
 for (const runScenario of selected) {
