@@ -5,13 +5,17 @@ import { createRequire, isBuiltin } from 'node:module'
 import { createHash } from 'node:crypto'
 import { vi } from 'vitest'
 import { connectAgentMuxRpc } from '@agentmux/core'
-import { candidateResolve } from '../../scripts/candidate-package-resolve.mjs'
+import { candidateResolve, createCandidateResolver } from '../../scripts/candidate-package-resolve.mjs'
 import { headlessFixture } from '../../../../packages/core/test/helpers/headless-runtime-fixture'
 
 export function goalLinkBuildPlugin(consumer: 'original-private-Host' | 'actual-public-CLI' = 'original-private-Host') {
   const root = resolve(import.meta.dirname, '../../../..')
   const mutation = process.env.GOAL_LINK_MUTATION ? JSON.parse(process.env.GOAL_LINK_MUTATION) : null
-  return { name: 'actual-private-goal-owner', setup(build: { onLoad(filter: { filter: RegExp }, load: (input: { path: string }) => Promise<unknown>): void }) {
+  return { name: 'actual-private-goal-owner', setup(build: import('esbuild').PluginBuild) {
+      if (consumer === 'actual-public-CLI') {
+        const source = createCandidateResolver(root, { source: true })
+        build.onResolve({ filter: /^@agentmux\/demand(?:\/|$)/ }, args => ({ path: source(args.path) }))
+      }
       build.onLoad({ filter: /[/\\](?:apps[/\\]host[/\\]src[/\\](?:goals|goal-projection)|packages[/\\]core[/\\]src[/\\](?:sharing|control-codec|desktop-focus-parser|agentmux-cli-commands|rpc-business-codec|search-metadata))\.ts$/ }, async input => {
         const path = relative(root, input.path), original = await readFile(input.path, 'utf8')
         let contents = original
