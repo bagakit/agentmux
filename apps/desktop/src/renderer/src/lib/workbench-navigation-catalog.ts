@@ -70,7 +70,7 @@ export function workbenchNavigationTabs(tabs: WorkbenchNavigationTabs): Workbenc
 type SessionFacts = Parameters<typeof spatialCatalog>[0]
 type Facts = Omit<SessionFacts, 'sessions'>
 
-function sameNavigationLayouts(left: Facts['layouts'], right: Facts['layouts']): boolean {
+export function sameNavigationLayouts(left: Facts['layouts'], right: Facts['layouts']): boolean {
   if (left === right) return true
   const ids = Object.keys(left), otherIds = Object.keys(right)
   if (ids.length !== otherIds.length) return false

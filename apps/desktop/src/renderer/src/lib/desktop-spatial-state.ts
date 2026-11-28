@@ -11,6 +11,19 @@ import { closeWorktreeGraph } from '../../../shared/worktree-closeout';
 import { sessionPresentationById } from './session-presentation';
 import { desktopAgentExecutionFromSpatial, desktopAgentPresentationFromSpatial } from './desktop-agent-presentation';
 import { isOriginalSourceWorkspaceProjection } from './original-space-navigation';
+import { sameNavigationLayouts, workbenchSessionSelector } from './workbench-navigation-catalog';
+import type { ScratchTopicsSnapshot } from './scratch-topic-snapshots';
+
+const sourceDisplays = new WeakMap<SpatialWorkbench['tabs'], Set<string>>();
+function ordinarySpatialLayouts(state: SpatialWorkbench, entries?: [string, SpatialWorkbench['tabs'][string]][]) {
+  let sources = sourceDisplays.get(state.tabs);
+  if (!sources) {
+    sources = new Set((entries ?? Object.entries(state.tabs)).flatMap(([, tab]) => tab.source?.workspaceId ? [tab.workspaceId] : []));
+    sourceDisplays.set(state.tabs, sources);
+  }
+  return Object.fromEntries(Object.entries(state.layouts).filter(([id]) =>
+    !isOriginalSourceWorkspaceProjection(id) && !sources.has(id)));
+}
 /** Host resource descriptors, never a second entity or topology store. */
 const tabKey = (id: string) => 'tab:' + id;
 const regionKey = (id: string) => 'region:' + id;
@@ -24,9 +37,7 @@ export function desktopSpatialGraph(state: SpatialWorkbench, topics: readonly Sc
   const categories = [...new Map([...(previous ? categoriesFromSpatial(previous) : []), ...(state.topicCategories ?? [])].map(category => [category.spaceId, category])).values()];
   const tabs = Object.entries(state.tabs);
   const ordinaryTabs = Object.fromEntries(tabs.filter(([, tab]) => !tab.source));
-  const sourceWorkspaces = new Set(tabs.flatMap(([, tab]) => tab.source?.workspaceId ? [tab.workspaceId] : []));
-  const ordinaryLayouts = Object.fromEntries(Object.entries(state.layouts).filter(([workspaceId]) => !isOriginalSourceWorkspaceProjection(workspaceId) &&
-    !sourceWorkspaces.has(workspaceId)));
+  const ordinaryLayouts = ordinarySpatialLayouts(state, tabs);
   const catalog = spatialCatalog({ ...state, tabs: ordinaryTabs, layouts: ordinaryLayouts, topicCategories: categories }, topics);
   const { locations: _, ...facts } = catalog;
   if (state.projectGroups === undefined && previous?.projectGroups) facts.projectGroups = previous.projectGroups;
@@ -386,6 +397,33 @@ export class DesktopSpatialPersistence {
     this.watchdog = null;
   }
   get current(): AgentMuxSpatialState | null { return this.state; }
+  // Only a complete projection equal to the applied graph can start a sequence of
+  // selection edits. A rebase, different owner or structural edit needs a fresh proof.
+  private readonly projected = new WeakMap<AgentMuxSpatialGraph, { inputs: unknown[]; layouts: SpatialWorkbench['layouts'] }>();
+  capture(state: SpatialWorkbench & { scratchTopicSnapshots: Record<string, ScratchTopicsSnapshot>;
+    projectGroups: NonNullable<SpatialWorkbench['projectGroups']> }): AgentMuxSpatialGraph {
+    if (!state.config && this.state) return { ...this.state.graph, projectGroups: state.projectGroups };
+    const base = this.ready && this.state?.revision === (this.pending?.baseline ?? this.applied)?.revision && !this.removed.size && !this.removedProjectGroups.size
+      ? this.pending?.graph ?? this.applied?.graph : undefined;
+    const inputs = [state.config, state.spaceZoneBindings, state.topicCategories, state.projectGroups,
+      state.originalSpatialGraph, state.scratchTopicSnapshots, state.tabs, workbenchSessionSelector(state.tabs)(state)];
+    const prior = base && this.projected.get(base);
+    if (base && prior && inputs.every((input, i) => input === prior.inputs[i])) {
+      const layouts = ordinarySpatialLayouts(state);
+      if (sameNavigationLayouts(layouts, prior.layouts)) {
+        const graph = { ...base, layouts: { ...base.layouts, ...layouts } };
+        this.projected.set(graph, { inputs: prior.inputs, layouts });
+        return graph;
+      }
+    }
+    const graph = desktopSpatialGraph(state, Object.values(state.scratchTopicSnapshots).flatMap(snapshot => snapshot.topics ?? []),
+      this.state?.graph ?? null, this.removed);
+    if (base && !this.pending && sameSpatialValue(graph, base)) {
+      this.projected.set(base, { inputs, layouts: ordinarySpatialLayouts(state) });
+      return base;
+    }
+    return graph;
+  }
   /** Exact keys whose local intent conflicts with another writer's committed value. */
   get conflicts(): SpatialConflict[] { return [...this.retained.values()]; }
   /** Record the latest merge's conflicts once per key; a key that agrees again is settled. */
@@ -493,7 +531,13 @@ export class DesktopSpatialPersistence {
     }
     // Compare with the latest intent: returning to the confirmed graph can undo
     // an in-flight edit, while repeating that edit should not enqueue another write.
-    if (sameSpatialValue(graph, this.pending?.graph ?? this.applied?.graph ?? this.state!.graph))
+    const latest = this.pending?.graph ?? this.applied?.graph ?? this.state!.graph;
+    const prior = this.projected.get(latest), captured = this.projected.get(graph);
+    // Core returns a deep copy. Within one verified projection the client layouts
+    // still share every unchanged Tab order, including across successive ACKs.
+    if (prior && prior.inputs === captured?.inputs
+      ? sameSpatialValue(prior.layouts, captured.layouts)
+      : sameSpatialValue(graph, latest))
       return;
     this.pending = { graph, baseline: this.pending?.baseline ?? this.applied ?? this.state! };
     this.markPending();
@@ -548,12 +592,17 @@ export class DesktopSpatialPersistence {
       const removals = new Set(this.removed);
       const groupRemovals = new Set(this.removedProjectGroups);
       const { next, merged } = await this.commitMerged(local, baseline, removals, groupRemovals);
+      const selection = merged.graph === local && next.revision === baseline.revision + 1 &&
+        this.state?.revision === baseline.revision && !this.unconfirmed && this.projected.get(local);
       this.unconfirmed = null;
       this.state = next;
       // Later local edits were made against our in-flight graph. Preserve the remote changes accepted by
       // that write, without treating our own ACK as a conflict; a later edit to a key another writer changed
       // meanwhile is reported with this save's conflicts.
-      const later = this.pending !== pending && this.pending ? reconcileSpatialGraphs(local, this.pending.graph, next.graph) : null;
+      const later = this.pending !== pending && this.pending
+        ? selection && this.projected.has(this.pending.graph) ? { graph: this.pending.graph, conflicts: [] }
+          : reconcileSpatialGraphs(local, this.pending.graph, next.graph)
+        : null;
       this.retain(later ? [...merged.conflicts, ...later.conflicts] : merged.conflicts);
       for (const id of removals)
         this.removed.delete(id);
@@ -561,9 +610,15 @@ export class DesktopSpatialPersistence {
       if (later) this.pending = { baseline: next, graph: later.graph };
       else if (this.pending === pending) {
         this.pending = null;
-        // `local` is the baseline the UI already shows. A conflicting key then applies the
-        // committed value, so the next capture starts from what Core holds.
-        this.publish(next, local);
+        // An exact CAS of selection alone confirms the layout already on screen.
+        // Keep Core's receipt without rebuilding the live Tabs and Regions from it.
+        if (selection) {
+          this.projected.set(next.graph, selection);
+          this.applied = next;
+        } else {
+          // A conflict applies the committed value against the baseline the UI already shows.
+          this.publish(next, local);
+        }
       }
     })();
     try {

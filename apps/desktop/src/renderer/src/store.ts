@@ -146,7 +146,7 @@ import { validateProjectGroup } from './lib/cross-device-project-groups'
 import type { AgentMuxProjectGroupFact, TopicCategory } from '@agentmux/core/control'
 import { refreshTopicSpatial } from './lib/topic-knowledge-actions'
 import { categoriesFromSpatial } from '@agentmux/host/topic-categories'
-import {DesktopSpatialPersistence,SpatialConflictError,SpatialSaveStalledError,desktopSpatialGraph,desktopWorkbenchFromSpatial,desktopBindingsFromSpatial} from './lib/desktop-spatial-state'
+import {DesktopSpatialPersistence,SpatialConflictError,SpatialSaveStalledError,desktopWorkbenchFromSpatial,desktopBindingsFromSpatial} from './lib/desktop-spatial-state'
 import { sameSpatialValue } from './lib/spatial-merge'
 import { desktopAgentExecutionFromSpatial, desktopAgentPresentationFromSpatial } from './lib/desktop-agent-presentation'
 import { workfaceSaveRecorder } from './lib/workface-save-diagnostics'
@@ -5793,11 +5793,11 @@ function recordClosedWorkbenchEntities(before: Record<string, WorkbenchTab>, aft
   }
 }
 function sameOrdinaryWorkbench(state: AppState, previous: AppState): boolean {
-  if (state.tabs === previous.tabs && state.layouts === previous.layouts) return true
   const changed = (next: Record<string, unknown>, prior: Record<string, unknown>, source: (id: string) => boolean) => {
     const nextKeys = Object.keys(next).filter(id => !source(id)), priorKeys = Object.keys(prior).filter(id => !source(id))
     return nextKeys.length === priorKeys.length && nextKeys.every(id => prior[id] === next[id])
   }
+  if (state.tabs === previous.tabs) return state.layouts === previous.layouts || changed(state.layouts, previous.layouts, isOriginalSourceWorkspaceProjection)
   const sourceTabs = new Set(Object.values(state.tabs).filter(tab => tab.source).map(tab => tab.id))
   const previousSourceTabs = new Set(Object.values(previous.tabs).filter(tab => tab.source).map(tab => tab.id))
   return changed(state.tabs, previous.tabs, id => sourceTabs.has(id) || previousSourceTabs.has(id)) &&
@@ -5808,11 +5808,7 @@ let disposeCoreSpatial:(()=>void)|null=null
 
 /** Capture only durable workface facts through the original Core spatial owner. */
 function captureSpatialWorkbench(spatial: DesktopSpatialPersistence) {
-  const state = useAppStore.getState()
-  return !state.config && spatial.current
-    ? { ...spatial.current.graph, projectGroups: state.projectGroups }
-    : desktopSpatialGraph(state, Object.values(state.scratchTopicSnapshots).flatMap(snapshot => snapshot.topics ?? []),
-      spatial.current?.graph ?? null, spatial.removedEntities)
+  return spatial.capture(useAppStore.getState())
 }
 
 /** An explicit save covers this current workface, even if a change notification was missed. */
