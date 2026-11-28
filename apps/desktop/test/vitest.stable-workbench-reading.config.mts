@@ -7,37 +7,42 @@ import owning from './vitest.mote-context.config.mts'
 
 const root = owning.root!
 const stable = 'apps/desktop/src/renderer/src/components/StableWorkbenchView.tsx'
-const lateCapture = `const ranges = crossDocument ? captureReadingRanges(host) : []
-        const activeElement = crossDocument ? oldDocument.activeElement : null
-        const scrolls = crossDocument ? captureReadingScrolls(host, ranges, activeElement) : []`
+const slot = 'apps/desktop/src/renderer/src/components/WorkbenchSlot.tsx'
+const reading = 'apps/desktop/src/renderer/src/lib/workbench-reading-placement.ts'
 const changes = {
-  'restore-unused-capture': `const ranges = captureReadingRanges(host)
-        const activeElement = oldDocument.activeElement
-        const scrolls = captureReadingScrolls(host, ranges, activeElement)`,
-  'omit-adoption-capture': `const ranges: ReadingRange[] = []
-        const activeElement = oldDocument.activeElement
-        const scrolls: ReadingScroll[] = []`
+  'restore-unused-capture': [stable, '    const previouslyVisible = committedReading.current.visible',
+    '    reading.capture(true)\n    const previouslyVisible = committedReading.current.visible'],
+  'omit-adoption-capture': [stable, 'if (crossDocument || wasVisible.current)', 'if (!crossDocument && wasVisible.current)'],
+  'omit-slot-capture': [stable, 'if (wasVisible.current) reading.capture(true, true)', 'if (false) reading.capture(true, true)'],
+  'force-hidden-move': [stable, 'if (retainHiddenPlacement && !displaced && !presentedVisible', 'if (false && retainHiddenPlacement && !displaced && !presentedVisible'],
+  'read-after-sibling-layout': [slot, 'if (this.slot && (!this.props.id || previous.generation !== this.props.generation))',
+    'if (false && this.slot && (!this.props.id || previous.generation !== this.props.generation))'],
+  'read-after-ancestor-replacement': [slot, 'if (previous.generation !== this.props.generation)',
+    'if (false && previous.generation !== this.props.generation)'],
+  'replace-renamed-slot': [slot, 'key={generation}', 'key={id}'],
+  'keep-unmoved-reading': [reading, 'if (snapshot === captured && !captured.moved && !captured.retiring) clear()', 'void captured'],
+  'cancel-parked-scroll-from-toolbar': [reading, 'if (event.composedPath().includes(host) || !snapshot.scrolls?.length)', 'if (true)'],
+  'delay-adoption-until-paint': [stable, 'if (crossDocument) reading.restoreAdoption(presentedActive, presentedVisible)', 'void crossDocument']
 } as const
 const hash = (value: string) => createHash('sha256').update(value).digest('hex')
 
 export default defineConfig({ ...owning,
   cacheDir: resolve(root, '.tmp/stable-workbench-reading', process.env.AGENTMUX_READING_MUTANT ?? 'candidate'),
   plugins: [...(owning.plugins ?? []), { name: 'actual-late-reading-capture', enforce: 'pre', transform(original, id) {
-    if (relative(root, id.split('?')[0]!) !== stable) return
+    const path = relative(root, id.split('?')[0]!)
     let code = original
     const mutant = process.env.AGENTMUX_READING_MUTANT as keyof typeof changes | undefined
-    if (process.env.AGENTMUX_READING_MUTANT === 'force-hidden-move') {
-      const anchor = 'if (!presentedVisible && wasVisible.current && !crossDocument'
-      assert.equal(code.split(anchor).length - 1, 1, 'Unique actual hidden placement branch')
-      code = code.replace(anchor, 'if (false && !presentedVisible && wasVisible.current && !crossDocument')
-    } else if (mutant) {
-      assert.ok(Object.hasOwn(changes, mutant), 'Declared actual reading capture mutation')
-      assert.equal(code.split(lateCapture).length - 1, 1, 'Unique actual attach capture branch')
-      code = code.replace(lateCapture, changes[mutant])
+    if (mutant) assert.ok(Object.hasOwn(changes, mutant), 'Declared actual reading capture mutation')
+    const change = mutant ? changes[mutant] : undefined
+    if (path !== (change?.[0] ?? stable)) return
+    if (change) {
+      const [, from, to] = change
+      assert.equal(code.split(from).length - 1, 1, 'Unique actual reading placement branch')
+      code = code.replace(from, to)
     }
     if (process.env.AGENTMUX_READING_LOADED) appendFileSync(process.env.AGENTMUX_READING_LOADED,
-      JSON.stringify({ path: stable, sourceSHA256: hash(original), loadedSHA256: hash(code), mutant: mutant ?? null }) + '\n')
-    if (process.env.AGENTMUX_READING_EXECUTED) return { code: code + `\nimport { appendFileSync as __placementExecuted } from 'node:fs';__placementExecuted(${JSON.stringify(process.env.AGENTMUX_READING_EXECUTED)},${JSON.stringify(JSON.stringify({ path: stable, sourceSHA256: hash(original), loadedSHA256: hash(code), mutant: process.env.AGENTMUX_READING_MUTANT ?? null })+'\n')});\n`, map: null }
+      JSON.stringify({ path, sourceSHA256: hash(original), loadedSHA256: hash(code), mutant: mutant ?? null }) + '\n')
+    if (process.env.AGENTMUX_READING_EXECUTED) return { code: code + `\nimport { appendFileSync as __placementExecuted } from 'node:fs';__placementExecuted(${JSON.stringify(process.env.AGENTMUX_READING_EXECUTED)},${JSON.stringify(JSON.stringify({ path, sourceSHA256: hash(original), loadedSHA256: hash(code), mutant: mutant ?? null })+'\n')});\n`, map: null }
     if (code !== original) return { code, map: null }
   } }],
   test: { ...owning.test, include: ['apps/desktop/test/stable-workbench-reading-transition.test.tsx'],

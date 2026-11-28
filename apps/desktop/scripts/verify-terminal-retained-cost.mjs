@@ -50,9 +50,14 @@ const variants = slice === 'derivation' ? [
     "useObservedAppStore('composer', visible, consumerScope, firstPromptSelector)",
     "useObservedAppStore('composer', visible, consumerScope, state => createFirstPromptSelector(sessionId)(state))")]
 ] : [
-  ['hidden-reading-guard-withdrawn', replace('components/StableWorkbenchView.tsx', 'if (!previous.visible) return null', '')],
-  ['outgoing-reading-guard-reversed', replace('components/StableWorkbenchView.tsx', 'if (!previous.visible) return null', 'if (!this.props.visible) return null')],
-  ['visible-reading-withdrawn', replace('components/StableWorkbenchView.tsx', 'if (!previous.visible) return null', 'return null')],
+  ['commit-wide-reading-restored', replace('components/StableWorkbenchView.tsx',
+    '    const previouslyVisible = committedReading.current.visible',
+    '    reading.capture(true)\n    const previouslyVisible = committedReading.current.visible')],
+  ['outgoing-reading-guard-reversed', replace('components/StableWorkbenchView.tsx',
+    'if (previous.visible && previous.destination !== this.props.destination) this.props.capture()',
+    'if (this.props.visible && previous.destination !== this.props.destination) this.props.capture()')],
+  ['visible-reading-withdrawn', replace('components/StableWorkbenchView.tsx',
+    'if (previous.visible && previous.destination !== this.props.destination) this.props.capture()', 'void previous')],
   ['inactive-target-guard-withdrawn', replace('components/LiquidSelectionSurface.tsx', 'if (!active || document.hidden) {', 'if (false) {')],
   ['inactive-host-guard-withdrawn', replace('components/LiquidSelectionSurface.tsx',
     'const rect = watch ? host.getBoundingClientRect() : null', 'const rect = host.getBoundingClientRect()')],
@@ -82,10 +87,11 @@ try {
     const sourceMap = Object.fromEntries([...sources].map(([path, source]) => [join(root, path),
       replacement?.path === path ? replacement.source : source]))
     // Capture the actual Vite input for every owner, including the mutated module.
+    const baseConfig = slice === 'presentation' ? 'apps/desktop/test/vitest.mote-context.config.mts' : 'vitest.config.ts'
     const configText = `import { mergeConfig } from 'vitest/config'
 import { writeFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
-import base from ${JSON.stringify(join(root, 'vitest.config.ts'))}
+import base from ${JSON.stringify(join(root, baseConfig))}
 const sources = ${JSON.stringify(sourceMap)}, loaded = {}
 const config = mergeConfig(base, { root: ${JSON.stringify(root)}, plugins: [{ name: 'actual-retained-source', enforce: 'pre',
   transform(code, id) { const path = id.split('?')[0]; if (!(path in sources)) return

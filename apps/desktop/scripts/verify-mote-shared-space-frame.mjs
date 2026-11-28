@@ -121,6 +121,7 @@ import { act, createElement, Fragment } from 'react'
 import { expect, it, vi } from 'vitest'
 import { createClientUiRoot } from './helpers/client-ui-render'
 import { StableWorkbenchView } from '../src/renderer/src/components/StableWorkbenchView'
+import { WorkbenchSlot } from '../src/renderer/src/components/WorkbenchSlot'
 import { createMoteApp, moteClick, settleMoteApp } from './fixtures/mote-app'
 import { readPmoTeamsTopicFloatingState } from '../src/renderer/src/lib/pmo-teams-topic-floating'
 it('exact Region sibling home remains available during detached parent placement', async () => {
@@ -141,7 +142,7 @@ it.each([true, false])('Stable repairs original focus only while visible=%s', as
   const container = document.createElement('div'), homeId = 'private-reading-home', nextId = 'private-reading-next'
   document.body.append(container); const root = createClientUiRoot(container)
   const tree = (targetId: string | null) => createElement(Fragment, null,
-    createElement('div', { key: targetId ?? homeId, id: targetId ?? homeId }),
+    createElement(WorkbenchSlot, { id: targetId ?? homeId }),
     createElement(StableWorkbenchView, { homeId, targetId, active: true, visible, retainedRegionId: null },
       createElement('p', { contentEditable: true }, 'Original unsent reading')))
   let restoreRemoval: ReturnType<typeof vi.spyOn> | undefined
@@ -245,12 +246,12 @@ const frameVariants = [
     anchor: "if (scope.entity.kind === 'zone' && scope.selectionMode !== 'occurrence' ||",
     replacement: "if (scope.entity.kind === 'zone' ||",
     tests: ['test/workbench-occurrence-selection.test.ts'], pattern: 'checks explicit clicks against the exact original occurrence' },
-  { name: 'stable-moved-original-text-collapse-repair', path: prefix + 'components/StableWorkbenchView.tsx',
-    anchor: 'restoreReadingRanges(host, snapshot.ranges, snapshot.activeElement, this.props.active, reparentedWithoutInput)',
-    replacement: 'restoreReadingRanges(host, snapshot.ranges, snapshot.activeElement, this.props.active)',
+  { name: 'stable-moved-original-text-collapse-repair', path: prefix + 'lib/workbench-reading-placement.ts',
+    anchor: 'active && (!adopted || original.hadDocumentFocus), adopted || focused === original.activeElement)',
+    replacement: 'active && (!adopted || original.hadDocumentFocus), adopted)',
     tests: ['test/stable-workbench-reading-transition.test.tsx'], pattern: 'preserving later none intent' },
-  { name: 'stable-later-original-input-intent-boundary', path: prefix + 'components/StableWorkbenchView.tsx',
-    anchor: 'if (this.props.visible && !snapshot.interrupted)', replacement: 'if (this.props.visible)',
+  { name: 'stable-later-original-input-intent-boundary', path: prefix + 'lib/workbench-reading-placement.ts',
+    anchor: 'for (const event of userEvents) document.addEventListener(event, onUserInput, true)', replacement: 'void userEvents',
     tests: ['test/stable-workbench-reading-transition.test.tsx'], pattern: 'preserving later (keydown|pointerdown|beforeinput) intent' },
   { name: 'retained-input-keeps-unconfirmed-raw-reference', path: prefix + 'components/PmoTeamsTopicFloatingPanel.tsx',
     anchor: 'if (!groupId && current.targetTabId === tabId) return',

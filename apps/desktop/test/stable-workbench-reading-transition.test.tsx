@@ -3,6 +3,7 @@ import { act, createElement, Fragment, useContext } from 'react'
 import { expect, it, vi } from 'vitest'
 import { createClientUiRoot } from './helpers/client-ui-render'
 import { StableWorkbenchView } from '../src/renderer/src/components/StableWorkbenchView'
+import { WorkbenchSlot, WorkbenchSlotScope } from '../src/renderer/src/components/WorkbenchSlot'
 import { WorkbenchPresentationContext } from '../src/renderer/src/lib/workbench-presentation'
 import { placeWorkbenchWindow, registerWorkbenchDocument } from '../src/renderer/src/lib/workbench-window-registry'
 
@@ -138,10 +139,164 @@ it.each(['update', 'move'] as const)('keeps a scroll-only reader without restori
     expect(container.querySelector('[data-workbench-reading-scroll]')).toBe(reader)
     expect(reader.scrollTop).toBe(120)
     expect(reader.textContent).toBe('Reading revision 1')
-    // The outgoing snapshot and resulting host-identity commit still protect
-    // current reading; same-document attach adds no unused late snapshot.
-    expect(read).toHaveBeenCalledTimes(change === 'move' ? 2 : 1)
+    expect(read).toHaveBeenCalledTimes(change === 'move' ? 1 : 0)
   } finally { read?.mockRestore(); await act(async () => root.unmount()); container.remove(); vi.unstubAllGlobals() }
+})
+
+it.each([['slot', 1], ['slot', 48], ['branch', 48]] as const)('reads only the workface whose same-address %s is physically replaced (%i readers)', async (mode, count) => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const container = document.createElement('div')
+  document.body.append(container)
+  const root = createClientUiRoot(container)
+  const views = Array.from({ length: count }, (_, index) => <StableWorkbenchView key={index}
+    homeId={`slot-${index}`} targetId={null} active visible retainedRegionId={null}>
+    <div data-workbench-reading-scroll><p contentEditable suppressContentEditableWarning>Original unsent draft</p></div>
+  </StableWorkbenchView>)
+  const tree = (generation: number, revision: number) => <>
+    <i data-revision={revision} />
+    <section>
+      {views.map((_, index) => index === 0 && mode === 'branch'
+        ? <WorkbenchSlotScope key={index} generation={generation}>
+          <div key={`branch-${generation}`}><WorkbenchSlot id="slot-0" /></div>
+        </WorkbenchSlotScope>
+        : <WorkbenchSlot key={index} id={`slot-${index}`} generation={index === 0 ? generation : 1} />)}
+    </section>
+    {views}
+  </>
+  try {
+    await act(async () => root.render(tree(1, 0)))
+    const slots = [...container.querySelectorAll<HTMLElement>('section div[id^="slot-"]')]
+    const readers = slots.map(slot => slot.querySelector<HTMLElement>('[data-workbench-reading-scroll]')!)
+    const original = readers[0]!, editor = original.querySelector<HTMLElement>('p')!, text = editor.firstChild!
+    editor.focus()
+    const selection = document.getSelection()!, range = document.createRange()
+    range.setStart(text, 2); range.setEnd(text, 9)
+    selection.removeAllRanges(); selection.addRange(range)
+    original.scrollTop = 127; original.scrollLeft = 9
+    const reads = readers.map(reader => vi.spyOn(reader, 'scrollTop', 'get'))
+    await act(async () => root.render(tree(1, 1)))
+    expect(reads.map(read => read.mock.calls.length)).toEqual(readers.map(() => 0))
+    const oldSlot = slots[0]!, retiring = mode === 'branch' ? oldSlot.parentElement! : oldSlot
+    const parent = retiring.parentElement!, remove = parent.removeChild.bind(parent)
+    const sibling = container.querySelector('i')!, setAttribute = sibling.setAttribute.bind(sibling)
+    const commits: string[] = []
+    vi.spyOn(sibling, 'setAttribute').mockImplementation((name, value) => {
+      setAttribute(name, value)
+      if (name === 'data-revision' && value === '2') {
+        // A sibling can affect available height before React detaches the slot.
+        commits.push('layout')
+        original.scrollTop = 0
+      }
+    })
+    vi.spyOn(parent, 'removeChild').mockImplementation(<T extends Node>(node: T): T => {
+      const removed = remove(node)
+      if (node === retiring) {
+        commits.push('remove')
+        // Chromium clears an editor's connected selection and offset when its slot is replaced.
+        original.scrollTop = 0; original.scrollLeft = 0
+        selection.removeAllRanges(); editor.blur()
+      }
+      return removed
+    })
+    await act(async () => root.render(tree(2, 2)))
+    expect(commits).toEqual(['layout', 'remove'])
+    const replacement = container.querySelector('#slot-0')!
+    expect(replacement).not.toBe(oldSlot)
+    expect(replacement.querySelector('p')).toBe(editor)
+    expect(reads.slice(1).map(read => read.mock.calls.length)).toEqual(readers.slice(1).map(() => 0))
+    expect([original.scrollTop, original.scrollLeft]).toEqual([127, 9])
+    expect(selection.getRangeAt(0).startContainer).toBe(text)
+    expect(selection.getRangeAt(0).startOffset).toBe(2)
+    expect(selection.getRangeAt(0).endOffset).toBe(9)
+    expect(document.activeElement).toBe(editor)
+    expect(editor.textContent).toBe('Original unsent draft')
+  } finally { vi.restoreAllMocks(); await act(async () => root.unmount()); container.remove(); vi.unstubAllGlobals() }
+})
+
+it('keeps the same inner Region slot when its enclosing Tab address changes', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const container = document.createElement('div')
+  document.body.append(container)
+  const root = createClientUiRoot(container)
+  try {
+    await act(async () => root.render(<WorkbenchSlot id="space-tab:region" />))
+    const original = container.firstElementChild
+    await act(async () => root.render(<WorkbenchSlot id="focus-tab:region" />))
+    expect(container.firstElementChild).toBe(original)
+    expect(original?.id).toBe('focus-tab:region')
+  } finally { await act(async () => root.unmount()); container.remove(); vi.unstubAllGlobals() }
+})
+
+it('uses the later original selection when a requested destination is initially absent', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const container = document.createElement('div')
+  document.body.append(container)
+  const root = createClientUiRoot(container)
+  const tree = (pending: boolean) => <>
+    <WorkbenchSlot id="late-original" />
+    <StableWorkbenchView homeId="late-original" targetId={pending ? 'late-arrival' : null}
+      active visible retainedRegionId={null}><p>Original reading while the destination arrives</p></StableWorkbenchView>
+  </>
+  try {
+    await act(async () => root.render(tree(false)))
+    const paragraph = container.querySelector('p')!, text = paragraph.firstChild!
+    const selection = document.getSelection()!
+    selection.removeAllRanges()
+    await act(async () => root.render(tree(true)))
+    expect(paragraph.closest('#late-original')).not.toBeNull()
+    const range = document.createRange()
+    range.setStart(text, 0); range.setEnd(text, 8)
+    selection.addRange(range)
+    const destination = document.createElement('div')
+    destination.id = 'late-arrival'
+    const move = destination.moveBefore.bind(destination)
+    vi.spyOn(destination, 'moveBefore').mockImplementation((node, before) => { move(node, before); selection.removeAllRanges() })
+    await act(async () => { container.append(destination); await Promise.resolve() })
+    expect(destination.querySelector('p')).toBe(paragraph)
+    expect(selection.rangeCount).toBe(1)
+    expect(selection.getRangeAt(0).startContainer).toBe(text)
+    expect(selection.toString()).toBe('Original')
+  } finally { vi.restoreAllMocks(); await act(async () => root.unmount()); container.remove(); vi.unstubAllGlobals() }
+})
+
+it('keeps the parked reading offset when a toolbar pointer opens the original workface', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const container = document.createElement('div')
+  document.body.append(container)
+  const root = createClientUiRoot(container)
+  const tree = (generation: number, visible: boolean) => <>
+    <button>Open original</button>
+    <WorkbenchSlot id="retiring-slot" generation={generation} />
+    <StableWorkbenchView homeId="retiring-slot" targetId={null} active={visible} visible={visible} retainedRegionId={null}>
+      <div data-workbench-reading-scroll><p contentEditable suppressContentEditableWarning>Original unsent draft</p></div>
+    </StableWorkbenchView>
+  </>
+  try {
+    await act(async () => root.render(tree(1, true)))
+    const original = container.querySelector<HTMLElement>('[data-workbench-reading-scroll]')!
+    const editor = original.querySelector('p')!, text = editor.firstChild!
+    editor.focus(); original.scrollTop = 127; original.scrollLeft = 9
+    const selection = document.getSelection()!, range = document.createRange()
+    range.setStart(text, 0); range.setEnd(text, 8)
+    selection.removeAllRanges(); selection.addRange(range)
+    const oldSlot = container.querySelector('#retiring-slot')!, remove = container.removeChild.bind(container)
+    vi.spyOn(container, 'removeChild').mockImplementation(<T extends Node>(node: T): T => {
+      const removed = remove(node)
+      if (node === oldSlot) {
+        original.scrollTop = 0; original.scrollLeft = 0
+        selection.removeAllRanges(); editor.blur()
+      }
+      return removed
+    })
+    await act(async () => root.render(tree(2, false)))
+    const button = container.querySelector('button')!
+    await act(async () => { button.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); button.focus() })
+    await act(async () => root.render(tree(2, true)))
+    expect(container.querySelector('[data-workbench-reading-scroll]')).toBe(original)
+    expect([original.scrollTop, original.scrollLeft]).toEqual([127, 9])
+    expect(selection.rangeCount).toBe(0)
+    expect(document.activeElement).toBe(button)
+  } finally { vi.restoreAllMocks(); await act(async () => root.unmount()); container.remove(); vi.unstubAllGlobals() }
 })
 
 it('attaches a late same-document destination without reading unused selection or scroll state', async () => {
@@ -175,7 +330,7 @@ it('attaches a late same-document destination without reading unused selection o
   } finally { for (const spy of spies) spy.mockRestore(); await act(async () => root.unmount()); container.remove(); vi.unstubAllGlobals() }
 })
 
-it('still captures and restores parked original reading when adoption crosses documents', async () => {
+it.each([false, true])('restores parked original reading when adoption crosses documents, destination hidden=%s', async destinationHidden => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const container = document.createElement('div'), frame = document.createElement('iframe'); document.body.append(container, frame)
   const child = frame.contentDocument!, destination = child.createElement('div'); child.body.append(destination)
@@ -184,6 +339,7 @@ it('still captures and restores parked original reading when adoption crosses do
   const releaseChild = registerWorkbenchDocument(child, scope), root = createClientUiRoot(container)
   const spies: Array<{ mockRestore(): void }> = []
   try {
+    if (destinationHidden) spies.push(vi.spyOn(child, 'visibilityState', 'get').mockReturnValue('hidden'))
     await act(async () => root.render(createElement(Fragment, null, createElement('div', { id: 'adoption-home' }),
       <StableWorkbenchView homeId="adoption-home" targetId={null} primaryTabId={reference.tabId}
         reference={reference} active visible={false} retainedRegionId={reference.regionId}>
@@ -214,7 +370,9 @@ it('still captures and restores parked original reading when adoption crosses do
     expect(destination.querySelector('p')).toBe(editor); expect(editor.ownerDocument).toBe(child)
     expect(editor.textContent).toBe('Original unsent adoption draft')
     expect(reader.scrollTop).toBe(120); expect(reader.scrollLeft).toBe(9)
-    const restored = child.getSelection()!.getRangeAt(0)
+    const adoptedSelection = child.getSelection()!
+    expect(adoptedSelection.rangeCount).toBe(1)
+    const restored = adoptedSelection.getRangeAt(0)
     expect(restored.startContainer).toBe(text); expect(restored.startOffset).toBe(2)
     expect(restored.endContainer).toBe(text); expect(restored.endOffset).toBe(8)
     expect(child.activeElement).toBe(editor)
