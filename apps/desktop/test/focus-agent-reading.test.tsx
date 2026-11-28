@@ -77,7 +77,7 @@ it('Focus hands Pass on experience and Take over to the one confirmed Region ins
     await open(); await choose(label)
     expect(document.querySelector('[role="dialog"]')).toBeNull()
     expect(useAppStore.getState().regionDerivedActionRequest).toMatchObject({ tabId: tab.id, regionId: 'target-region', sessionId: target.id,
-      runId: target.control.run.runId, actionId })
+      control: target.control, actionId })
     expect(useAppStore.getState().workbenchSpaceSelection).toMatchObject({ tabId: tab.id, regionId: 'target-region' })
     expect(useAppStore.getState().agentFocus.execution.sessionId).toBe(target.id)
   }
