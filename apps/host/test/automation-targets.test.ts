@@ -325,6 +325,64 @@ it('manages ordinary Progress by its Agent before the successor runs a tick', as
   }
 })
 
+it.each(['current', 'successor'] as const)('converges an old ordinary Progress for its %s Agent Session', async mode => {
+  const f = await rpcOwnerFixture(['worker', 'successor'])
+  let now = 10_000
+  const target = { hostId: 'local', agentSessionId: 'worker', providerId: 'codex', workspacePath: f.root }
+  const current = { ...target, agentSessionId: mode === 'successor' ? 'successor' : 'worker' }
+  const arrangementPath = join(f.root, 'loops.json')
+  const store = new ContinuousProgressLoopStore(arrangementPath)
+  const legacy = new ContinuousProgressScheduler({ now: () => now }).create({ ...target, prompt: 'Original instructions',
+    intervalMs: 60_000, operationId: 'legacy-progress', ...(mode === 'current' ? { inputEpoch: 'legacy-input-cut' } : {}) })
+  await store.claimWriter()
+  try { await store.save([legacy]) } finally { await store.releaseWriter() }
+  const runtime = createGoalRuntime({ clients: f.coreClients, checkIn: async () => { throw Error('No Check-in was configured') } })
+  const observe = vi.fn(runtime.observeContinuousProgress)
+  const manager = new ContinuousProgressLoopManager(store, async () => {
+    throw Error('The fixture has no newly completed native turn')
+  }, () => now, observe, runtime)
+  manager.setAutomationAgentOwner(createAutomationAgentOwner(() => f.client))
+  const server = new AgentMuxControlServer({ socketPath: join(f.root, 'schedule.sock'),
+    progress: { call: (method, input, context) => manager.callProgress(method, input, context) }, coreClients: f.coreClients })
+  let rpc: Awaited<ReturnType<typeof connectAgentMuxRpc>> | undefined
+  try {
+    let agentId: string | undefined
+    if (mode === 'successor') {
+      const binding = await f.client.retainAgentIdentity('worker')
+      agentId = binding.agentId
+      const successor = (await f.store.readMetadata('successor'))!
+      const creationOperationId = 'legacy-progress-successor'
+      await f.store.compareAndSwap(successor, { ...successor, creation: { createOperationId: creationOperationId, initialPrompt: 'not-requested' } })
+      await f.client.adoptAgentIdentitySession({ agentId, previousSessionId: 'worker', successorSessionId: 'successor', creationOperationId })
+      await f.inner.registry.load('local')
+    }
+    await manager.start()
+    await server.start()
+    rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: server.path } })
+    if (mode === 'current') {
+      expect((await rpc.call('agent.progress.list', { target })).loops).toEqual([legacy])
+      expect(await f.client.readAgentIdentityForSession('worker')).toBeNull()
+    }
+    now = legacy.nextCheckAt
+    await manager.check(now, legacy.loopId)
+    expect(observe.mock.calls[0]?.[0]).toMatchObject({ ...current, loopId: legacy.loopId, targetAgentId: agentId ?? expect.any(String) })
+    const { loops } = await rpc.call('agent.progress.list', { target: current, operationId: 'legacy-progress' })
+    expect(loops).toHaveLength(1)
+    expect(loops[0]).toMatchObject({ ...current, loopId: legacy.loopId, creationOperationId: 'legacy-progress',
+      prompt: legacy.prompt, intervalMs: legacy.intervalMs, targetAgentId: agentId ?? expect.any(String) })
+    if (mode === 'current') expect(loops[0]).toMatchObject({ inputEpoch: legacy.inputEpoch })
+    else expect((await rpc.call('agent.progress.list', { target })).loops).toEqual([])
+    await manager.stop()
+    expect(await new ContinuousProgressLoopStore(arrangementPath).load([legacy.loopId])).toEqual(loops)
+    expect(f.inner.kernel.input).not.toHaveBeenCalled()
+  } finally {
+    rpc?.dispose()
+    await server.stop()
+    await manager.stop()
+    await f.close()
+  }
+})
+
 async function observeScopedAutomationReads(probe: () => Promise<number>) {
   const statements = new Map<StatementSync, string>()
   const cost = { yielded: 0, rows: 0, rowBytes: 0, sqlWrites: 0, responseBytes: 0 }
