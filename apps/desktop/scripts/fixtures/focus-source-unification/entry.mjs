@@ -341,6 +341,10 @@ if(localTaskScene || agentPinsScene || window.__agentMentionsScene){
    }) },
   }) }))
  }}
+ window.taskLayoutProof.checkpointView = async () => {
+  await checkpointAgentOperations()
+  return JSON.parse(localStorage.getItem('agentmux-workbench-v1')).state.focusView
+ }
  if (window.__focusCreationScene) window.taskLayoutProof.refreshCreationHosts = () => {
   useAppStore.setState(state => ({ config: { ...state.config, hosts: [...state.config.hosts] } }))
  }

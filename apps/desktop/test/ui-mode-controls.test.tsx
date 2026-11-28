@@ -10,23 +10,23 @@ const dom = composerDOM()
 const buttons = () => [...dom.container.querySelectorAll<HTMLButtonElement>('button')]
 
 it('keeps Focus as native pressed buttons with its original controlled selection and draft', async () => {
-  useAppStore.setState({ focusView: 'list' })
+  useAppStore.setState({ focusView: 'list', focusTaskLayout: 'cards' })
   const draft = useAppStore.getState().agentComposerDrafts
   await dom.render(<form><FocusViewSwitch /><textarea defaultValue="Original unsent work" /></form>)
   const group = dom.container.querySelector('[aria-label="Focus view"]')!
   const editor = dom.container.querySelector('textarea')!
   expect(group.getAttribute('role')).toBe('group')
   expect(group.querySelector('[role="tab"]')).toBeNull()
-  expect(buttons().map(button => button.getAttribute('aria-pressed'))).toEqual(['true', 'false'])
-  expect(buttons().map(button => button.tabIndex)).toEqual([0, 0])
-  expect(buttons().map(button => button.type)).toEqual(['button', 'button'])
+  expect(buttons().map(button => button.getAttribute('aria-pressed'))).toEqual(['true', 'false', 'false'])
+  expect(buttons().map(button => button.tabIndex)).toEqual([0, 0, 0])
+  expect(buttons().map(button => button.type)).toEqual(['button', 'button', 'button'])
   const arrow = new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true })
   await act(async () => { buttons()[0]!.focus(); buttons()[0]!.dispatchEvent(arrow) })
   expect(arrow.defaultPrevented).toBe(false)
   expect(useAppStore.getState().focusView).toBe('list')
-  await act(async () => buttons()[1]!.click())
+  await act(async () => buttons()[2]!.click())
   expect(useAppStore.getState().focusView).toBe('map')
-  expect(buttons().map(button => button.getAttribute('aria-pressed'))).toEqual(['false', 'true'])
+  expect(buttons().map(button => button.getAttribute('aria-pressed'))).toEqual(['false', 'false', 'true'])
   expect(buttons().every(button => !button.hasAttribute('aria-selected'))).toBe(true)
   expect(useAppStore.getState().agentComposerDrafts).toBe(draft)
   expect(dom.container.querySelector('textarea')).toBe(editor)

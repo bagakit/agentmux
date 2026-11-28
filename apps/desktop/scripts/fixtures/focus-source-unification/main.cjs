@@ -30,8 +30,8 @@ app.whenReady().then(async()=>{try{
  if(mode==='--card-recency'||mode==='--card-recency-restore'){
   await require('./card-recency.cjs')({win,read,until,settle,click,capture:captureMember,result,restoreOnly:mode==='--card-recency-restore'});return
  }
- if(mode==='--task-layout'||mode==='--task-layout-restore'){
-  await require('./task-layout-main.cjs')({win,read,until,settle,click,capture:captureMember,result,restoreOnly:mode==='--task-layout-restore'});return
+ if(mode?.startsWith('--task-layout') || mode?.startsWith('--addressing')){
+  await require('./task-layout-main.cjs')({win,read,until,settle,click,capture:captureMember,result,restoreOnly:mode.endsWith('-restore'),addressingOnly:mode.startsWith('--addressing')});return
  }
  if(mode==='--agent-pins'||mode==='--agent-pins-restore'){
   await require('./agent-pins.cjs')({win,read,until,settle,click,capture:captureMember,result,restoreOnly:mode==='--agent-pins-restore'});return

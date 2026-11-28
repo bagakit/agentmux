@@ -1,10 +1,9 @@
 const assert = require('node:assert/strict')
-const { focus: root, trigger, menu, taskLayoutControls } = require('./task-layout-controls.cjs')
+const { focus: root, mode, taskLayoutControls } = require('./task-layout-controls.cjs')
 
-module.exports = async function exerciseTaskLayout({win, read, until, settle, click, capture, result, restoreOnly}) {
+module.exports = async function exerciseTaskLayout({win, read, until, settle, click, capture, result, restoreOnly, addressingOnly}) {
   const layouts = taskLayoutControls({read, until, click})
   const map = '[data-desktop-focus-view="map"]:not([hidden])'
-  const viewButton = (surface, value) => surface + ' .focus-view-switch [data-surface-mode="' + value + '"]'
   const layout = () => read('document.querySelector(' + JSON.stringify(root) + ')?.dataset.taskLayout')
   const task = id => root + ' button.focus-context[data-session-id="' + id + '"]'
   const historyToggle = root + ' .focus-project-history__toggle'
@@ -28,6 +27,72 @@ module.exports = async function exerciseTaskLayout({win, read, until, settle, cl
   const motion = value => win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', {
     features: [{name:'prefers-reduced-motion',value}],
   })
+  if (addressingOnly) {
+    const workface = '.global-session-workspace'
+    const draft = () => read(`document.querySelector('${workface} [data-fixture-session="working"] textarea')?.value`)
+    const collapsed = () => read(`document.querySelector('${workface}')?.hidden`)
+    const focused = () => read('window.taskLayoutProof.selection()')
+    const waitForMap = async () => {
+      try {
+        await until('visible Map canvas and collapsed workface', () => read(`Boolean(document.querySelector(${JSON.stringify(map + ' .collaboration-agent')})) && document.querySelector('${workface}').hidden`))
+      } catch (error) {
+        result.mapState = await read(`({collapsed: document.querySelector('${workface}')?.hidden, map: document.querySelector('.collaboration-map')?.textContent.slice(0, 500)})`)
+        throw error
+      }
+    }
+    await until('workbench and shared addressing controls', () => read(`Boolean(window.taskLayoutProof && document.querySelector(${JSON.stringify(mode('map'))}))`))
+    if (restoreOnly) {
+      assert.equal(await read('window.taskLayoutProof.restored'), true)
+      await waitForMap()
+      await layouts.checked('map')
+    } else {
+      await layouts.checked('cards')
+      await until('original working Agent', () => read(`Boolean(document.querySelector(${JSON.stringify(task('working'))}))`))
+      await read(`document.querySelector(${JSON.stringify(task('working'))}).focus()`)
+      await key('Enter', 'Enter', 13)
+      await layouts.choose('list')
+      await until('selected Agent and original draft', async () => Boolean(await draft()) && !await collapsed())
+      const original = { selection: await focused(), draft: await draft() }
+      assert.ok(original.selection.regionId)
+      await frame('addressing-list-wide', 'List and the original Agent workface')
+      await layouts.choose('map')
+      await waitForMap()
+      await layouts.checked('map')
+      assert.deepEqual(await focused(), original.selection)
+      assert.ok(await read(`document.querySelector('${map}').getBoundingClientRect().width > innerWidth - 150`), 'Map uses the released workface width')
+      await frame('addressing-map-wide', 'Focus Map with the right workface collapsed')
+      win.setContentSize(480, 900)
+      await motion('reduce')
+      await until('the original located card fits inside the narrow canvas', () => read(`(() => {
+        const card = document.querySelector('.collaboration-map button.focus-context[data-session-id="working"]')
+        const canvas = document.querySelector('.collaboration-canvas')?.getBoundingClientRect()
+        const box = card?.getBoundingClientRect()
+        const hud = document.querySelector('.collaboration-canvas__hud')?.getBoundingClientRect()
+        const title = card?.querySelector('strong')?.getBoundingClientRect()
+        return Boolean(box?.width && canvas && hud && title && box.left >= canvas.left && box.right <= canvas.right && box.top >= canvas.top && box.bottom <= hud.top && card.contains(document.elementFromPoint((title.left + title.right) / 2, (title.top + title.bottom) / 2)))
+      })()`))
+      await frame('addressing-map-narrow', 'Focus Map at 480 px with reduced motion')
+      win.setContentSize(1440, 900)
+      await motion('no-preference')
+      await layouts.choose('cards')
+      await until('original workface after switching to Cards', async () => await draft() === original.draft && !await collapsed())
+      assert.deepEqual(await focused(), original.selection)
+      await frame('addressing-return-wide', 'Cards and the original workface after leaving Map')
+      await layouts.choose('map')
+      await waitForMap()
+      assert.equal(await read('window.taskLayoutProof.checkpointView()'), 'map')
+    }
+    if (restoreOnly) {
+      await layouts.choose('list')
+      await until('original Agent and draft after restart', async () => Boolean(await draft()) && !await collapsed())
+      await frame('addressing-restored-workface', 'The original Agent workface in the second Electron process')
+    }
+    result.selection = await focused()
+    result.topology = await read('window.taskLayoutProof.topology()')
+    result.layout = restoreOnly ? 'list' : 'map'
+    result.passed = true
+    return
+  }
   const watchDisclosure = (selector, eventName) => read(`document.querySelector(${JSON.stringify(selector)}).addEventListener(${JSON.stringify(eventName)}, event => {
     if (event.currentTarget !== event.target) return
     for (const animation of event.target.getAnimations()) {
@@ -113,7 +178,7 @@ module.exports = async function exerciseTaskLayout({win, read, until, settle, cl
     }
     throw Error('Could not size real split List to ' + target + ' px')
   }
-  await until('Focus task layout control and original tasks', () => read('!!window.taskLayoutProof && document.querySelectorAll(".focus-context[data-session-id]").length >= 4 && !!document.querySelector(' + JSON.stringify(trigger) + ')'))
+  await until('Focus addressing control and original tasks', () => read('!!window.taskLayoutProof && document.querySelectorAll(".focus-context[data-session-id]").length >= 4 && !!document.querySelector(' + JSON.stringify(mode('list')) + ')'))
   await until('the original project has a folded History count', async () => (await history()).expanded === 'false')
   assert.deepEqual(await history(), { expanded: 'false', count: 'History3', saved: false })
   assert.equal(await read(`document.querySelectorAll(${JSON.stringify(arrange)}).length`), 1)
@@ -121,10 +186,7 @@ module.exports = async function exerciseTaskLayout({win, read, until, settle, cl
   if (restoreOnly) {
     await expectLayout('list')
     assert.equal(await read('window.taskLayoutProof.restored'), true)
-    await layouts.open()
     await layouts.checked('list')
-    await key('Escape', 'Escape', 27)
-    await layouts.close()
     result.topology=await read('window.taskLayoutProof.topology()')
     result.layout = 'list'
     await frame('restored-list', 'The original private user document restores List in a second Electron process')
@@ -141,13 +203,8 @@ module.exports = async function exerciseTaskLayout({win, read, until, settle, cl
   await read('window.unifiedFocusProof.theme("dark")')
   await frame('cards-dark', 'Default Cards in the original Focus project')
   await motion('no-preference')
-  await layouts.open()
   await layouts.checked('cards')
-  await frame('layout-menu-dark', 'List owns the separate layout menu, with Cards selected')
-  await key('Escape', 'Escape', 27)
-  await layouts.close()
-  await until('Escape returns to the layout trigger', () => read(`document.activeElement === document.querySelector(${JSON.stringify(trigger)})`))
-  assert.equal(await layout(), 'cards', 'Dismissing the menu leaves the current layout')
+  await frame('addressing-control-dark', 'Cards is selected in the shared Focus view control')
   await layouts.choose('list')
   await expectLayout('list')
   const listHeight = await rowHeight()
@@ -393,11 +450,8 @@ module.exports = async function exerciseTaskLayout({win, read, until, settle, cl
   result.projectHistory.reducedMotion = true
   await click(historyToggle)
   await read('document.querySelector(".focus-project-lanes__rows").scrollTop = 0')
-  await layouts.open()
   await layouts.checked('list')
-  await frame('layout-menu-420', 'At 420 px the layout menu lists two choices and checks Compact list')
-  await key('Escape', 'Escape', 27)
-  await layouts.close()
+  await frame('addressing-control-420', 'List is selected at 420 px and the shared control remains available')
   win.setContentSize(1440, 900)
   await motion('no-preference')
   await settle()
@@ -455,16 +509,15 @@ module.exports = async function exerciseTaskLayout({win, read, until, settle, cl
   assert.equal(await draft(), before.drafts.working)
   const originalKey = await read('document.querySelector(' + JSON.stringify(first) + ').closest("[data-focus-card-key]").dataset.focusCardKey')
   await frame('selected-workface', 'Original selection and draft with the list and workface open')
-  await click(viewButton(root, 'map'))
+  await layouts.choose('map')
   await until('one Map action activates the original Map view', () => read(`Boolean(document.querySelector(${JSON.stringify(map)}))`))
-  assert.equal(await read(`Boolean(document.querySelector(${JSON.stringify(map + ' button[aria-label="Task layout"]')}))`), false, 'Map does not offer a task layout control')
-  await layouts.close()
-  await frame('map-without-layout', 'Map is one click away and carries no task layout arrow')
-  await click(viewButton(map, 'list'))
+  assert.equal(await read('document.querySelector(".global-session-workspace").hidden'), true, 'Map collapses the selected workface')
+  await frame('addressing-map', 'Map uses the width released by the collapsed workface')
+  await layouts.choose('list')
   await expectLayout('list')
   await until('returning from Map restores the original selected workface', async () => await draft() === before.drafts.working)
   assert.equal(await read('document.querySelector("[data-focus-agent-selected=true]")?.dataset.focusCardKey'), originalKey)
-  result.menu = { escapeRestoredFocus: true, mapDirect: true, mapHasNoLayout: true, returnedLayout: 'list', restoredSelectedDraft: true }
+  result.addressing = { mapDirect: true, collapsedWorkface: true, returnedLayout: 'list', restoredSelectedDraft: true }
 
   for (const width of [420, 360]) {
     const actual = await setSplitWidth(width)
@@ -500,13 +553,11 @@ module.exports = async function exerciseTaskLayout({win, read, until, settle, cl
   await expectLayout('cards')
   const afterCards = await selectedVisible()
   assert.ok(afterCards.visible && afterCards.key === beforeSwitch.key, 'Card reflow preserves the visible original task')
-  await read(`document.querySelector(${JSON.stringify(trigger)}).focus()`)
-  await key('ArrowDown', 'ArrowDown', 40)
-  await until('keyboard opens layout choices', () => read(`Boolean(document.querySelector(${JSON.stringify(menu)}))`))
+  await read(`document.querySelector(${JSON.stringify(mode('cards'))}).focus()`)
   await layouts.checked('cards')
-  await key('End', 'End', 35)
+  await key('Tab', 'Tab', 9)
+  await until('Tab reaches the List view', () => read(`document.activeElement === document.querySelector(${JSON.stringify(mode('list'))})`))
   await key('Enter', 'Enter', 13)
-  await layouts.close()
   await expectLayout('list')
   assert.equal(await draft(), before.drafts.working)
   assert.equal(await read('document.querySelector("[data-focus-agent-selected=true]")?.dataset.focusCardKey'), originalKey)
