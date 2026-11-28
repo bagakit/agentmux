@@ -1,3 +1,4 @@
+import { AgentFormerNames } from './AgentFormerNames'
 import { AgentWorkModeBadge } from './AgentWorkModeBadge'
 import type { ReactNode } from 'react'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
@@ -42,11 +43,11 @@ export function AgentContextAvatar({ context, placeholder = false }: { context: 
 }
 
 /** Pure held-fact content. Each surface keeps its own button, navigation and disclosures. */
-export function AgentContextContent({ context, metadata, identity, title, detailAction, device, presentation = 'row', disclosure, topic, scanCard = false }: {
+export function AgentContextContent({ context, metadata, identity, title, detailAction, device, presentation = 'row', disclosure, topic, scanCard = false, visible = true }: {
   context: FocusContext; title?: ReactNode; detailAction?: ReactNode; metadata?: ReactNode; identity?: ReactNode; device?: ReactNode; presentation?: 'row' | 'card'
   disclosure?: { status: number; summary: number } | undefined
   topic?: FocusTopicHeading | undefined
-  scanCard?: boolean
+  scanCard?: boolean; visible?: boolean
 }) {
   // A retained excerpt describes its original record, even after its known Run
   // was interrupted. The adjacent state and service reason keep that distinct
@@ -72,6 +73,7 @@ export function AgentContextContent({ context, metadata, identity, title, detail
       {topic ? <FocusTopicLabel topic={topic} /> : null}
       <span className="focus-context__identity">{presentation === 'card' ? avatar : null}{title ?? <strong title={scanCard ? context.name : undefined}
         data-agent-title-source={scanCard && context.kind === 'agent' ? context.nameSource ?? '' : undefined}>{context.name}</strong>}
+        {scanCard && visible && !title && context.kind === 'agent' && !context.access ? <AgentFormerNames context={context} /> : null}
         {scanCard ? <span className="focus-context__scan-meta">{metadata}</span> : <>{mode}{metadata}<FocusContextStatus context={context} presentation={presentation} opacity={disclosure ? status : undefined} /></>}</span>
       {device}
       {detailAction ? <span className="focus-context__rename-service">{body}{detailAction}</span> : body}

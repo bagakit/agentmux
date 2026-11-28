@@ -1,3 +1,4 @@
+import { AgentFormerNames } from './AgentFormerNames'
 import { ResolvedAgentAvatar } from './AgentAvatar'
 import { ContentCopyButton } from '@agentmux/client-ui/components/ContentCopyButton'
 import { formatSessionAddress } from '../lib/agent-address'
@@ -498,6 +499,8 @@ export function AgentInformationReader({ request: opening }: { request: PreviewR
       <div ref={reading} className="agent-information-reader__reading" tabIndex={0} aria-label="Original Agent content"
         onScroll={tracksReadingProtection ? () => setReadingProtected(sampleReadingOffset() || hasReadingContentProtection()) : undefined}
         style={tab ? { visibility: 'hidden' } : undefined} inert={tab !== null}>
+        {visible && sameSource && !context.access && context.kind === 'agent' && request.anchor?.hasAttribute('data-focus-scan-card')
+          ? <AgentFormerNames context={context} reader /> : null}
         {sameSource && currentContext.nativeSubagents ? <AgentSubagentDetails key={currentContext.runId} subagents={currentContext.nativeSubagents} /> : null}
         <HeldReading key={JSON.stringify([currentReading.context.runId, currentReading.sourceKey])} request={displayedReading} enabled={visible && readingSameSource && tab === null} available={visible && (Boolean(request.bookmark) || readingSameSource)} follow={Boolean(request.bookmark) && !readingProtected && !changedReading} />
       </div>

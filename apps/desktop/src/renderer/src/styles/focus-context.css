@@ -316,6 +316,18 @@
     -webkit-line-clamp: max(2, var(--focus-reply-lines, 2));
   }
 }
+/* Give the current task and age their original width. Only the leftover space can show a former name. */
+.focus-context__identity:has(> .focus-context__former) strong { flex: 0 1 auto; }
+.focus-context__former { container: former / inline-size; flex: 1 1 0; min-width: 0; margin-inline-start: -5px; }
+.focus-context__former > span { display: none; }
+@container former (min-width: 8em) {
+  .focus-context__former > span {
+    display: flex; align-items: center; gap: 4px; padding-inline-start: 8px;
+    color: var(--text-3); font-size: var(--fs-micro); font-weight: 400;
+  }
+  .focus-context__former svg { flex: none; }
+  .focus-context__former > span > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+}
 .focus-context__scan-meta {
   display: inline-flex; flex: none; align-items: center; gap: 4px;
   color: var(--text-3); font-size: var(--fs-micro); line-height: 1.35;
@@ -462,6 +474,21 @@
 .agent-information-reader__body { display: grid; grid-template-rows: minmax(0, 1fr); min-height: 0; flex: 1 1 auto; position: relative; }
 .agent-information-reader__reading, .agent-information-reader__metadata { grid-area: 1 / 1; min-width: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 12px 10px; scrollbar-gutter: stable; }
 .agent-information-reader__reading { overflow-anchor: none; }
+.agent-former-names {
+  margin: 0 0 8px; font-size: var(--fs-meta); color: var(--text-3); line-height: 1.45; overflow-wrap: anywhere;
+}
+div.agent-former-names, .agent-former-names > summary { display: flex; align-items: baseline; gap: 5px; }
+.agent-former-names svg { flex: none; align-self: flex-start; margin-top: 3px; }
+.agent-former-names span { flex: none; }
+.agent-former-names bdi { color: var(--text-2); }
+.agent-former-names summary { cursor: pointer; list-style: none; border-radius: var(--radius-sm); }
+.agent-former-names summary::-webkit-details-marker { display: none; }
+.agent-former-names summary:hover { background: var(--surface-2); }
+.agent-former-names summary:focus-visible { outline: 1px solid var(--focus-line); }
+.agent-former-names[open] summary > span:last-child { display: none; }
+.agent-former-names ul { list-style: none; margin: 0; padding-inline-start: 17px; }
+.agent-former-names li { margin-block-start: 4px; }
+.agent-former-names button { color: var(--text-2); background: none; border: 0; padding: 0; font: inherit; text-decoration: underline; cursor: pointer; }
 .agent-subagent-details { margin-block: 4px 10px; font-size: var(--fs-meta); }
 .agent-subagent-details > summary {
   display: flex;
@@ -477,17 +504,19 @@
 .agent-subagent-details > summary::-webkit-details-marker { display: none; }
 .agent-subagent-details > summary:hover { background: var(--surface-2); }
 .agent-subagent-details > summary:focus-visible { outline: 1px solid var(--focus-line); }
-.agent-subagent-details > summary::after {
+:is(.agent-former-names, .agent-subagent-details) > summary::after {
   content: '';
   flex: none;
   inline-size: 5px;
   block-size: 5px;
+  align-self: center;
   margin-inline-start: auto;
+  margin-inline-end: 3px;
   border: solid currentColor;
   border-width: 0 1px 1px 0;
   rotate: 45deg;
 }
-.agent-subagent-details[open] > summary::after { rotate: -135deg; }
+:is(.agent-former-names, .agent-subagent-details)[open] > summary::after { rotate: -135deg; }
 .agent-subagent-details > summary strong { flex: none; color: var(--text); }
 .agent-subagent-details > summary span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .agent-subagent-details > ul { margin: 2px 6px 0; padding: 0; list-style: none; }
@@ -501,7 +530,7 @@
   .agent-information-reader:not([hidden]) .agent-subagent-details[open] > :is(ul, p) {
     animation: focus-detail-reveal 180ms var(--ease-enter) both;
   }
-  .agent-information-reader:not([hidden]) .agent-subagent-details > summary::after {
+  .agent-information-reader:not([hidden]) :is(.agent-former-names, .agent-subagent-details) > summary::after {
     transition: rotate var(--dur-fast) var(--ease-enter);
   }
 }
