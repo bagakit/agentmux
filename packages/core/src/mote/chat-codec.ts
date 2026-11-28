@@ -155,9 +155,11 @@ export function parseMoteChatParams<M extends MoteChatMethod>(method: M, value: 
     return { operationId: text(p.operationId, code), ingressId: text(p.ingressId, code), body: p.body, ...(p.sourceMessageId === undefined ? {} : { sourceMessageId: text(p.sourceMessageId, code) }), ...(p.mention === undefined ? {} : { mention: parseConnectionReplyMention(p.mention, code) }) } as MoteChatParamsMap[M]
   }
   if (method === 'space.mote.chat.diagnose') {
-    const p = fields(value, ['target', 'conversationKind'], ['target'], code)
+    const p = fields(value, ['target', 'conversationKind', 'includeSource'], ['target'], code)
     if (p.conversationKind !== undefined && p.conversationKind !== 'group') fail(code)
-    return { target: target(p.target, code), ...(p.conversationKind === 'group' ? { conversationKind: 'group' as const } : {}) } as MoteChatParamsMap[M]
+    if (Object.hasOwn(p, 'includeSource') && (p.conversationKind !== 'group' || p.includeSource !== true)) fail(code)
+    return { target: target(p.target, code), ...(p.conversationKind === 'group' ? { conversationKind: 'group' as const } : {}),
+      ...(p.includeSource === true ? { includeSource: true as const } : {}) } as MoteChatParamsMap[M]
   }
   if (method === 'space.mote.chat.configure') {
     const p = fields(value, ['operationId', 'target', 'expectedRevision', 'expectedConnectionRevision', 'values', 'refreshCreator', 'mainIdentity'], ['operationId', 'target', 'expectedRevision', 'expectedConnectionRevision', 'values'], code)

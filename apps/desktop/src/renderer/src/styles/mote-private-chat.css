@@ -47,6 +47,12 @@
 .mote-chat-activity strong { color: var(--text-2); font-size: var(--fs-meta); font-weight: 550; }
 .mote-chat-activity summary { cursor: pointer; }
 .mote-chat-activity details > ol { display: grid; gap: var(--sp-3); margin: var(--sp-3) 0; padding-left: var(--sp-4); }
+.mote-chat-activity details > .mote-chat-activity__group-rows { padding-left: 0; }
+.mote-chat-activity__group-rows > li::marker { content: ''; }
+.mote-chat-activity__source { margin-top: var(--sp-1); }
+.mote-chat-activity__source > :not(summary) { margin-top: var(--sp-1); }
+.mote-chat-activity__source .connector-identity-field__copy { justify-content: center; min-width: 24px; }
+.mote-chat-activity__source .connector-identity-field__copy > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .mote-chat-person__history { width: 100%; min-width: 0; }
 .mote-chat-person__history > summary { cursor: pointer; color: var(--text-2); font-size: var(--fs-meta); padding-block: var(--sp-2); }
 .mote-chat-generation-picker:empty { display: none; }

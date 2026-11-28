@@ -207,9 +207,9 @@ function MotePrivateChatPanel({ scope, target: initialTarget, active, reference,
     finally { if (writing.current === operationId) { writing.current = null; if (mounted.current) setSaving(false) } }
   }
   const settingsOrigin = { target, hostingTarget, topicId: scope.topic.id, moteName: scope.topic.title }
-  const openSettings = () => {
-    if (!selected || !settings?.channelPresentation(selected.config.application, selected.config.adapterId)) { setIssue('The original selected connection is not confirmed. Its settings and your draft are kept.'); return }
-    const { connectionId, adapterId, application } = selected.config
+  const openSettings = (record = selected) => {
+    if (!record || !settings?.channelPresentation(record.config.application, record.config.adapterId)) { setIssue('The original selected connection is not confirmed. Its settings and your draft are kept.'); return }
+    const { connectionId, adapterId, application } = record.config
     settings.openMoteConnection({ ...settingsOrigin, connection: { connectionId, adapterId, application } })
   }
   const update = (values: MoteChatValues) => { edited.current++; retainPolicy(draftOwner(), values, minutes, strangers); setDraft(values); setNotice('') }
@@ -256,12 +256,16 @@ function MotePrivateChatPanel({ scope, target: initialTarget, active, reference,
     {reading ? <p role="status" className="mote-private-chat__activity"><LoadingIcon size={13} animation="spin" />{ready ? 'Refreshing chat settings…' : 'Reading chat settings…'}</p> : null}
     {persistenceIssue ? <p role="status" className="mote-details__issue">{persistenceIssue}</p> : null}
     {issue || policyFeedback?.issue ? <p role="status" className="mote-details__issue">{issue || policyFeedback?.issue}</p> : notice ? <p role="status" className="mote-private-chat__notice">{notice}</p> : null}
-    <div className="mote-chat-actions">{dirty ? <button type="button" className="primary-button" disabled={saving || pending} onClick={() => void save()}>{saving ? 'Saving…' : 'Save chat settings'}</button> : null}<button type="button" className="small-button" disabled={reading || saving} onClick={() => void read()}>Refresh</button>{settings && draft.connection ? <button type="button" className="small-button" onClick={openSettings}>Manage bot identity</button> : null}</div>
+    <div className="mote-chat-actions">{dirty ? <button type="button" className="primary-button" disabled={saving || pending} onClick={() => void save()}>{saving ? 'Saving…' : 'Save chat settings'}</button> : null}<button type="button" className="small-button" disabled={reading || saving} onClick={() => void read()}>Refresh</button>{settings && draft.connection ? <button type="button" className="small-button" onClick={() => openSettings()}>Manage bot identity</button> : null}</div>
     {settings && !draft.connection ? <SelectionField label="Manage connector" value="" options={[{ value: '', label: 'Manage a connector…' }, ...settings.channelEntries.map(entry => ({ value: entry.section, label: entry.title, icon: <entry.icon size={14} /> }))]} onValueChange={value => { const entry = settings.channelEntries.find(entry => entry.section === value); if (entry) settings.openMoteConnection({ ...settingsOrigin, section: entry.section }) }} /> : null}
     {configuration && hostingTarget ? <details className="mote-private-chat__people" onToggle={event => setPeopleOpen(event.currentTarget.open)}><summary>People &amp; conversations</summary><MoteChatPeople key={hostingKey(hostingTarget)} configuration={configuration} hostingTarget={hostingTarget} active={active && peopleOpen} refreshRevision={audienceRevision} onSaved={() => { if (hostingKey(hostingTarget) === hostingKey(currentHosting.current)) setNotice('Message allowance saved. Messages already used are kept.') }} /></details> : null}
     {target && hostingTarget ? <details className="mote-private-chat__people" data-mote-group-preferences onToggle={event => setGroupsOpen(event.currentTarget.open)}><summary>群请求与回复方式</summary>
       <MoteChatActivity key={`group-activity:${hostingKey(hostingTarget)}`} target={target} hostingTarget={hostingTarget} active={active && groupsOpen}
-        revision={configuration?.revision ?? null} conversationKind="group" onReviewGroupSettings={() => groupSwitch.current?.focus()} />
+        revision={configuration?.revision ?? null} conversationKind="group" onReviewGroupSettings={() => groupSwitch.current?.focus()}
+        onReviewMemberAccess={settings && savedConnection ? connection => {
+          if (refChoice(connection) === choice(savedConnection)) openSettings(savedConnection)
+          else setIssue('The saved bot changed. Refresh chat settings to review its member access.')
+        } : undefined} />
       <MoteChatHistory key={`group-history:${hostingKey(hostingTarget)}`} target={target} hostingTarget={hostingTarget} active={active && groupsOpen} conversationKind="group" configureGroup />
     </details> : null}
     {target ? <MoteChatRequests target={target} onConfirmed={confirmed} /> : null}

@@ -4,7 +4,8 @@
     "wire-budget": "packages/core/test/conversation-page-budget.test.ts",
     "persistent-write-cost": "packages/core/test/agent-session-local-persistence.test.ts",
     "reader-release": "packages/core/test/conversation-reader-lifetime.test.ts",
-    "exact-frontstage-response": "apps/desktop/scripts/verify-terminal-product-response.mjs"
+    "exact-frontstage-response": "apps/desktop/scripts/verify-terminal-product-response.mjs",
+    "mote-diagnosis-codec": "packages/core/test/mote-chat-diagnosis.test.ts"
   },
   "coverage": {
     "performance": [
@@ -21,5 +22,5 @@
       "reader-release"
     ]
   },
-  "revision": "973d5907dda77aaf92e9e39bb85962f8f843034b03e65bcfd2ffff8f74829965"
+  "revision": "7368e759ad8a6233b5ba96f0b634c3ffd8b89813dd4662063193b1ef2ffbcc94"
 }

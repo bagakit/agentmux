@@ -1,7 +1,8 @@
 {
   "checks": {
     "delivery-budget": "packages/connectors/test/publication-rate-limit-contract.test.ts",
-    "native-continuity": "packages/connectors/scripts/verify-native-continuity.mjs"
+    "native-continuity": "packages/connectors/scripts/verify-native-continuity.mjs",
+    "group-refusal-source": "packages/connectors/test/mote-chat-diagnosis.integration.test.ts"
   },
   "coverage": {
     "performance": {
@@ -17,5 +18,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "0a41194c2a0607735e41f7d242a38c4dbeeb3ea1e03cb05fa9dc5b2e16cd830c"
+  "revision": "9210cccf722265e1be15deef59406e761b357f181c57213125ab533a992a8f92"
 }

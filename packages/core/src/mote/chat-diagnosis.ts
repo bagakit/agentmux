@@ -7,7 +7,9 @@ import { connectionDiagnosisIntakeCodes, connectionDiagnosisSourceCodes, type Co
 import { parseConnectionDiagnosisWaiting } from '../connection-diagnosis-codec.js'
 import { readAgentPromptPreparationWait, type AgentPromptPreparationWaitReason } from '../prompt-preparation.js'
 import { parseConnectionObservation } from '../connection-record-codec.js'
-import type { ConnectionObservation } from '../connections-contract.js'
+import { sameConnectionApplication, type ConnectionObservation } from '../connections-contract.js'
+import type { ConnectionIngressMessage } from '../ingress-contract.js'
+import { parseConnectionActor } from '../room-binding-codec.js'
 import { AgentMuxError } from '../errors.js'
 import type { MoteChatTarget } from './chat-contract.js'
 import type { ConnectionDelivery, ConnectionDeliveryCoverage, ConnectionDeliveryObservation, ConnectionDeliveryReceiptReason } from '../connection-delivery-contract.js'
@@ -47,7 +49,7 @@ export const moteChatInputFailureCodes = [
   'INGRESS_CONNECTION_UNAVAILABLE', 'INGRESS_INPUT_MISMATCH', 'INGRESS_TARGET_UNCONFIRMED'
 ] as const
 export type MoteChatInputFailureCode = typeof moteChatInputFailureCodes[number]
-export type MoteChatDiagnosisInput = { target: MoteChatTarget; conversationKind?: 'group' }
+export type MoteChatDiagnosisInput = { target: MoteChatTarget; conversationKind?: 'group'; includeSource?: true }
 const inputObservationPhases = ['current-run', 'input-coordination', 'current-target', 'native-initialization'] as const
 export type MoteChatInputWaitObservation = {
   phase: typeof inputObservationPhases[number] | null
@@ -57,6 +59,8 @@ export type MoteChatInputWaitObservation = {
 export type MoteChatDiagnosisReply = { state: 'saved' | 'confirmed' | 'unconfirmed' | 'not-applied'; confirmed: number; total: number }
   | { state: 'not-started' }
   | { state: 'unavailable' }
+/** Exact original identifiers for an authorized group refusal read. */
+export type MoteChatDiagnosisSource = Pick<ConnectionIngressMessage, 'ingressId' | 'actor' | 'externalConversationId' | 'externalMessageId'> & { receivedAt: number | null }
 export type MoteChatDiagnosisIntake = {
   key: string
   state: 'received' | 'refused' | 'claimed'
@@ -65,6 +69,7 @@ export type MoteChatDiagnosisIntake = {
   /** Current owner-scoped guidance, never a retained intake failure or delivery receipt. */
   noticeCode?: 'MOTE_CHAT_MAIN_EXTERNAL_AUDIENCE' | 'MOTE_CHAT_MAIN_UNCONFIRMED' | 'MOTE_CHAT_REPLY_ROUTE_UNCONFIRMED'
   preparation: 'not-admitted' | 'reserved' | 'prepared' | 'creation-dispatched' | 'ready' | 'other-route'
+  source?: MoteChatDiagnosisSource
   reply?: MoteChatDiagnosisReply
   input: { status: AgentInputSubmissionReceipt['status'] | null; observation: 'not-started' | 'observed' | 'unavailable'
     controlState: AgentInputSubmissionReceipt['control']['state'] | null
@@ -164,6 +169,10 @@ function member<T extends string>(value: unknown, choices: readonly T[]): T { if
 function bool(value: unknown): boolean { if (typeof value !== 'boolean') fail(); return value as boolean }
 function count(value: unknown, min: number): number { if (!Number.isSafeInteger(value) || Number(value) < min) fail(); return value as number }
 function key(value: unknown): string { if (typeof value !== 'string' || !/^[a-f0-9]{64}$/u.test(value)) fail(); return value as string }
+function sourceId(value: unknown): string {
+  if (typeof value !== 'string' || !value.trim() || value.length > 16_384 || /[\u0000-\u001f\u007f]/u.test(value)) return fail()
+  return value
+}
 function nullable<T>(value: unknown, parse: (value: unknown) => T): T | null { return value === null ? null : parse(value) }
 function array<T>(value: unknown, parse: (value: unknown) => T, limit: number): T[] {
   if (!Array.isArray(value) || Object.getPrototypeOf(value) !== Array.prototype || value.length > limit || Reflect.ownKeys(value).length !== value.length + 1) fail()
@@ -207,12 +216,24 @@ export function parseMoteChatDiagnosis(value: unknown, input?: MoteChatDiagnosis
   const incoming = nullable(p.incoming, value => {
     const page = fields(value, ['rows', 'more'])
     const rows = array(page.rows, value => {
-      const row = rpcRecord(value, ['key', 'state', 'code', 'codeRecorded', 'noticeCode', 'preparation', 'input', 'reply'], 'CONTROL_PROTOCOL_ERROR');
+      const row = rpcRecord(value, ['key', 'state', 'code', 'codeRecorded', 'noticeCode', 'preparation', 'input', 'reply', 'source'], 'CONTROL_PROTOCOL_ERROR')
       if (['key', 'state', 'code', 'codeRecorded', 'preparation', 'input'].some(name => !Object.hasOwn(row, name))) fail()
       const noticeCode = row.noticeCode === undefined ? undefined : member(row.noticeCode, ['MOTE_CHAT_MAIN_EXTERNAL_AUDIENCE', 'MOTE_CHAT_MAIN_UNCONFIRMED', 'MOTE_CHAT_REPLY_ROUTE_UNCONFIRMED'] as const)
       const i = fields(row.input, ['status', 'observation', 'controlState', 'receiptObservation', 'waiting', 'waitObservation', 'preparationReason', 'failureCode', 'runtime'])
       const code = nullable(row.code, value => member(value, moteChatDiagnosisCodes)), codeRecorded = bool(row.codeRecorded)
       const preparation = member(row.preparation, ['not-admitted', 'reserved', 'prepared', 'creation-dispatched', 'ready', 'other-route'] as const)
+      const source = row.source === undefined ? undefined : (() => {
+        if (input && (input.conversationKind !== 'group' || input.includeSource !== true) || row.state !== 'refused' ||
+          code !== 'INGRESS_ACTOR_NOT_AUTHORIZED' || preparation !== 'not-admitted' || !configuration?.connection) return fail()
+        const original = fields(row.source, ['ingressId', 'actor', 'externalConversationId', 'externalMessageId', 'receivedAt'])
+        const ingressId = sourceId(original.ingressId)
+        let actor: MoteChatDiagnosisSource['actor']
+        try { actor = parseConnectionActor(original.actor) } catch { return fail() }
+        if (!sameConnectionApplication(actor.application, configuration.connection.application) ||
+          input && row.key !== moteChatDiagnosisKey(input.target, ingressId)) return fail()
+        return { ingressId, actor, externalConversationId: sourceId(original.externalConversationId), externalMessageId: sourceId(original.externalMessageId),
+          receivedAt: nullable(original.receivedAt, value => count(value, 0)) }
+      })()
       let reply: MoteChatDiagnosisReply | undefined
       if (row.reply !== undefined) {
         if (input?.conversationKind === 'group' || preparation !== 'ready' || row.state !== 'claimed') fail()
@@ -264,7 +285,8 @@ export function parseMoteChatDiagnosis(value: unknown, input?: MoteChatDiagnosis
       if ((preparationReason !== null || failureCode !== null || waitObservation !== null) && waiting === null) fail()
       if (preparationReason !== null && failureCode !== null) fail()
       return { key: key(row.key), state: member(row.state, ['received', 'refused', 'claimed'] as const), code, codeRecorded, ...(noticeCode === undefined ? {} : { noticeCode }),
-        preparation, ...(reply === undefined ? {} : { reply }), input: { status, observation, controlState, receiptObservation, waiting, waitObservation, preparationReason, failureCode, runtime } }
+        preparation, ...(reply === undefined ? {} : { reply }), ...(source === undefined ? {} : { source }),
+        input: { status, observation, controlState, receiptObservation, waiting, waitObservation, preparationReason, failureCode, runtime } }
     }, moteChatDiagnosisWindowLimit)
     if (new Set(rows.map(row => row.key)).size !== rows.length) fail()
     return { rows, more: bool(page.more) }

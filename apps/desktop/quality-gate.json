@@ -5,7 +5,8 @@
     "terminal-input-response": "apps/desktop/scripts/verify-terminal-product-response.mjs",
     "resource-lifetime": "apps/desktop/scripts/measure-desktop-resources.mjs",
     "browser-release-routing": "apps/desktop/test/browser-resource-release-routing.test.ts",
-    "conversation-fluency-gate": "apps/desktop/scripts/verify-conversation-continuity-costs.mjs"
+    "conversation-fluency-gate": "apps/desktop/scripts/verify-conversation-continuity-costs.mjs",
+    "mote-group-refusal-source": "apps/desktop/scripts/fixtures/mote-memory-profile/capture.mjs"
   },
   "coverage": {
     "performance": [
@@ -23,5 +24,5 @@
       "resource-lifetime"
     ]
   },
-  "revision": "7d92043fd57f27d03d739b577ffb1d4a433c44025c18cedd393fe042ebd7a356"
+  "revision": "99e8887a9f2eec8a6c8073e476c01179a7b810021228c5089c7c938751906525"
 }

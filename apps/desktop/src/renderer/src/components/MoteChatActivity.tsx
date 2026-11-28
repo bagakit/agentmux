@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import type { MoteChatDiagnosis, MoteChatDiagnosisIntake, MoteChatTarget } from '@agentmux/core/mote-chat'
+import type { MoteConnectionRef } from '@agentmux/core/mote-preferences'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { IconButton } from '@agentmux/client-ui/components/IconButton'
 import type { ConnectionHostingTarget } from '../../../shared/contracts'
 import { api } from '../lib/api'
+import { ConnectorIdentityField } from './ConnectorEntityIdentity'
 
 const RefreshIcon = semanticIconComponent('action.refresh')
 const ChatIcon = semanticIconComponent('object.conversation')
@@ -75,9 +77,10 @@ function replyLabel(reply: MoteChatDiagnosisIntake['reply']): string | undefined
     unconfirmed: 'Reply delivery unconfirmed', 'not-applied': 'Reply could not be delivered' }[reply.state]
 }
 
-export function MoteChatActivity({ target, hostingTarget, active, revision, conversationKind, account, awaitingAccount, onReviewGroupSettings }: {
+export function MoteChatActivity({ target, hostingTarget, active, revision, conversationKind, account, awaitingAccount, onReviewGroupSettings, onReviewMemberAccess }: {
   target: MoteChatTarget; hostingTarget: ConnectionHostingTarget; active: boolean; revision: number | null; conversationKind?: 'group'
   account?: ReactNode; awaitingAccount?: boolean; onReviewGroupSettings?(): void
+  onReviewMemberAccess?: ((connection: MoteConnectionRef) => void) | undefined
 }) {
   const group = conversationKind === 'group', kind = group ? 'group' : 'private'
   const [report, setReport] = useState<MoteChatDiagnosis | null>(null), [reading, setReading] = useState(false), [issue, setIssue] = useState('')
@@ -86,13 +89,14 @@ export function MoteChatActivity({ target, hostingTarget, active, revision, conv
     const epoch = ++lifetime.current
     setReading(true); setIssue('')
     try {
-      const result = await api.moteChat.call('space.mote.chat.diagnose', { target, ...(conversationKind ? { conversationKind } : {}) }, hostingTarget)
+      const result = await api.moteChat.call('space.mote.chat.diagnose', { target, ...(conversationKind ? { conversationKind, includeSource: true as const } : {}) }, hostingTarget)
       if (lifetime.current === epoch) setReport(result)
     } catch (error) { if (lifetime.current === epoch) setIssue(presentError(error)) }
     finally { if (lifetime.current === epoch) setReading(false) }
   }, [target, hostingTarget, conversationKind])
   useEffect(() => { if (active) void read(); return () => { lifetime.current++ } }, [active, revision, read])
   const rows = report?.incoming?.rows ?? [], latest = rows[0], status = latest ? intakeLabel(latest) : null
+  const accessConnection = rows.some(row => row.source) ? report?.configuration?.connection : null
   const unrouted = report?.unroutedGroupMessages
   const channelOff = report?.configuration?.revision === revision && report?.configuration?.enabled === false && !!report.configuration.connection
   const linkSuggested = awaitingAccount && latest?.code === 'MOTE_CHAT_QUOTA_EXHAUSTED'
@@ -106,7 +110,24 @@ export function MoteChatActivity({ target, hostingTarget, active, revision, conv
     {account}
     {issue ? <p className="mote-details__issue" role="status">{report ? 'Previously read status is kept. ' : ''}{issue}</p> : null}
     {report ? <details><summary>Message details{reading ? ' · refreshing' : ''}</summary>
-      {rows.length ? <ol>{rows.map((row, index) => { const view = intakeLabel(row); return <li key={row.key}><strong>{index === 0 ? 'Latest' : 'Earlier'} · {view.title}</strong>{row.reply ? <p>{replyLabel(row.reply)}</p> : null}{view.detail ? <p>{view.detail}</p> : null}{currentNotice(row) ? <p><strong>Current route notice</strong> · {currentNotice(row)}</p> : null}{row.input.failureCode || row.code ? <code>{row.input.failureCode ?? row.code}</code> : null}</li> })}</ol> : null}
+      {rows.length ? <ol className={group ? 'mote-chat-activity__group-rows' : undefined}>{rows.map((row, index) => {
+        const view = intakeLabel(row), source = row.source
+        return <li key={row.key}>
+          <strong>{index === 0 ? 'Latest' : 'Earlier'} · {view.title}</strong>
+          {row.reply ? <p>{replyLabel(row.reply)}</p> : null}
+          {view.detail ? <p>{view.detail}</p> : null}
+          {currentNotice(row) ? <p><strong>Current route notice</strong> · {currentNotice(row)}</p> : null}
+          {row.input.failureCode || row.code ? <code>{row.input.failureCode ?? row.code}</code> : null}
+          {source ? <details className="mote-chat-activity__source">
+            <summary>Sender and message IDs</summary>
+            {source.receivedAt !== null ? <p>Received {new Date(source.receivedAt).toLocaleString()}</p> : null}
+            <ConnectorIdentityField identityKey={row.key} label={`Sender ID (${source.actor.idType})`} value={source.actor.userId} />
+            <ConnectorIdentityField identityKey={row.key} label="Message ID" value={source.externalMessageId} />
+            <ConnectorIdentityField identityKey={row.key} label="Group ID" value={source.externalConversationId} />
+          </details> : null}
+        </li>
+      })}</ol> : null}
+      {accessConnection && onReviewMemberAccess ? <Button type="button" onClick={() => onReviewMemberAccess(accessConnection)}>Review bot member access</Button> : null}
       {group && report.publications.length ? <ul aria-label="Group publication activity">{report.publications.flatMap(source => (source.effects ?? []).filter(effect => effect.kind === 'conversation').map((effect, index) => <li key={`${source.generationKey}:${index}`}>{groupPublicationLabel(effect)}</li>))}</ul> : null}
       {report.readiness.state === 'unavailable' ? <p>New conversation preparation is unavailable{report.readiness.code ? <code> · {report.readiness.code}</code> : '.'}</p> : null}
       {report.issues.length ? <p>Some observations are unavailable: {report.issues.join(', ')}.</p> : null}

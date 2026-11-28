@@ -2,7 +2,7 @@ import { AgentMuxError } from '@agentmux/core'
 import { sameMotePreferencesTarget } from '@agentmux/core/mote-preferences'
 import { moteChatDiagnosisCode, moteChatDiagnosisKey, moteChatDiagnosisGenerationKey, moteChatDiagnosisWindowLimit, moteChatInputFailureCode, moteChatInputWaitObservation, moteChatPreparationReason,
   moteChatGroupsEnabled, type MoteChatDiagnosis, type MoteChatDiagnosisInput, type MoteChatDiagnosisPublication, type MoteChatDiagnosisReply, type MoteChatTarget } from '@agentmux/core/mote-chat'
-import { connectionDiagnosisSourceCode, parseConnectionDeliveryResult } from '@agentmux/core/connections'
+import { connectionDiagnosisSourceCode, parseConnectionDeliveryResult, sameConnectionApplication } from '@agentmux/core/connections'
 import { isDeepStrictEqual } from 'node:util'
 import type { ConnectionHost } from './connection-host.js'
 import type { DurableIngressHost } from './durable-ingress.js'
@@ -38,7 +38,7 @@ async function publication(target: MoteChatTarget, generation: MoteChatGeneratio
   return result
 }
 
-/** Read original local owners. Private DTOs and exception text never cross this diagnostic edge. */
+/** Read original local owners and project only the diagnostic fields admitted for this reader. */
 export async function readMoteChatDiagnosis(input: MoteChatDiagnosisInput, owner: MoteChatDiagnosisOwner): Promise<MoteChatDiagnosis> {
   const { target, conversationKind } = input
   const report: MoteChatDiagnosis = {
@@ -55,8 +55,10 @@ export async function readMoteChatDiagnosis(input: MoteChatDiagnosisInput, owner
       report.configuration = { revision: configuration.revision, enabled: conversationKind === 'group' ? moteChatGroupsEnabled(configuration.values) : configuration.values.enabled, connection: configuration.values.connection }
     }
   } catch { report.issues.push('configuration-unavailable') }
+  let targetConfirmed = false
   try {
     await owner.assertTarget(target)
+    targetConfirmed = true
     if (!configuration) {
       if (!report.issues.length) report.readiness = { state: 'not-configured', code: null }
     } else if (owner.assertReady) {
@@ -94,6 +96,7 @@ export async function readMoteChatDiagnosis(input: MoteChatDiagnosisInput, owner
     const rows: NonNullable<MoteChatDiagnosis['incoming']>['rows'] = []
     const runtimes = new Map<string, ReturnType<DurableIngressHost['inspectInputRuntime']>>()
     const generations = new Map<string, { row: MoteChatGenerationRow; intakeKeys: string[] }>()
+    const readSources = targetConfirmed && conversationKind === 'group' && input.includeSource === true && !!owner.management
     for (const record of page.ingresses) {
       let preparation: NonNullable<MoteChatDiagnosis['incoming']>['rows'][number]['preparation'] = 'not-admitted'
       const admission = owner.store.admissionByIngress(record.ingressId)
@@ -142,9 +145,14 @@ export async function readMoteChatDiagnosis(input: MoteChatDiagnosisInput, owner
         try { reply = owner.management.replyStatus(target, record.ingressId) }
         catch { reply = { state: 'unavailable' } }
       }
+      const source = readSources && record.state === 'refused' && record.code === 'INGRESS_ACTOR_NOT_AUTHORIZED' &&
+        preparation === 'not-admitted' && record.conversationKind === 'group' && record.group?.mote?.spaceId === target.spaceId &&
+        sameConnectionApplication(record.actor.application, ref.application)
+        ? { ingressId: record.ingressId, actor: record.actor, externalConversationId: record.externalConversationId,
+          externalMessageId: record.externalMessageId, receivedAt: record.receivedAt ?? null } : undefined
       rows.push({ key: moteChatDiagnosisKey(target, record.ingressId), state: record.state,
         code: moteChatDiagnosisCode(record.code), codeRecorded: record.code !== undefined, ...(routeCode ? { noticeCode: routeCode } : {}),
-        preparation, input, ...(reply === undefined ? {} : { reply }) })
+        preparation, input, ...(reply === undefined ? {} : { reply }), ...(source === undefined ? {} : { source }) })
     }
     report.incoming = { rows, more: page.more }
     report.publications = await Promise.all([...generations.values()].map(generation => publication(target, generation.row, generation.intakeKeys, owner.connections)))
