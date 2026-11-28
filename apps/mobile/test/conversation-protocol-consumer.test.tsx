@@ -15,6 +15,7 @@ import { AgentMuxControlServer } from '../../../packages/core/src/public-rpc-ser
 import { connectAgentMuxRpc } from '../../../packages/core/src/public-rpc-client'
 import { connectHostedAgentMux } from '../../../packages/core/src/hosted-client'
 import { AgentTerminalScreen } from '../../../packages/core/src/agent-terminal-screen'
+import * as nativeProcess from '../../../packages/core/src/agent-native-process'
 import type { DurableAgentMuxMessageQueue } from '../../../packages/core/src/agent-global-message-queue'
 import { interactionOperationHook, OPERATION_SESSION_ID, OPERATION_RUN_ID } from '../../../packages/core/test/fixtures/interaction-operation-hook'
 import { rpcOwnerFixture } from '../../../packages/core/test/helpers/public-rpc-owner'
@@ -312,6 +313,11 @@ it('authenticated Mobile keeps captured original speech readable when the native
 
 it('authenticated Hosted preserves ordinary input and the original terminal route without granting an automatic async reply', async () => {
   const f = await authenticatedFixture(), view = await mount(f.surface())
+  const readOriginal = vi.mocked(f.core.providers.get('codex').readSessionHistoryRecord!)
+  // The fixture Run has a controlled PID. Let the real Provider qualify it and
+  // discover that this process group has no native transcript or queue to address.
+  const birth = vi.spyOn(nativeProcess, 'nativeProcessBirth').mockImplementation(async pid => `fixture-process:${pid}`)
+  const files = vi.spyOn(nativeProcess, 'nativeProcessFiles').mockResolvedValue([])
   const submitted = deferred<Awaited<ReturnType<typeof f.core.submitAgentPrompt>>>()
   f.submit.mockImplementation((...args) => {
     const pending = f.submitOriginal(...args)
@@ -329,6 +335,9 @@ it('authenticated Hosted preserves ordinary input and the original terminal rout
     expectedRun: { runId: RUN_ID }, afterSubmissionId: null, operationId: 'unsupported-original-question',
     authorHuman: true as const, answers: [{ questionId: 'exact-async-question', answer: 'Keep original' }] }
   await expect(f.client.replySessionQuestion(originalReply)).rejects.toMatchObject({ code: 'AGENT_NATIVE_INPUT_UNAVAILABLE' })
+  expect(readOriginal).toHaveBeenCalledWith(expect.objectContaining({ source, recordId: question.id, turnId: question.turnId }))
+  const pid = birth.mock.calls[0]![0]
+  expect(files).toHaveBeenCalledWith(pid, expect.any(AbortSignal), 'run-group')
   expect(f.reply).toHaveBeenCalledOnce(); expect(f.writes).toEqual([])
   expect((await f.core.sessionTimeline(sid)).items.some(item => item.kind === 'user_message')).toBe(false)
   await paste(view.element, 'Ordinary original mobile message')
@@ -355,7 +364,7 @@ it('authenticated Hosted preserves ordinary input and the original terminal rout
   await f.recordProof('authenticated-mobile-consumer', { passed: true, transport: 'authenticated HTTP JSON-RPC → Hosted SDK/service → original Core → mounted Mobile',
     ordinaryOperation: f.submit.mock.calls[0]![0].operationId, refusedQuestionOperation: originalReply.operationId,
     exactNativeSource: source, authenticatedDevice: f.device, inputWrites: f.writes.length,
-    controlledLeaves: ['Provider history, observation and original ordinary-input plan', 'screen read', 'ctxmux process transport'], claims: ['no physical-device or vendor Native qualification', 'async reply is unsupported; terminal navigation dispatches no input'] })
+    controlledLeaves: ['Provider history, observation and original ordinary-input plan', 'kernel identity and empty process file list', 'screen read', 'ctxmux process transport'], claims: ['no physical-device or vendor Native qualification', 'the original async reply has no addressable native input channel; terminal navigation dispatches no input'] })
 }, 15000)
 
 it('authenticated Mobile manual input remains independent of question capability observation', async () => {
@@ -723,7 +732,7 @@ it('authenticated Mobile pages the original captured stream beyond the recent wi
   // Keep the original demand near the edge until two full captured pages supply its reserve.
   Object.defineProperties(feed, {
     clientHeight: { configurable: true, value: 400 },
-    scrollHeight: { configurable: true, value: 12_000 },
+    scrollHeight: { configurable: true, get: () => feed.querySelectorAll(retained).length * 40 },
     scrollTop: { configurable: true, get: () => feed.querySelectorAll(retained).length >= initialRows + 200 ? 2000 : 0, set() {} }
   })
   const failedSourceReads = vi.mocked(provider.readSessionHistoryPage).mock.calls.length

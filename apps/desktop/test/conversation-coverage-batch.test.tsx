@@ -881,7 +881,7 @@ it('opposite intent and hiding cancel the remaining read-ahead pages without rep
   expect(f.calls).toHaveLength(5)
 })
 
-async function readAheadProbe(pages: number) {
+async function readAheadProbe(pages: number, rowHeight = 10) {
   const f = await fixture({ total: pages + 1, pageSize: 1 })
   const frames: ConversationWindowSnapshot[] = []
   for (let page = 0; page <= pages; page++) {
@@ -903,7 +903,7 @@ async function readAheadProbe(pages: number) {
   const read = vi.fn<() => Promise<ConversationWindowSnapshot | null> | null>(async () => frames[++requested] ?? null)
   function Probe({ frame, active }: { frame: ConversationWindowSnapshot; active: boolean }) {
     demand = useConversationReadAhead({ identity: f.reference.agentSessionId, active, loading: false,
-      frame, canRead: () => true, readableReserve: () => ({ distance: requested * 10, target: Infinity }), read })
+      frame, canRead: () => true, readableReserve: () => ({ distance: 0, target: Infinity, extent: 400 + requested * rowHeight }), read })
     return null
   }
   const repaint = (page: number, active = true) => act(async () => root.render(<Probe frame={frames[page]!} active={active} />))
@@ -922,7 +922,7 @@ it('keeps a direction requested between the Core receipt and its presentation', 
   expect(probe.read).toHaveBeenCalledTimes(3)
 })
 
-it('flat folded layout spends a finite demand and needs fresh reading before traversing another window', async () => {
+it('growing layout still spends a finite demand and needs a fresh gesture to continue', async () => {
   const probe = await readAheadProbe(14)
   expect(probe.read).not.toHaveBeenCalled()
   await probe.request()
@@ -930,6 +930,15 @@ it('flat folded layout spends a finite demand and needs fresh reading before tra
   expect(probe.read).toHaveBeenCalledTimes(12)
   await probe.request()
   expect(probe.read).toHaveBeenCalledTimes(13)
+})
+
+it('an unchanged folded extent does not continue a demand through another page', async () => {
+  const probe = await readAheadProbe(2, 0)
+  await probe.request()
+  await probe.repaint(1)
+  expect(probe.read).toHaveBeenCalledTimes(1)
+  await probe.request()
+  expect(probe.read).toHaveBeenCalledTimes(2)
 })
 
 it('a retained hook discards hidden demand before a new frame arrives and does not resume it on visibility alone', async () => {
