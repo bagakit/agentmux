@@ -1303,6 +1303,136 @@ async function mixedNativePrefixes(processDetails) {
   }, true)
 }
 
+async function unreadCapturedRevision(processDetails) {
+  await withIsolatedStore(async ({ client, store, db }) => {
+    for (const [index, clock] of [20, 9e15, 10].entries()) await journalEntry(store, 'ABC'[index], index, clock)
+    prepare(db)
+    const options = { ...reference, inputProjection: 'committed', processDetails, limit: 1 }
+    const head = await complete(client, options)
+    assert.deepEqual(ids(head), ['C'])
+    const ordinary = await complete(client, { ...reference, processDetails, limit: 1 })
+    const edit = await store.applyTimelineMutation({ type: 'update', agentSessionId, itemId: 'A', title: 'Updated A', updatedAt: 30 })
+    async function changes(view) {
+      return complete(client, { ...options, checkpoint: head.window.checkpoint, view }, 'readConversationChanges')
+    }
+    const detached = await complete(client, { ...reference, processDetails, limit: 1, checkpoint: ordinary.window.checkpoint }, 'readConversationChanges')
+    assert.deepEqual(ids(detached), ['A'])
+    let page = await changes(head.window.view)
+    assert.deepEqual(ids(page), ['C', 'A'])
+    const changed = page.items.at(-1).item.records[0]
+    assert.equal(changed.revision, edit.position.revision)
+    assert.equal(changed.order.firstSequence, edit.position.firstSequence)
+    assert.equal(changed.original.item.title, 'Updated A')
+    assert.equal(lastSource(page).sequence, edit.position.sequence)
+    for (let n = 0; n < 3 && page.window.navigation.older; n++)
+      page = await complete(client, { ...options, cursor: page.window.navigation.older })
+    assert.deepEqual(ids(page), ['C', 'B', 'A'])
+    assert.equal(page.window.navigation.older, null)
+  })
+}
+
+async function unreadNativeBoundary(processDetails, barrier) {
+  await withIsolatedStore(async ({ client, store, db, root }) => {
+    const now = fixtureEpoch(1)
+    await writeNative(root, [['N', now + 50]])
+    await capture(store, 'A', now + 100)
+    await capture(store, 'B', now + barrier)
+    await capture(store, 'H', now + 200)
+    prepare(db)
+    const options = { ...reference, inputProjection: 'committed', processDetails, limit: 1 }
+    const head = await settledOrder(client, options)
+    assert.deepEqual(ids(head), ['H', 'N'])
+    const edit = await store.applyTimelineMutation({ type: 'update', agentSessionId, itemId: 'A', title: 'Updated A', updatedAt: now + 300 })
+    const calls = []
+    for (const method of ['readCapturedHistory', readCapturedProcessHistory]) {
+      const original = store[method].bind(store)
+      store[method] = (...args) => { calls.push(args[1]); return original(...args) }
+    }
+    const live = await complete(client, { ...options, view: head.window.view, checkpoint: head.window.checkpoint }, 'readConversationChanges')
+    assert.deepEqual(ids(live), ['H', 'A', 'N'])
+    assert.equal(calls.length, 1)
+    assert.equal(calls[0].afterSequence, 3)
+    const expected = barrier < 50 ? ['H', 'N', 'B', 'A'] : ['H', 'B', 'A', 'N']
+    const older = await settledOrder(client, { ...options, cursor: live.window.navigation.older })
+    assert.deepEqual(ids(older), expected)
+    assert.equal(older.items.find(entry => entry.item.event.reference.source.recordId === 'A').item.records[0].revision, edit.position.revision)
+    assert.deepEqual(ids(await settledOrder(client, { ...options, limit: 4 })), expected)
+    console.log(JSON.stringify({ proof: 'unread-native-boundary', details: processDetails ?? 'plain', barrier,
+      head: ids(head), changes: ids(live), older: ids(older), changesReads: 1 }))
+  }, true)
+}
+
+async function evictedCapturedRevision() {
+  await withIsolatedStore(async ({ client, store, db }) => {
+    await capture(store, 'F1', 1)
+    db.exec('BEGIN IMMEDIATE')
+    for (let n = 2; n <= 1201; n++) commitCapturedMutation(db, reply('F' + n, n))
+    db.exec('COMMIT')
+    await journalEntry(store, 'J', 0, 2000)
+    prepare(db)
+    const options = { ...reference, inputProjection: 'committed', limit: 100, maxBytes: 4 * 1024 * 1024 }
+    const head = await complete(client, options)
+    assert.equal(ids(head)[0], 'J')
+    let older = head
+    for (let n = 0; n < 13 && ids(older).includes('J'); n++)
+      older = await complete(client, { ...options, cursor: older.window.navigation.older })
+    assert(!ids(older).includes('J'))
+    assert.equal(ids(older).length, 1200)
+    const edit = await store.applyTimelineMutation({ type: 'update', agentSessionId, itemId: 'J', title: 'Changed while outside', updatedAt: 2001 })
+    const live = await complete(client, { ...options, view: older.window.view, checkpoint: older.window.checkpoint }, 'readConversationChanges')
+    assert.equal(ids(live)[0], 'J')
+    assert.equal(live.items[0].item.records[0].revision, edit.position.revision)
+    assert.equal(live.items[0].item.records[0].order.firstSequence, edit.position.firstSequence)
+    console.log(JSON.stringify({ proof: 'evicted-captured-revision', records: ids(live).length, first: ids(live)[0] }))
+  })
+}
+
+async function restoredCapturedPrefix() {
+  await withIsolatedStore(async ({ client, store, db, root }) => {
+    const now = fixtureEpoch(1)
+    await writeNative(root, [['N', now + 50]])
+    await capture(store, 'A', now + 100)
+    await capture(store, 'B', now)
+    db.exec('BEGIN IMMEDIATE')
+    for (let n = 1; n <= 1230; n++) commitCapturedMutation(db, reply('F' + n, now + 200 + n))
+    db.exec('COMMIT')
+    prepare(db)
+    const options = { ...reference, inputProjection: 'committed', limit: 100, maxBytes: 4 * 1024 * 1024, retainLatest: true }
+    let page = await settledOrder(client, options)
+    for (let n = 0; n < 14 && !ids(page).includes('A'); n++) page = await settledOrder(client, { ...options, cursor: page.window.navigation.older })
+    assert(ids(page).includes('B') && ids(page).includes('A'))
+    assert(page.window.navigation.latest)
+    const latest = await settledOrder(client, { ...options, cursor: page.window.navigation.latest })
+    assert(ids(latest).includes('N') && !ids(latest).includes('A') && !ids(latest).includes('B'))
+    await store.applyTimelineMutation({ type: 'update', agentSessionId, itemId: 'A', title: 'Revised outside restored page', updatedAt: now + 2000 })
+    const { retainLatest: _retained, ...changes } = options
+    const live = await complete(client, { ...changes, view: latest.window.view, checkpoint: latest.window.checkpoint }, 'readConversationChanges')
+    assert.deepEqual(ids(live).filter(id => ['A', 'N'].includes(id)), ['A', 'N'])
+    page = live
+    for (let n = 0; n < 14 && !ids(page).includes('B'); n++) page = await settledOrder(client, { ...options, cursor: page.window.navigation.older })
+    assert.deepEqual(ids(page).filter(id => ['A', 'B', 'N'].includes(id)), ['N', 'B', 'A'])
+    console.log(JSON.stringify({ proof: 'restored-captured-prefix', restored: ids(latest).length, readBack: ['N', 'B', 'A'] }))
+  }, true)
+}
+
+async function multipleUnreadRevisions() {
+  await withIsolatedStore(async ({ client, store, db }) => {
+    for (const [index, clock] of [20, 9e15, 10].entries()) await journalEntry(store, 'ABC'[index], index, clock)
+    prepare(db)
+    const options = { ...reference, inputProjection: 'committed', limit: 1 }
+    const head = await complete(client, options)
+    for (const id of ['A', 'B']) await store.applyTimelineMutation({ type: 'update', agentSessionId, itemId: id, title: 'Updated ' + id, updatedAt: 9e15 + 1 })
+    await capture(store, 'L', 100)
+    let page = await complete(client, { ...options, limit: 3, view: head.window.view, checkpoint: head.window.checkpoint }, 'readConversationChanges')
+    assert.deepEqual(new Set(ids(page)), new Set(['L', 'A', 'B', 'C']))
+    assert.equal(ids(page)[0], 'L')
+    assert.equal(ids(page)[1], 'C')
+    for (let n = 0; n < 4 && page.window.navigation.older; n++) page = await complete(client, { ...options, cursor: page.window.navigation.older })
+    assert.deepEqual(ids(page), ['L', 'C', 'B', 'A'])
+    assert.equal(page.window.navigation.older, null)
+  })
+}
+
 async function proveFrozenPrefixes() {
   for (const details of [undefined, 'outline']) {
     await frozenPrefixes(details)
@@ -1315,6 +1445,15 @@ async function proveFrozenPrefixes() {
 
 const scenarios = new Map([
   ['frozen-prefix', proveFrozenPrefixes],
+  ['restored-prefix', restoredCapturedPrefix],
+  ['unread-revision', async () => {
+    await multipleUnreadRevisions()
+    await evictedCapturedRevision()
+    for (const details of [undefined, 'outline']) {
+      await unreadCapturedRevision(details)
+      for (const barrier of [0, 90]) await unreadNativeBoundary(details, barrier)
+    }
+  }],
   ['unprepared-retirement-owner', proveUnpreparedRetirementOwner],
   ['writer-owner', proveWriterOwner],
   ['historical-coverage', proveHistoricalReturn],
