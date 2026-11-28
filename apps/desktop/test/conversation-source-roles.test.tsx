@@ -218,6 +218,35 @@ it('splits on native turns and speech while a History marker stays in the origin
   expect(host.querySelectorAll('[role="separator"]')).toHaveLength(1)
 })
 
+it.each([false, true])('reopens a folded snapshot on a second locate before its highlight clears (inside process %s)', async inside => {
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    return new DOMRect(0, 0, 360, this.closest('[hidden],[inert]') ? 0 : 40)
+  })
+  let reveal!: Parameters<NonNullable<ComponentProps<typeof ActivityView>['renderReadingTools']>>[1]
+  const items = ['first', 'second'].map((id, index) => ({
+    ...originalHook(), id, content: `Snapshot ${id}`, createdAt: _historyFixtureEpoch(0, 0, index + 2)
+  }))
+  const page = { ...originalPage(), items: inside ? [native('preceding', _historyFixtureEpoch(0, 0, 1))] : [] }
+  await render(page, items, { renderReadingTools: (_active, locate) => { reveal = locate; return null } })
+  const summary = host.querySelector<HTMLButtonElement>('[data-conversation-reply-snapshot-summary]')!
+  expect(Boolean(summary.closest('.conversation-record-process'))).toBe(inside)
+  expect(host.querySelector('[data-captured-reply-observation]')).toBeNull()
+  const locate = async () => {
+    let pending!: ReturnType<typeof reveal>
+    await act(async () => { pending = reveal({ hostId: 'local', agentSessionId: sid, source: { kind: 'captured', recordId: 'second' } }) })
+    await act(async () => { expect(await pending).toMatchObject({ kind: 'located' }) })
+    const body = host.querySelector('[data-captured-reply-observation="second"] .log-turn__body')!
+    expect(body.textContent).toContain('Snapshot second')
+    expect(body.closest('[hidden],[inert]')).toBeNull()
+    return body
+  }
+  const original = await locate()
+  await click(host.querySelector('[data-captured-reply-observation="second"] button'))
+  await click(summary)
+  expect(summary.getAttribute('aria-expanded')).toBe('false')
+  expect(await locate()).toBe(original)
+})
+
 it('locates an original captured process record through the existing disclosure instead of reporting a loaded lazy step missing', async()=>{
   vi.spyOn(HTMLElement.prototype,'getBoundingClientRect').mockImplementation(function(this:HTMLElement){const height=this.closest('[hidden]')?0:40;return {x:0,y:0,top:0,left:0,right:360,bottom:height,width:360,height,toJSON(){}} as DOMRect})
   let reveal!: Parameters<NonNullable<ComponentProps<typeof ActivityView>['renderReadingTools']>>[1]

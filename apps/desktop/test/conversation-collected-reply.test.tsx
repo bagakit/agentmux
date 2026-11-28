@@ -3,6 +3,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { AgentSessionHistoryPage, AgentTimelineItem } from '@agentmux/core'
+import { conversationMessageSourceKey } from '@agentmux/client-ui/conversation-message-location'
 import { StaticConversationView as ConversationView } from './helpers/conversation-static-fixture'
 import { ClientUiProvider, type ClientUiPlatform } from '@agentmux/client-ui/platform'
 import { fixtureEpoch as _historyFixtureEpoch } from '../../../test/fixture-values.mjs'
@@ -112,6 +113,32 @@ it('preserves the original focus and body when a later snapshot joins, without h
   expect(host.querySelector('[data-captured-reply-observation="third"]')?.closest('[hidden]')).toBeNull()
 })
 
+it('keeps a previously read singleton mounted when a folded group forms after blur', async () => {
+  const first = hook()
+  const draw = async (items: AgentTimelineItem[]) => {
+    await act(async () => root.render(<ClientUiProvider platform={platform}>
+      <ConversationView sessionId={sid} executionHostId="remote-route" page={page(true)}
+        timeline={{ agentSessionId: sid, sourceHostId: 'local', revision: items.length, items }} />
+    </ClientUiProvider>))
+  }
+  await draw([first])
+  const toggle = host.querySelector<HTMLButtonElement>('[data-captured-reply-observation="hook"] button')!
+  await act(async () => { toggle.focus(); toggle.click() })
+  const original = host.querySelector('[data-captured-reply-observation="hook"] .log-turn__body')!
+  expect(original.textContent).toContain('Complete Hook reply')
+  await act(async () => toggle.click())
+  await act(async () => toggle.blur())
+  await draw([first, { ...first, id: 'next', createdAt: first.createdAt + 1 }])
+  const summary = host.querySelector<HTMLButtonElement>('[data-conversation-reply-snapshot-summary]')!
+  expect(summary.getAttribute('aria-expanded')).toBe('false')
+  expect(original.isConnected).toBe(true)
+  expect(host.querySelector('[data-captured-reply-observation="next"]')).toBeNull()
+  await act(async () => summary.click())
+  await act(async () => toggle.click())
+  expect(host.querySelector('[data-captured-reply-observation="hook"] .log-turn__body')).toBe(original)
+  expect(original.closest('[hidden],[inert]')).toBeNull()
+})
+
 it('checks the folded state once per group in a dense sequence of snapshots', async () => {
   const size = 64
   const originals = Array.from({ length: size }, (_, index) => ({
@@ -132,9 +159,47 @@ it('checks the folded state once per group in a dense sequence of snapshots', as
   const summary = host.querySelector('[data-conversation-reply-snapshot-summary]')!
   expect(summary.textContent).toContain(`${size} 条`)
   expect(summary.getAttribute('aria-expanded')).toBe('false')
-  expect(host.querySelectorAll('[data-captured-reply-observation]')).toHaveLength(size)
+  expect(host.querySelectorAll('[data-captured-reply-observation]')).toHaveLength(0)
+  expect(host.querySelectorAll('[data-conversation-snapshot-original]')).toHaveLength(0)
   expect(checks).toBeGreaterThanOrEqual(size)
   expect(checks).toBeLessThanOrEqual(size * 12)
+})
+
+it('opens a cold group at the exact snapshot and retains only visited originals on a folded append', async () => {
+  const items = ['first', 'second', 'third', 'fourth'].map((id, index) => ({
+    ...hook(), id, createdAt: _historyFixtureEpoch(0, 0, index + 1), content: `Original ${id}`
+  }))
+  const draw = async (count: number, target?: string) => {
+    const key = target && conversationMessageSourceKey(sid, { kind: 'captured', recordId: target })
+    await act(async () => root.render(<ClientUiProvider platform={platform}>
+      <ConversationView sessionId={sid} executionHostId="remote-route" page={page(true)} locatedMessageKey={key ?? null}
+        timeline={{ agentSessionId: sid, sourceHostId: 'local', revision: count, items: items.slice(0, count) }} />
+    </ClientUiProvider>))
+  }
+  await draw(2)
+  await draw(3)
+  const summary = host.querySelector<HTMLButtonElement>('[data-conversation-reply-snapshot-summary]')!
+  expect(summary.getAttribute('aria-controls')).toBeNull()
+  expect(host.querySelector('[data-captured-reply-observation]')).toBeNull()
+  await draw(3, 'second')
+  const body = () => host.querySelector('[data-captured-reply-observation="second"] .log-turn__body')
+  const original = body()!
+  expect(original.textContent).toContain('Original second')
+  expect(original.closest('[hidden],[inert]')).toBeNull()
+  expect(host.querySelectorAll('[data-captured-reply-observation] .log-turn__body')).toHaveLength(1)
+  expect(summary.getAttribute('aria-expanded')).toBe('true')
+  expect(summary.getAttribute('aria-controls')!.split(' ').map(id => document.getElementById(id)))
+    .toEqual([...host.querySelectorAll('[data-conversation-snapshot-original]')])
+  await draw(3)
+  await act(async () => summary.click())
+  await draw(4)
+  expect(summary.getAttribute('aria-expanded')).toBe('false')
+  expect(host.querySelector('[data-captured-reply-observation="fourth"]')).toBeNull()
+  expect(body()).toBe(original)
+  await act(async () => summary.click())
+  expect(host.querySelectorAll('[data-captured-reply-observation]')).toHaveLength(4)
+  expect(body()).toBe(original)
+  expect(original.closest('[hidden],[inert]')).toBeNull()
 })
 
 it('preserves explicit Agent authors without promoting an unrecorded snapshot author', async () => {

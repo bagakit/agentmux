@@ -67,15 +67,15 @@ it('the Gallery recreates the mixed process regression and lets readers reach ea
 it('the Gallery keeps one collapsed reply observation entry and can read both originals', async () => {
   const example = host.querySelector('#mixed-conversation-process')!
   const summary = example.querySelector<HTMLButtonElement>('[data-conversation-reply-snapshot-summary]')!
-  const originals = [...example.querySelectorAll<HTMLElement>('[data-captured-reply-observation]')]
+  expect(example.querySelector('[data-captured-reply-observation]')).toBeNull()
   const reply = example.querySelector('[data-native-record-id="process-reply"]')!
   expect(summary?.textContent).toContain('回复快照2 条')
   expect(summary.getAttribute('aria-expanded')).toBe('false')
-  expect(originals.map(original => original.dataset.capturedReplyObservation)).toEqual(['reply-snapshot-first', 'reply-snapshot-second'])
-  expect(originals.every(original => original.closest('[hidden]'))).toBe(true)
   expect(reply.closest('[hidden]')).toBeNull()
 
   await act(async () => summary.click())
+  const originals = [...example.querySelectorAll<HTMLElement>('[data-captured-reply-observation]')]
+  expect(originals.map(original => original.dataset.capturedReplyObservation)).toEqual(['reply-snapshot-first', 'reply-snapshot-second'])
   expect(originals.every(original => !original.closest('[hidden]'))).toBe(true)
   expect(example.querySelector('.conversation-reply-observation__preview')).toBeNull()
   expect(originals.map(original => original.querySelector('button')?.getAttribute('aria-label')))
@@ -86,7 +86,7 @@ it('the Gallery keeps one collapsed reply observation entry and can read both or
   expect(originals[0]!.querySelector('button[aria-expanded]')?.getAttribute('aria-expanded')).toBe('false')
   await act(async () => summary.click())
   await act(async () => summary.click())
-  expect(originals[1]!.querySelector('.conversation-reply-observation__body')).toBe(originalBody)
+  expect(example.querySelector('[data-captured-reply-observation="reply-snapshot-second"] .conversation-reply-observation__body')).toBe(originalBody)
   expect(originalBody.closest('[hidden]')).toBeNull()
   expect(example.querySelector('[data-native-record-id="process-reply"]')).toBe(reply)
 })
