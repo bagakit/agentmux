@@ -89,13 +89,13 @@ export function ConversationReceiptGallery() {
       <h2 id="receipt-gallery-title"><SemanticIcon name="action.send" size={17} />发送回执对照</h2>
     </header>
     <SurfaceModeSwitch value={phase} options={phases} onChange={setPhase} active ariaLabel="发送回执阶段" />
+    <p className="receipt-gallery__explanation" role="status">{descriptions[phase]}</p>
     <div className="receipt-gallery__conversation" aria-label="同一原输入的共享对话示例"><ClientUiProvider platform={platform}>
       {/* A reviewer can move to an earlier snapshot. The live reader retains newer accepted history within one reading. */}
       <ConversationView key={phase} sessionId={sessionId} executionHostId={hostId} page={historyPage ?? null} records={reading.records} originalRecords={reading.originalRecords}
         coverage={reading.timeline.coverage} active detailsOnlyMetadata sourceLabelsInDetails coverageSummary="示例来源"
         readPastedImage={readPastedImage} readHistoryResource={readHistoryResource} describeSpeaker={() => ({ name: 'You' })} />
     </ClientUiProvider></div>
-    <p className="receipt-gallery__explanation" role="status">{descriptions[phase]}</p>
     <details className="receipt-gallery__display">
       <summary>回执显示设置</summary>
       <div className="receipt-gallery__preferences">
