@@ -1,50 +1,24 @@
-import { testWorkbenchUserState } from './helpers/workbench-user-state-fixture'
 // @vitest-environment happy-dom
-import { testAppDocumentSources } from "./helpers/app-document-fixture"
+import { bridge, owningBridge } from './helpers/first-execution-ipc-bridge'
+import { isolateCoreFixtureEnvironment } from './helpers/isolate-core-environment'
 import { fixtureEpoch as _tailFixtureEpoch } from "../../../test/fixture-values.mjs"
-import { EventEmitter } from 'node:events'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
-import { afterAll, afterEach, expect, it, vi } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
 import { AgentMuxClient, AgentMuxFileAgentSessionStore, loadAgentSessions, type AgentMuxStoredAgentSession } from '@agentmux/core'
+import { settledConversationOpening } from '../../../packages/core/test/helpers/settled-conversation-opening'
 import { consumeConversationWindowPage } from '@agentmux/core/conversation'
 import { projectConversationWindow } from '@agentmux/client-ui/conversation-records'
 import { ConversationView } from '@agentmux/client-ui/components/ConversationView'
 import { ClientUiProvider, type ClientUiPlatform } from '@agentmux/client-ui/platform'
 import { createHash } from 'node:crypto'
 import type { AgentMuxPreloadApi, AppConfig } from '../src/shared/contracts'
-import type { BrowserWindow, IpcMainInvokeEvent } from 'electron'
-import type { ConfigStore } from '../src/main/config-store'
-import type { ScratchTopics } from '../src/main/scratch-topics'
-import type { WorkspaceFiles } from '../src/main/workspace-files'
-import { localRuntimeConnector } from './helpers/local-runtime-connector'
-const bridge = await vi.hoisted(async () => ({ api: null as AgentMuxPreloadApi | null, invoke: vi.fn(), handlers: new Map<string, Function>(), directory: await (await import('node:fs/promises')).mkdtemp((await import('node:path')).join((await import('node:os')).tmpdir(), 'amx-file-face-main-')) }))
-vi.mock('electron', () => ({ nativeTheme: { shouldUseDarkColors: true, on: vi.fn(), off: vi.fn() },
-  contextBridge: { exposeInMainWorld: (_name: string, api: AgentMuxPreloadApi) => { bridge.api = api } },
-  ipcRenderer: { invoke: bridge.invoke, on: vi.fn(), removeListener: vi.fn(), off: vi.fn(), send: vi.fn() }, webFrame: { getZoomFactor: () => 1 },
-  app: { getPath: () => bridge.directory, getAppPath: () => new URL('../', import.meta.url).pathname, isPackaged: false },
-  ipcMain: { handle: (channel: string, handler: Function) => bridge.handlers.set(channel, handler), removeHandler: (channel: string) => bridge.handlers.delete(channel), on: vi.fn(), removeListener: vi.fn() },
-  safeStorage: {}, clipboard: {}, dialog: {}, nativeImage: {}, shell: {} }))
-vi.mock('@agentmux/core', async original => ({ ...await original<typeof import('@agentmux/core')>(), AgentMuxControlServer: class { async start() {} async stop() {} } }))
-vi.mock('@agentmux/core/notebook-store', async original => { const actual = await original<typeof import('@agentmux/core/notebook-store')>(); return { ...actual, AgentMuxNotesStorage: class extends actual.AgentMuxNotesStorage { constructor(locator?: string, directory?: string, ports?: ConstructorParameters<typeof actual.AgentMuxNotesStorage>[2]) { super(locator ?? bridge.directory + '/notes-location.json', directory ?? bridge.directory + '/notes', ports) } } } })
-vi.mock('@agentmux/demand', () => ({ openDemandStore: () => ({ list: async () => [], snapshot: async () => ({ demands: [] }), subscribe: () => () => {} }) }))
-vi.mock('../src/main/browser-profile-manager', () => ({ BrowserProfileManager: class { async initialize() {} async dispose() {} } }))
-vi.mock('../../../packages/browser/src/browser-operation-journal.ts', () => ({ BROWSER_OPERATION_JOURNAL_FILE: 'owned-journal.json', BrowserOperationFileStore: class {}, BrowserOperationJournal: class { async ready() {} } }))
-vi.mock('../../../packages/browser/src/browser-ref-ledger-store.ts', () => ({ BrowserRefLedgerStore: class {} }))
-vi.mock('../src/main/browser-view-manager', () => ({ BrowserViewManager: class { setPresentationWindowOwner() {} dispose() {} } }))
-vi.mock('../src/main/agent-notifier', () => ({ createAgentNotifier: () => ({ dispose() {} }) }))
-vi.mock('../src/main/native-overlay-windows', () => ({ NativeOverlayWindows: class { resourceProcessIds() { return [] } dispose() {} } }))
-vi.mock('@agentmux/connectors', async actual => ({ ...await actual<typeof import('@agentmux/connectors')>(), createConnectionServices: async () => ({ connections: { list: async () => [] }, secrets: {}, close: async () => {} }) }))
-import '../src/preload/index'
-import { RuntimeController } from '../src/main/runtime-controller'
-import { registerIpc } from '../src/main/ipc'
 import { DEFAULT_CONFIG } from '../src/main/config-store'
 const closes: Array<() => unknown | Promise<unknown>> = []
 afterEach(async () => { window.getSelection()?.removeAllRanges(); for (const close of closes.splice(0).reverse()) await close(); vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.unstubAllEnvs() })
-afterAll(() => rm(bridge.directory, { recursive: true, force: true }))
 const flush = (check: () => void) => vi.waitFor(async () => { await act(async () => { await new Promise(resolve => setTimeout(resolve, 15)) }); check() }, { timeout: 15_000 })
 
 const originalBytes = Buffer.from([0, 255, 23, ...Buffer.from('Original recorded file 中文')])
@@ -55,6 +29,7 @@ async function fixture(kind: 'direct' | 'signed' = 'direct') {
   vi.stubGlobal('IntersectionObserver', class { observe() {} unobserve() {} disconnect() {} })
   Element.prototype.scrollIntoView = vi.fn()
   const directory = await mkdtemp(join(tmpdir(), 'amx-file-face-')); closes.push(() => rm(directory, { recursive: true, force: true }))
+  isolateCoreFixtureEnvironment(directory)
   const bytes = kind === 'signed' ? Buffer.alloc(2 * 1024 * 1024, 79) : originalBytes, otherBytes = Buffer.from('Another original file')
   const providerId = kind === 'direct' ? 'codex' : 'droid', executorId = 'original-' + providerId
   const nativeSessionId = kind === 'direct' ? '00000000-0000-4000-8000-000000000001' : 'original-file-source'
@@ -82,23 +57,13 @@ async function fixture(kind: 'direct' | 'signed' = 'direct') {
   await store.compareAndSwap(null, session)
   const originalSource = await readFile(path), client = new AgentMuxClient({ store }), kernel = Reflect.get(client, 'kernel')
   const controls = ['connect', 'start', 'input', 'resize', 'stop', 'attach', 'status'].map(key => vi.spyOn(kernel, key).mockImplementation(() => { throw new Error('Recorded file reading must not operate Runtime') }))
-  const controller = new RuntimeController(store, localRuntimeConnector)
-  closes.push(async () => { await controller.dispose(); await client.dispose(); expect((await loadAgentSessions(store))[0]).toEqual(session); expect(await readFile(path)).toEqual(originalSource); expect(controls.map(spy => spy.mock.calls.length)).toEqual([0, 0, 0, 0, 0, 0, 0]) })
-  controller.commit({ hosts: [{ id: 'local', config: { id: 'local', kind: 'local', label: 'Original Host' }, client, executionHost: { kind: 'local', dispose: vi.fn() } as never }], removedHostIds: [], reservedHostIds: [], hostSignatures: new Map() })
+  closes.push(async () => { await client.dispose(); expect((await loadAgentSessions(store))[0]).toEqual(session); expect(await readFile(path)).toEqual(originalSource); expect(controls.map(spy => spy.mock.calls.length)).toEqual([0, 0, 0, 0, 0, 0, 0]) })
   const config: AppConfig = { ...structuredClone(DEFAULT_CONFIG), executors: { [executorId]: { label: 'Original executor', providerId, command: 'owned-original-' + providerId, args: ['--original-reader'], env: {}, injectAgentMuxGuide: false } } }
-  vi.stubEnv('AGENTMUX_STATE_DIRECTORY', bridge.directory)
-  await mkdir(join(bridge.directory, 'notes'), { recursive: true })
-  vi.spyOn(controller, 'prepare').mockResolvedValue({ hosts: [], removedHostIds: [], reservedHostIds: [], hostSignatures: new Map() })
-  const sender = Object.assign(new EventEmitter(), { id: 772, isDestroyed: () => false, send: vi.fn() })
-  closes.push(await registerIpc({ workbenchUserState: testWorkbenchUserState(), appDocumentSources: testAppDocumentSources(sender), initialConfig: config, window: { setBackgroundColor: vi.fn(), webContents: sender, isDestroyed: () => false } as unknown as BrowserWindow,
-    runtime: controller, applicationAccess: {} as never, workbenchWindows: { setNativeOwner: () => () => {} } as never, progressLoops: { subscribe: () => () => {} } as never, configStore: { get: async () => config, validate: (next: AppConfig) => next, save: async (next: AppConfig) => next } as unknown as ConfigStore,
-    scratchTopics: { setNameAudit: vi.fn() } as unknown as ScratchTopics, workspaceFiles: { read: vi.fn(), listFiles: vi.fn(), dispose: async () => {} } as unknown as WorkspaceFiles }))
-  bridge.invoke.mockImplementation((channel: string, subject: unknown, request: unknown) => {
-    const handler = bridge.handlers.get(channel); if (!handler) throw new Error('Original IPC handler missing: ' + channel)
-    return handler({ senderFrame: Reflect.get(sender as object, 'mainFrame'), sender } as unknown as IpcMainInvokeEvent, subject, request)
-  })
+  const ipc = await owningBridge({ client, store, config })
+  closes.push(ipc.dispose)
   await bridge.api!.notesStorage.inspect()
-  const wire = await client.readAgentConversation({ hostId: 'local', agentSessionId: session.agentSessionId, limit: 10 }), accepted = consumeConversationWindowPage(wire)
+  const wire = await settledConversationOpening(input => client.readAgentConversation(input), { hostId: 'local', agentSessionId: session.agentSessionId, limit: 10 })
+  const accepted = consumeConversationWindowPage(wire)
   expect(accepted.kind).toBe('complete'); if (accepted.kind !== 'complete') throw new Error('The actual Core reading window is required')
   const reading = projectConversationWindow(accepted.snapshot), page = reading.historyPage!
   const item = kind === 'signed' ? page.items.find(item => item.id === 'file-record')! : page.items.find(item => item.contentParts.some(part => part.kind === 'resource' && part.reference === reference))!
@@ -124,6 +89,17 @@ async function fixture(kind: 'direct' | 'signed' = 'direct') {
       records={records} originalRecords={originals} coverage={reading.timeline.coverage} active={active} readHistoryResource={reader} /></ClientUiProvider>))
   }
   await render()
+  if (kind === 'direct') {
+    // The native tool result is folded in the shared conversation. Open its actual step before downloading.
+    const group = host.querySelector<HTMLButtonElement>('.wf-head[aria-expanded="false"]')
+    expect(group).not.toBeNull()
+    await act(async () => group!.click())
+    const step = host.querySelector<HTMLButtonElement>('[data-native-step-id] > .log-row[aria-expanded="false"]')
+    expect(step).not.toBeNull()
+    await act(async () => step!.click())
+    const reveal = host.querySelector<HTMLButtonElement>('.conversation-progressive-body__placeholder button')
+    if (reveal) await act(async () => reveal.click())
+  }
   const button = (label: string) => [...host.querySelectorAll('button')].find(button => button.textContent?.trim() === label)
   const click = async (label: string) => act(async () => { const action = button(label); expect(action, 'The original mounted action ' + label + ' must be present').toBeDefined(); action!.click() })
   const complete = async () => {
