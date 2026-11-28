@@ -169,8 +169,14 @@ async function confirmColdPresentation(result: AgentMuxDesktopFocusResult, selec
   }, { timeout: 5_000 })
   const receipt = await useAppStore.getState().executeControl({ schemaVersion: 5, requestId: crypto.randomUUID(), operation: 'inspect.client' })
   if (receipt.operation !== 'inspect.client') throw new Error('Wrong observation operation')
+  // A focus receipt may include its requested reading section. Inspect observes the current surface.
+  const { goal, ...surface } = result.presentation
+  if (goal) {
+    expect(goal.goalId).toBe(result.navigation.selection.goalId)
+    expect(readGoalReadingPresentation({ goalId: goal.goalId })).toEqual(goal)
+  }
   expect(desktopWorkbenchObservationSchema.parse(receipt.observation).desktop).toMatchObject({ selection: result.navigation.selection,
-    presentation: { ...result.presentation, state: 'main-visible' }, input: result.input.after })
+    presentation: { ...surface, state: 'main-visible' }, input: result.input.after })
   return shown
 }
 async function arrangePrimaryInputMote(twoRegions = false) {
@@ -2117,6 +2123,8 @@ it('copied Goal plan links, active Ticket links and the real CLI reveal the orig
     ingress.ready(execute, issues)
     // Exercise the cold App entry first, including the lazy surface's pending-to-visible transition.
     await confirmColdPresentation(await control({ kind: 'goal', goalId }), `[data-goal-detail-id="${goalId}"]`)
+    const originalGoal = { goalId, runtimeId: address.runtimeId, namespace: address.namespace }
+    await vi.waitFor(() => expect(readGoalReadingPresentation(originalGoal)).toEqual({ ...originalGoal, section: 'overview' }))
     await act(async () => useAppStore.getState().setMainSurface('survey'))
     await settle()
     await ingress.receive(address.goalUrl)
