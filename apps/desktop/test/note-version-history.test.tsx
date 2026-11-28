@@ -440,3 +440,46 @@ it('keeps the original comparison and choices usable when a text summary fails',
   await click('Back to activities')
   expect(useAppStore.getState().applyNoteHistory).not.toHaveBeenCalled()
 })
+
+it('compares the inspected save with the selected version in place without reading again or using the draft', async () => {
+  const disk = content('The inspected saved copy')
+  vi.mocked(useAppStore.getState().inspectNoteHistory).mockResolvedValue({
+    target: target(), document: { path, content: disk, revision: noteHistoryRevision(disk) }
+  })
+  vi.mocked(api.files.historyPublic).mockImplementation(async params => history(params, records(), true))
+  await opened(); await click('Load older changes')
+  const entries = dom.container.querySelector('.note-version-history__activities')!
+  expect(entries.textContent).not.toContain('Matches saved copy')
+  await dom.click('[aria-label="Preview version 1"]')
+  await vi.waitFor(() => expect(pairs).toHaveLength(1))
+  const preview = dom.container.querySelector('[aria-label="Version preview"]')!
+  await click('Restore this entire version…')
+  await click('Compare with saved copy')
+  expect(preview.querySelector('[aria-label="Confirm history change"]')).toBeNull()
+  expect(preview.textContent).toContain('Saved copy at last refresh → Version 1')
+  expect(preview.querySelector('.note-version-history__excerpts')!.textContent).toContain('The inspected saved copy')
+  expect(pairs[0]!.original.getValue()).toBe(disk)
+  expect(pairs[0]!.modified.getValue()).toBe(content('After 1'))
+  await click('This edit')
+  expect(pairs[0]!.original.getValue()).toBe(content('Before 1'))
+  expect(pairs).toHaveLength(1)
+  expect(useAppStore.getState().inspectNoteHistory).toHaveBeenCalledOnce()
+  expect(api.files.historyPublic).toHaveBeenCalledTimes(3)
+  expect(useAppStore.getState().applyNoteHistory).not.toHaveBeenCalled()
+  await click('Back to activities')
+  expect(entries.textContent).not.toContain('The inspected saved copy')
+})
+
+it('marks matching saved bytes only on committed rows and keeps proposals in the original comparison', async () => {
+  const rows = records()
+  rows[1] = { ...rows[1]!, status: 'not-applied', content: rows[0]!.content, revision: rows[0]!.revision } as NoteHistoryRecord
+  vi.mocked(api.files.historyPublic).mockImplementation(async params => history(params, rows))
+  await opened()
+  expect(dom.container.querySelector('[aria-label="Preview version 2"]')!.textContent).toContain('Matches saved copy')
+  expect(dom.container.querySelector('[aria-label="Preview version 1"]')!.textContent).not.toContain('Matches saved copy')
+  await dom.click('[aria-label="Preview version 1"]')
+  await vi.waitFor(() => expect(pairs).toHaveLength(1))
+  expect(dom.container.querySelector('[aria-label="Compare versions"]')).toBeNull()
+  expect(pairs[0]!.original.getValue()).toBe(content('Before 1'))
+  await click('Back to activities')
+})
