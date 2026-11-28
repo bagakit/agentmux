@@ -13,9 +13,14 @@ import { ComposerResubmitGuard, RESUBMIT_WINDOW_MS } from '../src/renderer/src/l
 import { SessionPane } from '../src/renderer/src/components/SessionPane'
 import { WorkspaceWorkbench } from '../src/renderer/src/components/WorkspaceWorkbench'
 import { useAppStore } from '../src/renderer/src/store'
+import { useWorkspaceZoneContext } from '../src/renderer/src/lib/workspace-zone-context'
+import { useWorkbenchObjectLayout } from '../src/renderer/src/hooks/useWorkbenchObjectLayout'
 import { api } from '../src/renderer/src/lib/api'
 import { rendererPerformance } from '../src/renderer/src/lib/renderer-performance'
 import * as topics from '../src/renderer/src/lib/scratch-topic-snapshots'
+import * as spatial from '../src/renderer/src/lib/space-agent-control'
+import * as spatialAddresses from '../src/shared/space-addresses'
+import { workspaceProjectId } from '../src/renderer/src/lib/workspace-projects'
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
 import { sessionNameMetadataRecord } from '../src/renderer/src/lib/session-name-metadata'
 import { replaceSessionPresentation, sessionPresentationById, sessionTakeoverPresentations, uniqueSessionPresentation } from '../src/renderer/src/lib/session-presentation'
@@ -80,6 +85,69 @@ function checks() {
   return { pane: snapshot.sessionPane.hidden.checks, composer: snapshot.composer.hidden.checks,
     commits: snapshot.sessionPane.hidden.commits + snapshot.composer.hidden.commits }
 }
+
+it.each([0, 240])('retained navigation keeps the project Zone through background Run removal (%i extra Tabs)', async extraCount => {
+  const workspace = composerConfig.workspaces[0]!
+  const other = { ...workspace, id: 'other-workspace', name: 'Other project', path: _hygiene_fixturePath('other-repo') }
+  const config = { ...composerConfig, workspaces: [workspace, other] }
+  const foreground = composerSession('foreground-zone')
+  const retiring = Array.from({ length: 4 }, (_, index) => composerSession(`background-zone-${index}`))
+  const sessions = [foreground, ...retiring, ...Array.from({ length: extraCount }, (_, index) => composerSession(`extra-zone-${index}`))]
+  const tabs = Object.fromEntries(sessions.map(session => [session.id, createWorkbenchTab(session.id,
+    { kind: 'agent', phase: 'attached', regionId: `region-${session.id}`, workspaceId: workspace.id, sessionId: session.id })]))
+  useAppStore.setState({ config, sessions, tabs, layouts: { [workspace.id]: createWorkspaceLayout('group', Object.keys(tabs)) },
+    activeWorkspaceId: workspace.id, workbenchSpaceSelection: null, spaceZoneBindings: {}, scratchTopicSnapshots: {}, topicCategories: [] })
+  const build = vi.spyOn(spatial, 'spatialCatalog')
+  const sourceBuild = vi.spyOn(spatialAddresses, 'spatialSources')
+  const renders = vi.fn()
+  function ZoneReader({ resource }: { resource: typeof workspace }) {
+    const context = useWorkspaceZoneContext(resource)
+    renders(context)
+    return <output data-workspace={resource.id} data-zone={context.selectedZoneId} data-zone-count={context.zones.length}>{context.files?.directoryPath}</output>
+  }
+  const readers = <><ZoneReader resource={workspace} /><ZoneReader resource={other} /></>
+  await dom.render(readers)
+  const original = dom.container.querySelector<HTMLOutputElement>(`output[data-workspace="${workspace.id}"]`)!
+  const originalZone = original.dataset.zone
+  expect(originalZone).toBeTruthy()
+  expect(original.textContent).toBe(workspace.path)
+  expect(original.dataset.zoneCount).toBe('1')
+  expect(dom.container.querySelector(`output[data-workspace="${other.id}"]`)?.textContent).toBe(other.path)
+  expect(sourceBuild).toHaveBeenCalledTimes(1)
+  build.mockClear(); sourceBuild.mockClear(); renders.mockClear()
+  for (const session of retiring) {
+    const { run } = session.control
+    await act(async () => useAppStore.getState().applyEvent({ type: 'core', hostId: session.hostId, event: {
+      type: 'run-removed', agentSessionId: session.id, run,
+      evidence: { source: 'user', observedAt: Date.now(), run }
+    } }))
+    expect(useAppStore.getState().tabs[session.id]).toBeUndefined()
+  }
+  expect(useAppStore.getState().sessions[0]?.control).toBe(foreground.control)
+  expect(dom.container.querySelector('output')).toBe(original)
+  expect(original.dataset.zone).toBe(originalZone)
+  expect(build).toHaveBeenCalledTimes(0)
+  expect(sourceBuild).toHaveBeenCalledTimes(0)
+  expect(renders).toHaveBeenCalledTimes(0)
+
+  const spaceId = workspaceProjectId(workspace), zoneId = spatialAddresses.homeZoneId(spaceId)
+  const sourceTab = createWorkbenchTab('original-zone-source', { kind: 'file', regionId: 'original-zone-file',
+    workspaceId: workspace.id, path: 'original.md' })
+  await act(async () => useAppStore.setState(state => ({ tabs: { ...state.tabs, [sourceTab.id]: { ...sourceTab, space: { spaceId, zoneId } } } })))
+  expect(sourceBuild).toHaveBeenCalledTimes(1)
+  expect(original.dataset.zoneCount).toBe('2')
+  expect(original.dataset.zone).toBe(originalZone)
+  expect(original.textContent).toBe(workspace.path)
+
+  function WorkbenchReader() {
+    const { layout } = useWorkbenchObjectLayout(workspace.id)
+    return <output data-workbench>{layout?.groups[0]?.activeTabId}</output>
+  }
+  await dom.render(<>{readers}<WorkbenchReader /></>)
+  expect(dom.container.querySelector('[data-workbench]')?.textContent).toBe(foreground.id)
+  expect(sourceBuild).toHaveBeenCalledTimes(1)
+  expect(build).toHaveBeenCalledTimes(1)
+})
 
 for (const count of [1, 32, 100]) it(`production mounted ${count} retained Pane/Composer pairs admit related facts and skip unrelated notifications`, async () => {
   const ids = Array.from({ length: count }, (_, n) => `retained-${n}`)

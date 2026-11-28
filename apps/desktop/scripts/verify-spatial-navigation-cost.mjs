@@ -23,7 +23,7 @@ await verifyRendererSourceMutations({ name: 'spatial-navigation-cost',
     'apps/desktop/test/fixtures/mote-workface.ts', 'apps/desktop/scripts/lib/fixture-values.mjs'],
   mutations: [
     { label: 'unrelated-navigation-rebuilds-classification-seeds', file: navigation,
-      before: 'const value = spatialCatalog({ ...state, tabs, sessions: [] }, topicFacts, categorySeeds.value)',
+      before: 'const value = spatialCatalog({ ...state, tabs, sessions: [] }, topicFacts, { sources: entry.sources })',
       after: 'const value = spatialCatalog({ ...state, tabs, sessions: [] }, topicFacts)' },
     { label: 'related-category-order-keeps-stale-membership-seeds', file: navigation,
       before: 'categorySeeds.categories !== categories', after: 'false' }
