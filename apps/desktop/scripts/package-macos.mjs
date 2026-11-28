@@ -869,13 +869,30 @@ async function signedSourceIdentity(appPath) {
 export async function installApplication(appPath, { intent = installIntent, homeDirectory = homedir(),
   quit = quitInstalledApplication, launch = relaunchInstalledApplication, preparedApplicationPath = null,
   coldRuntime = coldRuntimeRequested } = {}) {
-  const { closeRuntimeUpgrade, finishRuntimeUpgrade, installedRuntimeEnvironment, prepareRuntimeUpgrade, prepareUiRuntime, confirmUiRuntime } = await import('./package-runtime-upgrade.mjs')
+  const { closeRuntimeUpgrade, finishRuntimeUpgrade, inspectInstalledRuntimeImage, installedRuntimeEnvironment, prepareRuntimeUpgrade, prepareUiRuntime, confirmUiRuntime } = await import('./package-runtime-upgrade.mjs')
   const { prepareSemanticHostReload, stopSemanticHostForInstall, confirmSemanticHostReload } = await import('./package-semantic-host.mjs')
   assert(intent === 'full' || intent === 'ui-only', 'Unknown installation intent.')
   assert(!coldRuntime || intent === 'full', '--cold-runtime requires a full installation.')
   const currentPath = canonicalInstallPath(homeDirectory)
   let runtimeReviewPath
+  let reviewedOutgoingArtifact
   let runtimeChanged = false
+  async function readRuntimeReview() {
+    if (!runtimeReviewArgument || runtimeReviewPath) return
+    runtimeReviewPath = runtimeReviewArgument.slice('--runtime-reviewed='.length)
+    assert(runtimeReviewPath, '--runtime-reviewed= needs the path to the Run/resume review, not an empty value.')
+    const review = await readFile(runtimeReviewPath, 'utf8').catch(() => null)
+    assert(review !== null, `Cannot read the Run/resume review at ${runtimeReviewPath}; nothing proves the review happened.`)
+    assert(review.trim().length > 0, `The Run/resume review at ${runtimeReviewPath} is empty.`)
+    if (review.trimStart().startsWith('{')) {
+      const { outgoingArtifact } = JSON.parse(review)
+      if (outgoingArtifact !== undefined) {
+        assert(typeof outgoingArtifact === 'string' && outgoingArtifact.length > 0,
+          'The reviewed outgoing Runtime artifact must name its manifest directory.')
+        reviewedOutgoingArtifact = resolve(dirname(resolve(runtimeReviewPath)), outgoingArtifact)
+      }
+    }
+  }
   if (await pathExists(currentPath)) {
     const runtimeRelative = 'Contents/Resources/app/node_modules/@agentmux/core/vendor/ctxmux'
     const [currentRuntime, candidateRuntime] = await Promise.all([
@@ -887,20 +904,14 @@ export async function installApplication(appPath, { intent = installIntent, home
       // confirmation below is required before the new GUI can start.
       assert(intent === 'ui-only' || runtimeReviewArgument,
         'CtxMux runtime differs; record its same-Runtime planned-exec review and pass --runtime-reviewed=<path>. No running application was changed.')
-      if (intent === 'full') {
-        runtimeReviewPath = runtimeReviewArgument.slice('--runtime-reviewed='.length)
-        assert(runtimeReviewPath, '--runtime-reviewed= needs the path to the Run/resume review, not an empty value.')
-        const review = await readFile(runtimeReviewPath, 'utf8').catch(() => null)
-        assert(review !== null, `Cannot read the Run/resume review at ${runtimeReviewPath}; nothing proves the review happened.`)
-        assert(review.trim().length > 0, `The Run/resume review at ${runtimeReviewPath} is empty.`)
-      }
+      if (intent === 'full') await readRuntimeReview()
     }
   }
 
   const destination = canonicalInstallPath(homeDirectory)
   const previouslyInstalled = await pathExists(destination)
   const outgoingApp = previouslyInstalled ? currentPath : null
-  const checkFullRuntime = intent === 'full' && (runtimeChanged || coldRuntime || !previouslyInstalled)
+  let checkFullRuntime = intent === 'full' && (runtimeChanged || coldRuntime || !previouslyInstalled)
   let originalRuntimeEnvironment
   async function runtimeOptions() {
     const options = { coldOnly: coldRuntime }
@@ -962,8 +973,16 @@ export async function installApplication(appPath, { intent = installIntent, home
         running = previousScope.serving
       }
       if (running.length > 0) before = await qualifyOutgoingUi(currentPath)
-      if (intent === 'ui-only' || before && !runtimeChanged && !coldRuntime) uiRuntime = await prepareUiRuntime(outgoingApp, next, before, await runtimeOptions())
-      if (checkFullRuntime) runtimeUpgrade = await prepareRuntimeUpgrade(outgoingApp, next, await runtimeOptions())
+      if (intent === 'full' && !checkFullRuntime) {
+        const image = await inspectInstalledRuntimeImage(currentPath, (await runtimeOptions()).runtimeEnvironment)
+        if (image.status === 'different') {
+          runtimeChanged = true
+          checkFullRuntime = true
+          await readRuntimeReview()
+        } else if (image.status === 'unknown') native = { status: 'unknown', reason: image.reason }
+      }
+      if (checkFullRuntime) runtimeUpgrade = await prepareRuntimeUpgrade(outgoingApp, next, { ...await runtimeOptions(), reviewedOutgoingArtifact })
+      if (intent === 'ui-only' || before && !runtimeUpgrade && !coldRuntime) uiRuntime = await prepareUiRuntime(outgoingApp, next, before, await runtimeOptions())
       if (intent === 'ui-only') native = { status: 'deferred', reason: uiRuntime
         ? 'Explicit UI-only transaction; the existing Runtime is retained without a Native upgrade.'
         : 'No existing listener was observed. No Native upgrade was attempted; ordinary GUI startup may start a Runtime.' }
@@ -995,7 +1014,7 @@ export async function installApplication(appPath, { intent = installIntent, home
       // first absent-listener observation. Recheck that same owner after GUI exit.
       if (checkFullRuntime && !runtimeUpgrade || intent === 'ui-only' && !uiRuntime) {
         try {
-          if (checkFullRuntime) runtimeUpgrade = await prepareRuntimeUpgrade(outgoingApp, next, await runtimeOptions())
+          if (checkFullRuntime) runtimeUpgrade = await prepareRuntimeUpgrade(outgoingApp, next, { ...await runtimeOptions(), reviewedOutgoingArtifact })
           else {
             const appeared = await prepareUiRuntime(outgoingApp, next, before, await runtimeOptions())
             await closeRuntimeUpgrade(appeared)

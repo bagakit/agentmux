@@ -31,17 +31,18 @@ export async function installedRuntimeEnvironment() {
   return environment
 }
 
-async function runtimeArtifact(core, runtimeEnvironment) {
-  const root = join(core, 'vendor/ctxmux', `${process.platform}-${process.arch}`)
+async function runtimeArtifact(core, runtimeEnvironment, root = join(core, 'vendor/ctxmux', `${process.platform}-${process.arch}`)) {
   const bytes = await readFile(join(root, 'manifest.json'))
   const manifest = JSON.parse(bytes)
   fail(manifest.schema === 'ctxmux.local-artifacts.v1', 'Unsupported Runtime artifact manifest.')
   const daemon = manifest.binaries.find((entry) => entry.name === 'ctxmuxd')
-  fail(daemon && manifest.support.platform === process.platform && manifest.support.architecture === process.arch,
+  fail(daemon?.path === 'bin/ctxmuxd' && manifest.support.platform === process.platform && manifest.support.architecture === process.arch,
     'Runtime artifact does not match this host.')
   const daemonPath = join(root, daemon.path)
   fail(hash(await readFile(daemonPath)) === daemon.sha256, 'Runtime executable digest does not match its artifact.')
-  const archivePath = join(root, manifest.sdk.archive.path)
+  const archiveName = manifest.sdk.archive.path
+  fail(archiveName === basename(archiveName), 'The Runtime SDK archive must belong to this artifact.')
+  const archivePath = join(root, archiveName)
   fail(hash(await readFile(archivePath)) === manifest.sdk.archive.sha256, 'Runtime SDK archive digest does not match its artifact.')
   // Read the address from the actual App, not the packaging checkout's artifact.
   const paths = await import(pathToFileURL(join(core, 'dist/runtime-paths.js')).href)
@@ -171,18 +172,18 @@ async function artifactCodeIdentity(path, expectedSHA) {
   return cdHash
 }
 
-async function kernelOwnerIdentity(pid, selected) {
+async function kernelOwnerIdentity(pid) {
   const result = await exec(process.execPath, [nativeObservation, '--kernel-code', String(pid)],
     { timeout: 5_000, maxBuffer: 4096, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } })
   const identity = JSON.parse(result.stdout)
-  fail(identity.valid === true && /^[a-f0-9]{40}$/.test(identity.cdHash) && identity.cdHash === selected.daemonCdHash,
-    'The socket owner executing code is not the selected Runtime artifact.')
+  fail(identity.valid === true && /^[a-f0-9]{40}$/.test(identity.cdHash),
+    'The socket owner executing code identity is unavailable.')
   fail(identity.pid === pid && Number.isSafeInteger(identity.uid) && identity.uid >= 0 &&
     typeof identity.startSeconds === 'string' && /^[1-9][0-9]*$/.test(identity.startSeconds) &&
     Number.isSafeInteger(identity.startMicroseconds) && identity.startMicroseconds >= 0 && identity.startMicroseconds < 1_000_000,
     'The Runtime kernel process birth identity is unavailable.')
   return { pid: identity.pid, uid: identity.uid, birth: `${identity.startSeconds}:${identity.startMicroseconds}`,
-    imageIdentity: { kind: 'kernel-code-directory', cdHash: identity.cdHash, artifactSha256: selected.daemonSha256 } }
+    imageIdentity: { kind: 'kernel-code-directory', cdHash: identity.cdHash } }
 }
 
 /** A declaration query has no deadline; cancelling it affects only its own child. */
@@ -384,7 +385,7 @@ async function fileIdentity(file) {
   return { device: metadata.dev.toString(), inode: metadata.ino.toString() }
 }
 
-async function processOwner(socket, selected) {
+async function socketOwner(socket) {
   // lsof's file operands must come last. Field output avoids truncating names or
   // interpreting a socket name embedded in some other process's argv.
   const sockets = await exec('/usr/sbin/lsof', ['-n', '-P', '-a', '-U', '-Fpuftn', socket],
@@ -392,8 +393,14 @@ async function processOwner(socket, selected) {
   const owners = socketOwners(sockets.stdout, socket)
   fail(owners.length === 1 && Number.isSafeInteger(owners[0].pid) && owners[0].pid > 0 && owners[0].uid === process.getuid(),
     'The selected Runtime socket has no unique process owned by this user.')
-  const { pid, uid } = owners[0]
-  const before = await kernelOwnerIdentity(pid, selected)
+  return owners[0]
+}
+
+async function processOwner(socket, selected) {
+  const { pid, uid } = await socketOwner(socket)
+  const before = await kernelOwnerIdentity(pid)
+  fail(!selected || before.imageIdentity.cdHash === selected.daemonCdHash,
+    'The socket owner executing code is not the selected Runtime artifact.')
   fail(before.uid === uid, 'The Runtime socket and kernel process owners differ.')
   const birth = before.birth
   const mapped = await exec('/usr/sbin/lsof', ['-n', '-P', '-a', '-p', String(pid), '-FpuftDinl'],
@@ -403,7 +410,9 @@ async function processOwner(socket, selected) {
   fail(executables.length === 1, 'The Runtime process has no unique ctxmuxd executable mapping.')
   const executable = executables[0].n
   const executableIdentity = mappedIdentity(executables[0])
-  const imageIdentity = before.imageIdentity
+  const imageIdentity = selected
+    ? { ...before.imageIdentity, artifactSha256: selected.daemonSha256 }
+    : before.imageIdentity
   const locks = files.filter(file => /^\d+[a-z]*$/i.test(file.fd) && basename(file.n ?? '') === 'state.lock')
   fail(locks.length === 1, 'The Runtime process has no unique state.lock descriptor.')
   const stateIdentity = await fileIdentity(locks[0])
@@ -426,7 +435,7 @@ async function processOwner(socket, selected) {
   const finalSockets = await exec('/usr/sbin/lsof', ['-n', '-P', '-a', '-U', '-Fpuftn', socket],
     { timeout: 5_000, maxBuffer: 1024 * 1024 })
   const finalOwners = socketOwners(finalSockets.stdout, socket)
-  const after = await kernelOwnerIdentity(pid, selected)
+  const after = await kernelOwnerIdentity(pid)
   fail(after.imageIdentity.cdHash === imageIdentity.cdHash, 'The Runtime executing code changed during owner observation.')
   fail(after.birth === birth && after.uid === uid && finalOwners.length === 1 && finalOwners[0].pid === pid && finalOwners[0].uid === uid,
     'The Runtime process changed while its serving authority was being observed.')
@@ -562,6 +571,26 @@ export async function observeInstalledRuntimeOwner(appPath) {
     sourceTree: selected.manifest.source.tree, manifestSha256: selected.manifestSha256 }
 }
 
+/** Compare the installed release with the image serving its actual socket. */
+export async function inspectInstalledRuntimeImage(appPath, runtimeEnvironment) {
+  try {
+    const environment = runtimeEnvironment ?? await installedRuntimeEnvironment()
+    const core = join(appPath, coreRelative)
+    const paths = await import(pathToFileURL(join(core, 'dist/runtime-paths.js')).href)
+    const socket = paths.defaultCtxmuxSocketPath(environment)
+    const liveness = await probeSocketLiveness(socket)
+    if (liveness === 'dead') return { status: 'absent' }
+    fail(liveness === 'alive', 'Runtime listener liveness is unknown.')
+    const installed = await runtimeArtifact(core, environment)
+    const { pid, uid } = await socketOwner(socket)
+    const owner = await kernelOwnerIdentity(pid)
+    fail(owner.uid === uid, 'The Runtime socket and kernel process owners differ.')
+    return { status: owner.imageIdentity.cdHash === installed.daemonCdHash ? 'current' : 'different' }
+  } catch (error) {
+    return { status: 'unknown', reason: error.message }
+  }
+}
+
 /** One public RPC read; no Renderer injection or lifecycle action. */
 export async function observeUiClient(appPath) {
   const { stdout } = await exec(process.execPath, [script, '--inspect-ui', join(appPath, coreRelative, 'dist/index.js')], {
@@ -688,9 +717,9 @@ export async function confirmUiTerminalRebindings(plan, confirmation, originalOb
 }
 
 /** Preflight before closing the GUI. Never signals or starts a Runtime. */
-export async function prepareRuntimeUpgrade(currentApp, candidateApp, { coldOnly = false, runtimeEnvironment } = {}) {
+export async function prepareRuntimeUpgrade(currentApp, candidateApp, { coldOnly = false, runtimeEnvironment, reviewedOutgoingArtifact } = {}) {
   const candidate = await artifact(candidateApp, runtimeEnvironment)
-  const old = currentApp ? await artifact(currentApp, runtimeEnvironment) : null
+  let old = currentApp ? await artifact(currentApp, runtimeEnvironment) : null
   fail(!old || old.socketPath === candidate.socketPath,
     'Runtime upgrade changes the host socket address. No application was changed.')
   if (coldOnly) fail(!old || old.stateDirectory === candidate.stateDirectory,
@@ -705,6 +734,22 @@ export async function prepareRuntimeUpgrade(currentApp, candidateApp, { coldOnly
   fail(old, 'Runtime installation found a live listener without an installed application to qualify it.')
   fail(old.stateDirectory === candidate.stateDirectory,
     'Runtime upgrade changes the durable host address. No application was changed.')
+  const observed = await processOwner(old.socketPath)
+  if (observed.imageIdentity.cdHash !== old.daemonCdHash) {
+    // UI-only installation can leave the Runtime loaded from a displaced App.
+    // If the mapping has been unlinked, the review can identify the exact retained artifact.
+    const root = reviewedOutgoingArtifact ?? dirname(dirname(observed.executable))
+    try {
+      old = await runtimeArtifact(join(currentApp, coreRelative), runtimeEnvironment, root)
+    } catch (error) {
+      if (error.code !== 'ENOENT' || reviewedOutgoingArtifact) throw error
+      throw new Error('The old Runtime is still serving, but its artifact is unavailable on disk. ' +
+        'Identify the exact retained outgoing artifact in the Runtime review before switching.', { cause: error })
+    }
+  }
+  const owner = await processOwner(old.socketPath, old)
+  assertServingOwner(observed, owner)
+  fail(observed.imageIdentity.cdHash === owner.imageIdentity.cdHash, 'The serving Runtime image changed during upgrade preparation.')
   const [outgoing, incoming] = await handoffFormats(old, candidate)
   fail(outgoing === incoming,
     `Runtime handoff is unsupported: ${outgoing} -> ${incoming}. ` +
@@ -717,7 +762,7 @@ export async function prepareRuntimeUpgrade(currentApp, candidateApp, { coldOnly
     fail(before.protocol === old.manifest.product.protocol && before.runtime.protocolGeneration === before.protocol &&
       before.runtime.runtimeIdPersistence === 'state_dir' && before.runtime.capabilities[capability] >= 1,
     'The existing Runtime does not declare persistent planned-exec continuity.')
-    const owner = await processOwner(old.socketPath, old)
+    assertServingOwner(owner, await processOwner(old.socketPath, old))
     const receiptPath = ctxmuxOwnerReceiptPath(old.socketPath, before.runtime, old.manifestSha256)
     const ownerReceipt = await ownerReceiptDiagnostic(receiptPath, old, before, owner)
     return { old, candidate, oldSdk, newSdk, before, owner, ownerReceipt, receiptPath, temporary, runtimeEnvironment }

@@ -8,7 +8,15 @@ import { installedUpdateRoute, runtimeReviewMessage } from './local-update-route
 
 async function selectAfterBuild() {
   const candidate = JSON.parse(await readFile(join(import.meta.dirname, '../out/renderer/release.json'), 'utf8'))
-  const route = await installedUpdateRoute(canonicalInstallPath(homedir()), candidate)
+  const installed = canonicalInstallPath(homedir())
+  let route = await installedUpdateRoute(installed, candidate)
+  if (route === 'renderer') {
+    const { inspectInstalledRuntimeImage } = await import('./package-runtime-upgrade.mjs')
+    const image = await inspectInstalledRuntimeImage(installed)
+    if (image.status === 'different') route = 'application'
+    if (image.status === 'unknown') process.stderr.write(`runtime_update_unconfirmed=${JSON.stringify(image.reason)}\n`)
+  }
+  if (route === 'runtime-review' && process.argv.some(argument => argument.startsWith('--runtime-reviewed='))) route = 'application'
   process.stdout.write(`update_route=${route}\n`)
   if (route === 'runtime-review') throw new Error(runtimeReviewMessage)
   if (route === 'renderer') execFileSync(process.execPath, [join(import.meta.dirname, 'update-renderer.mjs')], { stdio: 'inherit' })
