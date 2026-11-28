@@ -9,6 +9,12 @@ export default defineConfig({ ...base, cacheDir: '.tmp/retained-consumer-notific
   name: 'retained-consumer-source-qualification', enforce: 'pre', transform(original, id) {
     const path = relative(base.root!, id.split('?')[0]!), hash = (value: string) => createHash('sha256').update(value).digest('hex')
     let code = original
+    if (path === 'apps/desktop/src/renderer/src/lib/session-presentation.ts' && process.env.AGENTMUX_PANE_STATUS_TIME_INVERSE) {
+      assert.equal(process.env.AGENTMUX_PANE_STATUS_TIME_INVERSE, 'restore-timed-status')
+      const anchor = 'if (previous.status !== next.status) {'
+      assert.equal(code.split(anchor).length - 1, 1)
+      code = code.replace(anchor, anchor + '\n    return false')
+    }
     const paneInverse = process.env.AGENTMUX_PANE_NOTIFICATION_INVERSE
     if (path === 'apps/desktop/src/renderer/src/lib/use-observed-app-store.ts' && paneInverse) {
       assert.equal(paneInverse, 'admit-composer-drafts')

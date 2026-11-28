@@ -24,7 +24,9 @@ import { nativeHistoryFixture } from '../../../packages/core/test/fixtures/nativ
 
 vi.mock('react-resizable-panels', () => createRequire(import.meta.url)('../node_modules/react-resizable-panels/dist/react-resizable-panels.browser.development.cjs.js'))
 // Only PTY painting is outside this test; the production Pane, Composer, rich editor and Store remain mounted.
-vi.mock('../src/renderer/src/components/TerminalView', () => ({ TerminalView: ({ autoFocus }: { autoFocus?: boolean }) => <div data-pty-paint data-pane-autofocus={String(autoFocus)} /> }))
+vi.mock('../src/renderer/src/components/TerminalView', () => ({ TerminalView: ({ autoFocus, session }: {
+  autoFocus?: boolean; session: import('../src/shared/contracts').SessionSnapshot
+}) => <div data-pty-paint data-pane-autofocus={String(autoFocus)} data-pane-observed-at={session.status.observedAt} /> }))
 const dom = composerDOM()
 const speakerMetadataReads = { count: 0 }
 const speakerFixtureCleanup: Array<() => unknown | Promise<unknown>> = []
@@ -99,13 +101,58 @@ for (const count of [1, 32, 100]) it(`production mounted ${count} retained Pane/
   } }))
   expect(dom.container.querySelector('button[aria-label="Interrupt the current turn"]')).not.toBeNull()
   expect(checks().pane).toBeGreaterThan(afterDraft.pane)
+  const beforeName = checks()
   await act(async () => useAppStore.setState(state => ({ agentNames: { ...state.agentNames, [ids[0]!]: 'Fresh identity' } })))
-  expect(dom.container.textContent).toContain('Fresh identity')
+  expect(checks()).toEqual(beforeName)
   await dom.render(scene(true))
+  expect(dom.container.textContent).toContain('Fresh identity')
   expect(dom.container.querySelector('.ProseMirror')).toBe(editors[0])
   expect(editors[0]!.textContent).toBe('Fresh hidden draft')
   expect(useAppStore.getState().sessions.find(session => session.id === ids[0])?.control.run.runId).toBe('run-retained-0')
   expect([...dom.container.querySelectorAll('.ProseMirror')]).toEqual(editors)
+})
+
+it('hidden working observations advance the original clock without committing either retained consumer', async () => {
+  const session = composerSession('background-working')
+  const others = Array.from({ length: 31 }, (_, index) => composerSession(`retained-neighbour-${index}`))
+  useAppStore.setState({ sessions: [session, ...others], agentComposerDrafts: { [session.id]: 'Original input draft' },
+    timelines: {}, viewModes: { [session.id]: 'terminal' }, recoveryCandidates: [], pendingAgentLaunches: {} })
+  const scene = (visible: boolean) => <>{[session, ...others].map(item => <SessionPane key={item.id} sessionId={item.id}
+    surfaceKind="agent" interactiveResize={false} visible={visible && item === session} linkOrigin={{ workspaceId: 'workspace' }} />)}</>
+  const start = Date.now()
+  const publish = async (index: number, state: 'working' | 'waiting' = 'working') => act(async () => useAppStore.getState().applyEvent({
+    type: 'core', hostId: session.hostId, event: { type: 'agent-status', agentSessionId: session.id, state,
+      evidence: { source: 'native-hook', observedAt: start + index } }
+  }))
+  await dom.render(scene(true)); await dom.render(scene(false)); await publish(0)
+  const editor = dom.container.querySelector('.ProseMirror'), terminal = dom.container.querySelector('[data-pty-paint]')
+  expect(editor?.textContent).toBe('Original input draft')
+  expect(dom.container.querySelector('button[aria-label="Interrupt the current turn"]')).not.toBeNull()
+  const before = rendererPerformance.snapshot().consumers
+  const started = performance.now()
+  for (let index = 1; index <= 8; index++) await publish(index)
+  const elapsedMs = performance.now() - started
+  const after = rendererPerformance.snapshot().consumers
+  const changes = { paneChecks: after.sessionPane.hidden.checks - before.sessionPane.hidden.checks,
+    paneCommits: after.sessionPane.hidden.commits - before.sessionPane.hidden.commits,
+    composerChecks: after.composer.hidden.checks - before.composer.hidden.checks,
+    composerCommits: after.composer.hidden.commits - before.composer.hidden.commits }
+  console.log('HIDDEN_WORKING_COST ' + JSON.stringify({ events: 8, panes: 32, elapsedMs, ...changes }))
+  expect(useAppStore.getState().sessions[0]?.status.observedAt).toBe(start + 8)
+  expect(useAppStore.getState().sessions[0]?.control).toBe(session.control)
+  expect(changes, 'ordinary clock updates must not check or commit a hidden Pane or Composer')
+    .toEqual({ paneChecks: 0, paneCommits: 0, composerChecks: 0, composerCommits: 0 })
+  await dom.render(scene(true))
+  expect(dom.container.querySelector('.ProseMirror')).toBe(editor)
+  expect(dom.container.querySelector('[data-pty-paint]')).toBe(terminal)
+  expect(terminal?.getAttribute('data-pane-observed-at')).toBe(String(start + 8))
+  await dom.render(scene(false))
+  const beforeWaiting = checks()
+  await publish(9, 'waiting')
+  expect(terminal?.getAttribute('data-pane-observed-at')).toBe(String(start + 9))
+  expect(checks().commits).toBeGreaterThan(beforeWaiting.commits)
+  expect(dom.container.querySelector('.ProseMirror')).toBe(editor)
+  expect(dom.draft(session.id)).toBe('Original input draft')
 })
 
 it('reads only the edited Composer scope and refreshes all changed drafts on full replacement', async () => {
@@ -177,7 +224,7 @@ it('an unrelated diagnostic preserves original notices without waking retained C
   expect([...dom.container.querySelectorAll('.ProseMirror')]).toEqual(editors)
 })
 
-it('the original pending Pane keeps exact name metadata live through rename, Host changes and removal', async () => {
+it('the original pending Pane reads current exact name metadata on reveal, rename and removal', async () => {
   const id = 'pending-original-name'
   const original = { agentSessionId: id, hostId: 'local', providerId: 'codex', executorId: 'codex',
     workspacePath: _hygiene_fixturePath('repo'), label: 'Original retained identity', state: 'active' as const }
@@ -195,9 +242,10 @@ it('the original pending Pane keeps exact name metadata live through rename, Hos
   await act(async () => useAppStore.setState(state => ({ sessionNameMetadata: sessionNameMetadataRecord([
     { ...original, label: 'Renamed retained identity' }, { ...original, hostId: 'remote', label: 'Foreign identity' }
   ], state.sessionNameMetadata) })))
+  expect(checks()).toEqual(before)
+  await dom.render(pane(true))
   expect(dom.container.textContent).toContain('Renamed retained identity')
   expect(dom.container.textContent).not.toContain('Foreign identity')
-  expect(checks().pane).toBeGreaterThan(before.pane)
   await act(async () => useAppStore.setState(state => ({ sessionNameMetadata: sessionNameMetadataRecord([
     { ...original, hostId: 'remote', label: 'Foreign identity' }
   ], state.sessionNameMetadata) })))
@@ -262,14 +310,16 @@ it('accepted submits protect an immediate remount duplicate, release expired pro
     expect(guard.isDuplicate('guard-0', 'new prompt')).toBe(false)
   } finally { vi.useRealTimers() }
 
-  const send = vi.fn(() => true)
-  useAppStore.setState({ sessions: [composerSession('resubmit')], agentComposerDrafts: { resubmit: 'Exact accepted prompt' }, send })
+  const send = vi.fn<ReturnType<typeof useAppStore.getState>['send']>(() => true)
+  const session = composerSession('resubmit')
+  useAppStore.setState({ sessions: [session], agentComposerDrafts: { resubmit: 'Exact accepted prompt' }, send })
   await dom.render(<AgentSessionComposer sessionId="resubmit" />)
   const submit = async () => { await act(async () => dom.container.querySelector('.ProseMirror')!.dispatchEvent(
     new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))) }
   await submit()
   expect(send).toHaveBeenCalledTimes(1)
-  expect(send.mock.calls[0]).toEqual(['resubmit', 'Exact accepted prompt', expect.any(Function), 'manual'])
+  expect(send.mock.calls[0]).toEqual(['resubmit', 'Exact accepted prompt', expect.any(Function), 'manual', undefined,
+    expect.objectContaining({ originalSession: expect.objectContaining({ control: session.control }) })])
   await dom.render(<div />)
   await act(async () => useAppStore.getState().setAgentComposerDraft('resubmit', 'Exact accepted prompt'))
   await dom.render(<AgentSessionComposer sessionId="resubmit" />)
@@ -288,7 +338,7 @@ it('accepted submits protect an immediate remount duplicate, release expired pro
   expect(send).toHaveBeenCalledTimes(4)
 })
 
-it('the actual Pane keeps current cross-session speaker identity in its notification scope', async () => {
+it('the actual Pane keeps cross-session speaker identity and its reading Range through hidden updates', async () => {
   const native = await nativeHistoryFixture('codex', '', { agentSessionId: 'speaker-recipient' })
   speakerFixtureCleanup.push(async () => { expect(native.controls.every(control => control.mock.calls.length === 0)).toBe(true); await native.close() })
   const recipient = { ...composerSession('speaker-recipient'), workspacePath: native.root }, speaker = { ...composerSession('recorded-speaker'), workspacePath: native.root }
@@ -310,8 +360,10 @@ it('the actual Pane keeps current cross-session speaker identity in its notifica
   const editor = dom.container.querySelector('.ProseMirror')
   const body = dom.container.querySelector<HTMLElement>('[data-conversation-layout-key] .log-turn__text')
   expect(body).not.toBeNull()
-  const selectedBody = body!.textContent!, range = document.createRange()
-  range.selectNodeContents(body!); window.getSelection()!.removeAllRanges(); window.getSelection()!.addRange(range); body!.scrollTop = 9
+  const selectedText = body!.querySelector('p')!.firstChild!, range = document.createRange()
+  range.setStart(selectedText, 3); range.setEnd(selectedText, 11)
+  const selectedBody = range.toString()
+  window.getSelection()!.removeAllRanges(); window.getSelection()!.addRange(range); body!.scrollTop = 9
   await act(async () => useAppStore.setState(state => ({ agentNames: { ...state.agentNames, [speaker.id]: 'Fresh related speaker' } })))
   expect(dom.container.textContent).toContain('Fresh related speaker')
   const authorAvatar = () => dom.container.querySelector<HTMLElement>('[data-project-workspace-id][title^="Fresh related speaker"]')
@@ -342,15 +394,16 @@ it('the actual Pane keeps current cross-session speaker identity in its notifica
   expect(dom.container.querySelector('.ProseMirror')).toBe(editor)
   expect(dom.container.querySelector('[data-conversation-layout-key] .log-turn__text')).toBe(body)
   expect(window.getSelection()!.toString()).toBe(selectedBody)
+  expect([range.startContainer, range.startOffset, range.endContainer, range.endOffset]).toEqual([selectedText, 3, selectedText, 11])
   expect(body!.scrollTop).toBe(9)
   expect(dom.draft(recipient.id)).toBe('Keep exact input')
   window.getSelection()!.removeAllRanges()
 })
 
-it('a hidden mounted Composer observes a published in-place timeline revision without another changed fact', async () => {
+it('a visible Composer observes a published in-place timeline revision without another changed fact', async () => {
   const own = { agentSessionId: 'timeline-own', revision: 1, items: [] as import('../src/shared/contracts').AgentTimelineSnapshot['items'] }
   useAppStore.setState({ sessions: [composerSession('timeline-own')], timelines: { 'timeline-own': own }, agentComposerDrafts: { 'timeline-own': 'Untouched draft' } })
-  await dom.render(<AgentSessionComposer sessionId="timeline-own" visible={false} />)
+  await dom.render(<AgentSessionComposer sessionId="timeline-own" visible />)
   own.items.push({ id: 'new-own-prompt', agentSessionId: 'timeline-own', kind: 'user_message', title: 'Prompt', source: 'user', status: 'complete', createdAt: _tailFixtureEpoch(0, 0, 1), updatedAt: _tailFixtureEpoch(0, 0, 1), content: 'Fresh revision prompt' })
   own.revision++
   await act(async () => useAppStore.setState(state => ({ timelines: { ...state.timelines } })))
@@ -384,46 +437,15 @@ it('the shared notification owner subscribes once and releases its final mounted
   } finally { spy.mockRestore(); host.remove() }
 })
 
-it('direct production Pane retains Activity body, reading Range and original editor through hidden updates and reveal', async () => {
-  const session = composerSession('reading-own')
-  const message = { id: 'reading-body', agentSessionId: session.id, kind: 'assistant_message' as const,
-    source: 'native-hook' as const, status: 'complete' as const, createdAt: _tailFixtureEpoch(0, 0, 1), updatedAt: _tailFixtureEpoch(0, 0, 1),
-    title: 'Original response', content: 'Original continuous reading passage' }
-  vi.spyOn(api.sessions, 'historyPage').mockResolvedValue({ agentSessionId: session.id,
-    source: { providerId: 'codex', nativeSessionId: 'private-reading-observation' }, items: [], nextCursor: null })
-  const controls = [vi.spyOn(api.sessions, 'launchAgent'), vi.spyOn(api.sessions, 'stop'), vi.spyOn(api.sessions, 'resume'), vi.spyOn(api.sessions, 'write')]
-  useAppStore.setState({ sessions: [session, composerSession('unrelated')], viewModes: { [session.id]: 'activity' },
-    timelines: { [session.id]: { agentSessionId: session.id, revision: 1, items: [message] } },
-    agentComposerDrafts: { [session.id]: 'Original unsent input' } })
-  const pane = (visible: boolean) => <SessionPane sessionId={session.id} surfaceKind="agent" interactiveResize={false} visible={visible} linkOrigin={{ workspaceId: 'workspace' }} />
-  await dom.render(pane(true))
-  const body = [...dom.container.querySelectorAll<HTMLElement>('.log-turn__body')].find(element => element.textContent === message.content)!
-  expect(body).toBeDefined()
-  const text = body.querySelector('p')!.firstChild!, range = document.createRange()
-  range.setStart(text, 3); range.setEnd(text, 11)
-  document.getSelection()!.removeAllRanges(); document.getSelection()!.addRange(range)
-  const editor = dom.container.querySelector('.ProseMirror')
-  await dom.render(pane(false))
-  await act(async () => useAppStore.setState(state => ({ sessions: state.sessions.map(item => item.id === session.id
-    ? { ...item, status: { state: 'working', source: 'native-hook', observedAt: Date.now() } } : item) })))
-  await dom.render(pane(true))
-  expect([...dom.container.querySelectorAll('.log-turn__body')].find(element => element.textContent === message.content)).toBe(body)
-  expect(dom.container.querySelector('.ProseMirror')).toBe(editor)
-  expect([range.startContainer, range.startOffset, range.endContainer, range.endOffset]).toEqual([text, 3, text, 11])
-  expect(document.getSelection()!.toString()).toBe('ginal co')
-  expect(dom.draft(session.id)).toBe('Original unsent input')
-  expect(useAppStore.getState().sessions.find(item => item.id === session.id)?.control).toBe(session.control)
-  expect(controls.map(control => control.mock.calls.length)).toEqual([0, 0, 0, 0])
-})
-
 it('a visited hidden Composer still refreshes its service and shared configuration facts without closing healthy input', async () => {
   const session = composerSession('shared-own')
-  useAppStore.setState({ sessions: [session], error: null, lastError: null, errorNoticeContext: null,
+  useAppStore.setState({ config: { ...composerConfig, messageToolInitialLayout: 'two-line' }, sessions: [session], error: null, lastError: null, errorNoticeContext: null,
     agentComposerDrafts: { [session.id]: 'Original editable draft' }, lastActiveFileByWorkspace: { workspace: _hygiene_fixturePath("repo/related.ts") } })
-  await dom.render(<AgentSessionComposer sessionId={session.id} visible />)
+  const composer = (visible: boolean) => <AgentSessionComposer sessionId={session.id} resourceWorkspaceId="workspace" visible={visible} />
+  await dom.render(composer(true))
   const editor = dom.container.querySelector('.ProseMirror')
   expect(editor).not.toBeNull()
-  await dom.render(<AgentSessionComposer sessionId={session.id} visible={false} />)
+  await dom.render(composer(false))
   const notices = () => dom.container.querySelector('button[aria-label^="Mailbox:"]')?.getAttribute('aria-label')
   expect(notices()).toContain('Notices 1 need attention')
   await act(async () => useAppStore.setState({ sessions: [{ ...session, timelineObservation: {
