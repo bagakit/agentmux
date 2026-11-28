@@ -1,5 +1,6 @@
 const { fixturePath: _hygiene_fixturePath } = await vi.hoisted(async () => await import("../scripts/lib/fixture-values.mjs"))
 import { openNotebookPage } from '../src/renderer/src/lib/recall-notebooks'
+import { reduceFileRename } from '../src/renderer/src/lib/file-workbench-state'
 import { reconcileNotesStorageResources } from '../src/renderer/src/lib/notes-storage-reconciliation'
 import { emptyNotebookState, applyNotebookChange } from '@agentmux/core/notebook-catalog'
 import { readNoteMarkdownHeader, rewriteNoteMarkdownTitle } from '@agentmux/core/note-format'
@@ -740,25 +741,40 @@ it('organizes a real Notebook wiki tree through rename, subpage creation, search
   healthy()
 })
 
-it('keeps an open standalone Notebook page and every exact foreign Group selected after the original File owner changes its Tab ID', async () => {
-  const files = noteTransport(); await renderApp(); await enterSurvey(); await createNotebook()
-  await dom.click('.notebook-create-page'); const raw = await readyNoteRegion()
-  const page = Object.values((await api.notebooks.read()).pages)[0]!, bytes = files.get(page.resource.path)!
-  const location = observation.recall.at(-1)!.selection!.active!
-  await act(async () => useAppStore.setState({config:{...useAppStore.getState().config!,workspaces:[...useAppStore.getState().config!.workspaces,otherWorkspace]},layouts:{...useAppStore.getState().layouts,[otherWorkspace.id]:createWorkspaceLayout('foreign-note-group',[raw.tabId])}}))
-  const selection = useAppStore.getState().recallZoneSelection!
-  await act(async () => useAppStore.getState().setRecallZoneSelection({...selection,active:{...selection.active!}}))
-  vi.spyOn(api.files,'move').mockImplementation(async input=>{files.set(input.destination.path,files.get(input.source.path)!);files.delete(input.source.path);return {status:'moved'}})
-  await act(async () => useAppStore.getState().renamePath(page.resource.path,'Standalone renamed.note.json',page.resource.workspaceId))
-  const state = useAppStore.getState(), selected = state.recallZoneSelection!.active!
-  expect(selected.tabId).not.toBe(raw.tabId); expect(selected.regionId).toBe(raw.regionId)
-  expect(state.tabs[selected.tabId]!.regions[selected.regionId]).toMatchObject({kind:'file',path:'Standalone renamed.note.json'})
-  expect(state.layouts[otherWorkspace.id]!.groups[0]!.activeTabId).toBe(selected.tabId)
-  expect(state.layouts[otherWorkspace.id]!.groups[0]!.tabOrder).toEqual([selected.tabId])
-  expect(observation.recall.at(-1)!.projection!.entity).toEqual({kind:'region',regionId:raw.regionId})
-  expect(observation.recall.at(-1)!.selection!.active).toMatchObject({displayWorkspaceId:location.displayWorkspaceId,groupId:location.groupId,tabId:selected.tabId,regionId:raw.regionId})
+it('keeps the open Notebook page and every foreign Group on their original Tab and Region after a confirmed file rename', async () => {
+  const files = noteTransport()
+  await renderApp(); await enterSurvey(); await startNotebookWithPage()
+  const raw = await readyNoteRegion()
+  const page = (await api.notebooks.read()).pages[useAppStore.getState().recallNoteId!]!
+  const { workspaceId, path } = page.resource
+  const bytes = files.get(path)!
+  const destination = 'Standalone renamed.recall.md'
+  const before = useAppStore.getState()
+  const reference = before.recallZoneSelection!.active!
+  expect(reference).toMatchObject({ tabId: raw.tabId, regionId: raw.regionId })
+  const original = dom.container.querySelector('.global-recall-surface .note-editor .ProseMirror')
+  expect(original).not.toBeNull()
+  await act(async () => useAppStore.setState({
+    config: { ...before.config!, workspaces: [...before.config!.workspaces, otherWorkspace] },
+    layouts: { ...before.layouts, [otherWorkspace.id]: createWorkspaceLayout('foreign-note-group', [raw.tabId]) }
+  }))
+  // The separate-process test covers the Source move and its receipt. Exercise the mounted
+  // Recall and Group consumers at the point where the confirmed path is projected.
+  files.set(destination, bytes)
+  files.delete(path)
+  await act(async () => useAppStore.setState(state => reduceFileRename(state, workspaceId, path, destination)))
+  const state = useAppStore.getState()
+  expect(state.recallZoneSelection!.active).toEqual(reference)
+  expect(state.tabs[raw.tabId]!.regions[raw.regionId]).toMatchObject({ kind: 'file', path: destination })
+  expect(state.layouts[otherWorkspace.id]!.groups[0]).toMatchObject({ activeTabId: raw.tabId, tabOrder: [raw.tabId] })
+  expect(observation.recall.at(-1)!.projection!.entity).toEqual({ kind: 'region', regionId: raw.regionId })
+  expect(observation.recall.at(-1)!.selection!.active).toMatchObject(reference)
   expect(dom.container.querySelector('.global-recall-surface .note-editor .ProseMirror')).not.toBeNull()
-  expect(files.get('Standalone renamed.note.json')).toBe(bytes);expect(JSON.parse(bytes).noteId).toBe(page.noteId); healthy()
+  expect(state.documents[documentKey(workspaceId, path)]).toBeUndefined()
+  const moved = state.documents[documentKey(workspaceId, destination)]!
+  expect(moved.content).toBe(bytes)
+  expect(readNoteMarkdownHeader(moved.content)).toMatchObject({ status: 'valid', noteId: page.noteId })
+  healthy()
 })
 
 it('archives from the actual page menu and reopens and restores the original Note through its archived directory', async () => {
