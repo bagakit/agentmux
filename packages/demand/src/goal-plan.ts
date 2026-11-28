@@ -51,7 +51,9 @@ export type GoalPlanClaimScope = GoalPlanOwner & { goalId: string }
 export type GoalPlanClaim = { token: string; basis: string; predecessors: GoalPlanPredecessor[]; proof: GoalTicketProof }
 export type GoalPlanProposal = { nodeId: string; delegationOperationId: string; replyMessageId: string }
 export type GoalPlanProposalReceipt = GoalPlanProposal & { sourceMessageId: string; proposalOperationId: string; author: { agentSessionId: string; runtimeId: string } }
-export type GoalPlanRevisionRecord = { operationId: string; revision: number; author: GoalPlanReviewer; revisedAt: number; change?: GoalPlanAssignmentChange; claim?: GoalPlanClaim; changedNodes?: string[]; requestHash?: string; createdTickets?: GoalTicketProof[]; proposals?: GoalPlanProposalReceipt[] }
+/** The revision author's explanation. Existing Ticket proofs own check and authorization facts. */
+export type GoalPlanRevisionExplanation = { reason: string; evidence?: string[]; decisionNeeded?: string }
+export type GoalPlanRevisionRecord = { explanation?: GoalPlanRevisionExplanation; operationId: string; revision: number; author: GoalPlanReviewer; revisedAt: number; change?: GoalPlanAssignmentChange; claim?: GoalPlanClaim; changedNodes?: string[]; requestHash?: string; createdTickets?: GoalTicketProof[]; proposals?: GoalPlanProposalReceipt[] }
 export type GoalPlan = {
   revision: number
   /** The Goal proposal version the node criteria were written against. */
@@ -61,7 +63,7 @@ export type GoalPlan = {
   /** Append-only provenance of each accepted revision. */
   history: GoalPlanRevisionRecord[]
 }
-export type GoalPlanRevisionInput = { operationId: string; alignmentRevision: number; proposals?: GoalPlanProposal[] } & (
+export type GoalPlanRevisionInput = { operationId: string; alignmentRevision: number; proposals?: GoalPlanProposal[]; explanation?: GoalPlanRevisionExplanation } & (
   { expectedRevision: number; nodes: GoalPlanNodeInput[]; appendNodes?: never } |
   { appendNodes: GoalPlanNodeInput[]; expectedRevision?: never; nodes?: never })
 
@@ -114,6 +116,22 @@ export function parseGoalPlanAssignment(value: unknown): GoalPlanAssignment {
   if (item.kind === 'assign') return { kind: 'assign', executor: parseExecutor(item.executor) }
   if ((item.kind === 'open' || item.kind === 'close') && !Object.hasOwn(item, 'executor')) return { kind: item.kind }
   throw new Error('A node assignment must open, close or assign an exact executor')
+}
+
+function revisionExplanation(value: unknown): GoalPlanRevisionExplanation {
+  const item = object(value, 'plan revision explanation', ['reason', 'evidence', 'decisionNeeded'], ['evidence', 'decisionNeeded'])
+  const bounded = (value: unknown, label: string, limit: number): string => {
+    const text = prose(value, label)
+    if (text.length > limit) throw new Error(`${label} exceeds ${limit} characters`)
+    return text
+  }
+  const reason = bounded(item.reason, 'revision reason', 1600)
+  const decisionNeeded = item.decisionNeeded === undefined ? undefined : bounded(item.decisionNeeded, 'decision needed', 1600)
+  const evidence = item.evidence
+  if (evidence !== undefined && (!Array.isArray(evidence) || evidence.length > 8))
+    throw new Error('Supply at most eight evidence references for a revision')
+  const references = evidence?.map(ref => bounded(ref, 'revision evidence reference', 512))
+  return { reason, ...(references?.length ? { evidence: references } : {}), ...(decisionNeeded ? { decisionNeeded } : {}) }
 }
 
 function proposal(value: unknown): GoalPlanProposal {
@@ -218,7 +236,7 @@ export function parseGoalPlan(value: unknown): GoalPlan {
   if (new Set(reviews.map(review => review.operationId)).size !== reviews.length) throw new Error('plan reviews repeat an operation')
   if (reviews.some(review => !ids.has(review.nodeId))) throw new Error('plan review names an absent node')
   const history = data.history.map(value => {
-    const item = object(value, 'plan revision record', ['operationId', 'revision', 'author', 'revisedAt', 'change', 'claim', 'changedNodes', 'requestHash', 'createdTickets', 'proposals'], ['change', 'claim', 'changedNodes', 'requestHash', 'createdTickets', 'proposals'])
+    const item = object(value, 'plan revision record', ['operationId', 'revision', 'author', 'revisedAt', 'change', 'claim', 'changedNodes', 'requestHash', 'createdTickets', 'proposals', 'explanation'], ['change', 'claim', 'changedNodes', 'requestHash', 'createdTickets', 'proposals', 'explanation'])
     const change = item.change === undefined ? undefined : parseAssignmentChange(item.change)
     const claim = item.claim === undefined ? undefined : object(item.claim, 'plan claim', ['token', 'basis', 'predecessors', 'proof'])
     const changedNodes = item.changedNodes === undefined ? undefined : identities(item.changedNodes, 'plan changed nodes')
@@ -232,7 +250,8 @@ export function parseGoalPlan(value: unknown): GoalPlan {
     if (item.requestHash !== undefined && !isGoalDeliveryHash(item.requestHash)) throw new Error('Invalid plan revision request hash')
     if (item.proposals !== undefined && !Array.isArray(item.proposals)) throw new Error('Ticket proposal receipts must be an array')
     const proposals = (item.proposals as unknown[] | undefined)?.map(proposalReceipt)
-    if ((changedNodes || createdTickets || proposals || item.requestHash) && change) throw new Error('An assignment cannot revise node definitions')
+    const explanation = item.explanation === undefined ? undefined : revisionExplanation(item.explanation)
+    if ((changedNodes || createdTickets || proposals || item.requestHash || explanation) && change) throw new Error('An assignment cannot revise node definitions')
     if (proposals && (new Set(proposals.map(p => p.nodeId)).size !== proposals.length || proposals.some(p => !createdTickets?.some(proof => proof.hash === p.nodeId))))
       throw new Error('Ticket proposals must refer to nodes created by the same operation')
     if (claim && (change?.assignment.kind !== 'claim' || !isObjectId(claim.token) || !isObjectId(claim.basis))) throw new Error('plan claim lacks its original assignment and token')
@@ -240,7 +259,7 @@ export function parseGoalPlan(value: unknown): GoalPlan {
     if (proof && (proof.record.kind !== 'claim' || proof.record.ticketId !== change?.nodeId || proof.record.operationId !== item.operationId))
       throw new Error('Goal Ticket claim proof belongs to another operation or Ticket')
     return { operationId: identity(item.operationId, 'plan revision operationId'), revision: positive(item.revision, 'plan revision'),
-      ...(change ? { change } : {}), ...(changedNodes ? { changedNodes } : {}),
+      ...(change ? { change } : {}), ...(changedNodes ? { changedNodes } : {}), ...(explanation ? { explanation } : {}),
       ...(createdTickets ? { createdTickets } : {}), ...(proposals ? { proposals } : {}),
       ...(typeof item.requestHash === 'string' ? { requestHash: item.requestHash } : {}),
       ...(claim && proof ? { claim: { token: claim.token as string, basis: claim.basis as string, predecessors: parseGoalPlanPredecessors(claim.predecessors), proof } } : {}),
@@ -253,8 +272,8 @@ export function parseGoalPlan(value: unknown): GoalPlan {
 }
 
 export function parseGoalPlanRevisionInput(value: unknown): GoalPlanRevisionInput {
-  const data = object(value, 'plan revision', ['operationId', 'expectedRevision', 'alignmentRevision', 'nodes', 'appendNodes', 'proposals'],
-    ['expectedRevision', 'nodes', 'appendNodes', 'proposals'])
+  const data = object(value, 'plan revision', ['operationId', 'expectedRevision', 'alignmentRevision', 'nodes', 'appendNodes', 'proposals', 'explanation'],
+    ['expectedRevision', 'nodes', 'appendNodes', 'proposals', 'explanation'])
   const appending = Object.hasOwn(data, 'appendNodes')
   if (appending && (Object.hasOwn(data, 'nodes') || Object.hasOwn(data, 'expectedRevision')))
     throw new Error('An append supplies only appendNodes and the Goal proposal version')
@@ -266,7 +285,8 @@ export function parseGoalPlanRevisionInput(value: unknown): GoalPlanRevisionInpu
   const proposals = (data.proposals as unknown[] | undefined)?.map(proposal)
   if (proposals && (new Set(proposals.map(p => p.nodeId)).size !== proposals.length || proposals.some(p => !nodes.some(node => node.id === p.nodeId))))
     throw new Error('Each proposed Ticket must appear once in this revision')
-  const original = { operationId: identity(data.operationId, 'plan revision operationId'), ...(proposals?.length ? { proposals } : {}) }
+  const original = { operationId: identity(data.operationId, 'plan revision operationId'), ...(proposals?.length ? { proposals } : {}),
+    ...(data.explanation === undefined ? {} : { explanation: revisionExplanation(data.explanation) }) }
   const alignmentRevision = positive(data.alignmentRevision, 'plan alignmentRevision')
   if (appending) return { ...original, alignmentRevision, appendNodes: nodes }
   const expectedRevision = data.expectedRevision

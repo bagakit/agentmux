@@ -1130,7 +1130,7 @@ export class DemandStore {
         demand.acceptedGroundingSource = { ...originalReport, acceptedAt: null }
       }
       demand.plan = { revision: next, alignmentRevision: revision.alignmentRevision, nodes: clone(savedNodes), reviews: current?.reviews ?? [],
-        history: [...(current?.history ?? []), { operationId: revision.operationId, revision: next, author, revisedAt: now, requestHash, ...(changedNodes.length ? { changedNodes } : {}),
+        history: [...(current?.history ?? []), { operationId: revision.operationId, revision: next, author, revisedAt: now, requestHash, ...(revision.explanation ? { explanation: revision.explanation } : {}), ...(changedNodes.length ? { changedNodes } : {}),
           ...(issued.createdTickets.length ? { createdTickets: issued.createdTickets } : {}), ...(issued.proposals.length ? { proposals: issued.proposals } : {}) }] }
       demand.updatedAt = Math.max(now, demand.updatedAt + 1)
       validateNewDemand(demand, this.storePath)

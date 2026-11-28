@@ -53,7 +53,8 @@ function coordinationEntries(demand: DemandProjection): CoordinationEntry[] {
     const { label, note } = goalPlanRevisionPresentation(revision)
     entries.push({ key: `plan:${revision.operationId}`, at: revision.revisedAt,
       label: `${label} · revision ${revision.revision}`, author: revision.author, sourceKind: 'Operation', sourceId: revision.operationId,
-      detail: note })
+      detail: [note, ...(revision.explanation?.evidence ?? []).map(ref => `Evidence · ${ref}`),
+        revision.explanation?.decisionNeeded && `Decision needed · ${revision.explanation.decisionNeeded}`].filter(Boolean).join('\n') })
   }
   for (const review of demand.plan?.reviews ?? []) entries.push({ key: `review:${review.operationId}`, at: review.reviewedAt,
     label: review.verdict === 'pass' ? 'Review passed' : 'Changes requested', author: review.reviewer, sourceKind: 'Operation', sourceId: review.operationId,

@@ -18,7 +18,8 @@
     "conversation-opening-under-load": "packages/core/test/conversation-independent-opening.test.ts",
     "signing-owner-continuity": "packages/core/test/agent-signing-recovery.test.ts",
     "native-mesh-space-directory": "apps/desktop/test/mesh-native-space.test.ts",
-    "cold-startup-predecessor-recheck": "packages/core/test/startup-recovery-start-capacity.test.ts"
+    "cold-startup-predecessor-recheck": "packages/core/test/startup-recovery-start-capacity.test.ts",
+    "revision-explanation-cli": "apps/host/test/goal-plan-revision-product.test.ts"
   },
   "coverage": {
     "performance": [
@@ -52,5 +53,5 @@
       "independent-live-conversation"
     ]
   },
-  "revision": "691f9df83edb022e5efa7574f0ff8fc31fcba984461adc458582a3c433c233b2"
+  "revision": "7d470eb89393345d36da769cc2290efadb546807bdf3e83bf5f12514913bad01"
 }

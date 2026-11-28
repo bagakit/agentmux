@@ -1,7 +1,8 @@
 {
   "checks": {
     "writer-recovery": "packages/demand/scripts/verify-writer-lock-recovery.mjs",
-    "alignment": "packages/demand/test/demand-alignment.test.ts"
+    "alignment": "packages/demand/test/demand-alignment.test.ts",
+    "revision-explanation-cost": "packages/demand/test/goal-plan-revision.test.ts"
   },
   "coverage": {
     "performance": {
@@ -10,12 +11,12 @@
     "fluency": {
       "notApplicable": "本模块没有直接呈现与输入阶段。"
     },
-    "disk": {
-      "gap": "缺少物理写入量与稳定占用对照。"
-    },
+    "disk": [
+      "revision-explanation-cost"
+    ],
     "memory": {
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "4d039dd31a6b64a4cc68b9e45db2a06e239fa9bb5654330398ddcfb0e3039444"
+  "revision": "71a7da42db06a14d3bbe5abf46864557c779c5045de9ef74940b8fad6da53f10"
 }
