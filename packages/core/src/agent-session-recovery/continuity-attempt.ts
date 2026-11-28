@@ -73,11 +73,27 @@ export async function performAgentContinuity(
   // A different public Core owner may already have frozen or completed this
   // same operation. Admit only this exact current binding, never a registry catalog.
   const epoch = ports.connection.connectionEpoch
-  let current = await ports.sessions.store.readMetadata(input.agentSessionId)
+  const original = ports.sessions.store.readMetadataForContinuity
+    ? await ports.sessions.store.readMetadataForContinuity(input.agentSessionId, input.operationId)
+    : { session: await ports.sessions.store.readMetadata(input.agentSessionId), archivedObservation: null }
+  let current = original.session
   const retirement = await ports.sessions.store.readRetiredAgentSession(input.agentSessionId)
   ports.connection.assertConnectionEpoch(epoch)
   ports.connection.requireConnected()
   if (current && retirement) throw new AgentMuxError('Session is both active and retired.', 'INVALID_AGENT_SESSION_STORE')
+  const archived = original.archivedObservation
+  if (current && archived?.kind === 'pending') {
+    if (!sameRun(archived.previousRun, input.expectedRun) || input.input || input.messageInputRef ||
+        input.standingIntent || input.moteMainEntry || input.trigger && input.trigger !== archived.trigger) {
+      throw new AgentMuxError('The original startup observation belongs to another request. It admitted no recovery action.', 'CONTINUITY_OPERATION_MISMATCH')
+    }
+    if (!sameRun(current.run, input.expectedRun)) return { kind: 'conflict', agentSessionId: input.agentSessionId,
+      previousRun: { ...input.expectedRun }, currentRun: { ...current.run }, reason: 'session-run-changed',
+      evidence: { kind: 'agent-session-store' }, continuity: archived }
+    return { kind: 'pending', agentSessionId: input.agentSessionId, previousRun: { ...archived.previousRun },
+      reason: archived.reason, evidence: archived.evidence as import('./continuity-contract.js').AgentMuxAgentContinuityRunEvidence,
+      continuity: archived }
+  }
   if (current) {
     await ports.sessions.resolveRawAgentSession(input.agentSessionId)
     current = await ports.sessions.registry.refresh(input.agentSessionId, current.run)
@@ -442,6 +458,19 @@ export async function performAgentContinuity(
           // lifecycle-busy result. The durable original operation remains the reconciliation owner.
           if (latest?.supervision && ((latest.kind === 'starting' && result.kind === 'conflict') ||
               latest.newRun && sameRun(latest.newRun, value.run) && !receipt.newRun)) return value
+          // Admission was evaluated again against the original Run and held
+          // policy. A fresh observer of an unchanged pause doesn't own a Start.
+          if (reevaluatedPolicy && !prior && !latest && result.kind === 'pending' &&
+              result.reason === reevaluatedPolicy.reason && result.nextActionAt === undefined &&
+              (result.evidence.kind === 'run-ended' && reevaluatedPolicy.evidence.kind === 'run-ended' &&
+                result.evidence.state === reevaluatedPolicy.evidence.state ||
+                result.evidence.kind === 'run-missing' && reevaluatedPolicy.evidence.kind === 'run-missing') &&
+              !receipt.error && isDeepStrictEqual(reevaluatedPolicy.policy, receipt.policy) &&
+              authoredExecutor && isDeepStrictEqual(
+                readContinuityExecutor(value.continuityExecutors, reevaluatedPolicy.operationId), authoredExecutor)) {
+            reusedObservation = reevaluatedPolicy
+            return value
+          }
           if (result.kind === 'unavailable' && result.reason === 'native-conversation-absent') {
             // Identity capture can commit while Run status or this exact Store update waits.
             // Fence the fact against the same value the receipt would replace, not an earlier read.

@@ -6,6 +6,7 @@ import { AgentSessionRecoveryReconciler } from './reconciliation.js'
 import { type AgentMuxAgentRestartIdentity, type AgentMuxAgentRestartInput, type AgentMuxAgentRestartInspection } from './restart-contract.js'
 import { AgentSessionContinuitySupervisor } from './supervisor.js'
 import { AgentSessionContinuityInputs } from './input.js'
+import { continuityExecutorEntries } from './executor.js'
 import { isDeepStrictEqual } from 'node:util'
 import { createHash } from 'node:crypto'
 import { matchesProviderNativeSessionTarget } from '../agent-native-locator.js'
@@ -217,6 +218,8 @@ export class AgentSessionRecoveryService {
     if (original) return original
     const canonical = await this.ports.sessions.currentStoredAgentSession(input.agentSessionId)
     if (!sameRun(canonical.run, input.expectedRun)) throw new AgentMuxError('The recovery control requires its exact current Run.', 'STALE_AGENT_SESSION')
+    const archived = canonical.continuityOperations?.[input.intentOperationId] ? undefined
+      : await this.ports.sessions.store.readMetadataForContinuity?.(input.agentSessionId, input.intentOperationId)
     const lifecycle = input.action === 'continue' ? await this.ports.sessions.store.readLifecycleReservation(input.agentSessionId) : null
     if (lifecycle?.kind === 'stop' && sameRun(lifecycle.expectedRun, input.expectedRun)) throw new AgentMuxError(
       'The exact original Run has a pending Stop; its recovery cannot be continued.', 'AGENT_CONTINUITY_SUPERSEDED')
@@ -237,13 +240,15 @@ export class AgentSessionRecoveryService {
             'The original recovery control already has another immutable request.', 'AGENT_CONTINUITY_CONTROL_CONFLICT')
           receipt = existing; return current
         }
-        const root = current.continuityOperations?.[input.intentOperationId], supervision = root?.supervision
+        const live = current.continuityOperations?.[input.intentOperationId]
+        const root = live ?? archived?.archivedObservation, supervision = root?.supervision
         const waiting = root && supervision?.attemptCount === 0 && !root.newRun && root.kind === 'pending' &&
           !['manual', 'input'].includes(root.trigger) && sameRun(root.previousRun, current.run)
         if (!root || !supervision || root.intentOperationId || !waiting &&
           (!root.nativeTarget || !matchesProviderNativeSessionTarget(root.nativeTarget, current.nativeHandle))) throw new AgentMuxError(
           'The exact original supervised recovery target is unavailable.', 'AGENT_CONTINUITY_SUPERSEDED')
-        const active = current.continuityOperations?.[supervision.activeAttemptOperationId]
+        const active = current.continuityOperations?.[supervision.activeAttemptOperationId] ??
+          (root.operationId === supervision.activeAttemptOperationId ? root : undefined)
         if (!active || waiting && active.operationId !== root.operationId || !waiting &&
           (!matchesProviderNativeSessionTarget(root.nativeTarget, active.nativeTarget) ||
           !matchesProviderNativeSessionTarget(active.nativeTarget, current.nativeHandle)) ||
@@ -282,6 +287,9 @@ export class AgentSessionRecoveryService {
         }
         if (next.phase === 'cancelled') delete updated.nextActionAt
         return { ...current, continuityOperations: { ...current.continuityOperations, [root.operationId]: updated },
+          ...(!live && archived && Object.hasOwn(archived, 'archivedExecutor') ? {
+            continuityExecutors: { ...continuityExecutorEntries(current.continuityExecutors), [root.operationId]: archived.archivedExecutor }
+          } : {}),
           ...(current.continuity?.operationId === root.operationId ? { continuity: updated } : {}), updatedAt: Math.max(current.updatedAt + 1, observedAt) }
       }, undefined, author)
       this.activity.receipt(session, input.intentOperationId)

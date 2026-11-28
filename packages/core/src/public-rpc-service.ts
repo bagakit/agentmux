@@ -4533,7 +4533,7 @@ export class AgentMuxRpcService {
         const issues: AgentMuxRpcUnavailable[] = [...(selected?.unavailable ?? []), ...lookupIssues]
         let status: Awaited<ReturnType<AgentMuxClient['statusAgent']>> | null = null
         try {
-          status = await client.statusAgent(session.agentSessionId)
+          status = await client.statusAgent(session.agentSessionId, { includeArchivedStartupObservations: true })
           if (status.session.run.runId !== session.run.runId) throw new AgentMuxError('Session changed during inspection.', 'STALE_AGENT_SESSION')
         } catch (error) { status = null; issues.push(unavailable(error)) }
         let displayName: import('./public-rpc.js').AgentMuxRpcAgentInspection['displayName'] = { override: null, source: null, nameRevision: null, availability: 'unavailable' }
@@ -4543,7 +4543,9 @@ export class AgentMuxRpcService {
           const label = displayLabel(state.graph, { kind: 'agent-session', id: session.agentSessionId })
           displayName = { override: label?.value ?? null, source: label?.source ?? null, nameRevision: label?.nameRevision ?? 0, availability: 'observed' }
         } catch (error) { issues.push(unavailable(error)) }
-        result = { routeHostId, session, status, displayName, unavailable: issues }; break
+        result = { routeHostId, session: status?.session.continuityOperations
+          ? { ...session, continuityOperations: status.session.continuityOperations } : session,
+          status, displayName, unavailable: issues }; break
       }
       case 'whoami': {
         if (this.ports.forwardControl) {

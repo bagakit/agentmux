@@ -5523,7 +5523,10 @@ export class AgentMuxClient {
     return subject
   }
 
-  async statusAgent(agentSessionId: string, options?: { inspectNativeRecoverySource: true }): Promise<AgentMuxAgentRuntimeStatus> {
+  async statusAgent(agentSessionId: string, options?: {
+    inspectNativeRecoverySource?: true
+    includeArchivedStartupObservations?: true
+  }): Promise<AgentMuxAgentRuntimeStatus> {
     this.requireConnected()
     await this.resolveRawAgentSession(agentSessionId)
     const durable = await this.currentStoredAgentSession(agentSessionId)
@@ -5571,6 +5574,10 @@ export class AgentMuxClient {
     const interactionResponseUnavailableReason = session.pendingInteraction && agentInteractionResponseUnavailableReason(session.pendingInteraction)
     const nativeRecoverySourceUnavailable = options?.inspectNativeRecoverySource &&
       await this.recovery.observeNativeRecoverySourceUnavailable(session, projectedRun)
+    if (options?.includeArchivedStartupObservations && this.store.readStartupObservationHistory) {
+      const history = await this.withSessionRecordRead(agentSessionId, () => this.store.readStartupObservationHistory!(agentSessionId))
+      if (Object.keys(history).length) session = { ...session, continuityOperations: { ...history, ...session.continuityOperations } }
+    }
     return {
       ...(nativeRecoverySourceUnavailable ? { nativeRecoverySourceUnavailable: true as const } : {}),
       session: structuredClone(session),

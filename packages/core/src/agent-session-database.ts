@@ -1,5 +1,6 @@
 import { mintObjectId } from './object-id.js'
 import { createHash } from 'node:crypto'
+import { startupObservationHistorySchema } from './agent-session-recovery/startup-observation-history.js'
 import { lstatSync, readlinkSync } from 'node:fs'
 import { chmod, link, lstat, mkdir, open, readFile, readdir, readlink, rename, symlink, unlink } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
@@ -142,6 +143,7 @@ const schema = `
   ${promptAdmissionSchema}
   ${scheduledOccurrenceIndexSchema}
   ${closedCreationSchema}
+  ${startupObservationHistorySchema}
 `
 
 /** File/directory confirmation also covers an earlier commit whose durability ACK was lost. */
