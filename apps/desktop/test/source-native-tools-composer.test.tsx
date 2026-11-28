@@ -79,7 +79,7 @@ it('a same-SID Source Run change retains the original upload ACK but cannot inse
   await dom.render(<AgentSessionComposer sessionId={f.owner} source={{ target: next, retainImage: sourceMemberImageRetention(f.main.api, next) }} visible />)
   release()
   await vi.waitFor(() => expect(delivered).toBeDefined())
-  expect(delivered).toMatchObject({ observation: 'confirmed', upload: { expectedRun: f.original.run } })
+  expect(delivered).toMatchObject({ upload: { expectedRun: f.original.run } })
   expect(dom.draft(f.owner)).toBe(before)
   expect(expandComposerInput(dom.draft(f.owner)!).inputImages).toEqual([])
   expect(f.calls.filter(method => method === 'file.upload')).toHaveLength(1)

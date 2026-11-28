@@ -43,12 +43,15 @@ it('keeps a selected draft image in the original input journal and reads identic
   const h = await fixture()
   expect(expandSemanticReferences(h.draft)).toBe(h.expanded.text)
   expect(h.expanded.inputImages).toHaveLength(1)
+  const inspect = vi.spyOn(h.client.images, 'inspect'), read = vi.spyOn(h.client.images, 'read')
   await h.client.submitAgentPrompt(h.input)
+  expect(inspect).not.toHaveBeenCalled()
+  expect(read).not.toHaveBeenCalled()
   const mailbox = await h.client.readAgentInputMailbox({ agentSessionId: 'recipient' })
-  expect(mailbox.items[0]).toMatchObject({ kind: 'item', item: { intent: { source: { inputImages: [{ observation: 'confirmed' }] } } } })
+  expect(mailbox.items[0]).toMatchObject({ kind: 'item', item: { intent: { source: { inputImages: h.expanded.inputImages } } } })
   const history = await h.rpc.call('app.search', { mode: 'history', kind: 'user-message', query: '', hostId: 'local', agentSessionId: 'recipient', source: 'captured' })
   expect(history.hits[0]).toMatchObject({ kind: 'history', page: { userMessages: [{
-    inputRef: h.key, inputSubmission: { status: 'waiting' }, inputImages: [{ observation: 'confirmed', upload: h.upload }]
+    inputRef: h.key, inputSubmission: { status: 'waiting' }, inputImages: h.expanded.inputImages
   }] } })
   const first = await h.rpc.call('agent.input.resource', h.read, { principal: { kind: 'user', id: 'reader' } })
   expect(parseAgentInputResourceResult(first, h.read)).toMatchObject({ status: 'available', dataBase64: png.toString('base64'), width: 1, height: 1 })

@@ -341,7 +341,8 @@ it.runIf(process.platform === 'darwin').each([
       const reference = originalReferences[index]!, start = prompt.indexOf(reference)
       inputImages.push({ start, end: start + reference.length, bodyRevision: fileUploadRevision(Buffer.from(prompt)), upload })
     }
-    if (delivery === 'file-references') vi.spyOn(h.uploads, 'read').mockResolvedValue(null)
+    const inspect = vi.spyOn(h.uploads, 'inspect'), read = vi.spyOn(h.uploads, 'read')
+    if (delivery === 'file-references') read.mockResolvedValue(null)
     const notices: string[] = []
     const unsubscribe = h.client.onEvent(event => {
       if (event.type === 'agent-error' && event.agentSessionId === key.agentSessionId) notices.push(event.code)
@@ -349,6 +350,8 @@ it.runIf(process.platform === 'darwin').each([
     cleanups.push(async () => unsubscribe())
     await h.rpc.call('agent.input.submit', { ...input, inputImages })
     const receipt = await h.receipt(input.operationId, 'admitted')
+    expect(inspect).toHaveBeenCalledTimes(delivery === 'file-references' ? inputImages.length : 0)
+    expect(read).toHaveBeenCalledTimes(delivery === 'file-references' ? 1 : inputImages.length)
     const intent = receipt.admission!.admission!.intent!
     const wire = intent.prompt
     expect(intent.message?.inputImages).toMatchObject(inputImages)
@@ -380,7 +383,15 @@ it.runIf(process.platform === 'darwin').each([
     expect(messages[0]!.records.some(record => record.original.kind === 'captured')).toBe(true)
     expect(messages[0]!.records.some(record => record.original.kind === 'native' && record.original.item.kind === 'user-message')).toBe(true)
     expect(h.inputs.filter(text => text.includes('PRIVATE_QUEUE_IMAGE'))).toHaveLength(1)
-    expect(notices.filter(code => code === 'AGENT_PROMPT_IMAGES_SENT_AS_FILES')).toHaveLength(delivery === 'file-references' ? 1 : 0)
+    expect(notices.filter(code => code === 'AGENT_PROMPT_IMAGES_SENT_AS_FILES')).toHaveLength(0)
+    const captured = messages[0]!.records.find(record => record.original.kind === 'captured')
+    expect(captured?.original.kind === 'captured' && captured.original.item.inputSubmission?.imageDelivery)
+      .toBe(delivery === 'file-references' ? 'file-references' : undefined)
+    await h.reopen()
+    const reopened = (await readOriginalConversation(h)).inputs.find(message => message.id === messages[0]!.id)
+    const retained = reopened?.records.find(record => record.original.kind === 'captured')
+    expect(retained?.original.kind === 'captured' && retained.original.item.inputSubmission?.imageDelivery)
+      .toBe(delivery === 'file-references' ? 'file-references' : undefined)
     expect((await h.client.statusAgent('original')).run.acceptedInputBytes).toBe(h.initial.run.acceptedInputBytes)
   } finally { await h.close() }
 })
@@ -394,14 +405,18 @@ it.runIf(process.platform === 'darwin')('Codex 0.174.0 keeps selected image file
       name: 'image.png', mimeType: 'image/png', byteLength: bytes.length, revision: fileUploadRevision(bytes) }
     const file = await h.uploads!.upload({ ...upload, dataBase64: selectedImage })
     if (file.status !== 'uploaded') throw Error('Expected a readable attachment on the original Host')
-    const prompt = 'PRIVATE_QUEUE_TERMINAL_IMAGE @' + file.path
-    const inputImages = [{ start: prompt.indexOf('@'), end: prompt.length, bodyRevision: fileUploadRevision(Buffer.from(prompt)), upload }]
+    const prompt = 'PRIVATE_QUEUE_TERMINAL_IMAGE [Selected image]'
+    const inputImages = [{ start: prompt.indexOf('['), end: prompt.length, bodyRevision: fileUploadRevision(Buffer.from(prompt)), upload }]
+    const inspect = vi.spyOn(h.uploads!, 'inspect'), read = vi.spyOn(h.uploads!, 'read')
     await h.rpc.call('agent.input.submit', { ...publicInput(h, key.submissionId, prompt),
       admissionIntent: { kind: 'manual-actor' }, inputImages })
     const receipt = await h.receipt(key.submissionId, 'terminal-confirmed')
     const wire = receipt.admission!.admission!.intent!.prompt
     expect(receipt.admission?.admission?.native).toBeUndefined()
-    expect(parseAgentMuxMessagePrefix(wire)).toMatchObject({ body: prompt })
+    expect(parseAgentMuxMessagePrefix(wire)).toMatchObject({ body: `PRIVATE_QUEUE_TERMINAL_IMAGE [Image 1: ${JSON.stringify(file.path)}]` })
+    expect(receipt.admission?.admission?.intent?.imageDelivery).toBe('file-references')
+    expect(inspect).toHaveBeenCalledTimes(1)
+    expect(read).not.toHaveBeenCalled()
     await vi.waitFor(() => expect(h.inputs.filter(text => text === wire)).toHaveLength(1))
   } finally { await h.close() }
 })

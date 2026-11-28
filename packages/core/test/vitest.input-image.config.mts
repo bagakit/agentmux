@@ -11,6 +11,7 @@ const changes: Record<string, [string, string, string]> = {
   'replay-observed-image': ['packages/connectors/src/publication-store.ts', ' || sameImageEffect(prior.payload, body)', ''],
   'ignore-membership': ['packages/core/src/client.ts', "image.upload.revision !== input.revision || !inputImageMatches(image, key, body)", 'false'],
   'freeze-unavailable': ['packages/core/src/client.ts', "if (!this.inputResources || image.upload.byteLength > input.maxBytes)", "if (image.observation !== 'confirmed' || !this.inputResources || image.upload.byteLength > input.maxBytes)"],
+  'inspect-before-send': ['packages/core/src/client.ts', '    if (originalImages &&', "    if (!originalImages && inputImages) for (const image of inputImages) await this.inputResources?.inspect(image.upload)\n    if (originalImages &&"],
   'drop-image-input': ['apps/desktop/src/renderer/src/store.ts', 'entry.browserInput?.capture.reference, entry.inputImages)', 'entry.browserInput?.capture.reference)']
 }
 export default defineConfig({ root, cacheDir: '.cache/pasted-image-sharing', define: { __AGENTMUX_WEB_PREVIEW__: 'false' }, plugins: [{ name: 'input-image-source', enforce: 'pre',

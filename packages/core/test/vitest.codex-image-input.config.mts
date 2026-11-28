@@ -19,9 +19,9 @@ const sources = [
 
 const mutations: Record<string, [string, string, string]> = {
   'send-original-image-paths': [resources, 'return { prompt: imageWire, images }', 'return { prompt, images }'],
-  'skip-image-file-fallback': [resources, 'if (!referenceWire) throw unavailable', 'if (!referenceWire || selected.length) throw unavailable'],
+  'skip-image-file-fallback': [resources, 'if (!referenceWire) throw unavailableImage()', 'if (!referenceWire || selected.length) throw unavailableImage()'],
   'drop-dispatch-images': [wire, 'const attachments = (images ?? []).map(', 'const attachments = [].map('],
-  'trust-mismatched-revision': [adoption, 'upload.revision === actual.revision &&', ''],
+  'trust-mismatched-revision': [resources, 'upload.revision === observed.revision &&', ''],
   'discard-legacy-images': [saved, 'confirmed.push(original)', 'return'],
   'truncate-deferred-image': [identity,
     'for await (const chunk of nativeStringChunks(range, signal)) if (!consume(chunk.text)) return',

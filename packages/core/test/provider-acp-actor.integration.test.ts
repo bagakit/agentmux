@@ -763,7 +763,9 @@ it.each(['native', 'file-references', 'unavailable'] as const)('sends the origin
     } else {
       const waiting = await until(inspect, value => JSON.stringify(value).includes('AGENT_PROMPT_IMAGE_UNAVAILABLE'),
         'confirmed negotiation refusal for this exact original image input')
-      expect(waiting.input).toMatchObject({ key: receipt.key, status: 'waiting', persistence: 'confirmed' })
+      expect(waiting.input).toMatchObject({ key: receipt.key, status: 'waiting', persistence: 'confirmed',
+        control: { waiting: { failure: { code: 'AGENT_PROMPT_IMAGE_UNAVAILABLE', detail: '1',
+          controlFailure: { disposition: 'not_applied', confirmedInputBytes: 0 } } } } })
       expect(await rpc.call('agent.input.resource', { key: receipt.key, index: 0, revision: upload.revision, maxBytes: bytes.length }))
         .toMatchObject({ status: 'unavailable' })
       expect(await core.inspectAgentPromptSubmission(receipt.key)).toBeNull()

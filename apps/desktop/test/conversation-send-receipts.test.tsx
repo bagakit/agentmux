@@ -46,6 +46,33 @@ const linkedMark = () => receipt().querySelector<HTMLButtonElement>('.conversati
 const message = () => element.querySelector<HTMLElement>('.log-turn[data-send-receipt], .log-turn[data-message-id="captured:original-send"]')!
 const receiptDetail = () => receipt().querySelector<HTMLButtonElement>('.conversation-receipt-panel__original')!
 
+it('keeps the admitted file references on the original bubble even with ordinary receipts hidden', async () => {
+  const originalItem = submission('admitted', true)
+  const item = normalizeAgentTimelineItem({ ...originalItem,
+    inputSubmission: { ...originalItem.inputSubmission, imageDelivery: 'file-references' } })
+  await draw(item, { conversationShowSendReceipts: false })
+  const mark = linkedMark()
+  expect(mark.hidden).toBe(false)
+  expect(mark.textContent).toContain('文件引用')
+  expect(mark.getAttribute('aria-label')).toContain('已按文件引用发送')
+  expect(mark.hasAttribute('data-failed')).toBe(false)
+  await act(async () => mark.click())
+  expect(element.querySelector('[role="dialog"]')?.textContent).toContain('已按文件引用发送')
+  expect(element.querySelectorAll('.log-turn')).toHaveLength(1)
+})
+
+it('keeps the exact unavailable image on its original bubble without a sending animation', async () => {
+  const item = normalizeAgentTimelineItem({ ...submission('waiting', true),
+    inputSubmission: { status: 'waiting', observation: 'owned', unavailableImage: 2 } })
+  await draw(item)
+  const mark = linkedMark()
+  expect(mark.getAttribute('aria-label')).toContain('第 2 张图片不可用')
+  expect(mark.innerHTML).not.toContain('data-icon-animation')
+  await act(async () => mark.click())
+  expect(element.querySelector('[role="dialog"]')?.textContent).toContain('可从发送队列移回草稿后替换')
+  expect(element.querySelectorAll('.log-turn')).toHaveLength(1)
+})
+
 it('renders the selected screenshot once from the exact resource in the new human message envelope', async () => {
   const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC'
   const reference = 'data:image/png;base64,' + png
@@ -53,10 +80,10 @@ it('renders the selected screenshot once from the exact resource in the new huma
   const content = `Before the screenshot\n\n${token}\n\nAfter the screenshot`
   const originalItem = submission('admitted', true)
   const key = originalItem.inputRef!
-  const messageId = '9WpD6jPK3dHW', wire = renderHumanMessage(messageId, content)
+  const messageId = '9WpD6jPK3dHW', wire = renderHumanMessage(messageId, content.replace(token, '[Image 1]'))
   const bytes = Buffer.from(png, 'base64')
   const evidence = { mimeType: 'image/png', byteLength: bytes.length, revision: fileUploadRevision(bytes) } as const
-  const item: AgentTimelineItem = { ...originalItem, content, inputImages: [{ observation: 'confirmed', start: content.indexOf(token), end: content.indexOf(token) + token.length,
+  const item: AgentTimelineItem = { ...originalItem, content, inputImages: [{ start: content.indexOf(token), end: content.indexOf(token) + token.length,
     bodyRevision: fileUploadRevision(new TextEncoder().encode(content)), upload: { ...evidence, operationId: 'selected-screenshot', name: 'selected.png', hostId, agentSessionId: sid, expectedRun: key.expectedRun } }] }
   const native: AgentSessionHistoryPage = { ...page(), items: [{ ...page().items[0]!, contentParts: [{ kind: 'text', text: wire }, { kind: 'resource', resourceType: 'image', reference }],
     conversation: { adoptedInput: { key }, nativeInput: { source: nativeSource, semanticItemId: target.source.recordId, textMessage: true, messageId, images: [evidence] } } }] }
