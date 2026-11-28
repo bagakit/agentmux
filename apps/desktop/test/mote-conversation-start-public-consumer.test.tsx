@@ -430,8 +430,9 @@ it('first Desktop input has durable original custody before a waiting Core read 
   const editor = view.element.querySelector<HTMLElement>('[contenteditable=true]')!
   await act(async () => { editor.replaceChildren(document.createTextNode(later)); editor.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText' })) })
   await wait(() => expect(useLauncherState.getState().drafts[f.key]?.prompt).toBe(later))
-  const check = [...view.element.querySelectorAll('button')].find(button => button.textContent === '核对')!
-  expect(check.disabled).toBe(false); await act(async () => check.click())
+  const check = view.element.querySelector<HTMLButtonElement>('.mote-first-message__status button')
+  expect(check?.disabled).toBe(false)
+  await act(async () => check!.click())
   await wait(() => expect(view.element.querySelector('.mote-first-message')?.getAttribute('data-stage')).toBe('unconfirmed'))
   expect(vi.mocked(api.moteDialogue.inspectSetup).mock.calls.at(-1)![0]).toEqual({ target: f.target, creation: { hostId: 'local', operationId: reference.operationId } })
   expect(f.open).not.toHaveBeenCalled()
@@ -582,6 +583,9 @@ it('a real unconfirmed deferred input keeps its original first-message intent an
   await act(async () => check.click())
   await wait(() => expect(inspect.mock.calls.length).toBe(inspected + 1))
   expect(inspect.mock.calls.at(-1)![0].creation.operationId).toBe(f.open.mock.calls[0]![0].operationId)
+  await wait(() => expect(f.h.inner.kernel.input.mock.calls).toContainEqual([
+    expect.any(String), expect.objectContaining({ data: expect.stringContaining(query) })
+  ]))
   const writes = f.h.inner.kernel.input.mock.calls.length
   await view.render(<MoteDialogueViewProvider scope={f.scope} active><MoteMainActions scope={f.scope} active presentation="menu" onConfigure={() => {}} /></MoteDialogueViewProvider>)
   const mainMenu = [...view.element.querySelectorAll('button')].find(button => button.textContent === '主 Agent')!
@@ -644,8 +648,12 @@ it('same Host and SID in separate real Host Main tenures stay separate in shared
 
 it('a closed historical occurrence still opens its exact original Core Session read-only and returns to the retained history draft', async () => {
   const f = await originalWelcome('claude'), originalText = 'Original earlier Main query remains readable after closing its occurrence'
-  await f.start('closed-period-a', originalText); const a = await f.setup('closed-period-a')
-  await f.start('closed-period-b', 'Current Main stays separate', true); const b = await f.setup('closed-period-b')
+  await f.start('closed-period-a', originalText)
+  const a = await f.settledSetup('closed-period-a')
+  expect(agentPromptSubmissionOutcome(a.deferredInput?.record)).toBe('terminal-confirmed')
+  await f.start('closed-period-b', 'Current Main stays separate', true)
+  const b = await f.settledSetup('closed-period-b')
+  expect(agentPromptSubmissionOutcome(b.deferredInput?.record)).toBe('terminal-confirmed')
   const state = (await f.spatial.read())!, graph = structuredClone(state.graph), old = a.reference!
   const removed = graph.regions.filter(region => region.tabId === old.tabId).map(region => region.regionId)
   graph.tabs = graph.tabs.filter(tab => tab.tabId !== old.tabId); graph.regions = graph.regions.filter(region => region.tabId !== old.tabId)
