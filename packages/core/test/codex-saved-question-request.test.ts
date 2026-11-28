@@ -15,16 +15,19 @@ import { settledConversationOpening } from './helpers/settled-conversation-openi
 const close: Array<() => Promise<void>> = []
 afterEach(async () => { for (const dispose of close.splice(0).reverse()) await dispose(); vi.restoreAllMocks() })
 
-it('reads a saved async notice as its original Markdown across page, exact record, changes and conversation', async () => {
+it.each([
+  { phase: 'final_answer', messagePhase: 'final' },
+  { phase: 'commentary', messagePhase: 'progress' },
+])('reads a saved async $phase notice across page, exact record, changes and conversation', async ({ phase, messagePhase }) => {
   const saved = event()
   const { questions: _questions, ...notice } = saved.payload.item
   const body = 'The original work is available.\n\n```text\nRead the same record\n```\n'
-  const original = { ...saved, payload: { ...saved.payload, item: { ...notice, content: [{ type: 'Text', text: body }] } } }
+  const original = { ...saved, payload: { ...saved.payload, item: { ...notice, phase, content: [{ type: 'Text', text: body }] } } }
   const f = await fixture([], { unifiedCapturedRead: true }); close.push(f.close)
   const session = f.session.agentSessionId, id = f.recordId(0)
   const checkpoint = await f.client.sessionHistoryCheckpoint(session)
   await appendFile(f.transcriptPath, jsonl([original]))
-  const expected = { id, kind: 'assistant-message', turnId: turn, startedAt: questionAt, messagePhase: 'final',
+  const expected = { id, kind: 'assistant-message', turnId: turn, startedAt: questionAt, messagePhase,
     contentParts: [{ kind: 'text', text: body, contentEligibility: 'public' }] }
 
   const page = await f.client.sessionHistoryPage(session)
