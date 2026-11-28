@@ -12,9 +12,9 @@ export default defineConfig({ ...original, cacheDir: '.cache/conversation-readin
     let code = source
     const counter = (field: string) => `const probe = Reflect.get(globalThis, '__amuxConversationCost'); if (probe) probe.${field}++;`
     if (path.endsWith('conversation-reader.ts')) {
-      const target = /function historyNavigation\([^\n]+\) \{/
-      if ((source.match(new RegExp(target.source,'g')) ?? []).length !== 1) throw Error('Missing unique actual navigation owner')
-      code = source.replace(target, head => head + '\n  ' + counter('navigationCalls'))
+      const target = '): HistoryNavigation {'
+      if (source.split(target).length !== 2) throw Error('Missing unique actual navigation owner')
+      code = source.replace(target, target + '\n  ' + counter('navigationCalls'))
       const size = 'Buffer.byteLength(JSON.stringify(entry))'
       if (code.split(size).length !== 2) throw Error('Missing unique wire entry measurement')
       code = code.replace(size, 'measureWireEntry(entry)') +
@@ -41,7 +41,11 @@ export default defineConfig({ ...original, cacheDir: '.cache/conversation-readin
     }
     const mutation = process.env.AGENTMUX_READING_COST_MUTATION
     const edits: Record<string, [string,string,string]> = {
-      'repeat-navigation': ['packages/core/src/conversation-reader.ts', 'const navigation = snapshot.navigation', 'const navigation = historyNavigation(snapshot.rows, snapshot.history)'],
+      'repeat-navigation': [
+        'packages/core/src/conversation-reader.ts', 'const navigation = snapshot.navigation',
+        `const navigation = historyNavigation(snapshot.rows, snapshot.history, snapshot.checkpoint, snapshot.coverage,
+          { older: { ...snapshot.navigation.evicted.older }, newer: { ...snapshot.navigation.evicted.newer } })`
+      ],
       'restore-unused-locators': ['packages/core/src/conversation-reader.ts', 'const batch: Batch = { ...loaded.batch, index: 0, offset: 0 }', "const batch: Batch = { ...loaded.batch, records: loaded.rows.map(r => ({ id: r.id, reference: r.reference!, revision: r.revision, order: r.order, source: r.original.kind })), index: 0, offset: 0 }"],
       'repeat-unchanged-body': ['packages/core/src/conversation-reader.ts', 'if (relativeView && state.viewRevision === view.revision', 'if (false && relativeView && state.viewRevision === view.revision'],
       'remeasure-retained-bodies': ['packages/core/src/conversation-reader.ts', 'if (retained !== undefined) return retained', 'if (false && retained !== undefined) return retained'],
