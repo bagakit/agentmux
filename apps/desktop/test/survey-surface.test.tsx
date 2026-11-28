@@ -423,12 +423,15 @@ async function openItemSubmenu(label: string) {
   await act(async () => { item.focus(); item.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true })) })
 }
 function knowledgeTransport() {
-  const topics: KnowledgeTopic[] = ['a', 'b'].map(id => ({ topicId: `view:${id}`, hostId: 'local', zoneId: `original-topic-zone-${id}`, directoryPath: (_hygiene_fixturePath("topics/") + (id) + ""),
+  const topics: KnowledgeTopic[] = ['a', 'b'].map(id => ({ topicId: `view:${id}`, hostId: 'local', workspaceId: scratchWorkspace.id, zoneId: `original-topic-zone-${id}`, directoryPath: (_hygiene_fixturePath("topics/") + (id) + ""),
     title: 'Research', summary: '', categorySpaceIds: ['category'], chatIds: [], spatialRevision: 7 }))
   const handler: typeof api.topics.call = async <M extends TopicMethod>(method: M, params: TopicParams<M>) => {
     if (method === 'topic.ls') return { topics, unavailable: [] } as unknown as TopicResult<M>
     if (method === 'topic.inspect') return { topic: topics.find(topic => topic.topicId === (params as { topicId: string }).topicId) ?? null, unavailable: [] } as unknown as TopicResult<M>
-    if (method === 'topic.knowledge.write') return { entry: { ...(params as TopicKnowledgeWrite), revision: 'written', updatedAt: _tailFixtureEpoch(0, 0, 1) }, diskDurability: 'confirmed' } as unknown as TopicResult<M>
+    if (method === 'topic.knowledge.write') {
+      const { expectedRevision: _base, expectedResource: resource, ...entry } = params as TopicKnowledgeWrite
+      return { entry: { ...entry, revision: 'sha256:' + 'a'.repeat(64), updatedAt: _tailFixtureEpoch(0, 0, 1) }, resource, diskDurability: 'confirmed' } as unknown as TopicResult<M>
+    }
     throw new Error(`Unexpected Topic call: ${method}`)
   }
   return vi.spyOn(api.topics, 'call').mockImplementation(handler)
@@ -1553,6 +1556,25 @@ it('starts ordinary browsing with only Scratch and no selected project', async (
   expect(api.sessions.stop).not.toHaveBeenCalled()
 })
 
+it('cancels new Topic collection in Survey without creating a destination or moving the original research', async () => {
+  const call = knowledgeTransport()
+  await renderApp(); await enterSurvey(); await choose()
+  const before = useAppStore.getState()
+  await captureScope('research')
+  await selectValue(captureDialog().querySelector('select')!, '__new_topic__')
+  await fill(captureDialog().querySelector('input')!, 'Unsubmitted research')
+  await dialogButton(captureDialog(), 'Continue')
+  expect(knowledgeDialog().textContent).toContain('Unsubmitted research')
+  await dialogButton(knowledgeDialog(), 'Cancel')
+  await dialogButton(captureDialog(), 'Cancel')
+  expect(call).toHaveBeenCalledExactlyOnceWith('topic.ls', {})
+  expect(useAppStore.getState().surveyZoneSelection).toBe(before.surveyZoneSelection)
+  expect(useAppStore.getState().tabs).toBe(before.tabs)
+  expect(useAppStore.getState().layouts).toBe(before.layouts)
+  expect(useAppStore.getState().spaceZoneBindings).toBe(before.spaceZoneBindings)
+  healthy()
+})
+
 it('saves the whole research as a reference to the exact same-name Topic without moving entities or other bindings', async () => {
   const call = knowledgeTransport()
   await renderApp(); await enterSurvey(); await choose()
@@ -1613,6 +1635,11 @@ it('retains a failed knowledge-save draft and the original research while the co
   expect(call).toHaveBeenLastCalledWith('topic.knowledge.write', expect.objectContaining({ topicId: 'view:b', title: 'Keep this knowledge draft', sources: [{ kind: 'survey', zoneId: originalZoneId() }, { kind: 'url', url: pageA.url }, { kind: 'url', url: pageB.url }] }))
   expect(change).not.toHaveBeenCalled(); expect(useAppStore.getState().tabs).toBe(owner.tabs); expect(useAppStore.getState().layouts).toBe(owner.layouts)
   expect(useAppStore.getState().surveyZoneSelection).toBe(owner.surveyZoneSelection); healthy()
+  await dialogButton(editor, 'Cancel')
+  const discard = [...document.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Discard draft')!
+  expect(discard).toBeDefined()
+  await act(async () => discard.click())
+  expect(call.mock.calls.filter(([method]) => method === 'topic.knowledge.write')).toHaveLength(1)
 })
 
 it('loads the complete original Zone after obsolete display coordinates expire, without requiring a location picker', async () => {
