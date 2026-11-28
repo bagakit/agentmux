@@ -13,7 +13,7 @@ import { api } from '../src/renderer/src/lib/api'
 import { fixtureEpoch as _historyFixtureEpoch } from '../../../test/fixture-values.mjs'
 
 
-async function scene(pinned: boolean) {
+async function scene(pinned: boolean, hasRecap = true) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const initial = useAppStore.getState(), sessions = (await api.sessions.snapshot()).sessions
   const session = sessions.find(value => value.kind === 'agent')!
@@ -23,7 +23,7 @@ async function scene(pinned: boolean) {
   const owner = frame.contentDocument!, container = owner.createElement('div'); owner.body.append(container)
   const root = createRoot(container), identity = { windowId: 'original-window', documentGeneration: 'original-document' }
   const release = registerWorkbenchDocument(owner, identity)
-  const context: FocusContext = { ...agentContextForSession(session, undefined, 'Original Agent', undefined, null), lastActivityAt: _historyFixtureEpoch(0, 0, 0), recap: { text: 'Original reading text', reading: { text: 'Original reading text', truncated: false }, source: 'Last assistant message', origin: 'timeline' }, detailIsRecap: true }
+  const context: FocusContext = { ...agentContextForSession(session, undefined, 'Original Agent', undefined, null), lastActivityAt: _historyFixtureEpoch(0, 0, 0), recap: hasRecap ? { text: 'Original reading text', reading: { text: 'Original reading text', truncated: false }, source: 'Last assistant message', origin: 'timeline' } : null, detailIsRecap: hasRecap }
   const descriptor = (presentation: AppWindowDescriptor['presentation'], documentGeneration = identity.documentGeneration): AppWindowDescriptor => ({ ...identity, documentGeneration, target: { kind: 'tab', displayWorkspaceId: 'workspace', groupId: 'group', tabId: 'tab' }, presentation, bounds: null, focused: null })
   function Trigger() { const preview = useAgentInformationPreview(context, true, undefined, undefined, () => {}); return <button ref={preview.anchor} {...preview.triggerEvents}>Read original source</button> }
   await act(async () => root.render(<WorkbenchDocumentContext.Provider value={{ document: owner, window: identity }}><AgentInformationPreviewHost/><Trigger/></WorkbenchDocumentContext.Provider>))
@@ -106,5 +106,58 @@ it('blocks new transient disclosure in a known hidden native document without ad
     await input.open(); expect(agentInformationPreview.get()?.pinned).toBe(false)
     await act(async () => observeWorkbenchNativeVisibility([input.descriptor('hidden')]))
     expect(agentInformationPreview.get()).toBeNull(); expect(input.owner.querySelector('.agent-information-reader')).toBeNull()
+  } finally { await input.close() }
+})
+
+it('keeps actual pinned recap geometry idle when only its service detail changes', async () => {
+  const input = await scene(true)
+  try {
+    await input.open()
+    const panel = input.owner.querySelector<HTMLElement>('.agent-information-reader')!
+    const reading = panel.querySelector<HTMLElement>('.agent-information-reader__reading')!
+    const first = { ...input.session, status: {
+      ...input.session.status, state: 'disconnected' as const, detail: 'Original transport observation pending'
+    } }
+    const second = { ...first, status: { ...first.status, detail: 'Original transport observation retrying' } }
+    await act(async () => useAppStore.setState({ sessions: [first] }))
+    expect(panel.querySelector('.agent-information-reader__service')?.textContent).toContain(first.status.detail)
+    const recap = reading.querySelector('.focus-context-hover__recap')!
+    expect(recap.textContent).toContain('Original reading text')
+    const originalBody = recap.querySelector('.focus-context-hover__prose')!
+    expect(originalBody).not.toBeNull()
+    await act(async () => reading.focus())
+    const scrollRead = vi.spyOn(reading, 'scrollTop', 'get')
+    await act(async () => useAppStore.setState({ sessions: [second] }))
+    expect(panel.querySelector('.agent-information-reader__service')?.textContent).toContain(second.status.detail)
+    expect(input.owner.querySelector('.agent-information-reader')).toBe(panel)
+    expect(panel.querySelector('.agent-information-reader__reading')).toBe(reading)
+    expect(reading.querySelector('.focus-context-hover__prose')).toBe(originalBody)
+    expect(originalBody.textContent).toContain('Original reading text')
+    expect(input.owner.activeElement).toBe(reading)
+    expect(panel.querySelector('.agent-information-reader__update')).toBeNull()
+    expect(useAppStore.getState().sessions[0]!.control).toEqual(input.session.control)
+    expect(scrollRead).not.toHaveBeenCalled()
+  } finally { await input.close() }
+})
+
+it('keeps actual pinned reading in sync when its activity body disappears and returns', async () => {
+  const input = await scene(true, false)
+  try {
+    await input.open()
+    const panel = input.owner.querySelector<HTMLElement>('.agent-information-reader')!
+    const reading = panel.querySelector<HTMLElement>('.agent-information-reader__reading')!
+    const activity = () => reading.querySelector('.focus-context-hover__activity')
+    const originalText = activity()?.textContent
+    expect(originalText).toBeTruthy()
+    const disconnected = { ...input.session, status: {
+      ...input.session.status, state: 'disconnected' as const, detail: 'Original transport observation pending'
+    } }
+    await act(async () => useAppStore.setState({ sessions: [disconnected] }))
+    expect(panel.querySelector('.agent-information-reader__service')?.textContent).toContain(disconnected.status.detail)
+    expect(activity()).toBeNull()
+    await act(async () => useAppStore.setState({ sessions: [input.session] }))
+    expect(panel.querySelector('.agent-information-reader__service')).toBeNull()
+    expect(activity()?.textContent).toBe(originalText)
+    expect(panel.querySelector('.agent-information-reader__reading')).toBe(reading)
   } finally { await input.close() }
 })
