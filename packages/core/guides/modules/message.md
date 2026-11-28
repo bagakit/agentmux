@@ -10,9 +10,10 @@ when: "Browse original A2A messages, inspect delivery, manage pending input or r
 ## Read original messages and receipts
 
 - **Get an original body.** From a reference notification, run `amux message read --message-id MID`.
-  Read `result.message.envelope.body`. Managed Agents can read messages they sent or received at
-  their original Host. Trusted users and devices select the exact Host. Use `--operation-id OP` to
-  look up the original intake by operation.
+  In a batch, select the MIDs needed for your task and read them one at a time. Reuse a body you
+  already read for the same MID. Read `result.message.envelope.body`. Managed Agents can read
+  messages they sent or received at their original Host. Trusted users and devices select the
+  exact Host. Use `--operation-id OP` to look up the original intake by operation.
 - **Check whether a recipient fetched it.** `MESSAGE_PARTICIPANT_MISMATCH` means the original
   message reader refused this caller. If you already have access to the recipient's conversation,
   search that exact Host and Session for the MID:

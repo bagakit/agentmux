@@ -5,9 +5,12 @@
 
 Contact another Agent or the user for needed information, a decision, a requested answer or progress report, an accepted delegation result, or a change that affects their next action. Proactive collaboration is appropriate within the user's authorized task.
 
-Before asking, check the relevant messages, files and state you can already access. Send the known facts and remaining questions together. Report blockers or time-sensitive corrections promptly.
+Before asking, check the relevant messages, files and state you can already access. Send the known facts and remaining questions together.
 
-Keep routine progress local and send one usable handoff when ready. Even a queued notice costs attention. After sending, continue independent work and follow up for a material change, agreed check-in or unresolved need.
+Follow the delegation's requested reporting points. Without an agreed check-in, keep routine
+progress local and send one handoff when ready. Fold routine results from the
+same batch into the next useful report. Report blockers, time-sensitive corrections and changes
+that affect the recipient's next decision promptly. Continue independent work after sending.
 
 ## Write for the recipient
 
@@ -40,6 +43,12 @@ Each `<msg a2a id="MID" from="SID" />` names one original message. The batch sha
 Original-message reads, batch acknowledgement and delegation acceptance each have their own actions. For immediate delivery, use `agent send --execution immediate` for a new full message or `message notify` for a saved MID. Inspect the original receipt after an uncertain result. Notification submission records a transport outcome. Unread bodies alone never trigger another reminder.
 
 Reply to an original received message with `agent send --reply-source MID --text TEXT`. Core derives the original peer, Run and thread from that source. A same-Core reply goes to the peer's Inbox. A cross-Runtime reply uses the signed Outbox described below.
+
+For a new ordinary send or reply, prefer omitting `--message-id` and `--operation-id`.
+For example, start with `agent send --to-session SID --text TEXT`. Supply IDs when your workflow
+already specifies them for this send. Keep `operationId` from the CLI output, including errors,
+and `result.messageId` from the receipt. After an uncertain result, read by the original MID or
+use `message read --operation-id OP` if you only have the operation ID.
 
 Keep the original operationId and messageId while delivery is unknown or partial; never automatically resend with new IDs. An explicit replacement of that refused message may create a new operationId and messageId only after Core confirms the whole logical message was not applied. Keeping an old messageId still retries that original message, even with a new operationId.
 
