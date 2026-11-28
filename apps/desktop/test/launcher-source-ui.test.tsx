@@ -429,7 +429,9 @@ it('checks only the selected Outpost from Quick, leaving unsupported or unconfir
   const transport = spaceMountTransport(cleanup, [{ id: project.hostId, carrier: { forwardRpc, subscribeRpc: route.rpc.subscribe.bind(route.rpc) } }])
   const config = { ...composerConfig, hosts: [...composerConfig.hosts, sourceHost], workspaces: [project] }
   useAppStore.setState({ config, mountedSpaceInputs: {}, activeWorkspaceId: project.id })
-  const reads = vi.spyOn(api.spaceMounts, 'call').mockImplementation((method, input, signal) => {
+  const reads = vi.spyOn(api.spaceMounts, 'call').mockImplementation(<M extends keyof SpaceMountMethods>(
+    method: M, input: SpaceMountMethods[M]['input'], signal?: AbortSignal
+  ) => {
     // The selected project and saved direct Host are controlled leaves. Executor inventories cross the original signed route or direct Host.
     if (method === 'resources') return Promise.resolve({ hostId: project.hostId, runtimeId: sourceRuntime, workspaces: [{ ...project, hostId: 'local', workspaceId: project.id }] }) as never
     if (method === 'hostChoices') return Promise.resolve({ runtimeId: sourceRuntime, hosts: [{ hostId: 'collision', kind: 'ssh', label: 'Direct device', runtimeId: 'different-runtime' }] }) as never
