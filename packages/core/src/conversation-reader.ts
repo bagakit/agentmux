@@ -43,7 +43,8 @@ export type ConversationReaderPort = {
 type Position = { native?: string | null; capturedBefore?: number | null; capturedOrderBefore?: CapturedOrderPosition; capturedRank?: CapturedPageRank; capturedCut?: { epoch: string; sequence: number; inputJournal?: import('./agent-input-conversation.js').AgentInputJournalCut }; unavailable?: ConversationSourceCoverage[] }
 type CapturedBodyGap = AgentCapturedTimelinePage['stream']['gaps'][number]
 type Batch = { index: number; offset: number;
-  after: Position; coverage: ConversationSourceCoverage[]; capturedBodyGap?: CapturedBodyGap; end?: ConversationFrontier; more: boolean; nativeRecoveryRange?: ConversationChangesPage['nativeRecoveryRange'] }
+  after: Position; coverage: ConversationSourceCoverage[]; capturedBodyGap?: CapturedBodyGap; capturedOrderUnconfirmed?: true;
+  end?: ConversationFrontier; more: boolean; nativeRecoveryRange?: ConversationChangesPage['nativeRecoveryRange'] }
 type HistorySource = 'native' | 'captured'
 type HistoryDirection = 'older' | 'newer'
 type HistoryPages = { native: number; captured?: number } | { native?: never; captured: number }
@@ -251,8 +252,9 @@ function initialCoverage(source: ConversationSourceRef): ConversationSourceCover
 const capturedOrderingGap = { code: CAPTURE_ORDER_UNAVAILABLE,
   message: 'The captured history remains readable in first-capture order. Its indexed original ordering is unconfirmed at this cut.' }
 function withCapturedOrderingGap(source: ConversationSourceCoverage, bodyGap: ConversationSourceCoverage['gaps'][number] | undefined): ConversationSourceCoverage {
-  if (source.source.kind !== 'captured' || source.current === 'unavailable' || source.current === 'unsupported' ||
-      source.gaps.some(gap => same(gap, capturedOrderingGap))) return source
+  if (source.source.kind !== 'captured' || source.current === 'unavailable' || source.current === 'unsupported') return source
+  if (source.gaps.some(gap => gap.code === CAPTURE_ORDER_UNAVAILABLE && gap.record === undefined && gap.continuation === undefined))
+    return source.current === 'partial' ? source : { ...source, current: 'partial' }
   const gaps = [...source.gaps]
   // Preserve the final slot reserved for the aggregate body gap.
   const bodySlot = bodyGap !== undefined && same(gaps.at(-1), bodyGap) ? 1 : 0
@@ -454,6 +456,7 @@ async function inspectBatch(ref: ConversationRef, port: ConversationReaderPort, 
   capturedThrough?: number, capturedOpening?: CapturedHistoryOpening, candidateRecords?: () => Map<string, ConversationReadRecord>): Promise<LoadedBatch> {
   let nativePage: NativeReadingPage | undefined
   let capturedBodyGap: CapturedBodyGap | undefined
+  let capturedOrderUnconfirmed: true | undefined
   const rows: ConversationReadRecord[] = [], after: Position = { ...state.position }
   let checkpoint = state.checkpoint!
   const coverage = state.scope.sources.map(source => state.position.unavailable?.find(c => conversationSourceKey(c.source) === conversationSourceKey(source)) ?? initialCoverage(source))
@@ -544,8 +547,8 @@ async function inspectBatch(ref: ConversationRef, port: ConversationReaderPort, 
       current.origin = page.stream.origin; current.gaps = [...processReadGaps(ref, page, state.inputProjection), ...page.stream.gaps]
       current.earlier = page.more ? 'more' : page.stream.origin === 'beginning' ? 'complete' : 'unknown-before'
       current.readExtent = { through: String(page.stream.sequence) }
-      coverage[coverage.findIndex(value => value.source.kind === 'captured')] = capturedOpening && page[capturedOrderPending]
-        ? withCapturedOrderingGap(current, capturedBodyGap) : current
+      coverage[coverage.findIndex(value => value.source.kind === 'captured')] = current
+      capturedOrderUnconfirmed = capturedOpening?.page[capturedOrderPending]
       const unread = page.records.flatMap((record, index) => {
         if ('bodyBytes' in record) return [record.firstSequence]
         if (!('item' in record) || record.item !== null) return []
@@ -585,7 +588,7 @@ async function inspectBatch(ref: ConversationRef, port: ConversationReaderPort, 
   }
   return { rows, ...(nativePage ? { nativePage } : {}), ...(capturedMembership ? { capturedMembership } : {}),
     ...(unreadCaptured ? { unreadCaptured } : {}), batch: { index: 0, offset: 0, after, coverage, end: checkpoint,
-    ...(capturedBodyGap ? { capturedBodyGap } : {}),
+    ...(capturedBodyGap ? { capturedBodyGap } : {}), ...(capturedOrderUnconfirmed ? { capturedOrderUnconfirmed } : {}),
     more: state.scope.sources.some(source => historyContinues(after, source.kind)) } }
 }
 function joinOpening(ref: ConversationRef, pages: readonly OpeningPage[], pending: ConversationSourceRef | undefined, committed: boolean) {
@@ -600,7 +603,8 @@ function joinOpening(ref: ConversationRef, pages: readonly OpeningPage[], pendin
     ...(capture?.loaded.capturedMembership ? { capturedMembership: capture.loaded.capturedMembership } : {}),
     ...(capture?.loaded.unreadCaptured ? { unreadCaptured: capture.loaded.unreadCaptured } : {}),
     rows: pages.flatMap(page => page.loaded.rows), batch: { index: 0, offset: 0, after, end: checkpoint, coverage,
-      more: pages.some(page => page.loaded.batch.more), ...(capture?.loaded.batch.capturedBodyGap ? { capturedBodyGap: capture.loaded.batch.capturedBodyGap } : {}) } }
+      more: pages.some(page => page.loaded.batch.more), ...(capture?.loaded.batch.capturedBodyGap ? { capturedBodyGap: capture.loaded.batch.capturedBodyGap } : {}),
+      ...(capture?.loaded.batch.capturedOrderUnconfirmed ? { capturedOrderUnconfirmed: true } : {}) } }
   return { scope, checkpoint, position, loaded }
 }
 
@@ -1598,9 +1602,10 @@ async function read(input: ConversationTimelineReadInput | ConversationChangesIn
       const capturedBodyGap = loaded.batch.capturedBodyGap ?? view.capturedBodyGap
       if (capturedBodyGap && !loaded.batch.capturedBodyGap) loaded.batch.coverage = loaded.batch.coverage.map(source => source.source.kind === 'captured' && !source.gaps.some(gap => same(gap, capturedBodyGap))
         ? { ...source, current: source.current === 'complete-through-cut' ? 'partial' : source.current, gaps: [...source.gaps, capturedBodyGap] } : source)
-      if (view.accepted?.frame.batch.coverage.some(source => source.source.kind === 'captured' &&
-          source.gaps.some(gap => same(gap, capturedOrderingGap))))
+      if (loaded.batch.capturedOrderUnconfirmed || view.accepted?.frame.batch.capturedOrderUnconfirmed) {
+        loaded.batch.capturedOrderUnconfirmed = true
         loaded.batch.coverage = loaded.batch.coverage.map(source => withCapturedOrderingGap(source, capturedBodyGap))
+      }
       if (relativeView && state.viewRevision === view.revision && !loaded.rows.length && !loaded.supplementalUpdates?.length && !loaded.batch.more &&
           !loaded.batch.capturedBodyGap && !loaded.batch.nativeRecoveryRange && same(loaded.batch.end, state.checkpoint)) {
         const prior = view.accepted
