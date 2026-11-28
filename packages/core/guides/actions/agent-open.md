@@ -78,6 +78,9 @@ Read `agent takeover ls --input FILE|-` with
 `{expectedRuntimeId,direction:"incoming"|"outgoing",subject:{runtimeId,agentSessionId},limit?}`.
 Select the exact original admission Core and follow each `nextCursor` with that same
 query. Incoming names the created Agent; outgoing names the original managed Agent.
+An authenticated managed Agent can read its own incoming relations using its exact
+Session and execution Runtime. Recipient pages omit the private source locator and
+diagnostics. Reading a relation does not grant access to history, Inbox or Stop.
 The page's selected-owner coverage covers retained Takeover admissions there, never
 all Hosts. Native-only sources have no fabricated SID for an outgoing query. A remote
 execution Core may hold no provenance in Session creation; read incoming at the

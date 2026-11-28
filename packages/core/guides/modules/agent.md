@@ -71,7 +71,10 @@ input. No check automatically approves a request or resends an unknown delivery.
 
 For a new Agent taking over original work at a chosen destination, read agent open
 --help and space --skill. Core qualifies the source and supplies its context; keep
-the exact operation for inspection. agent takeover ls reads selected-owner relations.
+the exact operation for inspection. `agent takeover ls` reads selected-owner
+relations. A managed Agent can read its own incoming relations with its exact
+execution Runtime and Session. Consult the original user or device for private
+source evidence or diagnostics according to their existing authorization.
 
 For an explicitly cancelled Takeover, read `agent takeover cancel --help` and submit
 its complete original request with a distinct cancellation operation. The input is
