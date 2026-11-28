@@ -16869,8 +16869,6 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     const eventSource = runtimeEventSession(get().sessions, event)
     const eventSourceId = eventSource?.id
     const previous = core.type === 'agent-session' || core.type === 'agent-status' ? eventSource : undefined
-    const interactionCleared = core.type === 'agent-session' && !core.session.pendingInteraction &&
-      previous?.kind === 'agent' && Boolean(previous.pendingInteraction)
     const pendingBefore = core.type === 'agent-timeline' && eventSourceId ? get().agentSteerQueues[eventSourceId] : undefined
     let timelineGapSessionId: string | undefined
     let sessionMembershipGap = false
@@ -16908,12 +16906,18 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       // delivery opportunity: waking on it would let a persistent refusal sustain its own loop.
       const completed = core.type === 'agent-session' ? core.session.semanticStatus
         : core.type === 'agent-status' ? { state: core.state, observedAt: core.evidence.observedAt } : undefined
-      const projected = completed?.state === 'done' &&
+      const newCompletion = completed?.state === 'done' &&
         (previous.status.state !== 'done' || previous.status.observedAt !== completed.observedAt)
-        ? runtimeEventSession(get().sessions, event) : undefined
-      const freshCompletion = projected?.id === previous.id &&
-        projected.status.state === 'done' && projected.status.observedAt === completed?.observedAt
-      if (interactionCleared || freshCompletion) void get().flushAgentSteerQueue(previous.id)
+      const clearingInteraction = core.type === 'agent-session' && !core.session.pendingInteraction &&
+        previous.kind === 'agent' && Boolean(previous.pendingInteraction)
+      // An older or retired-Run snapshot may omit a question the Store still owns.
+      const projected = newCompletion || clearingInteraction ? runtimeEventSession(get().sessions, event) : undefined
+      if (projected?.kind === 'agent' && projected.id === previous.id &&
+          (!projectedRun || projected.control.run.runId === projectedRun.runId)) {
+        const interactionCleared = clearingInteraction && !projected.pendingInteraction
+        const freshCompletion = newCompletion && projected.status.state === 'done' && projected.status.observedAt === completed.observedAt
+        if (interactionCleared || freshCompletion) void get().flushAgentSteerQueue(previous.id)
+      }
     }
     } finally { rendererPerformance.sessionEvent(event.event.type === 'agent-timeline-append-preview' ? 'agent-timeline' : event.event.type,
       observationStarted, observationSource) }
