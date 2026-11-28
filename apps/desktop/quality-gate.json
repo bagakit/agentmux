@@ -82,7 +82,8 @@
     "phone-network": "apps/desktop/test/settings-direct-actions.test.tsx",
     "remote-application-receipts": "apps/desktop/test/remote-application-access.test.tsx",
     "recovery-input": "apps/desktop/test/session-recovery-actions.test.tsx",
-    "restart-target": "apps/desktop/test/session-restart.test.tsx"
+    "restart-target": "apps/desktop/test/session-restart.test.tsx",
+    "file-thumbnail-lifetime": "apps/desktop/test/file-preview-pane.test.tsx"
   },
   "coverage": {
     "performance": [
@@ -120,7 +121,8 @@
       "toolkit-reconnect",
       "knowledge-draft-storage",
       "launcher-render-scope",
-      "recovery-input"
+      "recovery-input",
+      "file-thumbnail-lifetime"
     ],
     "fluency": [
       "normal-install-quit",
@@ -188,8 +190,9 @@
       "timeline-return-cost",
       "terminal-history-batches",
       "original-source-reopen",
-      "window-ipc-lifetime"
+      "window-ipc-lifetime",
+      "file-thumbnail-lifetime"
     ]
   },
-  "revision": "b24c2478fed393209275643494c976a3e82c03285fa494de9f4fb878c91b968f"
+  "revision": "7f3fb9f10e4d11e6aeaf542d111f4288db867e573b6198df6d9fedc4b6f7e169"
 }

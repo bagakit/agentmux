@@ -22,7 +22,8 @@
     "message-tool-workspace": "apps/desktop/scripts/verify-message-tool-workspace.mjs",
     "terminal-history-batches": "apps/desktop/test/terminal-retained-history-recovery.test.ts",
     "permission-scope": "apps/desktop/test/agent-interaction-card.test.tsx",
-    "current-attention": "apps/mobile/test/mobile-needs-you-answer.test.tsx"
+    "current-attention": "apps/mobile/test/mobile-needs-you-answer.test.tsx",
+    "visible-file-visuals": "packages/client-ui/test/conversation-files.test.tsx"
   },
   "coverage": {
     "performance": [
@@ -35,7 +36,8 @@
       "conversation-side-question",
       "conversation-side-reference",
       "conversation-find-history",
-      "terminal-history-batches"
+      "terminal-history-batches",
+      "visible-file-visuals"
     ],
     "fluency": [
       "conversation-frames",
@@ -52,7 +54,8 @@
       "message-tool-workspace",
       "original-attachment-reader",
       "permission-scope",
-      "current-attention"
+      "current-attention",
+      "visible-file-visuals"
     ],
     "disk": {
       "notApplicable": "本模块没有持久写入或缓存文件。"
@@ -61,5 +64,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "4e8c88adb1042939290b0eede20624d0f198523872827ea07964ddc54488ec93"
+  "revision": "f9a1f4142b9da03092652a2676dec5e0b8291fd095234208e5a4bd621614fbbf"
 }
