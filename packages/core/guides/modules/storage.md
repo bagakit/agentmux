@@ -69,6 +69,14 @@ semantic owner lease; a live owner must be used through its existing endpoint.
 No surviving original identity or admitted generation means unknown, never a
 fresh replacement namespace. This endpoint does not start, stop or resume Runs.
 
+Use `storage signing inspect` on the original local Unix user endpoint to check
+the current Agent signing key. When the owner reports `missing`, the user may
+confirm `storage signing replace --data FILE|-` with the reported Runtime and
+fingerprint (including null), under one original operation ID. Use
+`storage signing inspect --operation-id ID` after an uncertain result, or
+repeat the same request. Peer approval of the resulting public fingerprint is
+separate from local signing recovery.
+
 Historical creation/message source pins remain backup evidence, not current
 permission grants. Restore preflight and final publication refuse these files
 with RECOVERY_AUTHORITY_REAPPROVAL_REQUIRED. Select the exact identity members

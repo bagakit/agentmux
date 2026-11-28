@@ -341,6 +341,8 @@ Providers 同屏可看所选 Host 的有效 Executor 条目数及按 Provider �
 
 按[原存储合同](persistence.md#备份与正式还原)确认无对应恢复点时，可在此页选择「重建本机工作台」。先查看会从空白开始的已保存工作台数据，以及仍可使用的当前编辑与 Agent Session，再明确确认创建。成功后提示新工作台已创建，沿原入口返回编辑。若发现原文档或新的恢复点，页面刷新可用的读取和恢复动作。
 
+本机 Agent 路由签名也从 **Diagnostics & recovery** 核对。页面显示受影响的原 Runtime、可用恢复动作及重新授信的影响。建立新签名前单独确认，完成后显示新指纹和可复查的回执。签名资格与本机工作台可读性各自取原 owner 的结果。[签名身份丢失后的恢复](persistence.md#签名身份丢失后的恢复)
+
 ### Browser use 与 Agent 操作呈现
 
 Browser Profile 的名称和备注草稿按该 Profile 的原身份与编辑基线保全，保存被拒或结果未知后切换 Profile、关闭 Settings 或重启仍可回到原输入。重新读取当前版本不覆盖草稿。恢复草稿不重放保存，原编辑仍沿 Browser Profile 的准确修订与确认结果。
