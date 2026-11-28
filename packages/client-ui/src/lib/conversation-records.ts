@@ -30,7 +30,7 @@ function nativeReferenceEvidence(record: AgentConversationRecord) {
     record.contentParts.length !== 1) return
   const part = record.original.item.contentParts[0], body = record.contentParts[0]
   if (part?.kind !== 'text' || body?.kind !== 'text' || part.readingRange || body.readingRange || part.contentRole || body.contentRole ||
-    !(part.text.startsWith('<amux>\n<a2a ') || part.text.startsWith('<amux:a2a ')) || part.text !== body.text) return
+    part.text !== body.text) return
   const prefix = parseAgentMuxMessagePrefix(part.text)
   return prefix?.kind === 'references' && !prefix.declaredContexts?.length ? prefix : undefined
 }
