@@ -24,10 +24,11 @@ import { WorkbenchLayoutMenuRows } from './WorkbenchLayoutMenuRows'
 import * as DropdownMenu from './HoverDropdownMenu'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { StableWorkbenchView } from './StableWorkbenchView'
-import { createRef, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react'
+import { createRef, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from 'react'
 import { flushSync } from 'react-dom'
 import {
   type BrowserSnapshot,
+  type BrowserToolbarConfig,
   type AgentSessionControl,
   type BrowserReplayPlan,
   type BrowserScriptRunReport
@@ -178,6 +179,14 @@ type BrowserOccurrenceChrome = {
   setProfileNoticeHost(node: HTMLDivElement | null): void
   previewNoticeHost: HTMLDivElement | null
   setPreviewNoticeHost(node: HTMLDivElement | null): void
+  moreTrigger: RefObject<HTMLButtonElement | null>
+  moreOpeningPointer: RefObject<number | null>
+  managementRail: RefObject<HTMLElement | null>
+  focusManagement: RefObject<boolean>
+  management: 'unvisited' | 'open' | 'hidden'
+  setManagement(value: 'open' | 'hidden'): void
+  toolbarPreview: BrowserToolbarConfig | undefined
+  setToolbarPreview(value: BrowserToolbarConfig | undefined): void
 }
 type RenderBrowserOccurrence = (presentation: WorkbenchBrowserPresentation | undefined, chrome: BrowserOccurrenceChrome) => ReactNode
 
@@ -186,7 +195,14 @@ function BrowserPaneOccurrence({ presentation, render }: { presentation?: Workbe
   const [capsuleToolbarHost, setCapsuleToolbarHost] = useState<HTMLSpanElement | null>(null)
   const [profileNoticeHost, setProfileNoticeHost] = useState<HTMLDivElement | null>(null)
   const [previewNoticeHost, setPreviewNoticeHost] = useState<HTMLDivElement | null>(null)
-  return render(presentation, { capsuleToolbarHost, setCapsuleToolbarHost, profileNoticeHost, setProfileNoticeHost, previewNoticeHost, setPreviewNoticeHost })
+  const moreTrigger = useRef<HTMLButtonElement>(null)
+  const moreOpeningPointer = useRef<number | null>(null)
+  const managementRail = useRef<HTMLElement>(null)
+  const focusManagement = useRef(false)
+  const [management, setManagement] = useState<BrowserOccurrenceChrome['management']>('unvisited')
+  const [toolbarPreview, setToolbarPreview] = useState<BrowserToolbarConfig>()
+  return render(presentation, { capsuleToolbarHost, setCapsuleToolbarHost, profileNoticeHost, setProfileNoticeHost, previewNoticeHost, setPreviewNoticeHost,
+    moreTrigger, moreOpeningPointer, managementRail, focusManagement, management, setManagement, toolbarPreview, setToolbarPreview })
 }
 
 type BrowserPaneProps = Omit<Parameters<typeof BrowserPaneContent>[0], 'addressDraft' | 'connection'>
@@ -369,7 +385,7 @@ function BrowserPaneContent({
     actionLabel: 'Profile access settings', action: () => openBrowserSettings('browser-profiles'),
     ...(!profile || profileFacts.error ? { retry: () => void browserProfiles.refresh() } : {})
   } : undefined
-  const toolbar = useAppStore((state) => state.config?.browser.toolbar)
+  const savedToolbar = useAppStore((state) => state.config?.browser.toolbar)
   const agentAppearance = useAppStore(state => state.config?.browser.agentControl)
   const toolsOpen = useAppStore((state) => state.toolsOpen)
   // Selection comes from the owning surface, never the first rendered occurrence.
@@ -537,9 +553,7 @@ function BrowserPaneContent({
   const [find, setFind] = useState<{ key: string; request: number } | null>(null)
   const openFind = (key: string) => setFind(current => ({ key, request: (current?.request ?? 0) + 1 }))
   const [customViewport, setCustomViewport] = useState<string | null>(null)
-  const [managementOpen, setManagementOpen] = useState(false)
   const [trafficOpen, setTrafficOpen] = useState(false)
-  const [managementVisited, setManagementVisited] = useState(false)
   const research = useRef<{ url: string; mode: BrowserSnapshot['mode']; preparation: SurveyBrowserPreparation | null } | null>(null)
   const privateCreation = useRef<{ source: WorkbenchProjectionSelection; reference: WorkbenchProjectionSelection; zoneId: string; launcher: WorkbenchSurface } | null>(null)
   async function startResearch(sourceDocument: Document): Promise<void> {
@@ -1053,12 +1067,10 @@ function BrowserPaneContent({
     onSelect={viewport => void run(() => api.browser.setViewport(tab.browserId, viewport))}
     onCustom={() => setCustomViewport(presentationId)} />
   const openExternally = () => void runCommand(() => api.ui.openExternal(tab.url))
-  const moreTrigger = useRef<HTMLButtonElement>(null)
-  const moreOpeningPointer = useRef<number | null>(null)
-
   const defaultPresentationVisible = visible
   const renderPane: RenderBrowserOccurrence = (presentation, {
-    capsuleToolbarHost, setCapsuleToolbarHost, profileNoticeHost, setProfileNoticeHost, previewNoticeHost, setPreviewNoticeHost
+    capsuleToolbarHost, setCapsuleToolbarHost, profileNoticeHost, setProfileNoticeHost, previewNoticeHost, setPreviewNoticeHost,
+    moreTrigger, moreOpeningPointer, managementRail, focusManagement, management, setManagement, toolbarPreview, setToolbarPreview
   }) => {
     const stagePresentation = presentation ?? primaryStage
     const key = presentation?.occurrence.presentationId ?? tab.browserId
@@ -1068,6 +1080,8 @@ function BrowserPaneContent({
     let startInput = addressInputs.current.get(startInputKey)
     if (!startInput) { startInput = createRef<BrowserAddressInputHandle>(); addressInputs.current.set(startInputKey, startInput) }
     const visible = stagePresentation?.visible ?? defaultPresentationVisible
+    const managementOpen = management === 'open'
+    const toolbar = visible && managementOpen ? toolbarPreview ?? savedToolbar : savedToolbar
     const regionSurface = presentation?.target.surface ?? regionSplitSurface
     const inSurvey = regionSurface === 'survey'
     const startPageConfig = presentation ? presentation.target.browserStartPage : startPage
@@ -1174,6 +1188,7 @@ function BrowserPaneContent({
       }}>
       <form
         className="browser-toolbar"
+        data-browser-bar-edited={management !== 'unvisited' ? '' : undefined}
         onSubmit={(event) => {
           event.preventDefault()
           addressInput.current?.submit()
@@ -1308,6 +1323,16 @@ function BrowserPaneContent({
             </DropdownMenu.Trigger>
             <DropdownMenu.Portal>
               <DropdownMenu.Content className="browser-menu" align="end" sideOffset={5} collisionPadding={8}
+                onCloseAutoFocus={event => {
+                  if (!focusManagement.current) return
+                  focusManagement.current = false
+                  const target = managementRail.current?.querySelector<HTMLElement>('.browser-tools-preferences summary')
+                    ?? managementRail.current?.querySelector<HTMLButtonElement>('header > button')
+                  if (target && visible && managementRail.current?.hidden === false) {
+                    event.preventDefault()
+                    target.focus()
+                  }
+                }}
                 onPointerDownCapture={() => { moreOpeningPointer.current = null }}
                 onPointerUpCapture={event => {
                   // An overlay can enter beneath the pointer during the trigger's press.
@@ -1366,10 +1391,10 @@ function BrowserPaneContent({
                   </DropdownMenu.Sub>
                 </> : null}
                 <DropdownMenu.Separator className="browser-menu__separator" />
-                <DropdownMenu.Item className="browser-menu__item" onSelect={() => { setManagementOpen(false); setTrafficOpen(true) }}>
+                <DropdownMenu.Item className="browser-menu__item" onSelect={() => { if (managementOpen) setManagement('hidden'); setTrafficOpen(true) }}>
                   <ThemeObjectToolsIcon size={12} /><span>Traffic</span>
                 </DropdownMenu.Item>
-                <DropdownMenu.Item className="browser-menu__item" aria-label="Browser tools" onSelect={() => { setTrafficOpen(false); setManagementVisited(true); setManagementOpen(true) }}>
+                <DropdownMenu.Item className="browser-menu__item" aria-label="Browser tools" onSelect={() => { focusManagement.current = true; setTrafficOpen(false); setManagement('open') }}>
                   <ThemeActionAdjustIcon size={12} /><span>Browser tools…</span>
                 </DropdownMenu.Item>
                 <DropdownMenu.Item className="browser-menu__item" aria-label="Research in Survey" disabled={busy} onSelect={event => void startResearch((event.target as Element).ownerDocument)}>
@@ -1447,9 +1472,13 @@ function BrowserPaneContent({
         : <div className="browser-stage" data-native-browser-stage={tab.browserId} ref={stageRef}>{stageContent}</div>}
 
       {trafficOpen ? <BrowserTrafficPanel browserId={tab.browserId} visible={visible} onClose={() => setTrafficOpen(false)} /> : null}
-      {managementVisited ? <aside className="browser-trace-rail browser-management-rail" aria-label="Browser management controls" hidden={!managementOpen} inert={!managementOpen || !visible}>
-        <header><strong>Browser tools</strong><button type="button" className="icon-button" aria-label="Close browser tools" onClick={() => setManagementOpen(false)}><ThemeActionCloseIcon size={14} /></button></header>
-        {resourceWorkspace ? <BrowserToolsPanel workspace={resourceWorkspace} visible={visible && managementOpen} /> : <p role="status">The browser resource is still restoring. Your page remains available.</p>}
+      {management !== 'unvisited' ? <aside ref={managementRail} className="browser-trace-rail browser-management-rail" aria-label="Browser management controls" hidden={!managementOpen} inert={!managementOpen || !visible}>
+        <header><strong>Browser tools</strong><button type="button" className="icon-button" aria-label="Close browser tools" onClick={() => {
+          flushSync(() => setManagement('hidden'))
+          if (moreTrigger.current?.getClientRects().length) moreTrigger.current.focus()
+          else addressInput.current?.focus()
+        }}><ThemeActionCloseIcon size={14} /></button></header>
+        {resourceWorkspace ? <BrowserToolsPanel workspace={resourceWorkspace} visible={visible && managementOpen} onToolbarPreviewChange={setToolbarPreview} /> : <p role="status">The browser resource is still restoring. Your page remains available.</p>}
       </aside> : null}
       {traceViews[key] ? (
         <BrowserTraceReadingHost mode={traceViews[key].mode} open={traceViews[key].open} held={!traceCanDock} visible={visible}

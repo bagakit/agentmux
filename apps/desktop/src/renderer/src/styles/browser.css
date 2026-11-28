@@ -22,7 +22,14 @@
 .browser-tools-preferences label { min-height: 28px; display: flex; align-items: center; gap:var(--sp-4); padding:0 var(--sp-2); border-radius: var(--radius-sm); color: var(--text-2); font-size: var(--fs-micro); }
 .browser-tools-preferences label:hover { background: var(--surface-3); }
 .browser-tools-preferences input { accent-color: var(--green-2); }
-.browser-tools-preferences__body > .small-button { justify-self: end; }
+.browser-tools-preferences__actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--sp-2); }
+@media (prefers-reduced-motion: no-preference) {
+  .browser-management-rail .browser-tools-preferences summary > svg:last-child { transition: transform var(--dur-fast) var(--ease-enter); }
+  .browser-toolbar[data-browser-bar-edited] > .browser-toolbar__secondary > svg { transition: opacity var(--dur-fast) var(--ease-enter); }
+  @starting-style {
+    .browser-toolbar[data-browser-bar-edited] > .browser-toolbar__secondary > svg { opacity: .5; }
+  }
+}
 .browser-profiles { width: 100%; display: grid; gap: var(--sp-3); }
 .browser-profiles > header { display: flex; align-items: baseline; gap: var(--sp-2); color: var(--text-2); font-size: var(--fs-meta); }
 .browser-profiles > header strong { font-weight: 600; }

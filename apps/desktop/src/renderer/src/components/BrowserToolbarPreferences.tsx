@@ -1,7 +1,8 @@
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { Button } from '@agentmux/client-ui/components/Button'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { BrowserToolbarConfig } from '../../../shared/contracts'
-import { BROWSER_TOOLBAR_ITEM_ORDER, type BrowserToolbarItem } from '../../../shared/browser-toolbar'
+import { BROWSER_TOOLBAR_ITEM_ORDER } from '../../../shared/browser-toolbar'
 import { BROWSER_TOOLBAR_ITEM_LABELS } from '../lib/browser-toolbar'
 import { useSettingDraftRecord } from './settings/use-setting-draft'
 import { useSettingsSave } from './settings/SettingsSaveBar'
@@ -13,19 +14,50 @@ const ThemeNavigationDisclosureIcon = semanticIconComponent('navigation.disclosu
 
 export function BrowserToolbarPreferences({
   toolbar,
-  saving,
-  onSave
+  onSave,
+  visible = true,
+  onPreviewChange
 }: {
   toolbar: BrowserToolbarConfig
-  saving: boolean
   onSave(toolbar: BrowserToolbarConfig, expected: BrowserToolbarConfig): Promise<void>
+  visible?: boolean
+  onPreviewChange?: ((toolbar: BrowserToolbarConfig | undefined) => void) | undefined
 }) {
   const draft = useSettingDraftRecord(toolbar)
   const saveState = useSettingsSave()
-  const busy = saving || saveState.saving
+  const busy = saveState.saving
+  const details = useRef<HTMLDetailsElement>(null)
+  const summary = useRef<HTMLElement>(null)
+  const [open, setOpen] = useState(false)
 
-  function setItem(item: BrowserToolbarItem, shown: boolean): void {
-    draft.setField(item, shown)
+  useLayoutEffect(() => {
+    let preview: BrowserToolbarConfig | undefined
+    if (visible && open && draft.dirty && onPreviewChange) {
+      // Unedited fields follow the latest saved settings, even during an in-flight save.
+      preview = { ...toolbar }
+      for (const item of BROWSER_TOOLBAR_ITEM_ORDER) {
+        if (draft.value[item] !== draft.expected[item]) preview[item] = draft.value[item]
+      }
+    }
+    onPreviewChange?.(preview)
+  }, [visible, open, toolbar, draft.dirty, draft.value, draft.expected, onPreviewChange])
+  useLayoutEffect(() => () => onPreviewChange?.(undefined), [onPreviewChange])
+
+  useEffect(() => {
+    if (onPreviewChange && !visible) {
+      if (details.current) details.current.open = false
+      setOpen(false)
+    }
+  }, [onPreviewChange, visible])
+
+  function cancelPreview(): void {
+    if (details.current) details.current.open = false
+    setOpen(false)
+    if (!busy) {
+      draft.useSaved()
+      saveState.resolve()
+    }
+    summary.current?.focus()
   }
 
   async function save(): Promise<void> {
@@ -34,14 +66,20 @@ export function BrowserToolbarPreferences({
   }
 
   return (
-    <section className="browser-tools-preferences" aria-label="Browser bar visibility">
-      <details>
-        <summary aria-label="Browser bar settings">
+    <section className="browser-tools-preferences" aria-label="Browser bar visibility" onKeyDown={event => {
+      if (onPreviewChange && details.current?.open && event.key === 'Escape' && !event.defaultPrevented && !event.nativeEvent.isComposing) {
+        event.preventDefault()
+        event.stopPropagation()
+        cancelPreview()
+      }
+    }}>
+      <details ref={details} onToggle={event => setOpen(event.currentTarget.open)}>
+        <summary ref={summary} aria-label="Browser bar settings">
           {busy ? <ThemeStatusLoadingIcon animation="spin" size={14} /> : <ThemeActionAdjustIcon size={14} />}
-          <strong>Browser bar</strong>{draft.dirty ? <small>Unsaved</small> : null}<ThemeNavigationDisclosureIcon size={13} />
+          <strong>Browser bar</strong>{draft.dirty ? <small>{onPreviewChange && open ? 'Unsaved preview' : 'Unsaved'}</small> : null}<ThemeNavigationDisclosureIcon size={13} />
         </summary>
         <div className="browser-tools-preferences__body">
-          <p>External open is always visible. Narrow panes keep More available.</p>
+          <p>{onPreviewChange ? 'Preview in this pane. Save to apply to all Browser panes.' : 'External open is always visible. Narrow panes keep More available.'}</p>
           <div className="browser-tools-preferences__items">
             {BROWSER_TOOLBAR_ITEM_ORDER.map((item) => (
               <label key={item}>
@@ -49,23 +87,27 @@ export function BrowserToolbarPreferences({
                   type="checkbox"
                   checked={draft.value[item]}
                   disabled={busy}
-                  onChange={(event) => setItem(item, event.target.checked)}
+                  onChange={(event) => draft.setField(item, event.target.checked)}
                 />
                 <span>{BROWSER_TOOLBAR_ITEM_LABELS[item]}</span>
               </label>
             ))}
           </div>
-          <Button
-            type="button"
-            disabled={!draft.dirty || busy}
-            onClick={() => void save()}
-          >
-            {busy ? <ThemeStatusLoadingIcon animation="spin" size={12} /> : null}
-            {busy ? 'Saving…' : 'Save Browser bar'}
-          </Button>
+          {onPreviewChange ? <p>Tools that don’t fit move into More. Required actions keep More available.</p> : null}
+          <div className="browser-tools-preferences__actions">
+            <Button type="button" disabled={!draft.dirty || busy} onClick={() => void save()}>
+              {busy ? <ThemeStatusLoadingIcon animation="spin" size={12} /> : null}
+              {busy ? 'Saving…' : 'Save Browser bar'}
+            </Button>
+            {onPreviewChange ? <Button type="button" onClick={cancelPreview}>{busy ? 'Close preview' : 'Cancel'}</Button> : null}
+          </div>
         </div>
       </details>
       {saveState.error ? <p className="settings-inline-error" role="alert">{saveState.error}</p> : null}
+      {saveState.conflict ? <div className="browser-tools-preferences__actions">
+        <Button type="button" onClick={() => { draft.useSaved(); saveState.resolve() }}>Use saved</Button>
+        <Button type="button" onClick={() => { draft.keepMine(); saveState.resolve() }}>Keep mine</Button>
+      </div> : null}
     </section>
   )
 }
