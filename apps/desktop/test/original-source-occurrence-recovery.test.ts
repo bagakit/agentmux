@@ -7,6 +7,7 @@ import { pathToFileURL } from 'node:url'
 import { projectPersistedWorkbench } from '../src/renderer/src/lib/workbench-persistence'
 import { afterEach, expect, it } from 'vitest'
 import { createWorkbenchViewLayout, createWorkspaceLayout } from '@agentmux/layout'
+import { spaceSessionMemberKey } from '@agentmux/core/space-sessions'
 import { readSpaceSnapshot } from '../../../packages/core/src/space-authority-stream'
 import { resolveSpaceMemberIdentity } from '../../../packages/core/src/space-member-owner'
 import { sourceFolderFixture } from '../../../packages/core/test/helpers/space-folder-directory-fixture'
@@ -14,6 +15,8 @@ import { spaceMountKey } from '../src/shared/space-mount'
 import { ordinaryAgentSpaceMember, restorePersistedUiState, useAppStore } from '../src/renderer/src/store'
 import { mainRegionReference, resolveDesktopSpaceSelection, workbenchSelectionCatalog, workbenchObjectLayout } from '../src/renderer/src/lib/desktop-focus-navigation'
 import { originalSourceEntryForSelection, originalSourceMember, originalSpaceWorkspace } from '../src/renderer/src/lib/original-space-navigation'
+import { ordinaryMemberObservation } from '../src/renderer/src/lib/ordinary-space-member'
+import type { MountedSessionFact } from '../src/renderer/src/lib/space-mount-sessions'
 import { composerConfig, composerSession } from './helpers/composer-dom-fixture'
 
 const cleanup: Array<() => unknown | Promise<unknown>> = []
@@ -98,6 +101,27 @@ it('uses only the original Source for a pre-admission member, including when ano
   }
   expect(originalSourceMember({ ...current, mountedSpaceObservations: {} }, member)?.kind).toBe('unconfirmed')
   expect(useAppStore.getState().mountedSpaceInputs).toEqual({ [key]: expect.objectContaining({ drafts: { original: 'unsent' } }) })
+})
+
+it('reads only the original Source-local metadata key even with unrelated members and a same-SID peer', async () => {
+  const { member, snapshot } = await source()
+  const occurrence = ordinaryAgentSpaceMember(member)
+  if (occurrence.kind !== 'foreign') throw Error('Expected the original Source member')
+  const current: MountedSessionFact = { member: occurrence.metadataMember, state: { status: 'pending' } }
+  const peer: MountedSessionFact = { member: { ...current.member, runtimeId: 'another-runtime' }, state: { status: 'pending' } }
+  const others = Object.fromEntries(Array.from({ length: 1000 }, (_, i) => {
+    const value = { ...current, member: { ...current.member, agentSessionId: 'other-' + i } }
+    return [spaceSessionMemberKey(value.member), value]
+  }))
+  let reads = 0
+  const members = new Proxy({ ...others, [spaceSessionMemberKey(current.member)]: current, [spaceSessionMemberKey(peer.member)]: peer }, {
+    get(object, key, receiver) { reads++; return Reflect.get(object, key, receiver) }
+  })
+  const observation = { members, lastConfirmed: { [spaceSessionMemberKey(peer.member)]: peer }, reading: false }
+  const result = ordinaryMemberObservation(occurrence, snapshot, observation)
+  expect(result.current).toBe(current)
+  expect(result.last).toBeUndefined()
+  expect(reads).toBe(1)
 })
 
 it('reads only the selected mount with many unrelated private inputs and rejects a conflicting Runtime pin', async () => {
