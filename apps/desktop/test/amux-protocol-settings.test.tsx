@@ -26,7 +26,11 @@ beforeEach(() => useAppStore.setState({ config: composerConfig, loading: false, 
 function connected<T extends HTMLElement = HTMLElement>(selector: string): T { const element = document.querySelector<T>(selector); expect(element, `Missing real document consumer: ${selector}`).not.toBeNull(); expect(element!.isConnected).toBe(true); return element! }
 async function button(text: string) { const node = [...document.querySelectorAll<HTMLButtonElement>('.documentation-dialog button')].find(button => button.textContent?.trim() === text); expect(node, text).toBeDefined(); await act(async () => node!.click()) }
 async function toggle(id: string, open: boolean) { const row = connected<HTMLDetailsElement>(`[data-protocol-entry="${id}"]`); await act(async () => { row.open = open; row.dispatchEvent(new Event('toggle')) }); return row }
-async function mount() { await dom.render(<DocumentationTestOwner><WindowUtilityBar /></DocumentationTestOwner>); await dom.click('[data-documentation-open]'); connected('.documentation-dialog') }
+async function mount() {
+  await dom.render(<DocumentationTestOwner><WindowUtilityBar /></DocumentationTestOwner>)
+  await dom.click('[data-documentation-open]')
+  await vi.waitFor(() => expect(document.querySelector('.documentation-dialog [data-documentation-search]')).not.toBeNull())
+}
 async function search(value: string) { const input = connected<HTMLInputElement>('[aria-label="Search amux Protocols"]'); await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value); input.dispatchEvent(new Event('input', { bubbles: true })) }) }
 
 it('opens the App-owned protocol directory from Settings Prompts without changing the active settings pane', async () => {
