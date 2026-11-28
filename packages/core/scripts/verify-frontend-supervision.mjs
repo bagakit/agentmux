@@ -19,6 +19,7 @@ const receipt = { schema: 'agentmux.frontend-supervision-proof.v1', passed: fals
   sourceSHA256: await sources(), results: [] }
 const variants = [
   ['candidate'],
+  ['drop-manual-signal-reconnect', 'reconnects a signalled frontend on manual Resume'],
   ['drop-creation-observer', 'seeds one durable original creation'],
   ['borrow-another-created-run', 'does not seed a creation observer from other-created-run'],
   ['split-manual-budget', 'joins repeated manual recovery'],
