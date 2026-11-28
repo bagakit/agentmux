@@ -1,9 +1,23 @@
 import type { IDisposable, Terminal } from '@xterm/xterm'
+import type { AgentMuxTerminalReplyProfile } from '@agentmux/core'
 import { terminalOscClipboardWrite } from '../../../shared/terminal-osc-clipboard'
 import {
   terminalOscColorQueryReply,
   terminalOscColorQuerySlotsForBody
 } from '../../../shared/terminal-osc-color-query'
+
+/** Keep an unclassified Native write from returning uncertain answers to its PTY. */
+export function guardUnclassifiedTerminalReplies(terminal: Pick<Terminal, 'parser'>, profile: AgentMuxTerminalReplyProfile): IDisposable {
+  const only = (value: number) => (params: (number | number[])[]) => params.length === 1 && params[0] === value
+  const handlers = [
+    terminal.parser.registerCsiHandler({ final: 'n' }, params => params.length === 1 && (params[0] === 5 || params[0] === 6)),
+    terminal.parser.registerCsiHandler({ final: 'c' }, only(0))
+  ]
+  if (profile === 'xterm_sixel_identity') handlers.push(
+    terminal.parser.registerCsiHandler({ prefix: '>', final: 'c' }, only(0))
+  )
+  return { dispose: () => handlers.forEach(handler => handler.dispose()) }
+}
 
 // The main process answers live OSC color queries even when no Renderer is
 // attached. Consume the same queries in xterm so replaying retained CtxMux

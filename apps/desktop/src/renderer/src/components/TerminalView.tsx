@@ -37,7 +37,7 @@ import { dismissOpenDestinationRequest, type OpenHttpLinkOrigin } from '../lib/o
 import { parseAmuxObjectLink } from '@agentmux/core/sharing'
 import { useAppStore, currentCoreSpatialGraph } from '../store'
 import { useShallow } from 'zustand/react/shallow'
-import { installTerminalOscHandlers } from '../lib/terminal-capability-replies'
+import { guardUnclassifiedTerminalReplies, installTerminalOscHandlers } from '../lib/terminal-capability-replies'
 import {
   isTerminalLinkClick,
   terminalLinkModifierOpensSystemBrowser
@@ -94,6 +94,7 @@ import {
 import {
   TerminalLiveOutputQueue,
   composeTerminalLiveOutputWrite,
+  terminalPresentationBytes,
   type TerminalLiveItem
 } from '@agentmux/client-ui/terminal/live-output'
 import { terminalStartupPhase } from '../lib/terminal-startup'
@@ -217,7 +218,7 @@ function outputForSession(event: RuntimeEvent, session: TerminalSessionSnapshot)
     core.type !== 'terminal-output' ||
     core.run.runId !== session.control.run.runId
   ) return null
-  return { dataBytes: core.dataBytes, ...core.evidence.outputByteRange }
+  return { dataBytes: core.dataBytes, ...core.evidence.outputByteRange, terminalReplies: core.terminalReplies }
 }
 
 const UNCONFIRMED_SOURCE_FILES: SessionProjectFileContext = { kind: 'unconfirmed', workspaceRoot: '', homeDir: '', issue: 'File navigation for this original source is not confirmed.' }
@@ -409,6 +410,7 @@ function TerminalViewOwner({
   const [attachmentFailure, setAttachmentFailure] = useState<{ step: string; message: string } | null>(null)
   const writeObservationScope = JSON.stringify([session.control.hostId, session.id, session.control.run.runId])
   const [writeObservationFailure, setWriteObservationFailure] = useState<{ scope: string; step: string; message: string } | null>(null)
+  const [unclassifiedReplyThrough, setUnclassifiedReplyThrough] = useState<number | null>(null)
   const processStateRef = useRef(session.processState)
   processStateRef.current = session.processState
   const [refreshingObservation, setRefreshingObservation] = useState(false)
@@ -741,6 +743,7 @@ function TerminalViewOwner({
     setAttachmentFailure(null)
     setSessionRefreshFailure(null)
     setWriteObservationFailure(null)
+    setUnclassifiedReplyThrough(null)
     setRefreshingObservation(false)
     setHasOutput(false)
     setReplayGap(false)
@@ -1137,6 +1140,7 @@ function TerminalViewOwner({
     let readySinceAt: number | null = null
     let replayingContinuation = true
     let historicalOutputDepth = 0
+    let reportedUnclassifiedReplies = false
     let continuationKnown = false
     const acceptsCurrentInput = (): boolean =>
       !readOnlyRef.current && terminalAcceptsInput({
@@ -1839,12 +1843,20 @@ function TerminalViewOwner({
         geometrySteps = 0
         const data = composed.dataBytes
         const nextCursor = composed.cursor
+        const profile = taken.unclassifiedNativeReplies
+        if (profile && !reportedUnclassifiedReplies) {
+          reportedUnclassifiedReplies = true
+          setUnclassifiedReplyThrough(nextCursor)
+        }
+        const guard = profile ? guardUnclassifiedTerminalReplies(terminal, profile) : undefined
         try {
           await writeOutput(data, 'live')
         } catch (error) {
           // xterm may have consumed part of this write. Raw backfill cannot prove which part.
           unconfirmedLiveWriteThrough = nextCursor
           throw error
+        } finally {
+          guard?.dispose()
         }
         if (!disposed) parserAppliedBytes = nextCursor
         cursor = nextCursor
@@ -1981,7 +1993,13 @@ function TerminalViewOwner({
       } else if (resize) {
         if (resize.resizeRevision > resizeRevision) scheduleLiveOutputDrain(resize)
       }
-      else if (output) scheduleLiveOutputDrain(output)
+      else if (output) {
+        const { terminalReplies, ...chunk } = output
+        scheduleLiveOutputDrain(terminalReplies ? {
+          ...chunk, dataBytes: terminalPresentationBytes(chunk, terminalReplies.queryEndBytes),
+          ...(terminalReplies.queryEndBytes === null ? { unclassifiedNativeReplies: terminalReplies.profile } : {})
+        } : chunk)
+      }
     }
     let disposeEvents = () => {}
     try { disposeEvents = sessions.onEvent(event => { if (sessionSource) services.apply(event); accept(event) }, session.control) }
@@ -2641,6 +2659,15 @@ function TerminalViewOwner({
   const hookIngressNotice = serviceNoticeToRender(classifyServiceNotice(hookIngressServiceOutcome(session), observationAvailable))
   const hookDeliveryNotice = serviceNoticeToRender(classifyServiceNotice(hookDeliveryServiceOutcome(session), observationAvailable))
   const connectionObservations = terminalConnectionNotices(session, connectionWarnings, nativeService, services.evidence(session))
+  if (unclassifiedReplyThrough !== null) connectionObservations.push({
+    id: 'terminal-reply-classification',
+    cause: String(unclassifiedReplyThrough),
+    notice: { kind: 'indeterminate', notice: {
+      step: 'Confirming terminal replies',
+      mode: `Reply classification was unavailable through output byte ${unclassifiedReplyThrough}. The Run was last observed ${session.processState}. Existing output and input remain available on the original terminal.`,
+      restore: 'Refresh observation to reconnect to the original terminal while preserving its existing input.'
+    } }
+  })
   const sessionRefreshNotice = sessionRefreshFailure ? { kind: 'indeterminate' as const, notice: {
     step: 'Refreshing Session details', mode: sessionRefreshFailure,
     restore: 'Refresh observation to reread these details. Original terminal output and input keep their own confirmed state; no input is replayed.'

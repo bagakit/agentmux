@@ -1,9 +1,18 @@
-import type { AgentMuxRunAttachment, AgentMuxTerminalResize } from '@agentmux/core'
+import type { AgentMuxRunAttachment, AgentMuxTerminalReplyProfile, AgentMuxTerminalResize } from '@agentmux/core'
 
 export type TerminalLiveOutputChunk = {
   dataBytes: Uint8Array
   startByte: number
   endByte: number
+  unclassifiedNativeReplies?: AgentMuxTerminalReplyProfile
+}
+
+/** Cancel only the marked query completion in the presentation copy. */
+export function terminalPresentationBytes(chunk: TerminalLiveOutputChunk, queryEndBytes: readonly number[] | null): Uint8Array {
+  if (!queryEndBytes?.length) return chunk.dataBytes
+  const presentation = Uint8Array.from(chunk.dataBytes)
+  for (const end of queryEndBytes) presentation[end - chunk.startByte - 1] = 0x18
+  return presentation
 }
 
 /** Unknown snapshots retain metadata only; their historical bytes cannot prove geometry. */
@@ -176,11 +185,13 @@ export class TerminalLiveOutputQueue implements Iterable<TerminalLiveItem> {
   /** Consume the largest original-byte prefix within the visual batch budget. */
   take(maxBytes = TERMINAL_LIVE_OUTPUT_BATCH_BYTES): {
     batch: TerminalLiveOutputChunk[]; resize?: AgentMuxTerminalResize; snapshot?: TerminalLiveSnapshot
+    unclassifiedNativeReplies?: AgentMuxTerminalReplyProfile
   } {
     const first = this.head
     if (!first) return { batch: [] }
     if ('snapshot' in first.item) { this.remove(first); return { batch: [], snapshot: first.item } }
     if ('size' in first.item) { this.remove(first); return { batch: [], resize: first.item } }
+    const { unclassifiedNativeReplies } = first.item
     const limit = Math.max(1, Math.floor(maxBytes))
     const batch: TerminalLiveOutputChunk[] = []
     let bytes = 0
@@ -189,6 +200,7 @@ export class TerminalLiveOutputQueue implements Iterable<TerminalLiveItem> {
       const remaining = limit - bytes
       if (remaining <= 0) break
       const item = node.item as TerminalLiveOutputChunk
+      if (item.unclassifiedNativeReplies !== unclassifiedNativeReplies) break
       // The next batch must recover its own missing prefix. Joining across a hole
       // would let the parser combine control-sequence fragments from either side.
       if (batch.length && item.startByte > batch[batch.length - 1]!.endByte) break
@@ -196,8 +208,8 @@ export class TerminalLiveOutputQueue implements Iterable<TerminalLiveItem> {
         // Keep the suffix in this same queue node. Views preserve exact bytes (including split
         // UTF8/ANSI) and a later snapshot/admission still sees its real remaining byte range.
         const endByte = item.startByte + remaining
-        batch.push({ dataBytes: item.dataBytes.subarray(0, remaining), startByte: item.startByte, endByte })
-        node.item = { dataBytes: item.dataBytes.subarray(remaining), startByte: endByte, endByte: item.endByte }
+        batch.push({ ...item, dataBytes: item.dataBytes.subarray(0, remaining), endByte })
+        node.item = { ...item, dataBytes: item.dataBytes.subarray(remaining), startByte: endByte }
         node.bytes -= remaining
         this.bytes -= remaining
         break
@@ -206,7 +218,7 @@ export class TerminalLiveOutputQueue implements Iterable<TerminalLiveItem> {
       batch.push(item)
       this.remove(node)
     }
-    return { batch }
+    return unclassifiedNativeReplies === undefined ? { batch } : { batch, unclassifiedNativeReplies }
   }
 }
 
