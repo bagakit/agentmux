@@ -472,7 +472,7 @@ try {
       receipt.chat.backgroundPtyBytesDuringNavigation = (await sdk.status(background.runId)).latest_output_bytes - started.latest_output_bytes
       assert.ok(receipt.chat.backgroundPtyBytesDuringNavigation > 0, 'The background PTY must advance during navigation')
     })
-    receipt.chat.lastRecordReadable = true
+    receipt.chat.originalReplyReadable = true
     await waitFor('the same foreground Terminal after chat', () => view(foreground.regionId))
     await click(`[data-workbench-region-id="${foreground.regionId}"] .xterm-screen`)
   }

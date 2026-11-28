@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 
 // Runs only in the private packaged Desktop. All times use the same Renderer clock.
-function watchConversation(entry, region, marker, expectedDrafts) {
+function watchConversation(entry, region, expectedDrafts) {
   const visible = element => element?.checkVisibility({
     visibilityProperty: true, opacityProperty: true, contentVisibilityAuto: true
   }) && !element.closest('[hidden],[inert]')
@@ -19,19 +19,22 @@ function watchConversation(entry, region, marker, expectedDrafts) {
     if (!activity) return false
     const nodes = document.createTreeWalker(activity, NodeFilter.SHOW_TEXT)
     for (let node = nodes.nextNode(); node; node = nodes.nextNode()) {
-      const offset = node.data.indexOf(marker)
-      if (offset < 0 || !visible(node.parentElement)) continue
+      if (!node.data.includes('Background conversation record ') || !visible(node.parentElement)) continue
       const range = new Range()
-      range.setStart(node, offset)
-      range.setEnd(node, offset + marker.length)
-      if ([...range.getClientRects()].some(box => box.width && box.height &&
-        node.parentElement.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)))) return true
+      for (const match of node.data.matchAll(/Background conversation record \d+\./g)) {
+        range.setStart(node, match.index)
+        range.setEnd(node, match.index + match[0].length)
+        if ([...range.getClientRects()].some(box => box.width && box.height &&
+          node.parentElement.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)))) {
+          return node.parentElement.closest('.conversation-reply-observation__preview') ? 'captured-preview' : 'body'
+        }
+      }
     }
     return false
   }
   const controller = new AbortController()
   const { signal } = controller
-  const initial = { readable: findText(), editable: Boolean(editor()) }
+  const initial = { readable: Boolean(findText()), editable: Boolean(editor()) }
   let timing
   let frame
   let inputFrame
@@ -39,7 +42,10 @@ function watchConversation(entry, region, marker, expectedDrafts) {
     if (timing || !event.isTrusted || !event.target.closest(entry)) return
     timing = { clickAt: event.timeStamp, clickHandledAt: performance.now() }
     function observeFrame() {
-      if (timing.readableAt === undefined && findText()) timing.readableAt = performance.now()
+      if (timing.readableAt === undefined) {
+        const source = findText()
+        if (source) { timing.readableAt = performance.now(); timing.readableSource = source }
+      }
       if (timing.editableAt === undefined && editor()) timing.editableAt = performance.now()
       if (timing.readableAt === undefined || timing.editableAt === undefined) frame = requestAnimationFrame(observeFrame)
     }
@@ -70,7 +76,6 @@ export async function measureConversationNavigation({ renderer, click, waitFor, 
   const { sessionId, tabId, regionId } = opened
   const original = await readRun()
   assert.ok(original.pid > 0)
-  const marker = 'Background conversation record 99.'
   for (const [route, entry, key] of [
     ['space', `button.workbench-tab[data-workbench-tab-id="${tabId}"]`, 'a'],
     ['focus', `button.focus-context[data-session-id="${sessionId}"]`, 'b'],
@@ -79,7 +84,7 @@ export async function measureConversationNavigation({ renderer, click, waitFor, 
     const region = `[data-workbench-region-id="${regionId}"]`
     const expectedDrafts = route === 'space' ? ['a'] : ['ab', 'ba']
     const initial = await renderer.evaluate(`(globalThis.chatNavigation = (${watchConversation})(
-      ${JSON.stringify(entry)}, ${JSON.stringify(region)}, ${JSON.stringify(marker)}, ${JSON.stringify(expectedDrafts)})).initial`)
+      ${JSON.stringify(entry)}, ${JSON.stringify(region)}, ${JSON.stringify(expectedDrafts)})).initial`)
     try {
       assert.deepEqual(initial, { readable: false, editable: false }, `${route} starts with the original conversation out of view`)
       await renderer.evaluate('productResponseWindow.start()')
@@ -96,6 +101,7 @@ export async function measureConversationNavigation({ renderer, click, waitFor, 
       receipt[route] = {
         clickEventToCaptureMs: sample.clickHandledAt - sample.clickAt,
         readableMs: sample.readableAt - sample.clickAt,
+        readableSource: sample.readableSource,
         editableMs: sample.editableAt - sample.clickAt,
         navigationClickToScriptedInputMs: sample.inputAt - sample.clickAt,
         keyToDraftFrameMs: sample.inputAt - sample.keyAt,
