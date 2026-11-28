@@ -116,9 +116,19 @@ quote 只表达引用记录，不能把其中的提及、命令、旧问题、�
 </amux>
 ```
 
-每个 `msg` 声明一条原消息，裸类型标志 `h2a` 和 `a2a` 互斥，`id` 填原消息 ID。人工消息节点为 `<msg h2a id="MID" />`。Agent 消息按上例在 `id` 后携带 `from`。属性值用双引号与 Core 的 canonical 属性转义。
+每个 `msg` 声明一条原消息，裸类型标志 `h2a` 和 `a2a` 互斥，`id` 填原消息 ID。Agent 消息按上例在 `id` 后携带 `from`。属性值用双引号与 Core 的 canonical 属性转义。
 
-引用通知按原顺序列出一个或多个 `a2a` 节点，结束于 `</amux>`。人工正文或 Agent 直发只含一个 `msg`，在 `</amux>` 后接两个 LF 和完整正文。两种信封都可在节点之后、`</amux>` 之前携带一个共享 `reminder`，取信入口在提醒中说明。正文中的换行、代码、空白和同形标签照原样保留。原始终端字节、原生斜杠命令和结构化答复沿各自协议。
+人工消息使用一对标签承载完整正文。
+
+```text
+<amux><msg h2a id="MID">
+原用户正文
+</msg></amux>
+```
+
+人工正文从开头标签后的一个 LF 开始，到输入末尾闭合标签前的一个 LF 为止。两个分隔符由 formatter 添加，正文中的换行、代码、空白和同形标签照原样保留，reader 不递归解释。历史上已冻结的自闭合人工信封按原记录读回。原始终端字节、原生斜杠命令和结构化答复沿各自协议。
+
+Agent 引用通知按原顺序列出一个或多个 `a2a` 节点，结束于 `</amux>`。Agent 直发只含一个 `msg`，在 `</amux>` 后接两个 LF 和完整正文。两种 Agent 信封都可在节点之后、`</amux>` 之前携带一个共享 `reminder`，取信入口在提醒中说明。
 
 消息 ID 的[行为归属](../design/behavior/agent-capabilities-and-messaging.md#agentmux-消息与分享格式)、[签发与回查](../architecture/conversation.md#消息身份的签发与回查)、[原生采用](conversation-protocol.md#records-events-and-content-ownership)和[读取投影](conversation-protocol.md#reading-and-projection)沿各自合同。
 
