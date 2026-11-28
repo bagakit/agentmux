@@ -306,7 +306,7 @@ Git 分支比较沿原 Git owner公开准确base／target分支与merge-base／t
   - 分组的键是「同 Host + 共同父目录」，不是路径字面相同。`~/proj/agentmux` 与 `~/proj/bagakit` 归到 `~/proj` 一组；远程 Host 上的 `~/proj` 与本机 `~/proj` 不同组，因为路径字符串相同不代表是同一个地方，跨 Host 混排会让用户点错机器。
   - 只有真实嵌套才缩进：一个 Project 位于另一个 Project 的目录内时，两者相邻排列，子项缩进成树。
   - 判断“在目录内”必须按路径段边界，不能用裸字符串前缀。`bagakit/agentmux-preview` 以 `bagakit/agentmux` 开头，但它是 `agentmux` 的兄弟而不在其内；比较前给祖先补上分隔符（`ancestor + '/'`）。一个 Project 嵌在多个 Project 里时，以最深的祖先为父节点，否则中间那层会从树上消失。
-  - 单例不成组。一个分组里只有一个顶层 Project 时不显示分组头，它直接平铺；只领一个成员的分组头不携带信息，理由与[《控件语言》](../presentation/shared-rules.md#控件语言)「一列全同的图标不是信息」相同。计数按顶层成员而不是节点总数：一个顶层项目下挂着嵌套子项目时，子孙的归属由缩进表达，分组头仍只领一个成员。
+  - 在每一层，处于同一未登记父目录的两个及以上同级 Project 归成一组。登记了 Home 或其他更高祖先时，下级共同父目录仍可辨。已登记的直接父 Project 自身承担归属，单个同级成员直接呈现。分组计数只含直接成员，子孙仍由原父子关系表达。
   - 分组头不是可选中的行。它是元信息层级的分组标签，不承担选中、不显示计数、不接收点击。
   - worktree 不进这棵树。新建 worktree 的默认位置是 `<repo>/.worktrees/<branch>`，天然是子目录，但它已经是所属 Project 内展开的一个 Workspace；再按路径包含关系把它变成子节点，同一个目录就有两套嵌套。worktree 只归它的 repo，树只表达 Project 之间的真实嵌套。
 
