@@ -358,6 +358,7 @@ if(localTaskScene || agentPinsScene || window.__agentMentionsScene){
 }
 if (window.__focusForkFeedbackScene) {
  const operationId = 'retained-fork', childId = 'fork-child', calls = []
+ let retired = false
  const source = { hostId: 'local', agentSessionId: 'working' }
  const original = useAppStore.getState().executeControl
  useAppStore.setState({ executeControl: async request => {
@@ -373,13 +374,15 @@ if (window.__focusForkFeedbackScene) {
  api.sessions.creation = async (host, id) => {
   calls.push(['creation', host, id])
   if (host !== 'local' || id !== childId) throw Error('Mismatched created Agent')
-  return { kind: 'agent', hostId: host, agentSessionId: childId, forkedFrom: source,
-   creation: { createOperationId: operationId, persistence: 'confirmed', initialPrompt: 'not-requested' } }
+  const history = { forkedFrom: source, creation: { createOperationId: operationId, persistence: 'confirmed', initialPrompt: 'not-requested' } }
+  return retired ? { kind: 'retired-agent', hostId: host, agentSessionId: childId, history }
+   : { kind: 'agent', hostId: host, agentSessionId: childId, ...history }
  }
  const key = agentOperationKey({ kind: 'fork', subject: source, operationId })
  let retained
  window.forkFeedbackProof = {
   calls,
+  retireChild() { retired = true },
   held: () => useAppStore.getState().agentOperations[key],
   show(visible) {
    const state = useAppStore.getState(), operations = { ...state.agentOperations }
