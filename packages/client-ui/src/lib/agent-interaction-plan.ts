@@ -5,23 +5,10 @@ import type {
 } from '@agentmux/core'
 
 /**
- * 「点这个控件，Agent 收到什么」——作为数据，而不是埋在 JSX 里的闭包。
- *
- * 这里是权限卡点与提问卡点的取值层：每一个可点的东西都摊成一条带 `response` 的记录，组件只负责
- * 把 `response` 原样交给 onRespond。这么切的理由是可断言性：本仓 desktop 测试栈是
- * renderToStaticMarkup，渲不出 handler，而这个组件带 useState 故也不能当纯函数直接调——于是
- * 「Allow once 到底答的是 selected 还是 cancelled」在原来的写法里根本没有任何测试能看见。实测过：
- * 把 scoped 那两个 allow 的 onClick 整体换成 `{ outcome: 'cancelled' }`，27 条测试全绿、tsc 也
- * exit 0——用户点「允许」，Agent 收到的是取消，界面上毫无差别。同一条思路已经在
- * agent-roster-menu.ts 用过，那里的注释也写明了同一个原因。
- *
- * 布局分档（scoped 与否）、图标、主次仍留在组件里。这里表达两条判断，都是因为「说错了会骗人」而必须
- * 与取值同住：一是「哪些选项是肯定答复」——它决定布局分档，若与「答复本身」分开算，就会一个说这是
- * allow、另一个答的是 reject，两边各自绿；二是「这个选项声称的风险档」——见
- * `permissionTierClassName`，缺席必须能被表达成「不知道」，而那件事一旦交给 JSX 拼字符串，就有机会
- * 被一个 `??` 变成乐观的谎。除此之外的样式仍不在这里。
+ * 选项、原生决定与撤销动作在这里配对。各端传递同一条 response，保留原选项身份。
+ * 布局分档只取决于可选的肯定答复数。每个选项的效力取自其协议种类，风险档可以未知。
+ * 纯函数测试分别核对配对和顺序，挂载卡片的测试点击真实按钮，核对实际提交的决定。
  */
-
 /** 肯定答复：用户放行这次工具调用。其余（reject-*）是对工具的否决。 */
 export function isAffirmative(option: AgentMuxPermissionOption): boolean {
   return option.kind.startsWith('allow-')
