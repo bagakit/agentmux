@@ -1,4 +1,5 @@
 import { linuxNativeProcessEnvironment, linuxNativeProcessFiles } from './agent-native-process-linux.js'
+import { nativeInputObservationUnavailable } from './prompt-preparation.js'
 import { runProcess } from './process-runner.js'
 import { AgentMuxError } from './errors.js'
 import { normalizeNativeTranscriptPath } from './agent-native-locator.js'
@@ -170,8 +171,20 @@ export async function nativeProcessFiles(processId: number, signal: AbortSignal,
 export async function nativeProcessExecutable(processId: number, signal: AbortSignal): Promise<Pick<NativeProcessFile, 'path' | 'device' | 'inode'>> {
   const birth = await nativeProcessBirth(processId, signal)
   const helper = fileURLToPath(new URL('../dist/native-socket-peer-darwin', import.meta.url))
+  const message = 'The original native executable is unconfirmed.'
+  const observationUnavailable = () => nativeInputObservationUnavailable(message, 'AGENT_SESSION_HISTORY_IDENTITY_UNAVAILABLE', 'executable')
   const result = await runProcess(helper, ['--process-executable', String(processId)], { signal, timeoutMs: 2_000, maxOutputBytes: 32 * 1024 })
-  if (result.exitCode !== 0 || result.stderr) throw unavailable('The original native executable is unconfirmed.')
+    .catch(error => { throw error instanceof AgentMuxError && error.code === 'COMMAND_TIMEOUT' ? observationUnavailable() : error })
+  if (result.exitCode !== 0 || result.stderr) {
+    // The helper's schema identifies failure of the kernel path observation. Bad arguments,
+    // changed process ownership/generation and an unrecognized helper are distinct outcomes.
+    let failure: unknown
+    try { failure = JSON.parse(result.stderr) } catch { /* No qualified helper failure receipt. */ }
+    if (result.exitCode === 1 && !result.stdout && failure && typeof failure === 'object' &&
+        'code' in failure && failure.code === 'NATIVE_SOCKET_PEER_UNCONFIRMED' && 'phase' in failure && failure.phase === 'process-executable')
+      throw observationUnavailable()
+    throw unavailable(message)
+  }
   let value: unknown
   try { value = JSON.parse(result.stdout) } catch { throw unavailable('The original native executable receipt is incomplete.') }
   const receipt = value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}

@@ -18,9 +18,10 @@ type FrozenPlan = { kind: string; protocolId: string; sourceId: string; threadId
   operation?: string; clientCorrelation?: string; expectedTurnId?: string }
 
 export function createCodexDurableQueueInput<ControlFailure>({ AgentMuxError, nativeProcessBirth, nativeProcessExecutable,
-  nativeProcessFiles, nativeInputSourceId, locateAppServerNativeSession }: {
+  nativeProcessFiles, nativeInputSourceId, locateAppServerNativeSession, queueSourceUnconfirmed }: {
   AgentMuxError: new (message: string, code: string, detail?: string, controlFailure?: ControlFailure, logId?: string) =>
     Error & { code: string; detail?: string | undefined; controlFailure?: ControlFailure | undefined; logId?: string | undefined }
+  queueSourceUnconfirmed(message: string, code: string): Error
   nativeProcessBirth(processId: number, signal: AbortSignal): Promise<string>
   nativeProcessExecutable(processId: number, signal: AbortSignal): Promise<FileObject>
   nativeProcessFiles(processId: number, signal: AbortSignal, scope: 'process'): Promise<NativeProcessFile[]>
@@ -31,6 +32,10 @@ export function createCodexDurableQueueInput<ControlFailure>({ AgentMuxError, na
   // original process/store and native protocol, not the executable's version label.
   const PROTOCOL = 'codex-durable-queue-0.163'
   const unavailable = () => new AgentMuxError('The original native queue source is unconfirmed. The message, Agent and ordinary terminal input remain available.', 'AGENT_NATIVE_INPUT_UNAVAILABLE')
+  const sourceUnconfirmed = () => {
+    const error = unavailable()
+    return queueSourceUnconfirmed(error.message, error.code)
+  }
   const identity = (file: FileObject) => [file.path, String(file.device), String(file.inode)]
   const sameFile = (a: FileObject, b: FileObject) => a.device === b.device && a.inode === b.inode
 
@@ -60,10 +65,11 @@ export function createCodexDurableQueueInput<ControlFailure>({ AgentMuxError, na
     if (!sameFile(await fileObject(file.path), file)) throw unavailable()
   }
 
-  async function stores(files: NativeProcessFile[]): Promise<{ queue: NativeProcessFile; state: FileObject }> {
+  async function stores(files: NativeProcessFile[], observingOwner = false): Promise<{ queue: NativeProcessFile; state: FileObject }> {
     const exact = (name: string) => {
       const candidates = files.filter(file => basename(file.path) === name && (file.access === 'w' || file.access === 'u'))
       const unique = [...new Map(candidates.map(file => [JSON.stringify(identity(file)), file])).values()]
+      if (unique.length === 0 && observingOwner) throw sourceUnconfirmed()
       if (unique.length !== 1) throw unavailable()
       return unique[0]!
     }
@@ -143,17 +149,19 @@ export function createCodexDurableQueueInput<ControlFailure>({ AgentMuxError, na
    * No launcher syntax, private managed-actor credential or second message ledger. */
   return async function prepareCodexDurableQueueInput(context: QueueContext, target: QueueTarget) {
     if (target.providerId !== 'codex' || target.idleOnly !== true || target.expectedTurnId !== undefined) throw unavailable()
+    if (context.nativeHandle && (context.nativeHandle.kind !== 'provider' || context.nativeHandle.providerId !== target.providerId ||
+        context.nativeHandle.sessionId !== target.nativeSessionId)) throw unavailable()
     const { signal, processId } = context
     const rootBirth = await nativeProcessBirth(processId, signal)
     const original = await locateAppServerNativeSession(context, codexMainNativeRecord, 'run-group', { id: target.nativeSessionId,
       ...(context.nativeHandle?.kind === 'provider' && context.nativeHandle.transcriptPath ? { path: context.nativeHandle.transcriptPath } : {}) })
-    if (!original || original.id !== target.nativeSessionId || context.nativeHandle &&
-        (context.nativeHandle.kind !== 'provider' || context.nativeHandle.providerId !== target.providerId ||
-         context.nativeHandle.sessionId !== original.id || context.nativeHandle.transcriptPath !== undefined && context.nativeHandle.transcriptPath !== original.file.path)) throw unavailable()
+    if (!original) throw sourceUnconfirmed()
+    if (original.id !== target.nativeSessionId || context.nativeHandle?.transcriptPath !== undefined &&
+        context.nativeHandle.transcriptPath !== original.file.path) throw unavailable()
     const owner = original.file.processId, ownerBirth = await nativeProcessBirth(owner, signal)
     const executable = await nativeProcessExecutable(owner, signal)
     await assertFile(executable)
-    const storage = await stores(await nativeProcessFiles(owner, signal, 'process'))
+    const storage = await stores(await nativeProcessFiles(owner, signal, 'process'), true)
     await assertFile(storage.queue); await assertFile(storage.state)
     const helper = await openQueueHelper(executable.path, dirname(storage.queue.path), context.workspacePath, signal)
     try {

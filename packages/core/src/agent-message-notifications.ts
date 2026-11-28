@@ -15,7 +15,7 @@ type Dependencies = {
   queue: DurableAgentMuxMessageQueue
   connected(): boolean
   read(agentSessionId: string): Promise<AutomaticInputOpportunity | null>
-  submit(notification: AgentMuxMessageNotification): Promise<void>
+  submit(notification: AgentMuxMessageNotification, retrying: boolean): Promise<void | 'unclaimed-native-observation'>
   inputAbsent(key: AgentPromptInputKey): Promise<boolean>
   unavailable(agentSessionId: string | undefined, error: unknown, run?: AgentMuxAgentSession['run']): void
   /** Answer the exact original turn-end callback once with this Provider output. */
@@ -43,10 +43,17 @@ export function messageIdleBoundary(opportunity: Extract<AutomaticInputOpportuni
 /** One authenticated native turn-end callback of an exact Run's main session. */
 export type TurnEndCallback = { session: AgentMuxAgentSession; nativeTurnId: string; hookReceiptId: string; decision: TurnEndDecision }
 
+// One temporary observation window per exact idle source. Journal and status events
+// still serve new work after this short burst has been exhausted.
+const NATIVE_PREPARATION_RETRY_DELAYS_MS = [250, 1_000, 4_000] as const
+type PreparationRetry = { fence: string; runId: string; next: number; timer?: NodeJS.Timeout }
+type DrainWake = { changed?: true; checkPending?: true; retry?: PreparationRetry }
+
 /** Event-driven wakeups over the original journal, never an input or message owner. */
 export class AgentMuxMessageNotifications {
   private readonly recipients = new Set<string>()
-  private readonly drains = new Map<string, { pending: Promise<void>; requested: boolean }>()
+  private readonly drains = new Map<string, { pending: Promise<void>; wake?: DrainWake }>()
+  private readonly preparationRetries = new Map<string, PreparationRetry>()
   private readonly attempted = new Map<string, string>()
   /** Native turns whose first stop this owner has already decided; one notice per native turn. */
   private readonly turnEnds = new Map<string, string>()
@@ -54,22 +61,30 @@ export class AgentMuxMessageNotifications {
   private readonly unavailableReads = new Map<string, string>()
   private observation: ReturnType<typeof observeMessageJournal> | undefined
   private disposed = false
+  private observationGeneration = 0
 
   constructor(private readonly deps: Dependencies) {}
 
   private observe() {
     this.observation ??= observeMessageJournal(this.deps.queue, event => {
       if (this.disposed) return
-      if (event.type === 'agent-message-changed') this.saved(event.recipientSessionId)
-      else if (event.state === 'unavailable') this.deps.unavailable(undefined, new Error(event.message))
+      if (event.type === 'agent-message-changed') {
+        if (event.recordKind === 'message' || event.recordKind === 'message-peer-inbox') this.saved(event.recipientSessionId)
+        else if (event.recordKind === 'a2a-reference-settled') this.referencesChanged(event.recipientSessionId)
+        // The receipt can release the watcher when all references are covered.
+        // Observing our own receipt cannot create a new idle opportunity.
+        else if (event.recordKind === 'a2a-notification-result') this.wake(event.recipientSessionId, { checkPending: true })
+      } else if (event.state === 'unavailable') this.deps.unavailable(undefined, new Error(event.message))
     })
   }
 
   async restore(): Promise<void> {
     if (this.disposed) return
     this.observe()
+    this.observationGeneration++
     this.attempted.clear()
     this.unconfirmedSources.clear()
+    for (const id of this.preparationRetries.keys()) this.clearRetry(id)
     try {
       for (const id of await this.deps.queue.pendingNotificationRecipients()) this.saved(id)
     } catch (error) { this.deps.unavailable(undefined, error) }
@@ -88,30 +103,66 @@ export class AgentMuxMessageNotifications {
     this.changed(agentSessionId)
   }
 
-  changed(agentSessionId: string): void {
+  changed(agentSessionId: string): void { this.wake(agentSessionId, { changed: true }) }
+
+  private clearRetry(agentSessionId: string): void {
+    clearTimeout(this.preparationRetries.get(agentSessionId)?.timer)
+    this.preparationRetries.delete(agentSessionId)
+  }
+
+  private scheduleRetry(agentSessionId: string, retry: PreparationRetry): void {
+    const delay = NATIVE_PREPARATION_RETRY_DELAYS_MS[retry.next]
+    if (delay === undefined || this.disposed || !this.deps.connected()) return
+    retry.next++
+    retry.timer = setTimeout(() => {
+      if (this.preparationRetries.get(agentSessionId) !== retry) return
+      if (!this.deps.connected()) { this.clearRetry(agentSessionId); return }
+      this.wake(agentSessionId, { retry })
+    }, delay)
+    retry.timer.unref()
+  }
+
+  private wake(agentSessionId: string, wake: DrainWake): void {
     if (this.disposed || !this.recipients.has(agentSessionId) || !this.deps.connected()) return
     const existing = this.drains.get(agentSessionId)
-    if (existing) { existing.requested = true; return }
-    const entry = { pending: Promise.resolve(), requested: true }
+    if (existing) { existing.wake = { ...existing.wake, ...wake }; return }
+    const entry = { pending: Promise.resolve(), wake } as { pending: Promise<void>; wake?: DrainWake }
     this.drains.set(agentSessionId, entry)
     entry.pending = (async () => {
       try {
-        while (entry.requested && !this.disposed && this.deps.connected()) {
-          entry.requested = false
-          await this.drain(agentSessionId)
+        while (entry.wake && !this.disposed && this.deps.connected()) {
+          const wake = entry.wake
+          delete entry.wake
+          await this.drain(agentSessionId, wake)
         }
-      } catch (error) { this.deps.unavailable(agentSessionId, error) }
-      finally { if (this.drains.get(agentSessionId) === entry) this.drains.delete(agentSessionId) }
+      } catch (error) {
+        this.clearRetry(agentSessionId)
+        this.deps.unavailable(agentSessionId, error)
+      } finally { if (this.drains.get(agentSessionId) === entry) this.drains.delete(agentSessionId) }
     })()
   }
 
-  private async drain(agentSessionId: string): Promise<void> {
-    if (!await this.deps.queue.hasPendingNotification(agentSessionId)) { this.recipients.delete(agentSessionId); this.attempted.delete(agentSessionId); this.unconfirmedSources.delete(agentSessionId); this.unavailableReads.delete(agentSessionId); return }
+  private async drain(agentSessionId: string, wake: DrainWake): Promise<void> {
+    const generation = this.observationGeneration
+    const observing = () => !this.disposed && generation === this.observationGeneration && this.deps.connected()
+    const retry = this.preparationRetries.get(agentSessionId)
+    const retryDue = retry !== undefined && wake.retry === retry
+    if (!wake.changed && !retryDue && !wake.checkPending) return
+    if (retryDue) delete retry.timer
+    const pending = await this.deps.queue.hasPendingNotification(agentSessionId)
+    if (!observing()) return
+    if (!pending) { this.forgetRecipient(agentSessionId); return }
+    if (!wake.changed && !retryDue) return
     const current = await this.deps.read(agentSessionId)
+    if (!observing() || (!wake.changed && this.preparationRetries.get(agentSessionId) !== retry)) return
     // A turn-end path is carried by its own callback, and a recipient without a path waits for an
     // explicit notification. Both are known capabilities of a healthy Agent, not failed observations.
-    if (!current || this.disposed || current.automatic !== 'idle-queue') return
+    if (!current || current.automatic !== 'idle-queue') { this.clearRetry(agentSessionId); return }
     const { session } = current
+    if (retry && retry.runId !== session.run.runId) {
+      this.clearRetry(agentSessionId)
+      if (!wake.changed) return
+    }
     if ('unavailable' in current) {
       const error = current.unavailable
       // This identity merges only observations. It never grants input or settles a claim.
@@ -121,15 +172,20 @@ export class AgentMuxMessageNotifications {
         this.unavailableReads.set(agentSessionId, failure)
         this.deps.unavailable(agentSessionId, error, session.run)
       }
+      if (retryDue && retry.runId === session.run.runId) this.scheduleRetry(agentSessionId, retry)
       return
     }
     this.unavailableReads.delete(agentSessionId)
     // A completion or exact initial idle selects an opportunity. The Input owner and Provider must
     // still confirm this exact source and idle-only admission before any input.
     const idle = messageIdleBoundary(current)
-    if (!idle) return
+    if (!idle) { this.clearRetry(agentSessionId); return }
     const condition = agentPromptCondition(session)
     const sourceRuns = sessionSemanticResumeSourceRuns(session)
+    const fence = JSON.stringify([condition.expectedRun, idle, sourceRuns, session.inputEpoch, session.providerId, session.nativeHandle, current.processId, current.nativeActorId])
+    const sameRetry = retry?.fence === fence ? retry : undefined
+    if (retry && !sameRetry) this.clearRetry(agentSessionId)
+    if ((!wake.changed && !sameRetry) || sameRetry?.timer) return
     const position = await this.deps.queue.pendingNotificationPosition(agentSessionId, sourceRuns,session.inputEpoch)
     // Failure to explain excluded historical references is a weak observation dependency:
     // publish its service window, then continue this writer's independently qualified work.
@@ -150,15 +206,37 @@ export class AgentMuxMessageNotifications {
       }
     }
     // Our own rejected claim changes the predecessor, not the idle opportunity.
-    const opportunity = JSON.stringify([condition.expectedRun, idle, sourceRuns, position])
-    if (this.attempted.get(agentSessionId) === opportunity) return
+    if (!observing()) return
+    const opportunity = JSON.stringify([fence, position])
+    if (!retryDue && this.attempted.get(agentSessionId) === opportunity) return
     this.attempted.set(agentSessionId, opportunity)
     const notificationId = `a2a-notice-${mintObjectId()}`
     const notice = await this.deps.queue.prepareNotification({ agentSessionId,
       notificationId, condition, idle, sourceRuns,
       originalInputAbsent: () => this.deps.inputAbsent({ kind: 'prompt', agentSessionId, expectedRun: condition.expectedRun, submissionId: notificationId }) })
-    if (notice) await this.deps.submit(notice)
-    if (!await this.deps.queue.hasPendingNotification(agentSessionId)) { this.recipients.delete(agentSessionId); this.attempted.delete(agentSessionId); this.unconfirmedSources.delete(agentSessionId); this.unavailableReads.delete(agentSessionId) }
+    if (!observing()) {
+      if (notice) await this.deps.queue.retireNotificationBeforeInput(notice.notificationId, () => this.deps.inputAbsent(notice.key),
+        'The notification owner stopped observing this Run before submitting the original input.')
+      return
+    }
+    const result = notice && await this.deps.submit(notice, sameRetry !== undefined)
+    if (!observing()) return
+    if (result === 'unclaimed-native-observation') {
+      const retry = sameRetry ?? { fence, runId: session.run.runId, next: 0 }
+      this.preparationRetries.set(agentSessionId, retry)
+      this.scheduleRetry(agentSessionId, retry)
+    } else this.clearRetry(agentSessionId)
+    if (!await this.deps.queue.hasPendingNotification(agentSessionId) && observing()) this.forgetRecipient(agentSessionId)
+  }
+
+  private forgetRecipient(agentSessionId: string): void {
+    // A new Inbox event can arrive after the empty snapshot, while this drain is yielding.
+    // Its queued wake still needs to receive any subsequent preparation retry.
+    if (!this.drains.get(agentSessionId)?.wake?.changed) this.recipients.delete(agentSessionId)
+    this.attempted.delete(agentSessionId)
+    this.unconfirmedSources.delete(agentSessionId)
+    this.unavailableReads.delete(agentSessionId)
+    this.clearRetry(agentSessionId)
   }
 
   /**
@@ -249,7 +327,8 @@ export class AgentMuxMessageNotifications {
   async dispose(): Promise<void> {
     this.disposed = true
     this.observation?.dispose()
+    for (const id of this.preparationRetries.keys()) this.clearRetry(id)
     await Promise.allSettled([...this.drains.values()].map(value => value.pending))
-    this.drains.clear(); this.recipients.clear(); this.attempted.clear(); this.unconfirmedSources.clear(); this.unavailableReads.clear()
+    this.drains.clear(); this.recipients.clear(); this.attempted.clear(); this.unconfirmedSources.clear(); this.unavailableReads.clear(); this.preparationRetries.clear()
   }
 }

@@ -1,3 +1,21 @@
+import { AgentMuxError } from './errors.js'
+
+type NativeInputObservation = 'executable' | 'queue-source'
+const observationDetail = (phase: NativeInputObservation) => JSON.stringify({ nativeInputObservation: phase })
+
+/** The native observer could not qualify the source for this preparation. */
+export function nativeInputObservationUnavailable(message: string, code: string, phase: NativeInputObservation): AgentMuxError {
+  return new AgentMuxError(message, code, observationDetail(phase))
+}
+
+/** Only the Input owner can confirm that the failed preparation never reached its claim. */
+export function isUnclaimedNativeInputObservation(error: unknown): boolean {
+  return error instanceof AgentMuxError && error.controlFailure?.disposition === 'not_applied' &&
+    error.controlFailure.confirmedInputBytes === 0 &&
+    (error.code === 'AGENT_SESSION_HISTORY_IDENTITY_UNAVAILABLE' && error.detail === observationDetail('executable') ||
+      error.code === 'AGENT_NATIVE_INPUT_UNAVAILABLE' && error.detail === observationDetail('queue-source'))
+}
+
 /** Provider-neutral facts for a temporarily unavailable, complete native composer. */
 export type AgentPromptPreparationWaitReason = 'context-compaction' | 'native-busy'
 

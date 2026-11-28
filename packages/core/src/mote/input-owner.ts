@@ -49,6 +49,8 @@ export type AutomaticInputOpportunity = { automatic: 'turn-end' | 'none' } | {
   automatic: 'idle-queue'
   session: AgentMuxAgentSession
   inputByte: number | null
+  processId?: number | null
+  nativeActorId?: string
   nativeIdle?: AgentPromptExecutionEvidence
   unavailable?: unknown
 }

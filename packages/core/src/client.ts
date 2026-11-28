@@ -77,6 +77,7 @@ import { parseStartupDiagnosticTarget, type AgentStartupDiagnosticExactTarget, t
 import { unavailableDiagnosticEvidence } from '@agentmux/diagnostic-evidence'
 import type { ReadingDiagnosticExactTarget, ReadingDiagnosticFindParams, ReadingDiagnosticFindResult } from './reading-diagnostic-query.js'
 import { runAgentMessageBroadcast, type AgentMuxMessageBroadcastInput, type AgentMuxMessageBroadcastReceipt } from './agent-message-broadcast.js'
+import { isUnclaimedNativeInputObservation } from './prompt-preparation.js'
 import { AgentMuxMessageNotifications, automaticNotification, messageIdleBoundary } from './agent-message-notifications.js'
 import { MoteInputOwner, type AutomaticInputOpportunity } from './mote/input-owner.js'
 import { moteInputObservationId, moteInputMember, type MoteInputOrigin, type MoteInputInspection } from './mote/input.js';
@@ -1852,8 +1853,8 @@ export class AgentMuxClient {
     this.messageNotifications = new AgentMuxMessageNotifications({ queue: this.messageQueue,
       connected: () => this.connected && this.kernel.isConnected(),
       read: id => this.readAutomaticInputOpportunity(id),
-      submit: async notice => {
-        try { await this.submitMessageNotification(notice) }
+      submit: async (notice, retrying) => {
+        try { return await this.submitMessageNotification(notice, undefined, undefined, retrying) }
         finally { if (notice.moteObservation) await this.moteInputs.revisit(notice.moteObservation.id) }
       },
       inputAbsent: async key => !await this.inspectAgentPromptSubmission(key),
@@ -1876,7 +1877,7 @@ export class AgentMuxClient {
       changes: (input,signal) => this.readConversationChanges(input,{signal}),
       watch: (agentSessionId,changed) => this.observeConversation({hostId:'local',agentSessionId},() => changed()),
       opportunity: id => this.readAutomaticInputOpportunity(id),
-      submit: notice => this.submitMessageNotification(notice), inspectNotice: operationId => this.inspectMessageNotification({operationId}),
+      submit: async notice => { await this.submitMessageNotification(notice) }, inspectNotice: operationId => this.inspectMessageNotification({operationId}),
       issue: (agentSessionId,message) => this.publisher.publish({type:'agent-error',...(agentSessionId ? {agentSessionId} : {}),
         code:'MOTE_INPUT_OBSERVATION_UNCONFIRMED',message:`Mote coordination is unconfirmed. Original member input and healthy Agents remain available. Inspect the original Mote input observation. ${message}`,
         evidence:{source:'agentmux',observedAt:Date.now()}})})
@@ -8169,7 +8170,8 @@ export class AgentMuxClient {
     const run = await this.requireCurrentAgentRun(current)
     const session = this.projectSession(current)
     const provider = this.providers.get(session.providerId)
-    const observation = { automatic, session, inputByte: run.acceptedInputBytes }
+    const observation = { automatic, session, inputByte: run.acceptedInputBytes, processId: run.pid,
+      ...(current.nativeActor ? { nativeActorId: current.nativeActor.actorId } : {}) }
     if (agentTurnCompletionIdentity(session)) return observation
     if (session.semanticStatus?.state === 'working' || session.currentActivity?.state === 'active') {
       return observation
@@ -10167,7 +10169,7 @@ export class AgentMuxClient {
   }
 
   private async submitMessageNotification(notice: AgentMuxMessageNotification, context?: AgentInputCallContext,
-    authority?: import('./prompt-submission.js').AgentPromptInputAuthority): Promise<void> {
+    authority?: import('./prompt-submission.js').AgentPromptInputAuthority, retrying = false): Promise<void | 'unclaimed-native-observation'> {
     if (notice.state === 'submitted' || notice.state === 'not-applied') return
     const inspect = () => this.inspectAgentPromptSubmission(notice.key)
     const submitted = (record: import('./types.js').AgentPromptSubmissionRecord | null) => isMessageNotificationInput(notice, record) &&
@@ -10200,14 +10202,19 @@ export class AgentMuxClient {
       const reason = error instanceof Error ? error.message : String(error)
       const receipt = await inspect()
       if (submitted(receipt)) { await this.messageQueue.recordNotificationResult(notice.notificationId, 'submitted'); return }
+      let unclaimed = false
       const retired = await this.messageQueue.retireNotificationBeforeInput(notice.notificationId, async () => {
         const record = await inspect()
-        return record === null || notApplied(record)
+        unclaimed = record === null
+        return unclaimed || notApplied(record)
       }, reason)
       if (!retired) await this.messageQueue.recordNotificationResult(notice.notificationId, 'unconfirmed', reason)
-      this.publisher.publish({ type: 'agent-error', agentSessionId: notice.key.agentSessionId, code: 'A2A_NOTIFICATION_UNCONFIRMED',
-        message: `The original Inbox is retained. Notification ${notice.notificationId}: ${reason}`,
+      const retryPreparation = retired && unclaimed && notice.mode === 'idle' && isUnclaimedNativeInputObservation(error)
+      if (!retryPreparation || !retrying) this.publisher.publish({
+        type: 'agent-error', agentSessionId: notice.key.agentSessionId, code: 'A2A_NOTIFICATION_UNCONFIRMED',
+        message: `The original Inbox is retained. Notification ${notice.notificationId}: ${reason}${retryPreparation ? ' Read or explicitly notify the original MID if the native queue remains unconfirmed.' : ''}`,
         evidence: { source: 'agentmux', run: notice.key.expectedRun, observedAt: Date.now() } })
+      if (retryPreparation) return 'unclaimed-native-observation'
     }
   }
 
