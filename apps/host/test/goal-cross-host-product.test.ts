@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { crossHostOwner, type CrossHostCleanup } from './helpers/goal-cross-host-fixture.js'
+import { crossHostOwner, trust, type CrossHostCleanup } from './helpers/goal-cross-host-fixture.js'
 import type { AgentMuxSignedMessage } from '../../../packages/core/src/agent-message-federation.js'
 import { normalizeAgentContinuityPolicy } from '../../../packages/core/src/agent-session-recovery/continuity-contract.js'
 import { mkdir, writeFile } from 'node:fs/promises'
@@ -15,14 +15,6 @@ vi.setConfig({ testTimeout: 60_000 })
 const cleanup: CrossHostCleanup = []
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); vi.restoreAllMocks(); vi.unstubAllEnvs() })
 type Owner = Awaited<ReturnType<typeof crossHostOwner>>
-async function trust(source: Owner, target: Owner, purpose: 'message' | 'creation' = 'message') {
-  const a = await source.call(null, ['settings', 'hosts', 'message-trusted-sources', '--host', 'local'])
-  const b = await target.call(null, ['settings', 'hosts', 'message-trusted-sources', '--host', 'local'])
-  return await target.call(null, ['settings', 'hosts', purpose === 'message' ? 'trust-message-source' : 'trust-source', '--host', 'local', '--input', '-'], {
-    sourceRuntimeId: a.authority.runtimeId, publicKey: a.authority.publicKey,
-    targetRuntimeId: b.authority.runtimeId, targetKeyFingerprint: b.authority.fingerprint
-  })
-}
 
 it('uses the real public CLI against two independent semantic Hosts without copying Sessions or configuring a reverse route', async () => {
   const a = await crossHostOwner(cleanup, 'owner-a', ['same-session', 'independent-reviewer'])

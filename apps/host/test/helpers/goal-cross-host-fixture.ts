@@ -112,3 +112,13 @@ export async function crossHostOwner(cleanup: CrossHostCleanup, name: string, id
   return { original, native, configurationPath, socketPath, get rpc() { return rpc }, get reader() { return reader }, get identity() { return identity },
     client: () => host!.client, start, stop, cli, call, cliReceipts, forwarded, loseNextIntakeAck: () => { lostIntakeAck = true }, routes: (value: typeof clients) => { clients = value } }
 }
+
+type CrossHost = Awaited<ReturnType<typeof crossHostOwner>>
+export async function trust(source: CrossHost, target: CrossHost, purpose: 'message' | 'creation' = 'message') {
+  const a = await source.call(null, ['settings', 'hosts', 'message-trusted-sources', '--host', 'local'])
+  const b = await target.call(null, ['settings', 'hosts', 'message-trusted-sources', '--host', 'local'])
+  return await target.call(null, ['settings', 'hosts', purpose === 'message' ? 'trust-message-source' : 'trust-source', '--host', 'local', '--input', '-'], {
+    sourceRuntimeId: a.authority.runtimeId, publicKey: a.authority.publicKey,
+    targetRuntimeId: b.authority.runtimeId, targetKeyFingerprint: b.authority.fingerprint
+  })
+}
