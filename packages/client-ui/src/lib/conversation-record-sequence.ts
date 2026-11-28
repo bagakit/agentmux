@@ -11,6 +11,34 @@ export type ConversationSequenceEntry =
 export type ConversationRecordSequenceRow = ConversationSequenceEntry
   | { kind: 'process'; id: string; records: readonly ConversationRecord[]; entries: readonly ConversationSequenceEntry[] }
 export type ConversationSequence = { rows: readonly ConversationRecordSequenceRow[]; groups: ReadonlyMap<string, string> }
+export type ConversationProcessIndex = { head: string; first: string; groups: readonly string[]; steps: number }
+
+/** A visible index groups headings only. Each member keeps its own original read and placement. */
+export function indexConversationProcessGroups(rows: ConversationSequence['rows'], previous: ReadonlyMap<string, ConversationProcessIndex>,
+  eligible: (insertion: ConversationSequenceInsertion, group: ConversationProcessGroup) => boolean): ReadonlyMap<string, ConversationProcessIndex> {
+  const indices = new Map<string, ConversationProcessIndex>()
+  let groups: string[] = [], steps = 0
+  function flush() {
+    if (groups.length > 1) {
+      const first = groups[0]!, members = new Set(groups)
+      const head = groups.map(id => previous.get(id)?.head).find(id => id !== undefined && members.has(id)) ?? first
+      const index = { head, first, groups, steps }
+      for (const id of groups) indices.set(id, index)
+    }
+    groups = []; steps = 0
+  }
+  for (const row of rows) {
+    const group = row.kind === 'anchor' ? row.insertion.group : undefined
+    if (row.kind !== 'anchor' || !group || group.failureCount || (group.status && group.status !== 'complete') || !eligible(row.insertion, group)) {
+      flush()
+      continue
+    }
+    groups.push(group.id); steps += group.count
+  }
+  flush()
+  return indices
+}
+
 export const conversationPresentationKey = (record: ConversationRecord): string => record.presentationKey ?? record.id
 /** Original peers stay exposed inside a process interval; their Core roles do not change. */
 export const conversationProcessPeer = (record: ConversationRecord): boolean => record.role === 'observation'

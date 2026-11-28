@@ -1,12 +1,13 @@
 import { ConversationOutlineGroup } from './ConversationOutlineGroup.js'
 import type { ConversationGroupTargets, OpenConversationGroup } from '../lib/read-conversation-group.js'
 import type { ConversationProcessGroup } from '@agentmux/core/conversation'
-import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { conversationPresentationKey, conversationProcessPeer, type ConversationSequence, type ConversationSequenceInsertion } from '../lib/conversation-record-sequence.js'
+import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { conversationPresentationKey, conversationProcessPeer, indexConversationProcessGroups, type ConversationProcessIndex, type ConversationSequence, type ConversationSequenceInsertion } from '../lib/conversation-record-sequence.js'
 import type { ConversationRecord } from '../lib/conversation-records.js'
 import { projectConversationMetrics, type ConversationMetricsObservation } from '../lib/conversation-metrics.js'
 import { ConversationMetrics } from './ConversationMetrics.js'
 import { processMembers } from '../lib/conversation-process-members.js'
+import { SemanticIcon } from '../theme/icons.js'
 export type { ConversationProcessMember } from '../lib/conversation-process-members.js'
 
 export type ConversationRecordRenderer = (record: ConversationRecord, wrapBody?: (body: ReactNode) => ReactNode,
@@ -40,7 +41,7 @@ export type ConversationRecordInsertion = ConversationSequenceInsertion & { cont
 
 /** Only accepted rows enter this renderer. Disclosure uses one presentation identity. */
 export function ConversationRecordSequence({ records, sequence, sourceKey, renderRecord, renderProcess, recordBoundary,
-  insertions = [], nativeSourceKey, locatedRecordId, isRecordVisible, openProcessGroup, groupTargets, groupVisible, active = true
+  insertions = [], nativeSourceKey, locatedRecordId, isRecordVisible, openProcessGroup, groupTargets, groupVisible, groupPinned, active = true
 }: {
   records: readonly ConversationRecord[]
   sequence: ConversationSequence
@@ -52,12 +53,45 @@ export function ConversationRecordSequence({ records, sequence, sourceKey, rende
   groupTargets?: ConversationGroupTargets | undefined
   openProcessGroup?: OpenConversationGroup | undefined
   groupVisible?: (id: string) => boolean
+  groupPinned?: ((id: string) => boolean) | undefined
   active?: boolean
   nativeSourceKey?: string
   locatedRecordId?: string | undefined
   isRecordVisible?: (record: ConversationRecord) => boolean
 }) {
   const [disclosure, setDisclosure] = useState<{ source: string; groups: ReadonlyMap<string, boolean>; steps: ReadonlyMap<string, boolean> }>({ source: sourceKey, groups: new Map(), steps: new Map() })
+  const [indexDisclosure, setIndexDisclosure] = useState<{ source: string; open: ReadonlySet<string> }>({ source: sourceKey, open: new Set() })
+  const previousIndices = useRef<{ source: string; indices: ReadonlyMap<string, ConversationProcessIndex> } | null>(null)
+  const indices = indexConversationProcessGroups(sequence.rows,
+    previousIndices.current?.source === sourceKey ? previousIndices.current.indices : new Map(),
+    (insertion, group) => groupVisible?.(group.id) !== false && !groupPinned?.(group.id) && !insertion.peers?.some(peer =>
+      peer.boundary || peer.before.length > 0 || isRecordVisible?.(peer.record) !== false))
+  useLayoutEffect(() => { previousIndices.current = { source: sourceKey, indices } }, [sourceKey, indices])
+  const openIndices = new Set<string>()
+  if (indexDisclosure.source === sourceKey) for (const [id, index] of indices) {
+    if (id === index.first && index.groups.some(member => indexDisclosure.open.has(member))) openIndices.add(index.head)
+  }
+  const setIndexOpen = useCallback((groups: readonly string[], open: boolean) => {
+    setIndexDisclosure(previous => {
+      const next = new Set(previous.source === sourceKey ? previous.open : [])
+      if (groups.every(id => next.has(id) === open)) return previous
+      for (const id of groups) {
+        if (open) next.add(id)
+        else next.delete(id)
+      }
+      return { source: sourceKey, open: next }
+    })
+  }, [sourceKey])
+  const revealIndex = useCallback((id: string) => setIndexOpen([id], true), [setIndexOpen])
+  useEffect(() => {
+    setIndexDisclosure(previous => {
+      if (previous.source !== sourceKey) return { source: sourceKey, open: new Set() }
+      if (!previous.open.size) return previous
+      const open = new Set(sequence.rows.flatMap(row => row.kind === 'anchor' && row.insertion.group && previous.open.has(row.insertion.group.id)
+        ? [row.insertion.group.id] : []))
+      return open.size === previous.open.size ? previous : { source: sourceKey, open }
+    })
+  }, [sourceKey, sequence.rows])
   const choices = disclosure.source === sourceKey ? disclosure : { groups: new Map<string, boolean>(), steps: new Map<string, boolean>() }
   function disclose(ids: readonly string[], expanded: boolean, type: 'groups' | 'steps', onlyUnseen = false): void {
     setDisclosure(previous => {
@@ -109,12 +143,28 @@ export function ConversationRecordSequence({ records, sequence, sourceKey, rende
   const anchors = new Map(insertions.map(entry => [entry.key, entry]))
   const renderAnchor = (key: string) => <div key={JSON.stringify(['anchor', key])} data-conversation-layout-key={JSON.stringify(['anchor', key])}>{anchors.get(key)?.content}</div>
   const renderBoundary = () => <div key={JSON.stringify([sourceKey, 'boundary'])} data-conversation-layout-key={JSON.stringify(['anchor', 'history-boundary'])}>{recordBoundary?.content}</div>
-  return <>{sequence.rows.map(row => {
+  return <>{sequence.rows.flatMap<ReactNode>(row => {
     if (row.kind === 'record') return renderOne(row.record)
     if (row.kind === 'anchor') {
       const { group, key } = row.insertion
-      return group && renderProcess ? <ConversationOutlineGroup key={key} group={group} openReader={openProcessGroup} active={active} targets={groupTargets} peers={row.insertion.peers} renderAnchor={renderAnchor} renderBoundary={renderBoundary}
-        visible={groupVisible?.(group.id) !== false} renderProcess={renderProcess} renderRecord={renderRecord} isRecordVisible={isRecordVisible} /> : renderAnchor(key)
+      if (!group || !renderProcess) return renderAnchor(key)
+      const index = indices.get(group.id)
+      const expanded = index ? openIndices.has(index.head) : false
+      const original = <ConversationOutlineGroup key={key} group={group} openReader={openProcessGroup} active={active} targets={groupTargets} peers={row.insertion.peers} renderAnchor={renderAnchor} renderBoundary={renderBoundary}
+        visible={groupVisible?.(group.id) !== false} indexExpanded={index && expanded} revealIndex={index ? revealIndex : undefined}
+        renderProcess={renderProcess} renderRecord={renderRecord} isRecordVisible={isRecordVisible} />
+      if (!index || index.first !== group.id) return original
+      const indexKey = JSON.stringify(['process-index', index.head])
+      return [<div key={indexKey} className="wf-card wf-card--observation" data-conversation-layout-key={indexKey} data-conversation-process-index="">
+        <div className="wf-observation__header">
+          <button type="button" className="log-fold wf-head" data-conversation-reading-action="" data-compact="true" aria-expanded={expanded}
+            onClick={() => setIndexOpen(index.groups, !expanded)}>
+            <span className="log-fold__node" aria-hidden="true"><SemanticIcon name="navigation.down" size={10} className="wf-chev log-fold__chevron" /></span>
+            <span className="log-fold__label"><span className="wf-observation__label">执行过程</span>
+              <span className="log-fold__steps">{index.groups.length} 段 · {index.steps} 步</span></span>
+          </button>
+        </div>
+      </div>, original]
     }
     if (row.kind === 'boundary') return renderBoundary()
     const hidden = !row.entries.some(entry => entry.kind !== 'record') && !row.records.some(record => {

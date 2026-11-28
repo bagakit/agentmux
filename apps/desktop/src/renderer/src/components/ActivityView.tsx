@@ -1186,6 +1186,7 @@ export function ActivityView({
         page={nativeHistoryPage}
         readActivity={readingWindow.readActivity}
         outline={readingWindow.snapshot?.outline} groupTargets={groupTargets} openProcessGroup={readingWindow.openProcessGroup} readProcessDetail={readingWindow.readProcessDetail}
+        groupPinned={pinnedProcess ? groupId => pinnedProcess === JSON.stringify([processScope, groupId]) : undefined}
         records={conversationRecords}
         originalRecords={originalConversationRecords}
         coverage={conversationCoverage}

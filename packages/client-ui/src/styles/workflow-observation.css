@@ -5,6 +5,8 @@
 .wf-observation__label { color: var(--text-2); font-weight: 560; }
 .wf-observation__header > .wf-head { display: flex; flex: 0 1 auto; align-items: center; gap: var(--sp-2); width: auto; max-width: 100%; min-width: 0; min-height: 24px; margin: 0; padding: 0 var(--sp-2); border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--text-3); box-shadow: none; font: inherit; text-align: left; cursor: pointer; }
 .wf-observation__header > .wf-head:hover { color: var(--text); background: var(--surface-1); }
+[data-conversation-process-index] .wf-head { min-height: var(--conversation-message-action-size, 24px); }
+[data-conversation-process-index-member] { padding-inline-start: var(--sp-5); }
 .wf-observation__header > .wf-head > .log-fold__node { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 16px; height: 16px; border: 0; background: transparent; }
 .wf-observation__header > .wf-head > .log-fold__label { display: flex; flex: 1; flex-wrap: wrap; align-items: center; min-width: 0; gap: var(--sp-1) var(--sp-3); color: var(--text-3); font-size: var(--fs-meta); }
 .wf-observation__header .log-fold__chevron { flex: none; transition: transform var(--dur-fast) ease; }

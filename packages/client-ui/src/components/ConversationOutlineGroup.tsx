@@ -10,14 +10,16 @@ type Page = { revision: string; count: number; nextOffset: number; byPosition: R
 type Request = { cursor: string; revision: string; count: number; offset: number; append: boolean }
 
 /** A disclosed group reads one admitted page of step headers per request, using its own frozen child view. */
-export function ConversationOutlineGroup({ group, active, visible, openReader, peers, targets, renderAnchor, renderBoundary, renderProcess, renderRecord, isRecordVisible }: {
+export function ConversationOutlineGroup({ group, active, visible, indexExpanded, revealIndex, openReader, peers, targets, renderAnchor, renderBoundary, renderProcess, renderRecord, isRecordVisible }: {
   group: ConversationProcessGroup; active: boolean; visible: boolean; openReader?: OpenConversationGroup | undefined
+  indexExpanded?: boolean | undefined; revealIndex?: ((groupId: string) => void) | undefined
   renderAnchor(key: string): ReactNode; renderBoundary(): ReactNode
   peers?: readonly ConversationOutlinePeer[] | undefined; targets?: ConversationGroupTargets | undefined
   renderProcess: ConversationProcessRenderer; renderRecord: ConversationRecordRenderer
   isRecordVisible?: ConversationProcessProps['isRecordVisible']
 }) {
   const [expanded, setExpanded] = useState(false)
+  const [focused, setFocused] = useState(false)
   const [located, setLocated] = useState<string | null>(null)
   const [steps, setSteps] = useState<ReadonlyMap<string, boolean>>(new Map())
   const [page, setPage] = useState<Page | null>(null)
@@ -29,6 +31,7 @@ export function ConversationOutlineGroup({ group, active, visible, openReader, p
     if (!targets || !active) return
     targets.set(group.id, (revision, offset, record) => {
       if (revision !== group.revision || page && page.revision !== revision) return false
+      revealIndex?.(group.id)
       setPage(previous => {
         const byPosition = new Map(previous?.byPosition)
         byPosition.set(group.count - 1 - offset, record)
@@ -40,12 +43,12 @@ export function ConversationOutlineGroup({ group, active, visible, openReader, p
       return true
     })
     return () => { targets.delete(group.id) }
-  }, [targets, group.id, group.count, group.revision, page?.revision, active, visible])
+  }, [targets, group.id, group.count, group.revision, page?.revision, active, visible, revealIndex])
   const cursor = request?.cursor ?? (!page ? group.read : null)
   const revision = request?.revision ?? group.revision
   const append = request?.append ?? false
   const count = request?.count ?? group.count, offset = request?.offset ?? 0
-  const showGroup = visible || located !== null
+  const showGroup = visible && (indexExpanded !== false || expanded || focused) || located !== null
   useEffect(() => {
     if (!active || !showGroup || !expanded || !cursor || error) return
     if (!openReader) { setError('当前无法读取这个过程的原步骤。'); return }
@@ -93,7 +96,9 @@ export function ConversationOutlineGroup({ group, active, visible, openReader, p
   </> : null
   const hidden = !showGroup && !peers?.some(peer => isRecordVisible?.(peer.record) !== false)
   return <div data-conversation-layout-key={JSON.stringify(['anchor', group.id])} data-conversation-process-key={group.id}
-    data-conversation-process-group={group.id} data-conversation-process-members={JSON.stringify(processMembers(records))} hidden={hidden} inert={hidden}>
+    data-conversation-process-group={group.id} data-conversation-process-members={JSON.stringify(processMembers(records))}
+    data-conversation-process-index-member={indexExpanded === undefined ? undefined : ''} hidden={hidden} inert={hidden}
+    onFocusCapture={() => setFocused(true)} onBlurCapture={event => { if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false) }}>
     {renderProcess({ id: group.id, group, hideGroupSummary: !showGroup, records, disclosure, controls, entries,
       ...(isRecordVisible ? { isRecordVisible } : {}),
       renderRecord: (record, wrap, choice) => renderRecord(record, wrap, choice ?? disclosure) })}
