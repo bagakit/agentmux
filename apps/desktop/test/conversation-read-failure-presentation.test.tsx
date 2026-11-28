@@ -190,8 +190,10 @@ it('accepted conversation text and selection survive failed catch-up behind one 
   expect(h.host.querySelector('[data-agent-surface-mode="terminal"]')).not.toBeNull()
   let failed = true
   const changes = vi.mocked(api.conversation.readConversationChanges)
-  const original = (input: Parameters<typeof changes>[0]) =>
+  const original = (input: Pick<Parameters<typeof changes>[0], 'hostId' | 'agentSessionId' | 'processDetails'>) =>
     input.hostId === 'local' && input.agentSessionId === h.agent.id && input.processDetails === 'outline'
+  const windows = vi.mocked(api.conversation.readAgentConversation)
+  const beforeCatchUp = windows.mock.calls.length
   changes.mockClear().mockImplementation(async (...args) => {
     if (failed && original(args[0])) throw new Error('Original source read temporarily unavailable')
     return h.port.readConversationChanges(...args)
@@ -217,6 +219,7 @@ it('accepted conversation text and selection survive failed catch-up behind one 
   const retries = changes.mock.calls.slice(failedCount).map(([input]) => input).filter(original)
   expect(retries.length).toBeGreaterThan(0)
   for (const input of retries) expect(failures).toContainEqual(input)
+  expect(windows.mock.calls.slice(beforeCatchUp).map(([input]) => input).filter(original)).toEqual([])
   expect(selected.isConnected).toBe(true); expect(getSelection()!.toString()).toBe('selected words')
   await h.unchanged()
 })
