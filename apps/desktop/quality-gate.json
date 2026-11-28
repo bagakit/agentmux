@@ -29,6 +29,7 @@
     "conversation-opening-context": "apps/desktop/test/conversation-coverage-batch.test.tsx",
     "ruler-preview-cost": "apps/desktop/test/conversation-keyframes.test.tsx",
     "visible-conversation-latest": "apps/desktop/test/conversation-latest-auto.integration.test.tsx",
+    "conversation-original-source-recovery": "apps/desktop/test/transient-history-source-recovery.integration.test.tsx",
     "focus-task-and-resume-presentation": "apps/desktop/test/focus-recovery-classification.test.tsx",
     "focus-resume-cards-and-list-capture": "apps/desktop/scripts/capture-focus-disconnected-recovery.mjs",
     "fork-derived-page": "apps/desktop/test/current-agent-fork-ui.test.tsx",
@@ -146,6 +147,7 @@
       "conversation-tail-intent",
       "conversation-opening-context",
       "visible-conversation-latest",
+      "conversation-original-source-recovery",
       "fork-derived-page",
       "focus-fork-hover-capture",
       "fork-derived-capture",
@@ -194,5 +196,5 @@
       "file-thumbnail-lifetime"
     ]
   },
-  "revision": "7f3fb9f10e4d11e6aeaf542d111f4288db867e573b6198df6d9fedc4b6f7e169"
+  "revision": "7dee51e8b17f4ee0c6e8ee3b7458e63e72c70bb04603fc681303038de647b0a7"
 }
