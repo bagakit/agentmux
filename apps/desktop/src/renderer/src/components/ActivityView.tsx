@@ -1248,7 +1248,8 @@ export function ActivityView({
           intent: readingWindow.presentationIntent }}
         page={nativeHistoryPage}
         readActivity={readingWindow.readActivity}
-        outline={readingWindow.snapshot?.outline} groupTargets={groupTargets} registerGroup={registerGroup} onReadingSequence={setRulerSequence}
+        outline={readingWindow.snapshot?.outline} groupTargets={groupTargets} registerGroup={registerGroup}
+        {...(acceptedGroups.size ? { onReadingSequence: setRulerSequence } : {})}
         openProcessGroup={readingWindow.openProcessGroup} readProcessDetail={readingWindow.readProcessDetail}
         groupPinned={pinnedProcess ? groupId => pinnedProcess === JSON.stringify([processScope, groupId]) : undefined}
         records={conversationRecords}
