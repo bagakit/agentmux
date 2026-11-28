@@ -86,8 +86,16 @@ it('keeps the original semantic owner and durable metadata readable while offici
   const cliEnv = objectCliEnvironment(root, {
     AGENTMUX_RUNTIME_DIRECTORY: join(root, 'runtime'), AGENTMUX_AGENT_SESSION_STORE: join(root, 'state', 'sessions.json')
   })
+  // The status client must reach the running owner even if the local service cannot load.
+  const withoutServer = join(root, 'without-server.mjs')
+  await writeFile(withoutServer, `import { registerHooks } from 'node:module'
+    registerHooks({ load(url, context, next) {
+      if (url.endsWith('/headless-runtime.js') || url.endsWith('/storage-recovery-maintenance.js'))
+        throw Error('Server module unavailable to the status client: ' + url)
+      return next(url, context)
+    } })`)
   const status = await promisify(execFile)(process.execPath,
-    [resolve(import.meta.dirname, '../dist/headless-runtime-cli.js'), '--endpoint', `unix:${join(root, 'runtime', 'control.sock')}`, 'status'],
+    ['--import', withoutServer, resolve(selectedPackage, 'dist/headless-runtime-cli.js'), '--endpoint', `unix:${join(root, 'runtime', 'control.sock')}`, 'status'],
     { env: cliEnv, timeout: 2000 })
   expect(JSON.parse(status.stdout).result.owner).toMatchObject({ ...fence, ctxmux: null })
   expect((await rpc.call('space.state', {})).state?.graph.regions).toEqual([{ regionId: 'original-region', tabId: 'original-tab', kind: 'agent',
