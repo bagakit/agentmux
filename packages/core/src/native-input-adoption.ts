@@ -32,6 +32,7 @@ export async function confirmNativeInputAdoption(item: AgentSessionHistoryItem, 
   readClaim: (key: AgentPromptInputKey) => Promise<AgentPromptSubmissionRecord | null>, signal?: AbortSignal): Promise<AgentSessionHistoryItem> {
   const native = item.conversation?.nativeInput
   const { adoptedInput: _untrusted, ...conversation } = item.conversation ?? {}
+  if (native?.textMessage) delete conversation.nativeInput
   // A previously projected user-observation link is qualified again against this read's claim.
   if (native?.userMessageRecordId !== undefined) delete conversation.sameEvent
   const original = item.conversation ? { ...item, conversation } : item
@@ -64,7 +65,7 @@ export async function confirmNativeInputAdoption(item: AgentSessionHistoryItem, 
       return { ...original, conversation: remaining }
     }
   }
-  if (!native) return original
+  if (!native || native.textMessage) return original
   const key = nativeInputCorrelationKey(native.clientCorrelation)
   if (!key && !native.clientCorrelation.startsWith('amux-input-v1.')) return original
   const unconfirmed = (): AgentSessionHistoryItem => ({ ...original, conversationDiagnostic: { code: 'CONVERSATION_INPUT_ADOPTION_UNCONFIRMED',
