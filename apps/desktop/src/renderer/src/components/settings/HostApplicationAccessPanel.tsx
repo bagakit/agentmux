@@ -13,8 +13,36 @@ import { ConfirmationDialog } from '../ConfirmationDialog'
 type DraftEndpoint = ApplicationAccessEndpoint & { argumentsText: string }
 type Draft = { id: string; revision: string | null; label: string; applicationId: string; accountId: string;
   scopesText: string; source: DraftEndpoint; target: DraftEndpoint }
-type PendingRequest = { id: string; profileId: string; planId: string; applicationId: string; scopes: string[];
-  target: Pick<ApplicationAccessEndpoint, 'hostId' | 'runtimeId' | 'osAccount'> }
+type AccessIntent = Pick<ApplicationAccessOperation, 'operationId' | 'profileId' | 'planId' | 'configurationRevision' |
+  'applicationId' | 'accountId' | 'source' | 'target' | 'scopes'>
+type AccessRow = ApplicationAccessOperation | (AccessIntent & { status?: undefined })
+
+function endpointIdentity({ hostId, runtimeId, osAccount }: ApplicationAccessEndpoint): AccessIntent['target'] {
+  return { hostId, runtimeId, osAccount }
+}
+function sameIntent(a: AccessIntent, b: AccessIntent): boolean {
+  return a.operationId === b.operationId && a.profileId === b.profileId && a.planId === b.planId &&
+    a.configurationRevision === b.configurationRevision && a.applicationId === b.applicationId && a.accountId === b.accountId &&
+    configValuesEqual(a.source, b.source) && configValuesEqual(a.target, b.target) && configValuesEqual(a.scopes, b.scopes)
+}
+function unresolvedAccess(row: AccessRow): boolean {
+  return row.status === undefined || row.status === 'pending' || row.status === 'unknown'
+}
+
+// The original intent occupies one row until its own receipt replaces it. A list can omit
+// older completed operations, but absence cannot settle a request whose response was lost.
+function reconcileAccess(previous: AccessRow[], incoming: ApplicationAccessOperation[], refresh: boolean): AccessRow[] {
+  const remaining = new Map(previous.map(row => [row.operationId, row]))
+  const rows: AccessRow[] = []
+  for (const result of incoming) {
+    const prior = remaining.get(result.operationId)
+    remaining.delete(result.operationId)
+    rows.push(prior && (!sameIntent(prior, result) || !unresolvedAccess(prior) && unresolvedAccess(result)) ? prior : result)
+  }
+  for (const row of remaining.values()) if (!refresh || unresolvedAccess(row)) rows.push(row)
+  return rows
+}
+
 const dispositionText: Record<ApplicationAccessPlan['disposition'], string> = {
   transfer: 'Ready to synchronize', reuse: 'Target access can be reused', 'source-login-required': 'Sign in at the source first',
   'target-login-required': 'Sign in on the target', conflict: 'The target uses another account',
@@ -45,12 +73,11 @@ export function HostApplicationAccessPanel({ host, committed, hosts, active }: {
   host: HostConfig; committed: HostConfig | undefined; hosts: HostConfig[]; active: boolean
 }) {
   const [configurations, setConfigurations] = useState<ApplicationAccessConfiguration[]>([])
-  const [operations, setOperations] = useState<ApplicationAccessOperation[]>([])
+  const [rows, setRows] = useState<AccessRow[]>([])
   const [selected, setSelected] = useState<string | null>(null)
   const [draft, setDraft] = useState<Draft | null>(null)
   const [plan, setPlan] = useState<ApplicationAccessPlan | null>(null)
   const [stalePlanId, setStalePlanId] = useState<string | null>(null)
-  const [requested, setRequested] = useState<PendingRequest | null>(null)
   const [operationId, setOperationId] = useState<string | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
   const [loaded, setLoaded] = useState(false)
@@ -61,16 +88,17 @@ export function HostApplicationAccessPanel({ host, committed, hosts, active }: {
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; ++readEpoch.current } }, [])
   const saved = committed !== undefined && configValuesEqual(host, committed)
   const configuration = configurations.find(item => item.profileId === selected)
+  const operations = rows.filter((row): row is ApplicationAccessOperation => row.status !== undefined)
   const operation = operations.find(item => item.operationId === operationId)
   const matchingPlan = plan?.profileId === selected ? plan : null
   const currentPlan = matchingPlan && matchingPlan.configurationRevision === configuration?.revision && matchingPlan.planId !== stalePlanId
-  const usedPlan = matchingPlan && (operations.some(item => item.planId === matchingPlan.planId) || requested?.planId === matchingPlan.planId)
+  const usedPlan = matchingPlan && rows.some(item => item.planId === matchingPlan.planId)
   const overlapsCurrent = (item: Pick<ApplicationAccessOperation, 'target' | 'applicationId' | 'scopes'>): boolean => {
     const p = configuration?.profile
     return !!p && item.target.runtimeId === p.target.runtimeId && item.target.osAccount === p.target.osAccount &&
       item.applicationId === p.applicationId && item.scopes.some(scope => p.scopes.includes(scope))
   }
-  const unresolved = operations.some(item => (item.status === 'pending' || item.status === 'unknown') && overlapsCurrent(item)) || !!requested && overlapsCurrent(requested)
+  const unresolved = rows.some(item => unresolvedAccess(item) && overlapsCurrent(item))
   const hostName = (id: string) => hosts.find(item => item.id === id)?.label ?? id
 
   async function read(): Promise<void> {
@@ -78,7 +106,7 @@ export function HostApplicationAccessPanel({ host, committed, hosts, active }: {
     try {
       const next = await api.applications.call('settings.applications.ls', { hostId: host.id })
       if (!mounted.current || epoch !== readEpoch.current) return
-      setConfigurations(next.configurations); setOperations(next.operations); setLoaded(true)
+      setConfigurations(next.configurations); setRows(current => reconcileAccess(current, next.operations, true)); setLoaded(true)
       setSelected(previous => previous ?? next.configurations[0]?.profileId ?? null)
       setOperationId(previous => previous ?? next.operations[0]?.operationId ?? null)
       setError(null)
@@ -114,35 +142,39 @@ export function HostApplicationAccessPanel({ host, committed, hosts, active }: {
     const result = await api.applications.call('settings.applications.plan', { profileId: configuration.profileId, expectedRevision: configuration.revision })
     if (mounted.current) { setPlan(result); setStalePlanId(null) }
   }
-  function acceptOperation(result: ApplicationAccessOperation): void {
+  function acceptOperation(original: AccessIntent, result: ApplicationAccessOperation): void {
     if (!mounted.current) return
+    if (!sameIntent(original, result)) {
+      setError('The response does not match the original request. Check the original operation again.')
+      return
+    }
     ++readEpoch.current
-    setOperations(current => [result, ...current.filter(item => item.operationId !== result.operationId)])
+    setRows(current => reconcileAccess(current, [result], false))
     setOperationId(result.operationId)
-    setRequested(current => current?.id === result.operationId ? null : current)
   }
   async function apply(): Promise<void> {
     if (!configuration || !matchingPlan || !currentPlan || usedPlan || unresolved) return
     const p = configuration.profile
-    const intent: PendingRequest = { id: mintObjectId(), profileId: matchingPlan.profileId, planId: matchingPlan.planId,
-      applicationId: p.applicationId, scopes: [...p.scopes], target: { hostId: p.target.hostId, runtimeId: p.target.runtimeId, osAccount: p.target.osAccount } }
+    const intent: AccessIntent = { operationId: mintObjectId(), profileId: matchingPlan.profileId, planId: matchingPlan.planId,
+      configurationRevision: configuration.revision, applicationId: p.applicationId, accountId: p.accountId,
+      scopes: [...p.scopes], source: endpointIdentity(p.source), target: endpointIdentity(p.target) }
     ++readEpoch.current
-    setRequested(intent); setOperationId(intent.id)
+    setRows(current => [intent, ...current]); setOperationId(intent.operationId)
     // Keep this exact ID if the response is lost. Reading it must never become another apply.
     try {
-      const result = await api.applications.call('settings.applications.apply', { profileId: intent.profileId, planId: matchingPlan.planId, operationId: intent.id })
-      acceptOperation(result)
+      const result = await api.applications.call('settings.applications.apply', { profileId: intent.profileId, planId: intent.planId, operationId: intent.operationId })
+      acceptOperation(intent, result)
     } catch (failure) {
       const code = failure && typeof failure === 'object' && 'code' in failure ? failure.code : undefined
       if (mounted.current && typeof code === 'string' && APPLICATION_ACCESS_NOT_APPLIED_CODES.includes(code)) {
-        setRequested(current => current?.id === intent.id ? null : current)
+        setRows(current => current.filter(row => row !== intent))
         setStalePlanId(matchingPlan.planId)
       }
       throw failure
     }
   }
-  async function inspectOriginal(id: string): Promise<void> {
-    acceptOperation(await api.applications.call('settings.applications.operation', { operationId: id }))
+  async function inspectOriginal(original: AccessIntent): Promise<void> {
+    acceptOperation(original, await api.applications.call('settings.applications.operation', { operationId: original.operationId }))
   }
 
   return <section className="application-access" data-application-host={host.id} aria-label="Application account synchronization">
@@ -189,14 +221,14 @@ export function HostApplicationAccessPanel({ host, committed, hosts, active }: {
       key={item.operationId} type="button" aria-pressed={item.operationId === operationId} onClick={() => setOperationId(item.operationId)}>
       <span>{item.applicationId} · {item.accountId}</span><span>{item.status === 'succeeded' ? 'Verified' : item.status === 'unknown' ? 'Result unconfirmed' : item.status === 'pending' ? 'In progress' : 'Not completed'}</span>
     </button>)}</div></div> : null}
-    {requested && !operations.some(item => item.operationId === requested.id) ? <div className="application-access__result" role="status"><strong>Synchronization result not confirmed</strong>
+    {rows.filter(row => row.status === undefined).map(requested => <div key={requested.operationId} className="application-access__result" role="status"><strong>Synchronization result not confirmed</strong>
       <p>The original request is retained. Check its result before making another transfer.</p><Button type="button" disabled={!!busy}
-        onClick={() => void perform('Checking original operation', () => inspectOriginal(requested.id))}>Check original operation</Button><details><summary>Original request</summary><code>{requested.id}</code></details></div> : null}
+        onClick={() => void perform('Checking original operation', () => inspectOriginal(requested))}>Check original operation</Button><details><summary>Original request</summary><code>{requested.operationId}</code></details></div>)}
     {operation ? <div className="application-access__result" role="status"><strong>{operation.status === 'succeeded' ? 'Target account and scopes verified' : operation.status === 'unknown' ? 'Synchronization result not confirmed' : operation.status === 'pending' ? 'Synchronization in progress' : 'Synchronization not completed'}</strong>
       <p>{operation.accountId} · {operation.scopes.join(' · ')}</p><p>Last confirmed stage: {operation.stage.replaceAll('-', ' ')}</p>
       <time dateTime={operation.updatedAt}>{new Date(operation.updatedAt).toLocaleString()}</time>
       {operation.cause ? <p>{operation.cause.message}</p> : null}
-      {operation.status !== 'succeeded' ? <Button type="button" disabled={!!busy} onClick={() => void perform('Checking original operation', () => inspectOriginal(operation.operationId))}>Check original operation</Button> : null}
+      {operation.status !== 'succeeded' ? <Button type="button" disabled={!!busy} onClick={() => void perform('Checking original operation', () => inspectOriginal(operation))}>Check original operation</Button> : null}
       <details><summary>Operation details</summary><dl><div><dt>Original operation</dt><dd><code>{operation.operationId}</code></dd></div>
         <div><dt>Source</dt><dd>{operation.source.hostId} · {operation.source.osAccount}</dd></div><div><dt>Target</dt><dd>{operation.target.hostId} · {operation.target.osAccount}</dd></div></dl></details>
     </div> : null}
