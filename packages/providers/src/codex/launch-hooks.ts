@@ -42,28 +42,32 @@ export function codexHookTrustBypassed(args: readonly string[]): boolean {
   return false
 }
 
-export function createCodexLaunchHooks({ HOOK_COMMAND_TIMEOUT_SECONDS, runScopedHookCommand }: {
+export function createCodexLaunchHooks({ HOOK_COMMAND_TIMEOUT_SECONDS, runScopedHookCommand, retainedLaunchCommand }: {
   HOOK_COMMAND_TIMEOUT_SECONDS: number
   runScopedHookCommand(providerId: 'codex'): string
+  retainedLaunchCommand?: string
 }) {
   /** Native effective values: a permission callback waits for the person; Interrupt is capped at 3s. */
-  function codexManagedHooks(): Record<(typeof CODEX_HOOK_EVENTS)[number], HookGroup[]> {
-    const command = runScopedHookCommand('codex')
+  function groupsWithCommand(command: string): Record<(typeof CODEX_HOOK_EVENTS)[number], HookGroup[]> {
     return Object.fromEntries(CODEX_HOOK_EVENTS.map(event => [event, [{
       ...(event === 'SessionStart' ? { matcher: 'startup|resume|clear|compact' } : {}),
       hooks: [{ type: 'command', command, timeout: event === 'PermissionRequest' ? PERMISSION_TIMEOUT_SECONDS
         : event === 'Interrupt' ? INTERRUPT_TIMEOUT_SECONDS : HOOK_COMMAND_TIMEOUT_SECONDS }]
-    }]])) as ReturnType<typeof codexManagedHooks>
+    }]])) as ReturnType<typeof groupsWithCommand>
   }
+
+  function codexManagedHooks() { return groupsWithCommand(runScopedHookCommand('codex')) }
 
   /** The same declarations feed launch, the native reader and managed-server qualification. */
   function codexManagedHookConfigs(): string[] {
     return Object.entries(codexManagedHooks()).map(([event, groups]) => `hooks.${event}=${inline(groups)}`)
   }
 
-  function isCodexManagedHookConfig(value: string): boolean {
-    return codexManagedHookConfigs().includes(value)
-  }
+  const retainedGroups = new Map(Object.entries(retainedLaunchCommand === undefined ? {} : groupsWithCommand(retainedLaunchCommand))
+    .map(([event, groups]) => [event, inline(groups[0]!)]))
+  const retainedConfigs = new Set([...retainedGroups].map(([event, group]) => `hooks.${event}=[${group}]`))
+  const managedConfigs = new Set(codexManagedHookConfigs())
+  function isCodexManagedHookConfig(value: string): boolean { return managedConfigs.has(value) || retainedConfigs.has(value) }
 
   /**
    * Session flags replace an event's entire array. Preserve the last effective user array before
@@ -72,8 +76,10 @@ export function createCodexLaunchHooks({ HOOK_COMMAND_TIMEOUT_SECONDS, runScoped
    */
   function withCodexLaunchHooks(args: readonly string[]): { args: string[]; issue?: string } {
     let overrides: Record<string, TomlValue> = {}
+    const replacedFlags = new Set<number>()
     try {
       for (let index = 0; index < args.length; index += 1) {
+        const flagIndex = index
         const arg = args[index]!
         if (arg === '--') return { args: [...args], issue: 'The configured Codex argument boundary is opaque; the original arguments were retained.' }
         const config = arg === '-c' || arg === '--config' ? args[++index]
@@ -95,6 +101,10 @@ export function createCodexLaunchHooks({ HOOK_COMMAND_TIMEOUT_SECONDS, runScoped
           return { args: [...args], issue: 'The configured Codex hooks override is not a table.' }
         }
         overrides = key === 0 ? { ...hooks } : { ...overrides, ...hooks }
+        if (retainedConfigs.has(config)) {
+          replacedFlags.add(flagIndex)
+          replacedFlags.add(index)
+        }
       }
       const flags: string[] = []
       let complete = true
@@ -103,13 +113,24 @@ export function createCodexLaunchHooks({ HOOK_COMMAND_TIMEOUT_SECONDS, runScoped
         if (existing !== undefined && !Array.isArray(existing)) {
           return { args: [...args], issue: `The configured Codex hooks.${event} override is not an array.` }
         }
-        const groups = existing ?? []
-        const present = groups.some(group => inline(group) === inline(owned[0]!))
-        complete &&= present
+        const originalGroups = existing ?? []
+        const retained = retainedGroups.get(event)
+        const ownedGroup = inline(owned[0]!)
+        let present = originalGroups.some(group => inline(group) === ownedGroup)
+        let replaced = false
+        const groups = retained === undefined ? originalGroups : originalGroups.flatMap(group => {
+          if (inline(group) !== retained) return [group]
+          replaced = true
+          if (present) return []
+          present = true
+          return owned
+        })
+        complete &&= present && !replaced
         const declaration = present ? groups : [...groups, ...owned]
         flags.push('-c', `hooks.${event}=${inline(declaration)}`)
       }
-      return { args: complete ? [...args] : [...args, ...flags] }
+      const effectiveArgs = args.filter((_, index) => !replacedFlags.has(index))
+      return { args: complete ? effectiveArgs : [...effectiveArgs, ...flags] }
     } catch {
       return { args: [...args], issue: 'The configured Codex Hook session flags could not be interpreted; the original flags were retained.' }
     }
