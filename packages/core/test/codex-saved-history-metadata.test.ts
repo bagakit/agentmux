@@ -1,13 +1,14 @@
 import { appendFile, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { createHash } from 'node:crypto'
 import { afterEach, expect, it, vi } from 'vitest'
 import { AgentMuxClient } from '../src/client.js'
 import { AgentMuxFileAgentSessionStore } from '../src/agent-session-store.js'
 import { AgentMuxControlServer } from '../src/public-rpc-server.js'
 import { connectAgentMuxRpc } from '../src/public-rpc-client.js'
 import { consumeConversationWindowPage, projectConversationRecords } from '../src/conversation.js'
-import { readCodexSavedSessionHistoryRecord } from '../src/providers/codex-history-reader.js'
+import { readCodexSavedSessionHistoryPage, readCodexSavedSessionHistoryRecord } from '../src/providers/codex-history-reader.js'
 import { fixtureEpoch } from './helpers/fixture-values.js'
 import { objectCliEnvironment, runCompiledObjectCli } from './helpers/object-cli-rpc.js'
 import { settledConversationOpening } from './helpers/settled-conversation-opening.js'
@@ -68,6 +69,120 @@ async function createFixture(rows: unknown[], mode?: 'paginated') {
     nativeBefore: await readFile(transcriptPath), unifiedCapturedRead: false }
   return value
 }
+
+function compactionPayload(records = 130) {
+  return { message: '', replacement_history: Array.from({ length: records }, (_, index) => ({
+    type: 'message', role: 'user', content: [{ type: 'input_text', text: index + '中'.repeat(12_000) }]
+  })) }
+}
+
+it('reads saved Codex dialogue across a model compaction larger than the materialized page', async () => {
+  const payload = compactionPayload()
+  // Object field order is immaterial. This also makes type known only after its large payload.
+  const compacted = { timestamp: iso(AT), payload, type: 'compacted' }
+  const f = await fixture([message('before'), compacted, message('after')])
+  const original = await readFile(f.transcriptPath)
+  const compactedStart = original.indexOf(Buffer.from(JSON.stringify(compacted)))
+  expect(compactedStart).toBeGreaterThan(0)
+  expect(Buffer.byteLength(JSON.stringify(payload))).toBeGreaterThan(4 * 1024 * 1024)
+  const first = await f.client.sessionHistoryPage(f.session.agentSessionId, { limit: 2 })
+  const id = 'codex-record:' + compactedStart
+  const summary = { id, kind: 'activity', contentParts: [{ kind: 'text', text: '', contentEligibility: 'private' }] }
+  expect(first.items).toMatchObject([summary, { id: 'after' }])
+  const earlier = await f.client.sessionHistoryPage(f.session.agentSessionId, { limit: 1, cursor: first.nextCursor! })
+  expect(earlier.items).toMatchObject([{ id: 'before' }])
+  const target = { source: SOURCE, transcriptPath: f.transcriptPath, workspacePath: f.root,
+    command: 'unused', args: [], env: {}, signal: new AbortController().signal }
+  const exact = await readCodexSavedSessionHistoryRecord({ ...target, recordId: id })
+  expect(exact).toMatchObject(summary)
+  expect((await readFile(f.transcriptPath)).equals(original)).toBe(true)
+})
+
+it('continues original Codex changes across model compaction without narrowing other records', async () => {
+  const f = await fixture([message('before')])
+  const checkpoint = await f.client.sessionHistoryCheckpoint(f.session.agentSessionId)
+  const retained = { replacement_history: ['Ordinary unknown payload remains available'], message: 'Known only to its own record' }
+  const compacted = { type: 'compacted', timestamp: iso(AT), payload: { ...compactionPayload(520), message: 'Original private summary.' } }
+  await appendFile(f.transcriptPath, jsonl([
+    compacted, { type: 'unknown-native', payload: retained }, message('after')
+  ]))
+  const page = await f.client.readSessionHistoryChanges(f.session.agentSessionId, { checkpoint })
+  expect(page.items).toMatchObject([
+    { title: 'compacted', contentParts: [{ kind: 'text', text: compacted.payload.message, contentEligibility: 'private' }] },
+    { title: 'unknown-native', contentParts: [{ kind: 'text', text: JSON.stringify(retained), contentEligibility: 'unconfirmed' }] },
+    { id: 'after' }
+  ])
+  expect(page.digests?.[page.items[0]!.id]).toBe(createHash('sha256').update(JSON.stringify(compacted)).digest('hex'))
+})
+
+it('keeps malformed JSON in a projected compacted array an explicit source error', async () => {
+  const f = await fixture([message('before')])
+  await appendFile(f.transcriptPath, '{"type":"compacted","payload":{"message":"","replacement_history":[{"type":}]}}\n')
+  await expect(f.client.sessionHistoryPage(f.session.agentSessionId, { limit: 1 }))
+    .rejects.toMatchObject({ code: 'AGENT_SESSION_HISTORY_INVALID_TRANSCRIPT' })
+})
+
+it('pages valid saved Codex messages whose aggregate exceeds one materialized page', async () => {
+  const ids = Array.from({ length: 7 }, (_, index) => 'bounded-reply-' + index)
+  const body = '正文。'.repeat(85_000)
+  expect(Buffer.byteLength(body) * ids.length).toBeGreaterThan(4 * 1024 * 1024)
+  const f = await fixture(ids.map(id => message(id, { content: [{ type: 'output_text', text: body + id }] })))
+  const first = await f.client.sessionHistoryPage(f.session.agentSessionId, { limit: 100 })
+  expect(first.nextCursor).not.toBeNull()
+  const older = await f.client.sessionHistoryPage(f.session.agentSessionId, { limit: 100, cursor: first.nextCursor! })
+  expect(older.nextCursor).toBeNull()
+  const originals = [...older.items, ...first.items]
+  expect(originals.map(item => item.id)).toEqual(ids)
+  for (const item of originals) expect(item.contentParts).toEqual([{ kind: 'text', text: body + item.id, contentEligibility: 'public' }])
+})
+
+it('uses the actual reverse page envelope for originals close to its byte limit', async () => {
+  const body = '中'.repeat(691_000)
+  const f = await fixture(['near-limit-first', 'near-limit-second'].map(id =>
+    message(id, { content: [{ type: 'output_text', text: body + id }] })))
+  const page = await f.client.sessionHistoryPage(f.session.agentSessionId, { limit: 100 })
+  expect(page.items.map(item => item.id)).toEqual(['near-limit-first', 'near-limit-second'])
+  const bytes = Buffer.byteLength(JSON.stringify(page))
+  expect(bytes).toBeGreaterThan(4 * 1024 * 1024 - 64 * 1024)
+  expect(bytes).toBeLessThan(4 * 1024 * 1024)
+})
+
+it('replays an accepted reverse page without a partially appended record', async () => {
+  const f = await fixture([message('complete')])
+  const later = JSON.stringify(message('later'))
+  await appendFile(f.transcriptPath, later.slice(0, -1))
+  const context = { source: SOURCE, transcriptPath: f.transcriptPath, workspacePath: f.root,
+    command: 'unused', args: [], env: {}, signal: new AbortController().signal, limit: 1 }
+  const page = await readCodexSavedSessionHistoryPage(context)
+  expect(page.items.map(item => item.id)).toEqual(['complete'])
+  await appendFile(f.transcriptPath, later.slice(-1) + '\n')
+  const replay = await readCodexSavedSessionHistoryPage({ ...context, cursor: page.replayCursor })
+  expect(replay.items).toEqual(page.items)
+  const fresh = await readCodexSavedSessionHistoryPage(context)
+  expect(fresh.items.map(item => item.id)).toEqual(['later'])
+})
+
+it('a single visible Codex text larger than one page stays addressable at its original record', async () => {
+  const body = '正文。'.repeat(480_000)
+  const f = await fixture([message('large-visible-reply', { content: [{ type: 'output_text', text: body }] })])
+  const page = await f.client.sessionHistoryPage(f.session.agentSessionId, { limit: 1 })
+  const original = page.items[0]!
+  expect(original.id).toBe('large-visible-reply')
+  const part = original.contentParts[0]!
+  expect(part).toMatchObject({ kind: 'resource', resourceType: 'text', contentEligibility: 'public',
+    content: { encoding: 'json-utf8', kind: 'text', byteLength: expect.any(Number) } })
+  if (part.kind !== 'resource') throw Error('Expected the original text resource')
+  expect(part.content?.byteLength).toBeGreaterThan(4 * 1024 * 1024)
+  const expected = Buffer.from(JSON.stringify({ kind: 'text', text: body, contentEligibility: 'public' }))
+  const maxBytes = 1024
+  for (const offsetBytes of [0, expected.length - maxBytes]) {
+    const reply = await f.client.sessionHistoryResource(f.session.agentSessionId, { source: page.source,
+      recordId: original.id, partIndex: 0, expectedReference: part.reference, maxBytes, offsetBytes })
+    expect(reply.result).toMatchObject({ status: 'fragment', offsetBytes, totalBytes: expected.length,
+      sha256: createHash('sha256').update(expected).digest('hex'),
+      dataBase64: expected.subarray(offsetBytes, offsetBytes + maxBytes).toString('base64') })
+  }
+})
 
 it('retains saved message times and structured turns through public pages, projection and exact original reads', async () => {
   const f = await fixture([

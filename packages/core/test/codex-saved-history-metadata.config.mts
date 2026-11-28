@@ -11,7 +11,13 @@ const mutations: Record<string, [string, string]> = {
   'drop-time': ['{ startedAt: timestamp }', '{ timestamp }'],
   'drop-message-turn': [' : directTurnId ?? messageTurnId', ' : directTurnId'],
   'promote-model-context-copy': ['paginated && await retainedModelContext(reader, entry, nativeSessionId)', 'false'],
-  'ignore-turn-conflict': ['directTurnId && messageTurnId && directTurnId !== messageTurnId', 'false']
+  'ignore-turn-conflict': ['directTurnId && messageTurnId && directTurnId !== messageTurnId', 'false'],
+  'assemble-compaction-arrays': ['NativeJsonlHistoryReader.open({ ...context, recordProjection })', 'NativeJsonlHistoryReader.open(context)'],
+  'collect-oversized-page': ['body => reader.acceptHistoryItem(body, { changesCursor, replayCursor })', '() => true'],
+  'count-optional-details-as-body': ['if (!admit(body)) return false', 'if (!admit(item)) return false'],
+  'reserve-unused-page-bytes': ['reader.acceptHistoryItem(body, { changesCursor, replayCursor })', 'reader.acceptHistoryItem(body)'],
+  'freeze-before-complete-tail': ['let entry = await reader.readPrevious()\n      const changesCursor = await reader.historyChangesCursor(), replayCursor = await reader.historyReplayCursor()',
+    'const changesCursor = await reader.historyChangesCursor(), replayCursor = await reader.historyReplayCursor()\n      let entry = await reader.readPrevious()']
 }
 export default defineConfig({ ...original, root,
   resolve: { ...original.resolve, alias: [
@@ -35,6 +41,9 @@ export default defineConfig({ ...original, root,
       loadedSHA256: createHash('sha256').update(code).digest('hex'), transformed: source !== code, mutation }) + '\n')
     if (source !== code) return { code, map: null }
   }
-}], test: { ...original.test, globalSetup: [], include: ['packages/core/test/codex-saved-history-metadata.test.ts'],
+}], test: { ...original.test, globalSetup: [], include: [
+  'packages/core/test/codex-saved-history-metadata.test.ts',
+  ...(process.env.SAVED_METADATA_ADJACENT === '1' ? ['packages/core/test/codex-saved-question-request.test.ts'] : [])
+],
   passWithNoTests: false, fileParallelism: false, maxWorkers: 1 }
 })
