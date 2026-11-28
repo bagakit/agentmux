@@ -152,8 +152,9 @@ it('the actual Split item targets its original left Region, and keeps the neighb
 })
 it('the actual Move to New Tab item promotes the original left Region while the right Region is active',async()=>{
   const promote=vi.spyOn(useAppStore.getState(),'promoteRegionToTab');await mount();const before=structuredClone(useAppStore.getState().sessions),menu=await menuWithRightActive()
-  expect(menuItem(menu,'Move to New Tab').querySelector('[data-semantic-icon]')?.getAttribute('data-semantic-icon')).toBe('object.tab')
-  await select(menuItem(menu,'Move to New Tab'));expect(promote).toHaveBeenCalledExactlyOnceWith(workspaceId,tabId,leftId)
+  const moves=await submenu(menu,'Move or open')
+  expect(menuItem(moves,'Move to New Tab').querySelector('[data-semantic-icon]')?.getAttribute('data-semantic-icon')).toBe('object.tab')
+  await select(menuItem(moves,'Move to New Tab'));expect(promote).toHaveBeenCalledExactlyOnceWith(workspaceId,tabId,leftId)
   expect(Object.keys(useAppStore.getState().tabs[tabId]!.regions)).toEqual([rightId]);expect(useAppStore.getState().sessions).toEqual(before);expect(useAppStore.getState().agentComposerDrafts[sessionIds[1]!]).toBe('Keep this draft')
 })
 
@@ -277,8 +278,9 @@ it.each(['more', 'context'] as const)('the actual %s menu separates derived acti
   const lifecycle = menu.querySelector('[role="group"][aria-label="Session lifecycle"]')!
   const conversation = menu.querySelector('[role="group"][aria-label="Conversation"]')!
   expect(derived).not.toBeNull(); expect(lifecycle).not.toBeNull(); expect(conversation).not.toBeNull()
-  const labels = (root: ParentNode) => [...root.querySelectorAll('[role="menuitem"]')].map(node => node.textContent?.trim())
-  expect(labels(derived)).toEqual(['Take over', 'Fork current conversation…', 'Pass on experience'])
+  const labels = (root: ParentNode, selector = '[role="menuitem"]') => [...root.querySelectorAll(selector)].map(node => node.textContent?.trim())
+  expect(labels(derived, '[role="menuitem"]:not([data-derive-availability])')).toEqual(['Take over', 'Pass on experience'])
+  expect(derived.querySelector('[data-derive-availability]')).not.toBeNull()
   expect(labels(lifecycle)).toEqual(['Restart Session…', 'Stop Agent'])
   expect(lifecycle.firstElementChild?.textContent).toBe('Session')
   expect(labels(conversation).slice(-2)).toEqual(['Conversation history', 'Session details'])

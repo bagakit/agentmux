@@ -154,12 +154,62 @@ it('multiple occurrences never choose the first Tab and stale Region/Run callbac
   expect(location.references).toHaveLength(2); expect(location.reference).toBeUndefined()
   await act(async () => root.render(<Scene />)); await open()
   expect(document.querySelector('[aria-label="Copy Region Link"]')).toBeNull()
-  expect(document.querySelector('.focus-context-menu')?.textContent).toContain('Choose the exact work surface')
+  expect(document.querySelector('.focus-context-menu')?.textContent).toContain('Choose workface…')
   const chosen = location.references.find(item => item.regionId === 'target-region')!
   expect(requireFocusAgentMenuLocation(useAppStore.getState(), target, chosen).reference).toEqual(chosen)
   await act(async () => useAppStore.setState({ sessions: [peer, { ...target, control: { ...target.control, run: { runId: 'new-run' } } }] }))
   expect(() => requireFocusAgentMenuLocation(useAppStore.getState(), target, chosen)).toThrow('Run changed')
   expect(useAppStore.getState().agentComposerDrafts[target.id]).toBe('Unsent original draft')
+})
+
+it('Focus chooses one exact workface before offering its layout, move and close commands', async () => {
+  const second = createWorkbenchTab('other-tab', { kind: 'agent', phase: 'attached', regionId: 'other-region', workspaceId: 'workspace', sessionId: target.id })
+  useAppStore.setState({ tabs: { [second.id]: second, [tab.id]: tab }, layouts: { workspace: createWorkspaceLayout('target-group', [second.id, tab.id]) } })
+  await act(async () => root.render(<Scene />)); await open()
+  const menu = document.querySelector<HTMLElement>('.focus-context-menu')!
+  const find = (container: ParentNode, label: string) => [...container.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+    .find(item => (item.getAttribute('aria-label') ?? item.textContent) === label)
+  expect(find(menu, 'Conversation history')).toBeDefined()
+  expect(find(menu, 'Stop Agent')).toBeDefined()
+  expect(find(menu, 'Split Right')).toBeUndefined()
+  expect(find(menu, 'Close workface…')).toBeUndefined()
+  const chooser = find(menu, 'Choose workface…')!
+  await act(async () => {
+    chooser.focus()
+    chooser.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }))
+  })
+  const choices = document.getElementById(chooser.getAttribute('aria-controls')!)!
+  const selected = [...choices.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent?.endsWith('target-region'))!
+  expect(selected).toBeDefined()
+  const before = useAppStore.getState()
+  await act(async () => {
+    selected.focus()
+    selected.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+  })
+  expect(document.activeElement).toBe(find(menu, 'Change workface…'))
+  expect(choices.isConnected).toBe(false)
+  expect(find(menu, 'Move or open')).toBeDefined()
+  expect(find(menu, 'Close workface…')).toBeDefined()
+  expect(useAppStore.getState().tabs).toBe(before.tabs)
+  expect(useAppStore.getState().agentFocus).toBe(before.agentFocus)
+  await choose('Split Right')
+  const after = useAppStore.getState()
+  expect(regionIds(after.tabs[tab.id]!.layout.root)).toHaveLength(2)
+  expect(after.tabs[second.id]).toBe(before.tabs[second.id])
+  expect(after.agentComposerDrafts).toBe(before.agentComposerDrafts)
+  await open()
+  const reopened = document.querySelector<HTMLElement>('.focus-context-menu')!
+  const again = find(reopened, 'Choose workface…')!
+  await act(async () => {
+    again.focus()
+    again.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }))
+  })
+  const locations = document.getElementById(again.getAttribute('aria-controls')!)!
+  const other = [...locations.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent?.endsWith('other-region'))!
+  await act(async () => other.click())
+  await choose('Close workface…')
+  expect(useAppStore.getState().closeTabRequest).toMatchObject({ workspaceId: 'workspace', tabGroupId: 'target-group', tabId: second.id })
+  expect(useAppStore.getState().closeRegionRequest).toBe(before.closeRegionRequest)
 })
 
 it('a captured location whose Tab disappeared keeps the original Agent and a readable menu', async () => {

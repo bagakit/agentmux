@@ -287,20 +287,23 @@ it('keeps Copy available for an unobserved canonical identity and reports withou
   expect(useAppStore.getState().sessions).toBe(before.sessions); retained(before)
 })
 
-it('shares Session details and maintenance with Region menus without guessing a position or reading history on open', async () => {
+it('shares Session details and observation actions with Region menus without guessing a position or reading history on open', async () => {
   const alias = { ...target, control: { ...target.control, agentSessionId: 'canonical-card-agent' } }
   await exactTarget(alias)
   const history = vi.spyOn(api.sessions, 'historyPage'), before = useAppStore.getState()
   await act(async () => card().dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 }))); await settle()
   const menu = document.querySelector<HTMLElement>('.focus-context-menu')!
   const labels = [...menu.querySelectorAll<HTMLElement>('[role="menuitem"]')].map(item => item.getAttribute('aria-label') ?? item.textContent)
-  expect(labels).toEqual(expect.arrayContaining(['Copy Agent Link', 'Rename Agent', 'Conversation history', 'Pass on experience', 'Session details', 'Restart Session…', 'Stop Agent', 'Maintenance']))
+  expect(labels).toEqual(expect.arrayContaining(['Copy Agent Link', 'Rename Agent', 'Conversation history', 'Pass on experience', 'Session details', 'Restart Session…', 'Stop Agent']))
+  expect(labels).not.toContain('Refresh observation')
+  expect(labels[labels.indexOf('Conversation history') + 1]).toBe('Session details')
   expect(labels).not.toEqual(expect.arrayContaining(['Paste', 'Find', 'Copy Output']))
   const details = [...menu.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent === 'Session details')!
   await act(async () => { details.focus(); details.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: 'ArrowRight' })) }); await settle()
   const content = document.getElementById(details.getAttribute('aria-controls')!)!
   expect(content.textContent).toContain('Session: canonical-card-agent')
   expect(content.textContent).toContain(`Host ID: ${alias.control.hostId}`)
+  expect([...content.querySelectorAll('[role="menuitem"]')].map(item => item.textContent)).toEqual(expect.arrayContaining(['Check native source', 'Refresh observation']))
   expect(history).not.toHaveBeenCalled(); expect(select).not.toHaveBeenCalled(); retained(before)
 })
 
