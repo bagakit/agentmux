@@ -13,6 +13,8 @@ const renderer = 'packages/client-ui/src/components/AgentMarkdown.tsx'
 const config = 'packages/client-ui/test/markdown-html.config.mts'
 const tests = ['packages/client-ui/test/markdown-html-subset.test.tsx', 'packages/client-ui/test/markdown-html-render.test.tsx', 'packages/client-ui/test/markdown-semantics.test.tsx']
 const mutations = [
+  { mode: 'blank-pending-image', witness: 'loads a remote HTTPS image lazily',
+    path: 'packages/client-ui/src/components/MarkdownRemoteImage.tsx', from: '{!loaded && <span', to: "{state === 'failed' && <span" },
   { mode: 'unknown-element-becomes-element', witness: 'an unknown tag never swallows',
     path: parser, from: "if (!BLOCK.has(name) && !INLINE.has(name)) { emit({ kind: 'literal', source: raw }, start, end); return }", to: "if (false) { emit({ kind: 'literal', source: raw }, start, end); return }" },
   { mode: 'raw-text-script-body-parsed', witness: 'a script block keeps',
