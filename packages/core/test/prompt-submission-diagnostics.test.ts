@@ -770,7 +770,7 @@ function chunkRuntime() {
         expect(claims.find(claim => claim.operationId === op.operationId)).toMatchObject({
           inputByteRange: { startByte: op.expectedByte, endByte: op.expectedByte + data.length }, acknowledged: false })
         const frame: ClientFrame = { type: 'request', request: { type: 'recoverable_input', operation: {
-          daemon_instance: op.ownerInstanceId, operation_key: op.operationId, id: _runId, expected_byte: op.expectedByte, data: [...data] } } }
+          daemon_instance: op.ownerInstanceId, operation_key: op.operationId, id: _runId, expected_byte: op.expectedByte, cursor_policy: 'exact', data: [...data] } } }
         expect(Buffer.byteLength(JSON.stringify(frame))).toBeLessThanOrEqual(MAX_FRAME_BYTES)
         const fault = failure?.at === writes.length ? failure : undefined
         if (fault) failure = undefined

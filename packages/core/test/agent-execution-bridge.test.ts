@@ -42,7 +42,7 @@ function port(runId: string, output: string, options: { replayChunkBytes?: numbe
       if (target.runId !== runId) throw new Error('The original Input was retargeted to another Run')
       const wire = { type: 'request', request: { type: 'recoverable_input', operation: {
         daemon_instance: operation.ownerInstanceId, operation_key: operation.operationId, id: target.runId,
-        expected_byte: operation.expectedByte, data: Array.from(typeof operation.data === 'string' ? Buffer.from(operation.data) : operation.data) } } }
+        expected_byte: operation.expectedByte, cursor_policy: 'exact', data: Array.from(typeof operation.data === 'string' ? Buffer.from(operation.data) : operation.data) } } }
       if (Buffer.byteLength(JSON.stringify(wire)) > MAX_FRAME_BYTES) throw new Error('Runtime wire frame exceeds the public SDK limit')
       writes.push(structuredClone(operation))
       let range = claimed.get(operation.operationId)
