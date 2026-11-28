@@ -35,7 +35,7 @@ export function GoalPlanMark({ item }: { item: Pick<GoalPlanNodePresentation, 's
 
 export function goalPlanRevisionPresentation({ change, explanation }: Pick<GoalPlanRevisionRecord, 'change' | 'explanation'>): { label: string; note?: string } {
   const assignment = change?.assignment
-  if (!assignment) return { label: 'Plan revised', note: explanation?.reason }
+  if (!assignment) return explanation ? { label: 'Plan revised', note: explanation.reason } : { label: 'Plan revised' }
   if (assignment.kind === 'assign') return { label: 'Executor assigned', note: `${assignment.executor.agentSessionId} · ${assignment.executor.hostId}` }
   if (assignment.kind === 'claim') return { label: 'Ticket claimed' }
   return { label: assignment.kind === 'open' ? 'Claims opened' : 'Claims closed' }
