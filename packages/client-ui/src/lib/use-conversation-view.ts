@@ -847,7 +847,9 @@ export function useConversationView(client: ConversationViewClient | null, refer
           else if (current.dirty) schedule()
         }
       })()
-      current.inFlight = pending
+      // A prepared latest frame can finish synchronously. Its finally block
+      // already retired this attempt and may even have started another read.
+      if (current.attempt === attempt) current.inFlight = pending
       return pending
     }
     operation.current = read
