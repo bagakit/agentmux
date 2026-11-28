@@ -5,8 +5,8 @@ import { defineConfig } from 'vitest/config'
 import original from '../../../vitest.config.ts'
 
 const root = resolve(import.meta.dirname, '../../..')
-const serviceInspect = 'const page = await readRoutedConversation(request, original => client.readAgentConversation(original, options), releaseUnreturned)'
-const serviceChanges = 'const page = await readRoutedConversation(request, original => client.readConversationChanges(original, options), releaseUnreturned)'
+const serviceInspect = 'const page = await readRoutedConversation(request, original => client.readAgentConversation(original, options), releaseUnreturned, signal)'
+const serviceChanges = 'const page = await readRoutedConversation(request, original => client.readConversationChanges(original, options), releaseUnreturned, signal)'
 const mutations: Record<string, [string, string, string]> = {
   'service-inspect-reparse': ['packages/core/src/public-rpc-service.ts', serviceInspect, `${serviceInspect}\n        await (await import('./conversation-changes.js')).parseConversationReadPageForWindow(page, request)`],
   'service-changes-reparse': ['packages/core/src/public-rpc-service.ts', serviceChanges, `${serviceChanges}\n      await (await import('./conversation-changes.js')).parseConversationChangesPageForWindow(page, request)`],

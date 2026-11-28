@@ -121,10 +121,10 @@ it('keeps mixed reads and older writers faithful to the exact original version, 
   expect(await selected()).toEqual(retired)
   const state = () => f.store[readCapturedProcessHistory](f.id, { recordId: f.state.id })
   f.db.prepare("UPDATE captured_process_headers SET header_json='{}' WHERE session_id=? AND record_id=?").run(f.id, f.state.id)
-  expect((await state()).records).toMatchObject([{ item: { id: f.state.id, activityState: f.state.activityState } }])
+  expect((await state()).records).toMatchObject([{ processHeader: { item: { id: f.state.id, activityState: f.state.activityState } } }])
   f.db.exec('DROP TABLE captured_process_headers')
-  expect((await state()).records).toMatchObject([{ item: { id: f.state.id, activityState: f.state.activityState } }])
-  expect(f.db.prepare("SELECT 1 FROM sqlite_schema WHERE name='captured_process_headers'").get()).toBeUndefined()
+  expect((await state()).records).toMatchObject([{ processHeader: { item: { id: f.state.id, activityState: f.state.activityState } } }])
+  expect(f.db.prepare('SELECT record_id FROM captured_process_headers').all()).toEqual([{record_id: f.state.id}])
 })
 
 it('publishes headers only for committed originals and keeps a derived failure isolated', async () => {
@@ -135,7 +135,7 @@ it('publishes headers only for committed originals and keeps a derived failure i
   const frozen = await f.store[readCapturedProcessHistory](f.id, { throughSequence: original.stream.sequence })
   expect(frozen.records).toMatchObject([{ item: null, revision: original.position.revision }])
   const latest = await f.store[readCapturedProcessHistory](f.id, { throughSequence: changed.stream.sequence })
-  expect(latest.records).toMatchObject([{ item: { toolOutput: 'changed original' }, revision: changed.position.revision }])
+  expect(latest.records).toMatchObject([{ processHeader: { item: { id: f.step.id } }, revision: changed.position.revision }])
   f.db.exec('DROP TRIGGER fail_header; BEGIN')
   const pending = commitCapturedMutation(f.db, { type: 'append', agentSessionId: f.id, item: f.state })
   expect(f.db.prepare('SELECT 1 FROM captured_process_headers WHERE session_id=? AND sequence=?').get(f.id, pending.stream.sequence)).toBeUndefined()
@@ -177,7 +177,7 @@ it('reads an ordinary page in one original statement with an index, without memb
     expect(trace.splice(0), 'one original statement per ordinary page').toHaveLength(1)
     const mixed = await f.store[readCapturedProcessHistory](f.id, { afterSequence: 0, limit: 8 })
     expect(mixed.records[0]).toMatchObject(hasTable ? { processHeader: { item: { id: f.step.id } } }
-      : { item: { id: f.step.id, toolOutput: f.step.toolOutput } })
+      : { recordId: f.step.id, bodyBytes: expect.any(Number) })
     expect(mixed.records).toHaveLength(8)
     expect(trace.splice(0), 'one original statement per mixed page').toHaveLength(1)
     const exact = await f.store[readCapturedProcessHistory](f.id, { recordId: f.step.id, recordRevision: process.position.revision })

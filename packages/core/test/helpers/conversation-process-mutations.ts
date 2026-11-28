@@ -4,7 +4,7 @@ import { relative, resolve } from 'node:path'
 const root = resolve(import.meta.dirname, '../../../..')
 export const processDetailMutations: Record<string, { suite: 'core' | 'ui'; path: string; from: string; to: string }> = {
   'retry-loses-process-detail': { suite: 'core', path: 'packages/core/src/conversation-reader.ts', from: 'independentOpening(ref, port, input.limit ?? 30, committedInput, input.processDetails)', to: 'independentOpening(ref, port, input.limit ?? 30, committedInput)' },
-  'eager-captured-opening': { suite: 'core', path: 'packages/core/src/client.ts', from: "openingStore[readCapturedHistoryOpening](input.agentSessionId, limit, 'deferred')", to: 'openingStore[readCapturedHistoryOpening](input.agentSessionId, limit)' },
+  'eager-captured-opening': { suite: 'core', path: 'packages/core/src/client.ts', from: "openingStore[readCapturedHistoryOpening](input.agentSessionId, limit, 'deferred', input.maxBytes)", to: 'openingStore[readCapturedHistoryOpening](input.agentSessionId, limit)' },
   'eager-captured-changes': { suite: 'core', path: 'packages/core/src/client.ts', from: "fileStore && input.processDetails !== undefined && query.recordId === undefined", to: 'false' },
   'bypass-deferred': { suite: 'core', path: 'packages/core/src/conversation-reader.ts', from: "unit.event.role === 'process' && unit.records.every", to: 'false && unit.records.every' },
   'cross-source-acceptance': { suite: 'core', path: 'packages/core/src/conversation-changes.ts', from: 'input.anchor && !same(anchor, input.anchor) || anchor &&', to: 'false || anchor &&' },

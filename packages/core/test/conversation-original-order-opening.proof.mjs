@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { mkdtemp, rm, stat, writeFile } from 'node:fs/promises'
 import { register, registerHooks } from 'node:module'
 import { tmpdir } from 'node:os'
@@ -18,6 +19,8 @@ registerHooks({ resolve(specifier, context, nextResolve) {
   }
   return nextResolve(specifier, context)
 } })
+const { consumeConversationWindowPage } = await import('../src/conversation-changes.ts')
+const { readRoutedConversation } = await import('../src/conversation-reader.ts')
 const { AgentMuxClient } = await import('../src/client.ts')
 const { AgentMuxFileAgentSessionStore } = await import('../src/agent-session-store.ts')
 const { capturedStream, commitCapturedMutation, readCapturedHistoryOpening, readCapturedProcessHistory, readCapturedProcessPage } = await import('../src/captured-history.ts')
@@ -424,6 +427,216 @@ async function proveProcessHeadOwner() {
     const outline = await complete(client, { ...reference, limit: 1, processDetails: 'outline', inputProjection: 'committed' })
     assert(outline.items.some(entry => entry.kind === 'group'))
     console.log(JSON.stringify({ fault, rawSequence: expected, replayChanged: retry.changed, recovered: retry.position.sequence }))
+  })
+}
+
+// Measure only original body values crossing SQLite and their actual JSON decoding.
+async function measureProcessRead(db, read) {
+  const queries = [], prepare = DatabaseSync.prototype.prepare, parse = JSON.parse
+  const marker = 'ORIGINAL-PROCESS-BYTES'
+  let selected = 0, decoded = 0
+  DatabaseSync.prototype.prepare = function (sql) {
+    const stmt = prepare.call(this, sql)
+    if (/^SELECT/i.test(sql) && /FROM captured_record_versions|JOIN captured_record_versions/i.test(sql)) {
+      for (const method of ['all', 'get']) {
+        const original = stmt[method].bind(stmt)
+        Object.defineProperty(stmt, method, { value: (...args) => {
+          const result = original(...args)
+          queries.push(stmt.expandedSQL)
+          for (const row of Array.isArray(result) ? result : [result]) {
+            if (typeof row?.item_json === 'string' && row.item_json.includes(marker)) selected += Buffer.byteLength(row.item_json)
+          }
+          return result
+        } })
+      }
+    }
+    return stmt
+  }
+  JSON.parse = function (value, ...rest) {
+    if (typeof value === 'string' && value.startsWith('{') && value.includes(marker)) decoded += Buffer.byteLength(value)
+    return parse(value, ...rest)
+  }
+  let page
+  try { page = await read() }
+  finally { JSON.parse = parse; DatabaseSync.prototype.prepare = prepare }
+  assert(queries.length, 'The selected original SQLite page must run')
+  const stats = execFileSync('sqlite3', ['-batch', '-bail', '-readonly', db.location()], {
+    input: '.mode off\n.stats on\n' + queries.map(sql => sql + ';').join('\n'), encoding: 'utf8' })
+  const misses = [...stats.matchAll(/^Page cache misses:\s+(\d+)/gm)]
+  assert.equal(misses.length, queries.length)
+  return { page, cost: { selected, decoded, misses: misses.reduce((sum, match) => sum + Number(match[1]), 0) } }
+}
+
+async function proveProcessRead() {
+  for (const size of [48 * 1024, 96 * 1024]) await withIsolatedStore(async ({ client, store, db }) => {
+    const toolOutput = 'ORIGINAL-PROCESS-BYTES' + 'x'.repeat(size)
+    const item = { ...reply('original-step', 2).item, kind: 'tool_call', toolName: 'tool', toolOutput }
+    // The unselected neighbor is never repaired, even if it has the same original bytes.
+    const neighbor = { ...item, id: 'neighbor', createdAt: 0, updatedAt: 0 }
+    await store.applyTimelineMutation({type: 'upsert', agentSessionId, item: neighbor})
+    db.prepare('DELETE FROM captured_process_headers WHERE record_id=?').run(neighbor.id)
+    const original = await store.applyTimelineMutation({ type: 'upsert', agentSessionId, item })
+    await capture(store, 'healthy-peer', 3)
+    prepare(db)
+    const input = { ...reference, processDetails: 'outline', inputProjection: 'committed', limit: 2, maxBytes: 24 * 1024 }
+    const read = request => measureProcessRead(db, () => complete(client, request))
+    const valid = await read(input)
+    assert(valid.page.items.some(entry => entry.kind === 'group'))
+    assert.equal(valid.cost.selected, 0)
+    assert.equal(valid.cost.decoded, 0)
+    const recordId = item.id
+    const source = page => page.coverage.find(entry => entry.source.kind === 'captured')
+    const gapRead = async () => {
+      const result = await read(input)
+      assert.deepEqual(result.page.items.map(entry => entry.kind), ['item'])
+      assert.deepEqual(ids(result.page), ['healthy-peer'])
+      const coverage = source(result.page)
+      assert.equal(coverage.current, 'partial')
+      const gap = coverage.gaps.find(gap => gap.record?.source.recordId === recordId)
+      assert.equal(gap?.code, 'AGENT_SESSION_HISTORY_BUDGET')
+      assert.equal(typeof gap.continuation, 'string')
+      assert.equal(result.cost.selected, 0)
+      assert.equal(result.cost.decoded, 0)
+      assert(result.cost.misses <= valid.cost.misses + 4)
+      const live = await complete(client, { ...input, checkpoint: result.page.window.checkpoint, view: result.page.window.view }, 'readConversationChanges')
+      assert.deepEqual(source(live).gaps.find(entry => entry.record?.source.recordId === recordId), gap)
+      return { gap, cost: result.cost }
+    }
+    db.prepare("UPDATE captured_process_headers SET revision='wrong' WHERE record_id=?").run(recordId)
+    const stale = await gapRead()
+    db.prepare('DELETE FROM captured_process_headers WHERE record_id=?').run(recordId)
+    const missing = await gapRead()
+    const combined = await read({ ...input, limit: 3, maxBytes: size + 16384 })
+    assert(combined.page.items.some(entry => entry.kind === 'group'))
+    assert(source(combined.page).gaps.some(gap => gap.record?.source.recordId === neighbor.id))
+    assert.equal(combined.cost.selected, combined.cost.decoded)
+    assert(combined.cost.selected > size && combined.cost.selected < size + 2048)
+    db.prepare('DELETE FROM captured_process_headers WHERE record_id=?').run(recordId)
+    const recovered = await read({ ...input, maxBytes: size + 16384 })
+    assert(recovered.page.items.some(entry => entry.kind === 'group'))
+    assert.equal(recovered.cost.selected, recovered.cost.decoded)
+    assert(recovered.cost.selected > size && recovered.cost.selected < size + 2048)
+    assert(recovered.cost.misses > valid.cost.misses + 5)
+    assert.deepEqual(db.prepare('SELECT record_id FROM captured_process_headers').all().map(row => row.record_id), [recordId])
+    const reopened = await read(input)
+    assert(reopened.page.items.some(entry => entry.kind === 'group'))
+    assert.equal(reopened.cost.selected, 0)
+    assert.equal(reopened.cost.decoded, 0)
+    // Route the same parent and gap through the public Core envelope. A failed new child
+    // must release only its own window; replay and the parent remain owned by their caller.
+    const routed = { ...input, hostId: 'routed-test-host' }
+    db.prepare('DELETE FROM captured_process_headers WHERE record_id=?').run(recordId)
+    const released = [], returned = []
+    const readRoute = (request, cancel) => readRoutedConversation(request, async inner => {
+      const page = await client.readAgentConversation(inner)
+      returned.push(page.window)
+      cancel?.abort()
+      return page
+    }, async view => {
+      const receipt = await client.releaseConversationView({ ...reference, view })
+      released.push(receipt)
+      return receipt
+    }, cancel?.signal)
+    const parent = await readRoute(routed)
+    const routedGap = source(parent).gaps.find(gap => gap.record?.source.recordId === recordId)
+    const child = { hostId: routed.hostId, agentSessionId, cursor: routedGap.continuation }
+    returned.length = 0
+    await assert.rejects(readRoute(child, new AbortController()), { name: 'AbortError' })
+    assert.equal(released.length, 1)
+    assert.equal(released[0].viewId, returned[0].id)
+    assert.equal(released[0].released, true)
+    assert.equal((await readRoute({ ...routed, view: parent.window.view })).window.id, parent.window.id)
+    returned.length = 0
+    await assert.rejects(readRoute({ ...child, maxBytes: 5600 }), {code:'AGENT_SESSION_HISTORY_BUDGET'})
+    assert(returned.length > 0, 'source returned a new child before the route exceeded its budget')
+    assert.equal(released.length, 2)
+    assert.equal(released[1].viewId, returned[0].id)
+    const routedDetail = await readRoute(child)
+    assert.equal(routedDetail.window.anchor.revision, original.position.revision)
+    assert.equal(routedDetail.window.anchor.record.hostId, reference.hostId)
+    assert.equal(routedDetail.window.anchor.frontier.hostId, routed.hostId)
+    const exactInput = { ...reference, cursor: stale.gap.continuation }
+    const exact = await complete(client, exactInput)
+    assert.equal(exact.window.anchor.revision, original.position.revision)
+    assert.equal(exact.window.itemCount, 1)
+    const exactBody = page => {
+      const unit = page.items[0].kind === 'fragment'
+        ? JSON.parse(Buffer.concat(page.items.map(entry => Buffer.from(entry.dataBase64, 'base64'))).toString())
+        : page.items[0].item
+      return unit.records[0].original.item
+    }
+    assert.equal(exactBody(exact).toolOutput, toolOutput)
+    // A version preserved before the retirement cut remains reachable after a current kind change.
+    db.prepare('DELETE FROM captured_retirement_cuts WHERE session_id=?').run(agentSessionId)
+    await store.applyTimelineMutation({ type: 'upsert', agentSessionId, item: { ...reply(recordId, 2, 'later public reply').item, updatedAt: 5 } })
+    const oldBudgetRead = await store[readCapturedProcessHistory](agentSessionId, { epoch: original.stream.epoch,
+      throughSequence: original.position.sequence, recordId, recordRevision: original.position.revision }, input.maxBytes)
+    assert.equal(db.prepare('SELECT kind FROM captured_record_heads WHERE record_id=?').get(recordId).kind, 'assistant_message')
+    assert.equal(oldBudgetRead.records[0].bodyBytes, recovered.cost.selected)
+    const frozen = await complete(client, exactInput)
+    assert.equal(frozen.window.anchor.revision, original.position.revision)
+    assert.equal(exactBody(frozen).toolOutput, toolOutput)
+    db.prepare("UPDATE captured_record_versions SET item_json='null' WHERE session_id=? AND sequence=?").run(agentSessionId, original.position.sequence)
+    const retired = await complete(client, { ...reference, cursor: missing.gap.continuation })
+    assert.deepEqual(retired.items, [])
+    assert(source(retired).gaps.some(gap => gap.code === 'AGENT_CONVERSATION_VERSION_UNAVAILABLE'))
+    console.log(JSON.stringify({ proof: 'process-read', size, valid: valid.cost, stale: stale.cost, missing: missing.cost, recovered: recovered.cost, reopened: reopened.cost }))
+  })
+}
+
+async function proveFrozenProcessRange() {
+  await withIsolatedStore(async ({ client, store, db }) => {
+    await capture(store, 'before-range', 1)
+    const lower = (await client.conversationCheckpoint(reference)).checkpoint
+    const item = { ...reply('unknown-range-member', 2).item, kind: 'tool_call', toolName: 'tool', toolOutput: 'x'.repeat(80 * 1024) }
+    await store.applyTimelineMutation({ type: 'upsert', agentSessionId, item })
+    await capture(store, 'healthy-in-range', 3)
+    const through = (await client.conversationCheckpoint(reference)).checkpoint
+    db.prepare('DELETE FROM captured_retirement_cuts WHERE session_id=?').run(agentSessionId)
+    await store.applyTimelineMutation({ type:'upsert', agentSessionId, item: reply(item.id, 5, 'later public body').item })
+    db.prepare('DELETE FROM captured_process_headers WHERE record_id=?').run(item.id)
+    const page = await complete(client, { ...reference, processDetails:'outline', maxBytes: 24*1024, checkpoint:lower, through }, 'readConversationChanges')
+    assert.deepEqual(ids(page), ['healthy-in-range'])
+    const gaps = page.coverage.find(source => source.source.kind === 'captured').gaps
+    assert(gaps.some(gap => gap.code === 'AGENT_CONVERSATION_INPUT_SOURCE_UNCONFIRMED'))
+    assert(!gaps.some(gap => gap.record?.source.recordId === item.id || gap.continuation))
+    console.log(JSON.stringify({ proof:'frozen-process-range', originalInputMembership:'unknown', healthyPeer:true, detailGranted:false }))
+  })
+}
+
+async function proveDenseProcessCoverage() {
+  await withIsolatedStore(async ({ client, store, db }) => {
+    const sourceGaps = Array.from({ length: 100 }, (_, i) => ({ code: 'original-' + i, message: 'retained source gap' }))
+    const count = 99
+    const toolOutput = 'x'.repeat(80 * 1024)
+    for (let i = 0; i < count; i++) await store.applyTimelineMutation({type: 'append', agentSessionId,
+      item: { ...reply('dense-' + i, i+1).item, kind:'tool_call', toolName:'tool', toolOutput } })
+    await capture(store, 'healthy-peer', 500)
+    prepare(db)
+    db.exec('DELETE FROM captured_process_headers')
+    db.prepare('UPDATE captured_streams SET gaps_json=? WHERE session_id=?').run(JSON.stringify(sourceGaps), agentSessionId)
+    const route = { ...reference, hostId: 'route-test', processDetails:'outline', inputProjection:'committed', limit: 100 }
+    const read = input => readRoutedConversation(input, inner => client.readAgentConversation(inner),
+      view => client.releaseConversationView({ ...reference, view }))
+    let page = await read(route), collected = consumeConversationWindowPage(page), pages = 1
+    const coverage = result => result.coverage.find(source => source.source.kind === 'captured')
+    while (collected.kind === 'pending') {
+      assert(coverage(page).gaps.length <= 100)
+      assert(Buffer.byteLength(JSON.stringify(page)) <= 65536)
+      page = await read({ ...route, cursor: page.nextCursor })
+      collected = consumeConversationWindowPage(page, collected.pending)
+      assert(++pages < 30)
+    }
+    assert.equal(page.window.itemCount, 1)
+    assert.deepEqual(ids(page), ['healthy-peer'])
+    assert.deepEqual(coverage(page).gaps, sourceGaps, 'the final wire page preserves all original source gaps')
+    const gaps = coverage(collected.snapshot).gaps
+    assert.deepEqual(gaps.filter(gap => !gap.record), sourceGaps)
+    assert.equal(new Set(gaps.filter(gap => gap.continuation).map(gap => gap.record.source.recordId)).size, count)
+    assert.equal(collected.snapshot.units[0].event.reference.source.recordId, 'healthy-peer')
+    const exact = await read({ hostId: route.hostId, agentSessionId, cursor: gaps[0].continuation })
+    assert.equal(exact.window.anchor.record.source.recordId, gaps[0].record.source.recordId)
+    console.log(JSON.stringify({ proof:'dense-process-coverage', limit:100, budget:65536, sourceGaps:sourceGaps.length, selectedGaps:count, pages }))
   })
 }
 
@@ -1759,7 +1972,7 @@ const scenarios = new Map([
   ['existing-outline', () => proveOpening(2, false, 'outline')], ['incremental-outline', () => proveOpening(100, true, 'outline')],
   ['reclassification', proveReclassification], ['fault', proveFaultAndRollback],
   ['navigation', proveSparseNavigation], ['navigation-outline', () => proveSparseNavigation('outline')],
-  ['process-head-owner', proveProcessHeadOwner], ['ordered-process', proveOrderedProcessHeader], ['scale', proveScale], ['merge-empty-lane', proveEmptyLane]
+  ['process-head-owner', async () => { await proveProcessHeadOwner(); await proveProcessRead(); await proveDenseProcessCoverage(); await proveFrozenProcessRange() }], ['process-read', proveProcessRead], ['dense-process', proveDenseProcessCoverage], ['frozen-process', proveFrozenProcessRange], ['ordered-process', proveOrderedProcessHeader], ['scale', proveScale], ['merge-empty-lane', proveEmptyLane]
 ])
 const selected = process.argv[2] ? [scenarios.get(process.argv[2])] : [...scenarios.values()]
 for (const runScenario of selected) {
