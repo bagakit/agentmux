@@ -66,7 +66,7 @@ it('keeps the exact unavailable image on its original bubble without a sending a
     inputSubmission: { status: 'waiting', observation: 'owned', unavailableImage: 2 } })
   await draw(item)
   const mark = linkedMark()
-  expect(mark.getAttribute('aria-label')).toContain('第 2 张图片不可用')
+  expect(mark.getAttribute('aria-label')).toContain('第 2 张图片无法发送')
   expect(mark.innerHTML).not.toContain('data-icon-animation')
   await act(async () => mark.click())
   expect(element.querySelector('[role="dialog"]')?.textContent).toContain('可从发送队列移回草稿后替换')
