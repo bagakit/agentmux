@@ -196,6 +196,12 @@ Provider catalog 的 `turnOutcomes.observation`／`history` 只声明对应适�
 
 Session Store 随新 claim 增加 `(Session, MID)` 到原准入位置的索引，正文仍保存在原 claim。历史页、changes 和精确记录读取都由 [`native-input-adoption`](../../packages/core/src/native-input-adoption.ts) 核对原 claim，查找范围只随本次相关的候选增长。纯文本路径使用 MID 定点查找；可用的 Provider 原生元数据沿原 InputKey 和原生准入计划核对。两条路径产生的采用证据由[共同对话协议](../specs/conversation-protocol.md#records-events-and-content-ownership)定义，客户端和 Connector 直接消费共享事件关系。
 
+### A2A 引用通知与邮箱回执
+
+一封原信可以经历多次提醒。[`AgentMuxMessageNotifications`](../../packages/core/src/agent-message-notifications.ts) 按收件 Session 合并唤醒，记录当前空闲机会和有限的延时复核。定时器只触发检查。是否允许重试由 [Core 输入回执](../../packages/core/src/client.ts) 和 [Provider 准备阶段的失败分类](../../packages/core/src/prompt-preparation.ts) 共同确定。每次投递重新经过原输入资格核验。回执未知、明确拒收和短暂观测失败的处理见 [A2A 引用通知与主动取信](../design/behavior/a2a-collaboration.md#a2a-引用通知与主动取信)。
+
+[`DurableAgentMuxMessageQueue`](../../packages/core/src/agent-global-message-queue.ts) 在同一事务中释放明确未应用的空闲提醒，并为仍待提醒的原信保留最近一次带原因的结果位置。[`a2a_pending_notice_failures`](../../packages/core/src/agent-message-journal.ts) 只保存原信和结果的序号，重新分配或业务结算时清除。打开旧库不扫描历史补建失败原因。按 MID 查看当前状态时，`message.ls` 与 `message.read` 从原结果取得 `pending.reason`，指定通知 ID 则读取那一次尝试。即使前后两次观察都处于等待，[邮箱](../../apps/desktop/src/renderer/src/components/MailboxA2A.tsx)也能在原因变化时更新已打开的回执。收件详情直接使用列表中的回执，已发详情按选中的 MID 重读。
+
 ### 注入上下文与发现入口
 
 下表记录当前的 producer 与输入 owner 接线；产品要求见[注入上下文行为](../design/behavior/agent-capabilities-and-messaging.md#agentmux-注入上下文)，格式见 [amux 协议](../specs/amux-protocol.md)。独立的热上下文、用户正文与首次 Input 各有 producer 边界，不因共享 formatter 而合并。
