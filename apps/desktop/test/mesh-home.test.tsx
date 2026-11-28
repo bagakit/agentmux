@@ -723,6 +723,53 @@ it('keeps annotations on the selected Relay peer within its network, independent
   expect(dom.container.querySelector(peer)).not.toBeNull()
 })
 
+it('finds a saved endpoint by its confirmed node name and opens the selected original device', async () => {
+  const original = { v: 2 as const, serverId: 'endpoint-one', daemonPublicKeyB64: 'Hx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8=', relay: { endpoint: 'gateway.example', useTls: true } }
+  const other = { ...original, serverId: 'endpoint-two' }
+  const unbound = { ...original, daemonPublicKeyB64: 'ICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICA=' }
+  const urls = [original, other, unbound].map(offer => connectionLinkUrl('https://gateway.example', offer))
+  useAppStore.setState({ meshDeviceLinks: { draft: '', saved: urls, bindings: {
+    [meshDeviceMapId(original)]: { runtimeId: 'first-runtime', alias: 'studio-one' },
+  } } })
+  const open = vi.spyOn(api.ui, 'openMeshDevice').mockResolvedValue({ runtimeId: 'second-runtime', link: urls[1]! })
+  const inspect = vi.spyOn(api.nodePublishing, 'readDevice').mockImplementation(async request => {
+    if (request.method !== 'node.inspect') return null
+    const index = urls.indexOf(request.link)
+    if (index !== 0 && index !== 1) return null
+    return { node: { runtimeId: index === 0 ? 'first-runtime' : 'second-runtime', ownerInstanceId: 'owner-' + index,
+      alias: index === 0 ? 'studio-one' : 'studio-two', displayName: 'Studio Mac' } } as never
+  })
+  await dom.render(pane(undefined, 'devices'))
+  await vi.waitFor(() => expect(useAppStore.getState().meshDeviceLinks.bindings?.[meshDeviceMapId(other)]?.displayName).toBe('Studio Mac'))
+  await dom.click(meshNav)
+  await meshReady()
+  const initialReads = inspect.mock.calls.length
+  await dom.click('[aria-label="Network view"] button:last-child')
+  await dom.click('[aria-label="Network objects"] button:last-child')
+  const search = dom.container.querySelector<HTMLInputElement>('.mesh-explorer__search input')!
+  await input(search, 'sTuDiO mAc')
+  const matches = [...dom.container.querySelectorAll<HTMLButtonElement>('[data-mesh-object="device"]')]
+  expect(matches.map(row => row.querySelector('strong')?.textContent)).toEqual(['Studio Mac', 'Studio Mac'])
+  expect(matches.map(row => row.querySelector('span:last-child small')?.textContent)).toEqual([original.serverId, other.serverId])
+  await act(async () => matches[1]!.click())
+  const detail = '[aria-label="Selected device endpoint"]'
+  expect(dom.container.querySelector(detail + ' h4')?.textContent).toBe('Studio Mac')
+  expect(dom.container.querySelector(detail + ' code')?.textContent).toBe(other.serverId)
+  expect(inspect).toHaveBeenCalledTimes(initialReads)
+  await dom.click(detail + ' .mesh-explorer__detail-actions button:last-child')
+  const selected = '[data-expanded=true]'
+  await vi.waitFor(() => expect(dom.container.querySelector(selected + ' .cluster-machine-disclosure')?.getAttribute('data-settings-field')).toBe('saved-device:' + meshDeviceMapId(other)))
+  expect(open).not.toHaveBeenCalled()
+  await dom.click(selected + ' .cluster-machine-manage')
+  expect(open).toHaveBeenCalledExactlyOnceWith({ deviceLinks: [urls[1]], expectedRuntimeId: 'second-runtime' })
+  const binding = () => useAppStore.getState().meshDeviceLinks.bindings?.[meshDeviceMapId(other)]
+  expect(binding()?.displayName).toBe('Studio Mac')
+  inspect.mockImplementation(async request => request.method === 'node.inspect' && request.link === urls[1]
+    ? { node: { runtimeId: 'second-runtime', ownerInstanceId: 'owner-1', alias: 'studio-two' } } as never : null)
+  await dom.click('[data-cluster-page="devices"] [data-settings-observation-refresh]')
+  await vi.waitFor(() => expect(binding()).toEqual({ runtimeId: 'second-runtime', alias: 'studio-two' }))
+})
+
 it('places a device at its published location and opens the selected gateway route from its original Devices row', async () => {
   const offer = { v: 2 as const, serverId: 'outbound-workstation', daemonPublicKeyB64: 'Hx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8=', relay: { endpoint: 'gateway.example', useTls: true } }
   const second = { ...offer, relay: { ...offer.relay, endpoint: 'second.example' } }

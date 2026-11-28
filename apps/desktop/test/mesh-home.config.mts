@@ -13,6 +13,7 @@ const mutations: Record<string, [string, string, string]> = {
   'drop-local-diagnostics-report': ['MeshLocalDiagnosticsButton.tsx', 'copyTextToClipboard(report,', "copyTextToClipboard('Report unavailable',"],
   'no-observation-timer': ['SettingsObservation.tsx', 'timer = setTimeout(start, settingsObservationIntervalMs)', 'timer = undefined'],
   'retarget-node-publication': ['NetworkNodeSettingsPane.tsx', '`mesh:${requestedMesh}`', 'separateChoice'],
+  'drop-saved-node-name': ['MeshPathsPane.tsx', 'savedMeshDevices(links.saved, links.bindings)', 'savedMeshDevices(links.saved)'],
   'lose-saved-device-address': ['MeshSettingsPane.tsx', "onNavigate('devices', savedDeviceSettingsField(id))", "onNavigate('devices', 'unrelated-device')"],
   'wrong-quick-task': ['MeshSettingsPane.tsx', "onNavigate('remote-execution', 'mesh-join')", "onNavigate('remote-execution', 'mesh-share')"],
   'wrong-remote-view': ['ClusterMachinesPane.tsx', 'api.ui.openMeshDevice(original)', "api.ui.openMeshDevice({ hostId: 'unrelated' })"],

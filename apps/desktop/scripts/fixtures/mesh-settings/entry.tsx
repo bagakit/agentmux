@@ -159,7 +159,7 @@ async function mountInputReview() {
     api.nodePublishing.owner = async () => { throw Error('Resource connection unavailable') }
     api.nodePublishing.call = async () => { throw Error('Resource connection unavailable') }
     api.nodePublishing.readDevice = async request => request.link === link && request.method === 'node.inspect'
-      ? { node: { runtimeId: 'managed-gateway', ownerInstanceId: 'paired-original', alias: 'studio-mac' } } as never : null
+      ? { node: { runtimeId: 'managed-gateway', ownerInstanceId: 'paired-original', alias: 'studio-mac', displayName: 'Studio Mac' } } as never : null
   } else if (state === 'mesh-device-directory') {
     const identity = { runtimeId: settings.owner.runtimeId, publicKey: 'fixture-route-key', fingerprint: 'fixture-route-fingerprint' }
     api.hostRoutes.call = async () => ({ identity, actor: { source: identity, kind: 'user', id: 'visual-review' }, observedAt: Date.now(),

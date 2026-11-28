@@ -231,6 +231,23 @@ app.whenReady().then(async()=>{try{
    window.setContentSize(530, 900)
    await evaluate("meshFixture.theme('light')")
    await frame('device-entry-directory-narrow')
+   window.setContentSize(1280, 900)
+   await select('.settings-sidebar [data-settings-target=hosts]')
+   await select('[aria-label="Network view"] button:last-child')
+   await select('[aria-label="Network objects"] button:last-child')
+   await evaluate(`(() => {
+     const input = document.querySelector('.mesh-explorer__search input')
+     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, 'Studio Mac')
+     input.dispatchEvent(new Event('input', { bubbles: true }))
+   })()`)
+   const match = '[data-mesh-object="device"]'
+   await read(`document.querySelectorAll('${match}').length === 1 && document.querySelector('${match} strong')?.textContent === 'Studio Mac'`)
+   await select(match)
+   for (const width of [530, 1280]) {
+     window.setContentSize(width, 900)
+     await evaluate("document.querySelector('.mesh-explorer__directory').scrollIntoView({ block: 'center' })")
+     await frame('device-entry-published-name-' + width)
+   }
    receipt.passed = true
    return
  }
