@@ -6,6 +6,10 @@ import { defineConfig } from 'vitest/config'
 import base from './vitest.mote-context.config.mts'
 
 const configurationInverses = {
+  'repeat-semantic-status': ['lib/session-presentation.ts', " || key === 'semanticStatus'", ''],
+  'ignore-working-epoch': ['lib/session-presentation.ts', 'before.stateEnteredAt !== after.stateEnteredAt ||', ''],
+  'broadcast-all-sessions': ['lib/use-observed-app-store.ts', 'for (const scope of changed) for',
+    'for (const scope of changed.size ? listenersByScope.keys() : changed) for'],
   'broadcast-config': ['lib/use-observed-app-store.ts', "key === 'config' ? configuration?.[kind] : current[key] !== previous[key]", 'current[key] !== previous[key]'],
   'raw-settings': ['components/AgentSessionComposer.tsx', 'sessionPresentationSettings(state)?.completion ?? null', 'state.config'],
   'raw-topic-snapshot': ['components/AgentSessionComposer.tsx', 'const { runtimeWorkspace, resource } = useObservedAppStore',
@@ -81,6 +85,15 @@ export default defineConfig({ ...base, cacheDir: '.tmp/retained-consumer-notific
     }
     const paneInverse = process.env.AGENTMUX_PANE_NOTIFICATION_INVERSE
     if (path === 'apps/desktop/src/renderer/src/lib/use-observed-app-store.ts') {
+      const dispatch = 'for (const listener of listenersByScope.get(scope)?.listeners ?? []) listener()'
+      assert.equal(code.split(dispatch).length - 1, 1)
+      code = code.replace(dispatch, `for (const listener of listenersByScope.get(scope)?.listeners ?? []) {
+        ;(globalThis as any).__agentmuxRetainedListener?.('notify', listenersByScope.get(scope).kind, scope)
+        listener()
+      }`)
+      const register = 'listeners.add(listener)'
+      assert.equal(code.split(register).length - 1, 1)
+      code = code.replace(register, register + "\n  ;(globalThis as any).__agentmuxRetainedListener?.('subscribe', kind, scope)")
       const check = 'const previousSession = (before ??= sessionPresentationById(previous.sessions)).get(id)'
       assert.equal(code.split(check).length - 1, 1)
       code = code.replace(check, ';(globalThis as any).__agentmuxSessionNotificationCheck?.(id)\n      ' + check)

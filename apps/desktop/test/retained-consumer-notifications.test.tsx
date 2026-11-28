@@ -31,6 +31,8 @@ import { replaceSessionPresentation, sessionPresentationById, sessionTakeoverPre
 import { composerDOM, composerSession, composerConfig } from './helpers/composer-dom-fixture'
 import { defaultAgent, defaultTab, executionAgent, moteTopic, moteTopics, ordinaryTopicId, scratchWorkspace, seedMoteWorkface } from './fixtures/mote-workface'
 import { desktopConversationReadBridge } from './helpers/conversation-read-bridge'
+import type { AgentMuxClientEvent } from '@agentmux/core'
+import { projectDesktopRuntimeEvent } from '../src/main/session-continuity-display'
 import { nativeHistoryFixture } from '../../../packages/core/test/fixtures/native-history-session'
 
 vi.mock('react-resizable-panels', () => createRequire(import.meta.url)('../node_modules/react-resizable-panels/dist/react-resizable-panels.browser.development.cjs.js'))
@@ -1088,7 +1090,7 @@ it('a retained Composer skips hidden timeline metadata while its Pane keeps live
   expect(useAppStore.getState().sessions[0]?.control).toBe(session.control)
 })
 
-it('a retained Composer ignores non-input timeline appends while hidden and keeps the original delivery owner live', async () => {
+it.each([1, 29])('retained event scope with %i visited Pane/Composer pairs keeps the original delivery owner live', async count => {
   const originalSession = 'composer-retained-input-history'
   const native = await nativeHistoryFixture('codex', '', { agentSessionId: originalSession })
   speakerFixtureCleanup.push(async () => { expect(native.controls.every(control => control.mock.calls.length === 0)).toBe(true); await native.close() })
@@ -1106,25 +1108,103 @@ it('a retained Composer ignores non-input timeline appends while hidden and keep
   await native.store.applyTimelineMutation({ type: 'append', agentSessionId: session.id, item: original })
   const timeline = await native.client.sessionTimeline(session.id)
   expect(timeline.sourceHostId).toBe(session.hostId)
-  useAppStore.setState({ sessions: [session], timelines: { [session.id]: timeline },
+  const mounted = [session, ...Array.from({ length: count - 1 }, (_, index) => composerSession(`neighbour-${index}`))]
+  const other = composerSession('offscreen')
+  useAppStore.setState({ sessions: [...mounted, other], timelines: { [session.id]: timeline },
+    viewModes: Object.fromEntries(mounted.map(({ id }) => [id, 'terminal' as const])),
     agentComposerDrafts: { [session.id]: 'Keep my original editor and draft' }, agentSteerQueues: { [session.id]: [queued, retained] } })
-  const composerOwner = { hostId: session.control.hostId, agentSessionId: session.control.agentSessionId }
-  const composer = (visible: boolean) => <AgentSessionComposer sessionId={session.id} paneSession={composerOwner} visible={visible} />
-  await dom.render(composer(true))
+  const scene = (visible: boolean | 'visit') => <>{mounted.map(({ id }) => <SessionPane key={id} sessionId={id} surfaceKind="agent"
+    interactiveResize={false} visible={visible === 'visit' || visible && id === session.id} linkOrigin={{ workspaceId: 'workspace' }} />)}</>
+  const timestamp = Date.now()
+  const originalSessionRecord = await native.client.readAgentSession(session.id)
+  expect(originalSessionRecord?.run).toEqual(session.control.run)
+  const snapshot = (observedAt: number, updatedAt = observedAt, stateEnteredAt = timestamp) => ({ type: 'agent-session' as const, session: {
+    ...originalSessionRecord!, updatedAt, semanticStatus: { state: 'working' as const, source: 'native-hook' as const, observedAt,
+      stateEnteredAt, currentActivityRevision: observedAt - timestamp + 1, evidenceRevision: observedAt - timestamp + 1 }
+  } })
+  const status = (target: ReturnType<typeof composerSession>, observedAt: number, state: 'working' | 'waiting' = 'working') => ({
+    type: 'agent-status' as const, agentSessionId: target.id, state,
+    evidence: { source: 'native-hook' as const, observedAt, run: target.control.run }
+  })
+  const publish = (event: AgentMuxClientEvent) =>
+    act(async () => useAppStore.getState().applyEvent(structuredClone({ type: 'core' as const, hostId: session.hostId, event: projectDesktopRuntimeEvent(event) })))
+  await publish(snapshot(timestamp))
+  await dom.render(scene('visit'))
   const editor = dom.container.querySelector<HTMLElement>('.ProseMirror')!
   const panel = dom.container.querySelector<HTMLElement>('.composer-mailbox')!
   expect(editor.textContent).toBe('Keep my original editor and draft')
   expect(panel).not.toBeNull()
-  await dom.render(composer(false))
+  await dom.render(scene(false))
+  expect(dom.container.querySelectorAll('.ProseMirror')).toHaveLength(count)
+  const measure = async (label: string, event: AgentMuxClientEvent) => {
+    const before = rendererPerformance.snapshot().consumers
+    let subscriptions = 0
+    const listeners = { sessionPane: 0, composer: 0 }
+    const owners = new Set<string>()
+    vi.stubGlobal('__agentmuxRetainedListener', (action: string, kind: string, scope: { sessionIds: string[] }) => {
+      if (kind !== 'sessionPane' && kind !== 'composer') return
+      if (action === 'subscribe') subscriptions++
+      else listeners[kind]++
+      for (const id of scope.sessionIds) owners.add(id)
+    })
+    sessionNotificationChecks.length = 0
+    try { await publish(event) } finally { Reflect.deleteProperty(globalThis, '__agentmuxRetainedListener') }
+    const after = rendererPerformance.snapshot().consumers
+    const difference = (kind: keyof typeof listeners) => ({
+      notified: listeners[kind],
+      checks: after[kind].hidden.checks - before[kind].hidden.checks,
+      changes: after[kind].hidden.changes - before[kind].hidden.changes,
+      commits: after[kind].hidden.commits - before[kind].hidden.commits
+    })
+    const cost = { pane: difference('sessionPane'), composer: difference('composer') }
+    if (label !== 'assistant_message' || event.type === 'agent-timeline' && event.revision === 2) {
+      console.log('RETAINED_EVENT ' + JSON.stringify({ count, label, rows: sessionNotificationChecks.length, owners: [...owners], subscriptions, ...cost }))
+    }
+    expect(sessionNotificationChecks).toEqual(label === 'offscreen' || event.type === 'agent-timeline' ? [] : [session.id])
+    expect([...owners].filter(id => id !== session.id)).toEqual([])
+    expect(subscriptions).toBe(0)
+    return cost
+  }
+  const quiet = { notified: 0, checks: 0, changes: 0, commits: 0 }
+  const silent = { pane: quiet, composer: quiet }
+  const terminal = dom.container.querySelector<HTMLElement>('[data-pty-paint]')!
+  expect(terminal.dataset.paneObservedAt).toBe(String(timestamp))
+  expect(await measure('offscreen', status(other, timestamp))).toEqual(silent)
+  expect(useAppStore.getState().sessions.at(-1)?.status.state).toBe('working')
+  expect(await measure('freshness', snapshot(timestamp, timestamp + 1))).toEqual(silent)
+  expect(await measure('semantic-clock', snapshot(timestamp + 2))).toEqual(silent)
+  expect(await measure('working-echo', status(session, timestamp + 2))).toEqual(silent)
+  expect(useAppStore.getState().sessions[0]).toMatchObject({ status: { observedAt: timestamp + 2 },
+    semanticStatus: { observedAt: timestamp + 2, currentActivityRevision: 3, evidenceRevision: 3, stateEnteredAt: timestamp } })
+  expect(terminal.dataset.paneObservedAt).toBe(String(timestamp))
+  await dom.render(scene(true))
+  expect(dom.container.querySelector('[data-pty-paint]')).toBe(terminal)
+  expect(terminal.dataset.paneObservedAt).toBe(String(timestamp + 2))
+  await dom.render(scene(false))
+  const epoch = await measure('new-epoch', snapshot(timestamp + 3, timestamp + 3, timestamp + 3))
+  expect(epoch.pane.commits).toBe(1)
+  expect(terminal.dataset.paneObservedAt).toBe(String(timestamp + 3))
+  const waiting = await measure('waiting', status(session, timestamp + 4, 'waiting'))
+  for (const consumer of [waiting.pane, waiting.composer]) {
+    expect(consumer.notified).toBeGreaterThan(1)
+    expect(consumer.checks).toBeGreaterThanOrEqual(consumer.notified)
+    expect(consumer.commits).toBe(1)
+  }
+  const interrupt = 'button[aria-label="Interrupt the current turn"]'
+  expect(dom.container.querySelector(interrupt)).toBeNull()
+  await measure('working-again', status(session, timestamp + 5))
+  expect(dom.container.querySelector(interrupt)).not.toBeNull()
   const before = rendererPerformance.snapshot().consumers.composer.hidden
   const append = async (item: import('../src/shared/contracts').AgentTimelineItem) => {
     const { agentSessionId, mutation, revision, stream, position } =
       await native.store.applyTimelineMutation({ type: 'append', agentSessionId: session.id, item })
-    await act(async () => useAppStore.getState().applyEvent({ type: 'core', hostId: session.hostId, event: {
+    const cost = await measure(item.kind, {
       type: 'agent-timeline', agentSessionId, revision, mutation, stream, position, sourceHostId: session.hostId,
       evidence: { source: 'user', observedAt: revision, run: session.control.run }
-    } }))
+    })
     expect(useAppStore.getState().timelines[session.id]?.revision).toBe(revision)
+    if (item.kind === 'assistant_message') expect(cost).toEqual(silent)
+    else expect(cost.composer.commits).toBe(1)
   }
   for (let revision = 2; revision <= 9; revision++) {
     await append({ ...original, id: `assistant-${revision}`, kind: 'assistant_message', content: 'Unrelated response content' })
@@ -1136,9 +1216,12 @@ it('a retained Composer ignores non-input timeline appends while hidden and keep
   await append(makeInput(`prompt:${queued.operationId}`, queued.text))
   expect(useAppStore.getState().agentSteerQueues[session.id]).toEqual([retained])
   expect(submit).not.toHaveBeenCalled()
-  await dom.render(composer(true))
+  await dom.render(scene(true))
   expect(dom.container.querySelector('.ProseMirror')).toBe(editor)
   expect(dom.container.querySelector('.composer-mailbox')).toBe(panel)
+  expect(editor.getAttribute('contenteditable')).toBe('true')
+  expect(dom.container.textContent).toContain(original.content)
+  expect(useAppStore.getState().timelines[session.id]?.items.at(-1)?.content).toBe(queued.text)
   expect(dom.draft(session.id)).toBe('Keep my original editor and draft')
   expect(useAppStore.getState().sessions[0]?.control).toBe(session.control)
 })
