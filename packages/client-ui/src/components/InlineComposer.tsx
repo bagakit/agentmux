@@ -7,6 +7,8 @@ import StarterKit from '@tiptap/starter-kit'
 import { EditorState, TextSelection } from '@tiptap/pm/state'
 import { closeHistory } from '@tiptap/pm/history'
 import type { Node as ProseMirrorNode } from '@tiptap/pm/model'
+import type { Decoration as ProseMirrorDecoration } from '@tiptap/pm/view'
+import { attachmentSize } from '../lib/attachment-size.js'
 import { ConversationImage, type ReadPastedImage } from './ConversationImage.js'
 import { splitPastedImageReferences } from '../lib/pasted-image-reference.js'
 import { composerKeywordMatches } from '../lib/composer-keywords.js'
@@ -43,15 +45,29 @@ function useDraftNodeRemoval({ node, editor, getPos }: Pick<NodeViewProps, 'node
   return { editable, remove }
 }
 
-function ComposerImage({ node, editor, getPos, readImage }: Pick<NodeViewProps, 'node' | 'editor' | 'getPos'> & { readImage: ReadPastedImage }) {
+function imageNumber(decorations: readonly ProseMirrorDecoration[]): number | undefined {
+  return decorations.find(item => item.spec.imageNumber !== undefined)?.spec.imageNumber
+}
+
+function ComposerImage({ node, editor, getPos, decorations, readImage }: Pick<NodeViewProps, 'node' | 'editor' | 'getPos' | 'decorations'> & { readImage?: ReadPastedImage }) {
   const sourceReader = useContext(ComposerImageReader)
   const { editable, remove } = useDraftNodeRemoval({ node, editor, getPos })
-  return <>
-    <span className="composer-image__preview"><ConversationImage pasted path={node.attrs.path} text={expandSemanticReferences(node.attrs.text)} readImage={sourceReader ?? readImage} /></span>
-    {editable ? <button type="button" className="composer-image__remove" aria-label="Remove image from draft" title="Remove image from draft" onClick={remove}>
+  const ordinal = imageNumber(decorations)
+  const number = ordinal === undefined ? '' : ' ' + ordinal
+  const upload = !readImage && selectedImageReference(node.attrs as ComposerSemanticReference)?.upload
+  const summary = upload && upload.mimeType.startsWith('image/')
+    ? `${upload.mimeType.slice(6).toUpperCase()} · ${attachmentSize(upload.byteLength)}` : 'Details unavailable'
+  const description = `Image${number} · ${summary}`
+  const label = readImage ? 'Remove image from draft' : `Remove image${number} from draft · ${summary}`
+  return <NodeViewWrapper as="span" className="composer-image" contentEditable={false}>
+    {readImage ? <span className="composer-image__preview"><ConversationImage pasted path={node.attrs.path} text={expandSemanticReferences(node.attrs.text)} readImage={sourceReader ?? readImage} /></span>
+      : <span className="composer-image__summary" role="img" aria-label={description} title={description}>
+        <SemanticIcon name="object.image" size={12} aria-hidden="true" />{ordinal}<span>{summary}</span>
+      </span>}
+    {editable ? <button type="button" className="composer-image__remove" aria-label={label} title={label} onClick={remove}>
       <SemanticIcon name="action.close" size={12} aria-hidden="true" />
     </button> : null}
-  </>
+  </NodeViewWrapper>
 }
 
 function ComposerFile({ node, editor, getPos }: Pick<NodeViewProps, 'node' | 'editor' | 'getPos'>) {
@@ -104,20 +120,24 @@ export function documentDraft(doc: JSONContent): string {
   return (doc.content ?? []).map(documentDraft).join(doc.type === 'doc' ? '\n' : '')
 }
 
-function markdownDecorations(doc: ProseMirrorNode): Decoration[] {
-  let source = ''
+function composerDecorations(doc: ProseMirrorNode): Decoration[] {
+  const decorations: Decoration[] = []
+  let source = '', imageIndex = 0
   const textRuns: { start: number; end: number; position: number }[] = []
   doc.forEach((paragraph, paragraphOffset, index) => {
     if (index > 0) source += '\n'
     paragraph.forEach((node, offset) => {
       const start = source.length
       source += node.isText ? node.text! : documentDraft(node.toJSON())
-      if (node.isText) textRuns.push({ start, end: source.length, position: paragraphOffset + 1 + offset })
+      const position = paragraphOffset + 1 + offset
+      if (node.isText) textRuns.push({ start, end: source.length, position })
+      // Derive the display order in this existing pass, never in the stored token or undo history.
+      else if (node.type.name === 'pastedImage') imageIndex++
+      else if (node.attrs.kind === 'image') decorations.push(Decoration.Node(position, position + node.nodeSize, {}, { imageNumber: ++imageIndex }))
     })
   })
 
   // The source codec counts the full text of each atom. Only decorate actual editable text.
-  const decorations: Decoration[] = []
   let firstRun = 0
   for (const { start, end, kind, href } of getMarkdownSourceHighlights(source)) {
     while (firstRun < textRuns.length && textRuns[firstRun]!.end <= start) firstRun++
@@ -135,7 +155,7 @@ function markdownDecorations(doc: ProseMirrorNode): Decoration[] {
 const composerMarkdownExtension = Extension.create({
   name: 'composerMarkdownHighlight',
   addDecorations() {
-    return { create: ({ state }) => markdownDecorations(state.doc) }
+    return { create: ({ state }) => composerDecorations(state.doc) }
   }
 })
 
@@ -193,6 +213,13 @@ export function composerExtensions(
     renderHTML({ node }) { return ['span', { 'data-tool-reference': '', class: `composer-semantic-token composer-semantic-token--${node.attrs.kind}` }, node.attrs.label] },
     renderText({ node }) { return encodeSemanticReference(node.attrs as ComposerSemanticReference) },
     addNodeView() {
+      const renderImage = ReactNodeViewRenderer(ComposerImage, {
+        update: ({ oldNode, newNode, oldDecorations, newDecorations, updateProps }) => {
+          if (newNode.attrs.kind !== 'image') return false
+          if (oldNode !== newNode || imageNumber(oldDecorations) !== imageNumber(newDecorations)) updateProps()
+          return true
+        }
+      })
       const renderFile = ReactNodeViewRenderer(ComposerFile, {
         update: ({ oldNode, newNode, updateProps }) => {
           if (newNode.attrs.kind !== 'file' && newNode.attrs.kind !== 'agent') return false
@@ -203,8 +230,9 @@ export function composerExtensions(
       })
       return props => {
         const { node, editor, getPos } = props
-        if (node.attrs.kind === 'file' || node.attrs.kind === 'agent') return renderFile(props)
         const reference = node.attrs as ComposerSemanticReference
+        if (reference.kind === 'image') return renderImage(props)
+        if (reference.kind === 'file' || reference.kind === 'agent') return renderFile(props)
         if (reference.kind === 'mote') {
           const dom = props.view.dom.ownerDocument.createElement('span')
           dom.contentEditable = 'false'
@@ -218,7 +246,7 @@ export function composerExtensions(
         dom.contentEditable = 'false'
         dom.className = `composer-semantic-token composer-semantic-token--${reference.kind}`
         dom.dataset.toolReference = reference.kind
-        dom.append(createSemanticIconElement(reference.kind === 'agent' ? 'object.agent' : reference.kind === 'image' ? 'conversation.reference-file' : `conversation.reference-${reference.kind}`, dom.ownerDocument, { size: 12 }), dom.ownerDocument.createTextNode(reference.label))
+        dom.append(createSemanticIconElement(`conversation.reference-${reference.kind}`, dom.ownerDocument, { size: 12 }), dom.ownerDocument.createTextNode(reference.label))
         dom.title = `${reference.kind === 'subcommand' ? 'Expand prompt' : 'Open reference'}: ${reference.reference}`
         dom.setAttribute('aria-label', dom.title)
         dom.addEventListener('click', () => {
@@ -236,9 +264,7 @@ export function composerExtensions(
     renderHTML({ node }) { return ['span', { 'data-pasted-image': node.attrs.path }, node.attrs.text] },
     renderText({ node }) { return node.attrs.text },
     addNodeView() {
-      return ReactNodeViewRenderer(({ node, editor, getPos }) => <NodeViewWrapper as="span" className="composer-image" contentEditable={false}>
-        <ComposerImage node={node} editor={editor} getPos={getPos} readImage={readPastedImage} />
-      </NodeViewWrapper>)
+      return ReactNodeViewRenderer(props => <ComposerImage {...props} readImage={readPastedImage} />)
     }
   }), keywordUnderlineExtension(keywords, config), composerMarkdownExtension, composerImagePreparation]
 }

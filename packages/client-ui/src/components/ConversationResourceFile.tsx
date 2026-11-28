@@ -1,3 +1,4 @@
+import { attachmentSize } from '../lib/attachment-size.js'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { AgentSessionHistoryContentPart } from '@agentmux/core'
 import { ConversationFileVisual } from './ConversationFileVisual.js'
@@ -74,8 +75,7 @@ export function ConversationResourceFile({ active = true, part, partIndex, recor
   const format = name?.trim() ? getExtension(name) : ''
   const size = current?.byteLength
   const description = name?.trim() ? (format && format.length <= 8 ? format.toUpperCase() : 'File') : 'Original name unavailable'
-  const sizeLabel = size === undefined ? null : size < 1024 ? `${size} B`
-    : size < 1048576 ? `${+(size / 1024).toFixed(1)} KB` : `${+(size / 1048576).toFixed(1)} MB`
+  const sizeLabel = size === undefined ? null : attachmentSize(size)
   const action = current?.loading ? 'Preparing file…' : current?.error ? 'Retry download' : 'Download file'
   return <div className="conversation-resource-file" aria-busy={Boolean(current?.loading)}>
     <ConversationFileVisual name={name} />
