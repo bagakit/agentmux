@@ -19,7 +19,7 @@ await verifyRendererSourceMutations({
     'apps/desktop/test/helpers/agent-information-root.tsx', 'apps/desktop/scripts/lib/fixture-values.mjs'],
   mutations: [
     { label: 'pending-native-join-loses-new-composer-target', file: store,
-      before: 'return managedComposerConversationBinding(session, options?.inputImages?.length ? undefined : text) ??', after: 'return undefined ??' },
+      before: 'return managedComposerConversationBinding(session, text, Boolean(options?.inputImages?.length)) ??', after: 'return undefined ??' },
     { label: 'hide-pending-native-join', file: projection,
       before: "if (initialization?.phase === 'ready' && frontend.state === 'starting') return",
       after: 'if (false) return' },

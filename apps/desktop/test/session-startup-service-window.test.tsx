@@ -5,12 +5,14 @@ import type { AgentTerminalInitialization } from '@agentmux/core'
 import { fileUploadRevision } from '@agentmux/core/files'
 import { DEFAULT_AGENT_CONTINUITY_POLICY } from '@agentmux/core/agent-session-recovery'
 import type { AgentProviderRegistry } from '../../../packages/core/src/agent-provider'
+import { nativeInputCorrelationKey } from '../../../packages/core/src/native-input-correlation'
 import { rpcOwnerFixture } from '../../../packages/core/test/helpers/public-rpc-owner'
 vi.mock('../src/renderer/src/components/TerminalView', () => ({ TerminalView: () => <div data-live-terminal>Original terminal</div> }))
 vi.mock('electron', () => ({ app: { isPackaged: false }, nativeImage: {} }))
 import { RuntimeController } from '../src/main/runtime-controller'
 import { sessionInputWriteResult, unwrapSessionInputWriteResult } from '../src/shared/session-input-result'
 import { SessionPane } from '../src/renderer/src/components/SessionPane'
+import { AgentSessionComposer } from '../src/renderer/src/components/AgentSessionComposer'
 import { api } from '../src/renderer/src/lib/api'
 import { sessionFrontendPresentation } from '../src/renderer/src/lib/session-recovery-banner'
 import { managedComposerConversationBinding } from '../src/renderer/src/lib/managed-composer-conversation-binding'
@@ -233,6 +235,77 @@ it('routes a selected image only through a managed conversation that supports th
   expect(terminal.directInputBinding?.admissionIntent).toEqual({ kind: 'manual-actor' })
   expect(terminal.inputImages).toEqual(inputImages)
   noSideEffects()
+})
+
+it('requires an exact live managed source when the frontend does not carry initialization', () => {
+  const { initialization: _bootstrap, ...frontend } = startup('ready').terminalFrontend
+  const session = { ...original, terminalFrontend: { ...frontend, state: 'detached' as const },
+    capabilities: { ...original.capabilities, nativeConversationInput: { managedRuns: true } },
+    nativeHandle: { kind: 'provider' as const, providerId: original.providerId, sessionId: 'original-native' },
+    nativeBinding: { source: 'process-witness' as const, run: original.control.run, observedAt: 1 } }
+  const bind = (value: Parameters<typeof managedComposerConversationBinding>[0], text = 'A regular message') =>
+    managedComposerConversationBinding(value, text)
+  expect(bind(session)?.admissionIntent.kind).toBe('session-conversation')
+  expect(bind(session, ' /compact')).toBeUndefined()
+  expect(bind(session, ' !pwd')).toBeUndefined()
+  const { terminalFrontend: _frontend, ...withoutFrontend } = session
+  const { nativeBinding: _binding, ...withoutBinding } = session
+  expect(bind(withoutFrontend)).toBeUndefined()
+  expect(bind(withoutBinding)).toBeUndefined()
+  expect(bind({ ...session, nativeBinding: { ...session.nativeBinding, source: 'semantic-resume-target' } })).toBeUndefined()
+  expect(bind({ ...session, nativeBinding: { ...session.nativeBinding, run: { runId: 'old' } } })).toBeUndefined()
+  expect(bind({ ...session, terminalFrontend: { ...frontend, backendState: 'unknown' } })).toBeUndefined()
+  expect(bind({ ...session, nativeSourceObservation: { state: 'changed', run: original.control.run, observedAt: 2, reason: 'another source' } })).toBeUndefined()
+  expect(bind({ ...session, observedNativeHandle: { ...session.nativeHandle, sessionId: 'another-native' } })).toBeUndefined()
+  expect(bind({ ...session, terminalFrontend: startup('creating').terminalFrontend })).toBeUndefined()
+  expect(managedComposerConversationBinding(session, 'image', true)).toBeUndefined()
+})
+
+it.each(['detached', 'bootstrap omitted'] as const)('sends ordinary Composer prose on its original managed Run with %s', async mode => {
+  const nativeHandle = { kind: 'provider' as const, providerId: original.providerId, sessionId: 'original-native' }
+  const nativeBinding = { source: 'process-witness' as const, run: original.control.run, observedAt: 1 }
+  const owner = await rpcOwnerFixture([original.id], undefined, () => ({ nativeHandle, nativeBinding }))
+  try {
+    owner.inner.kernel.status = vi.fn(async (id: string) => ({ ...owner.run(id), pid: 1234 }))
+    const provider = (Reflect.get(owner.client, 'providers') as AgentProviderRegistry).get(original.providerId)
+    const nativeSend = vi.fn(async (_prompt: string, _plan: { clientCorrelation?: string }) =>
+      ({ outcome: 'admitted' as const, turnId: 'original-turn' }))
+    vi.spyOn(provider, 'prepareNativeInput').mockImplementation(async (_context, target) => ({
+      plan: { kind: 'native-rpc', protocolId: 'test-native-port', actorId: 'original-actor',
+        sourceId: JSON.stringify([target.providerId, target.nativeSessionId]), threadId: target.nativeSessionId, operation: 'start-or-steer' },
+      assertCurrent: async () => {}, dispose: () => {}, send: nativeSend
+    }))
+    const controller = Object.create(RuntimeController.prototype) as RuntimeController
+    Object.assign(controller, { trackHostOperation: (_host: string, call: () => unknown) => call(), configuredClient: () => owner.client })
+    vi.spyOn(api.continuousProgress, 'pauseForInput').mockResolvedValue(undefined)
+    vi.spyOn(api.sessions, 'inspectInput').mockImplementation(async (control, key) => (await controller.inspectInput(control, key)) ?? null)
+    const submit = vi.spyOn(api.sessions, 'submitPrompt').mockImplementation(async (control, prompt, operationId, binding, choice, authorHuman, note, channel) =>
+      unwrapSessionInputWriteResult(await sessionInputWriteResult(() => controller.submitPrompt(control, prompt, operationId, binding, undefined, choice, authorHuman, note, channel))))
+    const { initialization, ...frontend } = startup('ready').terminalFrontend
+    const session = { ...original, nativeHandle, nativeBinding,
+      capabilities: { ...original.capabilities, nativeConversationInput: { managedRuns: true } },
+      terminalFrontend: { ...frontend, state: mode === 'detached' ? 'detached' as const : 'attached' as const,
+        ...(mode === 'detached' ? { initialization: { ...initialization, native: { state: 'confirmed' as const, sessionId: nativeHandle.sessionId } } } : {}) } }
+    const prompt = 'Send to the original conversation with ' + mode
+    useAppStore.setState({ sessions: [session], agentComposerDrafts: { [session.id]: prompt }, agentSteerQueues: {} })
+    await dom.render(<AgentSessionComposer sessionId={session.id}/>)
+    await dom.click('button[aria-label="Send"]')
+    await act(async () => {
+      await vi.waitFor(() => expect(nativeSend).toHaveBeenCalledOnce())
+      const operationId = submit.mock.calls[0]![2]
+      expect(submit.mock.calls[0]![3]).toMatchObject({ expectedRun: original.control.run, admissionIntent: { kind: 'session-conversation' } })
+      const key = { kind: 'prompt' as const, agentSessionId: session.id, expectedRun: original.control.run, submissionId: operationId }
+      await vi.waitFor(async () => expect(await owner.client.inspectAgentInput({ key })).toMatchObject({
+        key, status: 'admitted', admission: { run: original.control.run, admission: { transport: 'native' } }
+      }))
+      const plan = nativeSend.mock.calls[0]![1]
+      expect(plan).toMatchObject({ threadId: nativeHandle.sessionId })
+      expect(nativeInputCorrelationKey(plan.clientCorrelation!)).toEqual(key)
+    })
+    expect(nativeSend.mock.calls[0]![0]).toBe(prompt)
+    expect(submit).toHaveBeenCalledOnce()
+    expect(owner.inner.kernel.input).not.toHaveBeenCalled()
+  } finally { await owner.close() }
 })
 
 it('sends a managed composer message once to the same conversation after the Core Run changes', async () => {
