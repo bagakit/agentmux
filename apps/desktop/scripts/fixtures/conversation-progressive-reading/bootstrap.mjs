@@ -36,13 +36,16 @@ try {
   const isolation = { sceneRoot, phase, pid: process.pid, paths, environment,
     bootstrap: { path: fileURLToPath(import.meta.url), sha256: createHash('sha256').update(await fs.readFile(fileURLToPath(import.meta.url))).digest('hex') } }
   await fs.writeFile(path.join(sceneRoot, 'process-' + phase, 'bootstrap-isolation.json'), JSON.stringify(isolation, null, 2) + '\n')
-  const { candidateResolve } = await import(pathToFileURL(path.join(repositoryRoot, 'apps/desktop/scripts/candidate-package-resolve.mjs')).href)
+  const { createCandidateResolver } = await import(pathToFileURL(path.join(repositoryRoot, 'apps/desktop/scripts/candidate-package-resolve.mjs')).href)
+  const resolvePackage = createCandidateResolver(repositoryRoot)
   registerHooks({ resolve(specifier, context, next) {
     return specifier.startsWith('@agentmux/')
-      ? { url: pathToFileURL(candidateResolve(repositoryRoot, specifier)).href, shortCircuit: true }
+      ? { url: pathToFileURL(resolvePackage(specifier)).href, shortCircuit: true }
       : next(specifier, context)
   } })
+  process.stderr.write('Private user paths and workspace declarations verified. Importing Desktop Main.\n')
   await import(pathToFileURL(mainBundle).href)
+  process.stderr.write('Desktop Main imported.\n')
 } catch (error) {
   process.stderr.write(String(error.stack) + '\n')
   app.exit(1)

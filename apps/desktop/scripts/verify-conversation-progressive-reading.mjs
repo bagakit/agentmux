@@ -8,7 +8,7 @@ import { pathToFileURL } from 'node:url'
 import { spawnSync } from 'node:child_process'
 import { runProbeProcess, listProbeProcesses, stopProbeProcesses } from './probe-process.mjs'
 import { privatePackageSmokeEnvironment } from './package-smoke-context.mjs'
-import { candidateResolve, candidateAlias, candidateModule } from './candidate-package-resolve.mjs'
+import { candidateResolve, createCandidateResolver, candidateAlias, candidateModule } from './candidate-package-resolve.mjs'
 import { sceneNames, tierGapScene, tierScenes } from './fixtures/conversation-progressive-reading/scene.mjs'
 import { immediateFirstMount, compareReadingCosts } from './fixtures/conversation-progressive-reading/cost-comparison.mjs'
 
@@ -212,7 +212,8 @@ try {
   // the same exact checkout instead of following shared node_modules symlinks.
   const bootstrap = path.join(fixture, 'bootstrap.mjs')
   receipt.bootstrap = { path: path.relative(root, bootstrap), sha256: hash(await fs.readFile(bootstrap)) }
-  resolver = registerHooks({ resolve(specifier, context, next) { return specifier.startsWith('@agentmux/') ? { url: pathToFileURL(candidateResolve(root, specifier)).href, shortCircuit: true } : next(specifier, context) } })
+  const resolvePackage = createCandidateResolver(root)
+  resolver = registerHooks({ resolve(specifier, context, next) { return specifier.startsWith('@agentmux/') ? { url: pathToFileURL(resolvePackage(specifier)).href, shortCircuit: true } : next(specifier, context) } })
   const Core = await import(pathToFileURL(path.join(root, 'packages/core/dist/index.js')).href)
   const runs = anchorAttempts ? Array.from({ length: anchorAttempts }, (_, index) => ({ scene: 'dense', attempt: index + 1 }))
     : readingPattern ? Array.from({ length: patternAttempts }, (_, index) => ({ scene: scenes[0], attempt: index + 1 }))
