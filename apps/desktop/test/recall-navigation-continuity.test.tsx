@@ -75,6 +75,9 @@ beforeEach(async () => {
   for (const { noteId, path, title, text, notebookId, journalDay } of entries) {
     const daily = journalDay ? { journalDay } : {}
     const document = { ...newNoteDocument(text, noteId, 'body-' + noteId, title), ...daily }
+    if (noteId === yesterday.noteId) document.content.content!.unshift({
+      type: 'paragraph', attrs: { blockId: 'covered-by-heading' }, content: [{ type: 'text', text: 'Preceding paragraph' }]
+    })
     await writeFile(join(directory, path), serializeNoteDocument(document))
     apply({ kind: 'register', noteId, title, notebookId, resource: resource(path), workface, ...daily })
     const tab = createWorkbenchTab(noteId, { kind: 'file', workspaceId, regionId: 'region-' + noteId, path })
@@ -186,6 +189,46 @@ it('synchronizes both Graph entrances on first entry and opens the original edit
   expect(useAppStore.getState().recallZoneSelection?.active).toEqual(location)
 })
 
+async function openDaily() {
+  await dom.click('.recall-daily-tab')
+  await act(async () => { await Promise.all(vi.mocked(api.notebooks.content).mock.results.map(read => read.value)) })
+}
+
+it('returns to today without losing focus, reopening the Note or rereading the visible journal', async () => {
+  await dom.render(<Recall />)
+  await dom.click('.notebook-page-directory [data-note-id="research-note"]')
+  const original = await originalEditor('Original research')
+  await act(async () => { original.commands.insertContent('Unsaved observation'); original.commands.setTextSelection(6) })
+  const caret = original.state.selection.toJSON(), state = useAppStore.getState()
+  await openDaily()
+  const stream = dom.container.querySelector<HTMLElement>('.recall-daily-stream')!
+  await vi.waitFor(() => expect(stream.textContent).toContain('Previously visible paragraph'))
+  expect(button('.recall-daily-today')).toBeNull()
+  expect(button('.recall-daily-toolbar .recall-return-note')?.textContent).toContain('Research original')
+  const fileReads = vi.mocked(api.files.read).mock.calls.length
+  const scroll = (top: number) => act(async () => { stream.scrollTop = top; stream.dispatchEvent(new Event('scroll')) })
+  await scroll(180)
+  const back = button('.recall-daily-today')!
+  expect(back.textContent).toContain('Back to today')
+  await act(async () => { back.focus(); back.click() })
+  expect(stream.scrollTop).toBe(0)
+  expect(document.activeElement).toBe(stream)
+  expect(button('.recall-daily-today')).toBeNull()
+  await scroll(240)
+  const directory = button('[aria-label="Open notebook directory: 随手记"]')!
+  await act(async () => directory.focus())
+  await scroll(0)
+  expect(document.activeElement).toBe(directory)
+  expect(button('.recall-daily-today')).toBeNull()
+  expect(vi.mocked(api.notebooks.content).mock.calls.map(([id]) => id).sort()).toEqual([today.noteId, yesterday.noteId].sort())
+  await dom.click('.recall-daily-toolbar .recall-return-note')
+  expect(editor()).toBe(original)
+  expect(original.state.selection.toJSON()).toEqual(caret)
+  expect(useAppStore.getState().recallZoneSelection).toBe(state.recallZoneSelection)
+  expect(api.files.read).toHaveBeenCalledTimes(fileReads)
+  expect(api.files.write).not.toHaveBeenCalled()
+})
+
 it.each([0, 80])('restores the same Daily paragraph with %i unrelated Notes', async unrelated => {
   vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(600)
   vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) {
@@ -198,28 +241,34 @@ it.each([0, 80])('restores the same Daily paragraph with %i unrelated Notes', as
   let movedDownBy = 0
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
     const stream = this.closest<HTMLElement>('.recall-daily-stream')
-    if (stream && this.dataset.blockId === 'body-' + yesterday.noteId) return new DOMRect(0, 810 + movedDownBy - stream.scrollTop, 600, 120)
+    if (this === stream) return new DOMRect(0, 0, 600, 400)
+    if (this.matches('.recall-daily-heading')) return new DOMRect(0, 0, 600, 40)
+    if (stream && this.dataset.blockId === 'covered-by-heading') return new DOMRect(0, 810 - stream.scrollTop, 600, 54)
+    if (stream && this.dataset.blockId === 'body-' + yesterday.noteId) return new DOMRect(0, 870 + movedDownBy - stream.scrollTop, 600, 120)
     return rect.call(this)
   })
   for (let index = 0; index < unrelated; index++) apply({ kind: 'register', noteId: `unrelated-${index}`, title: `Unrelated ${index}`, notebookId: archiveId,
     resource: { ...catalog.pages[note.noteId]!.resource, path: `unrelated-${index}.recall.md` }, workface: { zoneId, workspaceId } })
   useNotebookLibrary.setState({ state: catalog })
   await dom.render(<Recall />)
-  await dom.click('.recall-daily-tab')
+  await openDaily()
   const viewport = () => dom.container.querySelector<HTMLElement>('.recall-daily-stream')
   expect(dom.container.querySelector('.recall-daily-toolbar')?.textContent).toContain('随手记')
   expect(useAppStore.getState().recallNotebookId).toBe(researchId)
   expect(button('[aria-label="Notebook directory: Research"]')?.getAttribute('aria-current')).toBeNull()
   await act(async () => { viewport()!.scrollTop = 835; viewport()!.dispatchEvent(new Event('scroll')) })
   await vi.waitFor(() => expect(viewport()?.textContent).toContain('Previously visible paragraph'))
+  expect(viewport()?.querySelector('[data-block-id="covered-by-heading"]')?.getBoundingClientRect().bottom).toBe(29)
   await dom.click(`article:has(time[datetime="${yesterdayDay}"]) button`)
   expect(viewport()).toBeNull()
   const original = await originalEditor('Previously visible paragraph')
   await act(async () => { original.commands.insertContent('Unsaved addition') })
   const draft = useAppStore.getState().documents[documentKey(workspaceId, yesterday.path)]
   movedDownBy = 120
-  await dom.click('.recall-daily-tab')
+  await openDaily()
   await vi.waitFor(() => expect(viewport()?.scrollTop).toBe(955))
+  expect(button('.recall-daily-today')).not.toBeNull()
+  expect(button('.recall-daily-toolbar .recall-return-note')?.textContent).toContain('Yesterday’s Journal')
   expect(viewport()?.textContent).toContain('Previously visible paragraph')
   expect(viewport()?.textContent).not.toContain('Unsaved addition')
   const state = useAppStore.getState(), readCount = vi.mocked(api.notebooks.content).mock.calls.length
