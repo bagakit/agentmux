@@ -211,6 +211,7 @@ th.md-html-cell { color: var(--text-2); font-weight: 620; }
 .md-alert__title { display: flex; align-items: center; gap: var(--sp-2); margin: 0; color: color-mix(in srgb, var(--md-alert-ink) 82%, var(--text)); font-weight: 620; }
 .md-alert__title > svg { flex: none; }
 .md-alert > .md-paragraph { margin: 0; }
+.md-remote-image[aria-hidden] { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
 .md-remote-image { display: inline-block; max-width: 100%; height: auto; vertical-align: middle; }
 .md-document .md-paragraph > .md-remote-image, .md-document [data-reading-find-boundary] > .md-remote-image { margin-block: var(--sp-1); }
 
