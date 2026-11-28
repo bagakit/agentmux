@@ -5,7 +5,7 @@ import { resolveConversationShowSendReceipts, resolveConversationConfirmedSendRe
 import { lazy, Suspense, useContext, useMemo, useState, type ReactNode } from 'react'
 import { copyTextToClipboard } from '../lib/clipboard-copy'
 import { useWorkbenchDocument } from '../lib/workbench-document'
-import { desktopElementVisible } from '../lib/desktop-presentation'
+import { desktopElementVisible, desktopPresentationCommitted, desktopSpacePrimaryRegionMatches } from '../lib/desktop-presentation'
 import { useAppStore, compareAndSwapCapsuleQuestionEditor, flushCapsuleQuestionEditors } from '../store'
 import { CapsuleQuestionEditorsContext, type CapsuleQuestionEditorPort } from '../lib/capsule-question-editors'
 import { usePathDisplay } from '../hooks/usePathDisplay'
@@ -33,28 +33,64 @@ const DrawioFilePreview = lazy(() => import('./file-preview/DiagramFilePreview')
 /** Focus intents are Desktop workface facts; a shared editor only registers its own DOM target. */
 export function bindDesktopComposerFocus(target: HTMLElement, focus: () => boolean): () => void {
   let observer: MutationObserver | undefined
+  let queued = false
+  let disposed = false
   const stopObserving = (): void => { observer?.disconnect(); observer = undefined }
   const update = (): void => {
     stopObserving()
     const intent = useAppStore.getState().regionCaretFocus
-    const region = target.closest<HTMLElement>('[data-workbench-region-id]')
-    if (!intent || region?.dataset.workbenchRegionId !== intent.regionId ||
-        target.closest('[data-input-surface="terminal"]')) return
+    if (!intent || intent.target === 'terminal' ||
+      target.closest<HTMLElement>('[data-workbench-region-id]')?.dataset.workbenchRegionId !== intent.regionId) return
     const attempt = (): void => {
-      if (useAppStore.getState().regionCaretFocus?.nonce !== intent.nonce) { stopObserving(); return }
-      if (desktopElementVisible(target) && focus()) useAppStore.getState().clearRegionCaretFocus(intent.nonce)
+      const state = useAppStore.getState()
+      if (state.regionCaretFocus?.nonce !== intent.nonce) { stopObserving(); return }
+      if (target.closest('[data-input-surface="terminal"]')) return
+      if (state.workbenchNavigationInputPolicy === 'target' &&
+        (target.closest('[data-pmo-teams-topic-floating]') ||
+         !desktopSpacePrimaryRegionMatches(target.closest('[data-workbench-region-id]'), state.workbenchSpaceSelection, state.tabs))) return
+      if (desktopElementVisible(target) && focus()) {
+        useAppStore.getState().clearRegionCaretFocus(intent.nonce)
+        desktopPresentationCommitted()
+      }
       if (useAppStore.getState().regionCaretFocus?.nonce !== intent.nonce) stopObserving()
     }
     attempt()
     if (useAppStore.getState().regionCaretFocus?.nonce !== intent.nonce) return
-    observer = new (target.ownerDocument.defaultView?.MutationObserver ?? MutationObserver)(attempt)
-    observer.observe(target.ownerDocument.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['inert'] })
+    // The editor can become usable through its own attributes or a move of its
+    // committed placement. Output mutations in another View do not qualify it.
+    const placement = ['inert', 'hidden', 'aria-hidden', 'data-input-surface',
+      'data-workbench-primary-reference', 'data-workbench-region-reference']
+    const watchPlacement = () => {
+      observer?.disconnect()
+      observer?.observe(target, { attributes: true, attributeFilter: [...placement, 'contenteditable'] })
+      for (let ancestor = target.parentElement; ancestor; ancestor = ancestor.parentElement) {
+        observer?.observe(ancestor, { childList: true, attributes: true, attributeFilter: placement })
+      }
+    }
+    observer = new (target.ownerDocument.defaultView?.MutationObserver ?? MutationObserver)(records => {
+      const moved = records.some(record => record.type === 'childList' &&
+        [...record.addedNodes, ...record.removedNodes].some(node => node.contains(target)))
+      if (moved) watchPlacement()
+      if (moved || records.some(record => record.type === 'attributes')) attempt()
+    })
+    watchPlacement()
+  }
+  const schedule = (): void => {
+    if (queued) return
+    queued = true
+    queueMicrotask(() => {
+      queued = false
+      if (!disposed) update()
+    })
   }
   const unsubscribe = useAppStore.subscribe((state, previous) => {
-    if (state.regionCaretFocus !== previous.regionCaretFocus) update()
+    // The public owner publishes its location and target policy in one call.
+    // Observe the committed choice after both synchronous Store updates.
+    if (state.regionCaretFocus !== previous.regionCaretFocus ||
+      state.regionCaretFocus && state.workbenchNavigationInputPolicy !== previous.workbenchNavigationInputPolicy) schedule()
   })
-  update()
-  return () => { unsubscribe(); stopObserving() }
+  schedule()
+  return () => { disposed = true; unsubscribe(); stopObserving() }
 }
 
 function SenderProject({ project }: { project: NonNullable<ConversationSenderDetails['project']> }) {

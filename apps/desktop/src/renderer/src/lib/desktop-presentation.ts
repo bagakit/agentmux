@@ -332,6 +332,30 @@ export function desktopInputPreserved(before: DesktopInputCapture, after: Deskto
     before.fact.tabId === after.fact.tabId && before.fact.regionId === after.fact.regionId && before.fact.sessionId === after.fact.sessionId
 }
 
+/** A pending public intent can be overtaken before any matching editor mounts. */
+export function observeLaterDesktopInput(accept: (target: HTMLElement) => boolean, cancel: () => void): () => void {
+  const documents = new Set([document, ...workbenchDocuments()])
+  const original = new Map([...documents].map(doc => [doc, doc.activeElement]))
+  const onFocus = (event: FocusEvent): void => {
+    const element = event.target as HTMLElement | null
+    if (!element?.ownerDocument || element === original.get(element.ownerDocument) ||
+      element === element.ownerDocument.body || element === element.ownerDocument.documentElement || accept(element)) return
+    cancel()
+  }
+  for (const doc of documents) {
+    doc.addEventListener('focusin', onFocus, true)
+    doc.addEventListener('pointerdown', cancel, true)
+    doc.addEventListener('keydown', cancel, true)
+  }
+  return () => {
+    for (const doc of documents) {
+      doc.removeEventListener('focusin', onFocus, true)
+      doc.removeEventListener('pointerdown', cancel, true)
+      doc.removeEventListener('keydown', cancel, true)
+    }
+  }
+}
+
 export function desktopSpaceInputReceived(input: DesktopInputCapture, selection: AgentMuxDesktopSelection['space'],
   presentation: AgentMuxDesktopPresentation, tabs: Readonly<Record<string, WorkbenchTab>>): boolean {
   const { element, fact } = input

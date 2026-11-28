@@ -198,7 +198,7 @@ import { mainRegionReference, desktopMainSurface, desktopSelection, desktopSpace
 import type { FocusAgentReveal, FocusAgentTarget } from './lib/focus-agent-navigation'
 import { locateRecallLink, openLocatedRecallLink } from './lib/recall-object-links'
 import { presentKnowledgeSurface } from './lib/knowledge-surface-navigation'
-import { captureDesktopInput, desktopSurfaceWindow, readDesktopPresentation, readDesktopOverlays, requestDesktopSettingsNavigation, requestDesktopSurveyNavigation, requestDesktopFocusWorkfaceReveal, readGoalReadingPresentation, readRecallLinkPresentation, readFocusAgentPresentation, readMoteLinkPresentation, readMoteGroupPresentation, awaitDesktopPresentation, desktopInputPreserved, desktopSpaceInputReceived } from './lib/desktop-presentation'
+import { captureDesktopInput, desktopSurfaceWindow, readDesktopPresentation, readDesktopOverlays, requestDesktopSettingsNavigation, requestDesktopSurveyNavigation, requestDesktopFocusWorkfaceReveal, readGoalReadingPresentation, readRecallLinkPresentation, readFocusAgentPresentation, readMoteLinkPresentation, readMoteGroupPresentation, awaitDesktopPresentation, desktopInputPreserved, desktopSpaceInputReceived, observeLaterDesktopInput } from './lib/desktop-presentation'
 import { refreshNotebookLibrary, restoreNotebookRecoveries, useNotebookLibrary, type NotebookRecovery } from './lib/notebook-library'
 import type { AgentMuxDesktopSpaceSelection, AgentMuxDesktopFocusResult, AgentMuxSpatialSave, AgentMuxSpatialIssue, AgentMuxSpaceMutationReport } from '@agentmux/core/control'
 import type { SpaceZoneBindings, SpatialRequestBinding } from '../../shared/space-addresses'
@@ -9967,28 +9967,51 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       }
       const goalPresentationTarget = goalTarget && { ...goalTarget, ...(sourceGoal?.address ? { runtimeId: sourceGoal.address.runtimeId, namespace: sourceGoal.address.namespace } : {}) }
       const requiresGoalPresentation = needsGoalOwner || goalSection !== undefined
-      if (navigationState !== 'rejected') await awaitDesktopPresentation(() => {
-        const actual = readSelection()
-        if (request.target.kind === 'mote' && !request.target.address) return get().moteDiscussionEntry?.token !== moteEntryToken ||
-          actual.space?.spaceId !== request.target.spaceId || Boolean('spaceId' in request.target && readMoteLinkPresentation(request.target))
-        if (JSON.stringify(actual) !== JSON.stringify(expected)) return true
-        if (groupTarget) return readPmoTeamsTopicFloatingState()?.groupSelection !== groupSelection?.groupSelection ||
-          Boolean(readMoteGroupPresentation(groupTarget.groupId))
-        if (goalPresentationTarget && requiresGoalPresentation) return (goalSection !== undefined && get().goalReadingEntry?.token !== goalReadingToken) ||
-          Boolean(readGoalReadingPresentation(goalPresentationTarget))
-        const observed = readDesktopPresentation(actual, get().tabs, independent)
-        if (recallTarget) return recallSelection !== fileNavigationSelection(get(), recallContext) || observed.presentation.state === 'covered' ||
-          ((observed.presentation.state === 'main-visible' || observed.presentation.state === 'window') && Boolean(readRecall()))
-        if (request.target.kind === 'settings') return request.target.sectionId === null ? observed.overlays.settings === false :
-          observed.overlays.settingsPage?.sectionId === request.target.sectionId && observed.overlays.settingsPage.visible === true && (request.target.hostId === undefined || observed.overlays.settingsPage.hostId === request.target.hostId)
-        if (request.target.kind === 'focus-agent') return get().focusAgentReveal?.requestId !== revealRequestId ||
-          observed.presentation.state === 'covered' || readFocusAgentPresentation(get().focusAgentReveal)?.state === 'visible' || !get().focusAgentReveal?.pending
-        if (observed.presentation.state === 'covered') return true
-        if (request.inputPolicy === 'preserve') return observed.presentation.state === 'main-visible' ||
-          observed.presentation.state === 'floating' || observed.presentation.state === 'window'
-        const state = get()
-        return desktopSpaceInputReceived(captureDesktopInput(state.tabs), expected.space, observed.presentation, state.tabs)
-      }, signal)
+      const cancelCaret = () => {
+        if (caretIntentNonce !== undefined) get().clearRegionCaretFocus(caretIntentNonce)
+      }
+      let releaseLaterInput: (() => void) | undefined
+      try {
+        if (caretIntentNonce !== undefined) {
+          const stop = observeLaterDesktopInput(element => {
+            const state = get(), current = readDesktopPresentation(expected, state.tabs, independent)
+            const input = captureDesktopInput(state.tabs)
+            return input.element === element && desktopSpaceInputReceived(input, expected.space, current.presentation, state.tabs)
+          }, cancelCaret)
+          const unsubscribe = useAppStore.subscribe(state => {
+            if (state.regionCaretFocus?.nonce !== caretIntentNonce) releaseLaterInput?.()
+          })
+          releaseLaterInput = () => { stop(); unsubscribe() }
+          signal?.addEventListener('abort', cancelCaret, { once: true })
+          if (signal?.aborted) cancelCaret()
+        }
+        if (navigationState !== 'rejected') await awaitDesktopPresentation(() => {
+          const actual = readSelection()
+          if (request.target.kind === 'mote' && !request.target.address) return get().moteDiscussionEntry?.token !== moteEntryToken ||
+            actual.space?.spaceId !== request.target.spaceId || Boolean('spaceId' in request.target && readMoteLinkPresentation(request.target))
+          if (JSON.stringify(actual) !== JSON.stringify(expected)) return true
+          if (groupTarget) return readPmoTeamsTopicFloatingState()?.groupSelection !== groupSelection?.groupSelection ||
+            Boolean(readMoteGroupPresentation(groupTarget.groupId))
+          if (goalPresentationTarget && requiresGoalPresentation) return (goalSection !== undefined && get().goalReadingEntry?.token !== goalReadingToken) ||
+            Boolean(readGoalReadingPresentation(goalPresentationTarget))
+          const observed = readDesktopPresentation(actual, get().tabs, independent)
+          if (recallTarget) return recallSelection !== fileNavigationSelection(get(), recallContext) || observed.presentation.state === 'covered' ||
+            ((observed.presentation.state === 'main-visible' || observed.presentation.state === 'window') && Boolean(readRecall()))
+          if (request.target.kind === 'settings') return request.target.sectionId === null ? observed.overlays.settings === false :
+            observed.overlays.settingsPage?.sectionId === request.target.sectionId && observed.overlays.settingsPage.visible === true && (request.target.hostId === undefined || observed.overlays.settingsPage.hostId === request.target.hostId)
+          if (request.target.kind === 'focus-agent') return get().focusAgentReveal?.requestId !== revealRequestId ||
+            observed.presentation.state === 'covered' || readFocusAgentPresentation(get().focusAgentReveal)?.state === 'visible' || !get().focusAgentReveal?.pending
+          if (observed.presentation.state === 'covered') return true
+          if (request.inputPolicy === 'preserve') return observed.presentation.state === 'main-visible' ||
+            observed.presentation.state === 'floating' || observed.presentation.state === 'window'
+          const state = get()
+          return desktopSpaceInputReceived(captureDesktopInput(state.tabs), expected.space, observed.presentation, state.tabs)
+        }, signal)
+      } finally {
+        releaseLaterInput?.()
+        signal?.removeEventListener('abort', cancelCaret)
+        cancelCaret()
+      }
       const save = request.target.kind === 'settings' || groupTarget ? { layoutApplied: false, clientStateWritten: false, storageFlushRequested: false,
         diskDurability: 'unconfirmed' as const, reason: 'This view does not persist a workbench selection.' } : navigationState === 'rejected' ? { layoutApplied: false, clientStateWritten: false, storageFlushRequested: false,
         diskDurability: 'unconfirmed' as const, reason: 'No selection was applied.' } : await saveWorkbenchSelection(true)
@@ -10069,9 +10092,6 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
         : navigationState !== 'rejected' && navigationState !== 'unconfirmed' &&
           desktopSpaceInputReceived(after, expected.space, observed.presentation, get().tabs) ? 'transferred'
           : after.fact.provenance === 'observed' ? 'unavailable' : 'unconfirmed'
-      if (caretIntentNonce !== undefined) {
-        get().clearRegionCaretFocus(caretIntentNonce)
-      }
       // A borrowed Region remains visible in Mote, but only a Group request targets the floating surface itself.
       const partial = navigationState === 'rejected' || navigationState === 'unconfirmed' ||
         (request.target.kind !== 'settings' && !observed.presentation.moteGroup && observed.presentation.state !== 'main-visible' && observed.presentation.state !== 'window') ||
