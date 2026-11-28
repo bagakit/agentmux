@@ -268,9 +268,6 @@ export function FocusContextCards({ contexts, viewport, scrollRef, visible, list
     const primary = !shortcut
     const change = groupChanges?.forCard(context)
     const changedGroup = change ? 'Moved to this group' : undefined
-    const groupChangeSlot = change
-      ? <span className="focus-context__group-change-slot" aria-hidden="true"><span key={change.order} className="focus-context__group-change" /></span>
-      : groupChanges ? emptyGroupChangeSlot : null
     const select = pinPlacement ? (_id: string, click?: WorkfaceClickTiming) => pinPlacement.onOpen(context, click)
       : change ? (id: string, click?: WorkfaceClickTiming) => {
         groupChanges?.acknowledge(change)
@@ -280,6 +277,16 @@ export function FocusContextCards({ contexts, viewport, scrollRef, visible, list
     const requested = primary && revealRequest?.pending && (context.control?.hostId ?? context.hostId) === revealRequest.hostId && (context.control?.agentSessionId ?? context.id) === revealRequest.agentSessionId &&
       (revealRequest.presentationSessionId === undefined || revealRequest.presentationSessionId === context.id)
     const full = visited.current.has(key) || requested
+    const groupChangeSlot = change
+      ? <span className="focus-context__group-change-slot" aria-hidden="true">
+        <span key={change.order} className="focus-context__group-change" ref={marker => {
+          if (marker && full && !change.presented) {
+            if (marker.ownerDocument.defaultView?.matchMedia('(prefers-reduced-motion: reduce)').matches) change.presented = true
+            else marker.dataset.entering = 'true'
+          }
+        }} onAnimationStart={() => { change.presented = true }} />
+      </span>
+      : groupChanges ? emptyGroupChangeSlot : null
     const goals = goalLinks.get(focusGoalCardKey(context.hostId, context.id))
     const selected = selectedKey === undefined ? selectedId === context.id : selectedKey === key
     const sourceKey = focusTopicContextKey(context.hostId, context.id), topic = topics?.get(sourceKey), section = sections?.get(sourceKey)

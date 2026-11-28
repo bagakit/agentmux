@@ -1,6 +1,7 @@
 import { createContext, useEffect, useId, useLayoutEffect, useReducer, useRef, type RefObject } from 'react'
 import { focusTopicContextKey } from './focus-collection-lanes'
 import { FOCUS_BUCKETS, type FocusContext } from './focus-context'
+import type { FocusGroupChange, FocusGroupChanges, FocusGroupObservation } from './use-focus-card-order'
 
 export const FocusPlacementScope = createContext<string | null>(null)
 
@@ -19,13 +20,17 @@ type Bucket = FocusContext['bucket']
 type Pending = ReadonlyMap<string, HTMLElement>
 
 /** Hold the position of exactly the mounted card whose current bucket is changing. */
-export function useFocusContextPlacements(contexts: readonly FocusContext[], root: RefObject<HTMLElement | null>) {
+export function useFocusContextPlacements(contexts: readonly FocusContext[], root: RefObject<HTMLElement | null>,
+  laneId?: string, observedGroupChange?: (key: string) => FocusGroupObservation | undefined) {
   const scope = useId()
-  const committed = useRef<{ buckets: ReadonlyMap<string, Bucket>; pending: Pending }>({ buckets: new Map(), pending: new Map() })
+  const committed = useRef<{ buckets: ReadonlyMap<string, Bucket>; pending: Pending; changes: FocusGroupChanges }>(
+    { buckets: new Map(), pending: new Map(), changes: new Map() })
   const [, update] = useReducer(value => value + 1, 0)
   const lane = root.current
   const prior = committed.current
   const buckets = new Map<string, Bucket>(), pending = new Map<string, HTMLElement>()
+  const changes = new Map<string, FocusGroupChange>()
+  const returns: { observation: FocusGroupObservation; change: FocusGroupChange | undefined }[] = []
   const groups = Object.fromEntries(FOCUS_BUCKETS.map(bucket => [bucket, [] as FocusContext[]])) as Record<Bucket, FocusContext[]>
   for (const context of contexts) {
     const key = focusTopicContextKey(context.hostId, context.id)
@@ -38,12 +43,26 @@ export function useFocusContextPlacements(contexts: readonly FocusContext[], roo
         bucket = previous
       }
     }
+    const observation = observedGroupChange?.(key)
+    // Follow the displayed move. A round trip while the card was held did not enter the group.
+    const change = previous === bucket ? prior.changes.get(key)
+      : laneId !== undefined && observation?.retainedByLane?.has(laneId)
+        ? observation.retainedByLane.get(laneId) : observation?.change
+    if (observation && previous === context.bucket && prior.pending.has(key)) returns.push({ observation, change })
+    if (change) changes.set(key, change)
     buckets.set(key, bucket)
     groups[bucket].push(context)
   }
   const held = pending.size === prior.pending.size && [...pending].every(([key, card]) => prior.pending.get(key) === card)
     ? prior.pending : pending
-  useLayoutEffect(() => { committed.current = { buckets, pending: held } })
+  useLayoutEffect(() => {
+    committed.current = { buckets, pending: held, changes }
+    // Preserve the same decision if a filter temporarily removes this lane.
+    if (laneId !== undefined) for (const { observation, change } of returns) {
+      const retained = observation.retainedByLane ??= new Map()
+      retained.set(laneId, change)
+    }
+  })
   useEffect(() => {
     if (!held.size || !lane) return
     const document = lane.ownerDocument
@@ -70,5 +89,5 @@ export function useFocusContextPlacements(contexts: readonly FocusContext[], roo
       document.removeEventListener('selectionchange', flush)
     }
   }, [held, lane])
-  return { groups, pending: held, scope }
+  return { groups, pending: held, scope, changes }
 }

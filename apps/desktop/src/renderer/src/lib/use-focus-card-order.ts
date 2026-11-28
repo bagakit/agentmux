@@ -3,11 +3,15 @@ import { isKnownAgentTime } from '@agentmux/core/agent-time'
 import type { FocusBucket, FocusContext } from './focus-context'
 import { focusContextIdentityKey } from './focus-context-identity'
 
-export type FocusGroupChange = { order: number }
+export type FocusGroupChange = { order: number; presented?: true }
+export type FocusGroupChanges = ReadonlyMap<string, FocusGroupChange>
+export type FocusGroupObservation = {
+  change: FocusGroupChange
+  retainedByLane?: Map<string, FocusGroupChange | undefined>
+}
 type Rank = {
   at: number; index: number; bucket: FocusBucket
-  arrivals?: Partial<Record<FocusBucket, number>>
-  change?: FocusGroupChange
+  observation?: FocusGroupObservation
 }
 const keyOf = (row: FocusContext) => focusContextIdentityKey(row.hostId, row.id)
 
@@ -15,11 +19,13 @@ const keyOf = (row: FocusContext) => focusContextIdentityKey(row.hostId, row.id)
 export function useFocusCardOrder(rows: readonly FocusContext[], visible: boolean, interactionTimes?: ReadonlyMap<string, number>,
   revision = 0, now = Date.now()) {
   const interaction = interactionTimes !== undefined
-  const committed = useRef({ visible: false, interaction, revision, ranks: new Map<string, Rank>(), order: 0 })
+  const committed = useRef({ visible: false, interaction, revision, ranks: new Map<string, Rank>(), order: 0, visitStart: 0, orderStart: 0 })
   const seen = useRef(new WeakSet<FocusGroupChange>())
   const [, refresh] = useReducer(value => value + 1, 0)
   const previous = committed.current
   const reset = visible && (!previous.visible || previous.interaction !== interaction || previous.revision !== revision)
+  const visitStart = visible && !previous.visible ? previous.order : previous.visitStart
+  const orderStart = reset ? previous.order : previous.orderStart
   let ranks = reset ? new Map<string, Rank>() : previous.ranks
   let order = previous.order
   if (visible) for (const row of rows) {
@@ -34,29 +40,34 @@ export function useFocusCardOrder(rows: readonly FocusContext[], visible: boolea
       : { ...old, bucket: row.bucket }
     if (old && previous.visible) {
       if (old.bucket !== row.bucket) {
-        rank.change = { order: ++order }
-        rank.arrivals = { ...rank.arrivals, [row.bucket]: order }
-      } else if (old.change) rank.change = old.change
+        rank.observation = { change: { order: ++order } }
+      } else if (old.observation) rank.observation = old.observation
     }
     ranks.set(key, rank)
   }
-  useLayoutEffect(() => { committed.current = { visible, interaction, revision, ranks, order } }, [visible, interaction, revision, ranks, order])
-  function compareCards(a: FocusContext, b: FocusContext, bucket?: FocusBucket): number {
-    const first = ranks.get(keyOf(a)), second = ranks.get(keyOf(b))
-    if (bucket) {
-      // A held card uses the rank from the group in which it is still displayed.
-      const arrivals = (second?.arrivals?.[bucket] ?? 0) - (first?.arrivals?.[bucket] ?? 0)
+  useLayoutEffect(() => { committed.current = { visible, interaction, revision, ranks, order, visitStart, orderStart } },
+    [visible, interaction, revision, ranks, order, visitStart, orderStart])
+  function placementOrder(order?: number) {
+    return order !== undefined && order > orderStart ? order : 0
+  }
+  function compareCards(a: FocusContext, b: FocusContext, placedChanges?: FocusGroupChanges): number {
+    const firstKey = keyOf(a), secondKey = keyOf(b)
+    if (placedChanges?.size) {
+      const arrivals = placementOrder(placedChanges.get(secondKey)?.order) - placementOrder(placedChanges.get(firstKey)?.order)
       if (arrivals) return arrivals
     }
+    const first = ranks.get(firstKey), second = ranks.get(secondKey)
     return (second?.at ?? 0) - (first?.at ?? 0) || (first?.index ?? ranks.size) - (second?.index ?? ranks.size)
   }
-  function groupChange(row: FocusContext, displayedBucket: FocusBucket) {
-    const change = ranks.get(keyOf(row))?.change
-    return visible && row.bucket === displayedBucket && change && !seen.current.has(change) ? change : undefined
+  function observedGroupChange(key: string) {
+    return visible ? ranks.get(key)?.observation : undefined
+  }
+  function unreadGroupChange(change: FocusGroupChange | undefined) {
+    return visible && change && change.order > visitStart && !seen.current.has(change) ? change : undefined
   }
   function acknowledgeGroupChange(change: FocusGroupChange) {
     seen.current.add(change)
     refresh()
   }
-  return { compareCards, groupChange, acknowledgeGroupChange }
+  return { compareCards, observedGroupChange, unreadGroupChange, acknowledgeGroupChange }
 }

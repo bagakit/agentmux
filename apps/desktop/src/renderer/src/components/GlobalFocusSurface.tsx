@@ -19,7 +19,7 @@ import { agentRegionExecution, agentRegionLocationsKnown, currentCoreSpatialGrap
 import { useShallow } from 'zustand/react/shallow'
 import { changedTimelineIds } from '../lib/session-timeline-patch'
 import { shallow } from 'zustand/shallow'
-import { createFocusProjectionSelector, agentContextForSession, retainedFocusContext, type FocusBucket, type FocusContext } from '../lib/focus-context'
+import { createFocusProjectionSelector, agentContextForSession, retainedFocusContext, type FocusContext } from '../lib/focus-context'
 import { copyTextToClipboard } from '../lib/clipboard-copy'
 import { focusAgentCreations, focusSelectedCreations } from '../lib/focus-agent-creations'
 import { FocusCreationConnections, rememberFocusCreationPlacement } from './FocusCreationConnections'
@@ -40,7 +40,7 @@ import { FocusWorkfaceControls, FocusWorkfaces, type FocusWorkfaceFilter, type F
 import type { FocusWorkfaceKind } from '../lib/focus-workfaces'
 import { filterFocusScanLanes, focusScanPreferenceKey, focusScanProjectKey, focusTopicContextKey, type FocusTopicHeading } from '../lib/focus-collection-lanes'
 import { useFocusCollectionLanes } from '../lib/use-focus-collection-lanes'
-import { useFocusCardOrder } from '../lib/use-focus-card-order'
+import { useFocusCardOrder, type FocusGroupChanges } from '../lib/use-focus-card-order'
 import { useFocusProjectOrder, type FocusProjectOrder } from '../lib/use-focus-project-order'
 import { FocusGroupDiscussion } from './FocusGroupDiscussion'
 import { focusVisitTimes, focusQuietProject } from '../lib/focus-attention'
@@ -584,7 +584,7 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
     const timer = setTimeout(() => invalidateInteractionClock(clock => clock + 1), Math.max(0, nextInteractionExpiry - Date.now()))
     return () => clearTimeout(timer)
   }, [nextInteractionExpiry, visible])
-  const { compareCards, groupChange, acknowledgeGroupChange } = useFocusCardOrder(filterContexts, surfaceVisible, interactionTimes, cardOrderRevision, now)
+  const { compareCards, observedGroupChange, unreadGroupChange, acknowledgeGroupChange } = useFocusCardOrder(filterContexts, surfaceVisible, interactionTimes, cardOrderRevision, now)
   const matching = filters.projects.length || filters.types.length ? searched.filter(row =>
     (!filters.projects.length || projectsForRow(row).some(key => focusMatchesProject(key, filters.projects))) &&
     (!filters.types.length || focusMatchesTypes(typesForRow(row), filters.types))) : searched
@@ -780,13 +780,13 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
       if (useAppStore.getState().mainSurface === 'agents') searchRef.current?.focus({ preventScroll: true })
     } })
   }
-  const compareSearchCards = useCallback((a: FocusContext, b: FocusContext, bucket?: FocusBucket) => {
+  const compareSearchCards = useCallback((a: FocusContext, b: FocusContext, changes?: FocusGroupChanges) => {
     if (searchResult) {
       const tierA = searchResult.sessionMatches[focusSearchContextKey(a.hostId, a.id, a.kind)]?.tier ?? 5
       const tierB = searchResult.sessionMatches[focusSearchContextKey(b.hostId, b.id, b.kind)]?.tier ?? 5
       if (tierA !== tierB) return tierA - tierB
     }
-    return compareCards(a, b, bucket)
+    return compareCards(a, b, changes)
   }, [searchResult, compareCards])
   const sortedCoordination = useMemo(() => [...coordinationResults].sort((a, b) => {
     if (searchResult) {
@@ -958,13 +958,17 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
       replyLines, pinGroup, onSelect: selectCardExecutionSession, deriveSelection, onToggleDerive: toggleDeriveSelection
     }
     return <FocusScanLaneContent list={list} lane={lane} compact={compact}
-    contexts={contexts} ordinary={ordinary} compareCards={compareSearchCards} heading={heading} metrics={laneMetrics} onGridMounted={onLaneGridMounted} replyLines={replyLines} topicPresentation={topicPresentation}
+    contexts={contexts} ordinary={ordinary} compareCards={compareSearchCards} observedGroupChange={observedGroupChange}
+    heading={heading} metrics={laneMetrics} onGridMounted={onLaneGridMounted} replyLines={replyLines} topicPresentation={topicPresentation}
     pins={pinGroup && entries.length ? topics => <FocusPinnedAgents group={pinGroup} name={lane.collection ? lane.name : lane.labels[0] ?? lane.name}
       entries={entries} onOpen={openPinnedAgent} searchRef={searchRef} cards={{ ...sharedCards, topics }} /> : undefined}
     creation={creation} visibleKeys={filteredIds} revealKey={agentReveal?.pending ? selectedCreationKey : undefined}
-    renderCards={(grouped, _columns, bucket, topics, sections, creationRows, toggleCreation) => <FocusContextCards {...sharedCards}
+    renderCards={(grouped, _columns, changes, topics, sections, creationRows, toggleCreation) => <FocusContextCards {...sharedCards}
       list={list} contexts={grouped} layoutReady={list || laneMetrics.measured} topics={topics} sections={sections}
-      groupChanges={{ forCard: context => groupChange(context, bucket), acknowledge: acknowledgeGroupChange }}
+      groupChanges={{
+        forCard: context => unreadGroupChange(changes.get(focusTopicContextKey(context.hostId, context.id))),
+        acknowledge: acknowledgeGroupChange
+      }}
       creationRows={creationRows} onToggleCreation={toggleCreation} onOpenRelated={selectTimelineContext} />} />
   }
   const leadingResults = sortedCoordination.length || moteChoices ? <>
