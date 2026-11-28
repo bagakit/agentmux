@@ -66,6 +66,7 @@
 @import './session-region-host.css';
 @import './global-board.css';
 @import './goals.css';
+@import './goal-tickets.css';
 @import './goal-continuation.css';
 @import './goal-delegation.css';
 @import './goal-plan.css';

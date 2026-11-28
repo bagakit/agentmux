@@ -55,7 +55,8 @@ export function GlobalBoardSurface() {
   const [query, setQuery] = useState('')
   const [view, setView] = useState<'list' | 'board' | 'tickets'>(() => resolveGoalsPreferences(config?.goals).defaultView)
   const tickets = view === 'tickets'
-  const goalQuery = tickets ? '' : query
+  const [ticketQuery, setTicketQuery] = useState('')
+  const [ticketProject, setTicketProject] = useState('all')
   const [filtersOpen, setFiltersOpen] = useState(false)
   const [stageFilter, setStageFilter] = useState<GoalStage | null>(null)
   const [statusFilter, setStatusFilter] = useState<DemandStatus | 'all'>('all')
@@ -63,7 +64,7 @@ export function GlobalBoardSurface() {
   const [routingFilter, setRoutingFilter] = useState<'all' | 'unassigned' | 'assigned'>('all')
   const [assigneeFilter, setAssigneeFilter] = useState('all')
   const assigneeEntries = useAppStore(useShallow(state => {
-    if (!filtersOpen && assigneeFilter === 'all') return [] as string[]
+    if ((!filtersOpen || tickets) && assigneeFilter === 'all') return [] as string[]
     const index = agentSessionPresentationIndex(state.sessions)
     const refs = mergeDemandAgentReferences(state.sessions.filter(session => session.kind === 'agent').map(session => session.control.agentSessionId), Object.values(state.demands).flatMap(demand => demand.assigneeSessionIds ?? []))
     return refs.flatMap(ref => { const candidates = typeof ref === 'string' ? index.get(ref) : undefined, session = candidates?.length === 1 ? candidates[0] : undefined; return [demandAgentReferenceKey(ref), session ? state.agentNames[session.id] ?? session.label : `${demandAgentReferenceLabel(ref)} · Unavailable`] })
@@ -91,13 +92,13 @@ export function GlobalBoardSurface() {
   const selectedDemand = projectedDemands.find((demand) => demand.id === selectedDemandId) ?? null
   const projects = useMemo(() => projectWorkspaces((config?.workspaces ?? []).filter((workspace) => workspace.id !== SCRATCH_WORKSPACE_ID)), [config?.workspaces])
   const scopedDemands = useMemo(() => {
-    const normalized = goalQuery.trim().toLocaleLowerCase()
+    const normalized = query.trim().toLocaleLowerCase()
     return projectedDemands.filter(demand => {
       const matchesQuery = !normalized || `${demand.title} ${demand.description} ${demand.projectName ?? ''}`.toLocaleLowerCase().includes(normalized)
       const matchesRouting = routingFilter === 'all' || (routingFilter === 'unassigned' ? !demand.projectId || !demand.assigneeSessionIds?.length : Boolean(demand.projectId && demand.assigneeSessionIds?.length))
       return matchesQuery && (statusFilter === 'all' || demand.status === statusFilter) && (projectFilter === 'all' || demand.projectId === projectFilter) && matchesRouting && (assigneeFilter === 'all' || demand.assigneeSessionIds?.some(ref => demandAgentReferenceKey(ref) === assigneeFilter))
     })
-  }, [assigneeFilter, projectFilter, goalQuery, routingFilter, statusFilter, projectedDemands])
+  }, [assigneeFilter, projectFilter, query, routingFilter, statusFilter, projectedDemands])
   const acknowledgementFailed = (id: string) => Boolean(acknowledgementFeedback[id]?.failure)
   const filteredDemands = useMemo(() => scopedDemands.filter(demand => freshness.get(demand.id)?.stage !== 'history'), [scopedDemands, freshness])
   const allGroups = useMemo(() => groupGoals(scopedDemands, id => Boolean(acknowledgementFeedback[id]?.failure), id => retainedStarts[id]), [scopedDemands, acknowledgementFeedback, retainedStarts])
@@ -111,7 +112,7 @@ export function GlobalBoardSurface() {
   const visibleDemands = stageFilter ? groups[0]?.goals ?? [] : filteredDemands
   const history = useMemo(() => (stageFilter ? allGroups.find(group => group.stage === stageFilter)?.goals ?? [] : scopedDemands)
     .filter(goal => freshness.get(goal.id)?.stage === 'history'), [allGroups, freshness, scopedDemands, stageFilter])
-  const firstHistoryPage = stageFilter === 'finished' || statusFilter === 'done' || statusFilter === 'cancelled' || goalQuery.trim() ? historyPageSize : 0
+  const firstHistoryPage = stageFilter === 'finished' || statusFilter === 'done' || statusFilter === 'cancelled' || query.trim() ? historyPageSize : 0
   const shownHistory = useMemo(() => history.slice(0, Math.max(historyLimit, firstHistoryPage)), [history, historyLimit, firstHistoryPage])
   function loadHistory() { setHistoryLimit(limit => Math.min(history.length, Math.max(limit, firstHistoryPage) + historyPageSize)) }
   function loadHistoryFromButton() {
@@ -120,7 +121,7 @@ export function GlobalBoardSurface() {
     if (first) requestAnimationFrame(() => surfaceRef.current?.querySelector<HTMLElement>(`[data-demand-id="${CSS.escape(first.id)}"]`)?.focus())
   }
   const columns = useMemo(() => goalBoardColumns(visibleDemands, statusFilter), [visibleDemands, statusFilter])
-  const summaryGroups = groups.filter(group => group.stage !== 'finished')
+  const summaryGroups = defaultGroups.filter(group => group.stage !== 'finished')
   // A Goal that was already shown and moved group because its facts changed gets one short cue.
   const shownStages = useRef(new Map<string, GoalStage>())
   const [changedStages, setChangedStages] = useState<Set<string>>(() => new Set())
@@ -212,6 +213,10 @@ export function GlobalBoardSurface() {
       nextAction={!selectedDemandId ? rowAction(demand, fact, compactGoals) : null} freshness={freshness.get(demand.id)} selected={demand.id === selectedDemandId} acknowledgementFailed={acknowledgementFailed(demand.id)} stageChanged={changedStages.has(demand.id)} selectedSessionId={selectedSessionId} compact={compactGoals || Boolean(selectedDemandId)} onSelect={(row, section) => { selectedRowRef.current = row; setSelectedDemand(demand.id, section) }} />
   }
 
+  const search = <SearchInput className="goals-search" ref={searchRef} aria-label={tickets ? 'Search tickets' : 'Search goals'} placeholder={tickets ? 'Search…' : 'Search goals…'}
+          clearLabel="Clear search" value={tickets ? ticketQuery : query} onValueChange={tickets ? setTicketQuery : setQuery} />
+  const viewSwitch = !selectedDemandId ? <SurfaceModeSwitch value={view} onChange={setView} active ariaLabel="Goal view" options={[{ value: 'list', label: <ThemeObjectListIcon size={14} />, ariaLabel: 'List view' }, { value: 'board', label: <ThemeLayoutColumns3Icon size={14} />, ariaLabel: 'Board view' }, { value: 'tickets', label: 'Tickets' }]} /> : null
+
   return <section ref={surfaceRef} data-desktop-goals-view className={`global-board-surface goals-surface${selectedDemandId ? ' goals-surface--detail-open' : ''}`} onKeyDown={(event) => {
     const row = (event.target as HTMLElement).closest<HTMLElement>('.goals-collection [data-demand-id]')
     if (row && event.target === row && !event.nativeEvent.isComposing && !event.metaKey && !event.ctrlKey && !event.altKey) {
@@ -220,44 +225,51 @@ export function GlobalBoardSurface() {
     }
     if (event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing) return
     if ((event.target as HTMLElement).closest('[role="menu"], [role="dialog"]')) return
-    if (filtersOpen) { setFiltersOpen(false); queueMicrotask(() => filterRef.current?.focus()) }
+    if (!tickets && filtersOpen) { setFiltersOpen(false); queueMicrotask(() => filterRef.current?.focus()) }
     else if (selectedDemand && !['INPUT', 'TEXTAREA', 'SELECT'].includes((event.target as HTMLElement).tagName)) closeDetail()
   }}>
     <div className="goals-layout"><div className="goals-index" data-goals-density={compactGoals && !selectedDemandId && !tickets ? 'compact' : 'regular'}>
       <header className="goals-page-header">
         {hasGoals && !selectedDemandId ? <img className="goals-page-header__art" src={goalsHeaderArtUrl} alt="" aria-hidden="true" width={139} height={96} draggable={false} onError={event => { event.currentTarget.hidden = true }} /> : null}
         <div className="goals-page-header__title"><span className="goals-page-header__mark" aria-hidden="true"><ThemeObjectGoalIcon size={16} /></span><h1>{hasGoals || tickets ? 'Goals' : 'No goals yet'}</h1></div>
-        {hasGoals && view === 'list' ? <p className="goals-page-header__summary" aria-live="polite">{summaryGroups.map(group => <span key={group.stage} data-goal-summary-stage={group.stage}>{goalGroupSummary(group.stage, group.goals.length)}</span>)}{!groups.some(group => group.stage === 'you') ? <span data-goal-summary-clear>Nothing waits on you</span> : null}</p> : null}
+        {hasGoals && view === 'list' ? <p className="goals-page-header__summary" aria-live="polite">{summaryGroups.map(group => group.stage === 'you'
+          ? <button key={group.stage} type="button" data-goal-summary-stage="you" aria-pressed={stageFilter === 'you'}
+              onClick={() => setStageFilter(current => current === 'you' ? null : 'you')}>{goalGroupSummary(group.stage, group.goals.length)}</button>
+          : <span key={group.stage} data-goal-summary-stage={group.stage}>{goalGroupSummary(group.stage, group.goals.length)}</span>)}
+          {!summaryGroups.some(group => group.stage === 'you') ? <span data-goal-summary-clear>Nothing waits on you</span> : null}</p> : null}
         <div className="goals-page-header__actions">
           <GlobalGoalPatrolControl hasGoals={hasGoals} />
           <button ref={newGoalRef} type="button" className={selectedDemandId ? 'small-button' : 'primary-button'} aria-label="New Goal" aria-describedby="goals-create-effect" data-new-goal disabled={Boolean(creation)} onClick={createGoal}><ThemeActionCreateIcon size={14} />New Goal<span id="goals-create-effect" className="goals-visually-hidden">Draft + discussion</span></button>
         </div>
         <GoalsCommonActions emptyGoals={!hasGoals} contextCompact={Boolean(selectedDemandId)} onReturnToCommon={() => setSelectedDemand(null)} />
       </header>
-      <header className="goals-toolbar">
-        {showCollectionTools ? <><SearchInput className="goals-search" ref={searchRef} aria-label={tickets ? 'Search tickets' : 'Search goals'} placeholder={tickets ? 'Search tickets…' : 'Search goals…'}
-          clearLabel="Clear search" value={query} onValueChange={setQuery} />
-        <button ref={filterRef} type="button" className={`small-button${appliedFilters.length ? ' small-button--active' : ''}`} aria-label={tickets ? 'Ticket filters' : 'Goal filters'} aria-expanded={filtersOpen} aria-controls="goals-filters" onClick={() => setFiltersOpen(!filtersOpen)}><ThemeActionAdjustIcon size={13} /><span>Filter</span>{appliedFilters.length ? <span>{appliedFilters.length}</span> : null}</button></> : null}
-        {!selectedDemandId ? <SurfaceModeSwitch value={view} onChange={setView} active ariaLabel="Goal view" options={[{ value: 'list', label: <ThemeObjectListIcon size={14} />, ariaLabel: 'List view' }, { value: 'board', label: <ThemeLayoutColumns3Icon size={14} />, ariaLabel: 'Board view' }, { value: 'tickets', label: 'Tickets' }]} /> : null}
-        {hasGoals && !selectedDemandId && !tickets ? <Button type="button" className={compactGoals ? 'small-button--active' : ''}
+      {!tickets ? <header className="goals-toolbar">
+        {showCollectionTools ? <>{search}
+        <button ref={filterRef} type="button" className={`small-button${appliedFilters.length ? ' small-button--active' : ''}`} aria-label="Goal filters" aria-expanded={filtersOpen} aria-controls="goals-filters" onClick={() => setFiltersOpen(!filtersOpen)}><ThemeActionAdjustIcon size={13} /><span>Filter</span>{appliedFilters.length ? <span>{appliedFilters.length}</span> : null}</button></> : null}
+        {viewSwitch}
+        {hasGoals && !selectedDemandId ? <Button type="button" className={compactGoals ? 'small-button--active' : ''}
           aria-label="Compact goals" aria-pressed={compactGoals} onClick={toggleCompactGoals}>
           <ThemeLayoutRows4Icon size={14} aria-hidden="true" />Compact
         </Button> : null}
-      </header>
-      {showCollectionTools && filtersOpen ? <div id="goals-filters" className="goals-filters" aria-label={tickets ? 'Filter tickets' : 'Filter goals'}>
-        {!tickets ? <label>Work status<SelectionField label="Filter work status" value={statusFilter} onValueChange={value => setStatusFilter(value as typeof statusFilter)} options={[{ value: 'all', label: 'All statuses' }, ...DEMAND_STATUS_IDS.map(value => ({ value, label: DEMAND_STATUS_LABELS[value] }))]} /></label> : null}
+      </header> : null}
+      {!tickets && showCollectionTools && filtersOpen ? <div id="goals-filters" className="goals-filters" aria-label="Filter goals">
+        <label>Work status<SelectionField label="Filter work status" value={statusFilter} onValueChange={value => setStatusFilter(value as typeof statusFilter)} options={[{ value: 'all', label: 'All statuses' }, ...DEMAND_STATUS_IDS.map(value => ({ value, label: DEMAND_STATUS_LABELS[value] }))]} /></label>
         <label>Project<SelectionField label="Filter project" value={projectFilter} onValueChange={setProjectFilter} options={[{ value: 'all', label: 'All projects' }, ...(projectFilter !== 'all' && !projects.some(project => project.id === projectFilter) ? [{ value: projectFilter, label: 'Project unavailable', disabled: true }] : []), ...projects.map(project => ({ value: project.id, label: project.name }))]} /></label>
-        {!tickets ? <label>Routing<SelectionField label="Filter routing" value={routingFilter} onValueChange={value => setRoutingFilter(value as typeof routingFilter)} options={[{ value: 'all', label: 'All routing' }, { value: 'unassigned', label: 'Needs routing' }, { value: 'assigned', label: 'Assigned' }]} /></label> : null}
-        {!tickets ? <label>Assignee<SelectionField label="Filter assignee" value={assigneeFilter} onValueChange={setAssigneeFilter} options={[{ value: 'all', label: 'Any assignee' }, ...assigneeIds.map(value => ({ value, label: assigneeName(value) }))]} /></label> : null}
+        <label>Routing<SelectionField label="Filter routing" value={routingFilter} onValueChange={value => setRoutingFilter(value as typeof routingFilter)} options={[{ value: 'all', label: 'All routing' }, { value: 'unassigned', label: 'Needs routing' }, { value: 'assigned', label: 'Assigned' }]} /></label>
+        <label>Assignee<SelectionField label="Filter assignee" value={assigneeFilter} onValueChange={setAssigneeFilter} options={[{ value: 'all', label: 'Any assignee' }, ...assigneeIds.map(value => ({ value, label: assigneeName(value) }))]} /></label>
       </div> : null}
-      {showCollectionTools && appliedFilters.length ? <div className="goals-filter-chips">{appliedFilters.map((filter) => <button type="button" key={filter.label} onClick={filter.clear} aria-label={`Clear ${filter.label} filter`}>{filter.label}<ThemeActionClearIcon size={11} /></button>)}<button type="button" className="goals-filter-chips__clear" data-goal-clear-all onClick={clearConditions}>Clear all</button></div> : null}
+      {!tickets && showCollectionTools && appliedFilters.length ? <div className="goals-filter-chips">{appliedFilters.map((filter) => <button type="button" key={filter.label} onClick={filter.clear} aria-label={`Clear ${filter.label} filter`}>{filter.label}<ThemeActionClearIcon size={11} /></button>)}<button type="button" className="goals-filter-chips__clear" data-goal-clear-all onClick={clearConditions}>Clear all</button></div> : null}
       {creation ? <div className="goals-service goals-creation" role="status" data-direct-goal-id={creation.id}>
         {creation.pending ? creation.phase === 'save' ? 'Saving goal…' : 'Goal saved. Preparing its discussion…' : creation.phase === 'save' ? creation.notSaved ? 'The goal is not saved. Save this same goal to continue.' : 'Goal save is unconfirmed. Read this same goal before continuing.' : 'Goal saved. Its discussion is unconfirmed; the original workface is kept.'}
         {creation.error ? <><span>{creation.error}</span><Button type="button" variant="primary" onClick={() => void (creation.notSaved ? saveDirectGoal() : retryDirectGoal())}>{creation.phase === 'save' ? creation.notSaved ? 'Save this goal' : 'Read goal again' : 'Retry goal discussion'}</Button></> : null}
       </div> : null}
-      {tickets ? <GoalActiveTickets demands={demands} project={projectFilter} query={query} onOpen={trigger => { selectedRowRef.current = trigger }}
+      {tickets ? <GoalActiveTickets search={search} viewSwitch={viewSwitch} demands={demands} project={ticketProject} onProjectChange={setTicketProject} query={ticketQuery}
+        onOpen={(trigger, resultId) => {
+          selectedRowRef.current = trigger
+          if (resultId) setSelectedDemand(resultId, 'results')
+        }}
         onShowGoals={() => { setView('list'); queueMicrotask(() => surfaceRef.current?.querySelector<HTMLButtonElement>('[data-surface-mode="list"]')?.focus()) }}
-        onClearConditions={clearConditions} /> : <>
+        onClearConditions={() => { setTicketQuery(''); setTicketProject('all'); searchRef.current?.focus() }} /> : <>
         {view === 'board' && hasGoals ? <GoalBoardWorkflow groups={workflowGroups} selected={stageFilter} compact={compactGoals}
           onSelect={value => setStageFilter(current => current === value ? null : value)} /> : null}
         <div className={`goals-collection goals-collection--${view}`} data-goals-density={compactGoals ? 'compact' : 'regular'} role="region" aria-label="Global goals" onScroll={event => {

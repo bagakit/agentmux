@@ -10,10 +10,11 @@ export type TicketRead = { binding: HostConfig; result?: GoalActivePlanResult; i
 export type TicketSource = TicketRead & { host: HostConfig }
 
 /** Each carrier owns one read at a time. A missing update preserves only that carrier's last confirmed list. */
-export function TicketSourceStatus({ source, update, multiple }: {
+export function TicketSourceStatus({ source, update, multiple, showAll }: {
   source: TicketSource
   update(host: HostConfig, next: Omit<TicketRead, 'binding'>): void
   multiple: boolean
+  showAll: boolean
 }) {
   const { binding: host, result, issue, pending } = source
   const local = host.kind === 'local'
@@ -56,13 +57,14 @@ export function TicketSourceStatus({ source, update, multiple }: {
   }, [host, local, observedRuntime, transport, update])
 
   const failed = issue !== undefined
-  if (!multiple && !failed) return result ? null : <p className="goals-empty" role="status">Reading active tickets…</p>
+  const hidden = !showAll && !failed && Boolean(result)
   const label = source.host.label || host.id
   const count = result?.goals.reduce((total, goal) => total + goal.nodes.length, 0)
-  return <div className={failed ? 'goals-service goals-ticket-service' : 'goals-ticket-source'} data-ticket-source={host.id}>
-    <span role="status">{multiple ? <strong>{label} · </strong> : null}
+  const results = result?.goals.filter(goal => goal.resultState).length
+  return <div hidden={hidden} className={failed ? 'goals-service goals-ticket-service' : 'goals-ticket-source'} data-ticket-source={host.id}>
+    <span role={hidden ? undefined : "status"}>{multiple ? <strong>{label} · </strong> : null}
       {failed ? <>{result ? 'Ticket updates are unconfirmed. Showing the last confirmed list.' : 'Active tickets are unavailable.'} {issue}</>
-        : pending || !result ? 'Reading tickets…' : `${count} ${count === 1 ? 'ticket' : 'tickets'}`}</span>
+        : pending || !result ? 'Reading tickets…' : `${count} ${count === 1 ? 'ticket' : 'tickets'}${results ? ` · ${results} ${results === 1 ? 'result' : 'results'}` : ''}`}</span>
     {failed || result ? <Button aria-label={multiple ? `Refresh tickets from ${label}` : 'Refresh tickets'} onClick={() => retry.current()}>
       {pending ? 'Refreshing…' : multiple ? 'Refresh' : 'Refresh tickets'}</Button> : null}
   </div>

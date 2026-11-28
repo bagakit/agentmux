@@ -532,7 +532,11 @@ function GoalPlanHandoff({ demand, attempt, task, state }: { demand: DemandProje
 /** A compact ring for the Goal row: done over live nodes, from the owner's derivation. */
 export function GoalPlanRing({ demand }: { demand: Pick<DemandProjection, 'plan' | 'planState'> }) {
   const progress = demand.plan ? demand.planState : undefined
-  if (!progress?.total) return null
+  return progress ? <GoalTicketProgress progress={progress} /> : null
+}
+
+export function GoalTicketProgress({ progress }: { progress: { done: number; total: number } }) {
+  if (!progress.total) return null
   const circumference = 2 * Math.PI * 6, done = progress.done / progress.total
   return <span className="goal-plan-ring" data-goal-plan-ring={`${progress.done}/${progress.total}`} aria-label={`${progress.done} of ${progress.total} Tickets passed`}
     title={`${progress.done} of ${progress.total} Tickets passed`}>
