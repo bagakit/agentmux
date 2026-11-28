@@ -1,0 +1,267 @@
+import { execFile, spawn, type ChildProcess } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { once } from 'node:events'
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { dirname, join, resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { promisify } from 'node:util'
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+import { createPackageIdentity, readPackageIdentity } from '../scripts/package-identity.mjs'
+import { sealColdRuntimeDirectory } from '../scripts/package-cold-runtime-conversion.mjs'
+
+const exec = promisify(execFile)
+const platform = 'darwin-arm64'
+const native = 'Contents/Resources/app/node_modules/@agentmux/core'
+const vendor = join(native, 'vendor/ctxmux', platform)
+const sha = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex')
+const versions = [process.env.AGENTMUX_TEST_COLD_OLD_ARTIFACT, process.env.AGENTMUX_TEST_COLD_NEW_ARTIFACT]
+const gui = vi.hoisted(() => ({ pid: 0, failureAfterExchange: '', failAfterLaunch: false }))
+
+// The Native owners, socket identity, signature checks, package staging, state
+// locks and swaps all run for real. Only the private GUI/semantic observations
+// are substituted, since this test qualifies the installer/Native transaction.
+vi.mock('../scripts/package-process-scope.mjs', async original => ({
+  ...await original<typeof import('../scripts/package-process-scope.mjs')>(),
+  observeApplicationProcesses: async () => {
+    const processes = gui.pid ? [{ pid: gui.pid, ppid: 1, birth: 'private-activation' }] : []
+    return { processes, serving: processes.map(row => row.pid), admissions: [], crashReporter: [] }
+  }
+}))
+vi.mock('../scripts/package-semantic-host.mjs', () => ({
+  prepareSemanticHostReload: async () => null,
+  stopSemanticHostForInstall: async () => {},
+  confirmSemanticHostReload: async () => {}
+}))
+vi.mock('../scripts/package-runtime-upgrade.mjs', async original => ({
+  ...await original<typeof import('../scripts/package-runtime-upgrade.mjs')>(),
+  observeUiClient: async (app: string) => ({
+    main: { pid: gui.pid, package: await readPackageIdentity(app),
+      renderer: { identity: { shell: 'private-shell', ctxmux: 'private-native' } } },
+    workbench: { loading: false }
+  })
+}))
+vi.mock('node:fs/promises', async original => {
+  const actual = await original<typeof import('node:fs/promises')>()
+  return {
+    ...actual,
+    open: async (...args: Parameters<typeof actual.open>) => {
+      const file = await actual.open(...args)
+      if (String(args[0]) === gui.failureAfterExchange) {
+        file.sync = async () => {
+          gui.failureAfterExchange = ''
+          throw new Error('Private failure syncing the exchanged directory')
+        }
+      }
+      return file
+    }
+  }
+})
+
+describe.runIf(process.platform === 'darwin' && process.arch === 'arm64' && versions.every(Boolean))('reviewed cold conversion through installApplication', () => {
+  let sandbox: string, reviewPath: string, reviewArgument: string
+  let installApplication: typeof import('../scripts/package-macos.mjs').installApplication
+  const processes = new Set<ChildProcess>()
+
+  beforeAll(async () => {
+    sandbox = await mkdtemp('/private/tmp/amux-convert-install-')
+    reviewPath = join(sandbox, 'review.json')
+    reviewArgument = '--runtime-reviewed=' + reviewPath
+    process.argv.push(reviewArgument)
+    ;({ installApplication } = await import('../scripts/package-macos.mjs'))
+  })
+  async function stop(child: ChildProcess) {
+    if (child.exitCode !== null || child.signalCode !== null) return
+    const exited = once(child, 'exit')
+    child.kill('SIGINT')
+    expect(await exited).toEqual([0, null])
+  }
+  afterEach(async () => {
+    gui.pid = 0
+    gui.failureAfterExchange = ''
+    gui.failAfterLaunch = false
+    for (const child of processes) await stop(child)
+    processes.clear()
+    vi.unstubAllEnvs()
+  })
+  afterAll(async () => {
+    process.argv.splice(process.argv.indexOf(reviewArgument), 1)
+    if (processes.size === 0) await rm(sandbox, { recursive: true })
+  })
+
+  async function bundle(app: string, artifacts: string, marker: string) {
+    const resources = join(app, 'Contents/Resources/app')
+    await mkdir(join(app, 'Contents/MacOS'), { recursive: true })
+    await mkdir(join(resources, 'out/renderer'), { recursive: true })
+    await mkdir(dirname(join(app, vendor)), { recursive: true })
+    await cp(artifacts, join(app, vendor), { recursive: true })
+    await cp('/usr/bin/true', join(app, 'Contents/MacOS/AgentMux'))
+    await writeFile(join(app, 'Contents/Info.plist'), `<?xml version="1.0"?><plist version="1.0"><dict>
+      <key>CFBundleIdentifier</key><string>org.example.private-cold-${marker}</string>
+      <key>CFBundlePackageType</key><string>APPL</string>
+      <key>CFBundleExecutable</key><string>AgentMux</string></dict></plist>`)
+    const core = join(app, native)
+    await mkdir(join(core, 'dist'))
+    await writeFile(join(core, 'package.json'), '{"type":"module"}')
+    await writeFile(join(core, 'dist/runtime-paths.js'), `
+      export const defaultCtxmuxSocketPath = (env = process.env) => env.AGENTMUX_RUNTIME_DIRECTORY + '/ctxmux.sock'
+      export const defaultCtxmuxStateDirectory = (env = process.env) => env.AGENTMUX_STATE_DIRECTORY + '/ctxmux'
+    `)
+    await writeFile(join(resources, 'out/renderer/release.json'), JSON.stringify({ identity: { shell: 'private-shell', ctxmux: 'private-native' } }))
+    await writeFile(join(resources, 'package-identity.json'), JSON.stringify(createPackageIdentity({
+      sourceCommit: marker.repeat(40), sourceTree: 'a'.repeat(40), appVersion: '0.1.0', platform: process.platform, arch: process.arch
+    })))
+    await exec('/usr/bin/codesign', ['--sign', '-', '--force', app])
+  }
+
+  async function daemon(app: string, socket: string, state: string) {
+    const child = spawn(join(app, vendor, 'bin/ctxmuxd'), ['--socket', socket, '--state-dir', state, '--readiness-fd', '3'],
+      { stdio: ['ignore', 'ignore', 'pipe', 'pipe'] })
+    processes.add(child)
+    const detail: Buffer[] = []
+    child.stderr!.on('data', chunk => detail.push(chunk))
+    await Promise.race([
+      once(child.stdio[3]!, 'data'),
+      once(child, 'exit').then(result => { throw new Error(`Private daemon exited ${result}: ${Buffer.concat(detail)}`) })
+    ])
+    return child
+  }
+  async function sdk(artifact: string, root: string) {
+    await mkdir(root)
+    await exec('/usr/bin/tar', ['-xzf', join(artifact, 'ctxmux-sdk-0.0.0.tgz'), '-C', root])
+    return import(pathToFileURL(join(root, 'package/dist/index.js')).href)
+  }
+  async function fixture() {
+    const root = await mkdtemp(join(sandbox, 'case-')), home = join(root, 'home')
+    const oldApp = join(home, 'Applications/AgentMux.app'), newApp = join(root, 'Candidate.app')
+    const runtime = join(root, 'socket'), data = join(root, 'data')
+    const socket = join(runtime, 'ctxmux.sock'), state = join(data, 'ctxmux'), converted = join(data, 'converted')
+    vi.stubEnv('AGENTMUX_RUNTIME_DIRECTORY', runtime)
+    vi.stubEnv('AGENTMUX_STATE_DIRECTORY', data)
+    await Promise.all([mkdir(runtime), mkdir(data), bundle(oldApp, versions[0]!, 'b'), bundle(newApp, versions[1]!, 'c')])
+    const [old, next] = await Promise.all([sdk(versions[0]!, join(root, 'old-sdk')), sdk(versions[1]!, join(root, 'new-sdk'))])
+    const oldNative = await daemon(oldApp, socket, state)
+    const oldClient = new old.CtxmuxClient({ socketPath: socket })
+    await expect(sealColdRuntimeDirectory(state)).rejects.toThrow('still has a Native writer')
+    const run = await oldClient.start(old.defineRun('/bin/sh', { args: ['-c', 'printf original'], cwd: root, env: {}, initialSize: { rows: 16, cols: 80 } }))
+    await vi.waitFor(async () => {
+      const status = await oldClient.status(run.id)
+      expect(status.state.type).toBe('exited')
+      expect(status.durable_output_bytes).toBe(8)
+      expect(status.latest_output_bytes).toBe(8)
+    })
+    const original = await oldClient.runtimeInfo()
+    await stop(oldNative)
+    const { stdout } = await exec(join(newApp, vendor, 'bin/ctxmuxd'), ['convert-state', state, converted])
+    const conversion = JSON.parse(stdout)
+    const proofSocket = join(runtime, 'verified.sock')
+    const proofOwner = await daemon(newApp, proofSocket, converted)
+    const proofClient = new next.CtxmuxClient({ socketPath: proofSocket })
+    const verified = await proofClient.runtimeInfo()
+    expect(verified.runtimeId).toBe(original.runtimeId)
+    await expectReplay(proofClient, run.id)
+    await stop(proofOwner)
+    const [sourceSeal, convertedSeal] = await Promise.all([sealColdRuntimeDirectory(state), sealColdRuntimeDirectory(converted)])
+    const review = { coldConversion: {
+      schema: 'agentmux.cold-runtime-conversion.v1',
+      source: { manifestSha256: sha(await readFile(join(oldApp, vendor, 'manifest.json'))), stateSha256: sourceSeal,
+        runtimeId: original.runtimeId },
+      target: { manifestSha256: sha(await readFile(join(newApp, vendor, 'manifest.json'))), stateSha256: convertedSeal,
+        stateDirectory: converted, runtimeId: verified.runtimeId },
+      conversion,
+      runs: [{ id: run.id, state: 'exited', published: 8, committed: 8 }]
+    } }
+    const launch = vi.fn(async (app: string) => {
+      await daemon(app, socket, state)
+      if (gui.failAfterLaunch) throw new Error('Private launch result unknown after starting Native')
+      gui.pid = 5101
+      return [gui.pid]
+    })
+    const install = async (options = {}) => {
+      await writeFile(reviewPath, JSON.stringify(review))
+      return installApplication(newApp, { homeDirectory: home, launch, ...options })
+    }
+    async function originalIsKept() {
+      expect((await readPackageIdentity(oldApp)).sourceCommit).toBe('b'.repeat(40))
+      expect(await sealColdRuntimeDirectory(state)).toBe(sourceSeal)
+      expect(await sealColdRuntimeDirectory(converted)).toBe(convertedSeal)
+      expect(launch).not.toHaveBeenCalled()
+    }
+    return { oldApp, newApp, old, next, original, run, socket, state, converted, sourceSeal, review, install, originalIsKept }
+  }
+
+  async function expectReplay(client: any, runId: string) {
+    const attachment = await client.attach(runId, 0)
+    try {
+      expect(Buffer.concat(attachment.snapshot.replay.chunks.map((chunk: { data: Uint8Array }) => Buffer.from(chunk.data))).toString()).toBe('original')
+    } finally { attachment.close() }
+  }
+
+  it('cold-starts the exact installed candidate over the converted original Runtime', async () => {
+    const f = await fixture()
+    const result = await f.install()
+    expect(result.native).toMatchObject({ status: 'committed', coldConversion: {
+      runtimeId: f.original.runtimeId, originalRuns: 1, previousStateDirectory: f.converted
+    } })
+    expect((await readPackageIdentity(f.oldApp)).sourceCommit).toBe('c'.repeat(40))
+    await expectReplay(new f.next.CtxmuxClient({ socketPath: f.socket }), f.run.id)
+    expect(await sealColdRuntimeDirectory(f.converted)).toBe(f.sourceSeal)
+  }, 20_000)
+
+  it('restores the original package and state if publication fails before admitting a writer', async () => {
+    const f = await fixture()
+    gui.failureAfterExchange = dirname(f.state)
+    await expect(f.install()).rejects.toMatchObject({ message: 'Private failure syncing the exchanged directory',
+      transaction: { ui: { status: 'restored' }, native: { status: 'unchanged' } } })
+    await f.originalIsKept()
+    await daemon(f.oldApp, f.socket, f.state)
+    const client = new f.old.CtxmuxClient({ socketPath: f.socket })
+    expect((await client.runtimeInfo()).runtimeId).toBe(f.original.runtimeId)
+    await expectReplay(client, f.run.id)
+  }, 20_000)
+
+  it.each([
+    ['unsettled output', /unsettled Run/, (review: any) => { review.runs[0].committed-- }],
+    ['wrong delivery', /does not match the selected outgoing and incoming/, (review: any) => { review.target.manifestSha256 = '0'.repeat(64) }],
+    ['wrong reviewed Runtime', /must name the same original Runtime/, (review: any) => { review.target.runtimeId = 'different-runtime' }]
+  ] as const)('preserves the original app and store for %s', async (_label, reason, mutate) => {
+    const f = await fixture()
+    mutate(f.review.coldConversion)
+    await expect(f.install()).rejects.toThrow(reason)
+    await f.originalIsKept()
+  }, 20_000)
+
+  it('keeps the original state when the Native converter could not publish its destination', async () => {
+    const f = await fixture()
+    // The destination already exists. The exact Native converter must refuse
+    // publication without replacing either this directory or the source.
+    await expect(exec(join(f.newApp, vendor, 'bin/ctxmuxd'), ['convert-state', f.state, f.converted]))
+      .rejects.toMatchObject({ stderr: expect.stringContaining('destination already exists') })
+    delete (f.review.coldConversion as { conversion?: unknown }).conversion
+    await expect(f.install()).rejects.toThrow('successful Native conversion receipt')
+    await f.originalIsKept()
+  }, 20_000)
+
+  it('retains both pairs when activation may have admitted a Native writer', async () => {
+    const f = await fixture()
+    gui.failAfterLaunch = true
+    const error = await f.install().catch((failure: Error & { transaction: any }) => failure)
+    expect(error).toMatchObject({ transaction: {
+      ui: { status: 'unknown' },
+      native: { status: 'unknown', previousStateDirectory: f.converted }
+    } })
+    expect((await readPackageIdentity(error.transaction.previous)).sourceCommit).toBe('b'.repeat(40))
+    expect((await readPackageIdentity(f.oldApp)).sourceCommit).toBe('c'.repeat(40))
+    expect(await sealColdRuntimeDirectory(f.converted)).toBe(f.sourceSeal)
+    await expectReplay(new f.next.CtxmuxClient({ socketPath: f.socket }), f.run.id)
+  }, 20_000)
+
+  it('holds current state when the old Native listener is still serving', async () => {
+    const f = await fixture()
+    await daemon(f.oldApp, f.socket, f.state)
+    await expect(f.install()).rejects.toThrow('existing or unconfirmed listener')
+    expect((await readPackageIdentity(f.oldApp)).sourceCommit).toBe('b'.repeat(40))
+    const client = new f.old.CtxmuxClient({ socketPath: f.socket })
+    expect((await client.runtimeInfo()).runtimeId).toBe(f.original.runtimeId)
+    await expectReplay(client, f.run.id)
+  }, 20_000)
+})
