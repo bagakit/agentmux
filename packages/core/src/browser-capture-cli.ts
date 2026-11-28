@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { AgentMuxError } from './errors.js'
+import { mintObjectId } from './object-id.js'
 import { pngImageDimensions } from './png-image.js'
 import { writeNewCliFile } from './cli-atomic-file.js'
 
@@ -9,44 +10,81 @@ export function browserCaptureProgram(options: { within?: string; clip?: unknown
   return `return await captureScreenshot(${JSON.stringify(options)})`
 }
 
-function captureOf(report: unknown, kind = 'screenshot'): Record<string, unknown> {
+type CaptureTarget = { browserId: string; operationId: string }
+type CaptureReport = { runOperation: { browserId: string; id: string }; outcome: { kind: string }; result?: unknown }
+type ReadResult = (params: CaptureTarget & { code: string }) => Promise<CaptureReport>
+
+function captureOf(report: unknown, kind = 'screenshot', readOperationId?: string): Record<string, unknown> {
   const r = report as { outcome?: { kind?: string }; result?: unknown }
-  if (r?.outcome?.kind !== 'completed' || !r.result || typeof r.result !== 'object') {
-    throw new AgentMuxError(`The original ${kind} program did not complete. Inspect its operation; capture was not repeated.`, 'BROWSER_CAPTURE_UNAVAILABLE')
+  if (r?.outcome?.kind !== 'completed') {
+    if (readOperationId) {
+      throw new AgentMuxError(`Retained ${kind} result read ${readOperationId} has no confirmed result. The original capture was not repeated.`,
+        'BROWSER_CAPTURE_RESULT_READ_FAILED', JSON.stringify({ readOperationId, outcome: r?.outcome }))
+    }
+    throw new AgentMuxError(`The original ${kind} program has no confirmed result. Inspect its operation; capture was not repeated.`, 'BROWSER_CAPTURE_UNAVAILABLE')
+  }
+  if (!r.result || typeof r.result !== 'object') {
+    throw new AgentMuxError(`The completed program returned no usable ${kind} result. Inspect its operation; capture was not repeated.`, 'BROWSER_CAPTURE_UNAVAILABLE')
   }
   return r.result as Record<string, unknown>
 }
 
-/** Continue the original bounded result through readResult; never recapture its page. */
-export async function resolveBrowserCaptureReport(report: unknown, browserId: string,
-  read: (code: string) => Promise<unknown>, kind = 'screenshot'): Promise<unknown> {
+function requireReceipt({ runOperation }: CaptureReport, target: CaptureTarget): void {
+  if (runOperation.browserId !== target.browserId || runOperation.id !== target.operationId) {
+    throw new AgentMuxError(`Cannot confirm the Browser receipt for ${target.browserId} operation ${target.operationId}. Inspect the operation; capture was not repeated.`, 'CONTROL_PROTOCOL_ERROR')
+  }
+}
+
+/** A screenshot names its page inside the payload. HAR only has the browser.run receipt. */
+export async function resolveBrowserCaptureReport(report: CaptureReport, target: CaptureTarget,
+  read: ReadResult, kind: 'screenshot' | 'HAR' = 'screenshot') {
+  requireReceipt(report, target)
+  const resolved = await readRetainedResult(report, target, read, kind)
+  if (kind === 'screenshot' && (resolved.result as { browserId?: unknown })?.browserId !== target.browserId) {
+    throw new AgentMuxError('Cannot confirm the screenshot belongs to the requested Browser. Inspect the original operation; capture was not repeated.', 'CONTROL_PROTOCOL_ERROR')
+  }
+  return resolved
+}
+
+/** Each read has its own receipt, but every chunk must reference the original operation. */
+async function readRetainedResult(report: CaptureReport, target: CaptureTarget, read: ReadResult, kind: string) {
   const reference = captureOf(report, kind)
   if (reference.kind !== 'browser-result-artifact') return report
   const total = reference.byteLength
-  if (reference.browserId !== browserId || reference.format !== 'json' || !Number.isSafeInteger(total) ||
-      Number(total) < 1 || Number(total) > 8 * 1024 * 1024 || reference.maxReadBytes !== 65536) {
-    throw new AgentMuxError(`The retained ${kind} result is not bound to this Browser or exceeds its result contract.`, 'CONTROL_PROTOCOL_ERROR')
+  if (reference.browserId !== target.browserId || reference.operationId !== target.operationId ||
+      reference.format !== 'json' || typeof total !== 'number' || !Number.isSafeInteger(total) ||
+      total < 1 || total > 8 * 1024 * 1024 || reference.maxReadBytes !== 65536) {
+    throw new AgentMuxError(`The retained ${kind} result does not match the original Browser operation or exceeds its result contract.`, 'CONTROL_PROTOCOL_ERROR')
   }
   const chunks: Buffer[] = []
-  for (let offset = 0; offset < Number(total);) {
-    const continued = await read(`return await readResult(${JSON.stringify(reference)},{offset:${offset},maxBytes:65536})`) as {
-      outcome?: { kind?: string }; runOperation?: { id?: string }; result?: unknown
+  for (let offset = 0; offset < total;) {
+    const request = { browserId: target.browserId, operationId: mintObjectId(),
+      code: `return await readResult(${JSON.stringify(reference)},{offset:${offset},maxBytes:${reference.maxReadBytes}})` }
+    let continued: CaptureReport
+    try {
+      continued = await read(request)
+    } catch (error) {
+      throw new AgentMuxError(`${kind} result read ${request.operationId} is unconfirmed: ${error instanceof Error ? error.message : String(error)}. Keep the original capture; it was not repeated.`, 'BROWSER_CAPTURE_RESULT_READ_FAILED')
     }
-    if (continued?.outcome?.kind !== 'completed') {
-      throw new AgentMuxError(`Retained ${kind} result read ${continued?.runOperation?.id ?? '(unconfirmed)'} did not complete. The original capture was not repeated.`,
-        'BROWSER_CAPTURE_RESULT_READ_FAILED', JSON.stringify({ readOperationId: continued?.runOperation?.id, outcome: continued?.outcome }))
-    }
-    const chunk = captureOf(continued, kind)
+    requireReceipt(continued, request)
+    const chunk = captureOf(continued, kind, request.operationId)
     const bytes = typeof chunk.data === 'string' ? Buffer.from(chunk.data, 'base64') : Buffer.alloc(0)
     const next = offset + bytes.length
     if (!isDeepStrictEqual(chunk.reference, reference) || chunk.encoding !== 'base64' || chunk.offset !== offset ||
-        chunk.totalBytes !== total || !bytes.length || bytes.length > 65536 || bytes.toString('base64') !== chunk.data ||
-        chunk.returnedBytes !== bytes.length || next > Number(total) || chunk.nextOffset !== (next === total ? null : next)) {
+        chunk.totalBytes !== total || !bytes.length || bytes.length > reference.maxReadBytes || bytes.toString('base64') !== chunk.data ||
+        chunk.returnedBytes !== bytes.length || next > total || chunk.nextOffset !== (next === total ? null : next)) {
       throw new AgentMuxError(`The retained ${kind} continuation changed or made no progress. The original capture was not repeated.`, 'CONTROL_PROTOCOL_ERROR')
     }
     chunks.push(bytes); offset = next
   }
-  return { ...(report as Record<string, unknown>), result: JSON.parse(Buffer.concat(chunks).toString('utf8')), resultArtifact: reference }
+  const json = Buffer.concat(chunks).toString('utf8')
+  let result: unknown
+  try {
+    result = JSON.parse(json)
+  } catch {
+    throw new AgentMuxError(`The retained ${kind} result is not valid JSON. Inspect the original operation; capture was not repeated.`, 'CONTROL_PROTOCOL_ERROR')
+  }
+  return { ...report, result, resultArtifact: reference }
 }
 
 export async function writeBrowserCaptureFile(path: string, report: unknown) {

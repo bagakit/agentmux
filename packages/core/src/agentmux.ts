@@ -424,14 +424,9 @@ async function main(): Promise<number> {
     let output: { path: string } | undefined
     try {
       if (method === 'browser.run' && invocation.output !== undefined) {
-        captureResult = await resolveBrowserCaptureReport(result, invocation.params.browserId as string, async code => {
-          const readOperationId = mintObjectId()
-          try {
-            const continued = await client.call('browser.run', { browserId: invocation.params.browserId as string, code, operationId: readOperationId }, callOptions)
-            return continued
-          }
-          catch (error) { throw new AgentMuxError(`${harOutput ? 'HAR' : 'Screenshot'} result read ${readOperationId} is unconfirmed: ${error instanceof Error ? error.message : String(error)}. Keep the original capture; it was not repeated.`, 'BROWSER_CAPTURE_RESULT_READ_FAILED') }
-        }, harOutput ? 'HAR' : 'screenshot')
+        const target = invocation.params as { browserId: string; operationId: string }
+        captureResult = await resolveBrowserCaptureReport(result as AgentMuxRpcResult<'browser.run'>, target,
+          params => client.call('browser.run', params, callOptions), harOutput ? 'HAR' : 'screenshot')
       }
       output = invocation.output === undefined ? undefined : method === 'browser.run'
         ? await (harOutput ? writeBrowserHarFile : writeBrowserCaptureFile)(invocation.output, captureResult) : method === 'app.capture' || method === 'app.record.read'
