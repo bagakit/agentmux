@@ -745,12 +745,6 @@ async function relaunchInstalledApplication(appPath, environment = {}) {
 }
 
 // Tab/Region arrays are registries. Layout arrays retain their presentation order.
-function runningRegionsWithoutRun(workbench) {
-  return workbench.tabs.flatMap(tab => tab.regions.filter(region =>
-    (region.kind === 'agent' || region.kind === 'terminal') && region.processState === 'running' && !region.control)
-    .map(region => region.regionId))
-}
-
 function workbenchIdentity(workbench, { expectedAfterRestart = false, includeSurvey = true, includeSurveyPageReferences = true } = {}) {
   const survey = workbench.survey && { ...workbench.survey }
   if (survey && !includeSurveyPageReferences) delete survey.pageReferences
@@ -938,7 +932,7 @@ export async function installApplication(appPath, { intent = installIntent, home
   quit = quitInstalledApplication, launch: launchApp = relaunchInstalledApplication, preparedApplicationPath = null,
   coldRuntime = coldRuntimeRequested, reviewedRuntime, installationPath = canonicalInstallPath(homeDirectory), runtimeEnvironment } = {}) {
   const { closeRuntimeUpgrade, finishRuntimeUpgrade, inspectInstalledRuntimeImage, installedRuntimeEnvironment, prepareRuntimeUpgrade,
-    prepareUiRuntime, confirmUiRuntime, confirmColdRuntimeConversion } = await import('./package-runtime-upgrade.mjs')
+    prepareUiRuntime, confirmUiRuntime, confirmColdRuntimeConversion, runningRegionsWithoutRun } = await import('./package-runtime-upgrade.mjs')
   const { prepareSemanticHostReload, stopSemanticHostForInstall, confirmSemanticHostReload } = await import('./package-semantic-host.mjs')
   assert(intent === 'full' || intent === 'ui-only', 'Unknown installation intent.')
   assert(!coldRuntime || intent === 'full', '--cold-runtime requires a full installation.')
@@ -1168,7 +1162,7 @@ export async function installApplication(appPath, { intent = installIntent, home
         throw error
       }
       if (runtimeUpgrade && !coldPlan) {
-        const handoff = await finishRuntimeUpgrade(runtimeUpgrade, destination)
+        const handoff = await finishRuntimeUpgrade(runtimeUpgrade, destination, before)
         process.stdout.write(`runtime_handoff=${JSON.stringify(handoff)}\n`)
         native = { status: handoff.status === 'upgraded' ? 'committed' : handoff.status === 'old-confirmed' ? 'unchanged' : 'unknown', handoff }
         if (handoff.status === 'old-confirmed') {

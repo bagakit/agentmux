@@ -511,6 +511,22 @@ async function inspect(sdk, socket, core, runIds) {
   return JSON.parse(stdout)
 }
 
+const missingRun = Symbol('run_not_found')
+async function inspectRun(sdk, client, socketPath, runtime, id, observeMissing) {
+  const target = { runtimeId: runtime.runtimeId, daemonInstanceId: runtime.daemonInstanceId, runId: id }
+  const run = await inspectRead('status', socketPath, target, async () => {
+    try { return await client.status(id) }
+    catch (error) {
+      if (observeMissing && error instanceof sdk.CtxmuxProtocolError && error.code === 'run_not_found') return missingRun
+      throw error
+    }
+  })
+  if (run !== missingRun) await inspectRead('status identity', socketPath, target, () => {
+    fail(run?.id === id, 'The Runtime returned another Run instead of the requested identity.')
+  })
+  return run
+}
+
 // Only metadata leaves this private helper. A failed per-request observation
 // exits this process and releases its own wires; it cannot signal any Run.
 async function inspectPublicRuntime(sdkPath, socketPath, corePath, runIds) {
@@ -528,18 +544,8 @@ async function inspectPublicRuntime(sdkPath, socketPath, corePath, runIds) {
   const scopedClient = new sdk.CtxmuxClient({ socketPath, expectedRuntimeIdentity: runtime })
   const running = []
   const readRun = async (id, allowMissing) => {
-    const run = await inspectRead('status', socketPath, { ...identity, runId: id }, async () => {
-      try { return await scopedClient.status(id) }
-      catch (error) {
-        if (allowMissing && error instanceof sdk.CtxmuxProtocolError && error.code === 'run_not_found') return null
-        throw error
-      }
-    })
-    if (run === null) return
-    await inspectRead('status identity', socketPath, { ...identity, runId: id }, () => {
-      fail(run.id === id, 'The Runtime returned another Run instead of the requested identity.')
-    })
-    if (run.state.type === 'running') running.push({ id: run.id, pid: run.pid, backend: run.backend,
+    const run = await inspectRun(sdk, scopedClient, socketPath, runtime, id, allowMissing)
+    if (run !== missingRun && run.state.type === 'running') running.push({ id: run.id, pid: run.pid, backend: run.backend,
       acceptedInputBytes: run.applied_input_bytes, outputBytes: run.latest_output_bytes,
       currentSize: run.current_size })
   }
@@ -685,24 +691,45 @@ function sameRuntime(before, after) {
     before.runtimeIdPersistence === after.runtimeIdPersistence
 }
 
-async function assertRunsKept(plan, inspection, sdk) {
+async function readRunStatuses(sdk, socketPath, ids, runtime, observeMissing = false) {
+  // Keep argv and response size bounded per helper. The inventory may span any number of batches.
+  const batchSize = 128
+  const statuses = []
+  for (let index = 0; index < ids.length; index += batchSize) {
+    const batch = ids.slice(index, index + batchSize)
+    const { stdout } = await exec(process.execPath, [script, '--status', sdk, socketPath,
+      JSON.stringify(batch), JSON.stringify(runtime), ...(observeMissing ? ['--observe-missing'] : [])], {
+      maxBuffer: 1024 * 1024, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }
+    })
+    const rows = JSON.parse(stdout)
+    fail(Array.isArray(rows) && rows.length === batch.length && rows.every((row, offset) => row?.id === batch[offset]),
+      'Original Run observations are incomplete or do not match the requested identities.')
+    statuses.push(...rows)
+  }
+  return statuses
+}
+
+async function assertRunsKept(plan, inspection, sdk, boundRuns = null) {
   fail(sameRuntime(plan.before.runtime, inspection.runtime), 'Runtime/daemon identity changed during installation.')
-  // Status the exact original IDs, including Runs that naturally exited while the
-  // GUI was closing. A natural exit is not an installation-induced interruption.
-  const { stdout } = await exec(process.execPath, [script, '--status', sdk, plan.old.socketPath,
-    JSON.stringify(plan.before.running.map((entry) => entry.id)), JSON.stringify(inspection.runtime)], {
-    maxBuffer: 1024 * 1024, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }
-  })
-  const statuses = JSON.parse(stdout)
-  fail(statuses.length === plan.before.running.length, 'Original Run inventory is incomplete after handoff.')
-  for (const original of plan.before.running) {
-    const current = statuses.find((entry) => entry.id === original.id)
-    fail(current && (current.state.type === 'exited' || (current.state.type === 'running' && current.pid === original.pid)),
+  const originalRuns = plan.handoffRuns ?? plan.before.running
+  const statuses = await readRunStatuses(sdk, plan.old.socketPath, originalRuns.map(run => run.id), inspection.runtime, boundRuns !== null)
+  const kept = [], unconfirmed = []
+  for (const [index, current] of statuses.entries()) {
+    const original = originalRuns[index]
+    if (current.unavailable === 'run_not_found') {
+      fail(boundRuns !== null && !boundRuns.has(original.id), `Original Run ${original.id} is unconfirmed (run_not_found).`)
+      unconfirmed.push({ runId: original.id, reason: current.unavailable })
+      continue
+    }
+    // An observed natural exit remains part of the continuity proof.
+    fail(current.state.type === 'exited' || (current.state.type === 'running' &&
+      original.state?.type !== 'exited' && current.pid === original.pid),
       'An original Run was interrupted, lost or assigned another child during handoff.')
     fail(current.acceptedInputBytes >= original.acceptedInputBytes && current.outputBytes >= original.outputBytes,
       'Original Run byte cursors moved backwards during handoff.')
+    kept.push(current)
   }
-  return statuses
+  return { kept, unconfirmed }
 }
 
 /** One invocation owns this fresh private namespace, never the installed/default Runtime. */
@@ -814,6 +841,30 @@ export async function observeUiClient(appPath) {
   return parseDesktopClientObservation(JSON.parse(stdout))
 }
 
+export function runningRegionsWithoutRun(workbench) {
+  return workbench.tabs.flatMap(tab => tab.regions.filter(region =>
+    (region.kind === 'agent' || region.kind === 'terminal') && region.processState === 'running' && !region.control)
+    .map(region => region.regionId))
+}
+
+function localWorkbenchRunIds(observation, includeRawBindings = false) {
+  const ids = new Set()
+  for (const tab of observation.workbench.tabs) for (const region of tab.regions) {
+    if (region.kind !== 'agent' && region.kind !== 'terminal') continue
+    if (region.control?.hostId === 'local') ids.add(region.control.run.runId)
+    // A raw Terminal's own Session ID protects its Run when control is absent.
+    if (includeRawBindings && !region.control && region.kind === 'terminal' && region.phase === 'attached') ids.add(region.sessionId)
+  }
+  return ids
+}
+
+function matchesLocalRuntime(observation, runtime) {
+  const entries = observation.main.runtimes.filter(entry => entry.hostId === 'local')
+  const local = entries[0]?.identity
+  return entries.length === 1 && local?.hostId === 'local' && local.instanceId === runtime.daemonInstanceId &&
+    local.buildIdentity === runtime.buildId && local.protocolVersion === runtime.protocolGeneration
+}
+
 /** UI-only preflight: no owner receipt, mapped-image claim, signal or spawn authority. */
 export async function prepareUiRuntime(currentApp, candidateApp, observation, { runtimeEnvironment } = {}) {
   const candidate = await artifact(candidateApp, runtimeEnvironment)
@@ -832,15 +883,12 @@ export async function prepareUiRuntime(currentApp, candidateApp, observation, { 
   try {
     const newSdk = await extractSdk(candidate, join(temporary, 'candidate'))
     const observed = observation === null ? null : parseDesktopClientObservation(observation)
-    const ids = observed ? [...new Set(observed.workbench.tabs.flatMap(tab => tab.regions.flatMap(region =>
-      (region.kind === 'agent' || region.kind === 'terminal') && region.control?.hostId === 'local' ? [region.control.run.runId] : [])))] : []
+    const ids = observed ? [...localWorkbenchRunIds(observed)] : []
     // Durable history references remain in the full observation. Only current
     // Native running summaries in this exact workface are preservation pins.
     const before = await inspect(newSdk, old.socketPath, candidate.corePath, ids)
     if (observed) {
-      const local = observed.main.runtimes.find(entry => entry.hostId === 'local')?.identity
-      fail(local && local.instanceId === before.runtime.daemonInstanceId && local.buildIdentity === before.runtime.buildId &&
-        local.protocolVersion === before.runtime.protocolGeneration, 'The GUI and selected listener do not report the same serving Runtime.')
+      fail(matchesLocalRuntime(observed, before.runtime), 'The GUI and selected listener do not report the same serving Runtime.')
     }
     // Cold observation has no outgoing Region -> Run baseline. The helper's
     // empty inventory must not be reported as proof that original Runs survived.
@@ -864,17 +912,14 @@ async function inspectIdentity(sdk, socket) {
 /** Re-read the exact original service and Runs without Native mutation. */
 export async function confirmUiRuntime(plan) {
   const after = await inspectIdentity(plan.newSdk, plan.old.socketPath)
-  const originalRuns = await assertRunsKept(plan, after, plan.newSdk)
+  const { kept: originalRuns } = await assertRunsKept(plan, after, plan.newSdk)
   return { runtime: after.runtime, originalRuns }
 }
 
 /** Match this GUI observation to the already-confirmed exact listener and Run facts. */
 export function assertUiRuntimeObservation(observation, confirmation, originalObservation) {
   const observed = parseDesktopClientObservation(observation)
-  const local = observed.main.runtimes.find(entry => entry.hostId === 'local')?.identity
-  const runtime = confirmation.runtime
-  fail(local && local.instanceId === runtime.daemonInstanceId && local.buildIdentity === runtime.buildId &&
-    local.protocolVersion === runtime.protocolGeneration, 'The activated GUI is not connected to the confirmed serving Runtime.')
+  fail(matchesLocalRuntime(observed, confirmation.runtime), 'The activated GUI is not connected to the confirmed serving Runtime.')
   // No outgoing GUI means no original Region baseline. Native preservation is
   // independently confirmed above this caller; it cannot be inferred from UI.
   if (originalObservation === null) return
@@ -919,13 +964,7 @@ export async function confirmUiTerminalRebindings(plan, confirmation, originalOb
   assertUiRuntimeObservation(observed, confirmation, original)
   const runtime = confirmation.runtime
   const ids = [...new Set(changed.flatMap(row => [row.previousRunId, row.currentRunId]))]
-  const { stdout } = await exec(process.execPath, [script, '--status', plan.newSdk, plan.old.socketPath,
-    JSON.stringify(ids), JSON.stringify(runtime)], {
-    maxBuffer: 1024 * 1024, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }
-  })
-  const statuses = JSON.parse(stdout)
-  fail(statuses.length === ids.length && ids.every(id => statuses.filter(run => run.id === id).length === 1),
-    'The changed raw Terminal Native observations are incomplete. Its continuity is unconfirmed.')
+  const statuses = await readRunStatuses(plan.newSdk, plan.old.socketPath, ids, runtime)
   return changed.map(row => {
     const previous = statuses.find(run => run.id === row.previousRunId), current = statuses.find(run => run.id === row.currentRunId)
     fail(previous.state.type === 'interrupted' && previous.state.reason === 'daemon_restart' && current.state.type === 'running' &&
@@ -1034,13 +1073,22 @@ async function writeUpgradedReceipt(plan, owner, runtime) {
 }
 
 /** Call only after the candidate occupies the canonical App path, before GUI launch. */
-export async function finishRuntimeUpgrade(plan, currentApp) {
+export async function finishRuntimeUpgrade(plan, currentApp, originalObservation = null) {
   let sent = false, lastError, candidateVersion
+  const unconfirmedBeforeHandoff = []
+  const confirmOriginalRuns = async inspection => {
+    const observed = originalObservation === null ? null : parseDesktopClientObservation(originalObservation)
+    const boundRuns = observed && !observed.workbench.loading && matchesLocalRuntime(observed, inspection.runtime) &&
+      runningRegionsWithoutRun(observed.workbench).length === 0
+      ? localWorkbenchRunIds(observed, true) : null
+    const { kept, unconfirmed } = await assertRunsKept(plan, inspection, plan.oldSdk, boundRuns)
+    plan.handoffRuns = kept
+    unconfirmedBeforeHandoff.push(...unconfirmed)
+  }
   try {
     const owner = await processOwner(plan.old.socketPath, plan.old)
     assertServingOwner(plan.owner, owner)
-    const before = await inspectIdentity(plan.oldSdk, plan.old.socketPath)
-    await assertRunsKept(plan, before, plan.oldSdk)
+    await confirmOriginalRuns(await inspectIdentity(plan.oldSdk, plan.old.socketPath))
     const current = await artifact(currentApp, plan.runtimeEnvironment)
     fail(current.daemonSha256 === plan.candidate.daemonSha256 && current.manifestSha256 === plan.candidate.manifestSha256,
       'The canonical application is not the preflighted Runtime candidate.')
@@ -1062,12 +1110,12 @@ export async function finishRuntimeUpgrade(plan, currentApp) {
         fail(upgradedOwner.executableIdentity.device === candidateImage.dev.toString() &&
           upgradedOwner.executableIdentity.inode === candidateImage.ino.toString(),
           'The Runtime has not mapped the preflighted canonical candidate file.')
-        const statuses = await assertRunsKept(plan, after, plan.newSdk)
+        const { kept } = await assertRunsKept(plan, after, plan.newSdk)
         // Once the new protocol is confirmed it is unsafe to restore a client
         // for the old protocol, even if receipt writing or GUI launch fails.
         const confirmed = { status: 'upgraded', daemonPid: upgradedOwner.pid,
           runtimeId: after.runtime.runtimeId, daemonInstanceId: after.runtime.daemonInstanceId,
-          protocol: after.protocol, originalRuns: statuses.length, stateDirectory: upgradedOwner.state.directory,
+          protocol: after.protocol, originalRuns: kept.length, unconfirmedBeforeHandoff, stateDirectory: upgradedOwner.state.directory,
           daemonPath: upgradedOwner.executable, candidateVersion, previousOwnerReceipt: plan.ownerReceipt }
         try { await writeUpgradedReceipt(plan, upgradedOwner, after.runtime) }
         catch (error) { return { ...confirmed, ownerReceiptError: error.message } }
@@ -1080,15 +1128,16 @@ export async function finishRuntimeUpgrade(plan, currentApp) {
     lastError = error
     // The old image can keep serving during the handoff's history audit.
     // Once signalled, seeing it again cannot authorize restoring the old App.
-    if (sent) return { status: 'unknown', signalSent: true, candidateVersion, error: lastError.message }
+    if (sent) return { status: 'unknown', signalSent: true, candidateVersion, unconfirmedBeforeHandoff, error: lastError.message }
     try {
       const oldOwner = await processOwner(plan.old.socketPath, plan.old)
       assertServingOwner(plan.owner, oldOwner)
       const old = await inspectIdentity(plan.oldSdk, plan.old.socketPath)
-      await assertRunsKept(plan, old, plan.oldSdk)
-      return { status: 'old-confirmed', signalSent: false, protocol: old.protocol, daemonPid: oldOwner.pid, candidateVersion, error: lastError.message }
+      await confirmOriginalRuns(old)
+      return { status: 'old-confirmed', signalSent: false, protocol: old.protocol, daemonPid: oldOwner.pid, candidateVersion,
+        unconfirmedBeforeHandoff, error: lastError.message }
     } catch (confirmationError) {
-      return { status: 'unknown', signalSent: false, candidateVersion, error: lastError.message, confirmationError: confirmationError.message }
+      return { status: 'unknown', signalSent: false, candidateVersion, unconfirmedBeforeHandoff, error: lastError.message, confirmationError: confirmationError.message }
     }
   }
 }
@@ -1151,15 +1200,13 @@ if (process.argv[1] && resolve(process.argv[1]) === script) {
 } else if (process.argv[2] === '--inspect') await inspectPublicRuntime(process.argv[3], process.argv[4], process.argv[5],
   process.argv[6] === undefined ? undefined : JSON.parse(process.argv[6]))
   else if (process.argv[2] === '--status') {
-    const { CtxmuxClient } = await import(pathToFileURL(process.argv[3]).href)
-    const client = new CtxmuxClient({ socketPath: process.argv[4],
-      expectedRuntimeIdentity: JSON.parse(process.argv[6]) })
+    const sdk = await import(pathToFileURL(process.argv[3]).href)
+    const socketPath = process.argv[4], runtime = JSON.parse(process.argv[6])
+    const client = new sdk.CtxmuxClient({ socketPath, expectedRuntimeIdentity: runtime })
     const statuses = []
     for (const id of JSON.parse(process.argv[5])) {
-      const run = await inspectRead('status', process.argv[4], { runId: id }, () => client.status(id))
-      await inspectRead('status identity', process.argv[4], { runId: id }, () => {
-        fail(run.id === id, 'The Runtime returned another Run instead of the requested identity.')
-      })
+      const run = await inspectRun(sdk, client, socketPath, runtime, id, process.argv[7] === '--observe-missing')
+      if (run === missingRun) { statuses.push({ id, unavailable: 'run_not_found' }); continue }
       statuses.push({ id: run.id, pid: run.pid, state: run.state, workspacePath: run.spec?.cwd ?? null, acceptedInputBytes: run.applied_input_bytes,
         outputBytes: run.latest_output_bytes, currentSize: run.current_size })
     }
