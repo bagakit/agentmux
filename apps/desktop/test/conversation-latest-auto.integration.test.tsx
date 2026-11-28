@@ -6,6 +6,7 @@ import { beforeEach, afterEach, it, expect, vi } from 'vitest'
 import { mkdtemp, writeFile, readFile, appendFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { AgentMuxClient, AgentMuxFileAgentSessionStore, type AgentMuxStoredAgentSession } from '@agentmux/core'
 import { readCapturedHistoryOpening } from '../../../packages/core/src/captured-history'
 import type { AgentSessionControl } from '../src/shared/contracts'
@@ -193,6 +194,45 @@ afterEach(async () => {
  for (const close of bridgeCloses.reverse()) await close()
  await client.dispose(); await rm(directory, { recursive: true }); useAppStore.setState(initial, true); vi.restoreAllMocks(); vi.unstubAllGlobals()
  }
+})
+
+it('opens the exact captured original when the reading window contains only its detail gap', async () => {
+ const recordId = 'only-deferred-captured-original', marker = 'Only the exact captured original can provide this text.'
+ await writeFile(transcript, '')
+ expectedTranscript = await readFile(transcript)
+ await store.applyTimelineMutation({ type: 'append', agentSessionId: sid, item: {
+  id: recordId, agentSessionId: sid, kind: 'tool_call', source: 'native-hook', status: 'complete',
+  title: 'Exact captured original', toolInput: marker + '\n' + ('x'.repeat(256) + '\n').repeat(382), createdAt: 1, updatedAt: 1
+ } })
+ const db = new DatabaseSync(store.path)
+ try {
+  expect(Number(db.prepare('DELETE FROM captured_process_headers WHERE session_id=? AND record_id=?').run(sid, recordId).changes)).toBe(1)
+ } finally { db.close() }
+ originalStore = await readFile(store.path)
+ const read = vi.mocked(api.conversation.readAgentConversation).getMockImplementation()!
+ const originalReads: string[] = []
+ vi.mocked(api.conversation.readAgentConversation).mockImplementation((input, ...rest) => {
+  if (!input.processDetails && input.cursor) originalReads.push(input.cursor)
+  return read(input.processDetails === 'outline' ? { ...input, maxBytes: 64 * 1024 } : input, ...rest)
+ })
+ await mountReading()
+ const gap = () => container.querySelector<HTMLElement>('[data-conversation-gap="AGENT_SESSION_HISTORY_BUDGET"]')
+ await waitReading(() => expect(gap()).not.toBeNull())
+ expect(ids()).toEqual([])
+ expect(container.querySelector('[data-conversation-process-group]')).toBeNull()
+ const coverage = container.querySelector<HTMLDetailsElement>('[data-conversation-coverage]')!
+ await act(async () => { coverage.open = true })
+ const original = gap()?.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]')
+ expect(original, 'A window with only a detail gap still offers the exact original').toBeTruthy()
+ expect(container.textContent).not.toContain(marker)
+ await act(async () => { original!.focus(); original!.click() })
+ const dialog = () => document.querySelector<HTMLElement>('.conversation-detail-popover[aria-label="原文"]')
+ await waitReading(() => expect(dialog()?.textContent).toContain(marker))
+ expect(originalReads).toHaveLength(1)
+ await act(async () => dialog()?.querySelector<HTMLButtonElement>('button[aria-label="关闭原文"]')?.click())
+ await waitReading(() => expect(dialog()).toBeNull())
+ expect(document.activeElement).toBe(original)
+ expect(gap()?.querySelector('button[aria-haspopup="dialog"]')).toBe(original)
 })
 
 it('automatically accepts all 60 retained and 100 appended same-source records without requiring Show latest messages', async () => {
