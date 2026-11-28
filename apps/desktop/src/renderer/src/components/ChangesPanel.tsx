@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { IconButton } from '@agentmux/client-ui/components/IconButton'
 import { Button } from '@agentmux/client-ui/components/Button'
 import type { WorkspaceRecord } from '../../../shared/contracts'
-import type { GitFileChange } from '../../../shared/git-contracts'
+import type { GitDiscardReview, GitFileChange } from '../../../shared/git-contracts'
 import { useGitStatus } from '../hooks/useGitStatus'
 import { usePrReadiness } from '../hooks/usePrReadiness'
 import { api } from '../lib/api'
@@ -75,7 +75,7 @@ export function ChangesPanel({ workspace, active = true }: { workspace: Workspac
   // （见 git-remote-outcome.ts 里 GitRemoteOutcome 分两个形状的理由）。折成一个会让调用方自己再判一次。
   const [actionNotice, setActionNotice] = useState<string | null>(null)
   // A Git observation owns its rows. Even the same path in a later status needs fresh consent.
-  const [armedDiscard, setArmedDiscard] = useState<GitFileChange | null>(null)
+  const [armedDiscard, setArmedDiscard] = useState<{ change: GitFileChange; review?: GitDiscardReview; error?: string } | null>(null)
   useEffect(() => { setArmedDiscard(null) }, [active, draftKey, status, loading])
   /**
    * 那一次 readiness 读出来的**完整**计划。存计划而不是存 readiness，是因为标题草稿、按钮能不能按、
@@ -144,18 +144,26 @@ export function ChangesPanel({ workspace, active = true }: { workspace: Workspac
     }
   }
 
-  async function discardFile(change: GitFileChange, confirmed: boolean): Promise<void> {
-    if (busyPath) return
-    if (!confirmed) {
-      setArmedDiscard(change)
-      return
-    }
+  async function discardFile(change: GitFileChange, review?: GitDiscardReview): Promise<void> {
+    if (busyPath || !repo) return
     const lookup = beginAction()
     if (!lookup.available) return
+    if (!review) {
+      const request = { change }
+      setArmedDiscard(request)
+      try {
+        const prepared = await lookup.bridge.prepareDiscard(workspace.id, { hostId: repo.hostId, repoPath: repo.repoPath, change })
+        setArmedDiscard(current => current === request ? { change, review: prepared } : current)
+      } catch (cause) {
+        const error = `Could not check ${change.path}. ${presentError(cause)}`
+        setArmedDiscard(current => current === request ? { change, error } : current)
+      }
+      return
+    }
     setBusyPath(change.path)
     setArmedDiscard(null)
     try {
-      await lookup.bridge.discard(workspace.id, change.path, change.untracked)
+      await lookup.bridge.discard(workspace.id, review)
       await refresh()
     } catch (cause) {
       setActionError(presentError(cause))
@@ -278,7 +286,9 @@ export function ChangesPanel({ workspace, active = true }: { workspace: Workspac
   function changeRow(change: GitFileChange, canStage: boolean) {
     const name = change.path.split('/').pop() || change.path
     const dir = change.path.slice(0, change.path.length - name.length)
-    const armed = canStage && active && armedDiscard === change
+    const selected = canStage && active && armedDiscard?.change === change && !armedDiscard.error
+    const armed = selected ? armedDiscard.review : undefined
+    const checking = selected && !armed
     // 这一行的两个坐标系。`change.path` 是 porcelain 的坐标（仓库根相对），三个写动词就要这一个；
     // 而打开 diff 走的是编辑器那条路（openFile / 文档键 / 页签身份），要的是 workspace 相对。
     // 仓库根 == workspace 时两者逐字相同，所以此前混用不报错也不显形——它静默打开仓库里另一处
@@ -290,7 +300,7 @@ export function ChangesPanel({ workspace, active = true }: { workspace: Workspac
     // 分类现在归 gitChangeLabel（读两列），这一行只负责放到哪儿去。
     const label = gitChangeLabel(change)
     return (
-      <div className={`change-row change-row--${change.untracked ? 'untracked' : change.staged ? 'staged' : 'unstaged'}`} key={`${change.staged ? 'S' : 'W'}:${change.path}`} aria-busy={busyPath === change.path || undefined}>
+      <div className={`change-row change-row--${change.untracked ? 'untracked' : change.staged ? 'staged' : 'unstaged'}`} key={`${change.staged ? 'S' : 'W'}:${change.path}`} aria-busy={checking || busyPath === change.path || undefined}>
         <span className="change-row__icon" title={label}>
           {change.untracked ? <ThemeActionCreateFileIcon size={12} /> : <ThemeFileDiffIcon size={12} />}
         </span>
@@ -332,22 +342,23 @@ export function ChangesPanel({ workspace, active = true }: { workspace: Workspac
             <button
               type="button"
               className={`icon-button change-row__discard${armed ? ' change-row__discard--armed' : ''}`}
-              aria-label={armed ? `Confirm ${change.untracked ? 'delete untracked file' : 'discard'} ${change.path}` : `Discard ${change.path}`}
+              aria-label={armed ? `Confirm ${change.untracked ? 'delete untracked file' : 'discard'} ${change.path}`
+                : checking ? `Checking ${change.path}` : `Discard ${change.path}`}
               title={armed
                 ? change.untracked
                   ? 'Click again to delete this untracked file from disk — this cannot be undone'
                   : 'Click again to throw away these changes — this cannot be undone'
                 : 'Discard changes'}
-              disabled={busyPath !== null}
+              disabled={busyPath !== null || checking}
               onClick={() => void discardFile(change, armed)}
               onKeyDown={event => {
                 if (armed && event.key === 'Escape') { event.stopPropagation(); setArmedDiscard(null) }
               }}
             >
-              {armed ? change.untracked ? 'Delete file' : 'Discard' : change.untracked ? <ThemeActionRemoveIcon size={12} /> : <ThemeGitDiscardIcon size={12} />}
+              {checking ? <ThemeStatusLoadingIcon animation="spin" size={12} /> : armed ? change.untracked ? 'Delete file' : 'Discard' : change.untracked ? <ThemeActionRemoveIcon size={12} /> : <ThemeGitDiscardIcon size={12} />}
             </button>
           ) : null}
-          {armed ? (
+          {selected ? (
             <button type="button" className="icon-button change-row__cancel" aria-label="Cancel discard"
               title="Cancel" onClick={() => setArmedDiscard(null)}>×</button>
           ) : canStage ? (
@@ -470,6 +481,7 @@ export function ChangesPanel({ workspace, active = true }: { workspace: Workspac
       */}
       {actionNotice ? <div className="branches-inline-notice" role="status">{actionNotice}</div> : null}
       {actionError ? <div className="branches-inline-error" role="alert">{actionError}</div> : null}
+      {armedDiscard?.error ? <div className="branches-inline-error" role="alert">{armedDiscard.error}</div> : null}
       {/*
         readiness 自己的失败面。与 actionError 分开：那是「动作失败了」，这是「连能不能开都没问出来」，
         下一步不同（重试一次读 vs 看 gh 说了什么）。
