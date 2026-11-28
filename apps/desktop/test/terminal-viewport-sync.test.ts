@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { TerminalViewportSynchronizer } from '../src/renderer/src/lib/terminal-viewport-sync'
+import { TerminalViewportSynchronizer, type TerminalGridSize } from '../src/renderer/src/lib/terminal-viewport-sync'
 
 function frameHarness() {
   let nextId = 0
@@ -24,7 +24,125 @@ function frameHarness() {
   }
 }
 
+function viewportHarness() {
+  const frames = frameHarness()
+  let proposed = { cols: 100, rows: 30 }
+  let grid = { ...proposed }
+  const proposeGrid = vi.fn(() => proposed)
+  const resize = vi.fn(async (size: TerminalGridSize) => size)
+  const sync = new TerminalViewportSynchronizer({
+    proposeGrid,
+    fit: () => { grid = proposed },
+    applyOwnerGrid: size => { grid = size },
+    readGrid: () => grid,
+    resize, requestFrame: frames.request, cancelFrame: frames.cancel,
+    measureViewport: () => ({ width: proposed.cols * 10, height: proposed.rows * 20 })
+  })
+  return {
+    frames, sync, proposeGrid, resize,
+    requests: () => resize.mock.calls.map(([size]) => size),
+    propose(cols: number) { proposed = { cols, rows: 30 } },
+    delayNextResize() {
+      let release!: () => void
+      const receipt = new Promise<void>(resolve => { release = resolve })
+      resize.mockImplementationOnce(async size => { await receipt; return size })
+      return release
+    }
+  }
+}
+
 describe('TerminalViewportSynchronizer', () => {
+  it('defers even the first DOM proposal until the hidden viewport is visible', async () => {
+    const view = viewportHarness()
+    view.sync.beginReplay()
+    view.sync.setVisible(false)
+    view.sync.endReplay(true)
+    await view.sync.startLiveSynchronization()
+    expect(view.proposeGrid).not.toHaveBeenCalled()
+    expect(view.frames.count()).toBe(0)
+    view.sync.setVisible(true)
+    expect(view.frames.runNext()).toBe(true)
+    expect(view.requests()).toEqual([{ cols: 100, rows: 30 }])
+  })
+
+  it('withdraws a queued layout when hidden and remeasures on return', async () => {
+    const view = viewportHarness()
+    const release = view.delayNextResize()
+    const started = view.sync.startLiveSynchronization()
+    view.propose(120)
+    view.sync.observeViewport()
+    expect(view.frames.runNext()).toBe(true)
+    view.sync.setVisible(false)
+    release()
+    await started
+    expect(view.requests()).toEqual([{ cols: 100, rows: 30 }])
+    view.propose(140)
+    view.sync.setVisible(true)
+    expect(view.frames.runNext()).toBe(true)
+    expect(view.requests()).toEqual([{ cols: 100, rows: 30 }, { cols: 140, rows: 30 }])
+  })
+
+  it.each([true, false])('finishes an issued redraw at the latest eligible grid (hidden=%s)', async hidden => {
+    const view = viewportHarness()
+    await view.sync.startLiveSynchronization()
+    expect(view.frames.runNext()).toBe(true)
+    const release = view.delayNextResize()
+    const redraw = view.sync.requestContentRedraw()
+    view.propose(140)
+    view.sync.observeViewport()
+    expect(view.frames.runNext()).toBe(true)
+    if (hidden) view.sync.setVisible(false)
+    release()
+    await expect(redraw).resolves.toBe(true)
+    expect(view.requests()).toEqual([
+      { cols: 100, rows: 30 }, { cols: 100, rows: 29 }, { cols: hidden ? 100 : 140, rows: 30 }
+    ])
+  })
+
+  it('reports no redraw when hidden before its temporary resize was sent', async () => {
+    const view = viewportHarness()
+    const release = view.delayNextResize()
+    const started = view.sync.startLiveSynchronization()
+    const redraw = view.sync.requestContentRedraw()
+    view.sync.setVisible(false)
+    release()
+    await started
+    await expect(redraw).resolves.toBe(false)
+    expect(view.requests()).toEqual([{ cols: 100, rows: 30 }])
+  })
+
+  it('recovers from a failed return after the temporary owner grid reached the parser', async () => {
+    const view = viewportHarness()
+    await view.sync.startLiveSynchronization()
+    view.resize.mockImplementationOnce(async size => { view.sync.acceptOwnerSize(size); return size })
+      .mockRejectedValueOnce(new Error('final resize unavailable'))
+    await expect(view.sync.requestContentRedraw()).rejects.toThrow('final resize unavailable')
+    expect(view.frames.runNext()).toBe(true)
+    expect(view.requests()).toEqual([
+      { cols: 100, rows: 30 }, { cols: 100, rows: 29 },
+      { cols: 100, rows: 30 }, { cols: 100, rows: 30 }
+    ])
+  })
+
+  it('retains first replay repaint when the initial resize settles while hidden', async () => {
+    const view = viewportHarness()
+    view.sync.acceptOwnerSize({ cols: 80, rows: 24 })
+    view.sync.markReplayLanded()
+    const release = view.delayNextResize()
+    const started = view.sync.startLiveSynchronization()
+    view.sync.setVisible(false)
+    release()
+    await started
+    expect(view.requests()).toEqual([{ cols: 100, rows: 30 }])
+    view.sync.setVisible(true)
+    expect(view.frames.runNext()).toBe(true)
+    await new Promise<void>(resolve => setImmediate(resolve))
+    expect(view.requests()).toEqual([
+      { cols: 100, rows: 30 }, { cols: 100, rows: 30 },
+      { cols: 100, rows: 29 }, { cols: 100, rows: 30 }
+    ])
+  })
+
   it('waits for measurable xterm cell metrics instead of synchronizing the default 80x24 grid', async () => {
     const frames = frameHarness()
     let measurable = false
