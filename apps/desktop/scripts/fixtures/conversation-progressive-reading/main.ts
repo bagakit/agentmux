@@ -20,7 +20,7 @@ import { localRuntimeConnector } from '../../../test/helpers/local-runtime-conne
 import type { AppConfig } from '../../../src/shared/contracts'
 import { sceneRows, appendRow, draft, tierGapScene, tierGapRecord, tierGapOriginal } from './scene.mjs'
 import { exerciseTieredReading, exerciseProcessGap } from './tiered-reading.mjs'
-import { beginAnchorSample } from './anchor-sample.mjs'
+import { beginAnchorSample, patternWheelStart } from './anchor-sample.mjs'
 import { surfaceRows, surfaceCaptured, exerciseSurfaces } from './surfaces.mjs'
 import { exerciseIsolation } from './isolation.mjs'
 import { integrityCaptured, updateIntegrityCaptured, exerciseIntegrity } from './integrity.mjs'
@@ -479,6 +479,9 @@ app.whenReady().then(async () => {
       result.passed = true
       return
     }
+    const patternFeed = '[data-workbench-region-id="reading-region"] .activity-feed'
+    const patternStart = `(${patternWheelStart})(${JSON.stringify(patternFeed)},${JSON.stringify(scene + '-answer-96')})`
+    if (proofMode === 'reading-pattern') result.patternStart = await ready(patternStart, 'Original answer at the scrollable reading tail')
     await sample('first-readable')
     if (proofMode !== 'tiered-reading') await shot('current')
     if (terminalNeighbor) {
@@ -492,13 +495,16 @@ app.whenReady().then(async () => {
       return
     }
     if (proofMode === 'reading-pattern') {
-      const point = await read('(() => { const r=document.querySelector(".activity-feed").getBoundingClientRect(); return {x:r.x+r.width/2,y:r.y+r.height/2} })()')
-      await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseWheel', ...point, deltaX: 0, deltaY: -250 })
-      await ready(`(() => { const feed=document.querySelector('.activity-feed'); return readingProof.events.some(event => event.type==='wheel' && event.detail.trusted && event.detail.deltaY===-250) && feed.scrollHeight-feed.clientHeight-feed.scrollTop>64 })()`)
+      // Capture takes two frames. Recheck the same target immediately before input.
+      const before = result.patternWheel = await read(patternStart)
+      assert.ok(before && before.windowId === result.patternStart.windowId && before.cut === result.patternStart.cut,
+        'The original reading target and native cut must survive the current screenshot')
+      await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseWheel', ...before.point, deltaX: 0, deltaY: -250 })
+      await ready(`(() => { const feed=document.querySelector(${JSON.stringify(patternFeed)}); return readingProof.events.slice(${before.eventIndex}).some(event => event.type==='wheel' && event.detail.trusted && event.detail.deltaY===-250) && feed.scrollHeight-feed.clientHeight-feed.scrollTop>64 })()`)
       await read('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))')
       const ordinary = appendRow(scene, 'desktop-anchor-sample'), cut = await read('readingProof.nativeCut()')
       assert.ok(cut, 'The original native frontier is observed before appending')
-      const finish = await beginAnchorSample(read, win.webContents.debugger, '.activity-feed')
+      const finish = await beginAnchorSample(read, win.webContents.debugger, patternFeed)
       await append([ordinary])
       const accepted = await ready(`readingProof.appendDisposition(${JSON.stringify(cut)},${JSON.stringify(ordinary.payload.id)},false)`)
       await read('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))')
