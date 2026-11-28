@@ -137,6 +137,8 @@ app.whenReady().then(async () => {
           await until(() => document.querySelector('#send-receipts .conversation-receipt-mark')?.hasAttribute('aria-label'))
           assert.equal(await read(`document.querySelector('${mark}').getAttribute('aria-label').includes(${JSON.stringify(label)})`), true)
           assert.equal(await read(() => document.querySelectorAll('#send-receipts .log-turn').length), 1)
+          await until(visibleThumbnail)
+          assert.equal(await read(() => document.querySelector('#send-receipts .log-turn__body').textContent.includes('[Image 1:')), false)
           await frame(`${phase}-${width}-${theme}.png`)
           await keyboardActivate(mark)
           await until(() => document.querySelector('#send-receipts [role="dialog"]:popover-open'))
