@@ -9,7 +9,7 @@ import { DocumentOverlayPortal } from './WindowOverlayHost'
 import { ServiceWindowNotice } from './ServiceWindowNotice'
 import { useScratchTopics } from '../hooks/useScratchTopics'
 import { SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
-import { recoveryOperationId, createRecoveryAgent, analyzeWithRecoveryMote, inspectRecoveryRequest, recoveryMoteTargets, startNewConversation,
+import { recoveryOperationId, createRecoveryAgent, analyzeWithRecoveryMote, inspectRecoveryRequest, recoveryMoteTargets, recoveryRecipientKey, startNewConversation,
   type RecoverySource, type RecoveryActionResult } from '../lib/session-recovery-actions'
 
 const ThemeNavigationForwardIcon = semanticIconComponent('navigation.forward')
@@ -40,13 +40,13 @@ export function SessionRecoveryActions({ source, restoring, hideRestore = false,
   selection.current = scope
   const motes = mode === 'analyze' ? recoveryMoteTargets() : [] // Subscriptions above keep only this relevant chooser current.
   void tabs; void sessions; void topics
-  const keyOf = (target: typeof motes[number]) => JSON.stringify([target.topicId, target.tabId, target.regionId, target.agentSessionId])
-  const target = motes.find(item => keyOf(item) === moteKey)
+  const target = motes.find(item => recoveryRecipientKey(item) === moteKey)
   const correlation = operationId ? requests?.[operationId] : undefined
-  const original = correlation?.operation === 'agent.open' ? correlation.recovery : undefined
   const originalMote = correlation?.operation === 'agent.message' ? correlation.recoveryRecipient : undefined
-  const queuedOwner = operationId ? Object.entries(queues ?? {}).find(([, entries]) => entries.some(entry => entry.operationId === operationId))?.[0] : undefined
+  const queuedOwner = operationId && !correlation ? Object.entries(queues ?? {}).find(([, entries]) => entries.some(entry => entry.operationId === operationId))?.[0] : undefined
   const existing = Boolean(correlation || queuedOwner)
+  const unsent = Boolean(originalMote && correlation?.recoveryInput?.phase === 'unsent')
+  const checking = existing && !unsent
   useEffect(() => { active.current = true; return () => { active.current = false } }, [])
   useEffect(() => {
     let live = true
@@ -56,14 +56,11 @@ export function SessionRecoveryActions({ source, restoring, hideRestore = false,
       setOperationId(id)
       const binding = useAppStore.getState().spatialRequests[id], retained = binding?.recovery
       if (binding && retained?.mode === 'analyze') { setExecutorId(retained.executorId ?? ''); setHistorySource(retained.historySource); setDestination(binding.operation === 'agent.message' ? 'mote' : 'agent') }
-      if (binding?.recoveryRecipient) setMoteKey(JSON.stringify([binding.recoveryRecipient.topicId, binding.recoveryRecipient.tabId, binding.recoveryRecipient.regionId, binding.recoveryRecipient.agentSessionId]))
-      const pending = Object.entries(useAppStore.getState().agentSteerQueues).find(([, entries]) => entries.some(entry => entry.operationId === id))
-      const retainedNote = pending?.[1].find(entry => entry.operationId === id)?.agentMuxNote
-      const chosen = pending && recoveryMoteTargets().find(item => item.agentSessionId === pending[0] &&
-        retainedNote?.includes(`Chosen analysis recipient: ${JSON.stringify({ topicId: item.topicId, tabId: item.tabId, regionId: item.regionId, hostId: item.hostId, agentSessionId: item.agentSessionId })}`))
-      if (chosen) { setDestination('mote'); setMoteKey(keyOf(chosen)) }
-      if (pending && !chosen && !binding?.recoveryRecipient) { setDestination('mote'); setError('The retained Mote recipient is not currently observed at its original Topic, Tab and Region. No replacement will be selected.') }
-      if (retainedNote?.split('\n')[0]?.includes('"historySource":"native"')) setHistorySource('native')
+      if (binding?.recoveryRecipient) setMoteKey(recoveryRecipientKey(binding.recoveryRecipient))
+      if (!binding && Object.values(useAppStore.getState().agentSteerQueues).some(queue => queue.some(entry => entry.operationId === id))) {
+        setDestination('mote')
+        setError('The original message is still in its queue. Check that message in its Mote. Its exact recipient reference is unavailable.')
+      }
     })
     return () => { live = false }
   }, [mode, source.hostId, source.agentSessionId, source.tabId, source.regionId])
@@ -73,17 +70,17 @@ export function SessionRecoveryActions({ source, restoring, hideRestore = false,
     submitting.current = true; setBusy(true); setError(null)
     const captured = scope, current = () => active.current && selection.current === captured
     try {
-      const next = existing ? await inspectRecoveryRequest(source, mode) : destination === 'mote'
+      const next = checking ? await inspectRecoveryRequest(source, mode) : destination === 'mote'
         ? target ? await analyzeWithRecoveryMote(source, target, historySource, current) : null
         : await createRecoveryAgent(source, mode, executorId, historySource, current)
       if (current()) {
         if (next) setResult(next)
-        else setError('Choose the exact Mote input. No request was sent.')
+        else setError(existing ? 'The original Mote input is unavailable. Reopen it to continue. Nothing was sent.' : 'Choose the exact Mote input. No request was sent.')
       }
     } catch (failure) { if (current()) setError(presentError(failure)) }
     finally { submitting.current = false; if (active.current) setBusy(false) }
   }
-  const canSubmit = existing || (destination === 'agent' ? Boolean(executorId && config?.executors[executorId]) : Boolean(target))
+  const canSubmit = checking || (destination === 'agent' ? Boolean(executorId && config?.executors[executorId]) : Boolean(target))
   return <div className="session-recovery-actions">
     {startNew ? <StartNewConversation source={source} executorId={startNew.executorId} /> : hideRestore ? null : <Button type="button" disabled={restoreDisabled || restoring} title={source.diagnostic} onClick={onRestore}>
       <SemanticIcon name={restoreIcon} size={12} /> {restoring ? workingLabel : restoreLabel}
@@ -110,18 +107,18 @@ export function SessionRecoveryActions({ source, restoring, hideRestore = false,
               <option value="">Choose an Executor…</option>{Object.entries(config?.executors ?? {}).map(([id, executor]) => <option key={id} value={id}>{executor.label} · {id}</option>)}
             </select></label> : <label className="session-recovery-dialog__field">Mote input
             <select aria-label="Analysis Mote" value={moteKey} disabled={busy || existing} onChange={event => { setMoteKey(event.target.value); setResult(null) }}>
-              <option value="">Choose a Mote input…</option>{originalMote && !target ? <option value={moteKey}>Original recipient · {originalMote.agentSessionId} / {originalMote.regionId}</option> : null}{motes.map(item => <option key={keyOf(item)} value={keyOf(item)}>{item.label} · {item.tabId} / {item.regionId}</option>)}
-            </select>{!motes.length ? <span>No confirmed Mote input is open. Open your chosen Mote, or choose a new Agent here.</span> : null}</label>}
+              <option value="">Choose a Mote input…</option>{originalMote && !target ? <option value={moteKey}>Original recipient · {originalMote.agentSessionId} / {originalMote.regionId}</option> : null}{motes.map(item => <option key={recoveryRecipientKey(item)} value={recoveryRecipientKey(item)}>{item.label} · {item.tabId} / {item.regionId}</option>)}
+            </select>{unsent && !target ? <span>Reopen the original Mote input to continue. Nothing was sent.</span> : !motes.length && !existing ? <span>No confirmed Mote input is open. Open your chosen Mote, or choose a new Agent here.</span> : null}</label>}
           <label className="session-recovery-dialog__field">Read original history from
             <select aria-label="Original history source" value={historySource} disabled={busy || existing} onChange={event => setHistorySource(event.target.value as 'captured' | 'native')}>
               <option value="captured">Saved Core work record</option><option value="native">Confirmed Provider conversation</option>
             </select></label>
-          {existing && !result && !error ? <p className="session-recovery-dialog__hint">An original request is retained. Check its current result before choosing another action.</p> : null}
+          {existing && !result && !error ? <p className="session-recovery-dialog__hint">{unsent ? 'Analysis has not been sent. Continue to send the original request.' : 'An original request is retained. Check its current result before choosing another action.'}</p> : null}
           {destination === 'mote' && directory.error ? <p role="status" className="session-recovery-dialog__hint">Mote directory read is unconfirmed: {directory.error}. The saved recipient remains; refresh its original directory before choosing a replacement.</p> : null}
-          {result?.kind === 'confirmed' && !error ? <p role="status">{result.message}</p> : result || error ? <ServiceWindowNotice notice={{ kind: 'indeterminate', notice: { step: 'Request unconfirmed', mode: error ?? result!.message, restore: 'Check the original request.' } }} /> : null}
+          {result?.kind === 'confirmed' && !error ? <p role="status">{result.message}</p> : result || error ? <ServiceWindowNotice notice={{ kind: 'indeterminate', notice: { step: unsent ? 'Analysis not sent' : 'Request unconfirmed', mode: error ?? result!.message, restore: unsent ? 'Continue the original request.' : 'Check the original request.' } }} /> : null}
           <footer><Button ref={cancel} type="button" disabled={busy} onClick={close}>{result?.kind === 'confirmed' ? 'Done' : 'Cancel'}</Button>
             <Button type="button" className="session-recovery-dialog__confirm" disabled={busy || !canSubmit} onClick={() => void submit()}>
-              {busy ? 'Checking…' : existing || result ? 'Check original request' : destination === 'mote' ? 'Send analysis' : 'Create analysis Agent'}
+              {busy ? (checking ? 'Checking…' : 'Sending…') : unsent ? 'Continue analysis' : checking ? 'Check original request' : destination === 'mote' ? 'Send analysis' : 'Create analysis Agent'}
             </Button></footer>
         </Dialog.Content>
       </DocumentOverlayPortal>
