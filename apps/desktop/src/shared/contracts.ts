@@ -1126,6 +1126,7 @@ export type DesktopAgentSessionDisplay = Omit<DesktopRecoverySession, 'promptCom
 }
 export type DesktopRuntimeEvent = Exclude<AgentMuxClientEvent, { type: 'agent-session' | 'terminal-output' }> |
   Omit<Extract<AgentMuxClientEvent, { type: 'terminal-output' }>, 'data'> |
+  import('@agentmux/core/timeline').AgentTimelineAppendPreview |
   (Omit<Extract<AgentMuxClientEvent, { type: 'agent-session' }>, 'session'> & { session: DesktopAgentSessionDisplay })
 
 /** Events delivered only to views observing this exact Run. */
@@ -2267,6 +2268,7 @@ export type AgentMuxDesktopApi = {
     historySources(options: { observation: true; hostId?: string }): Promise<SessionHistorySourcesObservation>
     timeline(session: SessionHistoryReference): Promise<AgentTimelineSnapshot>
     timelineObservations(sources: readonly SessionHistoryReference[]): Promise<SessionTimelineObservation[]>
+    timelineBodyDemand(input: { generation: number; sources: readonly SessionHistoryReference[] | null } | null): Promise<number | null>
     dispatches(session: SessionHistoryReference, options?: SessionDispatchPageOptions): Promise<AgentMuxRpcResult<'message.dispatch.ls'>>
     dispatch(session: SessionHistoryReference, sourceMessageId: string): Promise<AgentMuxRpcResult<'message.dispatch.read'>>
     listMessages(session: SessionHistoryReference, options: SessionMessagePageOptions): Promise<AgentMuxRpcResult<'message.ls'>>

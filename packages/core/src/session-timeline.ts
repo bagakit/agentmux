@@ -312,18 +312,65 @@ export function applyAgentTimelineMutation(
   return applyNormalizedTimelineMutation(items, mutation)
 }
 
-type TimelineDeltaAdmission = { kind: 'gap' | 'stale' } | {
+type TimelineEvent = Extract<AgentMuxClientEvent, { type: 'agent-timeline' }>
+type TimelineCommitHeader = Pick<TimelineEvent, 'agentSessionId' | 'revision' | 'sourceHostId' | 'stream' | 'position'>
+type TimelineAppendPreviewItem = Pick<AgentTimelineItem, 'id' | 'agentSessionId' | 'status' | 'source' | 'title' |
+  'createdAt' | 'updatedAt' | 'authorHuman' | 'authorAgentSessionId' | 'authorExternal' | 'contentEligibility'> & {
+  kind: 'assistant_message'; displayExcerpt?: string
+}
+/** A display observation of a committed append. It carries no original body or input receipt. */
+export type AgentTimelineAppendPreview = TimelineCommitHeader & {
+  type: 'agent-timeline-append-preview'; item: TimelineAppendPreviewItem; evidence: TimelineEvent['evidence']
+} & Pick<TimelineEvent, 'observationOrigin'>
+
+export function capturedTimelineExcerpt(value: string | undefined): string | undefined {
+  const limit = 800
+  if (value === undefined || value.length <= limit) return value
+  // Copy a bounded prefix without retaining the original large string buffer.
+  const characters: string[] = []
+  let length = 0
+  for (const character of value) {
+    length += character.length
+    if (length >= limit) break
+    characters.push(character)
+  }
+  return characters.join('').trimEnd() + '…'
+}
+
+export function agentTimelineAppendPreview(event: TimelineEvent): AgentTimelineAppendPreview | undefined {
+  const { mutation, agentSessionId, revision, sourceHostId, stream, position, evidence, observationOrigin } = event
+  if (mutation.type !== 'append' || mutation.item.kind !== 'assistant_message' || mutation.item.activityState ||
+      mutation.item.a2aNotificationId || mutation.item.publicContent || mutation.item.inputOrigin ||
+      mutation.item.inputRef || mutation.item.inputSubmission || !stream || !position ||
+      mutation.agentSessionId !== agentSessionId || mutation.item.agentSessionId !== agentSessionId ||
+      position.id !== mutation.item.id || position.firstSequence !== position.sequence) return undefined
+  let canonical: AgentTimelineMutation
+  try { canonical = normalizeAgentTimelineMutation(mutation) }
+  catch { return undefined }
+  // A first append's canonical item is its committed postimage. Preserve the
+  // full event's admission behavior when its original content witness disagrees.
+  if (canonical.type !== 'append' || conversationRevision(canonical.item) !== position.revision) return undefined
+  const { id, source, title, content, createdAt, updatedAt, status, authorHuman, authorAgentSessionId, authorExternal,
+    contentEligibility } = canonical.item
+  const displayExcerpt = capturedTimelineExcerpt(content)
+  return { type: 'agent-timeline-append-preview', agentSessionId, revision, sourceHostId, stream, position, evidence,
+    ...(observationOrigin ? { observationOrigin } : {}),
+    item: { id, agentSessionId: mutation.item.agentSessionId, kind: 'assistant_message', source, status, createdAt, updatedAt,
+      title: capturedTimelineExcerpt(title)!, ...(displayExcerpt ? { displayExcerpt } : {}),
+      ...(authorHuman ? { authorHuman } : {}), ...(authorAgentSessionId ? { authorAgentSessionId } : {}),
+      ...(authorExternal ? { authorExternal } : {}), ...(contentEligibility ? { contentEligibility } : {}) } }
+}
+
+type TimelinePositionAdmission = { kind: 'gap' | 'stale' } | {
   kind: 'committed'
-  mutation: AgentTimelineMutation
   stream: NonNullable<AgentTimelineSnapshot['stream']>
   position: NonNullable<AgentTimelineSnapshot['stream']>['positions'][number]
   sourceHostId: string
 }
+type TimelineDeltaAdmission = Extract<TimelinePositionAdmission, { kind: 'committed' }> & { mutation: AgentTimelineMutation } |
+  Exclude<TimelinePositionAdmission, { kind: 'committed' }>
 
-/** Confirm the original ordered commit header. Applying its original body still
- * requires the caller's complete prior record and the commit's content witness. */
-export function admitAgentTimelineEvent(snapshot: AgentTimelineSnapshot,
-  event: Extract<AgentMuxClientEvent, { type: 'agent-timeline' }>): TimelineDeltaAdmission {
+function admitTimelinePosition(snapshot: AgentTimelineSnapshot, event: TimelineCommitHeader): TimelinePositionAdmission {
   if (snapshot.agentSessionId !== event.agentSessionId) return { kind: 'gap' }
   if (event.revision <= snapshot.revision) return { kind: 'stale' }
   const stream = event.stream, position = event.position
@@ -338,14 +385,29 @@ export function admitAgentTimelineEvent(snapshot: AgentTimelineSnapshot,
   const previous = snapshot.stream
   if (previous ? previous.epoch !== stream.epoch || stream.sequence !== previous.sequence + 1
     : snapshot.items.length !== 0 || snapshot.revision !== 0 || stream.sequence !== 1) return { kind: 'gap' }
+  const original = previous?.positions.find(row => row.id === position.id)
+  if (original && original.firstSequence !== position.firstSequence || !original && position.firstSequence < position.sequence) return { kind: 'gap' }
+  return { kind: 'committed', position, sourceHostId: event.sourceHostId,
+    stream: { ...stream, gaps: stream.gaps.map(row => ({ ...row })), positions: previous?.positions ?? [] } }
+}
+
+/** A preview uses the committed position, never the hash of a truncated body. */
+export function admitAgentTimelineAppendPreview(snapshot: AgentTimelineSnapshot, event: AgentTimelineAppendPreview): TimelinePositionAdmission {
+  const delta = admitTimelinePosition(snapshot, event)
+  if (delta.kind !== 'committed') return delta
+  return event.item.agentSessionId === snapshot.agentSessionId && event.item.id === delta.position.id &&
+    event.item.kind === 'assistant_message' && delta.position.firstSequence === delta.position.sequence &&
+    !snapshot.items.some(item => item.id === delta.position.id) ? delta : { kind: 'gap' }
+}
+
+/** Applying a complete delta requires its original record and content witness. */
+export function admitAgentTimelineEvent(snapshot: AgentTimelineSnapshot, event: TimelineEvent): TimelineDeltaAdmission {
+  const delta = admitTimelinePosition(snapshot, event)
+  if (delta.kind !== 'committed') return delta
   try {
     const mutation = normalizeAgentTimelineMutation(event.mutation)
     const id = mutation.type === 'update' ? mutation.itemId : mutation.item.id
-    if (mutation.agentSessionId !== snapshot.agentSessionId || position.id !== id) return { kind: 'gap' }
-    const original = previous?.positions.find(row => row.id === id)
-    if (original && original.firstSequence !== position.firstSequence || !original && position.firstSequence < position.sequence) return { kind: 'gap' }
-    return { kind: 'committed', mutation, position, sourceHostId: event.sourceHostId,
-      stream: { ...stream, gaps: stream.gaps.map(row => ({ ...row })), positions: previous?.positions ?? [] } }
+    return mutation.agentSessionId === snapshot.agentSessionId && delta.position.id === id ? { ...delta, mutation } : { kind: 'gap' }
   } catch { return { kind: 'gap' } }
 }
 

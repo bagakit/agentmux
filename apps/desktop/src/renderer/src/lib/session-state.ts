@@ -36,7 +36,8 @@ import {
 import { isSessionSurface } from './workbench-surface-kinds'
 import { agentSessionPresentationIndex, replaceSessionPresentation, retainAgentPresentationPositions, uniqueSessionPresentation } from './session-presentation'
 import { shallow } from 'zustand/shallow'
-import { applyCapturedTimelinePresentation, compactCapturedTimeline, type CapturedTimelinePresentation } from './captured-timeline-presentation'
+import { applyCapturedTimelineAppendPreview, applyCapturedTimelinePresentation, compactCapturedTimeline,
+  type CapturedTimelinePresentation } from './captured-timeline-presentation'
 
 export type SessionViewMode = 'terminal' | 'activity'
 
@@ -442,6 +443,12 @@ function workingToolEpoch(session: SessionSnapshot): number | undefined {
     session.semanticStatus?.state === 'working' ? session.semanticStatus.stateEnteredAt : undefined
 }
 
+function retainedLiveTool(previous: RendererAgentTimelineSnapshot | undefined, session: SessionSnapshot,
+  epoch = workingToolEpoch(session)): RendererAgentTimelineSnapshot['liveTool'] {
+  const live = previous?.liveTool
+  return epoch !== undefined && live?.hostId === session.hostId && live.runId === session.control.run.runId && live.epoch === epoch ? live : undefined
+}
+
 function acceptsCurrentToolEvent(session: SessionSnapshot, event: AgentTimelineRuntimeEvent, epoch: number | undefined, observedAt = 0): boolean {
   const { evidence, mutation, agentSessionId } = event.event
   const updateAt = mutation.type === 'update' ? mutation.updatedAt : mutation.item.updatedAt
@@ -452,8 +459,7 @@ function acceptsCurrentToolEvent(session: SessionSnapshot, event: AgentTimelineR
 }
 
 function projectLiveTool(previous: RendererAgentTimelineSnapshot | undefined, session: SessionSnapshot, event: AgentTimelineRuntimeEvent): RendererAgentTimelineSnapshot['liveTool'] {
-  const live = previous?.liveTool, epoch = workingToolEpoch(session)
-  const retained = epoch !== undefined && live?.hostId === session.hostId && live.runId === session.control.run.runId && live.epoch === epoch ? live : undefined
+  const epoch = workingToolEpoch(session), retained = retainedLiveTool(previous, session, epoch)
   const core = event.event, evidence = core.evidence, mutation = core.mutation
   if (!acceptsCurrentToolEvent(session, event, epoch, retained?.observedAt)) return retained
   const updateAt = mutation.type === 'update' ? mutation.updatedAt : mutation.item.updatedAt
@@ -470,7 +476,7 @@ function projectLiveTool(previous: RendererAgentTimelineSnapshot | undefined, se
 }
 
 function eventAgentSessionId(event: RuntimeEvent['event']): string | null {
-  if (event.type === 'agent-timeline' || event.type === 'agent-status') return event.agentSessionId
+  if (event.type === 'agent-timeline' || event.type === 'agent-timeline-append-preview' || event.type === 'agent-status') return event.agentSessionId
   if (event.type === 'interaction') return event.request.agentSessionId
   if (event.type === 'agent-session') return event.session.agentSessionId
   if (
@@ -1114,26 +1120,29 @@ export function projectRuntimeEvent(
   }
   // Interaction events announce observations, including additional native requests.
   // Only the authoritative agent-session record chooses the current answerable request.
-  if (core.type === 'agent-timeline') {
+  if (core.type === 'agent-timeline' || core.type === 'agent-timeline-append-preview') {
     const session = existingEventSession
     if (session?.kind !== 'agent') return { state }
     const previous = state.timelines[session.id]
     const retained = previous ?? { agentSessionId: core.agentSessionId, revision: 0, items: [] }
     const wantsBody = readTimelineBody(session)
     const source = wantsBody ? retained : compactCapturedTimeline(retained, session.workspacePath)
-    const applied = source.bodyAvailable !== false ? applyTimelineEvent(source, core) :
-      applyCapturedTimelinePresentation(source, core, session.workspacePath)
+    const applied = core.type === 'agent-timeline-append-preview' ? applyCapturedTimelineAppendPreview(source, core, wantsBody) :
+      source.bodyAvailable !== false ? applyTimelineEvent(source, core) : applyCapturedTimelinePresentation(source, core, session.workspacePath)
     if (applied.gap) {
       // Any admitted current-round gap could conceal completion, even when this event is readable history.
       // Foreign/old-Run/old-epoch events retain the current tool; history, gap repair and healthy input stay unchanged.
       const live = previous?.liveTool, epoch = workingToolEpoch(session)
       const currentGap = live?.hostId === session.hostId && live.runId === session.control.run.runId && live.epoch === epoch &&
-        acceptsCurrentToolEvent(session, event as AgentTimelineRuntimeEvent, epoch, live.observedAt)
+        (core.type === 'agent-timeline' ? acceptsCurrentToolEvent(session, event as AgentTimelineRuntimeEvent, epoch, live.observedAt)
+          : epoch !== undefined && core.evidence.run?.runId === live.runId && ['native-hook', 'acp'].includes(core.evidence.source) &&
+            core.evidence.observedAt >= epoch && core.evidence.observedAt >= live.observedAt &&
+            core.item.createdAt >= epoch && core.item.updatedAt >= epoch)
       return { state: currentGap ? { ...state, timelines: clearLiveTool(state.timelines, session.id) } : state,
         timelineGapSessionId: session.id }
     }
     if (applied.snapshot === source) return { state }
-    const liveTool = projectLiveTool(previous, session, event as AgentTimelineRuntimeEvent)
+    const liveTool = core.type === 'agent-timeline' ? projectLiveTool(previous, session, event as AgentTimelineRuntimeEvent) : retainedLiveTool(previous, session)
     const updatedAt = Math.max(session.updatedAt, core.evidence.observedAt)
     const sessions = updatedAt === session.updatedAt ? state.sessions
       : replaceSessionPresentation(state.sessions, session, { ...session, updatedAt })

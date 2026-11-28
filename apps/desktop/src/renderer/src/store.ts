@@ -4055,7 +4055,7 @@ function enqueueSessionMembershipEvent(
   const dropped = entry.events.shift()!
   const core = dropped.event.event
   entry.overflowed = true
-  if (core.type === 'agent-timeline') {
+  if (core.type === 'agent-timeline' || core.type === 'agent-timeline-append-preview') {
     entry.timelineGaps.add(dropped.event.hostId, core.agentSessionId)
   } else if (core.type !== 'terminal-output' && core.type !== 'terminal-snapshot' && core.type !== 'terminal-resized') {
     const identity = sessionEventAgentId(dropped.event) ?? ('run' in core ? core.run.runId : null)
@@ -4067,7 +4067,7 @@ function resetSessionMembershipRead(entry: SessionMembershipEventBuffer): void {
   // The next membership cut contains no history. Preserve the source of any
   // mutation received between cuts, including a quiet Agent's last update.
   for (const { event } of entry.events) {
-    if (event.event.type === 'agent-timeline') entry.timelineGaps.add(event.hostId, event.event.agentSessionId)
+    if (event.event.type === 'agent-timeline' || event.event.type === 'agent-timeline-append-preview') entry.timelineGaps.add(event.hostId, event.event.agentSessionId)
   }
   entry.events.length = 0
   entry.retainedFacts.clear()
@@ -4379,6 +4379,61 @@ function needsCapturedTimelineReceipt(state: AppState, id: string): boolean {
 
 function shouldObserveTimelineBody(state: AppState, session: MembershipAgent): boolean {
   return sessionTimelineDemand.hasReaders(session.id, session.control) || needsCapturedTimelineReceipt(state, session.id)
+}
+
+function observeTimelineBodyDemand(): () => void {
+  let observing = true, scheduled = false, generation: number | null = null
+  let acceptedSources: Set<string> | undefined, pendingSources: Set<string> | undefined
+  const bridge = api.sessions.timelineBodyDemand
+  const unavailable = (error: unknown) => {
+    if (observing) useAppStore.getState().reportError(error, { kind: 'indeterminate',
+      summary: 'Work history delivery could not confirm its window scope. Original Sessions remain available; reopen the history to retry.' })
+  }
+  const publish = () => {
+    if (scheduled || generation === null || !observing) return
+    scheduled = true
+    queueMicrotask(() => {
+      scheduled = false
+      if (!observing || generation === null) return
+      const state = useAppStore.getState(), sources = new Map<string, SessionHistoryReference>()
+      const include = ({ hostId, agentSessionId }: SessionHistoryReference) => {
+        sources.set(savedAgentExecutionKey(hostId, agentSessionId), { hostId, agentSessionId })
+      }
+      for (const source of sessionTimelineDemand.activeSources()) include(source)
+      const pendingIds = Object.keys(state.agentSteerQueues).filter(id => needsCapturedTimelineReceipt(state, id))
+      if (pendingIds.length) {
+        const index = agentSessionPresentationIndex(state.sessions)
+        for (const id of pendingIds) for (const session of index.get(id) ?? []) {
+          if (session.id === id) include(session.control)
+        }
+      }
+      const last = pendingSources ?? acceptedSources
+      if (last?.size === sources.size && [...sources.keys()].every(key => last.has(key))) return
+      const sent = new Set(sources.keys())
+      pendingSources = sent
+      const original = generation
+      void bridge({ generation: original, sources: [...sources.values()] }).then(ack => {
+        if (!observing || pendingSources !== sent) return
+        pendingSources = undefined
+        if (ack === original) acceptedSources = sent
+        else { generation = null; acceptedSources = undefined }
+      }, error => {
+        if (pendingSources === sent) { pendingSources = undefined; acceptedSources = undefined; unavailable(error) }
+      })
+    })
+  }
+  // Preview is an opt-in of the restored document. Until then, Main sends the original delta.
+  const releaseReaders = sessionTimelineDemand.subscribeReaders(publish)
+  const releaseQueue = useAppStore.subscribe((state, previous) => {
+    if (state.agentSteerQueues !== previous.agentSteerQueues ||
+        state.sessions !== previous.sessions && Object.keys(state.agentSteerQueues).length) publish()
+  })
+  void bridge(null).then(value => { if (observing) { generation = value; publish() } }, unavailable)
+  return () => {
+    observing = false
+    releaseReaders(); releaseQueue()
+    if (generation !== null) void bridge({ generation, sources: null }).catch(() => {})
+  }
 }
 
 function releaseTimelineReading(state: AppState, id: string, source: SessionHistoryReference): AppState | Pick<AppState, 'timelines'> {
@@ -8168,6 +8223,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     const disposeInputOccupation = initializeAgentInputOccupation()
     let startupGoalInvalidations: Set<string> | null = new Set()
     const disposeGoalResponsibilities = initializeGoalResponsibilityObservation(ids => { for (const id of ids) startupGoalInvalidations?.add(id) })
+    let disposeTimelineBodyDemand = () => {}
     const pendingSessionEvents = sessionMembershipEventBuffer()
     const pendingBrowserEvents = createBrowserProjectionEventQueue()
     let booting = true
@@ -8294,6 +8350,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       disposeRunServiceProjection()
       disposeInputOccupation()
       disposeGoalResponsibilities()
+      disposeTimelineBodyDemand()
       disposeSessions()
       disposeBrowsers()
       disposeControl()
@@ -8536,6 +8593,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       }
       // Publication releases the boot buffer before any optional reader can wait.
       booting = false
+      disposeTimelineBodyDemand = observeTimelineBodyDemand()
       const queuedNotesStorage = pendingNotesStorage; pendingNotesStorage = null
       void (queuedNotesStorage ? Promise.resolve(queuedNotesStorage) : api.notesStorage.inspect())
         .then(snapshot => {
@@ -16573,7 +16631,8 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
         : core.type === 'agent-status' && freshCompletion ? eventSourceId : undefined
       if (sessionId && get().agentSteerQueues[sessionId]?.length) void get().flushAgentSteerQueue(sessionId)
     }
-    } finally { rendererPerformance.sessionEvent(event.event.type, observationStarted, observationSource) }
+    } finally { rendererPerformance.sessionEvent(event.event.type === 'agent-timeline-append-preview' ? 'agent-timeline' : event.event.type,
+      observationStarted, observationSource) }
   },
   decayStaleAgentStatuses(now) {
     publishRuntimeObservation((state) => {

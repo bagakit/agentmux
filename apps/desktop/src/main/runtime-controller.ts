@@ -3,6 +3,7 @@ import type { AgentMuxAgentSession } from '@agentmux/core'
 import { parseTerminalAttachmentRequest } from '@agentmux/core/terminal-continuation'
 import type { DesktopContinuityControlResult, TerminalSessionSnapshot } from '../shared/contracts'
 import { projectContinuityOperation, projectDesktopRecoverySession, projectDesktopRuntimeEvent, projectSessionContinuity } from './session-continuity-display'
+import { agentTimelineAppendPreview } from '@agentmux/core/timeline'
 import { parseFocusTaskReference } from '@agentmux/core/focus-control'
 import { createSpaceMemberSurface } from './space-member-surface.js'
 import { connectSpaceMember, type SpaceMemberClient } from '@agentmux/core/space-member-client'
@@ -485,6 +486,7 @@ export class RuntimeController {
   private readonly toolkitRuns = new Map<string, (event: AgentMuxClientEvent) => void>()
   private readonly toolkitRunObservers = new Map<string, Set<(event: AgentMuxClientEvent) => void>>()
   private readonly clients = new Set<WebContents>()
+  private readonly timelineBodyReaders = new Map<WebContents, ReadonlySet<string>>()
   // View subscriptions outlive a failed attachment or revocation of a control lease.
   private readonly terminalEventReaders = new Map<string, Set<WebContents>>()
   private readonly sessionAttachmentOwners = new Map<string, SessionAttachmentOwner>()
@@ -766,6 +768,7 @@ export class RuntimeController {
     if (!this.rendererGenerations.has(client.id)) this.rendererGenerations.set(client.id, 0)
     const releaseAttachments = (): void => {
       this.rendererGenerations.set(client.id, (this.rendererGenerations.get(client.id) ?? 0) + 1)
+      this.timelineBodyReaders.delete(client)
       for (const [key, readers] of this.terminalEventReaders) {
         readers.delete(client)
         if (readers.size === 0) this.terminalEventReaders.delete(key)
@@ -793,6 +796,16 @@ export class RuntimeController {
   /** Read the existing navigation owner; absence is not a ready Renderer. */
   rendererGeneration(client: WebContents): number | null {
     return this.clients.has(client) && !client.isDestroyed() ? this.rendererGenerations.get(client.id) ?? null : null
+  }
+
+  timelineBodyDemand(client: WebContents, input: Parameters<import('../shared/contracts.js').AgentMuxDesktopApi['sessions']['timelineBodyDemand']>[0]): number | null {
+    const generation = this.rendererGeneration(client)
+    if (input === null) return generation
+    if (generation === null || input.generation !== generation) return null
+    const { sources } = input
+    if (sources === null) this.timelineBodyReaders.delete(client)
+    else this.timelineBodyReaders.set(client, new Set(sources.map(source => JSON.stringify([source.hostId, source.agentSessionId]))))
+    return generation
   }
 
   setTerminalEventDemand(client: WebContents, hostId: string, runId: string, active: boolean): void {
@@ -2793,6 +2806,7 @@ export class RuntimeController {
       await disposePrepared(hosts.map(([id, host]) => ({ id, ...host })))
       this.hosts.clear()
       this.clients.clear()
+      this.timelineBodyReaders.clear()
       this.terminalEventReaders.clear()
       this.sessionAttachmentOwners.clear()
       this.sessionAttachmentLeases.clear()
@@ -3825,10 +3839,18 @@ export class RuntimeController {
       ...(event.type === 'connection-state' ? { hostTransport: this.hosts.has(hostId) ? hostTransportSnapshot(this.hosts.get(hostId)!.client) : null, hostTransportSequence: ++this.hostTransportSequence } : {}),
       ...(endpointObservation ? { endpointObservation } : {}),
       ...(warningChange !== undefined ? { endpointWarning: warningChange } : {}) }
+    const timelineSource = event.type === 'agent-timeline' ? JSON.stringify([hostId, event.agentSessionId]) : undefined
+    let preview: RuntimeEvent | null | undefined
     for (const client of recipients) {
       if (client.isDestroyed()) continue
       try {
-        client.send(SESSION_EVENT_CHANNEL, runtimeEvent)
+        const readers = timelineSource === undefined ? undefined : this.timelineBodyReaders.get(client)
+        const usePreview = readers !== undefined && timelineSource !== undefined && !readers.has(timelineSource)
+        if (usePreview && preview === undefined && event.type === 'agent-timeline') {
+          const projected = agentTimelineAppendPreview(event)
+          preview = projected ? { ...runtimeEvent, event: projected } : null
+        }
+        client.send(SESSION_EVENT_CHANNEL, usePreview && preview ? preview : runtimeEvent)
       } catch (error) {
         console.error('Failed to publish AgentMux Runtime event', error)
       }

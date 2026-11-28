@@ -1178,6 +1178,7 @@ const mockApi: AgentMuxDesktopApi = {
       if (!timeline) throw new Error(`Timeline not found: ${control.agentSessionId}`)
       return structuredClone(timeline)
     },
+    timelineBodyDemand: async () => null,
     timelineObservations: async sources => sources.map(source => {
       const timeline = source.hostId === 'local' ? mockTimelines[source.agentSessionId] : undefined
       return timeline ? { source, timeline: structuredClone(timeline) }

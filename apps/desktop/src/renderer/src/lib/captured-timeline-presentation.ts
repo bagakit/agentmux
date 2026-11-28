@@ -1,28 +1,15 @@
-import { admitAgentTimelineEvent, retainAgentTimelineWindows } from '@agentmux/core/timeline'
+import { admitAgentTimelineAppendPreview, admitAgentTimelineEvent, capturedTimelineExcerpt as excerpt, retainAgentTimelineWindows,
+  type AgentTimelineAppendPreview } from '@agentmux/core/timeline'
 import { conversationRevision } from '@agentmux/core/conversation'
 import { directoryPromptText } from '@agentmux/core/session-directory'
 import { stepTitle } from '@agentmux/client-ui/activity-step-summary'
 import type { AgentTimelineItem, AgentTimelineSnapshot, RuntimeEvent } from '../../../shared/contracts'
 
-const EXCERPT_LIMIT = 800
 type CapturedEvent = Extract<RuntimeEvent['event'], { type: 'agent-timeline' }>
 type DisplayItem = AgentTimelineItem & { displayExcerpt?: string; displayPrompt?: string; savedInput?: true }
 
 /** Compare and display compact observations without offering them as original bodies. */
 export type CapturedTimelinePresentation = Omit<AgentTimelineSnapshot, 'items'> & { bodyAvailable?: false; items: DisplayItem[] }
-
-function excerpt(value: string | undefined): string | undefined {
-  if (value === undefined || value.length <= EXCERPT_LIMIT) return value
-  // Copy the small prefix so a substring cannot keep the original buffer alive.
-  const characters: string[] = []
-  let length = 0
-  for (const character of value) {
-    length += character.length
-    if (length >= EXCERPT_LIMIT) break
-    characters.push(character)
-  }
-  return characters.join('').trimEnd() + '…'
-}
 
 function compactItem(item: AgentTimelineItem, root: string): DisplayItem {
   const { id, agentSessionId, kind, status, source, createdAt, updatedAt, activityState,
@@ -53,6 +40,13 @@ export function timelineSummaryItems(timeline: CapturedTimelinePresentation | un
   return timeline.items.map(item => item.displayExcerpt === undefined ? item : { ...item, content: item.displayExcerpt })
 }
 
+export function applyCapturedTimelineAppendPreview(snapshot: CapturedTimelinePresentation, event: AgentTimelineAppendPreview,
+  wantsBody: boolean): { snapshot: CapturedTimelinePresentation; gap: boolean } {
+  const delta = admitAgentTimelineAppendPreview(snapshot, event)
+  if (delta.kind !== 'committed' || wantsBody) return { snapshot, gap: delta.kind !== 'stale' }
+  return capturedProjection(snapshot, event, delta, retainAgentTimelineWindows([...snapshot.items, event.item]))
+}
+
 export function applyCapturedTimelinePresentation(snapshot: CapturedTimelinePresentation,
   event: CapturedEvent, root: string): { snapshot: CapturedTimelinePresentation; gap: boolean } {
   const delta = admitAgentTimelineEvent(snapshot, event)
@@ -80,10 +74,16 @@ export function applyCapturedTimelinePresentation(snapshot: CapturedTimelinePres
     if (index === -1) items.push(item)
     else items[index] = item
   }
-  const retained = mutation.type === 'update' ? items : retainAgentTimelineWindows(items)
+  return capturedProjection(snapshot, event, { position, stream, sourceHostId: delta.sourceHostId },
+    mutation.type === 'update' ? items : retainAgentTimelineWindows(items))
+}
+
+function capturedProjection(snapshot: CapturedTimelinePresentation, event: CapturedEvent | AgentTimelineAppendPreview,
+  { stream, position, sourceHostId }: { stream: NonNullable<AgentTimelineSnapshot['stream']>;
+    position: NonNullable<AgentTimelineSnapshot['stream']>['positions'][number]; sourceHostId: string }, retained: DisplayItem[]) {
   const held = new Set(retained.map(item => item.id))
   const positions = stream.positions.filter(row => row.id !== position.id && held.has(row.id))
   positions.push(position)
-  return { snapshot: { agentSessionId: snapshot.agentSessionId, sourceHostId: delta.sourceHostId, revision: event.revision,
-    bodyAvailable: false, items: retained, stream: { ...stream, positions } }, gap: false }
+  return { snapshot: { agentSessionId: snapshot.agentSessionId, sourceHostId, revision: event.revision,
+    bodyAvailable: false as const, items: retained, stream: { ...stream, positions } }, gap: false }
 }

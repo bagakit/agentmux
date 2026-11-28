@@ -13,18 +13,29 @@ export const savedAgentExecutionKey = (hostId: string, agentSessionId: string) =
 
 type TimelineObservationCut = { host: number; gap: number }
 type TimelinePresentationDemand = { readers: number; attempted?: TimelineObservationCut; accepted?: TimelineObservationCut; pending?: boolean }
-type TimelineSourceDemand = { gap: number; presentations: Map<string, TimelinePresentationDemand> }
+type TimelineSourceDemand = { gap: number; readers: number; presentations: Map<string, TimelinePresentationDemand> }
 
 /** The Renderer retains only its observation interests, never another copy of history. */
 export class SessionTimelineDemand {
   private readonly hosts = new Map<string, number>()
   private readonly sources = new Map<string, TimelineSourceDemand>()
+  private readonly readingSources = new Map<string, SessionHistoryReference>()
+  private readonly readersChanged = new Set<() => void>()
+
+  activeSources(): readonly SessionHistoryReference[] { return [...this.readingSources.values()] }
+
+  subscribeReaders(listener: () => void): () => void {
+    this.readersChanged.add(listener)
+    return () => { this.readersChanged.delete(listener) }
+  }
+
+  private publishReaders(): void { for (const listener of this.readersChanged) listener() }
 
   private source(reference: SessionHistoryReference): TimelineSourceDemand {
     const key = savedAgentExecutionKey(reference.hostId, reference.agentSessionId)
     let source = this.sources.get(key)
     if (!source) {
-      source = { gap: 0, presentations: new Map() }
+      source = { gap: 0, readers: 0, presentations: new Map() }
       this.sources.set(key, source)
     }
     return source
@@ -44,13 +55,19 @@ export class SessionTimelineDemand {
   }
 
   retain(id: string, reference: SessionHistoryReference): () => void {
-    const demand = this.presentation(id, this.source(reference))
+    const source = this.source(reference), key = savedAgentExecutionKey(reference.hostId, reference.agentSessionId)
+    const demand = this.presentation(id, source)
     demand.readers++
+    if (++source.readers === 1) {
+      this.readingSources.set(key, { hostId: reference.hostId, agentSessionId: reference.agentSessionId })
+      this.publishReaders()
+    }
     let held = true
     return () => {
       if (!held) return
       held = false
       demand.readers--
+      if (--source.readers === 0 && this.sources.get(key) === source && this.readingSources.delete(key)) this.publishReaders()
     }
   }
 
@@ -88,12 +105,18 @@ export class SessionTimelineDemand {
   }
 
   retire(reference: SessionHistoryReference): void {
-    this.sources.delete(savedAgentExecutionKey(reference.hostId, reference.agentSessionId))
+    const key = savedAgentExecutionKey(reference.hostId, reference.agentSessionId)
+    this.sources.delete(key)
+    if (this.readingSources.delete(key)) this.publishReaders()
   }
 
   clearObservations(): void {
     this.hosts.clear()
     this.sources.clear()
+    if (this.readingSources.size) {
+      this.readingSources.clear()
+      this.publishReaders()
+    }
   }
 }
 
