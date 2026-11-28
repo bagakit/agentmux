@@ -608,38 +608,55 @@ async function proveFrozenProcessRange() {
 }
 
 async function proveDenseProcessCoverage() {
-  await withIsolatedStore(async ({ client, store, db }) => {
-    const sourceGaps = Array.from({ length: 100 }, (_, i) => ({ code: 'original-' + i, message: 'retained source gap' }))
-    const count = 99
+  for (const orderPending of [false, true]) await withIsolatedStore(async ({ client, store, db }) => {
+    const sourceGaps = Array.from({ length: orderPending ? 99 : 100 }, (_, i) => ({ code: 'original-' + i, message: 'retained source gap' }))
+    const count = orderPending ? 2 : 99
+    if (orderPending) await capture(store, 'older-original', 1)
     const toolOutput = 'x'.repeat(80 * 1024)
     for (let i = 0; i < count; i++) await store.applyTimelineMutation({type: 'append', agentSessionId,
       item: { ...reply('dense-' + i, i+1).item, kind:'tool_call', toolName:'tool', toolOutput } })
     await capture(store, 'healthy-peer', 500)
     prepare(db)
+    if (orderPending) db.exec('DELETE FROM captured_order_roots')
     db.exec('DELETE FROM captured_process_headers')
     db.prepare('UPDATE captured_streams SET gaps_json=? WHERE session_id=?').run(JSON.stringify(sourceGaps), agentSessionId)
     const route = { ...reference, hostId: 'route-test', processDetails:'outline', inputProjection:'committed', limit: 100 }
     const read = input => readRoutedConversation(input, inner => client.readAgentConversation(inner),
       view => client.releaseConversationView({ ...reference, view }))
-    let page = await read(route), collected = consumeConversationWindowPage(page), pages = 1
     const coverage = result => result.coverage.find(source => source.source.kind === 'captured')
-    while (collected.kind === 'pending') {
-      assert(coverage(page).gaps.length <= 100)
-      assert(Buffer.byteLength(JSON.stringify(page)) <= 65536)
-      page = await read({ ...route, cursor: page.nextCursor })
-      collected = consumeConversationWindowPage(page, collected.pending)
-      assert(++pages < 30)
+    const assemble = async input => {
+      let page = await read(input), collected = consumeConversationWindowPage(page), pages = 1
+      while (collected.kind === 'pending') {
+        assert(coverage(page).gaps.length <= 100)
+        assert(Buffer.byteLength(JSON.stringify(page)) <= 65536)
+        page = await read({ ...input, cursor: page.nextCursor })
+        collected = consumeConversationWindowPage(page, collected.pending)
+        assert(++pages < 30)
+      }
+      return { page, snapshot: collected.snapshot, pages }
     }
+    const { page, snapshot, pages } = await assemble({ ...route, limit: count + 1 })
     assert.equal(page.window.itemCount, 1)
     assert.deepEqual(ids(page), ['healthy-peer'])
-    assert.deepEqual(coverage(page).gaps, sourceGaps, 'the final wire page preserves all original source gaps')
-    const gaps = coverage(collected.snapshot).gaps
-    assert.deepEqual(gaps.filter(gap => !gap.record), sourceGaps)
+    const ordinaryGaps = coverage(page).gaps
+    assert.deepEqual(ordinaryGaps.slice(0, sourceGaps.length), sourceGaps)
+    assert.equal(ordinaryGaps.length, 100)
+    const gaps = coverage(snapshot).gaps
+    assert.deepEqual(gaps.filter(gap => !gap.record), ordinaryGaps)
     assert.equal(new Set(gaps.filter(gap => gap.continuation).map(gap => gap.record.source.recordId)).size, count)
-    assert.equal(collected.snapshot.units[0].event.reference.source.recordId, 'healthy-peer')
+    assert.equal(snapshot.units[0].event.reference.source.recordId, 'healthy-peer')
     const exact = await read({ hostId: route.hostId, agentSessionId, cursor: gaps[0].continuation })
     assert.equal(exact.window.anchor.record.source.recordId, gaps[0].record.source.recordId)
-    console.log(JSON.stringify({ proof:'dense-process-coverage', limit:100, budget:65536, sourceGaps:sourceGaps.length, selectedGaps:count, pages }))
+    if (orderPending) {
+      assert.equal(ordinaryGaps.at(-1).code, 'AGENT_CONVERSATION_CAPTURE_ORDER_UNAVAILABLE')
+      assert(page.window.navigation.older)
+      const older = await assemble({ ...route, cursor: page.window.navigation.available?.older ?? page.window.navigation.older, limit: count + 1 })
+      assert(older.snapshot.units.some(unit => unit.event.reference.source.recordId === 'older-original'),
+        'Earlier must reach the original healthy captured record')
+      assert.deepEqual(coverage(older.snapshot).gaps.filter(gap => !gap.record), ordinaryGaps)
+    }
+    console.log(JSON.stringify({ proof:'dense-process-coverage', limit:count + 1, budget:65536,
+      sourceGaps:sourceGaps.length, selectedGaps:count, pages, orderPending }))
   })
 }
 
