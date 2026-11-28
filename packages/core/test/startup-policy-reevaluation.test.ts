@@ -114,6 +114,9 @@ it.each(['working', 'done'] as const)('a fresh %s startup consumes the retained 
   expect(current.run).toMatchObject({ state: 'running' }); expect(current.run.runId).not.toBe(f.original.run.runId)
   const stored = (await f.store.readMetadata(f.original.agentSessionId))!
   expect(stored.continuityOperations?.['legacy-startup']).toBeUndefined()
+  const inspected = await f.sdk.readAgentSessionForInspection(f.original.agentSessionId)
+  expect(inspected?.continuityOperations?.['legacy-startup']).toEqual(f.journal)
+  expect((await f.sdk.readAgentSession(f.original.agentSessionId))?.continuityOperations?.['legacy-startup']).toBeUndefined()
   const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: f.scope.socketPath } })
   try {
     const inspection = await rpc.call('agent.inspect', { target: { kind: 'agent-session', agentSessionId: f.original.agentSessionId } })
@@ -124,9 +127,8 @@ it.each(['working', 'done'] as const)('a fresh %s startup consumes the retained 
   const missingRun = Object.assign(Object.create(f.sdk), { statusAgent: async () => {
     throw new AgentMuxError('Private original Run missing', 'STALE_AGENT_SESSION_BINDING')
   } }) as typeof f.sdk
-  const missingHistory = Object.assign(Object.create(f.sdk), { readAgentSession: async (id: string, options?: { includeArchivedStartupObservations: true }) => {
-    if (options) throw new AgentMuxError('Private archive unreadable', 'AGENT_SESSION_STORE_READ_UNCONFIRMED')
-    return await f.sdk.readAgentSession(id)
+  const missingHistory = Object.assign(Object.create(f.sdk), { readAgentSessionForInspection: async () => {
+    throw new AgentMuxError('Private archive unreadable', 'AGENT_SESSION_STORE_READ_UNCONFIRMED')
   } }) as typeof f.sdk
   const statusUnavailable = new AgentMuxRpcService({ spatialState, coreClients: () => [{ hostId: 'local', client: missingRun }] })
   const historyUnavailable = new AgentMuxRpcService({ spatialState, coreClients: () => [{ hostId: 'local', client: missingHistory }] })
