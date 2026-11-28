@@ -420,7 +420,7 @@ describe.runIf(process.platform === 'darwin' && process.arch === 'arm64' && vers
     ['relaunch fails after the original App could not be moved', 'retain-original-app', appRetirementFailure, launchFailure],
     ['workbench is restored after the previous App directory cannot be prepared', 'prepare-original-app-retention', trashDirectoryFailure, null],
     ['workbench verification fails', 'stop-semantic-host', hostStopFailure, { stage: 'observe-original-workbench',
-      reason: 'The original workbench, Region descriptors or focus have not been restored.',
+      reason: 'Workbench continuity is unconfirmed. The observed workbench differs from the outgoing preflight.',
       context: 'The reopened workbench could not be verified.' }],
     ['workbench is restored', 'stop-semantic-host', hostStopFailure, null]
   ] as const)('keeps the pre-cutover failure when the original App %s', async (_outcome, stage, reason, recovery) => {

@@ -329,17 +329,67 @@ it('[package-progress] reports unavailable reads during the original GUI qualifi
 
 it('[package-progress] reports mismatched workbench fields without disclosing compared values', async () => {
   const f = await fixture(), rows = capturePackageProgress()
+  const copies = vi.spyOn(globalThis, 'structuredClone')
   const changedFocus = 'PRIVATE_FOCUS_VALUE'
+  after().activeWorkspaceId = 'other'
+  after().mainSurface = 'agents'
   after().focus.executionSessionId = changedFocus
   after().layouts.workspace!.groups[0]!.activeTabId = 'tab-b'
   const error = await install(f).catch(error => error)
   expect(error.transaction.ui.continuity.after.workbench.focus.executionSessionId).toBe(changedFocus)
   expect(error.transaction.ui.status).toBe('unknown')
+  const changedWorkbenchFields = ['activeWorkspaceId', 'mainSurface', 'focus', 'layouts']
+  expect(error.transaction.ui.changedWorkbenchFields).toEqual(changedWorkbenchFields)
   expect(rows.at(-1)).toMatchObject({ stage: 'installed-gui', status: 'failed', check: 'workbench-continuity',
-    lastFailedCheck: 'workbench-continuity', changedWorkbenchFields: ['focus', 'layouts'], lastQueryMs: expect.any(Number) })
+    lastFailedCheck: 'workbench-continuity', changedWorkbenchFields, lastQueryMs: expect.any(Number) })
   expect(JSON.stringify(rows)).not.toContain(changedFocus)
   expect(JSON.stringify(rows)).not.toContain(f.home)
+  const observationCopies = copies.mock.calls.filter(([value]) => value && typeof value === 'object' &&
+    'schema' in value && value.schema === 'agentmux.desktop-client-observation.v1')
+  // Each test RPC clones one payload. The installer reuses those observations.
+  expect(observationCopies).toHaveLength(io.outgoingReads + io.reads)
+  expect(io.reads).toBeGreaterThan(1)
+  expect(io.pid).toBe(202)
   expect(io.cutovers).toBe(1)
+})
+
+it('[workbench-baseline] retains the installer preflight through an interrupted Native handoff', async () => {
+  const f = await fixture()
+  const previousRead = structuredClone(io.before)
+  io.before!.workbench.activeWorkspaceId = 'other'
+  io.before!.workbench.mainSurface = 'agents'
+  io.before!.workbench.focus.executionSessionId = 'PRIVATE_LATEST_FOCUS'
+  const runtime = await import('../scripts/package-runtime-upgrade.mjs')
+  vi.spyOn(runtime, 'inspectInstalledRuntimeImage').mockResolvedValue({ status: 'different' })
+  vi.spyOn(runtime, 'prepareRuntimeUpgrade').mockResolvedValue({ kind: 'live' })
+  const finish = vi.spyOn(runtime, 'finishRuntimeUpgrade').mockResolvedValue({
+    status: 'unknown', signalSent: false, error: 'PRIVATE_UNCONFIRMED_RUNTIME'
+  })
+  const { installApplication, reportInstallTransaction } = await import('../scripts/package-macos.mjs')
+  const launch = vi.fn(async () => [202])
+  const quit = vi.fn(async (_path, admissions) => {
+    io.pid = 0
+    return { wasRunning: true, pids: [201], admissions }
+  })
+  const error = await installApplication(f.candidate, { intent: 'full', homeDirectory: f.home,
+    reviewedRuntime: { path: 'private-review', text: 'Private handoff review' }, runtimeEnvironment: {}, quit, launch }).catch(error => error)
+  expect(finish).toHaveBeenCalledOnce()
+  expect(quit).toHaveBeenCalledOnce()
+  expect(launch).not.toHaveBeenCalled()
+  expect(io.reads).toBe(0)
+  expect(error.transaction).toMatchObject({ ui: { status: 'unknown' }, native: { status: 'unknown' } })
+  const continuity = error.transaction.ui.continuity
+  expect(error.transaction.ui.continuityBaseline).toBe('outgoing-preflight')
+  expect(continuity).toEqual({ before: io.before, after: null })
+  expect(continuity.before).not.toEqual(previousRead)
+  let output = ''
+  const stream = vi.spyOn(process.stdout, 'write').mockImplementation(chunk => { output += String(chunk); return true })
+  reportInstallTransaction(error.transaction)
+  stream.mockRestore()
+  const reported = JSON.parse(output.slice('install_transaction='.length)).ui
+  expect(reported.continuityBaseline).toBe('outgoing-preflight')
+  expect(reported).not.toHaveProperty('continuity')
+  expect(output).not.toContain('PRIVATE_LATEST_FOCUS')
 })
 
 const after = () => io.after!.workbench
@@ -384,7 +434,7 @@ it.each([
   const f = await fixture(), tabs = structuredClone(io.before!.workbench.tabs)
   change(); const before = structuredClone(io.before), expected = structuredClone(io.after)
   const error = await install(f).catch(error => error)
-  expect(error.message).toBe('The original workbench, Region descriptors or focus have not been restored.')
+  expect(error.transaction.ui.changedWorkbenchFields).toEqual(['survey'])
   expect(error.transaction.ui.status).toBe('unknown'); expect(error.transaction.ui.continuity).toEqual({ before, after: expected })
   expect(after().tabs).toEqual(tabs); expect(io.pid).toBe(202); expect(io.cutovers).toBe(1)
   expect(agent().control!.run.runId).toBe('agent-run')
@@ -499,8 +549,8 @@ it.each(['missing Region', 'changed order', 'changed focus', 'changed Run', 'ins
     if (change === 'changed order') group.tabOrder = ['tab-b', 'tab-a', 'later-source-tab']
     if (change === 'inserted ahead') group.tabOrder = ['later-source-tab', 'tab-a', 'tab-b']
     const error = await install(f).catch(error => error)
-    expect(error.message).toBe(change === 'changed Run' ? 'An original healthy Run is not yet available in its restored Region.'
-      : 'The original workbench, Region descriptors or focus have not been restored.')
+    if (change === 'changed Run') expect(error.message).toBe('An original healthy Run is not yet available in its restored Region.')
+    else expect(error.transaction.ui.changedWorkbenchFields.length).toBeGreaterThan(0)
     expect(error.transaction.ui.status).toBe('unknown')
     expect(error.transaction.ui.workbenchContinuity).toBeUndefined()
   })
@@ -541,7 +591,7 @@ it.each(['retained URL', 'different URL', 'mode', 'Profile', 'Browser identity',
     if (field === 'unspecified mode URL') { delete originalBrowser.mode; delete browser().mode }
     const before = structuredClone(io.before), expected = structuredClone(io.after)
     const error = await install(f).catch(error => error)
-    expect(error.message).toBe('The original workbench, Region descriptors or focus have not been restored.')
+    expect(error.transaction.ui.changedWorkbenchFields).toEqual(['tabs'])
     expect(error.transaction.ui.status).toBe('unknown')
     expect(error.transaction.ui.continuity).toEqual({ before, after: expected })
     expect(io.before).toEqual(before); expect(io.after).toEqual(expected); expect(io.cutovers).toBe(1)
@@ -567,7 +617,7 @@ it('actual installation still rejects replacing an original unconfirmed Browser 
   Object.assign(io.before!.workbench.tabs[1]!.regions[0]!, { navigationId: null, nativeOwner: 'unconfirmed' })
   Object.assign(browser(), { navigationId: null, nativeOwner: 'unconfirmed', browserId: 'replacement' })
   const error = await install(f).catch(error => error)
-  expect(error.message).toBe('The original workbench, Region descriptors or focus have not been restored.')
+  expect(error.transaction.ui.changedWorkbenchFields).toEqual(['tabs'])
   expect(error.transaction.ui.status).toBe('unknown')
   expect(error.transaction.ui.continuity.before).toEqual(io.before)
 })
@@ -599,7 +649,7 @@ it.each(changes)('actual installation rejects changed %s and retains exact obser
   const f = await fixture(); change()
   const before = structuredClone(io.before), expected = structuredClone(io.after)
   const error = await install(f).catch(error => error)
-  expect(error.message).toBe('The original workbench, Region descriptors or focus have not been restored.')
+  expect(error.transaction.ui.changedWorkbenchFields.length).toBeGreaterThan(0)
   expect(error.transaction.ui.status).toBe('unknown'); expect(error.transaction.ui.continuity).toEqual({ before, after: expected })
   expect(error.transaction.native.status).toBe('deferred'); expect(io.pid).toBe(202); expect(io.cutovers).toBe(1)
 })
@@ -631,6 +681,7 @@ it('rejection retains the last successful observation when a later RPC read is u
   const expected = structuredClone(io.after), error = await install(f).catch(error => error)
   expect(error.message).toBe('PRIVATE_RPC_UNAVAILABLE'); expect(io.reads).toBeGreaterThan(1)
   expect(error.transaction.ui.continuity).toEqual({ before: io.before, after: expected })
+  expect(error.transaction.ui.changedWorkbenchFields).toEqual(['focus'])
   const { reportInstallTransaction } = await import('../scripts/package-macos.mjs')
   let receipt = ''
   const output = vi.spyOn(process.stdout, 'write').mockImplementation(chunk => { receipt += String(chunk); return true })
@@ -1022,7 +1073,7 @@ it.each(['Browser occupant', 'Region identity', 'reference order', 'removed refe
   const outcome = await install(f).then(result => ({ result, error: null }), error => ({ result: null, error }))
   expect(io.pid).toBe(202); expect(io.before).toEqual(original); expect(io.after).toEqual(expected); expect(agent().control!.run.runId).toBe('agent-run')
   expect(outcome.error, 'Known Page reference changes must withhold complete continuity').toBeTruthy()
-  expect(outcome.error?.message).toBe('The original workbench, Region descriptors or focus have not been restored.')
+  expect(outcome.error?.transaction.ui.changedWorkbenchFields).toEqual(['survey'])
   expect(outcome.error?.transaction.ui.status).toBe('unknown'); expect(outcome.error?.transaction.ui.continuity).toEqual({ before: original, after: expected })
 })
 
@@ -1034,7 +1085,7 @@ it.each(['empty to nonempty', 'nonempty to empty'] as const)('[survey-pages-inst
   const outcome = await install(f).then(result => ({ result, error: null }), error => ({ result: null, error }))
   expect(io.before).toEqual(original); expect(io.after).toEqual(expected); expect(io.pid).toBe(202); expect(agent().control!.run.runId).toBe('agent-run')
   expect(outcome.error, 'An observed empty array must still participate in identity comparison').toBeTruthy()
-  expect(outcome.error?.message).toBe('The original workbench, Region descriptors or focus have not been restored.')
+  expect(outcome.error?.transaction.ui.changedWorkbenchFields).toEqual(['survey'])
   expect(outcome.error?.transaction.ui.status).toBe('unknown')
 })
 
