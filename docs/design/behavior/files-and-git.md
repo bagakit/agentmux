@@ -102,6 +102,17 @@ Git、配置与空间持久化结果分别成立。失败保原事实和可接�
 - 保存结果 unknown 时原 FileDocument 保留尝试内容、原 revision、编辑 generation 与准确 Host/Workspace/path，原 Editor 提供核对已保存文件动作；核对前不自动或重复写入。只接受在该 unknown 后启动、仍绑定同一 Document lifetime、尝试和原资源的 read。读回等于尝试内容才确认保存，后来输入保持未保存；仍是原 revision 则保草稿并允许用户明确再保存；其他版本／删除沿原 changed/deleted 冲突保草稿；读取失败、binary、目录或资源身份未确认持续说明未知并保可达核对。旧 watcher 回执不能消除该未知状态。这个文件保存流程不移除原工作面、拿走无关编辑能力或停止健康 Agent/Run。
 - Reload 明确采用 observed disk state。Overwrite 使用最近一次 observed revision；若磁盘再次变化则继续 conflict。旧 save/read completion 不能越过 close、reopen 或 move 的 lifetime 边界修改新文档 owner。
 
+### 文件操作的验收边界
+
+按[测试策略](../../testing/strategy.md)验证真实 Electron 调用链。除了成功路径，还要检查操作失败后保留了什么。
+
+| 操作 | 必测情形 | 观察结果 |
+| --- | --- | --- |
+| 保存 | 写入期间继续输入，文件被外部修改或删除，读取、写入或替换失败 | 草稿不被静默覆盖，失败写入不截断原文件。 |
+| 移动 | 目标碰撞、外部竞争、Workspace Root 或父目录换代、源或目标被无关对象替换、helper 缺失、系统调用后回执失败 | 磁盘成功未经确认时，Renderer 保持原状态。 |
+| 选择与拖放 | 指针拖放、Move 子菜单和 `Shift+F10`，非法目标、悬停后离开或取消，跨 Explorer 与 Workbench 拖放 | 只移动指定单项。非法放置不生效，临时展开及时清理。文件树与 Tab／Region 互不接收对方的拖放。 |
+| 切换 Workspace 后回访 | 原状态已经满足，或旧 Workspace 仍有父目录刷新请求 | 不重复通知 Explorer。Renderer 拒绝过期刷新，请求不到达 Main，也不污染当前 Workspace 缓存。 |
+
 ## 扇出比稿
 
 - 一个 prompt 扇出 N 路：从当前 HEAD 起 N 个新分支、各自一个 worktree、各跑一个 Agent，比较哪一路更好后留一路、拆其余。整套编排归 Desktop Main：它只按顺序调用已有的公共命令（worktree 创建、单条 Agent 启动、worktree 拆除），不引入新的运行时事实。发起一次扇出依次调用既有的 worktree 创建与单条 Agent 启动；留一路、拆其余是保留所选那一路，其余经既有拆除原语移除；跳转任一路沿既有 Session 选择导航（代码名 `selectSession`）。扇出没有专属的第二套 IPC、导航或错误状态机。发起入口与收敛入口都必须在产品中可达；只有编排原语和比稿展示面、没有发起入口时，扇出不算交付。

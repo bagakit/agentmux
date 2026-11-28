@@ -1,6 +1,6 @@
 # Agent 身份与消息的呈现
 
-本文保存本主题的视觉、密度与控件约束；行为、身份和动作资格引用交互合同，不在这里复制。原有未确认范围按正文状态阅读。
+用户要能从队列、菜单和请求卡片辨认正在操作的 Agent、等待中的决定和动作后果。这里规定信息层级与反馈，动作是否可用由对应协议决定。
 
 [返回视觉与密度合同](../agentmux-surface-density.md) · [同主题交互](../behavior/agent-capabilities-and-messaging.md)
 
@@ -54,9 +54,17 @@
 
 原来源未确认时，身份头部仍以准确对象为主，首层以短状态和直接可达的检查动作说明缺口，完整诊断收入有界、可选择的详情；不将原始错误当作无样式大标题塞在菜单顶部。尚未取得当前观察、暂不可读与准确来源变化分别说明，只有已有原确认事实才使用“原来源不再匹配”等变化表述。未知执行身份不推断 Run 已结束，工作面、草稿与已读内容持续保留；能力与恢复路径沿[共享菜单行为](../behavior/agent-capabilities-and-messaging.md#共享-agent-菜单)。
 
-Focus 卡片、Agents 列表与 Agent Region 的右键／More 沿同一共享 Agent 菜单的名称、动作和控件语言呈现；入口特有内容通过扩展位进入同一层级，不另画菜单外观。打开位置沿各自手势避让，名称确认准确 Agent。身份头部左侧的紧凑名称与必要 Host 信息保稳定边距和对齐，Host 保低强调；Executor 不再以独立文字重复占标题空间，而在右侧 `Copy Agent Link` 旁使用共享 Executor 头像，点击复制对应原生 Session ID。头像、对象链接图标与名称形成同一紧凑头部，基线与垂直位置协调，不另起一行。对象链接继续直接提供本次已确认的 `Copy Agent Link`／`Copy Region Link`，Agent 链接在 Region 链接前；各复制入口仍是一级可达的动作。长名称先有界省略并可按需读全，不能挤掉头像、复制图标及完整命中区。复制组不再另占带 `Copy link` 短标题的一行，但保稳定分组名称、各项完整可访问名称及真正的 hover／键盘说明，不只依赖原生 title。头像的提示清楚区分 Executor 身份与“复制原生 Session ID”，不能让用户把头像复制误认成 amux 链接或打开设置；完整 Executor 名称与身份仍在按需说明及详情中可读。头部共用菜单边距，不分别叠加上下留白；原生 ID 的来源、未知与失败边界只见[共享菜单行为](../behavior/agent-capabilities-and-messaging.md#共享-agent-菜单)。
+Focus 卡片、Agents 列表与 Agent Region 的右键／More 沿同一共享 Agent 菜单的名称、动作和控件语言呈现；入口特有内容通过扩展位进入同一层级，不另画菜单外观。打开位置沿各自手势避让，名称确认准确 Agent。身份头部左侧的紧凑名称与必要 Host 信息保稳定边距和对齐，Host 保低强调；Executor 不再以独立文字重复占标题空间，而在右侧 `Copy Agent Link` 旁使用共享 Executor 头像，点击复制对应原生 Session ID。
 
-Conversation history 与 Session details 相邻。其后依次为 Derive、Session 与 Workface。Derive 依次列 Take over、Fork current conversation、Pass on experience 及用户动作，末尾以低强调的 Customize… 进入设置。Session 列 Restart Session 与 Stop Agent。Workface 首层保留分屏与布局，换位、移入新 Tab 与另开窗口通过 Move or open 选择目标和动作，Close workface… 位于该组末尾。仅在有可达动作时显示对应组。三组共用静态小字、主题中性色图形和细分隔线，组标取代上方的普通分隔线。其余短区段沿身份头部、普通分隔线或具名子菜单组织。首层优先常用动作，长说明、连接设置与维护按需收纳。动作的原确认、后果说明和准确来源沿[共享菜单行为](../behavior/agent-capabilities-and-messaging.md#共享-agent-菜单)。Focus 顶栏的 Tab 操作入口沿[Focus 操作栏](focus-context.md#操作栏与原工作面)表达不同作用域。
+头像、对象链接图标与名称形成同一紧凑头部，基线与垂直位置协调，不另起一行。对象链接继续直接提供本次已确认的 `Copy Agent Link`／`Copy Region Link`，Agent 链接在 Region 链接前；各复制入口仍是一级可达的动作。长名称先有界省略并可按需读全，不能挤掉头像、复制图标及完整命中区。复制组不再另占带 `Copy link` 短标题的一行，但保稳定分组名称、各项完整可访问名称及真正的 hover／键盘说明，不只依赖原生 title。
+
+头像的提示清楚区分 Executor 身份与“复制原生 Session ID”，不能让用户把头像复制误认成 amux 链接或打开设置；完整 Executor 名称与身份仍在按需说明及详情中可读。头部共用菜单边距，不分别叠加上下留白；原生 ID 的来源、未知与失败边界只见[共享菜单行为](../behavior/agent-capabilities-and-messaging.md#共享-agent-菜单)。
+
+Conversation history 与 Session details 相邻。其后依次为 Derive、Session 与 Workface。Derive 依次列 Take over、Fork current conversation、Pass on experience 及用户动作，末尾以低强调的 Customize… 进入设置。Session 列 Restart Session 与 Stop Agent。
+
+Workface 首层保留分屏与布局，换位、移入新 Tab 与另开窗口通过 Move or open 选择目标和动作，Close workface… 位于该组末尾。仅在有可达动作时显示对应组。三组共用静态小字、主题中性色图形和细分隔线，组标取代上方的普通分隔线。其余短区段沿身份头部、普通分隔线或具名子菜单组织。首层优先常用动作，长说明、连接设置与维护按需收纳。
+
+动作的原确认、后果说明和准确来源沿[共享菜单行为](../behavior/agent-capabilities-and-messaging.md#共享-agent-菜单)。Focus 顶栏的 Tab 操作入口沿[Focus 操作栏](focus-context.md#操作栏与原工作面)表达不同作用域。
 
 Derive 的单来源菜单、Focus 选区和设置预览共用分组标题、面板、动作行和预览交互。组名从菜单内边距起排，组图形跟在文字后，右侧细线延续组边界。取自[页首玉龙](brand-identity.md#品牌可以出现的位置)的三鳞专用于 Derive。Session 与 Workface 的标记各自表达会话与工作面的对象形态。组标没有命中反馈或焦点。官方动作各用自己的语义图标，用户动作共用自定义派生图标，Customize… 使用通用设置图标。Focus 选区在组名下方单独一行显示来源数及去向。两个实际菜单使用同一宽度上限。打开、阅读和关闭预览时，主菜单的动作位置与滚动位置保持稳定。
 
@@ -68,7 +76,11 @@ Take over、Fork current conversation、Pass on experience 和自定义派生动
 
 终端正文右键先呈现紧凑的 Copy、Paste、Select all、Find 等正文工具，命中的路径、选区提示与输出操作就近可读，下方直接提供对象链接及分屏与布局。Agent actions 在同一浮层进入当前 Agent 菜单，从该层返回后恢复正文动作的焦点与滚动位置。双列正文工具保每格自己的图标与文字，首列图标沿普通菜单项的图标列起排，文字基线、行距与后续菜单一致；不为工具块另设一套左右内边距，也不把双列文字工具强行改成无文字图标行。共享能力不依靠另一个终端菜单覆盖，终端专属工具也不常驻到 More。身份摘要、组名与分隔保持克制，不把正文右键变成第二份 Agent 管理面。实际目标、只读与未知资格及原动作后果沿[行为合同](../behavior/spaces-and-layout.md#agent-region-关闭与身份入口)。
 
-分屏与排列直接在一级菜单呈现下节的 `New region`、`Layout` 共享两行控件与说明，不再经过 `Split and layout` 子菜单。复制对象链接同样留在一级，用一行紧凑图标动作表达准确的 `Copy Agent Link`、`Copy Region Link`，复用共享行的对齐、命中区、hover／键盘说明和完整可访问名称；它们复制既有 amux 对象链接，不另造 ID 格式或用显示名替代身份。常用动作尽量扁平，可变多目标选择、低频资料、连接设置与维护通过清楚入口按需展开；日常 Check native source、Refresh observation 与检查状态收进会话详情，需用户处理的来源问题在首层保留可直接到达的恢复入口。详情面保留完整 Session、Host、cwd、原生来源、观察原因、候选与原确认，字段可换行阅读；来源异常继续在原 Header 明确可辨。候选审阅、取消或确认替换详情行时，键盘焦点留在原详情子菜单，继续可选择下一动作。主菜单和子菜单受实际窗口约束，鼠标路径连续，键盘、触控及返回焦点沿原菜单协议；以共享紧凑工具行和按需内容控制首层高度，不用长列表、多层嵌套或裁切换密度。业务与身份边界见[Agent Region 关闭与身份入口](../behavior/spaces-and-layout.md#agent-region-关闭与身份入口)。
+分屏与排列直接在一级菜单呈现下节的 `New region`、`Layout` 共享两行控件与说明，不再经过 `Split and layout` 子菜单。复制对象链接同样留在一级，用一行紧凑图标动作表达准确的 `Copy Agent Link`、`Copy Region Link`，复用共享行的对齐、命中区、hover／键盘说明和完整可访问名称；它们复制既有 amux 对象链接，不另造 ID 格式或用显示名替代身份。
+
+常用动作尽量扁平，可变多目标选择、低频资料、连接设置与维护通过清楚入口按需展开；日常 Check native source、Refresh observation 与检查状态收进会话详情，需用户处理的来源问题在首层保留可直接到达的恢复入口。详情面保留完整 Session、Host、cwd、原生来源、观察原因、候选与原确认，字段可换行阅读；来源异常继续在原 Header 明确可辨。
+
+候选审阅、取消或确认替换详情行时，键盘焦点留在原详情子菜单，继续可选择下一动作。主菜单和子菜单受实际窗口约束，鼠标路径连续，键盘、触控及返回焦点沿原菜单协议；以共享紧凑工具行和按需内容控制首层高度，不用长列表、多层嵌套或裁切换密度。业务与身份边界见[Agent Region 关闭与身份入口](../behavior/spaces-and-layout.md#agent-region-关闭与身份入口)。
 
 Session details 的原生来源区将「AgentMux 已采用的对话目标」与「终端当前所选对话」分开表达。多主对话候选沿原菜单逐项选择，完整身份可换行；已保留目标同样可选择，确认区展示原目标、拟采用目标及动作范围。已明确采用目标时 Header 用简短目标状态，前台选择未知留在相邻详情，不伪称全部已确认，也不继续把目标显示成一概不可用。候选核验、原操作核对与输入边界只见[同一 Run 内的原生会话切换](../behavior/agent-capabilities-and-messaging.md#同一-run-内的原生会话切换)。
 

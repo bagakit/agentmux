@@ -1,6 +1,6 @@
 # 公共控制与跨客户端接入
 
-本文集中本主题的交互与行为要求。已确认约束定义必须成立的结果，不代表当前实现通过验收；提案、历史与当轮授权状态按正文的明确范围阅读。
+Agent、自建工具和手机怎样找到原对象、请求操作并核对回执？这里定义跨客户端的行为要求。核对已有接口和命令，见[公共能力与源码](../../specs/public-capabilities.md)。
 
 [返回交互合同](../agentmux-desktop-interaction.md) · [同主题视觉](../presentation/public-control.md)
 

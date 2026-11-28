@@ -28,9 +28,7 @@ Settings 的诊断入口沿原公共服务读取准确目标、支持范围、�
 
 ## 状态栏
 
-状态栏保留系统通知与按需资源观察。整窗 Agent 运行数、待处理数和展开入口统一归[Focus 的全窗注意力合同](focus-context.md#focus-执行上下文项目泳道与底部时间音轨)；本页不定义第二组 Provider 计数或 Agent 名册入口。Tab、工作线与单 Session 指示仍只表达各自范围。
-
-Agent 工作状态与待处理状态消费同一 Core 语义事实，不能从 running 猜 Working 或自建计数分类；准确投影、分组与未知只由[Focus](focus-context.md#focus-执行上下文项目泳道与底部时间音轨)持有。
+状态栏保留系统通知和按需资源观察。[Focus](focus-context.md#focus-执行上下文项目泳道与底部时间音轨) 负责整窗 Agent 的运行数、待处理数、展开入口、分组和未知状态。两类计数都以 Core 语义事实为准，不能从进程 `running` 推断 Agent 正在工作，也不另建 Provider 计数或名册入口。Tab、工作线和单个 Session 的指示仍只表达各自范围。
 
 - 资源指标只在有消费者时按固定周期采样。界面消费者的范围见[《Toolkit 底栏指标》](#toolkit-底栏指标)，公开查询和观察流共享原采样。最后一个消费者离开即停，空闲时不做全主机进程扫描。并发调用共享同一次进行中的采样（in-flight 去重），一次轮询风暴只产生一次子进程。应用自身进程的低频事后摘要沿下文独立的轻量边界，不触发面板采样或全主机扫描。
 - 一次全主机扫描后按 pid 子树归并。不为每个 Agent 单独起采样进程（那样开销随 Agent 数线性增长）；一次扫描后按 Run 的 pid 归并出各自子树，共享祖先按注册顺序只归第一个，避免重复计数。
@@ -414,9 +412,26 @@ Prompt 的当前对象、未提交修改与只读使用示意应在同一编辑�
 
 网络域、节点发布、Host 连接配置／测试、网络拓扑与观察由 [Mesh](mesh.md) 持有；工作、来源核验和维护入口由 [Remote 管理 PRD](remote-management.md) 持有；本节只持有通用设置导航、草稿与保存，以及 Agent 配置和设备模块的相邻规则。Node 中原 Host 的网络面板（`HostNetworkPanel`）只在用户明确读取或刷新时取得一次观察，不轮询；观察来源与范围见[《所选 Host 的只读网络观察》](mesh.md#所选-host-的只读网络观察)。
 
-- 设置结构优化必须落到真实页面。日常 Preferences 在前（My Profile、Mobile、Appearance、Notifications、General、Keyboard shortcuts），Agents 位于 Preferences 之后，分组内依次提供 Agent CLIs（安装与原启动配置）、Derived actions（官方与用户的派生动作，行为见[Agent 派生动作](agent-capabilities-and-messaging.md#agent-派生动作)）和 Session recovery（原会话恢复、复查与重试）；各页沿原分区身份和保存 owner，不再把 Agent 配置呈现为无标题的孤立入口。Browser 基础设置与 Agent 操作呈现归独立的 [Browser use](#browser-use-与-agent-操作呈现) 组，Message Tool 独立归组，其配置入口沿[本组职责](#message-tool-设置分组)。Cluster 的页面顺序、职责与稳定入口见 [Mesh 工作面与配置](mesh.md#mesh-工作面与配置)。Mobile 归入 Preferences 的个人设备访问入口，保持原 mobile 分区身份与设备 owner；具体节点发布、Host 连接、工作安排与设备接入仍各有准确对象和保存 owner，Conversation Channels 提供 InApp、Lark、Discord 和 Telegram 子项，分别面向 App 内对话模式及对应外部对话应用；Mods 承载 Toolkit Library。分组的当前顺序与成员在 Renderer 模块目录（`settings-catalog.ts` 的 `SETTINGS_GROUPS` 与 `settings-modules.ts`）落地；原能力全部保留，Copied paths 在 General 内与本地数据／诊断分层，原单字段草稿、expected 和保存范围不扩大。统一底栏入口进入 Overview，项目管理沿原 Host 的项目入口进入；不新增第二齿轮，显式分区与 Executor ID 仍指向原精确对象；不保留独立 Copy Paths 页面或另造兼容路由。搜索仍能定位路径、`~`／absolute、字号、通知、日志、恢复、Provider 与设备接入。诊断或只读说明不进入偏好保存，不自动触发资源检测或更改健康 Run。
+**设置分组要在实际页面生效。** 当前顺序和成员由 Renderer 的 [`SETTINGS_GROUPS`](../../../apps/desktop/src/renderer/src/components/settings/settings-catalog.ts) 和[模块目录](../../../apps/desktop/src/renderer/src/components/settings/settings-modules.ts) 给出。查各页和命令入口用[设置目录](../../settings-catalog.md)。调整导航时保留全部原有能力、分区身份和保存责任。
 
-- Agents 后依次呈现 Mote、Work、Know。Mote 含 Motes、[Threads](motes-and-coordination.md#thread-类型与设置) 和 Promotion。Work 含 Space、Topic、Focus、Goals。Topic 是 Space 的对象（见[统一概念与空间寻址](spaces-and-layout.md#统一概念与空间寻址)），目录偏好保留原 `topic` 分区，Space 与 Topic 设置复用「Open Topic directory」进入原目录。目录未确认时，用户可用「Open Space」返回原工作面。Know 只含 Survey 与 Recall，Recall 的设置页标题为 Note。Promotion 为原晋升设置的英文名称，`mote-promotion` 分区身份保持。Motes 与 Note 复用原伙伴名册及 Notes 的分区身份和保存 owner；Topic 管理沿原对象流程，普通 Agent 与 Topic 晋升沿[伙伴来源与 Promotion 配置](companions-from-work.md#promotion-配置与允许开关)的显式确认流程，导航只进入原对象或设置。侧栏、Overview、窄窗菜单及搜索消费同一编译期目录，移动分组保留原分区直达、草稿与选择反馈。Motes 表达伙伴名册，使用独立集合符号，Mote 父分组保持伙伴 IP。
+| 分组 | 入口与边界 |
+| --- | --- |
+| Preferences | 日常偏好在前，包含 My Profile、Mobile、Appearance、Notifications、General 和 Keyboard shortcuts。Mobile 仍由原设备模块管理。Copied paths 放在 General 内，与本地数据和诊断分层，保留单字段草稿、`expected` 和保存范围。 |
+| Cluster | 具体节点发布、Host 连接、工作安排和设备接入各自核对目标和保存方。页面顺序、职责与稳定入口见 [Mesh 工作面与配置](mesh.md#mesh-工作面与配置)。 |
+| Agents | 排在 Preferences 之后，依次提供 Agent CLIs（安装与启动配置）、[Derived actions](agent-capabilities-and-messaging.md#agent-派生动作)（官方与用户动作）、Session recovery（恢复、复查与重试）。Agent 配置入口须有明确标题。 |
+| Mote | 依次提供 Motes、[Threads](motes-and-coordination.md#thread-类型与设置) 和 Promotion。Motes 表示伙伴名册，使用独立集合符号。父分组保留伙伴 IP。 |
+| Work | 依次提供 Space、Topic、Focus 和 Goals。[Topic 属于 Space](spaces-and-layout.md#统一概念与空间寻址)，目录偏好仍使用 `topic` 分区。 |
+| Know | 只含 Survey 和 Recall。Recall 设置页标题为 Note。 |
+| Browser use 与 Message Tool | [浏览器设置与 Agent 操作](#browser-use-与-agent-操作呈现)和[消息工具设置](#message-tool-设置分组)各自成组。 |
+| Conversation Channels | InApp 面向应用内对话。Lark、Discord 和 Telegram 分别管理对应的外部应用。 |
+| Mods | 提供 Toolkit Library。 |
+
+从统一底栏进入 Overview，项目管理仍从原 Host 的项目入口进入。显式分区和 Executor ID 仍指向原对象。不增加第二个齿轮、独立 Copy Paths 页面或兼容路由。搜索须能定位路径、`~`／absolute、字号、通知、日志、恢复、Provider 和设备接入。诊断和只读说明不写入偏好，不自动触发资源检测或改变健康 Run。
+
+Mote、Work、Know 依次排在 Agents 后。侧栏、Overview、窄窗菜单和搜索使用同一编译期目录。移动分组时，保留原分区直达入口、草稿与选择反馈。
+
+- Motes 和 Note 沿用伙伴名册与 Notes 各自的分区身份和保存方。Promotion 沿用 `mote-promotion` 分区。导航只打开对象或设置。普通 Agent 与 Topic 的晋升仍须[显式确认](companions-from-work.md#promotion-配置与允许开关)。
+- Topic 管理沿原对象流程。Space 与 Topic 设置共用「Open Topic directory」打开原目录。目录未确认时，可用「Open Space」回到原工作面。
 
 - Topic 提供目录初次打开的 Topics／Knowledge 默认侧面，缺席沿原 Topics。设置通过原 config 与公开 settings inspect/set 保存；只初始化新打开面板，原已打开面板的临时选择、Topic／Category、知识选择、阅读位置和草稿保持。默认 Knowledge 时原知识组件即按实际可见性挂载，不等待用户再点一次，也不常驻挂载隐藏知识面。Promotion 管理[允许新晋升的开关](companions-from-work.md#promotion-配置与允许开关)，普通 Agent 与 Topic 均沿准确原对象和轻确认建立长期伙伴；页内说明 Mote 自有资料空间及原合作连续性，并沿伙伴名册、原 Profile 和 Quick mode 到达每个对象的设置，不复制人格或对象表单。
 

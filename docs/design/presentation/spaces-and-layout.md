@@ -8,7 +8,7 @@
 
 - [全局导航与工作面框架](#全局导航与工作面框架)：左下角导航与右下角工具组、Space 的统一工作面框架、Space 与 Focus 全局工作面等。
 - [对象树与知识层级](#对象树与知识层级)：Project Rail 与 Topic 行密度、Topics 知识库的导航与内容层级、Topic 导航反馈等。
-- [Tab 与 Region 几何](#tab-与-region-几何)：顶行与 Tabbar、Agent Region 的关闭与动作密度、Agent 空间与身份呈现等。
+- [Tab 与 Region 几何](#tab-与-region-几何)：顶行与 Tabbar、Agent Region 的关闭与动作密度、Agent 空间与身份呈现等。　[独立窗口](#工作面的独立窗口) · [关闭动作](#agent-region-的关闭与动作密度) · [临时铺满](#单格临时铺满) · [移位菜单](#region-移位菜单)
 - [Topic 拓扑与工作面反馈](#topic-拓扑与工作面反馈)：Scratch Topic 首次打开的工作面反馈、Topic 行的 Region 与 Agent 在场状态、Topic topology 的缩略图与地图。
 - [辅助操作与启动面](#辅助操作与启动面)：悬停菜单、Hover 说明、初始 Launcher 的现代工作台密度。
 

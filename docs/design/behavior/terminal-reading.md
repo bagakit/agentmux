@@ -1,28 +1,16 @@
 # Terminal、历史与成本
 
-本文集中本主题的交互与行为要求。已确认约束定义必须成立的结果，不代表当前实现通过验收；提案、历史与当轮授权状态按正文的明确范围阅读。
+从 Agent 输入到字节回放，本页规定终端如何接收操作、保留历史和处理缺口。连续阅读和性能必须在仍有输出的原会话上验证。
 
 [返回交互合同](../agentmux-desktop-interaction.md) · [同主题视觉](../presentation/terminal-reading.md)
 
 **本页章节**
 
-- [Agent Composer 与 Terminal](#agent-composer-与-terminal)
-- [终端历史读取与投递确认提示](#终端历史读取与投递确认提示)
-- [恢复与多 View 的终端尺寸](#恢复与多-view-的终端尺寸)
-- [Connecting 与 Redraw 必须收敛](#connecting-与-redraw-必须收敛)
-- [Terminal resume 画面中的 recap](#terminal-resume-画面中的-recap)
-- [Terminal 内容层级与可读性](#terminal-内容层级与可读性)
-- [Agent 终端颜色与 Provider 环境](#agent-终端颜色与-provider-环境)
-- [Agent 终端 256 色显示](#agent-终端-256-色显示)
-- [Terminal 连续向上阅读历史](#terminal-连续向上阅读历史)
-- [ordered bytes 的公开传输边界](#ordered-bytes-的公开传输边界)
-- [Hover 提示不改变 Terminal 几何](#hover-提示不改变-terminal-几何)
-- [Terminal 链接读出与目的地面的信息归属](#terminal-链接读出与目的地面的信息归属)
-- [Terminal 链接 hover 范围与单元格](#terminal-链接-hover-范围与单元格)
-- [Terminal 信息入口与恢复画面品质](#terminal-信息入口与恢复画面品质)
-- [当前网格与终端协议回复](#当前网格与终端协议回复)
-- [终端复制范围与空结果](#终端复制范围与空结果)
-- [对话 History 的入口](#对话-history-的入口)
+- **输入与确认**　[Composer 与终端](#agent-composer-与-terminal) · [投递确认和历史](#终端历史读取与投递确认提示) · [网格与协议回复](#当前网格与终端协议回复) · [复制范围](#终端复制范围与空结果)
+- **回看历史**　[连续向上阅读](#terminal-连续向上阅读历史) · [有序字节传输](#ordered-bytes-的公开传输边界) · [对话历史入口](#对话-history-的入口) · [跨端终端语义](#跨端终端语义)
+- **恢复画面**　[多视图尺寸](#恢复与多-view-的终端尺寸) · [Connecting 与 Redraw](#connecting-与-redraw-必须收敛) · [恢复摘要](#terminal-resume-画面中的-recap) · [信息入口和画面质量](#terminal-信息入口与恢复画面品质)
+- **显示内容**　[内容层级](#terminal-内容层级与可读性) · [颜色与环境](#agent-终端颜色与-provider-环境) · [256 色](#agent-终端-256-色显示) · [内联图形](#terminal-内联图形)
+- **跟随链接**　[悬停几何](#hover-提示不改变-terminal-几何) · [链接与目的地](#terminal-链接读出与目的地面的信息归属) · [命中范围与单元格](#terminal-链接-hover-范围与单元格)
 
 ## Agent Composer 与 Terminal
 

@@ -6,37 +6,12 @@
 
 **本页章节**
 
-- [AgentMux 消息与分享格式](#agentmux-消息与分享格式)
-- [AgentMux 注入上下文](#agentmux-注入上下文)
-- [启动握手与自命名](#启动握手与自命名)
-- [Agent 已经这样多久了](#agent-已经这样多久了)
-- [Agent 当前阶段与动作的可见表达](#agent-当前阶段与动作的可见表达)
-- [Provider Launch Option](#provider-launch-option)
-- [Provider 能力对齐与移植边界](#provider-能力对齐与移植边界)
-- [模型请求失败与工作结果](#模型请求失败与工作结果)
-- [同一 Run 内的原生会话切换](#同一-run-内的原生会话切换)
-- [注意力处理与结果审查闭环](#注意力处理与结果审查闭环)
-- [Agents 入口与 Activity 详情归一](#agents-入口与-activity-详情归一)
-- [共享 Agent 菜单](#共享-agent-菜单)
-- [Agent 派生动作](#agent-派生动作)
-- [Agents、队列与 Message Tools](#agents队列与-message-tools)
-- [Provider 与人机交互的分层收敛](#provider-与人机交互的分层收敛)
-- [Agent 全局状态：唯一事实与投影](#agent-全局状态唯一事实与投影)
-- [Steer 与 Provider 输入能力](#steer-与-provider-输入能力)
-- [输入环境判定与复用边界](#输入环境判定与复用边界)
-- [自动推进的触发、暂停与认领](#自动推进的触发暂停与认领)
-- [Executor 标识的归属](#executor-标识的归属)
-- [插件扩展边界](#插件扩展边界)
-- [状态投影、Browser 页面与 Scratch Topic 工作面](#状态投影browser-页面与-scratch-topic-工作面)
-- [Executor 身份组件与信息面板](#executor-身份组件与信息面板)
-- [工作状态与 Executor 叠加标记](#工作状态与-executor-叠加标记)
-- [Agents 全局层级与拓扑图](#agents-全局层级与拓扑图)
-- [Claude Prompt 提交](#claude-prompt-提交)
-- [P0 的共同交付边界](#p0-的共同交付边界)
-- [跨重启的 Prompt 投递凭据](#跨重启的-prompt-投递凭据)
-- [Hook 配置隔离与非 AgentMux 会话](#hook-配置隔离与非-agentmux-会话)
-- [按 amux id 搜索 Agent](#按-amux-id-搜索-agent)
-- [Hook 事件与原生记录的生命周期](#hook-事件与原生记录的生命周期)
+- **接入 CLI**　[Provider 能力边界](#provider-能力对齐与移植边界) · [启动选项](#provider-launch-option) · [Executor 标识](#executor-标识的归属) · [插件扩展](#插件扩展边界) · [Hook 隔离](#hook-配置隔离与非-agentmux-会话) · [Hook 与原生记录](#hook-事件与原生记录的生命周期)
+- **建立会话**　[注入上下文](#agentmux-注入上下文) · [启动握手与自命名](#启动握手与自命名) · [原生会话切换](#同一-run-内的原生会话切换) · [按 ID 搜索](#按-amux-id-搜索-agent)
+- **发送与核对**　[消息与分享](#agentmux-消息与分享格式) · [输入环境](#输入环境判定与复用边界) · [Steer](#steer-与-provider-输入能力) · [队列与工具](#agents队列与-message-tools) · [Claude 提交](#claude-prompt-提交) · [跨重启凭据](#跨重启的-prompt-投递凭据) · [原请求与输入回执](#原请求与输入回执)
+- **判断进展**　[全局状态](#agent-全局状态唯一事实与投影) · [持续时间](#agent-已经这样多久了) · [当前阶段](#agent-当前阶段与动作的可见表达) · [模型失败与工作结果](#模型请求失败与工作结果) · [自动推进](#自动推进的触发暂停与认领) · [结果审查](#注意力处理与结果审查闭环)
+- **定位与操作**　[Activity 详情](#agents-入口与-activity-详情归一) · [共享菜单](#共享-agent-菜单) · [派生动作](#agent-派生动作) · [网页与 Scratch Topic](#状态投影browser-页面与-scratch-topic-工作面) · [Executor 面板](#executor-身份组件与信息面板) · [状态叠加](#工作状态与-executor-叠加标记) · [拓扑图](#agents-全局层级与拓扑图)
+- **划分职责**　[Provider 与人机交互](#provider-与人机交互的分层收敛) · [共同交付边界](#p0-的共同交付边界)
 
 ## AgentMux 消息与分享格式
 
@@ -352,7 +327,11 @@ AgentMux 不接管 harness 的模型循环、工具执行、上下文压缩或�
 - 人机交互反馈分为：当前输入组件内的操作结果、Session 的待答请求/持续服务窗、跨工作区的注意力摘要。每一层消费同一个请求或结果身份；已关闭 transient 提示不因重放复活，尚未解决的持久问题仍可找到并定位原对象。
 - 同一请求在 Session 与注意力面板中必须显示相同的可回答性和终端确认原因。其他视图处理后收起“Needs you”。已知拒派时，原卡片保留文字和选择，就近说明一次原因，用户可显式重试原答复操作。投递未知时只核对原操作。旧 Session、Run 或 request 的迟到结果不得写到替换后的卡片。Session 的持续问题可从全局告示定位，阅读或收起告示不能抹掉未解决事实。
 
-Agent 需要用户确认选项时，聊天视图中出现对应选项，并以清楚的样式表示需要用户交互。当前待答请求在同一 Session 的对话阅读面内可见：显示真实问题、Core 已验证的原选项及“需要你回答”，选择仍只走上述 typed response；没有请求就不占位。Terminal 与聊天复用同一请求 owner，不制造第二份可回答请求或把当前请求写成历史消息。只读聊天可观察问题和待处理事实，但不能回答；历史记录中的旧同步 pending 请求只作阅读，不重新获得当前请求的响应资格。Provider 已明确的原生异步问题沿[原生异步问题与答复](conversation-mode.md#原生异步问题与答复)使用原问题引用和明确答复入口，不将其冒充当前同步 pending 请求。unsupported 或无法确认投递/结束时，保原问题事实及准确原终端出口，不从正文、时间、toolInput 或状态猜选项、答案或完成。提交中不重复投递，失败保原问题与选择，只经用户明确重试；切换 Activity/History/Terminal、当前请求/Run 替换与迟到结果保持原阅读正文、选区、展开、滚动与草稿，不把旧回答或本地错误绑定给新请求。
+Agent 需要用户确认选项时，聊天视图中出现对应选项，并以清楚的样式表示需要用户交互。当前待答请求在同一 Session 的对话阅读面内可见：显示真实问题、Core 已验证的原选项及“需要你回答”，选择仍只走上述 typed response；没有请求就不占位。Terminal 与聊天复用同一请求 owner，不制造第二份可回答请求或把当前请求写成历史消息。
+
+只读聊天可观察问题和待处理事实，但不能回答；历史记录中的旧同步 pending 请求只作阅读，不重新获得当前请求的响应资格。Provider 已明确的原生异步问题沿[原生异步问题与答复](conversation-mode.md#原生异步问题与答复)使用原问题引用和明确答复入口，不将其冒充当前同步 pending 请求。unsupported 或无法确认投递/结束时，保原问题事实及准确原终端出口，不从正文、时间、toolInput 或状态猜选项、答案或完成。
+
+提交中不重复投递，失败保原问题与选择，只经用户明确重试；切换 Activity/History/Terminal、当前请求/Run 替换与迟到结果保持原阅读正文、选区、展开、滚动与草稿，不把旧回答或本地错误绑定给新请求。
 
 - 重启／重装／暂缺快照时先恢复原 durable 空间，再按[冷启动恢复合同](session-recovery.md#冷启动按需恢复p0-末位)续接准确 Session。超时、旧 lease 与探测失败不删除投影；移除资格只沿[Session 恢复 owner](session-recovery.md#工作面持久恢复与启动边界)，unknown／unavailable 不冒终局。投递与 typed 回答不得串到替换后的 Run。
 - 此次收敛以现有状态、interaction、delivery queue、continuous-progress scheduler 与持久化接口为起点；消除重复 owner 和重复判断，不要求将所有状态改成事件溯源，不新增自演化引擎、通用 Job/Workflow/插件平台或平行兼容实现。已有 loop 复用统一观察与投递边界，任务完成真值仍归任务来源。
