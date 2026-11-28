@@ -41,6 +41,7 @@ export async function contendWithProviderReads(clients, discovery, nativeSession
         seen.add(item.id)
       }
       reader.items += page.items.length
+      if (page.nextCursor) assert.notEqual(page.nextCursor, cursor, 'Original history cursor did not advance')
       cursor = page.nextCursor
       if (!cursor) {
         assert.equal(seen.size, recordCount, 'Original history walk omitted a record')

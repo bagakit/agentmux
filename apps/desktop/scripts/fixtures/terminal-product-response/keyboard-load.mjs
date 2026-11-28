@@ -3,8 +3,8 @@ import assert from 'node:assert/strict'
 function observeOutput(load) {
   const requestedAtMs = performance.now()
   if (load.readers) {
-    const historyResponses = load.readers.map(reader => reader.requests)
-    return { requestedAtMs, completedAtMs: performance.now(), historyResponses }
+    const readers = load.readers.map(({ requests, items }) => ({ requests, items }))
+    return { requestedAtMs, completedAtMs: performance.now(), readers }
   }
   const readRun = async original => {
     const current = await load.readStatus(original.id)
@@ -51,12 +51,14 @@ export function verifyKeyboardLoad({ samples, activity }) {
   assert.equal(final.error, undefined, 'Could not read the final original Run status')
   assert.ok(afterFirstKeyMs <= initial.requestedAtMs && initial.completedAtMs < final.requestedAtMs && final.completedAtMs <= beforeLastKeyMs,
     'Both status observations must complete inside the measured keyboard burst')
-  if (initial.historyResponses) {
-    const before = initial.historyResponses, after = final.historyResponses
+  if (initial.readers) {
+    const before = initial.readers, after = final.readers
     assert.ok(before.length > 0 && before.length === after.length, 'Expected the same public history readers')
-    const historyResponsesDuringInput = after.map((count, index) => count - before[index])
+    const historyResponsesDuringInput = after.map((reader, index) => reader.requests - before[index].requests)
+    const historyItemsDuringInput = after.map((reader, index) => reader.items - before[index].items)
     assert.ok(historyResponsesDuringInput.every(count => count > 0), 'Every reader must make progress during keyboard input')
-    return { historyResponsesDuringInput }
+    assert.ok(historyItemsDuringInput.every(count => count > 0), 'Every reader must receive original records during keyboard input')
+    return { historyResponsesDuringInput, historyItemsDuringInput }
   }
 
   const progressed = (label, original, before, after) => {
