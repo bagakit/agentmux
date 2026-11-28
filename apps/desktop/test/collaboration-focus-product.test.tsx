@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act, createElement } from 'react'
+import { act, createElement, useState } from 'react'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { createWorkspaceLayout } from '@agentmux/layout'
 import type { AgentMuxRpcResult } from '@agentmux/core'
@@ -24,9 +24,11 @@ const envelope = { messageId: 'graph-message', senderSessionId: session.control.
 function Fixture() {
   const state = useAppStore()
   const presentation = executionFocusPresentation(state.agentFocus.execution, state.tabs, spatialCatalog(state, []), () => {})
-  return <GlobalFocusSurface visible={state.mainSurface === 'agents'} presentation={presentation} onSelectContext={open} />
+  const [expanded, setExpanded] = useState(false)
+  return <GlobalFocusSurface mapExpanded={expanded} onMapExpandedChange={setExpanded} visible={state.mainSurface === 'agents'} presentation={presentation} onSelectContext={open} />
 }
 const open = vi.fn()
+const reading = () => document.querySelector<HTMLElement>('.focus-map-reading')!
 const graph = () => document.querySelector<HTMLElement>('.collaboration-map')!
 async function click(label: string) { const button = document.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!; expect(button).toBeTruthy(); await act(async () => button.click()) }
 beforeEach(() => {
@@ -75,7 +77,7 @@ it('locates the exact Focus Agent in the shared map and keeps the complete world
   expect(document.querySelector('.global-focus-layout')).toBe(workface)
   await act(async () => graph().querySelector<HTMLButtonElement>('.focus-context[data-session-id="graph-peer"]')!.click())
   expect(open).not.toHaveBeenCalled()
-  await act(async () => [...graph().querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent?.startsWith('Open workface'))!.click())
+  await act(async () => [...reading().querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent?.startsWith('Open workface'))!.click())
   expect(open).toHaveBeenCalledExactlyOnceWith(peer.id, { displayWorkspaceId: workspace.id, groupId: ref.groupId, tabId: 'graph-peer-tab', regionId: 'graph-peer-region' })
   expect(graph().hidden).toBe(true)
   expect(useAppStore.getState()).toMatchObject({ focusView: 'list', mainSurface: 'agents' })
@@ -85,7 +87,7 @@ it('locates the exact Focus Agent in the shared map and keeps the complete world
 it('switches Cards, List and Map in one addressing control and restores the same workface', async () => {
   await dom.render(createElement(Fixture))
   const group = document.querySelector('[aria-label="Focus view"]')!
-  expect([...group.querySelectorAll('button')].map(item => item.getAttribute('aria-label'))).toEqual(['Cards', 'List', 'Map'])
+  expect([...group.querySelectorAll('button')].map(item => item.getAttribute('aria-label'))).toEqual(['List', 'Cards', 'Map'])
   const workspace = document.querySelector<HTMLElement>('.global-session-workspace')!
   expect(workspace.hidden).toBe(false)
   const state = useAppStore.getState()
@@ -102,7 +104,15 @@ it('switches Cards, List and Map in one addressing control and restores the same
     expect(graph().hidden).toBe(false)
   })
   expect(document.querySelector('.global-session-workspace')).toBe(workspace)
+  const divider = document.querySelector<HTMLElement>('[aria-label="Resize Focus workspace"]')!
+  expect(workspace.hidden).toBe(false)
+  expect(divider.hidden).toBe(false)
+  await click('Expand map')
   expect(workspace.hidden).toBe(true)
+  expect(divider.hidden).toBe(true)
+  await click('Restore Focus workspace')
+  expect(workspace.hidden).toBe(false)
+  expect(document.querySelector('.global-session-workspace')).toBe(workspace)
   expect(graph().querySelector('input[aria-label="Find Agent in map"]')).toBeNull()
   expect(search.value).toBe('Graph task')
   await click('Cards')
@@ -124,21 +134,26 @@ it('shows the shared Fork parent as a Map derivation edge', async () => {
   }] })
   await dom.render(createElement(Fixture))
   await settleCollaborationCanvas(() => expect(document.querySelector('[data-session-id="graph-peer"]')?.getAttribute('aria-description')).toContain('Derived from Graph task'))
+  await click('List')
+  const level = (id: string) => document.querySelector(`[data-session-id="${id}"] .focus-task-list__level`)?.textContent
+  expect(level(session.id)).toBe('L0')
+  expect(level(peer.id)).toBe('L1')
+  expect(level(isolated.id)).toBeUndefined()
   await click('Map')
   await settleCollaborationCanvas(() => {
     expect(document.querySelector('[aria-label="Map sources"]')?.getAttribute('title')).toContain('Connections: 2 loaded')
     expect(graph()?.querySelector<HTMLButtonElement>('.focus-context[data-session-id="graph-peer"]')).not.toBeNull()
   })
   await act(async () => graph().querySelector<HTMLButtonElement>('.focus-context[data-session-id="graph-peer"]')!.click())
-  expect(graph().querySelector('.collaboration-relation[data-kind="derivation"]')?.getAttribute('aria-label')).toBe('Graph task → Peer task · Derivation')
+  expect(reading().querySelector('.collaboration-relation[data-kind="derivation"]')?.getAttribute('aria-label')).toBe('Graph task → Peer task · Derivation')
 })
 it('offers explicit source reading, keeps failure local and leaves healthy relations visible', async () => {
   await dom.render(createElement(Fixture)); await click('Locate Agent in map')
-  await act(async () => vi.waitFor(() => expect(graph()?.querySelector('.collaboration-relation')).not.toBeNull()))
-  await act(async () => graph().querySelector<HTMLButtonElement>('.collaboration-relation')!.click())
-  expect(graph().textContent).toContain('graph-message'); expect(api.sessions.readMessage).not.toHaveBeenCalled()
-  await act(async () => [...graph().querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Read original message')!.click())
-  await act(async () => vi.waitFor(() => expect(graph().textContent).toContain('Deliberate original body unavailable')))
+  await act(async () => vi.waitFor(() => expect(reading().querySelector('.collaboration-relation')).not.toBeNull()))
+  await act(async () => reading().querySelector<HTMLButtonElement>('.collaboration-relation')!.click())
+  expect(reading().textContent).toContain('graph-message'); expect(api.sessions.readMessage).not.toHaveBeenCalled()
+  await act(async () => [...reading().querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Read original message')!.click())
+  await act(async () => vi.waitFor(() => expect(reading().textContent).toContain('Deliberate original body unavailable')))
   expect(api.sessions.readMessage).toHaveBeenCalledExactlyOnceWith({ hostId: session.control.hostId, agentSessionId: session.control.agentSessionId }, 'graph-message')
   await settleCollaborationCanvas(() => expect(graph().querySelector('.focus-context[data-session-id="graph-agent"]')).not.toBeNull())
   await act(async () => useAppStore.getState().setFocusView('list'))
@@ -151,17 +166,20 @@ it('offers explicit source reading, keeps failure local and leaves healthy relat
 it('relation controls filter the actual canvas and inspector without changing input or Session state', async () => {
   await dom.render(createElement(Fixture)); await click('Locate Agent in map')
   const sourceButton = () => document.querySelector('[aria-label="Map sources"]')!
-  const inspector = () => graph().querySelector<HTMLElement>('[aria-label="Agent relations"]')!
+  const inspector = () => reading().querySelector<HTMLElement>('[aria-label="Agent relations"]')!
   const relationButton = () => inspector().querySelector('.collaboration-relation[data-kind="communication"]')
   const canvasEdges = () => graph().querySelectorAll('.collaboration-connections .collaboration-edge-group--communication')
   await settleCollaborationCanvas(() => {
     expect(sourceButton().getAttribute('title')).toContain('Connections: 1 loaded')
     expect(relationButton()).not.toBeNull()
     expect(canvasEdges()).not.toHaveLength(0)
+    // Establish the complete initial viewport before counting reads caused by filtering.
+    const observed = new Set(vi.mocked(api.sessions.messageEvents).mock.calls.map(([subject]) => subject.agentSessionId))
+    expect(observed).toEqual(new Set([session.id, peer.id, isolated.id]))
   })
   const original = useAppStore.getState().agentComposerDrafts
   const reads = vi.mocked(api.sessions.messageEvents).mock.calls.length
-  const heading = graph().querySelector('.collaboration-inspector__heading h3')
+  const heading = reading().querySelector('.collaboration-inspector__heading h3')
   const viewport = graph().querySelector<HTMLElement>('.react-flow__viewport')!
   const transform = viewport.style.transform
   await act(async () => document.querySelector('.focus-toolbar [aria-label="Filter map relations"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })))
@@ -174,14 +192,14 @@ it('relation controls filter the actual canvas and inspector without changing in
   expect(inspector().textContent).not.toContain('No recorded relations')
   expect(relationButton()).toBeNull()
   await click('Map sources')
-  expect(graph().querySelector('.collaboration-inspector')?.textContent).toContain('Connections: 1 loaded · 0 visible')
-  const back = [...graph().querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Back to selection')!
+  expect(reading().querySelector('.collaboration-inspector')?.textContent).toContain('Connections: 1 loaded · 0 visible')
+  const back = [...reading().querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Back to selection')!
   await act(async () => back.click())
   const clear = [...inspector().querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Clear relation filters')!
   await act(async () => clear.click())
   await settleCollaborationCanvas(() => expect(canvasEdges()).not.toHaveLength(0))
   expect(relationButton()).not.toBeNull()
-  expect(graph().querySelector('.collaboration-inspector__heading h3')).toBe(heading)
+  expect(reading().querySelector('.collaboration-inspector__heading h3')).toBe(heading)
   expect(viewport.style.transform).toBe(transform)
   expect(vi.mocked(api.sessions.messageEvents).mock.calls).toHaveLength(reads)
   expect(useAppStore.getState().agentComposerDrafts).toBe(original); expect(open).not.toHaveBeenCalled()
@@ -192,8 +210,8 @@ it('keeps an unconfirmed workface readable without navigating a same-SID locatio
   await dom.render(createElement(Fixture)); await click('Locate Agent in map')
   await settleCollaborationCanvas(() => expect(graph()?.querySelector('.focus-context[data-session-id="graph-peer"]')).not.toBeNull())
   await act(async () => graph().querySelector<HTMLButtonElement>('.focus-context[data-session-id="graph-peer"]')!.click())
-  await act(async () => [...graph().querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent?.startsWith('Open workface'))!.click())
-  expect(open).not.toHaveBeenCalled(); expect(graph().textContent).toContain('Original workface location is unconfirmed')
+  await act(async () => [...reading().querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent?.startsWith('Open workface'))!.click())
+  expect(open).not.toHaveBeenCalled(); expect(reading().textContent).toContain('Original workface location is unconfirmed')
   expect(graph().querySelector('.focus-context[data-session-id="graph-peer"]')).not.toBeNull()
 })
 
@@ -222,7 +240,16 @@ it('uses keyboard search to explicitly locate an Agent and discloses sources wit
   await dom.render(createElement(Fixture)); await click('Locate Agent in map')
   await settleCollaborationCanvas(() => expect(graph().querySelector('.collaboration-agent')).not.toBeNull())
   const input = document.querySelector<HTMLInputElement>('[aria-label="Search contexts"]')!
-  const inspector = graph().querySelector<HTMLElement>('.collaboration-inspector')!
+  const inspector = reading().querySelector<HTMLElement>('.collaboration-inspector')!
+  expect(document.querySelector('.global-focus-layout')?.nextElementSibling).toBe(reading())
+  expect(reading().querySelector('[aria-label="Map legend"]')).not.toBeNull()
+  expect(graph().querySelector('[aria-label="Map legend"]')).toBeNull()
+  expect(document.querySelector<HTMLElement>('.focus-addressing-history')?.hidden).toBe(true)
+  await click('Collapse map details')
+  expect(inspector.hidden).toBe(true)
+  await click('Expand map details')
+  expect(inspector.hidden).toBe(false)
+  expect(reading().querySelector('.collaboration-inspector')).toBe(inspector)
   await click('Close map details')
   const query = async (value: string) => act(async () => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value)
@@ -239,14 +266,14 @@ it('uses keyboard search to explicitly locate an Agent and discloses sources wit
     expect(inspector.querySelector('h3')?.textContent).toBe('Peer task')
   })
   expect(input.value).toBe('Peer')
-  const relation = graph().querySelector<HTMLButtonElement>('.collaboration-relation')!
+  const relation = reading().querySelector<HTMLButtonElement>('.collaboration-relation')!
   expect(relation.textContent).toContain('Graph task'); expect(relation.textContent).toContain('Incoming')
   expect(relation.textContent).not.toContain('Peer task')
   await click('Map sources')
-  expect(graph().querySelector('.collaboration-inspector h3')!.textContent).toBe('Sources')
-  expect(graph().querySelector('.collaboration-sources')).not.toBeNull()
+  expect(reading().querySelector('.collaboration-inspector h3')!.textContent).toBe('Sources')
+  expect(reading().querySelector('.collaboration-sources')).not.toBeNull()
   await click('Map sources')
-  expect(graph().querySelector('.collaboration-inspector h3')!.textContent).toBe('Peer task')
+  expect(reading().querySelector('.collaboration-inspector h3')!.textContent).toBe('Peer task')
   expect(api.sessions.readMessage).not.toHaveBeenCalled(); expect(api.sessions.dispatch).not.toHaveBeenCalled(); expect(open).not.toHaveBeenCalled()
   expect(useAppStore.getState().agentComposerDrafts[session.id]).toBe('Original graph draft')
 })

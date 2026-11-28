@@ -32,9 +32,19 @@ module.exports = async function exerciseTaskLayout({win, read, until, settle, cl
     const draft = () => read(`document.querySelector('${workface} [data-fixture-session="working"] textarea')?.value`)
     const collapsed = () => read(`document.querySelector('${workface}')?.hidden`)
     const focused = () => read('window.taskLayoutProof.selection()')
-    const waitForMap = async () => {
+    const expand = '[aria-label="Expand map"]'
+    const restore = '[aria-label="Restore Focus workspace"]'
+    const waitForMap = async (expanded = false) => {
       try {
-        await until('visible Map canvas and collapsed workface', () => read(`Boolean(document.querySelector(${JSON.stringify(map + ' .collaboration-agent')})) && document.querySelector('${workface}').hidden`))
+        await until('visible Map and expected workface layout', () => read(`(() => {
+          const canvas = document.querySelector('${map}')?.getBoundingClientRect()
+          const pane = document.querySelector('${workface}')
+          const right = pane?.getBoundingClientRect()
+          const text = pane?.querySelector('[data-fixture-session="working"] textarea')
+          return Boolean(canvas?.width && document.querySelector('${map} .collaboration-agent') && pane &&
+            (${expanded} ? pane.hidden && pane.inert && !right.width : !pane.hidden && !pane.inert &&
+              right.width && canvas.right <= right.left && text?.getBoundingClientRect().width && text.value))
+        })()`))
       } catch (error) {
         result.mapState = await read(`({collapsed: document.querySelector('${workface}')?.hidden, map: document.querySelector('.collaboration-map')?.textContent.slice(0, 500)})`)
         throw error
@@ -54,32 +64,97 @@ module.exports = async function exerciseTaskLayout({win, read, until, settle, cl
       await until('selected Agent and original draft', async () => Boolean(await draft()) && !await collapsed())
       const original = { selection: await focused(), draft: await draft() }
       assert.ok(original.selection.regionId)
+      const level = id => read(`document.querySelector(${JSON.stringify(task(id) + ' .focus-task-list__level')})?.textContent`)
+      await until('three visible List levels', async () => await level('audit') === 'L2')
+      assert.equal(await level('working'), 'L0')
+      assert.equal(await level('coverage'), 'L1')
+      assert.equal(await level('reviews'), 'L1')
+      assert.equal(await level('reading'), undefined)
       await frame('addressing-list-wide', 'List and the original Agent workface')
+      win.setContentSize(1000, 850)
+      await read('window.unifiedFocusProof.theme("light")')
+      await settle()
+      await frame('addressing-list-narrow', 'Compact hierarchy beside the original workface')
+      const toggle = '[data-focus-presentation-session="working"] .focus-creation-disclosure'
+      await read(`document.querySelector('${toggle}').focus()`)
+      await key('Enter', 'Enter', 13)
+      await until('folded tree keeps the original parent', async () => await level('working') === 'L0' && !await level('coverage') && !await level('audit'))
+      await frame('addressing-list-folded', 'Keyboard folding preserves independent rows')
+      await key('Enter', 'Enter', 13)
+      await until('keyboard reopens the same children', async () => await level('audit') === 'L2')
+      win.setContentSize(1440, 900)
+      await read('window.unifiedFocusProof.theme("dark")')
+      await settle()
       await layouts.choose('map')
       await waitForMap()
       await layouts.checked('map')
       assert.deepEqual(await focused(), original.selection)
+      assert.equal(await draft(), original.draft)
+      await until('relation reading spans both columns below Map, replacing the timeline', () => read(`(() => {
+        const dock = document.querySelector('.focus-map-reading')
+        const box = dock.getBoundingClientRect()
+        const right = document.querySelector('${workface}').getBoundingClientRect()
+        return box.width >= right.right - 1 && box.top >= right.bottom - 1 && dock.querySelector('.collaboration-relation') &&
+          !document.querySelector('.focus-addressing-history').getClientRects().length
+      })()`))
+      await frame('addressing-map-split', 'Map beside the selected Agent and the same draft')
+      await click('[aria-label="Collapse map details"]')
+      await until('collapsed map reading', () => read("document.querySelector('.collaboration-inspector').hidden"))
+      await frame('addressing-map-folded', 'The legend and selected Agent remain when details are folded')
+      await click('[aria-label="Expand map details"]')
+      await until('restored map reading', () => read("!document.querySelector('.collaboration-inspector').hidden"))
+      await click('[aria-label="Map settings"]')
+      await until('Focus default view setting', () => read(`Boolean(document.querySelector('[data-settings-field="default-view"]'))`))
+      await read(`document.querySelector('[data-settings-field="default-view"]').scrollIntoView({block:"center"})`)
+      await settle()
+      await frame('addressing-settings', 'List, Cards and Map in Settings, with Cards as the initial choice')
+      await click('[aria-label="Close settings"]')
+      await waitForMap()
+      await click(expand)
+      await waitForMap(true)
       assert.ok(await read(`document.querySelector('${map}').getBoundingClientRect().width > innerWidth - 150`), 'Map uses the released workface width')
       await frame('addressing-map-wide', 'Focus Map with the right workface collapsed')
       win.setContentSize(480, 900)
       await motion('reduce')
-      await until('the original located card fits inside the narrow canvas', () => read(`(() => {
+      const locatedCardFits = () => read(`(() => {
         const card = document.querySelector('.collaboration-map button.focus-context[data-session-id="working"]')
         const canvas = document.querySelector('.collaboration-canvas')?.getBoundingClientRect()
         const box = card?.getBoundingClientRect()
         const hud = document.querySelector('.collaboration-canvas__hud')?.getBoundingClientRect()
         const title = card?.querySelector('strong')?.getBoundingClientRect()
         return Boolean(box?.width && canvas && hud && title && box.left >= canvas.left && box.right <= canvas.right && box.top >= canvas.top && box.bottom <= hud.top && card.contains(document.elementFromPoint((title.left + title.right) / 2, (title.top + title.bottom) / 2)))
+      })()`)
+      await until('the original located card fits inside the narrow canvas', locatedCardFits)
+      await until('relation labels clear the narrow context locator', () => read(`(() => {
+        const locator = document.querySelector('.collaboration-map__locate').getBoundingClientRect()
+        const captions = [...document.querySelectorAll('.collaboration-edge__caption')].map(label => label.getBoundingClientRect())
+        return captions.length > 0 && captions.every(box => box.right <= locator.left || box.left >= locator.right ||
+          box.bottom <= locator.top || box.top >= locator.bottom)
       })()`))
       await frame('addressing-map-narrow', 'Focus Map at 480 px with reduced motion')
+      await click(restore)
+      await until('stacked Map and working Agent', () => read(`(() => {
+        const canvas = document.querySelector('${map}')?.getBoundingClientRect()
+        const pane = document.querySelector('${workface}')?.getBoundingClientRect()
+        return canvas?.height && pane?.height && canvas.bottom <= pane.top
+      })()`))
+      await settle()
+      await until('stacked Map keeps the selected Agent readable', locatedCardFits)
+      await frame('addressing-map-stacked', 'Narrow Map above the working Agent with reduced motion')
       win.setContentSize(1440, 900)
       await motion('no-preference')
+      await waitForMap()
+      assert.equal(await draft(), original.draft)
+      await click(expand)
+      await waitForMap(true)
       await layouts.choose('cards')
       await until('original workface after switching to Cards', async () => await draft() === original.draft && !await collapsed())
       assert.deepEqual(await focused(), original.selection)
       await frame('addressing-return-wide', 'Cards and the original workface after leaving Map')
       await layouts.choose('map')
       await waitForMap()
+      await click(expand)
+      await waitForMap(true)
       assert.equal(await read('window.taskLayoutProof.checkpointView()'), 'map')
     }
     if (restoreOnly) {
@@ -139,6 +214,7 @@ module.exports = async function exerciseTaskLayout({win, read, until, settle, cl
         emphasis: summary.querySelector('.markdown-excerpt strong')?.textContent } : null,
       titleTop: title?.getBoundingClientRect().top,
       hasDetail: visible(detail),
+      recovery: button.querySelector('[data-recovery]')?.dataset.recovery,
       explanation: detail?.querySelector('.focus-task-list__explanation')?.textContent,
       mark: button.querySelector('[data-focus-state-icon]')?.dataset.focusStateIcon,
       bucket: button.dataset.bucket,
@@ -360,7 +436,7 @@ module.exports = async function exerciseTaskLayout({win, read, until, settle, cl
   const press = await read(`(() => {const {x,y,width,height} = document.querySelector(${JSON.stringify(first)}).getBoundingClientRect(); return {x:x+width/2,y:y+height/2}})()`)
   await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent',{type:'mousePressed',...press,button:'left',clickCount:1})
   assert.ok(await read(`${firstRow}.matches(':active') && getComputedStyle(${firstRow}).transitionDuration==='0.08s'`))
-  await movePointer(trigger)
+  await movePointer(mode('list'))
   await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent',{type:'mouseReleased',x:1,y:1,button:'left',clickCount:1})
   assert.equal(await read(`${firstRow}.matches(':active')`), false)
   result.refinement.hoverStable = true
@@ -385,10 +461,12 @@ module.exports = async function exerciseTaskLayout({win, read, until, settle, cl
   assert.equal(staleRow.hasDetail, false, 'An expired activity observation stays on one line')
   assert.equal(withoutRoster.subagents, null, 'A missing roster does not claim any child state')
   assert.equal(recoveryRow.hasDetail, false, 'A confirmed interruption stays on one line')
-  assert.equal(recoveryRow.summary?.text, 'Interrupted')
+  assert.equal(recoveryRow.summary?.text, 'Activity not confirmed', 'The original Run ending does not establish the task outcome')
+  assert.equal(recoveryRow.recovery, 'unconfirmed')
   assert.equal(recoveryRow.height, ordinary.height)
   assert.match(recoveryRow.accessibleDescription, /The Runtime restarted and interrupted this Run/)
   assert.match(unseen.status, /Run not observed/)
+  assert.equal(unseen.recovery, 'unconfirmed')
   assert.equal(unseen.hasDetail, true)
   assert.equal(unseen.explanation, 'The original Run observation is unavailable.')
   result.refinement.resultRow = resultRow
@@ -399,7 +477,7 @@ module.exports = async function exerciseTaskLayout({win, read, until, settle, cl
   await frame('list-results-dark', 'Results stay single-line with the rest of the Focus list')
   const recovery = JSON.stringify(task('interrupted'))
   await read(`document.querySelector(${recovery}).scrollIntoView({block:'center'}); document.querySelector(${recovery}).focus()`)
-  await frame('recovery-compact-wide', 'Confirmed interruption is inline; original unknown Run retains detail')
+  await frame('recovery-compact-wide', 'Activity and recovery stay distinct while the unobserved Run retains its explanation')
   await key(' ', 'Space', 32)
   await until('the original recovery reason opens in Quick Look', () => read(`document.querySelector('.agent-information-reader__service')?.textContent.includes('The Runtime restarted and interrupted this Run.')`))
   await frame('recovery-quick-look', 'Keyboard Quick Look reads the original recovery reason')
@@ -442,7 +520,7 @@ module.exports = async function exerciseTaskLayout({win, read, until, settle, cl
   assert.equal(result.projectHistory.narrowArrangeVisible, true, 'Arrange stays in reach at the narrow viewport')
   await frame('list-narrow-light', 'Light 420px scan in reduced motion')
   await read(`document.querySelector(${recovery}).scrollIntoView({block:'center'})`)
-  await frame('recovery-compact-narrow', 'Confirmed interruption at 420px with reduced motion')
+  await frame('recovery-compact-narrow', 'Task and recovery marks at 420px with reduced motion')
   await click(historyToggle)
   assert.ok((await history()).saved)
   await settle()
@@ -511,13 +589,13 @@ module.exports = async function exerciseTaskLayout({win, read, until, settle, cl
   await frame('selected-workface', 'Original selection and draft with the list and workface open')
   await layouts.choose('map')
   await until('one Map action activates the original Map view', () => read(`Boolean(document.querySelector(${JSON.stringify(map)}))`))
-  assert.equal(await read('document.querySelector(".global-session-workspace").hidden'), true, 'Map collapses the selected workface')
-  await frame('addressing-map', 'Map uses the width released by the collapsed workface')
+  assert.equal(await read('document.querySelector(".global-session-workspace").hidden'), false, 'Map keeps the selected workface')
+  await frame('addressing-map', 'Map and the selected workface share Focus')
   await layouts.choose('list')
   await expectLayout('list')
   await until('returning from Map restores the original selected workface', async () => await draft() === before.drafts.working)
   assert.equal(await read('document.querySelector("[data-focus-agent-selected=true]")?.dataset.focusCardKey'), originalKey)
-  result.addressing = { mapDirect: true, collapsedWorkface: true, returnedLayout: 'list', restoredSelectedDraft: true }
+  result.addressing = { mapDirect: true, collapsedWorkface: false, returnedLayout: 'list', restoredSelectedDraft: true }
 
   for (const width of [420, 360]) {
     const actual = await setSplitWidth(width)
@@ -555,8 +633,10 @@ module.exports = async function exerciseTaskLayout({win, read, until, settle, cl
   assert.ok(afterCards.visible && afterCards.key === beforeSwitch.key, 'Card reflow preserves the visible original task')
   await read(`document.querySelector(${JSON.stringify(mode('cards'))}).focus()`)
   await layouts.checked('cards')
-  await key('Tab', 'Tab', 9)
-  await until('Tab reaches the List view', () => read(`document.activeElement === document.querySelector(${JSON.stringify(mode('list'))})`))
+  for (const type of ['keyDown', 'keyUp']) await win.webContents.debugger.sendCommand('Input.dispatchKeyEvent', {
+    type, key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9, nativeVirtualKeyCode: 9, modifiers: 8,
+  })
+  await until('Shift+Tab reaches the List view', () => read(`document.activeElement === document.querySelector(${JSON.stringify(mode('list'))})`))
   await key('Enter', 'Enter', 13)
   await expectLayout('list')
   assert.equal(await draft(), before.drafts.working)

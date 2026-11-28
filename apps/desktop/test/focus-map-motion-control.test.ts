@@ -8,7 +8,11 @@ import { ConfigStore } from '../src/main/config-store'
 import { executeSettingsControl } from '../src/main/settings-control'
 import type { AppConfig } from '../src/shared/contracts'
 
-it('discovers and durably saves every map motion choice through the actual source CLI and sole configuration owner', async () => {
+it.each([
+  { field: 'mapMotion', initial: 'system', choices: ['system', 'on', 'off'] },
+  { field: 'defaultView', initial: 'cards', choices: ['list', 'cards', 'map'] }
+] as const)('discovers and durably saves focus.$field through the actual source CLI and sole configuration owner', async ({field, initial, choices}) => {
+  const key = `focus.${field}`
   const f = await configOwnerFixture({ copyPathsAsAbsolute: true })
   const server = new AgentMuxControlServer({ execute: request => {
     if (request.operation !== 'settings.get' && request.operation !== 'settings.set') throw new Error('Only the original settings owner participates in this fixture')
@@ -18,23 +22,24 @@ it('discovers and durably saves every map motion choice through the actual sourc
   const env = { ...process.env, AGENTMUX_ENV: undefined, AGENTMUX_AGENT_SESSION_ID: undefined, AGENTMUX_AGENT_CAPABILITY: undefined }
   const call = (args: string[]) => runSourceObjectCli(['--endpoint', `unix:${server.path}`, 'settings', ...args], env)
   try {
-    const inspected = await call(['inspect', 'focus.mapMotion'])
+    const inspected = await call(['inspect', key])
     expect(inspected.code, inspected.stderr).toBe(0)
-    const entry = { key: 'focus.mapMotion', kind: 'string', value: 'system', default: 'system', enum: ['system', 'on', 'off'] }
+    const entry = { key, kind: 'string', value: initial, default: initial, enum: choices }
     expect(JSON.parse(inspected.stdout).result.entries).toEqual([entry])
     const bytes = await f.bytes()
-    expect((await call(['set', 'focus.mapMotion', 'system'])).code).toBe(0)
+    expect((await call(['set', key, initial])).code).toBe(0)
     expect(await f.bytes()).toBe(bytes); expect(f.save).not.toHaveBeenCalled()
-    for (const value of ['off', 'on', 'system']) {
-      const changed = await call(['set', 'focus.mapMotion', value])
+    // Inspect the exact saved bytes. A second startup would also seed its own Scratch workspace.
+    for (const value of [...choices.filter(choice => choice !== initial), initial]) {
+      const changed = await call(['set', key, value])
       expect(changed.code, changed.stderr).toBe(0)
       expect(JSON.parse(changed.stdout).result.entry).toEqual({ ...entry, value })
-      expect((await new ConfigStore(f.store.filePath).get()).focus?.mapMotion).toBe(value)
+      expect((await new ConfigStore(f.store.filePath).readSaved()).focus?.[field]).toBe(value)
       expect(f.owner.current.copyPathsAsAbsolute).toBe(true)
     }
     const savedBytes = await f.bytes(), writes = f.save.mock.calls.length
     for (const invalid of ['true', 'auto', 'ON', '']) {
-      const refused = await call(['set', 'focus.mapMotion', invalid])
+      const refused = await call(['set', key, invalid])
       expect(refused.code).toBe(1)
       expect(refused.stderr).toContain('"code":"INVALID_SETTING_VALUE"')
     }

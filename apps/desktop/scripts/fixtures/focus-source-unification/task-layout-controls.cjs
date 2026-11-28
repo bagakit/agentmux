@@ -7,7 +7,7 @@ const mode = value => focus + ` .focus-view-switch [data-surface-mode="${value}"
 function taskLayoutControls({ click, read, until }) {
   async function checked(value) {
     const choices = await read(`Array.from(document.querySelectorAll(${JSON.stringify(modes)})).map(item => ({mode: item.dataset.surfaceMode, selected: item.getAttribute('aria-pressed')}))`)
-    assert.deepEqual(choices, ['cards', 'list', 'map'].map(mode => ({ mode, selected: String(value === mode) })))
+    assert.deepEqual(choices, ['list', 'cards', 'map'].map(mode => ({ mode, selected: String(value === mode) })))
   }
 
   async function choose(value) {

@@ -3,6 +3,7 @@ import source from './vitest.mote-context.config.mts'
 import { relative } from 'node:path'
 import { appendFileSync } from 'node:fs'
 const mutants = {
+  'ignore-focus-opening-view': ['apps/desktop/src/renderer/src/store.ts', 'resolveFocusDefaultView(config.focus?.defaultView)', "'cards'"],
   'live-reorder': ['apps/desktop/src/renderer/src/lib/use-focus-project-order.ts', 'route.current.revision !== arrangeRevision', 'true'],
   'ignore-pins': ['apps/desktop/src/renderer/src/lib/use-focus-project-order.ts', 'preferences.filter(item => item.pinned)', 'preferences.filter(() => false)'],
   'drop-notes': ['apps/desktop/src/renderer/src/components/FocusProjectPreferences.tsx', 'item.key === projectKey ? draft : item', "item.key === projectKey ? { ...draft, note: '' } : item"],

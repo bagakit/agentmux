@@ -10,7 +10,7 @@ import { focusSettingsModule } from '../src/renderer/src/components/settings/mod
 import { FocusSettingsPane } from '../src/renderer/src/components/settings/FocusSettingsPane'
 import { GlobalFocusSurface } from '../src/renderer/src/components/GlobalFocusSurface'
 import { api } from '../src/renderer/src/lib/api'
-import { useAppStore } from '../src/renderer/src/store'
+import { restorePersistedUiState, useAppStore } from '../src/renderer/src/store'
 import { applyConfigEdit } from '../src/shared/config-edit'
 import { resolveFocusRecentActivityHours, type FocusRecentActivityHours } from '../src/shared/focus-preferences'
 import type { AppConfig } from '../src/shared/contracts'
@@ -30,8 +30,29 @@ const saveButton = () => dom.container.querySelector<HTMLButtonElement>('[data-s
 async function choose(hours: FocusRecentActivityHours) { await dom.click(`input[value="${hours}"]`) }
 const checked = (hours: number) => dom.container.querySelector<HTMLInputElement>(`input[value="${hours}"]`)?.checked
 
+it('uses the configured Focus opening view without replacing a restored Map or List', async () => {
+  const setting = focusSettings.find(item => item.key === 'focus.defaultView')!
+  expect(setting.entry(composerConfig)).toMatchObject({ value: 'cards', default: 'cards', enum: ['list', 'cards', 'map'] })
+  expect(() => setting.apply(composerConfig, 'invalid')).toThrow()
+  const saved = useAppStore.persist.getOptions().partialize!(useAppStore.getState())
+  const cold = { ...saved, mainSurface: 'workbench' as const, focusView: 'map' as const, focusTaskLayout: 'list' as const }
+  expect(restorePersistedUiState(composerConfig, cold)).toMatchObject({ focusView: 'list', focusTaskLayout: 'cards' })
+  const list = setting.apply(composerConfig, 'list')
+  expect(restorePersistedUiState(list, cold)).toMatchObject({ focusView: 'list', focusTaskLayout: 'list' })
+  expect(restorePersistedUiState(list, { ...cold, mainSurface: 'agents' })).toMatchObject({ focusView: 'map' })
+  let current: AppConfig = composerConfig
+  vi.spyOn(api.config, 'save').mockImplementation(async (next, expected) => current = applyConfigEdit(current, expected!, next))
+  await dom.render(<Pane config={current} onClose={() => {}} onNavigate={() => {}} active />)
+  expect(dom.container.querySelector<HTMLInputElement>('input[name="focus-default-view"]:checked')?.value).toBe('cards')
+  await dom.click('input[name="focus-default-view"][value="map"]')
+  await dom.click('[data-settings-save-bar] button')
+  expect(setting.entry(current)).toMatchObject({ value: 'map' })
+  expect(restorePersistedUiState(current, { ...cold, focusView: 'list' })).toMatchObject({ focusView: 'map' })
+  expect(restorePersistedUiState(current, { ...cold, mainSurface: 'agents', focusView: 'list' })).toMatchObject({ focusView: 'list', focusTaskLayout: 'list' })
+})
+
 it('declares a finite numeric public setting and keeps an unchanged effective default unwritten', () => {
-  const setting = focusSettings[0]!
+  const setting = focusSettings.find(item => item.key === 'focus.recentActivityHours')!
   expect(setting.entry(composerConfig)).toEqual({ key: 'focus.recentActivityHours', kind: 'number', value: 48, default: 48, enum: [12, 24, 48, 72, 168] })
   expect(setting.apply(composerConfig, '48')).toBe(composerConfig)
   for (const hours of [12, 24, 48, 72, 168] as const) {
@@ -112,7 +133,8 @@ it('updates the actual GlobalFocusSurface for 12 and 72 hours while retaining pr
   const config = { ...composerConfig, workspaces }
   const tabs = Object.fromEntries(workspaces.map(workspace => { const tab = createWorkbenchTab('tab-' + workspace.id,
     { kind: 'agent', phase: 'attached', regionId: 'region-' + workspace.id, workspaceId: workspace.id, sessionId: workspace.id }); return [tab.id, tab] }))
-  useAppStore.setState({ config, mainSurface: 'agents', sessions, timelines: {}, tabs, layouts: Object.fromEntries(workspaces.map(workspace =>
+  const timelines = Object.fromEntries(ids.map(agentSessionId => [agentSessionId, { agentSessionId, revision: 0, items: [] }]))
+  useAppStore.setState({ config, mainSurface: 'agents', sessions, timelines, tabs, layouts: Object.fromEntries(workspaces.map(workspace =>
     [workspace.id, createWorkspaceLayout('group-' + workspace.id, ['tab-' + workspace.id])])), agentNames: {},
     agentFocus: { execution: { sessionId: null, history: [] }, pmo: { sessionId: null } } })
   vi.spyOn(api.spatial, 'read').mockResolvedValue({ schemaVersion: 1, revision: 1, graph: desktopSpatialGraph(useAppStore.getState(), []) })

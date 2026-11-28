@@ -18,6 +18,8 @@
     "focus-relation-terminal-capture": "apps/desktop/scripts/fixtures/focus-source-unification/card-relations.cjs",
     "focus-card-order": "apps/desktop/scripts/capture-focus-source-unification.mjs",
     "focus-addressing": "apps/desktop/test/collaboration-focus-product.test.tsx",
+    "focus-default-view": "apps/desktop/test/focus-settings.test.tsx",
+    "focus-default-view-control": "apps/desktop/test/focus-map-motion-control.test.ts",
     "focus-addressing-restart": "apps/desktop/scripts/fixtures/focus-source-unification/task-layout-main.cjs",
     "mote-quick-settings": "apps/desktop/test/mote-settings-save.test.tsx",
     "mote-settings-disclosure": "apps/desktop/test/mote-quick-mode.test.tsx",
@@ -263,6 +265,8 @@
       "focus-card-order",
       "focus-addressing",
       "focus-addressing-restart",
+      "focus-default-view",
+      "focus-default-view-control",
       "focus-agent-navigation",
       "focus-relation-terminal-capture",
       "focus-task-and-resume-presentation",
@@ -390,5 +394,5 @@
       "file-thumbnail-lifetime"
     ]
   },
-  "revision": "7e6ef93dffc172e40feb8fb0d12e17f5fbb8339c8b555000e9c7274628d879f9"
+  "revision": "1c8c0c8875016e7f7fba713ede9e2bff47151b41f3312c3eb0648b0a5e6e485c"
 }

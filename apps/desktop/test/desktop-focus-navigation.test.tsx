@@ -346,7 +346,7 @@ describe('actual Desktop navigation and content-free observation owners', () => 
     expect(focus.querySelector('[data-surface-tools-toggle]')).toBeNull()
     expect(useAppStore.getState().toolsOpen).toBe(toolsPreference)
     const switcher = focus.querySelector<HTMLElement>('[aria-label="Focus view"]')!
-    expect([...switcher.querySelectorAll('button')].map(button => button.getAttribute('aria-label'))).toEqual(['Cards', 'List', 'Map'])
+    expect([...switcher.querySelectorAll('button')].map(button => button.getAttribute('aria-label'))).toEqual(['List', 'Cards', 'Map'])
     expect(switcher.querySelector('[aria-label="Cards"]')?.getAttribute('aria-pressed')).toBe('true')
     await act(async () => switcher.querySelector<HTMLButtonElement>('[aria-label="List"]')!.click())
     expect(switcher.querySelector('[aria-label="List"]')?.getAttribute('aria-pressed')).toBe('true')
