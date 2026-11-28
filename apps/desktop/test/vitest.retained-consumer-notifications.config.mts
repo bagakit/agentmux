@@ -10,7 +10,7 @@ export default defineConfig({ ...base, cacheDir: '.tmp/retained-consumer-notific
     const path = relative(base.root!, id.split('?')[0]!), hash = (value: string) => createHash('sha256').update(value).digest('hex')
     let code = original
     const zoneInverse = process.env.AGENTMUX_ZONE_CONTEXT_INVERSE
-    if (zoneInverse) assert.ok(['restore-full-catalog', 'forget-retained-zones'].includes(zoneInverse))
+    if (zoneInverse) assert.ok(['restore-full-catalog', 'forget-retained-zones', 'rescan-tab-addresses', 'retain-removed-address', 'rescan-projected-addresses'].includes(zoneInverse))
     if (path === 'apps/desktop/src/renderer/src/lib/workspace-zone-context.ts' && zoneInverse === 'restore-full-catalog') {
       const anchor = 'const sources = workbenchNavigationSources(state, scratchTopicsForConfig(state.config, state.scratchTopicSnapshots))'
       assert.equal(code.split(anchor).length - 1, 1)
@@ -18,9 +18,24 @@ export default defineConfig({ ...base, cacheDir: '.tmp/retained-consumer-notific
       process.stderr.write(`MUTATION_APPLIED=${zoneInverse}\n`)
     }
     if (path === 'apps/desktop/src/renderer/src/lib/workbench-navigation-catalog.ts' && zoneInverse === 'forget-retained-zones') {
-      const anchor = '(known.retained === retained ||'
+      const anchor = 'known.retained === retained'
       assert.equal(code.split(anchor).length - 1, 1)
-      code = code.replace(anchor, '(true ||')
+      code = code.replace(anchor, 'true')
+      process.stderr.write(`MUTATION_APPLIED=${zoneInverse}\n`)
+    }
+    if (path === 'apps/desktop/src/renderer/src/lib/session-state.ts' && zoneInverse === 'rescan-tab-addresses' ||
+        path === 'apps/desktop/src/renderer/src/lib/workbench-navigation-catalog.ts' && zoneInverse === 'rescan-projected-addresses') {
+      const anchor = zoneInverse === 'rescan-tab-addresses'
+        ? 'retainNavigationSourcesAfterRemoval(state.tabs, tabs, removedTabIds)'
+        : 'shareNavigationTabAddresses(tabs, value.tabs)'
+      assert.equal(code.split(anchor).length - 1, 1)
+      code = code.replace(anchor, '')
+      process.stderr.write(`MUTATION_APPLIED=${zoneInverse}\n`)
+    }
+    if (path === 'apps/desktop/src/renderer/src/lib/workbench-tabs.ts' && zoneInverse === 'retain-removed-address') {
+      const anchor = 'removedTabIds.every(id => before[id] && !spatialSourceAddress(before[id]))'
+      assert.equal(code.split(anchor).length - 1, 1)
+      code = code.replace(anchor, 'true')
       process.stderr.write(`MUTATION_APPLIED=${zoneInverse}\n`)
     }
     if (path === 'apps/desktop/src/renderer/src/lib/session-presentation.ts') {
