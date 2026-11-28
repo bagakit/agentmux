@@ -1,4 +1,6 @@
-import { createServer } from 'node:net'
+import { createConnection, createServer, type Socket } from 'node:net'
+import { once } from 'node:events'
+import { setTimeout as delay } from 'node:timers/promises'
 import { randomUUID } from 'node:crypto'
 import { access } from 'node:fs/promises'
 import { expect, it } from 'vitest'
@@ -189,3 +191,95 @@ it('joins and revokes via independently addressed real Core entry points', async
     if (errors.length) throw new AggregateError(errors,'private group cleanup')
   }
 },240000)
+
+/** Dedicated to one test entrant. Interrupts the exact entry without stopping the Core or its other links. */
+async function isolateEntry(targetPort: number) {
+  const sockets = new Set<Socket>()
+  let online = true, accepted = 0
+  const server = createServer(inbound => {
+    if (!online) { inbound.destroy(); return }
+    const onward = createConnection({ host: '127.0.0.1', port: targetPort })
+    accepted++
+    for (const socket of [inbound, onward]) {
+      sockets.add(socket)
+      socket.on('error', () => socket.destroy())
+      socket.once('close', () => {
+        sockets.delete(socket)
+        inbound.destroy()
+        onward.destroy()
+      })
+    }
+    inbound.pipe(onward).pipe(inbound)
+  })
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  const address = server.address()
+  if (!address || typeof address === 'string') throw Error('No loopback gate port')
+  return {
+    address: { endpoint: '127.0.0.1:' + address.port, useTls: false },
+    get accepted() { return accepted },
+    partition() { online = false; for (const socket of sockets) socket.destroy() },
+    restore() { online = true },
+    async close() {
+      online = false
+      for (const socket of sockets) socket.destroy()
+      await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()))
+    },
+  }
+}
+
+it('recovers an expired directory through the original entry without resubmitting the application', async () => {
+  const cleanup: (() => Promise<void>)[] = []
+  const networkId = 'expiry-' + randomUUID()
+  const settings = (core: PrivateCore) => cli<MeshSettings>(core, ['settings', 'mesh', 'inspect'])
+  const inspect = (core: PrivateCore) => cli<Inspection>(core, ['mesh', 'group', 'inspect'])
+  const mesh = (core: PrivateCore) => cli<MeshLinks>(core, ['mesh', 'inspect'])
+  type MeshSettings = { identity: Member; revision: string; configuration: Record<string, unknown> }
+  type MeshLinks = { owner: { runtimeId: string }; network: { peers: { peerId: string; state: string }[] } }
+  try {
+    async function node(role: 'gateway' | 'participant') {
+      const core = await openPrivateCore()
+      cleanup.push(() => core.close())
+      const initial = await settings(core), listenPort = await port()
+      const address = { endpoint: '127.0.0.1:' + listenPort, useTls: false }
+      const listener = role === 'gateway' ? { listen: { host: '127.0.0.1', port: listenPort }, advertisedIngress: [address] } : {}
+      return { core, initial, address, listenPort, configuration: { ...initial.configuration, ...listener, role, networkId } }
+    }
+    const manager = await node('gateway'), entry = await node('gateway'), member = await node('participant')
+    const gate = await isolateEntry(entry.listenPort)
+    cleanup.push(() => gate.close())
+    const validUntil = Date.now() + 30_000
+    const original = await cli<Inspection>(manager.core, ['mesh', 'group', 'create'], {
+      operationId: randomUUID(), expectedRevision: manager.initial.revision, configuration: manager.configuration, validUntil,
+    })
+    for (const [joining, via] of [[entry, manager], [member, entry]] as const) {
+      const operationId = randomUUID(), peerId = joining.initial.identity.peerId
+      const reply = await cli<{ receipt: Receipt }>(joining.core, ['mesh', 'group', 'join'], {
+        operationId, expectedRevision: joining.initial.revision, configuration: joining.configuration,
+        invitation: { authorityPublicKey: original.group!.authorityPublicKey, entryPeerId: via.initial.identity.peerId,
+          entry: joining === member ? gate.address : via.address, ...(joining === entry ? { issuer: manager.address } : {}) },
+      })
+      expect(reply.receipt.state).toBe('pending')
+      await cli(manager.core, ['mesh', 'group', 'approve'], { operationId, peerId })
+      await until(() => inspect(joining.core), state => state.group?.directory.validUntil === validUntil, 'original directory adopted')
+    }
+    const entryId = entry.initial.identity.peerId
+    const connected = (state: MeshLinks) => state.network.peers.filter(peer => peer.state === 'connected').map(peer => peer.peerId)
+    await until(() => mesh(member.core), state => connected(state).includes(entryId), 'original entry authenticated')
+    gate.partition()
+    const renewed = await cli<Inspection>(manager.core, ['mesh', 'group', 'renew'], { validUntil: Date.now() + 120_000 })
+    await until(() => inspect(entry.core), state => state.group?.directory.signature === renewed.group?.directory.signature, 'entry receives renewal')
+    await delay(Math.max(0, validUntil - Date.now() + 100))
+    expect((await inspect(member.core)).group!.directory.validUntil).toBe(validUntil)
+    expect(connected(await mesh(member.core))).toEqual([])
+    gate.restore()
+    const recovered = await until(() => inspect(member.core), state => state.group?.directory.signature === renewed.group?.directory.signature,
+      'member automatically recovers expired membership', 25_000)
+    expect(recovered.identity.peerId).toBe(member.initial.identity.peerId)
+    const live = await until(() => mesh(member.core), state => connected(state).includes(entryId), 'the original adjacency authenticates again', 12_000)
+    expect(live.owner.runtimeId).toBe(member.core.fixture.owner.runtimeId)
+  } finally {
+    const results = await Promise.allSettled(cleanup.reverse().map(dispose => dispose()))
+    expect(results.filter(result => result.status === 'rejected')).toEqual([])
+  }
+}, 120_000)
