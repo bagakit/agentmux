@@ -1,8 +1,8 @@
 import { createConnection, createServer, type Socket } from 'node:net'
 import { once } from 'node:events'
 import { setTimeout as delay } from 'node:timers/promises'
-import { randomUUID } from 'node:crypto'
-import { access, readFile } from 'node:fs/promises'
+import { createHash, randomUUID } from 'node:crypto'
+import { access, readFile, rename } from 'node:fs/promises'
 import { join } from 'node:path'
 import WebSocket from 'ws'
 import { expect, it } from 'vitest'
@@ -11,6 +11,8 @@ import { headlessFixture, until } from './helpers/headless-runtime-fixture.js'
 import { runCompiledObjectCli } from './helpers/object-cli-rpc.js'
 import { parseConnectionOfferUrl } from '../../relay/src/connection-offer.js'
 import { connectAgentMuxRpc } from '../src/public-rpc-client.js'
+import { loadOrCreateRelayKeyPair } from '../src/rpc-relay-keypair.js'
+import type { NodeSettings } from '../src/node-publishing.js'
 import { hashPublisherToken } from '../../relay/src/gateway.js'
 import type { MeshNetworkConfiguration, MeshNetworkInspection, MeshNetworkLink, MeshNetworkList, MeshNetworkSettings } from '../src/mesh-network.js'
 
@@ -221,11 +223,19 @@ it('joins and revokes via independently addressed real Core entry points', async
   const allowed = generateKeyPair(), unapproved = generateKeyPair(), networkId = 'convergence-' + randomUUID()
   const settings = (core: PrivateCore) => cli<{ identity: Member; revision: string; configuration: Record<string, unknown> }>(core, ['settings','mesh','inspect'])
   const inspect = (core: PrivateCore) => cli<Inspection>(core, ['mesh','group','inspect'])
-  const observe = (core: PrivateCore) => cli<{ endpoint: {state: string; offer: Offer}; network: { records:{originPeerId:string;publishers:Published[]}[]; peers: {peerId:string;state:string}[]; routes: {serverId:string;path:string[]}[]; circuits: {serverId:string;circuitId:string;path:string[]}[] }}>(core,['mesh','inspect'])
+  const observe = (core: PrivateCore, deviceAccess = false) => cli<{ endpoint: {state: string; offer: Offer}; network: { records:{originPeerId:string;publishers:Published[]}[]; peers: {peerId:string;state:string}[]; routes: {serverId:string;path:string[]}[]; circuits: {serverId:string;circuitId:string;path:string[]}[]; deviceAccessCandidates?: NonNullable<MeshNetworkInspection['network']>['deviceAccessCandidates'] }}>(core,['mesh','inspect', ...(deviceAccess ? ['--device-access'] : [])])
   try {
     const nodes = []
     for (const label of ['M','B','C','X','Y']) {
       const core = await openPrivateCore(); cleanup.push(() => core.close()); roots.push(core.fixture.root)
+      const nativeAccessKey = ['X', 'Y'].includes(label)
+        ? exportPublicKey((await loadOrCreateRelayKeyPair(join(core.fixture.env.HOME!, '.agentmux', 'relay-client-keypair.json'))).publicKey)
+        : null
+      if (nativeAccessKey) {
+        const node = await cli<NodeSettings>(core, ['settings', 'node', 'inspect'])
+        await cli(core, ['settings', 'node', 'configure'], { operationId: randomUUID(), expectedRevision: node.policyRevision,
+          policy: { ...node.policy, displayName: 'Studio ' + label, shareMeshProfile: true } })
+      }
       const original = await settings(core)
       expect(original.configuration.members).toEqual([])
       expect(original.configuration.peers).toEqual([])
@@ -235,7 +245,7 @@ it('joins and revokes via independently addressed real Core entry points', async
       const configuration = { ...original.configuration, role:gateway ? 'gateway' : 'participant', networkId, members:[], peers:[],
         endpointAccess: { allowedClientKeys:[exportPublicKey(allowed.publicKey)] },
         ...(gateway ? {listen:{host:'127.0.0.1',port:listenPort},advertisedIngress:[address]} : {}) }
-      nodes.push({ label, core, identity:original.identity, configuration, revision:original.revision, address, listenPort })
+      nodes.push({ label, core, identity:original.identity, configuration, revision:original.revision, address, listenPort, nativeAccessKey })
     }
     const [m,b,c,x,y] = [nodes[0]!, nodes[1]!, nodes[2]!, nodes[3]!, nodes[4]!]
     expect(new Set(nodes.map(n => n.identity.peerId)).size).toBe(5)
@@ -315,6 +325,27 @@ it('joins and revokes via independently addressed real Core entry points', async
       expect(seen.network.peers.filter(p=>p.state==='connected').map(p=>p.peerId)).toEqual([entry.identity.peerId])
     }
     await m.core.fixture.stopOwner()
+    for (const [source, target] of [[x, y], [y, x]] as const) {
+      const candidate = (state: Awaited<ReturnType<typeof observe>>) =>
+        state.network.deviceAccessCandidates?.find(value => value.peerId === target.identity.peerId)
+      const observed = await until(() => observe(source.core, true), state => candidate(state) !== undefined,
+        source.label + ' discovers the original access key of ' + target.label + ' across three hops')
+      expect(candidate(observed)).toMatchObject({ networkId, authorityPublicKey, peerId: target.identity.peerId,
+        runtimeId: target.core.fixture.owner.runtimeId, displayName: 'Studio ' + target.label, clientPublicKey: target.nativeAccessKey,
+        keyFingerprint: 'sha256:' + createHash('sha256').update(target.nativeAccessKey!).digest('hex') })
+      expect(observed.network.deviceAccessCandidates?.map(value => value.peerId)).toEqual([target.identity.peerId])
+      expect((await observe(source.core)).network.deviceAccessCandidates).toBeUndefined()
+    }
+    const nativeKeyFile = join(y.core.fixture.env.HOME!, '.agentmux', 'relay-client-keypair.json')
+    const originalRevision = (await settings(y.core)).revision
+    const candidateOnX = (state: Awaited<ReturnType<typeof observe>>) =>
+      state.network.deviceAccessCandidates?.find(value => value.peerId === y.identity.peerId)
+    await rename(nativeKeyFile, nativeKeyFile + '.original')
+    await until(() => observe(x.core, true), state => !candidateOnX(state), 'missing native key withdraws only its discovery claim')
+    const replacement = exportPublicKey((await loadOrCreateRelayKeyPair(nativeKeyFile)).publicKey)
+    expect(replacement).not.toBe(y.nativeAccessKey)
+    await until(() => observe(x.core, true), state => candidateOnX(state)?.clientPublicKey === replacement, 'new key observed without restarting or editing its original Mesh')
+    expect((await settings(y.core)).revision).toBe(originalRevision)
     for (const [source,target,pathNodes] of [
       [x,y,[x,b,c,y]], [y,x,[y,c,b,x]], [x,c,[x,b,c]], [y,c,[y,c]],
     ] as const) {
