@@ -27,6 +27,7 @@ import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
 import { sessionNameMetadataRecord } from '../src/renderer/src/lib/session-name-metadata'
 import { replaceSessionPresentation, sessionPresentationById, sessionTakeoverPresentations, uniqueSessionPresentation } from '../src/renderer/src/lib/session-presentation'
 import { composerDOM, composerSession, composerConfig } from './helpers/composer-dom-fixture'
+import { moteTopic, ordinaryTopicId, scratchWorkspace } from './fixtures/mote-workface'
 import { desktopConversationReadBridge } from './helpers/conversation-read-bridge'
 import { nativeHistoryFixture } from '../../../packages/core/test/fixtures/native-history-session'
 
@@ -54,7 +55,7 @@ afterEach(async () => {
   Reflect.deleteProperty(globalThis, '__agentmuxSessionIndexVisit')
   if (speakerFixtureCleanup.length) { await dom.render(null); for (const close of speakerFixtureCleanup.splice(0).reverse()) await close() }
 })
-const browser = { id: 'browser', browserId: 'browser', kind: 'browser' as const,
+const browser = { id: 'browser', browserId: 'browser', kind: 'browser' as const, mode: 'normal' as const,
   regionId: 'browser-region', workspaceId: 'workspace', navigationId: 'navigation',
   url: 'https://example.test/original', title: 'Original', profileId: 'profile',
   driving: false, appLinkPrompt: null, loading: false, canGoBack: false, canGoForward: false,
@@ -387,8 +388,8 @@ it('an unrelated diagnostic preserves original notices without waking retained C
   const browserTab = createWorkbenchTab('browser-tab', browser)
   const originalDrafts = Object.fromEntries(ids.map(id => [id, `Original draft ${id}`]))
   const queued = { operationId: 'original-pending-message', text: 'Original queued message', enqueuedAt: 1,
-    status: 'deferred' as const, awaitingExplicitSend: true, promptCondition: null, runId: target.control.run.runId,
-    origin: 'manual' as const, freshComposerIntent: true }
+    status: 'deferred', awaitingExplicitSend: true, promptCondition: null, runId: target.control.run.runId,
+    origin: 'manual', freshComposerIntent: true } as const
   useAppStore.setState({ sessions, agentComposerDrafts: originalDrafts, agentSteerQueues: { [target.id]: [queued] },
     viewModes: Object.fromEntries(ids.map(id => [id, 'terminal' as const])), tabs: { [browserTab.id]: browserTab },
     timelines: {}, recoveryCandidates: [], pendingAgentLaunches: {}, scratchTopicSnapshots: {},
@@ -636,6 +637,138 @@ it('the shared notification owner subscribes once and releases its final mounted
     useAppStore.setState({ agentNames: { 'probe-0': 'After disposal' } })
     expect(checks()).toEqual(before)
   } finally { spy.mockRestore(); host.remove() }
+})
+
+async function retainedConfigurationScene(count: number) {
+  const sessions = Array.from({ length: count }, (_, index) => composerSession(`retained-config-${index}`))
+  const topic = moteTopic(ordinaryTopicId, 'Original topic', false)
+  const config = { ...composerConfig, workspaces: [...composerConfig.workspaces, scratchWorkspace],
+    composerShortcuts: [{ id: 'prompt', keyword: 'brief', label: 'Brief', body: 'Write a brief' }] }
+  useAppStore.setState({ config, sessions, activeWorkspaceId: 'workspace',
+    viewModes: Object.fromEntries(sessions.map(({ id }) => [id, 'terminal' as const])),
+    agentComposerDrafts: Object.fromEntries(sessions.map(({ id }) => [id, `Draft ${id}`])),
+    scratchTopicSnapshots: { [scratchWorkspace.id]: { scope: topics.scratchTopicsScope(scratchWorkspace),
+      revision: 1, reading: false, error: null, topics: [topic] } } })
+  const render = (visible: boolean) => dom.render(<>{sessions.map(({ id }) => <SessionPane key={id}
+    sessionId={id} surfaceKind="agent" interactiveResize={false} visible={visible} linkOrigin={{ workspaceId: 'workspace' }} />)}</>)
+  await render(true)
+  await render(false)
+  const editors = [...dom.container.querySelectorAll<HTMLElement>('.ProseMirror')]
+  expect(editors).toHaveLength(count)
+  expect(dom.container.querySelectorAll('[data-pty-paint]')).toHaveLength(count)
+  const retained = () => {
+    const state = useAppStore.getState()
+    expect(state.sessions).toBe(sessions)
+    expect([...dom.container.querySelectorAll('.ProseMirror')]).toEqual(editors)
+    expect(editors.map(editor => editor.textContent)).toEqual(sessions.map(({ id }) => state.agentComposerDrafts[id]))
+  }
+  return { config, topic, render, retained, first: sessions[0]!, editor: editors[0]! }
+}
+
+function hiddenCommits() {
+  const { sessionPane, composer } = rendererPerformance.snapshot().consumers
+  return { pane: sessionPane.hidden.commits, composer: composer.hidden.commits }
+}
+
+it.each([1, 16])('retained configuration avoids unrelated settings commits across %i hidden workfaces', async count => {
+  const { config, retained, editor, first, render } = await retainedConfigurationScene(count)
+  const header = () => dom.container.querySelector('.agent-region-header')?.getAttribute('aria-label')
+  expect(header()).toContain('Host This Mac')
+  const before = hiddenCommits()
+  const beforeChecks = checks()
+  const receipt = structuredClone({ ...config, gitHistoryShowTime: false })
+  await act(async () => useAppStore.getState().setConfig(receipt))
+  expect(useAppStore.getState().config).toBe(receipt)
+  const after = hiddenCommits()
+  console.log(JSON.stringify({ count, publication: 'settings', pane: after.pane - before.pane, composer: after.composer - before.composer }))
+  expect.soft(after).toEqual(before)
+  expect.soft(checks()).toEqual(beforeChecks)
+  // The next shared notification must not flush unrelated settings by reference.
+  await act(async () => useAppStore.setState(state => ({ providerCatalogsByHost: { ...state.providerCatalogsByHost } })))
+  expect.soft(hiddenCommits()).toEqual(before)
+  retained()
+  expect(editor.textContent).toBe(`Draft ${first.id}`)
+  const relabeled = structuredClone(receipt)
+  relabeled.hosts[0]!.label = 'Renamed workstation'
+  await act(async () => useAppStore.getState().setConfig(relabeled))
+  expect(header()).toContain('Host Renamed workstation')
+  const renamed = structuredClone(relabeled)
+  renamed.executors.codex!.label = 'Updated executor'
+  await act(async () => useAppStore.getState().setConfig(renamed))
+  expect(header()).toContain('Updated executor')
+  await act(async () => useAppStore.getState().setAgentComposerDraft(first.id, 'Edited while hidden'))
+  expect(editor.textContent).toBe('Edited while hidden')
+  await render(true)
+  retained()
+})
+
+it.each([1, 16])('retained configuration avoids unrelated Topic refresh commits across %i hidden workfaces', async count => {
+  const { topic, retained } = await retainedConfigurationScene(count)
+  let accept!: (value: typeof topic) => void
+  const read = vi.spyOn(api.scratch, 'readTopic').mockImplementation(() => new Promise(resolve => { accept = resolve }))
+  const before = hiddenCommits()
+  let job!: Promise<void>
+  await act(async () => { job = useAppStore.getState().refreshScratchTopics(scratchWorkspace.id, true, topic.id) })
+  expect(read).toHaveBeenCalledWith(scratchWorkspace.id, topic.id)
+  expect(useAppStore.getState().scratchTopicSnapshots[scratchWorkspace.id]?.reading).toBe(true)
+  const updated = { ...topic, title: 'Edited elsewhere' }
+  await act(async () => { accept(updated); await job })
+  expect(useAppStore.getState().scratchTopicSnapshots[scratchWorkspace.id]).toMatchObject({ reading: false, topics: [updated] })
+  const after = hiddenCommits()
+  console.log(JSON.stringify({ count, publication: 'topic', pane: after.pane - before.pane, composer: after.composer - before.composer }))
+  expect(after).toEqual(before)
+  retained()
+})
+
+it('retained configuration refreshes the original prompt menu without replacing active input', async () => {
+  const { config, retained, render } = await retainedConfigurationScene(1)
+  const before = hiddenCommits()
+  const receipt = structuredClone(config)
+  receipt.composerShortcuts = []
+  await act(async () => useAppStore.getState().setConfig(receipt))
+  expect(hiddenCommits().composer).toBeGreaterThan(before.composer)
+  await render(true)
+  await dom.click('.composer-tool--mode')
+  const commandMenu = () => dom.container.querySelector('[aria-label="Choose a command"]')
+  expect(commandMenu()).toBeNull()
+  await act(async () => useAppStore.getState().setConfig(structuredClone(config)))
+  expect(commandMenu()).not.toBeNull()
+  retained()
+})
+
+it('retained configuration updates a hidden Composer when a Topic confirms its original file owner', async () => {
+  const topic = moteTopic(ordinaryTopicId, 'Editing topic', false)
+  const session = { ...composerSession('original-topic'), workspacePath: _hygiene_fixturePath('topic-resource') }
+  const path = _hygiene_fixturePath('topic-resource/related.ts')
+  const config = { ...composerConfig, workspaces: [...composerConfig.workspaces, scratchWorkspace], messageToolInitialLayout: 'two-line' as const }
+  useAppStore.setState({ config, sessions: [session], agentComposerDrafts: { [session.id]: 'Original input' },
+    lastActiveFileByWorkspace: { [scratchWorkspace.id]: path },
+    scratchTopicSnapshots: { [scratchWorkspace.id]: { scope: topics.scratchTopicsScope(scratchWorkspace),
+      revision: 1, reading: false, error: null, topics: [topic] } } })
+  const scene = (visible: boolean) => dom.render(<SessionPane sessionId={session.id} surfaceKind="agent"
+    interactiveResize={false} visible={visible} linkOrigin={{ workspaceId: scratchWorkspace.id }} />)
+  const reference = () => dom.container.querySelector(`button[aria-label="Reference ${path}"]`)
+  await scene(true)
+  await scene(false)
+  const editor = dom.container.querySelector('.ProseMirror')
+  expect(editor?.textContent).toBe('Original input')
+  expect(reference()).toBeNull()
+  const read = vi.spyOn(api.scratch, 'readTopic').mockResolvedValueOnce({ ...topic, confirmedDirectoryPaths: [session.workspacePath] }).mockResolvedValueOnce(topic)
+  const before = hiddenCommits()
+  await act(async () => useAppStore.getState().refreshScratchTopics(scratchWorkspace.id, true, topic.id))
+  expect(hiddenCommits().composer).toBeGreaterThan(before.composer)
+  // A new tool scope builds its controls only on first presentation.
+  await scene(true)
+  expect(reference()).not.toBeNull()
+  await scene(false)
+  expect(reference()).not.toBeNull()
+  await act(async () => useAppStore.getState().refreshScratchTopics(scratchWorkspace.id, true, topic.id))
+  expect(read).toHaveBeenCalledTimes(2)
+  expect(reference()).toBeNull()
+  await scene(true)
+  expect(dom.container.querySelector('.ProseMirror')).toBe(editor)
+  expect(editor?.textContent).toBe('Original input')
+  expect(useAppStore.getState().sessions[0]).toBe(session)
 })
 
 it('a visited hidden Composer still refreshes its service and shared configuration facts without closing healthy input', async () => {

@@ -5,10 +5,29 @@ import assert from 'node:assert/strict'
 import { defineConfig } from 'vitest/config'
 import base from './vitest.mote-context.config.mts'
 
+const configurationInverses = {
+  'broadcast-config': ['lib/use-observed-app-store.ts', "key === 'config' ? configuration?.[kind] : current[key] !== previous[key]", 'current[key] !== previous[key]'],
+  'raw-settings': ['components/AgentSessionComposer.tsx', 'sessionPresentationSettings(state)?.completion ?? null', 'state.config'],
+  'raw-topic-snapshot': ['components/AgentSessionComposer.tsx', 'const { runtimeWorkspace, resource } = useObservedAppStore',
+    "useObservedAppStore('composer', visible, consumerScope, state => state.scratchTopicSnapshots)\n  const { runtimeWorkspace, resource } = useObservedAppStore"],
+  'ignore-host': ['lib/use-observed-app-store.ts', 'prior?.hosts !== next?.hosts', 'false'],
+  'ignore-topic': ['components/AgentSessionComposer.tsx', ' || snapshots !== scratchTopicSnapshots', '']
+} as const
+const configurationInverse = process.env.AGENTMUX_RETAINED_CONFIGURATION_INVERSE as keyof typeof configurationInverses | undefined
+if (configurationInverse) assert.ok(Object.hasOwn(configurationInverses, configurationInverse))
+
 export default defineConfig({ ...base, cacheDir: '.tmp/retained-consumer-notifications-vitest', plugins: [{
   name: 'retained-consumer-source-qualification', enforce: 'pre', transform(original, id) {
     const path = relative(base.root!, id.split('?')[0]!), hash = (value: string) => createHash('sha256').update(value).digest('hex')
     let code = original
+    if (configurationInverse) {
+      const [file, anchor, inverse] = configurationInverses[configurationInverse]
+      if (path === 'apps/desktop/src/renderer/src/' + file) {
+        assert.equal(code.split(anchor).length - 1, 1)
+        code = code.replace(anchor, inverse)
+        process.stderr.write(`MUTATION_APPLIED=${configurationInverse}\n`)
+      }
+    }
     const zoneInverse = process.env.AGENTMUX_ZONE_CONTEXT_INVERSE
     if (zoneInverse) assert.ok(['restore-full-catalog', 'forget-retained-zones', 'rescan-tab-addresses', 'retain-removed-address', 'rescan-projected-addresses'].includes(zoneInverse))
     if (path === 'apps/desktop/src/renderer/src/lib/workspace-zone-context.ts' && zoneInverse === 'restore-full-catalog') {
