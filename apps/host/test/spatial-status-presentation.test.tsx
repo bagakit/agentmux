@@ -168,3 +168,38 @@ it('cancelling the real public reader during original metadata starts no later s
   expect(h.timeline, 'Cancelled metadata cannot begin history work').not.toHaveBeenCalled()
   await facts({ case: 'public-cancelled-metadata', ownerSignalAborted: true, laterStatus: h.status.mock.calls.length, laterTimeline: h.timeline.mock.calls.length, lowerLevelReadKilled: false })
 })
+
+it('projects authoritative nameSource for durable labels, prompt extraction and fallback in status and full reads without adding timeline IO in status mode', async () => {
+  const h = await fixture(4)
+  const [manualId, launchId, derivedId, retainedId, promptId, fallbackId] = h.ids
+  const baseContext = { actor: { kind: 'device' as const, id: 'local-user:test', verified: true }, source: 'test', entryPoint: 'test', transport: 'unix', location: {} }
+  await h.spatial.mutateDisplayLabel({ operationId: 'op-manual', target: { kind: 'agent-session', id: manualId! }, value: '[Focus] 确认交互', source: 'manual', expectedNameRevision: 0 }, baseContext)
+  await h.spatial.mutateDisplayLabel({ operationId: 'op-launch', target: { kind: 'agent-session', id: launchId! }, value: 'Launch 预设名', source: 'launch', expectedNameRevision: 0 }, baseContext)
+  await h.spatial.mutateDisplayLabel({ operationId: 'op-derived', target: { kind: 'agent-session', id: derivedId! }, value: '自命名 Skill 优化', source: 'derived', expectedNameRevision: 0 }, baseContext)
+  await h.spatial.retainDisplayLabels([{ target: { kind: 'agent-session', id: retainedId! }, value: 'AMUX 历史保留名' }])
+  await h.spatial.mutateDisplayLabel({ operationId: 'op-clear', target: { kind: 'agent-session', id: promptId! }, value: null, source: 'manual', expectedNameRevision: 0 }, baseContext)
+
+  await h.f.store.applyTimelineMutation({ type: 'append', agentSessionId: promptId!, item: { id: 'first-user-prompt', agentSessionId: promptId!, kind: 'user_message', source: 'native-hook', status: 'complete', title: 'Prompt', content: 'Please inspect why this unnamed session falls back to prompt text', createdAt: 1, updatedAt: 1 } })
+  h.timeline.mockClear()
+
+  const env = objectCliEnvironment(h.f.root)
+  const call = (...args: string[]) => runSourceObjectCli(['--endpoint', 'unix:' + h.server.path, ...args], env, '', 30000)
+  const statusCli = await call('space', 'inspect', '--space', 'original-space', '--presentation-status')
+  expect(statusCli.code, statusCli.stderr).toBe(0)
+  const statusById = new Map<string, any>(JSON.parse(statusCli.stdout).result.catalog.agentPresentation.map((row: any) => [row.agentSessionId, row]))
+  expect(h.timeline, 'Status read must still skip timeline IO while reporting durable nameSource').not.toHaveBeenCalled()
+  expect(statusById.get(manualId!)).toMatchObject({ name: '[Focus] 确认交互', nameSource: 'manual' })
+  expect(statusById.get(launchId!)).toMatchObject({ name: 'Launch 预设名', nameSource: 'launch' })
+  expect(statusById.get(derivedId!)).toMatchObject({ name: '自命名 Skill 优化', nameSource: 'derived' })
+  expect(statusById.get(retainedId!)).toMatchObject({ name: 'AMUX 历史保留名', nameSource: 'retained' })
+  expect(statusById.get(promptId!)).toMatchObject({ nameSource: 'fallback' })
+  expect(statusById.get(fallbackId!)).toMatchObject({ nameSource: 'fallback' })
+
+  const fullCli = await call('space', 'inspect', '--space', 'original-space', '--presentation')
+  expect(fullCli.code, fullCli.stderr).toBe(0)
+  const fullById = new Map<string, any>(JSON.parse(fullCli.stdout).result.catalog.agentPresentation.map((row: any) => [row.agentSessionId, row]))
+  expect(fullById.get(manualId!)).toMatchObject({ name: '[Focus] 确认交互', nameSource: 'manual' })
+  expect(fullById.get(derivedId!)).toMatchObject({ name: '自命名 Skill 优化', nameSource: 'derived' })
+  expect(fullById.get(promptId!)).toMatchObject({ nameSource: 'prompt' })
+  expect(fullById.get(fallbackId!)).toMatchObject({ nameSource: 'fallback' })
+})

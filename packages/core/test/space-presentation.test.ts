@@ -40,6 +40,19 @@ describe('public original owner presentation', () => {
     expect(() => receipt({ ...boundedCatalog, appearance: [{ ...boundedCatalog.appearance[0], activities: [boundedCatalog.appearance[0]!.activities[0], boundedCatalog.appearance[0]!.activities[0]] }] })).toThrow()
   })
   it('rejects appearance attributed to a different original Space', () => { expect(() => receipt({ ...boundedCatalog, appearance: [{ ...boundedCatalog.appearance[0], spaceId: JSON.stringify(['other', fixturePath("wrong")]) }] })).toThrow() })
+  it.each(['manual', 'launch', 'derived', 'retained', 'prompt', 'fallback'] as const)('carries optional read-only nameSource %s through strict control and RPC parsing', nameSource => {
+    const withSource = { ...boundedCatalog, agentPresentation: [{ ...boundedCatalog.agentPresentation[0]!, nameSource }] }
+    expect(receipt(withSource).result).toMatchObject({ catalog: { agentPresentation: [{ agentSessionId: 'original', nameSource }] } })
+    expect(parseRpcControlResult('space.inspect', { catalog: withSource }, { target: { spaceId }, presentation: 'status' })).toMatchObject({ catalog: { agentPresentation: [{ agentSessionId: 'original', nameSource }] } })
+  })
+  it('keeps omitted nameSource absent and rejects unrecognized nameSource values', () => {
+    const parsed = parseRpcControlResult('space.ls', { catalog: boundedCatalog }, { target: {}, presentation: 'status' })
+    expect(Object.hasOwn(parsed.catalog.agentPresentation![0]!, 'nameSource')).toBe(false)
+    for (const bad of ['human', 'user', '', null, 42]) {
+      expect(() => receipt({ ...boundedCatalog, agentPresentation: [{ ...boundedCatalog.agentPresentation[0]!, nameSource: bad }] })).toThrow()
+      expect(() => parseRpcControlResult('space.ls', { catalog: { ...boundedCatalog, agentPresentation: [{ ...boundedCatalog.agentPresentation[0]!, nameSource: bad }] } }, { target: {}, presentation: 'status' })).toThrow()
+    }
+  })
 })
 
 describe('original Survey presentation carrier', () => {
