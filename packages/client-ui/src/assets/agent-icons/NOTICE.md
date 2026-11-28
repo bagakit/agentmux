@@ -1,6 +1,6 @@
 # Provider artwork
 
-qwen-code.png, goose.png, cline.png, auggie.png, codebuddy.png, devin.png, qoder.png, muse.png, mistral-vibe.png, amp.png, minimax-code.png
+qwen-code.png, goose.png, cline.png, auggie.png, codebuddy.png, devin.png, qoder.png, muse.png, mistral-vibe.png, amp.png, mimo-code.png, minimax-code.png
 
 These application marks identify their respective tools. Bundled from [Orca](https://github.com/stablyai/orca/tree/c1baff13d43/src/shared/agent-icons) at c1baff13d43 (auggie.png uses aug.png). The marks belong to their respective owners.
 

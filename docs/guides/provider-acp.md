@@ -37,8 +37,11 @@ Grok 默认使用 Terminal。在 **Interaction** 选择 ACP 时，原 Executor �
 | Muse Code | `muse` | `muse` | `acp` |
 | Mistral Vibe | `mistral-vibe` | `vibe-acp` | 无 |
 | Amp (ACP) | `amp` | `amp-acp` | 无 |
+| MiMo Code | `mimo-code` | `mimo` | `acp` |
 | MiniMax Code | `minimax-code` | `code-acp` | `acp` |
 | OpenCode 2 | `opencode2` | `opencode2` | `acp` |
+
+MiMo Code 使用 [`mimo acp`](https://github.com/XiaomiMiMo/MiMo-Code/blob/044040f973cdcfbc0dc56ca89e68e1930e305ddc/packages/cli/src/cli/cmd/acp.ts#L13)。若需登录，在同一 Host 和相同环境下运行 [`mimo auth login`](https://github.com/XiaomiMiMo/MiMo-Code/blob/044040f973cdcfbc0dc56ca89e68e1930e305ddc/packages/cli/src/acp/agent.ts#L499)。已有独立配置时，在 Executor 中沿用原来的 `MIMOCODE_HOME` 或 `XDG_DATA_HOME`。MiniMax Code 使用另一个命令和独立的账号环境。
 
 Amp 使用独立的 [amp-acp](https://github.com/tao12345666333/amp-acp) 桥接器，MiniMax 使用 @minimax-ai/code-acp 提供的命令，Mistral 使用专用的 vibe-acp。Muse 使用 [ACP 入口](https://meta-models.github.io/muse-code-sdk/1.4/guides/editors-acp/)，仅为该子进程设置 MUSE_EXPERIMENTAL_ACP=on。OpenCode 2 的命令名因安装方式而异，可以在对应 Executor 中指定 v2 的绝对路径，保留原 OpenCode 的设置。
 
