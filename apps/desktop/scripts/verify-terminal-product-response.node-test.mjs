@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { setTimeout as delay } from 'node:timers/promises'
 import { test } from 'node:test'
 import { startChatFixture } from './fixtures/terminal-product-response/chat.mjs'
+import { contendWithProviderReads } from './fixtures/terminal-product-response/history.mjs'
 import { runTerminalKeyBurst, verifyKeyboardLoad } from './fixtures/terminal-product-response/keyboard-load.mjs'
 
 const background = { id: 'background', pid: 123 }
@@ -68,18 +69,43 @@ test('rejects stationary output or a different Run or process in either status o
 test('requires each public history reader to advance between interior keys', async () => {
   const measure = readers => runTerminalKeyBurst('ABCDEF', async key => {
     for (const [index, reader] of readers.entries()) {
-      if (key === 'A' || key === 'F') reader.requests++
-      if (key === 'B' && reader.active) reader.requests += index + 1
+      if (key === 'A' || key === 'F') {
+        reader.requests++
+        reader.items++
+      }
+      if (key === 'B' && reader.active) {
+        reader.requests += index + 1
+        if (!reader.empty) reader.items += (index + 1) * 16
+      }
     }
     return { dispatchAtMainMs: performance.now() }
   }, { readers })
-  const readers = Array.from({ length: 4 }, () => ({ requests: 8, active: true }))
-  assert.deepEqual(verifyKeyboardLoad(await measure(readers)).historyResponsesDuringInput, [1, 2, 3, 4])
+  const readers = Array.from({ length: 4 }, () => ({ requests: 8, items: 128, active: true }))
+  assert.deepEqual(verifyKeyboardLoad(await measure(readers)), {
+    historyResponsesDuringInput: [1, 2, 3, 4], historyItemsDuringInput: [16, 32, 48, 64],
+  })
+  readers[2].empty = true
+  const blank = await measure(readers)
+  assert.throws(() => verifyKeyboardLoad(blank), /Every reader must receive original records/)
+  readers[2].empty = false
   readers[2].active = false
   const missed = await measure(readers)
   assert.throws(() => verifyKeyboardLoad(missed), /Every reader must make progress/)
   const empty = await measure([])
   assert.throws(() => verifyKeyboardLoad(empty), /Expected the same public history readers/)
+})
+
+test('rejects a stalled original history cursor even when the first page had records', async () => {
+  const source = { nativeHandle: { sessionId: 'original' } }
+  const stalled = Promise.withResolvers()
+  const client = { async call(method, params) {
+    if (method === 'agent.native.ls') return { sessions: [{ source }] }
+    assert.equal(method, 'agent.native.history')
+    if (!params.cursor) return { items: [{ id: 'a' }], nextCursor: 'next' }
+    stalled.resolve()
+    return { items: [], nextCursor: params.cursor }
+  } }
+  await assert.rejects(contendWithProviderReads([client], {}, 'original', () => stalled.promise), /cursor did not advance/)
 })
 
 test('runs the real loopback stream during the keyboard burst without waiting for background status on the key path', async () => {
