@@ -15,6 +15,17 @@ app.whenReady().then(async () => {
     await settle()
   }
   const frame = async name => { await settle(); await fs.writeFile(path.join(evidence, name), (await window.webContents.capturePage()).toPNG()); result.frames.push({ file: name }) }
+  const folded = async name => {
+    await until(() => document.querySelector('.message-disclosure__preview .md-block-code'))
+    await read(() => document.querySelector('.message-disclosure__preview').scrollIntoView({ block: 'center' }))
+    assert.equal(await read(() => {
+      const preview = document.querySelector('.message-disclosure__preview')
+      return !preview.closest('details').open && preview.querySelector('strong')?.textContent === 'Canonical message' &&
+        preview.querySelector('.md-block-code code')?.textContent.includes('</msg></amux>') &&
+        !preview.querySelector('button, a, img') && document.documentElement.scrollWidth <= innerWidth
+    }), true)
+    await frame(name)
+  }
   const toggleReminder = async () => {
     await read(() => { const summary = document.querySelector('.log-turn__reminder > summary'); summary.scrollIntoView({ block: 'center' }); summary.focus() })
     window.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Enter' }); window.webContents.sendInputEvent({ type: 'char', keyCode: '\r' }); window.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Enter' })
@@ -24,6 +35,28 @@ app.whenReady().then(async () => {
   window.webContents.on('console-message', event => { if (event.level === 'error') result.errors.push(event.message) })
   try {
     await window.loadURL(url); await read(() => document.fonts.ready)
+    if (process.argv.includes('--folded-human')) {
+      await folded('folded-human-wide.png')
+      window.setContentSize(332, 900)
+      await folded('folded-human-narrow.png')
+      await read(() => window.messageWrapperPreview.appearance('light'))
+      await folded('folded-human-narrow-light.png')
+      await read(() => {
+        window.messageWrapperPreview.appearance('dark')
+        window.messageWrapperPreview.mode('mobile')
+      })
+      window.setContentSize(390, 900)
+      await until(() => document.querySelector('[data-scene="mobile"] .message-disclosure__preview .md-block-code'))
+      await folded('folded-human-mobile.png')
+      await read(() => document.querySelector('.message-disclosure__preview').closest('summary').click())
+      await until(() => document.querySelector('.message-disclosure[open] .message-disclosure__body .md-block-code'))
+      await frame('folded-human-mobile-open.png')
+      assert.deepEqual(await read(() => window.messageWrapperPreview.controls), [])
+      assert.deepEqual(result.errors, [])
+      result.operations.push({ scene: 'folded-human', desktopWide: true, desktopNarrow: true, actualMobileConsumer: true, originalExpanded: true })
+      result.passed = true
+      return
+    }
     await until(() => document.querySelectorAll('.log-turn__reminder').length === 2)
     assert.equal(await read(() => document.querySelector('.log-turn__citation-from').textContent), 'User')
     assert.equal(await read(() => document.querySelector('.log-turn__reminder').open), false)

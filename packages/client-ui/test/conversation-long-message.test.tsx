@@ -1,6 +1,7 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { renderHumanMessage } from '@agentmux/core/agent-message-render'
 import { ClientUiProvider, type ClientUiPlatform } from '../src/platform.js'
 import { ConversationMessage, type ConversationMessageProps } from '../src/components/ConversationMessage.js'
 const long = 'Original requirement with useful details.\n\n'.repeat(40)
@@ -25,6 +26,27 @@ it('mounts the same original reader on demand and keeps Range and links on unrel
  await render({content,status:'streaming'});expect(details().open).toBe(true);expect(element.querySelector('.md-input p')).toBe(p);expect(selection.toString()).toBe('Original');expect(selection.anchorNode).toBe(text)
  await act(async()=>element.querySelector<HTMLButtonElement>('.md-link')!.click());expect(open).toHaveBeenCalledWith('https://example.test/original',expect.any(Object))
  await toggle(false);expect(element.querySelector('.md-input p')).toBe(p);expect(element.querySelector<HTMLElement>('.message-disclosure__body')!.hidden).toBe(true);expect(element.querySelector('.md-link')).not.toBeNull()
+})
+it('renders a bounded Markdown preview without mounting the complete original', async () => {
+  const example = '<amux>\n<msg h2a id="example" />\n</amux>'
+  const body = '**Example** and [source](https://example.test).\n\n```xml\n' + example + '\n' +
+    '  <item>Long original code continues here.</item>\n'.repeat(32) + '```\n\nOriginal ending.'
+  const wire = renderHumanMessage('folded-original', body)
+  await render({ content: wire, contentBoundary: 'wire' })
+  const preview = details().querySelector('summary')!
+  expect(preview.querySelector('strong')?.textContent).toBe('Example')
+  expect(preview.querySelector('code')?.textContent).toContain(example)
+  expect(preview.textContent).not.toContain('```')
+  expect(preview.textContent).not.toContain('folded-original')
+  expect(preview.textContent).not.toContain('Original ending.')
+  expect(preview.querySelector('a, button, img')).toBeNull()
+  expect(element.querySelector('.log-turn__body')).toBeNull()
+
+  await toggle(true)
+  expect(details().querySelector('.message-disclosure__body .md-block-code code')?.textContent).toContain(example)
+  expect(details().querySelector('.message-disclosure__body')?.textContent).toContain('Original ending.')
+  await act(async () => element.querySelector<HTMLButtonElement>('[aria-label="Copy message"]')!.click())
+  expect(copy).toHaveBeenCalledExactlyOnceWith(wire, expect.any(Function))
 })
 it('isolates original record/content including A-B-A and reveals exact located content',async()=>{
  await render();await toggle(true);await render({content:long+' changed'});expect(details().open).toBe(false)

@@ -12,7 +12,7 @@ const fixture = import.meta.dirname, root = resolve(fixture, '../../../../..')
 const require = createRequire(join(root, 'apps/desktop/package.json'))
 const { build, loadConfigFromFile } = require('vite'), hash = bytes => createHash('sha256').update(bytes).digest('hex')
 
-export async function captureWrapper(evidence) {
+export async function captureWrapper(evidence, scene = []) {
   const temporary = await mkdtemp(join(tmpdir(), 'amux-conversation-wire-')), compiled = join(temporary, 'compiled')
   const receipt = { passed: false, captureOnly: true, aestheticReview: 'not-performed', sources: {}, frames: [],
     boundary: 'Actual Desktop ActivityView, MobileConversationSurface and shared text/resource faces/CSS in private Electron. Nonempty frames produced by actual Core/Claude/FileStore reader; transport observations and exact resource bytes controlled. No model, live Run, physical phone, installed App or recovery claim.' }
@@ -20,7 +20,7 @@ export async function captureWrapper(evidence) {
   try {
     await mkdir(evidence, { recursive: true })
     await new Promise((yes, no) => {
-      const child = spawn(process.execPath, [join(fixture, 'generate.mjs'), temporary], { cwd: root, stdio: ['ignore', 'pipe', 'pipe'],
+      const child = spawn(process.execPath, [join(fixture, 'generate.mjs'), temporary, ...scene], { cwd: root, stdio: ['ignore', 'pipe', 'pipe'],
         env: { ...process.env, AGENTMUX_MESSAGE_QUEUE_PATH: join(temporary, 'messages.sqlite'), AGENTMUX_RUNTIME_DIRECTORY: join(temporary, 'runtime'), AGENTMUX_STATE_DIRECTORY: join(temporary, 'state') } })
       let output = ''; child.stdout.on('data', value => { output += value }); child.stderr.on('data', value => { output += value })
       child.on('error', no); child.on('close', code => code === 0 ? yes() : no(Error('Public sample failed: ' + output)))
@@ -48,7 +48,7 @@ export async function captureWrapper(evidence) {
     })
     await new Promise(done => server.listen(0, '127.0.0.1', done))
     const env = { ...process.env }; delete env.ELECTRON_RUN_AS_NODE
-    receipt.process = await runProbeProcess(require('electron'), [join(fixture, 'main.cjs'), `http://127.0.0.1:${server.address().port}/`, temporary, evidence],
+    receipt.process = await runProbeProcess(require('electron'), [join(fixture, 'main.cjs'), `http://127.0.0.1:${server.address().port}/`, temporary, evidence, ...scene],
       { temporaryRoot: temporary, cwd: root, env, timeoutMs: 60000 })
     assert.equal(receipt.process.exitConfirmed, true); assert.equal(receipt.process.exitCode, 0); assert.equal(receipt.process.timedOut, false)
     const actual = JSON.parse(await readFile(join(evidence, 'actual.json'), 'utf8'))
@@ -70,4 +70,5 @@ export async function captureWrapper(evidence) {
   assert.equal(receipt.passed, true, receipt.failure?.message)
   return receipt
 }
-if (process.argv[1] === import.meta.filename) await captureWrapper(resolve(process.argv[2] ?? join(root, '.tmp/a2a-conversation-wrapper/capture')))
+if (process.argv[1] === import.meta.filename) await captureWrapper(
+  resolve(process.argv[2] ?? join(root, '.tmp/a2a-conversation-wrapper/capture')), process.argv.slice(3))

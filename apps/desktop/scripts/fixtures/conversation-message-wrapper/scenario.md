@@ -8,4 +8,6 @@ Actual source modules and the Node-loaded Core build modules are hash-bound to t
 
 Scenes: Desktop 1000px and 332px in dark and light themes, reminder keyboard expansion, actual Mobile 390px, Mobile reminder expansion, complete resource, and a status update preserving the original Range/disclosure/draft. Copy compares original full wire; reading performs no input control.
 
+To capture the long human input in isolation, run `node apps/desktop/scripts/fixtures/conversation-message-wrapper/capture.mjs <evidence-directory> --folded-human`. The private Core store includes a confirmed human record with a literal protocol example in a Markdown fence. Desktop and Mobile render the bounded excerpt, and Mobile opens the complete source.
+
 An independent Agent opens every full PNG and assesses body precedence, restrained guidance, source clarity, narrow layout, resource reading and controls. Keep its judgment and image hashes in that run's `review.json`. `captureOnly` is never visual acceptance. After review, the ordinary `node apps/desktop/scripts/verify-conversation-message-wrapper.mjs` command verifies current sources and proof and consumes the exact independent review. A changed implementation requires a new run and new visual review.

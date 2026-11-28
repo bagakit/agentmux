@@ -18,6 +18,7 @@ const observed = registerHooks({ load(url, context, next) {
 const { AgentMuxClient, AgentMuxFileAgentSessionStore } = await import('@agentmux/core')
 const { complete, plain, incomplete, quoted, resourceWire, source, recordId, reference } = await import('./inputs.mjs')
 const directory = resolve(process.argv[2] ?? '')
+const foldedHuman = process.argv.includes('--folded-human')
 assert.ok(directory, 'Private sample directory required')
 await mkdir(directory, { recursive: true })
 const nativePath = join(directory, 'native.jsonl'), bodies = [complete, plain, incomplete, quoted]
@@ -29,10 +30,22 @@ const session = { kind: 'agent', agentSessionId: 'reader', providerId: source.pr
   run: { runId: 'private-unstarted-run' }, retiredRuns: [], hookBindingId: 'private-reading', hookToken: 'private-reading', createdAt: _tailFixtureEpoch(0, 0, 1), updatedAt: _tailFixtureEpoch(0, 0, 1),
   nativeHandle: { kind: 'provider', providerId: source.providerId, sessionId: source.nativeSessionId, transcriptPath: nativePath } }
 await store.compareAndSwap(null, session)
+if (foldedHuman) await store.applyTimelineMutation({ type: 'append', agentSessionId: 'reader', item: {
+  id: 'folded-human-input', agentSessionId: 'reader', kind: 'user_message', source: 'user',
+  status: 'complete', publicContent: 'confirmed', authorHuman: true,
+  createdAt: _tailFixtureEpoch(0, 0, 2), updatedAt: _tailFixtureEpoch(0, 0, 2), title: 'Prompt',
+  content: '**Canonical message**\n\n```xml\n<amux><msg h2a id="example">\n现在呢\n</msg></amux>\n```\n\n' +
+    'The original message remains available to read and copy.\n\n'.repeat(24)
+} })
 const client = new AgentMuxClient({ store })
 try {
-  const frame = await client.readAgentConversation({ hostId: 'local', agentSessionId: 'reader', limit: 100, maxBytes: 4 * 1024 * 1024 })
+  const query = { hostId: 'local', agentSessionId: 'reader', limit: 100, maxBytes: 4 * 1024 * 1024 }
+  const original = await client.readAgentConversation(query)
+  const opening = foldedHuman && original.coverage.flatMap(source => source.gaps).find(gap => gap.code === 'AGENT_CONVERSATION_SOURCE_OPENING')
+  const frame = opening?.continuation ? await client.readAgentConversation({ ...query, cursor: opening.continuation }) : original
   assert.ok(frame.items.length > 0 && frame.window.complete)
+  if (foldedHuman) assert.ok(frame.items.some(item => item.kind === 'item' &&
+    item.item.records.some(record => record.original.item.id === 'folded-human-input')))
   const changes = await client.readConversationChanges({ hostId: 'local', agentSessionId: 'reader', checkpoint: frame.window.checkpoint, view: frame.window.view, maxBytes: 4 * 1024 * 1024 })
   const bytes = Buffer.from(JSON.stringify({ kind: 'text', text: resourceWire })), sha256 = createHash('sha256').update(bytes).digest('hex')
   const resource = { kind: 'resource', resourceType: 'text', reference, content: { encoding: 'json-utf8', kind: 'text', byteLength: bytes.length, sha256 } }
