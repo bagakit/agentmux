@@ -1,4 +1,5 @@
 import type { AgentMuxRunAttachment } from '@agentmux/core'
+import type { AgentMuxTerminalContinuationStep } from '@agentmux/core/terminal-continuation'
 import { composeTerminalLiveOutputWrite, joinTerminalByteSpans } from './live-output.js'
 
 export type TerminalReplayResult = Pick<AgentMuxRunAttachment, 'replay' | 'gap'>
@@ -15,6 +16,31 @@ export type TerminalReplayChunk = {
  * sequence in the next write.
  */
 export const TERMINAL_REPLAY_BATCH_BYTES = 128 * 1024
+export const TERMINAL_REPLAY_RESIZES_PER_TASK = 16
+
+type ReplayData = Extract<AgentMuxTerminalContinuationStep, { type: 'data' }>
+type TerminalReplayStep = Exclude<AgentMuxTerminalContinuationStep, ReplayData> | { type: 'data'; chunks: ReplayData[] }
+
+/** Group existing byte views. Geometry, read positions and raw byte gaps end a batch. */
+export function* batchTerminalReplay(steps: Iterable<AgentMuxTerminalContinuationStep>): Generator<TerminalReplayStep> {
+  let chunks: ReplayData[] = []
+  let bytes = 0
+  for (const step of steps) {
+    if (chunks.length && (step.type !== 'data' || step.startByte !== chunks.at(-1)!.endByte ||
+      bytes + step.dataBytes.byteLength > TERMINAL_REPLAY_BATCH_BYTES)) {
+      yield { type: 'data', chunks }
+      chunks = []
+      bytes = 0
+    }
+    if (step.type === 'data') {
+      chunks.push(step)
+      bytes += step.dataBytes.byteLength
+    } else {
+      yield step
+    }
+  }
+  if (chunks.length) yield { type: 'data', chunks }
+}
 
 // Private to this module/document, just like the parser's task channel. A completed
 // continuation leaves the queue; idle terminals retain no callback or posted work.

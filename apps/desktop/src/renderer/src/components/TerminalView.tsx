@@ -81,7 +81,7 @@ import {
   subscribeTerminalSearchCount
 } from '../lib/terminal-search-count'
 import { boundedTerminalHistoryRead, finishTerminalReplayRecovery, terminalContinuationOutcome, terminalReplayGeometryOutcome, terminalViewportSyncOutcome, type TerminalContinuationAbsence } from '../lib/terminal-replay'
-import { TERMINAL_REPLAY_BATCH_BYTES, hydrateTerminalReplay, recoverTerminalRetainedOutput, restoreTerminalCheckpoint, terminalHistoryBoundary, yieldTerminalWork } from '@agentmux/client-ui/terminal/replay'
+import { TERMINAL_REPLAY_RESIZES_PER_TASK, batchTerminalReplay, hydrateTerminalReplay, recoverTerminalRetainedOutput, restoreTerminalCheckpoint, terminalHistoryBoundary, yieldTerminalWork } from '@agentmux/client-ui/terminal/replay'
 import { acquireTerminalResourceOwners } from '../lib/terminal-resource-owners'
 import { TerminalViewportSynchronizer } from '../lib/terminal-viewport-sync'
 import {
@@ -1543,7 +1543,7 @@ function TerminalViewOwner({
       incidents?.mark('replay-started')
       // Exhaust the same ordering iterator before changing the canvas. Steps hold byte views,
       // not copied payload; an invalid tail or revision cannot leave a partially restored seed.
-      const steps = [...terminalContinuationSteps(snapshot)]
+      const steps = [...batchTerminalReplay(terminalContinuationSteps(snapshot))]
       const historyPolicy = snapshot.terminal.type === 'basic-vt' ? terminalCheckpointHistoryPolicy(snapshot.terminal.checkpoint) : null
       if (historyPolicy?.status === 'unavailable') setHistoryPolicyFailure(historyPolicy.message)
       if ((!preserve || !continuationKnown) && historyPolicy?.status === 'unavailable') {
@@ -1610,24 +1610,14 @@ function TerminalViewOwner({
             gridMatches &&= terminalGridMatches(terminal, step.size)
             resizeRevision = step.resizeRevision
             // Metadata can reflow long history too. It gets the same host-task opportunity as bytes.
-            if (++geometrySteps >= 16) {
+            if (++geometrySteps >= TERMINAL_REPLAY_RESIZES_PER_TASK) {
               geometrySteps = 0
               await yieldTerminalWork()
             }
           } else {
-            const batch = [step]
-            let bytes = step.dataBytes.byteLength
-            // Only adjacent raw ranges may share a write; resize/restore and gaps remain barriers.
-            while (bytes < TERMINAL_REPLAY_BATCH_BYTES) {
-              const next = steps[index + 1]
-              if (!next || next.type !== 'data' || next.startByte !== batch.at(-1)!.endByte) break
-              batch.push(next)
-              bytes += next.dataBytes.byteLength
-              index += 1
-            }
             geometrySteps = 0
             if (preserve) {
-              const composed = composeTerminalLiveOutputWrite(batch, cursor)
+              const composed = composeTerminalLiveOutputWrite(step.chunks, cursor)
               if (composed.gap) throw new Error('Refresh does not cover this Region’s displayed byte cursor.')
               if (composed.dataBytes.byteLength) {
                 await hydrateTerminalReplay([{ dataBytes: composed.dataBytes, endByte: composed.cursor }], data => writeOutput(data, 'history'))
@@ -1635,7 +1625,7 @@ function TerminalViewOwner({
               }
               cursor = composed.cursor
             } else {
-              const applied = await hydrateTerminalReplay(batch, data => writeOutput(data, 'history'))
+              const applied = await hydrateTerminalReplay(step.chunks, data => writeOutput(data, 'history'))
               if (applied !== null && !disposed) parserAppliedBytes = cursor = applied
             }
           }
@@ -1738,7 +1728,7 @@ function TerminalViewOwner({
             setParserIssue('grid')
           }
           resizeRevision = resize.resizeRevision
-          if (++geometrySteps >= 16 && liveOutputQueue.length > 0) {
+          if (++geometrySteps >= TERMINAL_REPLAY_RESIZES_PER_TASK && liveOutputQueue.length > 0) {
             geometrySteps = 0
             await yieldTerminalWork()
           }

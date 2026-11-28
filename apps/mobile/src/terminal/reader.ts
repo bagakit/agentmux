@@ -3,7 +3,7 @@ import type { AgentMuxClientEvent, AgentMuxRunAttachment, AgentMuxRunRef } from 
 import type { AgentMuxHostedClient } from '@agentmux/core/hosted'
 import { terminalCheckpointHistoryPolicy, terminalContinuationSteps } from '@agentmux/core/terminal-continuation'
 import { TerminalLiveOutputQueue, composeTerminalLiveOutputWrite } from '@agentmux/client-ui/terminal/live-output'
-import { hydrateTerminalReplay, restoreTerminalCheckpoint, terminalHistoryBoundary, yieldTerminalWork } from '@agentmux/client-ui/terminal/replay'
+import { TERMINAL_REPLAY_RESIZES_PER_TASK, batchTerminalReplay, hydrateTerminalReplay, restoreTerminalCheckpoint, terminalHistoryBoundary, yieldTerminalWork } from '@agentmux/client-ui/terminal/replay'
 
 export type MobileTerminalCanvas = {
   options: { scrollback?: number }
@@ -58,7 +58,7 @@ export function createMobileTerminalReader({ client, agentSessionId, canvas, rep
     if (!expected || !sameRun(snapshot.run, expected) || snapshot.run.agentSessionId !== agentSessionId) throw new Error('返回的输出不属于这个终端。')
     if (snapshot.run.latestOutputBytes < cursor || snapshot.resizeRevision < resizeRevision) return
     // Exhaust validation before touching the canvas. A synthetic seed never acknowledges its encoded length.
-    const steps = [...terminalContinuationSteps(snapshot)]
+    const steps = [...batchTerminalReplay(terminalContinuationSteps(snapshot))]
     const historyPolicy = snapshot.terminal.type === 'basic-vt' ? terminalCheckpointHistoryPolicy(snapshot.terminal.checkpoint) : null
     const preserve = historyPolicy?.status === 'unavailable' && geometryKnown && snapshot.terminal.type === 'basic-vt' &&
       snapshot.terminal.checkpoint.throughByte <= cursor && !steps.some(step => step.type === 'resized' &&
@@ -77,6 +77,7 @@ export function createMobileTerminalReader({ client, agentSessionId, canvas, rep
       omitted = true
       cursor = Math.max(cursor, snapshot.gap.firstAvailableByte)
     }
+    let geometrySteps = 0
     for (const step of steps) {
       if (closed) return
       if (step.type === 'read-position') continue
@@ -100,11 +101,18 @@ export function createMobileTerminalReader({ client, agentSessionId, canvas, rep
         canvas.resize(step.size.cols, step.size.rows)
         geometryKnown &&= terminalGridMatches(canvas, step.size)
         resizeRevision = step.resizeRevision
+        if (++geometrySteps >= TERMINAL_REPLAY_RESIZES_PER_TASK) {
+          geometrySteps = 0
+          await yieldTerminalWork()
+        }
       } else {
-        const composed = composeTerminalLiveOutputWrite([step], cursor)
+        geometrySteps = 0
+        const composed = composeTerminalLiveOutputWrite(step.chunks, cursor)
         omitted ||= composed.gap
-        await hydrateTerminalReplay(composed.dataBytes.byteLength ? [{ dataBytes: composed.dataBytes, endByte: composed.cursor }] : [], write)
-        if (closed) return
+        if (composed.dataBytes.byteLength) {
+          await hydrateTerminalReplay([{ dataBytes: composed.dataBytes, endByte: composed.cursor }], write)
+          if (closed) return
+        }
         cursor = composed.cursor
       }
     }
