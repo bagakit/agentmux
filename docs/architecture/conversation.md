@@ -79,6 +79,8 @@ Inputs 的有界搜索与分页由 `agent.history` 与 `agent.input.ls` 提供�
 
 SQLite Store 的普通首窗在一次读事务内核定 captured 的原切点与首批记录，再开始读取原生页。精确切点由同一快照中的最新记录和流元数据确认。后续旧记录解码失败时，Reader 仍能沿已确认的 captured 来源给出签名重试游标，并交付健康的原生页。事务之后提交的新增与版本变化由原 view 的 changes 读取。显式来源、记录定位、翻页及冻结切点沿各自既有读路径。
 
+相对窗口复用经接纳的原对象。事件图仍按当前有界成员核对来源顺序、关联、输入采纳和诊断。同一组原件及顺序未变时，问答、观察和工具调用关系由原件确定。先比较可随其他记录变化的关系与证据，仅在结果有变化时重新构建正文和内容版本。折叠组的原切点由组自己持有，父窗只保存仍可展开的成员和读取位置，组不反向持有旧父窗。令牌边界见[过程组协议](../specs/conversation-protocol.md#process-outline-and-group-pages)。
+
 已有两个原切点的相对实时追赶，自来源资格核对后并行读两路。临时窗口持有每路正在读取的原切点，仍经同一个窗口版本提交入口合并。已推进来源只续读自己的下一页。绑定观察允许同一有界读取跨 RPC 继续，取消向下传至 Provider 或 Store 的等候，切回时沿原窗口已接纳的版本重读。传输分片沿独立的冻结帧游标输送。
 
 声明 `changesCursor` 与 `replayCursor` 的 Provider（字段见 [`AgentSessionHistoryPage`](../../packages/core/src/types.ts)）从同一次冻结读取取得页快照的 changes 边界与页起点，通常经共享的 [`NativeJsonlHistoryReader`](../../packages/core/src/native-jsonl-history-reader.ts)；这避免了另做一次 checkpoint 时，checkpoint 与页读取之间同一 ID 的版本竞态。支持耐久变化读取的 Provider 在 `AgentProvider` 上声明 `readConversationChanges`（[agent-provider.ts](../../packages/core/src/agent-provider.ts)）。Pi 的 [`readPiConversationChanges`](../../packages/providers/src/pi/native-history.ts) 从切点之前的叶记录继续逐项校验 parent 关系；分支改变由 Reader 表达为来源 gap，之后的 Current 读取重新读取选中的分支。
