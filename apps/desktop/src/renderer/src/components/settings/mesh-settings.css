@@ -94,6 +94,19 @@
 .mesh-gateway-fields { padding: 14px 16px; border-radius: var(--radius); background: var(--surface-1); }
 .mesh-gateway-fields > header { display: grid; gap: 4px; }
 .mesh-device-access, .mesh-access-links { border-top: 1px solid var(--line-soft); padding-top: 6px; }
+.mesh-device-approvals { display: grid; gap: var(--sp-3); color: var(--text-2); }
+.mesh-device-approvals > header { display: flex; align-items: start; justify-content: space-between; flex-wrap: wrap; gap: var(--sp-2); }
+.mesh-device-approvals h4 { margin: 0 0 var(--sp-1); color: var(--text); font-size: var(--fs-body); }
+.mesh-device-approval-list { list-style: none; display: grid; gap: var(--sp-2); margin: 0; padding: 0; }
+.mesh-device-approval-list > li { display: grid; justify-items: start; gap: var(--sp-2); min-width: 0; padding: var(--sp-3); border: 1px solid var(--line-soft); border-radius: var(--radius); background: var(--surface-1); }
+.mesh-device-approval-list > li > div { display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--sp-1) var(--sp-3); }
+.mesh-device-approval-list strong { color: var(--text); font-size: var(--fs-body); overflow-wrap: anywhere; }
+.mesh-device-approval-key { font-size: var(--fs-meta); overflow-wrap: anywhere; }
+.mesh-device-approval-list details { width: 100%; min-width: 0; }
+.mesh-device-approval-list summary { cursor: pointer; }
+.mesh-device-approval-list dl { grid-template-columns: auto minmax(0, 1fr); padding-top: var(--sp-2); }
+.mesh-device-approval-fingerprint { display: block; margin-top: var(--sp-2); color: var(--text-2); font-size: var(--fs-meta); overflow-wrap: anywhere; }
+.mesh-device-approval-fingerprint code { display: block; font-weight: normal; }
 .mesh-advanced > summary { color: var(--text-2); font-size: var(--fs-body); padding: 8px 0; }
 .mesh-advanced p { overflow-wrap: anywhere; }
 .mesh-network-settings [data-settings-field="mesh-link"] > button { justify-self: start; }

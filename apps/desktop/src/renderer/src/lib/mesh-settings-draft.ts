@@ -1,6 +1,6 @@
 import { meshPeerCode, decodeMeshPeerCode, type MeshPeerCode } from '@agentmux/core/mesh-peer-code'
 export { meshPeerCode } from '@agentmux/core/mesh-peer-code'
-import type { MeshNetworkConfiguration, MeshNetworkSettings } from '@agentmux/core/mesh-network'
+import type { MeshDeviceApproval, MeshNetworkConfiguration, MeshNetworkSettings } from '@agentmux/core/mesh-network'
 
 /** Authored form strings can be incomplete; only the original Core validates saved policy. */
 export type MeshForm = {
@@ -9,12 +9,17 @@ export type MeshForm = {
 }
 export type MeshSettingsDraft = {
   baseline: MeshNetworkSettings; form: MeshForm; linkInput?: string; pairingInput?: string
-  pending?: { operationId: string; expectedRevision: string; submitted: MeshNetworkConfiguration; submittedForm: MeshForm; phase: 'in-flight' | 'unknown'; gatewayCode?: string; peerApproval?: string } | undefined
+  pending?: { operationId: string; expectedRevision: string; submitted: MeshNetworkConfiguration; submittedForm: MeshForm; phase: 'in-flight' | 'unknown'; gatewayCode?: string; peerApproval?: string; deviceApproval?: MeshDeviceApproval } | undefined
 }
 const record = (value: unknown): value is Record<string, unknown> => Boolean(value && typeof value === 'object' && !Array.isArray(value))
 const unreadable = (): never => { throw new Error('The original Mesh edit cannot be read. Its saved bytes and existing work are retained.') }
 const fields = ['networkId', 'host', 'port', 'ingress', 'peers', 'clientKeys', 'keyPath', 'certPath', 'publishers'] as const
 function readableForm(value: unknown): value is MeshForm { return record(value) && ['disabled', 'participant', 'gateway'].includes(value.role as string) && typeof value.listen === 'boolean' && fields.every(key => typeof value[key] === 'string') }
+function readableDeviceApproval(value: unknown): value is MeshDeviceApproval {
+  return record(value) && ['authorityPublicKey', 'peerId', 'runtimeId', 'keyFingerprint'].every(key => typeof value[key] === 'string' && value[key].length > 0) &&
+    typeof value.epoch === 'number' && Number.isSafeInteger(value.epoch) && value.epoch >= 0 &&
+    typeof value.revision === 'number' && Number.isSafeInteger(value.revision) && value.revision >= 1
+}
 export function meshDraftRecord(value: unknown): Record<string, unknown> { if (value === undefined) return {}; return record(value) ? value : unreadable() }
 export function meshDraftKey(runtimeId: string, domain?: string) {
   return domain === undefined ? runtimeId : JSON.stringify([runtimeId, domain])
@@ -29,7 +34,8 @@ export function meshDraftForRuntime(value: unknown, runtimeId: string, domain?: 
   if (draft.pending !== undefined && (!record(draft.pending) || typeof draft.pending.operationId !== 'string' || !draft.pending.operationId ||
       typeof draft.pending.expectedRevision !== 'string' || !record(draft.pending.submitted) || !readableForm(draft.pending.submittedForm) || !['in-flight', 'unknown'].includes(draft.pending.phase as string) ||
       draft.pending.gatewayCode !== undefined && typeof draft.pending.gatewayCode !== 'string' ||
-      draft.pending.peerApproval !== undefined && typeof draft.pending.peerApproval !== 'string')) return unreadable()
+      draft.pending.peerApproval !== undefined && typeof draft.pending.peerApproval !== 'string' ||
+      draft.pending.deviceApproval !== undefined && !readableDeviceApproval(draft.pending.deviceApproval))) return unreadable()
   try { if (!readableForm(meshForm(draft.baseline.configuration as MeshNetworkConfiguration))) return unreadable() } catch { return unreadable() }
   return draft as unknown as MeshSettingsDraft
 }
