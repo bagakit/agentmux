@@ -1,4 +1,4 @@
-import { a2aNotificationSubmittedAt } from '../lib/a2a-receipt-mark.js'
+import { a2aDeliveryReceiptMark, a2aNotificationSubmittedAt } from '../lib/a2a-receipt-mark.js'
 import type { DurableAgentMuxMessage } from '@agentmux/core'
 import type { AgentMuxMessagePrefix } from '@agentmux/core/agent-message-render'
 import type { ConversationRef } from '@agentmux/core/conversation'
@@ -96,6 +96,11 @@ function Original({ reference, scope, notificationId, active = true, renderNotic
   useEffect(() => { if (receipt && publish) publish(receipt) }, [receipt, publish])
   const envelope = current?.message?.envelope
   const metadata = current?.message && { message: current.message, notificationId, timeFormatter: reading.timeFormatter }
+  const notice = metadata && originalNotice(metadata)
+  const delivery = metadata?.message.delivery.state
+  const showMemberReceipt = !notice || delivery && delivery !== 'queued' && (
+    a2aNotificationSubmittedAt(notice) === undefined || Boolean(a2aDeliveryReceiptMark(delivery).brief)
+  )
   return <div data-a2a-original-message-id={envelope?.messageId}>
     {envelope && scope && metadata ? <ConversationMessage {...reading} active={active} recordedIdentity expandedContent contextInDetails
       conversationSessionId={scope.agentSessionId} executionHostId={scope.hostId} messageId={envelope.messageId}
@@ -112,7 +117,7 @@ function Original({ reference, scope, notificationId, active = true, renderNotic
       <span role="status">回执核对失败 · {receipt.error}</span>
       <button type="button" className="conversation-a2a-timing__refresh" onClick={refresh} aria-busy={receipt.refreshing}>{receipt.refreshing ? '正在核对' : '核对回执'}</button>
     </div>}
-    {publish && metadata && (metadata.message.delivery.state !== 'queued' || !originalNotice(metadata)) &&
+    {publish && metadata && showMemberReceipt &&
       <div className="conversation-a2a-letter__mark"><ConversationA2ATiming {...metadata} scope="member" /></div>}
     {!publish && <div className="conversation-a2a-letter__mark" aria-label="消息通知与处理回执">
       <NoticeReceipt scope="letter" receipt={receipt} notificationId={notificationId} timeFormatter={reading.timeFormatter} renderNoticeDetails={renderNoticeDetails} />
