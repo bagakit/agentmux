@@ -16,7 +16,7 @@ const workfaces=process.argv[4]==='--workfaces', workfaceMutation=process.env.AG
 assert.ok(!workfaces || !workfaceMutation || workfaceMutation==='first-region-only', 'Known Focus workface mutation')
 const creationRelations=process.argv[4]==='--creation-relations', creationMutation=process.env.AGENTMUX_FOCUS_CREATION_MUTATION
 const cardRelations=process.argv[4]==='--card-relations', cardRelationMutation=process.env.AGENTMUX_FOCUS_CARD_RELATION_MUTATION
-assert.ok(!cardRelations || !cardRelationMutation || ['omit-return-arrow', 'detach-terminal', 'drop-route-reuse', 'dense-gutters'].includes(cardRelationMutation), 'Known Focus card relation mutation')
+assert.ok(!cardRelations || !cardRelationMutation || ['omit-return-arrow', 'detach-terminal', 'drop-route-reuse', 'dense-gutters', 'restore-middle-rail'].includes(cardRelationMutation), 'Known Focus card relation mutation')
 const cardRecency=process.argv[4]==='--card-recency', recencyMutation=process.env.AGENTMUX_FOCUS_RECENCY_MUTATION
 assert.ok(!cardRecency || !recencyMutation || ['source-order', 'timeline-update-is-activity'].includes(recencyMutation), 'Known Focus recency mutation')
 const addressing=process.argv[4]==='--addressing'
@@ -26,7 +26,7 @@ assert.ok(!inlineRename || !renameMutation || ['hide-edit-body', 'separate-edit-
 const mentions=process.argv[4]==='--agent-mentions'
 const pinSpacing=process.argv[4]==='--pin-spacing'
 const agentPins=pinSpacing||process.argv[4]==='--agent-pins', pinMutation=process.env.AGENTMUX_FOCUS_PIN_MUTATION
-assert.ok(!agentPins || !pinMutation || ['unqualified-sid','unscoped-groups','omit-pin-menu','discard-pin-mode','identical-pin-glyphs','expand-ordinary-pin','discard-menu-choice','omit-priority-recap','full-width-pin-card','shortcuts-first','hide-pinned-heading','use-list-rows','duplicate-search-target','goal-in-heading','dense-pin-gutters'].includes(pinMutation),'Known Focus Agent pin mutation')
+assert.ok(!agentPins || !pinMutation || ['unqualified-sid','unscoped-groups','omit-pin-menu','discard-pin-mode','identical-pin-glyphs','expand-ordinary-pin','discard-menu-choice','omit-priority-recap','full-width-pin-card','shortcuts-first','hide-pinned-heading','use-list-rows','duplicate-search-target','goal-in-heading','dense-pin-gutters','pin-independent-columns'].includes(pinMutation),'Known Focus Agent pin mutation')
 assert.ok(!creationRelations || !creationMutation || ['omit-creation', 'ignore-route-obstacles', 'omit-creation-hover', 'same-direction-glyph', 'sideways-arrow-tangent', 'detach-creation-scroll', 'omit-related-paint', 'offset-ring-endpoint'].includes(creationMutation), 'Known Focus creation mutation')
 const layoutMutation=process.env.AGENTMUX_FOCUS_LAYOUT_MUTATION
 assert.ok(!taskLayout || !layoutMutation || ['omit-layout','hide-mandatory','repeat-result-idle','unqualified-subagents','omit-row-summary','expand-known-recovery','omit-detail-motion','ignore-interaction-range'].includes(layoutMutation),'Known Focus task layout mutation')
@@ -115,11 +115,18 @@ try{
     if (cardRelations && component === 'focus-card-link-path.ts') {
       const anchor = 'const routingInputs = measuredObstacles'
       assert.equal(source.split(anchor).length, 2, 'One actual Cards route calculation entry')
-      const code = source.replace(anchor, 'window.__focusRouteCalls = (window.__focusRouteCalls ?? 0) + 1\n  ' + anchor)
+      let code = source.replace(anchor, 'window.__focusRouteCalls = (window.__focusRouteCalls ?? 0) + 1\n  ' + anchor)
       transformations.push({path:relative(root,path),fixture:'route-count',sourceSHA256:hash(source),loadedSHA256:hash(code)})
+      if (cardRelationMutation === 'restore-middle-rail') {
+        const original = '...rails.filter(rail => !gaps.some(([low, high]) => rail >= low && rail <= high))'
+        assert.equal(code.split(original).length, 2, 'One measured gutter rail filter')
+        const mutated = code.replace(original, '...rails')
+        transformations.push({path:relative(root,path),mutation:cardRelationMutation,sourceSHA256:hash(code),loadedSHA256:hash(mutated)})
+        code = mutated
+      }
       return {contents:code,loader:'ts'}
     }
-    if (cardRelations && cardRelationMutation && cardRelationMutation !== 'dense-gutters' && component === 'FocusCreationConnections.tsx') {
+    if (cardRelations && ['omit-return-arrow', 'detach-terminal', 'drop-route-reuse'].includes(cardRelationMutation) && component === 'FocusCreationConnections.tsx') {
       const anchors = {
         'omit-return-arrow': ['markerStart={message && edge.received ? `url(#${messageArrow})` : undefined}', 'markerStart={undefined}'],
         'detach-terminal': ['d={edge.terminals}', 'd={`M 0 0 L 10 10 ${edge.terminals}`}'],
@@ -351,11 +358,18 @@ try{
     const source=await readFile(path,'utf8'); inputs.set(path,hash(source))
     if (path.endsWith('/styles/focus-context.css') && (cardRelations && cardRelationMutation === 'dense-gutters' || agentPins && pinMutation === 'dense-pin-gutters')) {
       const selector = '.focus-agent-pins > .focus-context-group__cards'
-      const original = selector + ' {\n  gap: var(--sp-3);'
+      const original = selector + ' {\n  gap: var(--focus-card-gap, var(--sp-3));'
       assert.equal(source.split(original).length, 2, 'One original Cards and Pinned routing gap')
-      const broken = agentPins ? original.replace(selector, '.focus-agent-pins > .unused-gap') : original.replace('--sp-3', '--sp-1')
+      const broken = agentPins ? original.replace(selector, '.focus-agent-pins > .unused-gap') : original.replace('var(--focus-card-gap, var(--sp-3))', 'var(--sp-1)')
       const code = source.replace(original, broken)
       transformations.push({path:relative(root,path),mutation:agentPins ? pinMutation : cardRelationMutation,sourceSHA256:hash(source),loadedSHA256:hash(code)})
+      return { contents: code, loader: 'css' }
+    }
+    if (agentPins && pinMutation === 'pin-independent-columns' && path.endsWith('/styles/focus.css')) {
+      const original = 'flex: 0 1 var(--focus-pin-card-width, clamp(200px, 33%, 320px));'
+      assert.equal(source.split(original).length, 2, 'One measured width for complete Pins')
+      const code = source.replace(original, 'flex: 0 1 clamp(200px, 33%, 320px);')
+      transformations.push({path:relative(root,path),mutation:pinMutation,sourceSHA256:hash(source),loadedSHA256:hash(code)})
       return { contents: code, loader: 'css' }
     }
     if (agentPins && ['full-width-pin-card','omit-priority-recap'].includes(pinMutation) && path.endsWith('/styles/focus.css')) {
@@ -414,7 +428,7 @@ try{
   if(agentPins)for(const suffix of ['FocusContextCards.tsx','FocusContextCardBody.tsx','FocusContextRow.tsx','AgentContextContent.tsx','FocusContextMenu.tsx','FocusPinnedAgents.tsx','focus-agent-pins.ts'])assert.ok([...inputs.keys()].some(path=>path.endsWith('/'+suffix)),'Actual pin consumer loaded '+suffix)
   if(takeoverFeedback)for(const suffix of ['AgentOperationFeedback.tsx','AgentRegionHeader.tsx','session-takeover-cancellation.ts','agent-operation.ts'])assert.ok([...inputs.keys()].some(path=>path.endsWith('/'+suffix)),'Actual cancellation consumer loaded '+suffix)
   if(sourceRecovery)for(const suffix of ['FocusContextMenu.tsx','AgentMenuContent.tsx','AgentInformationReader.tsx','use-focus-sources.tsx'])assert.ok([...inputs.keys()].some(path=>path.endsWith('/'+suffix)),'Actual recovery consumer loaded '+suffix)
-  const html=join(out,'index.html');await writeFile(html,'<!doctype html><html><meta charset="utf-8"><link rel="stylesheet" href="./app.css"><div id="root"></div><script>window.__taskLayoutScene='+JSON.stringify(taskLayout)+';window.__focusWorkfaceScene='+JSON.stringify(workfaces)+';window.__focusCardRecencyScene='+JSON.stringify(cardRecency)+';window.__focusCreationScene='+JSON.stringify(creationRelations||cardRelations)+';window.__focusCardRelationsScene='+JSON.stringify(cardRelations)+';window.__inlineRenameScene='+JSON.stringify(inlineRename)+';window.__agentMentionsScene='+JSON.stringify(mentions)+';window.__agentPinsScene='+JSON.stringify(agentPins)+';window.__sourceConnectionScene='+JSON.stringify(sourceConnection)+';window.__takeoverFeedbackScene='+JSON.stringify(takeoverFeedback)+';window.__unconfirmedScene='+JSON.stringify(unconfirmed)+';window.__memberStateScene='+JSON.stringify(memberState)+';window.__originalForeignConversation='+JSON.stringify(originalConversationPage)+';window.__originalForeignBody='+JSON.stringify(foreignBody)+';window.__originalForeignInput='+JSON.stringify(foreignInput)+'</script><script type="module" src="./app.js"></script></html>')
+  const html=join(out,'index.html');await writeFile(html,'<!doctype html><html><meta charset="utf-8"><link rel="stylesheet" href="./app.css"><div id="root"></div><script>window.__taskLayoutScene='+JSON.stringify(taskLayout)+';window.__focusWorkfaceScene='+JSON.stringify(workfaces)+';window.__focusCardRecencyScene='+JSON.stringify(cardRecency)+';window.__focusCreationScene='+JSON.stringify(creationRelations||cardRelations)+';window.__focusCardRelationsScene='+JSON.stringify(cardRelations)+';window.__inlineRenameScene='+JSON.stringify(inlineRename)+';window.__agentMentionsScene='+JSON.stringify(mentions)+';window.__focusPinSpacingScene='+JSON.stringify(pinSpacing)+';window.__agentPinsScene='+JSON.stringify(agentPins)+';window.__sourceConnectionScene='+JSON.stringify(sourceConnection)+';window.__takeoverFeedbackScene='+JSON.stringify(takeoverFeedback)+';window.__unconfirmedScene='+JSON.stringify(unconfirmed)+';window.__memberStateScene='+JSON.stringify(memberState)+';window.__originalForeignConversation='+JSON.stringify(originalConversationPage)+';window.__originalForeignBody='+JSON.stringify(foreignBody)+';window.__originalForeignInput='+JSON.stringify(foreignInput)+'</script><script type="module" src="./app.js"></script></html>')
   receipt.compiled={renderer:hash(await readFile(renderer)),css:hash(await readFile(join(out,'app.css')))}
   const env={...process.env,AGENTMUX_DESKTOP_USER_DATA:join(privateRoot,'user-data'),AGENTMUX_RUNTIME_DIRECTORY:join(privateRoot,'runtime'),AGENTMUX_STATE_DIRECTORY:join(privateRoot,'state')};delete env.ELECTRON_RUN_AS_NODE
   receipt.process=await runProbeProcess(require('electron'),[mainFixture,html,privateRoot,evidence,...(cardRelations?['--card-relations']:mentions?['--agent-mentions']:pinSpacing?['--pin-spacing']:agentPins?['--agent-pins']:creationRelations?['--creation-relations']:cardRecency?['--card-recency']:workfaces?['--workfaces']:addressing?['--addressing']:taskLayout?['--task-layout']:inlineRename?['--inline-rename']:sourceConnection?['--source-connection']:takeoverFeedback?['--takeover-feedback']:sourceRecovery?['--source-recovery']:unconfirmed?['--unconfirmed']:memberState?['--member-state']:primaryOnly?['--primary-only']:[])],{temporaryRoot:privateRoot,cwd:root,env,timeoutMs:60000,onLine:line=>logs.push(line)})

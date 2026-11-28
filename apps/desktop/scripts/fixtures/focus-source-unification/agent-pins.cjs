@@ -533,6 +533,37 @@ module.exports = async function exerciseAgentPins({ win, read, until, settle, cl
       await frame(`pin-spacing-${layout}-narrow`, 'Pinned rows wrap with the same gap and preserve both card forms')
       result.spacing[layout] = { row: narrow.spacing, column: wide.spacing }
     }
+    win.setContentSize(1760, 900)
+    await settle()
+    await layouts.choose('cards')
+    await read('window.unifiedFocusProof.theme("dark")')
+    for (const id of ['pin-audit', 'pin-rollout', 'pin-coverage', 'pin-charts', 'pin-weekly']) {
+      await pinMode(task(id), {current:'unpinned', next:'pinned-only'})
+    }
+    await read(`${query(sourcePin)}.closest('[data-focus-pin-group]').scrollIntoView({block:'start'})`)
+    await settle()
+    const columns = await read(`(() => {
+      const group = ${query(sourcePin)}.closest('[data-focus-pin-group]')
+      const project = group.closest('.focus-project-lanes__track')
+      const grid = project.querySelector('.focus-project-lanes__groups')
+      const rects = elements => Array.from(elements, node => {
+        const {x, y, width} = node.getBoundingClientRect()
+        return {x, y, width}
+      })
+      return {pins:rects(group.querySelectorAll('[data-pin-mode="pinned-only"]')), ordinary:rects(grid.querySelectorAll('[data-focus-card-key]'))}
+    })()`)
+    assert.equal(columns.pins.length, 6)
+    const nearly = (a, b) => Math.abs(a - b) < .5
+    const [first, second, third, fourth] = columns.pins
+    assert.ok(nearly(first.y, second.y) && nearly(first.y, third.y) && fourth.y > first.y,
+      `Six wide full Pins occupy two rows of three: ${JSON.stringify(columns.pins)}`)
+    assert.ok(columns.pins.every((card, index) => nearly(card.x, first.x + index % 3 * (first.width + 6)) && nearly(card.width, first.width)),
+      `Full Pins use one grid pitch across rows: ${JSON.stringify(columns.pins)}`)
+    assert.ok(columns.ordinary.length >= 3 && new Set(columns.ordinary.map(card => Math.round(card.x))).size >= 2 &&
+      columns.ordinary.every(card => nearly(card.width, first.width) && [first, second, third].some(pin => nearly(pin.x, card.x))),
+      `Ordinary Cards align to the same Pin columns: ${JSON.stringify(columns)}`)
+    result.columns = columns
+    await frame('pin-aligned-three-columns', 'Six complete Pins share two rows and three tracks with ordinary Cards')
     assert.equal(await workfaceDraft(), initial.drafts.working)
     assert.deepEqual((await read('window.unifiedFocusProof.facts()')).runs, initial.runs)
     result.passed = true

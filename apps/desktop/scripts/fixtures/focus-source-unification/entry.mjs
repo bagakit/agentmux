@@ -36,7 +36,13 @@ const analysisHost = {id:'analysis-device',kind:'ssh',hostname:'analysis.example
 const analysisWorkspace = {...workspace,id:'device-analysis',hostId:analysisHost.id,path:'/original/device-analysis',name:'Device analysis'}
 const workspaces = [workspace, ...(window.__taskLayoutScene || agentPinsScene ? [secondary] : []), ...(agentPinsScene ? [analysisWorkspace] : []), ...branches.map(branch => branch.workspace)]
 const definitions=[['working','核对发布版本与业务数据','working','running',now],['reading','核查跨版本分析记录','working','running',now-20*60000],['interrupted','继续上次保留的分析任务','disconnected','interrupted',now]]
-const sessions=definitions.map(([id,label,state,processState,at])=>({...agent,id,hostId:'local',workspacePath:agentPinsScene && id === 'interrupted' ? secondary.path : path,label,processState,status:{state,source:'native-hook',observedAt:at},semanticStatus:{state:'working',source:'native-hook',observedAt:at,stateEnteredAt:at},control:{...agent.control,hostId:'local',agentSessionId:id,run:{runId:'original-run-'+id}}}))
+if (window.__focusPinSpacingScene) definitions.push(
+  ['pin-audit','复核原始回执','done','running',now], ['pin-rollout','检查灰度发布','working','running',now],
+  ['pin-coverage','确认渠道覆盖率','working','running',now], ['pin-charts','梳理图表口径','done','running',now],
+  ['pin-weekly','汇总质量变更','done','running',now], ['ordinary-results','交付业务分析','done','running',now],
+  ['ordinary-idle','保留原移动端草稿','idle','running',now],
+)
+const sessions=definitions.map(([id,label,state,processState,at])=>({...agent,id,hostId:'local',workspacePath:agentPinsScene && id === 'interrupted' ? secondary.path : path,label,processState,status:{state,source:'native-hook',observedAt:at},semanticStatus:{state:state==='disconnected'?'working':state,source:'native-hook',observedAt:at,stateEnteredAt:at},control:{...agent.control,hostId:'local',agentSessionId:id,run:{runId:'original-run-'+id}}}))
 if (window.__taskLayoutScene) {
  const interrupted = sessions.find(item => item.id === 'interrupted')
  interrupted.status.detail = 'The Runtime restarted and interrupted this Run.'

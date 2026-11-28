@@ -194,6 +194,30 @@ module.exports = async function exerciseCardRelations({ win, read, until, settle
     'The same visible interaction does no extra exact hit tests or routing with unrelated scene growth')
   assert.ok(normalCost.samePath && extraCost.samePath)
   result.relationCost = [normalCost, extraCost]
+  result.horizontalLanes = await read(`(() => {
+    const source = document.querySelector(${JSON.stringify(card('working'))}).closest('[data-focus-card-key]').getBoundingClientRect()
+    const below = document.querySelector(${JSON.stringify(card('rollout'))}).closest('[data-focus-card-key]').getBoundingClientRect()
+    const paths = [...document.querySelectorAll('[data-focus-creation-from]')].filter(path =>
+      JSON.parse(path.dataset.focusCreationFrom)[1] === 'working' &&
+      ['coverage', 'reviews'].includes(JSON.parse(path.dataset.focusCreationTo)[1]))
+    return [.2, .5, .8].map(fraction => {
+      const x = source.left + source.width * fraction
+      const centers = paths.map(path => {
+        const origin = path.ownerSVGElement.getBoundingClientRect()
+        const length = path.getTotalLength()
+        for (let offset = 0; offset < length; offset += 1) {
+          const point = path.getPointAtLength(offset)
+          const y = point.y + origin.y
+          if (Math.abs(point.x + origin.x - x) <= .75 && y > source.bottom && y < below.top) return y
+        }
+        return null
+      })
+      return {x, centers}
+    })
+  })()`)
+  assert.ok(result.horizontalLanes.every(({centers}) => centers.length === 2 && centers.every(y => y !== null) &&
+    Math.abs(centers[0] - centers[1]) >= 2),
+    `Both rendered creation lines have distinct routes along the horizontal card gutter: ${JSON.stringify(result.horizontalLanes)}`)
   await capture('focus-card-relations-dark.png', 'Wide dark Focus Cards with one message edge sharing its endpoints with a creation edge')
   await read(`document.querySelector(${JSON.stringify(message)}).focus()`)
   await until('keyboard exposes message direction and counts', () =>

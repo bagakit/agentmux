@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest'
-import { focusCardLink } from '../src/renderer/src/lib/focus-card-link-path'
+import { FocusCardLinkChannels } from '../src/renderer/src/lib/focus-card-link-channels'
+import { focusCardLink, FocusCardLinkObstacles } from '../src/renderer/src/lib/focus-card-link-path'
 
 const focusCardLinkPath = (...args: Parameters<typeof focusCardLink>) => focusCardLink(...args)?.path ?? null
 
@@ -93,4 +94,29 @@ it('shares the exact painted endpoint and tangent for both solid message arrival
     .toBeCloseTo(angle(Number(main.at(-1)) - Number(main.at(-3)), Number(main.at(-2)) - Number(main.at(-4))), 7)
   expect(angle(Number(start![4]) - Number(start![1]), Number(start![3]) - Number(start![0])))
     .toBeCloseTo(angle(Number(main[5]) - Number(main[2]), Number(main[4]) - Number(main[1])), 7)
+})
+
+it('spreads six relations between alternate slots and around a crowded card corridor', () => {
+  const pane = box(0, 0, 660, 720)
+  const from = box(246, 28, 304, 96)
+  const obstacles = [box(20, 160, 300, 410), box(306, 160, 640, 410)]
+  const channels = new FocusCardLinkChannels()
+  const measured = new FocusCardLinkObstacles(obstacles, obstacles)
+  const lanes = Array.from({length: 6}, (_, index) => {
+    const to = box(229 + index * 3, 491 + index * 9, 296 + index * 3, 568 + index * 9)
+    const line = focusCardLink(from, to, pane, pane, obstacles, obstacles, {
+      outgoing: {x: 298, y: 78}, incoming: {x: to.right - 8, y: to.bottom - 18}, outgoingAtRight: true, radius: 3.5
+    }, 'forward', measured, channels)
+    expect(line).not.toBeNull()
+    channels.reserve(line!.samples, pane)
+    const samples = line!.samples
+    const at = samples.findIndex((point, i) => i > 0 && samples[i - 1]!.y < 290 && point.y >= 290)
+    expect(at).toBeGreaterThan(0)
+    const a = samples[at - 1]!, b = samples[at]!
+    return a.x + (b.x - a.x) * (290 - a.y) / (b.y - a.y)
+  })
+  const gap = lanes.filter(x => x > 300 && x < 306)
+  expect(gap.length).toBeGreaterThanOrEqual(2)
+  expect(Math.max(...gap) - Math.min(...gap)).toBeGreaterThanOrEqual(2)
+  expect(lanes.some(x => x < 20 || x > 640)).toBe(true)
 })
