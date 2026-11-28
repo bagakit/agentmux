@@ -1,20 +1,30 @@
 import { closeSync, openSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import type { Demand } from './demand-types.js'
-import { projectGoalPlan, type GoalPlanNodeState, type GoalPlanUnknownReason } from './goal-plan.js'
+import { projectGoalPlan, type GoalPlanExecutor, type GoalPlanNodeState, type GoalPlanUnknownReason } from './goal-plan.js'
 import { goalPlanWorkRoles, type GoalPlanWorkRole } from './relations.js'
-import type { GoalPlanPredecessor } from './delegations.js'
+import { delegationWorkerHostId, type GoalPlanPredecessor } from './delegations.js'
+import { goalTicketStep, type GoalTicketStep } from './goal-patrol.js'
+import { currentGoalWorkStatus, latestDemandProgress } from './responsibility.js'
+import { currentGoalGrounding } from './goal-grounding.js'
+import { goalCloseoutHandoff } from './discussion.js'
+import { goalPlanReviewState } from './goals.js'
 
 export type GoalActiveNode = {
   nodeId: string
   title: string
   state: Exclude<GoalPlanNodeState, 'done' | 'cancelled' | 'waiting'>
+  next: GoalTicketStep['kind']
+  executor?: GoalPlanExecutor
   attemptOperationId?: string
   unknown: GoalPlanUnknownReason[]
   predecessors: GoalPlanPredecessor[] | null
   claim?: { openingOperationId: string; basis: string }
 }
-export type GoalActivePlan = {
+export type GoalActivePlan = Pick<Demand, 'title' | 'projectId' | 'projectName'> & {
+  done: number
+  total: number
+  resultState?: Exclude<ReturnType<typeof goalPlanReviewState>, 'accepted' | undefined> | 'mote-verifying' | 'handoff-unconfirmed'
   role?: GoalPlanWorkRole
   goalId: string
   goalUpdatedAt: number
@@ -25,14 +35,34 @@ function activePlan(goal: Demand): GoalActivePlan | null {
   if (!goal.plan || goal.status === 'done' || goal.status === 'cancelled') return null
   const plan = goal.plan
   const projection = projectGoalPlan(plan, goal.delegations ?? [], goal.alignment?.criteria ?? [], undefined, goal.alignment?.revision)
-  const nodes = projection.nodes.flatMap(({ node, state, unknown, predecessors, delegation, claimBasis, claimOpeningOperationId }): GoalActiveNode[] => {
+  const latest = latestDemandProgress(goal)
+  const nodes = projection.nodes.flatMap((row): GoalActiveNode[] => {
+    const { node, state, unknown, predecessors, delegation, claimBasis, claimOpeningOperationId } = row
     if (state === 'done' || state === 'cancelled' || state === 'waiting') return []
-    return [{ nodeId: node.id, title: node.title, state, unknown, predecessors,
+    const action = goalTicketStep(goal, row, latest)!
+    const executor = node.executor ?? (delegation && { hostId: delegationWorkerHostId(delegation), agentSessionId: delegation.workerAgentSessionId })
+    return [{ nodeId: node.id, title: node.title, state, unknown, predecessors, next: action.kind,
+      ...(executor ? { executor } : {}),
       ...(delegation ? { attemptOperationId: delegation.operationId } : {}),
       ...(claimBasis && claimOpeningOperationId ? { claim: { openingOperationId: claimOpeningOperationId, basis: claimBasis } } : {}) }]
   })
-  return nodes.length ? { goalId: goal.id, goalUpdatedAt: goal.updatedAt, nodes } : null
+  const { done, total } = projection
+  let resultState: GoalActivePlan['resultState']
+  if (total && done === total && currentGoalWorkStatus(goal, projection) === 'in_review') {
+    const result = currentGoalGrounding(goal, projection)
+    const review = goalPlanReviewState('in_review', goal.alignment, result)
+    const handoff = review === 'awaiting-acceptance' && !result?.checks.some(check => check.outcome === 'gap')
+      ? goalCloseoutHandoff(goal) : undefined
+    if (handoff) resultState = handoff.delivery === 'confirmed' ? 'mote-verifying' : 'handoff-unconfirmed'
+    else if (review !== 'accepted') resultState = review
+  }
+  if (!nodes.length && !resultState) return null
+  return { goalId: goal.id, goalUpdatedAt: goal.updatedAt, title: goal.title, projectId: goal.projectId,
+    projectName: goal.projectName, done, total, nodes, ...(resultState ? { resultState } : {}) }
 }
+
+// The cache is disposable. A stale shape takes the existing index repair path, never a change to a Goal.
+const projectionKey = (generation: string) => 'ticket-progress:' + generation
 
 /** Only a projection of the original snapshot. A generation is published in the same transaction as its rows. */
 export class GoalActiveIndex {
@@ -42,7 +72,7 @@ export class GoalActiveIndex {
     const db = new DatabaseSync(this.path, { readOnly: true })
     try {
       db.exec('BEGIN')
-      const valid = db.prepare('SELECT 1 FROM active_generation WHERE snapshot = ?').get(generation)
+      const valid = db.prepare('SELECT 1 FROM active_generation WHERE snapshot = ?').get(projectionKey(generation))
       if (!valid) return null
       const rows = target.agentSessionId !== undefined
         ? target.goalId === undefined
@@ -67,7 +97,7 @@ export class GoalActiveIndex {
         CREATE INDEX IF NOT EXISTS active_members_for_goal ON active_member (goal_id);
         BEGIN IMMEDIATE;
       `)
-      const valid = priorGeneration !== null && db.prepare('SELECT 1 FROM active_generation WHERE snapshot = ?').get(priorGeneration)
+      const valid = priorGeneration !== null && db.prepare('SELECT 1 FROM active_generation WHERE snapshot = ?').get(projectionKey(priorGeneration))
       if (valid && changed) {
         db.prepare('DELETE FROM active_member WHERE goal_id = ?').run(changed.id)
         db.prepare('DELETE FROM active_goal WHERE id = ?').run(changed.id)
@@ -77,7 +107,7 @@ export class GoalActiveIndex {
         for (const goal of all()) this.write(db, goal)
       }
       db.exec('DELETE FROM active_generation')
-      db.prepare('INSERT INTO active_generation (snapshot) VALUES (?)').run(generation)
+      db.prepare('INSERT INTO active_generation (snapshot) VALUES (?)').run(projectionKey(generation))
       db.exec('COMMIT')
     } finally { db.close() }
   }

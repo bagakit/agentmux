@@ -34,9 +34,11 @@ export type GoalActivePlanQuery = { hostId?: string; goalId?: string; view: 'cla
 export type GoalActivePlanResult = {
   owner: import('@agentmux/demand/goal-plan').GoalPlanOwner
   view: GoalActivePlanQuery['view']
-  goals: { goalId: string; goalUpdatedAt: number; nodes: (Omit<import('@agentmux/demand').GoalActiveNode, 'claim'> & { claimToken?: string })[] }[]
+  goals: (Omit<import('@agentmux/demand').GoalActivePlan, 'role' | 'nodes'> & {
+    nodes: (Omit<import('@agentmux/demand').GoalActiveNode, 'claim'> & { claimToken?: string })[]
+  })[]
 }
-export type GoalPlanDiscovery = { view: GoalActivePlanQuery['view']; sources: (
+export type GoalPlanDiscovery = { view: GoalActivePlanQuery['view']; configurationIssue?: { code: string; message: string }; sources: (
   { hostId: string; result: GoalActivePlanResult } | { hostId: string; issue: { code: string; message: string } }
 )[] }
 
@@ -307,30 +309,44 @@ function parseGoalActivePlanResult(value: unknown, input: GoalActivePlanQuery): 
   if (p.view !== input.view || input.expectedOwner && (owner.runtimeId !== input.expectedOwner.runtimeId || owner.namespace !== input.expectedOwner.namespace) ||
       !Array.isArray(p.goals)) return invalid()
   const goalIds = new Set<string>()
-  const goals = p.goals.map(value => {
-    const summary = record(value, ['goalId', 'goalUpdatedAt', 'nodes'])
+  const goals = p.goals.map((value): GoalActivePlanResult['goals'][number] => {
+    const summary = record(value, ['goalId', 'goalUpdatedAt', 'title', 'projectId', 'projectName', 'done', 'total', 'resultState', 'nodes'])
+    const { done, total, resultState } = summary
+    if (typeof done !== 'number' || typeof total !== 'number' || !Number.isSafeInteger(done) || !Number.isSafeInteger(total) ||
+        done < 0 || done > total || total < 1 || !Array.isArray(summary.nodes) || summary.nodes.length > total - done ||
+        (resultState === undefined ? !summary.nodes.length : input.view !== 'manage' || done !== total)) return invalid()
+    if (resultState !== undefined &&
+          (resultState !== 'awaiting-acceptance' && resultState !== 'awaiting-report' && resultState !== 'awaiting-evidence' &&
+            resultState !== 'mote-verifying' && resultState !== 'handoff-unconfirmed')) return invalid()
     const goalId = id(summary.goalId), goalUpdatedAt = summary.goalUpdatedAt
     if (goalIds.has(goalId) || input.goalId !== undefined && goalId !== input.goalId ||
-        typeof goalUpdatedAt !== 'number' || !Number.isSafeInteger(goalUpdatedAt) || goalUpdatedAt < 1 || !Array.isArray(summary.nodes)) return invalid()
+        typeof goalUpdatedAt !== 'number' || !Number.isSafeInteger(goalUpdatedAt) || goalUpdatedAt < 1) return invalid()
     goalIds.add(goalId)
     const nodeIds = new Set<string>()
     const nodes = summary.nodes.map(value => {
-      const node = record(value, ['nodeId', 'title', 'state', 'attemptOperationId', 'unknown', 'predecessors', 'claimToken'])
+      const node = record(value, ['nodeId', 'title', 'state', 'attemptOperationId', 'unknown', 'predecessors', 'claimToken', 'executor', 'next'])
+      const executor = node.executor === undefined ? undefined : record(node.executor, ['hostId', 'agentSessionId'])
+      const next = node.next as import('@agentmux/demand').GoalActiveNode['next']
       const nodeId = id(node.nodeId)
       if (nodeIds.has(nodeId) || !['ready', 'working', 'review', 'changes', 'unknown'].includes(String(node.state)) ||
+          !['claim', 'assign', 'dispatch', 'collect', 'inspect-review', 'review', 'rework', 'observe', 'wait', 'reconcile'].includes(next) ||
+          (input.view === 'claimable' && (next !== 'claim' || executor !== undefined)) ||
           (input.view === 'claimable' ? node.state !== 'ready' || !isObjectId(node.claimToken) : node.claimToken !== undefined) ||
           !Array.isArray(node.unknown) || node.unknown.some(reason => !GOAL_PLAN_UNKNOWN_REASONS.includes(reason)) ||
           typeof node.title !== 'string' || !node.title.trim())
         return invalid()
       nodeIds.add(nodeId)
       return {
-        nodeId, title: node.title, state: node.state as import('@agentmux/demand').GoalActiveNode['state'], unknown: node.unknown as import('@agentmux/demand').GoalActiveNode['unknown'],
+        nodeId, next, ...(executor ? { executor: { hostId: id(executor.hostId), agentSessionId: id(executor.agentSessionId) } } : {}),
+        title: node.title, state: node.state as import('@agentmux/demand').GoalActiveNode['state'], unknown: node.unknown as import('@agentmux/demand').GoalActiveNode['unknown'],
         predecessors: node.predecessors === null ? null : parseGoalPlanPredecessors(node.predecessors),
         ...(node.attemptOperationId === undefined ? {} : { attemptOperationId: id(node.attemptOperationId) }),
         ...(typeof node.claimToken === 'string' ? { claimToken: node.claimToken } : {})
       }
     })
-    return { goalId, goalUpdatedAt, nodes }
+    return { goalId, goalUpdatedAt, title: id(summary.title), done, total, nodes,
+      projectId: summary.projectId === null ? null : id(summary.projectId), projectName: summary.projectName === null ? null : id(summary.projectName),
+      ...(resultState ? { resultState } : {}) }
   })
   return { owner, view: input.view, goals }
 }

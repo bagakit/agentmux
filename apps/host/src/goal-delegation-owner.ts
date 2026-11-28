@@ -454,16 +454,16 @@ export class GoalDelegationOwner implements GoalDelegationsOwner {
       ...(authority.actor.kind === 'agent' ? { agentSessionId: authority.actor.id } : {}),
     })
     const goals: GoalActivePlanResult['goals'] = []
-    for (const { role, goalId, goalUpdatedAt, nodes } of read) {
+    for (const { role, nodes, ...summary } of read) {
       try { assertPlanWorkRole(role, claiming, authority, this.runtime) }
       catch (error) {
         if (query.goalId !== undefined || !(error instanceof AgentMuxError) || error.code !== 'CONTROL_PERMISSION_DENIED') throw error
         continue
       }
       const active = nodes.flatMap(({ claim, ...node }) => claiming
-        ? claim ? [{ ...node, claimToken: goalPlanClaimToken({ ...owner, goalId }, claim.openingOperationId, claim.basis) }] : []
+        ? claim ? [{ ...node, claimToken: goalPlanClaimToken({ ...owner, goalId: summary.goalId }, claim.openingOperationId, claim.basis) }] : []
         : [node])
-      if (active.length) goals.push({ goalId, goalUpdatedAt, nodes: active })
+      if (active.length || (!claiming && summary.resultState)) goals.push({ ...summary, nodes: active })
     }
     return { owner, view: query.view, goals }
   }
