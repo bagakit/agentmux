@@ -11,7 +11,7 @@ import { AgentMuxError } from './errors.js'
 import { rpcRecord, rpcString } from './rpc-data.js'
 import type { AgentMuxCreationTrust, AgentMuxCreationAuthorityIdentity } from './agent-creation-admission.js'
 import { parseAgentMuxCreationTrust, parseAgentMuxCreationTrustInput, type AgentMuxCreationTrustInput } from './agent-creation-admission.js'
-import { parseHostExecutorDescriptor, parseHostExecutorInventory, type AgentMuxHostExecutorInventory, type AgentMuxHostExecutorConfiguration, type AgentMuxHostExecutorConfigureInput, type AgentMuxHostExecutorRemoval } from './executor-contract.js'
+import { outpostInventoryView, parseHostExecutorDescriptor, parseHostExecutorInventory, type AgentMuxHostExecutorInventory, type AgentMuxHostExecutorConfiguration, type AgentMuxHostExecutorConfigureInput, type AgentMuxHostExecutorRemoval } from './executor-contract.js'
 import type { AgentHostExecutorHookResult, AgentHostExecutorHookTarget } from './managed-hook-installer.js'
 import type { AgentHostProviderHookList, AgentHostProviderHookListInput, AgentHostProviderHookResult,
   AgentHostProviderHookScope, AgentHostProviderHookTarget } from './host-provider-hooks.js'
@@ -40,7 +40,7 @@ export type HostSettingsParameterMap = {
   'settings.hosts.inspect': { hostId: string; expected?: AgentMuxControlSettingsResourceFields }
   'settings.hosts.agent-resources': { hostId: string; kind: 'records' | 'running'; expected?: AgentMuxControlSettingsResourceFields; expectedRuntimeId?: string }
   'settings.hosts.network': { hostId: string; expected?: AgentMuxControlSettingsResourceFields }
-  'settings.executors.discover': { hostId: string; refresh?: boolean; executorId?: string }
+  'settings.executors.discover': { hostId: string; refresh?: boolean; executorId?: string; view?: 'outpost' }
   'settings.executors.unregister': { hostId: string; executorId: string; expectedRegistrationRevision: string }
   'settings.executors.register': { hostId: string; executorId: string; input: Omit<AgentMuxHostExecutorConfigureInput, 'executorId'> }
   'settings.executors.hooks-inspect': AgentHostExecutorHookTarget & { hostId: string }
@@ -131,9 +131,9 @@ export function parseHostSettingsParams<M extends HostSettingsMethod>(method: M,
     return { hostId: rpcString(p.hostId, 'Route Host ID'), ...(p.expected === undefined ? {} : { expected: settingsResourceRecord(p.expected, 'INVALID_CONTROL_REQUEST') }) } as HostSettingsParameterMap[M]
   }
   if (method === 'settings.executors.discover') {
-    const p = rpcRecord(value, ['hostId', 'refresh', 'executorId'])
+    const p = rpcRecord(value, ['hostId', 'refresh', 'executorId', 'view'])
     if (p.refresh !== undefined && typeof p.refresh !== 'boolean') throw new AgentMuxError('Executor refresh must be boolean.', 'INVALID_CONTROL_REQUEST')
-    return { hostId: rpcString(p.hostId, 'Route Host ID'), ...(p.refresh === undefined ? {} : { refresh: p.refresh }),
+    return { hostId: rpcString(p.hostId, 'Route Host ID'), ...outpostInventoryView(p.view), ...(p.refresh === undefined ? {} : { refresh: p.refresh }),
       ...(p.executorId === undefined ? {} : { executorId: rpcString(p.executorId, 'Selected Executor ID') }) } as HostSettingsParameterMap[M]
   }
   if (method === 'settings.executors.unregister') {

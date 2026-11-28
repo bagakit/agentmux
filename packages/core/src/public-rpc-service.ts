@@ -2754,7 +2754,7 @@ export class AgentMuxRpcService {
       if (method !== 'settings.executors.discover' && method !== 'settings.executors.register' && method !== 'settings.executors.unregister') await client.connect()
       if (method === 'settings.executors.discover') {
         const query = parseHostSettingsParams('settings.executors.discover', params)
-        const result = { routeHostId: query.hostId, ...await client.listHostExecutors({ refresh: query.refresh ?? true,
+        const result = { routeHostId: query.hostId, ...await client.listHostExecutors({ refresh: query.refresh ?? true, ...(query.view ? { view: query.view } : {}),
           ...(query.executorId === undefined ? {} : { executorId: query.executorId }) }) }
         return parseHostSettingsResult(method, result, input) as AgentMuxRpcResult<M>
       }

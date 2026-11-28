@@ -12,6 +12,13 @@ export function isAgentMuxExecutorAvailability(value: unknown): value is AgentMu
   return (AGENTMUX_EXECUTOR_AVAILABILITIES as readonly unknown[]).includes(value)
 }
 
+/** Outpost discovery reads the registered Provider's frontend adapter declaration. */
+export function outpostInventoryView(value: unknown): { view?: 'outpost' } {
+  if (value === undefined) return {}
+  if (value !== 'outpost') throw new AgentMuxError('Unknown Executor inventory view.', 'INVALID_CONTROL_REQUEST')
+  return { view: value }
+}
+
 /** Safe launch metadata. Executor environment and arguments stay with the executing Host. */
 export type AgentMuxHostExecutorDescriptor = {
   executorId: string
@@ -28,6 +35,8 @@ export type AgentMuxHostExecutorDescriptor = {
   launchOptions?: LaunchOption[]
   /** Actual target creation handler contract, not executable/Provider qualification. */
   creationContract?: { ordinaryLaunch: 1 }
+  /** Declared frontend adapter only. Native qualification and permission belong to Launch. */
+  outpostAgent?: boolean
   availability: AgentMuxExecutorAvailability
   /** Absolute executable selected on this Host, present only after a successful check. */
   executable?: string
@@ -42,7 +51,8 @@ export type AgentMuxHostExecutorInventory = {
 function invalidInventory(): never { throw new AgentMuxError('Executor metadata does not match its original owner.', 'CONTROL_PROTOCOL_ERROR') }
 /** The same safe descriptor codec serves Settings and route readers. */
 export function parseHostExecutorDescriptor(value: unknown): AgentMuxHostExecutorDescriptor {
-  const d = rpcRecord(value, ['executorId', 'label', 'providerId', 'command', 'source', 'configRevision', 'registrationRevision', 'terminalOnly', 'launchOptions', 'creationContract', 'availability', 'executable', 'cause'], 'CONTROL_PROTOCOL_ERROR')
+  const d = rpcRecord(value, ['executorId', 'label', 'providerId', 'command', 'source', 'configRevision', 'registrationRevision', 'terminalOnly', 'launchOptions', 'creationContract', 'outpostAgent', 'availability', 'executable', 'cause'], 'CONTROL_PROTOCOL_ERROR')
+  if (d.outpostAgent !== undefined && typeof d.outpostAgent !== 'boolean') invalidInventory()
   if (d.terminalOnly !== undefined && d.terminalOnly !== true) invalidInventory()
   for (const key of ['executorId', 'label', 'providerId', 'command', 'configRevision']) if (typeof d[key] !== 'string' || !d[key] || /[\0\r\n]/u.test(d[key])) invalidInventory()
   if (!['registered', 'configured', 'provider-default'].includes(d.source as string) || !isAgentMuxExecutorAvailability(d.availability)) invalidInventory()

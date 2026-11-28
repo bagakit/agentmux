@@ -1,4 +1,5 @@
 import { parseSettingsHostMaintenanceCommand } from './settings-host-maintenance-cli.js'
+import { outpostInventoryView } from './executor-contract.js'
 import { AgentMuxError } from './errors.js'
 import { readControlJsonInput } from './cli-json-input.js'
 import { expandCliOptionAssignments } from './cli-option-assignments.js'
@@ -25,12 +26,12 @@ export async function parseSettingsCommand(args: readonly string[]): Promise<Rec
       const options = new Map<string, string>()
       for (let index = 2; index < args.length; index += 2) {
         const flag = args[index]!, value = args[index + 1]
-        if (value === undefined) return invalid('Use discover --host ID [--executor ID] [--refresh true|false].')
-        if (!['--host','--executor','--refresh'].includes(flag) || !value.length || options.has(flag)) invalid('Use discover --host ID [--executor ID] [--refresh true|false].')
+        if (value === undefined) return invalid('Use discover --host ID [--executor ID] [--refresh true|false] [--view outpost].')
+        if (!['--host','--executor','--refresh','--view'].includes(flag) || !value.length || options.has(flag)) invalid('Use discover --host ID [--executor ID] [--refresh true|false] [--view outpost].')
         options.set(flag, value)
       }
-      if (!options.has('--host') || options.has('--refresh') && !['true','false'].includes(options.get('--refresh')!)) invalid('Use discover --host ID [--executor ID] [--refresh true|false].')
-      return { hostId: options.get('--host')!, refresh: options.get('--refresh') !== 'false',
+      if (!options.has('--host') || options.has('--refresh') && !['true','false'].includes(options.get('--refresh')!)) invalid('Use discover --host ID [--executor ID] [--refresh true|false] [--view outpost].')
+      return { hostId: options.get('--host')!, ...outpostInventoryView(options.get('--view')), refresh: options.get('--refresh') !== 'false',
         ...(options.has('--executor') ? { executorId: options.get('--executor')! } : {}) }
     }
     if (resource === 'executors' && action === 'unregister' && args.length === 7 && id?.length && args[3] === '--host' && args[4]?.length && args[5] === '--registration-revision' && args[6]?.length) {

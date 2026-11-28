@@ -229,7 +229,7 @@ export class HostRouteGateway {
     const owner = parseHostedRuntimeOwnerIdentity(rpcRecord(identity.value).owner)
     if (owner.runtimeId !== operation.targetRuntimeId) denied('The executor read reached another semantic Runtime.', 'HOST_ROUTE_TARGET_MISMATCH')
     const result = await call('runtime.invoke', { consumerId: mintObjectId(), fence: { runtimeId: owner.runtimeId, ownerInstanceId: owner.ownerInstanceId },
-      invocation: { method: 'listHostExecutors', args: [{ refresh: operation.refresh, ...(operation.executorId === undefined ? {} : { executorId: operation.executorId }) }] } })
+      invocation: { method: 'listHostExecutors', args: [{ refresh: operation.refresh, ...(operation.view ? { view: operation.view } : {}), ...(operation.executorId === undefined ? {} : { executorId: operation.executorId }) }] } })
     const inventory = parseHostExecutorInventory(decodeHostedValue(rpcRecord(result.value).value))
     if (inventory.runtimeId !== operation.targetRuntimeId) denied('The executor inventory names another original Runtime.', 'HOST_ROUTE_TARGET_MISMATCH')
     await current()

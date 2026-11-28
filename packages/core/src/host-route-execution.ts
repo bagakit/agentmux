@@ -138,7 +138,7 @@ export function assertExecutionChild(statement: HostRouteStatement, call: HostRo
     if (call.method !== 'runtime.invoke') deny()
     const invocation = rpcRecord(decodeHostedValue(call.params.invocation), ['method','args'])
     if (invocation.method !== 'listHostExecutors' || !Array.isArray(invocation.args) || invocation.args.length !== 1 ||
-        !isDeepStrictEqual(invocation.args[0], { refresh: operation.refresh, ...(operation.executorId === undefined ? {} : { executorId: operation.executorId }) })) deny()
+        !isDeepStrictEqual(invocation.args[0], { refresh: operation.refresh, ...(operation.view ? { view: operation.view } : {}), ...(operation.executorId === undefined ? {} : { executorId: operation.executorId }) })) deny()
     return
   }
   if (scope.kind === 'member-name') {

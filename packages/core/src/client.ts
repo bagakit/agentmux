@@ -913,14 +913,18 @@ export class AgentMuxClient {
     return await this.requireCreationAuthority().trust(input, principal)
   }
 
-  async listHostExecutors(input?: { refresh?: boolean; executorId?: string }) {
+  async listHostExecutors(input?: { refresh?: boolean; executorId?: string; view?: 'outpost' }) {
     if (!this.hostExecutorOwner) throw new AgentMuxError('Target Host Executor registry is unavailable.', 'CONTROL_UNAVAILABLE')
     if (input?.refresh) await this.prepareExecutionEnvironment({ refresh: true })
     const inventory = await this.hostExecutorOwner.list(input)
     // Produced by the same target Core that handles createHostAgentWithDelivery.
     // A calling SDK never adds this contract to another Core's old result.
-    return { ...inventory, executors: inventory.executors.map(executor => ({ ...executor,
-      ...(input?.executorId === executor.executorId ? { creationContract: { ordinaryLaunch: 1 as const } } : {}) })) }
+    return { ...inventory, executors: inventory.executors.map(executor => {
+      const provider = input?.view === 'outpost' ? this.providers.find(executor.providerId) : undefined
+      return { ...executor,
+        ...(input?.view === 'outpost' ? { outpostAgent: Boolean(provider?.prepareExecutionHelper && provider.prepareToolExecutionLaunch) } : {}),
+        ...(input?.executorId === executor.executorId ? { creationContract: { ordinaryLaunch: 1 as const } } : {}) }
+    }) }
   }
 
   /** Probe one saved invocation on its executing Host without touching existing Sessions or Runs. */

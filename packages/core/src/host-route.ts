@@ -3,7 +3,7 @@ import { AgentMuxError } from './errors.js'
 import { parseConnectionOffer, type ConnectionOffer } from '@agentmux/relay/offer'
 import { rpcRecord, rpcString } from './rpc-data.js'
 import { SPACE_MEMBER_INVOCATIONS, SPACE_MEMBER_NATIVE_CALLS, parseSpaceMemberAdmission, type SpaceMemberAdmission } from './space-member.js'
-import { parseHostExecutorInventory, type AgentMuxHostExecutorInventory } from './executor-contract.js'
+import { outpostInventoryView, parseHostExecutorInventory, type AgentMuxHostExecutorInventory } from './executor-contract.js'
 import type { AgentMuxSpaceAgentTarget } from './space-control.js'
 import type { AgentMuxRuntimeFence } from './hosted-client-contract.js'
 
@@ -22,7 +22,7 @@ export type HostRouteEdgeInspection = { identity: HostRouteIdentity; actor: Host
 export type HostRouteAgentTarget = AgentMuxSpaceAgentTarget & { adoptedRoute: AdoptedHostRoute }
 export type HostRouteChoice = { id: string; agentTarget: HostRouteAgentTarget }
 export type HostRouteChoices = { identity: HostRouteIdentity; actor: HostRouteActor; routes: HostRouteChoice[]; observedAt: number }
-export type HostRouteExecutorRead = { agentTarget: HostRouteAgentTarget; executorId?: string; refresh?: boolean }
+export type HostRouteExecutorRead = { agentTarget: HostRouteAgentTarget; executorId?: string; refresh?: boolean; view?: 'outpost' }
 export type HostRouteExecutors = { routeId: string; agentTarget: HostRouteAgentTarget; inventory: AgentMuxHostExecutorInventory; observation: HostRouteObservation }
 
 /** Finite methods used by original split-execution, Space and Group owners. */
@@ -102,7 +102,7 @@ export type HostRouteMemberOperation = { kind: 'space-member'; runtimeId: string
 export type HostRouteMemberNameOperation = { kind: 'space-member-name'; runtimeId: string; spaceId: string; regionId: string; targetRuntimeId: string; agentSessionId: string; expectedAdmission: SpaceMemberAdmission; object: 'agent' | 'tab'; method: 'agent.name.inspect' | 'agent.name.change'; paramsDigest: string }
 export type HostRouteMemberNameScope = { kind: 'member-name'; operation: HostRouteMemberNameOperation }
 export type HostRouteMemberScope = { kind: 'member-control'; operation: HostRouteMemberOperation; createOperationId: string }
-export type HostRouteExecutorOperation = { kind: 'executor-reader'; routeId: string; adoptedRoute: AdoptedHostRoute; targetRuntimeId: string; executorId?: string; refresh: boolean }
+export type HostRouteExecutorOperation = { kind: 'executor-reader'; routeId: string; adoptedRoute: AdoptedHostRoute; targetRuntimeId: string; executorId?: string; refresh: boolean; view?: 'outpost' }
 export type HostRouteInventoryScope = { kind: 'executor-inventory'; operation: HostRouteExecutorOperation }
 export type HostRouteMoteGroupMemberScope = { kind: 'mote-group-member'; member: MoteGroupMemberPin; adoptedRoute: AdoptedHostRoute }
 export type HostRouteOperation = HostRouteExecutionScope | HostRouteSpatialOperation | HostRouteReadOperation | HostRouteMemberOperation | HostRouteMemberNameOperation | HostRouteExecutorOperation
@@ -239,9 +239,9 @@ export function parseHostRouteConfiguration(value: unknown): HostRouteConfigurat
 export function parseHostRouteOperation(value: unknown): HostRouteOperation {
   const kind = rpcRecord(value).kind
   if (kind === 'executor-reader') {
-    const p = rpcRecord(value, ['kind','routeId','adoptedRoute','targetRuntimeId','executorId','refresh'])
+    const p = rpcRecord(value, ['kind','routeId','adoptedRoute','targetRuntimeId','executorId','refresh','view'])
     if (typeof p.refresh !== 'boolean') invalid('The original executor read needs its exact refresh intent.')
-    const operation = hostRouteExecutorOperation({ agentTarget: { hostId: p.routeId, runtimeId: p.targetRuntimeId, adoptedRoute: p.adoptedRoute }, refresh: p.refresh,
+    const operation = hostRouteExecutorOperation({ agentTarget: { hostId: p.routeId, runtimeId: p.targetRuntimeId, adoptedRoute: p.adoptedRoute }, refresh: p.refresh, ...outpostInventoryView(p.view),
       ...(p.executorId === undefined ? {} : { executorId: p.executorId }) })
     if (p.targetRuntimeId !== operation.targetRuntimeId) invalid('The executor read names another adopted target.')
     return operation
@@ -366,10 +366,10 @@ export function parseHostRouteParams<M extends keyof HostRouteParams>(method: M,
   }
   if (method === 'route.identity' || method === 'route.inspect' || method === 'route.choices') return rpcRecord(value, []) as HostRouteParams[M]
   if (method === 'route.executors') {
-    const p = rpcRecord(value, ['agentTarget','executorId','refresh'])
+    const p = rpcRecord(value, ['agentTarget','executorId','refresh','view'])
     if (p.refresh !== undefined && typeof p.refresh !== 'boolean') invalid('Executor refresh must be boolean.')
     return { agentTarget: parseHostRouteAgentTarget(p.agentTarget),
-      ...(p.executorId === undefined ? {} : { executorId: rpcString(p.executorId, 'Original Executor') }), refresh: p.refresh ?? false } as HostRouteParams[M]
+      ...(p.executorId === undefined ? {} : { executorId: rpcString(p.executorId, 'Original Executor') }), refresh: p.refresh ?? false, ...outpostInventoryView(p.view) } as HostRouteParams[M]
   }
   if (method === 'route.edge.inspect') {
     const p = rpcRecord(value, ['edgeId'])
@@ -445,7 +445,7 @@ export function parseHostRouteResult(method: keyof HostRouteParams, value: unkno
 export function hostRouteExecutorOperation(value: unknown): HostRouteExecutorOperation {
   const input = parseHostRouteParams('route.executors', value)
   return { kind: 'executor-reader', routeId: input.agentTarget.hostId, adoptedRoute: input.agentTarget.adoptedRoute,
-    targetRuntimeId: input.agentTarget.runtimeId, refresh: input.refresh ?? false,
+    targetRuntimeId: input.agentTarget.runtimeId, refresh: input.refresh ?? false, ...(input.view ? { view: input.view } : {}),
     ...(input.executorId === undefined ? {} : { executorId: input.executorId }) }
 }
 export function parseHostRouteAgentTarget(value: unknown, expectedRouteId?: string): HostRouteAgentTarget {
