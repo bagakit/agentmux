@@ -183,9 +183,28 @@ module.exports.delivery = async function ({ win, evaluate, waitFor, painted, cli
     await debug.sendCommand('Input.insertText', { text: draft })
     await waitFor(`${editor}.textContent === ${JSON.stringify(draft)}`)
     await observe(width, theme, 'working-draft', send, [interrupt.label, 'Send options'])
-    if (theme === 'dark') {
-      await click(optionsButton)
-      await waitFor(`Boolean(document.querySelector('[role="menu"]')?.textContent.includes('Queue for later'))`)
+    if ((theme === 'dark' && width === 640) || (theme === 'light' && width === 320)) {
+      const menu = `document.querySelector('[role="menu"][aria-label="Send options"]')`
+      await evaluate(`${optionsButton}.focus()`)
+      await key('ArrowDown', 'ArrowDown', 40)
+      await waitFor(`${menu}?.contains(document.activeElement) && document.activeElement.textContent === 'Send now'`)
+      await key('ArrowDown', 'ArrowDown', 40)
+      await waitFor(`${menu}?.contains(document.activeElement) && document.activeElement.textContent === 'Queue for later'`)
+      await painted()
+      const facts = await evaluate(`(() => {
+        const menu = ${menu}, rect = menu.getBoundingClientRect()
+        const items = [...menu.querySelectorAll('[role="menuitem"]')]
+        const itemRects = items.map(item => item.getBoundingClientRect())
+        return { background: getComputedStyle(menu).backgroundColor,
+          focusBackground: getComputedStyle(document.activeElement).backgroundColor,
+          menuFits: rect.top >= 0 && rect.left >= 0 && rect.right <= innerWidth && rect.bottom <= innerHeight,
+          itemsFit: itemRects.every(item => item.top >= rect.top && item.left >= rect.left && item.right <= rect.right && item.bottom <= rect.bottom)
+            && items.every(item => item.scrollWidth <= item.clientWidth),
+          separateRows: itemRects.length === 2 && itemRects[0].bottom <= itemRects[1].top }
+      })()`)
+      assert.notEqual(facts.background, 'rgba(0, 0, 0, 0)', 'Send options uses an opaque theme surface')
+      assert.notEqual(facts.focusBackground, 'rgba(0, 0, 0, 0)', 'The keyboard-selected action has a visible highlight')
+      assert.ok(facts.menuFits && facts.itemsFit && facts.separateRows, 'Both menu actions stay inside the viewport and keep their full labels')
       const file = `${width}-delivery-${theme}-send-options.png`
       const png = await capture(file.slice(0, -4))
       result.frames.push({ width, state: `${theme}-send-options`, file, png })
