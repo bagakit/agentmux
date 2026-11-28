@@ -135,7 +135,8 @@ export function capturedStreamMetadata(db: DatabaseSync, id: string, cut?: numbe
   const version = sequence === row.sequence ? row.revision : Number(db.prepare('SELECT timeline_revision FROM captured_record_versions WHERE session_id=? AND epoch=? AND sequence<=? ORDER BY sequence DESC LIMIT 1').get(id, row.epoch, sequence)?.timeline_revision ?? 0);
   return { epoch: row.epoch, sequence, revision: version, origin: row.origin, gaps: JSON.parse(row.gaps_json) };
 }
-export function commitCapturedMutation(db: DatabaseSync, mutation: AgentTimelineMutation, preparing = false): AgentTimelineCommit {
+export function commitCapturedMutation(db: DatabaseSync, mutation: AgentTimelineMutation, preparing = false,
+  afterCommit?: (maintainOrder: () => void) => void): AgentTimelineCommit {
   const id = mutation.agentSessionId, stream = preparing ? capturedStream(db, id)! : accepted(db, id);
   const recordId = mutation.type === 'update' ? mutation.itemId : mutation.item.id;
   const head = capturedHead(db, id, stream.epoch, recordId);
@@ -184,7 +185,7 @@ export function commitCapturedMutation(db: DatabaseSync, mutation: AgentTimeline
   db.prepare('UPDATE captured_streams SET sequence=?,revision=? WHERE session_id=?').run(sequence, revision, id);
   if (!preparing) writeProcessHeader(db, id, stream.epoch, sequence, itemRevision, item,
     head && retirementAfter !== undefined && head.sequence > retirementAfter ? head.sequence : undefined)
-  advanceCapturedOrder(db, id, stream, head?.firstSequence ?? sequence, item)
+  afterCommit?.(() => advanceCapturedOrder(db, id, stream, head?.firstSequence ?? sequence, item))
   return { agentSessionId: id, revision, changed: true, mutation, stream: { ...header, sequence, revision },
     position: { id: recordId, firstSequence: head?.firstSequence ?? sequence, sequence, revision: itemRevision } };
 }
@@ -312,11 +313,12 @@ export const readConversationDuringCapturedWrite = Symbol('readConversationDurin
 export type CapturedHistoryOpening = { page: CapturedConversationPage } | { stream: AgentCapturedTimelineStream; error: unknown; ordered?: true };
 export function readCapturedOpening(db: DatabaseSync, id: string, requestedLimit: number, processDetails?: 'deferred'): CapturedHistoryOpening {
   const original = accepted(db, id);
-  if (capturedOrderCut(db, id, original)) {
-    const read = processDetails === 'deferred' ? readCapturedProcessPage : readCapturedPage
-    try { return { page: read(db, id, { limit: requestedLimit, order: { through: original.sequence, before: [] } }) }; }
-    catch (error) { return { stream: capturedStreamMetadata(db, id), error, ordered: true }; }
-  }
+  try {
+    if (capturedOrderCut(db, id, original)) {
+      const read = processDetails === 'deferred' ? readCapturedProcessPage : readCapturedPage
+      return { page: read(db, id, { limit: requestedLimit, order: { through: original.sequence, before: [] } }) };
+    }
+  } catch (error) { return { stream: capturedStreamMetadata(db, id), error, ordered: true }; }
   const { cut, rows, limit, epoch } = selectCapturedPage(db, id, { limit: requestedLimit }, processDetails);
   const read = processDetails === 'deferred' ? processVersionDecoder(db, id, epoch) : decode;
   // Preserve the original narrow probe's proof. Only later rows can fail after it.

@@ -1,4 +1,4 @@
-import type { DatabaseSync } from 'node:sqlite'
+import { DatabaseSync } from 'node:sqlite'
 import { AgentMuxError } from './errors.js'
 import { capturedOrderLane, conversationOrderTime, conversationTailTimeComesAfter, mergeConversationOrderStreams } from './conversation-stream.js'
 import type { AgentTimelineItem } from './types.js'
@@ -18,14 +18,17 @@ const orderingSchema = `
   PRIMARY KEY(session_id,epoch,lane,position,first_sequence,valid_from));
  CREATE UNIQUE INDEX IF NOT EXISTS captured_order_active ON captured_order_members(session_id,epoch,record_id) WHERE valid_until IS NULL;`
 
-function failure() {
-  return new AgentMuxError('The original captured ordering index is unconfirmed. Retain the accepted page and retry after the index is rebuilt.', 'AGENT_CONVERSATION_CAPTURE_ORDER_UNAVAILABLE')
+function failure(cause?: unknown) {
+  return new AgentMuxError('The original captured ordering index is unconfirmed. Retain the accepted page and retry after the index is rebuilt.',
+    'AGENT_CONVERSATION_CAPTURE_ORDER_UNAVAILABLE', cause === undefined ? undefined : String(cause))
 }
 
 export function capturedOrderCut(db: DatabaseSync, id: string, stream: Capture): IndexCut | undefined {
-  if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE name='captured_order_cuts'").get()) return
-  return db.prepare('SELECT baseline,indexed_through FROM captured_order_cuts WHERE session_id=? AND epoch=?')
-    .get(id, stream.epoch) as IndexCut | undefined
+  try {
+    if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE name='captured_order_cuts'").get()) return
+    return db.prepare('SELECT baseline,indexed_through FROM captured_order_cuts WHERE session_id=? AND epoch=?')
+      .get(id, stream.epoch) as IndexCut | undefined
+  } catch (cause) { throw failure(cause) }
 }
 
 function orderOf(item: Pick<AgentTimelineItem, 'inputOrigin' | 'createdAt'>, first: number) {
@@ -68,26 +71,37 @@ export function rebuildCapturedOrder(db: DatabaseSync, id: string): void {
   }
 }
 
-/** A failed derived write leaves an older index cut, while the original capture can still commit. */
+/** The original writer calls this under its lock, after the captured write is durable. */
 export function advanceCapturedOrder(db: DatabaseSync, id: string, stream: Capture, first: number, item: AgentTimelineItem): void {
-  const cut = capturedOrderCut(db, id, stream)
-  if (!cut || cut.indexed_through !== stream.sequence) return
   const next = stream.sequence + 1
-  db.exec('SAVEPOINT advance_captured_order')
   try {
-    const order = orderOf(item, first)
-    const active = db.prepare(`SELECT lane,position,recorded_at FROM captured_order_members
-      WHERE session_id=? AND epoch=? AND record_id=? AND valid_until IS NULL`).get(id, stream.epoch, item.id)
-    if (!active || active.lane !== order.lane || active.position !== order.position || active.recorded_at !== order.recordedAt) {
-      db.prepare(`UPDATE captured_order_members SET valid_until=?
-        WHERE session_id=? AND epoch=? AND record_id=? AND valid_until IS NULL`).run(next, id, stream.epoch, item.id)
-      db.prepare('INSERT INTO captured_order_members VALUES (?,?,?,?,?,?,NULL,?,?)')
-        .run(id, stream.epoch, order.lane, order.position, first, next, item.id, order.recordedAt)
+    const cut = capturedOrderCut(db, id, stream)
+    if (!cut || cut.indexed_through !== stream.sequence) return
+    const location = db.location()
+    if (!location) throw failure()
+    // Closing a failed projection rolls it back without touching the original connection.
+    const projection = new DatabaseSync(location)
+    try {
+      projection.exec('SAVEPOINT advance_captured_order')
+      const order = orderOf(item, first)
+      const active = projection.prepare(`SELECT lane,position,recorded_at FROM captured_order_members
+        WHERE session_id=? AND epoch=? AND record_id=? AND valid_until IS NULL`).get(id, stream.epoch, item.id)
+      if (!active || active.lane !== order.lane || active.position !== order.position || active.recorded_at !== order.recordedAt) {
+        projection.prepare(`UPDATE captured_order_members SET valid_until=?
+          WHERE session_id=? AND epoch=? AND record_id=? AND valid_until IS NULL`).run(next, id, stream.epoch, item.id)
+        projection.prepare('INSERT INTO captured_order_members VALUES (?,?,?,?,?,?,NULL,?,?)')
+          .run(id, stream.epoch, order.lane, order.position, first, next, item.id, order.recordedAt)
+      }
+      projection.prepare('UPDATE captured_order_cuts SET indexed_through=? WHERE session_id=? AND epoch=?').run(next, id, stream.epoch)
+      projection.exec('RELEASE advance_captured_order')
+    } finally {
+      try { if (projection.isTransaction) projection.exec('ROLLBACK') }
+      finally { projection.close() }
     }
-    db.prepare('UPDATE captured_order_cuts SET indexed_through=? WHERE session_id=? AND epoch=?').run(next, id, stream.epoch)
-    db.exec('RELEASE advance_captured_order')
-  } catch {
-    db.exec('ROLLBACK TO advance_captured_order; RELEASE advance_captured_order')
+  } catch (cause) {
+    const detail = cause instanceof AgentMuxError && cause.detail ? cause.detail : String(cause)
+    process.emitWarning(`Captured ordering maintenance failed for ${id} at ${stream.epoch}/${next}: ${detail}`,
+      { code: 'AGENT_CONVERSATION_CAPTURE_ORDER_UNAVAILABLE' })
   }
 }
 

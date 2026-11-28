@@ -3646,15 +3646,17 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
       const settlement: MetadataTimelineSettlement = { rolledBackCleanly: false }
       let outcome!: AgentMuxMetadataTimelineResult, historyFailed = false, timelineFailure: unknown
       try {
-        await this.enqueue(async () => {
+        await this.enqueue(async afterCommit => {
           await this.swapSession(expected, next, false, signal)
           try {
             this.db.exec('SAVEPOINT hook_history')
             if (!await this.timelineMutationAllowed(canonical, signal))
               throw new AgentMuxError(`Unknown Agent Session: ${id}`, 'UNKNOWN_AGENT_SESSION')
-            const commit = structuredClone(commitCapturedMutation(this.db, canonical))
+            let maintainOrder: (() => void) | undefined
+            const commit = structuredClone(commitCapturedMutation(this.db, canonical, false, work => { maintainOrder = work }))
             this.dirty = true
             this.db.exec('RELEASE hook_history')
+            if (maintainOrder) afterCommit(maintainOrder)
             outcome = { timeline: commit }
           } catch (error) {
             historyFailed = true
@@ -4606,10 +4608,10 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
     const current: Promise<AgentTimelineCommit> = (this.timelineTails.get(id) ?? Promise.resolve()).then(async () => {
       await this.prepareCapturedHistory(id, signal);
       let result!: AgentTimelineCommit;
-      await this.enqueue(async () => {
+      await this.enqueue(async afterCommit => {
         if (!await this.timelineMutationAllowed(canonicalMutation, signal, expectedRunId))
           throw new AgentMuxError(`Unknown Agent Session: ${id}`, 'UNKNOWN_AGENT_SESSION');
-        result = commitCapturedMutation(this.db, canonicalMutation);
+        result = commitCapturedMutation(this.db, canonicalMutation, false, afterCommit);
         // Replaying the same original record also confirms a previous lost sync ACK.
         // This does not add a version, move its position or publish a new event.
         this.dirty = true;
@@ -5045,7 +5047,8 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
     return join(dirname(this.path), 'agent-timelines', `${filename}.jsonl`);
   }
 
-  private async enqueue(operation: () => Promise<void>, signal?: AbortSignal, sessionId?: string | typeof CROSS_SESSION_WRITE,
+  private async enqueue(operation: (afterCommit: (maintainOrder: () => void) => void) => Promise<void>,
+    signal?: AbortSignal, sessionId?: string | typeof CROSS_SESSION_WRITE,
     settlement?: MetadataTimelineSettlement, initializeCreationSchema = true, capturedTimelineWrite?: Promise<void>): Promise<void> {
     const precedingCrossSession = this.crossSessionWriteTail
     const current: Promise<void> = this.tail.then(async () => {
@@ -5082,11 +5085,14 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
         }
         if (!this.db.prepare("SELECT 1 FROM sqlite_schema WHERE name='captured_streams'").get()) { this.db.exec(capturedHistorySchema); this.dirty=true }
         stage = 'mutation'
-        await operation()
+        let maintainOrder: (() => void) | undefined
+        await operation(work => { maintainOrder = work })
         signal?.throwIfAborted()
         stage = 'commit'; await this.commit(signal, () => { commitAttempted = true }); committed = true
+        this.activeCapturedWrite = undefined
         if (this.dirty) {
           try { await syncSessionDatabase(this.path) } catch (error) { throw new AgentMuxSessionDurabilityError(error) }
+          maintainOrder?.()
           for (const changed of this.durableChangeObservers) queueMicrotask(() => { try { changed() } catch { /* Maintenance cannot revoke the original commit. */ } })
           // Existing stores can build this read accelerator after the original write is durable.
           // A full disk during index construction cannot roll back an unrelated receipt.
