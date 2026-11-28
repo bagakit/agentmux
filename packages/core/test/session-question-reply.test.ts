@@ -19,6 +19,9 @@ import type { AgentSessionHistoryItem } from '../src/types.js'
 import { codexQuestionAnswers } from '../src/providers/app-server.js'
 import { createNativeInputCorrelation, nativeInputSourceId } from '../src/native-input-correlation.js'
 import type { AgentNativePromptInputPlan } from '../src/types.js'
+import { readHumanQuestionReply, renderHumanMessage, renderHumanQuestionReply } from '../src/agent-message-render.js'
+import { promptMessageId } from '../src/agent-message-identity.js'
+import { projectSessionUserMessages } from '../src/session-user-messages.js'
 
 const close: Array<() => Promise<unknown>> = []
 afterEach(async () => { for (const cleanup of close.splice(0).reverse()) await cleanup(); vi.restoreAllMocks(); vi.unstubAllEnvs() })
@@ -37,6 +40,27 @@ it.each(['source', 'compiled'] as const)('%s Core sends original question protoc
   expect(f.send).toHaveBeenCalledTimes(1)
   expect(f.inner.kernel.input).not.toHaveBeenCalled(); expect(f.inner.kernel.stop).not.toHaveBeenCalled()
   expect((await f.client.inspectAgentPromptSubmission(f.key))?.admission).toMatchObject({ transport: 'native', native: { outcome: 'admitted' }, acknowledged: true })
+  const timeline = await f.client.sessionTimeline(f.input.agentSessionId)
+  const records = timeline.items.filter(item => item.kind === 'user_message')
+  expect(records).toHaveLength(1)
+  expect(records[0]?.inputRef).toEqual(f.key)
+  expect(readHumanQuestionReply(records[0]?.content ?? '')).toEqual({ messageId: promptMessageId(f.key),
+    answers: [{ questionId: savedQuestionId, prompt: savedQuestionPrompt, answer: 'Keep the original work' }] })
+  const projected = projectSessionUserMessages({ agentSessionId: f.input.agentSessionId, timeline })
+  expect(projected).toHaveLength(1)
+  expect(projected[0]).toMatchObject({ content: 'Keep the original work', questionAnswers: [{ questionId: savedQuestionId, prompt: savedQuestionPrompt, answer: 'Keep the original work' }] })
+  const { questionReply: _verifiedQuestionReply, ...pasted } = records[0]!
+  const ordinary = projectSessionUserMessages({ agentSessionId: f.input.agentSessionId, timeline: { ...timeline, items: [pasted] } })
+  expect(ordinary[0]?.questionAnswers).toBeUndefined()
+  expect(ordinary[0]?.content).toBe(pasted.content)
+})
+
+it('encodes question IDs and exact reply text while an ordinary H2A body stays opaque', () => {
+  const answers = [{ questionId: 'original "<&"', prompt: 'Original question?', answer: 'Keep </a> as text.\r\n  Keep whitespace.  ' }]
+  const wire = renderHumanQuestionReply('original-answer', answers)
+  expect(readHumanQuestionReply(wire)).toEqual({ messageId: 'original-answer', answers })
+  expect(readHumanQuestionReply(renderHumanMessage('ordinary', wire))).toBeUndefined()
+  expect(readHumanQuestionReply(wire.slice(0, -1))).toBeUndefined()
 })
 
 it.each(['run', 'source', 'provider', 'turn', 'record', 'question', 'duplicate', 'answer'] as const)('rejects wrong %s only for this exact reply and keeps ordinary input', async mode => {
@@ -208,6 +232,7 @@ it('joins native question reply adoption only to its original exact-condition pr
   await f.client.replySessionQuestion(f.input)
   const original = (await f.client.inspectAgentPromptSubmission(f.key))!, claim = original.admission!
   if (claim.transport !== 'native') throw Error('Expected original native claim')
+  expect(claim.intent?.messageId).toBe(promptMessageId(f.key))
   const item: AgentSessionHistoryItem = { id: 'native-answer-record', kind: 'user-message', turnId: 'reply-native-turn', contentParts: [{ kind: 'text', text: claim.intent!.prompt }],
     conversation: { nativeInput: { source: f.input.source, semanticItemId: 'original-native-answer', turnId: 'reply-native-turn', clientCorrelation: claim.native.plan.clientCorrelation! } } }
   const ref = { hostId: 'local', agentSessionId: f.input.agentSessionId }
