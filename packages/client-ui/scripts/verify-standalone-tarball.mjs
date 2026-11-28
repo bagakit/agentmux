@@ -5,6 +5,7 @@ import { copyFile, cp, mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, un
 import { createRequire } from 'node:module'
 import { homedir, tmpdir } from 'node:os'
 import { dirname, join, relative, resolve } from 'node:path'
+import { checkDocuments } from '../../../scripts/document-links.mjs'
 import { runProbeProcess } from '../../../apps/desktop/scripts/probe-process.mjs'
 import { standalonePatternDocs, supportedExamples, supportedExportMap } from './supported-entries.mjs'
 import { stagePortableArchive } from './standalone/build.mjs'
@@ -55,22 +56,20 @@ async function inspect(archive, expectedPaths) {
   assert.ok(!Object.entries(dependencies).some(([name, version]) => name.startsWith('@agentmux/') ||
     /^(?:workspace|file|link):/u.test(version)), 'Private npm dependency in the archive')
   assert.deepEqual(manifest.exports, distribution, 'Portable exports include a private or source-dependent target')
+  const markdown = new Map()
   for (const path of archive.paths) {
     assert.ok(expectedPaths.includes(path), 'Unexpected archive input ' + path)
     const text = await readFile(join(archive.actual, path), 'utf8')
     for (const absolute of [root, scratch, homedir()]) assert.ok(!text.includes(absolute), 'Archive contains a machine path in ' + path)
-    if (!path.endsWith('.md')) continue
-    for (const [, target] of text.matchAll(/\]\(([^)]+)\)/gu)) {
-      if (/^(?:https?:|#)/u.test(target)) continue
-      const file = relative(archive.actual, resolve(archive.actual, dirname(path), target.split('#')[0]))
-      assert.ok(archive.paths.includes(file), 'Packaged documentation references a missing file ' + file)
-    }
+    if (path.endsWith('.md')) markdown.set(path, text)
   }
+  const { pages, errors } = checkDocuments(new Set(archive.paths), path => markdown.get(path))
+  assert.deepEqual(errors, [], 'Broken documentation in archive: ' + errors.join(', '))
   assert.ok(archive.paths.every(path => standalonePatternDocs.includes(path) ||
     /^(?:dist\/.*\.(?:js|ts|css)|examples\/[^/]+\.(?:tsx|css)|(?:THIRD_PARTY_NOTICES|README)\.md|(?:package|PROVENANCE)\.json)$/u.test(path)), 'A disallowed source or asset entered the archive')
-  const readme = await readFile(join(archive.actual, 'README.md'), 'utf8')
+  const readme = pages.get('README.md')
   for (const path of standalonePatternDocs) {
-    assert.ok(readme.includes(`](${path})`), 'The archived README must index ' + path)
+    assert.ok(readme?.destinations.has(path), 'The archived README must index ' + path)
     assert.deepEqual(await readFile(join(archive.actual, path)), await readFile(join(pkg, path)), 'The archive must preserve the original ' + path)
   }
   const provenance = await readJSON(join(archive.actual, 'PROVENANCE.json'))
@@ -158,7 +157,7 @@ async function mutation(name, alter) {
 try {
   const inputs = [
     'package.json', 'README.md', 'scripts/supported-entries.mjs', 'scripts/radix-overlay-aliases.ts',
-    'scripts/verify-standalone-tarball.mjs', ...standalonePatternDocs, ...(await allFiles(join(import.meta.dirname, 'standalone'))).map(file => 'scripts/standalone/' + file)
+    'scripts/verify-standalone-tarball.mjs', '../../scripts/document-links.mjs', ...standalonePatternDocs, ...(await allFiles(join(import.meta.dirname, 'standalone'))).map(file => 'scripts/standalone/' + file)
   ]
   report.sourceHashes = Object.fromEntries(await Promise.all(inputs.map(async file => [file, digest(await readFile(join(pkg, file)))])))
   const { overlay, provenance, patchedInputs } = await stagePortableArchive(staged)
