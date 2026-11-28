@@ -649,10 +649,10 @@ export function AgentSessionComposer({
         }
       } } : {})}
       onFocusCapture={event => { inputHistory.setFocused(true); attachments.claimScreenshotTarget(event) }}
-      onBlurCapture={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) inputHistory.setFocused(false) }} active={visible} aboveInput={<>
+      onBlurCapture={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) inputHistory.setFocused(false) }} active={visible} aboveInput={draft => <>
         {!moteComposer ? aboveInput : null}{pending}
         {rollovers.length > 0 && moteWorkface?.startRollover ? <details ref={rolloverSurface} className="mote-conversation__muted" open={rollovers.length === 1}><summary>待承接到新对话的输入</summary>{rollovers.map(entry => <div className="mote-conversation__handoff" data-mote-rollover={entry.operationId} key={entry.operationId}><p style={{ margin: 0, flex: '1 1 12rem' }}>{entry.text.slice(0, 80)}</p><button className="small-button" style={{ flexShrink: 0 }} type="button" onClick={() => openRollover(entry)}>接到新对话</button></div>)}</details> : null}
-        {followUps ? <ComposerFollowUps key={followUps.scope} source={followUps} /> : null}
+        {followUps ? <ComposerFollowUps key={followUps.scope} source={followUps} draft={draft} /> : null}
       </>} mailbox={mailbox}
       readPastedImage={api.ui.readPastedImage}
       preparingImage={attachments.preparingImage}

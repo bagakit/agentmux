@@ -24,7 +24,7 @@ export type AgentComposerProps = ComposerCompletionProps & {
   activeFile?: string
   contextUsage?: ReactNode
   mailbox?: ReactNode
-  aboveInput?: ReactNode
+  aboveInput?: ReactNode | ((draft: string) => ReactNode)
   identity?: ReactNode
   onActivateSemanticReference?: (reference: ComposerSemanticReference) => void
   tools?: ReactNode | ((references: ReactNode) => ReactNode)
@@ -137,7 +137,7 @@ export function AgentComposer({
 
   return (
     <>
-    {aboveInput}
+    {typeof aboveInput === 'function' ? aboveInput(value) : aboveInput}
     <div ref={surfaceRef} onFocusCapture={onFocusCapture} onBlurCapture={onBlurCapture} className="composer" data-agent-composer="true" data-has-content={hasContent || undefined} title={submitHint}>
       {/* The maintained editor owns composition, selection and undo; the host owns the draft. */}
       <ComposerCompletionEditor

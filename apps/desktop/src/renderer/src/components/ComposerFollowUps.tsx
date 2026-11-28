@@ -3,6 +3,7 @@ import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import type { AgentSessionHistoryReadPage } from '@agentmux/core'
 
 const InsertIcon = semanticIconComponent('editor.accept-suggestion')
+const IncludedIcon = semanticIconComponent('action.confirm')
 const MoreIcon = semanticIconComponent('navigation.disclosure')
 
 export type ComposerFollowUpSource = {
@@ -21,12 +22,8 @@ export function followUpInsertion(draft: string, suggestion: string): string | n
   return draft && !draft.endsWith('\n') ? `\n${line}` : line
 }
 
-export function ComposerFollowUps({ source }: { source: ComposerFollowUpSource }) {
+export function ComposerFollowUps({ source, draft }: { source: ComposerFollowUpSource; draft: string }) {
   const [reply, setReply] = useState<FollowUpReply>()
-  const [expanded, setExpanded] = useState(false)
-  const [preview, setPreview] = useState(false)
-  const extraId = useId()
-  const moreButton = useRef<HTMLButtonElement>(null)
   const current = useRef<{ signal: AbortSignal; generation: number } | null>(null)
   const selections = useRef(Promise.resolve())
   const port = useEffectEvent(() => source)
@@ -62,15 +59,10 @@ export function ComposerFollowUps({ source }: { source: ComposerFollowUpSource }
   }, [source.scope])
 
   if (!reply) return null
-  const [first, ...extra] = reply.prompts
-  if (first === undefined) return null
-  const open = extra.length > 0 && (expanded || preview)
-  const close = () => { setExpanded(false); setPreview(false) }
-  const choice = (text: string) => <button type="button" className="composer-follow-ups__choice"
-    aria-label={`Add to draft: ${text}`} title="Add to draft" onClick={() => {
+  return <FollowUpChoices key={reply.recordId} prompts={reply.prompts} draft={draft}
+    onChoose={text => {
       const original = current.current
       if (!original || original.signal.aborted) return
-      if (open) setExpanded(true)
       const generation = original.generation
       const isCurrent = () => !original.signal.aborted && original.generation === generation
       selections.current = selections.current.then(async () => {
@@ -80,20 +72,57 @@ export function ComposerFollowUps({ source }: { source: ComposerFollowUpSource }
         if (latest?.recordId !== reply.recordId || latest.revision !== reply.revision) { setReply(latest); return }
         await source.insert(text, isCurrent)
       })
-    }}><span dir="auto">{text}</span><InsertIcon size={14} aria-hidden="true" /></button>
+    }} />
+}
+
+function FollowUpChoices({ prompts, draft, onChoose }: {
+  prompts: readonly string[]; draft: string; onChoose(text: string): void
+}) {
+  const [expanded, setExpanded] = useState(false)
+  const [preview, setPreview] = useState(false)
+  const extraId = useId()
+  const moreButton = useRef<HTMLButtonElement>(null)
+  const [first, ...extra] = prompts
+  if (first === undefined) return null
+  const normalized = singleLine(draft)
+  const open = extra.length > 0 && (expanded || preview)
+  const close = () => { setExpanded(false); setPreview(false) }
+  const choice = (text: string) => {
+    const line = singleLine(text)
+    const included = normalized.includes(line)
+    const label = included ? 'Already in draft' : 'Add to draft'
+    const Icon = included ? IncludedIcon : InsertIcon
+    return <button type="button" className="composer-follow-ups__choice" data-in-draft={included}
+      aria-label={`${label}: ${line}`} title={label} onClick={() => {
+        if (open) setExpanded(true)
+        onChoose(text)
+      }}><span dir="auto">{line}</span><Icon size={14} aria-hidden="true" /></button>
+  }
   return <div className="composer-follow-ups__anchor">
     <section className="composer-follow-ups" aria-label="Suggested follow-ups" data-expanded={open} data-stack={extra.length}
       onPointerEnter={event => { if (event.pointerType === 'mouse' && extra.length) setPreview(true) }}
-      onPointerLeave={() => setPreview(false)} onKeyDown={event => {
-      if (event.key !== 'Escape' || !open) return
-      event.preventDefault()
-      event.stopPropagation()
-      close()
-      moreButton.current?.focus()
-    }}>
+      onPointerLeave={() => setPreview(false)}
+      onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) close() }}
+      onKeyDown={event => {
+        if (!open || event.nativeEvent.isComposing) return
+        if (event.key === 'Escape') {
+          event.preventDefault()
+          event.stopPropagation()
+          close()
+          moreButton.current?.focus()
+        } else if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+          event.preventDefault()
+          event.stopPropagation()
+          setExpanded(true)
+          // The first button sits below the list. Wrapping upward reaches the last extra.
+          const rows = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('.composer-follow-ups__choice'))
+          const index = event.target === moreButton.current ? 0 : rows.indexOf(event.target as HTMLButtonElement)
+          rows[(index + (event.key === 'ArrowUp' ? -1 : 1) + rows.length) % rows.length]?.focus()
+        }
+      }}>
       <div className="composer-follow-ups__row">
         {choice(first)}
-        {extra.length ? <button ref={moreButton} type="button" className="composer-follow-ups__more" aria-label={`${extra.length} more follow-up suggestions`}
+        {extra.length ? <button ref={moreButton} type="button" className="composer-follow-ups__more" aria-label={expanded ? 'Collapse follow-up suggestions' : `${extra.length} more follow-up suggestions`}
           aria-expanded={open} aria-controls={extraId} onClick={() => { if (expanded) close(); else setExpanded(true) }}>
           <span aria-hidden="true">+{extra.length}</span>
           <MoreIcon size={12} aria-hidden="true" />
