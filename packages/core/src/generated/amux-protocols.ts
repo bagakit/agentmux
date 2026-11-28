@@ -132,6 +132,12 @@ export const AMUX_PROTOCOL_DEFINITIONS = {
     "title": "Goal roles and requests",
     "description": "Instructions for a specific Goal role, plan or inspection."
   },
+  "launcher-mote": {
+    "tag": "launcher-mote",
+    "form": "prompt",
+    "title": "Delegate Agent creation",
+    "description": "Ask the selected Mote to create an Agent for a project task."
+  },
   "link": {
     "tag": "amux://",
     "form": "link",
@@ -377,6 +383,9 @@ export const AMUX_PROTOCOL_TEMPLATES = {
     "collection-result": "If you remain the Goal’s Supervisor, acknowledge this saved collection to the original executor: {{handoff}}. Check review and decide whether to assign ready work or explicitly close the worker. Read the original Stop result and any remaining work. People accept the Goal result through the original Goal. See amux goal --skill.",
     "workflow-budget": "For each new automatic Ticket dispatch in this continuation, set intent.workflowLoopId to {{loop}}. The original owner enforces the Workflows budget (parallel: {{parallel}}, new attempts: {{attempts}}). When the parallel slots are full, wait for the original attempts to report and read the plan again. When the attempt limit is reached, report completed and remaining Tickets and stop new automatic dispatches in this continuation.",
     "delegation-record": "[AgentMux delegation]\nYou are the executor for Goal {{goalId}}. Read the original assignment with amux message read --message-id {{sourceMessageId}}. Its envelope.application names the delegation, frozen criteria and assigned Ticket. Check the current Ticket and dependencies before work.\n\nReport each delegated criterion as met, gap or unknown with evidence using amux goal report --input FILE. Include the original sourceMessageId when reporting from another Core. Reply in the original thread and record questions or escalations with amux message dispatch report. Use amux goal --skill for the report, Supervisor handoff and Run closeout. Keep responsibility until the handoff is confirmed. A report awaits collection and independent review, and human acceptance remains a separate decision."
+  },
+  "launcher-mote": {
+    "create": "Help me create an Agent for the following task in this project. Use the project's Host and working directory when creating it.\n\nProject: {{project}}\nHost: {{host}}\nWorking directory: {{directory}}\n\n{{request}}"
   },
   "link": {
     "wire": "amux://{{target}}"
@@ -853,6 +862,14 @@ export const AMUX_PROTOCOL_PARAMETERS = {
       "sourceMessageId"
     ]
   },
+  "launcher-mote": {
+    "create": [
+      "project",
+      "host",
+      "directory",
+      "request"
+    ]
+  },
   "link": {
     "wire": [
       "target"
@@ -1289,6 +1306,18 @@ export const AMUX_PROTOCOL_EXAMPLES = {
       "label": "Goal roles and requests",
       "template": "plan",
       "parameters": {}
+    }
+  ],
+  "launcher-mote": [
+    {
+      "label": "Create a project Agent",
+      "template": "create",
+      "parameters": {
+        "project": "Sample",
+        "host": "local",
+        "directory": "project",
+        "request": "Review the changes."
+      }
     }
   ],
   "link": [
