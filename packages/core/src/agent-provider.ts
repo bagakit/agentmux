@@ -206,8 +206,8 @@ export type AgentProviderPreparedNativeInput = {
   /** Images are accepted by this exact prepared actor and transport. */
   images?: true
   plan: AgentNativePromptInputPlan
-  /** Recheck the exact prepared source without sending, loading or replacing a conversation. */
-  assertCurrent(): Promise<void>
+  /** Recheck the exact source. Providers whose image support is negotiated report it on this observation. */
+  assertCurrent(): Promise<void | { images?: true }>
   /** Called only after Core persists the original claim and correlation. */
   send(prompt: string, plan: AgentNativePromptInputPlan, images?: readonly AgentProviderPromptImage[]): Promise<{ outcome: 'admitted'; turnId: string } |
     { outcome: 'admitted'; queuedSubmissionId: string } | { outcome: 'admitted'; requestId: string } | { outcome: 'not-applied'; errorCode: number }>
@@ -230,7 +230,7 @@ export type AgentProviderManagedStructured = {
   supportsSteering?: true
   selects(choices: LaunchOptionSelection | undefined): boolean
   attach(context: AgentProviderNativeInputContext & { waitForReady?: true }): Promise<import('./acp-adapter.js').AgentMuxAcpBinding>
-  prepareInput?(context: AgentProviderNativeInputContext, plan: AgentNativePromptInputPlan, input: { hasImages: boolean }): Promise<AgentProviderPreparedNativeInput>
+  prepareInput?(context: AgentProviderNativeInputContext, plan: AgentNativePromptInputPlan): Promise<AgentProviderPreparedNativeInput>
   interrupt?(context: AgentProviderNativeInputContext, nativeSessionId: string, expectedRequestId?: string):
     Promise<void | { kind: 'acp-prompt-cancelled'; requestId: string; observedAt: number }>
 }

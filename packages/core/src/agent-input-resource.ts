@@ -3,6 +3,9 @@ import { AgentMuxError } from './errors.js'
 import { rpcRecord } from './rpc-data.js'
 import { FILE_UPLOAD_MAX_BYTES, fileUploadRevision, parseFileUploadIdentity, parseFileUploadResult, type FileUploadIdentity, type FileUploadResult } from './public-rpc-files.js'
 import { validateAgentPromptInputKey, type AgentPromptInputKey } from './agent-prompt-condition.js'
+import { parseAgentMuxMessageFrame, renderHumanMessage } from './agent-message-render.js'
+import { AGENTMUX_RPC_MAX_MESSAGE_BYTES } from './public-rpc-frame.js'
+import type { AgentProviderPromptImage } from './agent-provider.js'
 
 /** A selected original upload and its exact span in the public user body, never a path grant. */
 export type AgentInputImageReference = {
@@ -29,6 +32,74 @@ export type AgentInputResourceOwner = {
   inspect(identity: FileUploadIdentity): Promise<FileUploadResult>
   read(identity: FileUploadIdentity, maxBytes: number): Promise<{ dataBase64: string; byteLength: number; mimeType: string; revision: string } | null>
 }
+
+/** Replace only the span of each selected attachment in the original authored body. */
+function renderPromptImageReferences(prompt: string, body: string, images: readonly AgentInputImageReference[], references: readonly string[]): string | undefined {
+  const frame = parseAgentMuxMessageFrame(prompt)
+  const h2a = frame?.kind === 'content' && frame.declaredHumanMessageId ? frame : undefined
+  const content = h2a?.body ?? prompt
+  if (!content.endsWith(body)) return undefined
+  const parts = [content.slice(0, content.length - body.length)]
+  let offset = 0
+  for (const [index, image] of images.entries()) {
+    const suffix = /\s*$/u.exec(body.slice(image.start, image.end))?.[0] ?? ''
+    parts.push(body.slice(offset, image.start), references[index]!, suffix)
+    offset = image.end
+  }
+  parts.push(body.slice(offset))
+  return h2a ? renderHumanMessage(h2a.declaredHumanMessageId!, parts.join('')) : parts.join('')
+}
+
+/** Resolve original uploaded files without interpreting a path from the prompt. */
+async function readInputImageFileReferences(owner: AgentInputResourceOwner | undefined, images: readonly AgentInputImageReference[]): Promise<string[] | undefined> {
+  if (!owner) return undefined
+  const references: string[] = []
+  for (const [index, image] of images.entries()) {
+    const receipt = await owner.inspect(image.upload).then(result => parseFileUploadResult(result, image.upload)).catch(() => undefined)
+    if (receipt?.status !== 'uploaded') return undefined
+    references.push(`[Image ${index + 1}: ${JSON.stringify(receipt.path)}]`)
+  }
+  return references
+}
+type NativeInputImagePacket = { prompt: string; images?: AgentProviderPromptImage[]; imageDelivery?: 'file-references' }
+
+/** Prepare a single native representation before its durable input claim is written. */
+export async function prepareNativeInputImages(owner: AgentInputResourceOwner | undefined, input: {
+  prompt: string; body: string | undefined; selected: readonly AgentInputImageReference[]; hostId: string; key: AgentPromptInputKey
+  supportsImages: boolean; frozen: { imageDelivery: 'file-references' | undefined } | undefined; signal: AbortSignal | undefined
+}): Promise<NativeInputImagePacket> {
+  const { prompt, body, selected, key, hostId, supportsImages, frozen, signal } = input
+  if (frozen?.imageDelivery) return { prompt, imageDelivery: frozen.imageDelivery }
+  const unavailable = new AgentMuxError('The original selected images could not be read on this Run. The original input remains available.',
+    'AGENT_PROMPT_IMAGE_UNAVAILABLE', undefined, { disposition: 'not_applied', confirmedInputBytes: 0 })
+  if (body === undefined) throw unavailable
+  const bodyRevision = fileUploadRevision(new TextEncoder().encode(body))
+  if (selected.some(image => image.upload.hostId !== hostId || !inputImageMatches(image, key, body, bodyRevision))) throw unavailable
+
+  const imageWire = frozen ? prompt : renderPromptImageReferences(prompt, body, selected, selected.map((_, index) => `[Image ${index + 1}]`))
+  if (imageWire === undefined) throw unavailable
+  // The private actor encodes the input in one bounded JSON frame, including its envelope and per-image metadata.
+  const imageBytes = selected.reduce((bytes, image) => bytes + 4 * Math.ceil(image.upload.byteLength / 3) + 256, 0)
+  const fits = Buffer.byteLength(JSON.stringify(imageWire)) + imageBytes + 4096 <= AGENTMUX_RPC_MAX_MESSAGE_BYTES
+  if (supportsImages && fits) {
+    const images: AgentProviderPromptImage[] = []
+    for (const image of selected) {
+      signal?.throwIfAborted()
+      const resource = await readOriginalInputImage(owner, image.upload, FILE_UPLOAD_MAX_BYTES)
+      if (resource.status !== 'available') break
+      images.push({ dataBase64: resource.dataBase64, mimeType: resource.mimeType })
+    }
+    if (images.length === selected.length) return { prompt: imageWire, images }
+  }
+
+  if (frozen) throw unavailable
+  signal?.throwIfAborted()
+  const references = await readInputImageFileReferences(owner, selected)
+  const referenceWire = references && renderPromptImageReferences(prompt, body, selected, references)
+  if (!referenceWire) throw unavailable
+  return { prompt: referenceWire, imageDelivery: 'file-references' }
+}
+
 const invalid = (message = 'The original input image reference is invalid.'): never => {
   throw new AgentMuxError(message, 'INVALID_AGENT_INPUT_RESOURCE')
 }

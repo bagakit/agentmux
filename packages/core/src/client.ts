@@ -9876,6 +9876,8 @@ export class AgentMuxClient {
               inputKey,
               { ...(authority ? { authority } : {}), ...inputControl, ...(restoredFrom === undefined ? {} : { restoredFrom }),
                 ...(messageId === undefined ? {} : { messageId }),
+                ...(retainWire && frozen.plan.kind === 'native-rpc' && message.inputImages?.length
+                  ? { frozenImageWire: { imageDelivery: frozen.imageDelivery } } : {}),
                 // Historical asynchronous answers are new native input, not a live
                 // callback or steer. The original thread owns idle queue dispatch.
                 ...(questionReply ? { requiredNativeSource: questionReply.source, nativeIdleOnly: true as const } : {}),

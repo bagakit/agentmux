@@ -305,15 +305,15 @@ export function ConversationMessage({
           {...(describeSpeaker ? { describeSpeaker } : {})} workspaceRoot={workspaceRoot} homeDir={homeDir}
           {...(openWorkspaceFile ? { openWorkspaceFile } : {})} {...(readPastedImage ? { readPastedImage } : {})}
           {...(openHttpLink ? { openHttpLink } : {})} {...(timeFormatter ? { timeFormatter } : {})} /> : null
-  const adoptedImageBody = prefix ? prefix.kind === 'content' && prefix.declaredHumanMessageId !== undefined ? prefix.body : undefined : firstText
+  const mayReadAdoptedImages = !prefix || prefix.kind === 'content' && prefix.declaredHumanMessageId !== undefined
   const providerIdForImages = nativeResourceRecord?.source.providerId
   const nativeSessionIdForImages = nativeResourceRecord?.source.nativeSessionId
   const recordIdForImages = nativeResourceRecord?.recordId
   const turnIdForImages = nativeResourceRecord?.turnId
   const observedImages = useMemo(() => {
-    if (adoptedImageBody === undefined || !adoptedImageRecords?.length || !recordIdForImages || typeof content === 'string') return
-    return conversationAdoptedImages(adoptedImageRecords, recordIdForImages, content, adoptedImageBody)
-  }, [adoptedImageBody, adoptedImageRecords, recordIdForImages, content])
+    if (!mayReadAdoptedImages || !adoptedImageRecords?.length || !recordIdForImages || typeof content === 'string') return
+    return conversationAdoptedImages(adoptedImageRecords, recordIdForImages, content)
+  }, [mayReadAdoptedImages, adoptedImageRecords, recordIdForImages, content])
   // Original pages can supply fresh record and part objects for the same attachment.
   const [adoptedImages, setAdoptedImages] = useState(observedImages)
   if (!sameAdoptedImageParts(adoptedImages, observedImages)) setAdoptedImages(observedImages)
@@ -322,12 +322,13 @@ export function ConversationMessage({
     const record = { source: { providerId: providerIdForImages, nativeSessionId: nativeSessionIdForImages },
       recordId: recordIdForImages, ...(turnIdForImages === undefined ? {} : { turnId: turnIdForImages }) }
     const read: ReadPastedImage = async path => {
-      const hit = adoptedImages.get(path)
+      const hit = adoptedImages.parts.get(path)
       return hit ? readConversationResourceImage(readHistoryResource, record, hit.index, hit.part.reference)
         : readPastedImage?.(path) ?? null
     }
-    return { read, indices: new Set(Array.from(adoptedImages.values(), image => image.index)) }
+    return { read, body: adoptedImages.body, indices: new Set(Array.from(adoptedImages.parts.values(), image => image.index)) }
   }, [adoptedImages, readHistoryResource, providerIdForImages, nativeSessionIdForImages, recordIdForImages, turnIdForImages, readPastedImage])
+  const readingPrefix = inlineAdoptedImages && prefix?.kind === 'content' ? { ...prefix, body: inlineAdoptedImages.body } : prefix
   const directEnvelope = directMessage && recordedSpeaker?.role === 'agent' && recordedSpeaker.id === directMessage.senderSessionId &&
     prefix?.kind === 'content' && prefix.declaredMessageId === directMessage.messageId && prefix.declaredAgentSessionId === directMessage.senderSessionId ? prefix : null
   const envelopeDetails = !directEnvelope && firstText !== undefined && prefix?.kind === 'content' && prefix.declaredMessageId !== undefined
@@ -338,6 +339,7 @@ export function ConversationMessage({
   // Eligibility is an original author fact; display's unknown -> You mapping is insufficient.
   const humanText = quote ? quote.note : recordedSpeaker?.role === 'human' ? parts.flatMap((part, index) => {
     if (part.kind !== 'text') return []
+    if (index === 0 && inlineAdoptedImages) return [inlineAdoptedImages.body]
     return [index === 0 && prefix?.kind === 'content' && (declarations || prefix.declaredHumanMessageId !== undefined)
       ? prefix.body : sessionHistoryTextForReading(part)]
   }).join('\n\n') : ''
@@ -665,7 +667,8 @@ export function ConversationMessage({
               {...(openWorkspaceFile ? { openWorkspaceFile } : {})} {...(readPastedImage ? { readPastedImage } : {})} {...(openHttpLink ? { openHttpLink } : {})} />
             : part.kind === 'text' ? <ConversationMessageText key={key} tabIndex={-1}>
               <ConversationInputText visible={active} reveal={located} primaryMessageBody={!processContent}
-                text={quote?.note ?? sessionHistoryTextForReading(part)} prefix={index === 0 ? prefix : null} declaredTrigger={index === 0 ? declaredTrigger : undefined} moteSender={described?.identifiedMote}
+                text={quote?.note ?? (index === 0 ? inlineAdoptedImages?.body : undefined) ?? sessionHistoryTextForReading(part)}
+                prefix={index === 0 ? readingPrefix : null} declaredTrigger={index === 0 ? declaredTrigger : undefined} moteSender={described?.identifiedMote}
                 triggerInHeading={index === 0 && Boolean(triggerCard)}
                 directEnvelope={index === 0 && Boolean(directEnvelope)}
                 declarationsInHeader={index === 0 && Boolean(headerDeclarations)}

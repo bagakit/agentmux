@@ -85,7 +85,7 @@ const managedPi: AgentProviderManagedStructured = {
       async close() { close?.() }
     }
   },
-  async prepareInput(context, plan, { hasImages }) {
+  async prepareInput(context, plan) {
     const actor = originalActor(context)
     const assertCurrent = async () => {
       const snapshot = await actor.read().catch(error => {
@@ -96,8 +96,7 @@ const managedPi: AgentProviderManagedStructured = {
       if (snapshot.sessionId !== plan.threadId) throw new AgentMuxError('The original Pi RPC input belongs to another conversation.',
         'AGENT_NATIVE_INPUT_UNAVAILABLE', undefined, notApplied)
       if (snapshot.busy) throw new AgentMuxError('The original Pi RPC prompt is still active.', 'AGENT_PI_RPC_PROMPT_BUSY', undefined, notApplied)
-      if (hasImages && !snapshot.promptImages) throw new AgentMuxError('The original Pi model has no confirmed image input.',
-        'AGENT_PI_RPC_IMAGE_UNCONFIRMED', undefined, notApplied)
+      return snapshot.promptImages ? { images: true as const } : {}
     }
     return { plan, assertCurrent, dispose() {},
       async send(prompt, { clientCorrelation, ...frozen }, images) {

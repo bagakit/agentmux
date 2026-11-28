@@ -620,9 +620,14 @@ export function normalizePromptInputIntent(value: unknown): NonNullable<NonNulla
     return value
   }
   const input = normalizePromptInputPlan(source.plan)
+  const imageDelivery = source.imageDelivery
+  if (imageDelivery !== undefined && (imageDelivery !== 'file-references' || input.kind !== 'native-rpc')) {
+    throw new AgentMuxError('Frozen image delivery is invalid.', 'INVALID_AGENT_SESSION_STORE')
+  }
   const textSource = source.textInputSource === undefined ? undefined : record(source.textInputSource, 'original text input source')
   return { run: originalRun, ownerInstanceId: string(source.ownerInstanceId, 'promptCompletionAdmission.intent.ownerInstanceId'),
     prompt: bytes(source.prompt), plan: input,
+    ...(imageDelivery === undefined ? {} : { imageDelivery }),
     ...(source.messageId === undefined ? {} : { messageId: string(source.messageId, 'original message ID') }),
     ...(textSource ? { textInputSource: { providerId: string(textSource.providerId, 'text input Provider'),
       nativeSessionId: string(textSource.nativeSessionId, 'text input native Session') } } : {}),

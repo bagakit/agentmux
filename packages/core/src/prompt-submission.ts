@@ -3,11 +3,9 @@ import type { AgentInputCarrier, AgentInputHandoff } from './agent-input-handoff
 import type { InputPerformanceHandle, InputPerformanceStage } from './performance-diagnostics.js'
 import { readAgentPromptPreparationWait, type AgentPromptPreparationRetryFence } from './prompt-preparation.js'
 import { createHash } from 'node:crypto'
-import { inputImageMatches, readOriginalInputImage, type AgentInputResourceOwner } from './agent-input-resource.js'
-import { FILE_UPLOAD_MAX_BYTES, fileUploadRevision } from './public-rpc-files.js'
-import { AGENTMUX_RPC_MAX_MESSAGE_BYTES } from './public-rpc-frame.js'
+import { prepareNativeInputImages, type AgentInputResourceOwner } from './agent-input-resource.js'
 import { isDeepStrictEqual } from 'node:util'
-import { AgentProviderRegistry, type AgentProviderPromptExecutionContext, type AgentProviderPromptImage, type AgentProviderPreparedPromptTransport } from './agent-provider.js'
+import { AgentProviderRegistry, type AgentProviderPromptExecutionContext, type AgentProviderPreparedPromptTransport } from './agent-provider.js'
 import { agentTurnCompletionIdentity, agentTurnEndBoundary, cloneSession, sameNativeHandle, sameRun } from './agent-session-identity.js'
 import { sessionSemanticResumeSourceRuns } from './agent-session-resume-sources.js'
 import { hasSelectedNativeTarget } from './agent-native-source.js'
@@ -271,6 +269,8 @@ export type AgentPromptInputControl = {
   futureReminderNoticeId?: string
   /** The original producer wrapped this prompt with its AMUX message identity. */
   messageId?: string
+  /** A continuation keeps the original native representation and payload. */
+  frozenImageWire?: { imageDelivery: 'file-references' | undefined }
 }
 
 /**
@@ -614,9 +614,10 @@ export class AgentPromptSubmissionCoordinator {
       (!session.observedNativeHandle || sameNativeHandle(session.observedNativeHandle, session.nativeHandle)) ? session.nativeHandle : undefined
     const textInputSource = rejoiningFrozenPlan ? frozen.intent?.textInputSource
       : textHandle ? { providerId: textHandle.providerId, nativeSessionId: textHandle.sessionId } : undefined
-    const freezeIntent = (selectedPlan: AgentPromptInputPlan | AgentNativePromptInputPlan) => normalizePromptInputIntent({
+    const freezeIntent = (selectedPlan: AgentPromptInputPlan | AgentNativePromptInputPlan, wire = prompt, imageDelivery?: 'file-references') => normalizePromptInputIntent({
       run: { ...session.run }, ownerInstanceId: this.deps.kernel.identity().daemonInstanceId,
-      prompt, plan: selectedPlan, execution,
+      prompt: wire, plan: selectedPlan, execution,
+      ...(imageDelivery ? { imageDelivery } : {}),
       ...(messageId === undefined ? {} : { messageId }),
       ...(textInputSource ? { textInputSource } : {}),
       ...(admissionIntent ? { admissionIntent: structuredClone(admissionIntent) } : {}),
@@ -935,7 +936,7 @@ export class AgentPromptSubmissionCoordinator {
           if (!context.nativeActor || context.nativeActor.protocolId !== managedPlan.protocolId ||
               context.nativeActor.actorId !== managedPlan.actorId || target.expectedTurnId !== managedPlan.expectedTurnId ||
               !managed?.prepareInput) throw new AgentMuxError('The original ACP input target changed.', 'AGENT_NATIVE_INPUT_UNAVAILABLE')
-          return managed.prepareInput({ ...context, nativeActor: context.nativeActor }, managedPlan, { hasImages: Boolean(message.inputImages?.length) })
+          return managed.prepareInput({ ...context, nativeActor: context.nativeActor }, managedPlan)
         }
         return provider.prepareNativeInput!(context, { ...target.source,
           ...(target.expectedTurnId === undefined ? {} : { expectedTurnId: target.expectedTurnId }), ...(queueOnly ? { idleOnly: true } : {}),
@@ -946,33 +947,12 @@ export class AgentPromptSubmissionCoordinator {
             prepared.plan.expectedTurnId !== target.expectedTurnId ||
             prepared.plan.operation !== operation && !(allowIdleQueue && prepared.plan.operation === 'queue-idle')) throw new AgentMuxError(
           'The prepared native plan does not address the original source and input operation. No input was sent.', 'AGENT_NATIVE_INPUT_UNAVAILABLE')
-        await observeInput(diagnostic, 'provider-verify', () => prepared.assertCurrent())
-        let images: readonly AgentProviderPromptImage[] | undefined
-        const inputImages = managedPlan || prepared.images ? message.inputImages : undefined
-        if (inputImages?.length) {
-          const unavailable = new AgentMuxError('The original selected images could not be read on this Run. The original input remains available.',
-            'AGENT_PROMPT_IMAGE_UNAVAILABLE', undefined, { disposition: 'not_applied', confirmedInputBytes: 0 })
-          const body = message.userContent
-          if (body === undefined) throw unavailable
-          const bodyRevision = fileUploadRevision(new TextEncoder().encode(body))
-          if (inputImages.some(image => image.upload.hostId !== session.hostId || !inputImageMatches(image, inputKey, body, bodyRevision))) throw unavailable
-          // The private actor and original ACP request each encode these in one bounded JSON frame.
-          // Allow for the command envelope and per-image JSON/MIME metadata in addition to content.
-          const imageBytes = inputImages.reduce((bytes, image) => bytes + 4 * Math.ceil(image.upload.byteLength / 3) + 256, 0)
-          if (Buffer.byteLength(JSON.stringify(prompt)) + imageBytes + 4096 > AGENTMUX_RPC_MAX_MESSAGE_BYTES) throw new AgentMuxError(
-            'The selected images exceed the native input transport budget. The original input remains available.',
-            'AGENT_PROMPT_IMAGE_BUDGET_EXCEEDED', undefined, { disposition: 'not_applied', confirmedInputBytes: 0 })
-          images = await observeInput(diagnostic, 'provider-prepare', async () => {
-            const original = []
-            for (const image of inputImages) {
-              signal?.throwIfAborted()
-              const resource = await readOriginalInputImage(this.deps.inputResources, image.upload, FILE_UPLOAD_MAX_BYTES)
-              if (resource.status !== 'available') throw unavailable
-              original.push({ dataBase64: resource.dataBase64, mimeType: resource.mimeType })
-            }
-            return original
-          })
-        }
+        const capabilities = await observeInput(diagnostic, 'provider-verify', () => prepared.assertCurrent())
+        const selectedImages = message.inputImages
+        const imagePacket = selectedImages?.length ? await observeInput(diagnostic, 'provider-prepare', () => prepareNativeInputImages(this.deps.inputResources, {
+          prompt, body: message.userContent, selected: selectedImages, hostId: session.hostId, key: inputKey,
+          supportsImages: Boolean(prepared.images || capabilities?.images), frozen: control?.frozenImageWire, signal
+        })) : undefined
         // The exact Provider queue arbitrates idle dispatch atomically; a screen cannot renew a consumed boundary.
         nativeFutureAdmissionReady = nativeIdleOnly && prepared.plan.operation === 'queue-idle'
         await observeInput(diagnostic, 'provider-verify', () => assertNativeIdle())
@@ -982,7 +962,7 @@ export class AgentPromptSubmissionCoordinator {
           'The original native carrier preparation changed. Keep its original gate and plan.', 'AGENT_PROMPT_SOURCE_CHANGED')
         const frozenPlan = carrier?.kind === 'native' ? carrier.plan : freshPlan
         selectedCarrier = { kind: 'native', plan: frozenPlan }
-        const intent = freezeIntent(frozenPlan)
+        const intent = freezeIntent(frozenPlan, imagePacket?.prompt, imagePacket?.imageDelivery)
         const claimed = await claimSession(session.agentSessionId, session.run, stored => {
           assertAdmission(stored)
           if (source && (!isDeepStrictEqual(defaultNativeSource(stored), source) || !sessionConversation && (admissionIntent?.kind !== 'exact-condition' ||
@@ -1017,7 +997,9 @@ export class AgentPromptSubmissionCoordinator {
           const current = await refreshSession(session.agentSessionId, session.run)
           if (!isDeepStrictEqual(current.promptCompletionAdmission, record.admission) || !isDeepStrictEqual(current.nativeActor, original.nativeActor) ||
               source && !isDeepStrictEqual(defaultNativeSource(current), source)) throw new AgentMuxError('The original native input claim changed.', 'STALE_AGENT_SESSION')
-          await observeInput(diagnostic, 'provider-verify', () => prepared.assertCurrent())
+          const currentCapabilities = await observeInput(diagnostic, 'provider-verify', () => prepared.assertCurrent())
+          if (imagePacket?.images && !prepared.images && !currentCapabilities?.images) throw new AgentMuxError(
+            'The original provider no longer confirms image input.', 'AGENT_PROMPT_IMAGE_UNAVAILABLE')
           await observeInput(diagnostic, 'provider-verify', () => assertNativeIdle())
           await assertRestoredInitialIdle()
           const currentRun = await observeInput(diagnostic, 'current-run', () => this.deps.kernel.status(run.runId))
@@ -1037,7 +1019,7 @@ export class AgentPromptSubmissionCoordinator {
             return stored
           }, expectedFutureIntent?.intentId, control?.authority?.binding)
           dispatchAttempted = true
-          result = await observeInput(diagnostic, 'provider-send', () => prepared.send(prompt, frozenPlan, images))
+          result = await observeInput(diagnostic, 'provider-send', () => prepared.send(intent.prompt, frozenPlan, imagePacket?.images))
         } catch (error) { failure = error }
         const next = structuredClone(record)
         if (next.admission.transport !== 'native') throw new AgentMuxError('Native input cannot settle PTY bytes.', 'AGENT_PROMPT_INPUT_UNCONFIRMED')
@@ -1055,6 +1037,9 @@ export class AgentPromptSubmissionCoordinator {
           Object.defineProperty(error, 'cause', { value: failure }); throw error
         }
         if (result.outcome === 'not-applied') throw new AgentMuxError('The original native actor rejected this delivery attempt. Its receipt is retained; a saved input can be continued through its original input owner.', 'AGENT_PROMPT_INPUT_NOT_APPLIED', undefined, { disposition: 'not_applied', confirmedInputBytes: 0 })
+        if (imagePacket?.imageDelivery === 'file-references') this.deps.publisher.publish({ type: 'agent-error', agentSessionId: session.agentSessionId,
+          code: 'AGENT_PROMPT_IMAGES_SENT_AS_FILES', message: 'Native images were unavailable. The message was sent with references to the original files.',
+          evidence: { source: 'agentmux', observedAt: Date.now(), run: { ...session.run } } })
         return
       } finally {
         try { await observeInput(diagnostic, 'provider-cleanup', async () => { await prepared.dispose() }) }

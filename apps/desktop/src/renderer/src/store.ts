@@ -746,7 +746,7 @@ function reportRuntimeDiagnostic(event: RuntimeEvent): void {
     if (reportedRuntimeOperations.has(event)) return
     reportedRuntimeOperations.add(event)
   }
-  publishRuntimeObservation(state => projectErrorObservation(state, diagnostic.message, { kind: 'indeterminate', summary: diagnostic.summary,
+  publishRuntimeObservation(state => projectErrorObservation(state, diagnostic.message, { kind: diagnostic.kind ?? 'indeterminate', summary: diagnostic.summary,
     ...(diagnostic.subject ? { subject: diagnostic.subject } : {}),
     ...(diagnostic.runtimeOperation ? { runtimeOperation: diagnostic.runtimeOperation } : {}),
     ...(diagnostic.cause ? { cause: diagnostic.cause } : {}) }))

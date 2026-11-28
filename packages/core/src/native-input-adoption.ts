@@ -13,8 +13,8 @@ import type { ConversationNativeInputImage } from './conversation-stream.js'
 import type { AgentPromptInputKey } from './agent-prompt-condition.js'
 import type { AgentSessionHistoryItem, AgentSessionHistorySource, AgentPromptSubmissionRecord, AgentPromptMessageContent } from './types.js'
 
-function sameInputImages(message: AgentPromptMessageContent | undefined, actual: readonly ConversationNativeInputImage[], key: AgentPromptInputKey, hostId: string): boolean {
-  const expected = message?.inputImages ?? []
+function sameInputImages(message: AgentPromptMessageContent | undefined, actual: readonly ConversationNativeInputImage[], key: AgentPromptInputKey, hostId: string, imageDelivery?: 'file-references'): boolean {
+  const expected = imageDelivery === 'file-references' ? [] : message?.inputImages ?? []
   if (expected.length !== actual.length) return false
   if (!expected.length) return true
   const body = message?.userContent
@@ -64,7 +64,7 @@ export async function confirmNativeInputAdoption(item: AgentSessionHistoryItem, 
     const recordedImages = native?.images ?? []
     if (adopted && item.contentParts.length === 1 + recordedImages.length &&
         item.contentParts.slice(1).every(part => part.kind === 'resource' && part.resourceType === 'image') &&
-        sameInputImages(message, recordedImages, key, ref.hostId)) {
+        sameInputImages(message, recordedImages, key, ref.hostId, intent.imageDelivery)) {
       return { ...original, conversation: { ...conversation,
         nativeInput: { source, semanticItemId: item.id, messageId, textMessage: true,
           ...(recordedImages.length ? { images: recordedImages } : {}) }, adoptedInput: { key } } }
@@ -109,7 +109,7 @@ export async function confirmNativeInputAdoption(item: AgentSessionHistoryItem, 
     // An editable native queue entry adopts the frozen answer only while its
     // actual content still matches. A retained correlation alone is insufficient.
     const expectedImages = intent.message?.inputImages ?? [], recordedImages = native.images ?? []
-    const completeImages = sameInputImages(intent.message, recordedImages, key, ref.hostId)
+    const completeImages = sameInputImages(intent.message, recordedImages, key, ref.hostId, intent.imageDelivery)
     const frozenContent = completeImages && item.contentParts.length === (observation ? 1 : 1 + recordedImages.length) &&
       item.contentParts[0]?.kind === 'text' && item.contentParts[0].text === intent.prompt
     const nativeImage = item.kind === 'user-message' && item.contentParts.some(part => part.kind === 'resource' &&

@@ -1274,6 +1274,8 @@ export type AgentMuxAgentSession = {
       run: AgentMuxRunRef
       ownerInstanceId: string
       prompt: string
+      /** This native prompt carries verified file paths in place of image payloads. */
+      imageDelivery?: 'file-references'
       /** Stable original message identity, independent of the physical attempt. */
       messageId?: string
       /** Original saved source of an AMUX text message, independent of dispatch transport. */

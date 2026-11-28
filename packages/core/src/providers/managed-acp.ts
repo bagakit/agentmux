@@ -61,22 +61,20 @@ export function withManagedAcp(definition: AgentProviderDefinition, options: {
       source: 'acp',
       selects: selectsAcp,
       ...(options.supportsSteering ? { supportsSteering: true as const } : {}),
-      async prepareInput({ nativeActor, processId, signal }, plan, { hasImages }) {
+      async prepareInput({ nativeActor, processId, signal }, plan) {
         const { actorId, lifecycleOperationId, token } = nativeActor
         const identity = { actorId, lifecycleOperationId, processId }
-        const assertCurrent = async (): Promise<void> => {
+        const assertCurrent = async () => {
           signal.throwIfAborted()
           const snapshot = await acpActor.inspect(identity, token, signal)
           if (snapshot.state !== 'ready' || snapshot.sessionId !== plan.threadId) throw new AgentMuxError(
             'The original native ACP session could not confirm its input endpoint.', 'AGENT_ACP_ACTOR_UNCONFIRMED')
-          if (hasImages && !snapshot.promptImages) throw new AgentMuxError(
-            'The original ACP agent did not advertise image input. The original input remains available.',
-            'AGENT_ACP_PROMPT_CONTENT_UNSUPPORTED', undefined, { disposition: 'not_applied', confirmedInputBytes: 0 })
           if (plan.operation === 'steer') {
             if (!options.supportsSteering || snapshot.activePromptId !== plan.expectedTurnId) throw new AgentMuxError(
               'The original ACP turn is no longer confirmed for this message.', 'AGENT_ACP_STEERING_TARGET_CHANGED')
           } else if (snapshot.activePromptId !== undefined) throw new AgentMuxError(
             'The current ACP turn is still active.', 'AGENT_ACP_PROMPT_BUSY')
+          return snapshot.promptImages ? { images: true as const } : {}
         }
         return { plan, assertCurrent, dispose() {},
           async send(prompt, { clientCorrelation, ...frozen }, images) {
