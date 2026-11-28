@@ -102,7 +102,7 @@ export type ConversationWindowAssembly = { scopeKey: string; windowId: string; r
 // adding wire-visible properties. Copies and completed fragments remain strict.
 const parsedPages = new WeakSet<object>()
 const acceptedSnapshots = new WeakSet<ConversationWindowSnapshot>()
-const unitSizes = new WeakMap<ConversationUnit, number>()
+const unitSizes = new WeakMap<ConversationUnit | ConversationGroupEntry, number>()
 function ownsParsedPage(page: unknown): page is AgentConversationReadPage {
   return page !== null && typeof page === 'object' && parsedPages.has(page)
 }
@@ -171,7 +171,10 @@ export function consumeConversationWindowPage(page: AgentConversationReadPage, p
   }
   const appendGroup = (entry: ConversationGroupEntry) => {
     if (!outline || fragment || groupIds.has(entry.group.id)) return bad('Unexpected or repeated conversation group.')
-    groupIds.add(entry.group.id); hiddenRecords += entry.group.recordCount; length += bytes(entry)
+    const retained = unitSizes.get(entry)
+    const size = retained ?? bytes(entry)
+    if (retained === undefined) unitSizes.set(entry, size)
+    groupIds.add(entry.group.id); hiddenRecords += entry.group.recordCount; length += size
     if (hiddenRecords + recordIds.size > CONVERSATION_MAX_WINDOW_RECORDS || length > CONVERSATION_MAX_UNIT_BYTES || outline.length >= page.window.itemCount) return bad()
     outline.push(entry)
   }
