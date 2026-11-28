@@ -209,7 +209,7 @@ function relayRoutes(primary: ConnectionOffer['relay'], denied: Set<string>) {
   return { attempts, sockets }
 }
 
-it('the paired mobile foreground resumes its original consumer past a refusing standby with the same Run and byte cursor', async () => {
+it.each(['immediate', 'delayed'] as const)('the paired mobile foreground resumes its original consumer and byte cursor with %s old-reader release', async releaseMode => {
   const f = await actualRelayOwner(), { keyPair, offer } = f.options
   ports.pair = keyPair
   const refusing = { ...offer.relay, endpoint: offer.relay.endpoint.replace('127.0.0.1:', '127.0.0.2:') }
@@ -250,18 +250,35 @@ it('the paired mobile foreground resumes its original consumer past a refusing s
       .then(() => 'confirmed', () => 'unknown')
     await lostWrite.promise
     const editor = document.querySelector('[contenteditable="true"]')
-    await act(async () => { window.dispatchEvent(new Event('online')) })
-    await wait(() => expect(f.requests.filter(request => request.frame.method === 'runtime.events'),
-      'The original mobile consumer must open a new event reader on the standby').toHaveLength(2))
-    await wait(() => expect(f.requests.filter(request => request.frame.method === 'runtime.attachment-watch').at(-1)?.frame.params?.afterByte).toBe(3))
-    await wait(() => expect(restoredCursors).toEqual([3]))
+    const closing = new Map<WebSocket, () => void>()
+    const delayedCloses = releaseMode === 'delayed' ? f.activeSockets().map(socket => {
+      const close = socket.close.bind(socket)
+      return vi.spyOn(socket, 'close').mockImplementation((...args) => { closing.set(socket, () => close(...args)) })
+    }) : []
+    try {
+      await act(async () => { window.dispatchEvent(new Event('online')) })
+      await wait(() => expect(f.requests.filter(request => request.frame.method === 'runtime.events').length,
+        'The original mobile consumer must open a new event reader on the standby').toBeGreaterThan(1))
+      if (releaseMode === 'delayed') {
+        await wait(() => expect(f.replies.some(({ frame }) =>
+          (frame.error as { data?: { code?: string } } | undefined)?.data?.code === 'CONTROL_OWNER_BUSY')).toBe(true))
+        expect(closing.size).toBeGreaterThan(0)
+        expect(restoredCursors).toHaveLength(0)
+      }
+    } finally {
+      for (const spy of delayedCloses) spy.mockRestore()
+      for (const close of closing.values()) close()
+    }
+    await wait(() => expect(client.sessionObservation().state).toBe('ready'))
+    await wait(() => expect(restoredCursors, 'The original terminal must continue from its byte cursor after event admission').toEqual([3]))
+    expect(f.requests.filter(request => request.frame.method === 'runtime.attachment-watch').at(-1)?.frame.params?.afterByte).toBe(3)
     Reflect.get(f.host.client, 'acceptKernelEvent').call(f.host.client,
       { type: 'data', runId: 'run-caller', startByte: 3, endByte: 4, data: 'z', dataBytes: Uint8Array.of(122) })
     await wait(() => expect(nativeEvents).toEqual([{ startByte: 3, endByte: 4 }]))
     expect(attempts.filter(address => address !== offer.relay.endpoint)[0]).toBe(refusing.endpoint)
     expect(attempts).toContain(alternate.endpoint)
-    expect(f.requests.filter(request => request.frame.method === 'runtime.events').map(request => request.frame.params?.consumerId))
-      .toEqual([original.frame.params?.consumerId, original.frame.params?.consumerId])
+    expect(new Set(f.requests.filter(request => request.frame.method === 'runtime.events').map(request => request.frame.params?.consumerId)))
+      .toEqual(new Set([original.frame.params?.consumerId]))
     expect(ports.clients).toEqual([client])
     expect((await client.readAgentSession('caller'))?.run.runId).toBe('run-caller')
     expect(workface.recordIdentity()).toBe(originalRecord)
@@ -271,6 +288,30 @@ it('the paired mobile foreground resumes its original consumer past a refusing s
     unlisten()
     await act(async () => { await client.dispose() })
     expect(await pending).toBe('unknown')
+  } finally { await unmount() }
+})
+
+it.each([1, 32])('the paired mobile healthy check stays on one original reader with %i Sessions', async count => {
+  const sessionIds = ['caller', ...Array.from({ length: count - 1 }, (_, index) => `unrelated-${index}`)]
+  const f = await actualRelayOwner({ sessionIds }), { keyPair, offer } = f.options
+  ports.pair = keyPair
+  const alternate = { ...offer.relay, endpoint: offer.relay.endpoint.replace('127.0.0.1:', '127.0.0.2:') }
+  const { attempts } = relayRoutes(offer.relay, new Set())
+  const unmount = await mountConnection({ ...offer, alternateRelays: [alternate] })
+  try {
+    await wait(() => expect(ports.clients[0]?.sessionObservation().state).toBe('ready'))
+    const client = ports.clients[0]!, recheck = vi.spyOn(client, 'recheckRelayReader')
+    const original = f.requests.find(request => request.frame.method === 'runtime.events')!
+    const before = f.requests.length
+    await act(async () => {
+      window.dispatchEvent(new Event('online'))
+      document.dispatchEvent(new Event('visibilitychange'))
+    })
+    await expect(Promise.all(recheck.mock.results.map(({ value }) => value))).resolves.toEqual(['retained', 'retained'])
+    expect(f.requests.slice(before).filter(request => request.connection === original.connection).map(request => request.frame.method))
+      .toEqual(['runtime.owner.identity'])
+    expect(f.requests.slice(before).some(request => request.frame.method === 'runtime.bootstrap' || request.frame.method === 'runtime.events')).toBe(false)
+    expect(attempts).not.toContain(alternate.endpoint)
   } finally { await unmount() }
 })
 
