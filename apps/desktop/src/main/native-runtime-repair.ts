@@ -61,10 +61,10 @@ async function observeOriginal(operation: OriginalOperation): Promise<Extract<Na
   const fallback = { state: 'operation', operationId: operation.operationId, native: 'unknown', ui: 'unknown' } as const
   try {
     const result = await callRepairWorker(['inspect', operation.operationId, operation.reviewFile]) as {
-      operationId?: string; status?: string; native?: { status?: string }; ui?: { status?: string }; issue?: string
+      operationId?: string; status?: string; native?: { status?: string }; ui?: { status?: string; reason?: string }; issue?: string
     } | null
     if (result?.operationId !== operation.operationId) return fallback
-    const detail = typeof result.issue === 'string' ? result.issue : undefined
+    const detail = typeof result.issue === 'string' ? result.issue : result.ui?.reason
     const native = result.status === 'settled' && (result.native?.status === 'committed' || result.native?.status === 'unchanged')
       ? result.native.status : 'unknown'
     return { ...fallback, native, ui: result.ui?.status ?? 'unknown', ...(detail ? { detail } : {}) }

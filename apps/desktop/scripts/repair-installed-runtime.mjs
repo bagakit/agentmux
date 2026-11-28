@@ -191,7 +191,8 @@ export async function repairInstalledRuntime(reviewFile, operationId, {
   const result = {
     operationId, reviewDigest: original.reviewDigest, status: 'settled',
     native: transaction?.native ?? { status: 'unknown' },
-    ui: { status: transaction?.ui?.status ?? 'unknown' },
+    ui: { status: transaction?.ui?.status ?? 'unknown',
+      ...(typeof transaction?.ui?.reason === 'string' ? { reason: transaction.ui.reason } : {}) },
     ...(failure ? { issue: failure.message } : {})
   }
   let receipt
