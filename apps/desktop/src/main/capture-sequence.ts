@@ -1,4 +1,4 @@
-import { BrowserWindow, dialog, ipcMain, nativeTheme, nativeImage, screen, type IpcMainInvokeEvent } from 'electron'
+import { BrowserWindow, dialog, nativeTheme, nativeImage, screen, type IpcMainInvokeEvent } from 'electron'
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, readFile, writeFile, rename, link, unlink, open, stat } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -26,11 +26,8 @@ const message = (error: unknown) => error instanceof Error ? error.message : Str
 /** Desktop owns each original sequence, pixels and window. Recording never issues input to the captured app. */
 export class CaptureSequenceOwner {
   private records = new Map<string, Record>()
-  private windows = new WeakMap<Electron.WebContents, Record>()
   constructor(private readonly ports: { directory: string; home: string; appearance(): AppearanceConfig;
-    native(): Pick<NativeDesktop, 'captureScreenshot'>; select(mode: CaptureSequenceMode): Promise<Selection | null> }) {
-    ipcMain.handle(CAPTURE_SEQUENCE_CHANNEL, (event, action, input) => this.invoke(event, action, input))
-  }
+    native(): Pick<NativeDesktop, 'captureScreenshot'>; select(mode: CaptureSequenceMode): Promise<Selection | null> }) {}
   private directory(id: string) { return join(this.ports.directory, createHash('sha256').update(id).digest('hex')) }
   private liveProgress(record: Record) {
     const { requestId, state, issue, frames } = record.input!
@@ -128,7 +125,9 @@ export class CaptureSequenceOwner {
     return window
   }
   private observeWindow(record: Record, window: BrowserWindow) {
-    this.windows.set(window.webContents, record)
+    // The capture document can outlive a workbench. Keep its handler on its own
+    // WebContents so reopening the workbench never replaces another window's IPC.
+    window.webContents.ipc.handle(CAPTURE_SEQUENCE_CHANNEL, (event, action, input) => this.invoke(record, event, action, input))
     window.on('close', event => {
       if (record.window === window && !record.ending && record.input?.mode === 'scroll' && !['recording', 'stopping'].includes(record.receipt.state)) {
         event.preventDefault()
@@ -362,9 +361,8 @@ export class CaptureSequenceOwner {
     if (record.surface && record.input) { try { record.surface.begin(this.liveProgress(record)) } catch { record.surface.close(true) } }
     try { await this.persist(record) } catch (error) { console.warn('Capture sequence receipt:', error) }
   }
-  private async invoke(event: IpcMainInvokeEvent, action: string, input?: { requestId?: string; fps?: number; afterFrames?: number; image?: BrowserPng; data?: Uint8Array }): Promise<unknown> {
-    const record = this.windows.get(event.sender)
-    if (!record?.input || !record.window || record.window.isDestroyed() || record.window.webContents !== event.sender || event.senderFrame !== event.sender.mainFrame) throw new Error('This capture request does not belong to the original window.')
+  private async invoke(record: Record, event: IpcMainInvokeEvent, action: string, input?: { requestId?: string; fps?: number; afterFrames?: number; image?: BrowserPng; data?: Uint8Array }): Promise<unknown> {
+    if (!record.input || !record.window || record.window.isDestroyed() || record.window.webContents !== event.sender || event.senderFrame !== event.sender.mainFrame) throw new Error('This capture request does not belong to the original window.')
     if (action === 'load') return this.snapshot(record)
     if (input?.requestId !== record.receipt.operationId) throw new Error('Keep the exact original capture sequence.')
     if (action === 'inspect') {
