@@ -31,8 +31,8 @@ if (params.get('scene') === 'menu') {
     <Menu.Content className="tab-context-menu agent-region-menu" side="bottom" align="start"><WorkbenchMenuScope.Provider value={Menu}>
       <AgentMenuContent name="Mote dialogue and Threads" executorLabel="Claude" sessionId="preview-session" executionHost={{ id: 'local', label: 'This Mac', kind: 'local', configured: true, cwd: '/preview/repo' }} links={null}
         onHistory={() => {}} onTakeOver={() => {}} onLearn={() => {}} onRestart={() => {}} onStop={() => {}} onDerived={() => {}} onCustomize={() => {}}
-        extensions={{ controls: <Menu.Item className="tab-context-menu__item" data-preview-fork=""><ForkIcon size={14} /><span>Fork current conversation…</span></Menu.Item>,
-          forkAction: action => <Menu.Item className="tab-context-menu__item" data-derived-action={action.id}><DerivedIcon size={14} /><span>{action.label}…</span></Menu.Item> }} />
+        extensions={{ controls: { reason: null, control: <Menu.Item className="tab-context-menu__item" data-derive-trigger="" data-preview-fork=""><ForkIcon size={14} /><span>Fork current conversation…</span></Menu.Item> },
+          forkAction: action => ({ reason: null, control: <Menu.Item className="tab-context-menu__item" data-derive-trigger="" data-derived-action={action.id}><DerivedIcon size={14} /><span>{action.label}…</span></Menu.Item> }) }} />
     </WorkbenchMenuScope.Provider></Menu.Content></Menu.Root></div></DesktopClientUiProvider>))
 } else if (params.get('scene') === 'surface') {
   const executorId = actions[0]!.executorId!

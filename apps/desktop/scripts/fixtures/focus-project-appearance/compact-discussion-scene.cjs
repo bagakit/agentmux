@@ -15,6 +15,7 @@ module.exports = async function captureCompactDiscussion({win,read,click,frame,u
     return { actions:rect(actions), preview:rect(panel) }
   })()`)
   const bounds = selector => read(`(()=>{const r=document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();return{width:r.width,x:r.x+r.width/2,y:r.y+r.height/2}})()`)
+  const menuWidth = selector => read(`(()=>{const {left,width}=document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();return{left,width}})()`)
   const move = async selector => {
     const {x,y} = await bounds(selector)
     await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent',{type:'mouseMoved',x,y})
@@ -31,7 +32,7 @@ module.exports = async function captureCompactDiscussion({win,read,click,frame,u
   const openAgentMenu = async selector => {
     const {x,y} = await bounds(selector)
     for (const type of ['mousePressed','mouseReleased']) await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent',{type,button:'right',x,y,clickCount:1})
-    await until('the original Agent Derive menu is visible',()=>deriveLook(agentMenu))
+    await until('the original Agent Derive menu is visible',()=>read(`Boolean(document.querySelector('${agentMenu} .derive-panel__action-row'))`))
     await until('Agent Derive menu has reached its resting appearance',()=>read(`(()=>{
       const menu = document.querySelector(${JSON.stringify(agentMenu)})
       for (let node=menu;node;node=node.parentElement) {
@@ -119,12 +120,20 @@ module.exports = async function captureCompactDiscussion({win,read,click,frame,u
   assert.equal(await read(`document.querySelectorAll('${menu} input,${menu} [data-focus-project-appearance],${menu} .focus-project-preferences__actions').length`),0,'Default actions are not a settings form')
   assert.equal(await read(`document.querySelector('${menu} [aria-label="Project appearance"]').getAttribute('aria-expanded')`),'false')
   await frame('dark-compact-default-1440.png','Compact original actions beside the actual selected card','menu')
+  assert.equal(await read(`Boolean(document.querySelector('${menu} .derive-panel__preview'))`),false,'A pointer-opened Project menu starts without a preview')
+  const projectIdle = await menuWidth(menu)
   assert.ok(await read(`document.querySelector('${menu}').textContent.includes('Derive')`), 'The group menu names Derive directly')
   assert.equal(await read(`document.querySelector('${analyze}').title`),'','Full prompt replaces the native tooltip')
   await move(analyze)
   await until('the complete original prompt appears beside the actions', () => previewLayout())
   const wideLayout = await previewLayout()
   assert.ok(wideLayout.preview.x >= wideLayout.actions.right, JSON.stringify(wideLayout))
+  assert.deepEqual(await menuWidth(menu),projectIdle,'Opening the right pane keeps the Project menu in place')
+  const actionPoint = await bounds(analyze)
+  for (const x of [wideLayout.actions.right - 1, wideLayout.preview.x + 2]) {
+    await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent',{type:'mouseMoved',x,y:actionPoint.y})
+    assert.ok(await previewLayout(),'The pointer has a continuous path across the active row and preview')
+  }
   await move(`${preview} .mote-task-prompt__body`)
   await until('one original action remains associated with the right pane', () => read(`(()=>{
     const actions = [...document.querySelectorAll('${menu} .mote-task-action__button')]
@@ -136,6 +145,10 @@ module.exports = async function captureCompactDiscussion({win,read,click,frame,u
   const hoveredText = await read(`document.querySelector('${preview} .mote-task-prompt__body').textContent`)
   assert.ok(hoveredText.length > 45,'The right column contains the full production instruction')
   result.scenarios.push({ label:'Actual Derive columns and retained hover target', ...wideLayout })
+  await move(`${menu} .derive-panel__heading`)
+  await until('preview closes when the pointer leaves the rows and reading pane',()=>read(`!document.querySelector('${menu} .derive-panel__preview')`))
+  await move(analyze)
+  await until('pointer restores the selected instruction',()=>previewLayout())
   const textLine = await read(`(()=>{
     const range=document.createRange(), text=document.querySelector('${preview} .mote-task-prompt__body').firstChild
     range.setStart(text,0);range.setEnd(text,6)
@@ -156,8 +169,24 @@ module.exports = async function captureCompactDiscussion({win,read,click,frame,u
   await frame('dark-prompt-editor-1440.png','The explicit edit button opens a focused editor without sending','menu',true)
   await close()
   await openAgentMenu(selected)
+  assert.equal(await read(`Boolean(document.querySelector('${agentMenu} .derive-panel__preview'))`),false,'A pointer-opened Agent menu starts without a preview')
+  await frame('dark-derive-agent-idle-1440.png','Agent context menu at rest, with Derive details collapsed','agent-menu')
+  const agentIdle = await menuWidth(agentMenu)
+  const fork = `${agentMenu} [data-current-fork-action]`
+  const forkReason = 'This Provider does not support forking its current conversation.'
+  assert.equal(await read(`document.querySelector('${fork}').getAttribute('aria-disabled')`),'true')
+  assert.equal(await read(`document.querySelector('${agentMenu} .derive-panel__actions').textContent.includes(${JSON.stringify(forkReason)})`),false)
+  await move(fork)
+  await until('the original unavailable reason is in the right pane',()=>read(`document.querySelector('${agentMenu} .derive-panel__preview')?.textContent.includes(${JSON.stringify(forkReason)})`))
+  assert.deepEqual(await menuWidth(agentMenu),agentIdle,'Opening the right pane keeps the Agent menu in place')
+  await frame('dark-derive-fork-unavailable-1440.png','The unavailable Fork has one compact row and its official reason in the reading pane','agent-menu',true)
+  await move(`${agentMenu} .derive-panel__heading`)
+  await until('the Agent preview closes when the pointer leaves Derive',()=>read(`!document.querySelector('${agentMenu} .derive-panel__preview')`))
+  await move(`${agentMenu} .derive-panel__action-row:first-child [data-derive-trigger]`)
+  await until('the original enabled Agent action is previewed',()=>read(`Boolean(document.querySelector('${agentMenu} [data-derive-preview="take-over"]'))`))
+  await until('the previewed row has reached its resting color',()=>read(`!document.querySelector('${agentMenu} [data-derive-previewing] > [data-derive-trigger]').getAnimations().length`))
+  await frame('dark-derive-agent-1440.png','Agent menu uses the same title, action density and reading layout as its project','agent-menu',true)
   const agentDerive = await deriveLook(agentMenu)
-  await frame('dark-derive-agent-1440.png','Agent menu uses the same title, action density and reading layout as its project','agent-menu')
   assert.deepEqual(agentDerive,projectDerive,'Both Focus menus use the same measured title, width, columns and active row')
   result.scenarios.push({label:'Matched Focus Agent and project Derive geometry',agentDerive,projectDerive})
   await closeAgentMenu()
@@ -166,10 +195,12 @@ module.exports = async function captureCompactDiscussion({win,read,click,frame,u
   await until('narrow selected original card is reachable',()=>read(`(()=>{const e=document.querySelector('${selected}'),r=e.getBoundingClientRect();return e.classList.contains('is-selected')&&e.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))})()`))
   await frame('light-selected-cards-420.png','Actual selected card remains distinct in the narrow original board','selected')
   await openAgentMenu(selected)
+  await move(fork)
+  await until('narrow Agent menu shows the unavailable action preview',()=>deriveLook(agentMenu))
   const narrowAgent = await deriveLook(agentMenu)
-  assert.equal(narrowAgent.columns.split(' ').length,1,'The narrow viewport stacks the Derive reading pane')
+  assert.equal(await read(`document.querySelector('${agentMenu} .derive-panel__preview').hasAttribute('popover')`),false,'The narrow viewport stacks the Derive reading pane')
   assert.ok(narrowAgent.width<=420-16,'Narrow Agent menu stays within the real window')
-  await frame('light-derive-agent-420.png','Narrow Agent menu retains the stacked action and reading section','agent-menu')
+  await frame('light-derive-agent-420.png','Narrow Agent menu retains the stacked action and reading section','agent-menu',true)
   await closeAgentMenu()
   await open()
   await click('[aria-label="Project appearance"]')
@@ -183,6 +214,9 @@ module.exports = async function captureCompactDiscussion({win,read,click,frame,u
   await read(`document.querySelector('${analyze}').scrollIntoView({block:'nearest'})`);await settle()
   await move(analyze)
   await until('short menu has the requested prompt',()=>read(`Boolean(document.querySelector('${preview}'))`))
+  await read(`document.querySelector('${analyze}').focus({preventScroll:true})`)
+  await key('ArrowRight')
+  await until('short menu keeps the reading pane focused for scrolling',()=>read(`document.activeElement.matches('${preview} [data-derive-preview-focus]')`))
   await read(`document.querySelector('${preview}').scrollIntoView({block:'nearest'})`);await settle()
   const short = await read(`(()=>{const e=document.querySelector('${menu}'),r=e.getBoundingClientRect();return{top:r.top,bottom:r.bottom,scroll:e.scrollHeight,client:e.clientHeight}})()`)
   assert.ok(short.top>=8&&short.bottom<=252,'Original compact menu fits the short viewport')
@@ -190,7 +224,7 @@ module.exports = async function captureCompactDiscussion({win,read,click,frame,u
   await frame('light-compact-short.png','Short viewport retains ordinary actions and their natural scrollport','menu')
   await click(`${preview} button`)
   await until('short prompt editor is focused',()=>read(`document.activeElement.matches('${editor}')`))
-  await read(`document.querySelector('[data-prompt-editor] .mote-task-prompt__actions').scrollIntoView({block:'nearest'})`);await settle()
+  await read(`document.querySelector('[data-prompt-editor] .derive-panel__editor-actions').scrollIntoView({block:'nearest'})`);await settle()
   await frame('light-short-edit-confirm.png','Short viewport scrolls to the clear edit and confirmation actions','menu')
   await close();win.setContentSize(420,900);await read("window.appearanceProof.theme('dark')");await settle()
   await win.webContents.debugger.sendCommand('Emulation.setTouchEmulationEnabled',{enabled:true,maxTouchPoints:1})

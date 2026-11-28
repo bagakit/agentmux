@@ -17,8 +17,8 @@ async function mount(props: Partial<Parameters<typeof AgentMenuContent>[0]> = {}
     <WorkbenchMenuScope.Provider value={Menu}><AgentMenuContent name="Original Agent" executorLabel="Executor" sessionId="canonical-agent"
       executionHost={{ id: 'local', label: 'This Mac', kind: 'local', configured: true, cwd: '/original' }} links={null}
       onTakeOver={() => {}} onLearn={() => {}} onRestart={() => {}} onStop={() => {}}
-      extensions={{ controls: <Menu.Item className="tab-context-menu__item">Fork current conversation…</Menu.Item>,
-        forkAction: action => <Menu.Item className="tab-context-menu__item" data-derived-action={action.id}>{action.label}…</Menu.Item> }}
+      extensions={{ controls: { reason: null, control: <Menu.Item className="tab-context-menu__item" data-derive-trigger="">Fork current conversation…</Menu.Item> },
+        forkAction: action => ({ reason: null, control: <Menu.Item className="tab-context-menu__item" data-derive-trigger="" data-derived-action={action.id}>{action.label}…</Menu.Item> }) }}
       {...props} /></WorkbenchMenuScope.Provider>
   </Menu.Content></Menu.Root>)
   return document.querySelector<HTMLElement>('[data-product-menu]')!
@@ -47,11 +47,13 @@ it('previews exact saved instructions by pointer or keyboard and returns from th
   const action = root.querySelector<HTMLElement>('[data-derived-action="review"]')!
   const fork = root.querySelector<HTMLElement>('[data-derived-action="retry"]')!
   const preview = () => root.querySelector<HTMLElement>('[aria-label="Action preview"] [role="region"]')!
-  expect(preview().textContent).toBe('A new Agent you choose reads the original work and continues it.')
+  expect(preview()).toBeNull()
   await act(async () => action.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' })))
   expect(preview().textContent).toBe(review.instruction)
   await act(async () => preview().dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse', relatedTarget: action })))
   expect(preview().textContent).toBe(review.instruction)
+  await act(async () => preview().dispatchEvent(new PointerEvent('pointerout', { bubbles: true, pointerType: 'mouse', relatedTarget: root })))
+  expect(preview()).toBeNull()
   await act(async () => fork.focus())
   expect(preview().textContent).toBe(retry.instruction)
   await act(async () => fork.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true })))
@@ -67,6 +69,17 @@ it('previews exact saved instructions by pointer or keyboard and returns from th
   await act(async () => preview().dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true })))
   expect(document.activeElement).toBe(touchPreview)
   expect(onDerived).not.toHaveBeenCalled()
+})
+
+it('keeps the exact Fork availability reason in its preview', async () => {
+  useAppStore.setState({ config: { ...useAppStore.getState().config!, agentDerivedActions: {} } })
+  const reason = 'The original native conversation has not been observed.'
+  const root = await mount({ extensions: { controls: { reason, control: <Menu.Item aria-disabled="true" data-derive-trigger="">Fork current conversation…</Menu.Item> } } })
+  const fork = root.querySelector<HTMLElement>('[aria-disabled="true"]')!
+  expect(root.textContent).not.toContain(reason)
+  await act(async () => fork.focus())
+  expect(root.querySelector('.derive-panel__actions')?.textContent).not.toContain(reason)
+  expect(root.querySelector('[aria-label="Action preview"] [role="region"]')?.textContent).toBe(reason)
 })
 
 it('a read-only view shows no custom action and keeps official visibility', async () => {

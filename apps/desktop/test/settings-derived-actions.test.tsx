@@ -80,9 +80,9 @@ it('adds a custom action from an example, edits it and saves it as the user\'s o
   // The placement preview is the real derived group in miniature, with this action marked current.
   const preview = pane().querySelector('[aria-label="Single Agent menu preview"]')!
   expect(preview.querySelector('[data-derive-previewing]')!.textContent).toBe('Review this work…')
-  expect([...preview.querySelectorAll('.derive-panel__actions button')].map(item => item.textContent)).toEqual(['Take over', 'Fork current conversation…', 'Pass on experience', 'Review this work…'])
+  expect([...preview.querySelectorAll('.derive-panel__actions [data-derive-trigger]')].map(item => item.textContent)).toEqual(['Take over', 'Fork current conversation…', 'Pass on experience', 'Review this work…'])
   expect(preview.querySelector('.derive-panel__instruction')?.textContent).toBe('Review the changes. Do not edit files.')
-  await act(async () => preview.querySelector<HTMLButtonElement>('.derive-panel__actions button')!.focus())
+  await act(async () => preview.querySelector<HTMLButtonElement>('.derive-panel__actions [data-derive-trigger]')!.focus())
   expect(preview.querySelector('.derive-panel__instruction')?.textContent).toBe('A new Agent you choose reads the original work and continues it.')
   expect((await f.disk()).agentDerivedActions).toBeUndefined()
   await save()
@@ -108,7 +108,7 @@ it('saves the chosen source count and previews the menus where the action is ava
   await act(async () => row('review').click())
   const sourceCount = (value: string) => pane().querySelector<HTMLInputElement>(`.derived-actions__scope-choices input[value="${value}"]`)!
   const preview = (name: string) => pane().querySelector(`.derive-panel[aria-label="${name}"]`)
-  const multiActions = () => [...preview('Focus selection menu preview')!.querySelectorAll('.derive-panel__actions button')].map(item => item.textContent)
+  const multiActions = () => [...preview('Focus selection menu preview')!.querySelectorAll('.derive-panel__actions [data-derive-trigger]')].map(item => item.textContent)
   expect(sourceCount('single').checked).toBe(true)
   expect(preview('Single Agent menu preview')?.textContent).toContain('Review…')
   expect(preview('Focus selection menu preview')).toBeNull()

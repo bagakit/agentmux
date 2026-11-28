@@ -1,0 +1,15 @@
+# Derive menu capture
+
+The private Electron App opens the Focus project menu through its three-dot button and the individual Agent menu through the original card's context gesture. Both paths use the [shared Derive presentation](../../../../../docs/design/presentation/agent-capabilities-and-messaging.md#共享-agent-菜单的动作层级) and the [original action owners](../../../../../docs/design/behavior/agent-capabilities-and-messaging.md#agent-派生动作).
+
+Run from the repository root.
+
+```sh
+node apps/desktop/scripts/capture-focus-project-appearance.mjs --evidence .tmp/derive-menu-visual --group-compact
+```
+
+- Open both menus with the pointer away from Derive. Hover actions without shifting the menu, move into the reading pane, then move away. The unavailable Fork reveals its exact reason in the preview.
+- Read and select the original instructions. Open the editor and verify that editing leaves the delivery owner idle until explicit confirmation.
+- In narrow and short viewports, reach the stacked preview and editor with the keyboard or a dedicated touch control. Prepare the edited task in the original Launcher and verify its source reference.
+
+The receipt binds the actual Renderer and product CSS. The fixture uses controlled Runtime data and isolates PTY painting, so the proof covers presentation, navigation and the Renderer call path. Native Provider execution and the installed App require their own evidence.

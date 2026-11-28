@@ -85,6 +85,31 @@ async function showGroup() {
   const icons = ['object.list', 'action.inspect', 'object.notebook']
   expect([...document.querySelectorAll('[data-mote-task-action-id] > svg')].map(icon => icon.getAttribute('data-semantic-icon'))).toEqual(icons)
 }
+
+it('opens a project preview on demand and returns to the same action without delivering a task', async () => {
+  await showGroup()
+  const menu = document.querySelector<HTMLElement>('[data-focus-project-preferences]')!
+  const action = menu.querySelector<HTMLButtonElement>('[data-mote-task-action-id="analyze"]')!
+  const preview = () => menu.querySelector<HTMLElement>('[data-derive-preview-focus]')
+  expect(preview()).toBeNull()
+  await act(async () => action.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' })))
+  expect(preview()?.textContent).toBe(focusGroupTaskPrompt('analyze', 'mote'))
+  await act(async () => action.dispatchEvent(new PointerEvent('pointerout', { bubbles: true, pointerType: 'mouse', relatedTarget: menu })))
+  expect(preview()).toBeNull()
+  await act(async () => {
+    action.focus()
+    action.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
+  })
+  expect(document.activeElement).toBe(preview())
+  await click('[data-prompt-preview="analyze"] .mote-task-prompt__caption')
+  expect(menu.querySelector('.derive-panel__preview textarea')).toBe(document.activeElement)
+  expect(menu.querySelector('[data-prompt-preview]')).toBeNull()
+  await act(async () => [...menu.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Back')!.click())
+  expect(document.activeElement).toBe(action)
+  expect(preview()?.textContent).toBe(focusGroupTaskPrompt('analyze', 'mote'))
+  expect(useAppStore.getState().agentSteerQueues).toEqual({})
+})
+
 async function chooseNewAgent() {
   const chooser = document.querySelector<HTMLElement>('[aria-label^="Choose recipient:"]')!
   await act(async () => chooser.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' })))

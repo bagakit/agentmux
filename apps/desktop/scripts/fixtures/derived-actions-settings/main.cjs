@@ -36,10 +36,10 @@ app.whenReady().then(async () => {
     await evaluate('derivedVisual.appearance("light")')
     await capture('settings-both-light', 1250, 900)
     const preview = '[aria-label="Focus selection menu preview"]'
-    await ready(`document.querySelector(${JSON.stringify(preview)})?.querySelectorAll('.derive-panel__actions button').length >= 4`)
+    await ready(`document.querySelector(${JSON.stringify(preview)})?.querySelectorAll('.derive-panel__actions [data-derive-trigger]').length >= 4`)
     await evaluate(`document.querySelector(${JSON.stringify(preview)}).scrollIntoView({block:'center'})`)
     await capture('settings-shared-preview-light', 1250, 900)
-    await click(`${preview} .derive-panel__actions button`)
+    await click(`${preview} .derive-panel__actions [data-derive-trigger]`)
     await ready(`document.querySelector(${JSON.stringify(preview + ' .derive-panel__title')}).textContent === '找出可合并或收尾的任务'`)
     await capture('settings-both-narrow-light', 560, 860)
     await evaluate(`document.querySelector(${JSON.stringify(preview + ' .derive-panel__title')}).scrollIntoView({block:'center'})`)

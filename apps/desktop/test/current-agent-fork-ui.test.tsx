@@ -1,6 +1,6 @@
 import { fixturePath as _hygiene_fixturePath } from "../scripts/lib/fixture-values.mjs"
 // @vitest-environment happy-dom
-import { act, createElement, Fragment, useState } from 'react'
+import { act, createElement, useState } from 'react'
 import { flushSync } from 'react-dom'
 import type { Root } from 'react-dom/client'
 import { createClientUiRoot as createRoot } from './helpers/client-ui-render'
@@ -13,6 +13,7 @@ import { useAgentCurrentForkControls } from '../src/renderer/src/components/Agen
 import { OpenDestinationBar } from '../src/renderer/src/components/OpenDestinationBar'
 import { AgentOperationFeedback } from '../src/renderer/src/components/AgentOperationFeedback'
 import { AgentRegionHeader } from '../src/renderer/src/components/AgentRegionHeader'
+import { DeriveInstruction, DerivePanel } from '../src/renderer/src/components/DerivePanel'
 import { executionHostProjection } from '../src/renderer/src/lib/region-execution-host'
 import { WorkbenchMenuSubmit } from '../src/renderer/src/components/WorkbenchMenuScope'
 import * as DropdownMenu from '../src/renderer/src/components/HoverDropdownMenu'
@@ -49,9 +50,17 @@ afterEach(async () => {
 })
 function Surface({ value=session(),readOnly=false,derived }: {value?:CurrentForkSession;readOnly?:boolean;derived?:{id:string;label:string;instruction:string}}) {
   const actions=useAgentCurrentForkControls({session:value,linkOrigin:origin,readOnly})
+  const entries = (derived ? [undefined, derived] : [undefined]).flatMap(action => {
+    const fork = actions(undefined, action)
+    if (!fork) return []
+    return [{ id: action?.id ?? 'fork', label: action?.label ?? 'Fork current conversation', control: fork.control,
+      preview: () => <DeriveInstruction data-derive-preview-focus="" tabIndex={-1}>{fork.reason ?? action?.instruction}</DeriveInstruction> }]
+  })
   const [open,setOpen]=useState(true)
   setMenuOpen=setOpen
-  return createElement(Fragment,null,createElement(DropdownMenu.Root,{open,onOpenChange:setOpen},createElement(DropdownMenu.Trigger,null,'Information'),createElement(DropdownMenu.Content,null,createElement(WorkbenchMenuSubmit.Provider,{value:()=>setOpen(false)},actions(),derived?actions(undefined,derived):null))),createElement(AgentOperationFeedback,{subject:{hostId:value.control.hostId,agentSessionId:value.control.agentSessionId,regionId:origin.regionId}}))
+  return <><DropdownMenu.Root open={open} onOpenChange={setOpen}><DropdownMenu.Trigger>Information</DropdownMenu.Trigger><DropdownMenu.Content>
+    <WorkbenchMenuSubmit.Provider value={() => setOpen(false)}><DerivePanel entries={entries} /></WorkbenchMenuSubmit.Provider>
+  </DropdownMenu.Content></DropdownMenu.Root><AgentOperationFeedback subject={{ hostId: value.control.hostId, agentSessionId: value.control.agentSessionId, regionId: origin.regionId }} /></>
 }
 async function render(value=session(),readOnly=false){await act(async()=>root.render(createElement(Surface,{value,readOnly})));await reopenMenu() }
 async function click(text:string){const button=[...document.querySelectorAll<HTMLElement>('[role=menuitem],button')].find(one=>one.textContent?.trim()===text);expect(button,'Missing '+text).toBeTruthy();await act(async()=>button!.click()) }
@@ -128,7 +137,17 @@ it('unknown receipt survives menu dismissal, inspect is read only and never repe
   await render();await click('Fork current conversation…');await choose('right');await reopenMenu();const operationId=document.querySelector('[data-current-fork-operation]')!.getAttribute('data-current-fork-operation');expect(document.body.textContent).toContain('Response lost');await act(async()=>setMenuOpen(false));await act(async()=>new Promise(resolve=>setTimeout(resolve,25)));await act(async()=>setMenuOpen(true));await act(async()=>new Promise(resolve=>setTimeout(resolve,25)));expect(document.querySelector('[data-current-fork-operation]')?.getAttribute('data-current-fork-operation')).toBe(operationId);await click('Check fork operation');expect(execute.mock.calls.filter(([request])=>request.operation==='agent.open')).toHaveLength(1);expect(execute.mock.calls.at(-1)?.[0]).toMatchObject({operation:'space.inspect',target:{requestId:operationId}});expect(document.body.textContent).toContain('new-session');expect(document.body.textContent).toContain('Reminder unconfirmed')
 })
 it('unsupported, unknown and read-only explain the exact restriction without side effects',async()=>{
-  for(const [value,readonly,message] of [[session({capabilities:{}}),false,'does not support'],[session({nativeHandle:undefined}),false,'has not been observed'],[session({nativeSourceObservation:{state:'unknown'}}),false,'unconfirmed'],[session(),true,'read-only']] as const){await render(value,readonly);expect(document.body.textContent).toContain(message);await click('Fork current conversation…');expect(document.querySelector('[data-current-fork-review]')).toBeNull();expect(execute).not.toHaveBeenCalled()}
+  for (const [value, readonly, message] of [[session({capabilities:{}}),false,'does not support'],[session({nativeHandle:undefined}),false,'has not been observed'],[session({nativeSourceObservation:{state:'unknown'}}),false,'unconfirmed'],[session(),true,'read-only']] as const) {
+    await render(value, readonly)
+    const fork = document.querySelector<HTMLElement>('[data-current-fork-action]')!
+    expect(fork.getAttribute('aria-disabled')).toBe('true')
+    await act(async () => fork.focus())
+    expect(document.querySelector('[aria-label="Action preview"]')?.textContent).toContain(message)
+    expect(document.querySelector('.derive-panel__actions')?.textContent).not.toContain(message)
+    await click('Fork current conversation…')
+    expect(document.querySelector('[data-current-fork-review]')).toBeNull()
+    expect(execute).not.toHaveBeenCalled()
+  }
   expect(currentForkUnavailableReason(session(),{...origin,regionId:undefined},false)).toContain('exact original')
 })
 it('retains exact admitted operation before child creation and across controller remount',async()=>{
