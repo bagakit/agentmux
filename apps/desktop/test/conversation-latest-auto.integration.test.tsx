@@ -939,7 +939,7 @@ it('starts visible catch-up before a replacement watch is ready', async () => {
  } finally { releaseWatch() }
 })
 
-it('prepares the latest while reading history through the original public Reader', async () => {
+it.each(['original', 'replacement'] as const)('prepares the latest while reading history through the original public Reader (%s captured epoch)', async epoch => {
  const reference = { hostId: 'local', agentSessionId: sid }
  const read = vi.mocked(api.conversation.readAgentConversation)
  const changes = vi.mocked(api.conversation.readConversationChanges)
@@ -954,7 +954,10 @@ it('prepares the latest while reading history through the original public Reader
  }
  const present = (active: boolean) => act(async () => root.render(<HistoryConsumer active={active} />))
  await present(true)
- await waitReading(() => expect(view!.inspect()).toMatchObject({ inFlight: false, watch: { bound: true } }))
+ await waitReading(() => {
+  expect(view!.inspect()).toMatchObject({ inFlight: false, watch: { bound: true } })
+  expect(view!.snapshot!.scope.sources).toContainEqual({ kind: 'captured', epoch: expect.any(String) })
+ })
  const initial = view!.snapshot!, item = initial.units.flatMap(unit => unit.records).find(record => record.original.item.id === 'original-1')!
  await act(async () => { await view!.reveal({ record: item.reference!, revision: item.revision, frontier: initial.window.checkpoint }) })
  expect(view!.historical).toBe(true)
@@ -964,6 +967,12 @@ it('prepares the latest while reading history through the original public Reader
  await publish(60, 2)
  expect(read).toHaveBeenCalledTimes(hiddenReads)
  expect(changes).toHaveBeenCalledTimes(hiddenChanges)
+ // A nonempty native head can arrive before the retained captured epoch is verified.
+ const owner = epoch === 'original' ? store : new AgentMuxFileAgentSessionStore(join(directory, 'other', 'sessions.json'))
+ if (owner !== store) await owner.compareAndSwap(null, stored)
+ const opening = owner[readCapturedHistoryOpening].bind(owner), ready = Promise.withResolvers<void>()
+ bridgeCloses.push(() => ready.resolve())
+ vi.spyOn(store, readCapturedHistoryOpening).mockImplementationOnce(async (...args) => { await ready.promise; return opening(...args) })
  observe.mockImplementation(async (input, listener, options) => {
   const handle = await originalObserve(input, listener, options)
   if (input.view) onHistoricalChange = listener
@@ -972,7 +981,6 @@ it('prepares the latest while reading history through the original public Reader
  await present(true)
  await waitReading(() => expect(read.mock.calls.slice(hiddenReads).some(([input]) => Boolean(input.nativeSource && input.retainLatest))).toBe(true))
  await waitReading(() => expect(onHistoricalChange).toBeDefined())
- await flush()
  const headIndex = read.mock.calls.findIndex(([input], index) => index >= hiddenReads && Boolean(input.nativeSource && input.retainLatest))
  expect(read.mock.calls[0]![0].background).toBeUndefined()
  expect(read.mock.calls[headIndex]![0].background).toBe(true)
@@ -982,6 +990,24 @@ it('prepares the latest while reading history through the original public Reader
  expect(head.window.navigation.newer).toBeNull()
  expect(head.window.view).toBeTypeOf('string')
  expect(head.coverage.map(source => source.current)).not.toContain('unavailable')
+ expect(head.window.itemCount).toBeGreaterThan(0)
+ const cursor = head.coverage.find(row => row.source.kind === 'captured')?.gaps.find(gap => gap.code === 'AGENT_CONVERSATION_SOURCE_OPENING')?.continuation
+ expect(cursor).toBeTypeOf('string')
+ ready.resolve()
+ await flush()
+ expect(read.mock.calls[headIndex + 1]?.[0]).toMatchObject({ cursor, background: true })
+ const joined = await read.mock.results[headIndex + 1]!.value
+ expect(joined.window.id).toBe(head.window.id)
+ expect(view!.snapshot).toBe(historical)
+ if (epoch === 'replacement') {
+  expect(joined.scope).not.toEqual(historical!.scope)
+  expect(api.conversation.releaseConversationView).toHaveBeenCalledWith({ ...reference, view: head.window.view })
+  await act(async () => { await view!.returnToLatest() })
+  expect(view!.snapshot!.scope).toEqual(historical!.scope)
+  expect(container.textContent).toContain('Original reply 61')
+  return
+ }
+ expect(joined.scope).toEqual(historical!.scope)
  const body = container.querySelector<HTMLElement>('[data-native-record-id="original-1"] p')!
  expect(body).not.toBeNull()
  const selection = window.getSelection()!, range = document.createRange()
