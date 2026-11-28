@@ -16,7 +16,7 @@ const workfaces=process.argv[4]==='--workfaces', workfaceMutation=process.env.AG
 assert.ok(!workfaces || !workfaceMutation || workfaceMutation==='first-region-only', 'Known Focus workface mutation')
 const creationRelations=process.argv[4]==='--creation-relations', creationMutation=process.env.AGENTMUX_FOCUS_CREATION_MUTATION
 const cardRelations=process.argv[4]==='--card-relations', cardRelationMutation=process.env.AGENTMUX_FOCUS_CARD_RELATION_MUTATION
-assert.ok(!cardRelations || !cardRelationMutation || ['omit-return-arrow', 'detach-terminal', 'drop-route-reuse', 'dense-gutters', 'restore-middle-rail', 'short-arrow-approach'].includes(cardRelationMutation), 'Known Focus card relation mutation')
+assert.ok(!cardRelations || !cardRelationMutation || ['omit-return-arrow', 'detach-terminal', 'drop-route-reuse', 'dense-gutters', 'restore-middle-rail', 'short-arrow-approach', 'card-heading-flush'].includes(cardRelationMutation), 'Known Focus card relation mutation')
 const cardRecency=process.argv[4]==='--card-recency', recencyMutation=process.env.AGENTMUX_FOCUS_RECENCY_MUTATION
 assert.ok(!cardRecency || !recencyMutation || ['source-order', 'timeline-update-is-activity'].includes(recencyMutation), 'Known Focus recency mutation')
 const addressing=process.argv[4]==='--addressing'
@@ -360,6 +360,13 @@ try{
   });builder.onLoad({filter:/\.css$/},async({path})=>{
     if(!path.startsWith(root+'/')||path.includes('/node_modules/'))return
     const source=await readFile(path,'utf8'); inputs.set(path,hash(source))
+    if (cardRelations && cardRelationMutation === 'card-heading-flush' && path.endsWith('/styles/focus-context.css')) {
+      const original = '--focus-card-heading-gap: var(--sp-2);'
+      assert.equal(source.split(original).length, 2, 'One Cards heading gap')
+      const code = source.replace(original, '--focus-card-heading-gap: 0px;')
+      transformations.push({path:relative(root,path),mutation:cardRelationMutation,sourceSHA256:hash(source),loadedSHA256:hash(code)})
+      return { contents: code, loader: 'css' }
+    }
     if (path.endsWith('/styles/focus-context.css') && (cardRelations && cardRelationMutation === 'dense-gutters' || agentPins && pinMutation === 'dense-pin-gutters')) {
       const selector = '.focus-agent-pins > .focus-context-group__cards'
       const original = selector + ' {\n  gap: var(--focus-card-gap, var(--sp-3));'

@@ -77,7 +77,7 @@ module.exports = async function exerciseCardRelations({ win, read, until, settle
   const gutters = () => read(`(() => {
     const board = document.querySelector('.focus-project-lanes__rows')
     const lanes = [...board.querySelectorAll('.focus-project-lanes__groups')]
-    const rows = [], columns = [], groups = [], positions = []
+    const rows = [], columns = [], groups = [], headings = [], positions = []
     const measure = (elements, rowGaps, columnGaps) => {
       const boxes = [...elements].map(element => element.getBoundingClientRect()).filter(box => box.width && box.height)
       for (const [index, a] of boxes.entries()) for (const b of boxes.slice(index + 1)) {
@@ -87,6 +87,12 @@ module.exports = async function exerciseCardRelations({ win, read, until, settle
     }
     for (const lane of lanes) {
       measure(lane.children, [], groups)
+      for (const group of lane.children) {
+        const header = group.querySelector(':scope > .focus-context-group__header')?.getBoundingClientRect()
+        const first = group.querySelector('[data-focus-card-key]')?.getBoundingClientRect()
+        if (header?.height && first?.height) headings.push({bucket: group.dataset.bucket,
+          gap: first.top - header.bottom, budget: first.top - header.top})
+      }
       for (const grid of lane.querySelectorAll('.focus-context-group__cards')) {
         const cards = [...grid.children].filter(element => element.hasAttribute('data-focus-card-key'))
         measure(cards, rows, columns)
@@ -97,12 +103,16 @@ module.exports = async function exerciseCardRelations({ win, read, until, settle
       }
     }
     const minimum = values => values.length ? Math.min(...values) : null
-    return { row: minimum(rows), column: minimum(columns), group: minimum(groups), positions }
+    return { row: minimum(rows), column: minimum(columns), group: minimum(groups), headings, positions }
   })()`)
-  const expectGutters = ({ row, column, group }) => {
+  const expectGutters = ({ row, column, group, headings }) => {
     for (const [label, gap] of Object.entries({row, column, group})) {
       if (gap !== null) assert.ok(Math.abs(gap - 6) < .5, 'Actual Cards ' + label + ' gap is ' + gap + 'px, expected 6px')
     }
+    assert.ok(['attention', 'working', 'results', 'idle'].every(bucket => headings.some(heading => heading.bucket === bucket)),
+      'The exercised Cards show all four original status headings')
+    assert.ok(headings.every(({gap, budget}) => Math.abs(gap - 4) < .5 && Math.abs(budget - 24) < .5),
+      `Status headers leave a 4px strip within their 24px budget: ${JSON.stringify(headings)}`)
   }
   const expectDirectionalInk = edge => {
     assert.ok(edge.continuous, 'Paint a solid terminal over the dashed relationship')
@@ -297,6 +307,7 @@ module.exports = async function exerciseCardRelations({ win, read, until, settle
   assert.ok(narrowGutters.row && narrowGutters.column, 'Narrow Cards exercise real neighboring rows and columns')
   result.gutters = { wide: { row: wideGutters.row, column: wideGutters.column, group: wideGutters.group },
     narrow: { row: narrowGutters.row, column: narrowGutters.column, group: narrowGutters.group } }
+  result.statusHeadings = { wide: wideGutters.headings, narrow: narrowGutters.headings }
   await capture('focus-card-relations-narrow-light.png', 'Narrow light Focus Cards retain independent creation and communication lines')
   await read(`document.querySelector(${JSON.stringify(goal('coverage'))}).focus()`)
   const second = await expectMenu(['coverage-data'])
