@@ -9,6 +9,7 @@ import type { projectAgentActivityHistory } from '@agentmux/core/timeline'
 import type { ConversationProcessMember } from '@agentmux/client-ui/components/ConversationRecordSequence'
 
 export type ConversationVisibleShells = { feed: HTMLDivElement; sessionId: string; shells: Set<Element> }
+const measuredHeaderSizes = new WeakMap<HTMLElement, number>()
 
 /** Visibility updates belong to the ruler, not to the message rendering owner. */
 export function ConversationReadingRuler({ feedEl, sessionId, readingEnabled, rulerRecords, placed,
@@ -71,11 +72,10 @@ export function ConversationReadingRuler({ feedEl, sessionId, readingEnabled, ru
     }
     const ruler = feedEl.querySelector<HTMLElement>('.activity-ruler')
     let headerHeight = -1
-    let observer: IntersectionObserver
-    const observeViewport = (): void => {
-      if (!active) return
-      const height = Math.ceil(ruler?.getBoundingClientRect().height ?? 0)
-      if (height === headerHeight) return
+    let observer: IntersectionObserver | undefined
+    const observeViewport = (blockSize: number): void => {
+      const height = Math.ceil(blockSize)
+      if (!active || height === headerHeight) return
       headerHeight = height
       feedEl.style.setProperty('--activity-ruler-height', `${height}px`)
       observer?.disconnect()
@@ -87,11 +87,19 @@ export function ConversationReadingRuler({ feedEl, sessionId, readingEnabled, ru
       observer = current
       for (const node of mapping.keys()) observer.observe(node)
     }
-    observeViewport()
-    const resize = new ResizeObserver(observeViewport)
-    if (ruler) resize.observe(ruler)
+    const resize = ruler ? new ResizeObserver(([entry]) => {
+      if (!active || entry?.target !== ruler) return
+      const { blockSize } = entry.borderBoxSize[0]!
+      measuredHeaderSizes.set(ruler, blockSize)
+      observeViewport(blockSize)
+    }) : undefined
+    if (resize && ruler) resize.observe(ruler, { box: 'border-box' })
+    const previousSize = ruler && measuredHeaderSizes.get(ruler)
+    if (typeof previousSize === 'number') observeViewport(previousSize)
+    // A closed disclosure may not deliver a size, even though its conversation is visible.
+    else if (!ruler || ruler.closest('details:not([open])')) observeViewport(0)
     function unregister(node: Element): void {
-      observer.unobserve(node)
+      observer?.unobserve(node)
       mapping.delete(node)
       onscreen.delete(node)
     }
@@ -110,7 +118,7 @@ export function ConversationReadingRuler({ feedEl, sessionId, readingEnabled, ru
       if (group && children) records?.push(...children.values())
       if (!records?.length) { unregister(node); return }
       mapping.set(node, records)
-      observer.observe(node)
+      observer?.observe(node)
     }
     const selector = '[data-native-record-id], [data-native-step-id], [data-segment-key], [data-conversation-process-members] .wf-head'
       + (outline.size ? ', [data-deferred-process-id]' : '')
@@ -135,7 +143,7 @@ export function ConversationReadingRuler({ feedEl, sessionId, readingEnabled, ru
     mutations.observe(feedEl, { childList: true, subtree: true, attributes: true, attributeFilter: ['aria-expanded'] })
     return () => {
       active = false
-      mutations.disconnect(); resize.disconnect(); observer.disconnect()
+      mutations.disconnect(); resize?.disconnect(); observer?.disconnect()
       feedEl.style.removeProperty('--activity-ruler-height')
     }
   }, [rulerRecords, placed, feedEl, sessionId, readingEnabled])
