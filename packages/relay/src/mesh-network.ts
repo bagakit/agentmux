@@ -3,7 +3,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { WebSocket, WebSocketServer } from 'ws';
 import { SERVER_SOCKET_MAX_PAYLOAD } from './routing-server.js';
 import { meshCanonical, meshInteger, meshList, meshObject, meshString, parseRelayMeshConfiguration, parseRelayMeshRecord, parseRelayMeshRoute, relayMeshDialSystemCode, signMesh, verifyMesh, type RelayMeshConfiguration, type RelayMeshDialFailure, type RelayMeshDialIssue, type RelayMeshEndpoint, type RelayMeshObservation, type RelayMeshRecord, type RelayMeshRoute } from './mesh-protocol.js';
-import { compareRelayMeshDirectories, parseRelayMeshDirectory, parseRelayMeshNodeProfile, relayMeshPeerId, type RelayMeshDirectory, type RelayMeshNodeProfile, type RelayMeshPublishedNode, type RelayMeshPublisherEndpoint } from './mesh-protocol.js';
+import { compareRelayMeshDirectories, parseRelayMeshDirectory, parseRelayMeshNodeProfile, relayMeshPeerId, type RelayMeshDirectory, type RelayMeshNodeProfile, type RelayMeshPublishedNode, type RelayMeshPublisherEndpoint, type RelayMeshCircuitEdge } from './mesh-protocol.js';
 import { createMeshAdmission, MESH_ADMISSION_PATH, type MeshAdmissionDestination } from './mesh-admission.js';
 const directoryHeader = 'x-agentmux-mesh-directory';
 type NodeProfileBody = { networkId: string; peerId: string; publicKey: string; epoch: number; revision: number; profile: RelayMeshNodeProfile };
@@ -39,6 +39,7 @@ type Circuit = {
   circuitId: string;
   serverId: string;
   path: string[];
+  edges?: RelayMeshCircuitEdge[];
   socket: WebSocket;
 };
 type Open = {
@@ -788,7 +789,16 @@ export class RelayMeshNetwork {
       ws.terminate();
       throw failure();
     }
-    this.circuits.set(open.circuitId, { circuitId: open.circuitId, serverId: open.route.serverId, path: open.route.path, socket: ws });
+    const edges = this.config?.membership ? open.edges.map(({ connectionId }, index) => {
+      const source = open.route.path[index]!, target = open.route.path[index + 1]!;
+      const forward = this.records.get(source)?.neighbors.find(neighbor => neighbor.peerId === target && neighbor.connectionId === connectionId);
+      const reverse = this.records.get(target)?.neighbors.find(neighbor => neighbor.peerId === source && neighbor.connectionId === connectionId);
+      const transport = forward?.transport;
+      return { connectionId, ...(transport && transport.carrier === reverse?.transport?.carrier &&
+        transport.dialerPeerId === reverse.transport.dialerPeerId && [source, target].includes(transport.dialerPeerId) ? { transport } : {}) };
+    }) : undefined;
+    this.circuits.set(open.circuitId, { circuitId: open.circuitId, serverId: open.route.serverId, path: open.route.path,
+      ...(edges ? { edges } : {}), socket: ws });
     ws.once('close', () => { if (this.circuits.get(open.circuitId)?.socket === ws)
       this.circuits.delete(open.circuitId); });
   }

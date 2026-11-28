@@ -43,6 +43,8 @@ export interface RelayMeshConfiguration {
     acceptMembers: boolean;
   };
 }
+export type RelayMeshNeighborTransport = { carrier: 'ws' | 'wss'; dialerPeerId: string; observedAt: number };
+export type RelayMeshCircuitEdge = { connectionId: string; transport?: RelayMeshNeighborTransport };
 export type RelayMeshPublisherEndpoint = { runtimeId: string; daemonPublicKeyB64: string };
 export interface RelayMeshRecord {
   version: 1;
@@ -55,7 +57,7 @@ export interface RelayMeshRecord {
     peerEpoch: number;
     connectionId: string;
     rttMs: number;
-    transport?: { carrier: 'ws' | 'wss'; dialerPeerId: string; observedAt: number };
+    transport?: RelayMeshNeighborTransport;
   }[];
   publishers: {
     serverId: string;
@@ -104,6 +106,7 @@ export interface RelayMeshObservation {
     circuitId: string;
     serverId: string;
     path: string[];
+    edges?: RelayMeshCircuitEdge[];
   }[];
 }
 const fail = (): never => { throw new Error('Invalid Relay Mesh protocol or configuration.'); };
@@ -285,10 +288,17 @@ export function parseRelayMeshObservation(value: unknown): RelayMeshObservation 
   const records = meshList(p.records).map(parseRelayMeshRecord)
   const routes = meshList(p.routes).map(parseRelayMeshRoute)
   const circuits = meshList(p.circuits).map(value => {
-    const i = meshObject(value, ['circuitId', 'serverId', 'path'])
+    const i = meshObject(value, ['circuitId', 'serverId', 'path', 'edges'])
     const path = meshList(i.path).map(meshString)
     if (path.length < 2 || new Set(path).size !== path.length) fail()
-    return { circuitId: meshString(i.circuitId), serverId: meshString(i.serverId), path }
+    const edges = i.edges === undefined ? undefined : meshList(i.edges).map((value, index) => {
+      const edge = meshObject(value, ['connectionId', 'transport'])
+      const transport = edge.transport === undefined ? undefined : parseMeshNeighborTransport(edge.transport)
+      if (transport && transport.dialerPeerId !== path[index] && transport.dialerPeerId !== path[index + 1]) return fail()
+      return { connectionId: meshString(edge.connectionId), ...(transport ? { transport } : {}) }
+    })
+    if (edges && edges.length !== path.length - 1) return fail()
+    return { circuitId: meshString(i.circuitId), serverId: meshString(i.serverId), path, ...(edges ? { edges } : {}) }
   })
   const publishedNodes = p.publishedNodes === undefined ? undefined : meshList(p.publishedNodes).map(value => {
     const { peerId, viaPeerId, ...profile } = meshObject(value, ['peerId', 'viaPeerId', 'runtimeId', 'displayName', 'location']);
