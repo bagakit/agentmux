@@ -1,3 +1,4 @@
+import { WorkbenchSlot, WorkbenchSlotScope } from './WorkbenchSlot'
 import type { AppWindowDescriptor } from '@agentmux/core/control'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { workbenchReturnContext } from '../lib/workbench-return-context'
@@ -711,12 +712,12 @@ function WorkbenchRegionNode({ node, nodePath, tab, surfaceVisible, onDragging }
   surfaceVisible: boolean
   onDragging: (active: boolean) => void
 }) {
-  return node.type === 'leaf'
+  return <WorkbenchSlotScope generation={node.type}>{node.type === 'leaf'
     ? <WorkbenchRegionSlot regionId={node.regionId} />
     : <WorkbenchRegionBranch node={node} nodePath={nodePath} tab={tab} surfaceVisible={surfaceVisible} onDragging={onDragging}>
       <WorkbenchRegionNode node={node.first} nodePath={nodePath ? `${nodePath}.first` : 'first'} tab={tab} surfaceVisible={surfaceVisible} onDragging={onDragging} />
       <WorkbenchRegionNode node={node.second} nodePath={nodePath ? `${nodePath}.second` : 'second'} tab={tab} surfaceVisible={surfaceVisible} onDragging={onDragging} />
-    </WorkbenchRegionBranch>
+    </WorkbenchRegionBranch>}</WorkbenchSlotScope>
 }
 
 // 一格（leaf）单独成组件：消费键盘关格意图的 effect、以及「关这一格要不要确认」的决定，都得跑在组件顶层
@@ -732,7 +733,7 @@ function confirmedRegionTarget(regionTarget: WorkbenchViewTarget | undefined, ta
 }
 function WorkbenchRegionSlot({ regionId }: { regionId: string }) {
   const parent = useWorkbenchBrowserPresentation()
-  return <div id={`${parent.tabHostId}:region:${regionId}`} className="workbench-region-slot" />
+  return <WorkbenchSlot id={`${parent.tabHostId}:region:${regionId}`} className="workbench-region-slot" />
 }
 function WorkbenchRegionLeaf({ regionTarget, ...props }: WorkbenchRegionLeafProps) {
   useWorkbenchWindowRevision()
@@ -1046,16 +1047,17 @@ function WorkbenchRegionContent({
 
 /** Thin leaf destinations: all actions/content remain with the original Region owner. */
 function WorkbenchBrowserPresentationSlots({ tab, target, node, nodePath = '' }: { tab: WorkbenchTab; target: WorkbenchViewTarget; node: WorkbenchRegionLayoutNode; nodePath?: string }): ReactNode {
-  if (node.type === 'leaf') return tab.regions[node.regionId]?.kind === 'browser'
-    ? <div id={workbenchBrowserStageHostId(target, node.regionId)} className="workbench-region-slot" data-browser-occurrence-slot={node.regionId} />
-    : tab.regions[node.regionId]?.kind === 'agent'
-      ? <div id={workbenchSessionStageHostId(target, node.regionId)} className="workbench-region-slot" data-session-occurrence-slot={node.regionId} />
-    : <div role="status" className="workbench-restore-notice">This Region remains in its original work surface. Simultaneous live display is not available yet.</div>
-  return <WorkbenchRegionBranch className="workbench-browser-presentation-split"
-    node={node} nodePath={nodePath} tab={tab} surfaceVisible={target.visible !== false}>
-    <WorkbenchBrowserPresentationSlots tab={tab} target={target} node={node.first} nodePath={nodePath ? `${nodePath}.first` : 'first'} />
-    <WorkbenchBrowserPresentationSlots tab={tab} target={target} node={node.second} nodePath={nodePath ? `${nodePath}.second` : 'second'} />
-  </WorkbenchRegionBranch>
+  return <WorkbenchSlotScope generation={node.type}>{node.type === 'leaf'
+    ? tab.regions[node.regionId]?.kind === 'browser'
+      ? <WorkbenchSlot id={workbenchBrowserStageHostId(target, node.regionId)} className="workbench-region-slot" data-browser-occurrence-slot={node.regionId} />
+      : tab.regions[node.regionId]?.kind === 'agent'
+        ? <WorkbenchSlot id={workbenchSessionStageHostId(target, node.regionId)} className="workbench-region-slot" data-session-occurrence-slot={node.regionId} />
+        : <WorkbenchSlot unavailable={<div role="status" className="workbench-restore-notice">This Region remains in its original work surface. Simultaneous live display is not available yet.</div>} />
+    : <WorkbenchRegionBranch className="workbench-browser-presentation-split"
+      node={node} nodePath={nodePath} tab={tab} surfaceVisible={target.visible !== false}>
+      <WorkbenchBrowserPresentationSlots tab={tab} target={target} node={node.first} nodePath={nodePath ? `${nodePath}.first` : 'first'} />
+      <WorkbenchBrowserPresentationSlots tab={tab} target={target} node={node.second} nodePath={nodePath ? `${nodePath}.second` : 'second'} />
+    </WorkbenchRegionBranch>}</WorkbenchSlotScope>
 }
 
 /** Project the Store's accepted ratio into the existing PanelGroup, leaving drag commits with its owner. */
@@ -1369,13 +1371,13 @@ function PaneGroup({
             // 隐藏的格子退出可交互树：它仍在 DOM 里，但不该被 Tab 键走到、不该被搜索命中。
             inert={tab.id !== group.activeTabId}
           >
-            <div id={workbenchProjectionSlotId(viewHostPrefix, { displayWorkspaceId: workspaceId, groupId: group.id, tabId: tab.id })}
+            <WorkbenchSlot id={workbenchProjectionSlotId(viewHostPrefix, { displayWorkspaceId: workspaceId, groupId: group.id, tabId: tab.id })}
               data-workbench-tab-id={tab.id} data-workbench-group-id={group.id} className="workbench-tab-slot">
               {projection && group.activeTabId === tab.id && projection.unsupportedTabIds.has(tab.id)
                 ? <div role="status" className="workbench-restore-notice">This exact Tab is selected in more than one Group. Simultaneous live display is not available; its original content and references are kept.</div> : null}
               {!projection && tab.workspaceId !== workspaceId && group.activeTabId === tab.id && workbenchDisplayOccurrenceAmbiguous(layout, group.id, tab.id)
                 ? <div role="status" className="workbench-restore-notice">Original Tab retained · Select this exact Group to display its existing View here.</div> : null}
-            </div>
+            </WorkbenchSlot>
           </div>
         )) : !focusMoved && !showEmptySpace && !recoveryNotice ? (
           projection ? <div role="status" className="workbench-restore-notice">Select a Tab in this Zone to display its original content.</div>
@@ -1450,7 +1452,7 @@ function SplitNode({
 }) {
   if (node.type === 'leaf') {
     const group = layout.groups.find((candidate) => candidate.id === node.groupId)
-    return group ? (
+    return <WorkbenchSlotScope generation={group ? 'group' : 'empty'}>{group ? (
       <PaneGroup
         group={group}
         workspaceId={workspaceId}
@@ -1469,10 +1471,10 @@ function SplitNode({
         emptyZone={emptyZone}
         recoveryNotice={recoveryNotice}
       />
-    ) : null
+    ) : null}</WorkbenchSlotScope>
   }
   return (
-    <SplitBranch
+    <WorkbenchSlotScope generation="split"><SplitBranch
       node={node}
       nodePath={nodePath}
       workspaceId={workspaceId}
@@ -1489,7 +1491,7 @@ function SplitNode({
       onNewTab={onNewTab}
       emptyZone={emptyZone}
       recoveryNotice={recoveryNotice}
-    />
+    /></WorkbenchSlotScope>
   )
 }
 
@@ -1712,10 +1714,10 @@ function RetainedWorkbenchTab({ workspaceId, tabs, layout, original, targetTabId
         restore: 'Inspect an original Tab above, or reopen this Mote in Space.'
       } }} /> : null}
       {targetTabId ? <RetainedWorkbenchNotice workspaceId={workspaceId} targetTabId={targetTabId} available={Boolean(original)} visible={visible} /> : null}
-      {original ? <div id={`${viewHostPrefix}:${targetTabId}`} data-workbench-tab-id={targetTabId} className="workbench-tab-slot" />
-        : mote ? <ServiceWindowNotice notice={{ kind: 'indeterminate', notice: { step: 'Original discussions retained',
+      <WorkbenchSlot id={original ? `${viewHostPrefix}:${targetTabId}` : undefined} data-workbench-tab-id={targetTabId} className="workbench-tab-slot"
+        unavailable={mote ? <ServiceWindowNotice notice={{ kind: 'indeterminate', notice: { step: 'Original discussions retained',
           mode: 'Their last Agent location is not confirmed yet.', restore: 'The original Tabs remain available above.' } }} />
-        : <div className="pane-state"><strong>Choose a Tab</strong><span>Your existing work surfaces remain available.</span></div>}
+        : <div className="pane-state"><strong>Choose a Tab</strong><span>Your existing work surfaces remain available.</span></div>} />
     </div></div>
   </>
 }
@@ -2211,38 +2213,26 @@ export function WorkspaceWorkbench({
     {retainedNotice}
   </> : undefined
   if (!layout && viewOwnership !== 'owner' && !retainUnplacedTab && !showUnselectedBody) return projection ? <div className="workspace-workbench" data-workbench-pending-owner><div className="pane-body">{projectionState}</div></div> : null
-  if (layout && viewOwnership === 'projection' && projection?.entity.kind === 'region') {
+  if (layout && viewOwnership === 'projection' && (projection?.entity.kind === 'region' || projection?.entity.kind === 'tab')) {
+    const entity = projection.entity
     const reference = projection.selection.length === 1 ? projection.selection[0] : undefined
-    const confirmed = reference && reference.regionId === projection.entity.regionId && reference.displayWorkspaceId === workspaceId &&
-      tabs[reference.tabId]?.regions[reference.regionId] && layout.groups.some(group => group.id === reference.groupId && group.activeTabId === reference.tabId) &&
-      !projectionContext?.unsupportedTabIds.has(reference.tabId)
-    return <WorkbenchProjectionContext.Provider value={projectionContext}>
-      <div ref={workbenchRef} className="workspace-workbench">
-        {projectionHeader}
-        <div className="pane-body">{confirmed ? projectionNotice : projectionState}
-        {confirmed ? <div key={workbenchRegionProjectionSlotId(effectiveViewHostPrefix, reference)} id={workbenchRegionProjectionSlotId(effectiveViewHostPrefix, reference)}
-          data-workbench-tab-id={reference.tabId} data-workbench-group-id={reference.groupId} className="workbench-region-slot" />
-          : projectionNotice ? null : <SurfaceState role="status" title="Original Region retained" description="This Region is not confirmed here yet. Its content and reference are kept; choose its original location." />}
-        </div>
-      </div>
-    </WorkbenchProjectionContext.Provider>
-  }
-  // Tab-level callers supply their own title band. The original View owner still
-  // holds the Region tree; this exact slot does not recreate its Group chrome.
-  if (layout && viewOwnership === 'projection' && projection?.entity.kind === 'tab') {
-    const reference = projection.selection.length === 1 ? projection.selection[0] : undefined
-    const group = reference && layout.groups.find(group => group.id === reference.groupId)
-    const tab = tabs[projection.entity.tabId]
+    const tab = reference && tabs[reference.tabId]
     const confirmed = reference && tab && reference.displayWorkspaceId === workspaceId &&
-      reference.tabId === tab.id && group?.activeTabId === tab.id &&
-      !projectionContext?.unsupportedTabIds.has(tab.id)
+      (entity.kind === 'region' ? reference.regionId === entity.regionId && tab.regions[entity.regionId] : reference.tabId === entity.tabId) &&
+      layout.groups.some(group => group.id === reference.groupId && group.activeTabId === reference.tabId) &&
+      !projectionContext?.unsupportedTabIds.has(reference.tabId)
+    const slotId = confirmed ? entity.kind === 'region'
+      ? workbenchRegionProjectionSlotId(effectiveViewHostPrefix, reference)
+      : workbenchProjectionSlotId(effectiveViewHostPrefix, reference) : undefined
     return <WorkbenchProjectionContext.Provider value={projectionContext}>
       <div ref={workbenchRef} className="workspace-workbench">
         {projectionHeader}
         <div className="pane-body">{confirmed ? projectionNotice : projectionState}
-        {confirmed ? <div key={workbenchProjectionSlotId(effectiveViewHostPrefix, reference)} id={workbenchProjectionSlotId(effectiveViewHostPrefix, reference)}
-          data-workbench-tab-id={tab.id} data-workbench-group-id={reference.groupId} className="workbench-tab-slot" />
-          : projectionNotice ? null : <SurfaceState role="status" title="Original Tab retained" description="The exact Tab occurrence is not confirmed here. Its content and reference are kept; choose its original location." />}
+          <WorkbenchSlot id={slotId} generation={slotId} data-workbench-tab-id={reference?.tabId} data-workbench-group-id={reference?.groupId}
+            className={entity.kind === 'region' ? 'workbench-region-slot' : 'workbench-tab-slot'}
+            unavailable={projectionNotice ? null : entity.kind === 'region'
+              ? <SurfaceState role="status" title="Original Region retained" description="This Region is not confirmed here yet. Its content and reference are kept; choose its original location." />
+              : <SurfaceState role="status" title="Original Tab retained" description="The exact Tab occurrence is not confirmed here. Its content and reference are kept; choose its original location." />} />
         </div>
       </div>
     </WorkbenchProjectionContext.Provider>
@@ -2273,6 +2263,7 @@ export function WorkspaceWorkbench({
         <div className="workbench-layout-body" data-workbench-layout-state={showUnselectedBody || retainUnplacedTab && !bodyLayout ? 'parked' : undefined}
           aria-hidden={showUnselectedBody || retainUnplacedTab && !bodyLayout ? true : undefined} inert={showUnselectedBody || retainUnplacedTab && !bodyLayout}>
         <WorkbenchProjectionContext.Provider value={bodyContext}>
+        <WorkbenchSlotScope generation={!showUnselectedBody && bodyLayout ? 'layout' : 'empty'}>
         {!showUnselectedBody && bodyLayout ? <SplitNode
           node={bodyLayout.root}
           nodePath=""
@@ -2293,6 +2284,7 @@ export function WorkspaceWorkbench({
           recoveryNotice={contentNotice}
         /> : <><header className="pane-tabbar pane-tabbar--root">{leadingChrome}</header>
           <div className="pane-body">{retainedNotice ?? projectionState ?? <SurfaceState title="Original Tab retained" description="Workspace layout is still restoring" role="status" />}</div></>}
+        </WorkbenchSlotScope>
         </WorkbenchProjectionContext.Provider>
         </div>
       </div>

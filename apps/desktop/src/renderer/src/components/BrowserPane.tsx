@@ -1,3 +1,4 @@
+import { WorkbenchSlot } from './WorkbenchSlot'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { presentKnowledgeSurface } from '../lib/knowledge-surface-navigation'
 import { SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
@@ -155,7 +156,7 @@ function BrowserPresentationView({ presentation, primary, primaryHomeId, slotId,
     {!primary && renderFrame ? <StableWorkbenchView kind="region" homeId={`${presentation.stageHostId}:parked`} targetId={presentation.stageHostId}
       reference={presentation.occurrence.location} active={presentation.active} visible={presentation.visible}
       retainedRegionId={presentation.occurrence.location.regionId}>
-      <BrowserFrameSlot frame={frame} publish={setPlacement}>{renderFrame(<div id={slotId} className="workbench-region-slot" />, presentation.target)}</BrowserFrameSlot>
+      <BrowserFrameSlot frame={frame} publish={setPlacement}>{renderFrame(<WorkbenchSlot id={slotId} className="workbench-region-slot" />, presentation.target)}</BrowserFrameSlot>
     </StableWorkbenchView> : null}
     <StableWorkbenchView key="content" kind="region" homeId={`${slotId}:parked`} targetId={targetId}
       reference={presentation.occurrence.location} active={presentation.active} visible={presentation.visible}
@@ -1629,7 +1630,7 @@ function BrowserPaneContent({
   const contentSlot = (presentation: WorkbenchBrowserPresentation) => `browser-pane-content:${JSON.stringify([tab.regionId, tab.browserId, browserPresentationContentKey(presentation)])}`
   const panePresentations = renderPresentationFrame ? presentations : primary ? [primary] : []
   return <>
-    {primary ? <div id={primaryHomeId} className="workbench-region-slot" /> : panePresentations.length === 0 ? <BrowserPaneOccurrence render={renderPane} /> : null}
+    {primary ? <WorkbenchSlot id={primaryHomeId} className="workbench-region-slot" /> : panePresentations.length === 0 ? <BrowserPaneOccurrence render={renderPane} /> : null}
     {discussion.dialog}
     {creationOptions ? <BrowserAgentCreationOptionsDialog browserId={tab.browserId} context={creationOptions.context} hostLabel={creationOptions.hostLabel}
       ownerDocument={creationOptions.document} preparationIssue={creationOptions.preparationIssue} onClose={() => setCreationOptions(null)} onCreate={options => startBrowserAgent(creationOptions.target,
