@@ -680,6 +680,11 @@ export function ActivityView({
   }, [conversationReading?.enabled, readingWindow.newerOutside, readingWindow.historical,
     readingWindow.loading, readingWindow.error, recentNativePage, showJump, feedEl])
 
+  function deferredReadingTarget(step: HTMLElement): HTMLElement | null {
+    const title = step.querySelector<HTMLElement>('[data-observation-step-id]')
+    return title?.hidden ? step.querySelector(':scope > .wf-native-process__body') : title
+  }
+
   // This same exact rendered-record owner also serves closed Sessions with no Run.
   function locateLoadedRecord(sourceKey: string, isCurrent: () => boolean, focus = true): boolean {
     if (!readingEnabled || !feedEl?.isConnected || !isCurrent()) return false
@@ -689,7 +694,8 @@ export function ActivityView({
     if (owners.length !== 1) return false
     const node = owners[0]!
     if (node.closest('[hidden], [inert], [aria-hidden="true"]')) return false
-    const head = node.matches('.conversation-reply-observation, [data-deferred-process-id]')
+    const head = node.hasAttribute('data-deferred-process-id') ? deferredReadingTarget(node) ?? node
+      : node.matches('.conversation-reply-observation')
       ? node.querySelector<HTMLElement>('[data-observation-step-id]') ?? node
       : node.querySelector<HTMLElement>('.log-turn__head, .wf-tool-row') ?? node
     if (head.closest('[hidden], [inert], [aria-hidden="true"]')) return false
@@ -771,8 +777,10 @@ export function ActivityView({
       function check() {
         if (signal.aborted || !isCurrent() || !scope.isConnected) { finish(false); return }
         const step = [...scope.querySelectorAll<HTMLElement>('[data-deferred-process-id]')].find(node => node.dataset.messageSourceKey === sourceKey)
-        const button = step?.querySelector('[data-observation-step-id][aria-expanded="true"]')
-        if (button && !button.closest('[hidden], [inert], [aria-hidden="true"]')) finish(locateLoadedRecord(sourceKey, isCurrent, focus))
+        if (!step?.querySelector(':scope > .wf-native-process__body:not([hidden])')) return
+        const target = deferredReadingTarget(step)
+        if (target && !target.closest('[hidden], [inert], [aria-hidden="true"]') && target.getBoundingClientRect().height > 0)
+          finish(locateLoadedRecord(sourceKey, isCurrent, focus))
       }
       observer.observe(viewport, { childList: true, subtree: true, attributes: true, attributeFilter: ['aria-expanded', 'hidden', 'inert'] })
       signal.addEventListener('abort', cancel, { once: true })

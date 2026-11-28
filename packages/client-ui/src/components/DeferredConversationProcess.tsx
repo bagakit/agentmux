@@ -20,6 +20,7 @@ export function DeferredConversationProcess({ record, readDetail, renderDetail, 
   const [error, setError] = useState<string | null>(null), [loading, setLoading] = useState(false)
   const localBodyId = useId(), bodyId = disclosure?.stepGroup?.bodyId ?? localBodyId, key = record.presentationKey ?? record.id
   const expanded = located || (disclosure?.steps.get(key) ?? open)
+  const controlExpanded = disclosure?.stepGroup?.expanded ?? expanded
   const [deferred] = useState(() => record.deferred!)
   const header = record.original.kind === 'deferred' ? record.original.item : null
   useEffect(() => {
@@ -53,9 +54,9 @@ export function DeferredConversationProcess({ record, readDetail, renderDetail, 
     data-deferred-process-id={record.rawId}>
     <RecordedToolRow className="log-row" observation={{ id: record.rawId, title, source: header.kind === 'native' ? NATIVE_CONVERSATION_SOURCE : 'Captured record', persistentSource: true,
       ...(status ? { status } : {}), ...(time ? { recordedTime: time } : {}) }}
-      hidden={disclosure?.stepGroup?.headerHidden ?? false} missingStatusInDetails icon={<SemanticIcon name={icon} size={12} />} expanded={expanded} controls={disclosure?.stepGroup?.controls ?? bodyId}
-      onToggle={() => { setOpen(!expanded); disclosure?.onStepExpandedChange(key, !expanded) }} />
-    <div id={bodyId} className="wf-native-process__body" hidden={!expanded} inert={!expanded}>
+      hidden={disclosure?.stepGroup?.headerHidden ?? false} missingStatusInDetails icon={<SemanticIcon name={icon} size={12} />} expanded={controlExpanded} controls={disclosure?.stepGroup?.controls ?? bodyId}
+      onToggle={() => { setOpen(!controlExpanded); disclosure?.onStepExpandedChange(key, !controlExpanded) }} />
+    <div id={bodyId} className="wf-native-process__body" hidden={!expanded} inert={!expanded} tabIndex={disclosure?.stepGroup?.headerHidden ? -1 : undefined}>
       {loading ? <p role="status">Reading original process details…</p> : null}
       {error ? <p role="status">{error} <button type="button" onClick={() => { setError(null); retry(value => value + 1) }}>Retry original details</button></p> : null}
       {loaded?.map((snapshot, index) => <div key={deferred.records[index]!.id}>{renderDetail(snapshot)}</div>)}

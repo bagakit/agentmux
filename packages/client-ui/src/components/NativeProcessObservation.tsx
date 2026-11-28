@@ -81,11 +81,12 @@ export function NativeProcessObservation({ id, group, indexMember, hideGroupSumm
     adjacent!.keys.push(conversationPresentationKey(entry.record))
   }
   flush()
-  const shared = new Map<readonly string[], { disclosure: NonNullable<ConversationProcessProps['disclosure']>; controls: string }>()
+  const shared = new Map<readonly string[], { disclosure: NonNullable<ConversationProcessProps['disclosure']>; controls: string; expanded: boolean }>()
   if (disclosure) for (const keys of new Set(grouped.values())) {
-    const open = keys.some(key => disclosure.steps.get(key) === true)
+    const open = keys.some(key => key === locatedRecordId || disclosure.steps.get(key) === true)
     shared.set(keys, { controls: keys.map(key => `${processId}-${encodeURIComponent(key)}`).join(' '),
-      disclosure: { ...disclosure, steps: new Map(keys.map(key => [key, open])),
+      expanded: open,
+      disclosure: { ...disclosure,
         onStepExpandedChange: (_key, expanded) => { for (const key of keys) disclosure.onStepExpandedChange(key, expanded) } } })
   }
   const records = sourceRecords.filter(record => !conversationProcessPeer(record))
@@ -139,7 +140,7 @@ export function NativeProcessObservation({ id, group, indexMember, hideGroupSumm
       const bodyId = `${processId}-${encodeURIComponent(key)}`
       const stepDisclosure = common && members ? { ...common.disclosure, stepGroup: {
         headerHidden: members[0] !== key && !recordedProcessFailure(record), bodyId,
-        controls: common.controls
+        controls: common.controls, expanded: common.expanded
       } } : disclosure
       return <div key={key} className="native-process-observation__step" hidden={!expanded || !visible && !entry.hasMetrics} inert={!expanded || !visible && !entry.hasMetrics}>{item ? renderRecord(record, body =>
         <NativeProcessStep item={item} source={record.source.kind === 'native' ? record.source : undefined} {...(first?.startedAt === undefined ? {} : { origin: first.startedAt })}
@@ -164,6 +165,7 @@ export function NativeProcessStep({ item, source, origin, children, bodyOnly = f
 }) {
   const [localExpanded, setExpanded] = useState(false)
   const expanded = bodyOnly || (controlledExpanded ?? localExpanded)
+  const controlExpanded = stepGroup?.expanded ?? expanded
   const [readOnce, setReadOnce] = useState(expanded)
   useEffect(() => { if (expanded) setReadOnce(true) }, [expanded])
   const localBodyId = useId(), bodyId = stepGroup?.bodyId ?? localBodyId
@@ -182,15 +184,15 @@ export function NativeProcessStep({ item, source, origin, children, bodyOnly = f
       : call?.kind === 'tool-call' ? stepTitle(call.name, call.name, call.input, '')
         : item.title ?? (result?.name ? `${result.name} result` : result ? 'Tool result' : item.contentParts.some(part => part.kind === 'reasoning') ? 'Reasoning' : 'Recorded activity'), [item])
   function toggle(): void {
-    if (!expanded) setReadOnce(true)
-    setExpanded(!expanded)
-    onExpandedChange?.(!expanded)
+    if (!controlExpanded) setReadOnce(true)
+    setExpanded(!controlExpanded)
+    onExpandedChange?.(!controlExpanded)
   }
   return <div className="wf-native-process" data-native-step-id={item.id} data-body-only={bodyOnly ? '' : undefined}>
     {!bodyOnly ? <WorkflowToolRow observation={{ id: item.id, title, source: NATIVE_CONVERSATION_SOURCE, persistentSource: true,
       ...(status ? { status } : {}), ...(hasFailedResult ? { hasFailedResult } : {}), ...(time ? { recordedTime: time } : {}) }}
       className="log-row" icon={collaboration ? <SemanticIcon name="object.collaboration" size={12} /> : <SemanticIcon name={call ? 'conversation.tool-call' : item.contentParts.some(part => part.kind === 'tool-result') ? 'conversation.tool-result' : 'object.activity'} size={12} />}
-      hidden={Boolean(stepGroup?.headerHidden && !hasFailedResult)} missingStatusInDetails expanded={expanded} controls={stepGroup?.controls ?? bodyId} onToggle={toggle} /> : null}
+      hidden={Boolean(stepGroup?.headerHidden && !hasFailedResult)} missingStatusInDetails expanded={controlExpanded} controls={stepGroup?.controls ?? bodyId} onToggle={toggle} /> : null}
     <div id={bodyId} className="wf-native-process__body" hidden={!expanded} inert={!expanded}>
       {expanded || readOnce ? <>
         {collaboration?.kind === 'operation' ? <>

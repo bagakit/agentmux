@@ -35,7 +35,7 @@ export type ConversationProcessProps = {
     onStepExpandedChange: (recordId: string, expanded: boolean) => void
     onStepsPresented?: (recordIds: readonly string[]) => void
     /** Presentation of adjacent originals belonging to one confirmed invocation. */
-    stepGroup?: { headerHidden: boolean; bodyId: string; controls: string }
+    stepGroup?: { headerHidden: boolean; bodyId: string; controls: string; expanded: boolean }
   }
 }
 export type ConversationProcessRenderer = (props: ConversationProcessProps) => ReactNode

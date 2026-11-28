@@ -117,7 +117,7 @@ export function ConversationOutlineGroup({ group, active, visible, indexExpanded
     data-conversation-process-group={group.id} data-conversation-process-members={JSON.stringify(processMembers(records))}
     data-conversation-process-index-member={indexExpanded === undefined ? undefined : ''} hidden={hidden} inert={hidden}
     onFocusCapture={() => setFocused(true)} onBlurCapture={event => { if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false) }}>
-    {renderProcess({ id: group.id, group, indexMember: indexExpanded !== undefined, hideGroupSummary: !showGroup, records, disclosure, controls, entries, locatedRecordId,
+    {renderProcess({ id: group.id, group, indexMember: indexExpanded !== undefined, hideGroupSummary: !showGroup, records, disclosure, controls, entries, locatedRecordId: located ?? locatedRecordId,
       ...(isRecordVisible ? { isRecordVisible } : {}),
       renderRecord: (record, wrap, choice) => renderRecord(record, wrap, choice ?? disclosure) })}
   </div>
