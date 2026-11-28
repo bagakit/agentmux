@@ -123,6 +123,7 @@ export type TerminalHistoryRead = {
   pending?: boolean
   failure?: string
   page?: { start: number; end: number; text: string }
+  decoder?: TextDecoder
   firstAvailableByte?: number
 }
 
@@ -152,5 +153,9 @@ export function terminalHistoryPage(
   if (part.gap || part.cursor <= start) {
     return { ...range, pending: false, failure: 'No continuous output was returned. Try again.' }
   }
-  return { ...next, page: { start, end: part.cursor, text: new TextDecoder().decode(part.dataBytes) } }
+  // Only advance the decoder after verifying the original byte range. A gap breaks UTF-8 continuity.
+  const decoder = (floor === undefined && range.decoder) || new TextDecoder()
+  const stream = part.cursor < range.throughByte
+  const text = decoder.decode(part.dataBytes, { stream })
+  return { ...next, ...(stream ? { decoder } : {}), page: { start, end: part.cursor, text } }
 }

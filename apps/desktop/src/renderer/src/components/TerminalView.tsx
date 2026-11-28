@@ -1523,15 +1523,17 @@ function TerminalViewOwner({
     }
     const recordMissedHistory = (throughByte: number): void => {
       // One range per mounted Run. Further omissions extend the original unresolved interval.
-      const unresolved = missed && missed.page?.end !== missed.throughByte ? missed : null
-      publishHistory({ afterByte: unresolved?.page?.end ?? unresolved?.afterByte ?? cursor,
-        throughByte: Math.max(throughByte, unresolved?.throughByte ?? 0) })
+      const unresolved = missed && (missed.page?.end ?? missed.firstAvailableByte ?? missed.afterByte) < missed.throughByte
+      publishHistory(missed && unresolved
+        ? { ...missed, pending: false, throughByte: Math.max(throughByte, missed.throughByte) }
+        : { afterByte: cursor, throughByte })
     }
     historyAction.current = async action => {
       const range = missed
       if (!range || range.pending || disposed || attachmentId === null) return
       if (action === 'close') {
-        publishHistory(null)
+        // A newer omission can extend the range before React replaces the previous Close button.
+        if (range.page?.end === range.throughByte) publishHistory(null)
         return
       }
       const lease = attachmentId
