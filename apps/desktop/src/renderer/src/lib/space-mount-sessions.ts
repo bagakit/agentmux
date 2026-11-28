@@ -1,4 +1,4 @@
-import { spaceSessionMemberKey, type SpaceSessionMember, type SpaceSessionState, type SpaceSessionsObservation, type SpaceSessionsOpening, type SpaceSessionOccurrence } from '@agentmux/core/space-sessions'
+import { spaceSessionExecutionRuntime, spaceSessionMemberKey, type SpaceSessionMember, type SpaceSessionState, type SpaceSessionsObservation, type SpaceSessionsOpening, type SpaceSessionOccurrence } from '@agentmux/core/space-sessions'
 import type { SpaceSnapshot } from '@agentmux/core'
 import type { SpaceMountRecord } from '../../../shared/space-mount'
 import { mountedRegionKey } from './space-mount-view'
@@ -87,7 +87,7 @@ function readOccurrence(snapshot: SpaceSnapshot, fact: MountedSessionFact, regio
 function regionFact(snapshot: SpaceSnapshot, observation: MountedSessionObservation, region: SourceRegion): MountedRegionSessionFact | undefined {
   const id = region.agentSessionId
   if (!id) return undefined
-  const host = region.execution?.hostId ?? null, runtime = region.execution?.runtimeId
+  const host = region.execution?.hostId ?? null, runtime = spaceSessionExecutionRuntime(snapshot.source.runtimeId, region.execution)
   const current = readMember(observation.members, host, runtime, id)
   const last = readMember(observation.lastConfirmed, host, runtime, id)
   const stale = Boolean(observation.error || observation.reading)
