@@ -9,6 +9,7 @@
     "mote-group-refusal-source": "apps/desktop/scripts/fixtures/mote-memory-profile/capture.mjs",
     "focus-consumer-cost": "apps/desktop/test/focus-consumer-cost.test.tsx",
     "focus-ticket-reading": "apps/desktop/test/focus-goal-relations.test.tsx",
+    "focus-message-reading": "apps/desktop/test/focus-card-message-connections.test.tsx",
     "focus-card-order": "apps/desktop/scripts/capture-focus-source-unification.mjs",
     "mote-quick-settings": "apps/desktop/test/mote-settings-save.test.tsx",
     "mesh-device-entry": "apps/desktop/scripts/fixtures/mesh-settings/capture.cjs",
@@ -19,6 +20,7 @@
       "local-render-work",
       "focus-consumer-cost",
       "focus-ticket-reading",
+      "focus-message-reading",
       "workbench-diagnostics"
     ],
     "fluency": [
@@ -38,5 +40,5 @@
       "resource-lifetime"
     ]
   },
-  "revision": "fdbfc136158aeda6acd1a50ef0577d9ac13e63355bd7598a4aac8072ea0a39e5"
+  "revision": "e428f525249545800bba6a0803920192a95ad5715283f8e0cd13a7f3e70bfcc3"
 }

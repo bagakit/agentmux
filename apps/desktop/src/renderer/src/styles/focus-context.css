@@ -736,6 +736,29 @@
 .focus-creation-arrow { fill: context-stroke; }
 .focus-creation-connections[data-preview] :is(.focus-creation-edge, .focus-creation-ring):not([data-preview]) { opacity: .38; }
 .focus-creation-edge[data-preview] .focus-creation-line { stroke-width: 2px; }
+.focus-creation-edge[data-focus-message-edge], .focus-creation-ring[data-focus-message-port] {
+  color: var(--blue);
+}
+.focus-creation-edge[data-focus-message-edge] .focus-creation-line { stroke-dasharray: 5 3.5; }
+.focus-creation-ring[data-focus-message-port] { stroke-dasharray: none; fill: var(--surface-0); }
+.focus-message-arrow { fill: var(--blue); }
+.focus-message-connection-notice {
+  position: sticky;
+  bottom: var(--sp-2);
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  width: max-content;
+  margin: 0 var(--sp-2) var(--sp-2) auto;
+  padding: var(--sp-1) var(--sp-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface-1);
+  color: var(--text-2);
+  font-size: var(--fs-micro);
+}
+.focus-message-connection-notice button { color: var(--blue); }
 .focus-creation-pulse {
   stroke: color-mix(in srgb, var(--text) 76%, var(--green));
   stroke-width: 2.75px;

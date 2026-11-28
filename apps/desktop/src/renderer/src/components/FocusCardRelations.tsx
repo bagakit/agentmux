@@ -1,0 +1,107 @@
+import { memo, useEffect, useMemo, useState } from 'react'
+import { collaborationSubjectKey, createCollaborationProjector } from '../lib/agent-collaboration'
+import { api } from '../lib/api'
+import type { FocusContext } from '../lib/focus-context'
+import { focusContextIdentityKey } from '../lib/focus-context-identity'
+import { useCollaborationReading } from '../lib/use-collaboration-reading'
+import { FocusCreationConnections, type FocusMessageConnection } from './FocusCreationConnections'
+import type { focusSelectedCreations } from '../lib/focus-agent-creations'
+import { useAppStore } from '../store'
+
+const noActivity = { current: new Set<string>() }
+
+/** The same scoped message evidence as Map, read only for the selected Focus card. */
+export const FocusCardRelations = memo(function FocusCardRelations({ creations, contexts, selected, list, runtimeByHost }: {
+  creations?: ReturnType<typeof focusSelectedCreations> | undefined
+  contexts: readonly FocusContext[]
+  selected?: FocusContext | undefined
+  list: boolean
+  runtimeByHost: ReadonlyMap<string, string>
+}) {
+  const control = selected?.kind === 'agent' ? selected.control : undefined
+  const subject = useMemo(() => control && !list ? { hostId: control.hostId, agentSessionId: control.agentSessionId } : undefined,
+    [control?.hostId, control?.agentSessionId, list])
+  const reading = useCollaborationReading(subject ? [subject] : [], Boolean(subject), noActivity, 'recent-messages')
+  const source = reading.sources[0]
+  const fact = subject ? reading.facts.find(item => item.subject.hostId === subject.hostId && item.subject.agentSessionId === subject.agentSessionId) : undefined
+  const relations = useMemo(() => fact ? createCollaborationProjector()([fact]).relations : [], [fact])
+  const hasQualifiedMessages = useMemo(() => relations.some(relation => relation.evidence.some(evidence =>
+    evidence.kind === 'communication' && Boolean(evidence.message.senderRuntimeId || evidence.message.recipientRuntimeId))), [relations])
+  const localHost = useAppStore(state => state.config?.hosts.find(host => host.id === 'local' && host.kind === 'local'))
+  const transports = useAppStore(state => state.hostTransports)
+  const localCut = hasQualifiedMessages && !runtimeByHost.get('local') && localHost ? fact?.incarnation : undefined
+  const [local, setLocal] = useState<{ cut: string; host: typeof localHost; runtimeId?: string }>()
+  useEffect(() => {
+    if (!localCut) return
+    let current = true
+    void api.sessions.executionCoordinatorTarget().then(target => {
+      if (current) setLocal({ cut: localCut, host: localHost, ...(target.hostId === 'local' ? { runtimeId: target.runtimeId } : {}) })
+    }, () => { if (current) setLocal({ cut: localCut, host: localHost }) })
+    return () => { current = false }
+  }, [localCut, localHost])
+  const confirmedRuntimes = useMemo(() => {
+    const result = new Map(runtimeByHost)
+    for (const [hostId, observation] of Object.entries(transports ?? {})) {
+      if (!observation?.runtimeId) continue
+      const known = result.get(hostId)
+      if (!known || known === observation.runtimeId) result.set(hostId, observation.runtimeId)
+      else result.delete(hostId)
+    }
+    if (local && local.cut === localCut && local.host === localHost && local.runtimeId) result.set('local', local.runtimeId)
+    return result
+  }, [runtimeByHost, transports, local, localCut, localHost])
+  const originalCards = useMemo(() => {
+    const hosts = new Map<string, FocusContext | null>(), runtimes = new Map<string, FocusContext | null>()
+    const add = (index: typeof hosts, key: string, context: FocusContext) => index.set(key, index.has(key) ? null : context)
+    for (const context of subject ? contexts : []) {
+      if (context.kind !== 'agent') continue
+      const control = context.control
+      const agentSessionId = control?.agentSessionId ?? context.access?.identity.agentSessionId
+      if (!agentSessionId) continue
+      const runtimeId = control ? confirmedRuntimes.get(control.hostId) : context.access?.identity.runtimeId
+      if (control) add(hosts, collaborationSubjectKey(control), context)
+      if (runtimeId) add(runtimes, JSON.stringify([runtimeId, agentSessionId]), context)
+    }
+    return { hosts, runtimes }
+  }, [contexts, confirmedRuntimes, subject])
+  const messages = useMemo(() => {
+    if (!subject || !selected || !source?.history) return []
+    const ownCard = focusContextIdentityKey(selected.hostId, selected.id)
+    const ownRuntime = confirmedRuntimes.get(subject.hostId)
+    const isOwn = (id: string, runtimeId: string | undefined) => id === subject.agentSessionId && (runtimeId === undefined || runtimeId === ownRuntime)
+    const peers = new Map<FocusContext, { outgoing: number; incoming: number }>()
+    for (const relation of relations) {
+      if (relation.kind !== 'communication') continue
+      for (const evidence of relation.evidence) {
+        if (evidence.kind !== 'communication') continue
+        const { senderSessionId, senderRuntimeId, recipientSessionId, recipientRuntimeId } = evidence.message
+        const outgoing = isOwn(senderSessionId, senderRuntimeId), incoming = isOwn(recipientSessionId, recipientRuntimeId)
+        if (outgoing === incoming) continue
+        const id = outgoing ? recipientSessionId : senderSessionId, runtimeId = outgoing ? recipientRuntimeId : senderRuntimeId
+        const peer = runtimeId === undefined ? originalCards.hosts.get(collaborationSubjectKey({ hostId: subject.hostId, agentSessionId: id }))
+          : originalCards.runtimes.get(JSON.stringify([runtimeId, id]))
+        if (!peer) continue
+        const counts = peers.get(peer) ?? { incoming: 0, outgoing: 0 }
+        counts[outgoing ? 'outgoing' : 'incoming']++
+        peers.set(peer, counts)
+      }
+    }
+    const window = source.history.before === null ? 'Loaded message window' : 'Latest recorded window · Earlier events exist'
+    const coverage = source.issues.events ? 'Last loaded message window · Refresh needed' : source.observationIssue
+      ? `${window} · Live updates unconfirmed` : window
+    const result: FocusMessageConnection[] = []
+    for (const [card, counts] of peers) {
+      const peerCard = focusContextIdentityKey(card.hostId, card.id)
+      if (counts.outgoing) result.push({ kind: 'message', from: ownCard, to: peerCard, sender: selected.name, recipient: card.name, sent: counts.outgoing, received: counts.incoming, coverage })
+      else result.push({ kind: 'message', from: peerCard, to: ownCard, sender: card.name, recipient: selected.name, sent: counts.incoming, received: 0, coverage })
+    }
+    return result
+  }, [subject, selected, source?.history, source?.issues.events, source?.observationIssue, relations, originalCards, confirmedRuntimes])
+  const edges = useMemo(() => [...creations?.edges ?? [], ...messages], [creations, messages])
+  return <>
+    {edges.length ? <FocusCreationConnections edges={edges} requirePinnedEndpoint={list} /> : null}
+    {subject && source?.issues.events ? <div className="focus-message-connection-notice" role="status" title={source.issues.events}>
+      <span>Message links could not refresh.</span><button type="button" onClick={() => reading.act(subject, 'refresh')}>Retry</button>
+    </div> : null}
+  </>
+})

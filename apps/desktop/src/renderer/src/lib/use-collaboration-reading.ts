@@ -67,8 +67,9 @@ export function useCollaborationActivity(scope: { current: ReadonlySet<string> }
 }
 
 /** A visible reading window, never a second queue. Every fetch is scoped to requested participants. */
-export function useCollaborationReading(subjects: readonly CollaborationSubject[], enabled: boolean, activityScope: { current: ReadonlySet<string> }) {
-  const activity = useCollaborationActivity(activityScope, enabled)
+export function useCollaborationReading(subjects: readonly CollaborationSubject[], enabled: boolean, activityScope: { current: ReadonlySet<string> }, view: 'map' | 'recent-messages' = 'map') {
+  const recentMessages = view === 'recent-messages'
+  const activity = useCollaborationActivity(activityScope, enabled && !recentMessages)
   const scope = JSON.stringify(subjects.map(collaborationSubjectKey).sort())
   const [sources, setSources] = useState<Record<string, CollaborationSource>>({})
   const [facts, setFacts] = useState<readonly CollaborationReading[]>([])
@@ -86,7 +87,10 @@ export function useCollaborationReading(subjects: readonly CollaborationSubject[
     const previousSources = state.current, entering = new Set([...originals.keys()].filter(key => !previousActive.current.has(key)))
     previousActive.current = new Set(originals.keys())
     // Demand controls IO. Already-read windows belong to this map lifetime, including offscreen subjects.
-    const held = { ...previousSources }
+    const held = recentMessages ? Object.fromEntries(Object.entries(previousSources).filter(([key]) => originals.has(key))) : { ...previousSources }
+    if (recentMessages) {
+      for (const key of metadata.current.keys()) if (!originals.has(key)) metadata.current.delete(key)
+    }
     for (const [key, source] of Object.entries(held)) if (source.loading.length) held[key] = { ...source, loading: [] }
     for (const [key, subject] of originals) if (!held[key]) held[key] = empty(subject)
     state.current = held; setSources(held)
@@ -108,13 +112,17 @@ export function useCollaborationReading(subjects: readonly CollaborationSubject[
       const operation = JSON.stringify([key, lane])
       if (pending.has(operation)) return
       pending.add(operation)
+      const requestedThrough = wanted.get(key) ?? 0
       patch(key, source => ({ ...source, loading: [...source.loading, lane], issues: Object.fromEntries(Object.entries(source.issues).filter(([name]) => name !== lane)) }))
       let succeeded = false
       try { const page = await fetch(); patch(key, source => apply(source, page)); succeeded = true }
       catch (error) { patch(key, source => ({ ...source, issues: { ...source.issues, [lane]: reason(error) } })) }
       finally {
         pending.delete(operation); patch(key, source => ({ ...source, loading: source.loading.filter(name => name !== lane) }))
-        if (current() && succeeded && lane === 'events' && (state.current[key]?.updates?.more || (state.current[key]?.updates?.after ?? 0) < (wanted.get(key) ?? 0))) queueMicrotask(() => run(key, 'updates'))
+        const nextThrough = wanted.get(key) ?? 0
+        const updates = state.current[key]?.updates
+        if (current() && succeeded && lane === 'events' && (updates?.more ||
+            (updates?.after ?? 0) < nextThrough && (!recentMessages || nextThrough > requestedThrough))) queueMicrotask(() => run(key, 'updates'))
       }
     }
     function run(key: string, action: Action) {
@@ -123,7 +131,8 @@ export function useCollaborationReading(subjects: readonly CollaborationSubject[
       const jobs: Promise<void>[] = []
       if (action === 'refresh' || action === 'updates' || action === 'resume' || action === 'earlier') {
         if (action === 'earlier' && !source.history?.before) return
-        const options = action === 'earlier' ? { beforeSequence: source.history!.before!, throughSequence: source.history!.through, incarnation: source.history!.incarnation, limit: 50 }
+        const options = recentMessages ? { latest: true as const, limit: 50 }
+          : action === 'earlier' ? { beforeSequence: source.history!.before!, throughSequence: source.history!.through, incarnation: source.history!.incarnation, limit: 50 }
           : (action === 'updates' || action === 'resume') && source.updates && source.incarnation ? { afterSequence: source.updates.after, incarnation: source.incarnation,
             ...(source.updates.through === undefined ? {} : { throughSequence: source.updates.through }), limit: 50 }
             : { latest: true as const, limit: 50 }
@@ -133,6 +142,8 @@ export function useCollaborationReading(subjects: readonly CollaborationSubject[
           if (latest && previous.incarnation !== null && previous.incarnation !== page.incarnation) {
             wanted.delete(key); activity.resetHost(subject.hostId)
           }
+          if (recentMessages) return { ...previous, incarnation: page.incarnation, events: page.events,
+            history: { before: page.nextBeforeSequence, through: page.throughSequence, incarnation: page.incarnation }, updates: { after: page.throughSequence, more: false } }
           if (!latest && previous.incarnation !== page.incarnation) throw new Error('The original journal identity changed. Refresh this source to read its current window.')
           let index = eventIndexes.current.get(key)
           const reset = previous.incarnation !== page.incarnation
@@ -147,7 +158,7 @@ export function useCollaborationReading(subjects: readonly CollaborationSubject[
                 : { updates: { after: page.nextAfterSequence ?? page.throughSequence, more: page.nextAfterSequence !== null, ...(page.nextAfterSequence === null ? {} : { through: page.throughSequence }) } }) }
         }))
       }
-      if (action === 'refresh' || action === 'resume' || action === 'created') {
+      if (!recentMessages && (action === 'refresh' || action === 'resume' || action === 'created')) {
         const cursor = action === 'created' ? source.spawnCreated?.nextCursor : undefined
         if (action === 'created' && !cursor) return
         for (const direction of action === 'created' ? ['created'] as const : ['created', 'creator'] as const) {
@@ -167,7 +178,7 @@ export function useCollaborationReading(subjects: readonly CollaborationSubject[
     }
     runner.current = run
     // Independent slots keep a slow Host from holding completed readers behind a batch barrier.
-    const queue = [...originals.keys()].filter(key => restarting || entering.has(key) || !held[key]?.history || !held[key]?.spawnCreated || !held[key]?.spawnCreator || Boolean(previousSources[key]?.loading.length))
+    const queue = [...originals.keys()].filter(key => restarting || entering.has(key) || !held[key]?.history || !recentMessages && (!held[key]?.spawnCreated || !held[key]?.spawnCreator) || Boolean(previousSources[key]?.loading.length))
     async function initialize() {
       async function worker() {
         while (current() && queue.length) { const key = queue.shift()!; await run(key, held[key]?.history ? restarting || entering.has(key) || !held[key]?.spawnCreated || !held[key]?.spawnCreator || previousSources[key]?.loading.some(lane => lane !== 'events') ? 'resume' : 'updates' : 'refresh') }
@@ -183,11 +194,14 @@ export function useCollaborationReading(subjects: readonly CollaborationSubject[
       if (event.type !== 'agent-message-changed') return
       const matching = [...originals].filter(([, subject]) => subject.hostId === hostId && (subject.agentSessionId === event.senderSessionId || subject.agentSessionId === event.recipientSessionId))
       if (!matching.length) return
-      for (const [key] of matching) { wanted.set(key, Math.max(wanted.get(key) ?? 0, event.sequence)); run(key, 'updates') }
+      for (const [key] of matching) {
+        if (recentMessages && event.sequence <= (state.current[key]?.updates?.after ?? 0)) continue
+        wanted.set(key, Math.max(wanted.get(key) ?? 0, event.sequence)); run(key, 'updates')
+      }
 
     })
     return () => { ++generation.current; runner.current = () => {}; unsubscribe() }
-  }, [scope, enabled])
+  }, [scope, enabled, recentMessages])
   const act = useCallback((subject: CollaborationSubject, action: Action) => runner.current(collaborationSubjectKey(subject), action), [])
   const active = useMemo(() => new Set(subjects.map(collaborationSubjectKey)), [scope])
   const visibleSources = useMemo(() => Object.entries(sources).filter(([key]) => active.has(key)).map(([, source]) => source), [sources, active])

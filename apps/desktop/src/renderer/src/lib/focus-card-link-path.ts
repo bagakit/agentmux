@@ -3,10 +3,11 @@ type Box = Pick<DOMRectReadOnly, 'left' | 'top' | 'right' | 'bottom'>
 type Segment = { end: Point; controls?: [Point, Point] }
 type Port = { tip: Point; normal: Point }
 type Arrival = Port & { approach: Point; approachLength: number; approachCost: number; control(reach: number): Point }
-type CreationAnchors = { outgoing: Point; incoming: Point; outgoingAtRight: boolean }
+type CardLinkAnchors = { outgoing: Point; incoming: Point; outgoingAtRight: boolean; radius?: number }
 
 const arrowClearance = 9
 export const FOCUS_CREATION_RING_RADIUS = 7.5
+export const FOCUS_MESSAGE_RING_RADIUS = 3.5
 
 const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y)
 const contains = (box: Box, point: Point) => point.x >= box.left && point.x <= box.right && point.y >= box.top && point.y <= box.bottom
@@ -20,10 +21,10 @@ function arrowFits({ tip, normal }: Port, view: Box) {
     contains(view, { x: tail.x + 2.5 * normal.y, y: tail.y + 2.5 * normal.x })
 }
 
-function badgePort(badge: Point, side: 'bottom' | 'right'): Port {
+function badgePort(badge: Point, side: 'bottom' | 'right', radius: number): Port {
   return side === 'bottom'
-    ? { tip: { x: badge.x, y: badge.y + FOCUS_CREATION_RING_RADIUS }, normal: { x: 0, y: 1 } }
-    : { tip: { x: badge.x + FOCUS_CREATION_RING_RADIUS, y: badge.y }, normal: { x: 1, y: 0 } }
+    ? { tip: { x: badge.x, y: badge.y + radius }, normal: { x: 0, y: 1 } }
+    : { tip: { x: badge.x + radius, y: badge.y }, normal: { x: 1, y: 0 } }
 }
 
 // Score the painted curve rather than giving a straight corner a clear route it never paints.
@@ -89,13 +90,14 @@ function roundTurns(points: readonly Point[], arrival: Arrival): Segment[] | nul
 
 /** Prefer space around the cards, with stronger protection for the text than for the card edges. */
 export function focusCardLinkPath(from: Box, to: Box, origin: Box, view: Box, obstacles: readonly Box[], textObstacles: readonly Box[],
-  anchors: CreationAnchors): string | null {
+  anchors: CardLinkAnchors): string | null {
   // Keep rail centres inside the visible stroke area, including when a longer approach is clipped.
   const inView = (point: Point) => ({
     x: clamp(point.x, view.left + 1, view.right - 1),
     y: clamp(point.y, view.top + 1, view.bottom - 1)
   })
-  const starts = [badgePort(anchors.outgoing, 'bottom'), ...(anchors.outgoingAtRight ? [badgePort(anchors.outgoing, 'right')] : [])]
+  const radius = anchors.radius ?? FOCUS_CREATION_RING_RADIUS
+  const starts = [badgePort(anchors.outgoing, 'bottom', radius), ...(anchors.outgoingAtRight ? [badgePort(anchors.outgoing, 'right', radius)] : [])]
     .filter(port => contains(view, outward(port, 1)))
   const surfaces = [...new Set([from, to, ...obstacles])]
   const arrival = (port: Port): Arrival => {
@@ -106,7 +108,7 @@ export function focusCardLinkPath(from: Box, to: Box, origin: Box, view: Box, ob
     return { ...port, approach, approachLength, approachCost: (arrowClearance - approachLength) * 3 + overlap * 3,
       control: reach => inView(outward(port, reach)) }
   }
-  const ends = [badgePort(anchors.incoming, 'right'), badgePort(anchors.incoming, 'bottom')]
+  const ends = [badgePort(anchors.incoming, 'right', radius), badgePort(anchors.incoming, 'bottom', radius)]
     .filter(port => arrowFits(port, view)).map(arrival)
   let best: { start: Point; segments: Segment[]; clearCurve: boolean } | undefined, bestScore = Infinity
   const consider = (start: Point, end: Arrival, segments: Segment[], detourCost = 0) => {
