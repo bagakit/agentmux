@@ -77,7 +77,8 @@ function witnessWriter(db: DatabaseSync) {
       SET record_id=excluded.record_id,revision=excluded.revision,lane=excluded.lane,
         position=excluded.position,recorded_at=excluded.recorded_at`)
   return (id: string, epoch: string, sequence: number, recordId: string, revision: string, order: OrderFact) => {
-    insert.run(order.lane, order.position, order.recordedAt, id, epoch, sequence, recordId, revision)
+    const written = insert.run(order.lane, order.position, order.recordedAt, id, epoch, sequence, recordId, revision)
+    if (Number(written.changes) !== 1) throw failure()
   }
 }
 
@@ -250,14 +251,15 @@ export function advanceCapturedOrder(db: DatabaseSync, { id, stream, version, ch
     const cut = capturedOrderCut(db, id, stream)
     if (!cut) return
     if (cut.indexed_through > through) throw failure()
-    if (cut.indexed_through === through && hasCurrentWitness(db, id, stream.epoch, version)) return
+    const needsWitness = change !== undefined || !hasCurrentWitness(db, id, stream.epoch, version)
+    if (cut.indexed_through === through && !needsWitness) return
     let unknownOrder = false
     withProjection(projection => {
       configureSessionDatabase(projection)
       projection.exec('SAVEPOINT advance_captured_order')
       const { sequence, item, revision, firstSequence } = version
       const fact = orderOf(item, firstSequence)
-      witnessWriter(projection)(id, stream.epoch, sequence, item.id, revision, fact)
+      if (needsWitness) witnessWriter(projection)(id, stream.epoch, sequence, item.id, revision, fact)
       if (cut.indexed_through < through) {
         const tree = new CapturedOrderTree(projection, id, stream.epoch)
         const root = rootAt(projection, id, stream.epoch, cut.indexed_through)
