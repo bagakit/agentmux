@@ -89,6 +89,7 @@ export function ChangesPanel({ workspace, active = true }: { workspace: Workspac
   const [prUrl, setPrUrl] = useState<string | null>(null)
 
   const repo = status?.kind === 'git-repository' ? status : null
+  const count = repo?.changes.length
   const staged = useMemo(
     () => repo ? repo.changes.filter((change) => change.staged) : [],
     [repo]
@@ -413,7 +414,7 @@ export function ChangesPanel({ workspace, active = true }: { workspace: Workspac
   return (
     <section className="branches-panel changes-panel">
       <header className="branches-header branches-header--tools" aria-label="Change actions">
-        <span className="source-control-count" aria-label="Changed file count">{repo ? `${repo.changes.length} files` : loading ? 'Checking changes…' : loadError ? 'Changes unavailable' : status?.kind === 'not-a-git-repository' ? 'No Git repository' : 'Changes unknown'}</span>
+        <span className="source-control-count" aria-label="Changed file count">{count !== undefined ? `${count} ${count === 1 ? 'file' : 'files'}` : loading ? 'Checking changes…' : loadError ? 'Changes unavailable' : status?.kind === 'not-a-git-repository' ? 'No Git repository' : 'Changes unknown'}</span>
         <button type="button" title="Refresh changes" onClick={() => void refresh()} disabled={loading}>
           {loading ? <ThemeStatusLoadingIcon animation="spin" size={13} /> : <ThemeActionRefreshIcon size={13} />}
         </button>
