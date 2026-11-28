@@ -4,11 +4,13 @@
     "presentation-invariants": "packages/client-ui/test/conversation-presentation.test.tsx",
     "conversation-frames": "apps/desktop/scripts/verify-conversation-progressive-reading.mjs",
     "folded-message-markdown": "packages/client-ui/test/conversation-long-message.test.tsx",
-    "conversation-fluency-gate": "apps/desktop/scripts/verify-conversation-continuity-costs.mjs"
+    "conversation-fluency-gate": "apps/desktop/scripts/verify-conversation-continuity-costs.mjs",
+    "reading-activation-cost": "packages/client-ui/test/conversation-progressive-content.test.tsx"
   },
   "coverage": {
     "performance": [
-      "detail-projection-cost"
+      "detail-projection-cost",
+      "reading-activation-cost"
     ],
     "fluency": [
       "conversation-frames",
@@ -22,5 +24,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "292296e9ee8152df29e3b61ceea826c52d976e0a38d317a24026f6ffca30b1cf"
+  "revision": "691a3370664a8589a8b3e32818380afffc75bcdd63277b83bde04a5a7577d658"
 }

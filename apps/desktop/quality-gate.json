@@ -13,7 +13,8 @@
     "focus-card-order": "apps/desktop/scripts/capture-focus-source-unification.mjs",
     "mote-quick-settings": "apps/desktop/test/mote-settings-save.test.tsx",
     "mesh-device-entry": "apps/desktop/scripts/fixtures/mesh-settings/capture.cjs",
-    "workbench-diagnostics": "apps/desktop/test/workbench-diagnostics.test.tsx"
+    "workbench-diagnostics": "apps/desktop/test/workbench-diagnostics.test.tsx",
+    "workbench-reading-cost": "apps/desktop/scripts/verify-terminal-retained-cost.mjs"
   },
   "coverage": {
     "performance": [
@@ -21,7 +22,8 @@
       "focus-consumer-cost",
       "focus-ticket-reading",
       "focus-message-reading",
-      "workbench-diagnostics"
+      "workbench-diagnostics",
+      "workbench-reading-cost"
     ],
     "fluency": [
       "conversation-frames",
@@ -40,5 +42,5 @@
       "resource-lifetime"
     ]
   },
-  "revision": "64bdebd0d0329a079696c20011e48994190560c038d1df947f998ba9c38ff549"
+  "revision": "6f5f363d2472f59c18977462b3a67ec19627c1cfe842536d26e686afb804c952"
 }
