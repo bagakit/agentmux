@@ -14,7 +14,7 @@ import { normalizeOperationDevice } from './operation-device.js'
 import { AgentMuxError } from './errors.js'
 import { browserInputContextFields } from './browser-input-context.js'
 import { isAgentActivityStatusSource, semanticStatusStale } from './agent-status-freshness.js'
-import { applyNormalizedTimelineMutation, MAX_TIMELINE_ITEMS_PER_WINDOW, TIMELINE_ACTIVITY_STATE_KIND, timelineItemKinds } from './session-timeline-reducer.js'
+import { applyNormalizedTimelineDelta, applyNormalizedTimelineMutation, MAX_TIMELINE_ITEMS_PER_WINDOW, TIMELINE_ACTIVITY_STATE_KIND, timelineItemKinds } from './session-timeline-reducer.js'
 export { retainTimelineWindows as retainAgentTimelineWindows } from './session-timeline-reducer.js'
 import type {
   AgentActivityState,
@@ -414,21 +414,25 @@ export function admitAgentTimelineEvent(snapshot: AgentTimelineSnapshot, event: 
 
 /** Apply only an exact committed captured delta; an observation gap never replaces the old reading. */
 export function applyAgentTimelineEvent(snapshot: AgentTimelineSnapshot,
-  event: Extract<AgentMuxClientEvent, { type: 'agent-timeline' }>): { snapshot: AgentTimelineSnapshot; gap: boolean } {
+  event: Extract<AgentMuxClientEvent, { type: 'agent-timeline' }>): { snapshot: AgentTimelineSnapshot; gap: boolean; inputsChanged: boolean } {
   const delta = admitAgentTimelineEvent(snapshot, event)
-  if (delta.kind !== 'committed') return { snapshot, gap: delta.kind === 'gap' }
+  if (delta.kind !== 'committed') return { snapshot, inputsChanged: false, gap: delta.kind === 'gap' }
   const { stream, position, mutation } = delta
   const id = position.id
   try {
-    const items = applyNormalizedTimelineMutation(snapshot.items, mutation), changed = items.find(item => item.id === id)
-    if (!changed || conversationRevision(changed) !== position.revision) return { snapshot, gap: true }
+    const { previous, items } = applyNormalizedTimelineDelta(snapshot.items, mutation)
+    const changed = items.find(item => item.id === id)
+    if (!changed || conversationRevision(changed) !== position.revision) return { snapshot, inputsChanged: false, gap: true }
     const retained = new Set(items.map(item => item.id))
     const positions = stream.positions.filter(row => retained.has(row.id))
       .map(row => row.id === id ? { ...position } : row)
     if (!positions.some(row => row.id === id)) positions.push({ ...position })
-    return { snapshot: { ...snapshot, sourceHostId: delta.sourceHostId, revision: event.revision, items,
+    // Independent retention windows prevent an activity delta from evicting an input.
+    // An upsert may change kind, so both the original and the accepted postimage count.
+    const inputsChanged = previous?.kind === 'user_message' || changed.kind === 'user_message'
+    return { inputsChanged, snapshot: { ...snapshot, sourceHostId: delta.sourceHostId, revision: event.revision, items,
       stream: { ...stream, positions } }, gap: false }
-  } catch { return { snapshot, gap: true } }
+  } catch { return { snapshot, inputsChanged: false, gap: true } }
 }
 
 export function normalizeAgentTimeline(

@@ -34,13 +34,25 @@ export function retainTimelineWindows<T extends Pick<AgentTimelineItem, 'activit
   return retained.reverse()
 }
 
+function mutationIndex(items: AgentTimelineItem[], mutation: AgentTimelineMutation): number {
+  const id = mutation.type === 'update' ? mutation.itemId : mutation.item.id
+  return items.findIndex(item => item.id === id)
+}
+
 /** Internal: callers normalize the owned items and mutation before applying them. */
-export function applyNormalizedTimelineMutation(
-  items: AgentTimelineItem[],
-  mutation: AgentTimelineMutation
-): AgentTimelineItem[] {
+export function applyNormalizedTimelineMutation(items: AgentTimelineItem[], mutation: AgentTimelineMutation): AgentTimelineItem[] {
+  return applyAt(items, mutation, mutationIndex(items, mutation))
+}
+
+/** Only a delta reader needs the preimage. Use the reducer's own lookup. */
+export function applyNormalizedTimelineDelta(items: AgentTimelineItem[], mutation: AgentTimelineMutation) {
+  const index = mutationIndex(items, mutation)
+  return { previous: items[index], items: applyAt(items, mutation, index) }
+}
+
+function applyAt(items: AgentTimelineItem[], mutation: AgentTimelineMutation, index: number): AgentTimelineItem[] {
   if (mutation.type === 'append') {
-    const existing = items.find((item) => item.id === mutation.item.id)
+    const existing = items[index]
     if (existing) {
       if (sameItemSemantics(existing, mutation.item)) return items
       throw new AgentMuxError('Timeline item identity conflicts with existing content.', 'AGENT_TIMELINE_ID_CONFLICT')
@@ -48,7 +60,6 @@ export function applyNormalizedTimelineMutation(
     return retainTimelineWindows([...items, structuredClone(mutation.item)])
   }
   if (mutation.type === 'upsert') {
-    const index = items.findIndex((item) => item.id === mutation.item.id)
     if (index < 0) {
       // A settled event whose earlier observation was evicted still supplies a complete item.
       return retainTimelineWindows([...items, structuredClone(mutation.item)])
@@ -62,7 +73,6 @@ export function applyNormalizedTimelineMutation(
     updated[index] = next
     return retainTimelineWindows(updated)
   }
-  const index = items.findIndex((item) => item.id === mutation.itemId)
   if (index < 0) {
     throw new AgentMuxError('Timeline update target is unavailable.', 'UNKNOWN_AGENT_TIMELINE_ITEM')
   }
