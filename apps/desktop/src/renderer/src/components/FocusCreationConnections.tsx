@@ -14,6 +14,10 @@ type RingCenter = { x: number; y: number }
 type Connection = FocusCreationEdge & { path: string; outgoing: RingCenter; incoming: RingCenter }
 type ConnectionPreview = { index: number; x: number; y: number; placement: 'right-start' | 'top' }
 
+function sameRelation(first: FocusCreationEdge, second: FocusCreationEdge) {
+  return first.from === second.from && first.to === second.to && first.creator === second.creator && first.child === second.child
+}
+
 const openedPlacement = new WeakMap<HTMLElement, WeakRef<HTMLElement>>()
 
 /** A card can open its session without moving keyboard focus, before any edges are mounted. */
@@ -49,6 +53,7 @@ export function FocusCreationConnections({ edges, requirePinnedEndpoint = false 
   requirePinnedEndpoint?: boolean
 }) {
   const svg = useRef<SVGSVGElement>(null)
+  const updateRelations = useRef<(edges: readonly FocusCreationEdge[], requirePin: boolean) => void>(null)
   const arrow = useId()
   const [paths, setPaths] = useState<readonly Connection[]>([])
   const [pointer, setPointer] = useState<ConnectionPreview | null>(null)
@@ -57,19 +62,23 @@ export function FocusCreationConnections({ edges, requirePinnedEndpoint = false 
     const layer = svg.current, port = layer?.parentElement
     if (!layer || !port) return
     const window = port.ownerDocument.defaultView!
-    const endpointKeys = new Set(edges.flatMap(edge => [edge.from, edge.to]))
+    let pairs: readonly FocusCreationEdge[] = [], requirePin = false
+    let endpointKeys = new Set<string>()
     let nodes = new Map<string, HTMLElement[]>(), frame = 0
     let inspecting: HTMLElement | null = null
     const duplicates = new Set<HTMLElement>()
     const pinnedKeys = new Set<string>()
     const observe = typeof window.ResizeObserver === 'undefined' ? null : new window.ResizeObserver(schedule)
     const tracked = new Set<Element>()
+    const awaitingGeometry = new Set<Element>()
     const intersectingGeometry = new Set<Element>()
     // The slot observer stops on first mount. Routing needs entry and exit
     // for retained cards and headings in this exact scrollport.
     const geometry = new window.IntersectionObserver(entries => {
       for (const { target, isIntersecting } of entries) {
-        if (isIntersecting && tracked.has(target)) intersectingGeometry.add(target)
+        if (!tracked.has(target)) continue
+        awaitingGeometry.delete(target)
+        if (isIntersecting) intersectingGeometry.add(target)
         else intersectingGeometry.delete(target)
       }
       schedule()
@@ -122,11 +131,16 @@ export function FocusCreationConnections({ edges, requirePinnedEndpoint = false 
         const primary = visible.filter(({ pinMode }) => pinMode !== 'both')
         return primary.length === 1 ? primary[0] : undefined
       }
-      const visible = edges.flatMap(pair => {
-        if (requirePinnedEndpoint && !pinnedKeys.has(pair.from) && !pinnedKeys.has(pair.to)) return []
+      const visible = pairs.flatMap(pair => {
+        if (requirePin && !pinnedKeys.has(pair.from) && !pinnedKeys.has(pair.to)) return []
         const from = endpoint(pair.from, 'outgoing'), to = endpoint(pair.to, 'incoming')
-        return from && to && (!requirePinnedEndpoint || from.pinMode || to.pinMode) ? [{ pair, from, to }] : []
+        return from && to && (!requirePin || from.pinMode || to.pinMode) ? [{ pair, from, to }] : []
       })
+      // Wait for new cards and text before rerouting. A clipped endpoint still leaves immediately.
+      if (awaitingGeometry.size) {
+        retainPaths(path => visible.some(({ pair }) => pair.from === path.from && pair.to === path.to))
+        return
+      }
       const obstacles: DOMRect[] = []
       const content: DOMRect[] = []
       if (visible.length) for (const element of intersectingGeometry) {
@@ -145,11 +159,16 @@ export function FocusCreationConnections({ edges, requirePinnedEndpoint = false 
       setPaths(previous => previous.length === next.length &&
         previous.every((item, index) => {
           const current = next[index]
-          return current && item.from === current.from && item.to === current.to && item.path === current.path &&
-            item.creator === current.creator && item.child === current.child &&
+          return current && sameRelation(item, current) && item.path === current.path &&
             item.outgoing.x === current.outgoing.x && item.outgoing.y === current.outgoing.y &&
             item.incoming.x === current.incoming.x && item.incoming.y === current.incoming.y
         }) ? previous : next)
+    }
+    function retainPaths(matches: (path: Connection) => boolean) {
+      setPaths(previous => {
+        const retained = previous.filter(matches)
+        return retained.length === previous.length ? previous : retained
+      })
     }
     function schedule() { if (!frame) frame = window.requestAnimationFrame(measure) }
     function duplicateAt(target: EventTarget | null) {
@@ -176,7 +195,7 @@ export function FocusCreationConnections({ edges, requirePinnedEndpoint = false 
         nodes.set(key, targets)
         for (const target of targets) {
           if (targets.length > 1) duplicates.add(target)
-          if (requirePinnedEndpoint && target.dataset.pinMode) pinnedKeys.add(key)
+          if (target.dataset.pinMode) pinnedKeys.add(key)
           observe?.observe(target)
           const group = target.closest('.focus-project-lanes__groups')
           if (group) observe?.observe(group)
@@ -188,10 +207,12 @@ export function FocusCreationConnections({ edges, requirePinnedEndpoint = false 
     function track(element: Element) {
       if (!port!.contains(element) || !element.matches(linkGeometry) || tracked.has(element)) return
       tracked.add(element)
+      awaitingGeometry.add(element)
       geometry.observe(element)
     }
     function untrack(element: Element) {
       if (port!.contains(element) || !tracked.delete(element)) return
+      awaitingGeometry.delete(element)
       intersectingGeometry.delete(element)
       geometry.unobserve(element)
     }
@@ -208,7 +229,10 @@ export function FocusCreationConnections({ edges, requirePinnedEndpoint = false 
         for (const node of addedNodes) visitGeometry(node, track)
       }
       const targetsChanged = changes.some(change => {
-        if (change.type === 'attributes') return change.attributeName === 'hidden' || change.attributeName === 'data-collapsed'
+        if (change.type === 'attributes') {
+          if (change.attributeName === 'data-pin-mode') return endpointKeys.has((change.target as HTMLElement).dataset.focusCardKey ?? '')
+          return change.attributeName === 'hidden' || change.attributeName === 'data-collapsed'
+        }
         return [...change.addedNodes, ...change.removedNodes].some(node => {
           if (!(node instanceof window.Element)) return false
           const slot = node.closest<HTMLElement>('[data-focus-card-key]')
@@ -219,15 +243,31 @@ export function FocusCreationConnections({ edges, requirePinnedEndpoint = false 
       else schedule()
     })
     for (const element of port.querySelectorAll(linkGeometry)) track(element)
-    mutations.observe(port, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden', 'data-collapsed', 'data-focus-card-slots', 'style'] })
+    mutations.observe(port, { childList: true, subtree: true, attributes: true,
+      attributeFilter: ['hidden', 'data-collapsed', 'data-focus-card-slots', 'data-pin-mode', 'data-focus-agent-selected', 'style'] })
     port.addEventListener('scroll', schedule, { passive: true, capture: true })
     port.addEventListener('pointerover', enter)
     port.addEventListener('pointerout', leave)
     port.addEventListener('focusin', enter)
     port.addEventListener('focusout', leave)
     port.addEventListener('click', enter)
-    refresh()
+    // Relationship refreshes can reuse the measurements in this scrollport.
+    updateRelations.current = (next, pin) => {
+      if (requirePin === pin && pairs.length === next.length && pairs.every((pair, index) => sameRelation(pair, next[index]!))) return
+      const enteringList = pin && !requirePin
+      requirePin = pin
+      pairs = next
+      const keys = new Set(next.flatMap(edge => [edge.from, edge.to]))
+      const endpointsChanged = keys.size !== endpointKeys.size || [...keys].some(key => !endpointKeys.has(key))
+      if (endpointsChanged) {
+        endpointKeys = keys
+        refresh()
+      }
+      retainPaths(path => !enteringList && next.some(pair => pair.from === path.from && pair.to === path.to))
+      schedule()
+    }
     return () => {
+      updateRelations.current = null
       window.cancelAnimationFrame(frame)
       port.removeEventListener('scroll', schedule, true)
       port.removeEventListener('pointerover', enter)
@@ -239,7 +279,9 @@ export function FocusCreationConnections({ edges, requirePinnedEndpoint = false 
       geometry.disconnect()
       mutations.disconnect()
     }
-  }, [edges, requirePinnedEndpoint])
+  }, [])
+
+  useLayoutEffect(() => { updateRelations.current?.(edges, requirePinnedEndpoint) }, [edges, requirePinnedEndpoint])
 
   useLayoutEffect(() => {
     const layer = svg.current, port = layer?.parentElement
