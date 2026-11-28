@@ -526,6 +526,8 @@ Settings 的 Conversation Channels 提供 InApp、Lark、Discord 与 Telegram；
 
 ## 跨会话注意力与系统通知
 
+同一范围内，Agent 有原待答请求或处于需要人处理的状态，均计为一个需要处理的会话。即使状态仍是工作中，Dock、Focus、下一项快捷键和连续答复也应能找到同一个请求。能否立即答复按原 Session 的当前资格另判。暂时不能答复时保留原问题和检查入口，不跳过它宣布完成。无请求的错误仍按错误类别导航。
+
 全窗 Agent 注意力汇总只在[Focus 入口](focus-context.md#focus-执行上下文项目泳道与底部时间音轨)出现，消费已有 Session 与 pending interaction 事实，不另建全宽汇总栏或第二份待办。Needs you、Error、Working 与实际结果分别表达，计数为零不伪造状态证据。明确跳转按准确 Session 定位；同类多个待办时优先 `status.observedAt` 最早者，辅助文本包含真实对象、数量与动作。
 
 需要展开明细时复用同一全窗聚合与准确 Session 投影，关闭后释放该明细的展示消费；不为待答请求另建消息列表或状态机。明细以 needs-you、error、working 排序，同类按 `status.observedAt` 最早者在前；它与明确跳转使用同一来源和落点，不在状态栏另加入口。
