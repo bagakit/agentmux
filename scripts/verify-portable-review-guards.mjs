@@ -20,7 +20,7 @@ const original = new Map(await Promise.all(files.map(async file => [file, await 
 const evidence = join(root, '.local/takeover-ijpp/foundation-closure/portable-review-guards')
 const sandbox = await realpath(await mkdtemp(join(tmpdir(), 'agentmux-portable-guards-')))
 const mutations = [
-  { name: 'missing-target-ignored', file: scanner, test: tests[0], before: 'return !existsSync(absolute) && globSync(`${absolute}*`).length === 0', after: 'return false' },
+  { name: 'missing-target-ignored', file: scanner, test: tests[0], before: 'return !candidates.some(path => statSync(path, { throwIfNoEntry: false })?.isFile())', after: 'return false' },
   { name: 'empty-scan-audited', file: scanner, test: tests[0], before: "commands > 0 && named.length > 0 ? 'audited' : 'unconfirmed'", after: "'audited'" },
   { name: 'anchor-scan-empty', file: anchors, test: tests[1], before: '  return out\n}', after: '  return []\n}' },
   { name: 'committed-file-read-bypassed', file: anchors, test: tests[1], before: "return await gitLines(['show', `${sha}:${path}`])", after: "return 'first\\nsecond\\nthird\\n'" },
