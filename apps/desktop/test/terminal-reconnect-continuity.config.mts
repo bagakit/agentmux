@@ -11,7 +11,6 @@ const require = createRequire(resolve(root, 'apps/desktop/package.json'))
 const owner = 'apps/desktop/src/renderer/src/lib/session-events.ts'
 const terminal = 'apps/desktop/src/renderer/src/components/TerminalView.tsx'
 const regionReading = 'apps/desktop/src/renderer/src/lib/terminal-region-reading.ts'
-const kittyInputMode = 'apps/desktop/src/renderer/src/lib/terminal-kitty-keyboard.ts'
 const variants = {
   'missing-connection': { file: owner, from: "core.type === 'connection-state'", to: "false && core.type === 'connection-state'" },
   'foreign-host': { file: owner, from: 'hosts.get(event.hostId)?.values() ?? []', to: '[...hosts.values()].flatMap(runs => [...runs.values()])' },
@@ -25,10 +24,8 @@ const variants = {
   'accept-reading-after-gap': { file: terminal, from: 'if (composed.gap) {\n          readingCutKnown = false', to: 'if (composed.gap) {' },
   'ignore-source-reading-placement': { file: terminal, from: 'readingPlacement?.regionId ?? (sessionSource ? undefined : linkOrigin?.regionId)', to: 'sessionSource ? undefined : linkOrigin?.regionId' },
   'ignore-reading-intent': { file: terminal, from: 'if (!regionId || !stopReadingIntent || newReadingIntent || revealedCaretNonceRef.current !== caretAtMount) return false', to: 'if (!regionId || !stopReadingIntent) return false' },
-  'missing-kitty-parser': { file: terminal, from: 'installTerminalKittyInputMode(terminal)', to: '{ isActive: () => false, dispose: () => {} }' },
-  'kitty-unbounded-stack': { file: kittyInputMode, from: 'if (stack.length === KITTY_KEYBOARD_STACK_LIMIT) stack.shift()', to: '' },
-  'kitty-evicts-newest': { file: kittyInputMode, from: 'stack.shift()', to: 'stack.pop()' },
-  'kitty-shared-screen': { file: kittyInputMode, from: 'stacks[terminal.buffer.active.type]', to: 'stacks.normal' }
+  'missing-kitty-parser': { file: terminal, from: "kittyKeyboard: 'state-only'", to: 'kittyKeyboard: false' },
+  'kitty-query-replies': { file: terminal, from: "kittyKeyboard: 'state-only'", to: 'kittyKeyboard: true' }
 } as const
 const mutation = process.env.AGENTMUX_TERMINAL_RECONNECT_MUTATION as keyof typeof variants | undefined
 const target = process.env.AGENTMUX_TERMINAL_RECONNECT_TARGET
@@ -37,7 +34,7 @@ assert.ok(scope === 'events' || scope === 'reading', 'Exact implemented proof sc
 assert.ok(target === 'api' || target === 'native' || target === 'reading' || target === 'checkpoint', 'Exact product consumer target')
 assert.ok(!mutation || Object.hasOwn(variants, mutation), 'Known original-source mutation')
 const chosen = mutation ? variants[mutation] : undefined
-const tracked = new Set([owner, terminal, regionReading, kittyInputMode,
+const tracked = new Set([owner, terminal, regionReading,
   'apps/desktop/src/renderer/src/lib/api.ts',
   'apps/desktop/src/renderer/src/lib/terminal-initial-observation-recovery.ts',
   'apps/desktop/src/main/runtime-controller.ts', 'apps/desktop/src/main/ipc.ts', 'apps/desktop/src/preload/index.ts',

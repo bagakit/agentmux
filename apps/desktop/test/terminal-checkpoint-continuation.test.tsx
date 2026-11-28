@@ -34,13 +34,18 @@ const fixture = vi.hoisted(() => ({
   beforeCallback: null as (() => void) | null, holdCallbacks: false, callbacks: [] as Array<() => void>,
   focus: vi.fn(), writes: [] as Uint8Array[], grids: [] as Array<{cols:number;rows:number}>,
   keyHandler: null as ((event: KeyboardEvent) => boolean) | null,
+  parserReplies: [] as string[],
   writeFacts: [] as Array<{ cols: number; rows: number; scrollback: number | undefined }>
 }))
 vi.mock('@xterm/xterm', async () => {
   const { Terminal } = await vi.importActual<typeof import('@xterm/xterm')>('@xterm/xterm')
   return { Terminal: class extends Terminal {
     element: HTMLElement | undefined = undefined
-    constructor(options: ConstructorParameters<typeof Terminal>[0]) { super(options); fixture.terminals.push(this) }
+    constructor(options: ConstructorParameters<typeof Terminal>[0]) {
+      super(options)
+      fixture.terminals.push(this)
+      this.onData(data => fixture.parserReplies.push(data))
+    }
     open(root: HTMLElement) {
       this.element = document.createElement('div'); this.element.dataset.privateWheelSurface = 'true'; root.append(this.element)
     }
@@ -113,7 +118,7 @@ async function ready(result: SessionAttachResult) {
 beforeEach(async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   fixture.beforeCallback = null; fixture.holdCallbacks = false; fixture.callbacks.length = 0
-  fixture.keyHandler = null
+  fixture.keyHandler = null; fixture.parserReplies.length = 0
   fixture.terminals.length = 0; fixture.writes.length = 0; fixture.grids.length = 0; fixture.writeFacts.length = 0; fixture.focus.mockClear()
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
   attach = vi.spyOn(api.sessions, 'attach').mockResolvedValue(replay(repaint))
@@ -235,6 +240,7 @@ it('updates kitty input mode from split live commands and ignores ordinary text,
   await expectShiftEnter('\x1b[13;2u')
   await send('\x1b[<u')
   await expectShiftEnter('\x1b\r')
+  expect(fixture.parserReplies).toEqual([])
 })
 
 it('applies kitty input mode before the original parser write completion reaches TerminalView', async () => {
@@ -255,7 +261,7 @@ it('applies kitty input mode before the original parser write completion reaches
 })
 
 it('restores kitty input mode from checkpoint and tail, isolating the active buffer in a single parser batch', async () => {
-  const result = continuation('\x1b[>1u', '\x1b[=4;2u')
+  const result = continuation('\x1b[>1u\x1b[?u', '\x1b[=4;2u\x1b[?u')
   const terminal = await ready(result)
   const send = sendLiveOutput(result.session.latestOutputBytes)
   await expectShiftEnter('\x1b[13;2u')
@@ -277,23 +283,39 @@ it('restores kitty input mode from checkpoint and tail, isolating the active buf
   await send('\x1b[?1049h')
   expect(terminal.buffer.active.type).toBe('alternate')
   await expectShiftEnter('\x1b\r')
+  expect(fixture.parserReplies).toEqual([])
 })
 
-it('bounds the kitty input mode stack and restores the previous flags for nested applications', async () => {
-  await ready(continuation('seed'))
+it('bounds the kitty input mode stack and clears flags when it becomes empty', async () => {
+  const terminal = await ready(continuation('seed'))
   const send = sendLiveOutput()
   await send('\x1b[=4u\x1b[>u')
   await expectShiftEnter('\x1b\r')
   await send('\x1b[<0u') // The xterm parser exposes both an omitted count and an explicit 0 as zero.
-  await expectShiftEnter('\x1b[13;2u')
-  await send('\x1b[>0u' + '\x1b[>1u'.repeat(15))
+  await expectShiftEnter('\x1b\r')
+  await send('\x1b[>4u\x1b[>2u' + '\x1b[>1u'.repeat(13) + '\x1b[>16u\x1b[>8u')
   await expectShiftEnter('\x1b[13;2u')
   await send('\x1b[<15u')
-  await expectShiftEnter('\x1b\r')
+  expect(terminal.modes.kittyKeyboardFlags).toBe(2)
+  await expectShiftEnter('\x1b[13;2u')
   await send('\x1b[<u')
   await expectShiftEnter('\x1b\r')
   await send('\x1b[>4u\x1b[<1000u')
   await expectShiftEnter('\x1b\r')
+})
+
+it('keeps kitty flags isolated when a screen switch is repeated', async () => {
+  const terminal = await ready(continuation('seed'))
+  const send = sendLiveOutput()
+  await send('\x1b[>1u\x1b[?1049h\x1b[?1049h')
+  expect(terminal.buffer.active.type).toBe('alternate')
+  await expectShiftEnter('\x1b\r')
+  await send('\x1b[>2u\x1b[?1049l')
+  expect(terminal.buffer.active.type).toBe('normal')
+  await expectShiftEnter('\x1b[13;2u')
+  await send('\x1b[=0u\x1b[?1049l\x1b[?1049h')
+  expect(terminal.buffer.active.type).toBe('alternate')
+  await expectShiftEnter('\x1b[13;2u')
 })
 
 it('reports ordinary writes by exact terminal instance, cause and real parser completion without retaining mutable counters', async () => {
