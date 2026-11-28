@@ -1412,7 +1412,7 @@ const mockApi: AgentMuxDesktopApi = {
       }
       return structuredClone(session)
     },
-    recover: async (control, workspacePath) => {
+    recover: async (control, workspacePath, operationId, request) => {
       const sessionId = control.kind === 'agent' ? control.agentSessionId : control.runId
       const previous = mockSnapshot.sessions.find((item) => item.id === sessionId)
       if (control.kind === 'agent') {
@@ -1426,6 +1426,11 @@ const mockApi: AgentMuxDesktopApi = {
         mockOutput.set(previous.id, 'Resuming agent…\r\n')
         return { kind: 'resumed' as const, session: structuredClone(previous) }
       }
+      if (previous?.processState === 'running') return { kind: 'terminal-reattached' as const, session: structuredClone(previous) }
+      if (request?.terminal?.action === 'inspect') return { kind: 'terminal-pending' as const, recovery: {
+        kind: 'pending' as const, expectedRun: control.run, runtimeId: 'preview', operationId: operationId ?? mintObjectId(),
+        phase: 'not_applied' as const, message: 'No recovery was started in this preview.'
+      } }
       // Terminals relaunch as a brand-new Run in the same cwd.
       const runId = mintObjectId()
       const session: SessionSnapshot = {

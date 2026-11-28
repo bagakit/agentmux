@@ -1219,7 +1219,7 @@ export type SessionSnapshot = SessionSnapshotBase & (
       turnUsage?: AgentTurnUsage
       control: AgentSessionControl
     }
-  | { kind: 'terminal'; providerId: null; control: TerminalSessionControl }
+  | { kind: 'terminal'; providerId: null; control: TerminalSessionControl; terminalRecovery?: TerminalRecoveryNotice }
 )
 
 export const RUNTIME_BINDING_SAVE_STEP = 'Saving Runtime binding'
@@ -1444,9 +1444,24 @@ export type SessionRestartResult = Omit<import('@agentmux/core/agent-session-rec
   session?: SessionSnapshot
 }
 
+export type SessionRecoveryRequest = Pick<import('@agentmux/core/agent-session-recovery').AgentMuxAgentContinuityInput,
+  'trigger' | 'timingOverride' | 'input' | 'inputEpoch'> & {
+  moteMain?: Pick<import('@agentmux/core/mote-dialogue').MoteDialogueInputSubmit, 'target' | 'expectedRoleRevision'>
+  focusTask?: import('@agentmux/core/focus-control').AgentMuxFocusTaskReference
+  inputImages?: readonly import('@agentmux/core').AgentInputImageReference[]
+  terminal?: { action: 'inspect' | 'continue'; runtimeId?: string }
+}
+
+type TerminalRecoveryPending = Extract<import('@agentmux/core').AgentMuxTerminalRecoveryResult, { kind: 'pending' }>
+
+/** Renderer-only summary for one original Terminal. Core retains the authoritative operation. */
+export type TerminalRecoveryNotice =
+  | { kind: 'pending'; operationId: string; receipt?: TerminalRecoveryPending; error?: string }
+  | { kind: 'replaced'; originalRunId: string; interrupted: boolean }
+
 export type SessionRecoveryResult =
-  | { kind: 'terminal-restarted'; session: SessionSnapshot }
-  | { kind: 'terminal-pending'; recovery: Extract<import('@agentmux/core').AgentMuxTerminalRecoveryResult, { kind: 'pending' }> }
+  | { kind: 'terminal-restarted' | 'terminal-reattached'; session: SessionSnapshot }
+  | { kind: 'terminal-pending'; recovery: TerminalRecoveryPending }
   | { kind: 'reattachable' | 'resumed'; session: SessionSnapshot }
   | (Omit<Extract<AgentMuxAgentContinuityResult, { kind: 'unavailable' }>, 'continuity'> & Pick<DesktopContinuityFacts, 'continuity'> & {
       inputFailure?: import('@agentmux/core/delivery-attempt').DeliveryFailure & { code: string }
@@ -2369,7 +2384,7 @@ export type AgentMuxDesktopApi = {
     // Transport loss remains an error and never authorizes resume.
     // Returns the Core continuity disposition; the renderer rebinds only an attached/resumed
     // Agent or a newly restarted raw Terminal.
-    recover(session: SessionControl, workspacePath?: string, operationId?: string, request?: (Pick<import('@agentmux/core/agent-session-recovery').AgentMuxAgentContinuityInput, 'trigger' | 'timingOverride' | 'input' | 'inputEpoch'> & { moteMain?: Pick<import('@agentmux/core/mote-dialogue').MoteDialogueInputSubmit, 'target' | 'expectedRoleRevision'>; focusTask?: import('@agentmux/core/focus-control').AgentMuxFocusTaskReference; inputImages?: readonly import('@agentmux/core').AgentInputImageReference[] })): Promise<SessionRecoveryResult>
+    recover(session: SessionControl, workspacePath?: string, operationId?: string, request?: SessionRecoveryRequest): Promise<SessionRecoveryResult>
     /**
      * Stop one exact Run. An Agent Stop answers with the Core receipt; a retry with the same
      * `operationId` continues that same Stop. A Terminal Stop retains its original operation ID

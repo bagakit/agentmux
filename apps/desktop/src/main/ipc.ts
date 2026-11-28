@@ -252,6 +252,7 @@ import type {
   RunFanOutInput,
   RunFanOutResult,
   SessionControl,
+  SessionRecoveryRequest,
   SessionInputWriteResult,
   TerminalLaunchInput,
   WorkspaceFileWriteInput,
@@ -2536,7 +2537,7 @@ export async function registerIpc(args: {
   handle('sessions:readInputEpoch', (hostId: string) => args.runtime.readInputEpoch(hostId))
   handle('sessions:controlContinuity', async (hostId: string, input: import('@agentmux/core/agent-session-recovery').AgentMuxContinuityControlInput) => await sessionObservationResult(() => args.runtime.controlContinuity(hostId, input)))
   handle('sessions:refresh', async (session: SessionControl) => await args.runtime.refresh(session, config))
-  handleWithEvent('sessions:recover', async (event, session: SessionControl, workspacePath?: string, operationId?: string, request?: (Pick<import('@agentmux/core/agent-session-recovery').AgentMuxAgentContinuityInput, 'trigger' | 'timingOverride' | 'input' | 'inputEpoch'> & { moteMain?: Pick<import('@agentmux/core/mote-dialogue').MoteDialogueInputSubmit, 'target' | 'expectedRoleRevision'>; focusTask?: import('@agentmux/core/focus-control').AgentMuxFocusTaskReference; inputImages?: readonly import('@agentmux/core').AgentInputImageReference[] })) => { return await sessionRecoveryOperationResult(() => args.runtime.recoverSession(session, config, workspacePath, operationId, request)) })
+  handleWithEvent('sessions:recover', async (event, session: SessionControl, workspacePath?: string, operationId?: string, request?: SessionRecoveryRequest) => { return await sessionRecoveryOperationResult(() => args.runtime.recoverSession(session, config, workspacePath, operationId, request)) })
   handleWithEvent('sessions:restart', async (event, session: AgentSessionControl, operationId: string, observeOnly?: boolean) => {
     if (!observeOnly) signalManualInputWithoutWaiting(session)
     return await sessionObservationResult(() => args.runtime.restartSession(session, config, operationId, observeOnly))
