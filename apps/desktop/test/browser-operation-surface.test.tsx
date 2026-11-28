@@ -354,3 +354,21 @@ describe('Browser protocol wait motion in the original surfaces', () => {
     } finally { await act(async () => root.unmount()); host.remove() }
   })
 })
+
+it.each(['completed', 'failed', 'stopped'] as const)('keeps the current Agent visible after a %s operation by another Agent', phase => {
+  const agent = { hostId: 'local', agentSessionId: 'session-2' }
+  const host = document.createElement('div')
+  host.innerHTML = renderToStaticMarkup(createElement(BrowserOperationStatus, {
+    browserId: operation.browserId, activity: { operation: { ...operation, phase }, control: 'agent' },
+    control: { ...agentControl, agent, activeOperationId: null },
+    associatedAgent: { control: { kind: 'agent', ...agent, run: { runId: 'run-2' } }, name: 'Second agent',
+      status: 'Working', providerId: 'codex', processState: 'running' }
+  }))
+  const label = host.querySelector<HTMLButtonElement>('.browser-operation-status__trigger')!
+  expect(label.textContent).toContain('Second agent')
+  expect(label.textContent).not.toContain(operation.operator.name)
+  expect(label.textContent).toContain('Agent control')
+  expect(label.title).toContain('Last operation: ' + operation.operator.name + ' · ' + phaseLabel(phase))
+  expect(label.title).not.toContain('retains control')
+  expect(label.closest('[data-phase]')?.getAttribute('data-phase')).toBe('idle')
+})
