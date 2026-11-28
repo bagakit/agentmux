@@ -9,6 +9,7 @@ import type {
   AgentMuxInteractionOperationIntent,
   AgentMuxInteractionOperationReceipt,
   AgentMuxPermissionOption,
+  AgentMuxPermissionRequest,
   AgentMuxQuestionAnswer,
   AgentMuxQuestionRequest
 } from '@agentmux/core'
@@ -48,6 +49,32 @@ export function PermissionOptionText({ option, labels }: { option: AgentMuxPermi
     <span><span className="agent-interaction__label">{option.label}</span> <span className="agent-interaction__scope">{labels[scope] ?? permissionScopeLabels[scope]}</span></span>
     {option.description ? <small>{option.description}</small> : null}
   </span>
+}
+
+type PermissionContentProps = { request: AgentMuxPermissionRequest; labels: AgentInteractionLabels }
+
+function PermissionToolSummary({ request, labels }: PermissionContentProps) {
+  if (!request.toolDescription) return request.toolName
+    ? <p className="agent-interaction__tool">{labels.tool}: {request.toolName}</p> : null
+  return <div className="agent-interaction__tool-description">
+    <p className="agent-interaction__tool">{request.toolName ? `${request.toolName} · ` : ''}{labels.toolDescription}</p>
+    <p>{request.toolDescription}</p>
+  </div>
+}
+
+/** Keep the exact request around the host's own controls without owning an answer or receipt. */
+export function PermissionRequestContent({ request, labels, children }: PermissionContentProps & { children: ReactNode }) {
+  const command = agentPermissionDisplayCommand(request)
+  const input = command ?? request.toolInput
+  return <>
+    <PermissionToolSummary request={request} labels={labels} />
+    {input ? <pre>{input}</pre> : null}
+    {children}
+    {command ? <details key={request.id} className="agent-interaction__parameters">
+      <summary>{labels.originalToolParameters}</summary>
+      <pre>{request.toolInput}</pre>
+    </details> : null}
+  </>
 }
 
 type InteractionObservation = {
@@ -206,13 +233,6 @@ export function AgentInteractionCard({
     </div> : null}
   </>
 
-  const toolDescription = request.kind === 'permission' && request.toolDescription ? (
-    <div className="agent-interaction__tool-description">
-      <p className="agent-interaction__tool">{request.toolName ? `${request.toolName} · ` : ''}{labels.toolDescription}</p>
-      <p>{request.toolDescription}</p>
-    </div>
-  ) : null
-
   if (reason && !completed) return (
     <section ref={surfaceRef} className="agent-interaction agent-interaction--native" aria-label={labels.native} data-request-id={request.id}>
       <div className="agent-interaction__native-heading">
@@ -228,8 +248,7 @@ export function AgentInteractionCard({
           <p>{reason}</p>
           {sourceNotice ? <p>{sourceNotice}</p> : null}
           {request.kind === 'permission' ? <>
-            {!toolDescription && request.toolName ? <p>{labels.tool}: {request.toolName}</p> : null}
-            {toolDescription}
+            <PermissionToolSummary request={request} labels={labels} />
             {request.toolInput ? <pre>{request.toolInput}</pre> : null}
           </> : request.questions.map(question => (
             <div key={question.id}>
@@ -269,11 +288,7 @@ export function AgentInteractionCard({
     // 分档由取值层算：两个以上肯定答复时它们升进竖排编号列，与 CLI 自己的提示列同形；
     // 否则塌回紧凑动作行。判据与「答的是什么」同住一处，不在这里重算。
     const { choices, allows, rejects, scoped, dismiss } = permissionPlan(request)
-    const command = agentPermissionDisplayCommand(request)
-    return card(<>
-        {!toolDescription && request.toolName ? <p className="agent-interaction__tool">{labels.tool}: {request.toolName}</p> : null}
-        {toolDescription}
-        {command ? <pre>{command}</pre> : request.toolInput ? <pre>{request.toolInput}</pre> : null}
+    return card(<PermissionRequestContent request={request} labels={labels}>
         {scoped ? (
           <div className="agent-interaction__grants">
             {allows.map(({ option, response }) => (
@@ -320,11 +335,7 @@ export function AgentInteractionCard({
             </button>
           ))}
         </div>
-        {command ? <details className="agent-interaction__parameters">
-          <summary>{labels.originalToolParameters}</summary>
-          <pre>{request.toolInput}</pre>
-        </details> : null}
-    </>)
+    </PermissionRequestContent>)
   }
 
   if (hasQuestionForm) {

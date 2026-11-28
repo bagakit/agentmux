@@ -3,7 +3,7 @@ import type { AgentMuxHostedClient } from '@agentmux/core/hosted'
 import type { AgentMuxAgentSession, AgentMuxInteractionRequest, AgentMuxInteractionResponse, AgentMuxPermissionOption } from '@agentmux/core'
 import { mintObjectId } from '@agentmux/core/object-id'
 import { isAffirmative, permissionPlan, questionPlan } from '@agentmux/client-ui/agent-interaction-plan'
-import { PermissionOptionText } from '@agentmux/client-ui/components/AgentInteractionCard'
+import { PermissionOptionText, PermissionRequestContent } from '@agentmux/client-ui/components/AgentInteractionCard'
 import { mobileInteractionLabels } from '../presentation/interaction'
 import { SemanticIcon } from '@agentmux/client-ui/icons'
 import type { MobileObjectIdentity } from './MobileIdentity'
@@ -92,14 +92,17 @@ export function MobileNeedsYouAnswer({ client, connected, agentSessionId, identi
     </div>
     if (phase === 'confirmed') return <div className="mobile-ticket-answer" data-phase="confirmed"><p role="status"><SemanticIcon name="action.confirm" size={13} />已答复</p></div>
     if (!plan || !request) return null
-    return <div className="mobile-ticket-answer" data-phase={sending ? 'sending' : 'idle'} data-request-id={request.id}>
-      <p className="mobile-ticket-answer__title">{plan.title}</p>
-      <div className="mobile-ticket-answer__choices" role="group" aria-label={plan.title}>
+    const controls = <div className="mobile-ticket-answer__choices" role="group" aria-label={plan.title}>
         {plan.choices.map(choice => <button key={choice.id} type="button" className={choice.primary ? 'is-primary' : undefined}
           aria-pressed={phase !== 'rejected' && chosen?.requestKey === requestKey && chosen?.choiceId === choice.id} disabled={responseDisabled || sending} onClick={() => { void choose(choice) }}>
           {choice.permission ? <PermissionOptionText option={choice.permission} labels={mobileInteractionLabels} /> : choice.label}
         </button>)}
       </div>
+    return <div className="mobile-ticket-answer" data-phase={sending ? 'sending' : 'idle'} data-request-id={request.id}>
+      <p className="mobile-ticket-answer__title">{plan.title}</p>
+      {request.kind === 'permission'
+        ? <PermissionRequestContent request={request} labels={mobileInteractionLabels}>{controls}</PermissionRequestContent>
+        : controls}
       {phase === 'rejected' && <p className="mobile-ticket-answer__issue" role="status">没能答复，可以再试一次</p>}
     </div>
   }
