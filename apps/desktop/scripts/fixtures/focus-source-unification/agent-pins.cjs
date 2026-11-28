@@ -80,7 +80,7 @@ function measureCard(button, name, recap) {
     description: [button.getAttribute('aria-label'), button.getAttribute('aria-description')].filter(Boolean).join(' · ')}
 }
 
-module.exports = async function exerciseAgentPins({ win, read, until, settle, click, capture, result, restoreOnly }) {
+module.exports = async function exerciseAgentPins({ win, read, until, settle, click, capture, result, restoreOnly, spacingOnly }) {
   const renderer = win.webContents.debugger
   const layouts = taskLayoutControls({ read, until, click })
   const query = selector => `document.querySelector(${JSON.stringify(selector)})`
@@ -424,15 +424,17 @@ module.exports = async function exerciseAgentPins({ win, read, until, settle, cl
     assert.ok(ordinary.width < priority.width, 'The short local pin occupies less width than the full Source card')
     assert.ok(card.peer?.height > 0 && card.headingBox.top < card.peer.top &&
       Math.abs(card.headingBox.left - card.peer.left) <= 12, 'Pinned precedes the task buckets at the same indentation')
+    const spacing = size === 'wide' ? ordinary.left - priority.right : ordinary.top - priority.bottom
     if (size === 'wide') {
-      assert.ok(Math.abs(priority.top - ordinary.top) <= 2 && priority.right <= ordinary.left + 1,
+      assert.ok(Math.abs(priority.top - ordinary.top) <= 2,
         `Two pin placements fit side by side on a wide project: ${JSON.stringify(card.siblings)}`)
-    } else if (size === 'narrow') {
-      assert.ok(ordinary.top >= priority.bottom - 1 && Math.abs(ordinary.left - priority.left) <= 2,
+    } else {
+      assert.ok(Math.abs(ordinary.left - priority.left) <= 2,
         `Narrow projects wrap the entire next pin: ${JSON.stringify(card.siblings)}`)
     }
+    assert.ok(Math.abs(spacing - 6) < .5, `Actual ${size} Pinned spacing is ${spacing}px, expected 6px`)
     await read(`${query(sourcePin)}.closest('[data-focus-pin-group]').scrollIntoView({block:'nearest'})`)
-    return {...card, shortcut: local}
+    return {...card, shortcut: local, spacing}
   }
   // Compare painted SVG ring centers with the two *specific* interactive copies.
   async function measureConnection(from, to) {
@@ -503,6 +505,36 @@ module.exports = async function exerciseAgentPins({ win, read, until, settle, cl
     result.layout = await read(`${query(focus)}.dataset.taskLayout`)
     assert.equal(result.layout, 'list')
     await frame('restored-pins', 'Restart restores three original pins, two placements and the other project’s ordinary row')
+    result.passed = true
+    return
+  }
+
+  if (spacingOnly) {
+    assert.deepEqual(await pinEntries(), [])
+    const initial = await read('window.unifiedFocusProof.facts()')
+    await click(task('working'))
+    await until('the same original workface is open', async () => await workfaceDraft() === initial.drafts.working)
+    await pinMode(task('working'), {current:'unpinned', next:'both'})
+    await pinMode(foreignTask, {current:'unpinned', next:'pinned-only'})
+    result.pinConnections = []
+    result.spacing = {}
+    for (const [layout, theme] of [['cards', 'dark'], ['list', 'light']]) {
+      win.setContentSize(1760, 900)
+      await settle()
+      if (layout === 'list') await layouts.choose(layout)
+      await read(`window.unifiedFocusProof.theme(${JSON.stringify(theme)})`)
+      const wide = await assertMixedPriority('wide')
+      await frame(`pin-spacing-${layout}-wide`, 'Full Pin Only and ordinary Pin share one horizontal gap')
+      await click(localPin)
+      await assertConnection(layout, 'pinned', localPin)
+      win.setContentSize(360, 810)
+      await settle()
+      const narrow = await assertMixedPriority('narrow')
+      await frame(`pin-spacing-${layout}-narrow`, 'Pinned rows wrap with the same gap and preserve both card forms')
+      result.spacing[layout] = { row: narrow.spacing, column: wide.spacing }
+    }
+    assert.equal(await workfaceDraft(), initial.drafts.working)
+    assert.deepEqual((await read('window.unifiedFocusProof.facts()')).runs, initial.runs)
     result.passed = true
     return
   }

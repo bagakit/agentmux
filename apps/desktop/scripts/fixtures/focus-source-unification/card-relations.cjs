@@ -79,7 +79,7 @@ module.exports = async function exerciseCardRelations({ win, read, until, settle
   })()`)
   const expectGutters = ({ row, column, group }) => {
     for (const [label, gap] of Object.entries({row, column, group})) {
-      if (gap !== null) assert.ok(gap >= 7.5, 'Actual Cards ' + label + ' gap is ' + gap + 'px')
+      if (gap !== null) assert.ok(Math.abs(gap - 6) < .5, 'Actual Cards ' + label + ' gap is ' + gap + 'px, expected 6px')
     }
   }
   const expectDirectionalInk = edge => {
