@@ -29,9 +29,9 @@ Authenticated Agent identity proves source only; it does not expand the user's a
 
 For messages between independent AgentMux Sessions, use "$AGENTMUX_CLI" agent send. Do not replace it with terminal injection, direct submit, or a Provider native queue.
 
-Pass only the original body. Core authenticates the sender and saves the original Inbox message. Core owns the amux/a2a reference or full-message envelope; do not write it yourself or add a second Agent-authored envelope.
+Pass only the original body. Core authenticates the sender and saves the original Inbox message. Core owns the AMUX reference or full-message envelope; do not write it yourself or add a second Agent-authored envelope.
 
-Ordinary peer sends enter the Inbox without injecting their body or interrupting current work. Core combines original-MID references at the recipient's next automatic opportunity: a native idle queue, or the end of its current turn, depending on its Provider. A recipient that is already idle, or whose Provider has no automatic path, is not reminded until then. The send receipt's notification.automatic says which applies: idle-queue, turn-end or none, and absent means unknown. When the sender needs attention now, use message notify on the saved MID. Each self-closing a2a reference carries read-via="message --skill".
+Ordinary peer sends enter the Inbox without injecting their body or interrupting current work. Core combines original-MID references at the recipient's next automatic opportunity: a native idle queue, or the end of its current turn, depending on its Provider. A recipient that is already idle, or whose Provider has no automatic path, is not reminded until then. The send receipt's notification.automatic says which applies: idle-queue, turn-end or none, and absent means unknown. When the sender needs attention now, use message notify on the saved MID. Each <msg a2a id="MID" from="SID" /> names one original message. The shared reminder explains message --skill once for the batch.
 
 [Original-message reference reading](./reference-reminder.md "amux:include")
 
