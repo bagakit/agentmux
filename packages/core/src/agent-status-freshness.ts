@@ -1,5 +1,5 @@
 import { activityEvidenceSupersedes } from './agent-semantic-state.js'
-export { hasSelectedNativeTarget, nativeTargetSourceUnconfirmed } from './agent-native-source.js'
+export { hasCurrentNativeMainBinding, hasSelectedNativeTarget, nativeTargetSourceUnconfirmed } from './agent-native-source.js'
 
 import type {
   AgentCapabilities,
