@@ -3,6 +3,8 @@ import type { AgentConversationRecordSource } from '@agentmux/core/conversation'
 
 /** Each navigation action can reopen the same original independently of its highlight. */
 export type ConversationLocateRequest = { readonly sourceKey: string }
+/** A loaded record can stay highlighted across several distinct requests to open it. */
+export type ConversationRecordLocation = { readonly recordId: string; readonly request?: ConversationLocateRequest | null | undefined }
 
 /** A rendered record's identity, never its text, author, timestamp or unscoped raw id. */
 export function conversationMessageSourceKey(sessionId: string | undefined, source: AgentSessionUserMessageSource | AgentConversationRecordSource | undefined): string | undefined {

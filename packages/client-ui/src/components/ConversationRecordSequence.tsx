@@ -1,6 +1,6 @@
 import { ConversationOutlineGroup } from './ConversationOutlineGroup.js'
 import type { ConversationGroupTargets, OpenConversationGroup, RegisterConversationGroup } from '../lib/read-conversation-group.js'
-import type { ConversationLocateRequest } from '../lib/conversation-message-location.js'
+import type { ConversationLocateRequest, ConversationRecordLocation } from '../lib/conversation-message-location.js'
 import type { ConversationProcessGroup } from '@agentmux/core/conversation'
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { conversationPresentationKey, conversationProcessPeer, indexConversationProcessGroups, type ConversationProcessIndex, type ConversationSequence, type ConversationSequenceInsertion } from '../lib/conversation-record-sequence.js'
@@ -25,7 +25,7 @@ export type ConversationProcessProps = {
   records: readonly ConversationRecord[]
   /** Presentation only: original records, parents, keys and metrics remain intact. */
   isRecordVisible?: (record: ConversationRecord) => boolean
-  locatedRecordId?: string | undefined
+  location?: ConversationRecordLocation | undefined
   renderRecord: ConversationRecordRenderer
   entries: readonly ({ kind: 'record'; record: ConversationRecord; hasMetrics?: boolean } | { kind: 'anchor'; key: string; content: ReactNode } | { kind: 'boundary'; content: ReactNode })[]
   metrics?: ConversationMetricsObservation
@@ -195,9 +195,10 @@ export function ConversationRecordSequence({ records, sequence, sourceKey, rende
       </div>
     </div>, original]
   }
+  const location = locatedRecordId ? { recordId: locatedRecordId, request: locateRequest } : undefined
   return <ConversationReplyObservationRows entries={sequence.rows}
     recordFor={row => row.kind === 'record' ? row.record : undefined}
-    isRecordVisible={isRecordVisible} locatedRecordId={locatedRecordId} renderEntry={row => {
+    isRecordVisible={isRecordVisible} location={location} renderEntry={row => {
     if (row.kind === 'record') return renderOne(row.record)
     if (row.kind === 'anchor') {
       const { group, key } = row.insertion
@@ -206,7 +207,7 @@ export function ConversationRecordSequence({ records, sequence, sourceKey, rende
       const expanded = index ? openIndices.has(index.head) : false
       const original = <ConversationOutlineGroup key={key} group={group} openReader={openProcessGroup} active={active} targets={groupTargets} registerGroup={registerGroup} peers={row.insertion.peers} renderAnchor={renderAnchor} renderBoundary={renderBoundary}
         visible={groupVisible?.(group.id) !== false} indexExpanded={index && expanded} revealIndex={index ? revealIndex : undefined}
-        renderProcess={renderProcess} renderRecord={renderRecord} isRecordVisible={isRecordVisible} locatedRecordId={locatedRecordId} />
+        renderProcess={renderProcess} renderRecord={renderRecord} isRecordVisible={isRecordVisible} location={location} />
       return renderIndexed(group.id, original)
     }
     if (row.kind === 'boundary') return renderBoundary()
@@ -225,7 +226,7 @@ export function ConversationRecordSequence({ records, sequence, sourceKey, rende
           : entry.kind === 'boundary' ? renderBoundary() : renderAnchor(entry.insertion.key))
         const observed = row.records.flatMap(record => !conversationProcessPeer(record) && record.source.kind === 'native' && metrics.has(record.rawId) ? [metrics.get(record.rawId)!] : [])
         const summary = observed.length === 1 && row.records.every(record => record.source.kind === 'native') ? observed[0] : undefined
-        return renderProcess({ id: row.id, records: row.records, indexMember: Boolean(index), locatedRecordId,
+        return renderProcess({ id: row.id, records: row.records, indexMember: Boolean(index), location,
           ...(isRecordVisible ? { isRecordVisible } : {}),
           renderRecord: (record, wrapBody, stepDisclosure) => renderOne(record, wrapBody, stepDisclosure ?? disclosure, conversationProcessPeer(record), !summary || conversationProcessPeer(record)),
           entries: row.entries.map(entry => {

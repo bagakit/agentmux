@@ -5,7 +5,7 @@ import type { AgentTimelineItem } from '@agentmux/core'
 import { readCapturedHumanQuestionReply } from '@agentmux/core/agent-message-render'
 import { ConversationMessage, type ConversationMessageProps } from './ConversationMessage.js'
 import { conversationA2ANotificationId, conversationItemRef } from '@agentmux/core/conversation'
-import { useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { conversationReplyPreview } from '../lib/conversation-reply-preview.js'
 import { conversationSelectedRange } from '../lib/use-conversation-reading-selection.js'
 import { conversationTimeFormatters, formatClock } from '../lib/conversation-time.js'
@@ -89,7 +89,7 @@ function ReplyObservation({ item, active, reveal, children, sources, sourceLabel
   const [, selectionChanged] = useState(0)
   const body = useRef<HTMLDivElement>(null)
   const bodyId = useId()
-  useEffect(() => { if (reveal) { setChoice(true); setReadOnce(true) } }, [reveal])
+  useLayoutEffect(() => { if (reveal) { setChoice(true); setReadOnce(true) } }, [reveal, disclosure?.request])
   const document = body.current?.ownerDocument
   const selection = document?.defaultView?.getSelection()
   let selected = false

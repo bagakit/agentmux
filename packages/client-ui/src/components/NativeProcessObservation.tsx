@@ -56,7 +56,7 @@ function groupRecordTime(records: ConversationProcessProps['records']): Workflow
 }
 
 /** Read-only observations over Core records. A native reference is never a Desktop Session. */
-export function NativeProcessObservation({ id, group, indexMember, hideGroupSummary, controls, records: sourceRecords, entries, renderRecord, metrics, disclosure, initiallyExpanded, isRecordVisible, locatedRecordId, compact = false, actions, renderSummary }: ConversationProcessProps & { compact?: boolean; actions?: ReactNode; renderSummary?: (observation: RecordedProcessObservation) => ReactNode }) {
+export function NativeProcessObservation({ id, group, indexMember, hideGroupSummary, controls, records: sourceRecords, entries, renderRecord, metrics, disclosure, initiallyExpanded, isRecordVisible, location, compact = false, actions, renderSummary }: ConversationProcessProps & { compact?: boolean; actions?: ReactNode; renderSummary?: (observation: RecordedProcessObservation) => ReactNode }) {
   const processId = useId()
   const [localExpanded, setExpanded] = useState(initiallyExpanded ?? !compact)
   const expanded = disclosure?.expanded ?? localExpanded
@@ -128,7 +128,7 @@ export function NativeProcessObservation({ id, group, indexMember, hideGroupSumm
     {metrics ? <div className="native-process-observation__metrics" hidden={!expanded}><ConversationMetricsDetails observation={metrics} /></div> : null}
     {controls}
     <ConversationReplyObservationRows entries={entries} recordFor={entry => entry.kind === 'record' ? entry.record : undefined}
-      isRecordVisible={isRecordVisible} locatedRecordId={locatedRecordId} renderEntry={entry => {
+      isRecordVisible={isRecordVisible} location={location} renderEntry={entry => {
       if (entry.kind === 'boundary') return <div key="history-boundary">{entry.content}</div>
       if (entry.kind === 'anchor') return <div key={JSON.stringify(['anchor', entry.key])}>{entry.content}</div>
       const record = entry.record, key = conversationPresentationKey(record)

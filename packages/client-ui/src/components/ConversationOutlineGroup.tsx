@@ -10,7 +10,7 @@ type Page = { revision: string; count: number; nextOffset: number; byPosition: R
 type Request = { cursor: string; revision: string; count: number; offset: number; append: boolean }
 
 /** A disclosed group reads one admitted page of step headers per request, using its own frozen child view. */
-export function ConversationOutlineGroup({ group, active, visible, indexExpanded, revealIndex, openReader, peers, targets, registerGroup, renderAnchor, renderBoundary, renderProcess, renderRecord, isRecordVisible, locatedRecordId }: {
+export function ConversationOutlineGroup({ group, active, visible, indexExpanded, revealIndex, openReader, peers, targets, registerGroup, renderAnchor, renderBoundary, renderProcess, renderRecord, isRecordVisible, location }: {
   group: ConversationProcessGroup; active: boolean; visible: boolean; openReader?: OpenConversationGroup | undefined
   indexExpanded?: boolean | undefined; revealIndex?: ((groupId: string) => void) | undefined
   renderAnchor(key: string): ReactNode; renderBoundary(): ReactNode
@@ -18,7 +18,7 @@ export function ConversationOutlineGroup({ group, active, visible, indexExpanded
   registerGroup?: RegisterConversationGroup | undefined
   renderProcess: ConversationProcessRenderer; renderRecord: ConversationRecordRenderer
   isRecordVisible?: ConversationProcessProps['isRecordVisible']
-  locatedRecordId?: string | undefined
+  location?: ConversationProcessProps['location']
 }) {
   const [expanded, setExpanded] = useState(false)
   const [focused, setFocused] = useState(false)
@@ -117,7 +117,7 @@ export function ConversationOutlineGroup({ group, active, visible, indexExpanded
     data-conversation-process-group={group.id} data-conversation-process-members={JSON.stringify(processMembers(records))}
     data-conversation-process-index-member={indexExpanded === undefined ? undefined : ''} hidden={hidden} inert={hidden}
     onFocusCapture={() => setFocused(true)} onBlurCapture={event => { if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false) }}>
-    {renderProcess({ id: group.id, group, indexMember: indexExpanded !== undefined, hideGroupSummary: !showGroup, records, disclosure, controls, entries, locatedRecordId: located ?? locatedRecordId,
+    {renderProcess({ id: group.id, group, indexMember: indexExpanded !== undefined, hideGroupSummary: !showGroup, records, disclosure, controls, entries, location: located ? { recordId: located } : location,
       ...(isRecordVisible ? { isRecordVisible } : {}),
       renderRecord: (record, wrap, choice) => renderRecord(record, wrap, choice ?? disclosure) })}
   </div>
