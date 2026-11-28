@@ -60,7 +60,7 @@ import { runIndependentCheckpoints } from './store/storage-checkpoint'
 import { MOTE_INPUT_GUIDANCE } from './lib/mote-input-source'
 import { managedComposerConversationBinding } from './lib/managed-composer-conversation-binding'
 import { editComposerInputImages, restoreComposerInput } from '@agentmux/client-ui/composer-semantic-reference'
-import { isBackgroundLocalAgentOpen } from '@agentmux/core/spatial-graph'
+import { isBackgroundLocalAgentOpen, isLocalSpatialDerivation, spatialAgentOpenRecord } from '@agentmux/core/spatial-graph'
 import { hostGoalRecord } from '@agentmux/host/goal-projection'
 import { restoredManualConnectionIntents, restoredManualConnectionSelections, manualConnectionScope, type ManualConnectionIntent } from "./lib/manual-connection-intent"
 import { emptyApplicationAccess, restoredApplicationAccess, type ApplicationAccessContinuation } from './lib/application-member-intent'
@@ -197,7 +197,7 @@ import { locateRecallLink, openLocatedRecallLink } from './lib/recall-object-lin
 import { presentKnowledgeSurface } from './lib/knowledge-surface-navigation'
 import { captureDesktopInput, desktopSurfaceWindow, readDesktopPresentation, readDesktopOverlays, requestDesktopSettingsNavigation, requestDesktopSurveyNavigation, requestDesktopFocusWorkfaceReveal, readGoalReadingPresentation, readRecallLinkPresentation, readFocusAgentPresentation, readMoteLinkPresentation, readMoteGroupPresentation, awaitDesktopPresentation, desktopInputPreserved } from './lib/desktop-presentation'
 import { refreshNotebookLibrary, restoreNotebookRecoveries, useNotebookLibrary, type NotebookRecovery } from './lib/notebook-library'
-import type { AgentMuxDesktopSpaceSelection, AgentMuxDesktopFocusResult, AgentMuxSpatialSave, AgentMuxSpatialIssue } from '@agentmux/core/control'
+import type { AgentMuxDesktopSpaceSelection, AgentMuxDesktopFocusResult, AgentMuxSpatialSave, AgentMuxSpatialIssue, AgentMuxSpaceMutationReport } from '@agentmux/core/control'
 import type { SpaceZoneBindings, SpatialRequestBinding } from '../../shared/space-addresses'
 import { directoryIdentity, originalTopicAddress, topicSpatialAddress, workspaceZoneId, homeZoneId } from '../../shared/space-addresses'
 import type { DemandAlignmentProposal, DemandGroundingProposal } from '@agentmux/demand/goals'
@@ -587,8 +587,9 @@ export type EditorRegionDiffState = {
 export type MainSurface = 'recall' | 'survey' | 'agents' | 'workbench' | 'board'
 /** One derived action for one exact Region, Session and Run; `actionId` names a resolved derived action. */
 type RegionDerivedActionTarget = { tabId: string; regionId: string; sessionId: string; control: AgentSessionControl } & (
-  | { actionId: 'take-over' | 'mote-promotion' | 'pass-on-experience'; derived?: never }
-  | { actionId: string; derived: AgentDerivedAction }
+  | { actionId: 'take-over' | 'mote-promotion' | 'pass-on-experience'; derived?: never; forkReview?: never }
+  | { actionId: string; derived: AgentDerivedAction; forkReview?: never }
+  | { actionId: 'fork'; forkReview: import('./lib/agent-current-fork').CurrentForkReview; derived?: never }
 )
 export type RegionDerivedActionRequest = RegionDerivedActionTarget & { nonce: number }
 type OpenScratchTopicOptions = {
@@ -9237,10 +9238,53 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
         : request.operation === 'file.build.inspect' ? { operation: request.operation, ...result } : { operation: request.operation, ...result }
     }
     if (request.operation === 'space.ls' || request.operation === 'space.inspect' || request.operation === 'agent.open' || request.operation === 'space.mv' || request.operation === 'space.bind' || request.operation === 'space.unbind') {
-      if (isBackgroundLocalAgentOpen(request, coreSpatialPersistence?.current?.graph) && !request.caller && !options) {
+      const spatialGraph = coreSpatialPersistence?.current?.graph
+      if (request.operation === 'space.inspect' && 'requestId' in request.target &&
+        (spatialGraph && spatialAgentOpenRecord(spatialGraph, request.target.requestId) ||
+          request.requestId.startsWith('fork-check:') && !get().spatialRequests[request.target.requestId] && coreSpatialPersistence?.ready)) {
+        const result = await api.spatial.inspectOperation({ target: { operationId: request.target.requestId } })
+        let report: AgentMuxSpaceMutationReport | null = null
+        if (result.request?.report) {
+          const { operationId, ...facts } = result.request.report
+          report = { ...facts, requestId: operationId }
+        }
+        return { operation: 'space.inspect', catalog: result.catalog, ...(result.request ? { request: {
+          requestId: result.request.operationId, known: result.request.known,
+          report,
+          ...(result.request.observationIssue ? { observationIssue: result.request.observationIssue } : {})
+        } } : {}) }
+      }
+      const derivedDestination = request.operation === 'agent.open' && spatialGraph?.zones.some(zone =>
+        zone.zoneId === request.destination.zoneId && zone.hostId === 'local') && isLocalSpatialDerivation(request, spatialGraph)
+      const navigation = () => {
+        const state = get(), layout = state.activeWorkspaceId ? state.layouts[state.activeWorkspaceId] : undefined
+        const group = layout?.groups.find(item => item.id === layout.activeGroupId), tabId = group?.activeTabId
+        return [state.mainSurface, state.activeWorkspaceId, group?.id, tabId, tabId ? state.tabs[tabId]?.layout.activeRegionId : undefined]
+      }
+      const before = request.operation === 'agent.open' && derivedDestination && request.focus ? navigation() : null
+      let derivedRuntime: string | undefined
+      if (derivedDestination && !request.caller && !options) {
+        try { derivedRuntime = (await api.spatial.owner()).owner.runtimeId }
+        catch { /* The existing exact Session launch route remains available. */ }
+      }
+      if (request.operation === 'agent.open' && (isBackgroundLocalAgentOpen(request, spatialGraph) || derivedRuntime) && !request.caller && !options) {
         await coreSpatialPersistence?.flush()
         const { schemaVersion: _schema, requestId, operation: _operation, caller: _caller, ...input } = request
-        const { operationId, ...report } = await api.spatial.openAgent({ ...input, operationId: requestId })
+        const { operationId, ...report } = await api.spatial.openAgent({ ...input, ...(derivedRuntime ? { focus: false } : {}), operationId: requestId }, derivedRuntime)
+        if (derivedRuntime) {
+          try {
+            await coreSpatialPersistence?.refresh()
+            const target = report.to, child = target && get().tabs[target.tabId]?.regions[target.regionId]
+            if (before && target && report.agent && sameSpatialValue(before, navigation()) &&
+              child?.kind === 'agent' && child.sessionId === report.agent.agentSessionId) {
+              get().activateTab(target.displayWorkspaceId, target.groupId, target.tabId)
+              get().focusRegion(target.displayWorkspaceId, target.tabId, target.regionId, 'keyboard', target.groupId)
+            }
+          } catch (error) {
+            report.issues = [...report.issues, { step: 'layout', code: 'SPACE_PLACEMENT_UNCONFIRMED', message: presentError(error), recovery: 'Check the original operation.' }]
+            if (report.outcome === 'opened') report.outcome = 'partial'
+          }
+        }
         return { operation: 'agent.open', requestId: operationId, ...report }
       }
       // A local UI action keeps its original presentation. Public focus still

@@ -1348,6 +1348,7 @@ export class RuntimeController {
           ...(request.inputEpoch === undefined ? {} : { inputEpoch: request.inputEpoch }),
           ...(request.inputRuntimeId === undefined ? {} : { inputRuntimeId: request.inputRuntimeId }),
           ...(request.launchOptions === undefined ? {} : { launchOptions: request.launchOptions }),
+          ...(request.derivedFrom === undefined ? {} : { derivedFrom: request.derivedFrom }),
           ...(request.nativeResumeSource === undefined ? {} : { nativeResumeSource: request.nativeResumeSource }),
           ...(request.cols === undefined ? {} : { cols: request.cols }), ...(request.rows === undefined ? {} : { rows: request.rows })
         } : undefined
@@ -1418,6 +1419,7 @@ export class RuntimeController {
           ...(request.agentSessionId === undefined ? {} : { agentSessionId: request.agentSessionId }),
           ...(request.createOperationId === undefined ? {} : { createOperationId: request.createOperationId }),
           ...(request.forkSource === undefined ? {} : { forkSource: request.forkSource }),
+          ...(request.derivedFrom === undefined ? {} : { derivedFrom: request.derivedFrom }),
           ...(request.nativeResumeSource === undefined ? {} : { nativeResumeSource: request.nativeResumeSource }),
           ...(request.prompt === undefined ? {} : { prompt: request.prompt }),
           ...(request.inputEpoch === undefined ? {} : { inputEpoch: request.inputEpoch }),

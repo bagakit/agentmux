@@ -224,6 +224,7 @@ export type AgentMuxSpatialSave = {
 }
 export type AgentMuxSpatialIssue = { step: string; code: string; message: string; recovery: string; candidates?: AgentMuxSpaceSelector[]; executionFailure?: import('./agent-execution-contract.js').AgentExecutionFailure }
 export type AgentMuxSpaceAgentFact = {
+  parent?: import('./agent-child-relation.js').AgentMuxAgentParent
   takeover?: import('./agent-takeover.js').AgentTakeoverProvenance
   /** Authoritative retirement of this exact Session/Run; never an active projection. */
   retirement?: { source: 'user'; observedAt: number }
@@ -371,9 +372,11 @@ export type AgentMuxSpaceControlRequest = Base & (
   | { operation: 'space.ls'; target: AgentMuxSpaceSelector; presentation?: AgentMuxSpacePresentationSelection }
   | { operation: 'space.inspect'; presentation?: AgentMuxSpacePresentationSelection; target: AgentMuxSpaceSelector | { requestId: string } }
   | { operation: 'agent.open'; content:
-      | ({ kind: 'new-agent'; executorId: string; agentTarget?: AgentMuxSpaceAgentTarget; executionWorkspaceId?: string; toolWorkspaceId?: string; nativeResumeSource?: import('./types.js').AgentNativeResumeSource; prompt?: string } & import('./agent-open-contract.js').AgentOpenLaunchFields)
+      | ({ kind: 'new-agent'; executorId: string; derivedFrom?: { agentSessionId: string; expectedRun: import('./types.js').AgentMuxRunRef }; agentTarget?: AgentMuxSpaceAgentTarget; executionWorkspaceId?: string; toolWorkspaceId?: string; nativeResumeSource?: import('./types.js').AgentNativeResumeSource; prompt?: string } & import('./agent-open-contract.js').AgentOpenLaunchFields)
       | ({ kind: 'takeover-agent'; executorId: string; agentTarget?: AgentMuxSpaceAgentTarget; source: import('./agent-takeover.js').AgentTakeoverSource } & import('./agent-open-contract.js').AgentOpenLaunchFields)
-      | ({ kind: 'fork-agent'; source: import('./agent-fork.js').AgentMuxAgentForkSource; prompt?: string } & Pick<import('./agent-open-contract.js').AgentOpenLaunchFields, 'inputEpoch' | 'inputRuntimeId'>)
+      | ({ kind: 'fork-agent'; source: import('./agent-fork.js').AgentMuxAgentForkSource;
+          sourceRegion?: Required<Pick<AgentMuxSpaceSelector, 'tabId' | 'regionId' | 'displayWorkspaceId' | 'groupId'>>; prompt?: string }
+        & Pick<import('./agent-open-contract.js').AgentOpenLaunchFields, 'inputEpoch' | 'inputRuntimeId'>)
       /** A public request only: the Core service expands it into new-agent or fork-agent content before admission. */
       | ({ kind: 'derived-action'; actionId: string; source: { agentSessionId: string }; executorId?: string } & Pick<import('./agent-open-contract.js').AgentOpenLaunchFields, 'inputEpoch' | 'inputRuntimeId'>)
       | { kind: 'agent-session'; agentSessionId: string; reference?: never; expectedResource?: never }

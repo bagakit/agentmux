@@ -784,10 +784,13 @@ export function SessionPane({
   }, [derivedSelection, takeoverKey])
   function openDerivedAt(origin: OpenHttpLinkOrigin, displayId: string | null = null) {
     if (surfaceKind !== 'agent' || !projectionPolicy.allowsRecovery || !origin.tabId || !origin.regionId) return undefined
-    return (action: DerivedAction, trigger?: HTMLElement, reviewedControl = agentControl) => setDerivedSelection({
+    return (action: DerivedAction, trigger?: HTMLElement, reviewedControl = agentControl) => {
+      currentConversationActions.cancel()
+      setDerivedSelection({
       action, key: takeoverKey, displayId, origin, trigger: trigger ?? null,
       expectedControl: typeof action === 'object' && reviewedControl ? { ...reviewedControl, run: { ...reviewedControl.run } } : undefined
-    })
+      })
+    }
   }
   function takeOverAt(origin: OpenHttpLinkOrigin, displayId: string | null = null) {
     return openDerivedAt(origin, displayId)?.bind(null, 'take-over')
@@ -808,6 +811,11 @@ export function SessionPane({
     }
     const open = openDerivedAt(mailboxOrigin)
     const { actionId } = derivedRequest
+    if (derivedRequest.forkReview) {
+      setDerivedSelection(null)
+      currentConversationActions.openReview(derivedRequest.forkReview)
+      return
+    }
     if (actionId === 'take-over' || actionId === 'mote-promotion' || actionId === 'pass-on-experience') {
       if (actionId !== 'pass-on-experience' || takeoverOriginal?.hostId) open?.(actionId)
       return
@@ -825,10 +833,12 @@ export function SessionPane({
   }
   const promotionCoversPrimary = promotionCovers(mailboxOrigin)
   function takeoverAt(origin: OpenHttpLinkOrigin, active: boolean, displayId: string | null = null) {
+    const label = agentInputIdentity ?? userName ?? tabName ?? session?.label ?? sessionId
+    const fork = currentConversationActions.reviewAt(origin, label, active, displayId)
+    if (fork) return fork
     const selected = selectedDerivedAt(origin, displayId)
     if (!selected) return null
     const { action, trigger } = selected
-    const label = agentInputIdentity ?? userName ?? tabName ?? session?.label ?? sessionId
     const close = () => setDerivedSelection(null)
     if (action === 'pass-on-experience') return takeoverOriginal?.hostId ? <SessionLearningSurface key={takeoverKey} active={active}
       source={{ hostId: takeoverOriginal.hostId, agentSessionId: session?.kind === 'agent' ? session.control.agentSessionId : sessionId }} label={label}
@@ -1049,7 +1059,8 @@ export function SessionPane({
       onPromotion={openDerivedAt(origin, displayId)?.bind(null, 'mote-promotion')}
       onLearn={retainedHistory?.state === 'deleted' || !takeoverOriginal?.hostId ? undefined : openDerivedAt(origin, displayId)?.bind(null, 'pass-on-experience')} onDerived={retainedHistory?.state === 'deleted' ? undefined : openDerivedAt(origin, displayId)}
       recordDetails={!session && retainedHistory && (retainedHistory.state === 'retired' || retainedHistory.state === 'deleted') ? <SessionRecordDetails key={JSON.stringify([retainedHistory.hostId, retainedHistory.agentSessionId])} target={{ hostId: retainedHistory.hostId, agentSessionId: retainedHistory.agentSessionId }} deleted={retainedHistory.state === 'deleted'} onDeleted={historyCatalogue.acceptDeletion} /> : undefined}
-      currentConversationActions={currentConversationActions(origin)} forkAction={action => currentConversationActions(origin, { id: action.id, label: action.label, instruction: action.instruction })} resultReview={resultReview}
+      currentConversationActions={currentConversationActions.actionAt(origin, undefined, displayId, () => { setDerivedSelection(null); return false })}
+      forkAction={action => currentConversationActions.actionAt(origin, { id: action.id, label: action.label, instruction: action.instruction }, displayId, () => { setDerivedSelection(null); return false })} resultReview={resultReview}
       onRefreshObservation={session?.kind === 'agent' && observationMounted ? () => void refresh(true) : undefined} refreshing={refreshing}
       nativeSession={retainedHistory?.state === 'deleted' ? undefined : session?.kind === 'agent' ? session : recoveryCandidate ? {
         id: recoveryCandidate.agentSessionId, ...projectNativeSourceFacts(recoveryCandidate),

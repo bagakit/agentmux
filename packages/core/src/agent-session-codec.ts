@@ -1,3 +1,4 @@
+import { parseAgentDerivation } from './agent-child-relation.js'
 import { parseAgentInformationSnapshot } from './agent-information.js'
 import { parseAgentConfigurationSnapshot } from './agent-configuration.js'
 import { parseInputRestoration } from './agent-input-epoch.js'
@@ -825,6 +826,7 @@ export function parseAgentCreationFact(value: unknown): NonNullable<AgentMuxAgen
     ...(creation.resolution === undefined ? {} : { resolution: parseCreationResolution(creation.resolution) }),
     ...(creation.workspaceTrust === undefined ? {} : { workspaceTrust: parseWorkspaceTrustPreparation(creation.workspaceTrust) }),
     ...(creation.spatialIntent === undefined ? {} : { spatialIntent: parseAgentCreationSpatialIntent(creation.spatialIntent) }),
+    ...(creation.derivation === undefined ? {} : { derivation: parseAgentDerivation(creation.derivation) }),
     ...(creation.takeover === undefined ? {} : { takeover: parseAgentTakeoverProvenance(creation.takeover) }),
     ...(creation.initialInputKey === undefined ? {} : { initialInputKey: (() => {
       const key = validateAgentPromptInputKey(creation.initialInputKey)

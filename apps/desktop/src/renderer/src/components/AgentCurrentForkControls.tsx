@@ -1,16 +1,17 @@
 import { mintObjectId } from '@agentmux/core/object-id'
-import { useContext, useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import type { AgentMuxSpaceMutationReport } from '@agentmux/core/control'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import { Button } from '@agentmux/client-ui/components/Button'
-import { useAppStore } from '../store'
+import { currentCoreSpatialGraph, useAppStore } from '../store'
 import { type OpenDestination, type OpenHttpLinkOrigin } from '../lib/open-destination'
 import { CURRENT_FORK_DESTINATIONS, currentForkRequest, currentForkSourceMatches, currentForkUnavailableReason,
-  retainedCurrentForkOperation, reviewCurrentFork, type CurrentForkReview, type CurrentForkSession } from '../lib/agent-current-fork'
+  retainedCoreForkOperation, retainedCurrentForkOperation, reviewCurrentFork, type CurrentForkReview, type CurrentForkSession } from '../lib/agent-current-fork'
 import { deriveTriggerProps } from './DerivePanel'
+import { DerivedActionOrigin, DerivedActionPage, isolateDerivedBackground, originalDerivedRegionTrigger, restoreDerivedFocus } from './DerivedActionPage'
 import { OpenDestinationBar } from './OpenDestinationBar'
-import { WorkbenchMenuScope, WorkbenchMenuSubmit } from './WorkbenchMenuScope'
+import { WorkbenchMenuScope } from './WorkbenchMenuScope'
 import { agentOperationKey, beginAgentOperation, settleAgentCreation, updateAgentOperation, type AgentOperationFeedback } from '../lib/agent-operation-feedback'
 import { SelectionField } from './SelectionField'
 import { agentNewTabDestinations, requireAgentNewTabDestination, type AgentNewTabDestination } from '../lib/agent-new-tab-destination'
@@ -19,17 +20,16 @@ import { scratchTopicsForConfig } from '../lib/scratch-topic-snapshots'
 
 const ConversationForkIcon = semanticIconComponent('action.fork-conversation')
 const DerivedActionIcon = semanticIconComponent('action.derived-action')
-const ThemeActionCancelIcon = semanticIconComponent('action.cancel')
 const ThemeActionSearchIcon = semanticIconComponent('action.search')
 const DisclosureIcon = semanticIconComponent('navigation.disclosure')
 
 
-type ForkState = { review: CurrentForkReview | null; operationId: string | null; busy: boolean; dispatching: boolean;
+type ForkState = { review: CurrentForkReview | null; displayId?: string | null; operationId: string | null; busy: boolean; dispatching: boolean;
   report: AgentMuxSpaceMutationReport | null; notice: string | null; operation: AgentOperationFeedback | null; destinations?: ReturnType<typeof agentNewTabDestinations> }
 const emptyState = (): ForkState => ({ review: null, operationId: null, busy: false, dispatching: false, report: null, notice: null, operation: null })
-const creationSettled = (report: AgentMuxSpaceMutationReport | null | undefined) => report?.outcome === 'opened' || report?.outcome === 'retired'
-type Controls = { reason: string | null; readOnly: boolean; unsettled: boolean; state: ForkState; derived?: CurrentForkReview['derived'] | undefined; begin(): void; cancel(): void;
-  select(destination: OpenDestination, newTab: AgentNewTabDestination | undefined, submitted: () => void): void; inspect(): void }
+const creationSettled = (report: AgentMuxSpaceMutationReport | null | undefined) => report?.outcome === 'opened' || report?.outcome === 'retired' ||
+  Boolean(report?.outcome === 'partial' && report.agent && report.to && report.save.layoutApplied)
+type Controls = { reason: string | null; readOnly: boolean; unsettled: boolean; state: ForkState; derived?: CurrentForkReview['derived'] | undefined; begin(): void; inspect(): void }
 
 export type CurrentForkMenuAction = { control: ReactNode; reason: string | null }
 
@@ -40,10 +40,11 @@ function forkControlsCleanup(mounted: { current: boolean }): () => void {
 /** Lives with SessionPane, outside the dismissible menu, so an unknown operation is retained. */
 export function useAgentCurrentForkControls({ session, linkOrigin, readOnly, sessionSource = false }: {
   session: CurrentForkSession | null; linkOrigin: Partial<OpenHttpLinkOrigin>; readOnly: boolean; sessionSource?: boolean
-}): (origin?: Partial<OpenHttpLinkOrigin>, derived?: CurrentForkReview['derived']) => CurrentForkMenuAction | null {
+}) {
+  const coreOperationId = retainedCoreForkOperation(session, currentCoreSpatialGraph())
   function restoredState(): ForkState {
     const current = useAppStore.getState()
-    const operationId = retainedCurrentForkOperation(session, current.spatialRequests ?? {})
+    const operationId = coreOperationId ?? retainedCurrentForkOperation(session, current.spatialRequests ?? {})
     const operation: AgentOperationFeedback | null = operationId && session ? { kind: 'fork', operationId, phase: 'unconfirmed', startedAt: Date.now(),
       subject: { hostId: session.control.hostId, agentSessionId: session.control.agentSessionId, regionId: linkOrigin.regionId } } : null
     return { ...emptyState(), operationId, operation, notice: operationId ? 'Earlier fork operation retained. Check its receipt without repeating creation.' : null }
@@ -60,8 +61,11 @@ export function useAgentCurrentForkControls({ session, linkOrigin, readOnly, ses
   function update(next: ForkState) { stateRef.current = next; if (mounted.current) setState(next) }
   useEffect(() => { mounted.current = true; return forkControlsCleanup(mounted) }, [])
   useEffect(() => {
-    if (owner.current !== ownerKey) { owner.current = ownerKey; update(restoredState()) }
-  }, [ownerKey])
+    if (owner.current !== ownerKey) {
+      owner.current = ownerKey
+      if (!stateRef.current.review) update(restoredState())
+    } else if (coreOperationId && !stateRef.current.operationId && !stateRef.current.operation) update(restoredState())
+  }, [ownerKey, coreOperationId])
   useEffect(() => { if (state.operation && !state.review) beginAgentOperation(state.operation) }, [state.operation, state.review])
   useEffect(() => {
     if (sharedOperation?.report && stateRef.current.operationId === sharedOperation.operationId && stateRef.current.report !== sharedOperation.report) {
@@ -103,16 +107,15 @@ export function useAgentCurrentForkControls({ session, linkOrigin, readOnly, ses
     settleAgentCreation(operation, report)
     return observedOperation(operation)?.report ?? null
   }
-  async function select(destination: OpenDestination, newTab: AgentNewTabDestination | undefined, submitted: () => void) {
+  async function select(destination: OpenDestination, newTab?: AgentNewTabDestination) {
     const review = stateRef.current.review
     if (!review || stateRef.current.busy || stateRef.current.dispatching || readOnly) return
     const operation: AgentOperationFeedback = { kind: 'fork', operationId: review.operationId,
       subject: { hostId: review.hostId, agentSessionId: review.source.agentSessionId, regionId: review.origin.regionId },
       phase: 'pending', startedAt: Date.now() }
-    // Freeze and retain the submitted intent before yielding the menu or awaiting preparation.
+    // Retain the original operation before dismissing the review or awaiting preparation.
     beginAgentOperation(operation)
     update({ ...stateRef.current, review: null, operation, busy: true, notice: null })
-    submitted()
     let dispatched = false
     try {
       requireOriginalRegion(review)
@@ -168,22 +171,41 @@ export function useAgentCurrentForkControls({ session, linkOrigin, readOnly, ses
       }
     } finally { publish(operationId, { busy: false }) }
   }
-  return (origin = linkOrigin, derived) => {
+  function openReview(review: CurrentForkReview, displayId: string | null = null) {
+    const pending = stateRef.current
+    const report = pending.operation ? observedOperation(pending.operation)?.report ?? pending.report : pending.report
+    if (readOnly || pending.busy || pending.operationId && !pending.review && !creationSettled(report)) return
+    const current = useAppStore.getState()
+    update({ ...emptyState(), operationId: review.operationId, review, displayId, ...(review.placement === 'session' ? {
+      destinations: agentNewTabDestinations(spatialCatalog(current, scratchTopicsForConfig(current.config, current.scratchTopicSnapshots) ?? []), current.layouts, { hostId: review.hostId })
+    } : {}) })
+  }
+  function cancel() {
+    if (stateRef.current.review) update(emptyState())
+  }
+  function actionAt(origin = linkOrigin, derived?: CurrentForkReview['derived'], displayId: string | null = null,
+    transfer?: (review: CurrentForkReview) => boolean): CurrentForkMenuAction | null {
     if (!session) return null
     const reason = currentForkUnavailableReason(session, origin, readOnly, sessionSource)
-    // One controller per Session: the official Fork and each fork-based action share its operation and receipt.
-    const mine = (state.review?.derived?.id ?? null) === (derived?.id ?? null)
     const presented = sharedOperation?.report ? { ...state, report: sharedOperation.report } : state
-    return { reason, control: <AgentCurrentForkControls reason={reason} readOnly={readOnly} unsettled={Boolean(state.operationId && !state.review && !creationSettled(presented.report))}
-      state={mine ? presented : { ...emptyState(), busy: state.busy, dispatching: state.dispatching }} derived={derived} begin={() => {
-      const operationState = stateRef.current, report = operationState.operation ? observedOperation(operationState.operation)?.report ?? operationState.report : operationState.report
-      if (reason || operationState.review && operationState.busy || operationState.operationId && !creationSettled(report)) return
+    return { reason, control: <AgentCurrentForkControls reason={reason} readOnly={readOnly}
+      unsettled={Boolean(state.busy || state.operationId && !state.review && !creationSettled(presented.report))}
+      state={derived ? emptyState() : presented} derived={derived} begin={() => {
+      if (reason) return
       const review = reviewCurrentFork(session, origin, mintObjectId(), sessionSource, derived)
-      const current = useAppStore.getState()
-      update({ ...emptyState(), operationId: review.operationId, review, ...(sessionSource ? { destinations: agentNewTabDestinations(spatialCatalog(current, scratchTopicsForConfig(current.config, current.scratchTopicSnapshots) ?? []), current.layouts, { hostId: session.control.hostId }) } : {}) })
-    }} cancel={() => { if (!stateRef.current.busy && stateRef.current.review) update(emptyState()) }}
-      select={(destination, newTab, submitted) => { void select(destination, newTab, submitted) }} inspect={() => { void inspect() }} /> }
+      if (!transfer?.(review)) openReview(review, displayId)
+    }} inspect={() => { void inspect() }} /> }
   }
+  function reviewAt(origin: Partial<OpenHttpLinkOrigin>, label: string, active: boolean, displayId: string | null = null, trigger?: HTMLElement | null) {
+    const review = state.review
+    if (!review || state.displayId !== displayId || review.origin.tabId !== origin.tabId ||
+      review.origin.regionId !== origin.regionId || review.origin.workspaceId !== origin.workspaceId ||
+      review.origin.tabGroupId !== origin.tabGroupId) return null
+    return <ForkReviewPage key={review.operationId} review={review} destinations={state.destinations} label={label} active={active}
+      executorId={session?.executorId} readOnly={readOnly} returnTrigger={trigger} cancel={cancel}
+      select={(destination, newTab) => { void select(destination, newTab) }} />
+  }
+  return { actionAt, reviewAt, openReview, cancel, reviewOrigin: state.review?.origin }
 }
 
 function ForkInstruction({ instruction }: { instruction: string }) {
@@ -200,83 +222,15 @@ function ForkInstruction({ instruction }: { instruction: string }) {
   </div>
 }
 
-/** Menu presentation only. Closing/Escape unmounts this view, not its operation controller. */
-export function AgentCurrentForkControls({ reason, readOnly, unsettled, state, derived, begin, cancel, select, inspect }: Controls) {
+/** Menu selection opens the review workface. Only submitted operations appear in the menu. */
+function AgentCurrentForkControls({ reason, readOnly, unsettled, state, derived, begin, inspect }: Controls) {
   const DropdownMenu = useContext(WorkbenchMenuScope)
-  const submitted = useContext(WorkbenchMenuSubmit)
-  const actionRef = useRef<HTMLDivElement>(null)
-  const reviewRef = useRef<HTMLDivElement>(null)
-  const [destinationKey, setDestinationKey] = useState('')
-  const blocked = Boolean(state.review && state.busy || unsettled)
-  const selectedDestination = state.destinations?.find(item => item.value === destinationKey)?.destination
-  useEffect(() => {
-    if (state.review) reviewRef.current?.querySelector<HTMLButtonElement>(state.review.derived ? '[data-fork-instruction-toggle]'
-      : 'button[data-destination]:not([disabled])')?.focus()
-  }, [state.review?.operationId])
-  useEffect(() => {
-    if (!state.review) return
-    const cancelOnEscape = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || state.busy || !reviewRef.current?.contains(document.activeElement)) return
-      // A custom review sits inside the invoking menu. Close it before Radix can dismiss that menu.
-      if (state.review?.derived) {
-        event.preventDefault()
-        event.stopPropagation()
-        actionRef.current?.focus()
-      }
-      cancel()
-    }
-    window.addEventListener('keydown', cancelOnEscape, true)
-    return () => window.removeEventListener('keydown', cancelOnEscape, true)
-  }, [state.review?.operationId, state.busy, cancel])
-  function cancelReview() {
-    actionRef.current?.focus()
-    cancel()
-  }
   return <>
-    <DropdownMenu.Item ref={actionRef} className="tab-context-menu__item" {...deriveTriggerProps} data-current-fork-action={derived ? undefined : ''} data-derived-action={derived?.id}
-      onPointerLeave={event => {
-        // Inserting the review can move the Menu Item out from under a still pointer.
-        if (reviewRef.current?.contains(event.currentTarget.ownerDocument.activeElement)) event.preventDefault()
-      }}
-      aria-disabled={reason || blocked ? true : undefined} disabled={!reason && blocked}
-      onSelect={event => { event.preventDefault(); begin() }}>
+    <DropdownMenu.Item className="tab-context-menu__item" {...deriveTriggerProps} data-current-fork-action={derived ? undefined : ''} data-derived-action={derived?.id}
+      aria-disabled={reason || unsettled ? true : undefined} disabled={!reason && unsettled}
+      onSelect={event => { if (reason) event.preventDefault(); else begin() }}>
       {derived ? <DerivedActionIcon size={14} /> : <ConversationForkIcon size={14} />}<span>{derived ? `${derived.label}…` : 'Fork current conversation…'}</span>
     </DropdownMenu.Item>
-    {state.review ? <div className="agent-current-fork agent-current-fork__review" data-current-fork-review="" ref={reviewRef}
-      onKeyDown={event => {
-        const panel = event.currentTarget
-        if (!panel.contains(event.target as Node)) return
-        if (event.key === 'Escape') {
-          if (!state.busy) { cancelReview(); event.preventDefault(); event.stopPropagation() }
-          return
-        }
-        // Menu typeahead and Tab blocking do not apply to this embedded review.
-        event.stopPropagation()
-        if (event.key !== 'Tab') return
-        event.preventDefault()
-        const controls = [...panel.querySelectorAll<HTMLElement>('button:not([disabled]), summary, [tabindex="0"]')]
-          .filter(control => control.tabIndex >= 0)
-        const current = controls.indexOf(panel.ownerDocument.activeElement as HTMLElement)
-        const next = event.shiftKey ? (current <= 0 ? controls.length - 1 : current - 1) : (current + 1) % controls.length
-        controls[next]?.focus()
-      }}>
-      <strong>{state.review.derived ? state.review.derived.label : 'Fork current conversation'}</strong>
-      {state.review.derived ? <ForkInstruction key={state.review.operationId} instruction={state.review.derived.instruction} /> : null}
-      <span>{state.review.placement === 'session' ? 'Choose an existing Space, Zone and Group for a new Tab. The original Agent stays here.' : 'Choose a new Tab or split. The original Agent stays here.'}</span>
-      {state.busy || readOnly ? <span>{state.busy ? 'Checking the exact source and location…' : 'This view is read-only.'}</span>
-        : state.review.placement === 'session' ? <>
-          <SelectionField label="Fork destination" value={destinationKey} onValueChange={setDestinationKey} options={[{ value: '', label: 'Choose an existing destination' }, ...state.destinations ?? []]} />
-          {!state.destinations?.length ? <span>No existing destination is confirmed. Keep this Agent and choose an available Space first.</span> : null}
-          <Button type="button" disabled={!selectedDestination} onClick={() => select('tab', selectedDestination, submitted)}>Fork in new Tab</Button>
-        </> : <OpenDestinationBar canSplit allowedDestinations={CURRENT_FORK_DESTINATIONS}
-          accessibleContext="Choose where to fork the current conversation" onSelect={destination => select(destination, undefined, submitted)} />}
-      <details className="agent-current-fork__source" key={`source-${state.review.operationId}`}>
-        <summary className="agent-current-fork__disclosure" tabIndex={0}><DisclosureIcon size={12} aria-hidden="true" />Source and Run</summary>
-        <dl><div><dt>Source</dt><dd>{state.review.source.expectedNativeHandle.sessionId}</dd></div>
-          <div><dt>Run</dt><dd>{state.review.source.expectedRun.runId}</dd></div></dl>
-      </details>
-      <button type="button" className="agent-current-fork__cancel" disabled={state.busy} onClick={cancelReview}><ThemeActionCancelIcon size={13} />Cancel fork</button>
-    </div> : null}
     {state.operationId && !state.review ? <DropdownMenu.Label className="agent-region-menu__context agent-current-fork" data-current-fork-operation={state.operationId}>
       <strong>{state.busy ? 'Checking fork…' : state.report?.outcome === 'retired' ? 'Fork target closed' : state.report?.outcome === 'opened' ? 'Fork opened' : state.dispatching ? 'Fork request pending' : 'Fork needs review'}</strong>
       <span>Operation: {state.operationId}</span>
@@ -289,4 +243,53 @@ export function AgentCurrentForkControls({ reason, readOnly, unsettled, state, d
     {state.operationId && !state.review ? <DropdownMenu.Item className="tab-context-menu__item" disabled={state.busy || readOnly}
       onSelect={event => { event.preventDefault(); inspect() }}><ThemeActionSearchIcon size={14} /><span>Check fork operation</span></DropdownMenu.Item> : null}
   </>
+}
+
+function ForkReviewPage({ review, destinations, label, active, executorId, readOnly, returnTrigger, cancel, select }: {
+  review: CurrentForkReview; destinations: ForkState['destinations']; label: string; active: boolean; executorId?: string | undefined;
+  readOnly: boolean; returnTrigger?: HTMLElement | null | undefined; cancel(): void;
+  select(destination: OpenDestination, newTab?: AgentNewTabDestination): void
+}) {
+  const surface = useRef<HTMLElement>(null)
+  const [destinationKey, setDestinationKey] = useState<string | null>(null)
+  const selected = destinations?.find(item => item.value === destinationKey)?.destination
+  useLayoutEffect(() => {
+    const node = surface.current
+    if (!active || !node) return
+    const trigger = returnTrigger ?? originalDerivedRegionTrigger(node, review.origin.sessionId, review.origin.regionId)
+    const restoreBackground = isolateDerivedBackground(node)
+    const first = node.querySelector<HTMLElement>('[data-fork-instruction-toggle], [data-destination="tab"], [aria-label="Fork destination"]')
+      ?? node.querySelector<HTMLElement>('[data-takeover-close]')
+    first?.focus({ preventScroll: true })
+    const frame = node.ownerDocument.defaultView?.requestAnimationFrame(() => {
+      const focused = node.ownerDocument.activeElement
+      if (focused === node.ownerDocument.body || focused === trigger) first?.focus({ preventScroll: true })
+    })
+    return () => {
+      if (frame !== undefined) node.ownerDocument.defaultView?.cancelAnimationFrame(frame)
+      restoreBackground()
+      restoreDerivedFocus(node, trigger)
+    }
+  }, [active, returnTrigger, review])
+  const title = review.derived?.label ?? 'Fork current conversation'
+  return <DerivedActionPage surfaceRef={surface} active={active} className="session-takeover--handoff agent-fork-page"
+    data-current-fork-review="" aria-label={title} closeLabel="Cancel fork" onClose={cancel}
+    origin={<DerivedActionOrigin label={label} executorId={executorId} providerId={review.source.expectedNativeHandle.providerId} />}
+    heading={<><h2>{title}</h2><p>Continue a copy of this conversation in a new workface.</p></>}>
+    {review.derived ? <ForkInstruction instruction={review.derived.instruction} /> : null}
+    {readOnly ? <p role="status">This view is read-only.</p>
+      : review.placement === 'session' ? <div className="agent-fork-page__destination">
+        <SelectionField label="Fork destination" value={destinationKey} onValueChange={setDestinationKey}
+          placeholder="Choose an existing destination" options={destinations ?? []} />
+        {!destinations?.length ? <p role="status">No existing destination is confirmed.</p> : null}
+        <Button type="button" disabled={!selected} onClick={() => select('tab', selected)}>Fork in new Tab</Button>
+      </div> : <OpenDestinationBar canSplit allowedDestinations={CURRENT_FORK_DESTINATIONS}
+        accessibleContext="Choose where to fork the current conversation" onSelect={destination => select(destination)} />}
+    <details className="agent-current-fork__source">
+      <summary className="agent-current-fork__disclosure"><DisclosureIcon size={12} aria-hidden="true" />Source and Run</summary>
+      <dl><div><dt>Agent</dt><dd>{review.source.agentSessionId}</dd></div>
+        <div><dt>Native conversation</dt><dd>{review.source.expectedNativeHandle.sessionId}</dd></div>
+        <div><dt>Run</dt><dd>{review.source.expectedRun.runId}</dd></div></dl>
+    </details>
+  </DerivedActionPage>
 }

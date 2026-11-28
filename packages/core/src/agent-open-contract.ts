@@ -5,7 +5,7 @@ import type { AgentExecutionReference } from './agent-execution-contract.js'
 import { normalizeLaunchOptionSelection, type LaunchOptionSelection } from './agent-launch-option.js'
 import { rpcRecord, rpcString } from './rpc-data.js'
 
-export type AgentOpenContracts = { ordinaryLaunch: { revision: 1; destination: 'source-zone-background' } | null; externalAssociation: 1 | null; takeover: 1 | null }
+export type AgentOpenContracts = { ordinaryLaunch: { revision: 1; destination: 'source-zone-background' } | null; externalAssociation: 1 | null; takeover: 1 | null; localDerivation?: 1 }
 export type AgentOpenExecutionSelector = { agentTarget: import('./space-control.js').AgentMuxSpaceAgentTarget | null }
 export type AgentOpenExecutionDescription = { hostId: string; runtimeId: string; inputEpoch: string | null }
 export type AgentOpenDescription = { sourceIssue?: {code:string;message:string}; execution?: AgentOpenExecutionDescription; source: { runtimeId: string; ownerInstanceId: string }; contracts: AgentOpenContracts }
@@ -44,7 +44,8 @@ export function parseAgentOpenDescribe(value: unknown): AgentOpenParams['agent.o
 }
 export function parseAgentOpenDescription(value: unknown, input: AgentOpenParams['agent.open.describe']): AgentOpenDescription {
   const code = 'CONTROL_PROTOCOL_ERROR', p = rpcRecord(value, ['source','contracts','execution','sourceIssue'], code)
-  const source = rpcRecord(p.source, ['runtimeId','ownerInstanceId'], code), contracts = rpcRecord(p.contracts, ['ordinaryLaunch','externalAssociation','takeover'], code)
+  const source = rpcRecord(p.source, ['runtimeId','ownerInstanceId'], code), contracts = rpcRecord(p.contracts, ['ordinaryLaunch','externalAssociation','takeover','localDerivation'], code)
+  if (contracts.localDerivation !== undefined && contracts.localDerivation !== 1) throw new AgentMuxError('Unknown Source derivation contract.', code)
   if (contracts.ordinaryLaunch !== null) {
     const launch = rpcRecord(contracts.ordinaryLaunch,['revision','destination'],code)
     if (launch.revision !== 1 || launch.destination !== 'source-zone-background') throw new AgentMuxError('The original Source launch destination contract is unconfirmed.',code)

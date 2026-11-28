@@ -1,5 +1,6 @@
 import type { AgentMuxAgentForkSource } from '@agentmux/core'
 import type { AgentMuxSpaceCatalog, AgentMuxSpaceControlRequest } from '@agentmux/core/control'
+import { spatialAgentOpenDocument, type AgentMuxSpatialGraph } from '@agentmux/core/spatial-graph'
 import type { SessionSnapshot } from '../../../shared/contracts'
 import type { SpatialRequestBinding } from '../../../shared/space-addresses'
 import { OPEN_DESTINATIONS, type OpenDestination, type OpenHttpLinkOrigin } from './open-destination'
@@ -16,6 +17,31 @@ export type CurrentForkReview = {
   derived?: { id: string; label: string; instruction: string }
 }
 export const CURRENT_FORK_DESTINATIONS = OPEN_DESTINATIONS.filter(destination => destination !== 'system')
+
+function forkSourceKey(host: string, source: AgentMuxAgentForkSource) {
+  const native = source.expectedNativeHandle
+  return JSON.stringify([host, source.agentSessionId, source.expectedRun.runId, native.providerId, native.sessionId, native.transcriptPath])
+}
+
+const forkOperationIndexes = new WeakMap<AgentMuxSpatialGraph, Map<string, string>>()
+
+export function retainedCoreForkOperation(session: CurrentForkSession | null, graph: AgentMuxSpatialGraph | null): string | null {
+  if (!graph || session?.nativeHandle?.kind !== 'provider') return null
+  let index = forkOperationIndexes.get(graph)
+  if (!index) {
+    index = new Map()
+    try {
+      for (const [operationId, record] of Object.entries(spatialAgentOpenDocument(graph).requests)) {
+        if (record && 'forkSource' in record && record.forkSource?.expectedNativeHandle && record.forkSource.expectedRun &&
+          record.execution?.hostId && operationId === record.requestId) index.set(forkSourceKey(record.execution.hostId, record.forkSource), operationId)
+      }
+    } catch { return null }
+    forkOperationIndexes.set(graph, index)
+  }
+  return index.get(forkSourceKey(session.control.hostId, {
+    agentSessionId: session.control.agentSessionId, expectedRun: session.control.run, expectedNativeHandle: session.nativeHandle
+  })) ?? null
+}
 
 /** Original admitted intent survives remounts, including the window before a child Run exists. */
 export function retainedCurrentForkOperation(session: CurrentForkSession | null,
@@ -90,7 +116,8 @@ export function currentForkRequest(review: CurrentForkReview, session: CurrentFo
     throw new Error('The original display location or resource Zone is unknown. Inspect the original Region before forking.')
   }
   return { schemaVersion: 5, requestId: review.operationId, operation: 'agent.open',
-    content: forkContent(review),
+    content: { ...forkContent(review), sourceRegion: { tabId: origin.tabId, regionId: origin.regionId,
+      displayWorkspaceId: origin.workspaceId, groupId: origin.tabGroupId } },
     destination: { ...(location.spaceId ? { spaceId: location.spaceId } : {}), zoneId: location.zoneId,
       displayWorkspaceId: location.displayWorkspaceId, groupId: location.groupId,
       ...(destination === 'tab' ? { newTab: true } : { tabId: origin.tabId, regionId: origin.regionId,

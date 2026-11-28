@@ -1,4 +1,6 @@
 import type { AgentSessionHistoryDescriptor } from '@agentmux/core'
+import { agentCreationParent, type AgentMuxAgentParent } from '@agentmux/core/agent-derived-actions'
+import { agentCreationParentAtSource, type AgentMuxSpatialGraph } from '@agentmux/core/spatial-graph'
 import type { HostConfig } from '../../../shared/contracts'
 import { FOCUS_BUCKETS, type FocusContext } from './focus-context'
 import { focusContextIdentityKey } from './focus-context-identity'
@@ -9,6 +11,7 @@ const runtimeKey = (runtimeId: string, sessionId: string) => JSON.stringify([run
 type Creation = {
   creator: string | null
   creatorName: string
+  kind: AgentMuxAgentParent['kind']
   originalCreator: string
   child: FocusContext
 }
@@ -38,11 +41,23 @@ function setUnique(index: Map<string, FocusContext | null>, key: string, context
 
 /** A projection of the same durable metadata used by the collaboration map. */
 export function focusAgentCreations(sources: readonly AgentSessionHistoryDescriptor[], contexts: readonly FocusContext[],
-  hosts: readonly HostConfig[] = []): FocusAgentCreations {
-  if (!sources.some(source => source.state !== 'deleted' && source.history?.creation?.createdBy)) return { parents: new Map(), children: new Map() }
+  hosts: readonly HostConfig[] = [], originalRuntimes?: ReadonlyMap<string, string>, sourceGraph?: AgentMuxSpatialGraph | null): FocusAgentCreations {
+  const runtimeByHost = new Map(hosts.flatMap(host => host.kind === 'ssh' && host.runtimeId ? [[host.id, host.runtimeId] as const] : []))
+  for (const [host, runtime] of originalRuntimes ?? []) runtimeByHost.set(host, runtime)
+  const related = sources.flatMap(source => {
+    if (source.state === 'deleted' || !source.history) return []
+    const child = { ...source.history, agentSessionId: source.agentSessionId }
+    const runtime = runtimeByHost.get(source.hostId)
+    let parent = agentCreationParent(child, runtime)
+    if (sourceGraph && runtime && !child.creation?.takeover && (!parent || parent.kind === 'spawn')) {
+      try { parent = agentCreationParentAtSource(sourceGraph, runtime, child) ?? parent }
+      catch { /* An unreadable association cannot override the child's confirmed facts. */ }
+    }
+    return parent ? [{ source, parent }] : []
+  })
+  if (!related.length) return { parents: new Map(), children: new Map() }
   const routes = new Map<string, FocusContext | null>()
   const runtimes = new Map<string, FocusContext | null>()
-  const runtimeByHost = new Map(hosts.flatMap(host => host.kind === 'ssh' && host.runtimeId ? [[host.id, host.runtimeId] as const] : []))
   for (const context of contexts) {
     if (context.kind !== 'agent') continue
     if (context.access) {
@@ -62,9 +77,7 @@ export function focusAgentCreations(sources: readonly AgentSessionHistoryDescrip
     return route === undefined && runtimeId ? runtimes.get(runtimeKey(runtimeId, sessionId)) : route
   }
   const tracked = new Map<string, Creation | null>()
-  for (const source of sources) {
-    const creator = source.history?.creation?.createdBy
-    if (!creator || source.state === 'deleted') continue
+  for (const { source, parent: creator } of related) {
     const child = exact(source.hostId, source.agentSessionId)
     if (!child) continue
     const parent = creator.owner.kind === 'local'
@@ -74,9 +87,9 @@ export function focusAgentCreations(sources: readonly AgentSessionHistoryDescrip
     if (key === creatorKey) continue
     const previous = tracked.get(key)
     const originalCreator = JSON.stringify([creator.owner.kind === 'local' ? ['host', source.hostId] : ['runtime', creator.owner.runtimeId],
-      creator.agentSessionId, creator.run.runId])
+      creator.agentSessionId, creator.run?.runId ?? null])
     const owner = creator.owner.kind === 'local' ? source.hostId : creator.owner.runtimeId
-    const evidence = { creator: creatorKey, creatorName: parent?.name ?? `${creator.agentSessionId} · ${owner}`, originalCreator, child }
+    const evidence = { kind: creator.kind, creator: creatorKey, creatorName: parent?.name ?? `${creator.agentSessionId} · ${owner}`, originalCreator, child }
     tracked.set(key, previous === undefined ? evidence : previous && previous.creator === creatorKey &&
       previous.originalCreator === originalCreator ? previous : null)
   }

@@ -5,9 +5,9 @@ import { takeoverRequiresPromotion } from '@agentmux/core/agent-takeover'
 import { handsonBackgroundCandidate } from '@agentmux/core/mote-dialogue'
 import { admitPromotionToMote, assertPromotionEnabled, promotionMoteTarget } from './promotion-policy.js'
 import { isDeepStrictEqual } from 'node:util'
-import { AgentMuxError, spatialCatalog, selectSpatialCatalog, type AgentMuxHeadlessRuntime, type AgentMuxRpcCallContext,
+import { AgentMuxError, assertAgentForkSource, spatialCatalog, selectSpatialCatalog, type AgentMuxHeadlessRuntime, type AgentMuxRpcCallContext,
   type AgentMuxRpcServiceOptions, type AgentMuxSpatialStateStore, type AgentMuxControlResult, type AgentMuxHostAgentCreateInput } from '@agentmux/core'
-import { isBackgroundLocalAgentOpen, isHeadlessSpatialAgentOpen, isSpatialAgentAssociation, originalAgentOpenRegion, spatialAgentAssociationRecord, spatialAgentOpenRecord, spatialAgentOpenDigest, spatialAgentFact, type AgentMuxSpatialAgentAssociationRecord, type AgentMuxSpatialAgentOpenRecord, type AgentMuxSpatialAgentOpenRequest } from '@agentmux/core/spatial-state'
+import { isBackgroundLocalAgentOpen, isHeadlessSpatialAgentOpen, isLocalSpatialDerivation, isSpatialAgentAssociation, originalAgentOpenRegion, spatialAgentAssociationRecord, spatialAgentOpenRecord, spatialAgentOpenDigest, spatialAgentFact, type AgentMuxSpatialAgentAssociationRecord, type AgentMuxSpatialAgentOpenRecord, type AgentMuxSpatialAgentOpenRequest } from '@agentmux/core/spatial-state'
 import { openSpatialAgentTarget } from './spatial-agent-target.js'
 import { parseAgentOpenLaunchFields } from '@agentmux/core/agent-open-contract'
 import { isLocalTakeoverResource, type AgentMuxSpaceMutationReport } from '@agentmux/core/control'
@@ -112,13 +112,16 @@ export function createHostSpatialAgentControl(options: { configurationPath: stri
       if (session.kind === 'retired-agent') {
         const history = session.history
         if (session.agentSessionId !== record.agentSessionId || !history || history.creation?.createOperationId !== record.requestId ||
+            record.forkSource && !isDeepStrictEqual(record.forkSource, history.forkedFrom) ||
+            record.derivation && !isDeepStrictEqual(record.derivation, history.creation.derivation) ||
             history.executorId !== record.executorId || history.workspacePath !== record.execution.workspacePath ||
             record.execution.executorRevision && history.creation.executorRevision !== record.execution.executorRevision ||
             record.executionBinding && (history.toolExecution?.bindingId !== record.executionBinding.bindingId ||
               history.toolExecution.resourceRuntimeId !== record.placement?.runtimeId || history.toolExecution.workspacePath !== record.placement?.workspacePath))
           throw new AgentMuxError('The retired Session has no confirmed history for this original creation. Its identity and request are retained.', 'AGENT_CREATION_UNCONFIRMED')
-        report.agent = { ...spatialAgentFact({ ...history, agentSessionId: session.agentSessionId, run: session.run }, record.execution.hostId),
-          ...(record.takeover ? { takeover: record.takeover } : {}), retirement: { source: session.source, observedAt: session.observedAt } }
+        const creation = record.takeover ? { ...history.creation, takeover: record.takeover } : history.creation
+        report.agent = { ...spatialAgentFact({ ...history, creation, agentSessionId: session.agentSessionId, run: session.run },
+          record.execution.hostId, record.execution.runtimeId), retirement: { source: session.source, observedAt: session.observedAt } }
         report.outcome = 'retired'; report.to = null
         report.issues.push(issue(new AgentMuxError('The original Agent was explicitly retired. Its exact Session and creation history remain available.', 'AGENT_SESSION_RETIRED')))
         context.signal?.throwIfAborted(); await context.assertCurrent?.()
@@ -126,14 +129,17 @@ export function createHostSpatialAgentControl(options: { configurationPath: stri
       }
       if (session.kind !== 'agent') throw new AgentMuxError('The original creation is not a committed Session. Its exact prepared or closed receipt is retained.', 'AGENT_CREATION_UNCONFIRMED')
       const creation = session.creation
-      if (record.takeover && !record.executionBinding && !isDeepStrictEqual(record.takeover, creation?.takeover) || !creation || session.agentSessionId !== record.agentSessionId || creation.createOperationId !== record.requestId ||
+      if (record.derivation && !isDeepStrictEqual(record.derivation, creation?.derivation) ||
+          record.forkSource && !isDeepStrictEqual(record.forkSource, session.forkedFrom) ||
+          record.takeover && !record.executionBinding && !isDeepStrictEqual(record.takeover, creation?.takeover) || !creation || session.agentSessionId !== record.agentSessionId || creation.createOperationId !== record.requestId ||
           session.executorId !== record.executorId || session.workspacePath !== record.execution.workspacePath ||
           record.execution.executorRevision && creation.executorRevision !== record.execution.executorRevision ||
           record.executionBinding && (session.toolExecution?.bindingId !== record.executionBinding.bindingId ||
             session.toolExecution.resourceRuntimeId !== record.placement?.runtimeId || record.placement?.runtimeId !== options.runtime().ownerIdentity().runtimeId ||
             session.toolExecution.workspacePath !== record.placement?.workspacePath)) throw new AgentMuxError(
         'Core has not confirmed this original creation identity and execution target. The healthy Session is retained.', 'AGENT_CREATION_UNCONFIRMED')
-      report.agent = { ...spatialAgentFact(session, record.execution.hostId), ...(record.takeover ? { takeover: record.takeover } : {}) }
+      report.agent = spatialAgentFact(record.takeover ? { ...session, creation: { ...creation, takeover: record.takeover } } : session,
+        record.execution.hostId, record.execution.runtimeId)
       const attached = observedGraph ? placement : (await options.spatial.settleAgentOpen(record.requestId, session, regionDescriptor(record, 'attached'))).attached
       report.to = attached ? record.address : null
       report.save.layoutApplied = attached
@@ -154,6 +160,8 @@ export function createHostSpatialAgentControl(options: { configurationPath: stri
       if (creation.persistence === 'unconfirmed' || creation.failure || ['unknown', 'unconfirmed'].includes(creation.initialPrompt)) {
         report.issues.push(issue(new AgentMuxError(creation.failure?.message ?? 'The original creation or first input is unconfirmed. Read the same operation without replaying.', creation.failure?.code ?? 'AGENT_CREATION_UNCONFIRMED')))
       }
+      if (record.forkSource && creation.agentMuxContext !== 'confirmed') report.issues.push(issue(new AgentMuxError(
+        'The new Agent exists. Its identity reminder is still unconfirmed.', 'AGENTMUX_CONTEXT_UNCONFIRMED'), 'identity-reminder'))
       report.outcome = report.issues.length ? 'partial' : 'opened'
     } catch (error) { report.issues.push(issue(error, 'observation')); report.outcome = report.agent ? 'partial' : 'unknown' }
     finally { try { await borrowed?.dispose?.() } catch (error) { report.issues.push(issue(error, 'observation')); if (report.agent) report.outcome = 'partial' } }
@@ -264,12 +272,13 @@ export function createHostSpatialAgentControl(options: { configurationPath: stri
     const takeoverZone = takeover && state?.graph.zones.find(zone => zone.zoneId === request.destination.zoneId)
     const takeoverBackground = takeover && request.focus === false && isLocalTakeoverResource(takeoverZone || null) && !request.destination.newZone && !request.destination.split &&
       (request.destination.newTab === true || request.destination.tabId && request.destination.regionId)
-    if (!takeoverBackground && !isBackgroundLocalAgentOpen(candidate, state?.graph)) {
+    if (!takeoverBackground && !isLocalSpatialDerivation(request, state?.graph) && !isBackgroundLocalAgentOpen(candidate, state?.graph)) {
       if (takeover) throw new AgentMuxError('This Takeover requires its original background local Zone owner. The exact source and destination are kept.',
         'CONTROL_UNAVAILABLE', undefined, undefined, undefined, { operationId: request.requestId, disposition: 'not_applied' })
       return undefined
     }
-    if (request.content.kind !== 'new-agent') return undefined
+    const content = request.content
+    if (content.kind !== 'new-agent' && content.kind !== 'fork-agent') return undefined
     if (!state) throw new AgentMuxError('The original spatial document is unavailable. Keep the chosen Space and read its original owner before creation.', 'SPATIAL_STATE_ABSENT')
     const previous = spatialAgentOpenRecord(state.graph, request.requestId)
     if (previous) {
@@ -285,10 +294,29 @@ export function createHostSpatialAgentControl(options: { configurationPath: stri
     const catalog = selectSpatialCatalog(spatialCatalog(state.graph), { ...(spaceId ? { spaceId } : {}), ...(zoneId ? { zoneId } : {}), ...(tabId ? { tabId } : {}), ...(regionId ? { regionId } : {}) })
     if (catalog.zones.length !== 1) throw new AgentMuxError('Choose the exact original execution Zone.', 'SPACE_ZONE_REQUIRED')
     const zone = catalog.zones[0]!
-    const execution = { hostId: zone.hostId ?? '', workspacePath: zone.directoryPath ?? '', workspaceId: zone.workspaceId }
-    if (execution.hostId !== 'local') throw new AgentMuxError('This background local creator has no original foreign execution route. Its chosen target and existing Agents remain available.', 'UNKNOWN_HOST')
-    if (!execution.workspacePath) throw new AgentMuxError('The selected original execution directory is unconfirmed. No Agent was started.', 'SPACE_RESOURCE_UNKNOWN')
-    const client = options.runtime().client, agentSessionId = await client.resolveAgentCreationSessionId(request.requestId)
+    const client = options.runtime().client
+    const forkSource = content.kind === 'fork-agent' ? content.source : undefined
+    const derivedFrom = content.kind === 'new-agent' ? content.derivedFrom : undefined
+    if (derivedFrom && request.caller && request.caller.agentSessionId !== derivedFrom.agentSessionId) throw new AgentMuxError(
+      'An Agent can derive work only from its original Session.', 'CONTROL_PERMISSION_DENIED')
+    let derivation: AgentMuxSpatialAgentOpenRecord['derivation']
+    if (derivedFrom) {
+      const exact = await client.inspectAgentCreation(derivedFrom.agentSessionId)
+      if (exact.kind !== 'agent' || exact.agentSessionId !== derivedFrom.agentSessionId || exact.run.runId !== derivedFrom.expectedRun.runId ||
+        exact.hostId !== zone.hostId || exact.workspacePath !== zone.directoryPath) throw new AgentMuxError(
+        'The original derived source or its execution resource changed. Existing Agents remain available.', 'AGENT_CREATION_SOURCE_CHANGED')
+      derivation = { kind: 'custom', operationId: request.requestId, agentSessionId: exact.agentSessionId, owner: { kind: 'local' }, run: exact.run }
+    }
+    const source = forkSource ? await client.inspectAgentCreation(forkSource.agentSessionId) : undefined
+    if (forkSource && source?.kind !== 'agent') throw new AgentMuxError(
+      'The fork source has no current Session. Its history and workface are retained.', 'AGENT_FORK_SOURCE_CHANGED')
+    const parent = source?.kind === 'agent' ? source : undefined
+    if (forkSource && parent) assertAgentForkSource(forkSource, parent, parent)
+    if (zone.hostId !== 'local') throw new AgentMuxError('This local creator has no original foreign execution route. Existing Agents remain available.', 'UNKNOWN_HOST')
+    if (!zone.directoryPath) throw new AgentMuxError('The selected destination directory is unconfirmed. No Agent was started.', 'SPACE_RESOURCE_UNKNOWN')
+    const execution = { hostId: zone.hostId, workspacePath: parent?.workspacePath ?? zone.directoryPath,
+      workspaceId: parent && parent.workspacePath !== zone.directoryPath ? parent.creation?.spatialIntent?.executionWorkspaceId ?? null : zone.workspaceId }
+    const agentSessionId = await client.resolveAgentCreationSessionId(request.requestId)
     // A Core creation can predate this spatial owner. Its missing placement is
     // unknown, never permission to dispatch or attach the same operation again.
     try {
@@ -302,20 +330,24 @@ export function createHostSpatialAgentControl(options: { configurationPath: stri
       // Unknown is not absence. This permits recording only the spatial intent;
       // the original Core same-SID/operation claim alone decides any start.
     }
-    const inventory = await client.listHostExecutors({ refresh: false, executorId: request.content.executorId })
+    const requestedExecutor = content.kind === 'new-agent' ? content.executorId : parent!.executorId
+    const inventory = await client.listHostExecutors({ refresh: false, executorId: requestedExecutor })
     const runtimeId = client.semanticRuntimeAddress()
     if (!runtimeId || inventory.runtimeId !== runtimeId) throw new AgentMuxError('The chosen Executor belongs to another original Runtime.', 'RUNTIME_OWNER_MISMATCH')
-    const requestedExecutor = request.content.executorId
     const executors = inventory.executors.filter(item => item.executorId === requestedExecutor)
     if (executors.length !== 1) throw new AgentMuxError('Choose an Executor configured on the original execution Host.', 'UNKNOWN_EXECUTOR')
     const executor = executors[0]!
-    if (request.content.inputRuntimeId !== undefined && request.content.inputRuntimeId !== runtimeId) throw new AgentMuxError('The original input belongs to another execution Runtime.', 'RUNTIME_OWNER_MISMATCH')
-    assertAgentInputEpoch(optionalInputEpoch(await client.readAgentInputEpoch()), request.content)
-    const frozenExecution = { ...execution, ...optionalInputEpoch(request.content.inputEpoch), runtimeId, executorRevision: executor.configRevision }
+    if (content.inputRuntimeId !== undefined && content.inputRuntimeId !== runtimeId) throw new AgentMuxError('The original input belongs to another execution Runtime.', 'RUNTIME_OWNER_MISMATCH')
+    assertAgentInputEpoch(optionalInputEpoch(await client.readAgentInputEpoch()), content)
+    const frozenExecution = { ...execution, ...optionalInputEpoch(content.inputEpoch), runtimeId, executorRevision: executor.configRevision }
     let raw: unknown, configurationIssue: unknown
-    try { raw = await readOriginalMoteConfiguration(options.configurationPath) } catch (error) { configurationIssue = error }
-    if (!object(raw)) configurationIssue ??= new AgentMuxError('The original Profile and Topic directory configuration is unconfirmed.', 'EXECUTOR_CONFIGURATION_UNAVAILABLE')
-    const platformContext = await options.agentMuxContext?.(request)
+    if (!forkSource) {
+      try { raw = await readOriginalMoteConfiguration(options.configurationPath) } catch (error) { configurationIssue = error }
+      if (!object(raw)) configurationIssue ??= new AgentMuxError('The original Profile and Topic directory configuration is unconfirmed.', 'EXECUTOR_CONFIGURATION_UNAVAILABLE')
+    }
+    const placement = forkSource && execution.workspacePath !== zone.directoryPath
+      ? { runtimeId, hostId: zone.hostId, workspaceId: zone.workspaceId, workspacePath: zone.directoryPath } : undefined
+    const platformContext = forkSource ? undefined : await options.agentMuxContext?.(request)
     let prepared: Awaited<ReturnType<ScratchTopics['prepareAgent']>> | undefined, note = ''
     const prepareContext = async () => {
       if (zone.kind === 'home' && zone.workspaceId === SCRATCH_WORKSPACE_ID) {
@@ -332,21 +364,27 @@ export function createHostSpatialAgentControl(options: { configurationPath: stri
     const admission = await withTakeoverAdmission(request, async () => {
       if (takeover) await prepareContext()
       context.signal?.throwIfAborted(); await context.assertCurrent?.()
-      return options.spatial.admitAgentOpen({ request, agentSessionId, ...(takeover ? { takeover: { preparation: takeover.preparation, requestDigest: takeover.requestDigest, sourceAgentMuxNote: note, ...(prepared ? { optionalContext: prepared.optionalContext } : {}) } } : {}), execution: frozenExecution, regionResource: regionDescriptor({ agentSessionId, execution: frozenExecution }, 'launching') }, assertTakeover)
+      return options.spatial.admitAgentOpen({ request, agentSessionId, ...(forkSource ? { forkExecutorId: requestedExecutor } : {}),
+        ...(derivation ? { derivation } : {}), ...(takeover ? { takeover: { preparation: takeover.preparation, requestDigest: takeover.requestDigest, sourceAgentMuxNote: note, ...(prepared ? { optionalContext: prepared.optionalContext } : {}) } } : {}), execution: frozenExecution, ...(placement ? { placement } : {}),
+        regionResource: regionDescriptor({ agentSessionId, execution: frozenExecution, ...(placement ? { placement } : {}) }, 'launching') }, assertTakeover)
     })
     try {
       context.signal?.throwIfAborted(); await context.assertCurrent?.()
-      if (!takeover) await prepareContext()
+      if (!takeover && !forkSource) await prepareContext()
       context.signal?.throwIfAborted(); await context.assertCurrent?.()
       if (admission.record.takeover) await createOriginalLocalTakeover(admission.record, request)
       else {
-        const create: AgentMuxHostAgentCreateInput = { executorId: request.content.executorId, executorRevision: executor.configRevision,
+        if ((forkSource || derivation) && !admission.admitted) return { operation: 'agent.open', ...await reconcile(admission.record, context) }
+        const create: AgentMuxHostAgentCreateInput = { executorId: requestedExecutor, executorRevision: executor.configRevision,
           agentSessionId, createOperationId: request.requestId, workspacePath: execution.workspacePath,
-          spatialIntent: { tabId: admission.record.address.tabId, regionId: admission.record.address.regionId, executionWorkspaceId: execution.workspaceId },
+          ...(execution.workspaceId ? { spatialIntent: { tabId: admission.record.address.tabId, regionId: admission.record.address.regionId, executionWorkspaceId: execution.workspaceId } } : {}),
           ...parseAgentOpenLaunchFields(request.content), ...optionalInputEpoch(admission.record.execution.inputEpoch),
+          ...(forkSource ? { forkSource, ...(parent?.launchOptions ? { launchOptions: parent.launchOptions } : {}) } : {}),
+          ...(derivedFrom ? { derivedFrom } : {}),
           ...(note ? { sourceAgentMuxNote: note } : {}), ...(prepared ? { optionalContext: prepared.optionalContext } : {}),
-          ...(request.content.prompt === undefined ? {} : { prompt: request.content.prompt }) }
-        if (request.caller) await client.createLocalHostAgentWithDelivery(create, { agentSessionId: request.caller.agentSessionId, capability: request.caller.capability ?? '' })
+          ...(content.prompt === undefined ? {} : { prompt: content.prompt }) }
+        const caller = request.caller ? { agentSessionId: request.caller.agentSessionId, capability: request.caller.capability ?? '' } : undefined
+        if (caller) await client.createLocalHostAgentWithDelivery(create, caller)
         else await client.createHostAgentWithDelivery(create)
       }
       const observed = await reconcile(admission.record, context)
@@ -356,7 +394,7 @@ export function createHostSpatialAgentControl(options: { configurationPath: stri
       }
       return { operation: 'agent.open', ...withArchiveObservation(observed) }
     } catch (error) { return { operation: 'agent.open', ...withArchiveObservation(await reconcile(admission.record, context, error)) } }
-  }, { describe: () => ({ ordinaryLaunch: { revision: 1 as const, destination: 'source-zone-background' as const }, externalAssociation: 1 as const, takeover: 1 as const }),
+  }, { describe: () => ({ ordinaryLaunch: { revision: 1 as const, destination: 'source-zone-background' as const }, externalAssociation: 1 as const, takeover: 1 as const, localDerivation: 1 as const }),
     cancelTakeover: (input: import('@agentmux/core/agent-takeover').AgentTakeoverCancellationInput, context: AgentMuxRpcCallContext, inspectOnly?: boolean, actor?: {kind:'user'|'device';id:string}) => cancelOriginalTakeover(options, input, context, inspectOnly, actor),
     describeExecution: async (input: import('@agentmux/core/agent-open-contract').AgentOpenExecutionSelector, context: AgentMuxRpcCallContext) => {
       if (context.caller || !context.principal || !['user','device'].includes(context.principal.kind)) throw new AgentMuxError('Preparing a new input cut requires the original person or device.', 'CONTROL_PERMISSION_DENIED')

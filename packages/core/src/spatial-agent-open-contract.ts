@@ -67,6 +67,18 @@ export function parseMoteMainCreationIntent(value: unknown, code: 'INVALID_CONTR
 
 export const AGENTMUX_SPATIAL_AGENT_OPEN_RESOURCE = 'core:agent-open'
 export type AgentMuxSpatialAgentOpenRequest = Extract<AgentMuxSpaceControlRequest, { operation: 'agent.open' }>
+export function isLocalSpatialDerivation(request: AgentMuxSpatialAgentOpenRequest, graph?: Pick<AgentMuxSpatialGraph, 'zones' | 'tabs' | 'regions'> | null): boolean {
+  if (request.content.kind !== 'fork-agent' && !(request.content.kind === 'new-agent' && request.content.derivedFrom)) return false
+  if (request.content.kind === 'fork-agent' && request.content.sourceRegion) {
+    const source = request.content.sourceRegion
+    const region = graph?.regions.find(reference => reference.tabId === source.tabId && reference.regionId === source.regionId)
+    if (region?.execution?.hostId && region.execution.hostId !== 'local') return false
+  }
+  const target = request.destination
+  const tabId = target.tabId ?? graph?.regions.find(region => region.regionId === target.regionId)?.tabId
+  const zoneId = target.zoneId ?? graph?.tabs.find(tab => tab.tabId === tabId)?.zoneId
+  return !graph?.zones.some(zone => zone.zoneId === zoneId && zone.hostId && zone.hostId !== 'local')
+}
 /** A background local creation has no native focus, resource creation or cross-Workspace launch effect.
  * Only a confirmed foreign Zone retains its Desktop owner; an observation gap never changes owner. */
 export function isBackgroundLocalAgentOpen(request: { operation: string; content?: unknown; destination?: unknown; focus?: unknown }, graph?: Pick<AgentMuxSpatialGraph, 'zones'> | null): request is
@@ -94,6 +106,8 @@ export function isHeadlessSpatialAgentOpen(request: { operation: string; content
 }
 /** Spatial intent only. Creation, input and Run facts remain with the original Core Session. */
 export type AgentMuxSpatialAgentOpenRecord = {
+  forkSource?: import('./agent-fork.js').AgentMuxAgentForkSource
+  derivation?: import('./agent-child-relation.js').AgentMuxAgentDerivation
   takeover?: import('./agent-takeover.js').AgentTakeoverProvenance
   takeoverRequestDigest?: string
   /** Dispatch qualification only. The original Stop owner keeps the Run and its receipt. */
@@ -175,8 +189,9 @@ export function pendingMoteMainCreation(graph: AgentMuxSpatialGraph, target: Mot
   return matches[0] ?? null
 }
 
-export function spatialAgentFact(session: Pick<AgentMuxAgentSession, 'agentSessionId' | 'run' | 'providerId' | 'executorId' | 'workspacePath' | 'creation' | 'forkedFrom' | 'toolExecution'>, hostId: string): AgentMuxSpaceAgentFact {
-  return { ...(session.creation?.takeover ? { takeover: session.creation.takeover } : {}), agentSessionId: session.agentSessionId, runId: session.run.runId, providerId: session.providerId,
+export function spatialAgentFact(session: Pick<AgentMuxAgentSession, 'agentSessionId' | 'run' | 'providerId' | 'executorId' | 'workspacePath' | 'creation' | 'forkedFrom' | 'toolExecution'>, hostId: string, executionRuntimeId?: string): AgentMuxSpaceAgentFact {
+  const parent = agentCreationParent(session, executionRuntimeId)
+  return { ...(parent ? { parent } : {}), ...(session.creation?.takeover ? { takeover: session.creation.takeover } : {}), agentSessionId: session.agentSessionId, runId: session.run.runId, providerId: session.providerId,
     executorId: session.executorId, hostId, cwd: session.workspacePath,
     createOperationId: session.creation?.createOperationId ?? null, initialPrompt: session.creation?.initialPrompt ?? 'unknown',
     ...(session.creation?.executorRevision ? { executorRevision: session.creation.executorRevision } : {}),
@@ -223,6 +238,8 @@ function originalSpatialAgentOpen(graph: AgentMuxSpatialGraph, requestId: string
       !original.address || !original.execution || typeof original.execution.hostId !== 'string' || typeof original.execution.workspacePath !== 'string') throw new AgentMuxError(
     'The exact spatial creation association is unconfirmed. Keep its Session and original request.', 'SPATIAL_CREATION_UNCONFIRMED')
   optionalInputEpoch(original.execution.inputEpoch)
+  if (original.forkSource) parseAgentForkSource(original.forkSource)
+  if (original.derivation) parseAgentDerivation(original.derivation)
   if (original.placement && (typeof original.placement.runtimeId !== 'string' || !original.placement.runtimeId || typeof original.placement.hostId !== 'string' || !original.placement.hostId ||
       typeof original.placement.workspaceId !== 'string' || !original.placement.workspaceId || typeof original.placement.workspacePath !== 'string' ||
       !original.placement.workspacePath || !original.execution.runtimeId || !original.execution.executorRevision) ||
@@ -243,6 +260,17 @@ function originalSpatialAgentOpen(graph: AgentMuxSpatialGraph, requestId: string
 export function spatialAgentOpenRecord(graph: AgentMuxSpatialGraph, requestId: string): AgentMuxSpatialAgentOpenRecord | null {
   const original = originalSpatialAgentOpen(graph, requestId)
   return original && structuredClone(original)
+}
+
+/** A split-execution Takeover keeps its provenance on the Source. Join only a confirmed child from its original execution Runtime. */
+export function agentCreationParentAtSource(graph: AgentMuxSpatialGraph, executionRuntimeId: string,
+  child: Pick<AgentMuxAgentSession, 'agentSessionId' | 'creation' | 'forkedFrom' | 'executorId' | 'workspacePath' | 'toolExecution'>) {
+  if (!child.creation || child.creation.persistence === 'unconfirmed') return null
+  const original = originalSpatialAgentOpen(graph, child.creation.createOperationId)
+  if (!original?.takeover || !original.executionBinding || original.execution.runtimeId !== executionRuntimeId ||
+    child.toolExecution?.bindingId !== original.executionBinding.bindingId || original.agentSessionId !== child.agentSessionId || original.executorId !== child.executorId ||
+    original.execution.workspacePath !== child.workspacePath || original.execution.executorRevision !== child.creation.executorRevision) return null
+  return agentCreationParent({ ...child, creation: { ...child.creation, takeover: original.takeover } }, executionRuntimeId)
 }
 
 /** One revision's Main setup records. Ordinary admissions retain only their occupied ID.
@@ -323,3 +351,5 @@ export function pendingMoteMainStarts(graph:AgentMuxSpatialGraph,target:MotePref
 }
 
 export function moteMainHandoverInputId(requestId:string):string {return 'mote-main-handover-'+deriveObjectId('mote-main-handover',requestId)}
+import { agentCreationParent, parseAgentDerivation } from './agent-child-relation.js'
+import { parseAgentForkSource } from './agent-fork.js'

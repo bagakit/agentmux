@@ -1,4 +1,5 @@
 import { parseRecoveryActivityQuery, parseRecoveryActivitySnapshot } from './agent-session-recovery/activity.js'
+import { agentCreationParent } from './agent-child-relation.js'
 import { MOTE_GROUP_MEMBER_ORIGIN, parseMoteGroupMemberOrigin, type MoteGroupMemberOriginParams, type MoteGroupMemberOriginResult } from './mote/group-member-origin.js'
 import { delegatedMoteGroupMember } from './host-route-gateway.js'
 import { MOTE_GROUP_THREAD_CALL, MOTE_GROUP_THREAD_DISCUSSION_CLAIM, isMoteGroupThreadMethod, moteGroupDiscussionBodyDigest,
@@ -72,7 +73,7 @@ import { parseAgentExecutionReference } from './errors.js'
 import { AGENT_EXECUTION_CREATE_FIELDS, parseAgentExecutionCreate, parseAgentExecutionBinding, parseAgentExecutionBindingObservation } from './public-rpc-agent-execution.js'
 import { parseAgentInputResourceRead } from './agent-input-resource.js'
 import { isConnectionApiMethod, parseConnectionApiParams } from './connection-api-codec.js'
-import { isHeadlessSpatialAgentOpen } from './spatial-agent-open-contract.js'
+import { isHeadlessSpatialAgentOpen, isLocalSpatialDerivation } from './spatial-agent-open-contract.js'
 import { parseGoalParticipationConfirm } from './goal-participation.js'
 import { parseGoalChanges, type GoalChangePort } from './goal-changes.js'
 import { isAgentProgressMethod, parseAgentProgressParams, parseAgentProgressResult, type AgentProgressOwner, type AgentProgressMethod } from './agent-progress.js'
@@ -948,7 +949,8 @@ export class AgentMuxRpcService {
       throw new AgentMuxError('Choose a destination in the original Agent execution Host and directory.', 'SPACE_RESOURCE_CHANGED')
     }
     const prompt = composeAgentDerivedAction(action, { hostId: owner.hostId, agentSessionId: session.agentSessionId, executorId: session.executorId })
-    return { ...rest, content: { kind: 'new-agent', executorId: chosen, ...parseAgentOpenLaunchFields(request.content), prompt } } as AgentMuxRpcParams<'agent.open'>
+    return { ...rest, content: { kind: 'new-agent', executorId: chosen, ...parseAgentOpenLaunchFields(request.content), prompt,
+      derivedFrom: { agentSessionId: session.agentSessionId, expectedRun: session.run } } } as AgentMuxRpcParams<'agent.open'>
   }
   private async spaceMemberRuntime(input: import('./space-member.js').SpaceMemberParams[keyof import('./space-member.js').SpaceMemberParams], context: AgentMuxRpcCallContext) {
     const source = await this.hosted('runtime.owner.identity', { expectedRuntimeId: input.target.reference.runtimeId }, context)
@@ -3668,7 +3670,7 @@ export class AgentMuxRpcService {
       const backgroundCandidate = originalSpatialRequest?.operation === 'agent.open' ? handsonBackgroundCandidate(originalSpatialRequest, context.handsonPlacement) : null
       const originalResumeRequest = method === 'agent.resume' ? rpcControlRequest(method, params, internalCaller) : null
       const independentResume = originalResumeRequest?.operation === 'resume' && !originalResumeRequest.text.trim()
-      let independentSpatial = originalSpatialRequest && (originalSpatialRequest.operation === 'agent.open' && originalSpatialRequest.content.kind === 'takeover-agent' || backgroundCandidate && isHeadlessSpatialAgentOpen(backgroundCandidate) || isSpatialAgentAssociation(originalSpatialRequest) ||
+      let independentSpatial = originalSpatialRequest && (originalSpatialRequest.operation === 'agent.open' && (originalSpatialRequest.content.kind === 'takeover-agent' || isLocalSpatialDerivation(originalSpatialRequest)) || backgroundCandidate && isHeadlessSpatialAgentOpen(backgroundCandidate) || isSpatialAgentAssociation(originalSpatialRequest) ||
         originalSpatialRequest.operation === 'space.inspect' && 'requestId' in originalSpatialRequest.target)
       if (independentSpatial && method === 'space.inspect') {
         const originalContext = context
@@ -3679,7 +3681,7 @@ export class AgentMuxRpcService {
       }
       const originalSpatialState = independentSpatial && originalSpatialRequest?.operation === 'agent.open' ? await this.spatial.readForLayout() : null
       if (independentSpatial && originalSpatialRequest?.operation === 'agent.open') independentSpatial =
-        originalSpatialRequest.content.kind === 'takeover-agent' || isHeadlessSpatialAgentOpen(backgroundCandidate!, originalSpatialState?.graph) || isSpatialAgentAssociation(originalSpatialRequest)
+        originalSpatialRequest.content.kind === 'takeover-agent' || isLocalSpatialDerivation(originalSpatialRequest, originalSpatialState?.graph) || isHeadlessSpatialAgentOpen(backgroundCandidate!, originalSpatialState?.graph) || isSpatialAgentAssociation(originalSpatialRequest)
       if (context.handsonPlacement && method === 'agent.open' && !independentSpatial)
         throw new AgentMuxError('The selected Handson Project has no confirmed background creation on this owner. Its original Thread request is retained.', 'MOTE_HANDSON_PROJECT_UNCONFIRMED')
       const retainedSpatialLaunch = originalSpatialRequest?.operation === 'agent.open' && originalSpatialState &&
@@ -3692,7 +3694,25 @@ export class AgentMuxRpcService {
           AGENT_OPEN_LAUNCH_FIELDS.some(field => Object.hasOwn(originalSpatialRequest.content, field)) &&
           (!independentSpatial || !this.ports.callOriginalCore && !retainedSpatialLaunch && this.ports.spatialAgentControl?.describe?.().ordinaryLaunch?.revision !== 1)) throw new AgentMuxError(
         'This new launch contribution needs an existing Source-owned Zone and a background destination handled by its confirmed Source owner. The legacy focused creator cannot preserve these fields. Keep the complete original request; no creation was forwarded.', 'AGENT_OPEN_CONTRACT_UNCONFIRMED')
-      if (independentSpatial && this.ports.callOriginalCore) return await this.ports.callOriginalCore('local', method, params, context)
+      if (independentSpatial && this.ports.callOriginalCore) {
+        const original = await this.ports.callOriginalCore('local', method, params, context)
+        if (method !== 'agent.open' || originalSpatialRequest?.operation !== 'agent.open' || !originalSpatialRequest.focus ||
+          !isLocalSpatialDerivation(originalSpatialRequest, originalSpatialState?.graph) || retainedSpatialLaunch) return original
+        const report = original as AgentMuxRpcResult<'agent.open'>
+        if (!report.to || !report.agent) return original
+        const { displayWorkspaceId, groupId, tabId, regionId } = report.to
+        try {
+          const selected = await this.execute(rpcControlRequest('space.focus', {
+            target: { kind: 'space', displayWorkspaceId, groupId, tabId, regionId }, inputPolicy: 'preserve',
+            expectedAgentSessionId: report.agent.agentSessionId, expectedAgentHostId: report.agent.hostId
+          }, internalCaller), undefined, context)
+          if (selected.operation === 'focus' && ['applied', 'unchanged'].includes(selected.navigation.state)) return original
+        } catch { /* The confirmed creation remains independently usable. */ }
+        return { ...report, outcome: 'partial', issues: [...report.issues, {
+          step: 'layout', code: 'SPACE_PRESENTATION_UNCONFIRMED', message: 'The new Agent was created. Its requested presentation is unconfirmed.',
+          recovery: 'Use space focus with the returned Region and Session.'
+        }] } as AgentMuxRpcResult<M>
+      }
       if (originalControlOperation === 'settings.resource.list' || originalControlOperation === 'settings.resource.get') {
         const request = rpcControlRequest(method as keyof typeof AGENTMUX_RPC_CONTROL_METHODS, params)
         if (this.ports.callOriginalCore) return await this.ports.callOriginalCore('local', method, params, context)
@@ -4648,7 +4668,8 @@ export class AgentMuxRpcService {
           else delete updated.continuityOperations
           status = { ...status, session: updated }
         }
-        result = { routeHostId, session: durable ?? session, status, displayName, unavailable: issues }; break
+        const inspected = durable ?? session, parent = agentCreationParent(inspected)
+        result = { routeHostId, session: inspected, ...(parent ? { parent } : {}), status, displayName, unavailable: issues }; break
       }
       case 'whoami': {
         if (this.ports.forwardControl) {

@@ -50,6 +50,8 @@ function spatialAgentOpenDestination(graph: AgentMuxSpatialGraph, request: Agent
 }
 /** Admission and topology are one graph mutation; no Runtime operation occurs here. */
 export function admitSpatialAgentOpen(graph: AgentMuxSpatialGraph, input: { request: AgentMuxSpatialAgentOpenRequest;
+  forkExecutorId?: string;
+  derivation?: AgentMuxSpatialAgentOpenRecord['derivation'];
   agentSessionId: string; takeover?: { preparation: AgentTakeoverPreparation; requestDigest: string; sourceAgentMuxNote?: string; optionalContext?: AgentMuxSpatialAgentOpenRecord['takeoverOptionalContext'] }; execution: AgentMuxSpatialAgentOpenRecord['execution']; placement?: AgentMuxSpatialAgentOpenRecord['placement'];
   executionBinding?: AgentMuxSpatialAgentOpenRecord['executionBinding']; regionResource: SpatialJson }) {
   const cancelled = takeoverCancellationRecord(graph, input.request.requestId)
@@ -98,12 +100,24 @@ export function admitSpatialAgentOpen(graph: AgentMuxSpatialGraph, input: { requ
     const origin = input.takeover.preparation.source
     if (origin.organization?.reference.runtimeId === frozen.owner.runtimeId && !sameTakeoverOrganization(qualifyTakeoverOrganization(graph, origin.organization.reference, origin), origin.organization)) throw new AgentMuxError('The original Takeover source organization changed before admission.', 'AGENT_TAKEOVER_SOURCE_CHANGED')
   }
-  if (input.request.content.kind !== 'new-agent') throw new AgentMuxError('Spatial admission requires the original new Agent intent.', 'INVALID_CONTROL_REQUEST')
-  if (input.request.content.agentTarget && (!input.placement || input.execution.runtimeId !== input.request.content.agentTarget.runtimeId ||
+  const content = input.request.content
+  const fork = content.kind === 'fork-agent' && input.forkExecutorId ? { executorId: input.forkExecutorId, source: content.source } : null
+  if (content.kind === 'fork-agent' && content.sourceRegion) {
+    const origin = content.sourceRegion
+    const region = graph.regions.find(item => item.tabId === origin.tabId && item.regionId === origin.regionId)
+    const group = graph.layouts[origin.displayWorkspaceId]?.groups.find(item => item.id === origin.groupId)
+    if (!group?.tabOrder.includes(origin.tabId) || region?.kind !== 'agent' || region.agentSessionId !== content.source.agentSessionId ||
+      (region.runId !== null && region.runId !== content.source.expectedRun.runId) || region.execution?.hostId !== input.execution.hostId ||
+      region.execution.runtimeId && region.execution.runtimeId !== input.execution.runtimeId) throw new AgentMuxError(
+      'The original Fork Region no longer contains the reviewed Agent and Run. Its work is retained.', 'AGENT_FORK_SOURCE_CHANGED')
+  }
+  const executorId = content.kind === 'new-agent' ? content.executorId : fork?.executorId
+  if (!executorId || input.takeover && content.kind !== 'new-agent') throw new AgentMuxError('Spatial admission requires the original Agent creation intent.', 'INVALID_CONTROL_REQUEST')
+  if (content.kind === 'new-agent' && content.agentTarget && (!input.placement || input.execution.runtimeId !== content.agentTarget.runtimeId ||
       input.executionBinding && (input.executionBinding.agentSessionId !== input.agentSessionId || input.executionBinding.createOperationId !== input.request.requestId))) throw new AgentMuxError(
     'The source placement and original Agent target are not confirmed together. Keep the original request.', 'SPACE_RESOURCE_CHANGED')
   const placement = input.placement ?? input.execution
-  if (!input.request.content.executionWorkspaceId && (!zone || zone.workspaceId !== placement.workspaceId ||
+  if ((content.kind !== 'new-agent' || !content.executionWorkspaceId) && (!zone || zone.workspaceId !== placement.workspaceId ||
       zone.hostId !== placement.hostId || zone.directoryPath !== placement.workspacePath)) throw new AgentMuxError(
     'The exact original Zone execution resource changed before admission. Existing contents and Agents were retained.', 'SPACE_RESOURCE_CHANGED')
   next.regions.push({ tabId: address.tabId, regionId: address.regionId, kind: 'agent', agentSessionId: input.agentSessionId,
@@ -111,8 +125,10 @@ export function admitSpatialAgentOpen(graph: AgentMuxSpatialGraph, input: { requ
     runId: null, execution: { hostId: input.execution.hostId, cwd: input.execution.workspacePath,
       ...(input.execution.runtimeId ? { runtimeId: input.execution.runtimeId } : {}) } })
   next.resources['region:' + address.regionId] = structuredClone(input.regionResource)
-  const record: AgentMuxSpatialAgentOpenRecord = { executorId: input.request.content.executorId, requestId: input.request.requestId, digest, agentSessionId: input.agentSessionId,
-    address, execution: structuredClone(input.execution), ...(input.takeover ? { takeover: parseAgentTakeoverProvenance({ ...input.takeover.preparation, destination: { ...input.takeover.preparation.destination, address } }), takeoverRequestDigest: input.takeover.requestDigest, takeoverContent: structuredClone(input.request.content), ...(input.takeover.sourceAgentMuxNote === undefined ? {} : { takeoverSourceAgentMuxNote: input.takeover.sourceAgentMuxNote }), ...(input.takeover.optionalContext === undefined ? {} : { takeoverOptionalContext: structuredClone(input.takeover.optionalContext) }) } : {}), ...(input.placement ? { placement: structuredClone(input.placement) } : {}),
+  const record: AgentMuxSpatialAgentOpenRecord = { executorId, requestId: input.request.requestId, digest, agentSessionId: input.agentSessionId,
+    ...(fork ? { forkSource: structuredClone(fork.source) } : {}),
+    ...(input.derivation ? { derivation: structuredClone(input.derivation) } : {}),
+    address, execution: structuredClone(input.execution), ...(input.takeover && content.kind === 'new-agent' ? { takeover: parseAgentTakeoverProvenance({ ...input.takeover.preparation, destination: { ...input.takeover.preparation.destination, address } }), takeoverRequestDigest: input.takeover.requestDigest, takeoverContent: structuredClone(content), ...(input.takeover.sourceAgentMuxNote === undefined ? {} : { takeoverSourceAgentMuxNote: input.takeover.sourceAgentMuxNote }), ...(input.takeover.optionalContext === undefined ? {} : { takeoverOptionalContext: structuredClone(input.takeover.optionalContext) }) } : {}), ...(input.placement ? { placement: structuredClone(input.placement) } : {}),
     ...(input.executionBinding ? { executionBinding: structuredClone(input.executionBinding) } : {}),
     ...(input.request.moteMain ? { moteMain: structuredClone(input.request.moteMain) } : {}) }
   const original = spatialAgentOpenDocument(next); original.requests = Object.fromEntries([...Object.entries(original.requests), [record.requestId, record]])

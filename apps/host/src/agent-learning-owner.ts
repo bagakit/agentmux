@@ -2,21 +2,21 @@ import { createHash } from 'node:crypto'
 import { mkdir, readFile, readdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { AgentMuxError, durableWriteFile, mintObjectId, type AgentMuxClient, type AgentMuxHostAgentCreateInput,
-  type AgentMuxRpcCallContext } from '@agentmux/core'
+  type AgentMuxRpcCallContext, type AgentMuxRunRef } from '@agentmux/core'
 import { parseAgentLearningOperation, parseAgentLearningParams, type AgentLearningBinding, type AgentLearningConfirm,
   type AgentLearningMethod, type AgentLearningOperation, type AgentLearningParamsMap, type AgentLearningPort,
   type AgentLearningResultMap, type AgentLearningTarget, type AgentLearningWorker } from '@agentmux/core/agent-learning'
 import { composeAgentExtraction, composeAgentLearning } from './agent-learning-prompts.js'
 
 type Core = Pick<AgentMuxClient, 'inspectAgentCreation'>
-type Launch = { input: AgentMuxHostAgentCreateInput; dispatched: boolean }
-type Stored = { schemaVersion: 1; operation: AgentLearningOperation; extraction: Launch; learning?: Launch;
+type Launch = { input: AgentMuxHostAgentCreateInput; dispatched: boolean; derivation?: import('@agentmux/core/agent-derived-actions').AgentMuxAgentDerivation }
+type Stored = { schemaVersion: 1; operation: AgentLearningOperation; sourceRun?: AgentMuxRunRef; extraction: Launch; learning?: Launch;
   learningExecutor?: { providerId: string; revision: string } }
 export type AgentLearningOwnerOptions = {
   directory: string; ownerRuntimeId(): string; core(): Core
   executor(executorId: string): Promise<{ providerId: string; revision: string }>
   /** Resolve the frozen original configuration; no argv/environment is copied into this operation. */
-  create(input: AgentMuxHostAgentCreateInput): ReturnType<AgentMuxClient['createAgentWithDelivery']>
+  create(input: AgentMuxHostAgentCreateInput, derivation?: import('@agentmux/core/agent-derived-actions').AgentMuxAgentDerivation): ReturnType<AgentMuxClient['createAgentWithDelivery']>
   /** The original target directory/config/spatial owner validates and prepares the exact resource. */
   target(target: AgentLearningTarget, input?: { providerId: string; sessionId: string }): Promise<{
     workspacePath: string; agentMuxNote?: string; optionalContext?: AgentMuxHostAgentCreateInput['optionalContext']
@@ -105,7 +105,7 @@ export class AgentLearningOwner implements AgentLearningPort {
     launch.dispatched = true; worker.state = 'unknown'
     await this.save(value) // Before the original Core side effect; no automatic replay across this boundary.
     try {
-      const result = await this.options.create(launch.input)
+      const result = await this.options.create(launch.input, launch.derivation)
       if (!result.session.creation || result.session.agentSessionId !== worker.agentSessionId || result.session.creation.createOperationId !== worker.createOperationId)
         fail('LEARNING_CREATION_CONFLICT', 'Core returned another Agent creation. Retain this original operation; do not create another Agent.')
       worker.state = 'created'; worker.runId = result.session.run.runId
@@ -153,7 +153,8 @@ export class AgentLearningOwner implements AgentLearningPort {
           const executor = await this.options.executor(p.executorId), agentSessionId = mintObjectId(), createOperationId = mintObjectId()
           const operation: AgentLearningOperation = { operationId: p.operationId, ownerRuntimeId: this.options.ownerRuntimeId(), source: p.source, revision: 1,
             proposer: { agentSessionId, createOperationId, executorId: p.executorId, state: 'prepared', initialPrompt: 'not-requested', context: 'unknown' }, candidate: null, approved: null, learner: null, issues: [], unavailable: [] }
-          value = { schemaVersion: 1, operation, extraction: { dispatched: false, input: { agentSessionId, createOperationId, executorId: p.executorId,
+          value = { schemaVersion: 1, operation, ...(original.kind === 'agent' || original.kind === 'retired-agent' ? { sourceRun: original.run } : {}),
+            extraction: { dispatched: false, input: { agentSessionId, createOperationId, executorId: p.executorId,
             executorRevision: executor.revision, workspacePath, agentMuxTask: composeAgentExtraction(operation) } } }
           await context.assertCurrent?.(); await this.save(value)
         }
@@ -221,7 +222,9 @@ export class AgentLearningOwner implements AgentLearningPort {
       if (!value.learningExecutor || !operation.learner) return fail('LEARNING_PREPARATION_UNCONFIRMED', 'The original approved learner preparation is unconfirmed. Keep this operation and restore its original record; no replacement Agent was created.')
       const { agentSessionId, createOperationId } = operation.learner
       const target = await this.options.target(input.target, { providerId: value.learningExecutor.providerId, sessionId: agentSessionId })
-      value.learning = { dispatched: false, input: { agentSessionId, createOperationId, executorId: input.executorId, executorRevision: value.learningExecutor.revision,
+      value.learning = { dispatched: false, derivation: {
+        kind: 'experience', operationId: operation.operationId, agentSessionId: operation.source.agentSessionId, owner: { kind: 'local' }, run: value.sourceRun ?? null
+      }, input: { agentSessionId, createOperationId, executorId: input.executorId, executorRevision: value.learningExecutor.revision,
         workspacePath: target.workspacePath, agentMuxTask: composeAgentLearning(binding, operation.candidate.content),
         ...(target.agentMuxNote ? { agentMuxNote: target.agentMuxNote } : {}),
         ...(target.optionalContext ? { optionalContext: target.optionalContext } : {}) } }

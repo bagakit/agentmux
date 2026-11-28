@@ -1,3 +1,4 @@
+import { parseAgentDerivation, type AgentMuxAgentDerivation } from './agent-child-relation.js'
 import type { AgentCapturedTimelineRead } from './types.js'
 import { capturedSystemContextId } from './conversation.js'
 import { parseAgentCreationCancellation, type AgentCreationCancellationInput, type AgentCreationCancellationResult } from './agent-creation-cancellation.js'
@@ -326,7 +327,7 @@ type AgentCloseoutInputProof = { agentSessionId: string; expectedRun: AgentMuxRu
 type AgentCloseoutInput = { state: 'clear'; proof: AgentCloseoutInputProof } | { state: 'pending' | 'other-work' | 'unknown' }
 type AgentStopAdmissionScope = <T>(reserve: () => Promise<T>) => Promise<T>
 
-type TakeoverCreationContribution = { takeover?: import('./agent-takeover.js').AgentTakeoverProvenance }
+type TakeoverCreationContribution = { takeover?: import('./agent-takeover.js').AgentTakeoverProvenance; derivation?: AgentMuxAgentDerivation }
 type LocalHostAgentCreateInput = AgentMuxHostAgentCreateInput & TakeoverCreationContribution & Pick<AgentMuxAgentCreateInput, 'initialMessage'> & {
   creationCaller: NonNullable<AgentMuxAgentCreateInput['creationCaller']>
 }
@@ -1214,7 +1215,7 @@ export class AgentMuxClient {
   }
 
   async createHostAgentWithDelivery(input: AgentMuxHostAgentCreateInput) {
-    if ('takeover' in input) throw new AgentMuxError('Takeover provenance is read only from its original spatial admission.', 'INVALID_CONTROL_REQUEST')
+    if ('takeover' in input || 'derivation' in input) throw new AgentMuxError('Derivation facts are read only from original business admission.', 'INVALID_CONTROL_REQUEST')
     return await this.createConfiguredHostAgentWithDelivery(input)
   }
 
@@ -1222,7 +1223,7 @@ export class AgentMuxClient {
    * It reads provenance from the admitted C rather than accepting a caller-authored fact. */
   async createSpatialHostAgentWithDelivery(input: AgentMuxHostAgentCreateInput, spatial: import('./spatial-state.js').AgentMuxSpatialStateStore,
     caller?: NonNullable<AgentMuxAgentCreateInput['creationCaller']>) {
-    if ('takeover' in input) throw new AgentMuxError('Takeover provenance cannot be supplied as creation JSON.', 'INVALID_CONTROL_REQUEST')
+    if ('takeover' in input || 'derivation' in input) throw new AgentMuxError('Derivation provenance cannot be supplied as creation JSON.', 'INVALID_CONTROL_REQUEST')
     if (caller && (typeof caller.agentSessionId !== 'string' || typeof caller.capability !== 'string')) throw new AgentMuxError('A local Takeover requires its original authenticated caller.', 'INVALID_CONTROL_REQUEST')
     const { spatialAgentOpenRecord } = await import('./spatial-agent-open-contract.js')
     const state = await spatial.read(), original = state && input.createOperationId ? spatialAgentOpenRecord(state.graph, input.createOperationId) : null
@@ -1239,10 +1240,15 @@ export class AgentMuxClient {
 
   /** Same-Core caller credentials never enter the Hosted or JSON-RPC SDK surface. */
   async createLocalHostAgentWithDelivery(input: AgentMuxHostAgentCreateInput, caller: NonNullable<AgentMuxAgentCreateInput['creationCaller']>) {
-    if ('takeover' in input) throw new AgentMuxError('Takeover provenance is read only from its original spatial admission.', 'INVALID_CONTROL_REQUEST')
+    if ('takeover' in input || 'derivation' in input) throw new AgentMuxError('Derivation facts are read only from original business admission.', 'INVALID_CONTROL_REQUEST')
     if (!caller || typeof caller.agentSessionId !== 'string' || typeof caller.capability !== 'string' || input.initialMessageAdmission !== undefined) throw new AgentMuxError(
       'A local target-owned creation requires its original local caller, without a foreign signed admission.', 'INVALID_CONTROL_REQUEST')
     return await this.createConfiguredHostAgentWithDelivery(input, structuredClone(caller))
+  }
+
+  /** The confirmed learner uses the original workflow's frozen Executor and source. */
+  async createExperienceAgentWithDelivery(input: AgentMuxAgentCreateInput, source: AgentMuxAgentDerivation) {
+    return await this.createAgentWithDeliveryAuthorized({ ...input, derivation: parseAgentDerivation(source) })
   }
 
   private async createConfiguredHostAgentWithDelivery(input: AgentMuxHostAgentCreateInput & TakeoverCreationContribution, caller?: NonNullable<AgentMuxAgentCreateInput['creationCaller']>) {
@@ -1252,7 +1258,7 @@ export class AgentMuxClient {
     if (input?.takeover !== undefined) input = { ...input, takeover: parseAgentTakeoverProvenance(input.takeover) }
     if (input?.spatialIntent !== undefined) input = { ...input, spatialIntent: parseAgentCreationSpatialIntent(input.spatialIntent) }
     const allowed = ['toolExecution', 'agentSessionId', 'createOperationId', 'executorId', 'executorRevision', 'workspacePath', 'prompt', 'inputEpoch', 'inputRuntimeId',
-      'agentMuxNote', 'sourceAgentMuxNote', 'agentMuxTask', 'optionalContext', 'launchOptions', 'cols', 'rows', 'initialMessageAdmission', 'threadId', 'nativeResumeSource', 'spatialIntent', 'takeover']
+      'agentMuxNote', 'sourceAgentMuxNote', 'agentMuxTask', 'optionalContext', 'launchOptions', 'cols', 'rows', 'initialMessageAdmission', 'threadId', 'forkSource', 'derivedFrom', 'nativeResumeSource', 'spatialIntent', 'takeover']
     if (!input || Object.keys(input).some(key => !allowed.includes(key)) || !input.agentSessionId || !input.createOperationId || !input.executorRevision ||
       input.agentMuxTask !== undefined && typeof input.agentMuxTask !== 'string' ||
       input.sourceAgentMuxNote !== undefined && typeof input.sourceAgentMuxNote !== 'string') {
@@ -1312,6 +1318,7 @@ export class AgentMuxClient {
           ...(input.toolExecution === undefined ? {} : { toolExecution: input.toolExecution }),
           ...(input.spatialIntent === undefined ? {} : { spatialIntent: input.spatialIntent }),
           ...(input.takeover === undefined ? {} : { takeover: input.takeover }),
+          ...(input.derivedFrom === undefined ? {} : { derivedFrom: input.derivedFrom }),
           providerId: config.providerId, executorId: input.executorId, workspacePath: input.workspacePath,
           injectAgentMuxGuide: config.injectAgentMuxGuide, args: config.args, env: config.env, commandOverride: config.command,
           ...(config.terminalOnly ? { terminalOnly: true } : {}),
@@ -1319,6 +1326,7 @@ export class AgentMuxClient {
           ...(input.agentMuxNote === undefined ? {} : { agentMuxNote: input.agentMuxNote }),
           ...(input.sourceAgentMuxNote === undefined ? {} : { sourceAgentMuxNote: input.sourceAgentMuxNote }),
           ...(input.agentMuxTask === undefined ? {} : { agentMuxTask: input.agentMuxTask }),
+          ...(input.forkSource === undefined ? {} : { forkSource: parseAgentForkSource(input.forkSource) }),
           ...(input.optionalContext === undefined ? {} : { optionalContext: input.optionalContext }),
           ...(input.nativeResumeSource === undefined ? {} : { nativeResumeSource: input.nativeResumeSource }),
           ...(input.launchOptions === undefined ? {} : { launchOptions: input.launchOptions }),
@@ -6871,17 +6879,17 @@ export class AgentMuxClient {
     session: AgentMuxAgentSession; promptConfirmed: boolean;
     creation: NonNullable<AgentMuxAgentSession['creation']>
   }> {
-    if ('takeover' in input) throw new AgentMuxError('Takeover provenance is read only from its original spatial admission.', 'INVALID_CONTROL_REQUEST')
+    if ('takeover' in input || 'derivation' in input) throw new AgentMuxError('Derivation facts are read only from original business admission.', 'INVALID_CONTROL_REQUEST')
     if ('initialMessageAdmission' in input || 'verifiedAuthor' in input || 'initialMessageOrigin' in input || 'createdBy' in input) {
       throw new AgentMuxError('Cross-Host initial messages require the target-owned creation contract.', 'MESSAGE_ENVELOPE_REQUIRED')
     }
     return await this.createAgentWithDeliveryAuthorized(input)
   }
 
-  private async createAgentWithDeliveryAuthorized(input: AgentMuxAgentCreateInput): ReturnType<AgentMuxClient['createAgentWithDelivery']> {
+  private async createAgentWithDeliveryAuthorized(input: AgentMuxAgentCreateInput & TakeoverCreationContribution): ReturnType<AgentMuxClient['createAgentWithDelivery']> {
     this.requireConnected()
     return await this.runAgentCreation('direct', input, async (frozen, execution) =>
-      await this.createAgentWithDeliveryAttempt(frozen as AgentMuxAgentCreateInput, undefined, execution))
+      await this.createAgentWithDeliveryAttempt(frozen as AgentMuxAgentCreateInput & TakeoverCreationContribution, undefined, execution))
   }
 
   /** The original local caller and Run fence shared by direct and target-owned local creation. */
@@ -7025,6 +7033,17 @@ export class AgentMuxClient {
     if (pending) {
       const session = await this.completePreparedCreate(pending, await this.inspectPreparedCreation(pending))
       return { session: this.projectSession(session), creation: session.creation!, promptConfirmed: creationPromptConfirmed(session.creation!, contextRequested) }
+    }
+    let derivation = input.derivation
+    if (input.derivedFrom) {
+      const { agentSessionId: parentId, expectedRun } = input.derivedFrom
+      const source = await preparation(() => this.currentStoredAgentSession(parentId))
+      if (forkSource || nativeResumeSource || source.agentSessionId === agentSessionId ||
+        source.run.runId !== expectedRun.runId || source.workspacePath !== input.workspacePath)
+        throw new AgentMuxError('The original derived source or execution directory changed. Its work remains available.', 'AGENT_CREATION_SOURCE_CHANGED')
+      if (createdBy && (createdBy.agentSessionId !== parentId || createdBy.owner.kind === 'runtime' && createdBy.owner.runtimeId !== this.semanticRuntimeAddress()))
+        throw new AgentMuxError('An Agent can derive work only from its original Session.', 'CONTROL_PERMISSION_DENIED')
+      derivation = { kind: 'custom', operationId: createOperationId, agentSessionId: parentId, owner: { kind: 'local' }, run: source.run }
     }
     if (input.terminalOnly) {
       const selected = this.providers.get(input.providerId)
@@ -7205,7 +7224,7 @@ export class AgentMuxClient {
           ...(initialInput ? { initialInput } : {}),
           ...(executorInvocation ? { executorInvocation: executorInvocation.value } : {}),
           capabilityHash: hashAgentCapability(invocationCapability), createdAt: preparedAt, updatedAt: preparedAt,
-          creation: { createOperationId, ...optionalInputEpoch(input.inputEpoch), ...(input.inputRuntimeId === undefined ? {} : { inputRuntimeId: input.inputRuntimeId }), intentDigest, ...(executorInvocation ? { executorInvocationDigest: executorInvocation.digest } : {}), ...(workspaceTrust ? { workspaceTrust } : {}), ...(input.spatialIntent ? { spatialIntent: input.spatialIntent } : {}), ...(input.takeover ? { takeover: input.takeover } : {}), ...(createdBy ? { createdBy } : {}),
+          creation: { createOperationId, ...optionalInputEpoch(input.inputEpoch), ...(input.inputRuntimeId === undefined ? {} : { inputRuntimeId: input.inputRuntimeId }), intentDigest, ...(executorInvocation ? { executorInvocationDigest: executorInvocation.digest } : {}), ...(workspaceTrust ? { workspaceTrust } : {}), ...(input.spatialIntent ? { spatialIntent: input.spatialIntent } : {}), ...(input.takeover ? { takeover: input.takeover } : {}), ...(derivation ? { derivation } : {}), ...(createdBy ? { createdBy } : {}),
             ...(initialEnvelope ? { initialMessageId: initialEnvelope.messageId } : {}),
             initialPrompt: input.prompt?.trim() ? 'unknown' : 'not-requested', ...(contextRequested ? { agentMuxContext: 'unknown' as const } : {}), ...(admitted?.origin ? { initialMessageOrigin: admitted.origin } : {}), ...(admitted?.executorRevision ? { executorRevision: admitted.executorRevision } : {}) },
           ...(forkSource ? { forkedFrom: structuredClone(forkSource) } : {}),
@@ -7303,7 +7322,7 @@ export class AgentMuxClient {
         createdAt: preparedCreation?.createdAt ?? now,
         updatedAt: preparedCreation?.updatedAt ?? now,
         creation: { createOperationId, ...optionalInputEpoch(input.inputEpoch), ...(input.inputRuntimeId === undefined ? {} : { inputRuntimeId: input.inputRuntimeId }), ...(executorInvocation ? { executorInvocationDigest: executorInvocation.digest } : {}), ...(workspaceTrust ? { workspaceTrust } : {}), ...(boundInitialInput?.key ? { initialInputKey: boundInitialInput.key } : {}), initialPrompt: input.prompt?.trim() ? 'unknown' : 'not-requested',
-          intentDigest, ...(input.spatialIntent ? { spatialIntent: input.spatialIntent } : {}), ...(input.takeover ? { takeover: input.takeover } : {}), ...(createdBy ? { createdBy } : {}), createdRun: runRef(run.runId),
+          intentDigest, ...(input.spatialIntent ? { spatialIntent: input.spatialIntent } : {}), ...(input.takeover ? { takeover: input.takeover } : {}), ...(derivation ? { derivation } : {}), ...(createdBy ? { createdBy } : {}), createdRun: runRef(run.runId),
           ...(initialEnvelope ? { initialMessageId: initialEnvelope.messageId } : {}), ...(contextRequested ? { agentMuxContext: 'unknown' as const } : {}),
           ...(admitted?.origin ? { initialMessageOrigin: admitted.origin } : {}), ...(admitted?.executorRevision ? { executorRevision: admitted.executorRevision } : {}) },
         ...(forkSource ? { forkedFrom: structuredClone(forkSource) } : {}),
@@ -7447,7 +7466,7 @@ export class AgentMuxClient {
         ...(workspaceTrust ? { workspaceTrust } : {}),
         ...(boundInitialInput?.key ? { initialInputKey: boundInitialInput.key } : {}),
         intentDigest,
-        ...(input.spatialIntent ? { spatialIntent: input.spatialIntent } : {}), ...(input.takeover ? { takeover: input.takeover } : {}),
+        ...(input.spatialIntent ? { spatialIntent: input.spatialIntent } : {}), ...(input.takeover ? { takeover: input.takeover } : {}), ...(derivation ? { derivation } : {}),
         ...(createdBy ? { createdBy } : {}), createdRun: runRef(run.runId),
         ...(initialEnvelope ? { initialMessageId: initialEnvelope.messageId } : {}),
         ...(admitted?.origin ? { initialMessageOrigin: admitted.origin } : {}), ...(admitted?.executorRevision ? { executorRevision: admitted.executorRevision } : {}),

@@ -9,7 +9,8 @@
     "local-input-reader-isolation": "packages/core/test/public-rpc-hosted-runtime.test.ts",
     "mote-diagnosis-codec": "packages/core/test/mote-chat-diagnosis.test.ts",
     "codex-async-messages": "packages/core/test/codex-saved-question-request.test.ts",
-    "cold-startup-same-native-turn": "packages/core/test/startup-recovery-reboot.integration.test.ts"
+    "cold-startup-same-native-turn": "packages/core/test/startup-recovery-reboot.integration.test.ts",
+    "durable-source-fork": "apps/desktop/test/current-agent-fork.test.ts"
   },
   "coverage": {
     "performance": [
@@ -28,5 +29,5 @@
       "reader-release"
     ]
   },
-  "revision": "cf3b344b9c8877c3341be82789118aacfb2f7a68d7f5c59a840342f7cb4c302d"
+  "revision": "8f9f3386f4a08daa5bfa531dacf5728f2d5842b06e36b64096a5fe92016ea662"
 }

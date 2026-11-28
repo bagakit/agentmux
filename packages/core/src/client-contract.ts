@@ -28,6 +28,8 @@ export type AgentMuxAgentCreateInput = {
   spatialIntent?: import('./types.js').AgentMuxAgentCreationSpatialIntent
   /** Native context copy into this new Session; the source retains its original Run. */
   forkSource?: AgentMuxAgentForkSource
+  /** The original execution Core qualifies this locator independently of the caller. */
+  derivedFrom?: { agentSessionId: string; expectedRun: AgentMuxRunRef }
   /** Continue an exact persisted Provider conversation that has no existing Core owner. */
   nativeResumeSource?: AgentNativeResumeSource
   providerId: AgentProviderId
@@ -69,7 +71,7 @@ export type AgentMuxAgentCreateInput = {
 /** Target-owned configuration, with a frozen revision; no source machine argv or environment. */
 export type AgentMuxHostAgentCreateInput = Pick<AgentMuxAgentCreateInput,
   'toolExecution' | 'agentSessionId' | 'createOperationId' | 'executorId' | 'workspacePath' | 'prompt' | 'inputEpoch' | 'inputRuntimeId' | 'agentMuxNote' | 'sourceAgentMuxNote' | 'agentMuxTask' | 'optionalContext' |
-  'launchOptions' | 'cols' | 'rows' | 'nativeResumeSource' | 'spatialIntent'> & {
+  'launchOptions' | 'cols' | 'rows' | 'forkSource' | 'derivedFrom' | 'nativeResumeSource' | 'spatialIntent'> & {
   executorRevision: string
   /** Existing signed creation intent admission; an initial body is optional. */
   initialMessageAdmission?: AgentMuxCreationAdmission

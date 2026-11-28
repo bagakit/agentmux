@@ -1407,6 +1407,8 @@ export type AgentMuxAgentCreationFact = {
   resolution?: import('./agent-creation-resolution.js').AgentMuxCreationResolution
   /** Original Takeover work source and admitted destination, separate from creator/fork identity. */
   takeover?: import('./agent-takeover.js').AgentTakeoverProvenance
+  /** Explicit original source for a custom action or the confirmed Experience learner. */
+  derivation?: import('./agent-child-relation.js').AgentMuxAgentDerivation
   createOperationId: string
   /** Original pre-launch preparation only; this never grants input or native readiness. */
   workspaceTrust?: import('./workspace-trust-preparation.js').AgentWorkspaceTrustPreparation

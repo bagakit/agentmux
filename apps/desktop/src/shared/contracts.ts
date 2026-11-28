@@ -908,6 +908,7 @@ export type AgentLaunchInput = {
   agentSessionId?: string
   createOperationId?: string
   forkSource?: AgentMuxAgentCreateInput['forkSource']
+  derivedFrom?: AgentMuxAgentCreateInput['derivedFrom']
   nativeResumeSource?: AgentMuxAgentCreateInput['nativeResumeSource']
   prompt?: string
   /** Namespace epoch frozen by the original new-create producer, never filled on retry. */

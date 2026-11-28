@@ -242,6 +242,7 @@ export type AgentMuxRpcAgentObservation = import('./agent-discovery.js').AgentDi
 export type AgentMuxRpcAgentInspection = {
   routeHostId: string
   session: ReturnType<AgentMuxClient['agentSession']>
+  parent?: import('./agent-child-relation.js').AgentMuxAgentParent
   status: Awaited<ReturnType<AgentMuxClient['statusAgent']>> | null
   unavailable: AgentMuxRpcUnavailable[]
   displayName: { override: string | null; source: import('./display-label.js').AgentMuxDisplayLabelSource | null; nameRevision: number | null; availability: 'observed' | 'unavailable' }

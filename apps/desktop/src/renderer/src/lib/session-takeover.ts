@@ -347,7 +347,13 @@ export async function takeOverSession(source: TakeoverSource, executorId: string
   const inventory = currentState.hostExecutorInventories[source.hostId]
   const inputRuntimeId = host?.kind === 'ssh'
     ? source.expectedRuntimeId ?? (hostExecutorInventoryMatches(inventory, host) ? inventory.result?.runtimeId : undefined) : undefined
-  const content = { kind: 'new-agent' as const, executorId, ...takeoverInput(source), ...(inputRuntimeId ? { inputRuntimeId } : {}) }
+  const parent = takeoverOperationSubject(source)
+  const original = source.agentSessionId ? uniqueSessionPresentation(currentState.sessions,
+    source.kind === 'session' ? source.presentationSessionId : source.agentSessionId) : undefined
+  const expectedRun = source.kind === 'session' ? source.expectedRun : expectedRegion?.control.run
+    ?? (original?.kind === 'agent' ? original.control.run : undefined)
+  const content = { kind: 'new-agent' as const, executorId, ...takeoverInput(source), ...(inputRuntimeId ? { inputRuntimeId } : {}),
+    ...(parent.agentSessionId && expectedRun ? { derivedFrom: { agentSessionId: parent.agentSessionId, expectedRun } } : {}) }
   async function submit(request: Extract<Parameters<typeof state.executeControl>[0], { operation: 'agent.open' }>) {
     assertSource()
     // These are the already-reviewed source and destination. Closing their picker

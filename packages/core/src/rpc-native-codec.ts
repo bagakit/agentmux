@@ -16,6 +16,7 @@ import { isMeshNetworkMethod, parseMeshNetworkParams, parseMeshNetworkResult } f
 import { isNameControlMethod, parseNameControlParams, parseNameControlResult } from './name-control.js'
 import { parseAgentMuxRelayInspection } from './public-rpc-relay-gateway.js'
 import { parseAgentOpenDescribe, parseAgentOpenDescription } from './agent-open-contract.js'
+import { agentCreationParent } from './agent-child-relation.js'
 import { parseTerminalCreationRetire, parseTerminalCreationInspect, parseTerminalCreationInspection } from './terminal-creation.js'
 import { isObjectAvatarMethod, parseObjectAvatarParams, parseObjectAvatarResult } from './object-avatar.js'
 import { SPACE_CLOSE_METHODS, parseSpaceCloseParams, parseSpaceCloseResult, type SpaceCloseMethod } from './space-close.js'
@@ -740,8 +741,9 @@ export function parseRpcNativeResult(method: AgentMuxRpcMethod, value: unknown, 
         break
       }
       case 'agent.inspect': case 'whoami': {
-        record(p, method === 'whoami' ? ['session', 'status', 'view', 'unavailable'] : ['routeHostId', 'session', 'status', 'displayName', 'unavailable'])
+        record(p, method === 'whoami' ? ['session', 'status', 'view', 'unavailable'] : ['routeHostId', 'session', 'status', 'displayName', 'unavailable', 'parent'])
         const session = parseRpcAgentSession(p.session), target = method === 'whoami' ? { kind: 'self' } : record(input.target)
+        if (p.parent !== undefined && !isDeepStrictEqual(p.parent, agentCreationParent(session))) fail()
         if (target.kind === 'agent-session' && !rpcSessionTargetMatches(target.agentSessionId, session.agentSessionId) ||
           target.kind === 'self' && !rpcSessionTargetMatches('self', session.agentSessionId, credentials) ||
           target.kind === 'run' && runRef(target.run).runId !== session.run.runId) fail()

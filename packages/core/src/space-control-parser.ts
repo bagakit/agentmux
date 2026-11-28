@@ -278,11 +278,11 @@ export function parseSpaceControlRequest(value: unknown, code: Code = 'INVALID_C
     request = { ...base, operation, binding: bindingTarget(source.binding, code) }
   } else if (operation === 'agent.open') {
     fields(source, ['schemaVersion', 'requestId', 'operation', 'content', 'destination', 'focus', 'caller', 'moteMain'], code)
-    const input = fields(source.content, ['kind', 'reference', 'expectedResource', 'executorId', 'agentTarget', 'executionWorkspaceId', 'toolWorkspaceId', 'nativeResumeSource', 'prompt', 'agentSessionId', 'source', 'actionId', ...AGENT_OPEN_LAUNCH_FIELDS], code)
+    const input = fields(source.content, ['kind', 'reference', 'expectedResource', 'executorId', 'agentTarget', 'executionWorkspaceId', 'toolWorkspaceId', 'nativeResumeSource', 'prompt', 'agentSessionId', 'source', 'sourceRegion', 'derivedFrom', 'actionId', ...AGENT_OPEN_LAUNCH_FIELDS], code)
     const target = destination(source.destination, code)
     let content!: Extract<AgentMuxSpaceControlRequest, { operation: 'agent.open' }>['content']
     if (input.kind === 'new-agent') {
-      fields(input, ['kind', 'executorId', 'agentTarget', 'executionWorkspaceId', 'toolWorkspaceId', 'nativeResumeSource', 'prompt', ...AGENT_OPEN_LAUNCH_FIELDS], code)
+      fields(input, ['kind', 'executorId', 'agentTarget', 'executionWorkspaceId', 'toolWorkspaceId', 'nativeResumeSource', 'prompt', 'derivedFrom', ...AGENT_OPEN_LAUNCH_FIELDS], code)
       if (input.agentTarget !== undefined && (input.executionWorkspaceId !== undefined || input.toolWorkspaceId !== undefined || input.nativeResumeSource !== undefined || target.newZone || source.focus !== false)) fail('A source-owned Agent target uses an existing project Zone and background creation, without another Workspace or native-resume intent.', code)
       const agentTarget = input.agentTarget === undefined ? undefined : (() => {
         const target = fields(input.agentTarget, ['hostId', 'runtimeId', 'adoptedRoute'], code)
@@ -292,7 +292,16 @@ export function parseSpaceControlRequest(value: unknown, code: Code = 'INVALID_C
       if (Object.hasOwn(input, 'toolWorkspaceId') && (!Object.hasOwn(input, 'executionWorkspaceId') || Object.hasOwn(input, 'nativeResumeSource') || target.newZone)) fail('A tool Workspace requires an explicit execution Workspace for a new Agent, without native resume or new Zone resources.', code)
       if (target.newZone && Object.hasOwn(input, 'executionWorkspaceId')) fail('An execution Workspace cannot be combined with new Zone resources.', code)
       if (target.newZone && Object.hasOwn(input, 'nativeResumeSource')) fail('Native resume retains its original execution directory; select an existing execution Workspace.', code)
+      const derivation = input.derivedFrom === undefined ? undefined : fields(input.derivedFrom, ['agentSessionId', 'expectedRun'], code)
+      const derivedFrom = derivation && {
+        agentSessionId: spaceControlId(derivation.agentSessionId, 'Source Session', code),
+        expectedRun: { runId: spaceControlId(fields(derivation.expectedRun, ['runId'], code).runId, 'Source Run', code) }
+      }
+      if (derivedFrom && (target.newZone || agentTarget || input.executionWorkspaceId || input.toolWorkspaceId || input.nativeResumeSource)) {
+        fail('A derived Agent uses the original source execution resource.', code)
+      }
       content = { kind: 'new-agent', executorId: spaceControlId(input.executorId, 'Executor', code), ...parseAgentOpenLaunchFields(input, code),
+        ...(derivedFrom ? { derivedFrom } : {}),
         ...(agentTarget ? { agentTarget } : {}),
         ...(Object.hasOwn(input, 'executionWorkspaceId') ? { executionWorkspaceId: spaceControlId(input.executionWorkspaceId, 'Execution Workspace', code) } : {}),
         ...(Object.hasOwn(input, 'toolWorkspaceId') ? { toolWorkspaceId: spaceControlId(input.toolWorkspaceId, 'Tool Workspace', code) } : {}),
@@ -305,9 +314,12 @@ export function parseSpaceControlRequest(value: unknown, code: Code = 'INVALID_C
       const agentTarget = originalTarget && { hostId: spaceControlId(originalTarget.hostId, 'Agent Host', code), runtimeId: spaceControlId(originalTarget.runtimeId, 'Agent Runtime', code), ...(originalTarget.adoptedRoute === undefined ? {} : { adoptedRoute: parseAdoptedHostRoute(originalTarget.adoptedRoute) }) }
       content = { ...(agentTarget ? { agentTarget } : {}), kind: 'takeover-agent', executorId: spaceControlId(input.executorId, 'Executor', code), source: parseAgentTakeoverSource(input.source), ...parseAgentOpenLaunchFields(input, code) }
     } else if (input.kind === 'fork-agent') {
-      fields(input, ['kind', 'source', 'prompt', 'inputEpoch', 'inputRuntimeId'], code)
+      fields(input, ['kind', 'source', 'sourceRegion', 'prompt', 'inputEpoch', 'inputRuntimeId'], code)
       if (target.newZone) fail('Fork preserves its source execution directory; select an existing destination.', code)
+      const region = input.sourceRegion === undefined ? undefined : fields(input.sourceRegion, ['tabId', 'regionId', 'displayWorkspaceId', 'groupId'], code)
       content = { kind: 'fork-agent', ...parseAgentOpenLaunchFields(input, code), source: parseAgentForkSource(input.source),
+        ...(region ? { sourceRegion: { tabId: spaceControlId(region.tabId, 'Source Tab', code), regionId: spaceControlId(region.regionId, 'Source Region', code),
+          displayWorkspaceId: spaceControlId(region.displayWorkspaceId, 'Source display Workspace', code), groupId: spaceControlId(region.groupId, 'Source Group', code) } } : {}),
         ...(Object.hasOwn(input, 'prompt') ? { prompt: string(input.prompt, 'Initial prompt', code) } : {}) }
     } else if (input.kind === 'derived-action') {
       fields(input, ['kind', 'actionId', 'source', 'executorId', 'inputEpoch', 'inputRuntimeId'], code)
@@ -566,8 +578,10 @@ function save(value: unknown, code: Code): AgentMuxSpatialSave {
 function report(value: unknown, code: Code): AgentMuxSpaceMutationReport {
   const source = fields(value, ['requestId', 'outcome', 'from', 'to', 'agent', 'execution', 'resource', 'association', 'sourceStop', 'automationTransfer', 'save', 'issues'], code)
   const agent = source.agent === null ? null : (() => {
-    const item = fields(source.agent, ['agentSessionId', 'runId', 'providerId', 'executorId', 'hostId', 'cwd', 'createOperationId', 'initialPrompt', 'agentMuxContext', 'forkedFrom', 'creationPersistence', 'creationFailure', 'executorRevision', 'initialMessageOrigin', 'createdBy', 'createdRun', 'initialMessageId', 'retirement', 'toolExecution', 'takeover'], code)
-    return { agentSessionId: spaceControlId(item.agentSessionId, 'Agent Session', code), runId: nullableId(item.runId, 'Run', code),
+    const item = fields(source.agent, ['agentSessionId', 'runId', 'providerId', 'executorId', 'hostId', 'cwd', 'createOperationId', 'initialPrompt', 'agentMuxContext', 'forkedFrom', 'creationPersistence', 'creationFailure', 'executorRevision', 'initialMessageOrigin', 'createdBy', 'createdRun', 'initialMessageId', 'retirement', 'toolExecution', 'takeover', 'parent'], code)
+    const parent = item.parent === undefined ? undefined : parseAgentCreationParent(item.parent)
+    if (parent && parent.createOperationId !== item.createOperationId) fail('The parent belongs to another original creation.', code)
+    return { ...(parent ? { parent } : {}), agentSessionId: spaceControlId(item.agentSessionId, 'Agent Session', code), runId: nullableId(item.runId, 'Run', code),
       providerId: nullableId(item.providerId, 'Provider', code), executorId: nullableId(item.executorId, 'Executor', code), hostId: spaceControlId(item.hostId, 'Host', code),
       cwd: string(item.cwd, 'Execution cwd', code), createOperationId: nullableId(item.createOperationId, 'Creation operation', code),
       initialPrompt: member(item.initialPrompt, ['not-requested', 'confirmed', 'unconfirmed', 'unknown'], 'Initial prompt', code),
@@ -812,3 +826,4 @@ export function parseSpaceControlSuccessReceipt(value: unknown): AgentMuxControl
   budget(receipt, code)
   return receipt as AgentMuxControlSuccessReceipt
 }
+import { parseAgentCreationParent } from './agent-child-relation.js'

@@ -20,7 +20,9 @@
     "ruler-preview-cost": "apps/desktop/test/conversation-keyframes.test.tsx",
     "visible-conversation-latest": "apps/desktop/test/conversation-latest-auto.integration.test.tsx",
     "focus-task-and-resume-presentation": "apps/desktop/test/focus-recovery-classification.test.tsx",
-    "focus-resume-cards-and-list-capture": "apps/desktop/scripts/capture-focus-disconnected-recovery.mjs"
+    "focus-resume-cards-and-list-capture": "apps/desktop/scripts/capture-focus-disconnected-recovery.mjs",
+    "fork-derived-page": "apps/desktop/test/current-agent-fork-ui.test.tsx",
+    "fork-derived-capture": "apps/desktop/scripts/capture-focus-context-recap-menu.mjs"
   },
   "coverage": {
     "performance": [
@@ -44,7 +46,9 @@
       "mesh-device-entry",
       "workbench-diagnostics",
       "conversation-tail-intent",
-      "visible-conversation-latest"
+      "visible-conversation-latest",
+      "fork-derived-page",
+      "fork-derived-capture"
     ],
     "disk": {
       "gap": "缺少物理写入量与稳定占用对照。"
@@ -53,5 +57,5 @@
       "resource-lifetime"
     ]
   },
-  "revision": "a75e0e915623d2511cbe46b9cfd8a64fc9214d1f53a3a544128882c98e53b2bf"
+  "revision": "03cb9808e1dade121b75629fa1b84aeca02e33926a9b93f19d40715f1f7cf0c9"
 }

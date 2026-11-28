@@ -6,32 +6,25 @@
   white-space: normal;
   overflow-wrap: anywhere;
 }
-.agent-current-fork__review {
-  margin: var(--sp-2) 0;
-  padding: var(--sp-3) var(--sp-4);
+.agent-fork-page .open-destination-bar__toolbar,
+.agent-fork-page__destination {
+  margin-block: var(--sp-4);
+}
+.agent-fork-page__destination {
+  display: grid;
+  justify-items: start;
+  gap: var(--sp-3);
+}
+.agent-fork-page__destination > .selection-field > .selection-field__choice > span:last-child {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.agent-current-fork__source,
+.agent-current-fork__instruction-group {
   font-size: var(--fs-meta);
-  line-height: 1.45;
-  color: var(--text-3);
-  background: var(--surface-2);
-  border-radius: var(--radius-sm);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
 }
-.agent-current-fork__review strong { color: var(--text-2); font-weight: 500; }
-.agent-current-fork__review .open-destination-bar__cluster { align-self: center; }
-.agent-current-fork__cancel {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  align-self: flex-end;
-  color: var(--text-3);
-  font: inherit;
-  padding: 4px 6px;
-  border: 0;
-  background: transparent;
-  border-radius: var(--radius-sm);
-  cursor: pointer;
-}
-.agent-current-fork__cancel:hover { background: var(--surface-3); color: var(--text); }
-.agent-current-fork__cancel:focus-visible { outline: 1px solid var(--focus-line); outline-offset: 1px; }
 .agent-current-fork__instruction-group {
   display: flex;
   flex-direction: column;
@@ -39,7 +32,7 @@
   min-width: 0;
 }
 .agent-current-fork__instruction {
-  padding-inline: var(--sp-3);
+  padding: var(--sp-2) var(--sp-3);
   border: 1px solid var(--line-soft);
   border-radius: var(--radius-sm);
   background: var(--surface-1);

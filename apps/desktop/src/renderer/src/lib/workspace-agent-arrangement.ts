@@ -1,4 +1,5 @@
 import type { AgentMuxMessageEvent, AgentSessionHistoryDescriptor } from '@agentmux/core'
+import { agentCreationParent } from '@agentmux/core/agent-derived-actions'
 import type { SessionSnapshot } from '../../../shared/contracts'
 import { workspaceAgentOrderKey } from './workspace-agent-key'
 
@@ -57,9 +58,10 @@ export function workspaceAgentGroups<T extends WorkspaceAgentEntry>(sessions: re
   const keys = [...entries.keys()].sort((a, b) => entries.get(a)!.createdAt - entries.get(b)!.createdAt || a.localeCompare(b))
   const parents = new Map<string, string>()
   for (const key of keys) {
-    const session = entries.get(key)!, creator = session.creation?.createdBy
-    // A native fork records conversation ancestry; otherwise use the authenticated creator.
-    const parentId = session.forkedFrom?.agentSessionId ?? (creator?.owner.kind === 'local' ? creator.agentSessionId : undefined)
+    const session = entries.get(key)!
+    const original = agentCreationParent({ agentSessionId: session.control?.kind === 'agent' ? session.control.agentSessionId : session.id,
+      ...(session.creation ? { creation: session.creation } : {}), ...(session.forkedFrom ? { forkedFrom: session.forkedFrom } : {}) })
+    const parentId = original?.owner.kind === 'local' ? original.agentSessionId : undefined
     const parent = parentId ? JSON.stringify([session.hostId, parentId]) : undefined
     if (parent && parent !== key && entries.has(parent)) parents.set(key, parent)
   }

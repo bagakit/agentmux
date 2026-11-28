@@ -298,7 +298,9 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
   const timelines = useAppStore(useShallow(selectVisitTimelines))
   const cardPresentation = useMemo(() => ({ active: taskScanVisible, retainedRegionId: null }), [taskScanVisible])
   const catalogue = useFocusHistorySources(visible)
-  const creation = useMemo(() => focusAgentCreations(catalogue.sources, executionRows, config?.hosts), [catalogue.sources, executionRows, config?.hosts])
+  const originalGraph = useAppStore(currentCoreSpatialGraph)
+  const creation = useMemo(() => focusAgentCreations(catalogue.sources, executionRows, config?.hosts, sourceFacts.runtimeByHost, originalGraph),
+    [catalogue.sources, executionRows, config?.hosts, sourceFacts.runtimeByHost, originalGraph])
   const focusPmoSession = useAppStore(state => state.focusPmoSession)
   const storedFocusExecutionSession = useAppStore((state) => state.focusExecutionSession)
   const executionTargets = useRef({ contexts: sourceFacts.contexts, aliases: sourceFacts.aliases, ordinaryRows })
@@ -454,7 +456,6 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
   const navigationCatalog = useAppStore(workbenchSelectionCatalog)
   const identitySelector = useMemo(createFocusContextIdentitySelector, [])
   const locationsKnown = useAppStore(agentRegionLocationsKnown)
-  const originalGraph = useAppStore(currentCoreSpatialGraph)
   const lastIdentities = useRef<ReturnType<typeof identitySelector>>(new Map())
   const contextIdentities = useMemo(() => {
     if (visible) lastIdentities.current = identitySelector(navigationCatalog, tabs, filterContexts, config, layouts, agentRegionExecution, locationsKnown, originalGraph)

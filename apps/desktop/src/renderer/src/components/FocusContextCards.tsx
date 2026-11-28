@@ -293,9 +293,13 @@ export function FocusContextCards({ contexts, viewport, scrollRef, visible, list
     const isSearchActive = Boolean(primary && activeSearchKey && activeSearchKey === sourceKey)
     const interactionAt = interactionTimes?.get(sourceKey)
     const branch = creationRows?.get(key)
-    const parent = creation?.parents.get(key), created = creation?.children.get(key)?.length
-    const createdBy = parent && `Created by ${parent.creatorName}`
-    const createdAgents = created ? `Created ${created} ${created === 1 ? 'Agent' : 'Agents'}` : undefined
+    const parent = creation?.parents.get(key), children = creation?.children.get(key)
+    const createdBy = parent && `${parent.kind === 'spawn' ? 'Created by' : 'Derived from'} ${parent.creatorName}`
+    const createdAgents = children?.length
+      ? children.every(child => child.kind === 'spawn')
+        ? `Created ${children.length} ${children.length === 1 ? 'Agent' : 'Agents'}`
+        : `${children.length} child ${children.length === 1 ? 'Agent' : 'Agents'}`
+      : undefined
     const listCreationPorts = list && Boolean(creationRelatedKeys?.has(key) || (selected && creationRelatedKeys?.size))
     const listCreationMark = listCreationPorts || Boolean(createdBy && !branch?.depth && !branch?.childCount)
     const branchStyle = list ? { minHeight: cardHeight, '--focus-creation-depth': Math.min(branch?.depth ?? 0, 4) } as CSSProperties
@@ -337,7 +341,7 @@ export function FocusContextCards({ contexts, viewport, scrollRef, visible, list
           </button>}
       {branch?.childCount && onToggleCreation ? <button type="button" className="focus-creation-disclosure"
         aria-expanded={branch.expanded} aria-label={`${branch.expanded ? 'Collapse' : 'Expand'} agents created by ${context.name}`}
-        title={`${branch.childCount} directly created ${branch.childCount === 1 ? 'Agent' : 'Agents'}`}
+        title={`${branch.childCount} direct child ${branch.childCount === 1 ? 'Agent' : 'Agents'}`}
         onClick={() => onToggleCreation(key)}><DisclosureIcon size={12} /></button> : null}
       {branch?.references.length && onOpenRelated ? <div className="focus-creation-references">
         {branch.references.map(({ context: child, label }) => <button key={contextKey(child)} type="button" title={`Open ${child.name} · ${child.workspaceName}`}

@@ -1,6 +1,7 @@
 import { composeAgentPrompt } from './agent-outbound-message.js'
 import { AgentMuxError } from './errors.js'
 import { agentSourceContextNote, type AgentTakeoverContextSource } from './agent-takeover-context.js'
+export { agentCreationParent, type AgentMuxAgentParent, type AgentMuxAgentDerivation } from './agent-child-relation.js'
 
 /**
  * A derived action gives one recipient work from the selected original Agents.
