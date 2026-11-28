@@ -339,6 +339,7 @@ it.each(['already covered', 'covered after preparation', 'later declined', 'idle
     await vi.advanceTimersByTimeAsync(31_000)
   }
   await vi.waitFor(() => expect(submitted).toHaveBeenCalledOnce(), { timeout: 8_000, interval: 20 })
+  expect(submitted.mock.calls[0]![0].agentMuxNote?.split('\n')[0]).toBe('Assign Ticket · Independent work')
   expect(submitted.mock.calls[0]![0].agentMuxNote).toContain(planned.ticketLinks[1])
   expect(submitted.mock.calls[0]![0].agentMuxNote).toContain('name an executor or open claim')
   if (timing === 'covered after preparation') {
@@ -352,6 +353,7 @@ it.each(['already covered', 'covered after preparation', 'later declined', 'idle
     expect(await journal.readNotification('already-notified')).toMatchObject({ state: 'unconfirmed', messageIds: ['reply'] })
     await journal.recordNotificationResult('already-notified', 'not-applied')
     await vi.waitFor(() => expect(submitted).toHaveBeenCalledTimes(2), { timeout: 8_000, interval: 20 })
+    expect(submitted.mock.calls[1]![0].agentMuxNote?.split('\n')[0]).toBe('Collect report · Reported work')
     expect(submitted.mock.calls[1]![0].agentMuxNote).toContain(planned.ticketLinks[0])
     expect(submitted.mock.calls[1]![0].agentMuxNote).toContain('amux goal collect')
     const { goal } = await h.call('supervisor', ['goal', 'inspect', '--goal', goalId])
