@@ -14,7 +14,7 @@ review required by [Agent visual review](../../../../../docs/guides/agent-visual
   wide and a larger size; finally narrow the window over the cards. The elements page also captures fixed
   width/height and height-only local images in both themes, asserting the real image element resolves to the
   authored pixel dimensions through the original workspace resource port.
-- **Boundary:** remote README badges load over the network like the product renderer. No installed App, user
+- **Boundary:** the first frame holds remote image requests to check the visible fallback. Subsequent frames release them to the network. No installed App, user
   configuration, Session or Run is touched.
 
 Run from the repository root:
@@ -23,4 +23,4 @@ Run from the repository root:
 node apps/desktop/scripts/capture-markdown-readme.mjs
 ```
 
-Frames, `receipt.json` and `review.md` are written to `.tmp/markdown-readme-visual/`.
+The command prints the unique directory under `.tmp/markdown-readme-visual/` containing this run’s frames, `receipt.json` and `review.md`. Check the document, theme and image alternatives in the frames before accepting the review.

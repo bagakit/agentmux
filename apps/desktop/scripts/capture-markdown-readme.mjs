@@ -5,7 +5,8 @@
 import { createHash } from 'node:crypto'
 import { cp, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile, copyFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
-import { join, resolve, relative } from 'node:path'
+import { dirname, join, resolve, relative } from 'node:path'
+import { readDocument } from '../../../scripts/document-links.mjs'
 import { fixturePath } from './lib/fixture-values.mjs'
 import { runProbeProcess, listProbeProcesses, signalOwnedProbeProcess } from './probe-process.mjs'
 
@@ -13,17 +14,26 @@ const require = createRequire(import.meta.url), { build } = await import('vite')
 const esbuild = createRequire(require.resolve('vite'))('esbuild')
 const desktop = resolve(import.meta.dirname, '..'), root = resolve(desktop, '../..')
 const fixture = join(desktop, 'scripts/fixtures/markdown-readme')
-const evidence = join(root, '.tmp/markdown-readme-visual')
+const captures = join(root, '.tmp/markdown-readme-visual')
+await mkdir(captures, { recursive: true })
+const evidence = await mkdtemp(join(captures, 'run-'))
 const temporary = await mkdtemp(fixturePath('tmp/amx-readme-')), workspace = join(temporary, 'workspace'), profile = join(temporary, 'profile'), outDir = join(temporary, 'out')
 const sha = bytes => createHash('sha256').update(bytes).digest('hex')
-const receipt = { passed: false, captureOnly: true, aestheticReview: 'not-performed', boundary: 'Real compiled Workbench File Preview over private copies of the root READMEs and their assets, production preload and WorkspaceFiles. Remote README badges load over the network like the product renderer. No installed App or healthy Run.', sourceHashes: {}, frames: [] }
-await rm(evidence, { recursive: true, force: true }); await mkdir(evidence, { recursive: true })
+const receipt = { passed: false, captureOnly: true, aestheticReview: 'not-performed', boundary: 'Real compiled Workbench File Preview over private copies of the root READMEs and their assets, production preload and WorkspaceFiles. Remote images are held for the pending frame, then released to the network. No installed App or healthy Run.', sourceHashes: {}, frames: [] }
 try {
   await mkdir(workspace, { recursive: true }); await mkdir(profile)
-  for (const file of ['README.md', 'README.zh-CN.md']) await copyFile(join(root, file), join(workspace, file))
-  // README constructs the root files do not use yet: other alert types, details, inline marks, a failing badge.
-  await copyFile(join(fixture, 'elements.md'), join(workspace, 'elements.md'))
-  for (const file of ['README.md', 'README.zh-CN.md', 'apps/desktop/scripts/fixtures/markdown-readme/elements.md', 'apps/desktop/scripts/fixtures/markdown-readme/main.cjs']) {
+  const remoteImages = {}
+  for (const file of ['README.md', 'README.zh-CN.md']) {
+    const bytes = await readFile(join(root, file))
+    receipt.sourceHashes[file] = sha(bytes)
+    await writeFile(join(workspace, file), bytes)
+    remoteImages[file] = readDocument(bytes.toString()).images.filter(url => /^https?:/i.test(url))
+  }
+  await writeFile(join(temporary, 'remote-images.json'), JSON.stringify(remoteImages))
+  const elements = relative(root, join(fixture, 'elements.md'))
+  await mkdir(join(workspace, dirname(elements)), { recursive: true })
+  await copyFile(join(root, elements), join(workspace, elements))
+  for (const file of [elements, relative(root, join(fixture, 'main.cjs')), relative(root, import.meta.filename), 'scripts/document-links.mjs']) {
     receipt.sourceHashes[file] = sha(await readFile(join(root, file)))
   }
   await cp(join(root, 'docs/assets/readme'), join(workspace, 'docs/assets/readme'), { recursive: true })
@@ -43,16 +53,17 @@ try {
   await mkdir(join(temporary, 'node_modules'))
   for (const entry of await readdir(join(desktop, 'node_modules'))) await symlink(join(desktop, 'node_modules', entry), join(temporary, 'node_modules', entry))
   await symlink(join(root, 'packages/core/node_modules/fs-native-extensions'), join(temporary, 'node_modules/fs-native-extensions'), 'dir')
-  // A sandboxed preload can only require electron. Rollup tree-shakes unused dependency code (CommonJS yaml
-  // would require Node builtins) while every product preload module keeps its side effects.
-  await build({ configFile: false, root: desktop, logLevel: 'error', define: { 'process.env.NODE_ENV': '"production"' },
-    build: { outDir: join(temporary, 'preload-out'), emptyOutDir: true, ssr: join(fixture, 'preload.ts'), target: 'node22', minify: false,
-      rollupOptions: { external: ['electron', /^node:/], output: { format: 'cjs', entryFileNames: 'preload.cjs' }, treeshake: { moduleSideEffects: id => !id.includes('/node_modules/') } } },
-    ssr: { noExternal: true, target: 'node' } })
-  await copyFile(join(temporary, 'preload-out/preload.cjs'), join(temporary, 'preload.cjs'))
+  // The sandbox exposes Electron, not Node built-ins. Resolve browser exports and
+  // reject unsupported imports at build time instead of capturing a blank window.
+  const preload = await esbuild.build({ entryPoints: [join(fixture, 'preload.ts')], outfile: join(temporary, 'preload.cjs'),
+    bundle: true, platform: 'browser', conditions: ['browser', 'production'], format: 'cjs', target: 'es2022',
+    external: ['electron'], logLevel: 'error', metafile: true })
+  for (const file of Object.keys(preload.metafile.inputs)) {
+    if (!file.includes('node_modules/')) receipt.sourceHashes[relative(root, file)] = sha(await readFile(file))
+  }
   await copyFile(join(fixture, 'main.cjs'), join(temporary, 'main.cjs'))
   const env = { ...process.env }; delete env.ELECTRON_RUN_AS_NODE
-  const lines = [], outcome = await runProbeProcess(require('electron'), [join(temporary, 'main.cjs'), join(outDir, 'index.html'), profile, evidence, nativeModule, workspace],
+  const lines = [], outcome = await runProbeProcess(require('electron'), [join(temporary, 'main.cjs'), join(outDir, 'index.html'), profile, evidence, nativeModule, workspace, elements],
     { temporaryRoot: temporary, cwd: root, env, timeoutMs: 240000, onLine: line => lines.push(line) })
   await writeFile(join(evidence, 'process.log'), lines.join('\n'))
   const render = JSON.parse(await readFile(join(evidence, 'render.json'), 'utf8'))

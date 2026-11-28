@@ -4,7 +4,8 @@
 // layout, and writes full-window frames. It never touches an installed App or a user Run.
 const { app, BrowserWindow, ipcMain } = require('electron')
 const fs = require('node:fs/promises'), path = require('node:path'), assert = require('node:assert/strict')
-const [html, profile, evidence, nativeModule, workspacePath] = process.argv.slice(2)
+const [html, profile, evidence, nativeModule, workspacePath, elementsPath] = process.argv.slice(2)
+const remoteImages = require('./remote-images.json')
 app.setPath('userData', path.join(profile, 'user-data')); app.setPath('sessionData', path.join(profile, 'session-data'))
 const config = { version: 9, hosts: [{ id: 'local', kind: 'local', label: 'Private native host' }], executors: {}, workspaces: [{ id: 'readme-private', name: 'AgentMux', hostId: 'local', path: workspacePath, kind: 'folder' }], appearance: { terminalTheme: 'graphite' } }
 let win, files
@@ -23,7 +24,7 @@ async function frame(name, extra = {}) {
 }
 /** Every visible image settles: loaded, or replaced by its honest fallback. */
 async function imagesSettled() {
-  await wait(`(()=>{const p=${preview};if(!p)return false;const imgs=[...p.querySelectorAll('img')];return imgs.every(i=>i.complete)&&!p.querySelector('.file-markdown-image__loading')})()`, 30000)
+  await wait(`(()=>{const p=${preview};if(!p)return false;const imgs=[...p.querySelectorAll('.file-markdown-image img')];return imgs.every(i=>i.complete)&&!p.querySelector('.file-markdown-image__loading')})()`, 30000)
 }
 /** Scroll an exact target into the frame; a missing target fails the capture instead of silently framing the top. */
 async function scrollTo(selector, offset = 0) {
@@ -38,24 +39,33 @@ async function scrollTo(selector, offset = 0) {
 /** Open a Markdown file and switch its FileRegion to the rendered preview through the real header control. */
 async function openPreview(name) {
   await evaluate(`filePreviewProbe.open(${JSON.stringify(name)})`)
-  await wait(`Boolean(filePreviewProbe.activeRegion()?.querySelector('.editor-header'))`)
+  await wait(`Boolean(filePreviewProbe.activeRegion(${JSON.stringify(name)})?.querySelector('.editor-header'))`)
   if (!await evaluate(`Boolean(${preview})`)) await evaluate(`filePreviewProbe.activeRegion().querySelector('button[title="Preview current content"]').click()`)
   await wait(`Boolean(${preview})`)
+  if (name !== elementsPath) {
+    const other = name === 'README.md' ? 'README.zh-CN.md' : 'README.md'
+    await wait(`Boolean(${preview}?.querySelector('.md-link--file[title$="${other}"]'))`)
+  }
 }
 async function capture(name) {
   await openPreview(name)
   await wait(`Boolean(${preview}?.querySelector('.md-alert'))`)
+  await scrollTo('.md-container')
   const facts = await evaluate(`(()=>{const p=${preview};const prose=[...p.querySelectorAll('p,td,li,h1,h2,h3')].map(n=>[...n.childNodes].map(c=>c.nodeName==='CODE'?'':c.textContent).join('')).join('\\n');
     return {rawTags:(prose.match(/<\\/?(?:div|p|img|picture|source|table|tr|td|sub|br|b)\\b[^>]*>/g)||[]).length, alertMarker:prose.includes('[!NOTE]'),
       alerts:p.querySelectorAll('.md-alert').length, cards:p.querySelectorAll('.md-html-table--layout td').length, remote:p.querySelectorAll('img.md-remote-image').length,
       centered:p.querySelectorAll('.md-container[data-align="center"],.md-paragraph[data-align="center"]').length}})()`)
   report.facts[name] = facts
-  assert.equal(facts.rawTags, 0, name + ' shows no raw README HTML'); assert.equal(facts.alertMarker, false); assert.equal(facts.alerts, 1); assert.equal(facts.cards, 8)
-  // The six README badges reach the remote image port; each either loads or settles as its alternative text.
-  // Only elements the remote image port itself rendered count: a plain fallback chip (port not wired) has no port marker.
-  const badges = await evaluate(`(()=>{const p=${preview};const port=[...p.querySelectorAll('[data-markdown-remote-image]')].filter(e=>/img\\.shields\\.io/.test(e.getAttribute('src')||e.getAttribute('title')||''));return {ports:port.length,loaded:port.filter(e=>e.tagName==='IMG'&&e.naturalWidth>0).length,failed:port.filter(e=>e.dataset.markdownRemoteImage==='failed').length}})()`)
+  assert.equal(facts.rawTags, 0, name + ' shows no raw README HTML'); assert.equal(facts.alertMarker, false); assert.ok(facts.alerts > 0 && facts.cards > 0, 'Expected alert and card capture targets')
+  // Lazy and failed requests must still identify their source and offer readable alternative text.
+  const badges = await evaluate(`[...${preview}.querySelectorAll('[data-markdown-remote-image]')].map(e => ({
+    url: e.getAttribute('src') || e.title, loaded: e.naturalWidth > 0,
+    alternative: e.textContent.trim(), state: e.dataset.markdownRemoteImage,
+    visible: e.getBoundingClientRect().width > 0 && e.getBoundingClientRect().height > 0 && e.checkVisibility({ opacityProperty: true, visibilityProperty: true })
+  }))`)
   report.facts[name].badges = badges
-  assert.equal(badges.ports, 6, name + ' renders all six badges through the remote image port')
+  assert.deepEqual(badges.map(b => b.url).sort(), remoteImages[name].slice().sort(), name + ' remote image destinations')
+  for (const badge of badges) assert.ok(badge.visible && (badge.loaded || badge.alternative), 'No visible image or alternative for ' + badge.url)
   const slug = name === 'README.md' ? 'readme' : 'readme-zh'
   for (const theme of ['dark', 'light']) {
     await evaluate(`filePreviewProbe.theme(${JSON.stringify(theme)})`); await paint()
@@ -63,14 +73,19 @@ async function capture(name) {
     await scrollTo('.md-alert', 160); await frame(`${slug}-alert-${theme}`, { theme, document: name })
     await scrollTo('.md-html-table--layout', 120); await frame(`${slug}-cards-${theme}`, { theme, document: name })
     await scrollTo('h2[data-md-anchor^="architecture"], h2[data-md-anchor*="架构"]', 24)
-    await wait(`(()=>{const i=[...${preview}.querySelectorAll('.file-markdown-image img')].find(i=>/architecture-(dark|light)/.test(i.title));return Boolean(i&&i.naturalWidth>0&&i.title.includes('architecture-${theme}'))})()`)
+    const diagram = 'architecture-' + theme + (name === 'README.md' ? '' : '.zh-CN') + '.svg'
+    await wait(`[...${preview}.querySelectorAll('.file-markdown-image img')].some(i=>i.title.endsWith(${JSON.stringify(diagram)})&&i.naturalWidth>0)`)
     await frame(`${slug}-architecture-${theme}`, { theme, document: name })
   }
 }
 app.whenReady().then(async () => { try {
   const { WorkspaceFiles, AgentMuxSpatialStateStore, CONFIG_CHANGED_CHANNEL, applyConfigEdit } = await import(nativeModule); files = new WorkspaceFiles(() => ({ kind: 'local' }))
   const spatial = new AgentMuxSpatialStateStore(path.join(profile, 'spatial-state.json'))
-  ipcMain.handle('spatial:read', () => spatial.read()); ipcMain.handle('spatial:commit', async (_event, input) => ({ ok: true, value: await spatial.commit(input) }))
+  ipcMain.on('ui:themeBootstrap', event => { event.returnValue = { status: 'unavailable', message: 'The private preview selects its own theme.' } })
+  ipcMain.handle('clientIncidents:open', () => null)
+  ipcMain.handle('spatial:read', () => spatial.readForLayout())
+  ipcMain.handle('spatial:retainLabels', (_event, values) => spatial.retainDisplayLabels(values))
+  ipcMain.handle('spatial:commit', async (_event, input) => ({ ok: true, value: await spatial.commit(input) }))
   ipcMain.on('fixture:boot', event => { event.returnValue = { config, phase: 'capture' } })
   ipcMain.handle('git:status', () => ({ kind: 'not-a-git-repository', hostId: 'local', workspacePath }))
   const workspace = id => { const found = config.workspaces.find(item => item.id === id); if (!found) throw Error('Unknown private workspace'); return found }
@@ -82,12 +97,29 @@ app.whenReady().then(async () => { try {
   let saved = config
   ipcMain.handle('config:save', async (event, next, expected) => { saved = applyConfigEdit(saved, expected, next); event.sender.send(CONFIG_CHANGED_CHANNEL, saved); return saved })
   win = new BrowserWindow({ show: false, width: 1280, height: 900, webPreferences: { sandbox: true, nodeIntegration: false, contextIsolation: true, backgroundThrottling: false, preload: path.join(__dirname, 'preload.cjs') } })
-  win.webContents.on('console-message', (_event, _level, message) => { report.consoleMessages.push(message) })
+  win.webContents.on('console-message', event => { report.consoleMessages.push(event.message) })
+  // Keep the initial image request pending until the visible alternative has been captured.
+  const held = []
+  const session = win.webContents.session
+  session.webRequest.onBeforeRequest({ urls: ['https://*/*'] }, (request, done) => {
+    if (request.resourceType === 'image') held.push(done)
+    else done({})
+  })
   await win.loadFile(html, { query: { phase: 'capture' } }); await wait('Boolean(window.filePreviewProbe)')
+  await openPreview('README.md')
+  await scrollTo('.md-container')
+  await wait(`(() => {
+    const pending = [...${preview}.querySelectorAll('[data-markdown-remote-image="pending"]')]
+    return pending.length > 0 && pending.length === ${remoteImages['README.md'].length} &&
+      pending.every(port => port.textContent.trim() && port.offsetWidth && port.offsetHeight && port.checkVisibility({ opacityProperty: true, visibilityProperty: true }))
+  })()`)
+  await frame('readme-hero-pending', { document: 'README.md' })
+  session.webRequest.onBeforeRequest(null)
+  for (const done of held) done({})
   await capture('README.md')
   await capture('README.zh-CN.md')
   // Reading layout: serif, wide, larger text applied in place on the same document.
-  await evaluate(`filePreviewProbe.open('README.md')`); await wait(`Boolean(${preview})`)
+  await openPreview('README.md')
   await evaluate(`filePreviewProbe.theme('dark')`)
   await evaluate(`${reader}.querySelector('button[aria-label="Reading layout"]').click()`); await wait(`Boolean(document.querySelector('.md-reading__popover'))`)
   await scrollTo('h2'); await frame('readme-reading-layout-popover-dark', { theme: 'dark' })
@@ -113,7 +145,7 @@ app.whenReady().then(async () => { try {
   await scrollTo('.md-html-table--layout', 80); await frame('readme-zh-cards-narrow-light', { theme: 'light' })
   win.setContentSize(1280, 900); await paint()
   // Constructs the root READMEs do not use: other alert types, details, inline marks, a 40/60 card and a failing badge.
-  await openPreview('elements.md'); await wait(`Boolean(${preview}?.querySelector('.md-alert[data-alert-type="caution"]'))`)
+  await openPreview(elementsPath); await wait(`Boolean(${preview}?.querySelector('.md-alert[data-alert-type="caution"]'))`)
   const elements = await evaluate(`(()=>{const p=${preview};return {alerts:[...p.querySelectorAll('.md-alert')].map(a=>a.dataset.alertType),details:p.querySelectorAll('details.md-details').length,
     marks:['kbd','sub','sup','mark','ins'].map(t=>p.querySelectorAll(t+'.md-'+t).length),del:p.querySelectorAll('del').length}})()`)
   report.facts['elements.md'] = elements

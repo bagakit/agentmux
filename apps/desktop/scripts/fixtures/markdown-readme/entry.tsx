@@ -4,7 +4,7 @@ import { WorkspaceWorkbench } from '../../../src/renderer/src/components/Workspa
 import { FileExplorer } from '../../../src/renderer/src/components/FileExplorer'
 import { WindowOverlayHost } from '../../../src/renderer/src/components/WindowOverlayHost'
 import { useAppStore, prepareRendererUpdate } from '../../../src/renderer/src/store'
-import { api } from '../../../src/renderer/src/lib/api'
+import { api, createRendererSpatialApi } from '../../../src/renderer/src/lib/api'
 import { ConversationMessage } from '@agentmux/client-ui/components/ConversationMessage'
 import { addWorkbenchRegion, documentKey, fileTabId, type FileWorkbenchSurface } from '../../../src/renderer/src/lib/workbench-tabs'
 import { mountThemeRuntime, updateThemeSelection } from '@agentmux/client-ui/theme'
@@ -14,7 +14,7 @@ const boot = (window as any).filePreviewFixtureBoot
 if (!boot || !window.agentmux) throw new Error('Private native preload facts are required')
 const workspaceId = boot.config.workspaces[0].id
 api.files = window.agentmux.files
-api.spatial = window.agentmux.spatial
+api.spatial = createRendererSpatialApi(window.agentmux.spatial)
 api.config.get = async () => structuredClone(boot.config)
 // Saves go through the production preload to the fixture Main, which merges and pushes like the ConfigOwner.
 api.config.save = (config, expected) => window.agentmux.config.save(config, expected)
@@ -40,9 +40,10 @@ function Shell() {
 flushSync(() => root.render(<Shell />))
 const probe = {
   workspaceId, beforeFixture,
-  activeRegion() {
+  activeRegion(expectedPath?: string) {
     const state = useAppStore.getState(), layout = state.layouts[workspaceId]
     const group = layout?.groups.find(group => group.id === layout.activeGroupId), tab = group?.activeTabId ? state.tabs[group.activeTabId] : null
+    if (expectedPath && group?.activeTabId !== fileTabId(workspaceId, expectedPath)) return null
     return tab ? document.querySelector(`[data-workbench-region-id="${tab.layout.activeRegionId}"]`) : null
   },
   async open(path: string) {
