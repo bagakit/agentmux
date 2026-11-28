@@ -27,7 +27,7 @@ import { folderDirectoryFacts } from '@agentmux/core/space-folder-resources'
 import type { FileMutationEffect, FileMutationInspectResult, FileReadIdentity } from '@agentmux/core/files'
 import { retainFocusSourceReadings, type FocusSourceDirectoryReadings } from './lib/focus-source-model'
 import { openSourceFolderInput } from './lib/space-mount-view'
-import { observeMountedSpaceWindow } from './lib/mounted-space-observation'
+import { observeMountedSpaceWindow, observeSourceTabProjections } from './lib/mounted-space-observation'
 import { editMountedAgentOpen, editMountedLauncherSelection, type MountedAgentOpenInput, type MountedLauncherSelection, type MountedLauncherSlot } from './lib/space-mount-launch'
 import { editSourceCoordinatorInput, sourceCoordinatorInputKey, type SourceCoordinatorInput } from './lib/source-coordinator-input'
 import { associateCreatedSourceCoordinator } from './lib/source-coordinator-request'
@@ -9382,6 +9382,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
         desktop: { selection, ...presentation,
           focus: { executionSessionId: state.agentFocus.execution.sessionId, pmoSessionId: state.agentFocus.pmo.sessionId, agent: readFocusAgentPresentation(state.focusAgentReveal) } },
         mountedSpace: observeMountedSpaceWindow(state),
+        sourceTabProjections: observeSourceTabProjections(state),
         layouts: state.layouts,
         tabs: Object.values(state.tabs).map(tab => ({
           id: tab.id, workspaceId: tab.workspaceId, titleRegionId: tab.titleRegionId,

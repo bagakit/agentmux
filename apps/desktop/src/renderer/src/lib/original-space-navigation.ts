@@ -41,10 +41,11 @@ const sourceWorkspacePrefix = 'original-source-workspace:'
 const sourceTabPrefix = 'original-source-tab:'
 const sourceRegionPrefix = 'original-source-region:'
 const sourceGroupPrefix = 'original-source-group:'
-const qualified = (prefix: string, target: SpaceMountRecord, id: string) => prefix + JSON.stringify([target.reference.runtimeId, target.reference.spaceId, target.zoneId, id])
-export const originalSourceWorkspaceId = (target: SpaceMountRecord) => qualified(sourceWorkspacePrefix, target, target.workspaceId)
-export const originalSourceTabProjectionId = (target: SpaceMountRecord, tabId: string) => qualified(sourceTabPrefix, target, tabId)
-export const originalSourceRegionProjectionId = (target: SpaceMountRecord, regionId: string) => qualified(sourceRegionPrefix, target, regionId)
+type SourceProjectionLocation = Pick<SpaceMountRecord, 'reference' | 'zoneId' | 'workspaceId'> & Partial<Pick<SpaceMountRecord, 'hostId'>>
+const qualified = (prefix: string, target: SourceProjectionLocation, id: string) => prefix + JSON.stringify([target.reference.runtimeId, target.reference.spaceId, target.zoneId, id])
+export const originalSourceWorkspaceId = (target: SourceProjectionLocation) => qualified(sourceWorkspacePrefix, target, target.workspaceId)
+export const originalSourceTabProjectionId = (target: SourceProjectionLocation, tabId: string) => qualified(sourceTabPrefix, target, tabId)
+export const originalSourceRegionProjectionId = (target: SourceProjectionLocation, regionId: string) => qualified(sourceRegionPrefix, target, regionId)
 export const originalSourceGroupProjectionId = (target: SpaceMountRecord, groupId: string) => qualified(sourceGroupPrefix, target, groupId)
 export const originalSourceDisplayGroup = (position: NonNullable<SourceAgentLocation['position']>) => JSON.stringify([position.displayWorkspaceId, position.groupId])
 export const isOriginalSourceWorkspaceProjection = (workspaceId: string) => workspaceId.startsWith(sourceWorkspacePrefix)

@@ -759,6 +759,52 @@ function workbenchIdentity(workbench, { expectedAfterRestart = false, includeSur
       .sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0) }
 }
 
+/** Reconcile only Tabs appended to existing Groups. Every original identity and position still compares strictly. */
+function separateAppendedTabs(actual, expected) {
+  const originalIds = new Set(expected.tabs.map(tab => tab.id))
+  const additions = actual.tabs.filter(tab => !originalIds.has(tab.id))
+  const byId = new Map(additions.map(tab => [tab.id, tab]))
+  if (!additions.length || byId.size !== additions.length) return null
+  const seenRegions = new Set(expected.tabs.flatMap(tab => tab.regions.map(region => region.regionId)))
+  for (const tab of additions) for (const { regionId } of tab.regions) {
+    if (seenRegions.has(regionId)) return null
+    seenRegions.add(regionId)
+  }
+  const placed = new Set()
+  const layouts = Object.fromEntries(Object.entries(actual.layouts).map(([workspaceId, layout]) => {
+    const originalGroups = new Map(expected.layouts[workspaceId]?.groups.map(group => [group.id, group]))
+    const groups = layout.groups.map(group => {
+      const original = originalGroups.get(group.id)
+      if (!original || group.tabOrder.length <= original.tabOrder.length) return group
+      const appended = group.tabOrder.slice(original.tabOrder.length)
+      for (const tabId of appended) {
+        if (placed.has(tabId) || byId.get(tabId)?.workspaceId !== workspaceId) return group
+        placed.add(tabId)
+      }
+      return { ...group, tabOrder: group.tabOrder.slice(0, original.tabOrder.length) }
+    })
+    return [workspaceId, { ...layout, groups }]
+  }))
+  if (placed.size !== additions.length) return null
+  return { original: { ...actual, layouts, tabs: actual.tabs.filter(tab => originalIds.has(tab.id)) }, additions }
+}
+
+function observeSourceProjectionAdditions(tabs, receipts = []) {
+  const byTab = new Map()
+  for (const receipt of receipts) byTab.set(receipt.tabId, byTab.has(receipt.tabId) ? null : receipt)
+  const confirmedTabIds = [], unconfirmedTabIds = []
+  for (const tab of tabs) {
+    const receipt = byTab.get(tab.id)
+    const regionIds = new Set(receipt?.regions.map(region => region.regionId))
+    const sourceRegionIds = new Set(receipt?.regions.map(region => region.sourceRegionId))
+    const confirmed = receipt?.workspaceId === tab.workspaceId && receipt.regions.length === tab.regions.length &&
+      sourceRegionIds.size === tab.regions.length && tab.regions.every(region => regionIds.has(region.regionId))
+    if (confirmed) confirmedTabIds.push(tab.id)
+    else unconfirmedTabIds.push(tab.id)
+  }
+  return { original: 'confirmed', sourceProjections: { confirmedTabIds, unconfirmedTabIds } }
+}
+
 /** Actual loaded identity and complete Store topology, not process appearance. */
 async function qualifyUi(appPath, before, { outgoing = false, progress }) {
   const { observeUiClient, requireOutgoingWorkbenchStorage } = await import('./package-runtime-upgrade.mjs')
@@ -777,19 +823,23 @@ async function qualifyUi(appPath, before, { outgoing = false, progress }) {
     const bundled = JSON.parse(await readFile(join(appPath, 'Contents/Resources/app/out/renderer/release.json'), 'utf8'))
     assert(observation.main.renderer.identity.shell === bundled.identity.shell && observation.main.renderer.identity.ctxmux === bundled.identity.ctxmux,
       'The loaded Renderer does not belong to this application contract.')
+    let workbenchContinuity
     if (before) {
       // Missing older facts do not gain empty values or revoke the activated GUI. The final receipt stays unknown.
       const includeSurvey = before.workbench.survey !== undefined && observation.workbench.survey !== undefined
       const includeSurveyPageReferences = before.workbench.survey?.pageReferences !== undefined && observation.workbench.survey?.pageReferences !== undefined
       const actual = workbenchIdentity(observation.workbench, { includeSurvey, includeSurveyPageReferences })
       const expected = workbenchIdentity(before.workbench, { expectedAfterRestart: true, includeSurvey, includeSurveyPageReferences })
+      const appended = separateAppendedTabs(actual, expected)
+      const restoredOriginal = appended?.original ?? actual
       let changedFields
-      progress.checking('workbench-continuity', () => changedFields ??= Object.keys(expected).filter(key => !isDeepStrictEqual(actual[key], expected[key])))
-      assert(isDeepStrictEqual(actual, expected),
+      progress.checking('workbench-continuity', () => changedFields ??= Object.keys(expected).filter(key => !isDeepStrictEqual(restoredOriginal[key], expected[key])))
+      assert(isDeepStrictEqual(restoredOriginal, expected),
         'The original workbench, Region descriptors or focus have not been restored.')
       progress.checking('original-run-binding')
+      const restoredTabs = new Map(observation.workbench.tabs.map(tab => [tab.id, tab]))
       for (const tab of before.workbench.tabs) for (const region of tab.regions) {
-        const restored = observation.workbench.tabs.find(candidate => candidate.id === tab.id)?.regions.find(candidate => candidate.regionId === region.regionId)
+        const restored = restoredTabs.get(tab.id)?.regions.find(candidate => candidate.regionId === region.regionId)
         // A Region that had no confirmed Run before the update has no identity to compare; it is
         // reported as unconfirmed in the receipt rather than turning a restored workbench into a failure.
         if ((region.kind === 'agent' || region.kind === 'terminal') && region.processState === 'running' && region.control) {
@@ -801,8 +851,9 @@ async function qualifyUi(appPath, before, { outgoing = false, progress }) {
         // Navigation remains a page-local observation in this same receipt; restoring
         // the original workbench does not require waking hidden pages or network access.
       }
+      if (appended) workbenchContinuity = observeSourceProjectionAdditions(appended.additions, observation.workbench.sourceTabProjections)
     }
-    return observation
+    return { observation, workbenchContinuity }
   } catch (error) {
     error.uiContinuity = { before: structuredClone(before), after: structuredClone(observation) }
     throw error
@@ -816,7 +867,7 @@ async function qualifyOutgoingUi(appPath) {
   const deadline = Date.now() + GUI_STARTUP_HANG_GUARD_MS
   return reportGuiQualification('outgoing-gui', async progress => {
     while (true) {
-      try { return await qualifyUi(appPath, null, { outgoing: true, progress }) }
+      try { return (await qualifyUi(appPath, null, { outgoing: true, progress })).observation }
       catch (error) {
         progress.failedCheck()
         if (error.uiContinuity || Date.now() >= deadline) throw error
@@ -834,14 +885,14 @@ async function awaitUiActivation(appPath, before, runtimePlan = null) {
     let lastError, lastObservation = null
     do {
       try {
-        const observed = await qualifyUi(appPath, before, { progress })
+        const { observation: observed, workbenchContinuity } = await qualifyUi(appPath, before, { progress })
         lastObservation = observed
         progress.checking('runtime-continuity')
         const confirmation = runtimePlan ? await confirmUiRuntime(runtimePlan) : null
         if (confirmation) assertUiRuntimeObservation(observed, confirmation, before)
         progress.checking('terminal-rebindings')
         const terminalRebindings = await confirmUiTerminalRebindings(runtimePlan, confirmation, before, observed)
-        return { observation: observed, terminalRebindings }
+        return { observation: observed, terminalRebindings, workbenchContinuity }
       }
       catch (error) {
         lastError = error
@@ -1083,14 +1134,14 @@ export async function installApplication(appPath, { intent = installIntent, home
       if (runtimeReviewPath) process.stdout.write(`runtime_review=${runtimeReviewPath}\n`)
       if (previousInstall) process.stdout.write(`previous_install_trashed=${previousInstall}\n`)
       process.stdout.write(`quit_previous_instance=${quitOutcome.wasRunning ? quitOutcome.pids.join(',') : 'not_running'}\n`)
-      let relaunched, observed, terminalRebindings
+      let relaunched, observed, terminalRebindings, workbenchContinuity
       const launchBaseline = await scopedProcesses(destination)
       const coldReplacement = runtimeChanged && !runtimeUpgrade && !uiRuntime
       try {
         if (coldReplacement) native = { status: 'unknown', reason: 'The candidate may initialize a new Runtime during its cold startup.' }
         relaunched = await launch(destination)
         const activation = await awaitUiActivation(destination, before, uiRuntime ?? runtimeUpgrade)
-        observed = activation.observation; terminalRebindings = activation.terminalRebindings
+        observed = activation.observation; terminalRebindings = activation.terminalRebindings; workbenchContinuity = activation.workbenchContinuity
         await confirmSemanticHostReload(semanticHost, destination)
       } catch (error) {
         const result = { intent, ui: { status: 'unknown', error: error.message }, native, candidate: destination, previous: previousInstall ?? null }
@@ -1123,12 +1174,15 @@ export async function installApplication(appPath, { intent = installIntent, home
       const unboundRegions = before ? runningRegionsWithoutRun(before.workbench) : []
       if (unboundRegions.length > 0)
         unconfirmed.push(`Run continuity is unconfirmed for Regions that had no confirmed Run before the update: ${unboundRegions.join(', ')}.`)
+      if (workbenchContinuity?.sourceProjections.unconfirmedTabIds.length)
+        unconfirmed.push('The original workbench was restored; the original Core source of one or more appended Tabs is unconfirmed.')
       if (unconfirmed.length > 0) return { intent, ui: {
         status: 'unknown', path: destination, observation: observed, terminalRebindings,
         reason: `The candidate GUI is active. ${unconfirmed.join(' ')}`,
-        continuity: { before: structuredClone(before), after: structuredClone(observed) } }, native }
+        continuity: { before: structuredClone(before), after: structuredClone(observed) },
+        ...(workbenchContinuity ? { workbenchContinuity } : {}) }, native }
       return { intent, ui: { status: 'committed', main: observed.main, path: destination, observation: observed,
-        terminalRebindings }, native }
+        terminalRebindings, ...(workbenchContinuity ? { workbenchContinuity } : {}) }, native }
     } catch (error) {
       if (!error.transaction) error.transaction = { intent, ui: { status: 'unknown', error: error.message }, native }
       if (error.ownershipDiagnostic) error.transaction.ui.ownership = error.ownershipDiagnostic

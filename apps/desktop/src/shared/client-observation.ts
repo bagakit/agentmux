@@ -74,6 +74,12 @@ const survey = z.object({
   }),
   selection: surveySelectionSchema
 }).strict()
+const sourceTabProjection = z.object({
+  tabId: id, workspaceId: id,
+  source: z.object({ runtimeId: id, ownerInstanceId: id, spaceId: id, zoneId: id, workspaceId: id, tabId: id,
+    revision: z.number().int().nonnegative() }).strict(),
+  regions: z.array(z.object({ regionId: id, sourceRegionId: id }).strict()).nonempty()
+}).strict()
 export const desktopWorkbenchObservationSchema = z.object({
   loading: z.boolean(),
   startupProgress: z.union([
@@ -103,6 +109,8 @@ export const desktopWorkbenchObservationSchema = z.object({
     input: z.object({ kind: z.enum(['textarea', 'input', 'content-editable', 'other', 'none', 'unknown']),
       connected: z.boolean().optional(), visible: z.boolean().optional(), inert: z.boolean().optional() }).strict()
   }).strict().nullable().optional(),
+  // Absence from older producers or from the confirmed set supplies no Source authority.
+  sourceTabProjections: z.array(sourceTabProjection).optional(),
   tabs: z.array(z.object({ id, workspaceId: id, topicId: id.optional(), titleRegionId: id, name: z.string().optional(),
     layout: z.object({ root: regionTree, activeRegionId: id }).strict(), regions: z.array(region) }).strict()),
   layouts: z.record(z.string(), z.object({ root: groupTree, activeGroupId: id, groups: z.array(z.object({
