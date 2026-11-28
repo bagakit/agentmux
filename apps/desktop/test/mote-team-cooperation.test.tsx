@@ -48,11 +48,12 @@ it('the real Space header reveals only this Mote team and its original request w
   expect(header()).not.toBeNull()
   expect(header().querySelector('.mote-cooperation__identity')).toBeNull()
   expect(header().querySelector('[data-mote-team]')).toBeNull()
-  expect(button(header(), '切换对话').querySelector('[aria-label="1 项待你处理"]')).not.toBeNull()
+  expect(button(header(), '切换对话').querySelector('[aria-label="1 项待你处理"]')?.textContent).toBe('待处理 1')
   await moteClick(button(header(), '切换对话'))
   const members = team().querySelector('[data-mote-team]')!
   expect([...members.querySelectorAll('[data-mote-member]')].map(row => row.getAttribute('data-mote-member'))).toEqual([neighborAgent.id])
-  expect(members.textContent).toContain(request.title)
+  expect(members.textContent).toContain('待你授权 · ' + request.title)
+  expect(button(members, '打开 Other goal').getAttribute('aria-description')).toBe('待你授权 · ' + request.title)
   expect(members.textContent).not.toContain(customAgent.id)
   expect(app.send).not.toHaveBeenCalled(); expect(app.enqueue).not.toHaveBeenCalled(); expect(app.launch).not.toHaveBeenCalled(); expect(app.stop).not.toHaveBeenCalled()
 })
@@ -98,7 +99,7 @@ it('keeps the pending affordance out of a quiet floating header', async () => {
   const menu = document.querySelector('.mote-main-actions__menu')!
   expect(button(menu, 'Mote 设置')).toBeDefined()
   expect(button(menu, '原工作区')).toBeDefined()
-  expect(menu.querySelector('summary')?.textContent).toBe('New discussion')
+  expect(menu.querySelector('summary')?.textContent).toBe('新建独立讨论')
 })
 
 it('a stale Run request is not promoted into a current human task and unrelated activity does not change the team', async () => {

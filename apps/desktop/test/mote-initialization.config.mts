@@ -5,6 +5,15 @@ import { defineConfig } from 'vitest/config'
 import owning from '../scripts/fixtures/mote-navigation-footer/vitest.owning.config.mts'
 const root = resolve(import.meta.dirname, '../../..')
 const mutations: Record<string, { file: string; before: string; after: string }> = {
+  'repeat-confirmed-goal': { file: 'GoalContinuationControl.tsx', before: '(reading.pending || reading.confirmed)', after: 'reading.pending' },
+  'hide-review-intent': { file: 'MoteCooperation.tsx', before: '待你授权 · ${request.title}', after: '${request.title}' },
+  'show-brand-instead-of-name': { file: 'MoteConversationIdentity.tsx', before: 'const name = scope.topic.title', after: 'const name = target?.name ?? scope.topic.title' },
+  'show-other-main-title': { file: 'MoteCooperation.tsx', before: 'const mainTitle = confirmedMain ? facts.tabs[confirmedMain.tabId]?.name : null', after: 'const mainTitle = mainMember ? title(mainMember) : null' },
+  'open-main-instead-of-member': { file: 'MoteDiscussions.tsx', before: "space.select('threads', reference)", after: "space.select('discussion')" },
+  'hide-profile-preferences': { file: 'MoteDetailsPanel.tsx', before: 'selected.length ? <dl className="mote-behavior-summary__choices"', after: 'false ? <dl className="mote-behavior-summary__choices"' },
+  'subscribe-profile-to-all-sessions': { file: 'MoteDetailsPanel.tsx', before: 'const bindings = useAppStore(state => state.spaceZoneBindings)', after: 'useAppStore(state => state.sessions); const bindings = useAppStore(state => state.spaceZoneBindings)' },
+  'hide-prepared-discussion': { file: 'MoteWorkface.tsx', before: 'sharedFrame.showOriginalWorkface()', after: 'void sharedFrame' },
+  'miss-current-conversation': { file: 'MoteCooperation.tsx', before: 'const selected = current?.key === member.key', after: 'const selected = false' },
   'lose-settings-focus': { file: 'MoteDetailsPanel.tsx', before: 'settingsInvoker.current = button', after: 'settingsInvoker.current = null' },
   'continue-after-care': { file: 'MoteQuickMode.tsx', before: 'const firstConversation = !heartbeatFirst &&', after: 'const firstConversation = !careOnly &&' },
   'retry-conflicting-heartbeat-immediately': { file: 'mote-heartbeat-reading.ts', before: 'if (sourceChanged && !full)', after: 'if (sourceChanged)' },
@@ -41,5 +50,7 @@ export default defineConfig({ ...owning, root, plugins: [{ name: 'mote-initializ
 ] }, test: { ...owning.test, include: [
   'apps/desktop/test/mote-initialization.test.tsx',
   'apps/desktop/test/mote-quick-mode.test.tsx',
-  'apps/desktop/test/mote-profile-entry.test.tsx'
+  'apps/desktop/test/mote-profile-entry.test.tsx',
+  'apps/desktop/test/mote-profile-home.test.tsx',
+  'apps/desktop/test/mote-conversation-switcher.test.tsx'
 ], testTimeout: 15000 } })

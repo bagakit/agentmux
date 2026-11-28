@@ -194,7 +194,9 @@ describe('bounded original Profile current work', () => {
     useAppStore.setState({ demands: Object.fromEntries(goals.map(goal => [goal.id, goal])) })
     const drafts = useAppStore.getState().agentComposerDrafts, panel = await profile()
     expect(panel.querySelectorAll('[data-mote-goal]').length).toBe(Math.min(3, count > 1 ? count - 1 : count))
-    expect(app.container.textContent).toContain('Recent ideas'); expect(app.container.querySelector('[aria-label="Edit behavior settings"]')).not.toBeNull()
+    const profileRoot = panel.closest('.mote-profile')!
+    expect(profileRoot.querySelector('[aria-label="View ideas and saved materials"]')?.closest('[hidden]')).toBeNull()
+    expect(profileRoot.querySelector('[aria-label="Edit behavior settings"]')).not.toBeNull()
     if (count) expect(panel.querySelector('[data-mote-goal="bounded-0"]')).not.toBeNull()
     if (count > 3) {
       const all = panel.querySelector<HTMLButtonElement>('.mote-current-work__all')!

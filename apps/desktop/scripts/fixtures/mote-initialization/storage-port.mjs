@@ -1,4 +1,6 @@
 import { api } from '../../../src/renderer/src/lib/api'
+if (new URLSearchParams(location.search).has('profile-conversations'))
+  api.spaceObjects.appearance = async () => ({ local: true, icon: null })
 // A private durable public storage port. The production Desktop document owner
 // still hydrates, validates, batches and confirms its original fragment bytes.
 const key = 'agentmux.private-mote-initialization-native-user-document'

@@ -689,8 +689,8 @@ it('a closed historical occurrence still opens its exact original Core Session r
   const view = await mounted(<MoteWorkface workspaceId={f.scope.workspace.id} topicId={topic.id} floating reference={b.reference!} visible recoverOnOpen={false}><p>Original current workface</p></MoteWorkface>)
   await wait(() => expect([...view.element.querySelectorAll('button')].some(button => button.textContent === '主 Agent')).toBe(true))
   await click(view.element, '主 Agent')
-  await wait(() => expect([...document.querySelectorAll('button')].some(button => button.textContent === '开始新一轮对话')).toBe(true))
-  await click(document.body, '开始新一轮对话')
+  await wait(() => expect([...document.querySelectorAll('button')].some(button => button.textContent === '更换主 Agent…')).toBe(true))
+  await click(document.body, '更换主 Agent…')
   useLauncherState.getState().setDraft(f.key, 'prompt', 'Retain this unsent history draft')
   await wait(() => expect([...view.element.querySelectorAll<HTMLElement>('.mote-start-history li')].some(row => row.dataset.motePeriod === source.period!.id)).toBe(true))
   const row = [...view.element.querySelectorAll<HTMLElement>('.mote-start-history li')].find(row => row.dataset.motePeriod === source.period!.id)!

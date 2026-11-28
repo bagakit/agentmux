@@ -2,9 +2,10 @@ const { app, BrowserWindow, Menu } = require('electron')
 const fs = require('node:fs/promises'), path = require('node:path'), assert = require('node:assert/strict')
 const [html, privateRoot, phase, evidence] = process.argv.slice(2)
 const profileOnly = process.env.MOTE_INITIALIZATION_PROFILE_ONLY === '1'
+const profileConversations = process.env.MOTE_PROFILE_CONVERSATIONS === '1'
 app.setPath('userData', path.join(privateRoot, 'user-data'))
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms))
-const result = { passed: false, phase, profileOnly, pid: process.pid, frames: [], input: [], errors: [] }
+const result = { passed: false, phase, profileOnly, profileConversations, pid: process.pid, frames: [], input: [], errors: [] }
 app.whenReady().then(async () => {
   let win
   try {
@@ -12,12 +13,13 @@ app.whenReady().then(async () => {
     win = new BrowserWindow({ width: 1180, height: 820, useContentSize: true, show: false,
       webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false, backgroundThrottling: false } })
     win.webContents.on('console-message', (_event, level, message) => { if (level >= 2) result.errors.push(String(message)) })
-    await win.loadFile(html, { query: { phase: 'initialization-' + phase } })
+    await win.loadFile(html, { query: { phase: 'initialization-' + phase, ...(profileConversations ? { 'profile-conversations': '1' } : {}) } })
     const read = expression => win.webContents.executeJavaScript(expression)
     const until = async expression => {
       const end = Date.now() + 12000
       do { if (await read('Boolean(' + expression + ')')) return; await pause(25) } while (Date.now() < end)
-      throw Error('Original App did not settle: ' + expression + '; ' + JSON.stringify(await read('({setup:window.sharedFrameSetup,body:document.body.textContent.slice(-1500)})')))
+      const snapshot = await read(`({setup:window.sharedFrameSetup,profile:[...document.querySelectorAll('[aria-label="Mote profile"]')].find(e=>e.getClientRects().length)?.innerText,body:document.body.innerText.slice(-1500)})`)
+      throw Error('Original App did not settle: ' + expression + '; ' + JSON.stringify(snapshot))
     }
     await until('window.moteInit?.ready && document.querySelector("[data-mote-page]")')
     win.showInactive(); win.webContents.debugger.attach('1.3')
@@ -26,7 +28,7 @@ app.whenReady().then(async () => {
     await pause(250)
     result.baseline = await read('window.moteInit.facts()')
     const lifecycleCounts = calls => Object.fromEntries(['stop', 'launchAgent', 'launchTerminal', 'write', 'submitPrompt'].map(operation => [operation, calls.filter(call => call.operation === operation).length]))
-    const visible = 'e=>!e.closest("[hidden],[inert]")&&e.getClientRects().length'
+    const visible = 'e=>!e.closest("[hidden],[inert],[aria-hidden=true]")&&e.getClientRects().length'
     const button = (label, scope = 'document') => `[...${scope}.querySelectorAll('button,[role="tab"]')].filter(${visible}).find(e=>e.getAttribute('aria-label')===${JSON.stringify(label)}||e.textContent.trim()===${JSON.stringify(label)})`
     const click = async (expression, settle = 160, scroll = true) => {
       const point = await read(`(()=>{const e=${expression};if(!e)throw Error('Missing original control: '+${JSON.stringify(expression)});if(${scroll})e.scrollIntoView({block:'nearest'});const r=e.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;if(r.width<=0||r.height<=0||!e.contains(document.elementFromPoint(x,y)))throw Error('Unreachable original control: '+${JSON.stringify(expression)});return{x,y}})()`)
@@ -57,6 +59,13 @@ app.whenReady().then(async () => {
     const profile = async () => {
       await click(button('Profile', 'document.querySelector(".mote-space-frame__header")'))
       await until('document.querySelector("[data-mote-page=profile]")')
+    }
+    if (profileConversations) {
+      await require('./profile-conversations.cjs')({ phase, evidence, result, win, read, until, input, pause, key, click, button, capture, profile, visible })
+      assert.deepEqual(lifecycleCounts((await read('window.moteInit.facts()')).calls), lifecycleCounts(result.baseline.calls),
+        'The entire Profile and switcher journey preserves healthy Runs and does not submit input')
+      result.passed = true
+      return
     }
     const summary = 'document.querySelector(".mote-settings__priority summary")'
     const body = 'document.querySelector(".mote-quick-mode-dialog__body")'

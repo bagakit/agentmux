@@ -91,7 +91,7 @@ async function originalBoundQuery(){
 it('actual App admits an independent new Query when old creation observation is unknown but its original binding is saved',async()=>{
   const f=await originalBoundQuery()
   await app!.mount();await settleMoteApp();await click(app!.container,'Discussion')
-  await click(app!.container,'主 Agent');await click(document.body,'开始新一轮对话')
+  await click(app!.container,'主 Agent');await click(document.body,'更换主 Agent…')
   const prompt='A separately new question for a separately new Main'
   await act(async()=>useLauncherState.getState().setDraft(f.key,'prompt',prompt))
   await wait(()=>expect(button(app!.container,'Send')?.disabled,app!.container.textContent??'').toBe(false))
@@ -141,7 +141,7 @@ it('a genuinely pending Core creation keeps its original inspection and does not
     renderStart={state=>{readiness.push({ready:state.ready,operation:state.reading?.pendingOperationId??null});return null}} /></MoteDialogueViewProvider>)
   await wait(()=>expect(readiness.at(-1)?.operation).toBe(pending))
   expect(readiness.at(-1)?.ready).toBe(false)
-  await click(app!.container,'Discussion');await click(app!.container,'主 Agent');await click(document.body,'开始新一轮对话')
+  await click(app!.container,'Discussion');await click(app!.container,'主 Agent');await click(document.body,'更换主 Agent…')
   await act(async()=>useLauncherState.getState().setDraft(f.key,'prompt','Independent draft remains unsent while creation is unknown'))
   await wait(()=>expect(app!.container.querySelector('[data-main-original-request]')).not.toBeNull())
   expect(button(app!.container,'Send')?.disabled).toBe(true)
@@ -164,7 +164,7 @@ it('an original local creation with no acknowledgement stays a creation gate eve
     renderStart={state=>{readiness.push({ready:state.ready,binding:state.reading?.previousCreation?.binding??null});return null}} /></MoteDialogueViewProvider>)
   await wait(()=>expect(readiness.at(-1)?.binding).toBe('confirmed'))
   expect(readiness.at(-1)?.ready).toBe(false)
-  await click(app!.container,'Discussion');await click(app!.container,'主 Agent');await click(document.body,'开始新一轮对话')
+  await click(app!.container,'Discussion');await click(app!.container,'主 Agent');await click(document.body,'更换主 Agent…')
   await act(async()=>useLauncherState.getState().setDraft(f.key,'prompt','Later draft for the unknown original creation'))
   await wait(()=>expect(app!.container.querySelector('[data-main-original-request]')?.textContent).toContain('核对原开始请求'))
   expect(button(app!.container,'Send')?.disabled).toBe(true)

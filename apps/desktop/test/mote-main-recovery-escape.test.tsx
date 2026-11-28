@@ -185,8 +185,8 @@ it('actual App opens the retained original start position while its public hando
   const container=await mounted()
   await vi.waitFor(()=>expect(button(container,'主 Agent')).toBeDefined())
   await act(async()=>button(container,'主 Agent')!.click())
-  await vi.waitFor(()=>expect(button(document,'开始新一轮对话')).toBeDefined())
-  await act(async()=>button(document,'开始新一轮对话')!.click())
+  await vi.waitFor(()=>expect(button(document,'更换主 Agent…')).toBeDefined())
+  await act(async()=>button(document,'更换主 Agent…')!.click())
   await vi.waitFor(()=>expect(container.querySelector('[data-main-original-request]')).not.toBeNull())
   const request=container.querySelector('[data-main-original-request]')!
   await act(async()=>button(request,'核对原开始请求')!.click())

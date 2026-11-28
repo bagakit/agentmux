@@ -1,12 +1,14 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { createMoteApp, moteClick, type MoteAppFixture } from './fixtures/mote-app'
+import { PMO_TEAMS_TOPIC_ID, scratchTopicDirectoryName } from '@agentmux/host/mote-model'
+import { moteDirectoryListing } from './fixtures/mote-workface'
 import { useAppStore } from '../src/renderer/src/store'
 import { api } from '../src/renderer/src/lib/api'
 let app: MoteAppFixture
 beforeEach(() => {
   app = createMoteApp()
-  vi.spyOn(api.files, 'readDirectory').mockResolvedValue([])
+  vi.spyOn(api.files, 'listPublic').mockImplementation(async params => moteDirectoryListing(params, scratchTopicDirectoryName(PMO_TEAMS_TOPIC_ID), []))
   vi.spyOn(api.demands, 'list').mockResolvedValue([])
   vi.spyOn(api.schedule, 'list').mockResolvedValue({ schedules: [], executionScope: 'connected-host' })
 })
@@ -35,7 +37,8 @@ it('Ideas and Calendar keep the original content without repeating the Profile i
   for (const name of ['Ideas', 'Calendar']) {
     await moteClick(button(header(), name))
     expect(page()).not.toBeNull()
-    expect(page().querySelector<HTMLElement>('.mote-details__profile')!.hidden).toBe(true)
+    expect(page().querySelector('.mote-details__profile')!.closest('[hidden]')).not.toBeNull()
+    expect(header().querySelector('[data-mote-conversation-switcher]')).toBeNull()
     expect(page().querySelector('.mote-details__status')).toBeNull()
     if (name === 'Ideas') {
       expect(page().querySelectorAll('.mote-ideas__empty')).toHaveLength(1)
@@ -43,7 +46,8 @@ it('Ideas and Calendar keep the original content without repeating the Profile i
     }
   }
   await moteClick(button(header(), 'Profile'))
-  expect(page().querySelector<HTMLElement>('.mote-details__profile')!.hidden).toBe(false)
+  expect(page().querySelector('.mote-details__profile')!.closest('[hidden]')).toBeNull()
+  expect(header().querySelector('[data-mote-conversation-switcher]')).toBeNull()
   expect(page().querySelector('.mote-details__identity strong')?.textContent).toBe('Mote')
 })
 it('Profile keeps saved identity while connections are an explicit disclosure rather than a setup dashboard', async () => {

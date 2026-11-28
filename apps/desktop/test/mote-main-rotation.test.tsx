@@ -340,8 +340,8 @@ it('the same mounted component can rotate after its first explicit Main without 
   await wait(() => expect(view.created).toHaveBeenCalledOnce())
   const first = view.created.mock.calls[0]![0], run = (await f.h.client.inspectAgentCreation(first.sessionId)).run
   await click(view.element, '主 Agent')
-  await wait(() => expect(document.querySelector<HTMLButtonElement>('.mote-main-actions__menu button')?.disabled).toBe(false))
-  await click(view.element, '开始新一轮对话')
+  await wait(() => expect(document.querySelector<HTMLButtonElement>('[data-mote-main-agent-change]')?.disabled).toBe(false))
+  await click(view.element, '更换主 Agent…')
   await wait(() => expect(view.created).toHaveBeenCalledTimes(2))
   const next = view.created.mock.calls[1]![0]
   expect(next.sessionId).not.toBe(first.sessionId); expect(f.open).toHaveBeenCalledTimes(2); expect(f.h.started).toHaveLength(2)

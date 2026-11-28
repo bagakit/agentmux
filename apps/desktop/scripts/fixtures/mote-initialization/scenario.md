@@ -11,3 +11,15 @@
 Profile 输入取消后写入原 Launcher 持久草稿。第二个独立 Electron 进程复用同一私有 profile 和同一编译产物，核对原 Tab 与资料草稿并再次打开。场景以受控公共数据验证 Renderer 和持久工作面，用户的 Agent 和 Run 不参与。
 
 约束来自 [Mote 行为](../../../../../docs/design/behavior/motes-and-coordination.md)、《Profile 与完整 Space》的 [呈现合同](../../../../../docs/design/presentation/motes-and-coordination.md#profile-与完整-space) 和 [独立看图流程](../../../../../docs/guides/agent-visual-e2e-review.md)。
+
+## Profile 首页与对话选择器
+
+运行 `MOTE_PROFILE_CONVERSATIONS=1 node apps/desktop/scripts/verify-mote-initialization-renderer.mjs`。此行程与上面的首次初始化验收使用同一真实 App 入口和私有构建。
+
+- 从名称长、资料稀疏的既有 Mote 开始。打开 Profile，核对空偏好可编辑、仍可进入主对话，并采集无成员、不出现搜索的弹层。
+- 第一进程从受控原文件和公共读取端口补齐简介、四项合作偏好、记忆、笔记、Goal、Schedule 与三个各自绑定到原 Tab、Group、Region 的对话。使用同一 Profile 正文自然首屏覆盖宽窄、明暗。实际打开设置、原记忆、原笔记和准确 Schedule，再回到 Profile。
+- 从 Profile 原行进入 Research 的原回复，核对菜单中仅该原成员标为当前，再切回逻辑主对话。经过主对话、可见成员和 Threads 列表，检查当前标记、键盘焦点下长标题的实际遮挡、搜索命中与未匹配及 Esc 返回入口。另从主对话打开主 Agent 管理，从对话选择器打开独立讨论准备表单并写入短问题，核对各自入口与返回。
+- 采集操作中的开启动画和实际减少动态终态。短窗核对弹层及关闭入口可命中。临时移除进场动画时，同一入口失去中间构图。
+- 使用真实键盘输入分别写入主对话、Research 以及 Profile 原草稿，切换后核对原输入。由原保存 owner 确认持久化，第二进程先观察已恢复的 Tab、Group、Region、焦点、Session 引用和输入，再打开原主对话及 Profile 编辑器查看输入。确认恢复后，在原成员上提供一个同 Run 待处理请求，模拟目录读取失败，核对可见告警、现有成员与主输入。对话读取、Terminal 事实与磁盘端口使用同一套私有受控数据。
+
+由 `receipt.json` 核对编译输入、独立 PID 与清理，由 `review.md` 打开实际可见内容和操作中的完整画面。

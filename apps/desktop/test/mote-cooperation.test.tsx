@@ -42,16 +42,22 @@ async function trial() { await studio(); await moteClick(action('Try a cooperati
 async function choices() { for (const value of ['I', 'N', 'F', 'J']) await moteClick(dialog().querySelector<HTMLInputElement>('input[value="' + value + '"]')!) }
 const scope = () => ({ workspace: scratchWorkspace, topic: moteTopics.find(topic => topic.id === PMO_TEAMS_TOPIC_ID)!, rootPath })
 function savedAxes(preferences: MoteBehaviorDraft) {
-  const list = details().querySelector('.mote-behavior-summary__choices')!
-  expect(list.closest('[aria-label="Mote identity"]')).not.toBeNull()
-  expect(list.tagName).toBe('DL')
-  expect(list.children).toHaveLength(4)
-  for (const [index, axis] of MOTE_BEHAVIOR_AXES.entries()) {
-    const row = list.children[index]!, selected = axis.choices.find(choice => choice.value === preferences[axis.id])
-    expect(row.querySelector('dt')?.textContent).toBe(axis.label)
-    expect(row.querySelector('dd strong')?.textContent).toBe(selected?.title ?? 'Not selected')
-    expect(details().querySelector(`[data-behavior-rule="${axis.id}"] dd`)?.textContent ?? null).toBe(selected?.rule ?? null)
+  const summary = details().querySelector('.mote-behavior-summary')!
+  const list = summary.querySelector('.mote-behavior-summary__choices')
+  expect(summary.closest('[aria-label="Mote identity"]')).not.toBeNull()
+  const selectedAxes = MOTE_BEHAVIOR_AXES.filter(axis => axis.choices.some(choice => choice.value === preferences[axis.id]))
+  expect(list?.children.length ?? 0).toBe(selectedAxes.length)
+  if (list) expect(list.tagName).toBe('DL')
+  for (const axis of MOTE_BEHAVIOR_AXES) {
+    const row = list?.querySelector(`[data-behavior-axis="${axis.id}"]`) ?? null
+    const selected = axis.choices.find(choice => choice.value === preferences[axis.id])
+    if (selected) {
+      expect(row?.querySelector('dt')?.textContent).toBe(axis.label)
+      expect(row?.querySelector('dd strong')?.textContent).toBe(selected.title)
+    } else expect(row).toBeNull()
+    expect(summary.querySelector(`[data-behavior-rule="${axis.id}"] dd`)?.textContent).toBe(selected?.rule ?? 'No preference set')
   }
+  expect(summary.querySelector('.mote-behavior-summary__empty')?.textContent).toBe(selectedAxes.length || preferences.custom ? undefined : 'No preferences set yet.')
 }
 
 describe('original Mote cooperation Editor and explicit new Launcher', () => {
@@ -339,45 +345,55 @@ My current directions, original custom SOUL text and extra preferences take prio
 <!-- agentmux:mote-behavior:end -->
 My original trailing note.
 `
-async function legacySetup() {
+function legacySetup() {
   soulDisk = legacySoul; let exists = false
   vi.mocked(api.files.readPublic).mockImplementation(async params => {
     if (params.path === 'BEHAVIOR.md' && !exists) return { ...publicRead(params), result: { status: 'deleted' } }
     return publicRead(params)
   })
-  vi.spyOn(api.files, 'create').mockImplementation(async (_workspace, input) => {
-    expect(input).toEqual({ path, kind: 'file' }); if (exists) throw new Error('Already exists')
-    exists = true; disk = ''; return { status: 'created' } as never
+  const create = vi.spyOn(useAppStore.getState(), 'createPath').mockImplementation(async (input, workspace, directory) => {
+    expect(input).toEqual({ path, kind: 'file' })
+    expect(workspace).toBe(SCRATCH_WORKSPACE_ID)
+    expect(directory).toBe(rootPath)
+    if (exists) throw new Error('Already exists')
+    exists = true; disk = ''; return SCRATCH_WORKSPACE_ID
   })
   vi.mocked(api.files.write).mockImplementation(async (_workspace, input) => {
     const next = 'sha256:' + (await import('node:crypto')).createHash('sha256').update(input.content).digest('hex')
     if (input.path === path) { disk = input.content; diskRevision = next } else { soulDisk = input.content; soulRevision = next }
     return { status: 'written', revision: next }
   })
+  return create
 }
 it('explicitly imports the original saved style before linking SOUL and saving newly selected preferences', async () => {
-  await legacySetup(); await app.mount()
-  expect(details().textContent).toContain('MBTI style · INFJ'); expect(details().textContent).toContain('original SOUL')
+  const create = legacySetup(); await app.mount(); await moteClick(button('Profile'))
+  await vi.waitFor(() => expect(details().textContent).toContain('MBTI style · INFJ'))
+  const source = details().querySelector<HTMLElement>('.mote-details__soul > summary')!
+  await moteClick(source)
+  expect(details().textContent).toContain('Saved in your original SOUL')
+  await moteClick(source)
   await studio(); expect(dialog().querySelector<HTMLInputElement>('input[value="I"]')!.checked).toBe(true)
-  await moteClick(button('Cancel')); expect(api.files.create).not.toHaveBeenCalled(); expect(api.files.write).not.toHaveBeenCalled()
+  await moteClick(button('Cancel')); expect(create).not.toHaveBeenCalled(); expect(api.files.write).not.toHaveBeenCalled()
   await studio(); for (const value of ['E', 'N', 'F', 'P']) await moteClick(dialog().querySelector<HTMLInputElement>('input[value="' + value + '"]')!)
   await moteClick(button('Save')); await settleMoteApp()
-  expect(api.files.create).toHaveBeenCalledTimes(1)
+  expect(create).toHaveBeenCalledTimes(1)
   expect(vi.mocked(api.files.write).mock.calls.map(([, input]) => input.path)).toEqual([path, rootPath + '/SOUL.md', path])
   expect(parseMoteBehaviorDocument(vi.mocked(api.files.write).mock.calls[0]![1].content)).toMatchObject({ status: 'valid', code: 'INFJ' })
   expect(parseMoteBehaviorDocument(disk)).toMatchObject({ status: 'valid', code: 'ENFP', preferences: { custom: 'Keep original examples.' } })
   expect(soulDisk).toBe('# My original SOUL\nKeep the original custom introduction.\n' + MOTE_BEHAVIOR_LINK + '\nMy original trailing note.\n')
-  expect(document.querySelector('.mote-behavior-dialog')).toBeNull(); expect(details().textContent).toContain('MBTI style · ENFP')
+  expect(document.querySelector('.mote-behavior-dialog')).toBeNull()
+  await moteClick(button('Profile'))
+  await vi.waitFor(() => expect(details().textContent).toContain('MBTI style · ENFP'))
   await studio(); for (const value of ['E', 'N', 'F', 'P']) expect(dialog().querySelector<HTMLInputElement>('input[value="' + value + '"]')!.checked).toBe(true)
   expect(useAppStore.getState().agentComposerDrafts[defaultAgent.id]).toBe('Default unsent'); expect(app.launch).not.toHaveBeenCalled(); expect(app.stop).not.toHaveBeenCalled()
 })
 it('retains both original files and later choices through an interrupted SOUL link and resumes after original receipt recovery', async () => {
-  await legacySetup(); const write = vi.mocked(api.files.write), original = write.getMockImplementation()!
+  legacySetup(); const write = vi.mocked(api.files.write), original = write.getMockImplementation()!
   write.mockImplementation(async (workspace, input) => {
     const result = await original(workspace, input)
     return input.path.endsWith('/SOUL.md') ? { status: 'unknown', code: 'RECEIPT_LOST', message: 'The SOUL receipt is unknown.' } : result
   })
-  await app.mount(); await studio(); for (const value of ['E', 'N', 'F', 'P']) await moteClick(dialog().querySelector<HTMLInputElement>('input[value="' + value + '"]')!)
+  await app.mount(); await moteClick(button('Profile')); await studio(); for (const value of ['E', 'N', 'F', 'P']) await moteClick(dialog().querySelector<HTMLInputElement>('input[value="' + value + '"]')!)
   await moteClick(button('Save')); await settleMoteApp()
   expect(dialog().textContent).toContain('SOUL reference is unconfirmed'); expect(dialog().textContent).toContain('MBTI style · ENFP')
   expect(parseMoteBehaviorDocument(disk)).toMatchObject({ code: 'INFJ' }); expect(write).toHaveBeenCalledTimes(2)
@@ -402,7 +418,8 @@ it('review counter: the original behavior system file is not a recent idea', asy
   ]))
   await app.mount(); await moteClick(button('Profile'))
   expect(details().querySelector('.mote-details__recent')!.textContent).not.toContain('BEHAVIOR')
-  expect(details().querySelector('.mote-details__recent')!.textContent).toContain('0')
+  expect(details().querySelector('.mote-details__recent .mote-details__note')).toBeNull()
+  expect(action('View ideas and saved materials').textContent).toBe('Ideas')
 })
 
 it('review counter: confirmed custom-only Markdown remains visible in Profile without inventing an MBTI code', async () => {
@@ -440,7 +457,7 @@ it('presents every saved personality axis with its own title and working rule be
   await app.mount(); await moteClick(button('Profile')); await settleMoteApp()
   savedAxes(preferences)
   const personality = details().querySelector('.mote-behavior-summary')!, work = details().querySelector('[aria-label="This Mote’s work"]')!
-  expect(personality.getAttribute('aria-label')).toBe('Personality')
+  expect(personality.querySelector('h3')?.textContent).toBe('How we work together')
   expect(personality.textContent).toContain('MBTI style · ESTP')
   expect(personality.textContent).toContain(preferences.custom)
   expect(personality.compareDocumentPosition(work) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
@@ -458,7 +475,7 @@ it('distinguishes confirmed unselected axes from an unconfirmed original behavio
   await settleMoteApp()
   expect(details().querySelector('.mote-behavior-summary__choices')).toBeNull()
   expect(details().textContent).toContain('Saved behavior is unconfirmed')
-  expect(details().textContent).not.toContain('Not selected')
+  expect(details().textContent).not.toContain('No preferences set yet.')
   expect(details().querySelector('[aria-label="Edit behavior settings"]')).not.toBeNull()
   expect(useAppStore.getState().agentComposerDrafts).toBe(before.agentComposerDrafts)
   expect(useAppStore.getState().sessions).toBe(before.sessions)

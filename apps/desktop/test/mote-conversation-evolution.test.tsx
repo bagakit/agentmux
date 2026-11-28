@@ -58,7 +58,8 @@ function current(id: string) {
 it('switches directly between original members and returns to the logical Main in the real App, retaining original Composer nodes and drafts', async () => {
   await app.mount()
   const before = execution(), original = app.container.querySelector<HTMLElement>('[data-activity-session="default-agent"]')!
-  const composer = app.container.querySelector<HTMLElement>('.workbench-context-frame [aria-label="Message Agent"]')!
+  const mainEditor = () => app.container.querySelector<HTMLElement>('.workbench-context-frame .mote-composer-surface:not([hidden]) [aria-label="Message Agent"]')
+  const composer = mainEditor()
   expect(original).not.toBeNull(); expect(composer).not.toBeNull()
   await choose(neighborAgent.id); current(neighborTab.id)
   expect(space().querySelector('.mote-cooperation__team')?.textContent).toContain('Other goal')
@@ -68,7 +69,9 @@ it('switches directly between original members and returns to the logical Main i
   await moteClick(panel.querySelector<HTMLButtonElement>('[data-mote-main-entry]')!)
   current(defaultTab.id)
   expect(app.container.querySelector('[data-activity-session="default-agent"]')).toBe(original)
-  expect(app.container.querySelector('.workbench-context-frame [aria-label="Message Agent"]')).toBe(composer)
+  expect(mainEditor()).toBe(composer)
+  expect(composer!.textContent).not.toContain('Neighbor unsent')
+  expect(composer!.textContent).not.toContain('Research unsent')
   quiet(before)
 })
 
