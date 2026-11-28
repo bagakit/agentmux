@@ -94,6 +94,7 @@ module.exports = async function exerciseCardRecency({ win, read, until, settle, 
   const results = project + ' .focus-context-group[data-bucket="results"]'
   const resultOrder = () => read(`[...document.querySelectorAll(${JSON.stringify(results + ' [data-focus-presentation-session]')})]
     .map(node=>node.dataset.focusPresentationSession)`)
+  const search = focus + ' input[aria-label="Search contexts"]'
   const task = id => project + ' button.focus-context[data-session-id="' + id + '"]'
   const marker = id => project + ' [data-focus-presentation-session="' + id + '"] .focus-context__group-change'
   const marked = id => read(`Boolean(document.querySelector(${JSON.stringify(marker(id))}))`)
@@ -135,7 +136,7 @@ module.exports = async function exerciseCardRecency({ win, read, until, settle, 
   await until('the focused card remains held in Working', () => read(`!!document.querySelector(${JSON.stringify(project + ' [data-bucket="working"] [data-position-pending]')})`))
   assert.deepEqual(await resultOrder(), initialResults)
   assert.equal(await marked('coverage'), false)
-  await read(`document.querySelector(${JSON.stringify(focus + ' input[aria-label="Search contexts"]')}).focus({preventScroll:true})`)
+  await read(`document.querySelector(${JSON.stringify(search)}).focus({preventScroll:true})`)
   await until('the newly completed card leads Results', async () => (await resultOrder())[0] === 'coverage')
   assert.deepEqual(await resultOrder(), ['coverage', ...initialResults], 'Only the moved card changes scan position')
   const completionAge = Date.now() - Date.parse(await time('coverage'))
@@ -154,17 +155,49 @@ module.exports = async function exerciseCardRecency({ win, read, until, settle, 
     animation.play(); return animation.finished
   }))`)
   await capture('card-group-entry-cards.png', 'The new result stays marked after the animation finishes')
-  await read(`window.focusCardRecencyProof.complete('retention'); window.focusCardRecencyProof.complete('exports')`)
+  await read(`window.focusGroupEntryAnimations = []
+    document.addEventListener('animationstart', event => {
+      if (event.animationName === 'focus-group-change-in') {
+        window.focusGroupEntryAnimations.push(event.target.closest('[data-focus-presentation-session]').dataset.focusPresentationSession)
+      }
+    })
+    window.focusCardRecencyProof.complete('retention'); window.focusCardRecencyProof.complete('exports')`)
   await until('three recent movers have aligned heading markers', async () =>
     await marked('retention') && await marked('exports') && await marked('coverage'))
   for (const id of ['coverage', 'retention', 'exports']) assertAligned(await markerLayout(id))
   assert.equal((await markerLayout(initialResults[0])).width, 6, 'An unmarked heading reserves the same slot')
   await capture('card-group-entry-alignment.png', 'Multiple recently moved cards align their diamonds with the title and share the row-end inset')
 
+  const animations = () => read('window.focusGroupEntryAnimations.slice().sort()')
+  await until('each new arrival animates', async () => (await animations()).join() === 'exports,retention')
+  const beforeRoundTrip = await resultOrder()
+  assert.equal(beforeRoundTrip.indexOf('coverage'), 2, 'The protected card has two newer peers')
+  await read(`document.querySelector(${JSON.stringify(task('coverage'))}).focus({preventScroll:true});
+    window.focusCardRecencyProof.resumeWorking('coverage')`)
+  await until('the original result is held as it starts working', () => read(`Boolean(document.querySelector(${JSON.stringify(results + ' [data-position-pending]')}))`))
+  await read('window.focusCardRecencyProof.complete("coverage")')
+  await until('the same card has returned to Results', () => read(`document.querySelector(${JSON.stringify(task('coverage'))}).dataset.bucket === 'results'`))
+  assert.deepEqual(await resultOrder(), beforeRoundTrip, 'A canceled move keeps the original rank')
+  assert.equal(await read('document.activeElement?.dataset.sessionId'), 'coverage')
+  assert.equal(await marked('coverage'), true, 'The same unread marker remains')
+  await capture('card-group-entry-held-return.png', 'A status round trip keeps the original Results card under keyboard focus')
+
   await controls.choose('list')
   win.setContentSize(600, 860)
   await read('window.unifiedFocusProof.theme("light")')
   await settle()
+  assert.deepEqual(await animations(), ['exports', 'retention'], 'Changing layout does not replay the entry animation')
+  await read(`document.querySelector(${JSON.stringify(search)}).focus()`)
+  await win.webContents.debugger.sendCommand('Input.insertText', {text:'准备导出数据字典'})
+  await until('the text filter hides the other result', async () => !await marked('coverage') && await marked('exports'))
+  await read(`document.querySelector(${JSON.stringify(search)}).select()`)
+  for (const type of ['keyDown', 'keyUp']) await win.webContents.debugger.sendCommand('Input.dispatchKeyEvent', {
+    type, key:'Backspace', code:'Backspace', windowsVirtualKeyCode:8, nativeVirtualKeyCode:8
+  })
+  await until('clearing search returns the same result', () => marked('coverage'))
+  assert.deepEqual(await resultOrder(), beforeRoundTrip, 'Revealing the same group preserves its accepted rank')
+  await capture('card-group-entry-list-retained.png', 'The restored compact list keeps the original markers without replaying')
+  assert.deepEqual(await animations(), ['exports', 'retention'], 'Filtering does not replay the entry animation')
   await read('window.focusCardRecencyProof.enter(false)')
   await until('the scan leaves its presentation', () => read(`!document.querySelector(${JSON.stringify(focus)})`))
   await read('window.focusCardRecencyProof.enter(true)')

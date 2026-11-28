@@ -134,6 +134,13 @@ if (window.__focusCardRecencyScene) {
   timelines[id] = { agentSessionId:id, sourceHostId:'local', revision:1, items }
  }
  window.focusCardRecencyProof = {
+  resumeWorking(id) {
+   const at = Date.now() - 1
+   const status = {state:'working',source:'native-hook',observedAt:at}
+   useAppStore.setState(state => ({
+    sessions: state.sessions.map(session => session.id === id ? {...session, status, semanticStatus:{...status,stateEnteredAt:at}} : session)
+   }))
+  },
   complete(id) {
    const at = Date.now() - 1
    useAppStore.setState(state => {
@@ -144,7 +151,7 @@ if (window.__focusCardRecencyScene) {
     return {
      sessions: state.sessions.map(session => session.id === id ? {...session, status, semanticStatus:{...status,stateEnteredAt:at}} : session),
      timelines: {...state.timelines, [id]: {...timeline, revision:timeline.revision+1, items:[
-      ...timeline.items, {...original, id:'completed-result-'+id, content:'灰度核对已完成，异常项与原始记录均可回查。', createdAt:at, updatedAt:at}
+      ...timeline.items, {...original, id:'completed-result-'+id+'-'+at, content:'灰度核对已完成，异常项与原始记录均可回查。', createdAt:at, updatedAt:at}
      ]}}
     }
    })
