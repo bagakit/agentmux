@@ -2,7 +2,8 @@ import { fixturePath } from './helpers/fixture-values.js'
 import { mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { spawn } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
+import { promisify } from 'node:util'
 import { afterEach, expect, it, vi } from 'vitest'
 import { postureChoice, postureControlDigest } from '../src/agent-posture.js'
 import { AgentMuxError } from '../src/errors.js'
@@ -244,6 +245,11 @@ it.each(['paste', 'posture'] as const)('records the actual public %s entry and e
 
 it('checks the posture declaration the user selected before planning any input', async () => {
   const h = await fixture()
+  Object.assign(h.inner.kernel, { creationRuntimeIdentity: () => ({ runtimeId: 'private-runtime', instanceId: 'private-daemon', buildIdentity: 'private-fixture', protocolVersion: 18 }) })
+  const endpoint = { transport: 'unix' as const, path: join(h.root, 'posture.sock') }
+  const server = new AgentMuxControlServer({ socketPath: endpoint.path, coreClients: h.coreClients })
+  await server.start(); cleanup.push(() => server.stop())
+  const rpc = await connectAgentMuxRpc({ endpoint }); cleanup.push(() => rpc.dispose())
   const provider = h.client.providers.get('codex')
   const previous = Object.getOwnPropertyDescriptor(provider, 'catalog')!
   const selected = { id: 'original-control', label: 'Permission', modes: [{ id: 'once', label: 'Ask each time' }] }
@@ -253,12 +259,26 @@ it('checks the posture declaration the user selected before planning any input',
   const plan = vi.spyOn(provider, 'planPostureSet')
   const operationId = 'stale-posture-choice'
   const { providerId, ...choice } = postureChoice('codex', selected, 'once')
-  await expect(h.client.setAgentPosture({ target: { ...h.target, hostId: 'local', runtimeId: 'private-runtime', providerId },
-    operationId, ...choice },
-  { actor: { kind: 'user', id: 'private-user' } })).rejects.toMatchObject({ code: 'STALE_POSTURE_CONTROL' })
+  const request = { target: { ...h.target, hostId: 'local', runtimeId: 'private-runtime', providerId }, operationId, ...choice }
+  await expect(rpc.call('agent.posture.set', request)).rejects.toMatchObject({ code: 'STALE_POSTURE_CONTROL' })
+  const inspect = { hostId: 'local', agentSessionId: h.target.agentSessionId, operationId }
+  const result = await rpc.call('agent.posture.inspect', inspect)
+  expect(result).toMatchObject({ kind: 'operation', operation: {
+    operationId, target: request.target, phase: 'settled', outcome: 'not-applied', acknowledgement: null, diskDurability: 'confirmed'
+  } })
+  const { build } = await import('esbuild'), output = join(h.root, 'agentmux.mjs')
+  await symlink(fileURLToPath(new URL('../node_modules', import.meta.url)), join(h.root, 'node_modules'))
+  await build({ entryPoints: [fileURLToPath(new URL('../src/agentmux.ts', import.meta.url))], outfile: output,
+    bundle: true, platform: 'node', format: 'esm', packages: 'external', target: 'node24' })
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(AGENTMUX_|CTXMUX_)/u.test(key)))
+  const { stdout } = await promisify(execFile)(process.execPath, [output, '--endpoint', `unix://${endpoint.path}`,
+    'agent', 'posture', 'inspect', '--host', inspect.hostId, '--session', inspect.agentSessionId, '--operation-id', operationId], { env })
+  expect(JSON.parse(stdout).result).toEqual(result)
+  Object.defineProperty(provider, 'catalog', { ...previous, value: { ...provider.catalog, postureControl: selected } })
+  await expect(rpc.call('agent.posture.set', request)).resolves.toEqual(result.kind === 'operation' ? result.operation : null)
   expect(plan).not.toHaveBeenCalled()
   expect(h.writes).toEqual([])
-})
+}, 15_000)
 
 it('keeps empty/wrong-Run inputs and protocol handoff unchanged', async () => {
   const h = await fixture(), entered = preparation(h), prompt = submit(h), signal = await entered
