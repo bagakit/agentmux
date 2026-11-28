@@ -797,25 +797,29 @@ export function reduceAgentMembershipSnapshot(
  */
 export function reduceTerminalMembershipSnapshot(
   state: SessionProjectionState,
-  snapshot: RuntimeSnapshot
+  snapshot: RuntimeSnapshot,
+  savedTerminalHosts: ReadonlyMap<string, string> = new Map()
 ): SessionProjectionState {
   if (snapshot.sessions.length === 0 && snapshot.recoveryCandidates.length === 0) return state
-  const canonicalTerminals = snapshot.sessions.filter((session): session is Extract<SessionSnapshot, { kind: 'terminal' }> => (
-    session.kind === 'terminal' && !runtimeSnapshotHostUnavailable(snapshot, session.hostId)
-  ))
-  const projectedTerminalIds = new Set([
-    ...state.sessions.flatMap((session) => session.kind === 'terminal' ? [session.id] : []),
-    ...Object.values(state.tabs).flatMap((tab) => workbenchSurfaces(tab).flatMap((surface) => (
-      surface.kind === 'terminal' ? [surface.sessionId] : []
-    )))
-  ])
-  const canonicalById = new Map(canonicalTerminals.map((session) => [session.id, session]))
-  const sessions = state.sessions.map((session) => canonicalById.get(session.id) ?? session)
+  const key = (hostId: string, runId: string): string => JSON.stringify([hostId, runId])
+  const exactTerminal = (session: SessionSnapshot): session is Extract<SessionSnapshot, { kind: 'terminal' }> =>
+    session.kind === 'terminal' && session.control.kind === 'terminal' && session.hostId === session.control.hostId &&
+    session.id === session.control.runId && session.id === session.control.run.runId
+  const canonical = new Map(snapshot.sessions.filter(exactTerminal)
+    .filter(session => !runtimeSnapshotHostUnavailable(snapshot, session.hostId))
+    .map(session => [key(session.hostId, session.control.run.runId), session]))
+  const sessions = state.sessions.map(session => exactTerminal(session)
+    ? canonical.get(key(session.control.hostId, session.control.run.runId)) ?? session : session)
   // Saved Regions can precede their first verified endpoint read. Adopt only their
-  // original referenced Runs; unrelated inventory does not create a View.
-  const existingIds = new Set(sessions.map(session => session.id))
-  for (const session of canonicalTerminals) {
-    if (projectedTerminalIds.has(session.id) && !existingIds.has(session.id)) sessions.push(session)
+  // exact execution references from Core. Display placement cannot select a Host.
+  if (savedTerminalHosts.size) {
+    const existingIds = new Set(sessions.map(session => session.id))
+    const savedIds = new Set(Object.values(state.tabs).flatMap(tab => workbenchSurfaces(tab)
+      .flatMap(surface => surface.kind === 'terminal' ? [surface.sessionId] : [])))
+    for (const [runId, hostId] of savedTerminalHosts) {
+      const candidate = canonical.get(key(hostId, runId))
+      if (candidate && savedIds.has(runId) && !existingIds.has(runId)) sessions.push(candidate)
+    }
   }
   if (sessions.length === state.sessions.length && sessions.every((session, index) => session === state.sessions[index])) return state
   return { ...state, sessions }

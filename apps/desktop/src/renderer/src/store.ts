@@ -4158,41 +4158,39 @@ function savedAgentPresentationId(references: ReadonlyMap<string, SavedSessionEx
   return index.get(savedAgentExecutionKey(hostId, agentSessionId)) ?? id
 }
 
-function startupSnapshotForSavedReferences(snapshot: RuntimeSnapshot, tabs: PersistedWorkbench['tabs'], config: AppConfig | null): { snapshot: RuntimeSnapshot; rejectedSavedIds: Set<string> } {
+function startupSnapshotForSavedReferences(snapshot: RuntimeSnapshot, tabs: PersistedWorkbench['tabs'], config: AppConfig | null): {
+  snapshot: RuntimeSnapshot; savedTerminalHosts: ReadonlyMap<string, string>
+} {
   const references = originalSavedSessionExecutions(tabs, config)
   const presentations = savedAgentPresentationIndex(references)
-  const rejectedSavedIds = new Set<string>()
-  if (!references.size) return { snapshot, rejectedSavedIds }
+  const savedTerminalHosts = new Map([...references].flatMap(([id, execution]) => execution?.kind === 'terminal' ? [[id, execution.hostId] as const] : []))
+  if (!references.size) return { snapshot, savedTerminalHosts }
   // Keep unrelated new Sessions. A same-ID fact can bind a saved Region only if
   // every original occurrence has this exact kind and Core execution Host.
   const accepts = (kind: SessionSnapshot['kind'], hostId: string, id: string) => {
     const execution = references.get(id)
-    const keep = !references.has(id) || execution?.kind === kind && execution.hostId === hostId
-    if (!keep) rejectedSavedIds.add(id)
-    return keep
+    return !references.has(id) || execution?.kind === kind && execution.hostId === hostId
   }
   const sessions = snapshot.sessions.flatMap<SessionSnapshot>(session => {
     if (session.kind !== 'agent') return accepts(session.kind, session.hostId, session.id) ? [session] : []
     const id = session.control.hostId === session.hostId
       ? savedAgentPresentationId(references, presentations, session.hostId, session.control.agentSessionId, session.id) : null
-    if (id === null) { rejectedSavedIds.add(session.id); return [] }
+    if (id === null) return []
     if (id === session.id) return [session]
     return [{ ...session, id }]
   })
-  const recoveryCandidates = snapshot.recoveryCandidates.filter(candidate => {
-    const id = savedAgentPresentationId(references, presentations, candidate.hostId, candidate.agentSessionId)
-    if (id !== null) return true
-    rejectedSavedIds.add(candidate.agentSessionId); return false
-  })
-  return { snapshot: { ...snapshot, sessions, recoveryCandidates }, rejectedSavedIds }
+  const recoveryCandidates = snapshot.recoveryCandidates.filter(candidate =>
+    savedAgentPresentationId(references, presentations, candidate.hostId, candidate.agentSessionId) !== null)
+  return { snapshot: { ...snapshot, sessions, recoveryCandidates }, savedTerminalHosts }
 }
 
 function startupSnapshotConfirmedSessionIds(snapshot: RuntimeSnapshot, tabs: PersistedWorkbench['tabs'], config: AppConfig | null): Set<string> {
   const references = originalSavedSessionExecutions(tabs, config), confirmed = new Set<string>()
   for (const session of snapshot.sessions) {
     const original = references.get(session.id)
-    if (original?.kind === session.kind && original.hostId === session.hostId &&
-      (session.kind !== 'agent' || session.control.hostId === original.hostId && session.control.agentSessionId === original.agentSessionId) &&
+    if (original?.kind === session.kind && original.hostId === session.hostId && session.control.hostId === original.hostId &&
+      (session.kind === 'agent' ? session.control.agentSessionId === original.agentSessionId
+        : session.control.runId === session.id && session.control.run.runId === session.id) &&
       !runtimeSnapshotHostUnavailable(snapshot, session.hostId)) confirmed.add(session.id)
   }
   const presentations = savedAgentPresentationIndex(references)
@@ -4734,7 +4732,7 @@ function startSessionMembershipRead(
         const timelineGaps = new Set<string>()
         publishRuntimeObservation((state) => {
           let projected = reduceAgentMembershipSnapshot(runtimeEventProjection(state), snapshot)
-          projected = reduceTerminalMembershipSnapshot(projected, snapshot)
+          projected = reduceTerminalMembershipSnapshot(projected, snapshot, savedCut.savedTerminalHosts)
           for (const { candidate, sessionId } of startupCandidates) {
             if (projected.sessions.some((session) => session.id === sessionId)) continue
             projected = { ...projected, sessions: [...projected.sessions, { ...recoveryCandidateSession(candidate, {
