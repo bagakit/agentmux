@@ -6679,6 +6679,7 @@ function mergeOriginalWorkbenchInput(local: Partial<PersistedAppState>, current:
 function adoptOriginalWorkbench(hydrated: AppState, current: AppState): AppState {
   const config = current.config!
   const graph = currentCoreSpatialGraph()
+  const removed = coreSpatialPersistence?.removedEntities
   let persisted = hydrated.restoredWorkbench
   if (graph) {
     const original = desktopWorkbenchFromSpatial(graph)
@@ -6687,7 +6688,17 @@ function adoptOriginalWorkbench(hydrated: AppState, current: AppState): AppState
   const restored = restorePersistedWorkbench({ config, sessions: current.sessions, persisted,
     createTabGroupId: newTabGroupId, preserveEntityIds: graph ? new Set(graph.tabs.map(tab => tab.tabId)) : undefined })
   const originalTabs = restorePendingAgentLaunchWorkfaces(restored.tabs, hydrated.pendingAgentLaunches, config)
-  const files = projectFileSourceWorkspaces({ ...originalTabs, ...current.tabs }, hydrated.sourceFilesInputs, hydrated.documents)
+  const tabs = { ...current.tabs }
+  for (const [tabId, tab] of Object.entries(originalTabs)) {
+    // A confirmed graph may still predate a close already applied in this window.
+    if (tabs[tabId] || removed?.has(tabId)) continue
+    let retained: WorkbenchTab | null = tab
+    for (const regionId of Object.keys(tab.regions)) {
+      if (retained && removed?.has(regionId)) retained = removeWorkbenchRegion(retained, regionId)
+    }
+    if (retained) tabs[tabId] = retained
+  }
+  const files = projectFileSourceWorkspaces(tabs, hydrated.sourceFilesInputs, hydrated.documents)
   const layouts = { ...restored.layouts }
   for (const [workspaceId, layout] of Object.entries(current.layouts)) {
     if (graph && !isOriginalSourceWorkspaceProjection(workspaceId) || !persisted?.layouts[workspaceId]) layouts[workspaceId] = layout
@@ -6697,8 +6708,10 @@ function adoptOriginalWorkbench(hydrated: AppState, current: AppState): AppState
     }
   }
   const ui = restorePersistedUiState(config, hydrated, graph)
+  const selection = ui.workbenchSpaceSelection
   const currentLocation = current.workbenchSpaceSelection || current.mainSurface !== 'workbench' ||
-    current.activeWorkspaceId !== reseatActiveWorkspaceId(config, null)
+    current.activeWorkspaceId !== reseatActiveWorkspaceId(config, null) ||
+    (selection?.tabId && removed?.has(selection.tabId)) || (selection?.regionId && removed?.has(selection.regionId))
   const repairNotice = describePersistedTabRepairs(restored.repairs)
   const fileState = restoreFileSourceDocuments(hydrated, files.scopes) ?? hydrated
   return { ...hydrated, ...ui, ...currentLocation && { workbenchSpaceSelection: current.workbenchSpaceSelection,
@@ -6878,6 +6891,8 @@ export function retryOriginalWorkbenchStorage(): Promise<void> {
         reportUnreadWorkbench(error)
         throw error
       } finally { adoptingOriginalWorkbench = false }
+    } else if (!__AGENTMUX_WEB_PREVIEW__ && await api.ui.readWorkbenchState() === null) {
+      throw new Error('The original saved workbench could not be read. Current work is kept in this window.')
     }
     // These readers have separate local notices and cannot veto the adopted root.
     void initializeLauncherState().catch(() => {})
