@@ -1,3 +1,5 @@
+import { acceptedSnapshots } from './conversation-window-ownership.js'
+import type { ConversationUnit, ConversationWindowSnapshot } from './conversation-changes.js'
 import { routedConversationId } from './conversation-record-location.js'
 import type { AgentConversationRecordSource, ConversationItemRef } from '@agentmux/conversation/records'
 export type { AgentConversationRecordSource, ConversationItemRef, ConversationRef } from '@agentmux/conversation/records'
@@ -124,8 +126,28 @@ export function projectConversationReading(input: ConversationProjectionInput & 
   return adaptConversationTimeline(input, timeline)
 }
 
+// One contribution never owns its parent window. The original event and source
+// records in an assembled unit are immutable. SDK copies remain caller-owned.
+type WindowContribution = {
+  scope: string
+  record: AgentConversationRecord
+  input: ConversationInputEntity | undefined
+  sourceUsers?: (AgentSessionUserMessage | undefined)[]
+  originals?: AgentConversationRecord[]
+}
+const windowContributions = new WeakMap<ConversationUnit, WindowContribution>()
+
+// Only new presentation wrappers need freezing. Assembled sources are already frozen.
+function freezeProjection<T>(value: T): T {
+  if (value && typeof value === 'object' && !Object.isFrozen(value)) {
+    for (const nested of Object.values(value)) freezeProjection(nested)
+    Object.freeze(value)
+  }
+  return value
+}
+
 /** Presentation adapter only: accepted backend events, roles and order are unchanged. */
-export function projectConversationWindow(snapshot: import('./conversation-changes.js').ConversationWindowSnapshot) {
+export function projectConversationWindow(snapshot: ConversationWindowSnapshot) {
   const units = [...snapshot.units].reverse(), records = units.flatMap(unit => unit.records).filter(isCompleteConversationRecord)
   const native = snapshot.scope.sources.find(source => source.kind === 'native')
   const historyPage: AgentSessionHistoryPage | undefined = native?.kind === 'native' ? {
@@ -141,12 +163,35 @@ export function projectConversationWindow(snapshot: import('./conversation-chang
     coverage: conversationCoverageWithDiagnostics(snapshot.coverage, units),
     order: { basis: snapshot.order.basis, crossSource: snapshot.order.crossSource }
   }
-  const complete = adaptConversationTimeline({ agentSessionId: snapshot.agentSessionId, routeHostId: snapshot.hostId,
-    ...(historyPage ? { historyPage } : {}), timeline: captured }, timeline)
-  const byEvent = new Map(complete.records.map(record => [record.event!.id, record]))
-  const projected: AgentConversationRecord[] = units.map(unit => {
-    const full = byEvent.get(unit.event.id)
-    if (full) return full
+  const accepted = acceptedSnapshots.has(snapshot)
+  const scope = JSON.stringify([snapshot.hostId, snapshot.sourceHostId, snapshot.agentSessionId, snapshot.scope.sources])
+  const readings = units.map(unit => {
+    const cached = accepted && windowContributions.get(unit)
+    return cached && cached.scope === scope ? cached : undefined
+  })
+  const fresh = units.flatMap((unit, index) => readings[index] ? [] : unit.records.filter(isCompleteConversationRecord))
+  const input = { agentSessionId: snapshot.agentSessionId, routeHostId: snapshot.hostId,
+    ...(historyPage ? { historyPage: { ...historyPage, source: { ...historyPage.source }, items: fresh.flatMap(r => r.original.kind === 'native' ? [r.original.item] : []) } } : {}),
+    timeline: { ...captured, items: fresh.flatMap(r => r.original.kind === 'captured' ? [r.original.item] : []) } }
+  const adapter = createConversationRecordAdapter(input, timeline, 'reading')
+  const inputs: ConversationInputEntity[] = []
+  const projected: AgentConversationRecord[] = units.map((unit, index) => {
+    if (unit.records.every(isCompleteConversationRecord)) {
+      let reading = readings[index]
+      if (!reading) {
+        const record = adapter.adaptEvent(unit.event)
+        reading = { scope, record, input: conversationInputEntity(record) }
+        // A joined event may have additional raw input authors or triggers.
+        readings[index] = reading
+        if (accepted) {
+          if (unit.records.length > 1) reading.sourceUsers = unit.records.map(adapter.userFor)
+          freezeProjection(record); freezeProjection(reading.input)
+          windowContributions.set(unit, reading)
+        }
+      }
+      if (reading.input) inputs.push(reading.input)
+      return reading.record
+    }
     const deferred = unit.records.filter((record): record is ConversationDeferredRecord => !isCompleteConversationRecord(record))
     const primary = deferred.find(record => record.id === unit.event.anchorId) ?? deferred[0]!
     const header = primary.original.item, reference = primary.reference!
@@ -157,12 +202,24 @@ export function projectConversationWindow(snapshot: import('./conversation-chang
       author: unit.event.author, role: unit.event.role, event: unit.event, records: [], original: primary.original,
       deferred: { records: deferred, frontier: snapshot.window.checkpoint } }
   })
+  let originals: AgentConversationRecord[] | undefined
   return {
     timeline, records: projected,
-    get originalRecords() { return complete.originalRecords },
-    inputs: complete.inputs, historyPage, captured, ...(snapshot.outline ? { outline: snapshot.outline } : {})
+    get originalRecords() {
+      return originals ??= units.flatMap((unit, index) => {
+        const reading = readings[index]
+        if (!reading) return adapter.adaptOriginals(unit.records.filter(isCompleteConversationRecord), [])
+        if (!reading.originals) {
+          const sourceUsers = accepted ? reading.sourceUsers ?? [reading.record.input] : undefined
+          const rows = adapter.adaptOriginals(unit.records as readonly ConversationSourceRecord[], [unit.event], sourceUsers)
+          reading.originals = accepted ? freezeProjection(rows) : rows
+          delete reading.sourceUsers
+        }
+        return reading.originals
+      })
+    },
+    inputs, historyPage, captured, ...(snapshot.outline ? { outline: snapshot.outline } : {})
   }
-
 }
 
 type ConversationEventFacts = Omit<ConversationEvent, 'revision'>
@@ -173,13 +230,13 @@ function createConversationRecordAdapter<Event extends ConversationEventFacts>(i
   timeline: Omit<ConversationTimeline, 'events'> & { events: readonly Event[] }, mode: 'reading' | 'summary') {
   const users = projectSessionUserMessages(input)
   const inputs = new Map(users.map(value => [JSON.stringify([value.source.kind, value.rawId]), value]))
+  const userFor = (record: ConversationSourceRecord) => inputs.get(JSON.stringify([record.original.kind, record.original.item.id]))
   const records = new Map(timeline.records.map(record => [record.id, record]))
   function adapt(record: ConversationSourceRecord, contentParts: readonly AgentSessionHistoryContentPart[],
-    event?: Event, members?: readonly ConversationSourceRecord[]): AdaptedConversationRecord<Event> {
+    event?: Event, members?: readonly ConversationSourceRecord[], user = userFor(record)): AdaptedConversationRecord<Event> {
     const original = record.original, item = original.item
     const source: AgentConversationRecordSource = original.kind === 'native'
       ? { kind: 'native', ...input.historyPage!.source, recordId: item.id } : { kind: 'captured', recordId: item.id }
-    const user = inputs.get(JSON.stringify([source.kind, item.id]))
     const kind: AgentSessionHistoryItem['kind'] = original.kind === 'native' ? original.item.kind
       : original.item.kind === 'user_message' ? 'user-message' : original.item.kind === 'assistant_message' ? 'assistant-message'
       : original.item.kind === 'system_message' ? 'system-message' : 'activity'
@@ -220,36 +277,38 @@ function createConversationRecordAdapter<Event extends ConversationEventFacts>(i
       && projectedParts.every((part, index) => part === original.item.contentParts[index]) ? original.item.contentParts : projectedParts
     return adapt(record, contentParts, event, members)
   }
-  return { adapt, parts, adaptEvent }
+  function adaptOriginals(originals: readonly ConversationSourceRecord[], events: readonly Event[], sourceUsers?: readonly (AgentSessionUserMessage | undefined)[]) {
+    const sourceSlots = new Map<string, ConversationEvent['content'][number][]>()
+    for (const event of events) for (const slot of event.content) {
+      const slots = sourceSlots.get(slot.recordId)
+      if (slots) slots.push(slot)
+      else sourceSlots.set(slot.recordId, [slot])
+    }
+    return originals.map((record, index) => adapt(record,
+      record.original.kind === 'native' ? record.original.item.contentParts : parts(sourceSlots.get(record.id) ?? []),
+      undefined, undefined, sourceUsers?.[index]))
+  }
+  return { userFor, adaptOriginals, adaptEvent }
+}
+
+function conversationInputEntity<Event extends ConversationEventFacts>(record: AdaptedConversationRecord<Event>): AdaptedConversationInput<Event> | undefined {
+  const primary = record.input, event = record.event
+  if (!primary || !event) return
+  return { ...primary, id: record.id,
+    author: event.author.kind === 'system' ? { kind: 'unknown' as const } : event.author,
+    ...(record.executionHostId ? { hostId: record.executionHostId } : {}), sourceHostId: record.sourceHostId ?? null,
+    event, records: record.records! }
 }
 
 function adaptConversationTimeline<Event extends ConversationEventFacts>(input: ConversationProjectionInput & { routeHostId?: string },
   timeline: Omit<ConversationTimeline, 'events'> & { events: readonly Event[] }) {
-  const { adapt, parts, adaptEvent } = createConversationRecordAdapter(input, timeline, 'reading')
+  const { adaptOriginals, adaptEvent } = createConversationRecordAdapter(input, timeline, 'reading')
   const projected = timeline.events.map(adaptEvent)
-  const inputEntities: AdaptedConversationInput<Event>[] = projected.flatMap(record => {
-    const primary = record.input, event = record.event
-    if (!primary || !event) return []
-    return [{ ...primary, id: record.id,
-      author: event.author.kind === 'system' ? { kind: 'unknown' as const } : event.author,
-      ...(record.executionHostId ? { hostId: record.executionHostId } : {}), sourceHostId: record.sourceHostId ?? null,
-      event, records: record.records! }]
-  })
+  const inputEntities: AdaptedConversationInput<Event>[] = projected.flatMap(record => conversationInputEntity(record) ?? [])
   let originalRecords: AdaptedConversationRecord<Event>[] | undefined
   return {
     timeline, records: projected,
-    get originalRecords() {
-      if (originalRecords) return originalRecords
-      const sourceSlots = new Map<string, ConversationEvent['content'][number][]>()
-      for (const event of timeline.events) for (const slot of event.content) {
-        const slots = sourceSlots.get(slot.recordId)
-        if (slots) slots.push(slot)
-        else sourceSlots.set(slot.recordId, [slot])
-      }
-      originalRecords = timeline.records.map(record => adapt(record,
-        record.original.kind === 'native' ? record.original.item.contentParts : parts(sourceSlots.get(record.id) ?? [])))
-      return originalRecords
-    },
+    get originalRecords() { return originalRecords ??= adaptOriginals(timeline.records, timeline.events) },
     inputs: inputEntities
   }
 }

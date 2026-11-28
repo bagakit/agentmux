@@ -1,3 +1,4 @@
+import { acceptedSnapshots } from './conversation-window-ownership.js'
 import { isConversationOutlinePeer, type ConversationGroupEntry, type ConversationOutlineRow } from './conversation-outline.js'
 import { conversationProcessWitness, deferConversationProcessRecord, isCompleteConversationRecord, type ConversationDeferredRecord, type ConversationReadRecord } from './conversation-process-detail.js'
 export { isCompleteConversationRecord } from './conversation-process-detail.js'
@@ -101,7 +102,6 @@ export type ConversationWindowAssembly = { scopeKey: string; windowId: string; r
 // Exact immutable responses own their validation without retaining pages or
 // adding wire-visible properties. Copies and completed fragments remain strict.
 const parsedPages = new WeakSet<object>()
-const acceptedSnapshots = new WeakSet<ConversationWindowSnapshot>()
 const unitSizes = new WeakMap<ConversationUnit | ConversationGroupEntry, number>()
 function ownsParsedPage(page: unknown): page is AgentConversationReadPage {
   return page !== null && typeof page === 'object' && parsedPages.has(page)
